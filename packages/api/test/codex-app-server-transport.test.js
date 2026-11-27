@@ -35,8 +35,9 @@ async function waitFor(predicate, timeoutMs = 1_000) {
   }
 }
 
-function createActiveWriterWire(threadId) {
-  const wire = new ProtocolWire();
+function createActiveWriterWire(threadId, { allowAfter = Infinity, turnId } = {}) {
+  const wire = new ProtocolWire({ turnId });
+  let refusals = 0;
   const originalWrite = wire.write.bind(wire);
   wire.write = async (message) => {
     if (message.method === 'thread/read') {
@@ -47,7 +48,7 @@ function createActiveWriterWire(threadId) {
       });
       return;
     }
-    if (message.method !== 'thread/resume') return originalWrite(message);
+    if (message.method !== 'thread/resume' || refusals++ >= allowAfter) return originalWrite(message);
     wire.writes.push(message);
     wire.inbox.push({
       id: message.id,
@@ -1289,6 +1290,7 @@ test('active-writer diagnostics do not mistake a reused warm affinity host for a
 
 test('active-writer diagnostics remain external-or-unknown when thread/read has no active-turn evidence', async () => {
   const first = new ProtocolWire();
+  first.reusedSessionHost = true;
   const firstWrite = first.write.bind(first);
   first.write = async (message) => {
     if (message.method === 'thread/resume') {
@@ -1408,16 +1410,15 @@ test('active-writer wording after provider output fails closed without replay', 
 test('repeated active-writer refusal waits for the same native thread instead of failing publicly', async () => {
   const first = createActiveWriterWire('019f-old');
   first.reusedSessionHost = true;
-  const second = createActiveWriterWire('019f-old');
-  const third = new ProtocolWire({ turnId: 'turn-recovered' });
-  const wires = [first, second, third];
+  const second = createActiveWriterWire('019f-old', { allowAfter: 2, turnId: 'turn-recovered' });
+  const wires = [first, second];
   const projectedLifecycle = [];
   let factoryCalls = 0;
   const run = collect(
     runCodexAppServerWithRecovery({
       sessionFactory: async () => {
         const wire = wires[factoryCalls++];
-        if (!wire) throw new Error('unexpected fourth app-server transport');
+        if (!wire) throw new Error('unexpected extra app-server transport');
         return wire;
       },
       sessionOptions: { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-active-wait' },
@@ -1430,20 +1431,20 @@ test('repeated active-writer refusal waits for the same native thread instead of
     }),
   );
 
-  await waitFor(() => third.writes.some((message) => message.method === 'turn/start'));
-  third.inbox.push({
+  await waitFor(() => second.writes.some((message) => message.method === 'turn/start'));
+  second.inbox.push({
     method: 'turn/completed',
     params: { threadId: '019f-old', turn: { id: 'turn-recovered', status: 'completed' } },
   });
   const output = await run;
 
-  assert.equal(factoryCalls, 3, 'the invocation must keep waiting until the existing writer releases');
+  assert.equal(factoryCalls, 2, 'only the stale warm host may be replaced');
   assert.equal(first.terminateCalls, 1, 'the first potentially stale host is retired exactly once');
   assert.equal(second.terminateCalls, 0, 'an external-writer observer must not be repeatedly killed');
-  assert.equal(second.closeCalls, 1, 'the observer connection returns normally before the next wait attempt');
+  assert.equal(second.closeCalls, 1, 'the observer remains in use until the turn ends');
+  assert.equal(second.writes.filter((message) => message.method === 'thread/resume').length, 3);
   assert.equal(first.writes.filter((message) => message.method === 'thread/start').length, 0);
   assert.equal(second.writes.filter((message) => message.method === 'thread/start').length, 0);
-  assert.equal(third.writes.filter((message) => message.method === 'thread/start').length, 0);
   assert.equal(
     output.some((event) => event.type === 'app_server.recovery'),
     true,
@@ -1456,7 +1457,7 @@ test('repeated active-writer refusal waits for the same native thread instead of
   const ownershipWaits = output.filter(
     (event) => event.type === 'app_server.recovery' && event.reason === 'active_writer_retry',
   );
-  assert.equal(ownershipWaits.length, 2);
+  assert.equal(ownershipWaits.length, 3);
   assert.equal(ownershipWaits[0].elapsedMs, 0);
   assert.equal(ownershipWaits[1].elapsedMs >= ownershipWaits[0].elapsedMs, true);
   assert.equal(
@@ -1498,6 +1499,72 @@ test('explicit cancellation stops an active-writer ownership wait before another
 
   assert.match(error?.message ?? '', /owner stopped/);
   assert.equal(factoryCalls, 1, 'cancellation must stop before the next ownership probe');
+});
+
+test('a stalled resume after active-writer refusal ends at the ownership deadline', async (t) => {
+  const wire = createActiveWriterWire('019f-busy');
+  const write = wire.write.bind(wire);
+  wire.write = async (message) => {
+    if (message.method === 'thread/resume' && wire.writes.some((sent) => sent.method === 'thread/resume')) {
+      wire.writes.push(message);
+      return;
+    }
+    return write(message);
+  };
+  let opened = 0;
+  const controller = new AbortController();
+  const watchdog = setTimeout(() => controller.abort(new Error('test watchdog')), 750);
+  t.after(() => clearTimeout(watchdog));
+  const result = await collectFailure(
+    runCodexAppServerWithRecovery({
+      sessionFactory: async () => {
+        opened++;
+        return wire;
+      },
+      sessionOptions: { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-writer-deadline' },
+      runInput: {
+        prompt: frozenPrompt('continue'),
+        thread: { kind: 'resume', threadId: '019f-busy' },
+        signal: controller.signal,
+      },
+      activeWriterRetryDelayMs: 1,
+      activeWriterWaitTimeoutMs: 80,
+    }),
+  );
+  assert.match(result.error?.message ?? '', /writer wait timed out/);
+  assert.equal(opened, 1);
+  assert.equal(
+    wire.writes.some((message) => message.method === 'turn/start' || message.method === 'thread/start'),
+    false,
+  );
+});
+
+test('the replacement for a stale carrier keeps requiring the same native thread', async () => {
+  const first = createActiveWriterWire('019f-exact');
+  first.reusedSessionHost = true;
+  const second = new ProtocolWire();
+  second.respondThread = (message) => {
+    second.inbox.push({
+      id: message.id,
+      error: { code: -32600, message: 'no rollout found for thread id 019f-exact' },
+    });
+  };
+  const wires = [first, second];
+  let opened = 0;
+  const result = await collectFailure(
+    runCodexAppServerWithRecovery({
+      sessionFactory: async () => wires[opened++],
+      sessionOptions: { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-writer-exact' },
+      runInput: { prompt: frozenPrompt('continue'), thread: { kind: 'resume', threadId: '019f-exact' } },
+      activeWriterRetryDelayMs: 1,
+    }),
+  );
+  assert.match(result.error?.message ?? '', /no rollout found/);
+  assert.equal(opened, 2);
+  assert.equal(
+    second.writes.some((message) => message.method === 'thread/start' || message.method === 'turn/start'),
+    false,
+  );
 });
 
 test('model-capacity failure retries the accepted turn on the same thread without leaking the failed attempt', async () => {
