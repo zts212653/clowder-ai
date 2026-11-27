@@ -89,7 +89,7 @@ export interface GlobalArtifactsResponse {
   workLineage: 'resolved' | 'unavailable';
   /** Present on bounded views. False means older owner history was intentionally not scanned. */
   complete?: boolean;
-  /** Only on opt-in Works pages. Positions convey no authority; every page rechecks owner access. */
+  /** On paged reads. Positions convey no authority; every page rechecks owner access. */
   nextCursor?: string;
 }
 

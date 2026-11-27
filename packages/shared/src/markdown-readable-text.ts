@@ -40,12 +40,26 @@ interface MarkdownNode {
   type: string;
   depth?: number;
   value?: string;
+  url?: string;
   children?: MarkdownNode[];
   position?: { start?: { offset?: number }; end?: { offset?: number } };
 }
 
 /** Same parse configuration the chat renderer feeds ReactMarkdown. */
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath, { singleDollarTextMath: false });
+
+/** URLs explicitly embedded in authored prose, excluding quoted material and source code. */
+export function markdownInlineFileLinks(markdown: string): string[] {
+  if (!markdown.includes('](')) return [];
+  const links: string[] = [];
+  const visit = (node: MarkdownNode) => {
+    if (node.type === 'blockquote' || node.type === 'footnoteDefinition') return;
+    if ((node.type === 'link' || node.type === 'image') && node.url) links.push(node.url);
+    node.children?.forEach(visit);
+  };
+  visit(parser.parse(markdown) as MarkdownNode);
+  return links;
+}
 
 export interface MarkdownHeadingAncestor {
   depth: number;

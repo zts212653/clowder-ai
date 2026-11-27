@@ -6,12 +6,16 @@
  */
 
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import Fastify from 'fastify';
 import Redis from 'ioredis';
 import { projectMessageArtifacts } from '../dist/domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { registerWorktrees } from '../dist/domains/workspace/workspace-security.js';
 import { threadsRoutes } from '../dist/routes/threads.js';
 import {
   assertRedisIsolationOrThrow,
@@ -136,6 +140,60 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       },
     });
   };
+
+  it('resumes after 512 ordinary replies and retains both the body link and the HTML delivery', async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'recent-links-redis-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const report = join(root, 'published.md');
+    await writeFile(report, '# Historical publication');
+    registerWorktrees([{ id: 'redis-work-links', root, branch: 'test', head: 'test' }]);
+    const time = Date.now() - 1000;
+    const html = await store.append({
+      userId: OWNER,
+      threadId: THREADS[0].id,
+      from: { kind: 'agent', catId: 'codex61-sol' },
+      content: `Here is the delivered page and the [report](<${report.replaceAll('\\', '/')}>)`,
+      mentions: [],
+      timestamp: time,
+      extra: {
+        rich: {
+          v: 1,
+          blocks: [{ kind: 'html_widget', v: 1, id: 'older-page', title: 'Delivered page', html: '<p>Delivered</p>' }],
+        },
+      },
+    });
+    for (let index = 1; index <= 600; index += 1) {
+      await store.append({
+        userId: OWNER,
+        threadId: THREADS[0].id,
+        from: { kind: 'agent', catId: 'codex61-sol' },
+        content: 'ordinary reply',
+        mentions: [],
+        timestamp: time + index,
+      });
+    }
+    for (const scope of ['', '&projectId=%2Ftarget']) {
+      const first = await read(scope);
+      assert.equal(first.complete, false);
+      assert.deepEqual(first.artifacts, []);
+      assert.ok(first.nextCursor);
+      let page = first;
+      for (let reads = 0; reads < 3 && !page.artifacts.length; reads += 1) {
+        assert.ok(page.nextCursor);
+        hydratedRawMessages = 0;
+        page = await read(`${scope}&cursor=${encodeURIComponent(page.nextCursor)}`);
+        assert.ok(hydratedRawMessages <= 512);
+      }
+      assert.deepEqual(page.artifacts.map((artifact) => artifact.name).sort(), ['Delivered page', 'published.md']);
+      assert.equal(page.artifacts[0].sourceMessageId, html.id);
+      const opened = await app.inject({
+        url: `/api/threads/${THREADS[0].id}/artifacts/${html.id}/blocks/older-page`,
+        headers: AUTH,
+      });
+      assert.equal(opened.statusCode, 200);
+      assert.equal(opened.json().block.html, '<p>Delivered</p>');
+    }
+  });
 
   it('late rich publication invalidates material projections while prose and thinking updates do not', async () => {
     const message = await store.append({

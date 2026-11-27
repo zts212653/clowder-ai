@@ -3,7 +3,10 @@ import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import {
   collectRecentGlobalWorkCandidates,
   collectRecentProjectWorkCandidates,
+  type RecentProjectWorkPosition,
+  type RecentWorkPosition,
 } from '../domains/cats/services/agents/routing/recent-global-work-reader.js';
+import type { WorkspaceLinkArtifactReader } from '../domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import {
@@ -16,15 +19,19 @@ export async function readRecentWorksView(input: {
   userId: string;
   limit: number;
   projectId?: string;
+  cursor?: RecentWorkPosition | RecentProjectWorkPosition;
   threadStore: IThreadStore;
   messageStore: IMessageStore | undefined;
   independent: IndependentWorkCataloguePort | undefined;
+  readLinked?: WorkspaceLinkArtifactReader;
   resolveLineage(artifacts: GlobalArtifactDTO[]): Promise<Pick<GlobalArtifactsResponse, 'artifacts' | 'workLineage'>>;
   readAccepted(
     threadId: string,
     messages: readonly StoredMessage[],
   ): Promise<{ artifacts: ThreadArtifactDTO[]; complete: boolean }>;
-}): Promise<GlobalArtifactsResponse & { complete: boolean }> {
+}): Promise<
+  GlobalArtifactsResponse & { complete: boolean; nextScan?: RecentWorkPosition | RecentProjectWorkPosition }
+> {
   const threads = (await input.threadStore.list(input.userId)).filter(
     (thread) =>
       (thread.createdBy === input.userId || thread.createdBy === 'system') &&
@@ -39,15 +46,28 @@ export async function readRecentWorksView(input: {
   const scan = await (async () => {
     if (input.messageStore) {
       try {
-        const scanInput = { store: input.messageStore, userId: input.userId, threadTitles };
+        const scanInput = {
+          store: input.messageStore,
+          userId: input.userId,
+          threadTitles,
+          includeWorkLinks: !!input.readLinked,
+        };
+        const cursor = input.cursor;
         return input.projectId === undefined
-          ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
-          : await collectRecentProjectWorkCandidates(scanInput);
+          ? await collectRecentGlobalWorkCandidates({
+              ...scanInput,
+              limit: input.limit,
+              before: cursor && 'timestamp' in cursor ? cursor : undefined,
+            })
+          : await collectRecentProjectWorkCandidates({
+              ...scanInput,
+              before: cursor && 'pending' in cursor ? cursor : undefined,
+            });
       } catch {
         /* An unavailable source cannot certify empty history. Other original sources remain useful. */
       }
     }
-    return { artifacts: [], messages: [], complete: false };
+    return { artifacts: [], messages: [], complete: false, nextScan: undefined };
   })();
   const accepted: GlobalArtifactDTO[] = [];
   let acceptedComplete = true;
@@ -67,6 +87,14 @@ export async function readRecentWorksView(input: {
     acceptedComplete &&= result.complete;
     accepted.push(...result.artifacts.map((artifact) => ({ ...artifact, threadId, threadTitle })));
   }
+  if (input.readLinked) {
+    for (const message of scan.messages) {
+      const threadTitle = threadTitles.get(message.threadId);
+      if (threadTitle === undefined) continue;
+      const linked = await input.readLinked(message);
+      accepted.push(...linked.map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle })));
+    }
+  }
   const project = async (owned: readonly GlobalArtifactDTO[], independentComplete: boolean) => {
     const candidates = [...scan.artifacts, ...accepted, ...owned];
     const bounded = projectRecentWorks(candidates, 'unavailable', 512);
@@ -76,6 +104,7 @@ export async function readRecentWorksView(input: {
       artifacts,
       total: artifacts.length,
       workLineage: projected.workLineage,
+      ...(scan.nextScan !== undefined ? { nextScan: scan.nextScan } : {}),
       complete:
         scan.complete &&
         acceptedComplete &&
