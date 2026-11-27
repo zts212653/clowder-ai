@@ -27,7 +27,7 @@ async function until(predicate) {
   assert.fail('Queue did not reach the expected settlement boundary');
 }
 
-async function settlingQueue(t, { pauseBeforeChild = false } = {}) {
+async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTimeoutMs } = {}) {
   const threadId = 'settlement-thread';
   const userId = 'settlement-user';
   const catId = pauseBeforeChild ? 'codex' : 'opus';
@@ -46,6 +46,7 @@ async function settlingQueue(t, { pauseBeforeChild = false } = {}) {
   let parentId;
   let producerPaused = false;
   const { promise: barrier, resolve: resumeProducer } = Promise.withResolvers();
+  const { promise: lateAdmissionRejected, resolve: rejectLateAdmission } = Promise.withResolvers();
   const pauseProducer = () => {
     producerPaused = true;
     return barrier;
@@ -65,7 +66,10 @@ async function settlingQueue(t, { pauseBeforeChild = false } = {}) {
         startedAt: Date.now(),
       };
       await turnExecutionStore.createRunning({ ...child, executionKind: 'ordinary' });
-      const admission = await options.onLifecycleInvocationStarted(child);
+      const admission = await options.onLifecycleInvocationStarted(child).catch((error) => {
+        rejectLateAdmission(error);
+        throw error;
+      });
       const content = 'The review is durably delivered.';
       yield { type: 'text', catId, content, timestamp: Date.now() };
       await turnExecutionStore.transitionTerminal(child.invocationId, { status: 'succeeded', endedAt: Date.now() });
@@ -85,17 +89,20 @@ async function settlingQueue(t, { pauseBeforeChild = false } = {}) {
       if (!pauseBeforeChild) await pauseProducer();
     },
   };
-  const processor = new QueueProcessor({
-    queue,
-    invocationTracker,
-    invocationRecordStore,
-    turnExecutionStore,
-    messageStore,
-    draftStore,
-    router,
-    socketManager,
-    log,
-  });
+  const processor = new QueueProcessor(
+    {
+      queue,
+      invocationTracker,
+      invocationRecordStore,
+      turnExecutionStore,
+      messageStore,
+      draftStore,
+      router,
+      socketManager,
+      log,
+    },
+    { queuePreparationTimeoutMs },
+  );
   const thread = { id: threadId, title: 'Settlement', projectPath: '/project/settlement', createdBy: userId };
   const sessionLocks = { forceReleaseByScope: mock.fn(() => ({ releasedHolders: 0, rejectedWaiters: 0, catIds: [] })) };
   const app = Fastify();
@@ -172,6 +179,7 @@ async function settlingQueue(t, { pauseBeforeChild = false } = {}) {
     catId,
     parentId,
     resumeProducer,
+    lateAdmissionRejected,
   };
 }
 
@@ -194,9 +202,10 @@ function queueOwnerReaper(h) {
     ownerLeaseTtlMs: 30_000,
     hasActiveQueueProducer: (threadId, userId, catId, executionId) =>
       h.processor.hasActiveQueueProducer(threadId, userId, catId, executionId),
-    reconcileZombie: (zombie) =>
+    reconcileZombie: (zombie, canConvergeQueue) =>
       reconcileZombies([zombie], {
         invocationRecordStore: h.invocationRecordStore,
+        canConvergeQueue,
         invocationQueue: h.queue,
         log: h.log,
       }),
@@ -231,6 +240,32 @@ it('exposes the claimed row as processing without offering append', async (t) =>
   await assertSuccessfulSettlement(h);
 });
 
+it('requeues a preparation that does not resume and fences its late child from a replacement', async (t) => {
+  const h = await settlingQueue(t, { pauseBeforeChild: true, queuePreparationTimeoutMs: 1_000 });
+  const entry = h.queue.list(h.threadId, h.userId)[0];
+
+  await until(() => !h.processor.hasProcessingSlotReservation(h.threadId, h.catId));
+  assert.equal((await h.invocationRecordStore.get(h.parentId)).error, 'queue_preparation_timeout');
+  assert.equal(h.invocationTracker.has(h.threadId, h.catId), false);
+  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id)?.status, 'queued');
+  assert.equal((await queueOwnerReaper(h).runOnce()).reaped, 0);
+
+  const replacement = h.invocationTracker.tryStartThread(h.threadId, h.catId, h.userId, [], 'replacement-parent');
+  assert.ok(replacement);
+  h.resumeProducer();
+  await until(() => h.turnExecutionStore.get('settlement-child'));
+  assert.match((await h.lateAdmissionRejected).message, /queue_preparation_timeout|Lifecycle ActiveRun owner mismatch/);
+  assert.equal(h.invocationTracker.getExecutionId(h.threadId, h.catId), 'replacement-parent');
+  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id)?.status, 'queued');
+  const source = await h.messageStore.getById(entry.payload.messageId);
+  assert.equal(source.deliveryStatus, 'queued');
+  assert.deepEqual(source.lifecycle.dispatchRefs, []);
+  assert.equal(
+    h.messageStore.getRecent(10, h.userId).some((row) => row.lifecycle?.kind === 'response'),
+    false,
+  );
+});
+
 it('does not publish or retire the source when a reclaimed producer reaches admission late', async (t) => {
   const h = await settlingQueue(t, { pauseBeforeChild: true });
   const entry = h.queue.list(h.threadId, h.userId)[0];
@@ -247,6 +282,136 @@ it('does not publish or retire the source when a reclaimed producer reaches admi
     h.messageStore.getRecent(10, h.userId).some((row) => row.lifecycle?.kind === 'response'),
     false,
   );
+});
+
+for (const replacementTiming of ['before sweep', 'during record update']) {
+  it(`keeps a replacement claim installed ${replacementTiming} through sweep and late admission`, async (t) => {
+    const h = await settlingQueue(t, { pauseBeforeChild: true });
+    const entry = h.queue.list(h.threadId, h.userId)[0];
+    h.processor.releaseExactTerminalExecutionOwner(h.threadId, [h.catId], h.parentId);
+    assert.equal(await h.queue.rollbackProcessingDurable(h.threadId, entry.id, entry.claimId), true);
+    let replacement;
+    const installReplacement = async () => {
+      assert.ok(h.invocationTracker.tryStartThread(h.threadId, h.catId, h.userId, [], 'replacement-parent'));
+      replacement = await h.queue.claimExactAppend(
+        h.threadId,
+        h.userId,
+        entry.id,
+        h.queue.snapshotRevision(h.threadId, h.userId),
+        [h.catId],
+      );
+      assert.ok(replacement);
+    };
+    if (replacementTiming === 'before sweep') {
+      await installReplacement();
+    } else {
+      const update = h.invocationRecordStore.update.bind(h.invocationRecordStore);
+      t.mock.method(h.invocationRecordStore, 'update', async (id, patch) => {
+        const updated = await update(id, patch);
+        if (updated && id === h.parentId && patch.error === 'zombie_record_detected') await installReplacement();
+        return updated;
+      });
+    }
+
+    const sweep = await queueOwnerReaper(h).runOnce();
+    assert.equal(sweep.reaped, 1);
+    assert.equal(sweep.errors, 0);
+    assert.equal((await h.invocationRecordStore.get(h.parentId)).error, 'zombie_record_detected');
+    assert.equal(h.invocationTracker.getExecutionId(h.threadId, h.catId), 'replacement-parent');
+    assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id)?.status, 'claimed');
+    assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id)?.claimId, replacement.claimId);
+
+    h.resumeProducer();
+    assert.match((await h.lateAdmissionRejected).message, /Lifecycle ActiveRun owner mismatch/);
+    await until(() =>
+      h.log.info.mock.calls.some(({ arguments: args }) => args[1]?.includes('skipped stale completion side effects')),
+    );
+    assert.equal(h.invocationTracker.getExecutionId(h.threadId, h.catId), 'replacement-parent');
+    assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id)?.claimId, replacement.claimId);
+    const source = await h.messageStore.getById(entry.payload.messageId);
+    assert.equal(source.deliveryStatus, 'queued');
+    assert.deepEqual(source.lifecycle.dispatchRefs, []);
+    assert.equal(
+      h.messageStore.getRecent(10, h.userId).some((row) => row.lifecycle?.kind === 'response'),
+      false,
+    );
+  });
+}
+
+it('reaps the old claim when the same member has claimed a different input', async (t) => {
+  const h = await settlingQueue(t, { pauseBeforeChild: true });
+  const old = h.queue.list(h.threadId, h.userId)[0];
+  const otherInput = canonicalTestQueueInput({
+    threadId: h.threadId,
+    userId: h.userId,
+    kind: 'conversation_input',
+    ownerAuthProvenance: 'strict',
+    sourceId: 'other-replacement-input',
+    content: 'Other input',
+    targetCats: [h.catId],
+    intent: 'execute',
+  });
+  const other = await h.queue.send(
+    h.messageStore,
+    canonicalTestMessageInput({
+      threadId: h.threadId,
+      userId: h.userId,
+      catId: null,
+      content: otherInput.content,
+      mentions: [h.catId],
+      timestamp: Date.now(),
+      deliveryStatus: 'queued',
+    }),
+    otherInput,
+  );
+  h.processor.releaseExactTerminalExecutionOwner(h.threadId, [h.catId], h.parentId);
+  assert.ok(h.invocationTracker.tryStartThread(h.threadId, h.catId, h.userId, [], 'other-parent'));
+  const otherEntryId = other.entries[0].id;
+  assert.ok(
+    await h.queue.claimExactAppend(h.threadId, h.userId, otherEntryId, h.queue.snapshotRevision(h.threadId, h.userId), [
+      h.catId,
+    ]),
+  );
+  const reaper = queueOwnerReaper(h);
+  assert.equal((await reaper.runOnce()).reaped, 1);
+  assert.equal((await h.invocationRecordStore.get(h.parentId)).status, 'failed');
+  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, old.id), null);
+  assert.equal(h.invocationTracker.getExecutionId(h.threadId, h.catId), 'other-parent');
+  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, otherEntryId)?.status, 'claimed');
+  h.resumeProducer();
+  assert.match((await h.lateAdmissionRejected).message, /owner mismatch/);
+});
+
+it('rejects the old token when replacement claims the row at the deletion call', async (t) => {
+  const h = await settlingQueue(t, { pauseBeforeChild: true });
+  const old = h.queue.list(h.threadId, h.userId)[0];
+  h.processor.releaseExactTerminalExecutionOwner(h.threadId, [h.catId], h.parentId);
+  const remove = h.queue.removeProcessedAcrossUsersDurable.bind(h.queue);
+  let replacement;
+  const mocked = t.mock.method(h.queue, 'removeProcessedAcrossUsersDurable', async (...args) => {
+    assert.equal(args[5]?.claimId, old.claimId);
+    assert.equal(await h.queue.rollbackProcessingDurable(h.threadId, old.id, old.claimId), true);
+    assert.ok(h.invocationTracker.tryStartThread(h.threadId, h.catId, h.userId, [], 'replacement-parent'));
+    replacement = await h.queue.claimExactAppend(
+      h.threadId,
+      h.userId,
+      old.id,
+      h.queue.snapshotRevision(h.threadId, h.userId),
+      [h.catId],
+    );
+    assert.ok(replacement);
+    const result = await remove(...args);
+    assert.equal(result, null);
+    return result;
+  });
+  const sweep = await queueOwnerReaper(h).runOnce();
+  assert.equal(sweep.reaped, 1);
+  assert.equal(sweep.errors, 0);
+  assert.equal(mocked.mock.callCount(), 1);
+  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, old.id)?.claimId, replacement.claimId);
+  assert.equal(h.invocationTracker.getExecutionId(h.threadId, h.catId), 'replacement-parent');
+  h.resumeProducer();
+  assert.match((await h.lateAdmissionRejected).message, /owner mismatch/);
 });
 
 it('owner sweep recovers an orphan without interrupting a successful Queue settlement in the same cat slot', async (t) => {
