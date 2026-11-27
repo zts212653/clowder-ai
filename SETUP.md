@@ -27,6 +27,33 @@ For most non-developer users, start with the desktop installer when a release as
 
 After launching the desktop app, go to **Hub → System Settings → Account Configuration** to connect provider API keys and CLI accounts. The installer prepares the local runtime; it does not complete your third-party provider login for you.
 
+### Windows desktop data location
+
+With a Windows installer that supports custom data locations, choose the procedure that matches your installation.
+
+- **Fresh install:** Choose the program directory in Setup. Clowder-managed Redis data, conversations, transcripts, uploads, and desktop state go under `user-state\<Windows user SID>` in that directory. Windows temporary files, system records, and native client logins may still be stored on the system drive.
+- **In-place upgrade:** Existing installations keep their current data location, including a legacy Windows user directory or an explicitly configured external root.
+- **Reinstall in a different directory:** Your old data stays where it was. Use the procedure below if you need to attach a copy of that data.
+
+#### Attach a copy of legacy data
+
+These steps apply to a desktop install using the default `%LOCALAPPDATA%\Clowder AI` layout with readable old conversations and resources. Have the original Windows user and Clowder owner confirm the source instance, destination, and workspace access being carried forward. Check your current configuration first if the installation already has `desktop-data-root.json` or `desktop-instance.json`, or uses custom Redis, upload, or workspace locations. Upgrade an already configured installation with its existing settings. Setup rejects conflicting settings.
+
+1. In the old app, open one conversation with both a workspace image and an uploaded document. Confirm both resources open and note their original links and file locations. To verify exact bytes, record each file's SHA-256 with PowerShell's `Get-FileHash -Algorithm SHA256 -LiteralPath <file path>`. Quit the old app and wait for its background services to exit. Keep the old installer and record whether the install directory has a data-root marker. This example starts without one.
+2. As the original Windows user, prepare an empty, existing directory outside the installation, such as `D:\Clowder-Profile`. Keep it accessible only to that user and the necessary system administrators. Copy the full `%LOCALAPPDATA%\Clowder AI` directory to `D:\Clowder-Profile\Clowder AI`, including Redis persistence, conversations, transcripts, databases, `uploads`, and project settings. Keep the original system-drive copy for rollback and allow space for the full copy on the target drive.
+3. Copy the old app data directory's `project\.cat-cafe\workspace\linked-roots.json` **without editing it** to `D:\Clowder-Profile\.cat-cafe\workspace\linked-roots.json`. Keep the source file and the copy already in the app data directory. Verify both mappings have the same SHA-256. Keep the existing root IDs, aliases, and grants. Leave the original workspaces and image files at their original physical paths. Stop and check the source and authorization if a mapping or file is missing or if the new mapping location already contains different bytes.
+4. Run Setup from Command Prompt with `/DesktopDataRoot` set to the **outer directory**, `D:\Clowder-Profile`. Substitute your actual old installation directory for `/DIR` in this example. After installation, check that `desktop-data-root.json` in the install directory records the outer directory, with the app data in its `Clowder AI` subdirectory.
+
+   ```cmd
+   "ClowderAI-Setup.exe" /DIR="C:\Program Files\ClowderAI" /DesktopDataRoot="D:\Clowder-Profile"
+   ```
+
+5. As the original user, open the same conversation and follow its original image and upload links. Save both files to a separate verification directory and compare their hashes using the same `Get-FileHash` command. Quit and restart the app, then check both links again before opening the workspace list or registering a directory. Pause everyday writes until verification has passed so you can return to the pre-attachment history.
+
+#### Restore the original data location
+
+If attachment fails, quit the app and wait for its services to stop. Have an administrator with access to the install directory back up the new `desktop-data-root.json` and move it outside that directory to restore the previous no-marker state. If a marker was already present before the attachment, restore its original file from your backup. Keep both data copies. Relaunch as the original user and verify the same conversation, image, and upload. Restoring the marker only changes the data location. Restore the old program separately with the old installer if needed.
+
 Use the source setup below if you want to develop Clowder, run from a specific branch, or no desktop installer is available for your platform.
 
 ### Source Setup
