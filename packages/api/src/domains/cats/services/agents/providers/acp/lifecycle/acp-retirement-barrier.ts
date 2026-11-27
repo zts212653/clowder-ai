@@ -21,10 +21,32 @@ export class AcpRetirementBarrier {
     return finished;
   }
 
-  async wait(key: string): Promise<void> {
+  async wait(key: string, retirementSignal?: AbortSignal): Promise<void> {
+    retirementSignal?.throwIfAborted();
     let entries = this.pending.get(key);
     while (entries) {
-      await Promise.all(entries);
+      if (retirementSignal) {
+        // Only direct child timeouts carry proof that can arrive after close() rejects.
+        const pending = Promise.all(
+          [...entries].map((entry) =>
+            entry.catch((error: unknown) => {
+              if (error instanceof AcpChildExitTimeout) return error.lateExit;
+              throw error;
+            }),
+          ),
+        );
+        const listener = new AbortController();
+        const aborted = new Promise<never>((_, reject) => {
+          retirementSignal.addEventListener('abort', () => reject(retirementSignal.reason), {
+            once: true,
+            signal: listener.signal,
+          });
+        });
+        await Promise.race([pending, aborted]).finally(() => listener.abort());
+        retirementSignal.throwIfAborted();
+      } else {
+        await Promise.all(entries);
+      }
       entries = this.pending.get(key);
     }
   }

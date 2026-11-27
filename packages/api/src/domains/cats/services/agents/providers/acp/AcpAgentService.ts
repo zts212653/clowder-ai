@@ -98,6 +98,8 @@ import type {
 } from './types.js';
 
 const log = createModuleLogger('acp-agent');
+// The Windows DSH idle-eviction incident needed 109.436s to confirm the child's exit.
+const ACP_RETIREMENT_ADMISSION_WAIT_MS = 120_000;
 
 /**
  * turn.agent_busy: the ACP agent (e.g. kimi) rejected session/prompt because an
@@ -613,7 +615,11 @@ export class AcpAgentService implements AgentService {
       }
       options?.signal?.throwIfAborted();
       preparingMcp = false;
-      lease = await this.pool.acquire(this.poolKey, { sessionId: options?.sessionId });
+      const retirementDeadline = AbortSignal.timeout(ACP_RETIREMENT_ADMISSION_WAIT_MS);
+      lease = await this.pool.acquire(this.poolKey, {
+        sessionId: options?.sessionId,
+        retirementSignal: options?.signal ? AbortSignal.any([options.signal, retirementDeadline]) : retirementDeadline,
+      });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       const errorCode = options?.signal?.aborted ? 'prompt_failure' : preparingMcp ? 'mcp_pollution' : 'init_failure';

@@ -1777,6 +1777,114 @@ describe('GeminiAcpAdapter integration', () => {
     });
   }
 
+  for (const outcome of ['exit', 'cancel', 'deadline']) {
+    it(`#2120: ACP admission after an idle retirement handles ${outcome}`, { timeout: 10_000 }, async (t) => {
+      const [oldCarrier, replacement] = [createMockChild(51116), createMockChild(51117)];
+      const idleRetirement = Promise.withResolvers();
+      const forcedShutdown = Promise.withResolvers();
+      oldCarrier.child.kill = (signal) => {
+        if (signal === 'SIGTERM') idleRetirement.resolve();
+        if (signal === 'SIGKILL') forcedShutdown.resolve();
+        return true;
+      };
+      const prompts = [];
+      for (const { clientStdin, agentStdout } of [oldCarrier, replacement]) {
+        clientStdin.on('data', (chunk) => {
+          const message = JSON.parse(chunk.toString());
+          const write = (payload) => agentStdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...payload })}\n`);
+          const reply = (result) => write({ id: message.id, result });
+          if (message.method === 'initialize') reply(INIT_RESULT);
+          if (message.method === 'session/load') reply({ sessionId: message.params.sessionId });
+          if (message.method === 'session/prompt') {
+            prompts.push(message.params);
+            write({
+              method: 'session/update',
+              params: {
+                sessionId: message.params.sessionId,
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'One reply' } },
+              },
+            });
+            reply({ stopReason: 'end_turn' });
+          }
+        });
+      }
+      const children = [oldCarrier.child, replacement.child];
+      const spawn = mock.fn(() => children.shift());
+      pool = new AcpProcessPool(
+        { idleTtlMs: 1 },
+        {},
+        () => new AcpClient({ command: 'fixture', args: [], cwd: tmpdir(), spawnFn: spawn }),
+      );
+      const lease = await pool.acquire(TEST_POOL_KEY);
+      pool.rememberSession(TEST_POOL_KEY, 'existing-session', lease);
+      await lease.release();
+      await idleRetirement.promise;
+
+      const adapter = new GeminiAcpAdapter({
+        catId: 'gemini',
+        pool,
+        poolKey: TEST_POOL_KEY,
+        projectRoot: '/tmp',
+        providerName: 'google',
+        modelName: 'gemini-acp',
+      });
+      const cancelled = new AbortController();
+      const deadline = new AbortController();
+      if (outcome === 'deadline') {
+        const timeout = AbortSignal.timeout;
+        t.mock.method(AbortSignal, 'timeout', (ms) => (ms === 120_000 ? deadline.signal : timeout(ms)));
+      }
+      const messages = [];
+      const run = (async () => {
+        for await (const message of adapter.invoke('one original input', {
+          sessionId: 'existing-session',
+          signal: cancelled.signal,
+          callbackEnv: { CAT_CAFE_CREDENTIAL_FILE: 'fixture', CAT_CAFE_MCP_TRANSPORT: 'shared' },
+        }))
+          messages.push(message);
+        return 'finished';
+      })();
+      try {
+        await forcedShutdown.promise;
+        const beforeExit = await Promise.race([run, new Promise((resolve) => setTimeout(resolve, 1_150, 'waiting'))]);
+        assert.equal(
+          beforeExit,
+          'waiting',
+          'the first force-shutdown timeout cannot end or start the waiting invocation',
+        );
+        assert.equal(spawn.mock.callCount(), 1);
+        assert.equal(prompts.length, 0);
+        if (outcome === 'cancel') cancelled.abort(new Error('cancelled while waiting for ACP retirement'));
+        if (outcome === 'deadline') deadline.abort(new DOMException('admission deadline elapsed', 'TimeoutError'));
+        if (outcome !== 'exit') {
+          await run;
+          assert.deepEqual(
+            messages.filter((m) => m.type === 'error').map((m) => m.errorCode),
+            [outcome === 'cancel' ? 'prompt_failure' : 'init_failure'],
+          );
+        }
+      } finally {
+        oldCarrier.ee.emit('exit', null, 'SIGTERM');
+        oldCarrier.agentStdout.end();
+        await run;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(messages.filter((message) => message.type === 'done').length, 1);
+      if (outcome === 'exit') {
+        assert.equal(spawn.mock.callCount(), 2);
+        assert.equal(prompts.length, 1);
+        assert.equal(prompts[0].sessionId, 'existing-session');
+        assert.deepEqual(
+          messages.filter((message) => message.type === 'text').map((message) => message.content),
+          ['One reply'],
+        );
+      } else {
+        assert.equal(spawn.mock.callCount(), 1, 'clearing the barrier must not replay a finished invocation');
+        assert.equal(prompts.length, 0);
+      }
+    });
+  }
+
   it('P2: pre-aborted signal short-circuits immediately', async () => {
     const result = createPoolWithAutoRespond();
     pool = result.pool;

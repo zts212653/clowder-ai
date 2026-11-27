@@ -154,7 +154,10 @@ for (const pi of [false, true]) {
       child.emit('exit', null, 'SIGTERM');
       await tick();
       if (pi) {
-        await assert.rejects(pool.acquire(key), /did not exit after forced shutdown/);
+        await assert.rejects(
+          pool.acquire(key, { retirementSignal: AbortSignal.timeout(500) }),
+          /did not exit after forced shutdown/,
+        );
         assert.equal(spawned, 2, 'A forced Pi bridge exit does not prove its native writers exited');
         return;
       }

@@ -58,6 +58,8 @@ export interface AcpLease {
 export interface AcpAcquireOptions {
   /** Existing ACP session id that should resume on the client that owns it. */
   sessionId?: string;
+  /** Bounded lifetime for waiting on same-key carrier retirement during invocation admission. */
+  retirementSignal?: AbortSignal;
 }
 
 /** Minimal AcpClient interface needed by the pool. */
@@ -197,7 +199,7 @@ export class AcpProcessPool {
     if (this.retiring) throw new Error('Pool is retired');
 
     const key = serializeKey(poolKey);
-    await this.waitForRetirement(key);
+    await this.waitForRetirement(key, options.retirementSignal);
     let entries = this.entries.get(key) ?? [];
     const sessionId = options.sessionId?.trim();
     let canResumeRequestedSession = true;
@@ -212,7 +214,7 @@ export class AcpProcessPool {
         this.retireEntry(entry, poolKey, 'bootstrap cwd missing');
       }
     }
-    await this.waitForRetirement(key);
+    await this.waitForRetirement(key, options.retirementSignal);
     entries = this.entries.get(key) ?? [];
 
     if (sessionId) {
@@ -230,7 +232,7 @@ export class AcpProcessPool {
             this.sealSession(poolKey, sessionId);
             canResumeRequestedSession = false;
             this.retireEntry(owner, poolKey, 'cancelled prompt still unquiesced');
-            await this.waitForRetirement(key);
+            await this.waitForRetirement(key, options.retirementSignal);
             entries = this.entries.get(key) ?? [];
           } else {
             if (this.supportsMultiplexing || owner.leaseCount === 0) {
@@ -308,9 +310,10 @@ export class AcpProcessPool {
     return this.createLease(entry, poolKey, canResumeRequestedSession);
   }
 
-  private async waitForRetirement(key: string): Promise<void> {
+  private async waitForRetirement(key: string, retirementSignal?: AbortSignal): Promise<void> {
     await this.previousGeneration;
-    await this.retirements.wait(key);
+    await this.retirements.wait(key, retirementSignal);
+    retirementSignal?.throwIfAborted();
     if (this.closed) throw new Error('Pool is closed');
     if (this.retiring) throw new Error('Pool is retired');
   }
