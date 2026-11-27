@@ -30,6 +30,11 @@ function logTrayCreated({ lifecycle, tray, app, iconPath }) {
 }
 
 function installRendererProcessDiagnostics({ webContents, lifecycle, onUnavailable }) {
+  const fatalPrefix = '[clowder:renderer-fatal] ';
+  webContents.on('console-message', ({ frame, level, message }) => {
+    if (frame !== webContents.mainFrame || level !== 'error' || !message.startsWith(fatalPrefix)) return;
+    lifecycle('renderer-fatal', { error: message.slice(fatalPrefix.length, fatalPrefix.length + 4096) });
+  });
   webContents.on('render-process-gone', (_event, details) => {
     lifecycle('renderer-process-gone', details);
     onUnavailable();
