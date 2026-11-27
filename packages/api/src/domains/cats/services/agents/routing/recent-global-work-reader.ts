@@ -1,7 +1,7 @@
 import type { GlobalArtifactDTO } from '@cat-cafe/shared';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import type { BoundedOwnerMessagePage, IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
-import { getTimelineOrderTime } from '../../stores/visibility.js';
+import { getTimelineOrderTime, isThreadMessageVisibleToViewer } from '../../stores/visibility.js';
 import { projectRecentMessageArtifactPage } from './thread-artifacts-aggregator.js';
 
 const SCAN_PAGE_SIZE = 64;
@@ -19,7 +19,14 @@ export interface RecentGlobalWorkScanResult {
   messages: readonly StoredMessage[];
   complete: boolean;
   scannedMessages: number;
+  nextScan?: RecentWorkPosition | RecentProjectWorkPosition;
 }
+
+export type RecentWorkPosition = { timestamp: number; id?: string };
+export type RecentProjectWorkPosition = {
+  afterThread?: string;
+  pending: [threadId: string, before: number][];
+};
 
 function projectPage(
   messages: readonly StoredMessage[],
@@ -100,6 +107,8 @@ export async function collectRecentGlobalWorkCandidates(input: {
   pageSize?: number;
   messageLimit?: number;
   artifactLimit?: number;
+  before?: RecentWorkPosition;
+  includeWorkLinks?: boolean;
 }): Promise<RecentGlobalWorkScanResult> {
   const pageSize = Math.max(1, Math.floor(input.pageSize ?? SCAN_PAGE_SIZE));
   const messageLimit = Math.max(1, Math.floor(input.messageLimit ?? SCAN_MESSAGE_LIMIT));
@@ -109,8 +118,8 @@ export async function collectRecentGlobalWorkCandidates(input: {
   );
   const scannedVisibleMessages: StoredMessage[] = [];
   let scannedMessages = 0;
-  let cursorTime = Number.MAX_SAFE_INTEGER;
-  let cursorId: string | undefined;
+  let cursorTime = input.before?.timestamp ?? Number.MAX_SAFE_INTEGER;
+  let cursorId = input.before?.id;
   let boundaryPage: BoundedOwnerMessagePage | undefined;
   let messageComplete = false;
 
@@ -118,12 +127,17 @@ export async function collectRecentGlobalWorkCandidates(input: {
     const readLimit = Math.min(pageSize, messageLimit - scannedMessages);
     const page = await input.store.getOwnerBeforeBounded(input.userId, cursorTime, readLimit, cursorId, readLimit, {
       includeQueuedCatMessages: true,
+      artifactProjection: input.includeWorkLinks ? 'with-content' : true,
     });
     if (!isValidBoundedPage(page, readLimit)) {
       break;
     }
     scannedMessages += page.scannedCount;
-    scannedVisibleMessages.push(...page.messages);
+    scannedVisibleMessages.push(
+      ...page.messages.filter(
+        (message) => input.threadTitles.has(message.threadId) && isThreadMessageVisibleToViewer(message, input.userId),
+      ),
+    );
     boundaryPage = page;
     if (page.exhausted) {
       messageComplete = true;
@@ -137,7 +151,7 @@ export async function collectRecentGlobalWorkCandidates(input: {
     cursorId = page.nextCursor.id;
   }
 
-  return finishScan({
+  const scan = finishScan({
     messages: scannedVisibleMessages,
     boundaryPage,
     threadTitles: input.threadTitles,
@@ -145,6 +159,14 @@ export async function collectRecentGlobalWorkCandidates(input: {
     messageComplete,
     scannedMessages,
   });
+  if (messageComplete || scannedMessages !== messageLimit || !boundaryPage?.nextCursor) return scan;
+  const boundary = boundaryPage.nextCursor;
+  // Restart before a split timestamp group so its newer half can join the rest on the next read.
+  const nextScan: RecentWorkPosition = boundaryPage.oldestTimelineGroupComplete
+    ? boundary
+    : { timestamp: boundary.timestamp + 1 };
+  if (nextScan.timestamp === input.before?.timestamp && nextScan.id === input.before?.id) return scan;
+  return { ...scan, nextScan };
 }
 
 /** Share the raw-message budget across the most active authorized project threads. */
@@ -152,32 +174,61 @@ export async function collectRecentProjectWorkCandidates(input: {
   store: Pick<IMessageStore, 'getByThreadBeforeBounded'>;
   userId: string;
   threadTitles: ReadonlyMap<string, string>;
+  includeWorkLinks?: boolean;
+  before?: RecentProjectWorkPosition;
 }): Promise<RecentGlobalWorkScanResult> {
-  const threadIds = [...input.threadTitles.keys()].slice(0, PROJECT_THREAD_LIMIT);
-  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / threadIds.length);
+  const allThreads = [...input.threadTitles.keys()];
+  const afterIndex = input.before?.afterThread ? allThreads.indexOf(input.before.afterThread) : -1;
+  if (input.before?.afterThread && afterIndex === -1) {
+    return { artifacts: [], messages: [], scannedMessages: 0, complete: false };
+  }
+  const pending = input.before?.pending.filter(([id]) => input.threadTitles.has(id));
+  const continuing = !!pending?.length;
+  const batch = allThreads.slice(afterIndex + 1, afterIndex + 1 + PROJECT_THREAD_LIMIT);
+  const reads = continuing ? pending : batch.map((id): [string, number] => [id, Number.MAX_SAFE_INTEGER]);
+  const afterThread = continuing
+    ? input.before?.afterThread
+    : afterIndex + 1 + batch.length < allThreads.length
+      ? batch.at(-1)
+      : undefined;
+  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / Math.max(reads.length, 1));
   const messages: StoredMessage[] = [];
   const cutTimestamps = new Set<number>();
+  const unfinished = new Map<string, number>();
   let scannedMessages = 0;
-  let messageComplete = threadIds.length === input.threadTitles.size;
+  let sourceComplete = true;
 
-  for (const threadId of threadIds) {
+  for (const [threadId, before] of reads) {
     const page = await input.store.getByThreadBeforeBounded(
       threadId,
-      Number.MAX_SAFE_INTEGER,
+      before,
       perThreadLimit,
       undefined,
       input.userId,
       perThreadLimit,
-      { includeQueuedCatMessages: true, artifactProjection: true },
+      { includeQueuedCatMessages: true, artifactProjection: input.includeWorkLinks ? 'with-content' : true },
     );
     messages.push(...page.messages);
     scannedMessages += page.scannedCount;
-    messageComplete &&= page.exhausted;
-    if (!page.exhausted && page.nextCursor) cutTimestamps.add(page.nextCursor.timestamp);
+    if (!page.exhausted) {
+      if (!page.nextCursor) {
+        sourceComplete = false;
+        continue;
+      }
+      cutTimestamps.add(page.nextCursor.timestamp);
+      unfinished.set(threadId, page.nextCursor.timestamp + 1);
+    }
   }
 
+  for (const message of messages) {
+    const timestamp = getTimelineOrderTime(message);
+    if (cutTimestamps.has(timestamp)) {
+      unfinished.set(message.threadId, Math.max(unfinished.get(message.threadId) ?? 0, timestamp + 1));
+    }
+  }
+  const messageComplete = sourceComplete && !afterThread && unfinished.size === 0;
   // Preserve the owner-global visibility boundary and withhold any timestamp group cut by a thread budget.
-  return finishScan({
+  const scan = finishScan({
     messages: messages.filter(
       (message) => message.userId === input.userId && !cutTimestamps.has(getTimelineOrderTime(message)),
     ),
@@ -187,4 +238,15 @@ export async function collectRecentProjectWorkCandidates(input: {
     scannedMessages,
     threadTitles: input.threadTitles,
   });
+  if (!sourceComplete || messageComplete) return scan;
+  const nextScan = { afterThread, pending: [...unfinished] };
+  const previous = input.before;
+  if (
+    previous &&
+    previous.afterThread === afterThread &&
+    previous.pending.length === unfinished.size &&
+    previous.pending.every(([id, time]) => unfinished.get(id) === time)
+  )
+    return scan;
+  return { ...scan, nextScan };
 }

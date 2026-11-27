@@ -101,9 +101,9 @@ test(
       const hydrate = messages['hydrateMessages'].bind(messages);
       messages['hydrateMessages'] = async (ids, options) => {
         rawReads += ids.length;
-        assert.equal(options?.artifactOnly, true);
+        assert.equal(options?.artifactOnly, 'with-content');
         const result = await hydrate(ids, options);
-        assert.ok(result.every((message) => !message.content && !message.toolEvents && !message.thinking));
+        assert.ok(result.every((message) => !message.toolEvents && !message.thinking));
         return result;
       };
       await app.register(threadsRoutes, {

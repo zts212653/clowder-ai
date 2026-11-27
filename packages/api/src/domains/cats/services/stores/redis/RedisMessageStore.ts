@@ -18,7 +18,11 @@ import { COMMIT_LIFECYCLE_RESPONSE_WITH_LEDGER_LUA } from './lifecycle-response-
 import { withOwnerUncertaintyIndex } from './owner-uncertainty-lua.js';
 import { readOwnerUncertainty } from './owner-uncertainty-read.js';
 import { recordRedisCompanionAcceptance } from './redis-companion-acceptance.js';
-import { artifactMessageHash, MESSAGE_ARTIFACT_FIELDS } from './redis-message-artifact-fields.js';
+import {
+  artifactMessageHash,
+  MESSAGE_ARTIFACT_FIELDS,
+  MESSAGE_WORK_LINK_FIELDS,
+} from './redis-message-artifact-fields.js';
 import { readArtifactBeforeRange, readArtifactMessagePage } from './redis-message-artifact-page.js';
 import { evidenceMessageHash, MESSAGE_EVIDENCE_FIELDS } from './redis-message-evidence-fields.js';
 import { MESSAGE_RECIPIENT_FIELDS, recipientMessageHash } from './redis-message-recipient-fields.js';
@@ -2639,7 +2643,7 @@ export class RedisMessageStore {
     limit: number,
     beforeId: string | undefined,
     scanLimit: number,
-    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages'>,
+    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): Promise<BoundedOwnerMessagePage> {
     const pageLimit = Math.min(Math.max(0, Math.floor(limit)), Math.max(0, Math.floor(scanLimit)));
     if (pageLimit === 0) {
@@ -2679,7 +2683,13 @@ export class RedisMessageStore {
     const { ids, oldestTimestamp } = parseRedisScoredIds(raw);
     const scannedCount = ids.length;
     const isVisible = options?.includeQueuedCatMessages ? isTimelinePublished : isDelivered;
-    const messages = ids.length > 0 ? await this.hydrateMessages(ids) : [];
+    const messages =
+      ids.length > 0
+        ? await this.hydrateMessages(
+            ids,
+            options?.artifactProjection ? { artifactOnly: options.artifactProjection } : undefined,
+          )
+        : [];
     if (ids.length > 0) storageRoundTrips += 1;
     const visibleMessages = messages.filter((message) => message.userId === ownerUserId && isVisible(message));
     const oldestId = ids.at(-1);
@@ -3421,7 +3431,7 @@ export class RedisMessageStore {
           options?.recipientProjection
             ? { recipientOnly: true, strict: true }
             : options?.artifactProjection
-              ? { artifactOnly: true, strict: true }
+              ? { artifactOnly: options.artifactProjection, strict: true }
               : undefined,
         );
         storageRoundTrips += 1;
@@ -4486,7 +4496,7 @@ return 1`,
       strict?: boolean;
       humanOnly?: true;
       evidenceOnly?: true;
-      artifactOnly?: true;
+      artifactOnly?: true | 'with-content';
       recipientOnly?: true;
     },
   ): Promise<StoredMessage[]> {
@@ -4495,8 +4505,10 @@ return 1`,
       if (options?.humanOnly) pipeline.eval(HUMAN_SOURCE_HASH_LUA, 1, MessageKeys.detail(id));
       else if (options?.evidenceOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_EVIDENCE_FIELDS);
       else if (options?.recipientOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_RECIPIENT_FIELDS);
-      else if (options?.artifactOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_ARTIFACT_FIELDS);
-      else pipeline.hgetall(MessageKeys.detail(id));
+      else if (options?.artifactOnly) {
+        const fields = options.artifactOnly === 'with-content' ? MESSAGE_WORK_LINK_FIELDS : MESSAGE_ARTIFACT_FIELDS;
+        pipeline.hmget(MessageKeys.detail(id), ...fields);
+      } else pipeline.hgetall(MessageKeys.detail(id));
     }
     let span: MessageReadSpan | undefined;
     try {
@@ -4534,7 +4546,7 @@ return 1`,
         const d = options?.recipientOnly
           ? recipientMessageHash(data, ids[index])
           : options?.artifactOnly
-            ? artifactMessageHash(data)
+            ? artifactMessageHash(data, options.artifactOnly === 'with-content')
             : options?.humanOnly
               ? humanSourceHash(data)
               : options?.evidenceOnly

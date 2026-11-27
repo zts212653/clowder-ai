@@ -21,12 +21,14 @@ import {
   type RichBlock,
   type ThreadArtifactDTO,
 } from '@cat-cafe/shared';
+import { isRecentWork } from '@cat-cafe/shared/recent-works';
 import type { IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
 import { getTimelineOrderTime } from '../../stores/visibility.js';
 
 const THREAD_SCAN_PAGE = 200;
 
 type ThreadMessageScanStore = Pick<IMessageStore, 'getByThread' | 'getByThreadBefore'>;
+export type WorkspaceLinkArtifactReader = (message: StoredMessage) => Promise<ThreadArtifactDTO[]>;
 
 /** Preserve publication-order cursors and owner visibility for every historical page. */
 async function* readThreadMessagePages(
@@ -34,9 +36,9 @@ async function* readThreadMessagePages(
   threadId: string,
   userId?: string,
   pageSize: number = THREAD_SCAN_PAGE,
-  artifactProjection = false,
+  artifactProjection: boolean | 'with-content' = false,
 ): AsyncGenerator<StoredMessage[]> {
-  const options = { includeQueuedCatMessages: true, ...(artifactProjection ? { artifactProjection: true } : {}) };
+  const options = { includeQueuedCatMessages: true, ...(artifactProjection ? { artifactProjection } : {}) };
   let cursor: { ts: number; id: string } | undefined;
   for (;;) {
     const page = cursor
@@ -71,12 +73,22 @@ export async function collectThreadMessageArtifacts(
   threadId: string,
   userId?: string,
   observePage?: (page: readonly StoredMessage[]) => void,
+  readLinked?: WorkspaceLinkArtifactReader,
 ): Promise<ThreadArtifactDTO[]> {
   const artifacts: ThreadArtifactDTO[] = [];
-  for await (const page of readThreadMessagePages(store, threadId, userId, THREAD_SCAN_PAGE, true)) {
+  for await (const page of readThreadMessagePages(
+    store,
+    threadId,
+    userId,
+    THREAD_SCAN_PAGE,
+    readLinked ? 'with-content' : true,
+  )) {
     observePage?.(page);
     // Preserve traversal order: equal-time ref replacement and no-ref ties depend on it.
     for (const artifact of projectMessageArtifacts(page)) artifacts.push(artifact);
+    if (readLinked) {
+      for (const message of page) artifacts.push(...(await readLinked(message)));
+    }
   }
   return artifacts;
 }
@@ -225,8 +237,6 @@ export function projectMessageArtifactSlice(message: AggregatorMessage, offset: 
   return { artifacts, total };
 }
 
-const RECENT_MESSAGE_ARTIFACT_TYPES = new Set<ThreadArtifactDTO['type']>(['image', 'video', 'file']);
-
 function compareMessageRecentArtifacts(left: ThreadArtifactDTO, right: ThreadArtifactDTO): number {
   const leftPublication = left.publicationItem ? messageMediaItemKey(left.publicationItem) : '';
   const rightPublication = right.publicationItem ? messageMediaItemKey(right.publicationItem) : '';
@@ -265,7 +275,7 @@ export function projectRecentMessageArtifactPage(message: AggregatorMessage, lim
   const out: ThreadArtifactDTO[] = [];
   let total = 0;
   visitMessageArtifacts([message], (artifact) => {
-    if (artifact.catId === null || !RECENT_MESSAGE_ARTIFACT_TYPES.has(artifact.type)) return;
+    if (!isRecentWork(artifact)) return;
     total += 1;
     insertBoundedRecentArtifact(out, artifact, limit);
   });
