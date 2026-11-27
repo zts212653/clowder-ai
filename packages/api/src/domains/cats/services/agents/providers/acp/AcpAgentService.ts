@@ -86,6 +86,7 @@ import {
   readKimiTurnOutcome,
   resolveKimiShareDir,
 } from './kimi/kimi-turn-outcome.js';
+import { AcpChildExitTimeout } from './lifecycle/acp-child-shutdown.js';
 import { captureNativeDefaults, defaultsForNativeResume } from './native-session-defaults.js';
 import { applySessionConfiguration, reportedSessionModel } from './session-configuration.js';
 import type {
@@ -1474,7 +1475,7 @@ export class AcpAgentService implements AgentService {
             throw new AcpTerminalFailureError(this.providerName, retryKimiOutcome.failure, retryHasResponseOutput);
           if (!retryHasResponseOutput && !options?.signal?.aborted) throw new AcpEmptyResponseError(this.providerName);
           client.clearRecentCapacitySignal();
-          yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
+          deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
           return; // Exit — retry path handled completion
         } catch (retryErr) {
           if (sessionId && (retryErr instanceof AcpTimeoutError || retryErr instanceof AcpStreamIdleError)) {
@@ -1523,7 +1524,7 @@ export class AcpAgentService implements AgentService {
       // Successful prompt — provider has recovered; clear stale capacity signal
       client.clearRecentCapacitySignal();
 
-      yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
+      deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
     } catch (err) {
       if (this.antigravity && sessionId) sealActivePromptSession(sessionId);
       if (sessionId && (err instanceof AcpTimeoutError || err instanceof AcpStreamIdleError)) {
@@ -1649,7 +1650,23 @@ export class AcpAgentService implements AgentService {
         try {
           releaseStoppedCarrier = await lease.release();
         } catch (err) {
-          releaseError = err;
+          // Keep the original completed response available for normal terminal delivery. A pool-key
+          // retirement failure can also belong to a different carrier, so pin the proof to our lease.
+          if (
+            deferredTerminal &&
+            !deferredTerminal.unconfirmed &&
+            err instanceof AcpChildExitTimeout &&
+            err.childPid !== undefined &&
+            err.childPid === lease.client.pid
+          ) {
+            log.info(
+              { ...ctx, sessionId, childPid: err.childPid },
+              'Waiting for the completed ACP turn carrier to exit',
+            );
+            await err.waitForExit(options?.signal);
+            releaseStoppedCarrier = !options?.signal?.aborted && lease.client.hasExited === true;
+          }
+          if (!releaseStoppedCarrier) releaseError = err;
         }
         // A release that kept the shared process alive is not stop proof. Only a real exit or a
         // release whose controlled close completed is: a transport error sets isAlive false without

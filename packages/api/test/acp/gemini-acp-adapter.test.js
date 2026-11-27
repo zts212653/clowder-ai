@@ -1692,6 +1692,91 @@ describe('GeminiAcpAdapter integration', () => {
     assert.equal(done.providerTeardown, undefined, 'the final prompt response is this turn stop proof');
   });
 
+  for (const abortBeforeExit of [false, true]) {
+    it(`#2120: a completed ACP turn ${abortBeforeExit ? 'stays unconfirmed if stopped while waiting' : 'settles after its own late exit'}`, async () => {
+      const { child, clientStdin, agentStdout, ee } = createMockChild();
+      let forced;
+      const forcedShutdown = new Promise((resolve) => {
+        forced = resolve;
+      });
+      child.kill = (signal) => {
+        child.killed = true;
+        if (signal === 'SIGKILL') forced();
+        return true;
+      };
+      clientStdin.on('data', (chunk) => {
+        const msg = JSON.parse(chunk.toString());
+        const reply = (payload) => agentStdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...payload })}\n`);
+        if (msg.method === 'initialize') {
+          reply({ result: { ...INIT_RESULT, agentCapabilities: { sessionCapabilities: { close: {} } } } });
+        } else if (msg.method === 'session/new') {
+          reply({ result: { sessionId: 'completed-turn' } });
+        } else if (msg.method === 'session/prompt') {
+          agentStdout.write(
+            `${JSON.stringify({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: 'completed-turn',
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Original reply' } },
+              },
+            })}\n`,
+          );
+          reply({ result: { stopReason: 'end_turn' } });
+        } else if (msg.method === 'session/close') {
+          reply({ error: { code: -32000, message: 'session cleanup failed' } });
+        }
+      });
+      pool = createPoolWithSpawn(() => child);
+      const adapter = new GeminiAcpAdapter({
+        catId: 'gemini',
+        pool,
+        poolKey: TEST_POOL_KEY,
+        projectRoot: '/tmp',
+        providerName: 'google',
+        modelName: 'gemini-acp',
+      });
+      const controller = new AbortController();
+      const messages = [];
+      const outcome = (async () => {
+        for await (const msg of adapter.invoke('hello', {
+          signal: controller.signal,
+          callbackEnv: { CAT_CAFE_CREDENTIAL_FILE: 'fixture', CAT_CAFE_MCP_TRANSPORT: 'shared' },
+        }))
+          messages.push(msg);
+        return 'done';
+      })().catch((error) => error);
+      await forcedShutdown;
+      try {
+        const waiting = await Promise.race([outcome, new Promise((resolve) => setTimeout(resolve, 1200, 'waiting'))]);
+        assert.equal(waiting, 'waiting', 'the initial exit timeout must not discard the original reply');
+        assert.equal(
+          messages.some((msg) => msg.type === 'done'),
+          false,
+        );
+        if (abortBeforeExit) {
+          controller.abort();
+          assert.match((await outcome).message, /did not exit after forced shutdown/);
+          assert.equal(
+            messages.some((msg) => msg.providerTeardown === 'unconfirmed'),
+            true,
+          );
+        }
+      } finally {
+        ee.emit('exit', null, 'SIGTERM');
+        agentStdout.end();
+        await outcome;
+      }
+      assert.deepEqual(
+        messages.filter((msg) => msg.type === 'text').map((msg) => msg.content),
+        ['Original reply'],
+      );
+      const done = messages.filter((msg) => msg.type === 'done');
+      assert.equal(done.length, abortBeforeExit ? 0 : 1);
+      if (!abortBeforeExit) assert.equal(done[0].providerTeardown, undefined);
+    });
+  }
+
   it('P2: pre-aborted signal short-circuits immediately', async () => {
     const result = createPoolWithAutoRespond();
     pool = result.pool;
