@@ -29,6 +29,7 @@ import {
   controllerQueryScript,
   HELPER_READY,
   HELPER_TIMEOUT,
+  INTEROP_LOAD_FAILURE,
   JOB_NAME_PREFIX,
   jobOwnerScript,
   jobQueryScript,
@@ -307,7 +308,13 @@ export async function queryWindowsJobStopEvidence(
     });
     parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '');
   } catch (error) {
-    return unknown(error instanceof SyntaxError ? 'job_query_unparseable' : `job_query_failed:${String(error)}`);
+    if (error instanceof SyntaxError) return unknown('job_query_unparseable');
+    const loadFailed =
+      error instanceof Error &&
+      'stdout' in error &&
+      typeof error.stdout === 'string' &&
+      error.stdout.trim() === INTEROP_LOAD_FAILURE;
+    return unknown(`job_query_failed:${loadFailed ? INTEROP_LOAD_FAILURE : String(error)}`);
   }
   const observed = asRecord(parsed);
   if (!observed) return unknown('job_query_unparseable');
