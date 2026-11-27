@@ -8,6 +8,7 @@ import type { BuiltinBrokerConnection } from '../host-broker/builtin-loopback.js
 import type { HostBrokerControlPlane } from '../host-broker/control-plane.js';
 import type { HostBrokerStore } from '../host-broker/ports.js';
 import { StaticFeatureAuthority } from '../host-broker/static-feature-authority.js';
+import { HostBrokerError } from '../host-broker/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { ExecutablePluginPackageRecord } from '../host-inventory/types.js';
 import { type StaticContentProviderContribution, staticContentProviderContributions } from './admission.js';
@@ -56,6 +57,7 @@ interface ActivePackage {
   timer?: ReturnType<typeof setTimeout>;
   closing?: Promise<void>;
   ready: boolean;
+  canRecoverExpiredLease: boolean;
   failure?: EditorRuntimeFailureReport;
 }
 
@@ -89,8 +91,12 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
 
   start(id: string): Promise<void> {
     if (this.active.has(id) || this.starting.has(id)) return Promise.reject(new Error('editor already active'));
+    return this.trackStart(id, (signal) => this.activate(id, signal));
+  }
+
+  private trackStart(id: string, operation: (signal: AbortSignal) => Promise<void>): Promise<void> {
     const controller = new AbortController();
-    const promise = this.activate(id, controller.signal).finally(() => this.starting.delete(id));
+    const promise = operation(controller.signal).finally(() => this.starting.delete(id));
     this.starting.set(id, { controller, promise });
     return promise;
   }
@@ -142,13 +148,27 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
     };
   }
 
-  private async activate(id: string, signal: AbortSignal): Promise<void> {
+  private async activate(
+    id: string,
+    signal: AbortSignal,
+    replacement?: Pick<ActivePackage, 'packageDigest' | 'lifecycleRevision'>,
+  ): Promise<void> {
     let pkg: VerifiedPluginPackage | undefined;
     let connection: BuiltinBrokerConnection | undefined;
     try {
       const authority = await this.options.inventory.readAuthority(id);
       const instance = authority?.instance?.lifecycleState === 'installed' ? authority.instance : undefined;
       const installed = authority?.packageRecord;
+      if (
+        replacement &&
+        (signal.aborted ||
+          authority?.current?.pluginInstanceId !== id ||
+          instance?.activationState !== 'enabled' ||
+          instance.configReadiness !== 'ready' ||
+          instance.packageDigest !== replacement.packageDigest ||
+          instance.lifecycleRevision !== replacement.lifecycleRevision)
+      )
+        return;
       if (!instance || !installed?.manifest || staticContentProviderContributions(installed.manifest).length === 0)
         throw new Error('unsupported static editor');
       pkg = await this.options.packages.resolveInstalledPackage(instance.packageDigest);
@@ -163,6 +183,7 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
         connection,
         servers: new Map(),
         ready: false,
+        canRecoverExpiredLease: !replacement,
       };
       this.active.set(id, run);
       const binding = await connection.hello({
@@ -226,12 +247,42 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
         // Activation verifies the bytes and keeps the surface unavailable until it is ready.
         if (run.ready) await diagnostics.measure('package-verification', () => this.verifySurfacePackage(run));
         await diagnostics.measure('lease-renew', () => run.connection.renewRuntimeLease());
+        if (run.ready) run.canRecoverExpiredLease = true;
         if (this.active.get(id) === run) this.scheduleHeartbeat(id, run);
       })()
-        .catch((error) => this.fail(id, run, diagnostics.failure(error)))
+        .catch((error) => this.handleHeartbeatFailure(id, run, error, diagnostics))
         .catch(() => undefined);
     }, intervalMs);
     run.timer.unref();
+  }
+
+  private handleHeartbeatFailure(
+    id: string,
+    run: ActivePackage,
+    error: unknown,
+    diagnostics: EditorHeartbeatDiagnostics,
+  ): Promise<void> {
+    const observation = diagnostics.failure(error);
+    if (
+      !(error instanceof HostBrokerError) ||
+      error.code !== 'SESSION_NOT_ACTIVE' ||
+      error.sessionCloseReason !== 'runtime_lease_expired' ||
+      !run.ready ||
+      !run.canRecoverExpiredLease ||
+      run.closing ||
+      this.active.get(id) !== run ||
+      this.starting.has(id)
+    )
+      return this.fail(id, run, observation);
+
+    // Expiration revoked the old authority. Re-admit the same enabled installation once.
+    return this.trackStart(id, (signal) =>
+      this.close(id, 'runtime_lease_expired')
+        .then(() => this.activate(id, signal, run))
+        .catch(() => {
+          if (!signal.aborted) return this.projectCrash(id, run, this.reportFailure(id, run, observation));
+        }),
+    );
   }
 
   private verifySurfacePackage(run: ActivePackage): Promise<void> {
@@ -253,6 +304,12 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
       await pending.promise.catch(() => undefined);
     }
     if (this.active.get(id) !== run || run.closing) return;
+    const failure = this.reportFailure(id, run, observation);
+    await this.close(id, 'static_editor_runtime_failed');
+    await this.projectCrash(id, run, failure);
+  }
+
+  private reportFailure(id: string, run: ActivePackage, observation: EditorFailureObservation) {
     const failure = run.failure ?? {
       ...observation,
       pluginInstanceId: id,
@@ -267,7 +324,10 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
         // A diagnostic observer must never prevent authority revocation or durable failure.
       }
     }
-    await this.close(id, 'static_editor_runtime_failed');
+    return failure;
+  }
+
+  private async projectCrash(id: string, run: ActivePackage, failure: EditorRuntimeFailureReport): Promise<void> {
     await this.options.inventory.transaction(async (tx) => {
       const current = await tx.instances.get(id);
       if (
