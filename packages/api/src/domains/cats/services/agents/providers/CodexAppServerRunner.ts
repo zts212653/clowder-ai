@@ -43,7 +43,7 @@ export interface CodexAppServerRecoveryEvent {
   type: 'app_server.recovery';
   reason: 'pre_turn_transport' | 'active_writer_retry' | 'model_capacity';
   attempt: number;
-  /** null means an ownership wait that remains retryable until explicit cancellation. */
+  /** null means the writer wait uses a deadline instead of a retry count. */
   retryBudget: number | null;
   delayMs?: number;
   /** Time since the first ownership conflict in this invocation. */
@@ -71,6 +71,7 @@ export interface CodexAppServerRunnerOptions {
   };
   retryBudget?: number;
   activeWriterRetryDelayMs?: number;
+  activeWriterWaitTimeoutMs?: number;
   modelCapacityRetryDelaysMs?: readonly number[];
   recoveryAnchor?: CodexCapacityRecoveryAnchor;
   startupRecovery?: CodexStartupRecoveryOptions;
@@ -79,6 +80,7 @@ export interface CodexAppServerRunnerOptions {
 const DEFAULT_MODEL_CAPACITY_RETRY_DELAYS_MS = [1_000, 3_000, 8_000, 15_000] as const;
 const DEFAULT_ACTIVE_WRITER_RETRY_DELAY_MS = 250;
 const MAX_ACTIVE_WRITER_RETRY_DELAY_MS = 5_000;
+const DEFAULT_ACTIVE_WRITER_WAIT_MS = 60_000;
 const MAX_RECOVERY_STEP_CHARS = 160;
 const log = createModuleLogger('codex-app-server-runner');
 
@@ -121,7 +123,7 @@ async function waitForRecoveryDelay(delayMs: number, signal: AbortSignal | undef
  * Transport recovery stays bounded and fenced before turn/start. Provider
  * ownership contention is different: an active writer is an internal wait on
  * the same native thread until that writer releases it or the invocation is
- * explicitly cancelled. The one accepted-turn recovery exception is the
+ * explicitly cancelled or the wait expires. The one accepted-turn recovery exception is the
  * provider's exact model-capacity terminal: it may resume the same thread only
  * with exact Clowder AI task coordinates. After tool surface, it additionally
  * requires recorded progress and a fully terminal tool ledger.
@@ -138,6 +140,8 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
   let transportAttempt = 0;
   let activeWriterAttempt = 0;
   let activeWriterWaitStartedAt: number | undefined;
+  let activeWriterWaitSignal: AbortSignal | undefined;
+  let activeWriterTimer: ReturnType<typeof setTimeout> | undefined;
   let capacityAttempt = 0;
   let recoveryAttempt = 0;
   let currentThread = options.runInput.thread;
@@ -153,6 +157,64 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
   const startupSignal = options.runInput.signal
     ? AbortSignal.any([options.runInput.signal, startup.controller.signal])
     : startup.controller.signal;
+
+  const waitForActiveWriter = (threadId: string, error: Error) => {
+    const detectedAt = Date.now();
+    if (!activeWriterWaitSignal) {
+      const deadline = new AbortController();
+      activeWriterWaitStartedAt = detectedAt;
+      activeWriterTimer = setTimeout(
+        () => deadline.abort(new Error('Codex native thread writer wait timed out')),
+        Math.max(1, options.activeWriterWaitTimeoutMs ?? DEFAULT_ACTIVE_WRITER_WAIT_MS),
+      );
+      activeWriterWaitSignal = options.runInput.signal
+        ? AbortSignal.any([options.runInput.signal, deadline.signal])
+        : deadline.signal;
+    }
+    const signal = activeWriterWaitSignal;
+    signal.throwIfAborted();
+    activeWriterAttempt++;
+    const elapsedMs = Math.max(0, detectedAt - (activeWriterWaitStartedAt ?? detectedAt));
+    const retryDelayMs = Math.min(
+      MAX_ACTIVE_WRITER_RETRY_DELAY_MS,
+      activeWriterRetryDelayMs * 2 ** Math.min(activeWriterAttempt - 1, 6),
+    );
+    const detection =
+      error instanceof CodexActiveWriterRecoveryError
+        ? error.detection
+        : {
+            previousNativeThreadId: threadId,
+            detectedAt,
+            diagnostics: buildCodexActiveWriterDiagnostics({
+              threadId,
+              observedAt: detectedAt,
+              localLiveLease: false,
+              threadRead: { outcome: 'failed' },
+            }),
+          };
+    log.warn(
+      {
+        threadIdPrefix: threadId.slice(0, 8),
+        attempt: activeWriterAttempt,
+        elapsedMs,
+        retryDelayMs,
+        classification: detection.diagnostics.classification,
+      },
+      '[codex-app-server] native thread writer remains busy; waiting on the same session',
+    );
+    codexAppServerRecovery.add(1, { status: 'active_writer_retry' });
+    const event: CodexAppServerRecoveryEvent = {
+      type: 'app_server.recovery',
+      reason: 'active_writer_retry',
+      attempt: activeWriterAttempt,
+      retryBudget: null,
+      delayMs: retryDelayMs,
+      elapsedMs,
+      threadId,
+      activeWriter: detection,
+    };
+    return { event, signal, wait: () => waitForRecoveryDelay(retryDelayMs, signal) };
+  };
 
   try {
     for (;;) {
@@ -170,6 +232,7 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
           startupSignal.throwIfAborted();
           yield startup.begin();
         }
+        activeWriterWaitSignal?.throwIfAborted();
         // Protocol cancellation is owned by CodexAppServerClient. Passing the
         // caller signal into the raw carrier would race turn/interrupt with SIGINT.
         const {
@@ -182,7 +245,7 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
             ...transportOptions,
             ...(currentThread.kind === 'resume' ? { sessionId: currentThread.threadId } : {}),
           }),
-          startup.snapshot ? startupSignal : options.runInput.signal,
+          activeWriterWaitSignal ?? (startup.snapshot ? startupSignal : options.runInput.signal),
           (wire) => wire.close(),
         );
         connected = true;
@@ -203,12 +266,20 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
         });
         const runInput: CodexAppServerRunInput = {
           ...options.runInput,
-          ...(!options.runInput.live && neverStarted() && startup.snapshot?.stage !== 'ready'
-            ? { startupCheckSignal: startupSignal }
-            : {}),
+          ...(activeWriterWaitSignal
+            ? { activeWriterWaitSignal, startupCheckSignal: activeWriterWaitSignal }
+            : !options.runInput.live && neverStarted() && startup.snapshot?.stage !== 'ready'
+              ? { startupCheckSignal: startupSignal }
+              : {}),
           thread: currentThread,
           recoveryAttempt,
           activeWriterAttempt,
+          ...(!options.runInput.live && currentThread.kind === 'resume'
+            ? {
+                waitForActiveWriter: (error: CodexActiveWriterRecoveryError) =>
+                  waitForActiveWriter(error.detection.previousNativeThreadId, error),
+              }
+            : {}),
           ...(resumeReplacement ? { resumeReplacement } : { resumeReplacement: undefined }),
           ...(recoveryInstruction ? { recoveryInstruction } : { recoveryInstruction: undefined }),
           ...(imagePaths ? { imagePaths } : { imagePaths: undefined }),
@@ -247,6 +318,8 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
             continue;
           }
           if (isThreadStartedEvent(event)) {
+            clearTimeout(activeWriterTimer);
+            activeWriterWaitSignal = undefined;
             checkpoint.setNativeThreadId(event.thread_id);
             wire.rememberSession?.(event.thread_id);
           }
@@ -268,7 +341,7 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
         return;
       } catch (error) {
         const failedAt = lifecycle as CodexAppServerLifecycleSnapshot | null;
-        if (startup.checking && neverStarted() && !options.runInput.live) {
+        if (startup.checking && neverStarted() && !options.runInput.live && !activeWriterWaitSignal?.aborted) {
           const cancelled = options.runInput.signal?.aborted === true;
           const retry = !cancelled ? startup.retry(error, reconnecting && !connected) : null;
           if (retry) {
@@ -325,54 +398,16 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
           // waiting is internal recovery for ordinary member execution only.
           !options.runInput.live &&
           activeWriterThreadId &&
+          (activeWriterAttempt === 0 || !connected) &&
+          error instanceof Error &&
           isActiveWriterError(error) &&
           !capacityTerminalObserved &&
           canRetryBeforeTurn(failedAt, options.runInput.signal)
         ) {
-          activeWriterAttempt++;
           recoveryAttempt++;
-          const detectedAt = Date.now();
-          activeWriterWaitStartedAt ??= detectedAt;
-          const elapsedMs = Math.max(0, detectedAt - activeWriterWaitStartedAt);
-          const retryDelayMs = Math.min(
-            MAX_ACTIVE_WRITER_RETRY_DELAY_MS,
-            activeWriterRetryDelayMs * 2 ** Math.min(activeWriterAttempt - 1, 6),
-          );
-          const detection =
-            error instanceof CodexActiveWriterRecoveryError
-              ? error.detection
-              : {
-                  previousNativeThreadId: activeWriterThreadId,
-                  detectedAt,
-                  diagnostics: buildCodexActiveWriterDiagnostics({
-                    threadId: activeWriterThreadId,
-                    observedAt: detectedAt,
-                    localLiveLease: false,
-                    threadRead: { outcome: 'failed' },
-                  }),
-                };
-          log.warn(
-            {
-              threadIdPrefix: activeWriterThreadId.slice(0, 8),
-              attempt: activeWriterAttempt,
-              elapsedMs,
-              retryDelayMs,
-              classification: detection.diagnostics.classification,
-            },
-            '[codex-app-server] native thread writer remains busy; waiting on the same session',
-          );
-          codexAppServerRecovery.add(1, { status: 'active_writer_retry' });
-          yield {
-            type: 'app_server.recovery',
-            reason: 'active_writer_retry',
-            attempt: activeWriterAttempt,
-            retryBudget: null,
-            delayMs: retryDelayMs,
-            elapsedMs,
-            threadId: activeWriterThreadId,
-            activeWriter: detection,
-          } satisfies CodexAppServerRecoveryEvent;
-          await waitForRecoveryDelay(retryDelayMs, options.runInput.signal);
+          const wait = waitForActiveWriter(activeWriterThreadId, error);
+          yield wait.event;
+          await wait.wait();
           continue;
         }
 
@@ -404,6 +439,7 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
 
         if (
           !capacityTerminalObserved &&
+          activeWriterAttempt === 0 &&
           !isActiveWriterError(error) &&
           !(error instanceof CodexAppServerExactResumeRequiredError) &&
           !(error instanceof CodexAppServerCarrierReplacementRequiredError) &&
@@ -455,6 +491,7 @@ export async function* runCodexAppServerWithRecovery(options: CodexAppServerRunn
       }
     }
   } finally {
+    clearTimeout(activeWriterTimer);
     startup.dispose();
   }
 }
