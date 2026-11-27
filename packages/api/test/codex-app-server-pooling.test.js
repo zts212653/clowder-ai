@@ -119,9 +119,10 @@ class PoolWire {
 }
 
 class ActiveWriterWire extends PoolWire {
-  constructor(threadId, reusedSessionHost = false) {
+  constructor(threadId, reusedSessionHost = false, refusals = Infinity) {
     super(threadId, reusedSessionHost);
     this.previousThreadId = threadId;
+    this.refusals = refusals;
   }
 
   async write(message) {
@@ -134,7 +135,7 @@ class ActiveWriterWire extends PoolWire {
       });
       return;
     }
-    if (message.method === 'thread/resume') {
+    if (message.method === 'thread/resume' && this.refusals-- > 0) {
       this.writes.push(message);
       this.inbox.push({
         id: message.id,
@@ -689,9 +690,8 @@ test('CodexAgentService hides a recovered model-capacity failure from the Clowde
 
 test('CodexAgentService waits out active-writer ownership without a public failure or replacement session', async () => {
   const first = new ActiveWriterWire('native-old', true);
-  const second = new ActiveWriterWire('native-old');
-  const third = new PoolWire('native-old');
-  const wires = [first, second, third];
+  const second = new ActiveWriterWire('native-old', false, 1);
+  const wires = [first, second];
   let factoryCalls = 0;
   const service = new CodexAgentService({
     carrierMode: 'app_server',
@@ -708,7 +708,8 @@ test('CodexAgentService waits out active-writer ownership without a public failu
     }),
   );
 
-  assert.equal(factoryCalls, 3, 'the same native session remains pending until its writer releases');
+  assert.equal(factoryCalls, 2, 'only the first stale warm carrier is replaced');
+  assert.equal(second.writes.filter((message) => message.method === 'thread/resume').length, 2);
   assert.equal(
     output.filter((message) => message.type === 'session_init' && message.sessionReplacement).length,
     0,
