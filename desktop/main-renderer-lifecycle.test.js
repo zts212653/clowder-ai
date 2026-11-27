@@ -5,10 +5,9 @@ const http = require('node:http');
 const path = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
-const appLifecycle = require('./app-lifecycle');
 const { createDesktopTrayResult } = require('./desktop-update-menu');
 const { showVisibleRenderer } = require('./visible-renderer');
-const { createWindowRecoveryController } = require('./window-recovery');
+const { createWindowRecoveryController, installMainWindowLifecycle } = require('./window-recovery');
 
 function mainWindowFixture({
   assertServices = () => {},
@@ -20,6 +19,9 @@ function mainWindowFixture({
   loadEntryObserver = () => {
     throw new Error('unexpected QA observer load');
   },
+  ready = false,
+  isQuitting = false,
+  platform = 'win32',
 } = {}) {
   const source = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const start = source.indexOf('function getPresentableMainWindow()');
@@ -33,6 +35,7 @@ function mainWindowFixture({
   let debuggerAttached = false;
   webContents.id = 1;
   webContents.getURL = () => currentUrl;
+  webContents.isDestroyed = () => false;
   webContents.debugger = {
     attach: () => {
       debuggerAttached = true;
@@ -61,6 +64,7 @@ function mainWindowFixture({
     },
   };
   const events = [];
+  const recoveries = [];
   let invalidations = 0;
   let window;
   const startupTimeline = { runPhase: (_name, action) => action(), mark() {} };
@@ -119,7 +123,7 @@ function mainWindowFixture({
     installRendererNavigation() {},
     shell: {},
     dbg() {},
-    appLifecycle,
+    installMainWindowLifecycle: (options) => installMainWindowLifecycle({ ...options, platform }),
     lifecycle: (name, details) => events.push({ name, details }),
     updatePrompt: {
       markRendererUnavailable: () => invalidations++,
@@ -137,9 +141,17 @@ function mainWindowFixture({
     mainWindow: null,
     mainWindowPresentable: false,
     splashWindow: null,
+    getWindowRecoveryState: () => ({
+      phase: ready ? 'ready' : 'starting',
+      isQuitting,
+      mainWindow: vm.runInContext('getPresentableMainWindow()', context),
+    }),
+    reloadInterface: (window, options) => recoveries.push({ window, options }),
+    reopenMainWindow: () => {},
   });
   return {
     events,
+    recoveries,
     webContents,
     startupTimeline,
     start: () => vm.runInContext(`${source.slice(start, end)}\ncreateMainWindow();`, context),
@@ -221,6 +233,36 @@ test('the actual main window invalidates update readiness when its renderer exit
   assert.deepEqual(events, [{ name: 'renderer-process-gone', details }]);
   webContents.emit('did-navigate');
   assert.equal(invalidations(), 2);
+});
+
+test('a renderer exit after Windows startup offers recovery for the existing main window', async () => {
+  const { start, recoveries, webContents, publishedWindow, signalFirstFrame } = mainWindowFixture({
+    ready: true,
+    useVisibleRenderer: true,
+  });
+  const startup = start();
+  await new Promise(setImmediate);
+  signalFirstFrame();
+  await startup;
+  webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -36861 });
+  assert.equal(recoveries.length, 1);
+  assert.equal(recoveries[0].window, publishedWindow());
+  assert.equal(recoveries[0].options.rendererExited, true);
+});
+
+test('a renderer exit while starting, quitting, or on another platform does not open Windows recovery', async () => {
+  for (const state of [{ ready: false }, { ready: true, isQuitting: true }, { ready: true, platform: 'darwin' }]) {
+    const { start, recoveries, webContents, signalFirstFrame } = mainWindowFixture({
+      ...state,
+      useVisibleRenderer: true,
+    });
+    const startup = start();
+    await new Promise(setImmediate);
+    signalFirstFrame();
+    await startup;
+    webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 7 });
+    assert.equal(recoveries.length, 0);
+  }
 });
 
 test('the actual main window records a fatal React render from its main frame', async () => {

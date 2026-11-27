@@ -22,8 +22,7 @@ const { DESKTOP_APP_ID } = require('./app-identity');
 const { createDesktopUpdateRuntime } = require('./desktop-update-runtime');
 const { ensureValidMacInstallLocation } = require('./mac-install-location');
 const { createInterfaceReloadHandler } = require('./interface-reload');
-const { createWindowRecoveryController } = require('./window-recovery');
-const { decideWindowClose } = require('./window-close-policy');
+const { createWindowRecoveryController, installMainWindowLifecycle } = require('./window-recovery');
 const { createLifecycleLogger } = require('./lifecycle-diagnostics');
 const appLifecycle = require('./app-lifecycle');
 const {
@@ -74,6 +73,7 @@ let isQuitting = false;
 let quitSource = null;
 let startupPhase = 'booting';
 const startupController = new AbortController();
+const reloadInterface = createInterfaceReloadHandler({ dialog, MessageChannelMain: electron.MessageChannelMain });
 const checkForUpdatesManually = createManualUpdateHandler({
   getUpdatePrompt: () => updatePrompt,
   getUpdater: () => updater,
@@ -131,29 +131,14 @@ async function createMainWindow() {
     dbg,
   });
   mainWindow.webContents.on('did-navigate', () => updatePrompt?.markRendererUnavailable());
-  appLifecycle.installRendererProcessDiagnostics({
-    webContents: mainWindow.webContents,
+  installMainWindowLifecycle({
+    window: mainWindow,
     lifecycle,
-    onUnavailable: () => updatePrompt?.markRendererUnavailable(),
+    getState: getWindowRecoveryState,
+    onRendererUnavailable: () => updatePrompt?.markRendererUnavailable(),
+    onRendererExited: (window) =>
+      void reloadInterface(window, { rendererExited: true, reopenWindow: reopenMainWindow }),
   });
-  mainWindow.on('close', (e) => {
-    const decision = decideWindowClose({
-      platform: process.platform,
-      isQuitting,
-      trayAvailable: Boolean(tray),
-    });
-    lifecycle('window-close-requested', { ...decision, trayAvailable: Boolean(tray), isQuitting });
-    if (decision.action !== 'allow') {
-      e.preventDefault();
-      if (decision.action === 'hide') {
-        mainWindow.hide();
-        lifecycle('window-close-hidden', { reason: decision.reason });
-      } else {
-        lifecycle('window-close-kept-visible', { reason: decision.reason });
-      }
-    }
-  });
-
   mainWindow.on('closed', () => {
     mainWindow = null;
     mainWindowPresentable = false;
@@ -233,8 +218,15 @@ const handleStartupFailure = createStartupFailureHandler({
   quitApp,
 });
 
+const getWindowRecoveryState = () => ({
+  ...getLifecycleState(),
+  phase: startupPhase,
+  mainWindow: getPresentableMainWindow(),
+  splashWindow,
+  services,
+});
 const windowRecovery = createWindowRecoveryController({
-  getState: () => ({ phase: startupPhase, mainWindow: getPresentableMainWindow(), splashWindow, services, isQuitting }),
+  getState: getWindowRecoveryState,
   createMainWindow,
   quitArg: QUIT_FOR_UPDATE_ARG,
   isShutdownRequest: isInstallationShutdownRequest,
@@ -246,6 +238,13 @@ const windowRecovery = createWindowRecoveryController({
   dbg,
   onRecoveryError: (error) => void handleStartupFailure(error),
 });
+function reopenMainWindow() {
+  return windowRecovery.recreateMainWindowIfReady().catch((error) => {
+    lifecycle('renderer-recovery-failed', { message: safeErrorMessage(error) });
+    if (mainWindow && !mainWindowPresentable && !mainWindow.isDestroyed()) mainWindow.destroy();
+    return false;
+  });
+}
 app.on('second-instance', (_event, commandLine, _workingDirectory, identity) =>
   windowRecovery.handleSecondInstance(commandLine, identity),
 );
@@ -278,7 +277,8 @@ app.on('ready', async () => {
     electron,
     getMainWindow: getPresentableMainWindow,
     onManualUpdate: checkForUpdatesManually,
-    onReloadInterface: createInterfaceReloadHandler({ dialog, MessageChannelMain: electron.MessageChannelMain }),
+    onReloadInterface: (window) =>
+      reloadInterface(window, { reopenWindow: startupPhase === 'ready' && !isQuitting ? reopenMainWindow : undefined }),
     desktopLogRetention: ServiceManager.desktopLogRetention,
     onQuit: () => requestQuit('tray'),
     showAbout,
