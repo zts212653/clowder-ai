@@ -2339,20 +2339,34 @@ function ChatBinding({
   );
   if (startupFailureId) {
     return (
-      <main className="fixed inset-0 z-50 grid place-items-center overflow-auto bg-cafe-surface p-6 text-cafe-black">
-        <section role="alert" aria-labelledby="pdl-startup-heading" className="w-full max-w-sm space-y-4">
-          <h1 id="pdl-startup-heading" className="text-xl font-semibold">
+      <main
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 50,
+          display: 'grid',
+          alignItems: 'center',
+          overflow: 'auto',
+          padding: 24,
+          background: 'Canvas',
+          color: 'CanvasText',
+          colorScheme: 'light dark',
+          fontFamily: 'system-ui, sans-serif',
+        }}
+      >
+        <section role="alert" aria-labelledby="pdl-startup-heading" style={{ width: '100%', maxWidth: 400, margin: '0 auto' }}>
+          <h1 id="pdl-startup-heading" style={{ fontSize: 22, margin: '0 0 12px' }}>
             会话界面加载失败
           </h1>
-          <p className="text-sm text-cafe-secondary">重新加载后将回到当前页面。</p>
+          <p style={{ fontSize: 15 }}>重新加载后将回到当前页面。</p>
           <button
             type="button"
-            className="rounded-lg bg-cafe-accent px-4 py-2 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cafe-accent"
+            style={{ padding: '8px 12px', font: 'inherit' }}
             onClick={() => window.location.reload()}
           >
             重新加载界面
           </button>
-          <p className="break-all font-mono text-xs text-cafe-muted">错误编号 {startupFailureId}</p>
+          <p style={{ fontFamily: 'monospace', fontSize: 12, overflowWrap: 'anywhere' }}>错误编号 {startupFailureId}</p>
         </section>
       </main>
     );
