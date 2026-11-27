@@ -1,5 +1,6 @@
 import type { GlobalArtifactDTO } from '@cat-cafe/shared';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
+import { workspaceDeliveryLinks } from '../../../../workspace/workspace-link-artifacts.js';
 import type { BoundedOwnerMessagePage, IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
 import { getTimelineOrderTime, isThreadMessageVisibleToViewer } from '../../stores/visibility.js';
 import { projectRecentMessageArtifactPage } from './thread-artifacts-aggregator.js';
@@ -11,7 +12,9 @@ const PROJECT_THREAD_LIMIT = 32;
 
 /** Invalidate on material publications, not streamed prose or thinking. Admission stays in the original projector. */
 export function hasRecentWorkPublication(message: StoredMessage): boolean {
-  return projectRecentMessageArtifactPage(message, 1).artifacts.length > 0;
+  return (
+    projectRecentMessageArtifactPage(message, 1).artifacts.length > 0 || workspaceDeliveryLinks(message).length > 0
+  );
 }
 
 export interface RecentGlobalWorkScanResult {

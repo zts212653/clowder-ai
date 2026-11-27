@@ -154,14 +154,22 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     ];
     await Promise.all(files.map(([name, body]) => writeFile(join(root, name), body)));
     const href = (name) => join(root, name).replaceAll('\\', '/');
+    const workspaceUrl = (route, name) =>
+      `/api/workspace/file/${route}?${new URLSearchParams({ worktreeId: 'work-delivery', path: name })}`;
     const delivery = {
       id: 'historical-delivery',
       catId: 'codex',
       timestamp: 2,
       content: [
-        ...files.map(([name]) => `[${name}](<${href(name)}>)`),
+        `[report.pdf](<${href('report.pdf')}>)`,
+        `[same report](${workspaceUrl('download', 'report.pdf')})`,
+        `[chart.png](${workspaceUrl('raw', 'chart.png')})`,
+        `[demo.html](${workspaceUrl('download', 'demo.html')})`,
         `[source citation](<${href('report.pdf')}:7>)`,
-        `[missing](<${href('missing.pdf')}>)`,
+        `[missing](${workspaceUrl('download', 'missing.pdf')})`,
+        `[duplicate locator](${workspaceUrl('raw', 'chart.png')}&path=other.png)`,
+        `[external](https://elsewhere.invalid${workspaceUrl('raw', 'chart.png')})`,
+        `[outside workspace](${workspaceUrl('download', '../private.pdf')})`,
       ].join('\n\n'),
     };
     app = await makeApp({
