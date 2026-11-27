@@ -218,6 +218,37 @@ it('owner sweep keeps a slow Codex queue preparation so the reply can complete',
   assert.equal((await h.turnExecutionStore.get('settlement-child')).status, 'succeeded');
 });
 
+it('exposes the claimed row as processing without offering append', async (t) => {
+  const h = await settlingQueue(t, { pauseBeforeChild: true });
+  const response = await h.app.inject({
+    method: 'GET',
+    url: '/api/threads/' + h.threadId + '/queue',
+    headers: { 'x-cat-cafe-user': h.userId },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().queue[0].status, 'processing');
+  assert.equal(response.json().queue[0].lifecycleActions?.append, undefined);
+  await assertSuccessfulSettlement(h);
+});
+
+it('does not publish or retire the source when a reclaimed producer reaches admission late', async (t) => {
+  const h = await settlingQueue(t, { pauseBeforeChild: true });
+  const entry = h.queue.list(h.threadId, h.userId)[0];
+  await h.invocationRecordStore.update(h.parentId, { status: 'failed', error: 'zombie_record_detected' });
+  h.processor.releaseExactTerminalExecutionOwner(h.threadId, [h.catId], h.parentId);
+
+  h.resumeProducer();
+  await until(() => h.log.error.mock.callCount() > 0);
+  const source = await h.messageStore.getById(entry.payload.messageId);
+  assert.equal(source.deliveryStatus, 'queued');
+  assert.deepEqual(source.lifecycle.dispatchRefs, []);
+  assert.ok(h.queue.list(h.threadId, h.userId).some((row) => row.id === entry.id));
+  assert.equal(
+    h.messageStore.getRecent(10, h.userId).some((row) => row.lifecycle?.kind === 'response'),
+    false,
+  );
+});
+
 it('owner sweep recovers an orphan without interrupting a successful Queue settlement in the same cat slot', async (t) => {
   const h = await settlingQueue(t);
   const { invocationId: orphanId } = await h.invocationRecordStore.create({
