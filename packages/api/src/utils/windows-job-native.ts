@@ -205,28 +205,31 @@ try {
  * The restart-time query. It reports what it observed plus its own session; the TS side alone
  * decides the verdict. Only `absent` with ERROR_FILE_NOT_FOUND (2) can ever become a stop.
  */
-export function jobQueryScript(jobName: string): string {
-  return `$ErrorActionPreference = 'Stop'\n${JOB_INTEROP}\n$JobName = ${psLiteral(jobName)}\n${String.raw`
+export function jobQueryScript(jobNames: readonly string[]): string {
+  const list = jobNames.map(psLiteral).join(',');
+  return `$ErrorActionPreference = 'Stop'\n${JOB_INTEROP}\n$JobNames = @(${list})\n${String.raw`
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
-$jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $JobName)
-if ($jobHandle -eq [IntPtr]::Zero) {
-  # $Error is a read-only automatic variable; use a task-specific name.
-  $jobNativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-  $state = if ($jobNativeError -eq 2) { 'absent' } else { 'unknown' }
-  Write-Output ('{"state":"' + $state + '","nativeError":' + $jobNativeError + ',"sessionId":' + $sessionId + '}')
-  exit 0
-}
-try {
-  $active = 0
-  $queryError = [ClowderJobInterop]::ActiveProcesses($jobHandle, [ref]$active)
-  if ($queryError -ne 0) {
-    Write-Output ('{"state":"unknown","nativeError":' + $queryError + ',"sessionId":' + $sessionId + '}')
-    exit 0
+$jobs = foreach ($JobName in $JobNames) {
+  $jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $JobName)
+  if ($jobHandle -eq [IntPtr]::Zero) {
+    $jobNativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    $state = if ($jobNativeError -eq 2) { 'absent' } else { 'unknown' }
+    @{ jobName = $JobName; sessionId = $sessionId; state = $state; nativeError = $jobNativeError }
+    continue
   }
-  Write-Output ('{"state":"present","activeProcesses":' + $active + ',"sessionId":' + $sessionId + '}')
-} finally {
-  [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  try {
+    $active = 0
+    $queryError = [ClowderJobInterop]::ActiveProcesses($jobHandle, [ref]$active)
+    if ($queryError -ne 0) {
+      @{ jobName = $JobName; sessionId = $sessionId; state = 'unknown'; nativeError = $queryError }
+      continue
+    }
+    @{ jobName = $JobName; sessionId = $sessionId; state = 'present'; activeProcesses = $active }
+  } finally {
+    [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  }
 }
+$jobs | ConvertTo-Json -Compress
 `}`;
 }
 
