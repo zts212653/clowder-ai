@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { collectRecentGlobalWorkCandidates } = await import(
+const { collectRecentGlobalWorkCandidates, hasRecentWorkPublication } = await import(
   '../dist/domains/cats/services/agents/routing/recent-global-work-reader.js'
 );
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+
+test('an authored workspace delivery invalidates recent works without treating quoted links as publications', () => {
+  const url = '/api/workspace/file/raw?worktreeId=project&path=artifacts%2Fchart.png';
+  const link = `[chart](${url})`;
+  const message = { catId: 'codex-sol', content: link };
+  assert.equal(hasRecentWorkPublication(message), true);
+  assert.equal(hasRecentWorkPublication({ ...message, content: `> ${link}` }), false);
+  assert.equal(hasRecentWorkPublication({ ...message, content: `\`${link}\`` }), false);
+  assert.equal(hasRecentWorkPublication({ ...message, catId: null }), false);
+  assert.equal(hasRecentWorkPublication({ ...message, content: `[chart](https://elsewhere.invalid${url})` }), false);
+});
 
 test('artifact ceiling bounds a huge gallery and makes an exhausted message scan honestly incomplete', async () => {
   const store = new MessageStore();

@@ -1,51 +1,94 @@
+import { constants } from 'node:fs';
+import { access, realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { markdownInlineFileLinks, projectFileContent, type ThreadArtifactDTO } from '@cat-cafe/shared';
+import {
+  markdownInlineFileLinks,
+  projectFileContent,
+  type ThreadArtifactDTO,
+  type WorkspaceContentLocator,
+  workspaceContentLocatorFromFileUrl,
+} from '@cat-cafe/shared';
 import { isAbsoluteFilesystemPath } from '@cat-cafe/shared/utils';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
-import { resolveWorkspaceAbsolutePath, type WorkspaceAbsolutePathTarget } from './workspace-path-resolution.js';
-import { listWorkspaceRootEntries, WorkspaceSecurityError } from './workspace-security.js';
+import { resolveLocalFile } from './local-file-source.js';
+import { resolveWorkspaceAbsolutePath } from './workspace-path-resolution.js';
+import { getWorktreeRoot, listWorkspaceRootEntries, WorkspaceSecurityError } from './workspace-security.js';
+
+/** The notification and the catalogue share syntax admission. Only the catalogue resolves local files. */
+export function workspaceDeliveryLinks(message: Pick<StoredMessage, 'catId' | 'content'>) {
+  if (!message.catId) return [];
+  return markdownInlineFileLinks(message.content ?? '').flatMap<string | WorkspaceContentLocator>((href) => {
+    if (href.includes('#')) return [];
+    const lineReference = /:\d+(?::\d+)?$/;
+    try {
+      if (href.startsWith('/api/workspace/file/')) {
+        const locator = workspaceContentLocatorFromFileUrl(new URL(href, 'http://localhost'));
+        return locator && !isAbsoluteFilesystemPath(locator.path) && !lineReference.test(locator.path) ? [locator] : [];
+      }
+      if (href.includes('?') || lineReference.test(href)) return [];
+      const path = /^file:\/\//i.test(href) ? fileURLToPath(href) : decodeURIComponent(href);
+      return isAbsoluteFilesystemPath(path) && !/^[\\/]{2}/.test(path) ? [path] : [];
+    } catch {
+      return [];
+    }
+  });
+}
 
 /** Project a chat delivery without copying bytes or claiming a version of a mutable workspace file. */
 export function createWorkspaceLinkArtifactReader(userId: string) {
   let roots: ReturnType<typeof listWorkspaceRootEntries> | undefined;
-  const targets = new Map<string, Promise<WorkspaceAbsolutePathTarget | undefined>>();
+  const rootsById = new Map<string, Promise<string>>();
+  const resolve = async (candidate: string | WorkspaceContentLocator) => {
+    let locator: WorkspaceContentLocator;
+    if (typeof candidate === 'string') {
+      roots ??= listWorkspaceRootEntries();
+      const target = await resolveWorkspaceAbsolutePath(candidate, undefined, await roots);
+      if (target.kind !== 'file') return;
+      locator = target;
+    } else {
+      locator = candidate;
+    }
+    let root = rootsById.get(locator.worktreeId);
+    if (!root) {
+      root = getWorktreeRoot(locator.worktreeId);
+      rootsById.set(locator.worktreeId, root);
+    }
+    const file = await resolveLocalFile(await root, locator.path);
+    if ('local' in file || file.mime === 'inode/directory') return;
+    const [, physicalPath] = await Promise.all([access(file.path, constants.R_OK), realpath(file.path)]);
+    return { locator, mime: file.mime, physicalPath };
+  };
+  const targets = new Map<string, ReturnType<typeof resolve>>();
 
   return async (message: StoredMessage): Promise<ThreadArtifactDTO[]> => {
-    if (!message.catId || message.userId !== userId) return [];
-    const paths = new Set<string>();
-    for (const href of markdownInlineFileLinks(message.content ?? '')) {
-      if (href.includes('#') || href.includes('?') || /:\d+(?::\d+)?$/.test(href)) continue;
-      try {
-        const candidate = /^file:\/\//i.test(href) ? fileURLToPath(href) : decodeURIComponent(href);
-        if (isAbsoluteFilesystemPath(candidate) && !/^[\\/]{2}/.test(candidate)) paths.add(candidate);
-      } catch {
-        // A malformed link is not a workspace publication.
-      }
-    }
+    if (message.userId !== userId) return [];
 
     const observed = await Promise.all(
-      [...paths].map((path) => {
-        let target = targets.get(path);
+      workspaceDeliveryLinks(message).map((candidate) => {
+        const key = typeof candidate === 'string' ? candidate : JSON.stringify([candidate.worktreeId, candidate.path]);
+        let target = targets.get(key);
         if (!target) {
-          roots ??= listWorkspaceRootEntries();
-          target = roots.then((entries) =>
-            resolveWorkspaceAbsolutePath(path, undefined, entries).catch((error: unknown) => {
-              if (!(error instanceof WorkspaceSecurityError)) throw error;
-              return undefined;
-            }),
-          );
-          targets.set(path, target);
+          target = resolve(candidate).catch((error: unknown) => {
+            if (error instanceof WorkspaceSecurityError) return undefined;
+            const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+            if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES' || code === 'EPERM') return undefined;
+            throw error;
+          });
+          targets.set(key, target);
         }
         return target;
       }),
     );
+    const emitted = new Set<string>();
     return observed.flatMap((target) => {
-      if (!target || target.kind !== 'file') return [];
-      const name = basename(target.path);
-      const { mime, kind } = projectFileContent({ name });
+      if (!target || emitted.has(target.physicalPath)) return [];
+      emitted.add(target.physicalPath);
+      const { worktreeId, path } = target.locator;
+      const name = basename(path);
+      const { mime, kind } = projectFileContent({ name, mime: target.mime });
       const route = kind === 'image' || kind === 'video' || kind === 'audio' ? 'raw' : 'download';
-      const url = `/api/workspace/file/${route}?${new URLSearchParams({ worktreeId: target.worktreeId, path: target.path })}`;
+      const url = `/api/workspace/file/${route}?${new URLSearchParams({ worktreeId, path })}`;
       return [
         {
           type: kind === 'image' || kind === 'video' ? kind : 'file',
