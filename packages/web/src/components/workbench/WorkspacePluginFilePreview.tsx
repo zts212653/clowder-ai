@@ -64,12 +64,16 @@ export function WorkspacePluginFilePreview({
   const { worktreeId, path } = target;
   useEffect(() => {
     const controller = new AbortController();
-    void apiFetch('/api/workspace/content-preview', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ worktreeId, path }),
-      signal: controller.signal,
-    })
+    void apiFetch(
+      '/api/workspace/content-preview',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ worktreeId, path }),
+        signal: controller.signal,
+      },
+      { mutationTimeoutMs: 120_000 },
+    )
       .then(async (response) => {
         if (controller.signal.aborted) return;
         if (response.status === 204 || response.status === 413) {

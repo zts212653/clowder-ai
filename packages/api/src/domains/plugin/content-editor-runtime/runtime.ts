@@ -114,7 +114,9 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
     return this.resolveProvider(id, providerId, 'content-editor-provider');
   }
 
-  resolvePreview(id: string, providerId: string) {
+  async resolvePreview(id: string, providerId: string) {
+    // Keep an open request pending while its installed provider finishes startup verification.
+    await this.starting.get(id)?.promise.catch(() => undefined);
     return this.resolveProvider(id, providerId, 'content-preview-provider');
   }
 
