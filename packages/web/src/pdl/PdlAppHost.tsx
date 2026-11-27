@@ -104,6 +104,7 @@ import { initSidebarWidth, useSidebarStore } from '@/stores/sidebarStore';
 import { useToastStore } from '@/stores/toastStore';
 import { API_URL, apiFetch } from '@/utils/api-client';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
+import { createBrowserUuid } from '@/utils/browser-uuid';
 import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
 import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
@@ -984,6 +985,7 @@ function ChatBinding({
     [speech.state, speech.activeMessageId],
   );
   const [engineMounted, setEngineMounted] = useState(false);
+  const [startupFailureId, setStartupFailureId] = useState<string | null>(null);
   useBrakeBindings(engineMounted);
   useConsoleCommandBindings(engineMounted);
   useEffect(() => {
@@ -2331,12 +2333,19 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
-    void mountChat(port.current).then(() => {
-      if (active) {
+    void mountChat(port.current)
+      .then(() => {
+        if (!active) return;
         window.clowderChat.update(port.current);
         setEngineMounted(true);
-      }
-    });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const id = 'PDL-' + createBrowserUuid();
+        const details = error instanceof Error ? (error.stack ?? error.message) : String(error);
+        console.error(`[clowder:renderer-fatal] ${id} ${details}`);
+        setStartupFailureId(id);
+      });
     return () => {
       active = false;
     };
@@ -2378,6 +2387,41 @@ function ChatBinding({
     },
     [publishData],
   );
+  if (startupFailureId) {
+    return (
+      <main
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 50,
+          display: 'grid',
+          alignItems: 'center',
+          overflow: 'auto',
+          padding: 24,
+          background: 'Canvas',
+          color: 'CanvasText',
+          colorScheme: 'light dark',
+          fontFamily: 'system-ui, sans-serif',
+        }}
+      >
+        <section role="alert" aria-labelledby="pdl-startup-heading" style={{ width: '100%', maxWidth: 400, margin: '0 auto' }}>
+          <h1 id="pdl-startup-heading" style={{ fontSize: 22, margin: '0 0 12px' }}>
+            会话界面加载失败
+          </h1>
+          <p style={{ fontSize: 15 }}>重新加载后将回到当前页面。</p>
+          <button
+            type="button"
+            style={{ padding: '8px 12px', font: 'inherit' }}
+            onClick={() => window.location.reload()}
+          >
+            重新加载界面
+          </button>
+          <p style={{ fontFamily: 'monospace', fontSize: 12, overflowWrap: 'anywhere' }}>错误编号 {startupFailureId}</p>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <>
       <ComposerInputBinding
