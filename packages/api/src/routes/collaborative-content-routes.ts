@@ -13,7 +13,7 @@ import {
   type EditorSurfaceLocatorPort,
   surfaceAdmissionMatchesSession,
 } from '../domains/collaborative-content/editor-surface-admission.js';
-import { ContentOwnerNotFoundError } from '../domains/video-studio/content-owner/service.js';
+import { ContentOwnerConflictError, ContentOwnerNotFoundError } from '../domains/video-studio/content-owner/service.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 const EDITOR_BRIDGE_JSON_ENVELOPE_BYTES = 16 * 1024;
@@ -184,7 +184,15 @@ function registerEditorSessionRoutes(
     if (userId !== ownerUserId) return reply.status(403).send({ error: { code: 'content_access_denied' } });
     const params = z.object({ sessionRef: sessionRefSchema }).strict().safeParse(request.params);
     const body = z
-      .object({})
+      .object({
+        recovery: z
+          .object({
+            expectedOwnerRevision: z.number().int().safe().nonnegative(),
+            previousSessionToken: sessionTokenSchema,
+          })
+          .strict()
+          .optional(),
+      })
       .strict()
       .safeParse(request.body ?? {});
     if (!params.success || !body.success) {
@@ -192,14 +200,14 @@ function registerEditorSessionRoutes(
     }
     const principal = { kind: 'human' as const, subjectId: userId };
     try {
-      const candidate = await sessions.prepareResume({ sessionRef: params.data.sessionRef, principal });
+      const resumeInput = { sessionRef: params.data.sessionRef, principal, ...body.data };
+      const candidate = await sessions.prepareResume(resumeInput);
       const surface = await surfaces.resolve(candidate);
       if (!surface || !surfaceAdmissionMatchesSession(surface, candidate)) {
         return reply.status(409).send({ error: { code: 'editor_surface_unavailable' } });
       }
       const active = await sessions.resume({
-        sessionRef: params.data.sessionRef,
-        principal,
+        ...resumeInput,
         surfaceIntegrity: surface.surfaceIntegrity,
       });
       return reply.send({
@@ -284,6 +292,12 @@ function sendBridgeError(reply: FastifyReply, error: unknown): unknown {
     return reply.status(error.code === 'SESSION_NOT_FOUND' ? 404 : 409).send({
       ok: false,
       error: { code: error.code.toLowerCase(), message: 'Editor session unavailable' },
+    });
+  }
+  if (error instanceof ContentOwnerConflictError) {
+    return reply.status(409).send({
+      ok: false,
+      error: { code: 'owner_revision_conflict', message: 'Owner revision changed' },
     });
   }
   if (error instanceof ContentOwnerNotFoundError) {
