@@ -167,6 +167,17 @@ test('the actual main window invalidates update readiness when its renderer exit
   assert.equal(invalidations(), 2);
 });
 
+test('the actual main window records a fatal React render from its main frame', async () => {
+  const { start, webContents, events } = mainWindowFixture();
+  await start();
+  webContents.mainFrame = {};
+  const message = '[clowder:renderer-fatal] TypeError: broken view\n    at render';
+  webContents.emit('console-message', { frame: {}, level: 'error', message });
+  webContents.emit('console-message', { frame: webContents.mainFrame, level: 'error', message: 'ordinary error' });
+  webContents.emit('console-message', { frame: webContents.mainFrame, level: 'error', message });
+  assert.deepEqual(events, [{ name: 'renderer-fatal', details: { error: 'TypeError: broken view\n    at render' } }]);
+});
+
 test('second launch and tray cannot show the pending renderer', async () => {
   const { start, events, signalFirstFrame, publishedWindow } = mainWindowFixture({ useVisibleRenderer: true });
   let phase = 'starting';
