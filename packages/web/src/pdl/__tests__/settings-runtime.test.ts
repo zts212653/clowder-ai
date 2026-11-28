@@ -35,7 +35,7 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
-  readPluginManifest = () => ({ fragments: {} }),
+  readPluginManifest: () => { fragments: object } | Promise<{ fragments: object }> = () => ({ fragments: {} }),
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -435,6 +435,58 @@ it.each([
     expect(attempts).toBe(test.reads);
     expect(w.eval('START_BOOT')).toBe(true);
     expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(test.registered);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('retries the plugin page once per click and restores retry after a failed read', async () => {
+  const plugin = {
+    pluginId: 'startup.plugin',
+    displayName: 'Startup owner',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'enabled',
+    live: 'running',
+    config: 'ready',
+    actions: {},
+  };
+  const fragments = { [plugin.pluginId]: { id: 'startup-plugin' } };
+  const cause = Object.assign(new Error('manifest read timed out'), { name: 'TimeoutError' });
+  const timeout = Object.assign(new Error(cause.message, { cause }), { name: 'PdlReadError' });
+  let attempts = 0;
+  const pending = Promise.withResolvers<{ fragments: object }>();
+  const { dom, w, errors } = await boot([plugin], undefined, () => {
+    attempts++;
+    if (attempts < 3) throw timeout;
+    if (attempts === 3) return pending.promise;
+    return { fragments };
+  });
+  try {
+    w.eval("go('ext')");
+    const retry = () => w.document.querySelector('[data-view="page.ext"] button[data-act="pluginsReadRetry"]');
+    expect(attempts).toBe(2);
+    expect(w.eval('VM.ext().load')).toBe('error');
+    expect(retry()).not.toBeNull();
+
+    retry().click();
+    w.eval('A.pluginsReadRetry()');
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    expect(w.eval('VM.ext().load')).toBe('loading');
+    expect(retry()).toBeNull();
+    await vi.waitFor(() => expect(attempts).toBe(3));
+    pending.reject(timeout);
+    await w.__settled();
+    expect(attempts).toBe(3);
+    expect(w.eval('VM.ext().load')).toBe('error');
+
+    retry().click();
+    await w.__settled();
+    expect(attempts).toBe(4);
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(true);
+    expect(retry()).toBeNull();
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();

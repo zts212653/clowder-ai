@@ -30526,6 +30526,14 @@ pdl:
       vm: ext
       page: true
       bare: true
+      loading: t:v2a.loading
+      error: t:frame.loadError
+      retry:
+        act: pluginsReadRetry
+        when:
+          of: $.load
+          map:
+            error: true
       blocks:
         - type: component
           use: v2SettingsPage

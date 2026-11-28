@@ -31447,6 +31447,8 @@ pdl:
     page.ext:
       vm: ext
       page: true
+      retry:
+        act: pluginsReadRetry
       blocks:
         - type: split
           picked: $.picked

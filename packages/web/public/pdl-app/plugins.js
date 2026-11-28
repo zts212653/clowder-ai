@@ -5,7 +5,8 @@ function bindPluginSpaces() {
     loaded = false,
     load = 'loading',
     started = false,
-    initialRead;
+    initialRead,
+    pendingRead;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
   let companion = { load: 'loading' };
@@ -166,7 +167,21 @@ function bindPluginSpaces() {
       S.plugins[plugin.pluginId] = { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' };
     });
   }
-  async function read(retryStartup) {
+  function read(retryStartup) {
+    if (pendingRead) return pendingRead;
+    if (loaded) return readPlugins(retryStartup);
+    const showLoading = started && load === 'error';
+    load = 'loading';
+    pendingRead = readPlugins(retryStartup).finally(function () {
+      pendingRead = undefined;
+    });
+    if (showLoading) render();
+    return pendingRead;
+  }
+  A.pluginsReadRetry = function () {
+    if (load === 'error') return settleHold(read());
+  };
+  async function readPlugins(retryStartup) {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
     try {
       await chatPort.action('settingsPluginsRead', {});
@@ -182,7 +197,7 @@ function bindPluginSpaces() {
         error?.name === 'PdlReadError' &&
         ['TimeoutError', 'TypeError'].includes(error.cause?.name)
       )
-        return read();
+        return readPlugins();
       fragments = {};
       S.plugins = {};
       loaded = false;
