@@ -2,11 +2,15 @@ import { execFile, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../../../config/win32-fs-security.js';
 import type { UnixProcessIdentity } from '../../../../../../../utils/cli-process-ownership.js';
-import { readWindowsJobNamesLinkedTo } from '../../../../../../../utils/windows-job-execution-links.js';
+import {
+  readWindowsJobNamesLinkedTo,
+  readWindowsJobNamesLinkedToSync,
+} from '../../../../../../../utils/windows-job-execution-links.js';
 import { jobQueryScript, powershellArgs } from '../../../../../../../utils/windows-job-native.js';
 import {
   queryWindowsJobStopEvidence,
   readWindowsJobOwnerRecords,
+  readWindowsJobOwnerRecordsSync,
   type WindowsJobOwnerRecord,
   type WindowsJobQueryExecute,
   type WindowsJobStopEvidence,
@@ -184,7 +188,7 @@ function queryWindowsJobStopEvidenceSync(
   record: Pick<WindowsJobOwnerRecord, 'jobName' | 'sessionId'>,
 ): WindowsJobStopEvidence {
   const unknown = (reason: string): WindowsJobStopEvidence => ({ verdict: 'unknown', activeProcesses: 0, reason });
-  const result = spawnSync(windowsPowerShellPath(), powershellArgs(jobQueryScript(record.jobName)), {
+  const result = spawnSync(windowsPowerShellPath(), powershellArgs(jobQueryScript([record.jobName])), {
     encoding: 'utf8',
     timeout: POWERSHELL_TIMEOUT_MS,
     windowsHide: true,
@@ -219,6 +223,8 @@ function queryWindowsJobStopEvidenceSync(
 
 function collectOwnerJobTargets(
   owner: ProfileTurnOwner,
+  linkedNames: readonly string[] | null,
+  ownerRecords: Awaited<ReturnType<typeof readWindowsJobOwnerRecords>> | undefined,
 ):
   | { readonly ok: true; readonly targets: ReadonlyArray<Pick<WindowsJobOwnerRecord, 'jobName' | 'sessionId'>> }
   | { readonly ok: false; readonly reason: string } {
@@ -229,26 +235,25 @@ function collectOwnerJobTargets(
       sessionId: owner.windowsJob.sessionId,
     });
   }
-  if (owner.invocationId) {
-    const linkedNames = readWindowsJobNamesLinkedTo(owner.invocationId, owner.dataRoot);
-    if (linkedNames === null) return { ok: false, reason: 'job_links_unreadable' };
-    if (linkedNames.length > 0) {
-      const ownerRecords = readWindowsJobOwnerRecords(owner.dataRoot);
-      if (ownerRecords.invalidPaths.length > 0) return { ok: false, reason: 'job_owner_records_invalid' };
-      const recordByName = new Map(ownerRecords.records.map((entry) => [entry.jobName, entry]));
-      for (const jobName of linkedNames) {
-        if (byName.has(jobName)) continue;
-        const record = recordByName.get(jobName);
-        if (!record) return { ok: false, reason: `job_owner_record_missing:${jobName}` };
-        byName.set(jobName, { jobName: record.jobName, sessionId: record.sessionId });
-      }
+  if (linkedNames === null) return { ok: false, reason: 'job_links_unreadable' };
+  if (linkedNames.length > 0) {
+    if (!ownerRecords || ownerRecords.invalidPaths.length > 0)
+      return { ok: false, reason: 'job_owner_records_invalid' };
+    const recordByName = new Map(ownerRecords.records.map((entry) => [entry.jobName, entry]));
+    for (const jobName of linkedNames) {
+      if (byName.has(jobName)) continue;
+      const record = recordByName.get(jobName);
+      if (!record) return { ok: false, reason: `job_owner_record_missing:${jobName}` };
+      byName.set(jobName, { jobName: record.jobName, sessionId: record.sessionId });
     }
   }
   return { ok: true, targets: [...byName.values()] };
 }
 
 async function resolveOwnerJobEvidenceAsync(owner: ProfileTurnOwner): Promise<Win32JobRetirementEvidence> {
-  const collected = collectOwnerJobTargets(owner);
+  const linkedNames = owner.invocationId ? await readWindowsJobNamesLinkedTo(owner.invocationId, owner.dataRoot) : [];
+  const ownerRecords = linkedNames?.length ? await readWindowsJobOwnerRecords(owner.dataRoot) : undefined;
+  const collected = collectOwnerJobTargets(owner, linkedNames, ownerRecords);
   if (!collected.ok) return { status: 'unverified', reason: collected.reason };
   if (collected.targets.length === 0) return { status: 'none' };
   for (const target of collected.targets) {
@@ -261,7 +266,9 @@ async function resolveOwnerJobEvidenceAsync(owner: ProfileTurnOwner): Promise<Wi
 }
 
 function resolveOwnerJobEvidenceSync(owner: ProfileTurnOwner): Win32JobRetirementEvidence {
-  const collected = collectOwnerJobTargets(owner);
+  const linkedNames = owner.invocationId ? readWindowsJobNamesLinkedToSync(owner.invocationId, owner.dataRoot) : [];
+  const ownerRecords = linkedNames?.length ? readWindowsJobOwnerRecordsSync(owner.dataRoot) : undefined;
+  const collected = collectOwnerJobTargets(owner, linkedNames, ownerRecords);
   if (!collected.ok) return { status: 'unverified', reason: collected.reason };
   if (collected.targets.length === 0) return { status: 'none' };
   for (const target of collected.targets) {
