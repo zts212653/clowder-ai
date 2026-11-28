@@ -133,4 +133,28 @@ describe('WorkspacePluginFilePreview', () => {
     expect(postMessage).not.toHaveBeenCalled();
     expect(port1.postMessage).not.toHaveBeenCalled();
   });
+
+  it('stays terse for three seconds, then shows one expectation line until data arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ready } = await open();
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+
+      act(() => vi.advanceTimersByTime(2_000));
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+
+      act(() => vi.advanceTimersByTime(1_500));
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).toContain('预览仍在准备，完成后会自动显示，无需重新打开。');
+      expect(container.textContent).not.toContain('秒');
+
+      ready('1.0.0');
+      expect(container.textContent).not.toContain('正在打开预览');
+      expect(container.textContent).not.toContain('预览仍在准备');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

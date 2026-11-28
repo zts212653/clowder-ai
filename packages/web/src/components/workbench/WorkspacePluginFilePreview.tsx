@@ -27,6 +27,8 @@ const PREVIEW_FALLBACK_MESSAGE = {
   failed: '无法加载文件预览。可用默认应用打开。',
   unavailable: '暂无可用的预览插件。可用默认应用打开。',
 } as const;
+/** Fast opens stay terse; only a visibly slow wait gets one honest expectation line. */
+const SLOW_OPEN_HINT_MS = 3_000;
 
 function parsePreview(input: unknown): Preview {
   if (!input || typeof input !== 'object') throw new Error('invalid preview response');
@@ -62,10 +64,12 @@ export function WorkspacePluginFilePreview({
 }) {
   const [state, setState] = useState<PreviewState>('loading');
   const [waitingForRenderer, setWaitingForRenderer] = useState(true);
+  const [slowOpen, setSlowOpen] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const payload = useRef<ArrayBuffer | null>(null);
   const { worktreeId, path } = target;
   useEffect(() => {
+    const slowTimer = window.setTimeout(() => setSlowOpen(true), SLOW_OPEN_HINT_MS);
     const controller = new AbortController();
     void apiFetch(
       '/api/workspace/content-preview',
@@ -99,6 +103,7 @@ export function WorkspacePluginFilePreview({
         if (!controller.signal.aborted) setState('failed');
       });
     return () => {
+      window.clearTimeout(slowTimer);
       controller.abort();
       payload.current = null;
     };
@@ -182,7 +187,12 @@ export function WorkspacePluginFilePreview({
           )}
         </div>
       )}
-      {waitingForRenderer && <output className="p-4 text-xs text-cafe-muted">正在打开预览…</output>}
+      {waitingForRenderer && (
+        <output className="p-4 text-xs text-cafe-muted">
+          正在打开预览…
+          {slowOpen && <span className="block pt-1">预览仍在准备，完成后会自动显示，无需重新打开。</span>}
+        </output>
+      )}
       {typeof state === 'object' && (
         <iframe
           ref={frame}
