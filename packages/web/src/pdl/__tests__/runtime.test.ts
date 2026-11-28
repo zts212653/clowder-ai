@@ -704,6 +704,32 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('retains settled message projections and DOM nodes while another message changes', async () => {
+    const { dom, w, data, push, errors } = await boot();
+    try {
+      const before = w.eval('VM.chatStream().items');
+      const node = w.document.querySelector('[data-stream] > [data-mid="user-1"]');
+      expect(w.eval('VM.chatStream().items')[0]).toBe(before[0]);
+      data.connected = false;
+      push();
+      await w.__settled();
+      expect(w.eval('VM.chatStream().items')[0]).toBe(before[0]);
+      expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(node);
+      data.messages[1] = { ...data.messages[1], content: 'New streamed content', isStreaming: true };
+      push();
+      await w.__settled();
+      const after = w.eval('VM.chatStream().items');
+      expect(after[0]).toBe(before[0]);
+      expect(after[1]).not.toBe(before[1]);
+      expect(after[1].html).toContain('New streamed content');
+      expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(node);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+
   it('keeps ordinary typing and draft updates local to the composer without rendering the stream', async () => {
     let source!: ReturnType<typeof fixtureData>, state!: ReturnType<typeof fixtureUi>;
     const { dom, w, push, errors } = await boot(

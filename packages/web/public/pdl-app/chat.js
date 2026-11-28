@@ -762,8 +762,20 @@ window.clowderChat = {
         }),
       };
     }
+    // The model retains only standalone settled rows. Dynamic owner cards get a fresh item and still execute
+    // chatMessageVM's source reads; cached text rows can retain the final markdown projection as well.
+    const chatStreamViews = new WeakMap();
     VM.chatStream = function () {
-      return { items: chatList('chatStreamParts', chatMessageVM).items };
+      return {
+        items: chatList('chatStreamParts', function (item) {
+          let value = chatStreamViews.get(item);
+          if (!value) {
+            value = chatMessageVM(item);
+            chatStreamViews.set(item, value);
+          }
+          return value;
+        }).items,
+      };
     };
     VM.chatTicks = function () {
       const list = chatList('chatTicksParts', function (tick) {
