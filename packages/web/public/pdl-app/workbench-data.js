@@ -256,7 +256,7 @@ function workbenchModels() {
     },
     get files() {
       const { workspace, fileSearch } = source;
-      const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId),
+      const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId || w.rootIdentity === workspace.worktreeId),
         picker = wt ? { root: wt.root, branch: wt.branch, head: wt.head, worktrees: workspace.worktrees } : null;
       return {
         load: workspace.error || fileSearch.error ? 'error' : workspace.loading || fileSearch.loading ? 'loading' : '',

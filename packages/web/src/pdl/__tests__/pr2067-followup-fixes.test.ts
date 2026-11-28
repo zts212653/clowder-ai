@@ -683,6 +683,43 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
   });
 
   for (const themeId of ['default', 'v2'] as const) {
+    it(`offers the conversation project in the files panel after the previous root disappears (${themeId})`, async () => {
+      const { dom, w, evalIn, actions } = await bootConsole(themeId);
+      try {
+        const project = {
+          id: 'new_project',
+          root: 'E:/project',
+          resolvedRoot: 'E:/project',
+          branch: 'exported',
+          head: 'nogit',
+        };
+        w.clowderChat.pushProject({
+          workbench: {
+            ...fixtureWorkbenchSource(),
+            workspace: {
+              worktreeId: 'old-project',
+              worktrees: [project],
+              projectRootRecovery: project,
+              tree: [],
+              loading: false,
+              error: 'Failed to load file tree',
+            },
+          },
+        });
+        await evalIn("A.wsTool({ k: 'files' })");
+        const choice = w.document.querySelector('aside.panel button[data-path="wc.wt"]');
+        expect(choice?.textContent).toContain('打开会话项目');
+        expect(choice?.closest('.empty')?.textContent).toContain('E:/project');
+        expect(actions.some(({ name }) => name === 'worktree')).toBe(false);
+        choice.click();
+        await Promise.resolve();
+        expect(actions).toContainEqual({ name: 'worktree', args: { v: project.id } });
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+      } finally {
+        dom.window.close();
+      }
+    });
+
     it(`keeps a registered XLSX preview mount independent of metadata (${themeId})`, async () => {
       const { dom, w, evalIn } = await bootConsole(themeId);
       try {

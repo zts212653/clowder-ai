@@ -169,6 +169,43 @@ describe('useWorkspace worktree refresh', () => {
     expect(useChatStore.getState().workspaceOpenTabs).toEqual(['docs/study.md']);
   });
 
+  it('offers the listed conversation project after the restored root returns 404', async () => {
+    const oldId = `f063_root_v1_${'a'.repeat(64)}`;
+    const currentId = `f063_root_v1_${'b'.repeat(64)}`;
+    const projectPath = '/tmp/current-project';
+    const project = {
+      id: '230809_project',
+      rootIdentity: currentId,
+      root: projectPath,
+      resolvedRoot: projectPath,
+      branch: 'exported',
+      head: 'nogit',
+    };
+    useChatStore.setState({ workspaceWorktreeId: oldId, workspaceOpenFilePath: null });
+    apiFetchMock.mockImplementation(async (url) => {
+      if (String(url).startsWith('/api/workspace/worktrees'))
+        return new Response(JSON.stringify({ worktrees: [project] }));
+      if (String(url).includes(oldId)) return new Response(null, { status: 404 });
+      if (String(url).includes(project.id))
+        return new Response(JSON.stringify({ tree: [{ name: 'sample.xlsx', path: 'sample.xlsx', type: 'file' }] }));
+      throw new Error('Unexpected request');
+    });
+    function ProjectFiles() {
+      const workspace = useWorkspace({ projectPath });
+      return React.createElement('div', null, workspace.projectRootRecovery?.id ?? workspace.tree[0]?.name);
+    }
+    await act(async () => root.render(React.createElement(ProjectFiles)));
+    await flushEffects();
+
+    expect(container.textContent).toBe(project.id);
+    expect(useChatStore.getState().workspaceWorktreeId).toBe(oldId);
+    expect(apiFetchMock.mock.calls.some(([url]) => String(url).includes(project.id))).toBe(false);
+
+    act(() => useChatStore.getState().setWorkspaceWorktreeId(project.id));
+    await flushEffects();
+    expect(container.textContent).toBe('sample.xlsx');
+  });
+
   it('automatically selects the worktree matching the current project when there is no current selection', async () => {
     useChatStore.setState({
       workspaceWorktreeId: null,
