@@ -166,7 +166,7 @@ function bindPluginSpaces() {
       S.plugins[plugin.pluginId] = { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' };
     });
   }
-  async function read() {
+  async function read(retryStartup) {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
     try {
       await chatPort.action('settingsPluginsRead', {});
@@ -175,7 +175,14 @@ function bindPluginSpaces() {
       loaded = true;
       load = '';
       if (started) register();
-    } catch {
+    } catch (error) {
+      // The first read can time out during cold boot. Retry the transport once without blocking the shell.
+      if (
+        retryStartup === true &&
+        error?.name === 'PdlReadError' &&
+        ['TimeoutError', 'TypeError'].includes(error.cause?.name)
+      )
+        return read();
       fragments = {};
       S.plugins = {};
       loaded = false;
@@ -185,7 +192,7 @@ function bindPluginSpaces() {
   }
   onStart('data', function () {
     // Optional plugin contributions must not delay the ordinary conversation shell.
-    initialRead = settleHold(read());
+    initialRead = settleHold(read(true));
   });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
   function skipLines(id) {
