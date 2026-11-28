@@ -46,7 +46,7 @@
    "needsConnection": "Connect the file's folder first to open it",
    "previousProjectRootUnavailable": "The previously opened project folder is unavailable. You can open the project linked to this conversation.",
    "openConversationProject": "Open conversation project",
-   "recoverProjectUnsaved": "Switching projects ends the current file edit. Cancel to return to the original tab and keep your unsaved changes.",
+   "recoverProjectUnsaved": "Switching projects ends all unsaved file edits in this project. To keep your changes, cancel and return to the original tabs.",
    "newProjectFolderSteps": "In New conversation, open the folder picker at the bottom, choose Browse folders, and select the folder below. Once in the conversation, open the file from Project files.",
    "unreadable": "This file cannot be opened right now",
    "collabEdit": "Collaborative edit"
