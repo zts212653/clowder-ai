@@ -709,6 +709,7 @@ export function useWorkbenchBindings(
       workspace: {
         worktreeId: workspace.worktreeId,
         worktrees: workspace.worktrees,
+        projectRootRecovery: workspace.projectRootRecovery,
         tree: workspace.tree,
         loading: workspace.loading,
         error: workspace.error,
@@ -736,6 +737,7 @@ export function useWorkbenchBindings(
       fileSearch.error,
       workspace.worktreeId,
       workspace.worktrees,
+      workspace.projectRootRecovery,
       workspace.tree,
       workspace.loading,
       workspace.error,

@@ -118,6 +118,7 @@ export function useWorkspace({
   const [file, setFile] = useState<FileData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [missingTreeRoot, setMissingTreeRoot] = useState<string | null>(null);
   const worktreeRequestSeq = useRef(0);
   const {
     results: searchResults,
@@ -129,6 +130,23 @@ export function useWorkspace({
   const projectKey = projectPath === null ? null : projectPath || 'default';
   const worktreesReadyForProject = projectKey !== null && worktreesProjectPath === projectKey;
   const currentWorktrees = worktreesReadyForProject ? worktrees : EMPTY_WORKTREES;
+  // A removed durable owner must never be retargeted automatically. The file panel can offer
+  // the current conversation's exact, verified project as a new choice after an owner 404.
+  const projectRoots =
+    threadProjectPath &&
+    threadProjectPath !== 'default' &&
+    !worktreesLoading &&
+    missingTreeRoot === worktreeId &&
+    worktreeId?.startsWith('f063_root_v1_') &&
+    !currentWorktrees.some((entry) => entry.rootIdentity === worktreeId)
+      ? currentWorktrees.filter(
+          (entry) =>
+            entry.rootIdentity &&
+            entry.resolvedRoot &&
+            (entry.root === threadProjectPath || entry.resolvedRoot === threadProjectPath),
+        )
+      : [];
+  const projectRootRecovery = projectRoots.length === 1 ? projectRoots[0] : null;
 
   // Fetch worktrees — re-fetches when project changes
   const fetchWorktrees = useCallback(async () => {
@@ -172,6 +190,7 @@ export function useWorkspace({
         const params = new URLSearchParams({ worktreeId, depth: '3' });
         if (subpath) params.set('path', subpath);
         const res = await apiFetch(`/api/workspace/tree?${params}`);
+        if (!subpath) setMissingTreeRoot(res.status === 404 ? worktreeId : null);
         if (res.ok) {
           const data = await res.json();
           setTree(data.tree ?? []);
@@ -257,6 +276,7 @@ export function useWorkspace({
 
   return {
     worktrees: currentWorktrees,
+    projectRootRecovery,
     worktreesLoading: !worktreesReadyForProject || worktreesLoading,
     worktreesError: worktreesReadyForProject ? worktreesError : null,
     worktreeId,

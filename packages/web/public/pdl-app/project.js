@@ -484,6 +484,17 @@ function bindProject() {
   };
   Object.keys(panels).forEach(function (key) {
     PANELS[key] = function () {
+      const recovery = key === 'files' && projectData('workbench')?.workspace.projectRootRecovery;
+      if (recovery)
+        return emptyState({
+          text: tc('workbench.file.previousProjectRootUnavailable'),
+          sub: recovery.resolvedRoot,
+          actions: [{
+            label: tc('workbench.file.openConversationProject'),
+            act: 'set',
+            data: { path: 'wc.wt', v: recovery.id },
+          }],
+        });
       return pdlView(panels[key]);
     };
   });
