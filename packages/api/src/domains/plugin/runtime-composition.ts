@@ -305,6 +305,7 @@ export interface DormantPluginRuntimeComposition {
   readonly subscriptionDelivery: SubscriptionDelivery;
   readonly lifecycleDelivery: LifecycleDelivery;
   readonly lifecycle: ExternalPluginLifecycleService;
+  readonly memoryProvider?: MemoryPluginHost;
   readonly packages: VerifiedPluginPackageLocator;
   readonly mcpConfigIO: McpConfigIO;
   readonly contract?: PackageAdmissionContractRuntime;
@@ -822,6 +823,7 @@ export function createDormantPluginRuntimeComposition(
     subscriptionDelivery,
     lifecycleDelivery,
     lifecycle,
+    ...(options.memory ? { memoryProvider: options.memory.provider } : {}),
     packages,
     mcpConfigIO,
     ...(options.contract === undefined ? {} : { contract: options.contract }),
@@ -1118,6 +1120,7 @@ export function createPluginManagerRuntimeComposition(
     inventory: options.runtime.inventory,
     lifecycle: options.runtime.lifecycle,
     reconcileConfiguration: (pluginId, instanceId) => configuration.reconcile(pluginId, instanceId),
+    ...(options.runtime.memoryProvider ? { memoryProvider: options.runtime.memoryProvider } : {}),
     packagesRoot: options.runtime.paths.packagesRoot,
     ...(options.runtime.contract === undefined ? {} : { validateManifest: options.runtime.contract.validateManifest }),
     quarantine: quarantines,

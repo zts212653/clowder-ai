@@ -20,7 +20,11 @@ import {
   type PluginInventorySnapshot,
   type PluginPackageRecord,
 } from '../host-inventory/types.js';
-import { isAdmittedMemoryPackage, MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
+import {
+  isAdmittedMemoryPackage,
+  MEMORY_PLUGIN_ID,
+  type MemoryPluginHost,
+} from '../host-surface/memory/memory-plugin-host.js';
 import { MAX_PLUGIN_PACKAGE_BYTES, publishPluginPackageArchive } from '../official-package-archive.js';
 import { OfficialPluginInstallError } from '../official-package-errors.js';
 import type { OfficialPluginReleaseFence } from '../official-package-installer.js';
@@ -58,6 +62,7 @@ export type LocalPluginPackageProvenance =
 export interface LocalPluginPackageAdmissionOptions {
   readonly inventory: HostInventoryControlPlane;
   readonly lifecycle?: Pick<ExternalPluginLifecycleService, 'runWithRuntimeSuspended'>;
+  readonly memoryProvider?: Pick<MemoryPluginHost, 'drainForRollback'>;
   readonly reconcileConfiguration?: (pluginId: string, instanceId: string) => Promise<void>;
   readonly packagesRoot: string;
   readonly tarBin?: string;
@@ -544,15 +549,17 @@ export class LocalPluginPackageAdmission {
         },
       );
     }
-    return this.admitVerifiedCatalogCandidate(snapshot, {
-      manifest: retained.manifest,
-      computedPackageDigest: retained.packageDigest,
-      expectedPackageDigest: release.packageDigest,
-      packagePluginId: retained.pluginId,
-      signalSchemas: retained.signalSchemas,
-      agentClientMetadata: retained.agentClientMetadata,
-      provenance: retained.provenance,
-    });
+    const restore = () =>
+      this.admitVerifiedCatalogCandidate(snapshot, {
+        manifest: retained.manifest,
+        computedPackageDigest: retained.packageDigest,
+        expectedPackageDigest: release.packageDigest,
+        packagePluginId: retained.pluginId,
+        signalSchemas: retained.signalSchemas,
+        agentClientMetadata: retained.agentClientMetadata,
+        provenance: retained.provenance,
+      });
+    return this.options.memoryProvider?.drainForRollback(restore) ?? restore();
   }
 
   /** Internal Host seam: catalog callers have already verified release bytes. */

@@ -30,6 +30,51 @@ const admission = {
   },
 };
 
+test('memory rollback drains admitted dispatch before stopping and refuses new calls', async () => {
+  const provider = new MemoryPluginHost();
+  const response = Promise.withResolvers();
+  let calls = 0;
+  await provider.admit(admission, {
+    exposes: async () => true,
+    async attempt(_id, method) {
+      if (method === 'memory.describe') return { status: 'returned', value: supportedDescriptor() };
+      if (++calls === 1) return response.promise;
+      return { status: 'returned', value: 'after-rollback' };
+    },
+  });
+  provider.markReady(pluginInstanceId);
+  const request = {
+    operation: 'kv.put',
+    input: { threadRef: 'default', key: 'rollback-fixture', value: 'synthetic', updatedBy: 'user' },
+  };
+  const caller = {
+    catId: 'user',
+    userId: 'owner',
+    threadId: 'default',
+    invocationId: 'rollback-test',
+    assertCurrent: async () => {},
+  };
+  const admitted = provider.attempt(request, caller);
+  let restored = false;
+  const rollback = provider.drainForRollback(async () => {
+    restored = true;
+    return 'restored';
+  });
+  const refused = await provider.attempt(request, caller);
+  assert.equal(refused.status, 'failed');
+  assert.equal(refused.effect, 'not_started');
+  assert.equal(restored, false);
+  assert.equal(calls, 1);
+  await assert.rejects(
+    provider.drainForRollback(async () => 'second'),
+    { code: 'MEMORY_ROLLBACK_BUSY' },
+  );
+  response.resolve({ status: 'returned', value: 'settled' });
+  assert.deepEqual(await admitted, { status: 'returned', value: 'settled' });
+  assert.equal(await rollback, 'restored');
+  assert.deepEqual(await provider.attempt(request, caller), { status: 'returned', value: 'after-rollback' });
+});
+
 test('recall timeline rejects a row outside the threads authorized for that read', async () => {
   const provider = new MemoryPluginHost();
   await provider.admit(admission, {

@@ -192,7 +192,13 @@ export async function appendContributionCallAudit(
 
 export function officialInstallStatus(code: OfficialPluginInstallError['code']): number {
   if (code === 'UNKNOWN_CATALOG_ID' || code === 'INSTANCE_NOT_FOUND') return 404;
-  if (code === 'STALE_CATALOG' || code === 'STALE_REVISION' || code === 'DATA_DIRECTORY_IN_USE') return 409;
+  if (
+    code === 'STALE_CATALOG' ||
+    code === 'STALE_REVISION' ||
+    code === 'DATA_DIRECTORY_IN_USE' ||
+    code === 'MEMORY_ROLLBACK_BUSY'
+  )
+    return 409;
   if (code === 'QUARANTINE_UNAVAILABLE') return 503;
   return 422;
 }
