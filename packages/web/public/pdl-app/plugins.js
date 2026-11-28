@@ -4,7 +4,8 @@ function bindPluginSpaces() {
   let fragments = {},
     loaded = false,
     load = 'loading',
-    started = false;
+    started = false,
+    initialRead;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
   let companion = { load: 'loading' };
@@ -173,15 +174,19 @@ function bindPluginSpaces() {
       fragments = placementData().pluginFragments;
       loaded = true;
       load = '';
-      if (started && register()) render();
+      if (started) register();
     } catch {
       fragments = {};
       S.plugins = {};
       loaded = false;
       load = 'error';
     }
+    if (started) render();
   }
-  onStart('data', read);
+  onStart('data', function () {
+    // Optional plugin contributions must not delay the ordinary conversation shell.
+    initialRead = settleHold(read());
+  });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
   function skipLines(id) {
     const lines = (PDL_SLOT_REJECTS[id] || [])
@@ -196,12 +201,10 @@ function bindPluginSpaces() {
     return lines.length ? lines : null;
   }
   function register() {
-    let changed = false;
     Object.keys(registered).forEach(function (id) {
       if (registered[id] === JSON.stringify(fragments[id])) return;
       pdlUnregister(id);
       delete registered[id];
-      changed = true;
     });
     Object.keys(fragments).forEach(function (id) {
       const plugin = pluginRows().find(function (item) {
@@ -211,9 +214,7 @@ function bindPluginSpaces() {
       registered[id] = JSON.stringify(fragments[id]);
       pdlRegister(JSON.parse(registered[id]), id, plugin); // registration tags what it reads: keep the read fragment as read
       frames(id);
-      changed = true;
     });
-    return changed;
   }
   onStart('pdl', function () {
     started = true;
@@ -954,6 +955,9 @@ function bindPluginSpaces() {
           }),
       );
     },
+  };
+  return function () {
+    return initialRead;
   };
 }
 /*
