@@ -634,6 +634,7 @@ window.clowderChat = {
         });
       });
     });
+    const workspaceTreeReads = new Set();
     apiProvide({
       get: port.get,
       post: port.post,
@@ -648,6 +649,15 @@ window.clowderChat = {
           });
         }
         if (name === 'tree:open') {
+          if (data.l === 'wcFiles') {
+            const scope = JSON.stringify([port.threadId, S.ws.wt, data.p]);
+            if (workspaceTreeReads.has(scope)) return;
+            workspaceTreeReads.add(scope);
+            // The workspace snapshot tells the renderer which children were loaded.
+            return chatAction('fileChildren', { p: data.p }).finally(function () {
+              workspaceTreeReads.delete(scope);
+            });
+          }
           chatAction('fileChildren', { p: data.p }).then(function () {
             (chatEvents['tree:loaded'] || []).forEach(function (fn) {
               fn(data);

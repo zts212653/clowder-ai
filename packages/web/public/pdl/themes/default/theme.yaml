@@ -28313,6 +28313,8 @@ pdl:
                 path: wc.qMode
         - type: list
           id: wcFind
+          load: $.searchLoad
+          error: t:workbench.file.searchFailed
           from: $.found
           item:
             name:

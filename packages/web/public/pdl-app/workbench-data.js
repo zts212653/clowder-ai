@@ -256,13 +256,15 @@ function workbenchModels() {
     },
     get files() {
       const { workspace, fileSearch } = source;
+      const searching = !!ui.q;
       const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId || w.rootIdentity === workspace.worktreeId),
         picker = wt ? { root: wt.root, branch: wt.branch, head: wt.head, worktrees: workspace.worktrees } : null;
       return {
-        load: workspace.error || fileSearch.error ? 'error' : workspace.loading || fileSearch.loading ? 'loading' : '',
+        load: searching ? '' : workspace.error ? 'error' : workspace.loading ? 'loading' : '',
+        searchLoad: fileSearch.error ? 'error' : fileSearch.loading ? 'loading' : '',
         wt: picker,
         q: ui.q,
-        searching: !!ui.q,
+        searching,
         tree: fileTree(workspace.tree),
         found: fileSearch.results.map((r) => ({
           path: r.path,

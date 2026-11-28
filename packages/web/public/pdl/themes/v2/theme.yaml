@@ -26231,6 +26231,8 @@ pdl:
                     path: wc.qMode
         - type: component
           use: v2List
+          load: $.searchLoad
+          error: t:workbench.file.searchFailed
           props:
             id: wcFind
             from: $.found

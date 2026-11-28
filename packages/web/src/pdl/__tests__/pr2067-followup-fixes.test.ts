@@ -20,6 +20,7 @@ async function bootConsole(
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
     decisions?: (query?: Record<string, unknown>) => unknown[];
     resolvedFile?: { w: string; p: string };
+    fileChildren?: () => Promise<void>;
   } = {},
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
@@ -133,6 +134,8 @@ async function bootConsole(
       if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
       if (name === 'homePin') ui.homePin = args.pinned === 'true';
       if (name === 'fileOpenPath' && options.resolvedFile) return options.resolvedFile;
+      if (name === 'fileChildren') await options.fileChildren?.();
+      if (name === 'fileSearch') evalIn(`S.ws.q = ${JSON.stringify(args.q)}`);
       return {};
     }),
     richRender: vi.fn(),
@@ -825,6 +828,120 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect(openTab()).toBeUndefined();
       } finally {
         await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+        dom.window.close();
+      }
+    });
+
+    it(`reloads only missing children after tree replacement (${themeId})`, async () => {
+      let release!: () => void;
+      let holdRead = false;
+      const inFlight = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+        fileChildren: () => (holdRead ? inFlight : Promise.resolve()),
+      });
+      const frame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+      try {
+        const bench = fixtureWorkbenchSource();
+        const deep = { name: 'deep', path: 'deep', type: 'directory' };
+        const empty = { name: 'empty', path: 'empty', type: 'directory', children: [] };
+        const child = { name: 'visible.xlsx', path: 'deep/visible.xlsx', type: 'file' };
+        const push = (tree: unknown[]) =>
+          w.clowderChat.pushProject({
+            workbench: { ...bench, workspace: { ...bench.workspace, worktreeId: 'wt', tree } },
+          });
+        const toggle = (path: string) =>
+          w.document.querySelector(`aside.panel [data-l="wcFiles"][data-p="${path}/"]`).click();
+        const childReads = () => actions.filter(({ name }) => name === 'fileChildren').map(({ args }) => args.p);
+        push([deep, empty]);
+        await evalIn("A.wsTool({ k: 'files' })");
+        await frame();
+        toggle('deep');
+        push([{ ...deep, children: [child] }, empty]);
+        await frame();
+        await frame();
+        expect(w.document.querySelector('aside.panel')?.textContent).toContain(child.name);
+        expect(childReads()).toEqual(['deep/']);
+
+        push([deep, empty]);
+        await frame();
+        expect(w.document.querySelector('aside.panel')?.textContent).not.toContain(child.name);
+        holdRead = true;
+        toggle('deep');
+        toggle('deep');
+        await frame();
+        expect(childReads()).toEqual(['deep/', 'deep/']);
+        expect(w.document.querySelector('aside.panel')?.textContent).toContain('加载中');
+        toggle('empty');
+        toggle('empty');
+        toggle('deep');
+        toggle('deep');
+        await frame();
+        expect(childReads()).toEqual(['deep/', 'deep/']);
+        expect(w.document.querySelector('aside.panel')?.textContent).not.toContain(child.name);
+        push([{ ...deep, children: [child] }, empty]);
+        release();
+        await frame();
+        expect(w.document.querySelector('aside.panel')?.textContent).toContain(child.name);
+      } finally {
+        release();
+        await frame();
+        dom.window.close();
+      }
+    });
+
+    it(`keeps the tree available after clearing a failed search (${themeId})`, async () => {
+      const { dom, w, evalIn, actions } = await bootConsole(themeId);
+      const frame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+      try {
+        const bench = fixtureWorkbenchSource();
+        const push = (loading = false, error: string | null = null) =>
+          w.clowderChat.pushProject({
+            workbench: {
+              ...bench,
+              fileSearch: { results: [], loading, error },
+              workspace: {
+                ...bench.workspace,
+                worktreeId: 'wt',
+                tree: [{ path: 'report.md', name: 'report.md', type: 'file' }],
+              },
+            },
+          });
+        const panel = () => w.document.querySelector('aside.panel');
+        const query = () => panel().querySelector('#wc-q');
+        const enter = (value: string) => {
+          query().value = value;
+          query().dispatchEvent(new w.Event('input', { bubbles: true }));
+        };
+        push();
+        await evalIn("A.wsTool({ k: 'files' })");
+        await frame();
+        expect(panel().textContent).toContain('report.md');
+        enter('timed out');
+        await frame();
+        push(true);
+        await frame();
+        expect(query()).not.toBeNull();
+        expect(panel().textContent).not.toContain('report.md');
+        expect(panel().textContent).not.toContain('暂时无法搜索文件');
+        push(false, 'Failed to search workspace');
+        await frame();
+        expect(query()).not.toBeNull();
+        expect(panel().textContent).toContain('暂时无法搜索文件');
+        enter('');
+        await frame();
+        // The owner can publish the cleared query before the search error resets.
+        expect(panel().textContent).toContain('report.md');
+        expect(panel().textContent).not.toContain('暂时无法搜索文件');
+        panel().querySelector('[data-act="wsFile"][data-p="report.md"]').click();
+        await frame();
+        expect(actions.find(({ name }) => name === 'fileOpen')?.args).toMatchObject({ w: 'wt', p: 'report.md' });
+        await evalIn("A.wsTool({ k: 'files' })");
+        await frame();
+        expect(panel().textContent).toContain('report.md');
+      } finally {
+        await frame();
         dom.window.close();
       }
     });
