@@ -215,4 +215,26 @@ describe('a late-committed send settles its notice from the live projection', ()
 
     expect(noticeIds()).toEqual([sendErrorNoticeId(ATTEMPT)]);
   });
+
+  it('settles a notice for a thread the user has already navigated away from', async () => {
+    const AWAY_THREAD = 'thread-user-left';
+    useChatStore.getState().addMessageToThread(AWAY_THREAD, {
+      id: sendErrorNoticeId(ATTEMPT),
+      type: 'system',
+      variant: 'error',
+      content: 'Failed to send message: 网络请求超时，请重试。',
+      timestamp: 1,
+    });
+
+    await act(async () => {
+      emitServerEvent('queue_updated', {
+        threadId: AWAY_THREAD,
+        action: 'enqueued',
+        queue: [queueEntry({ threadId: AWAY_THREAD, clientMessageId: ATTEMPT })],
+      });
+    });
+
+    const away = useChatStore.getState().getThreadState(AWAY_THREAD);
+    expect(away.messages.filter((row) => row.variant === 'error')).toHaveLength(0);
+  });
 });
