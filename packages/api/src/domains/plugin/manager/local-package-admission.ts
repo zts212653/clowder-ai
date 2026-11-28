@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { type FileHandle, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import type { PluginArchiveReplacementConfirmation } from '@cat-cafe/shared';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { readAgentClientMetadata } from '../declared/agent-client-metadata.js';
@@ -20,9 +20,12 @@ import {
   type PluginInventorySnapshot,
   type PluginPackageRecord,
 } from '../host-inventory/types.js';
+import { isAdmittedMemoryPackage, MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
 import { MAX_PLUGIN_PACKAGE_BYTES, publishPluginPackageArchive } from '../official-package-archive.js';
+import { OfficialPluginInstallError } from '../official-package-errors.js';
+import type { OfficialPluginReleaseFence } from '../official-package-installer.js';
 import { readPackageCapabilityRejection } from '../read-package-capabilities.js';
-import { confirmArchiveReplacement } from './local-archive-replacement.js';
+import { confirmArchiveReplacement, PluginArchiveReplacementError } from './local-archive-replacement.js';
 import { prepareLocalDirectoryDistribution } from './local-directory-distribution.js';
 import type { LocalDirectoryOperation } from './local-directory-operation.js';
 import { inspectLocalDirectorySource } from './local-directory-source.js';
@@ -463,6 +466,90 @@ export class LocalPluginPackageAdmission {
     } finally {
       await located.release();
     }
+  }
+
+  /** Restore the V84-compatible release from the same Host's verified catalog inventory. */
+  async rollbackRetainedMemory(
+    release: OfficialPluginReleaseFence,
+    confirmation?: PluginArchiveReplacementConfirmation,
+  ): Promise<InventoryMutationResult> {
+    const snapshot = await this.options.inventory.store.snapshot({
+      pluginId: MEMORY_PLUGIN_ID,
+      packageDigests: [release.packageDigest],
+    });
+    const current = snapshot.instances.find(
+      (instance) => instance.pluginId === MEMORY_PLUGIN_ID && instance.lifecycleState === 'installed',
+    );
+    const installed = snapshot.packages.find((record) => record.packageDigest === current?.packageDigest);
+    const retained = snapshot.packages.find((record) => record.packageDigest === release.packageDigest);
+    if (
+      !current ||
+      !installed?.manifest ||
+      !retained?.manifest ||
+      !isAdmittedMemoryPackage(installed) ||
+      !isAdmittedMemoryPackage(retained) ||
+      retained.packageState !== 'installed' ||
+      installed.version !== '0.1.0-candidate.23' ||
+      retained.version !== '0.1.0-candidate.22' ||
+      release.version !== retained.version
+    ) {
+      throw new OfficialPluginInstallError('UPDATE_NOT_NEWER', 'No compatible retained memory release is available');
+    }
+    const expected = {
+      pluginId: current.pluginId,
+      pluginInstanceId: current.pluginInstanceId,
+      currentPackageDigest: current.packageDigest,
+      candidatePackageDigest: retained.packageDigest,
+      expectedLifecycleRevision: current.lifecycleRevision,
+    };
+    if (confirmation && !isDeepStrictEqual(confirmation, expected)) {
+      throw new PluginArchiveReplacementError(
+        'STALE_ARCHIVE_REPLACEMENT',
+        'The memory package changed. Review a new confirmation.',
+      );
+    }
+
+    const locator = new FilesystemVerifiedPluginPackageLocator(this.packagesRoot, {
+      ...(this.options.tarBin === undefined ? {} : { tarBin: this.options.tarBin }),
+      ...(this.options.validateManifest === undefined ? {} : { validateManifest: this.options.validateManifest }),
+    });
+    const located = await locator.resolveInstalledPackage(retained.packageDigest).catch((error: unknown) => {
+      throw new OfficialPluginInstallError(
+        'INVALID_PACKAGE_ARCHIVE',
+        'The retained memory archive could not be verified',
+        {
+          cause: error,
+        },
+      );
+    });
+    await located.release();
+    if (!isDeepStrictEqual(located.manifest, retained.manifest)) {
+      throw new OfficialPluginInstallError(
+        'PACKAGE_ID_MISMATCH',
+        'The retained memory archive differs from the admitted manifest',
+      );
+    }
+    if (!confirmation) {
+      throw new PluginArchiveReplacementError(
+        'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED',
+        'Confirm restoring the retained memory release while keeping this installation and its data.',
+        {
+          confirmation: expected,
+          displayName: retained.manifest.name,
+          currentVersion: installed.version,
+          candidateVersion: retained.version,
+        },
+      );
+    }
+    return this.admitVerifiedCatalogCandidate(snapshot, {
+      manifest: retained.manifest,
+      computedPackageDigest: retained.packageDigest,
+      expectedPackageDigest: release.packageDigest,
+      packagePluginId: retained.pluginId,
+      signalSchemas: retained.signalSchemas,
+      agentClientMetadata: retained.agentClientMetadata,
+      provenance: retained.provenance,
+    });
   }
 
   /** Internal Host seam: catalog callers have already verified release bytes. */

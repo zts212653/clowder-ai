@@ -1183,6 +1183,13 @@ export function createPluginManagerRuntimeComposition(
     installer: {
       install: async ({ request, candidate }) => {
         if ('expectedVersion' in request) {
+          if (request.rollback) {
+            const restored = await localAdmission.rollbackRetainedMemory(
+              { version: request.expectedVersion, packageDigest: request.expectedDigest },
+              request.rollback.confirmation,
+            );
+            return { pluginId: request.source.catalogId, pluginInstanceId: restored.pluginInstanceId };
+          }
           if (!candidate) throw new PluginManagerServiceError('PLUGIN_NOT_FOUND', 'Catalog plugin is unavailable');
           // Capture current identity and lifecycle before preparation; all sources share the same fenced rollback.
           const inventoryAtRequest = await options.runtime.inventoryStore.snapshot({ pluginId: candidate.pluginId });

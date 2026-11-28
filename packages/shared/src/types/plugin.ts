@@ -461,6 +461,7 @@ export type PluginManagerInstallRequest =
       source: { kind: 'catalog'; catalogId: string };
       expectedVersion: string;
       expectedDigest: string;
+      rollback?: { confirmation?: import('../plugin-archive-replacement.js').PluginArchiveReplacementConfirmation };
     }
   | {
       source: { kind: 'local-directory'; path: string };

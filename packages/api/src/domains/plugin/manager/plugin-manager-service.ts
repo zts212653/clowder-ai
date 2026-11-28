@@ -22,6 +22,7 @@ import {
 } from '@clowder-ai/plugin-contract';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
+import { MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
 import type { PluginAddressedTargets } from './addressing/plugin-addressed-targets.js';
 import { connectorPermissionsProjection } from './connector-settings.js';
 import {
@@ -430,6 +431,14 @@ export class PluginManagerService {
       const installed = await this.options.installer.install({ request });
       await this.reconcileInstalledConfiguration(installed);
       return installed;
+    }
+
+    if (request.rollback) {
+      if (request.source.catalogId !== MEMORY_PLUGIN_ID) {
+        throw new PluginManagerServiceError('ACTION_NOT_ALLOWED', 'This catalog plugin has no retained rollback path');
+      }
+      const installer = this.options.installer;
+      return this.running(MEMORY_PLUGIN_ID, 'install', () => installer.install({ request }));
     }
 
     const catalog = await this.readCatalog();

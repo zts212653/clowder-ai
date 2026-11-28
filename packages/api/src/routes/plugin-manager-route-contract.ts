@@ -53,6 +53,7 @@ export const catalogInstallSchema = z
     source: z.object({ kind: z.literal('catalog'), catalogId: catalogIdSchema }).strict(),
     expectedVersion: z.string().trim().min(1).max(128),
     expectedDigest: canonicalDigestSchema,
+    rollback: z.object({ confirmation: PluginArchiveReplacementConfirmationSchema.optional() }).strict().optional(),
   })
   .strict();
 export const localInstallSchema = z
