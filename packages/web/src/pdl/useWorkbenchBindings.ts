@@ -589,8 +589,7 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileChildren':
-        await workspace.fetchSubtree(args.p.replace(/\/$/, ''));
-        return true;
+        return { loaded: await workspace.fetchSubtree(args.p.replace(/\/$/, '')) };
       case 'fileSearch':
         state.current.q = args.q;
         await fileSearch.search(

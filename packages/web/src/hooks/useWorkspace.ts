@@ -213,17 +213,18 @@ export function useWorkspace({
   // Lazy-load subtree for a directory at max depth (children === undefined)
   const fetchSubtree = useCallback(
     async (dirPath: string) => {
-      if (!worktreeId) return;
+      if (!worktreeId) return false;
       try {
         const params = new URLSearchParams({ worktreeId, path: dirPath, depth: '3' });
         const res = await apiFetch(`/api/workspace/tree?${params}`);
-        if (!res.ok) return;
+        if (!res.ok) return false;
         const data = await res.json();
         const subtreeChildren: TreeNode[] = data.tree ?? [];
         // Merge subtree into existing tree
         setTree((prev) => mergeSubtree(prev, dirPath, subtreeChildren));
+        return true;
       } catch {
-        /* ignore */
+        return false;
       }
     },
     [worktreeId],

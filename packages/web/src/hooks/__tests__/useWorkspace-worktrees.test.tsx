@@ -134,6 +134,32 @@ describe('useWorkspace worktree refresh', () => {
     expect(treeAndFileCalls.some((url) => url.includes('worktreeId=230809_cat-cafe'))).toBe(true);
   });
 
+  it('distinguishes a failed subtree read from a successful empty directory', async () => {
+    let workspace!: ReturnType<typeof useWorkspace>;
+    function SubtreeHost() {
+      workspace = useWorkspace({ loadRoots: false, loadContent: false });
+      return React.createElement('div');
+    }
+    await act(async () => root.render(React.createElement(SubtreeHost)));
+    await act(async () => {
+      apiFetchMock.mockResolvedValueOnce(Response.json({ tree: [{ name: 'deep', path: 'deep', type: 'directory' }] }));
+      await workspace.fetchTree();
+    });
+    await act(async () => {
+      apiFetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+      await expect(workspace.fetchSubtree('deep')).resolves.toBe(false);
+      apiFetchMock.mockRejectedValueOnce(new Error('Timed out'));
+      await expect(workspace.fetchSubtree('deep')).resolves.toBe(false);
+    });
+    expect(workspace.error).toBeNull();
+    expect(workspace.tree[0]?.children).toBeUndefined();
+    await act(async () => {
+      apiFetchMock.mockResolvedValueOnce(Response.json({ tree: [] }));
+      await expect(workspace.fetchSubtree('deep')).resolves.toBe(true);
+    });
+    expect(workspace.tree[0]?.children).toEqual([]);
+  });
+
   it('recognizes a discovered durable owner without weakening its read coordinate', async () => {
     const rootIdentity = `f063_root_v1_${'a'.repeat(64)}`;
     useChatStore.setState({ workspaceWorktreeId: rootIdentity });

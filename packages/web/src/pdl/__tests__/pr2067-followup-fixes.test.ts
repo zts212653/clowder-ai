@@ -20,7 +20,7 @@ async function bootConsole(
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
     decisions?: (query?: Record<string, unknown>) => unknown[];
     resolvedFile?: { w: string; p: string };
-    fileChildren?: () => Promise<void>;
+    fileChildren?: () => Promise<boolean | void>;
   } = {},
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
@@ -134,7 +134,7 @@ async function bootConsole(
       if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
       if (name === 'homePin') ui.homePin = args.pinned === 'true';
       if (name === 'fileOpenPath' && options.resolvedFile) return options.resolvedFile;
-      if (name === 'fileChildren') await options.fileChildren?.();
+      if (name === 'fileChildren') return { loaded: (await options.fileChildren?.()) ?? true };
       if (name === 'fileSearch') evalIn(`S.ws.q = ${JSON.stringify(args.q)}`);
       return {};
     }),
@@ -886,6 +886,48 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect(w.document.querySelector('aside.panel')?.textContent).toContain(child.name);
       } finally {
         release();
+        await frame();
+        dom.window.close();
+      }
+    });
+
+    it(`settles an unsuccessful subtree read and lets the user retry (${themeId})`, async () => {
+      let fail = true;
+      const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+        fileChildren: async () => !fail,
+      });
+      const frame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+      try {
+        const bench = fixtureWorkbenchSource();
+        const deep = { name: 'deep', path: 'deep', type: 'directory' };
+        const push = (node: object) =>
+          w.clowderChat.pushProject({
+            workbench: { ...bench, workspace: { ...bench.workspace, worktreeId: 'wt', tree: [node] } },
+          });
+        const row = () => w.document.querySelector('aside.panel [data-l="wcFiles"][data-p="deep/"]');
+        const text = () => w.document.querySelector('aside.panel').textContent;
+        const requests = () => actions.filter(({ name }) => name === 'fileChildren').length;
+        push(deep);
+        await evalIn("A.wsTool({ k: 'files' })");
+        await frame();
+        row().click();
+        await frame();
+        await frame();
+        expect(requests()).toBe(1);
+        expect(text()).not.toContain('加载中');
+        expect(evalIn('TOAST_LOG.at(-1)')).toBe(evalIn("tc('frame.loadError')"));
+
+        fail = false;
+        row().click();
+        push({ ...deep, children: [] });
+        await frame();
+        expect(requests()).toBe(2);
+        expect(text()).not.toContain('加载中');
+        row().click();
+        row().click();
+        await frame();
+        expect(requests()).toBe(2);
+      } finally {
         await frame();
         dom.window.close();
       }
