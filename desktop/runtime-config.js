@@ -4,24 +4,30 @@ const { execFileSync } = require('node:child_process');
 
 let windowsUserSid;
 const validatedInstallRoots = new Set();
+const externalRootOwners = new Map();
+
+function currentWindowsUserSid() {
+  windowsUserSid ??= execFileSync(
+    path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe'),
+    ['/user', '/fo', 'csv', '/nh'],
+    { encoding: 'utf8', windowsHide: true },
+  ).match(/,"(S-1-\d+(?:-\d+)+)"/)?.[1];
+  if (!windowsUserSid) throw new Error('Cannot identify the Windows user for desktop storage');
+  return windowsUserSid;
+}
 
 function resolveInstallDataRoot(installRoot) {
   const base = path.join(fs.realpathSync.native(installRoot), 'user-state');
   if (fs.realpathSync.native(base).toLowerCase() !== base.toLowerCase() || !fs.statSync(base).isDirectory()) {
     throw new Error('The installation data directory is missing or redirected');
   }
-  windowsUserSid ??= execFileSync(
-    path.join(process.env.SystemRoot, 'System32', 'whoami.exe'),
-    ['/user', '/fo', 'csv', '/nh'],
-    { encoding: 'utf8', windowsHide: true },
-  ).match(/,"(S-1-\d+(?:-\d+)+)"/)?.[1];
-  if (!windowsUserSid) throw new Error('Cannot identify the Windows user for desktop storage');
-  const dataRoot = path.join(base, windowsUserSid);
+  const sid = currentWindowsUserSid();
+  const dataRoot = path.join(base, sid);
   if (validatedInstallRoots.has(dataRoot)) return dataRoot;
   // A sibling account can create a directory named after this SID before the
   // first launch. Verify the physical leaf and its ACL before resolving its
   // path through a restrictive DACL or writing any Electron/API data there.
-  assertPrivateInstallProfile(dataRoot, windowsUserSid);
+  assertPrivateInstallProfile(dataRoot, sid);
   assertDesktopDataBoundary(dataRoot, installRoot);
   validatedInstallRoots.add(dataRoot);
   return dataRoot;
@@ -156,6 +162,60 @@ function assertDesktopDataBoundary(instanceRoot, installRoot) {
   }
 }
 
+function canonicalExternalDataRoot(installRoot, dataRoot) {
+  if (typeof dataRoot !== 'string' || !path.isAbsolute(dataRoot)) {
+    throw new Error('Desktop data root must be absolute');
+  }
+  let canonicalRoot;
+  try {
+    canonicalRoot = fs.realpathSync.native(dataRoot);
+    if (!fs.statSync(canonicalRoot).isDirectory()) throw new Error('Desktop data root must be an existing directory');
+  } catch (error) {
+    if (!['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+    return undefined;
+  }
+  const relative = path.relative(fs.realpathSync.native(installRoot), canonicalRoot);
+  if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))) {
+    throw new Error('Desktop data root must be outside the installation');
+  }
+  return canonicalRoot;
+}
+
+function readExternalDataRootOwner(dataRoot) {
+  if (externalRootOwners.has(dataRoot)) return externalRootOwners.get(dataRoot);
+  try {
+    const owner = windowsPowerShell(
+      '$ErrorActionPreference = "Stop"; ([IO.DirectoryInfo]$env:CLOWDER_EXTERNAL_ROOT).GetAccessControl("Owner").GetOwner([System.Security.Principal.SecurityIdentifier]).Value',
+      { CLOWDER_EXTERNAL_ROOT: dataRoot },
+    ).trim();
+    externalRootOwners.set(dataRoot, owner);
+    return owner;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveExternalDataRoot(installRoot, dataRoot, ownerSid) {
+  if (ownerSid !== undefined && (typeof ownerSid !== 'string' || !/^S-1-\d+(?:-\d+)+$/.test(ownerSid))) {
+    throw new Error('Invalid external desktop data owner');
+  }
+  const sid = currentWindowsUserSid();
+  // An unattached account keeps its original profile and must not reuse a
+  // Redis server left on the shared desktop port by the attached account.
+  const unattached = { rejectExistingRedis: true };
+  if (ownerSid !== undefined && ownerSid !== sid) return unattached;
+
+  const canonicalRoot = canonicalExternalDataRoot(installRoot, dataRoot);
+  const owner = canonicalRoot && readExternalDataRootOwner(canonicalRoot);
+  if (owner === sid) return { dataRoot: canonicalRoot };
+  // Legacy markers have no recorded SID. Only a verified owner can use one.
+  if (ownerSid === undefined) return unattached;
+  if (!canonicalRoot)
+    throw new Error('Desktop data root must be an existing directory readable by the attached account');
+  if (!owner) throw new Error('Desktop data root owner could not be verified');
+  throw new Error('Desktop data root is owned by another account');
+}
+
 /** Resolve the install-owned profile, explicit data root, or isolated desktop identity. */
 function resolveDesktopRuntime(env = process.env, executable = process.execPath) {
   // Persisted installer identity survives upgrades launched without the original shell.
@@ -180,19 +240,11 @@ function resolveDesktopRuntime(env = process.env, executable = process.execPath)
   if (instanceRoot === undefined) {
     const config = { frontendPort: 3003, apiPort: 3004, redisPort: 6399, instanceRoot: null };
     if (!hasDataMarker) return config;
-    const { dataRoot, mode } = JSON.parse(fs.readFileSync(dataMarker, 'utf8'));
+    const { dataRoot, mode, ownerSid } = JSON.parse(fs.readFileSync(dataMarker, 'utf8'));
     if (mode === 'install') {
       return { ...config, dataRoot: resolveInstallDataRoot(installRoot), useInstallDataRoot: true };
     }
-    if (typeof dataRoot !== 'string' || !path.isAbsolute(dataRoot))
-      throw new Error('Desktop data root must be absolute');
-    if (!fs.existsSync(dataRoot) || !fs.statSync(dataRoot).isDirectory())
-      throw new Error('Desktop data root must be an existing directory');
-    const canonicalRoot = fs.realpathSync.native(dataRoot);
-    const relative = path.relative(fs.realpathSync.native(installRoot), canonicalRoot);
-    if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`)))
-      throw new Error('Desktop data root must be outside the installation');
-    return { ...config, dataRoot: canonicalRoot };
+    return { ...config, ...resolveExternalDataRoot(installRoot, dataRoot, ownerSid) };
   }
   if (!instanceRoot || !path.isAbsolute(instanceRoot)) throw new Error('Desktop instance root must be absolute');
   assertDesktopDataBoundary(instanceRoot, installRoot);

@@ -199,8 +199,8 @@ class ServiceManager {
       }),
     );
     if (occupied.some(Boolean)) throw occupiedDesktopPorts(occupied.filter(Boolean).join('、'));
-    const { instanceRoot, dataRoot } = resolveDesktopRuntime();
-    if ((instanceRoot || dataRoot) && (await this._isPortOpen(this.redisPort))) {
+    const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
+    if ((instanceRoot || dataRoot || rejectExistingRedis) && (await this._isPortOpen(this.redisPort))) {
       throw new Error(`${instanceRoot ? 'Isolated' : 'Persistent'} desktop port ${this.redisPort} is already occupied`);
     }
 
@@ -539,13 +539,13 @@ class ServiceManager {
     const portableRedis = path.join(redisDir, `redis-server${EXE_SUFFIX}`);
     // An isolated instance can never degrade, so its failures must not advertise
     // the one-launch memory choice the dialog would otherwise offer.
-    const { instanceRoot, dataRoot } = resolveDesktopRuntime();
+    const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
     const isolated = Boolean(instanceRoot);
     const fail = (reason) => new RedisUnavailableError(reason, this.redisPort, { allowMemoryOnce: !isolated });
 
     // Already running — verify it is actually Redis
     if (await this._isPortOpen(this.redisPort)) {
-      if (isolated || dataRoot)
+      if (isolated || dataRoot || rejectExistingRedis)
         throw new Error(`${isolated ? 'Isolated' : 'Persistent'} Redis port ${this.redisPort} is already occupied`);
       const isRedis = await this._verifyRedisPing(this.redisPort);
       if (isRedis) {

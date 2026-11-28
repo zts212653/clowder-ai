@@ -2,6 +2,10 @@ param(
   [Parameter(Mandatory)] [string]$AppDir,
   [string]$InstanceRoot,
   [string]$DataRoot,
+  [switch]$InspectExternalRoot,
+  [switch]$ValidateExternalOwner,
+  [string]$ExpectedExternalRootKey,
+  [string]$ExpectedExternalOwner,
   [switch]$ExistingInstallation,
   [string]$FrontendPort,
   [string]$ApiPort,
@@ -83,6 +87,30 @@ function Resolve-DataRoot([string]$root) {
   }
   return $canonical
 }
+function Get-DataRootOwner([string]$root) {
+  $acl = ([IO.DirectoryInfo]$root).GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
+  $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+}
+function Get-DataRootKey([string]$root) {
+  # Keep the canonical path round-trip independent of the console code page.
+  [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($root))
+}
+if ($InspectExternalRoot -or $ValidateExternalOwner) {
+  $actualRoot = Resolve-DataRoot $DataRoot
+  $actualOwner = Get-DataRootOwner $actualRoot
+  if ($InspectExternalRoot) {
+    Get-DataRootKey $actualRoot
+    $actualOwner
+    exit 0
+  }
+  # Compare the original user's view with the elevated Setup's view. A
+  # per-user drive mapping may resolve the same input to a different root.
+  $originalSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  if ((Get-DataRootKey $actualRoot) -cne $ExpectedExternalRootKey -or $actualOwner -ne $ExpectedExternalOwner -or $actualOwner -ne $originalSid) {
+    throw 'The external desktop data root must resolve to the same directory owned by the Windows account that started Setup'
+  }
+  exit 0
+}
 function Assert-Identity($identity) {
   if ($identity -isnot [pscustomobject] -or -not $identity.CAT_CAFE_DESKTOP_INSTANCE_ROOT -or
       -not [IO.Path]::IsPathRooted($identity.CAT_CAFE_DESKTOP_INSTANCE_ROOT)) { throw 'Invalid instance root' }
@@ -116,6 +144,10 @@ if ($hasDataMarker) {
     }
   } else {
     if ($savedData.dataRoot -isnot [string]) { throw 'Invalid desktop data root marker' }
+    if ($savedData.PSObject.Properties['ownerSid'] -and
+        ($savedData.ownerSid -isnot [string] -or $savedData.ownerSid -notmatch '^S-1-\d+(?:-\d+)+$')) {
+      throw 'Invalid external desktop data owner'
+    }
     $savedDataRoot = Resolve-DataRoot $savedData.dataRoot
   }
 }
@@ -123,6 +155,14 @@ if ($DataRoot) {
   $requestedDataRoot = Resolve-DataRoot $DataRoot
   if ($savedDataRoot -and $requestedDataRoot -ne $savedDataRoot) {
     throw 'Explicit desktop data root conflicts with existing installation'
+  }
+  $requestedDataOwner = Get-DataRootOwner $requestedDataRoot
+  if ($ExpectedExternalOwner -and
+      ((Get-DataRootKey $requestedDataRoot) -cne $ExpectedExternalRootKey -or $requestedDataOwner -ne $ExpectedExternalOwner)) {
+    throw 'The external desktop data root changed after the owner check'
+  }
+  if ($savedData.ownerSid -and $savedData.ownerSid -ne $requestedDataOwner) {
+    throw 'The external desktop data root owner has changed'
   }
 }
 if ($existing) {
@@ -175,9 +215,11 @@ function Write-DefaultClientHomes([string]$root) {
 }
 
 Write-DefaultClientHomes $InstanceRoot
-if ($DataRoot -and -not $hasDataMarker) {
+# A legacy marker is rebound only when the owner explicitly attaches the same root.
+$replaceLegacyMarker = $DataRoot -and $hasDataMarker -and -not $savedData.ownerSid
+if ($DataRoot -and (-not $hasDataMarker -or $replaceLegacyMarker)) {
   $marker = $dataMarker
-  $body = @{ dataRoot = $requestedDataRoot } | ConvertTo-Json -Compress
+  $body = @{ dataRoot = $requestedDataRoot; ownerSid = $requestedDataOwner } | ConvertTo-Json -Compress
 } elseif (-not ($hasDataMarker -or $existing -or $InstanceRoot -or $ExistingInstallation) -and
           -not (Test-Path -LiteralPath (Join-Path $AppDir 'desktop-dist\Clowder AI.exe') -PathType Leaf)) {
   if (Test-Path -LiteralPath $installDataDirectory) { throw 'The installation data directory already exists without a marker' }
@@ -197,12 +239,13 @@ if ($DataRoot -and -not $hasDataMarker) {
   $marker = $dataMarker
   $body = @{ mode = 'install' } | ConvertTo-Json -Compress
 }
-if (-not $body -or (Test-Path -LiteralPath $marker)) { exit 0 }
+if (-not $body -or ((Test-Path -LiteralPath $marker) -and -not $replaceLegacyMarker)) { exit 0 }
 # Keep this install-owned record outside the payload replacement boundary.
 # A failed extraction can be retried without losing the original instance.
 [IO.Directory]::CreateDirectory($AppDir) | Out-Null
 $temporary = "$marker.$PID.tmp"
 try {
   [IO.File]::WriteAllText($temporary, $body, [Text.UTF8Encoding]::new($false))
-  Move-Item -LiteralPath $temporary -Destination $marker
+  if ($replaceLegacyMarker) { [IO.File]::Replace($temporary, $marker, [NullString]::Value) }
+  else { Move-Item -LiteralPath $temporary -Destination $marker }
 } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }

@@ -68,7 +68,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ExitCode: Integer;
-  Cmd, AppDir, InstanceRoot, DataRoot, FrontendPort, ApiPort, RedisPort: String;
+  Cmd, PowerShellPath, AppDir, InstanceRoot, DataRoot, FrontendPort, ApiPort, RedisPort: String;
+  ExternalRootInfo: TExecOutput;
   Started: Boolean;
   StartedAt: Cardinal;
 begin
@@ -94,7 +95,27 @@ begin
   end;
   Cmd := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}') +
          '\configure-desktop-instance.ps1" -AppDir "' + AppDir + '"';
-  if DataRoot <> '' then Cmd := Cmd + ' -DataRoot "' + DataRoot + '"';
+  PowerShellPath := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if DataRoot <> '' then begin
+    Cmd := Cmd + ' -DataRoot "' + DataRoot + '"';
+    Started := ExecAndCaptureOutput(
+      PowerShellPath, Cmd + ' -InspectExternalRoot', '', SW_HIDE, ewWaitUntilTerminated, ExitCode, ExternalRootInfo);
+    if (not Started) or (ExitCode <> 0) or ExternalRootInfo.Error or (GetArrayLength(ExternalRootInfo.StdOut) <> 2) then begin
+      Log('External data root inspection failed: exit=' + IntToStr(ExitCode));
+      Result := CustomMessage('SetupExternalOwnerFailed');
+      exit;
+    end;
+    Cmd := Cmd + ' -ExpectedExternalRootKey "' + ExternalRootInfo.StdOut[0] + '"' +
+                 ' -ExpectedExternalOwner "' + ExternalRootInfo.StdOut[1] + '"';
+    // Verify the same root and owner with the original account's token.
+    Started := ExecAsOriginalUser(
+      PowerShellPath, Cmd + ' -ValidateExternalOwner', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+    Log('External data owner check: started=' + IntToStr(Ord(Started)) + ', exit=' + IntToStr(ExitCode));
+    if (not Started) or (ExitCode <> 0) then begin
+      Result := CustomMessage('SetupExternalOwnerFailed');
+      exit;
+    end;
+  end;
   if (ExistingInstallDir <> '') and (CompareText(ExistingInstallDir, AppDir) = 0) then
     Cmd := Cmd + ' -ExistingInstallation';
   // PowerShell may bind the next switch as the value of an empty argument.
@@ -109,7 +130,7 @@ begin
   Log('Identity helper command: ' + Cmd);
   StartedAt := GetTickCount;
   Started := ExecAndLogOutput(
-    'powershell.exe', Cmd, '', SW_HIDE, ewWaitUntilTerminated, ExitCode, @ExtractionOutput);
+    PowerShellPath, Cmd, '', SW_HIDE, ewWaitUntilTerminated, ExitCode, @ExtractionOutput);
   FinishSetupStage('identity-check', StartedAt, ', started=' + IntToStr(Ord(Started)) + ', exit=' + IntToStr(ExitCode));
   if (not Started) or (ExitCode <> 0) then begin
     Result := CustomMessage('SetupIdentityFailed');

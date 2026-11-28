@@ -40,15 +40,17 @@
 以下步骤适用于使用 `%LOCALAPPDATA%\Clowder AI` 默认布局、且仍能读取旧会话和资源的桌面安装。由原 Windows 用户和 Clowder 所有者确认源实例、目标目录和继续使用的工作区授权。若安装已有 `desktop-data-root.json` 或 `desktop-instance.json`，或旧实例使用自定义 Redis、上传目录或工作区根位置，请先核对现有配置。已有标记的安装用原配置升级，安装器会拒绝冲突的接入参数。
 
 1. 在旧应用打开一条包含工作区图片和上传文档的会话。确认两份都能打开，记录原链接及文件位置。需要核验原字节时，用 PowerShell 的 `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>` 分别记录摘要。完全退出旧应用，等该实例的后台服务退出后再复制。保留旧安装包，记录安装目录下数据根标记的原始状态。本例原先没有标记。
-2. 由原 Windows 用户准备一个安装目录之外、已存在且仅允许原用户和必要系统管理员访问的空目录，例如 `D:\Clowder-Profile`。复制整个 `%LOCALAPPDATA%\Clowder AI` 到 `D:\Clowder-Profile\Clowder AI`，包括 Redis 持久文件、会话和转录、数据库、`uploads` 与项目配置。保留系统盘原副本用于回退，目标盘需预留整份副本的空间。
+2. 由原 Windows 用户准备一个安装目录之外、已存在且仅允许原用户和必要系统管理员访问的空目录，例如 `D:\Clowder-Profile`。确认 Windows 文件属性里的目录所有者是原用户。复制整个 `%LOCALAPPDATA%\Clowder AI` 到 `D:\Clowder-Profile\Clowder AI`，包括 Redis 持久文件、会话和转录、数据库、`uploads` 与项目配置。保留系统盘原副本用于回退，目标盘需预留整份副本的空间。
 3. 将旧业务目录中的 `project\.cat-cafe\workspace\linked-roots.json` **原样复制**到 `D:\Clowder-Profile\.cat-cafe\workspace\linked-roots.json`，保留源文件及业务目录副本里的原路径。复制后核对两份映射的 SHA-256 一致。保留映射里的 ID、别名和授权，原工作区目录与图片继续留在原物理位置。如果旧会话依赖的映射或原文件找不到，或目标映射已经存在且内容不同，请先停下来确认来源和授权。
-4. 在命令提示符运行安装包，把 `/DesktopDataRoot` 指向**外层目录** `D:\Clowder-Profile`。下面的 `/DIR` 为旧应用的实际安装目录示例。安装后确认该安装目录的 `desktop-data-root.json` 记录的是外层目录，业务数据仍在其下的 `Clowder AI` 子目录。
+4. 从原账号打开普通命令提示符并运行安装包。如需 UAC，按提示授权。把 `/DesktopDataRoot` 指向**外层目录** `D:\Clowder-Profile`。下面的 `/DIR` 为旧应用的实际安装目录示例。安装后确认该安装目录的 `desktop-data-root.json` 记录的是外层目录，业务数据仍在其下的 `Clowder AI` 子目录。
 
    ```cmd
    "ClowderAI-Setup.exe" /DIR="C:\Program Files\ClowderAI" /DesktopDataRoot="D:\Clowder-Profile"
    ```
 
 5. 用原账号打开同一条会话，直接点击原工作区图片和原上传文档。将两份文件另存到核对目录，用同一条 `Get-FileHash` 命令与原摘要比较。完全退出应用后重启，先回到原会话复查这两个链接，再打开工作区列表或进行目录登记。确认前暂停日常写入，以便切回源库时保留接入前的历史。
+
+外置目录只会由已绑定的 Windows 账号使用。同机其他账号启动同一套程序时继续读自己的旧资料目录。旧版仅记录路径的外置配置，会继续由目录所有者使用。若 Windows 无法确认归属，请先检查原目录和权限。核对无误后，可从目录所有者账号用同一个外置目录重新执行接入。
 
 #### 回退到原数据目录
 

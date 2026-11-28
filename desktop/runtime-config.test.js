@@ -100,7 +100,7 @@ test('requires an explicit absolute instance root and three safe distinct ports'
   assert.throws(() => resolveDesktopRuntime({ ...env, CAT_CAFE_DESKTOP_INSTANCE_ROOT: '../production' }), /absolute/);
 });
 
-test('persistent data root survives a packaged upgrade while retaining ordinary ports', () => {
+test('persistent data root survives a packaged upgrade while retaining ordinary ports', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-persistent-'));
   const install = path.join(root, 'app');
   const payload = path.join(install, 'desktop-dist');
@@ -110,8 +110,19 @@ test('persistent data root survives a packaged upgrade while retaining ordinary 
   try {
     const executable = path.join(payload, 'Clowder AI.exe');
     const marker = path.join(install, 'desktop-data-root.json');
-    fs.writeFileSync(marker, JSON.stringify({ dataRoot: data }));
-    const resolve = () => resolveDesktopRuntime({ API_SERVER_PORT: '15888' }, executable);
+    const sid = 'S-1-5-21-111-222-333-1001';
+    const configPath = require.resolve('./runtime-config');
+    const originalModule = require.cache[configPath];
+    t.mock.method(require('node:child_process'), 'execFileSync', (executablePath) =>
+      path.basename(executablePath) === 'whoami.exe' ? `"fixture-A","${sid}"` : sid,
+    );
+    delete require.cache[configPath];
+    const runtime = require('./runtime-config');
+    t.after(() => {
+      require.cache[configPath] = originalModule;
+    });
+    fs.writeFileSync(marker, JSON.stringify({ dataRoot: data, ownerSid: sid }));
+    const resolve = () => runtime.resolveDesktopRuntime({ API_SERVER_PORT: '15888' }, executable);
     assert.deepEqual(resolve(), {
       frontendPort: 3003,
       apiPort: 3004,
@@ -137,9 +148,76 @@ test('persistent data root survives a packaged upgrade while retaining ordinary 
     assert.throws(resolve, /outside the installation/);
     fs.writeFileSync(marker, JSON.stringify({ dataRoot: 'relative' }));
     assert.throws(resolve, /absolute/);
-    fs.writeFileSync(marker, JSON.stringify({ dataRoot: path.join(root, 'missing') }));
+    fs.writeFileSync(marker, JSON.stringify({ dataRoot: path.join(root, 'missing'), ownerSid: sid }));
     assert.throws(resolve, /existing directory/);
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a different Windows account stays on its legacy profile without touching the attached directory', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-external-account-'));
+  const executable = path.join(root, 'desktop-dist', 'Clowder AI.exe');
+  const marker = path.join(root, 'desktop-data-root.json');
+  const accountA = 'S-1-5-21-111-222-333-1001';
+  const accountB = 'S-1-5-21-111-222-333-1002';
+  const configPath = require.resolve('./runtime-config');
+  const originalModule = require.cache[configPath];
+  const systemCall = t.mock.method(require('node:child_process'), 'execFileSync', (executablePath) => {
+    assert.equal(path.basename(executablePath), 'whoami.exe', 'foreign roots must not be probed');
+    return `"fixture-B","${accountB}"`;
+  });
+  try {
+    delete require.cache[configPath];
+    const runtime = require('./runtime-config');
+    const contents = JSON.stringify({ dataRoot: path.join(root, 'unavailable-a'), ownerSid: accountA });
+    fs.writeFileSync(marker, contents);
+    const config = runtime.resolveDesktopRuntime({}, executable);
+    assert.equal(config.dataRoot, undefined);
+    assert.equal(config.rejectExistingRedis, true);
+    runtime.prepareDesktopInstance({ setPath: () => assert.fail('must keep its default Electron profile') }, config);
+    assert.equal(systemCall.mock.callCount(), 1);
+    assert.equal(fs.readFileSync(marker, 'utf8'), contents);
+  } finally {
+    require.cache[configPath] = originalModule;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an unbound legacy external marker follows the directory owner and stays unchanged', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-legacy-external-owner-'));
+  const install = path.join(root, 'install');
+  const external = path.join(root, 'external');
+  const marker = path.join(install, 'desktop-data-root.json');
+  const program = path.join(install, 'desktop-dist', 'Clowder AI.exe');
+  const owner = 'S-1-5-21-111-222-333-1001';
+  const other = 'S-1-5-21-111-222-333-1002';
+  let current = owner;
+  const configPath = require.resolve('./runtime-config');
+  const originalModule = require.cache[configPath];
+  t.mock.method(require('node:child_process'), 'execFileSync', (file) =>
+    path.basename(file) === 'whoami.exe' ? `"fixture","${current}"` : owner,
+  );
+  const readAs = (account) => {
+    current = account;
+    delete require.cache[configPath];
+    return require('./runtime-config').resolveDesktopRuntime({}, program);
+  };
+  try {
+    fs.mkdirSync(install);
+    fs.mkdirSync(external);
+    const original = JSON.stringify({ dataRoot: external });
+    fs.writeFileSync(marker, original);
+    assert.equal(readAs(owner).dataRoot, fs.realpathSync.native(external));
+    const fallback = readAs(other);
+    assert.equal(fallback.dataRoot, undefined);
+    assert.equal(fallback.rejectExistingRedis, true);
+    assert.equal(fs.readFileSync(marker, 'utf8'), original);
+
+    fs.writeFileSync(marker, JSON.stringify({ dataRoot: external, ownerSid: other }));
+    assert.throws(() => readAs(other), /owned by another account/);
+  } finally {
+    require.cache[configPath] = originalModule;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

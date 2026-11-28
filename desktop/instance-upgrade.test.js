@@ -394,9 +394,41 @@ test('setup configures and preserves an external persistent data root', { skip: 
   fs.mkdirSync(data);
   fs.mkdirSync(other);
   try {
+    const sid = currentSid();
+    execFileSync(path.join(process.env.SystemRoot, 'System32', 'icacls.exe'), [data, '/setowner', `*${sid}`], {
+      stdio: 'pipe',
+    });
+    const originalAcl = aclFor(data);
+    const witness = path.join(data, 'existing-file');
+    fs.writeFileSync(witness, 'existing profile bytes');
+    const verify = [
+      '-DataRoot',
+      data,
+      '-ValidateExternalOwner',
+      '-ExpectedExternalOwner',
+      sid,
+      '-ExpectedExternalRootKey',
+    ];
+    assert.throws(
+      () => configure(app, [...verify, Buffer.from(other).toString('base64')]),
+      /must resolve to the same directory/,
+    );
+    configure(app, [...verify, Buffer.from(fs.realpathSync.native(data)).toString('base64')]);
+    assert.equal(fs.existsSync(marker), false);
+    const legacy = JSON.stringify({ dataRoot: fs.realpathSync.native(data) });
+    fs.mkdirSync(app);
+    fs.writeFileSync(marker, legacy);
+    configure(app, ['-ExistingInstallation']);
+    assert.equal(fs.readFileSync(marker, 'utf8'), legacy);
     configure(app, ['-DataRoot', data]);
     const body = fs.readFileSync(marker, 'utf8');
-    assert.equal(JSON.parse(body).dataRoot, fs.realpathSync.native(data));
+    assert.deepEqual(JSON.parse(body), { dataRoot: fs.realpathSync.native(data), ownerSid: sid });
+    assert.equal(
+      resolveDesktopRuntime({}, path.join(app, 'desktop-dist', 'Clowder AI.exe')).dataRoot,
+      fs.realpathSync.native(data),
+    );
+    assert.deepEqual(aclFor(data), originalAcl);
+    assert.equal(fs.readFileSync(witness, 'utf8'), 'existing profile bytes');
     configure(app);
     configure(app, ['-DataRoot', data]);
     assert.throws(() => configure(app, ['-DataRoot', other]), /conflicts/);

@@ -316,7 +316,8 @@ test('explicit client homes reach the real API child while persistence and ordin
   }
 });
 
-test('persistent profile gives a real API child G-compatible state paths and host client homes', async () => {
+test('external profile paths and client homes reach the real API child', async (t) => {
+  if (process.platform !== 'win32') return t.skip('Requires a Windows external profile');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-persistent-child-'));
   const install = path.join(base, 'app');
   const payload = path.join(install, 'desktop-dist');
@@ -327,7 +328,15 @@ test('persistent profile gives a real API child G-compatible state paths and hos
   fs.mkdirSync(profile, { recursive: true });
   fs.mkdirSync(codex, { recursive: true });
   const canonicalProfile = fs.realpathSync.native(profile);
-  fs.writeFileSync(path.join(install, 'desktop-data-root.json'), JSON.stringify({ dataRoot: profile }));
+  const { execFileSync } = require('node:child_process');
+  const system32 = path.join(process.env.SystemRoot, 'System32');
+  const sid = execFileSync(path.join(system32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
+    encoding: 'utf8',
+  }).match(/,"(S-1-\d+(?:-\d+)+)"/)?.[1];
+  assert.ok(sid);
+  execFileSync(path.join(system32, 'icacls.exe'), [profile, '/setowner', `*${sid}`], { stdio: 'pipe' });
+  const marker = path.join(install, 'desktop-data-root.json');
+  fs.writeFileSync(marker, JSON.stringify({ dataRoot: profile }));
   const clientHome = fs.realpathSync.native(codex);
   fs.writeFileSync(path.join(profile, 'client-homes.json'), JSON.stringify({ codex, gemini: codex }));
   const execPath = process.execPath;
@@ -337,6 +346,7 @@ test('persistent profile gives a real API child G-compatible state paths and hos
     CAT_CAFE_GLOBAL_CONFIG_ROOT: host,
     USERPROFILE: host,
     HOME: host,
+    LOCALAPPDATA: host,
     CODEX_HOME: host,
     DSH_HOME: host,
     GEMINI_CLI_HOME: host,
@@ -388,6 +398,16 @@ test('persistent profile gives a real API child G-compatible state paths and hos
     });
     manager._isPortOpen = async () => true;
     await assert.rejects(manager._startRedis(business), /Persistent Redis port 6399 is already occupied/);
+
+    fs.writeFileSync(marker, JSON.stringify({ dataRoot: profile, ownerSid: `${sid}-1` }));
+    const unattachedBusiness = manager._getUserDataDir();
+    assert.equal(unattachedBusiness, path.join(host, 'Clowder AI'));
+    fs.mkdirSync(unattachedBusiness);
+    const unattachedEnv = manager._buildApiEnv(unattachedBusiness);
+    assert.equal(unattachedEnv.UPLOAD_DIR, path.join(unattachedBusiness, 'uploads'));
+    assert.equal(unattachedEnv.TRANSCRIPT_DATA_DIR, path.join(unattachedBusiness, 'data', 'transcripts'));
+    manager._verifyRedisPing = async () => assert.fail('the unattached account must not adopt the occupied Redis port');
+    await assert.rejects(manager._startRedis(unattachedBusiness), /Persistent Redis port 6399 is already occupied/);
   } finally {
     process.execPath = execPath;
     for (const [key, value] of previous) {

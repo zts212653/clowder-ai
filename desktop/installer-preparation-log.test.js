@@ -103,6 +103,39 @@ test('native Setup provisions ordinary storage under the selected program direct
   });
 });
 
+test('native Setup checks the requesting account before marking an external data root', native, async () => {
+  await withTempRoot('setup-external-owner-', async (root) => {
+    const { execFileSync } = require('node:child_process');
+    const system32 = path.join(process.env.SystemRoot, 'System32');
+    const sid = execFileSync(path.join(system32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
+      encoding: 'utf8',
+    }).match(/,"(S-1-\d+(?:-\d+)+)"/)?.[1];
+    assert.ok(sid);
+    const foreign = path.join(root, 'foreign-owner');
+    fs.mkdirSync(foreign);
+    const own = path.join(root, 'owned 外置目录');
+    fs.mkdirSync(own);
+    const icacls = path.join(system32, 'icacls.exe');
+    execFileSync(icacls, [foreign, '/setowner', '*S-1-5-32-545'], { stdio: 'pipe' });
+    execFileSync(icacls, [own, '/setowner', `*${sid}`], { stdio: 'pipe' });
+    const configureScript = fs.readFileSync(path.join(__dirname, 'scripts/configure-desktop-instance.ps1'), 'utf8');
+    await writeProbe(root, { createAppDir: true, helpers: [configureHelper(configureScript), stopHelper] });
+
+    const denied = path.join(root, 'denied');
+    const rejected = await runProbe(root, [`/DIR=${denied}`, `/DesktopDataRoot=${foreign}`]);
+    assert.equal(rejected.installed.status, 7, rejected.recorded);
+    assert.match(rejected.recorded, /external data folder must be accessible and owned/i);
+    assert.equal(fs.existsSync(path.join(denied, 'desktop-data-root.json')), false);
+
+    const app = path.join(root, 'install');
+    const attached = await runProbe(root, [`/DIR=${app}`, `/DesktopDataRoot=${own}`]);
+    assert.equal(attached.installed.status, 0, attached.recorded);
+    assert.match(attached.recorded, /External data owner check: started=1, exit=0/);
+    const marker = JSON.parse(fs.readFileSync(path.join(app, 'desktop-data-root.json'), 'utf8'));
+    assert.deepEqual(marker, { dataRoot: fs.realpathSync.native(own), ownerSid: sid });
+  });
+});
+
 test('native Setup records the actual identity-helper error before refusing installation', native, async () => {
   await withTempRoot('pr1519-prepare-log-', async (root) => {
     await writeProbe(root, {
