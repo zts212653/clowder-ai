@@ -51,14 +51,17 @@ export function WorkspacePluginFilePreview({
   target,
   onBack,
   showPluginSettings,
+  showFileToolbar = true,
   fallback,
 }: {
   target: { worktreeId: string; path: string };
   onBack?: () => void;
   showPluginSettings: boolean;
+  showFileToolbar?: boolean;
   fallback: ReactNode;
 }) {
   const [state, setState] = useState<PreviewState>('loading');
+  const [waitingForRenderer, setWaitingForRenderer] = useState(true);
   const frame = useRef<HTMLIFrameElement>(null);
   const payload = useRef<ArrayBuffer | null>(null);
   const { worktreeId, path } = target;
@@ -137,6 +140,7 @@ export function WorkspacePluginFilePreview({
         [bytes],
       );
       port1.close();
+      setWaitingForRenderer(false);
     };
     window.addEventListener('message', receiveReady);
     const timer = window.setTimeout(() => {
@@ -167,18 +171,19 @@ export function WorkspacePluginFilePreview({
   const title = path.split('/').at(-1) || path;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
-        <h2 className="truncate text-sm font-semibold">{title}</h2>
-        <FileActions source={{ kind: 'workspace', worktreeId, path }} filename={title} appearance="toolbar" />
-        {onBack && (
-          <button type="button" onClick={onBack}>
-            返回
-          </button>
-        )}
-      </div>
-      {state === 'loading' ? (
-        <output className="p-4 text-xs text-cafe-muted">正在打开预览…</output>
-      ) : (
+      {showFileToolbar && (
+        <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
+          <h2 className="truncate text-sm font-semibold">{title}</h2>
+          <FileActions source={{ kind: 'workspace', worktreeId, path }} filename={title} appearance="toolbar" />
+          {onBack && (
+            <button type="button" onClick={onBack}>
+              返回
+            </button>
+          )}
+        </div>
+      )}
+      {waitingForRenderer && <output className="p-4 text-xs text-cafe-muted">正在打开预览…</output>}
+      {typeof state === 'object' && (
         <iframe
           ref={frame}
           title={state.preview.fileName}

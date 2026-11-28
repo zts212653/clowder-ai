@@ -135,6 +135,7 @@ async function bootConsole(
     }),
     richRender: vi.fn(),
     terminal: vi.fn(),
+    workspaceXlsxPreviews: vi.fn(),
     navResize: { min: 200, max: () => 400, width: () => 260, preview: vi.fn(), commit: vi.fn(), reset: vi.fn() },
   } as unknown as ChatPort;
 
@@ -682,6 +683,50 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
   });
 
   for (const themeId of ['default', 'v2'] as const) {
+    it(`keeps a registered XLSX preview mount independent of metadata (${themeId})`, async () => {
+      const { dom, w, evalIn } = await bootConsole(themeId);
+      try {
+        const path = '2026 Forecast %20.xlsx';
+        const bench = {
+          ...fixtureWorkbenchSource(),
+          workspace: {
+            worktreeId: 'wt',
+            worktrees: [{ id: 'wt', root: '/project', branch: 'next', head: '266714d', current: true }],
+            tree: [{ path, kind: 'file' }],
+            loading: false,
+            error: null,
+          },
+          opened: null,
+        };
+        w.clowderChat.pushProject({ workbench: bench });
+        await evalIn(`A.wsFile({ p: ${JSON.stringify(path)}, w: 'wt' })`);
+        const mount = () => w.document.querySelector('[data-workspace-xlsx-preview]');
+        const slot = mount();
+        expect(slot?.dataset.path).toBe(path);
+        expect(slot?.dataset.worktreeId).toBe('wt');
+        expect(w.document.querySelector('aside.panel iframe[src^="/workspace-document"]')).toBeNull();
+
+        w.clowderChat.pushProject({
+          workbench: {
+            ...bench,
+            opened: {
+              worktreeId: 'wt',
+              file: { path, absolutePath: '/project/' + path, mime: 'application/octet-stream', binary: true },
+            },
+          },
+        });
+        evalIn('render(true)');
+        expect(mount()).toBe(slot);
+        expect(w.document.querySelector('aside.panel iframe[src^="/workspace-document"]')).toBeNull();
+
+        evalIn('rtClose("panel", S.panel)');
+        expect(mount()).toBeNull();
+      } finally {
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => setTimeout(resolve, 0)));
+        dom.window.close();
+      }
+    });
+
     it(`preserves #2031 documentFrame wiring and marks tall PDF/PPTX frames in workbench (${themeId})`, async () => {
       const { w, evalIn } = await bootConsole(themeId);
       const benchBase = {

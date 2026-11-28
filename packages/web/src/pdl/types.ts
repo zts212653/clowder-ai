@@ -108,6 +108,7 @@ export interface ChatPort {
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
   richRender: (kind: string, source: string, inline?: boolean) => Promise<string>;
   terminal: typeof import('./platform').terminal;
+  workspaceXlsxPreviews?: (slots: HTMLElement[]) => void;
   get: (path: string, params?: Record<string, string>, options?: { afterCurrentGet?: boolean }) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
   file: (path: string) => string;

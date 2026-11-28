@@ -11,6 +11,7 @@ import {
 } from '@cat-cafe/shared';
 import { usePathname } from 'next/navigation';
 import {
+  type ComponentRef,
   type MutableRefObject,
   memo,
   useCallback,
@@ -194,6 +195,7 @@ import { useConsoleCommandBindings } from './useConsoleCommandBindings';
 import { useBrakeBindings } from './useOpsBindings';
 import { useReplyBindings } from './useReplyBindings';
 import { type ComposerDraft, type DraftFile, useServerComposerDraft } from './useServerComposerDraft';
+import { WorkspaceXlsxPreviews } from './WorkspaceXlsxPreviews';
 
 const confirmRouting: RoutingConfirmation = (request) => window.clowderChat.confirm('routingRedirect', request);
 
@@ -2341,6 +2343,7 @@ function ChatBinding({
       },
     };
   };
+  const xlsxPreviews = useRef<ComponentRef<typeof WorkspaceXlsxPreviews>>(null);
   const port = useRef<ChatPort>(null!);
   if (!port.current)
     port.current = {
@@ -2368,6 +2371,7 @@ function ChatBinding({
       },
       richRender,
       terminal,
+      workspaceXlsxPreviews: (slots) => xlsxPreviews.current?.(slots),
       get: (path, params, options) =>
         path === '/api/plugin-manager/pdl'
           ? readPluginSpaces()
@@ -2590,6 +2594,7 @@ function ChatBinding({
         firstMessage={threadId === 'default' && drafting && !!need('chat.input')}
         firstMessageChanged={firstMessageChanged}
       />
+      {exportMids === undefined && <WorkspaceXlsxPreviews ref={xlsxPreviews} />}
       {exportMids === undefined ? (
         <ProjectDataBinding
           data={data}

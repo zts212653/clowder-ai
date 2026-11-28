@@ -314,14 +314,20 @@ function holdKey(el, skip) {
   return sig + '#' + same.indexOf(el);
 }
 function reuseHold(el) { if (!document.body.moveBefore || !ms('--dur-fast')) return; REUSE_HOLD.push({ el: el, key: holdKey(el), until: performance.now() + ms('--dur-fast') }); }   /* 不能原样挪动节点或减少动态效果时，照旧由重画画出终态 */
-const LIVE_SEL = 'iframe[data-island][src]';   /* 活的孤岛：离开文档就会重新加载的节点（按地址加载的框），每次整页重画都原样挪开再放回，不只在过渡期 */
+const LIVE_SEL = 'iframe[data-island][src], [data-island][data-live-island]';   /* 活的孤岛：重画时保留已加载的框和宿主挂载点 */
 function holdPark() {
   const now = performance.now();
   if (document.body.moveBefore) document.querySelectorAll(LIVE_SEL).forEach(function (el) { if (!el.closest('.layer-covered') && !REUSE_HOLD.some(function (o) { return o.el === el; })) REUSE_HOLD.push({ el: el, key: holdKey(el), until: Infinity, live: true }); });
   for (let i = REUSE_HOLD.length - 1; i >= 0; i--) {
     const o = REUSE_HOLD[i]; o.ph = null;
     if (now > o.until || !o.el.isConnected || o.el.closest('.layer-covered')) { REUSE_HOLD.splice(i, 1); continue; }
-    o.ph = o.el.cloneNode(true); o.el.parentNode.insertBefore(o.ph, o.el); document.body.moveBefore(o.el, null);
+    o.ph = o.el.cloneNode(!o.el.hasAttribute('data-live-island'));
+    if (o.live) {
+      // The connected placeholder must not start a second document navigation.
+      o.ph.removeAttribute('src');
+      NODE_HTML.set(o.ph, NODE_HTML.get(o.el) || streamVer(o.el));
+    }
+    o.el.parentNode.insertBefore(o.ph, o.el); document.body.moveBefore(o.el, null);
   }
 }
 function holdPlace() {
@@ -329,7 +335,7 @@ function holdPlace() {
     if (!o.ph) return; const ph = o.ph; o.ph = null;
     if (ph.isConnected) { ph.parentNode.moveBefore(o.el, ph); ph.remove(); return; }
     const nu = Array.prototype.find.call(document.querySelectorAll(o.el.tagName + '.' + o.el.classList[0]), function (x) { return x !== o.el && holdKey(x, o.el) === o.key; });
-    if (!nu || nu.innerHTML !== o.el.innerHTML) { o.el.remove(); return; }
+    if (!nu || (!o.el.hasAttribute('data-live-island') && nu.innerHTML !== o.el.innerHTML)) { o.el.remove(); return; }
     Array.prototype.slice.call(o.el.attributes).forEach(function (a) { if (!nu.hasAttribute(a.name)) o.el.removeAttribute(a.name); });
     Array.prototype.slice.call(nu.attributes).forEach(function (a) { if (o.el.getAttribute(a.name) !== a.value) o.el.setAttribute(a.name, a.value); });
     getComputedStyle(nu).display; nu.parentNode.moveBefore(o.el, nu); nu.remove();   /* 目标处先有样式再挪进去（挪进还没算过样式的新子树时浏览器会丢掉正在跑的过渡） */
