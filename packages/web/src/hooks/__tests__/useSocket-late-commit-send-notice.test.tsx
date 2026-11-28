@@ -46,7 +46,11 @@ let serverQueue: QueueEntry[];
 
 function Host() {
   const callbacks: SocketCallbacks = { onMessage: vi.fn() };
-  useSocket(callbacks, THREAD_ID);
+  // Real gate: sources are needed only for the thread this page renders, so an
+  // event for a thread the user left arrives with needs(...) === false — that is
+  // the precondition the non-current-thread settlement case actually exercises.
+  const sourceNeeded = (_source: string, threadId?: string) => !threadId || threadId === THREAD_ID;
+  useSocket(callbacks, THREAD_ID, undefined, sourceNeeded);
   return null;
 }
 
