@@ -468,7 +468,10 @@ export class LocalPluginPackageAdmission {
     }
   }
 
-  /** Restore the V84-compatible release from the same Host's verified catalog inventory. */
+  /**
+   * Restore the V84-compatible .22 release from the same Host's verified catalog inventory.
+   * Reinstall .23 through normal catalog installation when it is offered again.
+   */
   async rollbackRetainedMemory(
     release: OfficialPluginReleaseFence,
     confirmation?: PluginArchiveReplacementConfirmation,
