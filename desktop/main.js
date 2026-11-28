@@ -71,7 +71,7 @@ appLifecycle.logRuntimeIdentity({ dbg, app, projectRoot: PROJECT_ROOT });
 let mainWindow = null;
 let mainWindowPresentable = false;
 let splashWindow = null;
-let splashStage = 'preparing';
+let splashStatus = { stage: 'preparing', notice: '' };
 let tray = null;
 let services = null;
 let updater = null;
@@ -188,9 +188,9 @@ const serviceOptions = {
 };
 appLifecycle.installAppLifecycleDiagnostics({ app, lifecycle, requestQuit, shutdown, getState: getLifecycleState });
 
-function sendSplashStatus(stage) {
-  splashStage = stage;
-  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash-status', stage);
+function sendSplashStatus(stage = splashStatus.stage, notice = splashStatus.notice) {
+  splashStatus = { stage, notice };
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash-status', splashStatus);
 }
 
 const handleStartupFailure = createStartupFailureHandler({
@@ -256,9 +256,10 @@ app.on('ready', async () => {
   }
 
   splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN, {
-    getStage: () => splashStage,
+    getStatus: () => splashStatus,
     onVisible: () => startupTimeline.mark('splash-visible'),
     onError: (error) => lifecycle('splash-load-failed', { message: safeErrorMessage(error) }),
+    onFatal: handleStartupFailure,
   });
   lifecycle('splash-created');
   startupPhase = 'starting';
@@ -323,7 +324,7 @@ app.on('ready', async () => {
     arch: process.arch,
   }));
   const upgradeResult = await updater.checkPendingUpgrade();
-  if (upgradeResult === 'quitting' || isQuitting) return; // Installer/quit must not start services later.
+  if (upgradeResult === 'quitting' || isQuitting || startupPhase === 'failed') return; // Installer/quit must not start services later.
 
   try {
     dbg('startAll() called');

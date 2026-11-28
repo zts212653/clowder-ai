@@ -660,7 +660,9 @@ class ServiceManager {
   _useMemoryStore(reason) {
     this.memoryMode = true;
     log(`Memory store enabled by explicit consent (${reason}); data will not survive restart`);
-    this.onStatus('Redis 不可用，已按你的选择使用临时内存存储（重启后数据不会保留）');
+    const notice = 'Redis 不可用，已按你的选择使用临时内存存储（重启后数据不会保留）';
+    this.onStatus(notice);
+    this.onStartupStage?.(undefined, notice);
   }
 
   _testRedisBinary(exe, cwd) {

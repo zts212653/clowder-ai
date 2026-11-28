@@ -29,6 +29,7 @@
     }
     .failed .progress::before { width: 100%; background: #c64545; animation: none; }
     #status { margin: 12px 0 0; font-weight: 600; }
+    #notice { margin: 8px 0 0; color: #8f4730; font-size: 13px; }
     #detail { margin: 4px 0 0; color: #5f5d57; min-height: 2.5em; font-size: 13px; }
     @keyframes working { to { transform: translateX(163%); } }
     @media (prefers-reduced-motion: reduce) { .progress::before { animation: none; } }
@@ -44,6 +45,7 @@
     <section role="status">
       <p id="status">正在准备工作区</p>
       <p id="detail"></p>
+      <p id="notice" hidden></p>
     </section>
   </main>
   <script>
@@ -56,10 +58,13 @@
     };
     const status = document.getElementById('status');
     const detail = document.getElementById('detail');
+    const noticeText = document.getElementById('notice');
     const slow = setTimeout(() => {
       detail.textContent = '这次启动用时较长，工作区仍在加载。';
     }, 12000);
-    window.desktopBridge?.onStatus((stage) => {
+    window.desktopBridge?.onStatus(({ stage, notice }) => {
+      noticeText.textContent = notice ?? '';
+      noticeText.hidden = !notice;
       if (!Object.hasOwn(stages, stage)) return;
       status.textContent = stages[stage];
       if (stage === 'failed') {

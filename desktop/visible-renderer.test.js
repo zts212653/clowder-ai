@@ -97,6 +97,7 @@ test('startup splash is hidden until it can show its local frame, then replays t
   window.loadFile = async () => {};
   window.center = () => {};
   window.show = () => events.push('show');
+  window.isDestroyed = () => false;
   const splash = createStartupSplash(
     function FixtureWindow(options) {
       assert.equal(options.show, false);
@@ -104,11 +105,44 @@ test('startup splash is hidden until it can show its local frame, then replays t
       return window;
     },
     'http://127.0.0.1:51101',
-    { getStage: () => 'services', onVisible: () => events.push('visible') },
+      { getStatus: () => ({ stage: 'services', notice: '' }), onVisible: () => events.push('visible') },
   );
   assert.equal(splash, window);
   assert.deepEqual(events, []);
   window.webContents.emit('did-finish-load');
   window.emit('ready-to-show');
-  assert.deepEqual(events, [['splash-status', 'services'], 'show', 'visible']);
+  await new Promise(setImmediate);
+  assert.deepEqual(events, [['splash-status', { stage: 'services', notice: '' }], 'show', 'visible']);
+});
+
+test('a failed local splash stays hidden until the recovery document paints', async () => {
+  const { createStartupSplash } = require('./visible-renderer');
+  const window = createWindow();
+  const events = [];
+  const failure = new Error('fixture missing splash');
+  let paintRecovery;
+  window.isDestroyed = () => false;
+  window.center = () => {};
+  window.show = () => events.push('show');
+  window.loadFile = async () => {
+    throw failure;
+  };
+  window.loadURL = async (url) => {
+    assert.match(decodeURIComponent(url), /启动画面未能加载/);
+    events.push('load-recovery');
+  };
+  window.webContents.executeJavaScript = () => new Promise((resolve) => {
+    paintRecovery = resolve;
+  });
+  createStartupSplash(function FixtureWindow() { return window; }, 'http://127.0.0.1:51101', {
+    onError: (err) => assert.equal(err, failure),
+    onVisible: () => events.push('visible'),
+    onFatal: (err) => assert.fail(err),
+  });
+  window.emit('ready-to-show');
+  await new Promise(setImmediate);
+  assert.deepEqual(events, ['load-recovery']);
+  paintRecovery();
+  await new Promise(setImmediate);
+  assert.deepEqual(events, ['load-recovery', 'show', 'visible']);
 });
