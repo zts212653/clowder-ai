@@ -1335,7 +1335,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         )
           return { cancelled: false };
         const result = cancelTrackedInvocation({ threadId, userId, catId, request });
-        return result.cancelled && child ? { cancelled: false, cancellationRequested: true } : result;
+        return result.cancelled && child && hasUnconfirmedProviderTeardown(child)
+          ? { cancelled: false, cancellationRequested: true }
+          : result;
       }
       const snapshot = await retryProcessOwnerSnapshot(request, opts.cliExecutionOwnerService);
       if (!snapshot.complete) {
