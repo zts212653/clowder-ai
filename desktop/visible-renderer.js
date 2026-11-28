@@ -106,12 +106,21 @@ const splashFallbackUrl = `data:text/html;charset=utf-8,${encodeURIComponent(`<!
   h1 { margin: 0; font: 28px Georgia, serif; }
   #notice { color: #8f4730; }
 </style>
-<main><h1>Clowder AI</h1><p>启动画面未能加载</p>
-<p id="status" role="status">正在继续打开工作区。</p><p id="notice"></p></main>
+<main><h1>Clowder AI</h1>
+<p id="status" role="status">正在准备工作区</p><p id="notice"></p></main>
 <script>
+  const stages = {
+    preparing: '正在准备工作区',
+    storage: '正在连接本地存储',
+    services: '正在启动本地服务',
+    interface: '正在打开工作区界面',
+    failed: '启动失败，请在启动提示中选择恢复操作。',
+  };
+  const status = document.getElementById('status');
+  const noticeText = document.getElementById('notice');
   window.desktopBridge?.onStatus(({ stage, notice }) => {
-    if (stage === 'failed') document.getElementById('status').textContent = '启动失败，请在启动提示中选择恢复操作。';
-    document.getElementById('notice').textContent = notice ?? '';
+    if (Object.hasOwn(stages, stage)) status.textContent = stages[stage];
+    noticeText.textContent = notice ?? '';
   });
 </script></html>`)}`;
 

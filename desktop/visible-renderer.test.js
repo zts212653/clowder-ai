@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const { runInNewContext } = require('node:vm');
 const { showVisibleRenderer } = require('./visible-renderer');
 function createWindow() {
   const window = new EventEmitter();
@@ -130,7 +131,7 @@ test('a failed local splash stays hidden until the recovery document paints', as
     throw failure;
   };
   window.loadURL = async (url) => {
-    assert.match(decodeURIComponent(url), /启动画面未能加载/);
+    assert.match(decodeURIComponent(url), />正在准备工作区</);
     events.push('load-recovery');
   };
   window.webContents.executeJavaScript = () => new Promise((resolve) => {
@@ -168,7 +169,7 @@ test('closing a pending splash does not start recovery or report failure', async
   assert.deepEqual(events, []);
 });
 
-test('a pending local splash gets a visible fallback without waiting for the main window', async () => {
+test('a pending local splash shows the current stage and notice in its visible fallback', async () => {
   const { createStartupSplash } = require('./visible-renderer');
   const window = createWindow();
   const events = [];
@@ -176,10 +177,35 @@ test('a pending local splash gets a visible fallback without waiting for the mai
   window.isDestroyed = () => false;
   window.webContents.isDestroyed = () => false;
   window.loadFile = () => new Promise(() => {});
-  window.loadURL = async () => events.push('load-fallback');
+  let fallbackHtml;
+  window.loadURL = async (url) => {
+    fallbackHtml = decodeURIComponent(url);
+    events.push('load-fallback');
+  };
   window.webContents.executeJavaScript = async () => events.push('paint-fallback');
   window.show = () => events.push('show');
   createStartupSplash(function FixtureWindow() { return window; }, 'http://127.0.0.1:51101', { timeoutMs: 5 });
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.deepEqual(events, ['load-fallback', 'paint-fallback', 'show']);
+  assert.match(fallbackHtml, />正在准备工作区</);
+  assert.doesNotMatch(fallbackHtml, /启动画面未能加载/);
+  const status = { textContent: '' };
+  const notice = { textContent: '' };
+  let updateStatus;
+  const script = fallbackHtml.match(/<script>([^]*?)<\/script>/)[1];
+  runInNewContext(script, {
+    document: { getElementById: (id) => ({ status, notice })[id] },
+    window: { desktopBridge: { onStatus: (handler) => { updateStatus = handler; } } },
+  });
+  updateStatus({ stage: 'storage', notice: '' });
+  assert.equal(status.textContent, '正在连接本地存储');
+  const temporaryStorage = 'Redis 不可用，已按你的选择使用临时内存存储（重启后数据不会保留）';
+  updateStatus({ stage: 'services', notice: temporaryStorage });
+  assert.equal(status.textContent, '正在启动本地服务');
+  assert.equal(notice.textContent, temporaryStorage);
+  updateStatus({ stage: 'interface', notice: temporaryStorage });
+  assert.equal(status.textContent, '正在打开工作区界面');
+  assert.equal(notice.textContent, temporaryStorage);
+  updateStatus({ stage: 'failed', notice: temporaryStorage });
+  assert.equal(status.textContent, '启动失败，请在启动提示中选择恢复操作。');
 });
