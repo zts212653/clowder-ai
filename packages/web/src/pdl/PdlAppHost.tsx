@@ -151,6 +151,7 @@ import {
   wholeSelection,
 } from './message-selection';
 import { request, write } from './owner-api';
+import { PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
 import { callPluginOperation, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
@@ -341,8 +342,11 @@ export function PdlAppHost() {
     return () => document.removeEventListener('scrollend', settle, true);
   }, []);
   const [needed, setNeeded] = useState<ReadonlySet<string>>(new Set());
+  const [startupPending, setStartupPending] = useState(true);
+  const finishStartup = useCallback(() => setStartupPending(false), []);
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
+      {startupPending && <PdlStartupStatus />}
       <div id="app" />
       {inBrowser && (
         <ChatBinding
@@ -351,6 +355,7 @@ export function PdlAppHost() {
           pendingJump={pendingJump}
           needed={needed}
           setNeeded={setNeeded}
+          onStartupSettled={finishStartup}
           exportMids={exportAddress?.mids}
         />
       )}
@@ -377,11 +382,13 @@ function ChatBinding({
   exportMids,
   needed,
   setNeeded,
+  onStartupSettled,
 }: {
   threadId: string;
   exportMids?: readonly string[] | null;
   needed: ReadonlySet<string>;
   setNeeded: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
+  onStartupSettled: () => void;
   pendingJump: MutableRefObject<PendingThreadJump | null>;
 }) {
   const { socketConnected, registerIndexEventHandler } = useThreadChatRuntime([threadId]);
@@ -2474,6 +2481,7 @@ function ChatBinding({
         if (!active) return;
         window.clowderChat.update(port.current);
         setEngineMounted(true);
+        onStartupSettled();
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -2481,11 +2489,12 @@ function ChatBinding({
         const details = error instanceof Error ? (error.stack ?? error.message) : String(error);
         console.error(`[clowder:renderer-fatal] ${id} ${details}`);
         setStartupFailureId(id);
+        onStartupSettled();
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onStartupSettled]);
   const projectChanged = useCallback(
     (binding: ProjectBindings) => {
       project.current = binding;
