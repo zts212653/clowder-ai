@@ -19,14 +19,12 @@ export const WorkspaceXlsxPreviews = forwardRef<(slots: HTMLElement[]) => void>(
       const { worktreeId, path } = slot.dataset;
       if (!worktreeId || !path) return null;
       return createPortal(
-        <div className="flex min-h-[calc(100vh-5*var(--row-h-1))] w-full flex-col">
-          <WorkspacePluginFilePreview
-            target={{ worktreeId, path }}
-            showPluginSettings={false}
-            showFileToolbar={false}
-            fallback={<p className="p-4 text-sm text-cafe-muted">暂无文件预览。</p>}
-          />
-        </div>,
+      <WorkspacePluginFilePreview
+        target={{ worktreeId, path }}
+        showPluginSettings={false}
+        showFileToolbar={false}
+        fallback={<p className="p-4 text-sm text-cafe-muted">暂无文件预览。</p>}
+      />,
         slot,
         JSON.stringify([worktreeId, path]),
       );
