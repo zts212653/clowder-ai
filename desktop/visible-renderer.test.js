@@ -5,6 +5,7 @@ const { showVisibleRenderer } = require('./visible-renderer');
 function createWindow() {
   const window = new EventEmitter();
   window.webContents = new EventEmitter();
+  window.webContents.isDestroyed = () => false;
   window.loadURL = () => Promise.resolve();
   return window;
 }
@@ -93,6 +94,7 @@ test('startup splash is hidden until it can show its local frame, then replays t
   const events = [];
   const window = new EventEmitter();
   window.webContents = new EventEmitter();
+  window.webContents.isDestroyed = () => false;
   window.webContents.send = (...args) => events.push(args);
   window.loadFile = async () => {};
   window.center = () => {};
@@ -145,4 +147,39 @@ test('a failed local splash stays hidden until the recovery document paints', as
   paintRecovery();
   await new Promise(setImmediate);
   assert.deepEqual(events, ['load-recovery', 'show', 'visible']);
+});
+
+test('closing a pending splash does not start recovery or report failure', async () => {
+  const { createStartupSplash } = require('./visible-renderer');
+  const window = createWindow();
+  const events = [];
+  let rejectLoad;
+  window.center = () => {};
+  window.isDestroyed = () => false;
+  window.webContents.isDestroyed = () => false;
+  window.loadFile = () => new Promise((_resolve, reject) => { rejectLoad = reject; });
+  window.loadURL = async () => { events.push('load-fallback'); throw new Error('Object has been destroyed'); };
+  createStartupSplash(function FixtureWindow() { return window; }, 'http://127.0.0.1:51101', {
+    onFatal: () => events.push('fatal'),
+  });
+  window.emit('close');
+  rejectLoad(new Error('native navigation cancelled during close'));
+  await new Promise(setImmediate);
+  assert.deepEqual(events, []);
+});
+
+test('a pending local splash gets a visible fallback without waiting for the main window', async () => {
+  const { createStartupSplash } = require('./visible-renderer');
+  const window = createWindow();
+  const events = [];
+  window.center = () => {};
+  window.isDestroyed = () => false;
+  window.webContents.isDestroyed = () => false;
+  window.loadFile = () => new Promise(() => {});
+  window.loadURL = async () => events.push('load-fallback');
+  window.webContents.executeJavaScript = async () => events.push('paint-fallback');
+  window.show = () => events.push('show');
+  createStartupSplash(function FixtureWindow() { return window; }, 'http://127.0.0.1:51101', { timeoutMs: 5 });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(events, ['load-fallback', 'paint-fallback', 'show']);
 });

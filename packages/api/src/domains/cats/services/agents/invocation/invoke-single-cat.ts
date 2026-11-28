@@ -2449,6 +2449,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const toolSpanTracker = new ToolSpanTracker(invocationSpan, catId as string);
   let activeServiceIterator: AsyncIterator<AgentMessage> | null = null;
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
+  const lateAcpExits = new WeakMap<AsyncIterator<AgentMessage>, Promise<void>>();
   let providerTeardownUnconfirmed = false;
   // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
   let windowsHostScope: WindowsProviderHostScope | undefined;
@@ -5840,6 +5841,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ...(sessionId ? { sessionId } : {}),
         ...baseOptions,
         onRecallInputUpdate,
+        onAcpCarrierLateExit: (exit) => lateAcpExits.set(serviceIter, exit),
         ...(params.liveCompanion
           ? {
               onLiveInputOutcome: async (receipt: import('../../types.js').LiveProviderInputOutcome) => {
@@ -7056,7 +7058,55 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
     await presentationDelivery?.release('invocation_finalized_without_delivery');
-    if (deps.turnExecutionStore && ownsTurnExecution && !providerTeardownUnconfirmed) {
+    const finishOrdinaryTasks = async () => {
+      if (ordinaryTaskExecutionId) {
+        try {
+          await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
+        } catch (err) {
+          log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
+        }
+      }
+      try {
+        await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
+      } catch (err) {
+        log.error({ invocationId, err }, 'Created Task execution release remains pending');
+      }
+    };
+    const turnStore = deps.turnExecutionStore;
+    const [unclosedIterator] = unclosedServiceIterators;
+    const lateAcpExit =
+      providerTeardownUnconfirmed && !windowsHostScope && unclosedServiceIterators.size === 1 && unclosedIterator
+        ? lateAcpExits.get(unclosedIterator)
+        : undefined;
+    if (turnStore && ownsTurnExecution && lateAcpExit) {
+      void lateAcpExit
+        .then(async () => {
+          const confirmedAt = Date.now();
+          const record = await turnStore.get(invocationId);
+          if (
+            record?.invocationId !== invocationId ||
+            record.parentInvocationId !== executionParentInvocationId ||
+            record.threadId !== threadId ||
+            record.userId !== userId ||
+            record.catId !== catId ||
+            record.providerStartedAt === undefined
+          )
+            return;
+          await turnStore.recordProviderTeardown(invocationId, confirmedAt);
+          if (record.status === 'running') {
+            const terminal = await turnStore.transitionTerminal(invocationId, {
+              status: 'interrupted',
+              endedAt: confirmedAt,
+              terminalReason: 'provider_exited_without_terminal',
+            });
+            if (!terminal.record || terminal.record.status === 'running') return;
+          }
+          for (const release of sessionMutexReleases.reverse()) release();
+          await finishOrdinaryTasks();
+        })
+        .catch((err: unknown) => log.error({ invocationId, err }, 'Late ACP carrier exit settlement failed'));
+    }
+    if (turnStore && ownsTurnExecution && !providerTeardownUnconfirmed) {
       let terminal: TurnExecutionTerminalInput;
       if (turnExecutionCompletedSuccessfully) {
         terminal = { status: 'succeeded', endedAt: Date.now() };
@@ -7084,7 +7134,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       try {
         // #1838: a host exit is not a stopped tree. A provider in host jobs is torn down only once
         // every one of them is verifiably closed; otherwise the turn keeps its stop protection.
-        const turnStore = deps.turnExecutionStore;
+
         const commitTerminal = async (providerTeardownAt?: number) => {
           if (providerTeardownAt !== undefined) {
             terminal = { ...terminal, providerTeardownAt };
@@ -7171,18 +7221,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // never manufacture lifecycle truth from logs or the auth registry.
         log.error({ invocationId, terminal, err }, 'Turn execution terminal transition failed');
       }
-      if (ordinaryTaskExecutionId) {
-        try {
-          await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
-        } catch (err) {
-          log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
-        }
-      }
-      try {
-        await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
-      } catch (err) {
-        log.error({ invocationId, err }, 'Created Task execution release remains pending');
-      }
+      await finishOrdinaryTasks();
     }
 
     // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived

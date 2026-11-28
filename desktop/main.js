@@ -150,7 +150,9 @@ async function createMainWindow() {
         activeServices.assertStartupProcessesRunning();
         mainWindowPresentable = true;
         if (!updatePrompt?.presentPending()) mainWindow.show();
-        if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+        const splash = splashWindow;
+        splashWindow = null;
+        if (splash && !splash.isDestroyed()) splash.close();
       },
     }),
   );
@@ -190,7 +192,9 @@ appLifecycle.installAppLifecycleDiagnostics({ app, lifecycle, requestQuit, shutd
 
 function sendSplashStatus(stage = splashStatus.stage, notice = splashStatus.notice) {
   splashStatus = { stage, notice };
-  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash-status', splashStatus);
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  const contents = splashWindow.webContents;
+  if (!contents.isDestroyed()) contents.send('splash-status', splashStatus);
 }
 
 const handleStartupFailure = createStartupFailureHandler({

@@ -1,11 +1,19 @@
 import type { ChildProcess } from 'node:child_process';
 
 export class AcpChildExitTimeout extends Error {
+  readonly #child: ChildProcess | undefined;
+
   constructor(
     readonly lateExit: Promise<void>,
     readonly childPid?: number,
+    child?: ChildProcess,
   ) {
     super('ACP process did not exit after forced shutdown');
+    this.#child = child;
+  }
+
+  belongsTo(child: ChildProcess | null): boolean {
+    return this.#child !== undefined && this.#child === child;
   }
 
   async waitForExit(signal?: AbortSignal): Promise<void> {
@@ -49,7 +57,7 @@ export function shutdownAcpChild(child: ChildProcess, graceMs: number, endStdin:
         }
         // A late exit can confirm direct ownership ended. A forcibly killed Pi bridge cannot confirm its native writers.
         const lateExit = new Promise<void>((confirm) => child.once('exit', () => confirm()));
-        finish(new AcpChildExitTimeout(lateExit, child.pid));
+        finish(new AcpChildExitTimeout(lateExit, child.pid, child));
       }, 1000);
       try {
         child.kill('SIGKILL');

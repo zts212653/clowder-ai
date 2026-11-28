@@ -45,7 +45,7 @@ import type {
 import { agentServiceGeneration } from '../../registry/AgentRegistry.js';
 import {
   type AcpCapacitySignal,
-  type AcpClient,
+  AcpClient,
   type AcpPermissionHandler,
   AcpProtocolError,
   AcpSessionCancelledError,
@@ -1656,21 +1656,24 @@ export class AcpAgentService implements AgentService {
         } catch (err) {
           // Keep the original completed response available for normal terminal delivery. A pool-key
           // retirement failure can also belong to a different carrier, so pin the proof to our lease.
-          if (
-            deferredTerminal &&
-            !deferredTerminal.unconfirmed &&
+          const ownTimeout =
             err instanceof AcpChildExitTimeout &&
-            err.childPid !== undefined &&
-            err.childPid === lease.client.pid
-          ) {
+            lease.client instanceof AcpClient &&
+            lease.client.ownsShutdownTimeout(err)
+              ? err
+              : undefined;
+          if (deferredTerminal && !deferredTerminal.unconfirmed && ownTimeout) {
             log.info(
-              { ...ctx, sessionId, childPid: err.childPid },
+              { ...ctx, sessionId, childPid: ownTimeout.childPid },
               'Waiting for the completed ACP turn carrier to exit',
             );
-            await err.waitForExit(options?.signal);
+            await ownTimeout.waitForExit(options?.signal);
             releaseStoppedCarrier = !options?.signal?.aborted && lease.client.hasExited === true;
           }
-          if (!releaseStoppedCarrier) releaseError = err;
+          if (!releaseStoppedCarrier) {
+            if (ownTimeout) options?.onAcpCarrierLateExit?.(ownTimeout.lateExit);
+            releaseError = err;
+          }
         }
         // A release that kept the shared process alive is not stop proof. Only a real exit or a
         // release whose controlled close completed is: a transport error sets isAlive false without

@@ -32,7 +32,11 @@ import {
   toStrategyForm,
 } from '@/components/hub-cat-editor.model';
 import type { CatStrategyEntry } from '@/components/hub-strategy-types';
-import { type DshInspection, dshSetupRequest } from '@/components/settings/members/dsh-setup-client';
+import {
+  DSH_SETUP_TIMEOUT_MS,
+  type DshInspection,
+  dshSetupRequest,
+} from '@/components/settings/members/dsh-setup-client';
 import {
   type MemberDraft,
   persistMemberDraft,
@@ -211,11 +215,15 @@ export async function saveMemberStrategy(catId: string, form: StrategyFormState)
 }
 
 export async function runMemberProviderSetup(op: string, body: string) {
-  const response = await apiFetch(`/api/cats/dsh-setup/${op}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-  });
+  const response = await apiFetch(
+    `/api/cats/dsh-setup/${op}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    },
+    op === 'inspect' || op === 'prepare' ? { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS } : undefined,
+  );
   const receipt = await response.json();
   if (!response.ok) throw Object.assign(new Error(receipt.error), { profiles: receipt.profiles });
   return op === 'prepare'

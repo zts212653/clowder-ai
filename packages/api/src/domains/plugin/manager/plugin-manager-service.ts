@@ -20,6 +20,7 @@ import {
   type PluginDeliveryReceipt,
   type PluginMessageDelivery,
 } from '@clowder-ai/plugin-contract';
+import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
 import type { PluginAddressedTargets } from './addressing/plugin-addressed-targets.js';
@@ -98,6 +99,7 @@ export interface PluginManagerServiceOptions {
   /** An installed package's console files (app.js, i18n) beside its manifest's pdl section. */
   readonly consoleFiles?: (
     pluginId: string,
+    stage?: RequestStageTracker,
   ) => Promise<{ pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>>;
   readonly delivery?: { deliver(instanceId: string, input: PluginMessageDelivery): Promise<PluginDeliveryReceipt> };
   readonly catalog: PluginManagerCatalogPort;
@@ -303,12 +305,17 @@ export class PluginManagerService {
     return (await this.project()).response;
   }
 
-  /** Installed plugins' indexes; each names the revision of its subtree, which is read on first projection. */
-  async pdl(): Promise<PluginPdlResponse> {
+  /**
+   * Installed plugins' indexes; each names the revision of its subtree, which is read on first projection.
+   * `stage` is the optional #2102 cold-read timeline: only fixed stage names/numbers, never payload.
+   */
+  async pdl(stage?: RequestStageTracker): Promise<PluginPdlResponse> {
     const fragments: PluginPdlResponse['fragments'] = {};
-    for (const [pluginId, fragment] of await this.installedFragments()) {
-      const { index, subtree } = pluginPdlSplit(fragment);
-      fragments[pluginId] = { ...index, subtree: createHash('sha256').update(JSON.stringify(subtree)).digest('hex') };
+    for (const [pluginId, fragment] of await this.installedFragments(undefined, stage)) {
+      await trackStage(stage, 'pdl_assemble', () => {
+        const { index, subtree } = pluginPdlSplit(fragment);
+        fragments[pluginId] = { ...index, subtree: createHash('sha256').update(JSON.stringify(subtree)).digest('hex') };
+      });
     }
     return { fragments };
   }
@@ -319,15 +326,21 @@ export class PluginManagerService {
     return pluginPdlSplit(fragment).subtree;
   }
 
-  private async installedFragments(pluginId?: string): Promise<Map<string, PluginPdlFragment>> {
-    const inventory = await this.options.inventory.snapshot(pluginId === undefined ? undefined : { pluginId });
+  private async installedFragments(
+    pluginId?: string,
+    stage?: RequestStageTracker,
+  ): Promise<Map<string, PluginPdlFragment>> {
+    const inventory = await trackStage(stage, 'inventory_snapshot', () =>
+      this.options.inventory.snapshot(pluginId === undefined ? undefined : { pluginId }),
+    );
     const out = new Map<string, PluginPdlFragment>();
     for (const instance of inventory.instances) {
       if (instance.lifecycleState !== 'installed' || (pluginId !== undefined && instance.pluginId !== pluginId))
         continue;
       const pkg = inventory.packages.find((item) => item.packageDigest === instance.packageDigest);
       if (!pkg || pkg.packageState !== 'installed' || !pkg.manifest) continue;
-      const { pdl, ...files } = (await this.options.consoleFiles?.(instance.pluginId)) ?? {};
+      const { pdl, ...files } =
+        (await trackStage(stage, 'console_read', () => this.options.consoleFiles?.(instance.pluginId, stage))) ?? {};
       if (!pdl) continue;
       out.set(instance.pluginId, { ...pdl, ...files });
     }

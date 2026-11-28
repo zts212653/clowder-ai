@@ -1,4 +1,5 @@
 import type { PluginPdlFragment } from '@cat-cafe/shared';
+import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import { fetchOfficialPackageArchive } from '../bundled-package-source.js';
 import { FilesystemVerifiedPluginPackageLocator } from '../external-runtime/filesystem-package-locator.js';
 import type { PluginManifestValidator } from '../external-runtime/package-staging.js';
@@ -151,8 +152,8 @@ export class PluginManagerPackageAssetService
   }
 
   /** The installed package's console files (app.js, i18n), read beside its manifest's pdl section. */
-  async readConsole(pluginId: string): Promise<PluginConsoleFiles> {
-    const snapshot = await this.options.inventory.snapshot({ pluginId });
+  async readConsole(pluginId: string, stage?: RequestStageTracker): Promise<PluginConsoleFiles> {
+    const snapshot = await trackStage(stage, 'console_inventory', () => this.options.inventory.snapshot({ pluginId }));
     const instance = snapshot.instances.find(
       (candidate) => candidate.pluginId === pluginId && candidate.lifecycleState === 'installed',
     );
@@ -160,14 +161,19 @@ export class PluginManagerPackageAssetService
       ? snapshot.packages.find((candidate) => candidate.packageDigest === instance.packageDigest)
       : undefined;
     if (!installed) return {};
-    return this.cached(this.consoleCache, installed.packageDigest, async () => {
-      const located = await this.options.packages.resolveInstalledPackage(installed.packageDigest);
-      try {
-        return await readVerifiedConsole(located, inventoryIdentity(installed));
-      } finally {
-        await located.release();
-      }
-    });
+    // #2102: the per-request wait for the package result — including one shared
+    // in-flight read — is the package_read stage; the cached loader keeps
+    // locate/read/release raw so only one load runs.
+    return trackStage(stage, 'package_read', () =>
+      this.cached(this.consoleCache, installed.packageDigest, async () => {
+        const located = await this.options.packages.resolveInstalledPackage(installed.packageDigest);
+        try {
+          return await readVerifiedConsole(located, inventoryIdentity(installed));
+        } finally {
+          await located.release();
+        }
+      }),
+    );
   }
 
   async readReadme(pluginId: string): Promise<string | undefined> {

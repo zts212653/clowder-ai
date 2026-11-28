@@ -1104,6 +1104,8 @@ export interface LocalSessionReadInput {
 }
 
 export interface AgentServiceOptions {
+  /** Host-local, exact lease retirement that can outlive the ACP iterator. */
+  onAcpCarrierLateExit?: (exit: Promise<void>) => void;
   /** Host-only observer for recall arguments received before the tool result. */
   onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
   /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */

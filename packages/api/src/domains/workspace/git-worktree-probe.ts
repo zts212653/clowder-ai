@@ -85,24 +85,6 @@ async function hasBareGitRepositoryMarkers(cwd: string, mode: MarkerMode = 'disc
   return config.ok && config.stdout.trim() === 'true';
 }
 
-async function isInsideGitWorkTree(cwd: string): Promise<boolean> {
-  const result = await execGit(cwd, ['rev-parse', '--is-inside-work-tree']);
-  if (result.ok) return result.stdout.trim() === 'true';
-  if (isGitExecutableUnavailableError(result.err)) return false;
-  if (isGitExit128(result.err) && !(await hasGitMarkerInParents(cwd))) return false;
-  throw result.err;
-}
-
-async function isBareGitRepository(cwd: string): Promise<boolean> {
-  const result = await execGit(cwd, ['rev-parse', '--is-bare-repository']);
-  if (result.ok) return result.stdout.trim() === 'true';
-  const hasCheckoutMarker = await hasGitMarkerInParents(cwd);
-  const hasBareMarkers = await hasBareGitRepositoryMarkers(cwd);
-  if (isGitExecutableUnavailableError(result.err)) return false;
-  if (isGitExit128(result.err) && !hasCheckoutMarker && !hasBareMarkers) return false;
-  throw result.err;
-}
-
 export type GitRepositoryProbe = 'git' | 'not-git' | 'unavailable';
 
 function isConfirmedNonRepositoryError(err: unknown): boolean {
@@ -159,7 +141,15 @@ export async function isGitWorkTree(cwd: string): Promise<boolean> {
 }
 
 export async function readGitWorktreeList(cwd: string): Promise<string | null> {
-  if (!(await isInsideGitWorkTree(cwd)) && !(await isBareGitRepository(cwd))) return null;
+  const context = await execGit(cwd, ['rev-parse', '--is-inside-work-tree', '--is-bare-repository']);
+  if (!context.ok) {
+    if (isGitExecutableUnavailableError(context.err)) return null;
+    if (isGitExit128(context.err) && !(await hasGitMarkerInParents(cwd)) && !(await hasBareGitRepositoryMarkers(cwd)))
+      return null;
+    throw context.err;
+  }
+  const [inside, bare] = context.stdout.trim().split(/\r?\n/);
+  if (inside !== 'true' && bare !== 'true') return null;
 
   const result = await execGit(cwd, ['worktree', 'list', '--porcelain']);
   if (result.ok) return result.stdout;

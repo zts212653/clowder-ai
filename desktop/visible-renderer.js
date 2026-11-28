@@ -115,7 +115,11 @@ const splashFallbackUrl = `data:text/html;charset=utf-8,${encodeURIComponent(`<!
   });
 </script></html>`)}`;
 
-function createStartupSplash(BrowserWindow, apiOrigin, { getStatus, onVisible, onError, onFatal } = {}) {
+function createStartupSplash(
+  BrowserWindow,
+  apiOrigin,
+  { getStatus, onVisible, onError, onFatal, timeoutMs = 1_500 } = {},
+) {
   const window = new BrowserWindow({
     width: 420,
     height: 320,
@@ -133,38 +137,57 @@ function createStartupSplash(BrowserWindow, apiOrigin, { getStatus, onVisible, o
     },
   });
   window.center();
-  window.webContents.on('did-finish-load', () => {
-    if (getStatus) window.webContents.send('splash-status', getStatus());
+  const contents = window.webContents;
+  let closing = false;
+  let painted = false;
+  let loaded = false;
+  let recovering = false;
+  const isOpen = () => !closing && !window.isDestroyed();
+  const canPresent = () => isOpen() && !contents.isDestroyed();
+  const cancel = () => {
+    closing = true;
+    clearTimeout(deadline);
+  };
+  // Electron can reject loadFile while closing has started but isDestroyed() is still false.
+  window.once('close', cancel);
+  window.once('closed', cancel);
+  contents.on('did-finish-load', () => {
+    if (getStatus && canPresent()) contents.send('splash-status', getStatus());
   });
   const present = () => {
-    if (window.isDestroyed()) return;
+    if (!canPresent()) return;
+    clearTimeout(deadline);
     window.show();
     onVisible?.();
   };
-  let painted = false;
-  let loaded = false;
+  const fatal = (error) => {
+    if (isOpen()) return onFatal?.(error);
+  };
+  const recover = async (error) => {
+    if (!isOpen() || recovering) return;
+    recovering = true;
+    clearTimeout(deadline);
+    if (contents.isDestroyed()) throw error;
+    onError?.(error);
+    await window.loadURL(splashFallbackUrl);
+    if (!canPresent()) return;
+    // A cancelled or error document can already have consumed ready-to-show.
+    await contents.executeJavaScript(
+      'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))',
+    );
+    present();
+  };
+  const deadline = setTimeout(() => {
+    void recover(new Error('Startup splash did not become visible in time')).catch(fatal);
+  }, timeoutMs);
   window.once('ready-to-show', () => {
     painted = true;
-    if (loaded) present();
+    if (loaded && !recovering) present();
   });
-  void window.loadFile(path.join(__dirname, 'splash.html')).then(
-    () => {
-      loaded = true;
-      if (painted) present();
-    },
-    async (error) => {
-      if (window.isDestroyed()) return;
-      onError?.(error);
-      await window.loadURL(splashFallbackUrl);
-      // An error document can already have consumed ready-to-show.
-      await window.webContents.executeJavaScript(
-        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))',
-      );
-      present();
-    },
-  ).catch((error) => {
-    if (!window.isDestroyed()) onFatal?.(error);
-  });
+  void window.loadFile(path.join(__dirname, 'splash.html')).then(() => {
+    loaded = true;
+    if (painted && !recovering) present();
+  }, recover).catch(fatal);
   return window;
 }
 

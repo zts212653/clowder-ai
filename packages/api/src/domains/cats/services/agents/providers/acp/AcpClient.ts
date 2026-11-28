@@ -37,7 +37,7 @@ import {
   parseDshTurnInputState,
   parseDshTurnSteerResult,
 } from './dsh/dsh-turn-protocol.js';
-import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import { type AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -1113,6 +1113,10 @@ export class AcpClient {
     this.rejectAllPending(new Error('ACP client closed'));
     if (this.child?.pid !== undefined && !this.exited)
       await shutdownAcpChild(this.child, KILL_GRACE_MS, this.initResult?.agentInfo?.name === PI_BRIDGE_NAME);
+  }
+
+  ownsShutdownTimeout(error: AcpChildExitTimeout): boolean {
+    return error.belongsTo(this.child);
   }
 
   get pid(): number | undefined {

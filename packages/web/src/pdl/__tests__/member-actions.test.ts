@@ -272,10 +272,15 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ status: 'live', models: [{ value: 'owner-model', label: 'Owner model' }] }),
   );
-  expect(await readMemberRuntimeModels('{"runtimeId":"dsh","catId":"codex","model":"owner-model"}')).toMatchObject({
+  expect(await readMemberRuntimeModels('{"runtimeId":"codex","catId":"codex","model":"owner-model"}')).toMatchObject({
     status: 'live',
     models: [{ value: 'owner-model' }],
   });
+  expect(apiFetch).toHaveBeenLastCalledWith(
+    '/api/cats/runtime-models',
+    expect.objectContaining({ method: 'POST' }),
+    undefined,
+  );
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ id: 'owner-receipt', command: 'dsh', startupArgs: ['--profile', 'work profile', 'acp'] }),
   );
@@ -288,6 +293,7 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
   expect(apiFetch).toHaveBeenLastCalledWith(
     '/api/cats/dsh-setup/test',
     expect.objectContaining({ method: 'POST', body: '{"id":"owner-receipt"}' }),
+    undefined,
   );
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ error: 'dsh_setup_profile_required', profiles: ['work'] }, { status: 409 }),
@@ -296,6 +302,24 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
     message: 'dsh_setup_profile_required',
     profiles: ['work'],
   });
+});
+
+it.each([
+  ['inspect', '{"runtimeId":"dsh","sourceProfile":"work"}', { revision: 'owner-revision' }],
+  ['prepare', '{"revision":"owner-revision"}', { id: 'owner-receipt', command: 'dsh', startupArgs: [] }],
+] as const)('can retry a manual DSH %s after the waiting request aborts', async (op, body, receipt) => {
+  vi.mocked(apiFetch)
+    .mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'))
+    .mockResolvedValueOnce(Response.json(receipt));
+
+  await expect(runMemberProviderSetup(op, body)).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(runMemberProviderSetup(op, body)).resolves.toMatchObject(receipt);
+  const request = [
+    `/api/cats/dsh-setup/${op}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
+    { mutationTimeoutMs: 90_000 },
+  ];
+  expect(vi.mocked(apiFetch).mock.calls).toEqual([request, request]);
 });
 
 it('uses native readiness and preserves the original create body and idempotency key after a lost reply', async () => {

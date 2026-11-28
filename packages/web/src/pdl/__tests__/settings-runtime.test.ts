@@ -35,7 +35,7 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
-  readPluginManifest = () => ({ fragments: {} }),
+  readPluginManifest: () => { fragments: object } | Promise<{ fragments: object }> = () => ({ fragments: {} }),
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -435,6 +435,160 @@ it.each([
     expect(attempts).toBe(test.reads);
     expect(w.eval('START_BOOT')).toBe(true);
     expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(test.registered);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('skips three identical inventory redraws and redraws when a theme entry changes', async () => {
+  const plugin = { pluginId: 'dev.inventory', displayName: 'Inventory test', artifact: 'installed', intent: 'enabled' };
+  const plugins = [plugin];
+  let title = 'Initial entry';
+  const { dom, w, get, errors } = await boot(plugins, undefined, () => ({
+    fragments: plugins.length
+      ? {
+          [plugin.pluginId]: {
+            id: 'inventory-test',
+            inserts: [
+              {
+                id: 'inventory',
+                anchor: 'panel.tools',
+                at: 'inside',
+                node: { title, open: { node: 'test.inventory' } },
+              },
+            ],
+            views: { 'test.inventory': { type: 'frame', src: 'https://tool.test/inventory/' } },
+          },
+        }
+      : {},
+  }));
+  const render = vi.spyOn(w, 'render');
+  const redraws = () => render.mock.calls.filter(([keep]) => !keep).length;
+  const entry = () => w.eval("pdlEntry('plugin:dev.inventory/inventory')");
+  const refresh = async () => {
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+  };
+  try {
+    expect(entry()?.title).toBe(title);
+    get.mockClear();
+    await refresh();
+    await refresh();
+    await refresh();
+    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/pdl')).toHaveLength(3);
+    expect(redraws()).toBe(0);
+
+    title = 'Updated entry';
+    await refresh();
+    expect(entry()?.title).toBe(title);
+    expect(redraws()).toBe(1);
+
+    plugins.pop();
+    await refresh();
+    expect(entry()).toBeNull();
+    expect(redraws()).toBe(2);
+
+    plugins.push(plugin);
+    await refresh();
+    expect(entry()?.title).toBe(title);
+    expect(redraws()).toBe(3);
+
+    plugins[0] = { ...plugin, intent: 'disabled' };
+    await refresh();
+    expect(w.eval("plugOn('dev.inventory')")).toBe(false);
+    expect(redraws()).toBe(4);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('redraws failed and recovered inventory while keeping repeated failures quiet', async () => {
+  let failed = false;
+  const { dom, w } = await boot([], undefined, () => {
+    if (failed) throw new Error('manifest unavailable');
+    return { fragments: {} };
+  });
+  w.eval("go('ext')");
+  await w.__settled();
+  const render = vi.spyOn(w, 'render');
+  const redraws = () => render.mock.calls.filter(([keep]) => !keep).length;
+  const refresh = async () => {
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+  };
+  try {
+    failed = true;
+    await refresh();
+    expect(w.eval('VM.ext().load')).toBe('error');
+    expect(redraws()).toBe(1);
+    await refresh();
+    expect(redraws()).toBe(1);
+
+    failed = false;
+    await refresh();
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(redraws()).toBe(2);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('retries the plugin page once per click and restores retry after a failed read', async () => {
+  const plugin = {
+    pluginId: 'startup.plugin',
+    displayName: 'Startup owner',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'enabled',
+    live: 'running',
+    config: 'ready',
+    actions: {},
+  };
+  const fragments = { [plugin.pluginId]: { id: 'startup-plugin' } };
+  const cause = Object.assign(new Error('manifest read timed out'), { name: 'TimeoutError' });
+  const timeout = Object.assign(new Error(cause.message, { cause }), { name: 'PdlReadError' });
+  let attempts = 0;
+  const pending = Promise.withResolvers<{ fragments: object }>();
+  const { dom, w, errors } = await boot([plugin], undefined, () => {
+    attempts++;
+    if (attempts < 3) throw timeout;
+    if (attempts === 3) return pending.promise;
+    return { fragments };
+  });
+  try {
+    w.eval("go('ext')");
+    const retry = () => w.document.querySelector('[data-view="page.ext"] button[data-act="pluginsReadRetry"]');
+    expect(attempts).toBe(2);
+    expect(w.eval('VM.ext().load')).toBe('error');
+    expect(retry()).not.toBeNull();
+
+    retry().click();
+    w.eval('A.pluginsReadRetry()');
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    expect(w.eval('VM.ext().load')).toBe('loading');
+    expect(retry()).toBeNull();
+    await vi.waitFor(() => expect(attempts).toBe(3));
+    pending.reject(timeout);
+    await w.__settled();
+    expect(attempts).toBe(3);
+    expect(w.eval('VM.ext().load')).toBe('error');
+
+    retry().click();
+    await w.__settled();
+    expect(attempts).toBe(4);
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(true);
+    expect(retry()).toBeNull();
+
+    const render = vi.spyOn(w, 'render');
+    for (let i = 0; i < 3; i++) {
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+    }
+    expect(attempts).toBe(7);
+    expect(render.mock.calls.filter(([keep]) => !keep)).toHaveLength(0);
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();

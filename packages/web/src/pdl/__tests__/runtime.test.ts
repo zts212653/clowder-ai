@@ -27,6 +27,7 @@ import { apiFetch } from '@/utils/api-client';
 import { digest as filmDigest, project as filmDocument } from '../../../../shared/src/__tests__/video-project.fixtures';
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
+import { runMemberProviderSetup } from '../member-actions';
 import { request } from '../owner-api';
 import { scriptSources } from '../runtime';
 import { opinionComparison } from '../useFilmBindings';
@@ -6940,7 +6941,7 @@ it.each(['desktop error', 'CLI only'])('keeps DSH member setup usable with %s', 
   }
 });
 
-it('binds DSH inspection, exact revision preparation and optional test, then invalidates the receipt after a manual launch edit', async () => {
+it.each(['sys:1', 'pkg:v2'])('keeps manual DSH setup usable after a failed read in %s', async (theme) => {
   const meta = advancedMemberMetadata();
   meta.runtimes = [
     {
@@ -6954,6 +6955,8 @@ it('binds DSH inspection, exact revision preparation and optional test, then inv
   ];
   const calls: { op: string; value: Record<string, unknown> }[] = [];
   const catalogReads: unknown[] = [];
+  const requests: { path: string; timeout: number | undefined }[] = [];
+  const fetchMock = vi.mocked(apiFetch);
   const { dom, w } = await boot(
     undefined,
     (data) => {
@@ -6968,7 +6971,13 @@ it('binds DSH inspection, exact revision preparation and optional test, then inv
     undefined,
     {},
     (port) => {
-      const previous = port.action;
+      const { action, get } = port;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/accounts') return { providers: [] };
+        if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+        return get(path, params);
+      };
       port.action = (name, args, element) => {
         if (name === 'membersRead') return meta;
         if (name === 'memberRuntimeModels') {
@@ -6982,73 +6991,93 @@ it('binds DSH inspection, exact revision preparation and optional test, then inv
         }
         if (name === 'memberProviderSetup') {
           calls.push({ op: args.op, value: JSON.parse(args.value) });
-          if (calls.length === 1)
-            return Promise.reject(Object.assign(new Error('dsh_setup_profile_required'), { profiles: ['work'] }));
-          if (args.op === 'inspect')
-            return {
-              revision: 'owner-revision',
-              profiles: ['acp', 'work'],
-              active: { provider: 'route', model: 'model' },
-              source: { providers: [{ id: 'route', models: [{ id: 'model', label: 'Owner model' }] }] },
-            };
-          if (args.op === 'prepare')
-            return {
-              id: 'owner-receipt',
-              launch: {
-                acpCommand: 'dsh',
-                acpStartupArgs: '--profile "work profile" acp',
-                defaultModel: '',
-                cliEffort: '',
-              },
-            };
-          return { ok: true };
+          fetchMock.mockImplementationOnce(async (path, _init, options) => {
+            requests.push({ path: String(path), timeout: options?.mutationTimeoutMs });
+            if (calls.length === 1)
+              return Response.json({ error: 'dsh_setup_profile_required', profiles: ['work'] }, { status: 409 });
+            if (args.op === 'inspect')
+              return Response.json({
+                revision: 'owner-revision',
+                profiles: ['acp', 'work'],
+                active: { provider: 'route', model: 'model' },
+                source: { providers: [{ id: 'route', models: [{ id: 'model', label: 'Owner model' }] }] },
+              });
+            if (args.op === 'prepare')
+              return Response.json({
+                id: 'owner-receipt',
+                command: 'dsh',
+                startupArgs: ['--profile', 'work profile', 'acp'],
+              });
+            return Response.json({ ok: true });
+          });
+          return runMemberProviderSetup(args.op, args.value);
         }
-        return previous(name, args, element);
+        return action(name, args, element);
       };
     },
   );
   try {
+    expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
+    const clickSetup = async (op: string) => {
+      const button = w.document.querySelector(
+        `#ms-model [data-act="memberProviderSetup"][data-op="${op}"]`,
+      ) as HTMLButtonElement;
+      expect(button).not.toBeNull();
+      button.click();
+      await w.__settled();
+    };
     w.eval('go("member-codex")');
     await w.__settled();
-    w.document.querySelector('#ms-model [data-k="dsh-provider"]').click();
+    if (theme === 'pkg:v2') {
+      const panel = w.document.querySelector('#ms-model [data-act="memberProviderSetup"]').closest('details');
+      panel.querySelector('summary').click();
+    } else {
+      w.document.querySelector('#ms-model [data-k="dsh-provider"]').click();
+      expect(w.eval("COMBO['f-model'].map(function (c) { return c.v; })")).toEqual(['', 'catalog-model']);
+      const reads = catalogReads.length,
+        model = w.document.getElementById('f-model') as HTMLInputElement;
+      for (const value of ['o', 'ow', 'own'])
+        w.eval(
+          `INPUTS.md({ type: 'input', target: Object.assign(document.getElementById('f-model'), { value: '${value}' }) })`,
+        );
+      await w.__settled();
+      expect(catalogReads.length).toBe(reads);
+      expect(w.document.getElementById('f-model')).not.toBeNull();
+      model.value = '';
+      w.eval("INPUTS.md({ type: 'input', target: document.getElementById('f-model') })");
+      expect(w.eval('VM.member().form.preferences.catalog.models[0]')).toEqual({
+        value: 'catalog-model',
+        label: 'Owner model',
+      });
+      expect(w.eval('VM.member().form.d.effort')).toBe('');
+      expect(w.document.getElementById('f-effort').value).toBe('');
+    }
     expect(w.document.querySelector('#rt-dsh-profile')).not.toBeNull();
-    expect(w.eval("COMBO['f-model'].map(function (c) { return c.v; })")).toEqual(['', 'catalog-model']);
-    const reads = catalogReads.length,
-      model = w.document.getElementById('f-model') as HTMLInputElement;
-    for (const value of ['o', 'ow', 'own'])
-      w.eval(
-        `INPUTS.md({ type: 'input', target: Object.assign(document.getElementById('f-model'), { value: '${value}' }) })`,
-      );
-    await w.__settled();
-    expect(catalogReads.length).toBe(reads);
-    expect(w.document.getElementById('f-model')).not.toBeNull();
-    model.value = '';
-    w.eval("INPUTS.md({ type: 'input', target: document.getElementById('f-model') })");
-    expect(w.eval('VM.member().form.preferences.catalog.models[0]')).toEqual({
-      value: 'catalog-model',
-      label: 'Owner model',
-    });
-    expect(w.eval('VM.member().form.d.effort')).toBe('');
-    expect(w.document.getElementById('f-effort').value).toBe('');
     expect(calls).toEqual([]);
-    await w.eval('A.memberProviderSetup({op:"inspect"})');
+    await clickSetup('inspect');
     expect(w.eval('VM.member().form.model.provider.error')).toBe('dsh_setup_profile_required');
     expect(w.document.querySelector('[data-for="rt-dsh-profile"][role="alert"]')?.textContent).toBe(
-      '无法准备 Desktop 配置。请检查 DSH Desktop 的模型和认证设置后重试，当前配置已保留。',
+      theme === 'pkg:v2' ? 'dsh_setup_profile_required' : w.eval("tc('runtime.dshSetupError.default')"),
     );
     const profile = w.document.getElementById('rt-dsh-profile');
     profile.value = 'work';
     profile.dispatchEvent(new w.Event('change', { bubbles: true }));
-    await w.eval('A.memberProviderSetup({op:"inspect"})');
+    await clickSetup('inspect');
     expect(w.document.querySelector('[data-for="rt-dsh-profile"][role="alert"]')).toBeNull();
-    await w.eval('A.memberProviderSetup({op:"prepare"})');
+    await clickSetup('prepare');
     expect(calls[2]).toEqual({
       op: 'prepare',
       value: { runtimeId: 'dsh', sourceProfile: 'work', revision: 'owner-revision', provider: 'route', model: 'model' },
     });
     expect(w.document.getElementById('f-acpArgs').value).toBe('--profile "work profile" acp');
-    await w.eval('A.memberProviderSetup({op:"test"})');
+    await clickSetup('test');
     expect(calls[3]).toEqual({ op: 'test', value: { id: 'owner-receipt' } });
+    expect(requests).toEqual([
+      { path: '/api/cats/dsh-setup/inspect', timeout: 90_000 },
+      { path: '/api/cats/dsh-setup/inspect', timeout: 90_000 },
+      { path: '/api/cats/dsh-setup/prepare', timeout: 90_000 },
+      { path: '/api/cats/dsh-setup/test', timeout: undefined },
+    ]);
     const launch = w.document.getElementById('f-acpArgs');
     launch.value = '--profile changed acp';
     launch.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -8237,6 +8266,60 @@ describe('W2 handler coverage', () => {
       expect(w.document.querySelector('[data-pop="ws.launcher"]')?.textContent).toContain('missing-tool-query');
       w.eval("A.wsPop({v:'launcher'},document.querySelector('[data-act=wsPop]'))");
       expect(w.document.querySelector('[data-pop="ws.launcher"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('opens a workbench shell action through the slot alongside existing tab tools', async () => {
+    const plugin = {
+      pluginId: 'dev.pdl-tool',
+      displayName: 'Plugin Tool',
+      icon: 'code',
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'local-archive' },
+    };
+    const cover = { action: 'open', args: { node: 'test.cover', anchor: 'shell', as: 'cover' } };
+    const fragment = {
+      id: 'pdl-tool',
+      inserts: [
+        { id: 'cover', node: { title: 'Project board', icon: 'code', open: cover } },
+        { id: 'hidden', node: { title: 'Hidden board', icon: 'code', open: cover, hidden: true } },
+        { id: 'guarded', node: { title: 'Guarded board', icon: 'code', open: cover, when: 'testDenied' } },
+        { id: 'tab', node: { title: 'Tab tool', icon: 'code', open: { node: 'test.tab' } } },
+      ].map((insert) => ({ ...insert, anchor: 'panel.tools', at: 'inside' })),
+      views: {
+        'test.cover': { type: 'frame', src: 'https://tool.test/cover/' },
+        'test.tab': { type: 'frame', src: 'https://tool.test/tab/' },
+      },
+    };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) =>
+        path === '/api/plugin-manager/plugins'
+          ? { plugins: [plugin] }
+          : path === '/api/plugin-manager/pdl'
+            ? { fragments: { [plugin.pluginId]: fragment } }
+            : original(path, params);
+    });
+    try {
+      await w.eval('A.wsReopen({})');
+      w.document.querySelector('[data-act="wsPop"][data-v="launcher"]').click();
+      const menu = () => w.document.querySelector('[data-pop="ws.launcher"]');
+      const entry = '[data-entry="plugin:dev.pdl-tool/cover"]';
+      expect(menu().querySelectorAll(entry)).toHaveLength(1);
+      expect(menu().querySelectorAll('[data-entry^="plugin:dev.pdl-tool/"]')).toHaveLength(1);
+      expect(menu().querySelectorAll('[data-act="wsTool"][data-k="test.tab"]')).toHaveLength(1);
+      expect(menu().querySelector('[data-act="tab"][data-op="itemPin"][data-k="test.tab"]')).not.toBeNull();
+
+      w.eval("INPUTS.wsQ({target:{value:'Project board'}})");
+      menu().querySelector(entry).click();
+      await w.__settled();
+      expect(w.eval("navTop(navEffective('shell')).f")).toBe('node:test.cover');
+      expect(w.eval('S.panel')).toBe('home');
+      expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
     }
