@@ -6,7 +6,8 @@ function bindPluginSpaces() {
     load = 'loading',
     started = false,
     initialRead,
-    pendingRead;
+    pendingRead,
+    startupRecoveryTimer;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
   let companion = { load: 'loading' };
@@ -162,52 +163,64 @@ function bindPluginSpaces() {
   }
   S.plugins = {};
   function receivePlugins(rows) {
-    S.plugins = {};
-    rows.forEach(function (plugin) {
-      S.plugins[plugin.pluginId] = { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' };
-    });
+    const previous = S.plugins;
+    const next = Object.fromEntries(
+      rows.map(function (plugin) {
+        return [plugin.pluginId, { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' }];
+      }),
+    );
+    if (
+      Object.keys(previous).length === Object.keys(next).length &&
+      Object.entries(next).every(function ([id, plugin]) {
+        return previous[id]?.installed === plugin.installed && previous[id]?.on === plugin.on;
+      })
+    )
+      return false;
+    S.plugins = next;
+    return true;
   }
-  function read(retryStartup) {
+  function read(startupAttempt) {
     if (pendingRead) return pendingRead;
-    if (loaded) return readPlugins(retryStartup);
-    const showLoading = started && load === 'error';
-    load = 'loading';
-    pendingRead = readPlugins(retryStartup).finally(function () {
+    clearTimeout(startupRecoveryTimer);
+    startupRecoveryTimer = undefined;
+    if (loaded) return readPlugins(startupAttempt);
+    pendingRead = readPlugins(startupAttempt).finally(function () {
       pendingRead = undefined;
     });
-    if (showLoading) render();
     return pendingRead;
   }
   A.pluginsReadRetry = function () {
-    if (load === 'error') return settleHold(read());
+    if (load !== 'error' || pendingRead) return;
+    load = 'loading';
+    const retry = read();
+    render();
+    return settleHold(retry);
   };
-  async function readPlugins(retryStartup) {
+  async function readPlugins(startupAttempt) {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
+    let changed;
     try {
       await chatPort.action('settingsPluginsRead', {});
-      receivePlugins(placementData().plugins.plugins);
+      changed = receivePlugins(placementData().plugins.plugins) || load !== '';
       fragments = placementData().pluginFragments;
       loaded = true;
       load = '';
-      if (started) register();
+      if (started) changed = register() || changed;
     } catch (error) {
-      // The first read can time out during cold boot. Retry the transport once without blocking the shell.
-      if (
-        retryStartup === true &&
-        error?.name === 'PdlReadError' &&
-        ['TimeoutError', 'TypeError'].includes(error.cause?.name)
-      )
-        return readPlugins();
+      const transient = error?.name === 'PdlReadError' && ['TimeoutError', 'TypeError'].includes(error.cause?.name);
+      if (startupAttempt === 'first' && transient) return readPlugins('retry');
+      changed = receivePlugins([]) || load !== 'error';
       fragments = {};
-      S.plugins = {};
       loaded = false;
       load = 'error';
+      // Package verification can outlive both client timeouts. Give it one quiet window before reading again.
+      if (startupAttempt === 'retry' && transient) startupRecoveryTimer = setTimeout(A.pluginsReadRetry, 30_000);
     }
-    if (started) render();
+    if (started && changed) render();
   }
   onStart('data', function () {
     // Optional plugin contributions must not delay the ordinary conversation shell.
-    initialRead = settleHold(read(true));
+    initialRead = settleHold(read('first'));
   });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
   function skipLines(id) {

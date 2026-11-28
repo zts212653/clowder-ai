@@ -36,6 +36,7 @@ async function boot(
     next: Record<string, unknown>,
   ) => void,
   readPluginManifest: () => { fragments: object } | Promise<{ fragments: object }> = () => ({ fragments: {} }),
+  configureWindow?: (window: Window) => void,
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -43,6 +44,7 @@ async function boot(
     pretendToBeVisual: true,
   });
   const w = dom.window;
+  configureWindow?.(w);
   const errors = vi.spyOn(w.console, 'error').mockImplementation(() => {});
   await new Promise<void>((resolve) => w.document.addEventListener('DOMContentLoaded', resolve, { once: true }));
   w.document.timeline = { currentTime: 0 };
@@ -487,6 +489,70 @@ it('retries the plugin page once per click and restores retry after a failed rea
     expect(w.eval('VM.ext().load')).toBe('');
     expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(true);
     expect(retry()).toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each([
+  { trigger: 'automatic', recovered: true },
+  { trigger: 'automatic', recovered: false },
+  { trigger: 'manual', recovered: true },
+])('runs one delayed startup plugin recovery or lets the $trigger attempt supersede it ($recovered)', async (test) => {
+  const plugin = {
+    pluginId: 'startup.plugin',
+    displayName: 'Startup owner',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'enabled',
+    live: 'running',
+    config: 'ready',
+    actions: {},
+  };
+  const timeout = Object.assign(
+    new Error('manifest timed out', { cause: Object.assign(new Error(), { name: 'TimeoutError' }) }),
+    { name: 'PdlReadError' },
+  );
+  let reads = 0;
+  let recovery: (() => void) | undefined;
+  const recoveryTimerId = 900_001;
+  const { dom, w, errors } = await boot(
+    [plugin],
+    undefined,
+    () => {
+      if (++reads < 3 || !test.recovered) throw timeout;
+      return { fragments: { [plugin.pluginId]: { id: 'startup-plugin' } } };
+    },
+    (window) => {
+      const schedule = window.setTimeout.bind(window);
+      const cancel = window.clearTimeout.bind(window);
+      window.setTimeout = (fn, delay, ...args) => {
+        if (delay !== 30_000 || typeof fn !== 'function') return schedule(fn, delay, ...args);
+        recovery = () => {
+          recovery = undefined;
+          fn(...args);
+        };
+        return recoveryTimerId;
+      };
+      window.clearTimeout = (timer) => {
+        if (timer === recoveryTimerId) recovery = undefined;
+        else cancel(timer);
+      };
+    },
+  );
+  try {
+    expect(reads).toBe(2);
+    expect(w.eval('START_BOOT')).toBe(true);
+    expect(w.eval('VM.ext().load')).toBe('error');
+    expect(recovery).toBeTypeOf('function');
+    if (test.trigger === 'manual') w.eval('A.pluginsReadRetry()');
+    else recovery?.();
+    await w.__settled();
+    expect(reads).toBe(3);
+    expect(recovery).toBeUndefined();
+    expect(w.eval('VM.ext().load')).toBe(test.recovered ? '' : 'error');
+    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(test.recovered);
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
