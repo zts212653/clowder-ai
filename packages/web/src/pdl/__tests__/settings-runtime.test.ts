@@ -598,10 +598,14 @@ it('retries the plugin page once per click and restores retry after a failed rea
 });
 
 it.each([
-  { trigger: 'automatic', recovered: true },
-  { trigger: 'automatic', recovered: false },
-  { trigger: 'manual', recovered: true },
-])('runs one delayed startup plugin recovery or lets the $trigger attempt supersede it ($recovered)', async (test) => {
+  { trigger: 'automatic', successAt: 3, reads: 3 },
+  { trigger: 'automatic', successAt: 4, reads: 4 },
+  { trigger: 'automatic', successAt: 0, reads: 4 },
+  { trigger: 'automatic', successAt: 0, reads: 3, forbidden: true },
+  { trigger: 'manual', successAt: 3, reads: 3 },
+  { trigger: 'manual', successAt: 0, reads: 3 },
+  { trigger: 'manual-after-third', successAt: 4, reads: 4 },
+])('bounds startup plugin recovery ($trigger, success at $successAt, $reads reads)', async (test) => {
   const plugin = {
     pluginId: 'startup.plugin',
     displayName: 'Startup owner',
@@ -623,7 +627,9 @@ it.each([
     [plugin],
     undefined,
     () => {
-      if (++reads < 3 || !test.recovered) throw timeout;
+      ++reads;
+      if (test.forbidden && reads === 3) throw new Error('forbidden');
+      if (reads !== test.successAt) throw timeout;
       return { fragments: { [plugin.pluginId]: { id: 'startup-plugin' } } };
     },
     (window) => {
@@ -652,9 +658,18 @@ it.each([
     else recovery?.();
     await w.__settled();
     expect(reads).toBe(3);
+    if (test.reads === 4) {
+      expect(w.eval('VM.ext().load')).toBe('error');
+      expect(recovery).toBeTypeOf('function');
+      if (test.trigger === 'manual-after-third') w.eval('A.pluginsReadRetry()');
+      else recovery?.();
+      await w.__settled();
+    }
+    expect(reads).toBe(test.reads);
     expect(recovery).toBeUndefined();
-    expect(w.eval('VM.ext().load')).toBe(test.recovered ? '' : 'error');
-    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(test.recovered);
+    const recovered = test.successAt === test.reads;
+    expect(w.eval('VM.ext().load')).toBe(recovered ? '' : 'error');
+    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(recovered);
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();

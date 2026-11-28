@@ -189,12 +189,15 @@ function bindPluginSpaces() {
     });
     return pendingRead;
   }
-  A.pluginsReadRetry = function () {
+  function retryPlugins(startupAttempt) {
     if (load !== 'error' || pendingRead) return;
     load = 'loading';
-    const retry = read();
+    const retry = read(startupAttempt);
     render();
     return settleHold(retry);
+  }
+  A.pluginsReadRetry = function () {
+    return retryPlugins();
   };
   async function readPlugins(startupAttempt) {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
@@ -213,8 +216,12 @@ function bindPluginSpaces() {
       fragments = {};
       loaded = false;
       load = 'error';
-      // Package verification can outlive both client timeouts. Give it one quiet window before reading again.
-      if (startupAttempt === 'retry' && transient) startupRecoveryTimer = setTimeout(A.pluginsReadRetry, 30_000);
+      // Package verification can outlive the first delayed read. Allow two quiet windows, then leave manual retry.
+      if (transient && (startupAttempt === 'retry' || startupAttempt === 'recovery')) {
+        startupRecoveryTimer = setTimeout(function () {
+          retryPlugins(startupAttempt === 'retry' ? 'recovery' : undefined);
+        }, 30_000);
+      }
     }
     if (started && changed) render();
   }
