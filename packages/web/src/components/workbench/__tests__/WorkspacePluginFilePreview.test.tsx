@@ -149,6 +149,9 @@ describe('WorkspacePluginFilePreview', () => {
       expect(container.textContent).toContain('正在打开预览…');
       expect(container.textContent).toContain('预览仍在准备，完成后会自动显示，无需重新打开。');
       expect(container.textContent).not.toContain('秒');
+      // The PDL sidebar keeps <output> inline and never loads utility CSS:
+      // the expectation must be its own block element, not a styled span.
+      expect(container.querySelector('output > div')?.textContent).toContain('预览仍在准备');
 
       ready('1.0.0');
       expect(container.textContent).not.toContain('正在打开预览');

@@ -193,7 +193,7 @@ export function WorkspacePluginFilePreview({
       {waitingForRenderer && (
         <output className="p-4 text-xs text-cafe-muted">
           正在打开预览…
-          {slowOpen && <span className="block pt-1">预览仍在准备，完成后会自动显示，无需重新打开。</span>}
+          {slowOpen && <div className="pt-1">预览仍在准备，完成后会自动显示，无需重新打开。</div>}
         </output>
       )}
       {typeof state === 'object' && (
