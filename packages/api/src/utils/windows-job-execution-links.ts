@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
@@ -165,13 +165,7 @@ export async function readWindowsJobLinkSnapshot(jobNames: readonly string[], da
  * content cannot be read still counts. A stop needs every one of these jobs closed. Null when the
  * links cannot be listed, since then no set of jobs is known to be complete.
  */
-export async function readWindowsJobNamesLinkedTo(invocationId: string, dataDir?: string): Promise<string[] | null> {
-  let names: string[];
-  try {
-    names = await readdir(resolveWindowsJobLinksDirectory(dataDir));
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
-  }
+function linkedWindowsJobNames(names: string[], invocationId: string): string[] | null {
   const suffix = `.${encodeURIComponent(invocationId)}.json`;
   // A foreign name that merely ends like this one decodes to a job no closed job matches, so it keeps
   // the protection instead of releasing anything.
@@ -181,6 +175,23 @@ export async function readWindowsJobNamesLinkedTo(invocationId: string, dataDir?
       .map((name) => decodeURIComponent(name.slice(0, -suffix.length)));
   } catch {
     return null;
+  }
+}
+
+export async function readWindowsJobNamesLinkedTo(invocationId: string, dataDir?: string): Promise<string[] | null> {
+  try {
+    return linkedWindowsJobNames(await readdir(resolveWindowsJobLinksDirectory(dataDir)), invocationId);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
+}
+
+/** The synchronous lease API needs the same fail-closed directory evidence. */
+export function readWindowsJobNamesLinkedToSync(invocationId: string, dataDir?: string): string[] | null {
+  try {
+    return linkedWindowsJobNames(readdirSync(resolveWindowsJobLinksDirectory(dataDir)), invocationId);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
   }
 }
 

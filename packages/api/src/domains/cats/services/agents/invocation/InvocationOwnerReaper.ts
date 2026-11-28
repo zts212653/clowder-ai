@@ -177,7 +177,10 @@ export class InvocationOwnerReaper {
       });
       return;
     }
-    if (probe.children.some((child) => pendingWindowsJobLink(child, this.options.windowsJobDataDir) !== 'none')) {
+    const pendingJobs = await Promise.all(
+      probe.children.map((child) => pendingWindowsJobLink(child, this.options.windowsJobDataDir)),
+    );
+    if (pendingJobs.some((state) => state !== 'none')) {
       result.deferredUnknown += 1;
       await this.warnUnknown({ executionId: candidate.executionId, reason: 'windows_job_stop_unconfirmed' });
       return;

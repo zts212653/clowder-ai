@@ -20,7 +20,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { basename, join } from 'node:path';
@@ -286,6 +286,29 @@ export async function readWindowsJobOwnerRecords(dataDir?: string): Promise<{
 
 export function clearWindowsJobOwner(path: string): void {
   rmSync(path, { force: true });
+}
+
+/** Synchronous counterpart for callers that hold a synchronous lease transaction. */
+export function readWindowsJobOwnerRecordsSync(
+  dataDir?: string,
+): Awaited<ReturnType<typeof readWindowsJobOwnerRecords>> {
+  const directory = resolveWindowsJobDirectory(dataDir);
+  let names: string[];
+  try {
+    names = readdirSync(directory).filter((name) => name.endsWith('.json'));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { records: [], invalidPaths: [] }
+      : { records: [], invalidPaths: [directory] };
+  }
+  const entries = names.map((name) => {
+    const path = join(directory, name);
+    return { path, record: readWindowsJobOwnerRecord(path) };
+  });
+  return {
+    records: entries.flatMap(({ path, record }) => (record ? [{ ...record, path }] : [])),
+    invalidPaths: entries.filter(({ record }) => !record).map(({ path }) => path),
+  };
 }
 
 export {

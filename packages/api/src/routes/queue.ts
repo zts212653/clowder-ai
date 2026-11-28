@@ -1032,7 +1032,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         responseProducers.has(child.invocationId)
       )
         continue;
-      const pendingJob = pendingWindowsJobLink(child);
+      const pendingJob = await pendingWindowsJobLink(child);
       if (pendingJob === 'unknown') throw new Error('windows_abandoned_turn_job_link_unknown');
       // A confirmed Job can still have a running child while its terminal write is in flight.
       const hasRecordedStop = child.providerStartedAt !== undefined && child.providerTeardownAt !== undefined;
@@ -2943,15 +2943,11 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     const awaitingJobStop = await Promise.all(
       abandonedExecutions.map(async (executionId) => {
         const children = (await opts.turnExecutionStore?.listByParent(executionId)) ?? [];
-        return children.some(
-          (child) =>
-            child.parentInvocationId === executionId &&
-            child.threadId === threadId &&
-            child.userId === guard.userId &&
-            pendingWindowsJobLink(child) !== 'none',
-        )
-          ? [executionId]
-          : [];
+        const owned = children.filter(
+          (child) => child.parentInvocationId === executionId && child.threadId === threadId && child.userId === guard.userId,
+        );
+        const pending = await Promise.all(owned.map((child) => pendingWindowsJobLink(child)));
+        return pending.some((state) => state !== 'none') ? [executionId] : [];
       }),
     );
     const lockRelease = releaseAgentSessionLocks({ threadId, userId: guard.userId }, request, 'force-reset', [
