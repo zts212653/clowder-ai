@@ -21,6 +21,7 @@ async function bootConsole(
     decisions?: (query?: Record<string, unknown>) => unknown[];
     resolvedFile?: { w: string; p: string };
     fileChildren?: () => Promise<boolean | void>;
+    refreshFiles?: () => void;
   } = {},
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
@@ -135,6 +136,7 @@ async function bootConsole(
       if (name === 'homePin') ui.homePin = args.pinned === 'true';
       if (name === 'fileOpenPath' && options.resolvedFile) return options.resolvedFile;
       if (name === 'fileChildren') return { loaded: (await options.fileChildren?.()) ?? true };
+      if (name === 'refresh' && args.k === 'files') options.refreshFiles?.();
       if (name === 'fileSearch') evalIn(`S.ws.q = ${JSON.stringify(args.q)}`);
       return {};
     }),
@@ -834,12 +836,14 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
 
     it(`reloads only missing children after tree replacement (${themeId})`, async () => {
       let release!: () => void;
+      let refreshFiles!: () => void;
       let holdRead = false;
       const inFlight = new Promise<void>((resolve) => {
         release = resolve;
       });
       const { dom, w, evalIn, actions } = await bootConsole(themeId, {
         fileChildren: () => (holdRead ? inFlight : Promise.resolve()),
+        refreshFiles: () => refreshFiles(),
       });
       const frame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
       try {
@@ -851,8 +855,10 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
           w.clowderChat.pushProject({
             workbench: { ...bench, workspace: { ...bench.workspace, worktreeId: 'wt', tree } },
           });
-        const toggle = (path: string) =>
-          w.document.querySelector(`aside.panel [data-l="wcFiles"][data-p="${path}/"]`).click();
+        const folder = (path: string) => w.document.querySelector(`aside.panel [data-l="wcFiles"][data-p="${path}/"]`);
+        const toggle = (path: string) => folder(path).click();
+        const open = (path: string) => folder(path).closest('.lr-node').dataset.open;
+        const panel = () => w.document.querySelector('aside.panel');
         const childReads = () => actions.filter(({ name }) => name === 'fileChildren').map(({ args }) => args.p);
         push([deep, empty]);
         await evalIn("A.wsTool({ k: 'files' })");
@@ -863,16 +869,27 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         await frame();
         expect(w.document.querySelector('aside.panel')?.textContent).toContain(child.name);
         expect(childReads()).toEqual(['deep/']);
+        toggle('empty');
 
-        push([deep, empty]);
+        refreshFiles = () => push([deep, empty]);
+        panel().querySelector('[data-act="refresh"][data-k="files"]').click();
         await frame();
-        expect(w.document.querySelector('aside.panel')?.textContent).not.toContain(child.name);
+        await frame();
+        expect(panel().textContent).not.toContain(child.name);
+        expect(panel().textContent).not.toContain('加载中');
+        expect(open('deep')).toBe('false');
+        expect(open('empty')).toBe('true');
+        expect(childReads()).toEqual(['deep/']);
         holdRead = true;
-        toggle('deep');
         toggle('deep');
         await frame();
         expect(childReads()).toEqual(['deep/', 'deep/']);
-        expect(w.document.querySelector('aside.panel')?.textContent).toContain('加载中');
+        expect(panel().textContent).toContain('加载中');
+        panel().querySelector('[data-act="refresh"][data-k="files"]').click();
+        await frame();
+        await frame();
+        expect(open('deep')).toBe('true');
+        expect(panel().textContent).toContain('加载中');
         toggle('empty');
         toggle('empty');
         toggle('deep');

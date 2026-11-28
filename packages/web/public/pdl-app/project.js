@@ -501,9 +501,13 @@ function bindProject() {
       const tree = key === 'files' && vmRead('files')?.tree;
       if (tree) {
         const loaded = S.treeLoaded.wcFiles ||= {};
+        const open = S.folds[FOLD_TREE + 'wcFiles'];
         // A present entry, including an empty array, means the snapshot has the directory's children.
         Object.keys(loaded).forEach(function (path) {
-          if (!Object.hasOwn(tree, path)) delete loaded[path];
+          if (Object.hasOwn(tree, path)) return;
+          delete loaded[path];
+          // The old children are gone. Opening the directory again can fetch the new snapshot.
+          if (open) delete open[path];
         });
         Object.keys(tree).forEach(function (path) {
           if (path) loaded[path] = true;
