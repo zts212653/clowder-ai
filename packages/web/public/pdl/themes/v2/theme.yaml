@@ -19950,6 +19950,7 @@ pdl:
                         role: meta
                     - type: component
                       use: v2Segments
+                      when: $.text.canRender
                       props:
                         value: $.text.mode
                         options:
@@ -19987,10 +19988,31 @@ pdl:
                   annotations: $.text.annotations
                 when:
                   - $.text
+                  - "!$.htmlPreview"
                   - of: $.text.mode
                     map:
                       src: false
                       _: true
+              - type: frame
+                title: $.title
+                html: $.htmlPreview.document
+                tall: true
+                when: $.htmlPreview.document
+              - type: notice
+                when:
+                  of: $.htmlPreview.load
+                  map:
+                    loading: true
+                    _: false
+                text: t:common.loading
+              - type: notice
+                when:
+                  of: $.htmlPreview.load
+                  map:
+                    error: true
+                    _: false
+                tone: warn
+                text: t:work.htmlPreviewFailed
               - type: component
                 use: v2Toolbar
                 props:
@@ -20018,6 +20040,7 @@ pdl:
                 when:
                   of: $.kind
                   map:
+                    html: false
                     text: false
                     image: false
                     video: false

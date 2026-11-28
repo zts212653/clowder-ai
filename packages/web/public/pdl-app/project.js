@@ -3057,6 +3057,9 @@ function bindProject() {
   A.mediaSelectionSave = function () {
     return chatAction('mediaSelectionSave');
   };
+  SET_AFTER['cs.ws.mode'] = function (value) {
+    return chatAction('workTextMode', { v: value });
+  };
   SET_AFTER['cs.lb'] = function (value) {
     if (!value) return chatAction('workClose');
   };

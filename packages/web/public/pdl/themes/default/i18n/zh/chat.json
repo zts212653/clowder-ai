@@ -1190,6 +1190,7 @@
     "sourceInventory": "已登记目录暂时无法核验",
     "sourceConnection": "原文件目录尚未连接",
     "sourceChecking": "正在核验原文件位置",
+    "htmlPreviewFailed": "页面暂时无法预览。可以查看源码或下载文件。",
     "sourceUnknown": "暂时无法核验原文件位置"
   },
   "search": {
