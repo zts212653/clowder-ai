@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 
@@ -11,8 +11,48 @@ const load = async () => {
 const quote = { v: 1 as const, id: 'ctx-a', kind: 'thread' as const, threadId: 'source', title: 'Source' };
 
 beforeEach(() => {
+  vi.useFakeTimers();
   localStorage.clear();
   vi.resetModules();
+});
+
+afterEach(() => {
+  window.dispatchEvent(new Event('pagehide'));
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('keeps typing in memory, coalesces persistence, and only notifies draft presence changes', async () => {
+  const drafts = await load();
+  const changed = vi.fn();
+  drafts.subscribeThreadDrafts(changed);
+  const saved = vi.spyOn(Storage.prototype, 'setItem');
+  drafts.syncDraftToStorage('thread-a', '第');
+  drafts.syncDraftToStorage('thread-a', '第一');
+  drafts.syncDraftToStorage('thread-a', '第一句话');
+  expect(drafts.getThreadDraft('thread-a')).toBe('第一句话');
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(saved).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(saved).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(localStorage.getItem('cat-cafe:thread-drafts:test-owner')!)).toEqual([['thread-a', '第一句话']]);
+  drafts.syncDraftToStorage('thread-a', '第一句话还没发送');
+  drafts.syncDraftToStorage('thread-a', '');
+  expect(changed).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(localStorage.getItem('cat-cafe:thread-drafts:test-owner')).toBeNull();
+});
+
+it('flushes pending text before the page leaves and does not discard other conversations', async () => {
+  const drafts = await load();
+  drafts.syncDraftToStorage('thread-a', 'A');
+  drafts.syncDraftToStorage('thread-b', 'B');
+  window.dispatchEvent(new Event('pagehide'));
+  expect(JSON.parse(localStorage.getItem('cat-cafe:thread-drafts:test-owner')!)).toEqual([
+    ['thread-a', 'A'],
+    ['thread-b', 'B'],
+  ]);
 });
 
 it('keeps one draft per conversation: text, quoted reply and places', async () => {
@@ -34,6 +74,7 @@ it('survives a reload from browser storage', async () => {
   before.syncDraftToStorage('thread-a', 'unsent words');
   before.syncReplyDraftToStorage('thread-a', { id: 'm-1', content: 'parent', senderCatId: null, threadId: 'thread-a' });
   before.syncContextAttachmentDraftToStorage('thread-a', [quote]);
+  window.dispatchEvent(new Event('pagehide'));
   vi.resetModules();
   const after = await load();
   expect(after.getThreadDraft('thread-a')).toBe('unsent words');
@@ -56,7 +97,7 @@ it('is cleared when the sent input writes its empty state', async () => {
   expect(localStorage.getItem('cat-cafe:thread-drafts:test-owner')).toBeNull();
   expect(localStorage.getItem('cat-cafe:thread-reply-drafts:test-owner')).toBeNull();
   expect(localStorage.getItem('cat-cafe:thread-context-attachment-drafts:test-owner')).toBeNull();
-  expect(changed).toHaveBeenCalledTimes(4);
+  expect(changed).toHaveBeenCalledTimes(1);
 });
 
 it('keeps draft text, attachments and replies separate on account switches and returns', async () => {
