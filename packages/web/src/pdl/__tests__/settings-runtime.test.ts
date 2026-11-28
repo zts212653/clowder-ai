@@ -35,6 +35,7 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
+  readPluginManifest = () => ({ fragments: {} }),
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -82,7 +83,7 @@ async function boot(
     if (name === '/api/config/chat-background') return { threads: {} };
     if (name === '/api/config/chat-background/images') return { images: [] };
     if (name === '/api/plugin-manager/plugins') return { plugins };
-    if (name === '/api/plugin-manager/pdl') return { fragments: {} };
+    if (name === '/api/plugin-manager/pdl') return readPluginManifest();
     if (name === '/api/dossier') return { meta: { dossierCoverage: 0, totalCats: 0, totalModels: 0 }, modelGroups: [] };
     if (name === '/api/capabilities') return { skills: [], mcps: [] };
     if (name === '/api/skills') return { skills: [] };
@@ -411,6 +412,31 @@ it('publishes plugin receipts into the held snapshot during startup before the f
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();
+    dom.window.close();
+  }
+});
+
+it.each([
+  { failure: 'TimeoutError', failEveryRead: false, reads: 2, registered: true },
+  { failure: 'TypeError', failEveryRead: true, reads: 2, registered: false },
+  { failure: 'Forbidden', failEveryRead: true, reads: 1, registered: false },
+])('settles startup plugin reads after $failure with $reads attempt(s)', async (test) => {
+  const plugin = { pluginId: 'startup.plugin', displayName: 'Startup owner', artifact: 'installed', intent: 'enabled' };
+  let attempts = 0;
+  const { dom, w, errors } = await boot([plugin], undefined, () => {
+    attempts++;
+    if (attempts === 1 || test.failEveryRead) {
+      const cause = Object.assign(new Error('manifest read failed'), { name: test.failure });
+      throw Object.assign(new Error(cause.message, { cause }), { name: 'PdlReadError' });
+    }
+    return { fragments: { [plugin.pluginId]: { id: 'startup-plugin' } } };
+  });
+  try {
+    expect(attempts).toBe(test.reads);
+    expect(w.eval('START_BOOT')).toBe(true);
+    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(test.registered);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
     dom.window.close();
   }
 });
