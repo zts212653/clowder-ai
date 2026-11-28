@@ -773,16 +773,24 @@ function ChatBinding({
         threadId,
       });
     }
-    const attachments = [
-      ...new Set([
-        ...(pendingInsert.imageUrls ?? []),
-        ...(pendingInsert.preservedBlocks ?? []).flatMap((block) => (block.type === 'file' ? [block.url] : [])),
-      ]),
-    ];
-    if (attachments.length) {
+    const attachments = new Map<string, DraftFile>();
+    pendingInsert.imageUrls?.forEach((url) => attachments.set(url, { type: 'image', url }));
+    pendingInsert.preservedBlocks?.forEach((block) => {
+      if (block.type === 'file') attachments.set(block.url, block);
+    });
+    if (attachments.size) {
+      const descriptors = [...attachments.values()];
       setPreparingImages(true);
-      downloadImages(attachments, pendingInsert.preservedBlocks)
-        .then((files) => setImages((all) => [...all, ...files].slice(0, 5)))
+      downloadImages([...attachments.keys()], pendingInsert.preservedBlocks)
+        .then((files) => {
+          if (current.current.threadId !== threadId || apiSessionIdentity.getSnapshot() !== session) return;
+          files.forEach((file, index) => draftFile.set(file, descriptors[index]));
+          setImages((all) => {
+            const displayedUrls = new Set(all.flatMap((file) => draftFile.get(file)?.url ?? []));
+            const recalled = files.filter((_, index) => !displayedUrls.has(descriptors[index].url));
+            return [...all, ...recalled].slice(0, 5);
+          });
+        })
         .catch((error: Error) =>
           useToastStore
             .getState()
@@ -790,7 +798,7 @@ function ChatBinding({
         )
         .finally(() => setPreparingImages(false));
     }
-  }, [pendingInsert, threadId, setInput]);
+  }, [pendingInsert, threadId, setInput, session]);
   if (!composingRef.current) leaving.hasCommittedText = !!ui.current.draft!['chat-input'].trim();
   leaving.current = !!(leaving.hasCommittedText || images.length || contexts.length || store.replyToMessage);
   const [questions, setQuestions] = useState<Record<string, QuestionBinding>>({});
