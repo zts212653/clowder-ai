@@ -96,13 +96,35 @@ function showVisibleRenderer({ window, url, startupId, onVisible, signal, timeou
     void load().catch(fail);
   });
 }
-function createStartupSplash(BrowserWindow, apiOrigin) {
+// Inline so the recovery surface can paint when the packaged HTML is unavailable.
+const splashFallbackUrl = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Clowder AI</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #fffbf6; color: #141413; font: 14px/1.55 "Segoe UI", sans-serif; }
+  main { width: min(100% - 64px, 300px); }
+  h1 { margin: 0; font: 28px Georgia, serif; }
+  #notice { color: #8f4730; }
+</style>
+<main><h1>Clowder AI</h1><p>启动画面未能加载</p>
+<p id="status" role="status">正在继续打开工作区。</p><p id="notice"></p></main>
+<script>
+  window.desktopBridge?.onStatus(({ stage, notice }) => {
+    if (stage === 'failed') document.getElementById('status').textContent = '启动失败，请在启动提示中选择恢复操作。';
+    document.getElementById('notice').textContent = notice ?? '';
+  });
+</script></html>`)}`;
+
+function createStartupSplash(BrowserWindow, apiOrigin, { getStatus, onVisible, onError, onFatal } = {}) {
   const window = new BrowserWindow({
     width: 420,
     height: 320,
     frame: false,
     resizable: false,
     transparent: false,
+    show: false,
+    backgroundColor: '#fffbf6',
+    icon: path.join(__dirname, 'assets', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: [`--cat-cafe-api-origin=${apiOrigin}`],
@@ -110,9 +132,59 @@ function createStartupSplash(BrowserWindow, apiOrigin) {
       nodeIntegration: false,
     },
   });
-  window.loadFile(path.join(__dirname, 'splash.html'));
   window.center();
+  window.webContents.on('did-finish-load', () => {
+    if (getStatus) window.webContents.send('splash-status', getStatus());
+  });
+  const present = () => {
+    if (window.isDestroyed()) return;
+    window.show();
+    onVisible?.();
+  };
+  let painted = false;
+  let loaded = false;
+  window.once('ready-to-show', () => {
+    painted = true;
+    if (loaded) present();
+  });
+  void window.loadFile(path.join(__dirname, 'splash.html')).then(
+    () => {
+      loaded = true;
+      if (painted) present();
+    },
+    async (error) => {
+      if (window.isDestroyed()) return;
+      onError?.(error);
+      await window.loadURL(splashFallbackUrl);
+      // An error document can already have consumed ready-to-show.
+      await window.webContents.executeJavaScript(
+        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))',
+      );
+      present();
+    },
+  ).catch((error) => {
+    if (!window.isDestroyed()) onFatal?.(error);
+  });
   return window;
 }
 
-module.exports = { createStartupSplash, showVisibleRenderer };
+function createHiddenMainWindow(BrowserWindow, apiOrigin, appOrigin) {
+  return new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 900,
+    minHeight: 600,
+    title: 'Clowder AI',
+    icon: path.join(__dirname, 'assets', 'icon.ico'),
+    show: false,
+    backgroundColor: '#fffbf6',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [`--cat-cafe-api-origin=${apiOrigin}`, `--cat-cafe-app-origin=${appOrigin}`],
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+}
+
+module.exports = { createHiddenMainWindow, createStartupSplash, showVisibleRenderer };

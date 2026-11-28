@@ -49,7 +49,7 @@ test('startup failure handler reports the sanitized failure before showing it an
   assert.equal(shownMessage, 'connect ECONNREFUSED [url] retry', 'the dialog gets the safe message, not the raw error');
   assert.deepEqual(events, [
     'report:failed:connect ECONNREFUSED [url] retry',
-    'splash:Startup failed: 请查看启动错误与日志',
+    'splash:failed',
     'stop',
     'show',
     'quit',
@@ -276,4 +276,23 @@ test('a relaunching failure dialog does not also quit the app', async () => {
   });
   await handler(new Error('Redis 不可用'));
   assert.deepEqual(events, ['stop'], 'the relaunched process owns the next attempt');
+});
+
+
+test('a normal startup failure can relaunch after cleanup without a memory fallback', async () => {
+  const events = [];
+  let supplied;
+  const outcome = await showStartupFailure({
+    allowRetry: true,
+    app: { relaunch: () => events.push('relaunch'), exit: (code) => events.push(code) },
+    dialog: { showMessageBox: async (options) => {
+      supplied = options;
+      return { response: options.buttons.indexOf('重新启动') };
+    } },
+    logDir: 'fixture',
+    message: 'Renderer load failed',
+  });
+  assert.equal(outcome, 'relaunch');
+  assert.equal(supplied.cancelId, 2);
+  assert.deepEqual(events, ['relaunch', 0]);
 });

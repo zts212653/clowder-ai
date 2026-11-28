@@ -1317,7 +1317,7 @@ describe('main process update-schedule lifecycle', () => {
     const controllerSource = readFileSync(path.join(__dirname, 'update-prompt-controller.js'), 'utf8');
     const preloadSource = readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
 
-    assert.match(source, /preload:\s*path\.join\(__dirname,\s*'preload\.js'\)/);
+    assert.match(visibleSource, /preload:\s*path\.join\(__dirname,\s*'preload\.js'\)/);
     assert.match(source, /new UpdatePromptController/);
     assert.match(source, /showUpdatePrompt:\s*\(prompt, options\)\s*=>\s*updatePrompt\.show\(prompt, options\)/);
     assert.match(source, /netSession:\s*session\.defaultSession/);
@@ -1336,7 +1336,7 @@ describe('main process update-schedule lifecycle', () => {
     );
     assert.match(
       mainSource,
-      /const \{ createStartupSplash, showVisibleRenderer \} = require\('\.\/visible-renderer'\)/,
+      /const \{ createHiddenMainWindow, createStartupSplash, showVisibleRenderer \} = require\('\.\/visible-renderer'\)/,
     );
     assert.match(visibleSource, /window\.loadURL\(/);
     assert.match(source, /rendererLinkOrigins\s*=\s*createBaseRendererLinkOrigins\(\)/);

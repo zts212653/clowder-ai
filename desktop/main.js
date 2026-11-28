@@ -7,7 +7,7 @@ const ServiceManager = require('./service-manager');
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, showStartupFailure } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
-const { createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
+const { createHiddenMainWindow, createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
 const {
   resolveDesktopRuntime,
@@ -71,6 +71,7 @@ appLifecycle.logRuntimeIdentity({ dbg, app, projectRoot: PROJECT_ROOT });
 let mainWindow = null;
 let mainWindowPresentable = false;
 let splashWindow = null;
+let splashStatus = { stage: 'preparing', notice: '' };
 let tray = null;
 let services = null;
 let updater = null;
@@ -111,21 +112,7 @@ async function createMainWindow() {
   // the first frame. Use the same owned child handles at both boundaries.
   const activeServices = services;
   activeServices.assertStartupProcessesRunning();
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 900,
-    minHeight: 600,
-    title: 'Clowder AI',
-    icon: path.join(__dirname, 'assets', 'icon.ico'),
-    show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: [`--cat-cafe-api-origin=${API_ORIGIN}`, `--cat-cafe-app-origin=${APP_ORIGIN}`],
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
+  mainWindow = createHiddenMainWindow(BrowserWindow, API_ORIGIN, APP_ORIGIN);
 
   mainWindow.setMenu(null);
   installRendererNavigation({
@@ -161,9 +148,9 @@ async function createMainWindow() {
       signal: startupController.signal,
       onVisible: () => {
         activeServices.assertStartupProcessesRunning();
-        if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
         mainWindowPresentable = true;
         if (!updatePrompt?.presentPending()) mainWindow.show();
+        if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
       },
     }),
   );
@@ -201,8 +188,9 @@ const serviceOptions = {
 };
 appLifecycle.installAppLifecycleDiagnostics({ app, lifecycle, requestQuit, shutdown, getState: getLifecycleState });
 
-function sendSplashStatus(msg) {
-  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash-status', msg);
+function sendSplashStatus(stage = splashStatus.stage, notice = splashStatus.notice) {
+  splashStatus = { stage, notice };
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash-status', splashStatus);
 }
 
 const handleStartupFailure = createStartupFailureHandler({
@@ -216,7 +204,8 @@ const handleStartupFailure = createStartupFailureHandler({
     services = null;
     if (activeServices) await activeServices.stopAll();
   },
-  showFailure: (message, error) => showStartupFailure({ app, dialog, shell, message, error, userDataRoot }),
+  showFailure: (message, error, allowRetry) =>
+    showStartupFailure({ app, dialog, shell, message, error, userDataRoot, allowRetry }),
   quitApp,
 });
 
@@ -224,7 +213,7 @@ const getWindowRecoveryState = () => ({
   ...getLifecycleState(),
   phase: startupPhase,
   mainWindow: getPresentableMainWindow(),
-  splashWindow,
+  splashWindow: splashWindow && !splashWindow.isDestroyed() && splashWindow.isVisible() ? splashWindow : null,
   services,
 });
 const windowRecovery = createWindowRecoveryController({
@@ -266,7 +255,12 @@ app.on('ready', async () => {
     return;
   }
 
-  splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN);
+  splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN, {
+    getStatus: () => splashStatus,
+    onVisible: () => startupTimeline.mark('splash-visible'),
+    onError: (error) => lifecycle('splash-load-failed', { message: safeErrorMessage(error) }),
+    onFatal: handleStartupFailure,
+  });
   lifecycle('splash-created');
   startupPhase = 'starting';
   initializeDesktopInstance(session, desktopRuntime, PROJECT_ROOT);
@@ -299,7 +293,7 @@ app.on('ready', async () => {
   }
   installMacApplicationMenu({ app, Menu, onManualUpdate: checkForUpdatesManually, showAbout });
 
-  services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, onStatus: sendSplashStatus });
+  services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, onStartupStage: sendSplashStatus });
   ({ updater, updatePrompt } = createDesktopUpdateRuntime({
     app,
     net,
@@ -330,13 +324,14 @@ app.on('ready', async () => {
     arch: process.arch,
   }));
   const upgradeResult = await updater.checkPendingUpgrade();
-  if (upgradeResult === 'quitting' || isQuitting) return; // Installer/quit must not start services later.
+  if (upgradeResult === 'quitting' || isQuitting || startupPhase === 'failed') return; // Installer/quit must not start services later.
 
   try {
     dbg('startAll() called');
     reportStartup('starting');
     await services.startAll();
     startupTimeline.mark('services-ready');
+    sendSplashStatus('interface');
     await startupTimeline.runPhase('preview-origin', () => refreshRendererLinkOrigins());
     startupController.signal.throwIfAborted();
     dbg('startAll() done — creating main window');

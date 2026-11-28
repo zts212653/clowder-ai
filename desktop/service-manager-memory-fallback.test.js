@@ -265,3 +265,18 @@ test('API startup failure retries in memory only after explicit consent', async 
   assert.equal(attempts, 2);
   assert.equal(manager.memoryMode, true);
 });
+
+test('consented transient storage emits its user-visible warning without changing the startup phase', async () => {
+  const root = tempRoot('temporary-storage-warning');
+  const notifications = [];
+  const manager = managerFor(root, {
+    onStartupStage: (...args) => notifications.push(args),
+  });
+  const userdata = path.join(root, 'userdata');
+  requestMemoryFallbackOnce(userdata);
+  assert.equal(manager._consumeMemoryConsent(userdata), true);
+  await manager._startRedis(userdata);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0][0], undefined);
+  assert.match(notifications[0][1], /重启后数据不会保留/);
+});
