@@ -5,9 +5,16 @@ import {
   readUnixProcessSnapshot,
   sameUnixProcess,
 } from '../../utils/cli-process-ownership.js';
+import { readWindowsJobNamesLinkedTo } from '../../utils/windows-job-execution-links.js';
+import { readExactWindowsJobStopProof } from '../cats/services/agents/invocation/WindowsJobStopRecovery.js';
 
-/** Positive exact owner manifests plus an OS identity snapshot; empty discovery is never death proof. */
+/** Require positive proof that every recorded carrier for the exact execution has stopped. */
 export async function taskCliProviderIsStopped(ref: TaskExecutionRef, userId: string): Promise<boolean> {
+  if (process.platform === 'win32') {
+    // Older unlinked Tasks have no Windows proof to resolve. Avoid a native query on every drain.
+    if (!(await readWindowsJobNamesLinkedTo(ref.invocationId))?.length) return false;
+    return (await readExactWindowsJobStopProof({ record: { ...ref, userId } })).stopped;
+  }
   const { records, invalidPaths } = readCliProcessOwnerRecords();
   if (invalidPaths.length) return false;
   const exact = records.filter(

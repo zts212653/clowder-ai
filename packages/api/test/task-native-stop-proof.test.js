@@ -66,3 +66,64 @@ test('positive exact CLI manifest + OS teardown proves stop; empty, wrong and st
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test(
+  'Task stop proof requires a closed Windows Job linked to the exact execution',
+  { skip: process.platform !== 'win32', timeout: 60_000 },
+  async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'task-native-job-'));
+    const previous = process.env.CAT_CAFE_DATA_DIR;
+    process.env.CAT_CAFE_DATA_DIR = dataDir;
+    const ref = {
+      invocationId: 'exact-child',
+      parentInvocationId: 'exact-parent',
+      catId: 'codex',
+      threadId: 'home',
+      sourceMessageId: 'source',
+    };
+    const userId = 'task-user';
+    const jobOwner = new URL('../dist/utils/windows-job-owner.js', import.meta.url);
+    const jobLinks = new URL('../dist/utils/windows-job-execution-links.js', import.meta.url);
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+    import { adoptWindowsApiJob } from ${JSON.stringify(jobOwner.href)};
+    import { recordWindowsJobExecutionLink } from ${JSON.stringify(jobLinks.href)};
+    const [dataDir, execution] = process.argv.slice(1);
+    const adoption = await adoptWindowsApiJob({ dataDir });
+    if (adoption.adopted)
+      recordWindowsJobExecutionLink({ dataDir, jobName: adoption.job.record.jobName, execution: JSON.parse(execution) });
+    process.on('message', () => process.disconnect());
+    process.send(adoption);
+  `,
+        dataDir,
+        JSON.stringify({ ...ref, userId, executionId: ref.parentInvocationId }),
+      ],
+      {
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+        windowsHide: true,
+      },
+    );
+    const exited = once(child, 'exit');
+    try {
+      const [adoption] = await once(child, 'message');
+      assert.equal(adoption.adopted, true, JSON.stringify(adoption));
+      assert.equal(await taskCliProviderIsStopped(ref, userId), false, 'Job still present');
+      child.send('exit');
+      assert.deepEqual(await exited, [0, null]);
+      assert.equal(await taskCliProviderIsStopped(ref, userId), true, 'the exact Job closed');
+      assert.equal(await taskCliProviderIsStopped({ ...ref, parentInvocationId: 'other-parent' }, userId), false);
+      assert.equal(await taskCliProviderIsStopped({ ...ref, invocationId: 'unlinked' }, userId), false);
+      assert.equal(await taskCliProviderIsStopped(ref, 'another-tenant'), false);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await exited;
+      if (previous === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previous;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  },
+);
