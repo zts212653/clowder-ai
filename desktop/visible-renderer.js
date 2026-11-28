@@ -96,13 +96,16 @@ function showVisibleRenderer({ window, url, startupId, onVisible, signal, timeou
     void load().catch(fail);
   });
 }
-function createStartupSplash(BrowserWindow, apiOrigin) {
+function createStartupSplash(BrowserWindow, apiOrigin, { getStage, onVisible, onError } = {}) {
   const window = new BrowserWindow({
     width: 420,
     height: 320,
     frame: false,
     resizable: false,
     transparent: false,
+    show: false,
+    backgroundColor: '#fffbf6',
+    icon: path.join(__dirname, 'assets', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: [`--cat-cafe-api-origin=${apiOrigin}`],
@@ -110,9 +113,35 @@ function createStartupSplash(BrowserWindow, apiOrigin) {
       nodeIntegration: false,
     },
   });
-  window.loadFile(path.join(__dirname, 'splash.html'));
   window.center();
+  window.webContents.once('did-finish-load', () => {
+    if (getStage) window.webContents.send('splash-status', getStage());
+  });
+  window.once('ready-to-show', () => {
+    window.show();
+    onVisible?.();
+  });
+  void window.loadFile(path.join(__dirname, 'splash.html')).catch((error) => onError?.(error));
   return window;
 }
 
-module.exports = { createStartupSplash, showVisibleRenderer };
+function createHiddenMainWindow(BrowserWindow, apiOrigin, appOrigin) {
+  return new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 900,
+    minHeight: 600,
+    title: 'Clowder AI',
+    icon: path.join(__dirname, 'assets', 'icon.ico'),
+    show: false,
+    backgroundColor: '#fffbf6',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [`--cat-cafe-api-origin=${apiOrigin}`, `--cat-cafe-app-origin=${appOrigin}`],
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+}
+
+module.exports = { createHiddenMainWindow, createStartupSplash, showVisibleRenderer };

@@ -86,3 +86,29 @@ for (const early of [true, false])
     assert.equal(loads, early ? 0 : 1);
     assert.equal(window.listenerCount('ready-to-show'), 0);
   });
+
+
+test('startup splash is hidden until it can show its local frame, then replays the latest phase', async () => {
+  const { createStartupSplash } = require('./visible-renderer');
+  const events = [];
+  const window = new EventEmitter();
+  window.webContents = new EventEmitter();
+  window.webContents.send = (...args) => events.push(args);
+  window.loadFile = async () => {};
+  window.center = () => {};
+  window.show = () => events.push('show');
+  const splash = createStartupSplash(
+    function FixtureWindow(options) {
+      assert.equal(options.show, false);
+      assert.equal(options.backgroundColor, '#fffbf6');
+      return window;
+    },
+    'http://127.0.0.1:51101',
+    { getStage: () => 'services', onVisible: () => events.push('visible') },
+  );
+  assert.equal(splash, window);
+  assert.deepEqual(events, []);
+  window.webContents.emit('did-finish-load');
+  window.emit('ready-to-show');
+  assert.deepEqual(events, [['splash-status', 'services'], 'show', 'visible']);
+});

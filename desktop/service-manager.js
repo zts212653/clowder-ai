@@ -145,6 +145,7 @@ class ServiceManager {
       apiPort,
       redisPort = 6399,
       onStatus,
+      onStartupStage,
       onUnexpectedExit,
       allowMemoryFallback = false,
       pluginNetworkFetch,
@@ -155,6 +156,7 @@ class ServiceManager {
     this.apiPort = apiPort;
     this.redisPort = redisPort;
     this.onStatus = onStatus || (() => {});
+    this.onStartupStage = onStartupStage;
     this.onUnexpectedExit = onUnexpectedExit || (() => {});
     this.running = false;
     this.procs = {};
@@ -243,6 +245,7 @@ class ServiceManager {
     await this._waitForProjectMirrors(userDataDir, undefined, nodeExe);
 
     // ---- Redis ----
+    this.onStartupStage?.('storage');
     this.onStatus('Starting Redis...');
     await this.timeline.runPhase('redis-ready', () => this._startRedis(userDataDir));
     if (resolveDesktopRuntime().instanceRoot && this.memoryMode)
@@ -253,6 +256,7 @@ class ServiceManager {
     this.startupAbort.signal.throwIfAborted();
     if (IS_WIN && !this.windowsPath) log('Windows PATH recovery unavailable; keeping the inherited PATH');
     await this._startPluginNetworkBridge();
+    this.onStartupStage?.('services');
     this.onStatus('Starting API and Web...');
     await prepareStartupServices({
       controller: this.startupAbort,
