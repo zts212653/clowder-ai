@@ -6938,11 +6938,29 @@ export class QueueProcessor {
           continuationCapsules.set(continuationCapsule.catId, continuationCapsule);
         }
         // A route's final done frame cannot turn a committed admission failure into success.
-        if (!msg.catId || !preAdmissionFailedTargets.has(msg.catId)) terminalDispositions.observe(msg);
+        const targetAdmissionFailed = !!msg.catId && preAdmissionFailedTargets.has(msg.catId);
+        if (!targetAdmissionFailed) terminalDispositions.observe(msg);
+        let responseFailureCode: string | undefined;
         if (isTerminalDispositionEvent(msg) && msg.catId) {
           const responseId = lifecycleResponseMessageIdByCat.get(msg.catId);
           if (responseId) {
             const response = await messageStore.getById(responseId);
+            const lifecycle = response?.lifecycle;
+            // A serial route can commit the failure to the named response and yield only done.
+            // Use that exact response as member evidence without sending another error frame.
+            if (
+              msg.type === 'done' &&
+              msg.errorCode === undefined &&
+              msg.messageId === responseId &&
+              lifecycle?.kind === 'response' &&
+              lifecycle.invocationId === msg.invocationId &&
+              lifecycle.status === 'failed' &&
+              !targetAdmissionFailed
+            ) {
+              responseFailureCode = lifecycle.reason || 'provider_error';
+              terminalDispositions.observe({ ...msg, errorCode: responseFailureCode });
+              broadcastTerminalError ??= responseFailureCode;
+            }
             const run = invocationTracker
               .getActiveSlots?.(threadId)
               .find((slot) => slot.catId === msg.catId)?.activeRun;
@@ -7058,6 +7076,7 @@ export class QueueProcessor {
           typeof msg.catId === 'string' && !msg.messageId ? lifecycleResponseMessageIdByCat.get(msg.catId) : undefined;
         const visibleMessage = {
           ...msg,
+          ...(responseFailureCode ? { errorCode: responseFailureCode } : {}),
           ...(invocationId ? stampVisibleTurn(invocationId, msgInvocationId) : {}),
           ...(responseMessageId ? { messageId: responseMessageId } : {}),
         };

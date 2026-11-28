@@ -156,6 +156,99 @@ function createHarness({
   return { ...deps, processor, routeCalls };
 }
 
+describe('ordinary serial Queue terminal outcome', () => {
+  const originalError = 'session_identity_changed_before_provider_entry';
+  const cases = [
+    { name: 'committed failure', targets: ['opus'], outcome: 'failed', successful: [], failing: true },
+    { name: 'success', targets: ['opus'], outcome: 'succeeded', successful: ['opus'] },
+    { name: 'user cancellation', targets: ['opus'], outcome: 'canceled', successful: [], canceling: true },
+    {
+      name: 'partial failure',
+      targets: ['opus', 'codex'],
+      outcome: 'succeeded',
+      successful: ['codex'],
+      failing: true,
+    },
+  ];
+  for (const { name, targets, outcome, successful, failing, canceling } of cases) {
+    it('preserves ' + name, async () => {
+      await import('./helpers/setup-cat-registry.js');
+      const { routingJourneyDeps } = await import('./helpers/routing-journey-deps.js');
+      const { routeSerial } = await import('../dist/domains/cats/services/agents/routing/route-serial.js');
+      const providerEntered = Promise.withResolvers();
+      const { deps } = routingJourneyDeps(undefined, undefined, {
+        async *invoke(_prompt, { signal }) {
+          if (failing) throw new Error(originalError);
+          if (canceling) {
+            providerEntered.resolve();
+            if (!signal.aborted) {
+              await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+            }
+            return;
+          }
+          yield { type: 'text', catId: 'opus', content: 'First member answered', timestamp: Date.now() };
+          yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+        },
+      });
+      deps.services.codex = {
+        async *invoke() {
+          yield { type: 'text', catId: 'codex', content: 'Other member answered', timestamp: Date.now() };
+          yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+        },
+      };
+      const invocationRecordStore = new InvocationRecordStore();
+      const turnExecutionStore = deps.invocationDeps.turnExecutionStore;
+      let parentId;
+      const harness = createHarness({
+        invocationRecordStore,
+        turnExecutionStore,
+        async *routeExecution(userId, message, threadId, _intent, targets, _context, options) {
+          parentId = options.parentInvocationId;
+          deps.messageStore = harness.messageStore;
+          yield* routeSerial(deps, targets, message, userId, threadId, options);
+        },
+      });
+      const admitted = await admitMessage(harness, { targetCats: targets });
+      assert.equal((await harness.processor.processNext('thread-1', 'user-1')).started, true);
+      if (canceling) {
+        await providerEntered.promise;
+        assert.equal(harness.invocationTracker.cancel('thread-1', 'opus', 'user-1', 'user_cancel').cancelled, true);
+      }
+      await waitFor(
+        () => parentId && targets.every((catId) => !harness.processor.hasProcessingSlotReservation('thread-1', catId)),
+      );
+      const parent = invocationRecordStore.get(parentId);
+      const children = await turnExecutionStore.listByParent(parentId);
+      const messages = await harness.messageStore.getByThread('thread-1', 20, 'user-1');
+      const replies = messages.filter((row) => row.lifecycle?.kind === 'response');
+      assert.equal(replies.length, targets.length, 'one original response per target');
+      assert.equal(children.length, targets.length);
+      const opus = children.find((child) => child.catId === 'opus');
+      const opusReply = replies.find((row) => row.lifecycle.invocationId === opus.invocationId);
+      assert.ok(opusReply.lifecycle.inputMessageIds.includes(admitted.message.id));
+      assert.equal(opus.status, failing ? 'failed' : canceling ? 'canceled' : 'succeeded');
+      if (failing) {
+        assert.equal(opusReply.lifecycle.status, 'failed');
+        assert.equal(opusReply.content, originalError);
+      }
+      assert.equal(parent.status, outcome);
+      assert.deepEqual(parent.successfulCatIds ?? [], successful);
+      if (failing) {
+        const events = harness.socketManager.broadcastAgentMessage.mock.calls.map(({ arguments: [event] }) => event);
+        assert.equal(events.filter((event) => event.type === 'error').length, 0, 'the named response owns the error');
+        const done = events.find((event) => event.type === 'done' && event.catId === 'opus');
+        assert.equal(done.messageId, opusReply.id);
+        assert.equal(done.errorCode, 'provider_error');
+      }
+      if (successful.includes('codex')) {
+        assert.equal(children.find((child) => child.catId === 'codex').status, 'succeeded');
+        assert.equal(replies.find((row) => row.lifecycle.targetId === 'codex').lifecycle.status, 'completed');
+      }
+      assert.deepEqual(await harness.queue.listAllDurable('thread-1'), []);
+    });
+  }
+});
+
 it('dispatches plugin queue recipients through Manager, leaving ordinary member adapters unchanged', async () => {
   const { AddressedPluginQueueDelivery } = await import(
     '../dist/domains/plugin/manager/addressing/addressed-plugin-queue-delivery.js'
