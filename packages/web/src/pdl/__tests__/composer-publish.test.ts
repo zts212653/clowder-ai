@@ -58,7 +58,7 @@ it('restores recalled files with their descriptor, rejects truncated bytes, and 
   const source = readFileSync('src/pdl/PdlAppHost.tsx', 'utf8');
   const code = source.slice(
     source.indexOf('async function downloadImages('),
-    source.indexOf('function subscribeDraftOwner'),
+    source.indexOf('export function fitRestoredComposerAttachments'),
   );
   const api = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['file contents']) });
   const restore = new Function(
