@@ -59,6 +59,14 @@ function readPublishedSnapshot(path: string, parents: readonly string[]): void {
   if (readdirSync(target).length !== Object.keys(links).length + 1) throw new Error('Unexpected native skill entry');
 }
 
+function removeUnusedSkillsPointer(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // An unused pointer never owns the published view.
+  }
+}
+
 function publishSkillsPointer(target: string, path: string, previous: Stats | undefined): void {
   const parent = dirname(path);
   const replacingLink = previous?.isSymbolicLink();
@@ -67,23 +75,22 @@ function publishSkillsPointer(target: string, path: string, previous: Stats | un
   const temporary = join(parent, `.cat-cafe-skills-pointer-${randomUUID()}`);
   const windows = process.platform === 'win32';
   symlinkSync(target, temporary, windows ? 'junction' : 'dir');
-  if (previous && !replacingLink) rmdirSync(path);
-  if (!windows || !replacingLink) {
-    renameSync(temporary, path);
-    return;
-  }
-
-  // Windows cannot rename a junction over another junction. Keep the prior
-  // pointer until replacement succeeds so an ordinary rename failure can roll back.
-  const backup = `${temporary}-previous`;
-  renameSync(path, backup);
+  let backup: string | undefined;
   try {
+    if (previous && !replacingLink) rmdirSync(path);
+    if (windows && replacingLink) {
+      // A junction must be moved aside before Windows will install its replacement.
+      const previousPath = `${temporary}-previous`;
+      renameSync(path, previousPath);
+      backup = previousPath;
+    }
     renameSync(temporary, path);
   } catch (error) {
-    renameSync(backup, path);
+    removeUnusedSkillsPointer(temporary);
+    if (backup) renameSync(backup, path);
     throw error;
   }
-  rmdirSync(backup);
+  if (backup) removeUnusedSkillsPointer(backup);
 }
 
 /** Project/global mounted skills remain the authority; this is only AGY's profile-local view. */
