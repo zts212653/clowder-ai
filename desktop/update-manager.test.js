@@ -1336,7 +1336,7 @@ describe('main process update-schedule lifecycle', () => {
     );
     assert.match(
       mainSource,
-      /const \{ createHiddenMainWindow, createStartupSplash, showVisibleRenderer \} = require\('\.\/visible-renderer'\)/,
+      /const \{ createHiddenMainWindow, createStartupSplash, showVisibleRenderer, waitForStartupSplash \} = require\('\.\/visible-renderer'\)/,
     );
     assert.match(visibleSource, /window\.loadURL\(/);
     assert.match(source, /rendererLinkOrigins\s*=\s*createBaseRendererLinkOrigins\(\)/);

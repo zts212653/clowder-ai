@@ -209,3 +209,39 @@ test('a pending local splash shows the current stage and notice in its visible f
   updateStatus({ stage: 'failed', notice: temporaryStorage });
   assert.equal(status.textContent, '启动失败，请在启动提示中选择恢复操作。');
 });
+
+test('waits for startup splash show before allowing synchronous preflight', async () => {
+  const { waitForStartupSplash } = require('./visible-renderer');
+  const window = createWindow();
+  window.isDestroyed = () => false;
+  window.isVisible = () => false;
+  const controller = new AbortController();
+  const events = [];
+  const preflight = waitForStartupSplash(window, controller.signal).then(() => events.push('preflight'));
+  await new Promise(setImmediate);
+  assert.deepEqual(events, []);
+  events.push('splash-show');
+  window.emit('show');
+  await preflight;
+  assert.deepEqual(events, ['splash-show', 'preflight']);
+  assert.equal(window.listenerCount('show'), 0);
+});
+
+test('bounds the splash wait and releases it immediately on shutdown', async () => {
+  const { waitForStartupSplash } = require('./visible-renderer');
+  const window = createWindow();
+  window.isDestroyed = () => false;
+  window.isVisible = () => false;
+  const controller = new AbortController();
+  await Promise.all([
+    waitForStartupSplash(window, controller.signal, 5),
+    new Promise((resolve) => setTimeout(resolve, 15)),
+  ]);
+  assert.equal(window.listenerCount('show'), 0);
+
+  const quitting = waitForStartupSplash(window, controller.signal);
+  assert.equal(window.listenerCount('show'), 1);
+  controller.abort();
+  await quitting;
+  assert.equal(window.listenerCount('show'), 0);
+});

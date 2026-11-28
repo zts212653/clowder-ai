@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
 const path = require('node:path');
 const { occupiedDesktopPorts } = require('./startup-services');
 
@@ -127,7 +128,7 @@ const splashFallbackUrl = `data:text/html;charset=utf-8,${encodeURIComponent(`<!
 function createStartupSplash(
   BrowserWindow,
   apiOrigin,
-  { getStatus, onVisible, onError, onFatal, timeoutMs = 1_500 } = {},
+  { getStatus, onVisible, onError, onFatal, onMilestone, timeoutMs = 1_500 } = {},
 ) {
   const window = new BrowserWindow({
     width: 420,
@@ -167,7 +168,7 @@ function createStartupSplash(
     if (!canPresent()) return;
     clearTimeout(deadline);
     window.show();
-    onVisible?.();
+    onVisible?.(recovering ? 'fallback' : 'local');
   };
   const fatal = (error) => {
     if (isOpen()) return onFatal?.(error);
@@ -187,17 +188,31 @@ function createStartupSplash(
     present();
   };
   const deadline = setTimeout(() => {
+    onMilestone?.('splash-timeout');
     void recover(new Error('Startup splash did not become visible in time')).catch(fatal);
   }, timeoutMs);
   window.once('ready-to-show', () => {
+    onMilestone?.('splash-ready-to-show');
     painted = true;
     if (loaded && !recovering) present();
   });
   void window.loadFile(path.join(__dirname, 'splash.html')).then(() => {
+    onMilestone?.('splash-local-load-complete');
     loaded = true;
     if (painted && !recovering) present();
   }, recover).catch(fatal);
   return window;
+}
+
+// Give the first frame a chance to reach the desktop before synchronous resource preflight.
+async function waitForStartupSplash(window, signal, timeoutMs = 2_500) {
+  if (!window || window.isDestroyed() || window.isVisible() || signal.aborted) return;
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  try {
+    await once(window, 'show', { signal: bounded });
+  } catch (error) {
+    if (error.name !== 'AbortError') throw error;
+  }
 }
 
 function createHiddenMainWindow(BrowserWindow, apiOrigin, appOrigin) {
@@ -219,4 +234,4 @@ function createHiddenMainWindow(BrowserWindow, apiOrigin, appOrigin) {
   });
 }
 
-module.exports = { createHiddenMainWindow, createStartupSplash, showVisibleRenderer };
+module.exports = { createHiddenMainWindow, createStartupSplash, showVisibleRenderer, waitForStartupSplash };

@@ -378,7 +378,13 @@ class ServiceManager {
       }
     }
 
+    this.timeline.mark('sync-resource-preflight', { state: 'start' });
+    const preflightStarted = performance.now();
     prepareProjectMirrors({ installRoot: this.root, projectDir, log });
+    this.timeline.mark('sync-resource-preflight', {
+      state: 'complete',
+      durationMs: Math.round(performance.now() - preflightStarted),
+    });
 
     // scripts/ has no node_modules. compile-system-prompt-l0.mjs uses ESM
     // `import { catRegistry } from '@cat-cafe/shared'` — Node ESM ignores

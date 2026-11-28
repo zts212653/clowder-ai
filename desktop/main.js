@@ -7,7 +7,7 @@ const ServiceManager = require('./service-manager');
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, showStartupFailure } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
-const { createHiddenMainWindow, createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
+const { createHiddenMainWindow, createStartupSplash, showVisibleRenderer, waitForStartupSplash } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
 const {
   resolveDesktopRuntime,
@@ -244,7 +244,6 @@ app.on('second-instance', (_event, commandLine, _workingDirectory, identity) =>
 app.on('ready', async () => {
   startupTimeline.mark('electron-ready');
   dbg('app ready event fired');
-
   if (!ensureValidMacInstallLocation({ app, dialog })) {
     return;
   }
@@ -261,7 +260,8 @@ app.on('ready', async () => {
 
   splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN, {
     getStatus: () => splashStatus,
-    onVisible: () => startupTimeline.mark('splash-visible'),
+    onVisible: (source) => startupTimeline.mark('splash-visible', { source }),
+    onMilestone: startupTimeline.mark,
     onError: (error) => lifecycle('splash-load-failed', { message: safeErrorMessage(error) }),
     onFatal: handleStartupFailure,
   });
@@ -328,9 +328,10 @@ app.on('ready', async () => {
     arch: process.arch,
   }));
   const upgradeResult = await updater.checkPendingUpgrade();
-  if (upgradeResult === 'quitting' || isQuitting || startupPhase === 'failed') return; // Installer/quit must not start services later.
-
   try {
+    if (upgradeResult === 'quitting' || isQuitting || startupPhase === 'failed') return;
+    if (process.platform === 'win32') await waitForStartupSplash(splashWindow, startupController.signal);
+    if (isQuitting || startupPhase === 'failed') return;
     dbg('startAll() called');
     reportStartup('starting');
     await services.startAll();
