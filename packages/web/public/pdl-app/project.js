@@ -408,7 +408,8 @@ function bindProject() {
   const filePage = VM.filePage;
   const inlineXlsx = function (file) {
     return !!(chatPort.workspaceXlsxPreviews && file && /\.xlsx$/i.test(file.p) &&
-      !/^(?:[\\/]|[a-z]:)/i.test(file.p) && workbenchModels().worktrees.some(function (tree) { return tree.id === file.w; }));
+      !/^(?:[\\/]|[a-z]:)/i.test(file.p) &&
+      workbenchModels().worktrees.some(function (tree) { return tree.id === file.w || tree.rootIdentity === file.w; }));
   };
   PDL_COMPONENTS.workspaceXlsxPreview = function (p, sc, root) {
     const target = pvDeep(p, root, sc);

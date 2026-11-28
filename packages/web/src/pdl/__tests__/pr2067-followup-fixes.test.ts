@@ -19,6 +19,7 @@ async function bootConsole(
     threadId?: string;
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
     decisions?: (query?: Record<string, unknown>) => unknown[];
+    resolvedFile?: { w: string; p: string };
   } = {},
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
@@ -131,6 +132,7 @@ async function bootConsole(
       actions.push({ name, args });
       if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
       if (name === 'homePin') ui.homePin = args.pinned === 'true';
+      if (name === 'fileOpenPath' && options.resolvedFile) return options.resolvedFile;
       return {};
     }),
     richRender: vi.fn(),
@@ -865,6 +867,49 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
 
         evalIn('rtClose("panel", S.panel)');
         expect(mount()).toBeNull();
+      } finally {
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => setTimeout(resolve, 0)));
+        dom.window.close();
+      }
+    });
+
+    it(`mounts linked XLSX before metadata with its registered durable owner (${themeId})`, async () => {
+      const path = 'office-samples/2026 Forecast %20.xlsx';
+      const rootIdentity = 'f063_root_v1_' + 'a'.repeat(64);
+      const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+        resolvedFile: { w: rootIdentity, p: path },
+      });
+      try {
+        const bench = {
+          ...fixtureWorkbenchSource(),
+          workspace: {
+            worktreeId: 'project',
+            worktrees: [{ id: 'project', rootIdentity, root: 'G:/project', branch: 'exported', head: 'nogit' }],
+            tree: [{ path, kind: 'file' }],
+            loading: false,
+            error: null,
+          },
+          opened: null,
+        };
+        w.clowderChat.pushProject({ workbench: bench });
+        await evalIn(`A.fileOpen({ v: ${JSON.stringify('/G:/project/' + path)} })`);
+        expect(actions).toContainEqual({ name: 'fileOpenPath', args: { p: '/G:/project/' + path } });
+        const slot = w.document.querySelector('[data-workspace-xlsx-preview]');
+        expect(slot?.dataset.worktreeId).toBe(rootIdentity);
+        expect(slot?.dataset.path).toBe(path);
+
+        w.clowderChat.pushProject({
+          workbench: {
+            ...bench,
+            opened: {
+              worktreeId: rootIdentity,
+              file: { path, absolutePath: 'G:/project/' + path, mime: 'application/octet-stream', binary: true },
+            },
+          },
+        });
+        evalIn('render(true)');
+        expect(w.document.querySelector('[data-workspace-xlsx-preview]')).toBe(slot);
+        expect(w.document.querySelector('aside.panel iframe[src^="/workspace-document"]')).toBeNull();
       } finally {
         await new Promise<void>((resolve) => w.requestAnimationFrame(() => setTimeout(resolve, 0)));
         dom.window.close();
