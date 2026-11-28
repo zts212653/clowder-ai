@@ -69,6 +69,9 @@ export function WorkspacePluginFilePreview({
   const payload = useRef<ArrayBuffer | null>(null);
   const { worktreeId, path } = target;
   useEffect(() => {
+    setState('loading');
+    setWaitingForRenderer(true);
+    setSlowOpen(false);
     const slowTimer = window.setTimeout(() => setSlowOpen(true), SLOW_OPEN_HINT_MS);
     const controller = new AbortController();
     void apiFetch(

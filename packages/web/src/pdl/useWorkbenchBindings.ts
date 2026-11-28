@@ -213,7 +213,11 @@ export function useWorkbenchBindings(
       (error: Error & { status?: number }) => {
         if (abort.signal.aborted || ticket !== openRequest.current) return;
         setOpened(null);
-        setOpenFailed({ worktreeId, path, reason: error.status === 404 ? 'missing' : error.status === 403 ? 'denied' : 'failed' });
+        setOpenFailed({
+          worktreeId,
+          path,
+          reason: error.status === 404 ? 'missing' : error.status === 403 ? 'denied' : 'failed',
+        });
       },
     );
     return () => abort.abort();

@@ -157,4 +157,22 @@ describe('WorkspacePluginFilePreview', () => {
       vi.useRealTimers();
     }
   });
+
+  it('starts a new wait when the open file changes', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(apiFetch).mockImplementation(() => new Promise(() => {}));
+      await renderPreview('docs/first.xlsx');
+      act(() => vi.advanceTimersByTime(3_100));
+      expect(container.textContent).toContain('预览仍在准备');
+
+      await renderPreview('docs/second.xlsx');
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+      act(() => vi.advanceTimersByTime(3_100));
+      expect(container.textContent).toContain('预览仍在准备');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
