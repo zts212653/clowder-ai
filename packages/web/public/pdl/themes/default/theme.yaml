@@ -27808,6 +27808,7 @@ pdl:
               next:
                 key: works-panel
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -27832,6 +27833,7 @@ pdl:
                 next:
                   key: works-panel
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -27877,6 +27879,7 @@ pdl:
                   "true":
                     key: works-panel
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -27905,6 +27908,7 @@ pdl:
                     "true":
                       key: works-panel
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
@@ -28074,6 +28078,7 @@ pdl:
               next:
                 key: works-page
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -28098,6 +28103,7 @@ pdl:
                 next:
                   key: works-page
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -28143,6 +28149,7 @@ pdl:
                   "true":
                     key: works-page
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -28171,6 +28178,7 @@ pdl:
                     "true":
                       key: works-page
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
