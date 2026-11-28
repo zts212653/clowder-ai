@@ -1,5 +1,5 @@
 import type { PluginPdlFragment } from '@cat-cafe/shared';
-import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
+import { type PackageLoadStage, type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import { fetchOfficialPackageArchive } from '../bundled-package-source.js';
 import { FilesystemVerifiedPluginPackageLocator } from '../external-runtime/filesystem-package-locator.js';
 import type { PluginManifestValidator } from '../external-runtime/package-staging.js';
@@ -48,13 +48,23 @@ export interface PluginManagerPackageAssetServiceOptions {
 
 type PluginConsoleFiles = { pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>;
 
+interface ConsoleLoadProgress {
+  readonly id: number;
+  active: { name: PackageLoadStage; startedAt: number } | undefined;
+}
+
+let consoleLoadSequence = 0;
+
 export class PluginManagerPackageAssetService
   implements PluginManagerPackageAssetPort, PluginManagerPackageDocumentationPort
 {
   private readonly fetchArchive: (entry: OfficialPluginCatalogEntry) => Promise<Uint8Array>;
   private readonly catalogPackages: FilesystemVerifiedPluginPackageLocator;
   private readonly readmeCache = new Map<string, Promise<string | undefined>>();
-  private readonly consoleCache = new Map<string, Promise<PluginConsoleFiles>>();
+  private readonly consoleCache = new Map<
+    string,
+    { result: Promise<PluginConsoleFiles>; progress: ConsoleLoadProgress }
+  >();
 
   constructor(private readonly options: PluginManagerPackageAssetServiceOptions) {
     this.fetchArchive = options.fetchArchive ?? fetchOfficialPackageArchive;
@@ -161,18 +171,54 @@ export class PluginManagerPackageAssetService
       ? snapshot.packages.find((candidate) => candidate.packageDigest === instance.packageDigest)
       : undefined;
     if (!installed) return {};
-    // #2102: the per-request wait for the package result — including one shared
-    // in-flight read — is the package_read stage; the cached loader keeps
-    // locate/read/release raw so only one load runs.
-    return trackStage(stage, 'package_read', () =>
-      this.cached(this.consoleCache, installed.packageDigest, async () => {
-        const located = await this.options.packages.resolveInstalledPackage(installed.packageDigest);
+    const { packageDigest } = installed;
+    let load = this.consoleCache.get(packageDigest);
+    const state = load ? 'shared' : 'new';
+    if (!load) {
+      const progress: ConsoleLoadProgress = {
+        id: ++consoleLoadSequence,
+        active: { name: 'locate', startedAt: performance.now() },
+      };
+      const advance = (name: PackageLoadStage) => {
+        progress.active = { name, startedAt: performance.now() };
+      };
+      const result = (async () => {
+        const located = await this.options.packages.resolveInstalledPackage(packageDigest);
         try {
-          return await readVerifiedConsole(located, inventoryIdentity(installed));
+          return await readVerifiedConsole(located, inventoryIdentity(installed), advance);
         } finally {
+          advance('release');
           await located.release();
         }
-      }),
+      })().then(
+        (files) => {
+          progress.active = undefined;
+          return files;
+        },
+        (error: unknown) => {
+          progress.active = undefined;
+          this.consoleCache.delete(packageDigest);
+          throw error;
+        },
+      );
+      load = { result, progress };
+      this.consoleCache.set(packageDigest, load);
+    }
+    // The shared load owns its progress, so a retry can still see it after the first request closes.
+    const { result, progress } = load;
+    return trackStage(
+      stage,
+      'package_read',
+      () => result,
+      (now) => {
+        const active = progress.active;
+        if (!active) return undefined;
+        return {
+          id: progress.id,
+          state,
+          current: { name: active.name, elapsedMs: Math.max(0, Math.round(now - active.startedAt)) },
+        };
+      },
     );
   }
 

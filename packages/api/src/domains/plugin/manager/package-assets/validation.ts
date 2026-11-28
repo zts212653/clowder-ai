@@ -221,11 +221,14 @@ const MAX_PLUGIN_CONSOLE_BYTES = 512 * 1024;
 export async function readVerifiedConsole(
   located: VerifiedPluginPackage,
   expected: PackageIdentity,
+  onStage?: (name: 'verify' | 'read') => void,
 ): Promise<{ pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>> {
   if (!packageIdentityMatches(located.manifest, expected)) {
     throw new PluginManagerPackageAssetError('INVALID_ASSET', 'package console identity does not match Host truth');
   }
+  onStage?.('verify');
   await located.verifyIntegrity();
+  onStage?.('read');
   const dir = resolve(located.rootDir, 'console');
   const text = async (file: string) => {
     const full = resolve(dir, file);
@@ -255,6 +258,7 @@ export async function readVerifiedConsole(
       await Promise.all(files.map(async (name) => [name.slice(0, -5), parseYaml(await text('i18n/' + name))])),
     );
   }
+  onStage?.('verify');
   await located.verifyIntegrity();
   return out;
 }

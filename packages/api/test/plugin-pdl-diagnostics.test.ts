@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -10,6 +12,7 @@ import { StaticOfficialPluginCatalog } from '../src/domains/plugin/manager/offic
 import { PluginManagerService } from '../src/domains/plugin/manager/plugin-manager-service.js';
 import { PluginManagerPackageAssetService } from '../src/domains/plugin/manager/plugin-package-assets.js';
 import { registerPluginManagerRoutes } from '../src/routes/plugin-manager-routes.js';
+import type { RequestStageSnapshot } from '../src/utils/request-stage-progress.js';
 import { connectionDiagnosticsFixture as fixture } from './helpers/connection-diagnostics-fixture.js';
 
 const manifest = {
@@ -156,48 +159,68 @@ test(
 );
 
 test(
-  'an aborted /pdl names package_read when a verified package locate/read never returns',
+  'a /pdl retry shares the package load that outlives the first disconnected request',
   { timeout: 10_000 },
-  async () => {
-    // #2102: two concurrent /pdl requests share one in-flight package read; each
-    // request must still name package_read while it waits on the shared result.
+  async (context) => {
+    // #2102: the original loader outlives the first socket and serves the retry.
     const firstRequestId = randomUUID();
     const secondRequestId = randomUUID();
-    const pendings = new Map<string, () => void>();
-    const pendingStage = (id: string) =>
-      new Promise<void>((resolve) => {
-        pendings.set(id, resolve);
+    const observations = new Map<string, (record: Record<string, unknown>) => void>();
+    const observe = (key: string) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        observations.set(key, resolve);
       });
-    const firstPending = pendingStage(firstRequestId);
-    const secondPending = pendingStage(secondRequestId);
-    let observeClosed!: () => void;
-    const disconnected = new Promise<void>((resolve) => {
-      observeClosed = resolve;
-    });
-    let abortedCount = 0;
+    const firstPending = observe(firstRequestId);
+    const secondPending = observe(secondRequestId);
+    const firstDisconnected = observe(`aborted:${firstRequestId}`);
+    const secondDisconnected = observe(`aborted:${secondRequestId}`);
+    const verifying = observe('verify');
+    const reading = observe('read');
+    const releasing = observe('release');
     const { app, records } = await fixture((record) => {
       if (record.event !== 'connection_diagnostic') return;
       const id = record.clientRequestId as string | undefined;
       if (id !== firstRequestId && id !== secondRequestId) return;
-      if (record.state === 'pending') {
-        const stages = record.stages as { current?: { name?: unknown } } | undefined;
-        if (stages?.current?.name === 'package_read') pendings.get(id)?.();
+      if (record.state === 'aborted') {
+        observations.get(`aborted:${id}`)?.(record);
+        return;
       }
-      if (record.state === 'aborted' && ++abortedCount === 2) observeClosed();
+      if (record.state !== 'pending') return;
+      const current = (record.stages as RequestStageSnapshot | undefined)?.current;
+      if (current?.name !== 'package_read') return;
+      observations.get(id)?.(record);
+      const substage = current.packageLoad?.current.name;
+      if (id === secondRequestId && substage) observations.get(substage)?.(record);
     });
-    const { inventory, snapshot } = await installedSnapshot();
-    let release!: () => void;
-    const packageGate = new Promise<never>((resolve) => {
-      release = () => resolve(undefined as never);
+    const { snapshot } = await installedSnapshot();
+    const installedManifest = snapshot.packages[0]?.manifest;
+    assert.ok(installedManifest);
+    const locateGate = Promise.withResolvers<void>();
+    const verifyGate = Promise.withResolvers<void>();
+    const readGate = Promise.withResolvers<void>();
+    const releaseGate = Promise.withResolvers<void>();
+    // The missing synthetic console still exercises the actual directory read and both checks.
+    const rootDir = join(tmpdir(), `pdl-read-${randomUUID()}`);
+    const consoleDir = join(rootDir, 'console');
+    const readdir = fs.readdir;
+    const readdirMock = context.mock.method(fs, 'readdir', async (...args: Parameters<typeof readdir>) => {
+      if (args[0] === consoleDir) await readGate.promise;
+      return readdir(...args);
     });
+    syncBuiltinESMExports();
     let loadCount = 0;
     const assets = new PluginManagerPackageAssetService({
       inventory: { snapshot: async () => snapshot },
       packages: {
         resolveInstalledPackage: async () => {
           loadCount += 1;
-          await packageGate;
-          throw new Error('unreachable: test released a package read that must stay suspended');
+          await locateGate.promise;
+          return {
+            rootDir,
+            manifest: installedManifest,
+            verifyIntegrity: () => verifyGate.promise,
+            release: () => releaseGate.promise,
+          };
         },
       },
       packagesRoot: join(tmpdir(), 'pdl-diagnostics-packages'),
@@ -239,40 +262,69 @@ test(
       };
       const first = startRequest(firstRequestId);
       await observedWithin(firstPending, 'pending diagnostic inside package_read (first request)', records);
-      // The second request reuses the same in-flight package read instead of
-      // starting its own; its own tracker must still reach package_read.
-      const second = startRequest(secondRequestId);
-      await observedWithin(secondPending, 'pending diagnostic inside package_read (shared request)', records);
-      assert.equal(loadCount, 1, 'one shared package read serves both requests');
       first.client.destroy();
+      assert.ok((await observedWithin(first.request, 'first client socket closure', records)) instanceof Error);
+      const firstAborted = await observedWithin(firstDisconnected, 'first disconnect diagnostic', records);
+
+      const second = startRequest(secondRequestId);
+      const secondLocating = await observedWithin(secondPending, 'shared locate diagnostic', records);
+      assert.equal(loadCount, 1, 'one shared package read serves both requests');
+      const firstLoad = (firstAborted.stages as RequestStageSnapshot).current?.packageLoad;
+      const sharedLoad = (secondLocating.stages as RequestStageSnapshot).current?.packageLoad;
+      assert.ok(firstLoad && sharedLoad, 'both requests report a package load identity');
+      assert.ok(Number.isSafeInteger(firstLoad.id) && firstLoad.id > 0);
+      assert.equal(sharedLoad.id, firstLoad.id);
+      locateGate.resolve();
+      const secondVerifying = await observedWithin(verifying, 'shared verify diagnostic', records);
+      verifyGate.resolve();
+      const secondReading = await observedWithin(reading, 'shared console read diagnostic', records);
+      readGate.resolve();
+      await observedWithin(releasing, 'shared release diagnostic', records);
       second.client.destroy();
-      const firstOutcome = await observedWithin(first.request, 'first client socket closure', records);
-      const secondOutcome = await observedWithin(second.request, 'shared client socket closure', records);
-      assert.ok(firstOutcome instanceof Error);
-      assert.ok(secondOutcome instanceof Error);
-      await observedWithin(disconnected, 'disconnect diagnostics', records);
-      for (const id of [firstRequestId, secondRequestId]) {
-        const aborted = records.filter(
-          (record) =>
-            record.event === 'connection_diagnostic' && record.clientRequestId === id && record.state === 'aborted',
-        );
-        assert.equal(aborted.length, 1, `one aborted record for ${id}`);
-        const stages = aborted[0]!.stages as
-          | { current?: { name?: unknown; elapsedMs?: unknown }; completed?: { name?: unknown }[] }
-          | undefined;
-        // The innermost in-flight span names the package-read wait for both the
-        // request that runs the loader and the request sharing its promise.
+      assert.ok((await observedWithin(second.request, 'shared client socket closure', records)) instanceof Error);
+      const secondAborted = await observedWithin(secondDisconnected, 'shared disconnect diagnostic', records);
+      assert.notEqual(firstAborted.reqId, secondAborted.reqId);
+      const loads = [firstAborted, secondLocating, secondVerifying, secondReading, secondAborted].map((record) => {
+        const stages = record.stages as RequestStageSnapshot | undefined;
         assert.equal(stages?.current?.name, 'package_read', JSON.stringify(stages));
         const completed = (stages?.completed ?? []).map((entry) => entry.name);
         assert.ok(completed.includes('inventory_snapshot'), JSON.stringify(stages));
         assert.ok(completed.includes('console_inventory'), JSON.stringify(stages));
         assert.ok(!completed.includes('package_read'), JSON.stringify(stages));
         assert.ok(!completed.includes('pdl_assemble'), JSON.stringify(stages));
+        return stages?.current?.packageLoad;
+      });
+      assert.deepEqual(
+        loads.map((load) => load && [load.id, load.state, load.current?.name]),
+        [
+          [firstLoad.id, 'new', 'locate'],
+          [firstLoad.id, 'shared', 'locate'],
+          [firstLoad.id, 'shared', 'verify'],
+          [firstLoad.id, 'shared', 'read'],
+          [firstLoad.id, 'shared', 'release'],
+        ],
+      );
+      for (const load of loads) {
+        assert.ok(load?.current && load.current.elapsedMs >= 0);
+        assert.deepEqual(Object.keys(load).sort(), ['current', 'id', 'state']);
+        assert.deepEqual(Object.keys(load.current).sort(), ['elapsedMs', 'name']);
       }
-      assert.equal((await inventory.snapshot()).packages.length, 1);
+      releaseGate.resolve();
+      const recovered = await app.inject({
+        url: '/api/plugin-manager/pdl',
+        headers: { cookie: sessionCookie, 'x-clowder-client-request': randomUUID() },
+      });
+      assert.equal(recovered.statusCode, 200);
+      assert.deepEqual(recovered.json(), { fragments: {} });
+      assert.equal(loadCount, 1, 'the completed result is still cached');
     } finally {
-      release();
+      locateGate.resolve();
+      verifyGate.resolve();
+      readGate.resolve();
+      releaseGate.resolve();
       await app.close();
+      readdirMock.mock.restore();
+      syncBuiltinESMExports();
     }
   },
 );

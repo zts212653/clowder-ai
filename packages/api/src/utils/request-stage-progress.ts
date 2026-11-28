@@ -1,5 +1,15 @@
 import type { FastifyRequest } from 'fastify';
 
+export type PackageLoadStage = 'locate' | 'verify' | 'read' | 'release';
+
+interface PackageLoadSnapshot {
+  readonly id: number;
+  readonly state: 'new' | 'shared';
+  readonly current: { readonly name: PackageLoadStage; readonly elapsedMs: number };
+}
+
+type SnapshotPackageLoad = (now: number) => PackageLoadSnapshot | undefined;
+
 /**
  * Optional request-scoped stage timeline (#2102 cold-start diagnosis).
  *
@@ -13,13 +23,17 @@ import type { FastifyRequest } from 'fastify';
  */
 export interface RequestStageSnapshot {
   /** The stage in flight when the diagnostic was emitted, and elapsed time inside it. */
-  readonly current?: { readonly name: string; readonly elapsedMs: number };
+  readonly current?: {
+    readonly name: string;
+    readonly elapsedMs: number;
+    readonly packageLoad?: PackageLoadSnapshot;
+  };
   /** Completed stages, consecutive same-name spans merged with their count. */
   readonly completed: readonly { readonly name: string; readonly ms: number; readonly count: number }[];
 }
 
 export interface RequestStageTracker {
-  track<T>(name: string, span: () => T | Promise<T>): Promise<T>;
+  track<T>(name: string, span: () => T | Promise<T>, snapshotPackageLoad?: SnapshotPackageLoad): Promise<T>;
   snapshot(): RequestStageSnapshot;
 }
 
@@ -32,11 +46,11 @@ export function requestStageProgress(request: FastifyRequest): RequestStageSnaps
 export function createRequestStageTracker(request: FastifyRequest): RequestStageTracker {
   const started = performance.now();
   const completed: { readonly name: string; readonly ms: number }[] = [];
-  const inFlight: { name: string; atMs: number }[] = [];
+  const inFlight: { name: string; atMs: number; snapshotPackageLoad: SnapshotPackageLoad | undefined }[] = [];
   const tracker: RequestStageTracker = {
-    async track<T>(name: string, span: () => T | Promise<T>): Promise<T> {
+    async track<T>(name: string, span: () => T | Promise<T>, snapshotPackageLoad?: SnapshotPackageLoad): Promise<T> {
       const atMs = performance.now() - started;
-      inFlight.push({ name, atMs });
+      inFlight.push({ name, atMs, snapshotPackageLoad });
       try {
         return await span();
       } finally {
@@ -56,12 +70,15 @@ export function createRequestStageTracker(request: FastifyRequest): RequestStage
         }
       }
       const current = inFlight[inFlight.length - 1];
+      const now = performance.now();
+      const packageLoad = current?.snapshotPackageLoad?.(now);
       return {
         ...(current
           ? {
               current: {
                 name: current.name,
-                elapsedMs: Math.max(0, Math.round(performance.now() - started - current.atMs)),
+                elapsedMs: Math.max(0, Math.round(now - started - current.atMs)),
+                ...(packageLoad === undefined ? {} : { packageLoad }),
               },
             }
           : {}),
@@ -78,6 +95,7 @@ export async function trackStage<T>(
   tracker: RequestStageTracker | undefined,
   name: string,
   span: () => T | Promise<T>,
+  snapshotPackageLoad?: SnapshotPackageLoad,
 ): Promise<T> {
-  return tracker ? tracker.track(name, span) : span();
+  return tracker ? tracker.track(name, span, snapshotPackageLoad) : span();
 }
