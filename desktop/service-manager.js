@@ -380,7 +380,12 @@ class ServiceManager {
 
     this.timeline.mark('sync-resource-preflight', { state: 'start' });
     const preflightStarted = performance.now();
-    prepareProjectMirrors({ installRoot: this.root, projectDir, log });
+    prepareProjectMirrors({
+      installRoot: this.root,
+      projectDir,
+      log,
+      onDocsPreflight: (details) => this.timeline.mark('docs-resource-preflight', details),
+    });
     this.timeline.mark('sync-resource-preflight', {
       state: 'complete',
       durationMs: Math.round(performance.now() - preflightStarted),
