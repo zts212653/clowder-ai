@@ -102,7 +102,9 @@ function controllerGone(resolution: WindowsJobStopResolution, job: WindowsJobOwn
   return !job.controller || resolution.controllers.get(windowsControllerKey(job.controller)) === 'gone';
 }
 
-function matchesLinkedExecution(record: TurnExecutionRecord, execution: CliExecutionOwnerRef): boolean {
+type WindowsJobExecutionIdentity = Omit<CliExecutionOwnerRef, 'executionId'> & { parentInvocationId: string };
+
+function matchesLinkedExecution(record: WindowsJobExecutionIdentity, execution: CliExecutionOwnerRef): boolean {
   return (
     record.invocationId === execution.invocationId &&
     record.parentInvocationId === execution.executionId &&
@@ -268,19 +270,14 @@ export async function findWindowsLiveOwner(options: {
   return owners.find((owner) => owner !== undefined);
 }
 
-/**
- * A user's Stop on one running execution whose provider started and whose stop is unconfirmed,
- * after its API died. Only a verifiably closed job that is linked to exactly this execution proves
- * its provider gone; then the execution is canceled with that proof and its link removed. A job
- * that is present, in another session or unknown, a missing link or a mismatched one stops nothing:
- * the execution keeps its occupancy and the caller reports the exact reason. Nothing is killed here.
- */
-export async function stopWithWindowsJobProof(options: {
-  store: Pick<ITurnExecutionStore, 'get' | 'recordProviderTeardown' | 'transitionTerminal'>;
-  record: TurnExecutionRecord;
+/** Read physical stop proof for one exact execution without settling it or retiring its links. */
+export async function readExactWindowsJobStopProof(options: {
+  record: WindowsJobExecutionIdentity;
   dataDir?: string;
   execute?: WindowsJobQueryExecute;
-}): Promise<{ stopped: true; record: TurnExecutionRecord } | { stopped: false; reason: string }> {
+}): Promise<
+  { stopped: true; verifiedAt: number; links: WindowsJobExecutionLinkEntry[] } | { stopped: false; reason: string }
+> {
   const { record } = options;
   const resolution = await resolveWindowsJobStopEvidence(options);
   // Every job this execution ran in must be verifiably closed: one closed job proves nothing about a
@@ -300,10 +297,23 @@ export async function stopWithWindowsJobProof(options: {
   if (links.length < linkedJobs.length) return { stopped: false, reason: 'link_unreadable' };
   if (links.some((link) => !matchesLinkedExecution(record, link.execution)))
     return { stopped: false, reason: 'link_identity_mismatch' };
+  return { stopped: true, verifiedAt: Math.max(...closed.map((job) => job.verifiedAt)), links };
+}
+
+/** Settle a user's Stop using exact Windows Job proof. Nothing is killed here. */
+export async function stopWithWindowsJobProof(options: {
+  store: Pick<ITurnExecutionStore, 'get' | 'recordProviderTeardown' | 'transitionTerminal'>;
+  record: TurnExecutionRecord;
+  dataDir?: string;
+  execute?: WindowsJobQueryExecute;
+}): Promise<{ stopped: true; record: TurnExecutionRecord } | { stopped: false; reason: string }> {
+  const { record } = options;
+  const proof = await readExactWindowsJobStopProof(options);
+  if (!proof.stopped) return proof;
+  const { links, verifiedAt } = proof;
   const current = await options.store.get(record.invocationId);
   if (!current || links.some((link) => !matchesLinkedExecution(current, link.execution)))
     return { stopped: false, reason: 'link_identity_mismatch' };
-  const verifiedAt = Math.max(...closed.map((job) => job.verifiedAt));
   // transitionTerminal intentionally preserves an earlier ending. Commit the independent physical
   // fact first, so a concurrent terminal cannot discard it before the last durable link is removed.
   await options.store.recordProviderTeardown(record.invocationId, verifiedAt);
