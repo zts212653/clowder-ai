@@ -26,6 +26,7 @@ export interface RequestStageSnapshot {
   readonly current?: {
     readonly name: string;
     readonly elapsedMs: number;
+    /** Present only while a package load is active. Absence alone does not identify a cache hit. */
     readonly packageLoad?: PackageLoadSnapshot;
   };
   /** Completed stages, consecutive same-name spans merged with their count. */

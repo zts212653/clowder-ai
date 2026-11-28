@@ -329,6 +329,86 @@ test(
   },
 );
 
+test(
+  'a failed /pdl package load is evicted and the retry gets a fresh load identity',
+  { timeout: 10_000 },
+  async () => {
+    const failedId = randomUUID();
+    const retryId = randomUUID();
+    const failedPending = Promise.withResolvers<number>();
+    const retryPending = Promise.withResolvers<number>();
+    const { app, records } = await fixture((record) => {
+      if (record.event !== 'connection_diagnostic' || record.state !== 'pending') return;
+      const load = (record.stages as RequestStageSnapshot | undefined)?.current?.packageLoad;
+      if (load?.state !== 'new' || load.current.name !== 'locate') return;
+      if (record.clientRequestId === failedId) failedPending.resolve(load.id);
+      if (record.clientRequestId === retryId) retryPending.resolve(load.id);
+    });
+    const { snapshot } = await installedSnapshot();
+    const installedManifest = snapshot.packages[0]?.manifest;
+    assert.ok(installedManifest);
+    const failGate = Promise.withResolvers<void>();
+    const retryGate = Promise.withResolvers<void>();
+    let loadCount = 0;
+    const assets = new PluginManagerPackageAssetService({
+      inventory: { snapshot: async () => snapshot },
+      packages: {
+        resolveInstalledPackage: async () => {
+          if (++loadCount === 1) {
+            await failGate.promise;
+            throw new Error('synthetic package load failure');
+          }
+          await retryGate.promise;
+          return {
+            rootDir: join(tmpdir(), `pdl-retry-${randomUUID()}`),
+            manifest: installedManifest,
+            verifyIntegrity: async () => {},
+            release: async () => {},
+          };
+        },
+      },
+      packagesRoot: join(tmpdir(), 'pdl-diagnostics-packages'),
+      catalog: new StaticOfficialPluginCatalog([]),
+    });
+    const manager = new PluginManagerService({
+      inventory: { snapshot: async () => snapshot },
+      catalog: { snapshot: async () => ({ candidates: [], status: 'fresh', refreshedAt: 1 }) },
+      consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
+    });
+    registerPluginManagerRoutes(app, { manager });
+    try {
+      const session = await app.inject('/api/session');
+      const cookie = String(session.headers['set-cookie']).split(';')[0] ?? '';
+      const read = (id: string) =>
+        app
+          .inject({ url: '/api/plugin-manager/pdl', headers: { cookie, 'x-clowder-client-request': id } })
+          .then((response) => response);
+      const failed = read(failedId);
+      const originalLoadId = await observedWithin(failedPending.promise, 'first load before rejection', records);
+      failGate.resolve();
+      assert.equal((await failed).statusCode, 500);
+
+      const retry = read(retryId);
+      const retriedLoadId = await observedWithin(
+        Promise.race([
+          retryPending.promise,
+          retry.then(({ statusCode }) => assert.fail(`retry finished with ${statusCode} before starting a new load`)),
+        ]),
+        'retry package load',
+        records,
+      );
+      assert.notEqual(retriedLoadId, originalLoadId);
+      assert.equal(loadCount, 2);
+      retryGate.resolve();
+      assert.equal((await retry).statusCode, 200);
+    } finally {
+      failGate.resolve();
+      retryGate.resolve();
+      await app.close();
+    }
+  },
+);
+
 test('a fast /pdl keeps its response and emits no request diagnostics', { timeout: 10_000 }, async () => {
   const { app, records } = await fixture();
   const { snapshot } = await installedSnapshot();
