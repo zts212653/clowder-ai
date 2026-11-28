@@ -1885,6 +1885,109 @@ describe('GeminiAcpAdapter integration', () => {
     });
   }
 
+  it(
+    '2b7c001e: two native sessions keep independent leases during a peer retirement',
+    { timeout: 15_000 },
+    async () => {
+      const carrier = createMockChild(24940);
+      const evicted = createMockChild(43036);
+      const replacement = createMockChild(24941);
+      const forced = Promise.withResolvers();
+      const prompt = Promise.withResolvers();
+      const closedSessions = [];
+      evicted.child.kill = (signal) => {
+        if (signal === 'SIGKILL') forced.resolve();
+        return true;
+      };
+      for (const { clientStdin, agentStdout } of [carrier, evicted, replacement]) {
+        clientStdin.on('data', (chunk) => {
+          const msg = JSON.parse(chunk.toString());
+          const write = (payload) => agentStdout.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n');
+          const reply = (result) => write({ id: msg.id, result });
+          if (msg.method === 'initialize') {
+            reply({
+              ...INIT_RESULT,
+              agentCapabilities: { ...INIT_RESULT.agentCapabilities, sessionCapabilities: { close: {} } },
+            });
+          }
+          if (msg.method === 'session/load') reply({ sessionId: msg.params.sessionId });
+          if (msg.method === 'session/close') {
+            closedSessions.push(msg.params.sessionId);
+            reply({});
+          }
+          if (msg.method === 'session/prompt') {
+            prompt.resolve(() => {
+              write({
+                method: 'session/update',
+                params: {
+                  sessionId: msg.params.sessionId,
+                  update: {
+                    sessionUpdate: 'agent_message_chunk',
+                    content: { type: 'text', text: 'original stored output' },
+                  },
+                },
+              });
+              reply({ stopReason: 'end_turn' });
+            });
+          }
+        });
+      }
+      const children = [carrier.child, evicted.child, replacement.child];
+      pool = new AcpProcessPool(
+        { idleTtlMs: 5 },
+        {},
+        () => new AcpClient({ command: 'fixture', args: [], cwd: tmpdir(), spawnFn: () => children.shift() }),
+      );
+      const first = await pool.acquire(TEST_POOL_KEY);
+      pool.rememberSession(TEST_POOL_KEY, 'other-affinity', first);
+      pool.rememberSession(TEST_POOL_KEY, 'storage-original', first);
+      const idle = await pool.acquire(TEST_POOL_KEY);
+      const adapter = new GeminiAcpAdapter({
+        catId: 'gemini',
+        pool,
+        poolKey: TEST_POOL_KEY,
+        projectRoot: tmpdir(),
+        providerName: 'google',
+        modelName: 'fixture',
+      });
+      const output = [];
+      const run = (async () => {
+        for await (const event of adapter.invoke('original request', {
+          sessionId: 'storage-original',
+          callbackEnv: { CAT_CAFE_CREDENTIAL_FILE: 'fixture', CAT_CAFE_MCP_TRANSPORT: 'shared' },
+        }))
+          output.push(event);
+      })();
+      void run.catch(() => {});
+      const completePrompt = await prompt.promise;
+      try {
+        const other = await pool.acquire(TEST_POOL_KEY, { sessionId: 'other-affinity' });
+        assert.equal(other.client.pid, 24941, 'an old affinity must not take the active original carrier');
+        assert.equal(pool.getMetrics().activeLeaseCount, 3);
+        await idle.release();
+        await forced.promise;
+        await assert.rejects(pool.acquire(TEST_POOL_KEY), (error) => error.childPid === 43036);
+        completePrompt();
+        await run;
+        assert.deepEqual(closedSessions, ['storage-original']);
+        assert.equal(other.client.isAlive, true);
+        assert.equal(pool.getMetrics().activeLeaseCount, 1);
+        assert.equal(idle.client.hasExited, false);
+        assert.deepEqual(
+          output.filter((event) => event.type === 'text').map((event) => event.content),
+          ['original stored output'],
+        );
+        assert.equal(output.filter((event) => event.type === 'done' && !event.providerTeardown).length, 1);
+        await other.release();
+      } finally {
+        evicted.ee.emit('exit', null, 'SIGTERM');
+        evicted.agentStdout.end();
+        if (!closedSessions.length) completePrompt();
+        await run.catch(() => {});
+      }
+    },
+  );
+
   it('P2: pre-aborted signal short-circuits immediately', async () => {
     const result = createPoolWithAutoRespond();
     pool = result.pool;

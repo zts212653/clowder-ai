@@ -914,8 +914,7 @@ export class AcpAgentService implements AgentService {
           if (agy) await selectAgyAcpModel(client, session, resumeSessionId, this.modelName);
           resumedSession = session;
           sessionId = session.sessionId || resumeSessionId;
-          this.pool.rememberSession?.(this.poolKey, sessionId, lease);
-          if (sessionId !== resumeSessionId) this.pool.rememberSession?.(this.poolKey, resumeSessionId, lease);
+          this.pool.rememberSession?.(this.poolKey, sessionId, lease, resumeSessionId);
           if (resumeCreds) {
             await writeSessionCredentialFile(options?.callbackEnv, resumeCreds.path);
             bindSessionCredentialFile(sessionId, resumeCreds.path);

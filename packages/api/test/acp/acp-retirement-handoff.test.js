@@ -4,7 +4,10 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { AcpProcessPool } from '../../dist/domains/cats/services/agents/providers/acp/AcpProcessPool.js';
-import { shutdownAcpChild } from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
+import {
+  AcpChildExitTimeout,
+  shutdownAcpChild,
+} from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
 
 const gate = () => {
   let resolve;
@@ -14,6 +17,99 @@ const gate = () => {
   return { promise, resolve };
 };
 const tick = () => new Promise((done) => setImmediate(done));
+
+test('stale and duplicate release do not observe another carrier retirement', { timeout: 5000 }, async () => {
+  const closing = gate();
+  const lateExit = gate();
+  const retirementError = new AcpChildExitTimeout(lateExit.promise, 43036);
+  let creates = 0;
+  let sessionCloses = 0;
+  const pool = new AcpProcessPool({ idleTtlMs: 1 }, { supportsMultiplexing: false }, () => {
+    const id = ++creates;
+    return {
+      isAlive: true,
+      isCwdIntact: true,
+      agentCapabilities: { sessionCapabilities: { close: {} } },
+      async initialize() {},
+      async closeSession() {
+        sessionCloses++;
+      },
+      async close() {
+        this.isAlive = false;
+        if (id === 2) {
+          closing.resolve();
+          throw retirementError;
+        }
+      },
+    };
+  });
+  const key = { projectPath: '/handoff', providerProfile: 'dsh' };
+  try {
+    const old = await pool.acquire(key);
+    pool.rememberSession(key, 'stale-session', old);
+    const current = await pool.acquire(key, { sessionId: 'stale-session' });
+    assert.equal(current.client, old.client);
+    const peer = await pool.acquire(key);
+    assert.equal(await peer.release(), false);
+    await closing.promise;
+    await assert.rejects(pool.acquire(key), (error) => error === retirementError);
+    assert.equal(await old.release(), false);
+    assert.equal(await peer.release(), false);
+    await old.closeTurn('stale-session');
+    assert.equal(sessionCloses, 0, 'an expired lease cannot close the replacement lease session');
+    assert.equal(pool.getMetrics().activeLeaseCount, 1);
+    assert.equal(current.client.isAlive, true);
+    await current.release();
+  } finally {
+    lateExit.resolve();
+    await tick();
+    await pool.closeAll();
+  }
+});
+
+test('a lease waits only for the carrier it retired', { timeout: 5000 }, async () => {
+  const closing = gate();
+  const unrelatedExit = gate();
+  const ownExit = gate();
+  const foreignError = new AcpChildExitTimeout(unrelatedExit.promise, 43036);
+  let creates = 0;
+  const pool = new AcpProcessPool({ idleTtlMs: 1 }, { supportsMultiplexing: false }, () => {
+    const id = ++creates;
+    return {
+      isAlive: true,
+      isCwdIntact: true,
+      isSafeForSingleFlightReuse: id !== 1,
+      async initialize() {},
+      async close() {
+        this.isAlive = false;
+        if (id === 1) return ownExit.promise;
+        closing.resolve();
+        throw foreignError;
+      },
+    };
+  });
+  const key = { projectPath: '/handoff', providerProfile: 'dsh' };
+  try {
+    const own = await pool.acquire(key);
+    const unrelated = await pool.acquire(key);
+    assert.equal(await unrelated.release(), false);
+    await closing.promise;
+    await assert.rejects(pool.acquire(key), (error) => error === foreignError);
+    let settled = false;
+    const result = own.release().finally(() => (settled = true));
+    void result.catch(() => {});
+    await tick();
+    assert.equal(settled, false);
+    ownExit.resolve();
+    assert.equal(await result, true);
+    await assert.rejects(pool.acquire(key), (error) => error === foreignError);
+  } finally {
+    ownExit.resolve();
+    unrelatedExit.resolve();
+    await tick();
+    await pool.closeAll();
+  }
+});
 
 for (const mode of ['TTL', 'LRU']) {
   for (const closePool of [false, true]) {
