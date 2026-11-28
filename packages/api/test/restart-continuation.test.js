@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, mock, test } from 'node:test';
+import Fastify from 'fastify';
 
 const { InMemoryTurnExecutionStore } = await import(
   '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js'
@@ -9,6 +10,8 @@ const { TurnExecutionStartupReconciler } = await import(
 );
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
+const { InvocationTracker } = await import('../dist/domains/cats/services/agents/invocation/InvocationTracker.js');
+const { queueRoutes } = await import('../dist/routes/queue.js');
 const { PersistedQueueDelivery } = await import(
   '../dist/domains/cats/services/agents/invocation/PersistedQueueDelivery.js'
 );
@@ -65,6 +68,100 @@ function continuationMessages(messages, threadId) {
 }
 
 describe('F048 Phase C restart continuation', () => {
+  test('an accepted Stop survives restart even when the provider never confirms teardown', async (t) => {
+    const home = createHome();
+    const stopped = running('requested-stop', { providerLifecycleTracked: true });
+    const sibling = running('sibling', { parentInvocationId: stopped.parentInvocationId, catId: 'codex' });
+    const tracker = new InvocationTracker();
+    const controller = tracker.start(
+      stopped.threadId,
+      stopped.catId,
+      stopped.userId,
+      [stopped.catId, sibling.catId],
+      stopped.parentInvocationId,
+    );
+    let recordedAtAbort;
+    controller.signal.addEventListener('abort', () => {
+      recordedAtAbort = home.turns.get(stopped.invocationId).userStopRequestedAt;
+    });
+    home.turns.createRunning(stopped);
+    home.turns.markProviderStarted(stopped.invocationId, stopped.startedAt);
+    home.turns.createRunning(sibling);
+    const broadcasts = [];
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(queueRoutes, {
+      threadStore: { get: async (id) => ({ id, createdBy: stopped.userId }) },
+      invocationQueue: home.queue,
+      invocationTracker: tracker,
+      invocationRecordStore: {
+        listRunningByThread: async () => [
+          {
+            id: stopped.parentInvocationId,
+            threadId: stopped.threadId,
+            userId: stopped.userId,
+            targetCats: [stopped.catId, sibling.catId],
+            status: 'running',
+            createdAt: stopped.startedAt,
+            updatedAt: stopped.startedAt,
+          },
+        ],
+      },
+      queueProcessor: {
+        hasProcessingSlotReservation: () => true,
+        canReleaseSlotForUser: () => true,
+      },
+      socketManager: { broadcastAgentMessage: (msg) => broadcasts.push(msg) },
+      agentSessionMutex: { forceReleaseByScope: () => ({ releasedHolders: 0, rejectedWaiters: 0 }) },
+      turnExecutionStore: home.turns,
+    });
+
+    const stop = await app.inject({
+      method: 'POST',
+      url: '/api/threads/thread-a/executions/live/parent-requested-stop/cancel',
+      headers: { 'x-cat-cafe-user': stopped.userId },
+      payload: { catId: stopped.catId, expectedInvocationId: stopped.invocationId },
+    });
+    assert.equal(controller.signal.reason, 'user_cancel', stop.body);
+    assert.equal(home.turns.get(stopped.invocationId).status, 'running');
+    assert.equal(home.turns.get(stopped.invocationId).providerTeardownAt, undefined);
+    assert.equal(
+      broadcasts.some((msg) => msg.type === 'done'),
+      false,
+    );
+
+    // Startup closes the old execution independently of whether it should wake the member.
+    const interrupted = await new TurnExecutionStartupReconciler({ store: home.turns }).reconcile({
+      processStartedAt: PROCESS_STARTED_AT,
+    });
+    const result = await continueRestartInterruptedCats(home.deps, interrupted.invocationIds);
+    assert.deepEqual(
+      result.delivered.map((wake) => wake.interruptedInvocationId),
+      [sibling.invocationId],
+    );
+    assert.deepEqual(
+      result.skipped.map(({ reason }) => reason),
+      ['user_stopped'],
+    );
+    assert.equal(home.turns.get(stopped.invocationId).terminalReason, 'process_restart');
+    assert.equal(home.turns.get(stopped.invocationId).userStopRequestedAt, recordedAtAbort);
+    assert.ok(Number.isFinite(recordedAtAbort), 'intent was present before the local abort');
+    assert.equal(home.wakes.length, 1);
+    assert.equal(continuationMessages(home.messages, 'thread-a').length, 1);
+    assert.equal(stop.statusCode, 202, stop.body);
+    assert.deepEqual(stop.json(), { ok: true, status: 'pending', cancelled: false, cancellationRequested: true });
+
+    await home.deliver({
+      userId: stopped.userId,
+      threadId: stopped.threadId,
+      targetCatId: stopped.catId,
+      content: 'Please retry this separately.',
+      idempotencyKey: 'new-retry-after-stop',
+    });
+    assert.equal(home.wakes.length, 2);
+    assert.equal(home.wakes[1].targetCatId, stopped.catId);
+  });
+
   test('wakes each cat the restart cut off, once per thread, as a visible system input', async () => {
     const home = createHome();
     await home.turns.createRunning(running('opus-older', { startedAt: 100 }));

@@ -115,7 +115,12 @@ export interface QueueRoutesOptions {
   /** Durable child turns: the KD-21 ledger, and a running child standing in for an owner no snapshot can verify. */
   turnExecutionStore?: Pick<
     ITurnExecutionStore,
-    'get' | 'listByParent' | 'transitionTerminal' | 'clearResponsePending' | 'listResponsePending'
+    | 'get'
+    | 'listByParent'
+    | 'transitionTerminal'
+    | 'clearResponsePending'
+    | 'listResponsePending'
+    | 'recordUserStopRequested'
   > &
     Partial<Pick<ITurnExecutionStore, 'listRunningByUser'>>;
   /** Existing managed-wake receipt owner; late-bound after delivery composition. */
@@ -1301,7 +1306,36 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         });
       }
       if (candidate.controlSource === 'tracker' && invocationTracker.has(threadId, catId)) {
-        return cancelTrackedInvocation({ threadId, userId, catId, request });
+        const turns = opts.turnExecutionStore;
+        const childId = candidate.invocationId ?? candidate.activeRun?.invocationId;
+        const turn = childId && turns ? await turns.get(childId) : null;
+        const child =
+          turn?.status === 'running' &&
+          turn.parentInvocationId === executionId &&
+          turn.threadId === threadId &&
+          turn.userId === userId &&
+          turn.catId === catId
+            ? turn
+            : null;
+        if (turns && child) {
+          try {
+            // Persist the request before handing it to the provider. Teardown may outlive this Host.
+            if (!(await turns.recordUserStopRequested(child.invocationId, Date.now()))) return { cancelled: false };
+          } catch (err) {
+            request.log.error({ err, invocationId: child.invocationId }, 'could not persist exact user Stop');
+            return { cancelled: false, controlPlaneUnavailable: true };
+          }
+        }
+        // The ledger write may have yielded while this member took a new queue slot or turn.
+        const activeChildId = invocationTracker.getActiveSlots(threadId).find((slot) => slot.catId === catId)
+          ?.activeRun?.invocationId;
+        if (
+          invocationTracker.getExecutionId?.(threadId, catId) !== executionId ||
+          (child && activeChildId && activeChildId !== child.invocationId)
+        )
+          return { cancelled: false };
+        const result = cancelTrackedInvocation({ threadId, userId, catId, request });
+        return result.cancelled && child ? { cancelled: false, cancellationRequested: true } : result;
       }
       const snapshot = await retryProcessOwnerSnapshot(request, opts.cliExecutionOwnerService);
       if (!snapshot.complete) {
