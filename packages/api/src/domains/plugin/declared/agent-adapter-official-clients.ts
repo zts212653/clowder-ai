@@ -3,7 +3,7 @@ import type { PluginPackageProvenance } from '../host-inventory/types.js';
 export const officialDshClient = {
   pluginId: 'official.agent-dsh',
   contributionId: 'dsh',
-  catalogId: 'agent-dsh',
+  catalogId: 'official.agent-dsh',
   packageName: '@clowder-ai/agent-dsh',
   command: 'dsh',
 } as const;

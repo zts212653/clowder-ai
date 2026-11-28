@@ -43,12 +43,19 @@ test('trusted DSH detection grants only read-only inspection before a member exi
     contributionId: 'dsh',
     pluginInstanceId: 'pi_dsh',
     packageDigest: 'verified-host-inventory-digest',
-    packageProvenance: { kind: 'catalog', catalogId: 'agent-dsh', packageName: '@clowder-ai/agent-dsh' },
+    packageProvenance: { kind: 'catalog', catalogId: 'official.agent-dsh', packageName: '@clowder-ai/agent-dsh' },
     activationSignal: new AbortController().signal,
     action: 'detect',
   };
   assert.deepEqual(Object.keys(grantAgentAdapterNativeRuntime(request) ?? {}), ['inspect']);
   assert.equal(grantAgentAdapterNativeRuntime({ ...request, action: 'openSession' }), undefined);
+  assert.equal(
+    grantAgentAdapterNativeRuntime({
+      ...request,
+      packageProvenance: { ...request.packageProvenance, catalogId: 'agent-dsh' },
+    }),
+    undefined,
+  );
   assert.equal(grantAgentAdapterNativeRuntime({ ...request, packageProvenance: { kind: 'local-archive' } }), undefined);
 });
 

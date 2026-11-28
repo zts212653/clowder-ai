@@ -141,7 +141,7 @@ test(
 
     const bytes = await readFile(archive);
     const entry = {
-      catalogId: 'agent-dsh',
+      catalogId: 'official.agent-dsh',
       packageName: '@clowder-ai/agent-dsh',
       version: '0.1.0-alpha.1',
       pluginId: ref.pluginId,
