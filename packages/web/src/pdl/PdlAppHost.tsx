@@ -151,7 +151,7 @@ import {
   wholeSelection,
 } from './message-selection';
 import { request, write } from './owner-api';
-import { PdlStartupStatus } from './PdlStartupStatus';
+import { PdlReloadButton, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
 import { callPluginOperation, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
@@ -2558,13 +2558,7 @@ function ChatBinding({
             会话界面加载失败
           </h1>
           <p style={{ fontSize: 15 }}>重新加载后将回到当前页面。</p>
-          <button
-            type="button"
-            style={{ padding: '8px 12px', font: 'inherit' }}
-            onClick={() => window.location.reload()}
-          >
-            重新加载界面
-          </button>
+          <PdlReloadButton />
           <p style={{ fontFamily: 'monospace', fontSize: 12, overflowWrap: 'anywhere' }}>错误编号 {startupFailureId}</p>
         </section>
       </main>
