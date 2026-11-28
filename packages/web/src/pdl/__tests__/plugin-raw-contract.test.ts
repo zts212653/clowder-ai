@@ -88,10 +88,11 @@ it('projects package descriptions, documentation and provided capabilities witho
     PDL_SLOT_REJECTS: {},
     PDL_INSERT_SKIPS: {},
     ENGINE_PARTS: {},
+    settleHold: <T>(work: Promise<T>) => work,
     onStart: (phase: string, callback: () => unknown) => (starts[phase] ??= []).push(callback),
   });
   runInContext(readFileSync('public/pdl-app/plugins.js', 'utf8'), context);
-  runInContext('bindPluginSpaces()', context);
+  const pluginsReady = runInContext('bindPluginSpaces()', context) as () => Promise<void>;
   const emptyCounts = { all: 0, attention: 0, installed: 0, available: 0 };
   runInContext(readFileSync('public/pdl/themes/v2/components/v2/v2d.js', 'utf8'), context);
   const renderScope = () => runInContext('PDL_COMPONENTS.v2PluginScope({}, VM.ext(), {})', context);
@@ -99,11 +100,13 @@ it('projects package descriptions, documentation and provided capabilities witho
   expect(runInContext('VM.ext()', context)).toMatchObject({ load: 'loading', counts: emptyCounts, browserGroups: [] });
 
   context.chatPort.action.mockRejectedValueOnce(new Error('Inventory unavailable'));
-  await starts.data[0]();
+  expect(starts.data[0]()).toBeUndefined();
+  await pluginsReady();
   expect(runInContext('VM.ext()', context)).toMatchObject({ load: 'error', counts: emptyCounts, browserGroups: [] });
   expect(renderScope()).toContain('role="menuitemradio"');
 
-  await starts.data[0]();
+  expect(starts.data[0]()).toBeUndefined();
+  await pluginsReady();
   const model = runInContext('VM.ext()', context);
   expect(model.groups[0]).toMatchObject({ kind: 'installed' });
   expect(model.sel.desc).toBe(description);
