@@ -693,27 +693,61 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
           branch: 'exported',
           head: 'nogit',
         };
+        const workspace = {
+          worktreeId: 'old-project',
+          worktrees: [project],
+          projectRootRecovery: project,
+          tree: [],
+          loading: false,
+          error: 'Failed to load file tree',
+        };
+        const bench = { ...fixtureWorkbenchSource(), workspace };
+        const oldProject = { ...project, id: 'old-project', root: 'C:/previous', resolvedRoot: 'C:/previous' };
         w.clowderChat.pushProject({
           workbench: {
-            ...fixtureWorkbenchSource(),
+            ...bench,
             workspace: {
-              worktreeId: 'old-project',
-              worktrees: [project],
-              projectRootRecovery: project,
-              tree: [],
-              loading: false,
-              error: 'Failed to load file tree',
+              ...workspace,
+              worktrees: [oldProject],
+              projectRootRecovery: null,
+              error: null,
+              tree: [{ path: 'report.xlsx', kind: 'file' }],
             },
           },
         });
+        await evalIn("A.wsFile({ p: 'report.xlsx', w: 'old-project' })");
+        const tabKey = 'file:' + JSON.stringify(['old-project', 'report.xlsx']);
+        const openTab = () =>
+          [...w.document.querySelectorAll('[data-act="tab"]')].find((tab) => tab.dataset.k === tabKey);
+        expect(Boolean(openTab())).toBe(true);
         await evalIn("A.wsTool({ k: 'files' })");
-        const choice = w.document.querySelector('aside.panel button[data-path="wc.wt"]');
+        w.clowderChat.pushProject({ workbench: bench });
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+        const recoveryButton = () => w.document.querySelector('aside.panel .empty button[data-path="wc.wt"]');
+        const choice = recoveryButton();
         expect(choice?.textContent).toContain('打开会话项目');
         expect(choice?.closest('.empty')?.textContent).toContain('E:/project');
         expect(actions.some(({ name }) => name === 'worktree')).toBe(false);
         choice.click();
         await Promise.resolve();
-        expect(actions).toContainEqual({ name: 'worktree', args: { v: project.id } });
+        expect(actions.find(({ name }) => name === 'worktree')?.args.v).toBe(project.id);
+        w.clowderChat.pushProject({
+          workbench: {
+            ...bench,
+            workspace: {
+              ...workspace,
+              worktreeId: project.id,
+              projectRootRecovery: null,
+              error: null,
+              tree: [{ path: 'recovered.xlsx', kind: 'file' }],
+            },
+          },
+        });
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+        expect(Boolean(openTab())).toBe(true);
+        expect(evalIn(`projectFiles[${JSON.stringify(tabKey)}].w`)).toBe('old-project');
+        expect(Boolean(recoveryButton())).toBe(false);
+        expect(w.document.querySelector('aside.panel')?.textContent).toContain('recovered.xlsx');
         await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
       } finally {
         dom.window.close();

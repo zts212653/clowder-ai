@@ -311,6 +311,9 @@ function bindProject() {
       };
     });
   });
+  VM.filesRecovery = function () {
+    return projectData('workbench')?.workspace.projectRootRecovery;
+  };
   // A task's detail shown as 执行's sub-page: its generic back replaces the detail's own close.
   const execDetailModel = VM.execDetail;
   VM.execDetail = function () {
@@ -484,7 +487,7 @@ function bindProject() {
   };
   Object.keys(panels).forEach(function (key) {
     PANELS[key] = function () {
-      const recovery = key === 'files' && projectData('workbench')?.workspace.projectRootRecovery;
+      const recovery = key === 'files' && vmRead('filesRecovery');
       if (recovery)
         return emptyState({
           text: tc('workbench.file.previousProjectRootUnavailable'),
