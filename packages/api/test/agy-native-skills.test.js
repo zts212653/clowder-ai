@@ -4,7 +4,9 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -38,6 +40,24 @@ function fixture(t) {
     mounted: (name) => join(profileHome, '.gemini/antigravity-cli/skills', name),
   };
 }
+
+test('reopening a configured profile reuses the published skills pointers', async (t) => {
+  const f = fixture(t);
+  f.skill(f.workspace, 'example', 'available across restarts');
+  await f.materialize();
+  const config = join(f.profileHome, '.gemini/config');
+  const legacy = join(f.profileHome, '.gemini/antigravity-cli');
+  const target = readlinkSync(join(config, 'skills'));
+  const alias = readlinkSync(join(legacy, 'skills'));
+  await f.materialize();
+  assert.equal(readlinkSync(join(config, 'skills')), target);
+  assert.equal(readlinkSync(join(legacy, 'skills')), alias);
+  assert.equal(
+    [...readdirSync(config), ...readdirSync(legacy)].some((name) => name.includes('skills-pointer')),
+    false,
+  );
+  assert.equal(readFileSync(join(f.mounted('example'), 'SKILL.md'), 'utf8'), 'available across restarts');
+});
 
 test('Native sees canonical project and opted-in user skills; project wins and later disable removes its view', async (t) => {
   const f = fixture(t);
