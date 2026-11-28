@@ -307,8 +307,8 @@ export function runMemoryVectorRepack(
     { ...options, deadlineAt: options.deadlineAt ?? Date.now() + 120_000 },
   );
 }
-export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>): Promise<T> {
-  return scans.run<T>(job);
+export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>, signal?: AbortSignal): Promise<T> {
+  return scans.run<T>(job, { signal });
 }
 
 /** Observatory scans share the existing scan child, without occupying foreground readers or the vector writer. */

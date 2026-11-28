@@ -309,6 +309,7 @@ export type SearchDegradeReason =
   | 'passage_vector_budget_exhausted'
   | 'passage_vector_admission_budget_insufficient'
   | 'passage_vector_search_error'
+  | 'document_index_initializing'
   | 'evidence_store_error'
   | 'raw_lexical_only';
 
@@ -383,6 +384,7 @@ export interface ReflectionContext {
 // ── Interfaces ───────────────────────────────────────────────────────
 
 export interface IEvidenceStore {
+  readonly initialDocumentIndexPending?: boolean;
   readMessagePassageState?(
     candidate: import('./message-passage-search-types.js').MessagePassageCandidate,
   ): import('./message-passage-search-types.js').MessagePassageIndexState;
@@ -433,6 +435,7 @@ export interface IIndexBuilder {
     deferThreadIndexing?: boolean;
     /** API startup fills vectors through its existing post-listen catch-up. */
     deferDocumentEmbedding?: boolean;
+    signal?: AbortSignal;
     onProgress?: RebuildProgressCallback;
   }): Promise<RebuildResult>;
   refreshThreadIndex(options?: ThreadIndexRefreshOptions): Promise<RebuildResult>;

@@ -347,6 +347,9 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         reply.status(400);
         return { error: `Unsupported coverage scope: ${scope}. Use docs, threads, or all.` };
       }
+      if (opts.evidenceStore.initialDocumentIndexPending && scope !== 'threads') {
+        return reply.code(503).send({ error: 'memory_unavailable', reason: 'document_index_initializing' });
+      }
       const coverageAbort = new AbortController();
       const abortOnDisconnect = () => {
         coverageAbort.abort(new DOMException('Coverage HTTP client disconnected', 'AbortError'));

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import Fastify from 'fastify';
-import { registerThreadIndexCatchUp } from '../dist/domains/memory/thread-index-startup.js';
+import { isNewEvidenceDatabase, registerThreadIndexCatchUp } from '../dist/domains/memory/thread-index-startup.js';
 
 function deferred() {
   let resolve;
@@ -90,13 +92,67 @@ test('failed catch-up leaves the HTTP service available and close cancels its re
   assert.equal(attempts, 1);
 });
 
-test('production startup opts into deferred history and registers the background listener', () => {
-  const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
-  assert.match(
-    source,
-    /memoryServices\.indexBuilder\.rebuild\(\{\s*deferThreadIndexing: true,\s*deferDocumentEmbedding: true,/,
+test('a pre-existing database or recovery sidecar prevents the fresh startup path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'new-evidence-database-'));
+  const path = join(root, 'evidence.sqlite');
+  try {
+    assert.equal(isNewEvidenceDatabase(path), true);
+    assert.equal(isNewEvidenceDatabase(':memory:'), false);
+    writeFileSync(path + '-wal', '');
+    assert.equal(isNewEvidenceDatabase(path), false);
+    rmSync(path + '-wal');
+    writeFileSync(path, '');
+    assert.equal(isNewEvidenceDatabase(path), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a blocked fresh document rebuild does not block HTTP and is drained before closing SQLite', async () => {
+  const app = Fastify();
+  const entered = deferred();
+  const stages = [];
+  app.get('/health', () => ({ ok: true }));
+  app.get('/api/non-memory', () => ({ value: 'visible' }));
+  app.addHook('onClose', async () => {
+    stages.push('sqlite-close');
+  });
+  registerThreadIndexCatchUp(
+    app,
+    {
+      async refreshThreadIndex() {
+        assert.fail('aborted documents must not start history catch-up');
+      },
+      startPassageEmbeddingWarmup() {
+        assert.fail('aborted documents must not start vector catch-up');
+      },
+    },
+    undefined,
+    async (signal) => {
+      assert.equal(app.server.listening, true);
+      entered.resolve();
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      stages.push('documents-drained');
+      signal.throwIfAborted();
+    },
   );
-  assert.match(source, /registerThreadIndexCatchUp\(app, memoryServices\.indexBuilder,/);
+  try {
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    await entered.promise;
+    assert.equal((await fetch(address + '/health')).status, 200);
+    assert.deepEqual(await (await fetch(address + '/api/non-memory')).json(), { value: 'visible' });
+  } finally {
+    await app.close();
+  }
+  assert.deepEqual(stages, ['documents-drained', 'sqlite-close']);
+});
+
+test('production keeps the existing database pass before the background listener', () => {
+  const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  assert.match(source, /isNewEvidenceDatabase\(evidenceDbPath\)[\s\S]*?openHostSchedulerDatabase\(evidenceDbPath\)/);
+  assert.match(source, /if \(!firstDocumentIndexPending\) \{\s*try \{\s*await rebuildDocuments\(\)/);
+  assert.match(source, /builder\.rebuild\(\{\s*deferThreadIndexing: true,\s*deferDocumentEmbedding: true,/);
+  assert.match(source, /registerThreadIndexCatchUp\(\s*app,\s*builder,/);
 });
 
 test('vector catch-up warnings retain native timeout diagnostics instead of an empty error object', async () => {

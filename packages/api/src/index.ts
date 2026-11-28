@@ -1536,6 +1536,10 @@ async function initializeApi(
   const { resolveMemoryDataLocations } = await import('./config/memory-data-locations.js');
   const memoryData = resolveMemoryDataLocations({ sqlitePath: evidenceDbPath, dataDir: process.env.CAT_CAFE_DATA_DIR });
   const { openHostSchedulerDatabase } = await import('./infrastructure/scheduler/host-scheduler-database.js');
+  const { isNewEvidenceDatabase, registerThreadIndexCatchUp } = await import(
+    './domains/memory/thread-index-startup.js'
+  );
+  const evidenceDatabaseIsNew = isNewEvidenceDatabase(evidenceDbPath);
   const schedulerDb = await openHostSchedulerDatabase(evidenceDbPath);
   checkSchedulerDb = () => schedulerDb.prepare('SELECT 1').pluck().get() === 1;
   const detachSchedulerReadDiagnostics = readDiagnostics(schedulerDb);
@@ -1806,13 +1810,21 @@ async function initializeApi(
     },
   });
 
-  // F102 D-2: Auto-rebuild evidence index on startup (AC-D4)
+  // F102 D-2: Only a newly created empty evidence database can serve before this pass.
+  const firstDocumentIndexPending =
+    evidenceDatabaseIsNew &&
+    memoryServices.indexBuilder !== undefined &&
+    !memoryServices.store.getDb().prepare('SELECT 1 FROM evidence_docs LIMIT 1').get();
+  memoryServices.store.initialDocumentIndexPending = firstDocumentIndexPending;
+  let startPublishedDocumentRefresh: (() => void) | undefined;
   if (memoryServices.indexBuilder) {
-    const startMs = Date.now();
-    try {
-      const result = await memoryServices.indexBuilder.rebuild({
+    const builder = memoryServices.indexBuilder;
+    const rebuildDocuments = async (signal?: AbortSignal) => {
+      const startMs = Date.now();
+      const result = await builder.rebuild({
         deferThreadIndexing: true,
         deferDocumentEmbedding: true,
+        signal,
         onProgress: (phase, percent) => {
           app.log.info(
             { phase, percent, elapsedMs: Date.now() - startMs },
@@ -1821,17 +1833,29 @@ async function initializeApi(
         },
       });
       app.log.info(
-        `[api] F102: evidence index rebuilt — ${result.docsIndexed} indexed, ${result.docsSkipped} skipped (${Date.now() - startMs}ms)`,
+        { ...result, elapsedMs: Date.now() - startMs, firstDocumentIndex: firstDocumentIndexPending },
+        '[api] F102: evidence index rebuilt',
       );
-    } catch (err) {
-      app.log.warn(`[api] F102: evidence index rebuild failed (non-fatal): ${err}`);
+    };
+    if (!firstDocumentIndexPending) {
+      try {
+        await rebuildDocuments();
+      } catch (error) {
+        app.log.warn({ err: error }, '[api] F102: evidence index rebuild failed (non-fatal)');
+      }
     }
-  }
-
-  if (memoryServices.indexBuilder) {
-    const { registerThreadIndexCatchUp } = await import('./domains/memory/thread-index-startup.js');
-    registerThreadIndexCatchUp(app, memoryServices.indexBuilder, () =>
-      memoryServices.embeddingLifecycle.catchUpAfterReady(),
+    registerThreadIndexCatchUp(
+      app,
+      builder,
+      () => memoryServices.embeddingLifecycle.catchUpAfterReady(),
+      firstDocumentIndexPending
+        ? async (signal) => {
+            await rebuildDocuments(signal);
+            signal.throwIfAborted();
+            memoryServices.store.initialDocumentIndexPending = false;
+            startPublishedDocumentRefresh?.();
+          }
+        : undefined,
     );
   }
 
@@ -1850,18 +1874,21 @@ async function initializeApi(
     }
   }
 
-  if (memoryServices.publishedDocuments) {
+  const { publishedDocuments } = memoryServices;
+  if (publishedDocuments) {
     const { IndexBuilder } = await import('./domains/memory/IndexBuilder.js');
     const builder = memoryServices.indexBuilder;
     if (builder instanceof IndexBuilder) {
-      memoryServices.publishedDocuments.start(async () => {
-        await builder.refreshPublishedDocuments(true);
-        // Reuse the coalesced accelerator and its current-source fence after lexical
-        // publication. Provider work and retries do not hold the source mutation queue.
-        void memoryServices.embeddingLifecycle.catchUpAfterReady().catch((error) => {
-          app.log.warn({ err: error }, '[memory] published document vector catch-up pending');
+      startPublishedDocumentRefresh = () =>
+        publishedDocuments.start(async () => {
+          await builder.refreshPublishedDocuments(true);
+          // Reuse the coalesced accelerator and its current-source fence after lexical
+          // publication. Provider work and retries do not hold the source mutation queue.
+          void memoryServices.embeddingLifecycle.catchUpAfterReady().catch((error) => {
+            app.log.warn({ err: error }, '[memory] published document vector catch-up pending');
+          });
         });
-      });
+      if (!firstDocumentIndexPending) startPublishedDocumentRefresh();
     }
   }
 

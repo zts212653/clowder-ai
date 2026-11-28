@@ -52,6 +52,7 @@ export function legacyStoreMeta(options?: SearchOptions): SearchExecutionMeta {
 
 export function combineSearchMeta(metas: readonly SearchExecutionMeta[]): SearchExecutionMeta {
   const priorities = {
+    document_index_initializing: 5,
     evidence_store_error: 4,
     passage_vector_search_error: 3,
     passage_vector_budget_exhausted: 3,

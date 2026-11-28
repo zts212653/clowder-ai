@@ -251,6 +251,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
   private readonly onVectorSearchDegrade: (record: VectorSearchDegradeRecord) => void;
   private readonly onMessageVectorStart?: SqliteEvidenceStoreOptions['onMessageVectorStart'];
   private detachReadDiagnostics?: () => void;
+  initialDocumentIndexPending = false;
   private initialization?: Promise<void>;
   private sourceRoot?: string;
   private sourceRef?: string;
@@ -835,6 +836,10 @@ export class SqliteEvidenceStore implements IEvidenceStore {
 
   async searchWithMeta(query: string, options?: SearchOptions): Promise<EvidenceSearchExecution> {
     this.ensureOpen();
+    if (this.initialDocumentIndexPending && options?.scope !== 'threads' && !options?.threadId) {
+      throwIfSearchCancelled(options);
+      return { items: [], meta: { degraded: true, degradeReason: 'document_index_initializing' } };
+    }
     if (this.usesIsolatedProcesses()) {
       throwIfSearchCancelled(options);
       const { signal, ...serialized } = options ?? {};
