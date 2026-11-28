@@ -32,9 +32,9 @@ describe('F297 Sidebar canonical projection', () => {
     app = undefined;
   });
 
-  async function bootSidebar(opts = {}) {
+  async function bootSidebar(opts = {}, logger = false) {
     const { threadsRoutes } = await import('../dist/routes/threads.js');
-    app = Fastify();
+    app = Fastify({ logger });
     await app.register(threadsRoutes, { threadStore, ...opts });
     await app.ready();
   }
@@ -59,6 +59,71 @@ describe('F297 Sidebar canonical projection', () => {
       },
     });
   }
+
+  it('retains unread child timings only on a slow composition record', async (t) => {
+    const { RedisThreadReadStateStore } = await import(
+      '../dist/domains/cats/services/stores/redis/RedisThreadReadStateStore.js'
+    );
+    threadStore.create('alice', 'private-title-canary');
+    let clock = 0;
+    let projectionMs = 699;
+    t.mock.method(performance, 'now', () => clock);
+    const rows = [];
+    const redis = {
+      pipeline() {
+        let count = 0;
+        return {
+          hgetall() {
+            count++;
+          },
+          async exec() {
+            clock += 300;
+            return Array.from({ length: count }, () => [
+              null,
+              { lastReadMessageId: 'private-cursor-canary', updatedAt: '1' },
+            ]);
+          },
+        };
+      },
+    };
+    await bootSidebar(
+      {
+        readStateStore: new RedisThreadReadStateStore(redis),
+        messageStore: {
+          getUnreadSummaryProjection(cursors) {
+            clock += projectionMs;
+            return cursors.map(({ threadId }) => ({ threadId, unreadCount: 1, hasUserMention: false }));
+          },
+        },
+      },
+      {
+        stream: {
+          write(line) {
+            const row = JSON.parse(line);
+            if (row.measurement === 'sidebar_snapshot') rows.push(row);
+          },
+        },
+      },
+    );
+
+    const fast = await fetchSidebar();
+    assert.equal(fast.statusCode, 200);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].phases.unreadReadMs, 999);
+    assert.equal(rows[0].unreadReadStages, undefined);
+
+    projectionMs = 700;
+    const slow = await fetchSidebar({ etag: fast.headers.etag });
+    assert.equal(slow.statusCode, 304);
+    assert.equal(rows.length, 6, 'the slow fields augment the existing log line');
+    const summary = rows[3];
+    assert.equal(summary.reqId, rows[5].reqId);
+    assert.notEqual(summary.reqId, rows[0].reqId);
+    assert.equal(summary.stage, 'composition');
+    assert.equal(summary.phases.unreadReadMs, 1000);
+    assert.deepEqual(summary.unreadReadStages, { cursorReadMs: 300, messageProjectionMs: 700 });
+    assert.doesNotMatch(JSON.stringify(summary), /private-title-canary|private-cursor-canary|alice/);
+  });
 
   it('AC-B4: every sidebar row carries a presentation-ready presence (C10)', async () => {
     threadStore.create('alice', 'Idle thread', '/projects/cat-cafe');

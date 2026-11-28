@@ -763,31 +763,33 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             intent: intent.intent,
           };
           const enqueueResult = await trace.measure('queueAdmission', () =>
-            admissionQueue.send(opts.messageStore, sourceMessageInput, queueInput).catch(async (error: unknown) => {
-              if (!liveSessionId) throw error;
-              // The preflight replay lookup may precede another request's atomic
-              // admission. Only the immutable committed source can prove a conflict;
-              // an unknown write/read outcome must retain its original error.
-              const committed = await opts.messageStore.getByIdempotencyKey(
-                userId,
-                resolvedThreadId,
-                resolvedIdempotencyKey,
-              );
-              if (!committed) throw error;
-              const receipt = committed.extra?.liveAdmission;
-              if (
-                !receipt ||
-                receipt.sessionId !== liveSessionId ||
-                receipt.targetId !== targetCats[0] ||
-                committed.content !== content ||
-                committed.threadId !== resolvedThreadId ||
-                committed.userId !== userId
-              ) {
-                reply.code(409).send({ error: 'Live admission identity conflict', code: 'LIVE_ADMISSION_CONFLICT' });
-                return null;
-              }
-              throw error;
-            }),
+            admissionQueue
+              .send(opts.messageStore, sourceMessageInput, queueInput, trace.measure)
+              .catch(async (error: unknown) => {
+                if (!liveSessionId) throw error;
+                // The preflight replay lookup may precede another request's atomic
+                // admission. Only the immutable committed source can prove a conflict;
+                // an unknown write/read outcome must retain its original error.
+                const committed = await opts.messageStore.getByIdempotencyKey(
+                  userId,
+                  resolvedThreadId,
+                  resolvedIdempotencyKey,
+                );
+                if (!committed) throw error;
+                const receipt = committed.extra?.liveAdmission;
+                if (
+                  !receipt ||
+                  receipt.sessionId !== liveSessionId ||
+                  receipt.targetId !== targetCats[0] ||
+                  committed.content !== content ||
+                  committed.threadId !== resolvedThreadId ||
+                  committed.userId !== userId
+                ) {
+                  reply.code(409).send({ error: 'Live admission identity conflict', code: 'LIVE_ADMISSION_CONFLICT' });
+                  return null;
+                }
+                throw error;
+              }),
           );
           if (!enqueueResult) return;
 

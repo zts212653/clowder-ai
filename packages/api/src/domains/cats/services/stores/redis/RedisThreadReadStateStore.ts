@@ -8,6 +8,7 @@ import { messageFrom } from '../message-from.js';
 import type { IMessageStore } from '../ports/MessageStore.js';
 import type {
   IThreadReadStateStore,
+  MeasureUnreadRead,
   ThreadReadCoordinate,
   ThreadReadState,
   ThreadUnreadSummary,
@@ -226,6 +227,7 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     userId: string,
     threadIds: string[],
     messageStore: IMessageStore,
+    measure: MeasureUnreadRead = (_stage, operation) => operation(),
   ): Promise<ThreadUnreadSummary[]> {
     if (threadIds.length === 0) return [];
 
@@ -237,7 +239,7 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     for (const threadId of threadIds) {
       cursorPipeline.hgetall(ReadStateKeys.cursor(userId, threadId));
     }
-    const cursorResults = await cursorPipeline.exec();
+    const cursorResults = await measure('cursorReadMs', () => cursorPipeline.exec());
     if (!cursorResults) throw new Error('Unread cursor pipeline returned no results');
 
     const states = cursorResults.map((entry, index) => {
@@ -248,7 +250,8 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
       return this.parseReadState(userId, threadId, rawData as Record<string, string> | null);
     });
 
-    if (messageStore.getUnreadSummaryProjection) {
+    const readProjection = messageStore.getUnreadSummaryProjection;
+    if (readProjection) {
       const cursors = states.flatMap((state, index) => {
         const threadId = threadIds[index];
         return state && threadId
@@ -261,7 +264,7 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
             ]
           : [];
       });
-      const projected = await messageStore.getUnreadSummaryProjection(cursors, userId);
+      const projected = await measure('messageProjectionMs', () => readProjection.call(messageStore, cursors, userId));
       const projectedByThread = new Map(projected.map((summary) => [summary.threadId, summary]));
       return threadIds.map((threadId, index) => {
         if (!states[index]) return { threadId, unreadCount: 0, hasUserMention: false };
@@ -296,15 +299,17 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     const summaries = new Array<ThreadUnreadSummary>(threadIds.length);
     const concurrency = Math.min(32, threadIds.length);
     let nextIndex = 0;
-    await Promise.all(
-      Array.from({ length: concurrency }, async () => {
-        while (nextIndex < threadIds.length) {
-          const index = nextIndex++;
-          const threadId = threadIds[index];
-          if (!threadId) throw new Error(`Unread worker received unexpected index ${index}`);
-          summaries[index] = await summarize(threadId, states[index] ?? null);
-        }
-      }),
+    await measure('messageProjectionMs', () =>
+      Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (nextIndex < threadIds.length) {
+            const index = nextIndex++;
+            const threadId = threadIds[index];
+            if (!threadId) throw new Error(`Unread worker received unexpected index ${index}`);
+            summaries[index] = await summarize(threadId, states[index] ?? null);
+          }
+        }),
+      ),
     );
 
     return summaries;
