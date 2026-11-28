@@ -16799,11 +16799,10 @@ pdl:
                             "false": ""
                             _: "@quote"
                         x:
-                          act: listOp
+                          act: remove
                           args:
-                            path: cs.ctx
-                            op: del
-                            i: "@index"
+                            entity: ctx
+                            id: "@index"
                           label: t:common.remove
                 - type: each
                   from:
@@ -16828,9 +16827,9 @@ pdl:
                           iconOnly: true
                           icon: close
                           label: t:composer.cancelQuote
-                          act: close
+                          act: reply
                           args:
-                            path: cs.reply
+                            mid: ""
             - type: toolbar
               when: $.input.home
               items:
@@ -18703,11 +18702,10 @@ pdl:
               items:
                 - type: button
                   label: t:common.remove
-                  act: listOp
+                  act: remove
                   args:
-                    path: cs.ctx
-                    op: del
-                    i: $.ref.i
+                    entity: ctx
+                    id: $.ref.i
             - type: toolbar
               when: $.sel
               items:

@@ -705,6 +705,31 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('sends the composer owner both removal actions for recovered references', async () => {
+    const { dom, w, action } = await boot(undefined, (data) => {
+      data.contexts = [{ v: 1, id: 'restored-context', kind: 'thread', threadId: 'source', title: 'Recovered context' }];
+      data.reply = { id: 'reply-1', content: 'Recovered reply', senderCatId: 'codex' };
+    });
+    try {
+      const composer = w.document.querySelector('[data-view="chat.composer"]');
+      const dismissContext = composer.querySelector('[data-entity="ctx"],[data-path="cs.ctx"]');
+      const dismissReply = composer.querySelector('[aria-label="\u53d6\u6d88\u5f15\u7528"]');
+      expect(w.eval('CS.reply')).toBeNull();
+      expect(dismissContext).not.toBeNull();
+      expect(dismissReply).not.toBeNull();
+      action.mockClear();
+      dismissContext.click();
+      dismissReply.click();
+      await w.__settled();
+      expect(action.mock.calls.map(([name, args]) => [name, args])).toEqual([
+        ['removeContext', { id: 0 }],
+        ['reply', expect.objectContaining({ mid: '' })],
+      ]);
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('keeps ordinary typing and draft updates local to the composer without rendering the stream', async () => {
     let source!: ReturnType<typeof fixtureData>, state!: ReturnType<typeof fixtureUi>;
     const { dom, w, push, errors } = await boot(

@@ -17154,8 +17154,8 @@ pdl:
                     of: $.input.draft.reply.text
                     slice: [0, 80]
                   x:
-                    act: close
-                    args: {path: cs.reply}
+                    act: reply
+                    args: {mid: ""}
                     label: t:composer.cancelQuote
                 when: $.input.draft.reply
               - type: component
