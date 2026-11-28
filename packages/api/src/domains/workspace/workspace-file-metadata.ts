@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, stat } from 'node:fs/promises';
+import { type FileHandle, open, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import sharp from 'sharp';
@@ -10,6 +10,11 @@ export function workspaceReferenceMime(path: string): string {
   return guessMime(path);
 }
 
+async function readZipSlice(file: FileHandle, position: number, length: number): Promise<Buffer | null> {
+  const bytes = Buffer.alloc(length);
+  return (await file.read(bytes, 0, length, position)).bytesRead === length ? bytes : null;
+}
+
 /** Only OOXML's small producer metadata is inspected; no conversion, extraction or execution. */
 async function officePages(path: string): Promise<{ pageCount?: number; pageUnit?: 'pages' | 'slides' | 'sheets' }> {
   const extension = extname(path).toLowerCase();
@@ -18,35 +23,44 @@ async function officePages(path: string): Promise<{ pageCount?: number; pageUnit
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size > 32 * 1024 * 1024 || info.size < 22) return {};
-    const bytes = Buffer.alloc(info.size);
-    if ((await file.read(bytes, 0, bytes.length, 0)).bytesRead !== bytes.length) return {};
-    // Read the central directory so data-descriptor archives do not require scanning/compressing full members.
-    let eocd = bytes.length - 22;
-    for (; eocd >= Math.max(0, bytes.length - 65557); eocd--) if (bytes.readUInt32LE(eocd) === 0x06054b50) break;
-    if (eocd < Math.max(0, bytes.length - 65557)) return {};
-    const count = bytes.readUInt16LE(eocd + 10);
-    let offset = bytes.readUInt32LE(eocd + 16);
-    for (let index = 0; index < Math.min(count, 10000) && offset + 46 <= bytes.length; index++) {
-      if (bytes.readUInt32LE(offset) !== 0x02014b50) return {};
-      const length = bytes.readUInt16LE(offset + 28),
-        extra = bytes.readUInt16LE(offset + 30),
-        comment = bytes.readUInt16LE(offset + 32);
-      const name = bytes.subarray(offset + 46, offset + 46 + length).toString('utf8');
+    const tailStart = Math.max(0, info.size - 65557);
+    const tail = await readZipSlice(file, tailStart, info.size - tailStart);
+    if (!tail) return {};
+    let eocd = tail.length - 22;
+    for (; eocd >= 0; eocd--) if (tail.readUInt32LE(eocd) === 0x06054b50) break;
+    if (eocd < 0) return {};
+
+    const readSlice = (position: number, length: number) =>
+      position >= tailStart
+        ? tail.subarray(position - tailStart, position - tailStart + length)
+        : readZipSlice(file, position, length);
+
+    // Only the ZIP directory and the selected producer metadata member are required.
+    const count = tail.readUInt16LE(eocd + 10);
+    const directorySize = tail.readUInt32LE(eocd + 12);
+    const directoryStart = tail.readUInt32LE(eocd + 16);
+    if (directoryStart + directorySize > tailStart + eocd) return {};
+    const directory = await readSlice(directoryStart, directorySize);
+    if (!directory) return {};
+    let offset = 0;
+    for (let index = 0; index < Math.min(count, 10000) && offset + 46 <= directory.length; index++) {
+      if (directory.readUInt32LE(offset) !== 0x02014b50) return {};
+      const length = directory.readUInt16LE(offset + 28),
+        extra = directory.readUInt16LE(offset + 30),
+        comment = directory.readUInt16LE(offset + 32);
+      const name = directory.subarray(offset + 46, offset + 46 + length).toString('utf8');
       if (name === (extension === '.xlsx' ? 'xl/workbook.xml' : 'docProps/app.xml')) {
-        const compressed = bytes.readUInt32LE(offset + 20),
-          uncompressed = bytes.readUInt32LE(offset + 24),
-          local = bytes.readUInt32LE(offset + 42);
-        if (
-          compressed > 65536 ||
-          uncompressed > 65536 ||
-          local + 30 > bytes.length ||
-          bytes.readUInt32LE(local) !== 0x04034b50
-        )
-          return {};
-        const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
-        if (start + compressed > bytes.length) return {};
-        const method = bytes.readUInt16LE(offset + 10),
-          content = bytes.subarray(start, start + compressed);
+        const compressed = directory.readUInt32LE(offset + 20);
+        const uncompressed = directory.readUInt32LE(offset + 24);
+        const local = directory.readUInt32LE(offset + 42);
+        if (compressed > 65536 || uncompressed > 65536 || local + 30 > directoryStart) return {};
+        const header = await readSlice(local, 30);
+        if (!header || header.readUInt32LE(0) !== 0x04034b50) return {};
+        const start = local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
+        if (start + compressed > directoryStart) return {};
+        const content = await readSlice(start, compressed);
+        if (!content) return {};
+        const method = directory.readUInt16LE(offset + 10);
         const xml = (
           method === 8 ? inflateRawSync(content, { maxOutputLength: 65536 }) : method === 0 ? content : Buffer.alloc(0)
         ).toString('utf8');
