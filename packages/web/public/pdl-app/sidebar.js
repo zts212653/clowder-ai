@@ -351,6 +351,8 @@ function bindSidebar() {
   VM.navThreads = function () {
     const data = sidebarData();
     if (data.load) return { load: data.load };
+    // Themes format the absolute timestamps at render time, independent of snapshot changes.
+    readNote('~CS.clock');
     const model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag }),
       o = owner();
     if (CS.group !== 'recent' || !o) return model;

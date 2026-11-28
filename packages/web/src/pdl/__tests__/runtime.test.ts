@@ -2969,6 +2969,61 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it.each([
+    'visible focus',
+    'hidden recovery',
+  ])('refreshes sidebar relative time on %s and on the foreground tick', async (mode) => {
+    const { w, dom, data, port } = await boot();
+    try {
+      const thread = data.threads[0]!;
+      const activity = thread.lastActiveAt;
+      let now = activity + 16 * 60_000;
+      let visibility = 'visible';
+      w.Date.now = () => now;
+      Object.defineProperty(w.document, 'visibilityState', { get: () => visibility });
+      const rowText = () => w.document.querySelector('[data-tid="pdl-test"]')?.textContent;
+      const tick = () => w.eval('RUN_TICK.forEach(fn => fn())');
+      const changeVisibility = (value: string) => {
+        visibility = value;
+        w.document.dispatchEvent(new w.Event('visibilitychange'));
+      };
+      thread.title = '侧栏相对时间基线';
+      w.clowderChat.pushSidebar(fixtureSidebar(data));
+      await w.__settled();
+      expect(rowText()).toContain('16分');
+
+      port.needed.mockClear();
+      now += 60_000;
+      tick();
+      await w.__settled();
+      expect.soft(rowText()).toContain('17分');
+      expect(port.needed).not.toHaveBeenCalled();
+
+      if (mode === 'hidden recovery') changeVisibility('hidden');
+      now = activity + 168 * 60_000;
+      if (mode === 'hidden recovery') changeVisibility('visible');
+      else w.dispatchEvent(new w.Event('focus'));
+      await w.__settled();
+      expect.soft(rowText()).toContain('3时');
+
+      expect(w.clowderChat.pushSidebar(fixtureSidebar(data))).toEqual({
+        added: [],
+        changed: [],
+        removed: [],
+        orderChanged: false,
+        fields: [],
+      });
+      expect(rowText()).toContain('3时');
+
+      now = activity + 210 * 60_000;
+      tick();
+      await w.__settled();
+      expect(rowText()).toContain('4时');
+      expect(w.eval('sidebarData().threads[0].lastActiveAt')).toBe(activity);
+    } finally {
+      dom.window.close();
+    }
+  });
   it('holds sidebar data across reads and does not render an unchanged push', async () => {
     const { dom, w, port, buildModels, errors } = await boot();
     try {

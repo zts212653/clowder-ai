@@ -497,13 +497,23 @@ function chatReplying(mid) {
       }))
   );
 }
-/* Time as data: a half-minute clock in UI state. What reads it (the replying line: tip every 30 s, silent minutes) redraws when it moves */
-RUN_TICK.push(function () {
-  const at = Math.floor(Date.now() / 30000) * 30000;
-  if (CS.clock === at) return;
-  CS.clock = at;
+/* Views that read the clock redraw each half-minute, and immediately when the page returns to the foreground. */
+function refreshChatClock(resume) {
+  if (!CS) return;
+  const now = Date.now(),
+    beat = Math.floor(now / 30000) * 30000;
+  if (resume ? CS.clock === now : CS.clock >= beat && CS.clock < beat + 30000) return;
+  CS.clock = resume ? now : beat;
   chatDataRender();
+}
+RUN_TICK.push(function () {
+  refreshChatClock(false);
 });
+function refreshVisibleChatClock() {
+  if (document.visibilityState === 'visible') refreshChatClock(true);
+}
+window.addEventListener('focus', refreshVisibleChatClock);
+document.addEventListener('visibilitychange', refreshVisibleChatClock);
 function chatLive(id, turn, threadId) {
   const source = chatDataSnapshot.chat.live && chatDataSnapshot.chat.live[threadId];
   if (!source || (turn != null && !chatReplying(turn))) return '';
