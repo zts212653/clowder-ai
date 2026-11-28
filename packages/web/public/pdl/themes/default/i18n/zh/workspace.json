@@ -67,6 +67,7 @@
       "needsConnection": "需要先连接文件所在的目录才能打开",
       "previousProjectRootUnavailable": "上次打开的项目目录已不可用。可以打开当前会话关联的项目。",
       "openConversationProject": "打开会话项目",
+      "recoverProjectUnsaved": "切换项目会结束当前文件编辑。取消后，可以返回原标签保留未保存的修改。",
       "newProjectFolderSteps": "在「新对话」底部点文件夹图标，选择「浏览文件夹」，并选中下方目录。进入对话后，在「项目文件」里打开该文件。",
       "unreadable": "这个文件暂时打不开",
       "noPreview": "这种文件不能在这里预览",

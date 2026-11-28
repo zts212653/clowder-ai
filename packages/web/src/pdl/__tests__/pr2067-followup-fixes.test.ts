@@ -683,7 +683,10 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
   });
 
   for (const themeId of ['default', 'v2'] as const) {
-    it(`offers the conversation project in the files panel after the previous root disappears (${themeId})`, async () => {
+    it.each([
+      false,
+      true,
+    ])(`offers the conversation project after the previous root disappears (${themeId}, dirty: %s)`, async (dirty) => {
       const { dom, w, evalIn, actions } = await bootConsole(themeId);
       try {
         const project = {
@@ -701,7 +704,24 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
           loading: false,
           error: 'Failed to load file tree',
         };
-        const bench = { ...fixtureWorkbenchSource(), workspace };
+        const file = {
+          path: 'report.md',
+          absolutePath: 'C:/previous/report.md',
+          content: 'Original report',
+          sha256: 'a'.repeat(64),
+          mime: 'text/markdown',
+          binary: false,
+        };
+        const fileScope = JSON.stringify(['old-project', file.path]);
+        const bench = {
+          ...fixtureWorkbenchSource(),
+          workspace,
+          opened: { worktreeId: 'old-project', file },
+          fileEdits: dirty
+            ? { [fileScope]: { content: file.content, original: file.content, baseSha256: file.sha256 } }
+            : {},
+          editing: { editMode: dirty, isTokenValid: dirty, canEdit: true, saveError: null },
+        };
         const oldProject = { ...project, id: 'old-project', root: 'C:/previous', resolvedRoot: 'C:/previous' };
         w.clowderChat.pushProject({
           workbench: {
@@ -711,29 +731,65 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
               worktrees: [oldProject],
               projectRootRecovery: null,
               error: null,
-              tree: [{ path: 'report.xlsx', kind: 'file' }],
+              tree: [{ path: file.path, kind: 'file' }],
             },
           },
         });
-        await evalIn("A.wsFile({ p: 'report.xlsx', w: 'old-project' })");
-        const tabKey = 'file:' + JSON.stringify(['old-project', 'report.xlsx']);
+        await evalIn("A.wsFile({ p: 'report.md', w: 'old-project' })");
+        const tabKey = 'file:' + fileScope;
         const openTab = () =>
-          [...w.document.querySelectorAll('[data-act="tab"]')].find((tab) => tab.dataset.k === tabKey);
+          [...w.document.querySelectorAll('[data-act="tab"][data-op="show"]')].find((tab) => tab.dataset.k === tabKey);
         expect(Boolean(openTab())).toBe(true);
+        const draftEditor = () => w.document.querySelector('[data-view="file.body"] textarea');
+        const draftText = 'Unwritten report\n  Keep these spaces  ';
+        if (dirty) {
+          const input = draftEditor();
+          expect(input?.value).toBe(file.content);
+          input.value = draftText;
+          input.dispatchEvent(new w.Event('input', { bubbles: true }));
+          expect(actions.at(-1)).toEqual({ name: 'fileDraft', args: { id: file.absolutePath, content: draftText } });
+          bench.fileEdits = { [fileScope]: { content: draftText, original: file.content, baseSha256: file.sha256 } };
+        }
         await evalIn("A.wsTool({ k: 'files' })");
         w.clowderChat.pushProject({ workbench: bench });
         await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
-        const recoveryButton = () => w.document.querySelector('aside.panel .empty button[data-path="wc.wt"]');
+        const recoveryButton = () =>
+          [...w.document.querySelectorAll('aside.panel .empty button')].find(
+            (button) => button.textContent === '打开会话项目',
+          );
         const choice = recoveryButton();
         expect(choice?.textContent).toContain('打开会话项目');
         expect(choice?.closest('.empty')?.textContent).toContain('E:/project');
         expect(actions.some(({ name }) => name === 'worktree')).toBe(false);
         choice.click();
         await Promise.resolve();
+        if (dirty) {
+          const confirmation = () =>
+            w.document.querySelector('.dialog[data-pop="dialog"], [data-pop="dialog"] .dialog');
+          expect(actions.some(({ name }) => name === 'worktree')).toBe(false);
+          expect(confirmation()?.textContent).toContain('未保存');
+          const buttons = () => [...confirmation().querySelectorAll('button')];
+          buttons()
+            .find((button) => button.textContent === '取消')
+            .click();
+          expect(confirmation()).toBeNull();
+          expect(actions.some(({ name }) => name === 'worktree' || name === 'fileDrop')).toBe(false);
+          openTab().click();
+          expect(draftEditor()?.value).toBe(draftText);
+          expect(evalIn(`projectFiles[${JSON.stringify(tabKey)}].w`)).toBe('old-project');
+          await evalIn("A.wsTool({ k: 'files' })");
+          recoveryButton().click();
+          buttons()
+            .find((button) => button.textContent === '打开会话项目')
+            .click();
+          await Promise.resolve();
+          expect(actions.some(({ name }) => name === 'fileDrop' || name === 'fileSave')).toBe(false);
+        }
         expect(actions.find(({ name }) => name === 'worktree')?.args.v).toBe(project.id);
         w.clowderChat.pushProject({
           workbench: {
             ...bench,
+            opened: { worktreeId: project.id, file: { ...file, absolutePath: 'E:/project/report.md' } },
             workspace: {
               ...workspace,
               worktreeId: project.id,
@@ -748,8 +804,25 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect(evalIn(`projectFiles[${JSON.stringify(tabKey)}].w`)).toBe('old-project');
         expect(Boolean(recoveryButton())).toBe(false);
         expect(w.document.querySelector('aside.panel')?.textContent).toContain('recovered.xlsx');
+        openTab().click();
+        await Promise.resolve();
+        expect(actions.at(-1)).toEqual({ name: 'fileOpen', args: { p: file.path, w: 'old-project' } });
+        w.clowderChat.pushProject({
+          workbench: {
+            ...bench,
+            opened: null,
+            openFailed: { worktreeId: 'old-project', path: file.path, reason: 'missing' },
+            workspace: { ...workspace, worktreeId: project.id, projectRootRecovery: null, error: null },
+          },
+        });
         await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+        expect(w.document.querySelector('[data-view="file.body"]')?.textContent).toContain('文件不存在');
+        [...w.document.querySelectorAll('[data-act="tab"][data-op="close"]')]
+          .find((tab) => tab.dataset.k === tabKey)
+          .click();
+        expect(openTab()).toBeUndefined();
       } finally {
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
         dom.window.close();
       }
     });
