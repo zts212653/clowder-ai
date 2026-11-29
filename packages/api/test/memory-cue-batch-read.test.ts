@@ -73,27 +73,25 @@ async function fixture(t: TestContext) {
     threadStore: { get: async (id: string) => (id === THREAD ? thread : null), list: async () => [thread] },
     invocationRecordStore: { get: async (id: string) => parents.get(id) ?? null },
     turnExecutionStore: { get: async (id: string) => children.get(id) ?? null },
-    matterMemoryService: {
-      readReceipt: async (owner: string, cat: string) => {
-        assert.equal(owner, OWNER);
-        assert.equal(cat, 'sonnet');
-        if (revokeOnRead) thread.createdBy = OTHER;
-        onMatterRead();
-        if (matterStatus === 'changed') return { status: 'changed' };
-        if (matterStatus !== 'current') return { status: 'not_available' };
-        return {
-          status: 'current',
-          page: {
-            matter: { matterId: 'one', title: 'Current matter title' },
-            entries: [
-              { source: { threadId: 'source', messageId: 'm-one' }, quote: 'Verified first message' },
-              { source: { threadId: 'source', messageId: 'm-one' }, quote: 'Verified first message' },
-              { source: { threadId: 'source', messageId: 'm-two' }, quote: 'Verified second message' },
-              { source: { threadId: 'source', messageId: 'hidden' } },
-            ],
-          },
-        };
-      },
+    readMatterReceipt: async ({ userId: owner, catId: cat }) => {
+      assert.equal(owner, OWNER);
+      assert.equal(cat, 'sonnet');
+      if (revokeOnRead) thread.createdBy = OTHER;
+      onMatterRead();
+      if (matterStatus === 'changed') return { status: 'changed' };
+      if (matterStatus !== 'current') return { status: 'not_available' };
+      return {
+        status: 'current',
+        page: {
+          matter: { matterId: 'one', title: 'Current matter title' },
+          entries: [
+            { source: { threadId: 'source', messageId: 'm-one' }, quote: 'Verified first message' },
+            { source: { threadId: 'source', messageId: 'm-one' }, quote: 'Verified first message' },
+            { source: { threadId: 'source', messageId: 'm-two' }, quote: 'Verified second message' },
+            { source: { threadId: 'source', messageId: 'hidden' } },
+          ],
+        },
+      };
     },
   });
   t.after(async () => {

@@ -1685,8 +1685,11 @@ async function initializeApi(
   );
   const memoryCueEpisodeStore = new MemoryCueEpisodeStore(memoryServices.store.getDb());
   const { MatterMemoryService } = await import('./domains/memory/matters/MatterMemoryService.js');
-  const { createMatterRouteProvider, readMatterOpeningPrompt } = await import('./routes/memory-matter-provider.js');
+  const { createMatterCueReadProvider, createMatterRouteProvider, readMatterOpeningPrompt } = await import(
+    './routes/memory-matter-provider.js'
+  );
   const matterRouteProvider = createMatterRouteProvider(memoryProvider);
+  const { projectMatter, readMatterReceipt } = createMatterCueReadProvider(memoryProvider);
   const matterMemoryService = new MatterMemoryService({
     db: memoryServices.store.getDb(),
     messageStore,
@@ -3780,7 +3783,7 @@ async function initializeApi(
   await app.register(memoryMatterRoutes, { provider: matterRouteProvider });
   const readInvocationCues = memoryProvider.readInvocationCues.bind(memoryProvider);
   await app.register(memoryCueInvocationReadRoutes, {
-    matterMemoryService,
+    readMatterReceipt,
     readInvocationCues,
     evidenceDb: memoryServices.store.getDb(),
     threadStore,
@@ -3788,7 +3791,7 @@ async function initializeApi(
     turnExecutionStore,
   });
   const { memoryCueSourceSummaryRoutes } = await import('./routes/memory-cue-source-summary.js');
-  await app.register(memoryCueSourceSummaryRoutes, { evidenceDb: memoryServices.store.getDb(), matterMemoryService });
+  await app.register(memoryCueSourceSummaryRoutes, { evidenceDb: memoryServices.store.getDb(), projectMatter });
   const { tasteObservatoryRoutes } = await import('./routes/taste-observatory.js');
   await app.register(tasteObservatoryRoutes, {
     evidenceDb: memoryServices.store.getDb(),

@@ -1,3 +1,4 @@
+import type { MatterReadDetails } from '@cat-cafe/shared';
 import {
   MATTER_DIRECTORY_UNAVAILABLE,
   type MatterDispatchInput,
@@ -8,6 +9,7 @@ import type { z } from 'zod';
 import { MatterMemoryError } from '../domains/memory/matters/matter-source.js';
 import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import {
+  callMemoryOwner,
   type MemoryPluginHost,
   MemoryProviderCallError,
 } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
@@ -18,6 +20,32 @@ export async function readMatterOpeningPrompt(provider: MemoryPluginHost, caller
   if (outcome.status === 'failed') return MATTER_DIRECTORY_UNAVAILABLE;
   const response = matterOutputSchemas['matter.opening'].safeParse(outcome.value);
   return response.success ? response.data : MATTER_DIRECTORY_UNAVAILABLE;
+}
+
+export function createMatterCueReadProvider(provider: MemoryPluginHost) {
+  return {
+    projectMatter: (userId: string, matterId: string) =>
+      callMemoryOwner(
+        provider,
+        { operation: 'matter.project', input: { matterId } },
+        matterOutputSchemas['matter.project'],
+        userId,
+      ),
+    async readMatterReceipt(
+      scope: Pick<PluginCallContext, 'userId' | 'catId' | 'threadId' | 'invocationId'>,
+      details: MatterReadDetails,
+    ) {
+      // The caller has already matched this historical receipt to the owner,
+      // invocation, and consumer. Keep the consumer's public source visibility.
+      const outcome = await provider.attempt(
+        { operation: 'matter.read_receipt', input: details },
+        { ...scope, memoryPublicReply: true, assertCurrent: async () => {} },
+      );
+      if (outcome.status === 'failed') return { status: 'not_available' as const };
+      const receipt = matterOutputSchemas['matter.read_receipt'].safeParse(outcome.value);
+      return receipt.success ? receipt.data : { status: 'not_available' as const };
+    },
+  };
 }
 
 export function createMatterRouteProvider(provider: MemoryPluginHost): MatterRouteProvider {

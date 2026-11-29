@@ -60,7 +60,10 @@ export async function readOwnerCueInvocation(
       continue;
     }
     if (!includeMatter || !cats.includes(cue.consumerCatId as CatId) || !cue.readDetails) continue;
-    const read = await opts.matterMemoryService?.readReceipt(userId, cue.consumerCatId as CatId, cue.readDetails, true);
+    const read = await opts.readMatterReceipt?.(
+      { userId, catId: cue.consumerCatId, threadId, invocationId },
+      cue.readDetails,
+    );
     const matterRead: MatterReadSummary =
       read?.status === 'current'
         ? {

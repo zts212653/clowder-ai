@@ -77,7 +77,7 @@ export async function matterCallbackFixture() {
   await app.register(memoryMatterRoutes, { provider: () => matterMemoryService });
   await app.register(memoryCueInvocationReadRoutes, {
     evidenceDb: evidenceStore.getDb(),
-    matterMemoryService,
+    readMatterReceipt: ({ userId, catId }, details) => matterMemoryService.readReceipt(userId, catId, details, true),
     threadStore,
     invocationRecordStore: {
       get: async (id) =>

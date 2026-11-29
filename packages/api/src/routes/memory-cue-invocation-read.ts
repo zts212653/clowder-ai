@@ -6,15 +6,15 @@ import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadS
 import type { ITurnExecutionStore } from '../domains/cats/services/stores/ports/TurnExecutionStore.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { type CueInvocationReader, createInvocationCueReader } from '../domains/memory/cue/project-invocation-cues.js';
-import type { MatterMemoryService } from '../domains/memory/matters/MatterMemoryService.js';
 import { resolveHeaderUserId, resolveSessionUserId } from '../utils/request-identity.js';
 import { parseCueInvocationBatch, readOwnerCueBatch } from './memory-cue-batch-read.js';
 import { cueThreadAccess, readOwnerCueInvocation } from './memory-cue-read-projection.js';
 import { memoryInvocationAccess } from './memory-invocation-access.js';
+import type { createMatterCueReadProvider } from './memory-matter-provider.js';
 import { withRecallMetricsSignal } from './recall-metrics-request.js';
 
 export interface MemoryCueInvocationReadOptions {
-  matterMemoryService?: MatterMemoryService;
+  readMatterReceipt?: ReturnType<typeof createMatterCueReadProvider>['readMatterReceipt'];
   evidenceDb: Database.Database;
   readInvocationCues?: CueInvocationReader;
   threadStore?: Pick<IThreadStore, 'get' | 'list'>;
@@ -110,8 +110,8 @@ export const memoryCueInvocationReadRoutes: FastifyPluginAsync<MemoryCueInvocati
       const cue = cues.find(
         (entry) => entry.cueId === cueId && entry.consumerCatId === catId && entry.resolverFamily === 'matter',
       );
-      if (!cue?.readDetails || !opts.matterMemoryService) return reply.status(404).send({ error: 'not_available' });
-      return opts.matterMemoryService.readReceipt(userId, catId as CatId, cue.readDetails, true);
+      if (!cue?.readDetails || !opts.readMatterReceipt) return reply.status(404).send({ error: 'not_available' });
+      return opts.readMatterReceipt({ userId, catId, threadId, invocationId }, cue.readDetails);
     },
   );
 };
