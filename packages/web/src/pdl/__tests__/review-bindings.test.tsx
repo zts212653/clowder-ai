@@ -609,6 +609,7 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
     PDL_DATA: {},
     PDL_LIVE: {},
     PDL_TABS: {},
+    PDL_COMPONENTS: {},
     ACT_AFTER: {},
     NEAR_VIEW: {},
     rtBind: () => {},
