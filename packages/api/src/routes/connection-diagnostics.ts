@@ -7,6 +7,7 @@ import {
 } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { resolveSessionUserId } from '../utils/request-identity.js';
+import { requestStageProgress } from '../utils/request-stage-progress.js';
 import { authorizeOwnerBrowserAction } from './owner-memory-browser-auth.js';
 import { snapshotSessionListRead } from './session-list-read-diagnostics.js';
 
@@ -92,6 +93,8 @@ export function registerConnectionDiagnostics(app: FastifyInstance, slowInterval
             processCpuSystemMs: Math.round(processCpu.system / 1_000),
             processRssBytes: process.memoryUsage.rss(),
             sessionRead: snapshotSessionListRead(request),
+            // #2102: an unfinished request names its fixed stage timeline when the route registered one.
+            stages: requestStageProgress(request),
           },
           'Connection diagnostic',
         );
