@@ -47,7 +47,7 @@ function appendLedger(root, record, now) {
  * Returns destination → epoch ms of its completed move, only for destinations whose latest state is a
  * matched `done`. Unparseable lines are skipped, which can only shrink the purgeable set.
  */
-export function readQuarantineRecords(root, { details = false } = {}) {
+export function readQuarantineRecords(root, { details = false, activeOnly = false } = {}) {
   let text = '';
   try {
     text = readFileSync(ledgerFile(root), 'utf8');
@@ -63,6 +63,13 @@ export function readQuarantineRecords(root, { details = false } = {}) {
     } catch {
       continue;
     }
+    if (activeOnly && (rec?.action === 'restore' || rec?.action === 'purge')) {
+      const previous = state.get(rec.to);
+      if (previous?.txn === rec.txn && !previous.terminal) {
+        previous.consumed = rec.state !== 'aborted';
+        previous.terminal = rec.state === 'done';
+      }
+    }
     if (rec?.action !== 'quarantine' || typeof rec.to !== 'string') continue;
     const at = Date.parse(rec.at ?? '');
     const open = state.get(rec.to);
@@ -75,7 +82,7 @@ export function readQuarantineRecords(root, { details = false } = {}) {
     }
   }
   const done = new Map();
-  for (const [to, s] of state) if (s?.doneAt != null) done.set(to, details ? s.record : s.doneAt);
+  for (const [to, s] of state) if (s?.doneAt != null && !s.consumed) done.set(to, details ? s.record : s.doneAt);
   return done;
 }
 
@@ -160,4 +167,16 @@ export function purgeQuarantined({ repo, root, entry }) {
   try {
     rmdirSync(dirname(entry.path)); // drop the day directory once empty
   } catch {}
+}
+
+/** A completed account-owned move grants one reversible or individually confirmed registered action. */
+export function actOnRegisteredQuarantine({ repo, root, record, userId, action }) {
+  const current = readQuarantineRecords(root, { details: true, activeOnly: true }).get(record.to);
+  if (current?.txn !== record.txn || current.notice?.userId !== userId) return { reason: 'item-unavailable' };
+  const audit = { action, txn: record.txn, userId, from: record.from, to: record.to };
+  appendLedger(root, { ...audit, state: 'pending' }, Date.now());
+  const args = action === 'restore' ? ['worktree', 'move', record.to, record.from] : ['worktree', 'remove', record.to];
+  const result = git(repo, args);
+  appendLedger(root, { ...audit, state: result.ok ? 'done' : 'aborted' }, Date.now());
+  return result.ok ? { state: action === 'restore' ? 'restored' : 'purged' } : { reason: 'git-refused' };
 }

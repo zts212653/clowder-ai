@@ -107,7 +107,11 @@ export async function quarantineMergedNotice({ repo, notice, readOwnerState, rea
     return { reason: 'origin-changed' };
   const final = classifyEntry({ ...checked, ownerState: await readOwnerState() }, undefined, now);
   if (final.verdict !== 'quarantine') return { reason: final.reason };
-  const to = moveToQuarantine({ repo, root, entry: { ...checked, notice: { ...notice, path } } });
+  const to = moveToQuarantine({
+    repo,
+    root,
+    entry: { ...checked, notice: { ...notice, path, ...(notice.path !== path && { keyPath: notice.path }) } },
+  });
   const record = readQuarantineRecords(root, { details: true }).get(to);
   if (!record) throw new Error('quarantine completion record unavailable');
   return { ...notice, kind: 'merged-quarantined', key: quarantineKey(key), archivePath: to, restore: record.restore };

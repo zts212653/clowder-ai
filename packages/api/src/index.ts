@@ -1959,26 +1959,28 @@ async function initializeApi(
   const { WorktreeNoticeService } = await import('./infrastructure/worktrees/WorktreeNoticeService.js');
   const { WorktreeNoticeStartGuard } = await import('./infrastructure/worktrees/WorktreeNoticeStartGuard.js');
   const { managedWorktreeRepos } = await import('./infrastructure/worktrees/managed-worktree-repos.js');
+  const { createWorktreeRetentionFactory } = await import('./infrastructure/worktrees/plugin-worktree-retention.js');
   const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
+  const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string) => {
+    if (userId !== privateUserId || !(await worktreeRepos()).includes(repo)) return null;
+    const thread = await threadStore.get(threadId);
+    if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
+    const [tasks, queued, runs] = await Promise.all([
+      taskStore.listByThread(threadId),
+      invocationQueue.listAllDurable(threadId),
+      invocationRecordStore.listRunningByThread(threadId, userId),
+    ]);
+    const working =
+      tasks.some((task) => task.status !== 'done') ||
+      queued.length > 0 ||
+      runs.length > 0 ||
+      invocationTracker.getActiveSlots(threadId).length > 0;
+    return { owned: true, pinned: thread.pinned ?? false, working };
+  };
   const worktreeNotices = new WorktreeNoticeService({
     ownerUserId: privateUserId,
     repoRoots: worktreeRepos,
-    readOwnerState: async (threadId, userId, repo) => {
-      if (userId !== privateUserId || !(await worktreeRepos()).includes(repo)) return null;
-      const thread = await threadStore.get(threadId);
-      if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
-      const [tasks, queued, runs] = await Promise.all([
-        taskStore.listByThread(threadId),
-        invocationQueue.listAllDurable(threadId),
-        invocationRecordStore.listRunningByThread(threadId, userId),
-      ]);
-      const working =
-        tasks.some((task) => task.status !== 'done') ||
-        queued.length > 0 ||
-        runs.length > 0 ||
-        invocationTracker.getActiveSlots(threadId).length > 0;
-      return { owned: true, pinned: thread.pinned ?? false, working };
-    },
+    readOwnerState: readWorktreeOwnerState,
     repoRoot,
     scriptRoot: runtimeEntrypointRoot,
     getThread: async (id) => threadStore.get(id),
@@ -5786,6 +5788,11 @@ async function initializeApi(
       isCatAvailable,
     },
     threadDeepLinkUrl: createThreadDeepLinkUrl(frontendBaseUrl),
+    worktreeRetention: createWorktreeRetentionFactory({
+      scriptRoot: runtimeEntrypointRoot,
+      repoRoots: worktreeRepos,
+      readOwnerState: readWorktreeOwnerState,
+    }),
     runtimeInfo: () => ({
       version: runtimeDeploymentRevision ?? 'unknown',
       platform: platform(),
