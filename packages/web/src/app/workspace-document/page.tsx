@@ -20,7 +20,7 @@ export default async function WorkspaceDocumentPage({
         ) : (
           <WorkspacePluginFilePreview
             target={target}
-            showPluginSettings={/\.(docx|pdf|pptx)$/i.test(path)}
+            showPluginSettings={/\.(docx|pdf|pptx|xlsx)$/i.test(path)}
             fallback={<p className="p-4 text-sm text-cafe-muted">暂无文件预览。</p>}
           />
         )}
