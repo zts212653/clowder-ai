@@ -333,16 +333,27 @@ export class PluginManagerService {
     const inventory = await trackStage(stage, 'inventory_snapshot', () =>
       this.options.inventory.snapshot(pluginId === undefined ? undefined : { pluginId }),
     );
-    const out = new Map<string, PluginPdlFragment>();
-    for (const instance of inventory.instances) {
+    const eligible = inventory.instances.filter((instance) => {
       if (instance.lifecycleState !== 'installed' || (pluginId !== undefined && instance.pluginId !== pluginId))
-        continue;
+        return false;
       const pkg = inventory.packages.find((item) => item.packageDigest === instance.packageDigest);
-      if (!pkg || pkg.packageState !== 'installed' || !pkg.manifest) continue;
-      const { pdl, ...files } =
-        (await trackStage(stage, 'console_read', () => this.options.consoleFiles?.(instance.pluginId, stage))) ?? {};
-      if (!pdl) continue;
-      out.set(instance.pluginId, { ...pdl, ...files });
+      return pkg?.packageState === 'installed' && Boolean(pkg.manifest);
+    });
+    const out = new Map<string, PluginPdlFragment>();
+    // Package staging can spawn tar. Overlap just one pair and consume it in inventory order.
+    for (let index = 0; index < eligible.length; index += 2) {
+      const pending = eligible.slice(index, index + 2).map(({ pluginId: id }) => {
+        const read = (scope?: RequestStageTracker) =>
+          trackStage(scope, 'console_read', () => this.options.consoleFiles?.(id, scope));
+        const result = stage ? stage.branch(read) : read();
+        // A later read can fail before the earlier result is consumed.
+        void result.catch(() => undefined);
+        return { id, result };
+      });
+      for (const { id, result } of pending) {
+        const { pdl, ...files } = (await result) ?? {};
+        if (pdl) out.set(id, { ...pdl, ...files });
+      }
     }
     return out;
   }

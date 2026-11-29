@@ -22,19 +22,20 @@ type SnapshotPackageLoad = (now: number) => PackageLoadSnapshot | undefined;
  * or plugin content.
  */
 export interface RequestStageSnapshot {
-  /** The stage in flight when the diagnostic was emitted, and elapsed time inside it. */
+  /** The stage in the first active read when the diagnostic was emitted. */
   readonly current?: {
     readonly name: string;
     readonly elapsedMs: number;
     /** Present only while a package load is active. Absence alone does not identify a cache hit. */
     readonly packageLoad?: PackageLoadSnapshot;
   };
-  /** Completed stages, consecutive same-name spans merged with their count. */
+  /** Completed stages, consecutive same-name spans merged with their count. Parallel durations can overlap. */
   readonly completed: readonly { readonly name: string; readonly ms: number; readonly count: number }[];
 }
 
 export interface RequestStageTracker {
   track<T>(name: string, span: () => T | Promise<T>, snapshotPackageLoad?: SnapshotPackageLoad): Promise<T>;
+  branch<T>(span: (tracker: RequestStageTracker) => Promise<T>): Promise<T>;
   snapshot(): RequestStageSnapshot;
 }
 
@@ -47,16 +48,33 @@ export function requestStageProgress(request: FastifyRequest): RequestStageSnaps
 export function createRequestStageTracker(request: FastifyRequest): RequestStageTracker {
   const started = performance.now();
   const completed: { readonly name: string; readonly ms: number }[] = [];
-  const inFlight: { name: string; atMs: number; snapshotPackageLoad: SnapshotPackageLoad | undefined }[] = [];
+  const createStack = () => {
+    const inFlight: { name: string; atMs: number; snapshotPackageLoad: SnapshotPackageLoad | undefined }[] = [];
+    return {
+      inFlight,
+      async track<T>(name: string, span: () => T | Promise<T>, snapshotPackageLoad?: SnapshotPackageLoad): Promise<T> {
+        const atMs = performance.now() - started;
+        inFlight.push({ name, atMs, snapshotPackageLoad });
+        try {
+          return await span();
+        } finally {
+          inFlight.pop();
+          completed.push({ name, ms: Math.max(0, Math.round(performance.now() - started - atMs)) });
+        }
+      },
+    };
+  };
+  const root = createStack();
+  const branches = new Set<ReturnType<typeof createStack>>();
   const tracker: RequestStageTracker = {
-    async track<T>(name: string, span: () => T | Promise<T>, snapshotPackageLoad?: SnapshotPackageLoad): Promise<T> {
-      const atMs = performance.now() - started;
-      inFlight.push({ name, atMs, snapshotPackageLoad });
+    track: root.track,
+    async branch<T>(span: (branch: RequestStageTracker) => Promise<T>): Promise<T> {
+      const branch = createStack();
+      branches.add(branch);
       try {
-        return await span();
+        return await span({ ...tracker, track: branch.track });
       } finally {
-        inFlight.pop();
-        completed.push({ name, ms: Math.max(0, Math.round(performance.now() - started - atMs)) });
+        branches.delete(branch);
       }
     },
     snapshot() {
@@ -70,6 +88,7 @@ export function createRequestStageTracker(request: FastifyRequest): RequestStage
           merged.push({ name: span.name, ms: span.ms, count: 1 });
         }
       }
+      const inFlight = [...branches].find((branch) => branch.inFlight.length > 0)?.inFlight ?? root.inFlight;
       const current = inFlight[inFlight.length - 1];
       const now = performance.now();
       const packageLoad = current?.snapshotPackageLoad?.(now);
