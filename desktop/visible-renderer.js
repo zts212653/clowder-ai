@@ -101,27 +101,54 @@ function showVisibleRenderer({ window, url, startupId, onVisible, signal, timeou
 const splashFallbackUrl = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><title>Clowder AI</title>
 <style>
+  * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center;
-    background: #fffbf6; color: #141413; font: 14px/1.55 "Segoe UI", sans-serif; }
+    background: #fffbf6; color: #141413; font: 14px/1.55 Inter, "Segoe UI", "Noto Sans CJK SC", sans-serif; }
   main { width: min(100% - 64px, 300px); }
-  h1 { margin: 0; font: 28px Georgia, serif; }
-  #notice { color: #8f4730; }
+  h1 { margin: 0 0 24px; font: 400 28px/1.2 "Source Serif 4", Georgia, serif; }
+  .progress { height: 3px; border-radius: 4px; overflow: hidden; background: #f3e3da; }
+  .progress::before { content: ""; display: block; width: 38%; height: 100%; border-radius: inherit;
+    background: #b05f45; animation: working 1.6s ease-in-out infinite alternate; }
+  .failed .progress::before { width: 100%; background: #c64545; animation: none; }
+  #status { margin: 12px 0 0; font-weight: 600; }
+  #notice { margin: 8px 0 0; color: #8f4730; font-size: 13px; }
+  #detail { margin: 4px 0 0; color: #5f5d57; min-height: 2.5em; font-size: 13px; }
+  @keyframes working { to { transform: translateX(163%); } }
+  @media (prefers-reduced-motion: reduce) { .progress::before { animation: none; } }
 </style>
-<main><h1>Clowder AI</h1>
-<p id="status" role="status">正在准备工作区</p><p id="notice"></p></main>
+<main>
+  <h1>Clowder AI</h1>
+  <div class="progress" aria-hidden="true"></div>
+  <section role="status">
+    <p id="status">正在准备工作区</p>
+    <p id="detail"></p>
+    <p id="notice" hidden></p>
+  </section>
+</main>
 <script>
   const stages = {
     preparing: '正在准备工作区',
     storage: '正在连接本地存储',
     services: '正在启动本地服务',
     interface: '正在打开工作区界面',
-    failed: '启动失败，请在启动提示中选择恢复操作。',
+    failed: '启动失败',
   };
   const status = document.getElementById('status');
+  const detail = document.getElementById('detail');
   const noticeText = document.getElementById('notice');
+  const slow = setTimeout(() => {
+    detail.textContent = '这次启动用时较长，工作区仍在加载。';
+  }, 12000);
   window.desktopBridge?.onStatus(({ stage, notice }) => {
-    if (Object.hasOwn(stages, stage)) status.textContent = stages[stage];
     noticeText.textContent = notice ?? '';
+    noticeText.hidden = !notice;
+    if (!Object.hasOwn(stages, stage)) return;
+    status.textContent = stages[stage];
+    if (stage === 'failed') {
+      clearTimeout(slow);
+      document.body.classList.add('failed');
+      detail.textContent = '请在启动提示中查看日志或选择恢复操作。';
+    }
   });
 </script></html>`)}`;
 

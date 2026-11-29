@@ -189,13 +189,29 @@ test('a pending local splash shows the current stage and notice in its visible f
   assert.deepEqual(events, ['load-fallback', 'paint-fallback', 'show']);
   assert.match(fallbackHtml, />正在准备工作区</);
   assert.doesNotMatch(fallbackHtml, /启动画面未能加载/);
+  assert.match(fallbackHtml, /class="progress"/);
   const status = { textContent: '' };
-  const notice = { textContent: '' };
+  const detail = { textContent: '' };
+  const notice = { textContent: '', hidden: true };
   let updateStatus;
-  const script = fallbackHtml.match(/<script>([^]*?)<\/script>/)[1];
+  let showSlowHint;
+  let failureShown = false;
+  const script = fallbackHtml.match(/<script>(.*?)<\/script>/s)[1];
   runInNewContext(script, {
-    document: { getElementById: (id) => ({ status, notice })[id] },
+    document: {
+      getElementById: (id) => ({ status, detail, notice })[id],
+      body: { classList: { add: (name) => { failureShown = name === 'failed'; } } },
+    },
     window: { desktopBridge: { onStatus: (handler) => { updateStatus = handler; } } },
+    setTimeout(callback, delay) {
+      assert.equal(delay, 12_000);
+      showSlowHint = callback;
+      return 1;
+    },
+    clearTimeout(id) {
+      assert.equal(id, 1);
+      showSlowHint = undefined;
+    },
   });
   updateStatus({ stage: 'storage', notice: '' });
   assert.equal(status.textContent, '正在连接本地存储');
@@ -203,11 +219,17 @@ test('a pending local splash shows the current stage and notice in its visible f
   updateStatus({ stage: 'services', notice: temporaryStorage });
   assert.equal(status.textContent, '正在启动本地服务');
   assert.equal(notice.textContent, temporaryStorage);
+  assert.equal(notice.hidden, false);
+  showSlowHint();
+  assert.equal(detail.textContent, '这次启动用时较长，工作区仍在加载。');
   updateStatus({ stage: 'interface', notice: temporaryStorage });
   assert.equal(status.textContent, '正在打开工作区界面');
   assert.equal(notice.textContent, temporaryStorage);
   updateStatus({ stage: 'failed', notice: temporaryStorage });
-  assert.equal(status.textContent, '启动失败，请在启动提示中选择恢复操作。');
+  assert.equal(status.textContent, '启动失败');
+  assert.equal(detail.textContent, '请在启动提示中查看日志或选择恢复操作。');
+  assert.equal(showSlowHint, undefined);
+  assert.equal(failureShown, true);
 });
 
 test('waits for startup splash show before allowing synchronous preflight', async () => {
