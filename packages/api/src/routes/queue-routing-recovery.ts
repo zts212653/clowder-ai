@@ -8,7 +8,7 @@ import {
   isOwnerRepeatableAppendTarget,
 } from '../domains/cats/services/agents/invocation/queue-routing-recovery-policy.js';
 import { repeatUncertainAppend } from '../domains/cats/services/agents/invocation/repeat-uncertain-append.js';
-import { resolveRuntimeMemberSessionRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
+import { resolveMemberSessionRef } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { emitQueueUpdated } from '../utils/queue-enrichment.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
 import type { QueueRoutesOptions } from './queue.js';
@@ -93,7 +93,7 @@ export function registerQueueRoutingRecovery(
         lifecycle.reason === 'execution_binding_conflict'
       ) {
         const member = catRegistry.tryGet(targetCatId)?.config;
-        const adapter = member && resolveRuntimeMemberSessionRef(member);
+        const adapter = member && resolveMemberSessionRef(member.agentProvider);
         if (adapter && 'pluginId' in adapter) remediation = { kind: 'check_session_plugin', pluginId: adapter.pluginId };
       } else if (
         lifecycle?.kind === 'response' && lifecycle.status === 'failed' &&

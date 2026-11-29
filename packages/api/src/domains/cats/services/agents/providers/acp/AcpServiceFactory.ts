@@ -256,6 +256,7 @@ async function ensureAcpPool(
   construction: unknown,
 ): Promise<{ pool: AcpProcessPool; lease: AcpServicePoolLease }> {
   const { profileId, acpConfig, poolRegistry } = input;
+  const agyProfileHome = spawn.antigravity?.profileHome;
   const maxLiveProcesses = acpConfig.pool?.maxLiveProcesses ?? defaultAcpPoolMaxProcesses(input.config.clientId);
   const spawnSignature = createAcpPoolSpawnSignature({
     command: preparedSpawn.command,
@@ -312,13 +313,13 @@ async function ensureAcpPool(
           acpConfig.protocolAdapter === 'icode' || acpConfig.permissionPolicy === 'deny'
             ? ('reject' as const)
             : ('allow' as const),
-        ...(spawn.antigravity
-          ? { inheritParentEnv: false, permissionHandler: denyAgyAcpPermission, antigravityDiagnostics: true }
-          : {}),
         ...(agyProfileHome
           ? {
-              acquireCarrierLease: () => retainAgyAcpProfileCarrier(agyProfileHome, true),
-              prepareProviderHost: prepareWindowsProviderHost,
+              inheritParentEnv: false,
+              permissionHandler: denyAgyAcpPermission,
+              antigravityDiagnostics: true,
+              acquireCarrierLease: () => retainAgyAcpProfileCarrier(agyProfileHome, process.platform === 'win32'),
+              ...(process.platform === 'win32' ? { prepareProviderHost: prepareWindowsProviderHost } : {}),
             }
           : {}),
       };
