@@ -3390,6 +3390,7 @@
   },
   "threadRow": {
     "section": {
+      "pinned": "置顶",
       "favorites": "收藏"
     },
     "name": "对话名"

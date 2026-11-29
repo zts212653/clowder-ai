@@ -8846,7 +8846,12 @@ describe('console sidebar group preference', () => {
     }
   });
 
-  it.each(['project', 'pinned'])('restores %s with a matching label and list when enabling v2', async (group) => {
+  it.each([
+    ['project', 'zh', '项目'],
+    ['pinned', 'zh', '置顶'],
+    ['project', 'en', 'Project'],
+    ['pinned', 'en', 'Pinned'],
+  ])('restores %s in %s with a matching label and list when enabling v2', async (group, language, label) => {
     const { dom, w, ui, errors } = await boot(
       undefined,
       (data) => {
@@ -8870,12 +8875,13 @@ describe('console sidebar group preference', () => {
       { 'sidebar-group-mode': group },
     );
     try {
+      w.eval('A.set({path:"s.lang",v:' + JSON.stringify(language) + '})');
+      await w.__settled();
       expect(ui.group).toBe(group);
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(group === 'project');
       expect(w.eval('PACK_LOADED')).toBe('v2');
-      const labelKey = group === 'pinned' ? 'threadRow.section.pinned' : 'v2a.groupProject';
       const filter = w.document.querySelector('[data-testid="sidebar-tabs-row"] [data-menu]');
-      expect(filter.textContent).toContain(w.eval('tc(' + JSON.stringify(labelKey) + ')'));
+      expect(filter.textContent).toContain(label);
       expect(
         Array.from(w.document.querySelectorAll('.v2-sidebar [data-tid]'), (el: Element) => el.getAttribute('data-tid')),
       ).toEqual(group === 'pinned' ? ['pdl-test'] : ['pdl-test', 'other-1', 'other-2']);
