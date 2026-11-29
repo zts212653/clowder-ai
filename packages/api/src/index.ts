@@ -932,6 +932,13 @@ async function initializeApi(
     );
   }
 
+  // #11: the worker's module graph is ~5s. Warm it only after the API namespace
+  // lease is held; SQLite open and legacy import stay in recoverAfterRestart so
+  // a rejected API cannot import state before the lease.
+  const { PluginStateClient } = await import('./domains/plugin/state-worker/client.js');
+  const pluginStateClient = new PluginStateClient();
+  void pluginStateClient.warm().catch(() => {});
+
   if (declaredRuntimeRoot && declaredDeploymentId) {
     try {
       const dataRoot = process.env.CAT_CAFE_DATA_DIR ?? join(homedir(), '.cat-cafe');
@@ -5575,6 +5582,7 @@ async function initializeApi(
       unregister: (taskId) => taskRunnerV2.unregister(taskId),
     },
     projectRoot: pluginProjectRoot,
+    stateClient: pluginStateClient,
     capabilityProjectRoot: pluginCapabilityRoot,
     binaryProjectRoot: runtimeEntrypointRoot,
     externalRequestLoopbackOrigin: `http://127.0.0.1:${PORT}`,

@@ -23,6 +23,10 @@ export class PluginStateClient {
     }
     return pending;
   }
+  /** Load the worker's module graph without opening a database or importing legacy state. */
+  warm(): Promise<void> {
+    return this.request<void>({ op: 'ping' });
+  }
   private closed = false;
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
 

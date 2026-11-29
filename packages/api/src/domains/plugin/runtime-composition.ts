@@ -183,6 +183,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   /** Injectable so dependency-bearing builtin packages can be tested without network installs. */
   readonly builtinPackages?: BuiltinPluginPackageMaterializer;
   readonly contract?: PackageAdmissionContractRuntime;
+  /** Optional prewarmed client so startup can overlap the worker's module load with route setup. */
+  readonly stateClient?: PluginStateClient;
   readonly now?: () => number;
   /** F202 W2-6b: told of each failed runtime start; defaults to the Host's `plugin/lifecycle` error log. */
   readonly onPluginStartFailure?: PluginStartFailureObserver;
@@ -320,7 +322,7 @@ export function createDormantPluginRuntimeComposition(
   const paths = options.paths
     ? normalizePaths(options.paths)
     : resolvePluginRuntimePersistencePaths(options.projectRoot);
-  const stateClient = new PluginStateClient();
+  const stateClient = options.stateClient ?? new PluginStateClient();
   const inventoryStore = new SqlitePluginInventoryStore(paths.inventorySnapshotPath, {
     client: stateClient,
     ...(options.contract === undefined ? {} : { contract: options.contract }),
