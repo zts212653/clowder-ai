@@ -4857,11 +4857,6 @@
   "sidebarHistory": {
     "earlier": "查看更早会话"
   },
-  "pluginEntries": {
-    "loading": "正在加载插件入口…",
-    "error": "暂时读不到插件入口",
-    "retry": "重试"
-  },
   "frame": {
     "loadError": "暂时读不到。",
     "stopRecording": "停止录音",

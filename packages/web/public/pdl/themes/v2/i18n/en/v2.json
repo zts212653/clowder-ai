@@ -4857,11 +4857,6 @@
   "sidebarHistory": {
     "earlier": "Show earlier conversations"
   },
-  "pluginEntries": {
-    "loading": "Loading plugin entries…",
-    "error": "Plugin entries are temporarily unavailable",
-    "retry": "Retry"
-  },
   "frame": {
     "loadError": "Temporarily unavailable",
     "stopRecording": "Stop recording",

@@ -35,8 +35,6 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
-  readPluginManifest: () => { fragments: object } | Promise<{ fragments: object }> = () => ({ fragments: {} }),
-  configureWindow?: (window: Window) => void,
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -44,7 +42,6 @@ async function boot(
     pretendToBeVisual: true,
   });
   const w = dom.window;
-  configureWindow?.(w);
   const errors = vi.spyOn(w.console, 'error').mockImplementation(() => {});
   await new Promise<void>((resolve) => w.document.addEventListener('DOMContentLoaded', resolve, { once: true }));
   w.document.timeline = { currentTime: 0 };
@@ -85,7 +82,7 @@ async function boot(
     if (name === '/api/config/chat-background') return { threads: {} };
     if (name === '/api/config/chat-background/images') return { images: [] };
     if (name === '/api/plugin-manager/plugins') return { plugins };
-    if (name === '/api/plugin-manager/pdl') return readPluginManifest();
+    if (name.startsWith('/api/plugin-manager/pdl/') && name.endsWith('/index')) return { fragment: null };
     if (name === '/api/dossier') return { meta: { dossierCoverage: 0, totalCats: 0, totalModels: 0 }, modelGroups: [] };
     if (name === '/api/capabilities') return { skills: [], mcps: [] };
     if (name === '/api/skills') return { skills: [] };
@@ -161,12 +158,11 @@ async function boot(
         return true;
       }
       if (args[0] === 'settingsPluginsRead') {
-        const plugins = await get('/api/plugin-manager/plugins'),
-          pdl = (await get('/api/plugin-manager/pdl')) as { fragments: object };
+        const plugins = await get('/api/plugin-manager/plugins');
         const project = port.data.project as Record<string, object>;
         port.data = {
           ...port.data,
-          project: { ...project, settings: { ...project.settings, plugins, pluginFragments: pdl.fragments } },
+          project: { ...project, settings: { ...project.settings, plugins } },
         };
         return true;
       }
@@ -407,169 +403,13 @@ it('publishes plugin receipts into the held snapshot during startup before the f
   });
   try {
     expect(get).toHaveBeenCalledWith('/api/plugin-manager/plugins');
-    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl');
+    expect(get).not.toHaveBeenCalledWith('/api/plugin-manager/pdl');
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins')).toEqual([plugin]);
     expect(w.eval('S.plugins["startup.plugin"]')).toEqual({ installed: true, on: true });
     expect(port.models).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();
-    dom.window.close();
-  }
-});
-
-it.each([
-  { failure: 'TimeoutError', failEveryRead: false, reads: 2, registered: true },
-  { failure: 'TypeError', failEveryRead: true, reads: 2, registered: false },
-  { failure: 'Forbidden', failEveryRead: true, reads: 1, registered: false },
-])('settles startup plugin reads after $failure with $reads attempt(s)', async (test) => {
-  const plugin = { pluginId: 'startup.plugin', displayName: 'Startup owner', artifact: 'installed', intent: 'enabled' };
-  let attempts = 0;
-  const { dom, w, errors } = await boot([plugin], undefined, () => {
-    attempts++;
-    if (attempts === 1 || test.failEveryRead) {
-      const cause = Object.assign(new Error('manifest read failed'), { name: test.failure });
-      throw Object.assign(new Error(cause.message, { cause }), { name: 'PdlReadError' });
-    }
-    return { fragments: { [plugin.pluginId]: { id: 'startup-plugin' } } };
-  });
-  try {
-    expect(attempts).toBe(test.reads);
-    expect(w.eval('START_BOOT')).toBe(true);
-    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(test.registered);
-    expect(errors).not.toHaveBeenCalled();
-  } finally {
-    dom.window.close();
-  }
-});
-
-it('retries the plugin page once per click and restores retry after a failed read', async () => {
-  const plugin = {
-    pluginId: 'startup.plugin',
-    displayName: 'Startup owner',
-    source: { kind: 'catalog', trust: 'official' },
-    artifact: 'installed',
-    intent: 'enabled',
-    live: 'running',
-    config: 'ready',
-    actions: {},
-  };
-  const fragments = { [plugin.pluginId]: { id: 'startup-plugin' } };
-  const cause = Object.assign(new Error('manifest read timed out'), { name: 'TimeoutError' });
-  const timeout = Object.assign(new Error(cause.message, { cause }), { name: 'PdlReadError' });
-  let attempts = 0;
-  const pending = Promise.withResolvers<{ fragments: object }>();
-  const { dom, w, errors } = await boot([plugin], undefined, () => {
-    attempts++;
-    if (attempts < 3) throw timeout;
-    if (attempts === 3) return pending.promise;
-    return { fragments };
-  });
-  try {
-    w.eval("go('ext')");
-    const retry = () => w.document.querySelector('[data-view="page.ext"] button[data-act="pluginsReadRetry"]');
-    expect(attempts).toBe(2);
-    expect(w.eval('VM.ext().load')).toBe('error');
-    expect(retry()).not.toBeNull();
-
-    retry().click();
-    w.eval('A.pluginsReadRetry()');
-    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
-    expect(w.eval('VM.ext().load')).toBe('loading');
-    expect(retry()).toBeNull();
-    await vi.waitFor(() => expect(attempts).toBe(3));
-    pending.reject(timeout);
-    await w.__settled();
-    expect(attempts).toBe(3);
-    expect(w.eval('VM.ext().load')).toBe('error');
-
-    retry().click();
-    await w.__settled();
-    expect(attempts).toBe(4);
-    expect(w.eval('VM.ext().load')).toBe('');
-    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(true);
-    expect(retry()).toBeNull();
-    expect(errors).not.toHaveBeenCalled();
-  } finally {
-    dom.window.close();
-  }
-});
-
-it.each([
-  { trigger: 'automatic', successAt: 3, reads: 3 },
-  { trigger: 'automatic', successAt: 4, reads: 4 },
-  { trigger: 'automatic', successAt: 0, reads: 4 },
-  { trigger: 'automatic', successAt: 0, reads: 3, forbidden: true },
-  { trigger: 'manual', successAt: 3, reads: 3 },
-  { trigger: 'manual', successAt: 0, reads: 3 },
-  { trigger: 'manual-after-third', successAt: 4, reads: 4 },
-])('bounds startup plugin recovery ($trigger, success at $successAt, $reads reads)', async (test) => {
-  const plugin = {
-    pluginId: 'startup.plugin',
-    displayName: 'Startup owner',
-    source: { kind: 'catalog', trust: 'official' },
-    artifact: 'installed',
-    intent: 'enabled',
-    live: 'running',
-    config: 'ready',
-    actions: {},
-  };
-  const timeout = Object.assign(
-    new Error('manifest timed out', { cause: Object.assign(new Error(), { name: 'TimeoutError' }) }),
-    { name: 'PdlReadError' },
-  );
-  let reads = 0;
-  let recovery: (() => void) | undefined;
-  const recoveryTimerId = 900_001;
-  const { dom, w, errors } = await boot(
-    [plugin],
-    undefined,
-    () => {
-      ++reads;
-      if (test.forbidden && reads === 3) throw new Error('forbidden');
-      if (reads !== test.successAt) throw timeout;
-      return { fragments: { [plugin.pluginId]: { id: 'startup-plugin' } } };
-    },
-    (window) => {
-      const schedule = window.setTimeout.bind(window);
-      const cancel = window.clearTimeout.bind(window);
-      window.setTimeout = (fn, delay, ...args) => {
-        if (delay !== 30_000 || typeof fn !== 'function') return schedule(fn, delay, ...args);
-        recovery = () => {
-          recovery = undefined;
-          fn(...args);
-        };
-        return recoveryTimerId;
-      };
-      window.clearTimeout = (timer) => {
-        if (timer === recoveryTimerId) recovery = undefined;
-        else cancel(timer);
-      };
-    },
-  );
-  try {
-    expect(reads).toBe(2);
-    expect(w.eval('START_BOOT')).toBe(true);
-    expect(w.eval('VM.ext().load')).toBe('error');
-    expect(recovery).toBeTypeOf('function');
-    if (test.trigger === 'manual') w.eval('A.pluginsReadRetry()');
-    else recovery?.();
-    await w.__settled();
-    expect(reads).toBe(3);
-    if (test.reads === 4) {
-      expect(w.eval('VM.ext().load')).toBe('error');
-      expect(recovery).toBeTypeOf('function');
-      if (test.trigger === 'manual-after-third') w.eval('A.pluginsReadRetry()');
-      else recovery?.();
-      await w.__settled();
-    }
-    expect(reads).toBe(test.reads);
-    expect(recovery).toBeUndefined();
-    const recovered = test.successAt === test.reads;
-    expect(w.eval('VM.ext().load')).toBe(recovered ? '' : 'error');
-    expect(w.eval('PDL_PLUGINS.includes("startup.plugin")')).toBe(recovered);
-    expect(errors).not.toHaveBeenCalled();
-  } finally {
     dom.window.close();
   }
 });

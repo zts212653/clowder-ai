@@ -8,7 +8,6 @@ import type {
 import { useRef } from 'react';
 import { mutationRequestOptions } from '@/components/settings/plugin-manager/plugin-manager-mutation-options';
 import { request, write } from './owner-api';
-import { readPluginSpaces } from './plugin-spaces';
 
 interface EnvironmentSummary {
   categories: Record<string, string>;
@@ -106,7 +105,6 @@ export function useSettingsBindings() {
     envPending: [] as string[],
     follows: {} as Record<string, { state: string; accountRef?: string }>,
     plugins: null as PluginManagerListResponse | null,
-    pluginFragments: {} as Record<string, unknown>,
     pluginDetails: {} as Record<string, PluginManagerDetailResponse['plugin']>,
     pluginDocumentation: {} as Record<string, PluginManagerDocumentationResponse>,
     pluginTools: {} as Record<string, PluginManagerContributionToolsResponse['tools']>,
@@ -125,12 +123,8 @@ export function useSettingsBindings() {
     pageActionError: '',
   });
   const readPlugins = async () => {
-    const [plugins, pdl] = await Promise.all([
-      request<PluginManagerListResponse>('/api/plugin-manager/plugins'),
-      readPluginSpaces(),
-    ]);
-    data.current = { ...data.current, plugins: plugins };
-    data.current = { ...data.current, pluginFragments: pdl.fragments };
+    const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins');
+    data.current = { ...data.current, plugins };
   };
   const readPlugin = async (id: string) => {
     // Only an installed plugin has a detail beyond its list row (config, permissions, tools, docs), and it is local:

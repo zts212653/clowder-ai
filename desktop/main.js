@@ -177,6 +177,8 @@ async function createMainWindow() {
         if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
         mainWindowPresentable = true;
         if (!updatePrompt?.presentPending()) mainWindow.show();
+        if (process.env.CLOWDER_QA_ENTRY_TIMING === '1')
+          require('./startup-plugin-entries').startOnce(mainWindow, APP_ORIGIN, startupTimeline);
       },
     }),
   );

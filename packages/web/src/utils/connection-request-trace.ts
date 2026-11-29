@@ -13,7 +13,7 @@ import {
 
 type Http = Extract<ConnectionDiagnosticEvent, { kind: 'http' }>;
 type Coordinate = Pick<Http, 'clientRequestId' | 'route'>;
-const failures = new WeakMap<object, { coordinate: Coordinate; localTimeout: boolean }>();
+const failures = new WeakMap<object, Coordinate>();
 const methods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 
 function failureKind(error: unknown): NonNullable<Http['errorKind']> {
@@ -33,14 +33,10 @@ function failureKind(error: unknown): NonNullable<Http['errorKind']> {
 export function recordConnectionNotice(error: Error, shown: boolean): void {
   recordConnectionDiagnostic({
     kind: 'connection_notice',
-    ...failures.get(error)?.coordinate,
+    ...failures.get(error),
     state: shown ? 'shown' : 'suppressed',
     errorKind: error.name === 'TimeoutError' ? 'timeout' : 'network',
   });
-}
-
-export function isLocalConnectionTimeout(error: Error): boolean {
-  return failures.get(error)?.localTimeout === true;
 }
 
 /** Called only after GET coordination, once per physical request (including a fresh 401 attempt). */
@@ -82,11 +78,7 @@ export async function diagnosticFetch(
   } catch (error) {
     const durationMs = Math.round(performance.now() - started);
     const errorKind = failureKind(error);
-    if (error instanceof Object) {
-      // The sidebar owns recovery for this optional read. A session timeout is a different physical request.
-      const localTimeout = errorKind === 'timeout' && method === 'GET' && path === '/api/plugin-manager/pdl';
-      failures.set(error, { coordinate, localTimeout });
-    }
+    if (error instanceof Object) failures.set(error, coordinate);
     recordConnectionDiagnostic({
       ...common,
       state: 'failed',

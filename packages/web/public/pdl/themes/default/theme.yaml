@@ -31628,6 +31628,29 @@ pdl:
               tone: warn
               text: $.sel.mutationError
               when: $.sel.mutationError
+            - type: notice
+              tone: info
+              text: t:pluginEntries.loading
+              when:
+                of: $.sel.pdlLoad
+                map:
+                  queued: true
+                  loading: true
+                  _: false
+            - type: notice
+              tone: warn
+              text: t:pluginEntries.failed
+              when:
+                of: $.sel.pdlLoad
+                map:
+                  error: true
+                  _: false
+              action:
+                type: button
+                label: t:common.retry
+                act: pluginPdlRetry
+                args:
+                  id: $.sel.key
             - type: section
               load: $.sel.detailLoad
               blocks: []
