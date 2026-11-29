@@ -67,7 +67,11 @@ A.comboOpen = function (d, el) {
 };
 A.comboPick = function (d) {
   const input = document.getElementById(d.for); S.menu = null; if (!input) { render(true); return; }
-  input.value = d.v; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+  /* 第一个事件可能重绘输入框并显示标签，两个事件都要携带候选值。 */
+  const options = { bubbles: true, detail: { comboValue: d.v } };
+  input.value = d.v;
+  input.dispatchEvent(new CustomEvent('input', options));
+  input.dispatchEvent(new CustomEvent('change', options));
   render(true);
 };
 INPUTS.menuQ = function (e) { if (S.menu) { S.menu.q = e.target.value; render(true); } };

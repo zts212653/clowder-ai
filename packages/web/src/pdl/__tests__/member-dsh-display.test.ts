@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 /**
  * Acceptance contract source: artifacts/agent-per-client-cutover-20261127/dsh-member-display-4a419/
@@ -480,4 +480,57 @@ it('a client without any Fast concept shows no Fast row at all', async () => {
   expect(claude.speedOn).toBe(false);
   expect(claude.speedReported).toBe(false);
   expect(claude.speedUnreported).toBe(false);
+});
+
+it('a candidate pick carries its original value in both events after the control is redrawn', () => {
+  const route = '["fixture-alternate","alternate-not-default"]';
+  const dispatch = vi.fn((event: CustomEvent<{ comboValue: string }>) => {
+    if (event.type === 'input') input.value = 'Alternate Model · fixture-alternate';
+  });
+  const input = {
+    value: 'DeepSeek-V4.1-Flash · deepseek-official',
+    dataset: { cur: DSH_STORED },
+    dispatchEvent: dispatch,
+  };
+  const context = createContext({
+    A: {},
+    S: {},
+    INPUTS: {},
+    CHANGES: {},
+    KEY_FNS: [],
+    PAINT_SYNC: [],
+    render: () => {},
+    PDL_COMPONENTS: {},
+    ENGINE_PARTS: {},
+    LIB_CATALOG: {},
+    onRender: () => {},
+    treeMatch: () => {},
+    CustomEvent,
+    document: { getElementById: () => input, addEventListener: () => {} },
+  });
+  runInContext(readFileSync('public/pdl/library/inputs.js', 'utf8'), context);
+  runInContext(`A.comboPick({for:"f-model", v:${JSON.stringify(route)}})`, context);
+  expect(dispatch.mock.calls.map(([event]) => [event.type, event.detail.comboValue])).toEqual([
+    ['input', route],
+    ['change', route],
+  ]);
+  expect(input.dataset.cur).toBe(DSH_STORED);
+});
+
+it('member edits use the event choice for picks and honor ordinary input with a current route', async () => {
+  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID });
+  await settle();
+  runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = "member"`, context);
+  await settle();
+
+  const route = '["fixture-alternate","alternate-not-default"]';
+  const target = { dataset: { k: 'model', cur: DSH_STORED }, value: 'Alternate Model · fixture-alternate' };
+  const draftModel = () => runInContext('VM.member().form.d.model', context);
+  runInContext(`CHANGES.md(${JSON.stringify({ type: 'change', detail: { comboValue: route }, target })})`, context);
+  expect(draftModel()).toBe(route);
+  runInContext(
+    `INPUTS.md(${JSON.stringify({ type: 'input', target: { dataset: { k: 'model', cur: route }, value: '' } })})`,
+    context,
+  );
+  expect(draftModel()).toBe('');
 });

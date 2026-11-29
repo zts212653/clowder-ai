@@ -6832,6 +6832,135 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
   }
 });
 
+it('saves a non-default DSH model chosen in the member detail and reads it back after reopening', async () => {
+  const { readMemberRuntimeModels, saveMember } = await import('../member-actions');
+  const meta = { ...advancedMemberMetadata(), dshMembers: ['codex'] };
+  const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
+  const startupArgs = ['--profile', 'acp', '--patch', 'member.patch.yml'];
+  const env = { DSH_HOME: 'C:/isolated/member', OTHER: 'kept' };
+  const cli = { effort: 'high' as const, serviceTier: 'standard' as const };
+  const fleetDefault = { provider: 'deepseek-official', model: 'deepseek-flash' };
+  const alternate = { provider: 'other-provider', model: 'alternate' };
+  const route = JSON.stringify([alternate.provider, alternate.model]);
+  const stored = JSON.stringify(['magpie-devin', 'devin/swe-2']);
+  const binding = { clientId: 'acp', carrier: 'acp', configurationSource: 'native_tool', accountRef: '' };
+  meta.runtimes = [
+    {
+      id: 'dsh',
+      dshDesktop: true,
+      installed: true,
+      models: [],
+      form: {
+        ...binding,
+        acpCommand: command,
+        acpStartupArgs: '--profile acp',
+        acpTransport: 'stdio',
+        defaultModel: '',
+      },
+    },
+  ];
+
+  const prepared = vi.fn();
+  const patched = vi.fn();
+  const { dom, w, data } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        ...binding,
+        defaultModel: stored,
+        env,
+        cli,
+        configurationRevision: 'before',
+        acp: { command, startupArgs, transport: 'stdio' },
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const previous = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return meta;
+        if (name === 'memberRuntimeModels') return readMemberRuntimeModels(args.value);
+        if (name === 'memberSave') return saveMember(JSON.parse(args.value), data.cats[0]!, args.expectedRevision);
+        return previous(name, args, element);
+      };
+    },
+  );
+  vi.stubGlobal('window', w);
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/accounts') return Response.json({ providers: [], projectPath: 'isolated' });
+    if (path === '/api/cats') return Response.json({ cats: data.cats });
+    if (path === '/api/cats/native-runtimes')
+      return Response.json({ runtimes: [{ id: 'dsh', dshDesktop: true, installed: true, acp: { command } }] });
+    if (path === '/api/cats/dsh-setup/inspect')
+      return Response.json({
+        ...fleetDefault,
+        revision: 'desktop',
+        providers: [
+          { id: fleetDefault.provider, credential: 'configured', models: [{ id: fleetDefault.model, label: 'Flash' }] },
+          { id: alternate.provider, credential: 'configured', models: [{ id: alternate.model, label: 'Alternate' }] },
+        ],
+      });
+    if (path === '/api/cats/dsh-setup/prepare') {
+      const body = JSON.parse(String(init?.body));
+      prepared(body);
+      return Response.json({ provider: body.provider, model: body.model, command, startupArgs, env });
+    }
+    expect([path, init?.method]).toEqual(['/api/cats/codex', 'PATCH']);
+    const patch = JSON.parse(String(init?.body));
+    patched(patch);
+    const cat = Object.assign(data.cats[0]!, patch, { configurationRevision: 'after' });
+    return Response.json({ cat });
+  });
+
+  try {
+    const model = () => w.document.querySelector('input#f-model') as HTMLInputElement;
+    w.eval("go('member-codex')");
+    await w.__settled();
+    expect(model().value).toBe('devin/swe-2 · magpie-devin');
+    model().value = route;
+    model().dispatchEvent(new w.Event('input', { bubbles: true }));
+    expect(model().value).toBe('Alternate · other-provider');
+    model().dispatchEvent(new w.Event('change', { bubbles: true }));
+    expect.soft(w.eval('VM.member().form.d.model'), 'committing typed input keeps the route').toBe(route);
+    model().value = '';
+    model().dispatchEvent(new w.Event('input', { bubbles: true }));
+    expect.soft(w.eval('VM.member().form.d.model'), 'typing can clear the previous choice').toBe('');
+    (w.document.querySelector('[data-act="comboOpen"][data-for="f-model"]') as HTMLElement).click();
+    const item = (Array.from(w.document.querySelectorAll('[data-act="comboPick"]')) as HTMLElement[]).find(
+      (item) => item.dataset.v === route,
+    );
+    expect(item).toBeDefined();
+    item!.click();
+    await w.__settled();
+    expect.soft(w.eval('VM.member().form.d.model')).toBe(route);
+    expect.soft(model().value).toBe('Alternate · other-provider');
+
+    w.document
+      .getElementById('savebar')
+      .closest('form')
+      .dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(patched).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(w.eval('VM.member().form.save')).toMatchObject({ state: 'idle', error: '', n: 0 }));
+    await w.__settled();
+    expect(prepared).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...alternate, memberId: 'codex' }));
+    expect(patched).toHaveBeenCalledExactlyOnceWith({ defaultModel: route, expectedRevision: 'before' });
+    expect(data.cats[0]).toMatchObject({ defaultModel: route, env, cli, acp: { command, startupArgs } });
+
+    w.eval("go('members')");
+    await w.__settled();
+    w.eval("go('member-codex')");
+    await w.__settled();
+    expect(w.eval('VM.member().form.d.model')).toBe(route);
+    expect(w.eval('VM.member().form.save.n')).toBe(0);
+    expect(model().value).toBe('Alternate · other-provider');
+  } finally {
+    vi.mocked(apiFetch).mockReset();
+    vi.unstubAllGlobals();
+    dom.window.close();
+  }
+});
+
 it.each(['desktop error', 'CLI only'])('keeps DSH member setup usable with %s', async (scenario) => {
   const meta = advancedMemberMetadata();
   const cli = scenario === 'CLI only';

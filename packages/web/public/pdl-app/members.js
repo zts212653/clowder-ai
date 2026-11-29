@@ -1029,7 +1029,12 @@ function bindMembers() {
     else if (key === 'cxSandbox' || key === 'cxApproval')
       state.shared[key === 'cxSandbox' ? 'sandboxMode' : 'approvalPolicy'] = e.target.value;
     else if (typeof state.form[key] === 'boolean') state.form[key] = e.target.value === 'true';
-    else state.form[key] = e.target.value;
+    else if (key === 'defaultModel') {
+      const { value, defaultValue, dataset } = e.target;
+      // The display label can replace the input value after typing or picking a provider/model route.
+      const renderedRoute = e.type === 'change' && value === defaultValue ? dataset.cur : undefined;
+      state.form[key] = e.detail?.comboValue ?? renderedRoute ?? value;
+    } else state.form[key] = e.target.value;
     if (e.type === 'change' && (key !== 'defaultModel' || listedModel(state.form))) commitModel(state.form);
     if (key === 'clientId' || key === 'carrier') state.form.acpAgentProvider = null;
     if (key === 'name') state.form.displayName = e.target.value;
