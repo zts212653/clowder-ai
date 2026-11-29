@@ -133,6 +133,41 @@ test('an explicit memory decision enables the degraded env for that launch', asy
   assert.equal(Object.hasOwn(env, 'REDIS_URL'), false);
 });
 
+test('a failed parallel service keeps its identity when the other startup task is cancelled', async () => {
+  const events = [];
+  const manager = managerFor(tempRoot('startup-progress'), {
+    onStartupService: (name, state) => events.push([name, state]),
+  });
+  manager.startupAbort = new AbortController();
+  const error = new Error('controlled API readiness failure');
+  const { prepareStartupServices } = require('./startup-services');
+  await assert.rejects(
+    prepareStartupServices({
+      controller: manager.startupAbort,
+      api: () =>
+        manager._runStartupService('API', 'api-port-ready', async () => {
+          throw error;
+        }),
+      web: (signal) =>
+        manager._runStartupService(
+          'Web',
+          'web-http-ready',
+          () =>
+            new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            }),
+        ),
+    }),
+    (actual) => actual === error,
+  );
+  assert.deepEqual(events, [
+    ['API', 'starting'],
+    ['Web', 'starting'],
+    ['API', 'failed'],
+    ['Web', 'cancelled'],
+  ]);
+});
+
 test('a one-launch consent file is consumed exactly once', async () => {
   const root = tempRoot('once');
   const userDataDir = path.join(root, 'userdata');

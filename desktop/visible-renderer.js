@@ -96,7 +96,7 @@ function showVisibleRenderer({ window, url, startupId, onVisible, signal, timeou
     void load().catch(fail);
   });
 }
-function createStartupSplash(BrowserWindow, apiOrigin) {
+function createStartupSplash(BrowserWindow, apiOrigin, getStatus) {
   const window = new BrowserWindow({
     width: 420,
     height: 320,
@@ -109,6 +109,11 @@ function createStartupSplash(BrowserWindow, apiOrigin) {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+  window.webContents.on('did-finish-load', () => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send('splash-status', getStatus());
+    }
   });
   window.loadFile(path.join(__dirname, 'splash.html'));
   window.center();

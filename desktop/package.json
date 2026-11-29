@@ -91,6 +91,7 @@
       "desktop-template.js",
       "api-startup-probe.mjs",
       "api-startup-read-ahead.mjs",
+      "startup-splash-status.js",
       "startup-failure-handler.js",
       "startup-error-diagnostics.js",
       "startup-state.js",

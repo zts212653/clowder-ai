@@ -12,21 +12,29 @@
       display: flex; align-items: center; justify-content: center;
       height: 100vh; overflow: hidden;
     }
-    .container { text-align: center; }
+    .container { width: min(100% - 48px, 300px); text-align: center; }
     h1 { font-size: 2rem; margin-bottom: 0.5rem; color: #fff; }
-    .subtitle { font-size: 0.9rem; color: #9B7EBD; margin-bottom: 2rem; }
+    .subtitle { font-size: 0.9rem; color: #c6afd9; margin-bottom: 0.75rem; }
     .status {
-      font-size: 0.85rem; color: #aaa; margin-top: 1.5rem;
+      font-size: 0.85rem; color: #d7d4e0; margin-top: 0.65rem;
       min-height: 1.2em;
     }
     .spinner {
-      width: 40px; height: 40px; margin: 0 auto;
+      width: 28px; height: 28px; margin: 0 auto;
       border: 3px solid rgba(155, 126, 189, 0.3);
       border-top-color: #9B7EBD;
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+    #services { list-style: none; margin-top: 0.65rem; font-size: 0.85rem; }
+    #services li { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 0.5rem; text-align: left; padding: 0.15rem 0; }
+    #services li span:last-child { text-align: right; }
+    [data-state="ready"] span:last-child { color: #86d59c; }
+    [data-state="failed"] span:last-child, #failure { color: #f6aaaa; }
+    [data-state="degraded"] span:last-child, #notice { color: #f1c68c; }
+    #failure, #notice { font-size: 0.8rem; margin-top: 0.35rem; line-height: 1.4; }
   </style>
 </head>
 <body>
@@ -34,16 +42,47 @@
     <h1>Clowder AI</h1>
     <p class="subtitle">Multi-Agent Collaboration Platform</p>
     <div class="spinner"></div>
-    <p class="status" id="status">Starting services...</p>
+    <ul id="services" aria-label="本地服务"></ul>
+    <p class="status" id="status" role="status">正在准备工作区</p>
+    <p id="failure" role="alert" hidden></p>
+    <p id="notice" hidden></p>
   </div>
   <script>
-    // Use the safe bridge exposed by preload.js (contextIsolation is enabled)
-    if (window.desktopBridge?.onStatus) {
-      window.desktopBridge.onStatus((msg) => {
-        document.getElementById('status').textContent = msg;
-        if (msg.startsWith('Startup failed:')) document.querySelector('.spinner').style.display = 'none';
-      });
-    }
+    const stages = {
+      preparing: '正在准备工作区',
+      storage: '正在连接本地存储',
+      services: '正在启动本地服务',
+      interface: '正在打开工作区',
+      failed: '启动失败，请查看启动提示',
+    };
+    const states = {
+      waiting: '等待启动', starting: '启动中', ready: '可用', failed: '失败',
+      cancelled: '已取消', degraded: '临时内存',
+    };
+    const status = document.getElementById('status');
+    const list = document.getElementById('services');
+    const failure = document.getElementById('failure');
+    const noticeText = document.getElementById('notice');
+    window.desktopBridge?.onStatus(({ stage, services, failureStep, notice }) => {
+      status.textContent = stages[stage];
+      const failed = stage === 'failed';
+      document.querySelector('.spinner').hidden = failed;
+      failure.hidden = !failed;
+      failure.textContent = failed ? '最近失败：' + failureStep : '';
+      noticeText.hidden = !notice;
+      noticeText.textContent = notice;
+      list.replaceChildren(...services.map(({ name, port, state }) => {
+        const row = document.createElement('li');
+        row.dataset.state = state;
+        const label = failed && state === 'ready' ? '已通过检查' : states[state];
+        for (const text of [name, '端口 ' + port, label]) {
+          const cell = document.createElement('span');
+          cell.textContent = text;
+          row.append(cell);
+        }
+        return row;
+      }));
+    });
   </script>
 </body>
 </html>

@@ -22,6 +22,7 @@ const {
 } = require('./renderer-link-policy');
 const { safeErrorMessage } = require('./update-network-diagnostics');
 const { createStartupFailureHandler } = require('./startup-failure-handler');
+const { createStartupSplashStatus } = require('./startup-splash-status');
 const { createShutdownController } = require('./shutdown-controller');
 const { DESKTOP_APP_ID } = require('./app-identity');
 const { createDesktopUpdateRuntime } = require('./desktop-update-runtime');
@@ -216,16 +217,14 @@ const serviceOptions = {
 };
 appLifecycle.installAppLifecycleDiagnostics({ app, lifecycle, requestQuit, shutdown, getState: getLifecycleState });
 
-function sendSplashStatus(msg) {
-  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash-status', msg);
-}
+const splashStatus = createStartupSplashStatus(() => splashWindow, desktopRuntime);
 
 const handleStartupFailure = createStartupFailureHandler({
   isQuitting: () => isQuitting,
   setPhase: (phase) => (startupPhase = phase),
   dbg,
   reportStartup,
-  sendSplashStatus,
+  sendSplashStatus: () => splashStatus.serviceCallbacks.onStartupStage('failed'),
   stopServices: async () => {
     const activeServices = services;
     services = null;
@@ -267,7 +266,7 @@ app.on('ready', async () => {
     return;
   }
 
-  splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN);
+  splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN, splashStatus.getStatus);
   lifecycle('splash-created');
   startupPhase = 'starting';
   initializeDesktopInstance(session, desktopRuntime, PROJECT_ROOT);
@@ -299,7 +298,7 @@ app.on('ready', async () => {
   }
   installMacApplicationMenu({ app, Menu, onManualUpdate: checkForUpdatesManually, showAbout });
 
-  services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, onStatus: sendSplashStatus });
+  services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, ...splashStatus.serviceCallbacks });
   ({ updater, updatePrompt } = createDesktopUpdateRuntime({
     app,
     net,
@@ -337,6 +336,7 @@ app.on('ready', async () => {
     reportStartup('starting');
     await services.startAll();
     startupTimeline.mark('services-ready');
+    splashStatus.serviceCallbacks.onStartupStage('interface');
     await startupTimeline.runPhase('preview-origin', () => refreshRendererLinkOrigins());
     startupController.signal.throwIfAborted();
     dbg('startAll() done — creating main window');
