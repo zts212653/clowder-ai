@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
    ⋯ 手点继续入口保留。auto 字段由 listNextTail 存进 LIST_NEXT，listNextRead 单独看它。 */
 function rowsContext() {
   const fired: unknown[] = [];
-  const ctx: Record<string, any> = {
+  const sandbox = createContext({
     LIB_CATALOG: {},
     STREAM_OLDER: {},
     pdlTrack: (o: unknown) => o,
@@ -24,20 +24,26 @@ function rowsContext() {
     tc: (k: string) => k,
     btn: () => '<button data-act="listNextGo"></button>',
     /* 与 pdl-view.js 的 pvOk 同约：null→true、数组→every、! 前缀取反、数组需非空 */
-    pvOk: (w: any) => {
+    pvOk: (w: unknown) => {
       if (w == null) return true;
-      const one = (v: any) => {
+      const one = (v: unknown) => {
         if (typeof v === 'string' && v[0] === '!') return v !== '!$.q';
         return v !== '$.false';
       };
       return Array.isArray(w) ? w.length > 0 && w.every(one) : one(w);
     },
-    pv: (v: any) => (typeof v === 'string' && v[0] === '$' ? null : v),
-    pvArgsObj: (v: any) => v || {},
+    pv: (v: unknown) => (typeof v === 'string' && v[0] === '$' ? null : v),
+    pvArgsObj: (v?: Record<string, unknown>) => v ?? {},
     actFn: (act: string) => (args: unknown, el?: unknown) => fired.push({ act, args, el }),
     nearView: () => {},
+  });
+  runInContext(readFileSync('public/pdl/library/rows.js', 'utf8'), sandbox);
+  const ctx = sandbox as {
+    listNextHtml(declaration: Record<string, unknown>): string;
+    listNextTail(key: string, options: Record<string, unknown>): string;
+    listNextRead(element: { dataset: { listNext: string }; checkVisibility(): boolean }, near: boolean): void;
+    A: { listNextGo(data: { k: string }): void };
   };
-  runInContext(readFileSync('public/pdl/library/rows.js', 'utf8'), createContext(ctx));
   return { ctx, fired };
 }
 
@@ -45,7 +51,13 @@ describe('list-next tail auto-advance', () => {
   it('suppresses the near-view read while a filename search is active', () => {
     const { ctx, fired } = rowsContext();
     const el = { dataset: { listNext: 'works-panel' }, checkVisibility: () => true };
-    ctx.listNextHtml({ key: 'works-panel', act: 'worksMore', when: ['$.hasMore'], busy: '$.loadingMore', auto: '!$.q' });
+    ctx.listNextHtml({
+      key: 'works-panel',
+      act: 'worksMore',
+      when: ['$.hasMore'],
+      busy: '$.loadingMore',
+      auto: '!$.q',
+    });
     ctx.listNextRead(el, true);
     expect(fired).toEqual([]);
   });
