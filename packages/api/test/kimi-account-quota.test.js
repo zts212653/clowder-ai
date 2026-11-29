@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -44,6 +44,8 @@ describe('Account-scoped Kimi quota route (/api/accounts/:profileId/kimi/quota)'
     writeKimiOAuthHome(join(hostHomeA, '.kimi-code'), 'oauth/kimi-code', 'token-host-a');
     writeKimiOAuthHome(customHomeB1, 'oauth/kimi-code', 'token-account-b1');
     writeKimiOAuthHome(customHomeB2, 'oauth/kimi-code', 'token-account-b2');
+    // A private execution home can declare the same provider without sharing the selected account's login.
+    copyFileSync(join(customHomeB1, 'config.toml'), join(emptyHome, 'config.toml'));
 
     const envKeys = [
       'CAT_CAFE_GLOBAL_CONFIG_ROOT',
@@ -135,6 +137,9 @@ describe('Account-scoped Kimi quota route (/api/accounts/:profileId/kimi/quota)'
     });
     assert.equal(unloggedRes.statusCode, 503);
     assert.equal(seenEnvs.length, 0);
+    // A token cache with metadata alone is also signed out in the account picker.
+    mkdirSync(join(emptyHome, 'credentials'), { recursive: true });
+    writeFileSync(join(emptyHome, 'credentials', 'kimi-code.json'), '{"expires_at":0}');
 
     // 2. Refreshing kimi-b probes customHomeB1 (never hostHomeA) and isolates observation to kimi-b
     const refreshB = await app.inject({

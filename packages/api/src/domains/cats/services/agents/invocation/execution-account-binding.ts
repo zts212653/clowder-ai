@@ -31,6 +31,7 @@ import {
 } from '../../../../../config/codex-account-launch.js';
 import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
+import { isKimiManagedOAuthDirectory } from '../../../../../config/kimi-managed-oauth.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { agyAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
@@ -214,6 +215,13 @@ export function freezeExecutionAccountBinding(input: {
       `account "${account.id}" is configured as api_key but has no API key set — add the key in Hub > account settings`,
     );
   const resolvedAccount = account ? deepFreeze(structuredClone(account)) : null;
+  const kimiHome = resolvedAccount?.client === 'kimi' ? resolvedAccount.envVars?.KIMI_CODE_HOME : undefined;
+  if (
+    kimiHome &&
+    isKimiManagedOAuthDirectory(kimiHome) &&
+    catConfig?.agentProvider !== 'plugin:official.agent-kimi/kimi'
+  )
+    throw new Error('受管 Kimi OAuth 私有目录只用于独立 Kimi 插件。');
   if (
     agyAdapter &&
     (!resolvedAccount?.agy || resolvedAccount.client !== 'google' || resolvedAccount.authType !== 'oauth')

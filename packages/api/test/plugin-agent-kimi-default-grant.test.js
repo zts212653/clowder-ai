@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -18,8 +18,34 @@ import { setup } from './helpers/agent-adapter-archive.js';
 const archive = process.env.CLOWDER_KIMI_CANDIDATE_ARCHIVE;
 const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
 
+const readTool = 'mcp__clowder-workspace__read_workspace_file';
+
+// Follow the actual provider-visible declarations before issuing either tool call.
+function workspaceCall(body, step) {
+  const names = (body.tools ?? []).map((tool) => tool.function.name);
+  if (
+    step === 1 &&
+    names.includes('select_tools') &&
+    body.messages.some((msg) => JSON.stringify(msg.content)?.includes(readTool))
+  )
+    return { name: 'select_tools', arguments: JSON.stringify({ names: [readTool] }) };
+  if (
+    step === 2 &&
+    (names.includes(readTool) ||
+      body.messages.some((msg) => {
+        const declaration = JSON.stringify(msg);
+        return (
+          msg.role === 'system' &&
+          declaration.includes(readTool) &&
+          declaration.includes('Path in the current workspace')
+        );
+      }))
+  )
+    return { name: readTool, arguments: JSON.stringify({ path: 'workspace-marker.txt' }) };
+}
+
 test(
-  'Kimi print opens and resumes through the default catalog Host grant',
+  'Kimi print reads the bound workspace and resumes through the default catalog Host grant',
   {
     skip: !archive,
     timeout: 90_000,
@@ -42,6 +68,7 @@ test(
     }
 
     const requests = [];
+    const markerText = randomUUID();
     const key = 'isolated-kimi-fixture-key';
     const server = createServer(async (request, response) => {
       if (request.method !== 'POST' || !request.url?.endsWith('/chat/completions')) {
@@ -50,12 +77,19 @@ test(
       }
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'));
       requests.push({ body, selectedKey: request.headers.authorization === 'Bearer ' + key });
-      const reply = 'isolated-kimi-reply-' + requests.length;
+      const step = requests.length;
+      const call = workspaceCall(body, step);
+      const reply = 'isolated-kimi-reply-' + step;
       const chunk = { id: reply, object: 'chat.completion.chunk', created: 1, model: body.model };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       for (const fields of [
-        { delta: { role: 'assistant', content: reply }, finish_reason: null },
-        { delta: {}, finish_reason: 'stop' },
+        {
+          delta: call
+            ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call-' + step, type: 'function', function: call }] }
+            : { role: 'assistant', content: reply },
+          finish_reason: null,
+        },
+        { delta: {}, finish_reason: call ? 'tool_calls' : 'stop' },
       ]) {
         response.write('data: ' + JSON.stringify({ ...chunk, choices: [{ index: 0, ...fields }] }) + '\n\n');
       }
@@ -83,6 +117,7 @@ test(
     const workspace = join(root, 'workspace');
     const marker = join(root, 'workspace-mcp-started');
     await mkdir(join(workspace, '.kimi-code'), { recursive: true });
+    await writeFile(join(workspace, 'workspace-marker.txt'), markerText);
     await writeFile(
       join(workspace, '.kimi-code', 'mcp.json'),
       JSON.stringify({
@@ -121,11 +156,17 @@ test(
       fetchOfficialArchive: async () => bytes,
       threads: { get: () => null },
     });
-    await manager.install({
+    const request = {
       source: { kind: 'catalog', catalogId: entry.catalogId },
       expectedVersion: entry.version,
       expectedDigest: entry.packageDigest,
-    });
+    };
+    await manager.install(request);
+    const inventory = await runtime.inventoryStore.snapshot();
+    const installed = inventory.packages.find((record) => record.pluginId === ref.pluginId);
+    assert.equal(installed?.provenance?.kind, request.source.kind);
+    assert.equal(installed?.provenance?.packageName, entry.packageName);
+    assert.equal(installed?.packageDigest, entry.packageDigest);
     const { plugin } = await manager.get(ref.pluginId);
     await manager.setEnabled(ref.pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision });
     const detection = await runtime.agentAdapters.detect(ref);
@@ -169,7 +210,7 @@ test(
       signal: t.signal,
       async beforeProviderLaunch(request) {
         assert.equal(JSON.stringify(request).includes(key), false);
-        assert.equal(prepared.length, requests.length);
+        assert.equal(requests.length, prepared.length === 0 ? 0 : 3);
         prepared.push(request.message.body);
         return { requestGenerationId: 'record-' + prepared.length, generationOrdinal: 1, sessionId: 'fixture' };
       },
@@ -177,7 +218,8 @@ test(
     const firstText = 'KIMI_HOST_FIRST_FIXTURE';
     const first = await Array.fromAsync(member.invoke(firstText, { ...options, invocationId: 'first' }));
     assert.equal(first.at(-1)?.errorCode, undefined, first.find(({ type }) => type === 'error')?.error);
-    assert.equal(first.find(({ type }) => type === 'text')?.content, 'isolated-kimi-reply-1');
+    assert.equal(first.find(({ type }) => type === 'text')?.content, 'isolated-kimi-reply-3');
+    assert.ok(requests[2].body.messages.some((msg) => msg.role === 'tool' && msg.content === markerText));
     const sessionId = first.at(-1)?.metadata?.sessionId;
     assert.match(sessionId, /^(?:session_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
     await member.releaseAll('reopen');
@@ -185,11 +227,11 @@ test(
     const secondText = 'KIMI_HOST_SECOND_FIXTURE';
     const resumed = await Array.fromAsync(member.invoke(secondText, { ...options, sessionId, invocationId: 'resume' }));
     assert.equal(resumed.at(-1)?.errorCode, undefined, resumed.find(({ type }) => type === 'error')?.error);
-    assert.equal(resumed.find(({ type }) => type === 'text')?.content, 'isolated-kimi-reply-2');
+    assert.equal(resumed.find(({ type }) => type === 'text')?.content, 'isolated-kimi-reply-4');
     assert.equal(resumed.at(-1)?.metadata?.sessionId, sessionId);
 
     assert.deepEqual(prepared, [firstText, secondText]);
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 4);
     for (const { body, selectedKey } of requests) {
       assert.equal(selectedKey, true);
       assert.equal(body.model, model);
@@ -198,10 +240,12 @@ test(
         JSON.stringify(body.messages.filter(({ role }) => role === 'user')),
         /KIMI_HOST_ROLE_FIXTURE/,
       );
-      assert.deepEqual(body.tools ?? [], []);
+      const names = (body.tools ?? []).map((tool) => tool.function.name);
+      assert.ok(names.includes('select_tools'));
+      assert.ok(names.every((name) => name === 'select_tools' || name === readTool));
     }
-    assert.match(JSON.stringify(requests[1].body.messages), /KIMI_HOST_FIRST_FIXTURE/);
-    assert.match(JSON.stringify(requests[1].body.messages), /isolated-kimi-reply-1/);
+    assert.match(JSON.stringify(requests[3].body.messages), /KIMI_HOST_FIRST_FIXTURE/);
+    assert.match(JSON.stringify(requests[3].body.messages), /isolated-kimi-reply-3/);
     assert.equal(existsSync(marker), false);
     const otherWorkspace = join(root, 'other-workspace');
     await mkdir(otherWorkspace);
@@ -236,10 +280,10 @@ test(
         )
       ).at(-1)?.errorCode,
     );
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 4);
     await member.releaseAll('done');
     t.diagnostic(
-      'Catalog first turn and ordinary same-ID resume reached the isolated gateway. Role and credential changes did not.',
+      'Workspace read and ordinary same-ID resume reached the isolated gateway. Role and credential changes did not.',
     );
   },
 );
