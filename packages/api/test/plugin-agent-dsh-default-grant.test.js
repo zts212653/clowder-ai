@@ -232,6 +232,16 @@ test(
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_FIRST/);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_REPLY_1/);
 
+    const image = await invoke('DSH_UNSUPPORTED_IMAGE', 'unsupported-image', {
+      sessionId: nativeId,
+      contentBlocks: [{ type: 'image', url: '/uploads/synthetic.png' }],
+    });
+    assert.equal(image.at(-1)?.type, 'done');
+    assert.equal(image.at(-1)?.errorCode, 'failed');
+    assert.equal(image.at(-1)?.providerTeardown, undefined);
+    assert.match(image.find(({ type }) => type === 'error')?.error ?? '', /非文本/);
+    assert.equal(requests.length, 2, 'the image cannot launch a model request');
+
     const cancel = new AbortController();
     const inFlight = invoke('DSH_DEFAULT_CANCELLED', 'cancelled', { sessionId: nativeId, signal: cancel.signal });
     await Promise.race([waiting.promise, inFlight.then(() => assert.fail('DSH did not reach the held model request'))]);

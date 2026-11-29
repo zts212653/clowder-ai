@@ -16,6 +16,7 @@ import { AcpClient } from '../../../cats/services/agents/providers/acp/AcpClient
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import type { AgentServiceOptions } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
+import { AgentAdapterTurnNotStarted } from '../agent-adapter-session-provider.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
 
 type Acp = NonNullable<AgentAdapterNativeRuntime['acp']>;
@@ -200,10 +201,11 @@ export const grantAgentAdapterDshDesktop: AgentAdapterRuntimeGrant = (request) =
       options.liveCompanion ||
       options.requiredTools?.length ||
       options.cliConfigArgs?.length ||
-      options.contentBlocks?.some((block) => block.type !== 'text') ||
       saved.config.transport === 'httpstream'
     )
       return;
+    if (options.contentBlocks?.some((block) => block.type !== 'text'))
+      throw new AgentAdapterTurnNotStarted('DSH 当前连接不支持图片或其他非文本内容');
     if (!state && action === 'openSession') {
       const launches = new Map<string, SessionLaunch>();
       const acp = createAgentAdapterAcpRuntime(({ hostSessionId, startup }, signal) => {

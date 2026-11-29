@@ -31,6 +31,9 @@ export type AgentAdapterSessionInvocation = (
   hostSession?: AgentAdapterSessionScope,
 ) => Promise<unknown>;
 
+/** Trusted Host refusal before a plugin action can start the provider. */
+export class AgentAdapterTurnNotStarted extends Error {}
+
 function protocolError(): never {
   throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Invalid Agent adapter session data');
 }
@@ -139,17 +142,23 @@ export function createAgentAdapterSessionProvider(
       if (input.prompt.kind !== 'frozen')
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
-      const stream = await invoke(
-        'startTurn',
-        { sessionId, invocationId: turn.invocationId, prompt: input.prompt.text },
-        signal,
-        {
-          ...binding.scope,
-          ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
-          ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
-          prompt: input.prompt.text,
-        },
-      );
+      let stream: unknown;
+      try {
+        stream = await invoke(
+          'startTurn',
+          { sessionId, invocationId: turn.invocationId, prompt: input.prompt.text },
+          signal,
+          {
+            ...binding.scope,
+            ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
+            ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
+            prompt: input.prompt.text,
+          },
+        );
+      } catch (error) {
+        if (error instanceof AgentAdapterTurnNotStarted) return { ok: false, code: 'failed', reason: error.message };
+        throw error;
+      }
       if (!isEventStream(stream)) protocolError();
       return { ok: true, turn, events: readEvents(stream, sessionId, turn) };
     },
