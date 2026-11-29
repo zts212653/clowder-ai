@@ -77,19 +77,22 @@ const NATIVE_DSH_RUNTIME = {
   },
 };
 /** A discovered/undiscovered adapter runtime for the official DSH plugin member. */
-function adapterRuntime(discovered: boolean) {
+function adapterRuntime(discovered: boolean, command = DSH_COMMAND) {
   return {
     ...NATIVE_DSH_RUNTIME,
     id: 'plugin:official.agent-dsh/dsh',
     discoveredId: 'plugin:official.agent-dsh/dsh',
     dshDesktop: discovered,
-    ...(discovered
-      ? {}
-      : { acp: { agentProvider: 'plugin:official.agent-dsh/dsh', command: 'plugin-agent', startupArgs: [] } }),
+    acp: {
+      ...NATIVE_DSH_RUNTIME.acp,
+      ...(discovered
+        ? { command }
+        : { agentProvider: 'plugin:official.agent-dsh/dsh', command: 'plugin-agent', startupArgs: [] }),
+    },
     form: {
       ...NATIVE_DSH_RUNTIME.form,
       acpAgentProvider: 'plugin:official.agent-dsh/dsh',
-      ...(discovered ? {} : { acpCommand: 'plugin-agent', acpStartupArgs: '' }),
+      ...(discovered ? { acpCommand: command } : { acpCommand: 'plugin-agent', acpStartupArgs: '' }),
     },
   };
 }
@@ -663,6 +666,25 @@ it('plugin-hosted DSH member keeps its stored label when the bound adapter is no
   // The stored route stays readable; no foreign candidates are offered.
   expect(detail.form.modelDisplay).toBe('deepseek-flash · deepseek-official');
   expect(detail.form.d.model).toBe(DSH_STORED);
+  expect(detail.form.preferences.catalog).toBeNull();
+});
+
+it('does not offer an official DSH adapter whose saved launch moved to another path', async () => {
+  const moved = 'D:/DSH/resources/runtime/cli/bin/dsh.cmd';
+  const { context, settle, requested } = boot({
+    catalog: LIVE_DSH_CATALOG,
+    route: 'member',
+    param: PLUGIN_DSH_ID,
+    runtimes: [NATIVE_DSH_RUNTIME, adapterRuntime(true, moved)],
+  });
+  await settle();
+  await settle();
+  // The save still requires the member's saved launch; a same-ref runtime at another path is not the source.
+  expect(requested.some((body) => JSON.parse(body).dshDesktop === true)).toBe(false);
+  const detail = runInContext('VM.member()', context) as {
+    form: { modelDisplay: string; preferences: { catalog: unknown } };
+  };
+  expect(detail.form.modelDisplay).toBe('deepseek-flash · deepseek-official');
   expect(detail.form.preferences.catalog).toBeNull();
 });
 

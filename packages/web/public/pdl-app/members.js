@@ -437,13 +437,13 @@ function bindMembers() {
     // The official DSH adapter is the one binding whose catalog must match the member's own Desktop; every other
     // declarative plugin keeps its own `ref` catalog contract below.
     const dshBound = f.acpAgentProvider === 'plugin:official.agent-dsh/dsh';
-    // The catalog source must be the member's own binding: a plugin-bound DSH member may only read the adapter it
-    // is bound to, a native member may read the discovered Desktop. Never borrow a same-command Desktop for a
-    // plugin member — the candidate would not be the source a save uses.
+    // The catalog source must be the same identity a save uses: the official DSH adapter must carry the member's
+    // binding and its saved launch, so a same-ref Desktop at another path is not offered. A native member may read
+    // the discovered Desktop; never borrow a same-command Desktop for a plugin member.
     const desktop =
       !f.accountRef &&
       f.configurationSource === 'native_tool' &&
-      (runtime?.dshDesktop
+      (!dshBound && runtime?.dshDesktop
         ? runtime
         : meta.runtimes.find(
             (row) =>
@@ -451,7 +451,7 @@ function bindMembers() {
               row.installed &&
               (dshBound
                 ? ((row.acp && row.acp.agentProvider) || (row.form && row.form.acpAgentProvider) || null) ===
-                  f.acpAgentProvider
+                    f.acpAgentProvider && row.acp?.command === f.acpCommand
                 : !row.acp?.agentProvider && (dshTemplate(f) || (saved && row.form.acpCommand === f.acpCommand))),
           ));
     if (desktop && !desktop.installed) return null;
