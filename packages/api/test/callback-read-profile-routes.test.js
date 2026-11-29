@@ -41,7 +41,10 @@ describe('callback read-profile route', () => {
       const primer = repository.readPrimer({ userId: owner, catId: 'fixture', relationshipKey: memoryId.slice(7) });
       return primer ? { ...primer, id: memoryId } : null;
     };
-    registerCallbackReadProfileRoutes(app, { repository, profileMemory: { get: (...args) => readProfileMemory(...args) } });
+    registerCallbackReadProfileRoutes(app, {
+      repository,
+      profileMemory: { get: (...args) => readProfileMemory(...args) },
+    });
     await app.ready();
   });
 
