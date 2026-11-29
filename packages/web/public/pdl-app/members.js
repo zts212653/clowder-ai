@@ -762,6 +762,10 @@ function bindMembers() {
       runtime = selectedRuntime(f),
       desktop = meta.runtimes.find((row) => row.dshDesktop),
       isDsh = isDshDraft(state, runtime),
+      // Fast is a Codex/DSH request tier. Only Codex OAuth can store cli.serviceTier (hub-cat-editor.payload.ts);
+      // every other applicable binding shows the recorded value read-only, or 未报告 when it recorded none.
+      fastApplicable = isDsh || f.clientId === 'openai',
+      fastEditable = !isDsh && f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp',
       savedLaunch = savedDshBinding(state) ? f : state.dshBinding,
       legacyDsh =
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),
@@ -918,12 +922,12 @@ function bindMembers() {
       handleLock: cloud ? cat.mentionPatterns[0] : d.aliases.length === 1 ? d.aliases[0] : '',
       ctxDirty: !!state.strategy && JSON.stringify(state.strategy) !== JSON.stringify(state.strategyOriginal),
       hybrid: d.ctxStrat === 'hybrid',
-      // The Fast toggle is editable exactly where the save path can write it: Codex OAuth. Anywhere else the
-      // value, if a member recorded one, is shown read-only; an unreported Fast says so instead of implying off.
-      speedOn: !isDsh && f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp',
-      speedReported: !isDsh && !!(f.codexSpeed) && !(f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp'),
-      speedReportedLabel: !isDsh && f.codexSpeed ? f.codexSpeed : '',
-      speedUnreported: !f.codexSpeed,
+      // Exactly one of three states, and none at all for clients that have no Fast: editable only where the save
+      // path can write it (Codex OAuth), otherwise the recorded tier read-only, otherwise 未报告.
+      speedOn: fastEditable,
+      speedReported: !fastEditable && fastApplicable && !!f.codexSpeed,
+      speedReportedLabel: f.codexSpeed || '',
+      speedUnreported: !fastEditable && fastApplicable && !f.codexSpeed,
       astra: /astra/.test(f.defaultModel),
       invalid: {},
       routing: null,

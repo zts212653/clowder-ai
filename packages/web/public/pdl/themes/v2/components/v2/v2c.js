@@ -38,7 +38,7 @@ function v2Controls(cs,sc,root) {
 }
 function v2NativeAttrs(p,sc,root) {
   const q=pvDeep(p,root,sc);
-  return (q.id?' id="'+h(q.id)+'"':'')+(q.input?' data-input="'+h(q.input)+'"':'')+(q.change?' data-change="'+h(q.change)+'"':'')+(q.path?' data-path="'+h(q.path)+'"':'')+argAttrs(q.args||{})+onAttrs(q.on)+(q.disabled?' disabled':'')+(q.ro?' readonly':'')+(q.invalid?' aria-invalid="true"':'')+(q.label?' aria-label="'+h(q.label)+'"':'');
+  return (q.id?' id="'+h(q.id)+'"':'')+(q.curValue!=null?' data-cur="'+h(q.curValue)+'"':'')+(q.input?' data-input="'+h(q.input)+'"':'')+(q.change?' data-change="'+h(q.change)+'"':'')+(q.path?' data-path="'+h(q.path)+'"':'')+argAttrs(q.args||{})+onAttrs(q.on)+(q.disabled?' disabled':'')+(q.ro?' readonly':'')+(q.invalid?' aria-invalid="true"':'')+(q.label?' aria-label="'+h(q.label)+'"':'');
 }
 const V2_FIELD_CLASS='w-full rounded-lg border border-[var(--console-border-soft)] bg-[var(--console-card-bg)] px-3 py-2 text-sm text-cafe outline-none focus:ring-1 focus:ring-cafe-accent';
 /* settings/primitives/SettingsPrimaryButton, SecondaryButton, DeleteButton, IconButton. */

@@ -6415,6 +6415,7 @@ pdl:
                         id: f-speed-reported
                         control:
                           - type: text
+                            id: f-speed-reported
                             variant: value
                             text: $.form.speedReportedLabel
                         foot:
@@ -6777,6 +6778,7 @@ pdl:
                         id: f-speed-reported
                         control:
                           - type: text
+                            id: f-speed-reported
                             variant: value
                             text: $.form.speedReportedLabel
                         foot:
@@ -7906,6 +7908,7 @@ pdl:
             props:
               id: f-model
               value: $.form.modelDisplay
+              curValue: $.form.d.model
               input: md
               change: md
               args:

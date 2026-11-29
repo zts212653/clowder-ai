@@ -6382,6 +6382,7 @@ pdl:
                   - type: input
                     id: f-model
                     value: $.form.modelDisplay
+                    curValue: $.form.d.model
                     input: md
                     change: md
                     args:
@@ -7377,6 +7378,7 @@ pdl:
                 id: f-speed-reported
                 control:
                   type: text
+                  id: f-speed-reported
                   variant: value
                   text: $.form.speedReportedLabel
                 foot:

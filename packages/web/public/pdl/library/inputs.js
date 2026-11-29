@@ -61,7 +61,8 @@ A.selToggle = function (d, el) {
 const COMBO = {};
 A.comboOpen = function (d, el) {
   const input = document.getElementById(d.for); if (!input) return;
-  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === input.value }; }) }; menuAnchor(el);
+  const cur = input.dataset.cur != null ? input.dataset.cur : input.value;   /* 显示值可以和候选值不同，当前选择由 data-cur 记 */
+  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor(el);
   render(true);
 };
 A.comboPick = function (d) {

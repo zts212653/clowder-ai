@@ -27,6 +27,19 @@ const DSH_MEMBER = {
   acp: { command: DSH_COMMAND, startupArgs: DSH_ARGS, transport: 'stdio' },
 };
 
+const CLAUDE_MEMBER = {
+  acp: undefined as { command: string; startupArgs: string[]; transport: string } | undefined,
+  id: 'sonnet',
+  nickname: 'Claude',
+  name: '布偶猫',
+  clientId: 'anthropic',
+  carrier: 'cli',
+  configurationSource: 'native_tool',
+  defaultModel: 'opus',
+  cliEffort: '',
+  mentionPatterns: ['@sonnet'],
+};
+
 const CODE_MEMBER = {
   acp: undefined as { command: string; startupArgs: string[]; transport: string } | undefined,
   id: 'codex',
@@ -69,9 +82,11 @@ type BootOptions = {
   fast?: string;
   /** A member-recorded effort (`cli.effort`); absent means the member configured none. */
   effort?: string;
+  /** Which client the detail page opens for the Fast state cases. */
+  client?: 'dsh' | 'codex-oauth' | 'codex-api-key' | 'claude';
 };
 
-function boot({ catalog, route = 'members', param = '', fast = '', effort = '' }: BootOptions) {
+function boot({ catalog, route = 'members', param = '', fast = '', effort = '', client = 'dsh' }: BootOptions) {
   const requested: string[] = [];
   const heldKeys = new Set<string>();
   const projectionNeeded = new Set<string>();
@@ -83,18 +98,45 @@ function boot({ catalog, route = 'members', param = '', fast = '', effort = '' }
   let pending: Promise<unknown> = Promise.resolve();
   // Mirrors the host projection: `membersRead` ships each cat with `form: initialState(cat)`, whose ACP
   // command/args come from cat.acp. The list page has no draft, so this form is all it can identify a member by.
-  const memberForm = (cat: typeof DSH_MEMBER | typeof CODE_MEMBER) => ({
+  type FixtureMember = {
+    id: string;
+    nickname: string;
+    name: string;
+    clientId: string;
+    carrier: string;
+    configurationSource: string;
+    defaultModel: string;
+    cliEffort: string;
+    mentionPatterns: string[];
+    acp?: { command: string; startupArgs: string[]; transport: string };
+    configurationRevision?: string;
+    accountRef?: string;
+  };
+  const memberForm = (cat: FixtureMember) => ({
     ...cat,
     acpCommand: cat.acp?.command ?? '',
     acpStartupArgs: cat.acp ? cat.acp.startupArgs.join(' ') : '',
     acpTransport: cat.acp?.transport ?? 'stdio',
     acpAgentProvider: null,
     cliConfigArgs: [],
-    codexSpeed: cat.id === DSH_ID ? fast : '',
+    codexSpeed: cat.id === DSH_ID || cat.id === 'codex' ? fast : '',
     cliEffort: cat.id === DSH_ID ? effort : '',
   });
+  // The detail page is opened for `param`; shape that member's identity to the requested Fast case.
+  const opened = (cat: FixtureMember): FixtureMember =>
+    cat.id !== param
+      ? cat
+      : client === 'codex-oauth' || client === 'codex-api-key'
+        ? {
+            ...cat,
+            clientId: 'openai',
+            carrier: 'app_server',
+            accountRef: client === 'codex-oauth' ? 'codex-oauth' : 'codex-api-key',
+            acp: undefined,
+          }
+        : cat;
   const settings = {
-    cats: [DSH_MEMBER, CODE_MEMBER].map((cat) => ({ ...cat, form: memberForm(cat) })),
+    cats: [DSH_MEMBER, CODE_MEMBER, CLAUDE_MEMBER].map((cat) => ({ ...opened(cat), form: memberForm(opened(cat)) })),
     runtimes: [
       {
         id: 'dsh',
@@ -117,7 +159,10 @@ function boot({ catalog, route = 'members', param = '', fast = '', effort = '' }
       },
     ],
     dshMembers: [DSH_MEMBER.id],
-    accounts: [],
+    accounts: [
+      { id: 'codex-oauth', displayName: 'Codex OAuth', authType: 'oauth', builtin: true },
+      { id: 'codex-api-key', displayName: 'Codex key', authType: 'api_key', builtin: true },
+    ],
     clients: [],
     strategies: [],
     codex: {},
@@ -273,7 +318,7 @@ it('detail page never shows a Fast toggle for a member whose Fast state is unrep
 });
 
 it('detail page keeps a DSH Fast value read-only instead of offering a toggle that cannot save', async () => {
-  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID, fast: 'fast' });
+  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID, fast: 'standard' });
   await settle();
   runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = 'member'`, context);
   await settle();
@@ -281,15 +326,18 @@ it('detail page keeps a DSH Fast value read-only instead of offering a toggle th
     form: {
       speedOn: boolean;
       speedReported: boolean;
+      speedReportedLabel: string;
       speedUnreported: boolean;
       preferences: { fastKnown?: boolean };
     };
   };
-  // The save path only writes cli.serviceTier for Codex OAuth, so a DSH legacy value must not look editable.
+  // The save path only writes cli.serviceTier for Codex OAuth, so a DSH legacy value renders read-only:
+  // it is neither an editable toggle nor "unreported" — both would misstate what the member recorded.
   expect(detail.form.speedOn).toBe(false);
-  expect(detail.form.speedReported).toBe(false);
-  expect(detail.form.preferences.fastKnown).toBe(true);
+  expect(detail.form.speedReported).toBe(true);
+  expect(detail.form.speedReportedLabel).toBe('standard');
   expect(detail.form.speedUnreported).toBe(false);
+  expect(detail.form.preferences.fastKnown).toBe(true);
 });
 
 it('detail page keeps an explicit member effort when no catalog resolved', async () => {
@@ -318,4 +366,118 @@ it('detail model control shows the member label while the save value stays the s
   expect(detail.form.modelDisplay).not.toContain('["');
   // the exact value a save writes is untouched
   expect(detail.form.d.model).toBe(DSH_STORED);
+});
+
+it('the model picker marks the current item by its stored route, not by the readable label', async () => {
+  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID });
+  await settle();
+  runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = 'member'`, context);
+  await settle();
+  const detail = runInContext('VM.member()', context) as { form: { modelDisplay: string; d: { model: string } } };
+  // The control shows the readable label, so anything that asks "which candidate is selected" must use this
+  // exact value instead — the theme hands it to the input as `curValue`.
+  expect(detail.form.modelDisplay).toBe('DeepSeek-V4.1-Flash · deepseek-official');
+  expect(detail.form.modelDisplay).not.toBe(detail.form.d.model);
+  expect(detail.form.d.model).toBe(DSH_STORED);
+});
+
+function bootInputs() {
+  const store: Record<string, { value: string; dataset: Record<string, string> }> = {};
+  const ctx = createContext({
+    A: {},
+    S: {},
+    INPUTS: {},
+    CHANGES: {},
+    COMBO: {},
+    h: (v: unknown) => String(v ?? ''),
+    menuAnchor: () => {},
+    render: () => {},
+    actFn: () => () => {},
+    tc: (k: string) => k,
+    pvText: (v: unknown) => String(v ?? ''),
+    document: { getElementById: (id: string) => store[id] ?? null, addEventListener: () => {} },
+  });
+  const src = readFileSync('public/pdl/library/inputs.js', 'utf8');
+  try {
+    runInContext(src, ctx);
+  } catch {
+    /* sections requiring the full engine are allowed to fail */
+  }
+  return { ctx, store };
+}
+
+it('the model candidate menu marks the current item by its stored route', () => {
+  const { ctx, store } = bootInputs();
+  const combo = [
+    { v: '["deepseek-official","deepseek-flash"]', label: 'DeepSeek-V4.1-Flash · deepseek-official' },
+    { v: '["deepseek-official","deepseek-v4-pro"]', label: 'DeepSeek-V4-Pro · deepseek-official' },
+  ];
+  runInContext(`COMBO['f-model'] = ${JSON.stringify(combo)};`, ctx);
+  store['f-model'] = {
+    value: 'DeepSeek-V4.1-Flash · deepseek-official',
+    dataset: { cur: '["deepseek-official","deepseek-flash"]' },
+  };
+  runInContext("A.comboOpen({for:'f-model'})", ctx);
+  const items = runInContext('S.menu.items', ctx) as { cur: boolean }[];
+  expect(items.map((i) => i.cur)).toEqual([true, false]);
+});
+
+/** Fast is exactly one of three states, or nothing at all. Reads the detail page for one client shape. */
+async function fastState(options: BootOptions) {
+  const { settle, context } = boot({ ...options, route: 'member', param: options.param ?? DSH_ID });
+  await settle();
+  runInContext(`S.param = ${JSON.stringify(options.param ?? DSH_ID)}; S.route = 'member'`, context);
+  await settle();
+  const detail = runInContext('VM.member()', context) as {
+    form: { speedOn: boolean; speedReported: boolean; speedReportedLabel: string; speedUnreported: boolean };
+  };
+  return detail.form;
+}
+
+it('Codex OAuth keeps the editable Fast control and never pairs it with 未报告', async () => {
+  const set = await fastState({ catalog: LIVE_DSH_CATALOG, param: 'codex', client: 'codex-oauth', fast: 'fast' });
+  expect(set.speedOn).toBe(true);
+  expect(set.speedReported).toBe(false);
+  expect(set.speedUnreported).toBe(false);
+  // an empty tier on the same binding stays editable only — no 未报告 overlap (review counter-example)
+  const empty = await fastState({ catalog: LIVE_DSH_CATALOG, param: 'codex', client: 'codex-oauth' });
+  expect(empty.speedOn).toBe(true);
+  expect(empty.speedUnreported).toBe(false);
+});
+
+it('Codex API key shows a recorded tier read-only and 未报告 when it recorded none', async () => {
+  const recorded = await fastState({
+    catalog: LIVE_DSH_CATALOG,
+    param: 'codex',
+    client: 'codex-api-key',
+    fast: 'standard',
+  });
+  expect(recorded.speedOn).toBe(false);
+  expect(recorded.speedReported).toBe(true);
+  expect(recorded.speedReportedLabel).toBe('standard');
+  expect(recorded.speedUnreported).toBe(false);
+  const none = await fastState({ catalog: LIVE_DSH_CATALOG, param: 'codex', client: 'codex-api-key' });
+  expect(none.speedOn).toBe(false);
+  expect(none.speedReported).toBe(false);
+  expect(none.speedUnreported).toBe(true);
+});
+
+it('a DSH member shows its recorded tier read-only and 未报告 only when it recorded none', async () => {
+  const recorded = await fastState({ catalog: LIVE_DSH_CATALOG, fast: 'standard' });
+  expect(recorded.speedOn).toBe(false);
+  expect(recorded.speedReported).toBe(true);
+  expect(recorded.speedReportedLabel).toBe('standard');
+  expect(recorded.speedUnreported).toBe(false);
+  const none = await fastState({ catalog: LIVE_DSH_CATALOG });
+  expect(none.speedOn).toBe(false);
+  expect(none.speedReported).toBe(false);
+  expect(none.speedUnreported).toBe(true);
+});
+
+it('a client without any Fast concept shows no Fast row at all', async () => {
+  // Claude / AGY / Kimi / OpenCode never store a tier: showing 未报告 there would invent a setting.
+  const claude = await fastState({ catalog: LIVE_DSH_CATALOG, param: 'sonnet', client: 'claude' });
+  expect(claude.speedOn).toBe(false);
+  expect(claude.speedReported).toBe(false);
+  expect(claude.speedUnreported).toBe(false);
 });
