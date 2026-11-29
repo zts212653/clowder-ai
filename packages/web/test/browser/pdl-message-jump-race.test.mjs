@@ -265,6 +265,7 @@ test('native user scrolling owns the viewport throughout history loading and smo
                 type: 'touchMove',
                 touchPoints: [{ x: r.x + 200, y: r.y + 280 }],
               });
+              await page.waitForTimeout(100);
               await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
               await cdp.detach();
             }
