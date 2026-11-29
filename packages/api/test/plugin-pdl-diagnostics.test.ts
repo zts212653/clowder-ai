@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { type PluginPdlFragment } from '@cat-cafe/shared';
 import { FilesystemVerifiedPluginPackageLocator } from '../src/domains/plugin/external-runtime/filesystem-package-locator.js';
+import { packageStagingPhase } from '../src/domains/plugin/external-runtime/package-staging-diagnostics.js';
 import { HostInventoryControlPlane, MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory/index.js';
 import { StaticOfficialPluginCatalog } from '../src/domains/plugin/manager/official-catalog-provider.js';
 import { PluginManagerService } from '../src/domains/plugin/manager/plugin-manager-service.js';
@@ -42,6 +43,8 @@ const pdl: PluginPdlFragment = {
     'test.client': { type: 'frame', route: 'plug-test', src: 'https://plugin.test/' },
   },
 };
+
+type PackageLoad = NonNullable<NonNullable<RequestStageSnapshot['current']>['packageLoad']>;
 
 async function observedWithin<T>(signal: Promise<T>, stage: string, records: Record<string, unknown>[]): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -463,7 +466,6 @@ test(
     syncBuiltinESMExports();
     const firstId = randomUUID();
     const retryId = randomUUID();
-    type PackageLoad = NonNullable<NonNullable<RequestStageSnapshot['current']>['packageLoad']>;
     const firstPending = Promise.withResolvers<PackageLoad>();
     const retryPending = Promise.withResolvers<PackageLoad>();
     const { app, records } = await fixture((record) => {
@@ -540,6 +542,95 @@ test(
       await app.close();
       openMock.mock.restore();
       readMock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  },
+);
+
+test(
+  'archive failure reports cleanup while retaining the failed preflight phase',
+  { timeout: 10_000 },
+  async (context) => {
+    const root = await fs.mkdtemp(join(tmpdir(), 'pdl-locate-failure-'));
+    context.after(() => fs.rm(root, { recursive: true, force: true }));
+    const bytes = Buffer.from('synthetic invalid gzip');
+    const digest = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+    const inventory = new MemoryPluginInventoryStore();
+    await new HostInventoryControlPlane(inventory).installPackage({
+      manifest,
+      packagePluginId: manifest.pluginId,
+      computedPackageDigest: digest,
+      expectedPackageDigest: digest,
+    });
+    const locator = new FilesystemVerifiedPluginPackageLocator(root);
+    const artifact = locator.packageRoot(digest);
+    await fs.mkdir(artifact, { recursive: true });
+    await fs.writeFile(join(artifact, 'package.tgz'), bytes);
+    const cleanup = Promise.withResolvers<void>();
+    const failure = Promise.withResolvers<unknown>();
+    const cleaning = Promise.withResolvers<PackageLoad>();
+    const rm = fs.rm;
+    const rmMock = context.mock.method(fs, 'rm', async (...args: Parameters<typeof rm>) => {
+      const path = args[0];
+      if (typeof path === 'string' && dirname(path) === root && basename(path).startsWith('.runtime-stage-')) {
+        await cleanup.promise;
+      }
+      return rm(...args);
+    });
+    syncBuiltinESMExports();
+    const id = randomUUID();
+    const { app, records } = await fixture((record) => {
+      if (record.event !== 'connection_diagnostic' || record.clientRequestId !== id || record.state !== 'pending')
+        return;
+      const load = (record.stages as RequestStageSnapshot | undefined)?.current?.packageLoad;
+      if (load?.locate?.current.name === 'cleanup') cleaning.resolve(load);
+    });
+    const assets = new PluginManagerPackageAssetService({
+      inventory,
+      packages: {
+        resolveInstalledPackage: (key, onLocatePhase) =>
+          locator.resolveInstalledPackage(key, onLocatePhase).catch((error: unknown) => {
+            failure.resolve(error);
+            throw error;
+          }),
+      },
+      packagesRoot: root,
+      catalog: new StaticOfficialPluginCatalog([]),
+    });
+    registerPluginManagerRoutes(app, {
+      manager: new PluginManagerService({
+        inventory,
+        catalog: { snapshot: async () => ({ candidates: [], status: 'fresh', refreshedAt: 1 }) },
+        consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
+      }),
+    });
+    const session = await app.inject('/api/session');
+    const cookie = String(session.headers['set-cookie']).split(';')[0] ?? '';
+    const response = app
+      .inject({ url: '/api/plugin-manager/pdl', headers: { cookie, 'x-clowder-client-request': id } })
+      .then((reply) => reply);
+    try {
+      const load = await observedWithin(cleaning.promise, 'cleanup after invalid archive preflight', records);
+      assert.equal(load.current.name, 'locate');
+      assert.equal(load.locate?.current.name, 'cleanup');
+      assert.deepEqual(
+        load.locate.completed.map(({ name }) => name),
+        ['copy', 'digest', 'preflight'],
+      );
+      cleanup.resolve();
+      const failed = await response;
+      assert.equal(failed.statusCode, 500);
+      assert.deepEqual(failed.json(), { error: 'Plugin manager operation failed', code: 'PLUGIN_MANAGER_FAILED' });
+      const error = await observedWithin(failure.promise, 'original staging error', records);
+      assert.equal(packageStagingPhase(error), 'preflight');
+      context.diagnostic(
+        JSON.stringify({ loadId: load.id, locate: load.locate, errorPhase: packageStagingPhase(error) }),
+      );
+    } finally {
+      cleanup.resolve();
+      await response;
+      await app.close();
+      rmMock.mock.restore();
       syncBuiltinESMExports();
     }
   },
