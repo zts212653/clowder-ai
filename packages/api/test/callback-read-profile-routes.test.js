@@ -38,8 +38,13 @@ describe('callback read-profile route', () => {
     app = Fastify();
     registerCallbackAuthHook(app, registry);
     readProfileMemory = async (owner, memoryId) => {
-      const primer = repository.readPrimer({ userId: owner, catId: 'fixture', relationshipKey: memoryId.slice(7) });
-      return primer ? { ...primer, id: memoryId } : null;
+      const snapshot =
+        memoryId === 'capsule'
+          ? repository.readCapsule(owner)
+          : memoryId === 'corpus'
+            ? repository.readCorpus(owner)
+            : repository.readPrimer({ userId: owner, catId: 'fixture', relationshipKey: memoryId.slice(7) });
+      return snapshot ? { ...snapshot, id: memoryId } : null;
     };
     registerCallbackReadProfileRoutes(app, {
       repository,
@@ -97,6 +102,46 @@ describe('callback read-profile route', () => {
     assert.equal(stopped.statusCode, 503);
     assert.equal(stopped.json().error, 'primer_target_unavailable');
   });
+
+  for (const layer of ['capsule', 'corpus']) {
+    it(`${layer}: reads through the plugin and withholds the old file when the plugin stops`, async () => {
+      const path = layer === 'capsule' ? repository.capsulePath('alice') : repository.corpusPath('alice');
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'HOST_ONLY_FIXTURE', 'utf8');
+      const revision = 'sha256:' + 'a'.repeat(64);
+      const calls = [];
+      const readPlugin = async (owner, id) => {
+        calls.push([owner, id]);
+        return owner === 'alice' ? { id, content: 'PLUGIN_PROFILE_FIXTURE', revision } : null;
+      };
+      readProfileMemory = readPlugin;
+      const delivered = await getProfile('alice', 'codex-sol', layer, revision);
+      assert.equal(delivered.statusCode, 200, delivered.body);
+      assert.equal(delivered.json().content, 'PLUGIN_PROFILE_FIXTURE');
+      assert.deepEqual(calls, [['alice', layer]]);
+
+      const foreign = await getProfile('bob', 'codex-sol', layer);
+      assert.equal(foreign.statusCode, 404);
+      assert.equal(foreign.json().content, undefined);
+      assert.deepEqual(calls.at(-1), ['bob', layer]);
+      const stale = await getProfile('alice', 'codex-sol', layer, 'sha256:' + 'b'.repeat(64));
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().content, undefined);
+
+      readProfileMemory = async () => {
+        throw new Error('memory_unavailable');
+      };
+      const stopped = await getProfile('alice', 'codex-sol', layer);
+      assert.equal(stopped.statusCode, 503);
+      assert.equal(stopped.json().error, `${layer}_target_unavailable`);
+      assert.equal(stopped.json().content, undefined);
+
+      readProfileMemory = readPlugin;
+      const restored = await getProfile('alice', 'codex-sol', layer, revision);
+      assert.equal(restored.statusCode, 200);
+      assert.deepEqual(restored.json(), delivered.json());
+    });
+  }
 
   for (const layer of ['capsule', 'corpus', 'primer']) {
     it(`${layer}: exposes the absent-layer revision for an optimistic first proposal`, async () => {

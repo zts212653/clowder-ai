@@ -20,7 +20,7 @@ import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
 const READABLE_LAYERS = new Set<string>(PROFILE_UPDATE_TARGET_LAYERS);
 
 export interface CallbackReadProfileDeps {
-  repository: FileProfileRepository;
+  repository: Pick<FileProfileRepository, 'scope' | 'currentCorpusUri' | 'currentRelationshipUri'>;
   profileMemory?: Pick<ReturnType<typeof createProfileMemoryProvider>, 'get'>;
   evidenceDb?: Database.Database;
 }
@@ -69,74 +69,47 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
       };
     }
 
-    if (layer === 'corpus' || layer === 'capsule') {
-      const uri = layer === 'capsule' ? CURRENT_CAPSULE_PROFILE_URI : deps.repository.currentCorpusUri();
+    const uri =
+      layer === 'capsule'
+        ? CURRENT_CAPSULE_PROFILE_URI
+        : layer === 'corpus'
+          ? deps.repository.currentCorpusUri()
+          : deps.repository.currentRelationshipUri();
+    let memoryId = layer;
+    let relationshipKey: string | undefined;
+    if (layer === 'primer') {
+      // The Host binds the caller to the stable relationship key.
       try {
-        const corpus =
-          layer === 'capsule'
-            ? deps.repository.readCapsule(principal.userId)
-            : deps.repository.readCorpus(principal.userId);
-        if (!corpus) {
-          profilePointerMissing.add(1, { 'profile.layer': layer });
-          reply.status(404);
-          return { error: `no_${layer}`, uri, emptyRevision: profileRevisionOf('') };
-        }
-        if (expectedRevision && corpus.revision !== expectedRevision) {
-          return reply.status(409).send({ error: 'profile_revision_changed' });
-        }
-        profilePointerResolved.add(1, { 'profile.layer': layer });
-        return finishRead(layer, {
-          layer,
-          uri,
-          content: corpus.content,
-          revision: corpus.revision,
-        });
+        ({ relationshipKey } = deps.repository.scope(principal.userId, principal.catId as string));
       } catch {
-        reply.status(503);
-        return { error: `${layer}_target_unavailable`, uri };
+        profilePointerMissing.add(1, { 'profile.layer': layer });
+        return reply.status(404).send({ error: 'no_primer', uri });
       }
+      memoryId = `primer:${relationshipKey}`;
     }
 
-    // The Host binds the caller to the stable relationship key.
-    let scope: ReturnType<FileProfileRepository['scope']>;
+    const { profileMemory } = deps;
+    if (!profileMemory) return reply.status(503).send({ error: `${layer}_target_unavailable`, uri });
+    let entry: Awaited<ReturnType<typeof profileMemory.get>>;
     try {
-      scope = deps.repository.scope(principal.userId, principal.catId as string);
+      entry = await profileMemory.get(principal.userId, memoryId);
     } catch {
-      profilePointerMissing.add(1, { 'profile.layer': 'primer' });
-      reply.status(404);
-      return { error: 'no_primer', uri: deps.repository.currentRelationshipUri() };
+      return reply.status(503).send({ error: `${layer}_target_unavailable`, uri });
     }
-
-    const uri = deps.repository.currentRelationshipUri();
-    const memoryId = `primer:${scope.relationshipKey}`;
-    if (!deps.profileMemory) return reply.status(503).send({ error: 'primer_target_unavailable', uri });
-    let primer: Awaited<ReturnType<typeof deps.profileMemory.get>>;
-    try {
-      primer = await deps.profileMemory.get(principal.userId, memoryId);
-    } catch {
-      return reply.status(503).send({ error: 'primer_target_unavailable', uri });
+    if (!entry || entry.id !== memoryId) {
+      profilePointerMissing.add(1, { 'profile.layer': layer });
+      return reply.status(404).send({ error: `no_${layer}`, uri, emptyRevision: profileRevisionOf('') });
     }
-    if (!primer || primer.id !== memoryId) {
-      profilePointerMissing.add(1, { 'profile.layer': 'primer' });
-      reply.status(404);
-      return {
-        error: 'no_primer',
-        uri,
-        emptyRevision: profileRevisionOf(''),
-      };
-    }
-
-    if (expectedRevision && primer.revision !== expectedRevision) {
+    if (expectedRevision && entry.revision !== expectedRevision) {
       return reply.status(409).send({ error: 'profile_revision_changed' });
     }
-    profilePointerResolved.add(1, { 'profile.layer': 'primer' });
-
+    profilePointerResolved.add(1, { 'profile.layer': layer });
     return finishRead(memoryId, {
-      layer: 'primer',
+      layer,
       uri,
-      relationshipKey: scope.relationshipKey,
-      content: primer.content,
-      revision: primer.revision,
+      ...(relationshipKey ? { relationshipKey } : {}),
+      content: entry.content,
+      revision: entry.revision,
     });
   });
 }
