@@ -187,7 +187,8 @@ function bindPluginSpaces() {
       attempt >= 3 ||
       error?.name !== 'PdlReadError' ||
       !['TimeoutError', 'TypeError'].includes(error.cause?.name)
-    ) return undefined;
+    )
+      return undefined;
     return attempt === 0 ? 0 : 30_000;
   }
   function readIndexes() {
@@ -250,7 +251,9 @@ function bindPluginSpaces() {
     if (retryIndex(indexes.get(args.id))) redrawIndexRetries();
   };
   function enabledIndexes() {
-    return Array.from(indexes).filter(([id]) => S.plugins[id].on).map(([, entry]) => entry);
+    return Array.from(indexes)
+      .filter(([id]) => S.plugins[id].on)
+      .map(([, entry]) => entry);
   }
   A.pluginsReadRetry = function () {
     if (!loaded) {
