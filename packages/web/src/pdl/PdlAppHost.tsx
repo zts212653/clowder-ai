@@ -316,6 +316,10 @@ export function PdlAppHost() {
       if (!stream.isConnected) return;
       const url = new URL(window.location.href);
       if (!url.pathname.startsWith('/thread/')) return;
+      if (pendingJump.current?.threadId === getThreadIdFromPathname(url.pathname)) return;
+      const requestedMid = url.searchParams.get('message') ?? url.searchParams.get('messageId');
+      // At a scroll boundary the visible destination can be away from the viewport center.
+      if (requestedMid && requestedMid === window.clowderChat?.messageJumpTarget) return;
       const view = stream.getBoundingClientRect(),
         middle = (view.top + view.bottom) / 2;
       const message =

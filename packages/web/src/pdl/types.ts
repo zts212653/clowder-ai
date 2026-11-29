@@ -127,6 +127,7 @@ declare global {
     clowderChat: {
       start: (port: ChatPort, projections: typeof import('./chat-models').chatModels) => Promise<void>;
       readonly messageJumpPending: boolean;
+      readonly messageJumpTarget: string | null;
       update: (port?: ChatPort) => void;
       pushSidebar: (data: SidebarSnapshot) => SidebarDiff;
       pushProject: (data: Record<string, unknown>) => Record<string, SidebarDiff>;

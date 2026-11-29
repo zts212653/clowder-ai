@@ -17,6 +17,33 @@ const scrollEnd = source.indexOf('/* 跳到某条消息', scrollStart);
 assert.ok(scrollStart >= 0 && scrollEnd > scrollStart);
 const productionJump = source.slice(scrollStart, scrollEnd) + source.slice(start, end);
 
+test('an in-flight history page keeps an unopened message jump pending', async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="stream" style="height:100px;overflow:auto"><div data-stream></div></div>');
+    await page.addScriptTag({ content: `
+      const ENGINE_PARTS = {}, marks = [], receipts = [];
+      let loading = true;
+      const STREAM_OLDER = { loading: () => loading, load: () => false };
+      function motionOff() { return true; }
+      function land(_el, mid) { marks.push(mid); }
+      ${productionJump}
+    ` });
+    await page.evaluate(() => scrollToMessage('from-history', (ok) => receipts.push(ok)));
+    assert.deepEqual(await page.evaluate(() => receipts), [], 'an already running history page is not an exhausted history');
+    await page.evaluate(() => {
+      loading = false;
+      document.querySelector('[data-stream]').innerHTML = '<div data-mid="from-history">Exact target</div>';
+      JUMP_WAIT.check();
+    });
+    await page.waitForFunction(() => marks.includes('from-history'));
+    assert.deepEqual(await page.evaluate(() => receipts), [true]);
+  } finally {
+    await browser.close();
+  }
+});
+
 test('the latest message jump wins, including an immediately completed destination', async () => {
   const browser = await chromium.launch({ headless: true });
   try {

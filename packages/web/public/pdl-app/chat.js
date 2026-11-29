@@ -544,6 +544,7 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');
     if (composer && COMPOSING_FIELDS.has(composer)) composer.remove();
@@ -557,7 +558,10 @@ function chatUpdate(port) {
 }
 window.clowderChat = {
   get messageJumpPending() {
-    return JUMP_WAIT !== null;
+    return JUMP_WAIT !== null || !!CS?.pendingMid;
+  },
+  get messageJumpTarget() {
+    return JUMP_LANDED;
   },
   update: chatUpdate,
   pushSidebar: pushSidebar,
@@ -1179,6 +1183,9 @@ window.clowderChat = {
     A.streamLatest = function () {
       streamScrollTo(null);
     };
+    STREAM_OLDER.loading = function () {
+      return chatRead('chatPage').older === 'loading';
+    };
     STREAM_OLDER.load = function (done) {
       if (chatRead('chatPage').older !== 'idle') return false;
       chatAction('older').then(done);
@@ -1568,7 +1575,7 @@ window.clowderChat = {
       },
     });
     onRender(function () {
-      if (CS.pendingMid) {
+      if (CS.pendingMid && document.getElementById('stream')) {
         const mid = CS.pendingMid,
           block = CS.pendingBlock;
         delete CS.pendingMid;
