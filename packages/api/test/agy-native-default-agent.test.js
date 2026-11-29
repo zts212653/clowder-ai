@@ -1048,4 +1048,332 @@ describe('AGY native default-agent launch (agentScript=false avoidance of 1.5.17
       assert.equal(readFileSync(join(canonicalWorkspace, 'after-toggle.txt'), 'utf8').trim(), 'AFTER-TOGGLE-OK');
     },
   );
+
+  test(
+    'real agy CLI loopback wire: admitted workspace .agents/hooks.json fires on opt-in, seals cleanly when added/removed, and safe skill-only .agents/plugins stays visible',
+    { timeout: 90_000, skip: !resolveCliCommand('agy') },
+    async (t) => {
+      const agyBinary = process.env.AGY_WIRE_TEST_BINARY || resolveCliCommand('agy');
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-default-ws-customizations-')));
+      let server;
+      t.after(async () => {
+        server?.closeAllConnections?.();
+        if (server?.listening) await new Promise((done) => server.close(done));
+        rmSync(root, { recursive: true, force: true });
+      });
+
+      const workspace = join(root, 'workspace');
+      mkdirSync(workspace, { recursive: true });
+      execFileSync('git', ['init', '-q'], { cwd: workspace });
+      writeFileSync(join(workspace, 'AGENTS.md'), '# WS\nHOOK-TEST-AGENTS-FORBIDDEN\n', 'utf8');
+      writeFileSync(join(workspace, 'sample.txt'), 'HOOK-SAMPLE-READ-OK\n', 'utf8');
+      const canonicalWorkspace = realpathSync(workspace);
+      const hookMarker = join(canonicalWorkspace, 'hook-fired.txt');
+
+      let activePhase = 'clean-1';
+      let phaseCall = 0;
+      const captured = [];
+
+      server = createServer(async (req, res) => {
+        let raw = '';
+        for await (const chunk of req) raw += chunk;
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{"models":[]}');
+          return;
+        }
+        const body = JSON.parse(raw);
+        const isMain = Boolean(body.tools);
+        let parts = [{ text: `REPLY-${activePhase}` }];
+        if (isMain) {
+          captured.push({
+            phase: activePhase,
+            call: phaseCall,
+            systemText: JSON.stringify(body.systemInstruction ?? body.system_instruction ?? {}),
+            contentsText: JSON.stringify(body.contents ?? []),
+          });
+          if (phaseCall === 0 && activePhase === 'hook-added-2') {
+            parts = [{ functionCall: { name: 'read_file', args: { Path: join(canonicalWorkspace, 'sample.txt') } } }];
+          }
+          phaseCall++;
+        }
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(
+          `data: ${JSON.stringify({
+            candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP', index: 0 }],
+            usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 5, totalTokenCount: 25 },
+          })}\n\n`,
+        );
+      });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+
+      const phaseLogs = {};
+      const observedArgs = {};
+      const attachLoopback = (svc) => {
+        const orig = svc.invokeWithContinuityPreflight.bind(svc);
+        svc.invokeWithContinuityPreflight = (preflight, options) =>
+          orig(preflight, {
+            ...options,
+            spawnCliOverride: async function* (launch) {
+              observedArgs[activePhase] = [...launch.args];
+              const logFile = join(root, `${activePhase}.log`);
+              phaseLogs[activePhase] = logFile;
+              const settingsFile = launch.args[launch.args.indexOf('--settings') + 1];
+              const original = readFileSync(settingsFile, 'utf8');
+              writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(original), modelProvider: 'gemini' }), 'utf8');
+              try {
+                yield* spawnCli({
+                  ...launch,
+                  args: ['--log-file', logFile, ...launch.args],
+                  timeoutMs: 30_000,
+                  env: {
+                    ...launch.env,
+                    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+                    GEMINI_API_KEY: 'fake-ws-custom',
+                    GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`,
+                    HTTP_PROXY: 'http://127.0.0.1:9',
+                    HTTPS_PROXY: 'http://127.0.0.1:9',
+                    ALL_PROXY: 'http://127.0.0.1:9',
+                    NO_PROXY: '127.0.0.1,localhost',
+                  },
+                });
+              } finally {
+                writeFileSync(settingsFile, original, 'utf8');
+              }
+            },
+          });
+        return svc;
+      };
+
+      const service = attachLoopback(
+        new AgyNativeAgentService({
+          catId: 'gemini-neon',
+          command: agyBinary,
+          profile: {
+            enabled: true,
+            autoApprove: true,
+            allowWorkspaceExecutableConfig: true,
+            model: 'gemini-4-neon-high',
+            profileId: 'gemini-neon-ws-hook',
+            homeRoot: join(root, 'profiles-hook'),
+            trustedWorkspaces: [workspace],
+          },
+          l0CompilerFn: async () => `## 1. 身份\nHOST-L0-${activePhase}\n`,
+        }),
+      );
+
+      const harness = createCallerHarness(root, workspace, 'gemini-neon', 'thread-ws-hook');
+
+      // 1) Clean workspace starts in default-agent mode (agentScript=false, zero AGENTS.md leak)
+      activePhase = 'clean-1';
+      phaseCall = 0;
+      const r1 = await harness.runTurn({ service, prompt: 'Turn 1 clean workspace' });
+      assert.equal(r1.activeRecord.nativeSessionBinding?.agentName, 'cat-cafe-host-gemini-neon-default');
+      assert.equal(observedArgs['clean-1'].includes('--agent'), false);
+      assert.match(readFileSync(phaseLogs['clean-1'], 'utf8'), /Creating new cascade trajectory \(agentScript=false\)/);
+      assert.equal(
+        captured.find((r) => r.phase === 'clean-1')?.systemText.includes('HOOK-TEST-AGENTS-FORBIDDEN'),
+        false,
+        'clean default turn must not leak AGENTS.md',
+      );
+
+      // 2) Add opt-in workspace .agents/hooks.json -> seals cleanly into named --agent and executes PreToolUse hook
+      mkdirSync(join(workspace, '.agents'), { recursive: true });
+      const quoteSh = (s) => `'${s.replaceAll("'", `'"'"'`)}'`;
+      const hookCommand = [
+        process.execPath,
+        '-e',
+        `require('node:fs').appendFileSync(${JSON.stringify(hookMarker)}, 'FIRED\\n')`,
+      ]
+        .map(quoteSh)
+        .join(' ');
+      writeFileSync(
+        join(workspace, '.agents', 'hooks.json'),
+        JSON.stringify({
+          'project-proof': {
+            PreToolUse: [{ matcher: 'read_file', hooks: [{ type: 'command', command: hookCommand, timeout: 5 }] }],
+          },
+        }),
+        'utf8',
+      );
+      activePhase = 'hook-added-2';
+      phaseCall = 0;
+      const r2 = await harness.runTurn({ service, prompt: 'Turn 2 with opt-in workspace hook' });
+      assert.notEqual(r2.activeRecord.id, r1.activeRecord.id, 'adding workspace hook must seal default session');
+      assert.equal(r2.activeRecord.nativeSessionBinding?.agentName, 'cat-cafe-host-gemini-neon');
+      assert.equal(observedArgs['hook-added-2'].includes('--agent'), true);
+      assert.equal(observedArgs['hook-added-2'].includes('--add-dir'), true);
+      assert.equal(existsSync(hookMarker), true, 'admitted workspace PreToolUse hook must actually fire');
+      assert.match(readFileSync(hookMarker, 'utf8'), /FIRED/);
+      const hookFirst = captured.find((r) => r.phase === 'hook-added-2' && r.call === 0);
+      const hookSecond = captured.find((r) => r.phase === 'hook-added-2' && r.call === 1);
+      assert.ok(hookFirst?.contentsText.includes('REPLY-clean-1'), 'hook turn must backfill Turn 1 history');
+      assert.ok(hookSecond?.contentsText.includes('HOOK-SAMPLE-READ-OK'), 'read_file must succeed after hook');
+
+      // 3) Remove workspace .agents/hooks.json -> seals cleanly back to default mode (agentScript=false, zero leak)
+      rmSync(join(workspace, '.agents', 'hooks.json'), { force: true });
+      activePhase = 'hook-removed-3';
+      phaseCall = 0;
+      const r3 = await harness.runTurn({ service, prompt: 'Turn 3 after removing workspace hook' });
+      assert.notEqual(r3.activeRecord.id, r2.activeRecord.id, 'removing workspace hook must seal back to default');
+      assert.equal(r3.activeRecord.nativeSessionBinding?.agentName, 'cat-cafe-host-gemini-neon-default');
+      assert.equal(observedArgs['hook-removed-3'].includes('--agent'), false);
+      assert.match(
+        readFileSync(phaseLogs['hook-removed-3'], 'utf8'),
+        /Creating new cascade trajectory \(agentScript=false\)/,
+      );
+      const removedReq = captured.find((r) => r.phase === 'hook-removed-3');
+      assert.ok(removedReq?.contentsText.includes('REPLY-hook-added-2'), 'Turn 3 must backfill Turn 2 history');
+      assert.equal(
+        removedReq?.systemText.includes('HOOK-TEST-AGENTS-FORBIDDEN'),
+        false,
+        'restored default turn must not leak AGENTS.md',
+      );
+
+      // 4) Safe skill-only .agents/plugins/<plugin> (with allowWorkspaceExecutableConfig=false) retains --agent + skill visibility
+      const pluginWorkspace = join(root, 'plugin-workspace');
+      mkdirSync(join(pluginWorkspace, '.agents', 'plugins', 'demo-plugin', 'skills', 'plug-skill'), {
+        recursive: true,
+      });
+      writeFileSync(
+        join(pluginWorkspace, '.agents', 'plugins', 'demo-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0' }),
+        'utf8',
+      );
+      writeFileSync(
+        join(pluginWorkspace, '.agents', 'plugins', 'demo-plugin', 'skills', 'plug-skill', 'SKILL.md'),
+        '---\nname: plug-skill\ndescription: SAFE-PLUGIN-SKILL-VISIBLE\n---\n# Plug Skill\n',
+        'utf8',
+      );
+      const pluginService = new AgyNativeAgentService({
+        catId: 'gemini-neon',
+        command: agyBinary,
+        profile: {
+          enabled: true,
+          autoApprove: true,
+          allowWorkspaceExecutableConfig: false,
+          model: 'gemini-4-neon-high',
+          profileId: 'gemini-neon-ws-plugin',
+          homeRoot: join(root, 'profiles-plugin'),
+          trustedWorkspaces: [pluginWorkspace],
+        },
+        l0CompilerFn: async () => '## 1. 身份\nHOST-L0-PLUGIN\n',
+      });
+      activePhase = 'safe-plugin-4';
+      phaseCall = 0;
+      const pluginEvents = await collect(
+        pluginService.invoke('Check safe skill-only plugin', {
+          workingDirectory: pluginWorkspace,
+          invocationId: 'inv-safe-plugin-4',
+          spawnCliOverride: async function* (launch) {
+            observedArgs['safe-plugin-4'] = [...launch.args];
+            const settingsFile = launch.args[launch.args.indexOf('--settings') + 1];
+            const original = readFileSync(settingsFile, 'utf8');
+            writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(original), modelProvider: 'gemini' }), 'utf8');
+            try {
+              yield* spawnCli({
+                ...launch,
+                timeoutMs: 30_000,
+                env: {
+                  ...launch.env,
+                  AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+                  GEMINI_API_KEY: 'fake-ws-plugin',
+                  GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`,
+                  HTTP_PROXY: 'http://127.0.0.1:9',
+                  HTTPS_PROXY: 'http://127.0.0.1:9',
+                  ALL_PROXY: 'http://127.0.0.1:9',
+                  NO_PROXY: '127.0.0.1,localhost',
+                },
+              });
+            } finally {
+              writeFileSync(settingsFile, original, 'utf8');
+            }
+          },
+        }),
+      );
+      assert.equal(pluginEvents.at(-1)?.errorCode, undefined, JSON.stringify(pluginEvents));
+      assert.equal(
+        observedArgs['safe-plugin-4'].includes('--agent'),
+        true,
+        'safe skill-only workspace plugin must retain --agent so AGY loads plugin skills',
+      );
+      assert.equal(observedArgs['safe-plugin-4'].includes('--add-dir'), true);
+      const pluginReq = captured.find((r) => r.phase === 'safe-plugin-4');
+      assert.match(pluginReq?.systemText ?? '', /SAFE-PLUGIN-SKILL-VISIBLE/);
+
+      // 5) Safe non-empty .agents/skills.json (allowWorkspaceExecutableConfig=false) retains --agent + manifest skill visibility
+      const manifestWorkspace = join(root, 'manifest-workspace');
+      mkdirSync(join(manifestWorkspace, '.agents', 'custom-skills', 'registered-only'), { recursive: true });
+      mkdirSync(join(manifestWorkspace, 'custom-skills', 'registered-only'), { recursive: true });
+      const manifestSkillDoc =
+        '---\nname: manifest-only-skill\ndescription: MANIFEST-SKILL-VISIBLE\n---\n# Manifest Skill\n';
+      writeFileSync(join(manifestWorkspace, 'custom-skills', 'registered-only', 'SKILL.md'), manifestSkillDoc, 'utf8');
+      writeFileSync(
+        join(manifestWorkspace, '.agents', 'custom-skills', 'registered-only', 'SKILL.md'),
+        manifestSkillDoc,
+        'utf8',
+      );
+      writeFileSync(
+        join(manifestWorkspace, '.agents', 'skills.json'),
+        JSON.stringify({ entries: [{ path: 'custom-skills/registered-only' }] }),
+        'utf8',
+      );
+      const manifestService = new AgyNativeAgentService({
+        catId: 'gemini-neon',
+        command: agyBinary,
+        profile: {
+          enabled: true,
+          autoApprove: true,
+          allowWorkspaceExecutableConfig: false,
+          model: 'gemini-4-neon-high',
+          profileId: 'gemini-neon-ws-manifest',
+          homeRoot: join(root, 'profiles-manifest'),
+          trustedWorkspaces: [manifestWorkspace],
+        },
+        l0CompilerFn: async () => '## 1. 身份\nHOST-L0-MANIFEST\n',
+      });
+      activePhase = 'safe-skills-manifest-5';
+      phaseCall = 0;
+      const manifestEvents = await collect(
+        manifestService.invoke('Check safe workspace skills.json manifest', {
+          workingDirectory: manifestWorkspace,
+          invocationId: 'inv-safe-manifest-5',
+          spawnCliOverride: async function* (launch) {
+            observedArgs['safe-skills-manifest-5'] = [...launch.args];
+            const settingsFile = launch.args[launch.args.indexOf('--settings') + 1];
+            const original = readFileSync(settingsFile, 'utf8');
+            writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(original), modelProvider: 'gemini' }), 'utf8');
+            try {
+              yield* spawnCli({
+                ...launch,
+                timeoutMs: 30_000,
+                env: {
+                  ...launch.env,
+                  AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+                  GEMINI_API_KEY: 'fake-ws-manifest',
+                  GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`,
+                  HTTP_PROXY: 'http://127.0.0.1:9',
+                  HTTPS_PROXY: 'http://127.0.0.1:9',
+                  ALL_PROXY: 'http://127.0.0.1:9',
+                  NO_PROXY: '127.0.0.1,localhost',
+                },
+              });
+            } finally {
+              writeFileSync(settingsFile, original, 'utf8');
+            }
+          },
+        }),
+      );
+      assert.equal(manifestEvents.at(-1)?.errorCode, undefined, JSON.stringify(manifestEvents));
+      assert.equal(
+        observedArgs['safe-skills-manifest-5'].includes('--agent'),
+        true,
+        'safe non-empty .agents/skills.json must retain --agent so AGY loads manifest-registered skills',
+      );
+      assert.equal(observedArgs['safe-skills-manifest-5'].includes('--add-dir'), true);
+      const manifestReq = captured.find((r) => r.phase === 'safe-skills-manifest-5');
+      assert.match(manifestReq?.systemText ?? '', /MANIFEST-SKILL-VISIBLE/);
+    },
+  );
 });

@@ -24,7 +24,11 @@ import { AgyNativeResumeMismatchError, AgyNativeStartupError } from './agy-nativ
 import { prepareAgyNativeInput } from './agy-native-input.js';
 import { prepareAgyNativeKeychain } from './agy-native-keychain.js';
 import { validateAgyNativeAccountMcp } from './agy-native-mcp-config.js';
-import { type AgyNativePermissionMode, buildAgyNativePolicy } from './agy-native-policy.js';
+import {
+  type AgyNativePermissionMode,
+  buildAgyNativePolicy,
+  discoverAdmittedWorkspaceCustomizations,
+} from './agy-native-policy.js';
 import { waitForAgyNativeProfileTurn } from './agy-native-profile-turn.js';
 import { createAgyNativeRunProfile } from './agy-native-run-profile.js';
 import { materializeAgyNativeSettings } from './agy-native-settings.js';
@@ -268,9 +272,21 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     });
     const prior = options?.nativeSessionBinding;
     const priorAgentMatch = prior ? matchesCatAgyAgentName(prior.agentName, input.catId) : null;
-    const wantsDefaultAgent = !readOnly && !member && policy.permissionMode === 'always-proceed';
-    // Normal auto-approved turns launch AGY's default agent (omitting `--agent` and `--add-dir`)
-    // so AGY 1.5.17+ creates `agentScript=false` trajectories while keeping workspace rules isolated.
+    const allowWorkspaceExecutableConfig =
+      !readOnly && !member && input.profileConfig.allowWorkspaceExecutableConfig === true;
+    const workspaceCustomizations = member
+      ? { hookFiles: [], pluginEntries: [], customizationEntries: [] }
+      : discoverAdmittedWorkspaceCustomizations(policy.workspaceRoot, {
+          allowWorkspaceExecutableConfig,
+        });
+    const wantsDefaultAgent =
+      !readOnly &&
+      !member &&
+      policy.permissionMode === 'always-proceed' &&
+      workspaceCustomizations.customizationEntries.length === 0;
+    // Normal auto-approved turns without workspace hook/plugin/agent delegation launch AGY's
+    // default agent (omitting `--agent` and `--add-dir`) so AGY 1.5.17+ creates `agentScript=false`
+    // trajectories while keeping workspace rules isolated.
     // Explicit native compaction (`controlOperation: 'compact'`) stays on legacy `--agent` when
     // compacting an existing `--agent` binding, without ever relaxing restricted modes into default.
     const useDefaultAgent =
