@@ -17,7 +17,7 @@ import { resolveApiUrl } from './api-origin';
 import { observeApiSessionOwner } from './api-session-identity';
 import { waitForPromiseWithSignal } from './bounded-fetch';
 import { configureConnectionDiagnostics, scheduleConnectionDiagnosticDelivery } from './connection-diagnostics';
-import { diagnosticFetch, recordConnectionNotice } from './connection-request-trace';
+import { diagnosticFetch, isLocalConnectionTimeout, recordConnectionNotice } from './connection-request-trace';
 import { observeDeploymentRevisionHeader } from './deployment-revision';
 import { tagSaveRequest, traceSaveTransport } from './member-save-trace';
 
@@ -43,7 +43,7 @@ export function reportApiConnectionFailure(error: unknown): boolean {
   if (!(error instanceof Error) || (error.name !== 'TypeError' && error.name !== 'TimeoutError')) return false;
   if (reportedConnectionErrors.has(error)) return true;
   reportedConnectionErrors.add(error);
-  const shown = connectionFailureToastId === null;
+  const shown = !isLocalConnectionTimeout(error) && connectionFailureToastId === null;
   if (shown) {
     const t = connectionCopy();
     connectionFailureToastId = useToastStore.getState().addToast({

@@ -199,6 +199,9 @@ function bindPluginSpaces() {
   A.pluginsReadRetry = function () {
     return retryPlugins();
   };
+  VM.pluginEntriesLoad = function () {
+    return chatPort.exportMids === undefined ? load : '';
+  };
   async function readPlugins(startupAttempt) {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
     let changed;
