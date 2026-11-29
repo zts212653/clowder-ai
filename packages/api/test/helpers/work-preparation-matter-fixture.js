@@ -9,6 +9,18 @@ import { WorkPreparationService } from '../../dist/domains/memory/cue/preparatio
 import { MatterMemoryService } from '../../dist/domains/memory/matters/MatterMemoryService.js';
 import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { registerCallbackMemoryCueRoutes } from '../../dist/routes/callback-memory-cue-routes.js';
+import { createMatterCueReadProvider } from '../../dist/routes/memory-matter-provider.js';
+
+export function fixtureMatterDrill(matters, pluginCalls = [], state = {}) {
+  return createMatterCueReadProvider({
+    async attempt({ operation, input }, caller) {
+      pluginCalls.push({ operation, caller });
+      if (state.pluginDisabled) return { status: 'failed', effect: 'unknown' };
+      const value = await matters.readReceipt(caller.userId, caller.catId, input, caller.memoryPublicReply);
+      return { status: 'returned', value };
+    },
+  }).readMatterDrill;
+}
 
 export async function matterPreparationFixture(t) {
   const db = new Database(':memory:');
@@ -79,7 +91,13 @@ export async function matterPreparationFixture(t) {
     findPresentedCoordinate: (...args) => episodes.findPresentedCoordinate(...args),
     findPreparedCoordinate: (...args) => opportunities.findPreparedCoordinate(...args),
   });
-  const owners = new OwnerPreparationSources({ matters, taste: { resolveExplicit: async () => null } });
+  const pluginCalls = [];
+  const readMatterDrill = fixtureMatterDrill(matters, pluginCalls, state);
+  const owners = new OwnerPreparationSources({
+    matters,
+    readMatterDrill,
+    taste: { resolveExplicit: async () => null },
+  });
   const service = new WorkPreparationService({
     episodes,
     store: opportunities,
@@ -145,6 +163,8 @@ export async function matterPreparationFixture(t) {
     state,
     opportunities,
     episodes,
+    pluginCalls,
+    readMatterDrill,
     app,
     service,
     prepare,

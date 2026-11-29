@@ -6,6 +6,7 @@ import {
   matterOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/matter';
 import type { z } from 'zod';
+import type { ReadMatterDrill } from '../domains/memory/cue/MemoryCueSourceReader.js';
 import { MatterMemoryError } from '../domains/memory/matters/matter-source.js';
 import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import {
@@ -23,6 +24,32 @@ export async function readMatterOpeningPrompt(provider: MemoryPluginHost, caller
 }
 
 export function createMatterCueReadProvider(provider: MemoryPluginHost) {
+  async function attemptReceipt(
+    scope: Pick<PluginCallContext, 'userId' | 'catId' | 'threadId' | 'invocationId'>,
+    details: MatterReadDetails,
+  ) {
+    // The caller has already matched this historical receipt to the owner,
+    // invocation, and consumer. Keep the consumer's public source visibility.
+    const outcome = await provider.attempt(
+      { operation: 'matter.read_receipt', input: details },
+      { ...scope, memoryPublicReply: true, assertCurrent: async () => {} },
+    );
+    if (outcome.status === 'failed') return undefined;
+    const receipt = matterOutputSchemas['matter.read_receipt'].safeParse(outcome.value);
+    return receipt.success ? receipt.data : undefined;
+  }
+  const readMatterDrill: ReadMatterDrill = async (scope, catId, details) => {
+    const { ownerUserId: userId, threadId, invocationId } = scope;
+    const read = await attemptReceipt({ userId, catId, threadId, invocationId }, details);
+    // A temporary provider failure cannot invalidate an existing source.
+    if (!read) throw new MemoryProviderCallError('unknown');
+    return read.status === 'current'
+      ? { status: 'ok', payload: read.page }
+      : {
+          status: 'not_available',
+          invalidationReason: read.status === 'changed' ? 'source_corrected' : 'scope_revoked',
+        };
+  };
   return {
     projectMatter: (userId: string, matterId: string) =>
       callMemoryOwner(
@@ -31,20 +58,9 @@ export function createMatterCueReadProvider(provider: MemoryPluginHost) {
         matterOutputSchemas['matter.project'],
         userId,
       ),
-    async readMatterReceipt(
-      scope: Pick<PluginCallContext, 'userId' | 'catId' | 'threadId' | 'invocationId'>,
-      details: MatterReadDetails,
-    ) {
-      // The caller has already matched this historical receipt to the owner,
-      // invocation, and consumer. Keep the consumer's public source visibility.
-      const outcome = await provider.attempt(
-        { operation: 'matter.read_receipt', input: details },
-        { ...scope, memoryPublicReply: true, assertCurrent: async () => {} },
-      );
-      if (outcome.status === 'failed') return { status: 'not_available' as const };
-      const receipt = matterOutputSchemas['matter.read_receipt'].safeParse(outcome.value);
-      return receipt.success ? receipt.data : { status: 'not_available' as const };
-    },
+    readMatterReceipt: async (...args: Parameters<typeof attemptReceipt>) =>
+      (await attemptReceipt(...args)) ?? { status: 'not_available' as const },
+    readMatterDrill,
   };
 }
 

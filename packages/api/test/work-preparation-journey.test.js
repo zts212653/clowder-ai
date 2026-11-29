@@ -30,6 +30,8 @@ import { SqliteEvidenceStore } from '../dist/domains/memory/SqliteEvidenceStore.
 import { FileTasteRepository } from '../dist/domains/taste/services/TasteRepository.js';
 import { callbacksRoutes } from '../dist/routes/callbacks.js';
 
+import { fixtureMatterDrill } from './helpers/work-preparation-matter-fixture.js';
+
 const isolated = process.env.CAT_CAFE_REDIS_TEST_ISOLATED === '1';
 const parseTool = (result) => {
   assert.equal(result.isError, undefined, result.content?.[0]?.text);
@@ -136,6 +138,7 @@ test(
         sources: new OwnerPreparationSources({
           messages: search,
           matters,
+          readMatterDrill: fixtureMatterDrill(matters),
           taste: new CanonicalTasteMemoryCueSource(new FileTasteRepository(directory), 'owner'),
         }),
       });
