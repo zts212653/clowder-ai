@@ -390,6 +390,12 @@ describe('next.config rewrites', () => {
     assert.equal(packageJson.devDependencies?.['@ducanh2912/next-pwa'], undefined);
   });
 
+  it('leaves service worker registration to the app', () => {
+    const pwaOptions = loadConfigWithPwaCapture();
+    assert.notEqual(pwaOptions?.disable, true, 'the production build must still generate the worker');
+    assert.equal(pwaOptions?.register, false, 'Workbox must not also register the worker automatically');
+  });
+
   it('does not hard reload the PWA when network connectivity returns', () => {
     const pwaOptions = loadConfigWithPwaCapture();
 

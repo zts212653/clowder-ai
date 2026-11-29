@@ -167,6 +167,8 @@ const runtimeCaching = [
 module.exports = withPWA({
   dest: 'public',
   disable: pwaDisabled,
+  // The app registers the generated worker and owns the optional registration failure.
+  register: false,
   reloadOnOnline: false,
   // The document shell carries build-specific chunk references. Resolve it
   // NetworkFirst so an online navigation cannot be trapped on an older build,

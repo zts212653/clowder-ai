@@ -1,5 +1,6 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
 import type { Metadata, Viewport } from 'next';
+import Script from 'next/script';
 import { META_THEME_COLOR } from '@/lib/color-defaults';
 import { buildPwaRetirementScript } from '@/lib/pwa-retirement-script';
 import { runtimeApiOriginFromPort } from '@/lib/runtime-api-origin';
@@ -50,6 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       data-cat-cafe-api-origin={runtimeApiOriginFromPort(process.env.API_SERVER_PORT)}
     >
       <body>
+        {pwaEnabled ? <Script id="cat-cafe-pwa-register" src="/pwa-register.js" strategy="lazyOnload" /> : null}
         {pwaRetirementScript ? (
           <script
             id="cat-cafe-pwa-retirement"
