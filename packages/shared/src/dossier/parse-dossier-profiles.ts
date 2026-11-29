@@ -34,7 +34,6 @@ export interface DossierProfile {
   entityId: string;
   identity?: {
     pronouns?: string;
-    l0PronounReminder?: boolean;
   };
   oneLiner?: string;
   l0RosterSummary?: string;
@@ -139,13 +138,7 @@ function parseYamlBlock(content: string): DossierProfile | null {
 
 function parseIdentity(content: string): DossierProfile['identity'] {
   const pronouns = extractStringField(content, 'pronouns');
-  const l0PronounReminder = extractBooleanField(content, 'l0PronounReminder');
-  if (!pronouns && l0PronounReminder === undefined) return undefined;
-
-  return {
-    ...(pronouns ? { pronouns } : {}),
-    ...(l0PronounReminder !== undefined ? { l0PronounReminder } : {}),
-  };
+  return pronouns ? { pronouns } : undefined;
 }
 
 function parseEngagementPolicy(content: string): DossierEngagementPolicy | undefined {
@@ -200,14 +193,6 @@ function extractStringField(content: string, field: string): string | undefined 
   const pattern = new RegExp(`^\\s*${field}:\\s*"([^"]*)"\\s*(?:#.*)?$`, 'm');
   const match = content.match(pattern);
   return match?.[1];
-}
-
-/** Extract an unquoted boolean field with an optional trailing YAML comment. */
-function extractBooleanField(content: string, field: string): boolean | undefined {
-  const pattern = new RegExp(`^\\s*${field}:\\s*(true|false)\\s*(?:#.*)?$`, 'm');
-  const match = content.match(pattern);
-  if (!match) return undefined;
-  return match[1] === 'true';
 }
 
 /** Extract an indented object body without leaking identically named fields from sibling sections. */

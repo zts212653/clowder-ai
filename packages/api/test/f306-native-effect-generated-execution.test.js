@@ -7,7 +7,10 @@ import { test } from 'node:test';
 import { gateBackgroundDecision } from '../../../scripts/gate-background-decision.mjs';
 import { assessSideEffect } from '../../../scripts/lib/self-host-guard.mjs';
 import { executedInvocations } from '../../../scripts/lib/shell-invocation.mjs';
-import { decideNativeHookPayload } from '../../../scripts/native-effect-target-guard.mjs';
+import {
+  assertNativeHookFixtureResult,
+  decideNativeHookFixture as decideNativeHookPayload,
+} from './helpers/native-effect-fixture.js';
 import { assertGuardedOrUnproved } from './helpers/native-effect-policy-assertions.js';
 import { nativeHookPrograms } from './helpers/native-hook-programs.js';
 
@@ -247,8 +250,7 @@ test('actual provider hook entries preserve ordinary generated operands in main'
         timeout: 10_000,
         env: { PATH: process.env.PATH, HOME: home },
       });
-      assert.equal(actual.status, 0, actual.stderr);
-      assert.notEqual(JSON.parse(actual.stdout || '{}').hookSpecificOutput?.permissionDecision, 'deny', command);
+      assertNativeHookFixtureResult(actual, payload(command, realMain, tool));
     }
 });
 

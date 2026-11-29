@@ -4,6 +4,7 @@ related_features: [F087, F022]
 topics: [rich-blocks, interactive, frontend, ux]
 doc_kind: spec
 created: 2026-03-11
+tips_exempt: "2026-11-20: daily doc guard records PR #7016 (intake clowder-ai#1954 durable async interactive block state persistence and atomic store reconciliation); this bugfix preserves existing interactive rich block user flows with no new Hub surface or discovery action."
 ---
 
 # F096: Interactive Rich Blocks — 可交互富文本组件
@@ -171,6 +172,7 @@ interface InteractiveOption {
 | B3 | customInput 在中文输入法下回车误提交，且文本可能丢失 | 缺少 IME `isComposing` 守卫 + 父子组件同 tick 闭包读取旧值 | 补 `isComposing` 守卫；提交链改为 ref/实时同步，保证拿到最新文本 | 文本输入场景必须单独检查 IME 和 React 闭包，不能只测英文键盘路径 |
 | B4 | `create_rich_block` 实时富块挂错气泡，callback 消息会粘连到旧 bubble | rich_block 无 `messageId` 时前端错误回退到 stream bubble；done 后 stale `invocationId` 未清理 | `useAgentMessages` 优先关联最近 callback 消息；done 时清空 stale `invocationId` | 富块渲染和消息气泡边界是同一条实时链路，必须一起测 |
 | B5 | 分组提交早期版本对 `customInput`、badge 计数、card-grid 确认链路处理不完整 | group 模式下 customText 通道、badge state 和 card-grid 两步确认最初没一起设计完 | 补全 `InteractiveBlockGroup` customTexts 通道、实时同步/清空逻辑、badge 归零、card-grid 确认步骤 | 多 block 表单不是“单块逻辑乘 N”，必须以整组交互链路做 review 和测试 |
+| B6 | Codex 异步提问在答案已被接受后，切换会话、刷新页面、历史回放或终态响应会覆盖卡片已答状态（PR [#7016](https://github.com/zts212653/clowder-ai/pull/7016)，merge `a826310dbb`，回流 [clowder-ai#1954](https://github.com/zts212653/clowder-ai/pull/1954) `0b338573a6`） | 流式 interactive block 未在可操作广播前落盘，且单块状态保存与流式/终态 `extra` 写入存在并发覆盖，前端未等发送确认即更新状态 | 服务端在可操作广播前通过 `persistStreamedInteractiveBlock` 落盘，并将 `PATCH /api/messages/:id/block-state` 改为原子 `MessageStore.setInteractiveBlockState`（CAS 竞争时重读重算最多 4 轮，竞争耗尽抛 503、目标失效返回 null 映射 409）；前端由 `dispatchInteractiveSend` 等待发送确认后再调用 `patchBlockState` 持久化（遇瞬时 5xx/网络失败最多尝试 3 次，即首次＋2 次重试，4xx 不重试且不重发已接受答案） | 交互卡片的已答状态必须以服务端原子存储为真相源，发送确认与状态保存需解耦重试边界 |
 
 ### 覆盖检查
 - [x] 每个需求点都能映射到至少一个 AC

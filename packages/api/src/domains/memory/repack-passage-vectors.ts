@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import { notePassageVectorWrite } from './passage-vector-write-epoch.js';
 import {
   type VectorGenerationId,
   type VectorGenerationTables,
@@ -128,6 +129,7 @@ function replaceVectorProjection(
   const copied = (db.prepare(`SELECT count(*) AS n FROM ${tables.passages}_rowids`).get() as { n: number }).n;
   if (copied !== vectors) throw new Error('Vector repack count mismatch');
   db.exec('DROP TABLE temp.passage_vector_repack');
+  notePassageVectorWrite(db);
 }
 
 /** A maintenance child opens the existing file; no migration or lifecycle writer. */

@@ -90,6 +90,11 @@ export class RedisSuggestionStore implements ISuggestionStore {
     return { kind: 'created' };
   }
 
+  async getForMessage(messageId: string): Promise<SuggestionRecord | null> {
+    const id = await this.redis.get(SuggestionKeys.message(messageId));
+    return id ? this.get(id) : null;
+  }
+
   async get(id: string): Promise<SuggestionRecord | null> {
     return parseRecord(await this.redis.get(SuggestionKeys.record(id)));
   }

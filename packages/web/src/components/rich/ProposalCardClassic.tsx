@@ -19,6 +19,7 @@ import type { ProposalCardState } from './useProposalCardState';
 export function ProposalCardClassic({ block, state }: { block: RichCardBlock; state: ProposalCardState }) {
   const {
     status,
+    taskRoles,
     resultThreadId,
     editing,
     setEditing,
@@ -62,10 +63,21 @@ export function ProposalCardClassic({ block, state }: { block: RichCardBlock; st
             <span className="text-cafe-muted">父 Thread:</span>{' '}
             <span className="font-mono break-all">{edits.parentThreadId}</span>
           </div>
-          <div>
-            <span className="text-cafe-muted">建议成员:</span>{' '}
-            <span className="font-mono break-all">{edits.preferredCats || '（未指定）'}</span>
-          </div>
+          {taskRoles ? (
+            <div>
+              <span className="text-cafe-muted">实施者:</span>{' '}
+              <span className="font-mono break-all">{taskRoles.implementer}</span>
+              <div>
+                <span className="text-cafe-muted">可独审:</span>{' '}
+                <span className="font-mono break-all">{taskRoles.reviewers.join(', ') || '未指定独审猫'}</span>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <span className="text-cafe-muted">建议成员:</span>{' '}
+              <span className="font-mono break-all">{edits.preferredCats || '（未指定）'}</span>
+            </div>
+          )}
           <div className="sm:col-span-2">
             <span className="text-cafe-muted">协作方式:</span> <span>{declaredWorkMode}</span>
           </div>

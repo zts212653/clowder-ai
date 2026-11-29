@@ -14,7 +14,7 @@ export function AgyAccountModal({
 }: {
   account?: ProfileItem;
   onClose: () => void;
-  onSaved: (profile: ProfileItem) => void;
+  onSaved: (profile: ProfileItem, options?: { loginRefreshed?: boolean }) => void;
 }) {
   const en = useShellLanguage() === 'en';
   const dialog = useRef<HTMLDialogElement>(null);
@@ -53,7 +53,7 @@ export function AgyAccountModal({
       const next = result.providers.find((item) => item.id === saved.id);
       if (!next) throw new Error('missing_account');
       setSaved(next);
-      onSaved(next);
+      onSaved(next, { loginRefreshed: true });
     } catch {
       setError(en ? 'Could not read login status.' : '登录状态读不到，请重试。');
     } finally {

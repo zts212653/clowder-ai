@@ -1,3 +1,4 @@
+import { DismissibleDetails } from '@/components/DismissibleDetails';
 import { ReviewToolbarIcon } from './ReviewToolbarIcon';
 import { MARKUP_COLORS, MARKUP_STROKE_WIDTHS, type ReviewMarkupTool } from './review-markup-draft';
 import styles from './review-toolbar.module.css';
@@ -19,7 +20,7 @@ export function ReviewShapeMenu({
 }) {
   const selected = tool === 'ellipse' || tool === 'arrow' ? tool : 'rectangle';
   return (
-    <details className={styles.toolMenu}>
+    <DismissibleDetails className={styles.toolMenu}>
       <summary
         className={styles.iconButton}
         aria-label="形状"
@@ -52,7 +53,7 @@ export function ReviewShapeMenu({
           </button>
         ))}
       </div>
-    </details>
+    </DismissibleDetails>
   );
 }
 
@@ -70,7 +71,7 @@ export function ReviewColorMenu({
   disabled: boolean;
 }) {
   return (
-    <details className={styles.toolMenu}>
+    <DismissibleDetails className={styles.toolMenu}>
       <summary
         className={styles.iconButton}
         aria-label="颜色与线条"
@@ -130,6 +131,6 @@ export function ReviewColorMenu({
           </div>
         </fieldset>
       </div>
-    </details>
+    </DismissibleDetails>
   );
 }

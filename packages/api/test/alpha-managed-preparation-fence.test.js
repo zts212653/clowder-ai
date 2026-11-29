@@ -15,9 +15,9 @@ import {
   alphaRecoveryJournalPath,
   durableGateRecoveryReadyPath,
 } from '../dist/domains/ball-custody/durable-managed-gate-recovery-child-contract.js';
-import { createDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner-durable-attempt.js';
-import { evaluateDurableManagedGateWorkerFence } from '../dist/infrastructure/managed-runner-durable-recovery-fence.js';
-import { selfRecoveryOutcome } from '../dist/infrastructure/managed-runner-durable-recovery-outcome.js';
+import { createDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner/managed-runner-durable-attempt.js';
+import { evaluateDurableManagedGateWorkerFence } from '../dist/infrastructure/managed-runner/managed-runner-durable-recovery-fence.js';
+import { selfRecoveryOutcome } from '../dist/infrastructure/managed-runner/managed-runner-durable-recovery-outcome.js';
 import { readUnixProcessSnapshotSync } from '../dist/utils/cli-process-ownership.js';
 
 async function preparation(t, mode) {

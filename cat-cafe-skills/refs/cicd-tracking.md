@@ -20,7 +20,7 @@ GitHub checks
 
 ## 等 CI 的注册方式
 
-先用 `tool_search` 查找已安装 GitHub 插件的 PR 跟踪工具，按其 schema 提交 `repoFullName`、`prNumber` 和唯一 `registrationId`；未知响应后重试时复用该 ID 与参数。普通跟踪省略 `when`；仅等 CI、冲突、HEAD 或 review 时，显式选择对应 predicate。等待已登记成功才进入事件驱动。
+按本轮客户端的工具列表或发现入口查找已安装 GitHub 插件的 PR 跟踪工具，按其 schema 提交 `repoFullName`、`prNumber` 和唯一 `registrationId`；未知响应后重试时复用该 ID 与参数。普通跟踪省略 `when`；仅等 CI、冲突、HEAD 或 review 时，显式选择对应 predicate。等待已登记成功才进入事件驱动。
 
 服务端在注册时读取 live CI baseline：
 

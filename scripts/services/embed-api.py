@@ -17,6 +17,7 @@ import platform
 import signal
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import List
 
@@ -68,6 +69,7 @@ embed_dim: int = 768
 model_loaded: bool = False
 _backend: str = "mlx-embeddings"
 _started_at: float = time.time()
+_encoder_instance = uuid.uuid4().hex
 _request_count: int = 0
 _last_embed_ms: float | None = None
 _admission: EmbeddingAdmissionController | None = None
@@ -130,6 +132,7 @@ def _process_max_rss_bytes() -> int:
 
 
 class EmbedRequest(BaseModel):
+    include_admission_timing: bool = False
     input: str | List[str] = Field(..., description="Text or list of texts to embed")
     representation_fingerprint: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     model: str = Field(
@@ -152,12 +155,21 @@ class EmbedResponse(BaseModel):
     data: List[dict]
     model: str
     usage: dict
+    admission: dict | None = None
     generation_id: str = 'g0'
     representation_fingerprint: str | None = None
     dim: int
 
 
 # ─── Endpoints ────────────────────────────────────────────────────
+
+
+def _host_queue_ns() -> int:
+    # libuv's process.hrtime() uses Darwin's continuous raw clock. Python
+    # time.monotonic_ns() there is uptime and excludes accumulated sleep.
+    if sys.platform == "darwin":
+        return time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+    return time.monotonic_ns()
 
 
 @app.post("/v1/embeddings")
@@ -197,11 +209,13 @@ async def create_embeddings(req: EmbedRequest, request: Request):
 
     start_ms = time.time() * 1000
     guard_phase = "pre"
+    queued_ns = _host_queue_ns() if req.include_admission_timing else None
     try:
         async with _admission.admit(
             deadline_ms=req.deadline_ms,
             is_disconnected=request.is_disconnected,
         ) as assert_still_wanted:
+            admitted_ns = _host_queue_ns() if queued_ns is not None else None
             # Not handled: if this task were cancelled while a guard or encode
             # thread is still running, the slot would be released early and
             # the thread's verdict dropped. Nothing in the deployed stack
@@ -288,6 +302,10 @@ async def create_embeddings(req: EmbedRequest, request: Request):
         )
 
     return EmbedResponse(
+        admission={
+            "queued_ms": queued_ns / 1_000_000, "admitted_ms": admitted_ns / 1_000_000,
+            "chars": memory_shape["encode_chars_total"], "instance": _encoder_instance,
+        } if queued_ns is not None and admitted_ns is not None else None,
         data=data,
         model=model_name,
         usage={
@@ -324,6 +342,8 @@ async def health():
         ),
         "model": model_name or "none",
         "backend": _backend,
+        "index_yield_admission_clock": 1,
+        "encoder_instance": _encoder_instance,
         "device": f"onnx-{_onnx_device}"
         if _use_fastembed
         else ("mlx" if not _use_fallback else (_fallback_device or "unknown")),

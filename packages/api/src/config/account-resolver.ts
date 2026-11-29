@@ -20,6 +20,7 @@ import {
   protocolForClient,
 } from '@cat-cafe/shared';
 import { readAccountSnapshot, readAccountStoreSnapshot } from './account-store-snapshot.js';
+import { claudeAccountEndpoint, claudeModelAccountError } from './claude-account-compatibility.js';
 import { claudeTokenEnvironment } from './claude-token-account.js';
 import { codexManagedStatus } from './codex-account-identity.js';
 import {
@@ -433,6 +434,12 @@ export function validateRuntimeProviderBinding(
             ...(concreteProtocol === 'google' ? { model: _defaultModel || 'binding-check' } : {}),
           }),
       );
+      if (clientId === 'anthropic') {
+        // Account templates are not expanded on every launch path; validate both destinations.
+        assertProviderCredentialDestination(profile, 'anthropic', claudeAccountEndpoint(profile, _defaultModel));
+        const modelError = claudeModelAccountError(profile, _defaultModel);
+        if (modelError) return modelError;
+      }
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }

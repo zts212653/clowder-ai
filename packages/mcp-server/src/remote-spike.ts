@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { registerExternalToolProvider } from './co-creator-presentation.js';
+import { MCP_INVOCATION_CREDENTIAL_ENV_KEYS } from './mcp-launch-contract.js';
 import { handlePluginRemoteRequest } from './plugin-remote-proxy.js';
 import { adaptModernToolHeaders, modernProtocolRpc } from './remote-modern-protocol.js';
 import {
@@ -180,25 +181,14 @@ function validateB1aEnv(): void {
         `all collab/memory tools would fail as "${deploymentDefaults.brand.displayName} callback not configured".`,
     );
   }
-  // 砚砚 R12 P2: spike-server may be spawned from an existing cat invocation and
-  // inherit CAT_CAFE_INVOCATION_ID / CAT_CAFE_CALLBACK_TOKEN. callback-tools.ts
-  // gives invocation headers precedence over agent-key auth, so the cloud
-  // connector either writes under the wrong invocation principal or its
-  // required post_message calls fail (F193 KD-1 rejects threadId in
-  // invocation-token mode). Refuse to start if either is set.
-  if (process.env.CAT_CAFE_INVOCATION_ID) {
-    errors.push(
-      'CAT_CAFE_INVOCATION_ID must be unset for B1a — inherited invocation creds ' +
-        'take precedence over agent-key auth and F193 KD-1 rejects threadId. ' +
-        'Use env -u CAT_CAFE_INVOCATION_ID in the spike startup wrapper.',
-    );
-  }
-  if (process.env.CAT_CAFE_CALLBACK_TOKEN) {
-    errors.push(
-      'CAT_CAFE_CALLBACK_TOKEN must be unset for B1a — same reason as INVOCATION_ID. ' +
-        'Use env -u CAT_CAFE_CALLBACK_TOKEN in the spike startup wrapper.',
-    );
-  }
+  // Invocation credentials (including refreshed files) override agent-key
+  // authentication in callbacks. This service has its own bound cloud identity.
+  const inheritedCredentials = MCP_INVOCATION_CREDENTIAL_ENV_KEYS.filter((key) => Boolean(process.env[key]));
+  errors.push(
+    ...inheritedCredentials.map(
+      (key) => `${key} must be unset for B1a — inherited invocation credentials can override the bound cloud identity.`,
+    ),
+  );
   // This process is dedicated to the configured cloud cat and binds that identity at startup.
   // The single-entry variant map remains the key source of truth; validating both
   // prevents a caller from selecting another principal and lets source-bound

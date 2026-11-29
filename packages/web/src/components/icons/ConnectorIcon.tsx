@@ -7,6 +7,7 @@ import {
   ConnectorImage,
   GitHubIcon,
   HoldBallIcon,
+  MoonIcon,
   RefreshCwIcon,
   ReturnArrowIcon,
   RobotIcon,
@@ -29,6 +30,7 @@ const SVG_ICON_MAP: Record<string, ComponentType<{ className?: string }>> = {
   robot: RobotIcon,
   'return-arrow': ReturnArrowIcon,
   'refresh-cw': RefreshCwIcon,
+  moon: MoonIcon,
 };
 
 /** One registry icon renderer for body, Queue and reference surfaces. */

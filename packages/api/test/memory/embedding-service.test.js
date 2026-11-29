@@ -38,6 +38,34 @@ describe('EmbeddingService (HTTP client to embed-api.py)', () => {
     await assert.rejects(() => svc.embed(['hello']), /not ready/i);
   });
 
+  it('sends no HTTP requests from an isolated worktree, including to a pinned generation endpoint', async (t) => {
+    const { EmbeddingService } = await import('../../dist/domains/memory/EmbeddingService.js');
+    const originalOffset = process.env.WORKTREE_PORT_OFFSET;
+    t.after(() => {
+      if (originalOffset === undefined) delete process.env.WORKTREE_PORT_OFFSET;
+      else process.env.WORKTREE_PORT_OFFSET = originalOffset;
+    });
+    process.env.WORKTREE_PORT_OFFSET = '-40';
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+      throw new Error('unexpected HTTP request');
+    });
+
+    for (const embedUrl of [undefined, 'http://127.0.0.1:19880']) {
+      const service = new EmbeddingService({
+        embedModel: 'test',
+        embedDim: 4,
+        embedTimeoutMs: 500,
+        maxModelMemMb: 800,
+        embedUrl,
+      });
+      await service.load();
+      assert.equal(fetch.mock.callCount(), 0);
+      service.markReady();
+      await assert.rejects(service.embed(['test']), /embedding.*disabled/i);
+      assert.equal(fetch.mock.callCount(), 0);
+    }
+  });
+
   it('embed splits inputs > 64 into batches (mirrors embed-api MAX_BATCH_SIZE)', async () => {
     const { EmbeddingService } = await import('../../dist/domains/memory/EmbeddingService.js');
     const svc = new EmbeddingService({

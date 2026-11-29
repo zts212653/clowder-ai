@@ -34,6 +34,7 @@ export interface NativeMessageReadProgress {
   outcome: 'pending' | 'fulfilled' | 'rejected';
   elapsedMs: number;
   queueMs?: number;
+  sourceRefreshedBeforeDispatch?: true;
   observationAgeMs: number;
   sqlObservations?: number;
   observedSqlMs?: number;
@@ -144,6 +145,9 @@ function cjkProgress(value: unknown): CjkReadSnapshot | undefined {
   const after = outcome === 'running' ? null : resources(v.resourcesAfter);
   const delta = outcome === 'running' ? null : resources(v.resourceDelta, true);
   return {
+    ...(v.candidateSource === 'bigram' || v.candidateSource === 'not_ready' || v.candidateSource === 'legacy'
+      ? { candidateSource: v.candidateSource }
+      : {}),
     bodyVisits,
     bodyUtf16,
     checkpoints,
@@ -187,6 +191,7 @@ export function safeNativeReadProgress(value: unknown): NativeMessageReadProgres
       outcome: outcome as NativeMessageReadProgress['outcome'],
       elapsedMs,
       ...(finiteDuration(queueMs) ? { queueMs } : {}),
+      ...(v.sourceRefreshedBeforeDispatch === true ? { sourceRefreshedBeforeDispatch: true } : {}),
       observationAgeMs: finiteDuration(observationAgeMs) ? observationAgeMs : 0,
       ...(count(sqlObservations) ? { sqlObservations } : {}),
       ...(finiteDuration(observedSqlMs) ? { observedSqlMs } : {}),

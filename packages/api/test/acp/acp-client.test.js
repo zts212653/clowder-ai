@@ -89,10 +89,15 @@ describe('AcpClient', () => {
         await nativeClient.initialize();
         await nativeClient.newSession('/tmp', servers('old'));
         if (capability === 'load') {
+          assert.equal(nativeClient.getReusableSession('bound', '/tmp', servers('old')), undefined);
           await nativeClient.loadSession('bound', '/tmp', servers('new'));
           const sent = requests.findLast((request) => request.method === 'session/load');
           assert.equal(sent.params.mcpServers[0].env[0].value, 'new');
         } else {
+          const requestCount = requests.length;
+          assert.equal(nativeClient.getReusableSession('bound', '/tmp', servers('old')).sessionId, 'bound');
+          assert.equal(requests.length, requestCount, 'cache validation emits no protocol request');
+          assert.throws(() => nativeClient.getReusableSession('bound', '/tmp', servers('new')), /新会话/);
           await assert.rejects(nativeClient.loadSession('bound', '/tmp', servers('new')), /新会话/);
           assert.equal((await nativeClient.loadSession('bound', '/tmp', servers('old'))).sessionId, 'bound');
           if (capability === 'resume') {

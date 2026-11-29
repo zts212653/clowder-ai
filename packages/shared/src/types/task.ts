@@ -234,6 +234,15 @@ export interface TaskItem {
   readonly lastAppliedHandoffMessageRef?: string;
   /** Completed ordinary approval, pinned to its persisted result and native assignment. */
   readonly ordinaryFinalReport?: { readonly messageId: string; readonly handoffMessageId: string };
+  /** Last author turn admitted under the approved handoff, retained across provider teardown for its review return. */
+  readonly ordinaryReviewExecution?: {
+    readonly handoffMessageId: string;
+    readonly execution: TaskExecutionRef;
+    /** Bound authors whose earlier review requests may still return, ordered by execution. */
+    readonly reviewRequestOrigins?: readonly string[];
+    /** A review successor may still receive the job registered by the writer it displaced. */
+    readonly managedCommandOrigin?: string;
+  } | null;
   readonly executionRef?: TaskExecutionRef | null;
   /** Derived at read time from the existing action/ball owner facts; stores must not persist this field. */
   readonly recovery?: TaskRecoveryProjection;

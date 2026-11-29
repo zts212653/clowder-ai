@@ -49,6 +49,7 @@ export type WritableProfileUpdate = Pick<
   ProfileUpdateProposal,
   | 'proposalId'
   | 'sourceCatId'
+  | 'sourceRole'
   | 'sourceThreadId'
   | 'targetLayer'
   | 'targetPath'
@@ -162,6 +163,7 @@ function renderProvenance(proposal: WritableProfileUpdate): string {
     `# Provenance: profile-update ${proposal.proposalId}`,
     '',
     `- cat: ${proposal.sourceCatId}`,
+    ...(proposal.sourceRole === 'watcher' ? ['- sourceRole: watcher'] : []),
     `- layer: ${proposal.targetLayer}`,
     `- target: ${proposal.targetPath}`,
     `- thread: ${proposal.sourceThreadId}`,

@@ -2,15 +2,16 @@
  * Provider-neutral session-scoped callback credential files.
  *
  * Long-lived provider/MCP processes freeze their environment at spawn time.
- * Each provider session therefore receives a nonce path whose contents are
- * refreshed before resume. The MCP server re-reads that file per callback.
+ * Each MCP process receives a nonce path. Its owner publishes fresh contents
+ * after validating reuse or acknowledging resume, before the next prompt.
+ * The MCP server re-reads that file per callback.
  * Bindings are namespaced by carrier so coincident provider session ids cannot
  * alias one another.
  */
 
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { opendir, stat } from 'node:fs/promises';
+import { mkdir, opendir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
@@ -52,13 +53,21 @@ export function resolveSessionCredentialFile(
   const payload = parseCredentialPayload(callbackEnv);
   if (!callbackEnv || !payload) return null;
   const dir = credentialDir();
-  const bound = resumeSessionId ? sessionFileBindings.get(namespace)?.get(resumeSessionId) : undefined;
+  const bound = resumeSessionId ? getBoundSessionCredentialFile(namespace, resumeSessionId) : undefined;
   const path =
     bound ?? join(dir, `${safePathSegment(payload.threadId)}_${safePathSegment(payload.catId)}_${randomUUID()}.json`);
   return { env: { ...callbackEnv, CAT_CAFE_CREDENTIAL_FILE: path }, path };
 }
 
-export function writeSessionCredentialFile(callbackEnv: Record<string, string> | undefined, path: string): boolean {
+export function getBoundSessionCredentialFile(namespace: string, sessionId: string): string | undefined {
+  return sessionFileBindings.get(namespace)?.get(sessionId);
+}
+
+export async function writeSessionCredentialFile(
+  callbackEnv: Record<string, string> | undefined,
+  path: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const payload = parseCredentialPayload(callbackEnv);
   if (!payload) return false;
   const dir = dirname(path);
@@ -69,20 +78,20 @@ export function writeSessionCredentialFile(callbackEnv: Record<string, string> |
     ts: Date.now(),
   });
   try {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(temporaryPath, serialized, { mode: 0o600 });
-    try {
-      renameSync(temporaryPath, path);
-    } catch {
-      // Windows cannot always replace an existing destination with rename.
-      unlinkSync(temporaryPath);
-      writeFileSync(path, serialized, { mode: 0o600 });
-    }
+    signal?.throwIfAborted();
+    await mkdir(dir, { recursive: true });
+    await writeFile(temporaryPath, serialized, { flag: 'wx', mode: 0o600, signal });
+    signal?.throwIfAborted();
+    // Dispatch is the commit boundary: rename cannot be cancelled. Always await
+    // its outcome; the caller observes a later stop before starting any prompt.
+    // A failed replacement must leave the previous complete file untouched.
+    // Direct overwrite can expose truncated credentials to concurrent readers.
+    await rename(temporaryPath, path);
     void sweepStaleFiles(dir);
     return true;
   } catch (err) {
     try {
-      unlinkSync(temporaryPath);
+      await unlink(temporaryPath);
     } catch {
       // Best-effort cleanup of an uncommitted temp file.
     }
@@ -99,14 +108,14 @@ export function writeSessionCredentialFile(callbackEnv: Record<string, string> |
   }
 }
 
-export function prepareSessionCredentialFile(
+export async function prepareSessionCredentialFile(
   namespace: string,
   callbackEnv: Record<string, string> | undefined,
   resumeSessionId?: string,
-): PreparedCredentialEnv | null {
+): Promise<PreparedCredentialEnv | null> {
   const prepared = resolveSessionCredentialFile(namespace, callbackEnv, resumeSessionId);
   if (!prepared) return null;
-  if (!writeSessionCredentialFile(callbackEnv, prepared.path)) return null;
+  if (!(await writeSessionCredentialFile(callbackEnv, prepared.path))) return null;
   return prepared;
 }
 

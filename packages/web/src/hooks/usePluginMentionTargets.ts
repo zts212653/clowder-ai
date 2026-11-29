@@ -4,8 +4,8 @@ import type { PluginMentionTarget } from '@cat-cafe/shared';
 import { useSyncExternalStore } from 'react';
 import { apiFetch } from '@/utils/api-client';
 
-type Projection = { targets: PluginMentionTarget[]; knownTargets: PluginMentionTarget[] };
-const empty: Projection = { targets: [], knownTargets: [] };
+export type PluginTargets = { targets: PluginMentionTarget[]; knownTargets: PluginMentionTarget[] };
+const empty: PluginTargets = { targets: [], knownTargets: [] };
 let snapshot = empty;
 let pending: Promise<void> | undefined;
 const listeners = new Set<() => void>();
@@ -39,22 +39,29 @@ function subscribe(notify: () => void) {
     void refreshPluginMentionTargets();
     window.addEventListener('focus', refreshPluginMentionTargets);
     window.addEventListener('plugin-targets-changed', refreshPluginMentionTargets);
+    window.addEventListener('cat-cafe:plugin-operation-changed', refreshPluginMentionTargets);
   }
   return () => {
     listeners.delete(notify);
     if (!listeners.size) {
       window.removeEventListener('focus', refreshPluginMentionTargets);
       window.removeEventListener('plugin-targets-changed', refreshPluginMentionTargets);
+      window.removeEventListener('cat-cafe:plugin-operation-changed', refreshPluginMentionTargets);
     }
   };
 }
-/** Shared inventory projection for composer, receipts and queue; never CatData. */
-export function usePluginTargets() {
-  return useSyncExternalStore(
-    subscribe,
+const subscribeInactive = () => () => {};
+
+/** Shared inventory for composer, receipts and queue; inactive PDL views do not request it. */
+export function usePluginTargets(): PluginTargets;
+export function usePluginTargets(needed: unknown): PluginTargets | undefined;
+export function usePluginTargets(needed: unknown = true): PluginTargets | undefined {
+  const current = useSyncExternalStore(
+    needed ? subscribe : subscribeInactive,
     () => snapshot,
     () => empty,
   );
+  return needed ? current : undefined;
 }
 export function usePluginMentionTargets() {
   return usePluginTargets().targets;

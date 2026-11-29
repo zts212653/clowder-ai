@@ -53,6 +53,7 @@ import {
   acpLaunchConstructionSource,
 } from './configuration/acp-construction-source.js';
 import { prepareDshTurnPatch, verifyDshTurnPatch } from './dsh/dsh-turn-patch.js';
+import { prepareKimiAcpMcpLaunch } from './kimi/kimi-acp-launch.js';
 import { skipAcpProfile } from './lifecycle/acp-registration-failure.js';
 import { pendingAcpPoolRetirement, trackAcpPoolRetirement } from './pool/acp-pool-retirement-registry.js';
 import {
@@ -450,9 +451,27 @@ export async function createAcpServiceForConfig(
     if (!isAbsolute(command)) invalidateCliCommand(command);
     shell = isAbsolute(command) ? command : resolveCliCommandOrBare(command);
   }
-  const preparedSpawn = Object.freeze({
+  let effectiveLaunch: { readonly command: string; readonly args: readonly string[] } = {
     command: selected.command,
-    args: Object.freeze([...selected.args]),
+    args: selected.args,
+  };
+  let kimiProjectMcpAdapted = false;
+  if (config.clientId === 'kimi' && acpConfig.transport !== 'httpstream') {
+    const mcpPolicy = { mcpSupport: config.mcpSupport !== false };
+    const kimiInput =
+      selected.command === selectedCommand && shell === undefined
+        ? { command: selected.command, args: selected.args, projectRoot: bootstrap.projectRoot, mcpPolicy }
+        : { command: selectedCommand, args: bootstrap.args, projectRoot: bootstrap.projectRoot, mcpPolicy };
+    const wrapped = prepareKimiAcpMcpLaunch(kimiInput);
+    if (wrapped.command !== kimiInput.command || wrapped.args.length !== kimiInput.args.length) {
+      effectiveLaunch = wrapped;
+      shell = undefined;
+      kimiProjectMcpAdapted = true;
+    }
+  }
+  const preparedSpawn = Object.freeze({
+    command: effectiveLaunch.command,
+    args: Object.freeze([...effectiveLaunch.args]),
     ...(shell !== undefined ? { shell } : {}),
   });
   const root = input.bootstrapRoot ?? acpConfig.bootstrapRoot;
@@ -563,6 +582,7 @@ export async function createAcpServiceForConfig(
       source: 'service_spawn',
     },
     mcpSupport: config.mcpSupport,
+    kimiProjectMcpAdapted,
     // #1186: Thread the member's configured idle TTL to AcpAgentService so
     // promptStream uses it as the authoritative no-event termination threshold.
     idleTtlMs: acpConfig.pool?.idleTtlMs ?? DEFAULT_ACP_IDLE_TTL_MS,

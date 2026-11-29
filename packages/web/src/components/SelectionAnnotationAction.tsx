@@ -4,7 +4,10 @@ import { CONTEXT_ATTACHMENT_COMMENT_MAX_LENGTH } from '@cat-cafe/shared';
 import { type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useIMEGuard } from '@/hooks/useIMEGuard';
+import { ComposerMicrophonePicker } from './ComposerMicrophonePicker';
 import { useActionOwnerReset, useActionSurfaceRef } from './message-v2/message-action-ownership';
+import { VoiceInputControl } from './VoiceInputControl';
+import { useVoiceInputTarget } from './VoiceInputProvider';
 import type { FloatingSelectionPosition } from './workspace/selection-action-position';
 
 /**
@@ -80,9 +83,12 @@ export function SelectionAnnotationAction({
   const [editing, setEditing] = useState(initialEditing);
   const [comment, setComment] = useState(initialComment);
   const commentRef = useRef<HTMLTextAreaElement>(null);
+  const voice = useVoiceInputTarget(commentRef);
+  const dictating = voice.state !== 'idle';
   const editorRef = useRef<HTMLElement>(null);
   const commentId = useId();
   const commentHintId = `${commentId}-hint`;
+  const microphonePopoverId = `${commentId}-microphones`;
   const ime = useIMEGuard();
   // Once opened, the editor owns a draft. Source toolbar geometry may change
   // while incoming messages scroll its row out of view; that cannot revoke it.
@@ -96,14 +102,20 @@ export function SelectionAnnotationAction({
   useEffect(() => {
     if (!editing) return;
     const dismissOutside = (event: PointerEvent) => {
-      if (!(event.target instanceof Node) || editorRef.current?.contains(event.target)) return;
+      if (
+        dictating ||
+        !(event.target instanceof Node) ||
+        editorRef.current?.contains(event.target) ||
+        document.getElementById(microphonePopoverId)?.contains(event.target)
+      )
+        return;
       setEditing(false);
       setComment(initialComment);
       onClose?.();
     };
     document.addEventListener('pointerdown', dismissOutside);
     return () => document.removeEventListener('pointerdown', dismissOutside);
-  }, [editing, initialComment, onClose]);
+  }, [dictating, editing, initialComment, microphonePopoverId, onClose]);
 
   useEffect(() => {
     void selectedText;
@@ -157,7 +169,7 @@ export function SelectionAnnotationAction({
 
   const save = () => {
     const trimmed = comment.trim();
-    if (!trimmed) return;
+    if (!trimmed || dictating) return;
     if (onSave(trimmed) === false) return;
     setEditing(false);
     setComment(initialComment);
@@ -165,7 +177,7 @@ export function SelectionAnnotationAction({
   };
 
   const forward = () => {
-    if (!onForward) return;
+    if (!onForward || dictating) return;
     onForward(comment.trim());
     setEditing(false);
     onClose?.();
@@ -178,7 +190,7 @@ export function SelectionAnnotationAction({
       data-testid="context-annotation-editor"
       data-context-annotation-ui
       onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
+        if (event.key !== 'Escape' || !event.currentTarget.contains(event.target as Node)) return;
         event.preventDefault();
         event.stopPropagation();
         setEditing(false);
@@ -197,12 +209,22 @@ export function SelectionAnnotationAction({
           </blockquote>
         </div>
         <div className="px-4 py-3">
-          <label htmlFor={commentId} className="mb-1.5 block text-xs font-medium text-cafe-muted">
-            User comment
-          </label>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label htmlFor={commentId} className="text-xs font-medium text-cafe-muted">
+              User comment
+            </label>
+            <div className="flex items-center">
+              <VoiceInputControl voice={voice} />
+              <ComposerMicrophonePicker
+                annotationPopoverId={microphonePopoverId}
+                disabled={dictating || voice.recordingElsewhere}
+              />
+            </div>
+          </div>
           <textarea
             id={commentId}
             ref={commentRef}
+            data-voice-input-prose
             data-testid="context-annotation-comment"
             aria-describedby={commentHintId}
             value={comment}
@@ -221,7 +243,7 @@ export function SelectionAnnotationAction({
             placeholder="写下你对这段内容的点评…"
             className="w-full resize-none rounded-xl border border-cafe-subtle bg-cafe-surface px-3 py-2 text-sm text-cafe-primary outline-none transition focus:border-cafe-accent focus:ring-2 focus:ring-cafe-accent/20"
           />
-          <p id={commentHintId} className="mt-1.5 text-micro text-cafe-muted">
+          <p id={commentHintId} className="mt-1 text-micro text-cafe-muted">
             Enter 保存 · Shift+Enter 换行
           </p>
         </div>
@@ -273,6 +295,7 @@ export function SelectionAnnotationAction({
             type="button"
             data-testid="context-annotation-forward"
             onClick={forward}
+            disabled={dictating}
             className="rounded-full border border-cafe px-3.5 py-1.5 text-xs font-semibold text-cafe-secondary hover:bg-cafe-surface-sunken"
           >
             转发…
@@ -281,7 +304,7 @@ export function SelectionAnnotationAction({
         <button
           type="button"
           data-testid="context-annotation-save"
-          disabled={!comment.trim()}
+          disabled={dictating || !comment.trim()}
           onClick={save}
           className="rounded-full bg-cafe-accent px-3.5 py-1.5 text-xs font-semibold text-[var(--cafe-surface)] hover:bg-cafe-interactive disabled:cursor-not-allowed disabled:opacity-40"
         >

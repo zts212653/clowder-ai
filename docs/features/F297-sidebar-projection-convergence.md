@@ -4,11 +4,12 @@ related_features: [F069, F081, F095, F153, F164, F183, F194, F277, F295, F304, F
 topics: [sidebar, projection, state-convergence, write-path, authority, thread-list]
 doc_kind: spec
 created: 2026-08-17
+updated: 2026-11-28
 description: "把 Sidebar 收敛为服务端权威快照、前端单一 canonical writer 与非持久化命令 overlay，终结 cache/socket/局部 writer 反复覆盖真相。"
 description_source: human
 description_author: opus5
 description_updated_at: 2026-08-17T01:20:00-07:00
-tips_exempt: "Renewed 2026-11-16 for Hub P9 (#6697/#6724/#6727/#6718): background-thread owner-room event routing, join_room stream replay, and foreground-only room subscription are internal transport/recovery convergence behind the existing Sidebar and thread view, adding no new user entry or configuration workflow. Prior 2026-10-02 F322 backlink and crowded-row exemption remains in effect."
+tips_exempt: "Renewed 2026-11-28: daily doc guard records PR #7515 (9ce78b1389, Task838 bounded sidebar refreshes: cross-origin exposed ETag, includeThreadIds / setSidebarGroupThreadIds with MAX_GROUP_QUERY_LENGTH=7500 fallback to scope=all, generation-scoped 200-ID dedup, and listCandidates lookup; dormant on rollback boot2 04099914bb). Earlier 2026-11-26 (#7459/#7462), 2026-11-16 Hub P9, and 2026-10-02 F322 backlink exemptions remain in effect, with no new configuration workflow."
 ---
 
 # F297: Sidebar Projection Convergence — 服务端权威快照，前端单一写入
@@ -139,6 +140,10 @@ F183 的 `lastSeq/lastSeqEpoch` 证明了一个可复用原则：**ordering auth
 - 首期不定义 `applyDelta`。如果未来真实 metrics 证明 full snapshot 带宽不可接受，delta 必须另立 contract：统一 sequencer、base snapshot identity、gap recovery 与 replay parity；不能作为本 feature 的“顺便优化”。
 
 2026-08-29 的性能收敛保留上述契约，并启用 **conditional full snapshot**：服务端每次仍完整组合 user-scoped Sidebar 表示，只对最终序列化的精确 bytes 生成 opaque ETag；命中 `If-None-Match` 后返回 304。客户端在 304 或相同 representation identity 时不解析 JSON、不调用 `applySidebarSnapshot` / legacy `chatStore`，也不写 Sidebar 与 legacy thread-list 两份 IndexedDB snapshot。这个优化只减少响应 bytes 与客户端 churn，**不宣称省掉 server composition**；composition / serialize / 200-or-304 / bytes 与 client apply / IDB write count 由 F153 traces 观测。没有引入 TTL materialization cache、第二份 store 或 delta/replay 协议。
+
+2026-11-25 手机首屏收敛（[#7459](https://github.com/zts212653/clowder-ai/pull/7459)，merge `49ddf7085e`，`sonnet` 独审放行）在保留单一 canonical writer（`applySidebarSnapshot`）与条件 `304` ETag 校验的前提下，将 `?view=sidebar` 进一步收敛为**窄 DTO + 首屏窗口分页 + 直连压缩**：`sidebar-projection.ts` 剥离未用审计/谱系/时间戳冗余（保留 C0–C10 与非侧栏 Chat UI 依赖的少量轻字段），默认 `scope=initial` 返回首屏保障集合（全部置顶、未读/提及、非 idle presence、系统、收藏与 `includeThreadId` 线程）加最近 80 条常规线程（`DEFAULT_SIDEBAR_RECENT_LIMIT=80`）及权威 `sidebarMeta`（`totalCount`、`returnedCount`、`hasMore`、`nextOffset`、`tabCounts`、`uncategorizedCount`、`projectPaths`），并支持 `offset`/`limit`（上限 `500`）滚动分页、`ids`（上限 `200`）定向补全（当前旧线程与 F277 分组成员）、`scope=all` 按需展开（项目页/标签筛选/整理器/批量归档）及 `q` 服务端搜索（`DEFAULT_SIDEBAR_SEARCH_LIMIT=200`，对齐前端 `^f\d+$` 词边界语义）；直连 API 启用 `node:zlib` HTTP 压缩（`http-compression.ts`，阈值 `1024 B`，Brotli q=4 / Gzip level 6 / Deflate，`Vary: Accept-Encoding`，保留 ETag/304 并跳过流/SSE/二进制/`no-transform`/`HEAD`/`204`/`206`/`304`）与 Socket.IO `perMessageDeflate`/`httpCompression`（阈值 `1024`）；另增轻量 `GET /api/threads/projects` 供 `useKnownProjects` 与 `HubGovernanceTab` 迁离全量 `/api/threads`。截至 2026-11-26 已随正式 `boot109`（`32bee621cb`）加载，重启后线上实测与手机真机验收待原指挥线补完。
+
+2026-11-28 跨源 ETag 与分组成员有界刷新（[#7515](https://github.com/zts212653/clowder-ai/pull/7515) 随包交付的 Task838，merge `9ce78b1389`，Task838 由 `codex61-sol` 在 `702dd785` 独立复审通过 `local-review:private-source-id:approved`、Sonnet 非作者合入）：针对浏览器跨源读取不到 `ETag` 导致 304/无变化仍整页重算并重复触发补读的问题，① 跨源响应头向浏览器暴露 `ETag`；② `GET /api/threads?view=sidebar` 新增 `includeThreadIds`（`routes/threads.ts:728`，经 `sidebar-projection.ts` `includeIds` 并入保障集合），客户端 `sidebar-thread-snapshot.ts` 新增 `setSidebarGroupThreadIds` 规范化已知分组成员范围并让分页沿用该范围，当编码长度超过 `MAX_GROUP_QUERY_LENGTH=7500` 时自动改走全量条件读 `scope=all`（独立于用户主动展开的 `fullScopeLoaded`，分组缩小后恢复分页）；③ 额外 `ids` 补读按代串行去重（每批 200），无 `projectPath`/`featureIds` 时复用 `threadStore.listCandidates`（沿用用户可见索引、删除过滤与 Concierge 投影）。隔离验证 281 成员跨源刷新 6 次线程 GET 18→6、补读 12→0、首屏应用 6→2，500 成员溢出反例（581 行）通过；既有旧 Redis snapshot fixture 构造缺口原样保留未记绿。`main=landed`，截至 `2026-11-28` 正式回退实例 `boot2`（`90c6174f` / `04099914bb`）尚未加载（`live=dormant`），线上实测待正式切回前滚后复验。
 
 ### OQ-3 决议：optimistic command 是 render overlay，不是 canonical writer
 

@@ -10,7 +10,7 @@ template: l3-routing-rules.md
 
 # Dependencies
 inputs:
-  []
+  - coCreatorFirstMention
 
 # Override constraints
 disableable: false

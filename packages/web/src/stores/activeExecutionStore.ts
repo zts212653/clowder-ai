@@ -24,6 +24,8 @@ interface ActiveExecutionState {
   /** Held balls: waiting, never running; kept apart so nothing treats them as stoppable work. */
   waits: readonly ActiveHoldWaitProjection[];
   cancelPendingByKey: Record<string, true>;
+  /** Exact canceled projections retained across settleCancellation until snapshot convergence. */
+  cancelingExecutionsByKey: Record<string, ActiveExecutionProjection>;
   hydration: 'idle' | 'loading' | 'ready' | 'error';
   hydrationError: string | null;
   requestVersion: number;
@@ -46,6 +48,7 @@ const INITIAL_STATE = {
   executionsByKey: {},
   waits: [] as readonly ActiveHoldWaitProjection[],
   cancelPendingByKey: {},
+  cancelingExecutionsByKey: {},
   hydration: 'idle' as const,
   hydrationError: null,
   requestVersion: 0,
@@ -63,7 +66,13 @@ export const useActiveExecutionStore = create<ActiveExecutionState>((set, get) =
       requestVersion,
       hydration: projectChanged || current.hydration === 'idle' ? 'loading' : current.hydration,
       ...(projectChanged || (projectPath === null && current.scope !== 'all')
-        ? { executionsByKey: {}, waits: [], cancelPendingByKey: {}, hydrationError: null }
+        ? {
+            executionsByKey: {},
+            waits: [],
+            cancelPendingByKey: {},
+            cancelingExecutionsByKey: {},
+            hydrationError: null,
+          }
         : {}),
     });
     return requestVersion;
@@ -72,18 +81,37 @@ export const useActiveExecutionStore = create<ActiveExecutionState>((set, get) =
     const current = get();
     if (current.anchorThreadId !== anchorThreadId || current.requestVersion !== requestVersion) return;
     const executionsByKey = Object.fromEntries(
-      response.executions.map((execution) => [activeExecutionKey(execution), execution]),
+      response.executions.map((execution) => {
+        const key = activeExecutionKey(execution),
+          previous = current.executionsByKey[key];
+        // A full HTTP receipt allocates rows again; compare only this execution's facts by id.
+        return [key, previous && JSON.stringify(previous) === JSON.stringify(execution) ? previous : execution];
+      }),
     );
+    const sameExecutions =
+      Object.keys(executionsByKey).length === Object.keys(current.executionsByKey).length &&
+      Object.keys(executionsByKey).every((key) => executionsByKey[key] === current.executionsByKey[key]);
+    const unavailable = response.scope === 'all' ? (response.unavailableProjectPaths ?? []) : [];
     set({
       projectPath: response.scope === 'all' ? current.projectPath : response.projectPath,
       scope: response.scope ?? 'project',
-      unavailableProjectPaths: response.scope === 'all' ? (response.unavailableProjectPaths ?? []) : [],
-      executionsByKey,
+      unavailableProjectPaths:
+        unavailable.length === current.unavailableProjectPaths.length &&
+        unavailable.every((path, i) => path === current.unavailableProjectPaths[i])
+          ? current.unavailableProjectPaths
+          : unavailable,
+      executionsByKey: sameExecutions ? current.executionsByKey : executionsByKey,
       waits: response.waits ?? [],
       cancelPendingByKey: Object.fromEntries(
         Object.keys(current.cancelPendingByKey)
           .filter((key) => executionsByKey[key] !== undefined)
           .map((key) => [key, true as const]),
+      ),
+      cancelingExecutionsByKey: Object.fromEntries(
+        Object.keys(current.cancelPendingByKey).flatMap((key) => {
+          const retained = executionsByKey[key];
+          return retained ? [[key, retained]] : [];
+        }),
       ),
       hydration: 'ready',
       hydrationError: null,
@@ -100,8 +128,12 @@ export const useActiveExecutionStore = create<ActiveExecutionState>((set, get) =
   beginCancellation(execution) {
     const key = activeExecutionKey(execution);
     const current = get();
-    if (current.cancelPendingByKey[key] || !current.executionsByKey[key]) return false;
-    set({ cancelPendingByKey: { ...current.cancelPendingByKey, [key]: true } });
+    const existing = current.executionsByKey[key];
+    if (current.cancelPendingByKey[key] || !existing) return false;
+    set({
+      cancelPendingByKey: { ...current.cancelPendingByKey, [key]: true },
+      cancelingExecutionsByKey: { ...current.cancelingExecutionsByKey, [key]: existing },
+    });
     return true;
   },
   settleCancellation(execution) {
@@ -123,6 +155,9 @@ export const useActiveExecutionStore = create<ActiveExecutionState>((set, get) =
     set({
       cancelPendingByKey: Object.fromEntries(
         Object.entries(current.cancelPendingByKey).filter(([entryKey]) => entryKey !== key),
+      ),
+      cancelingExecutionsByKey: Object.fromEntries(
+        Object.entries(current.cancelingExecutionsByKey).filter(([entryKey]) => entryKey !== key),
       ),
     });
   },

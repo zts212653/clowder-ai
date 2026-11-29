@@ -27,7 +27,6 @@ import {
   findEarliestMessageByCursor,
   getMessageTimelineCursorTime,
   getMessageTimelineOrderTime,
-  isBeforeHistoryPageCursor,
 } from '@/stores/message-timeline';
 import { withQueuedInputPreviews } from '@/stores/queued-input-preview';
 import { withSendAttempts } from '@/stores/send-attempt-projection';
@@ -107,6 +106,7 @@ import {
   shouldLoadOlderForTeleport,
   TELEPORT_RESOLVE_EVENT,
 } from '@/utils/teleport';
+import { type HistoryPageRange, historyRangeAfterRead } from './history-page-range';
 import { hydrateQueueActiveInvocationSlots, type QueueActiveInvocationSlot } from './queue-active-invocation-hydration';
 import { acknowledgeThreadHistoryWatermark, readThreadHistoryWatermark } from './thread-history-watermark';
 import { useSendAttempts } from './useSendAttempts';
@@ -170,8 +170,8 @@ function bindReadingAbort<T>(receipt: Promise<T>, signal: AbortSignal | undefine
 export type { ChatUserScrollGesture } from '@/utils/chat-scroll-owner';
 
 const taskCacheByThread = new Map<string, TaskItem[]>();
-// Sparse publication recovery must not move the ordinary older-page boundary.
-const historyPageCursorByThread = new Map<string, string>();
+// Only this History owner writes connected page coverage, cursor and exhaustion together.
+const historyPageRangeByThread = new Map<string, HistoryPageRange>();
 const SCROLL_BOTTOM_THRESHOLD_PX = 24;
 const MAX_RESTORE_FRAMES = 90;
 // Native smooth scroll can exceed 90 frames on high-refresh displays; bound elapsed time instead.
@@ -490,6 +490,7 @@ function mergeMessageExtra(
     targetResponseResult: pick('targetResponseResult'),
     // No fallback inheritance: this layout belongs to the selected full body.
     outputLayout: preferred?.outputLayout,
+    providerSummary: pick('providerSummary'),
     liveCompanion: pick('liveCompanion'),
     watcher: pick('watcher'),
     custodyOfferV1: pick('custodyOfferV1'),
@@ -809,29 +810,15 @@ export function mergeReplaceHydrationMessages(
 }
 
 /**
- * Whether a replace read left older pages loaded below the page's own boundary. Only local records
- * count: what the page returned itself, sparse recovered rows older than its window included, is
- * not a page the reader paged down to.
- */
-function keepsOlderPagesLoaded(
-  merged: readonly ChatMessageData[],
-  pageMessages: readonly ChatMessageData[],
-  pageCursor: string,
-): boolean {
-  const pageIds = new Set(pageMessages.map((message) => message.id));
-  return merged.some(
-    (message) =>
-      !pageIds.has(message.id) && !message.id.startsWith('draft-') && isBeforeHistoryPageCursor(message, pageCursor),
-  );
-}
-
-/**
  * Hook for managing chat history: fetching, pagination, scroll handling.
  * Extracted from ChatContainer to reduce component size.
  *
  * @param threadId - The active thread ID (from URL route param).
  */
-export function useChatHistory(threadId: string) {
+export function useChatHistory(
+  threadId: string,
+  { tasks: tasksNeeded = true, needed = true }: { tasks?: boolean; needed?: boolean | number } = {},
+) {
   const historyAdmission = useThreadChatHistoryAdmission();
   const historyConsumerIdRef = useRef<symbol | null>(null);
   historyConsumerIdRef.current ??= Symbol('thread-chat-history-consumer');
@@ -871,7 +858,7 @@ export function useChatHistory(threadId: string) {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const sendAttempts = useSendAttempts(threadId, rawMessages, pendingQueue ?? []);
+  const sendAttempts = useSendAttempts(threadId, rawMessages, pendingQueue, !!needed);
   const presentedMessages = useMemo(
     () =>
       withSendAttempts(
@@ -1216,7 +1203,8 @@ export function useChatHistory(threadId: string) {
           !phase.isLoadingHistory &&
           !phase.isOfflineSnapshot
         ) {
-          const card = sourceMessageElement(el, savedAnchor.messageId, savedAnchor.richBlockId);
+          // Only looks: a revisit never opens a fold the owner closed.
+          const card = sourceMessageElement(el, savedAnchor.messageId, savedAnchor.richBlockId, false);
           if (!card || card.getBoundingClientRect().height <= 0) {
             saved = {
               top: saved.top,
@@ -1774,7 +1762,8 @@ export function useChatHistory(threadId: string) {
           const currentState = useChatStore.getState();
           const targetProjection =
             currentState.currentThreadId === fetchForThread ? currentState : currentState.threadStates[fetchForThread];
-          const mergeResult = mergeReplaceHydrationMessages(historyMsgs, targetProjection?.messages ?? [], {
+          const localMessages = targetProjection?.messages ?? [];
+          const mergeResult = mergeReplaceHydrationMessages(historyMsgs, localMessages, {
             ...issue,
             landedInGeneration: currentRecoveryGeneration(fetchForThread),
           });
@@ -1796,19 +1785,21 @@ export function useChatHistory(threadId: string) {
           // (instead of bare replaceMessages + saveMessagesSnapshot pair).
           // AC-C10: server GET 是 authoritative，IDB snapshot 必须被 GET
           // 响应覆盖而不是合并。
-          hydrateThread(fetchForThread, mergedMsgs, data.hasMore ?? false, issue.localWriteSeq);
+          const range = historyRangeAfterRead(
+            historyPageRangeByThread.get(fetchForThread),
+            localMessages,
+            mergedMsgs,
+            historyMsgs,
+            {
+              cursor: typeof data.historyPageCursor === 'string' ? data.historyPageCursor : undefined,
+              hasMore: data.hasMore ?? false,
+              before: cursor,
+            },
+          );
+          hydrateThread(fetchForThread, mergedMsgs, range?.hasMore ?? data.hasMore ?? false, issue.localWriteSeq);
           restoreActiveFromDrafts(fetchForThread, data.messages ?? []);
-          // The page boundary follows what stays loaded: a read that unloaded the older pages (a
-          // recovery round, an IndexedDB copy) restarts it at this page, while older pages the merge
-          // kept still own the deeper boundary the reader already paged down to.
-          if (
-            typeof data.historyPageCursor === 'string' &&
-            (cursor ||
-              !historyPageCursorByThread.has(fetchForThread) ||
-              !keepsOlderPagesLoaded(mergedMsgs, historyMsgs, data.historyPageCursor))
-          ) {
-            historyPageCursorByThread.set(fetchForThread, data.historyPageCursor);
-          }
+          if (range) historyPageRangeByThread.set(fetchForThread, range);
+          else historyPageRangeByThread.delete(fetchForThread);
           if (!cursor) acknowledgeThreadHistoryWatermark(fetchForThread, data.historyWatermark);
           return true;
         }
@@ -1823,19 +1814,26 @@ export function useChatHistory(threadId: string) {
           ...historyMsgs.filter((message: ChatMessageData) => !loadedIds.has(message.id)),
           ...beforePrepend,
         ];
-        // hasMore propagates older-history pagination state.
-        replaceThreadMessages(fetchForThread, union, data.hasMore ?? false, issue.localWriteSeq);
+        const range = historyRangeAfterRead(
+          historyPageRangeByThread.get(fetchForThread),
+          beforePrepend,
+          union,
+          historyMsgs,
+          {
+            cursor: typeof data.historyPageCursor === 'string' ? data.historyPageCursor : undefined,
+            hasMore: data.hasMore ?? false,
+            before: cursor,
+          },
+        );
+        const boundaryHasMore = range?.hasMore ?? data.hasMore ?? false;
+        replaceThreadMessages(fetchForThread, union, boundaryHasMore, issue.localWriteSeq);
         restoreActiveFromDrafts(fetchForThread, data.messages ?? []);
-        if (
-          typeof data.historyPageCursor === 'string' &&
-          (cursor || !beforePrepend.length || !historyPageCursorByThread.has(fetchForThread))
-        ) {
-          historyPageCursorByThread.set(fetchForThread, data.historyPageCursor);
-        }
+        if (range) historyPageRangeByThread.set(fetchForThread, range);
+        else historyPageRangeByThread.delete(fetchForThread);
         // F164: Snapshot fetched messages to IndexedDB (fire-and-forget)
         const snapshotState = useChatStore.getState();
         if (snapshotState.currentThreadId === fetchForThread) {
-          void saveMessagesSnapshot(fetchForThread, snapshotState.messages, data.hasMore ?? false).catch(() => {});
+          void saveMessagesSnapshot(fetchForThread, snapshotState.messages, boundaryHasMore).catch(() => {});
         }
         if (!cursor) acknowledgeThreadHistoryWatermark(fetchForThread, data.historyWatermark);
         return true;
@@ -2185,6 +2183,7 @@ export function useChatHistory(threadId: string) {
   // Admit the incoming history before its initial layout restore. The asynchronous
   // fetch stays nonblocking; outgoing restore cleanup must precede incoming paint.
   useLayoutEffect(() => {
+    if (!needed) return;
     // The surface already projects the incoming thread before this layout effect.
     // Its geometry cannot update the departing thread; handleScroll owns that save.
     // Reset retained refs so the incoming messages take the initial restore path.
@@ -2244,7 +2243,7 @@ export function useChatHistory(threadId: string) {
         if (secondaryHydrationStarted) return false;
         secondaryHydrationStarted = true;
         if (isStaleThreadRequest(controller, threadId)) return false;
-        const outcomes = await Promise.all([fetchTasks(), fetchTaskProgress(), fetchQueue()]);
+        const outcomes = await Promise.all([...(tasksNeeded ? [fetchTasks()] : []), fetchTaskProgress(), fetchQueue()]);
         return outcomes.every((succeeded) => succeeded);
       };
 
@@ -2383,6 +2382,8 @@ export function useChatHistory(threadId: string) {
     fetchQueue,
     fetchTaskProgress,
     fetchTasks,
+    tasksNeeded,
+    needed,
     isStaleThreadRequest,
     queueFetchedControllers,
     replaceThreadMessages,
@@ -2402,7 +2403,7 @@ export function useChatHistory(threadId: string) {
   const catchUpVersion = useChatStore((s) => s.streamCatchUpVersionByThread[threadId] ?? 0);
   const consumedCatchUpVersion = useChatStore((s) => s.lastConsumedCatchUpVersionByThread[threadId] ?? 0);
   useEffect(() => {
-    if (catchUpVersion === 0) return; // Skip initial render
+    if (!needed || catchUpVersion === 0) return; // Skip initial render
     // Cloud R3 P2 fix (2026-05-02): only fire if version has advanced beyond
     // last consumed. Without this, thread-switch re-mounts re-fire fetchHistory
     // on stale catchUpVersion (already-handled trigger) → unnecessary full-history
@@ -2479,7 +2480,7 @@ export function useChatHistory(threadId: string) {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [catchUpVersion, consumedCatchUpVersion, threadId, fetchHistory]);
+  }, [needed, catchUpVersion, consumedCatchUpVersion, threadId, fetchHistory]);
 
   useLayoutEffect(() => {
     if (useChatStore.getState().currentThreadId !== threadId) return;
@@ -2678,7 +2679,7 @@ export function useChatHistory(threadId: string) {
       const oldest = findEarliestMessageByCursor(messages);
       if (oldest)
         void fetchHistory(
-          historyPageCursorByThread.get(threadId) ?? `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`,
+          historyPageRangeByThread.get(threadId)?.cursor ?? `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`,
         );
     }
   }, [
@@ -2717,7 +2718,7 @@ export function useChatHistory(threadId: string) {
     const anchor = pending.saved.anchor === 'offset' ? pending.saved.messageAnchor : undefined;
     if (anchor && !resolveChatReadingAnchor(anchor, messages)) {
       const oldest = messages.find((message) => !message.id.startsWith('draft-'));
-      const pageCursor = historyPageCursorByThread.get(threadId);
+      const pageCursor = historyPageRangeByThread.get(threadId)?.cursor;
       const oldestOrderAt = pageCursor
         ? Number(pageCursor.slice(0, pageCursor.indexOf(':')))
         : oldest
@@ -3059,7 +3060,7 @@ export function useChatHistory(threadId: string) {
       const oldest = findEarliestMessageByCursor(messages);
       if (oldest) {
         void fetchHistory(
-          historyPageCursorByThread.get(threadId) ?? `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`,
+          historyPageRangeByThread.get(threadId)?.cursor ?? `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`,
         );
       }
     }
@@ -3133,8 +3134,17 @@ export function useChatHistory(threadId: string) {
     return viewport ? registerChatScrollOwner(viewport, beginUserScroll) : undefined;
   }, [beginUserScroll]);
 
+  const loadEarlier = useCallback(() => {
+    const latest = useChatStore.getState().getThreadState(threadId);
+    const oldest = findEarliestMessageByCursor(latest.messages);
+    return oldest && latest.hasMore
+      ? fetchHistory(`${getMessageTimelineCursorTime(oldest)}:${oldest.id}`)
+      : Promise.resolve();
+  }, [threadId, fetchHistory]);
+
   return {
     captureReadingPosition,
+    loadEarlier,
     navigateToMessage,
     restoreReadingPosition,
     captureReadingRef,

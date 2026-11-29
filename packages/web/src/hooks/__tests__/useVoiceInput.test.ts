@@ -103,8 +103,10 @@ class MockMediaRecorder {
 
 let captured: ReturnType<typeof import('../useVoiceInput').useVoiceInput> | null = null;
 
+const onTranscript = vi.fn<(text: string) => void>();
+
 function HookHost() {
-  captured = useVoiceInput();
+  captured = useVoiceInput(onTranscript);
   return null;
 }
 
@@ -117,6 +119,7 @@ const mockApiFetch = vi.mocked(apiFetch);
 
 beforeEach(() => {
   vi.useFakeTimers();
+  onTranscript.mockClear();
   microphoneDeviceId = null;
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -184,7 +187,7 @@ function mockFetchFail(status: number) {
 describe('useVoiceInput', () => {
   it('starts in idle state', () => {
     expect(hook().state).toBe('idle');
-    expect(hook().transcript).toBe('');
+    expect(onTranscript).not.toHaveBeenCalled();
     expect(hook().error).toBeNull();
     expect(hook().duration).toBe(0);
   });
@@ -267,7 +270,7 @@ describe('useVoiceInput', () => {
     await act(async () => vi.advanceTimersByTimeAsync(350));
     await act(async () => hook().stopRecording());
     expect(hook().microphoneIssue).toBeNull();
-    expect(hook().transcript).toContain('TypeScript API');
+    expect(onTranscript).toHaveBeenLastCalledWith(expect.stringContaining('TypeScript API'));
   });
 
   it('preserves ASR when the browser cannot confirm the level', async () => {
@@ -290,7 +293,7 @@ describe('useVoiceInput', () => {
     await act(async () => vi.advanceTimersByTimeAsync(2200));
     await act(async () => hook().stopRecording());
     expect(hook().microphoneIssue).toBeNull();
-    expect(hook().transcript).toContain('宪宪');
+    expect(onTranscript).toHaveBeenLastCalledWith(expect.stringContaining('宪宪'));
   });
 
   it('releases the meter and stream if recording cannot start after attaching the meter', async () => {
@@ -332,6 +335,18 @@ describe('useVoiceInput', () => {
     expect(hook().duration).toBeGreaterThanOrEqual(2);
   });
 
+  it('releases a cancelled recording without transcribing it', async () => {
+    await act(async () => {
+      await hook().startRecording();
+      await vi.advanceTimersByTimeAsync(1000);
+      hook().cancelRecording();
+    });
+    expect(hook().state).toBe('idle');
+    expect(mockStream._track.stop).toHaveBeenCalledOnce();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(onTranscript).not.toHaveBeenCalled();
+  });
+
   it('full transcription flow: start → stop → transcript', async () => {
     mockFetchOk('你好世界');
     const now = Date.now();
@@ -348,7 +363,7 @@ describe('useVoiceInput', () => {
       await vi.runAllTimersAsync();
     });
 
-    expect(hook().transcript).toBe('[corrected] 你好世界');
+    expect(onTranscript).toHaveBeenLastCalledWith('[corrected] 你好世界');
     expect(hook().state).toBe('idle');
   });
 
@@ -495,7 +510,7 @@ describe('useVoiceInput', () => {
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[1][0]).toBe(
       'http://127.0.0.1:19978/v1/text/refine',
     );
-    expect(hook().transcript).toBe('[corrected] refined transcript');
+    expect(onTranscript).toHaveBeenLastCalledWith('[corrected] refined transcript');
   });
 
   it('clears previous error on new recording', async () => {
@@ -570,7 +585,7 @@ describe('useVoiceInput', () => {
     });
 
     expect(hook().partialTranscript).toBe('');
-    expect(hook().transcript).toBe('[corrected] 完整结果');
+    expect(onTranscript).toHaveBeenLastCalledWith('[corrected] 完整结果');
     expect(hook().state).toBe('idle');
   });
 
@@ -606,7 +621,7 @@ describe('useVoiceInput', () => {
       await vi.advanceTimersByTimeAsync(100);
     });
 
-    expect(hook().transcript).toBe('[corrected] 最终结果');
+    expect(onTranscript).toHaveBeenLastCalledWith('[corrected] 最终结果');
     expect(hook().error).toBeNull();
   });
 
@@ -645,14 +660,15 @@ describe('useVoiceInput', () => {
 
     expect(previewSignal?.aborted).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(3); // preview, full recording, post-processing
-    expect(hook().transcript).toBe('[corrected] final');
+    expect(onTranscript).toHaveBeenLastCalledWith('[corrected] final');
 
     await act(async () => {
       resolvePreview({ ok: true, json: () => Promise.resolve({ text: 'stale preview' }) });
     });
 
     expect(hook().partialTranscript).toBe('');
-    expect(hook().transcript).toBe('[corrected] final');
+    expect(onTranscript).toHaveBeenCalledTimes(1);
+    expect(onTranscript).toHaveBeenLastCalledWith('[corrected] final');
   });
 
   it('does not submit a preview if recording stops while waiting for dataavailable', async () => {
@@ -669,6 +685,6 @@ describe('useVoiceInput', () => {
       'http://127.0.0.1:9876/v1/audio/transcriptions',
       'http://127.0.0.1:9878/v1/text/refine',
     ]);
-    expect(hook().transcript).toBe('[corrected] final');
+    expect(onTranscript).toHaveBeenLastCalledWith('[corrected] final');
   });
 });

@@ -21,6 +21,7 @@ export function ReviewMediaOverlay({
   markup,
   pendingChatMarks = [],
   imageFrame,
+  screenScale,
 }: {
   media: ImmutableMedia;
   frame: ReviewMarkupFrame | null | undefined;
@@ -36,6 +37,7 @@ export function ReviewMediaOverlay({
   /** Places already waiting in the chat composer, numbered as their chips are. */
   pendingChatMarks?: readonly PendingChatMark[];
   imageFrame?: { frameIndex: number; timestampMs: number };
+  screenScale?: number;
 }) {
   const anchor = selection.drag ?? selected;
   const region = anchor?.kind === 'image-region' ? anchor : anchor?.kind === 'video-range' ? anchor.frameRegion : null;
@@ -56,8 +58,9 @@ export function ReviewMediaOverlay({
           seconds={seconds}
           interactive={mode !== 'markup' && (!selection.selecting || mode === 'comment')}
           onActive={onAnnotationActive}
+          screenScale={screenScale}
         />
-        <ReviewPendingChatMarks marks={pendingChatMarks} media={media} />
+        <ReviewPendingChatMarks marks={pendingChatMarks} media={media} screenScale={screenScale} />
         {region ? (
           <rect
             x={region.x}
@@ -72,7 +75,12 @@ export function ReviewMediaOverlay({
           />
         ) : null}
         {point ? (
-          <circle cx={point.x} cy={point.y} r={Math.max(5, media.width / 100)} fill="var(--cafe-accent)" />
+          <circle
+            cx={point.x}
+            cy={point.y}
+            r={screenScale ? 5 / screenScale : Math.max(5, media.width / 100)}
+            fill="var(--cafe-accent)"
+          />
         ) : null}
       </svg>
       {markup ? <ReviewMarkupLayer {...markup} /> : null}

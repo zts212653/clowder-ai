@@ -1,11 +1,11 @@
 ---
 feature_ids: [F314]
-related_features: [F100, F153, F167, F192, F267, F281, F298, F303, F310, F311, F321, F322, F323]
+related_features: [F100, F153, F167, F192, F267, F281, F293, F298, F303, F310, F311, F321, F322, F323]
 topics: [development-process, intent-alignment, review, merge-gate, process-cost, main-health, soft-surface-convergence, experiment, self-evolution]
 tips_exempt: "Renewed 2026-10-15: this delta records the internal F314-to-F311 coordination and evidence handoff. It adds no shipped user entry or runtime capability and establishes no efficacy verdict; future user-facing F311 delivery retains its own discovery requirement."
 doc_kind: spec
 created: 2026-09-02
-updated: 2026-11-05
+updated: 2026-11-24
 description: "让一项托付跨阶段持续做对，尽早交付真实可用结果，以充分且相称的验证减少等待，并让猫自主续办、少占用人的协调注意力。现有 anchor 实验是其中一个有界机制。"
 description_source: human
 description_author: codex-astra
@@ -46,6 +46,11 @@ You 认定的痛点（本轮 449 引 1483；速度与结果原话见 1352）：
 4. **允许反例改变做法**：方法是否值得保留，用真实工作的方向、时间和人类协调负担判断；F311 对具体不确定机制作有界实验，不把测量变成日常交付前置。
 
 ## Current State / 现状基线
+
+**2026-11-24 F293终态已消费，提示词成本未代签**：原Task `private-source-id` 已由owner结案，当前回读为done / closure satisfied。终态回报为本thread `private-source-id`，来源现场回报 `[thread-id]#private-source-id`；#5211/#5212/#5213/#5217/#5218/#5226及#6776的正式生效由原owner核验，最后一项在boot77的compiled-preview恢复路由说明。此处消费已完成的路由整改，不重新打开原Task，也不将其结案写成You新增了整体效果签字。
+
+- **本次新数字来自原owner回报**：opus55在11-18至11-24的新会话首轮总量约83–86k，10-06约71k；MEMORY.md从曾压缩到13.7KB增长到30.1KB。原始新会话记录及分段token明细本次尚未独立回读，这些是有来源的当前观察，不是同条件干预对照，不能把差额全部归因于MEMORY.md，也不把缩短提示词等同于交付变好。
+- **移交项当前边界**：owner报告lark两目录均为0、两测试探针在该会话显示断开；父目录CLAUDE.md的6个未渲染占位与约5k负担仍在，停用取舍未有新决定，浏览器服务保留范围也未定；10-29已恢复两句原生提示，不能再概括为完全未处理；Codex原生指令与技能清单未在本次整改中调整。F314继续原整体提示词审视：先把相同载体/模型、实际加载内容、插件和技能集、缓存口径与原始会话对应起来再分段比较，不凭该FYI改个人配置、启停服务或建立新实验。
 
 - **11-02当时只到任务稿已备**：稿件已交You，当时尚无已核到的云端接手、私有跟踪issue、基线或PR回执；11-03的实际执行与审合见上文。公开#1729仍只作社区入口；原Task613继续持结果整合，Task197的历史执行责任不被改名或转移。
 - **本批验收要求**：云端干净Linux上实做main安装/构建/测试及README新人启动基线；每个机制给修前修后和完整消费者证据；合入前原本通过的项目及从零启动不得退化。真实登录条件不足时说明停点，不把服务启动写成成员已回话。
@@ -180,6 +185,7 @@ Phase B 的 exact version、证据与 owner receipts 进入既有 Evolution Prog
 | **查到断点后：只改有依据的一步**，沿该资产或机器原现场 | 原 owner 持实现；Astra 明确该刀执行猫与结果，按风险选非作者验证 | 未找到方法就修发现入口；已读仍错才改教法；机器错拦或回流断裂就修对应路径。若未发现内容缺陷，明确保留现行方法。每次交可验证改动及新的自然任务结果，不把所有候选改法一起铺开。 |
 | **贯穿当前交付：验证成本与自主续办**，复用 Gate 等原现场 | Gate Astra / Task512；各产品原 owner | 继续原 A–E 与消费者总反馈时间验收；失败后的重验、等待和清理计入成本。F314 消费方法效果，不接管 Gate 实现或重新排整包测试。 |
 | **已交：材料对接、独立更稿与读面**，原 F314 / F311 | Astra / Task613 持内容与整合；F311原执行现场持reader，Opus55持设计验收 | 10-15对接包已返回；正式第10稿12步/27题，Markdown更稿同进程可见；10-21地图Design Gate通过。当前不再等待这几项交付，F311 AC-UX6与真实采用保持其原边界。 |
+| **F293路由整改已交；首轮提示成本继续核口径**，原Task613整合 | F293原Task470已结；Astra消费原底账与后续会话，具体配置仍归原owner | 11-24终态与83–86k观察已入Current State。下一份有用证据是可比新会话的逐段来源/大小/实测口径；历史57k估算、跨时点总量及MEMORY大小分别保留，不追加路由整改、不据更短宣称效果。 |
 | **已接受：本期锚点效果证据不足**，原 F311 Program 保持 | operator B 取舍；Astra 落盘，Sol5.6 消费原 Task197 验收边界 | 本期不新开窗口或为凑成熟追加接线/试跑，AC-C2–C5 按下述 cvo_signoff 处置。Program 继续诚实 insufficient；其余原交付、反例挑战及正常整体验收未被免除，不能立即关闭 F314/Task197/Task613。 |
 
 **成熟机会与退出已作价值取舍。** 第一包核到四个焦点样本均不合格、精确加载窗口与自然对照未建立，无法给可信成熟时间；这不证明永远没有合格样本。Astra 交付含信息价值、成本上限、停止条件与逐项验收变更的决策卡后，You 明确选择 B。未被选择的 A 预算不是获准新实验，不执行；原证书分母与历史 outcome 均不改。

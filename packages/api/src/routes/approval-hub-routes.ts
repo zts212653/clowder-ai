@@ -17,7 +17,9 @@ import type { ApprovalHistoryPageRequest, ApprovalProducerId } from '@cat-cafe/s
 import type { FastifyBaseLogger, FastifyPluginAsync } from 'fastify';
 import type { ApprovalProducerRegistry } from '../domains/approval-hub/ApprovalProducerRegistry.js';
 import { readApprovalHistoryPage } from '../domains/approval-hub/approval-history-page.js';
+import { maskWatcherApprovalForNonOwner } from '../domains/approval-hub/watcher-profile-card-redaction.js';
 import { resolveUserId } from '../utils/request-identity.js';
+import { isOwnerBrowserSessionRead } from './owner-memory-browser-auth.js';
 
 const MAX_SETTLED_LIMIT = 200;
 const DEFAULT_SETTLED_LIMIT = 50;
@@ -114,7 +116,7 @@ export const approvalHubRoutes: FastifyPluginAsync<ApprovalHubRoutesOptions> = a
       Object.values(query).some((value) => typeof value !== 'string')
     )
       return reply.status(400).send({ error: 'Invalid approval history query' });
-    return readApprovalHistoryPage(registry, owner, {
+    const page = await readApprovalHistoryPage(registry, owner, {
       ...(query.limit === undefined ? {} : { limit: Number(query.limit) }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor as string }),
       ...(query.producer === undefined ? {} : { producer: query.producer as ApprovalHistoryPageRequest['producer'] }),
@@ -122,6 +124,9 @@ export const approvalHubRoutes: FastifyPluginAsync<ApprovalHubRoutesOptions> = a
         ? {}
         : { resolution: query.resolution as ApprovalHistoryPageRequest['resolution'] }),
     });
+    return isOwnerBrowserSessionRead(request, owner)
+      ? page
+      : { ...page, items: page.items.map(maskWatcherApprovalForNonOwner) };
   });
 
   app.get('/api/approval-hub/pending', async (request, reply) => {
@@ -131,7 +136,7 @@ export const approvalHubRoutes: FastifyPluginAsync<ApprovalHubRoutesOptions> = a
       return { error: 'Identity required' };
     }
 
-    const items = (
+    const rawItems = (
       await measuredFanOut(
         request.log,
         'pending',
@@ -141,6 +146,7 @@ export const approvalHubRoutes: FastifyPluginAsync<ApprovalHubRoutesOptions> = a
         })),
       )
     ).sort((a, b) => b.createdAt - a.createdAt);
+    const items = isOwnerBrowserSessionRead(request, userId) ? rawItems : rawItems.map(maskWatcherApprovalForNonOwner);
 
     return {
       items,
@@ -167,7 +173,7 @@ export const approvalHubRoutes: FastifyPluginAsync<ApprovalHubRoutesOptions> = a
         ? Math.min(parsedLimit, MAX_SETTLED_LIMIT)
         : DEFAULT_SETTLED_LIMIT;
 
-    const items = (
+    const rawItems = (
       await measuredFanOut(
         request.log,
         'settled',
@@ -179,6 +185,7 @@ export const approvalHubRoutes: FastifyPluginAsync<ApprovalHubRoutesOptions> = a
     )
       .sort((a, b) => b.decidedAt - a.decidedAt)
       .slice(0, limit);
+    const items = isOwnerBrowserSessionRead(request, userId) ? rawItems : rawItems.map(maskWatcherApprovalForNonOwner);
 
     return { items, count: items.length, manifest: registry.manifest() };
   });

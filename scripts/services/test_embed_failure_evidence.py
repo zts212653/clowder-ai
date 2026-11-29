@@ -362,9 +362,12 @@ class FailureEvidenceTests(unittest.TestCase):
         request = types.SimpleNamespace(is_disconnected=lambda: asyncio.sleep(0, result=False))
         with patch.dict(sys.modules, {"mlx_embeddings.utils": types.SimpleNamespace(generate=generate)}):
             with patch.object(api.log, "critical") as critical:
-                response = asyncio.run(api.create_embeddings(api.EmbedRequest(input="synthetic"), request))
+                response = asyncio.run(api.create_embeddings(api.EmbedRequest(input="synthetic", include_admission_timing=True), request))
         self.assertEqual(calls, [True])
         self.assertEqual(response.data[0]["embedding"], [1.0, 0, 0, 0])
+        self.assertEqual(response.admission["chars"], len("synthetic"))
+        self.assertLessEqual(response.admission["queued_ms"], response.admission["admitted_ms"])
+        self.assertTrue(response.admission["instance"])
         critical.assert_not_called()
 
 

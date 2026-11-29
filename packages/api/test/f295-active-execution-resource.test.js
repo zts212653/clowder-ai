@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import Fastify from 'fastify';
 
 const { registerActiveExecutionRoutes } = await import('../dist/routes/active-execution-routes.js');
+const { clearAgyNativeSilence, recordAgyNativeSilence } = await import(
+  '../dist/domains/cats/services/agents/providers/agy-native/run/agy-native-liveness.js'
+);
 
 const USER_ID = 'user-a';
 
@@ -84,6 +87,34 @@ describe('F295 user/project active execution resource', () => {
 
   afterEach(async () => {
     await app?.close();
+  });
+
+  it('rehydrates a live Native warning only on the execution that observed it', async () => {
+    const owner = { invocationId: 'child-inv-a', threadId: 'thread-a', catId: 'codex-sol' };
+    const warning = {
+      level: 'alive_but_silent',
+      since: 500,
+      observedAt: 2000,
+      lastNativeStep: {
+        stepIndex: 3,
+        stepType: 'tool',
+        toolName: 'run_command',
+        state: 'ACTIVE',
+        firstObservedAt: 500,
+      },
+    };
+    recordAgyNativeSilence(owner, warning);
+    try {
+      const executions = (await inject(app, '/project/cafe')).json().executions;
+      assert.deepEqual(executions.find((row) => row.executionId === 'inv-a').nativeSilence, warning);
+      assert.equal(executions.find((row) => row.executionId === 'inv-b').nativeSilence, undefined);
+      const denied = await inject(app, '/project/cafe', 'other-user');
+      assert.equal(denied.statusCode, 404);
+      assert.equal(denied.json().executions, undefined);
+    } finally {
+      clearAgyNativeSilence(owner);
+    }
+    assert.equal((await inject(app, '/project/cafe')).json().executions[0].nativeSilence, undefined);
   });
 
   it('uses the same user-wide resource across project anchors and hydrates only admitted live candidates', async () => {

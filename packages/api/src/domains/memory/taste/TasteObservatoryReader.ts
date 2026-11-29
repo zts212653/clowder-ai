@@ -1,5 +1,4 @@
 import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { IInvocationRecordStore } from '../../cats/services/stores/ports/InvocationRecordStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
@@ -16,6 +15,7 @@ import type { TasteMemoryLifecycleStore } from './TasteMemoryLifecycleStore.js';
 import { TasteMemoryReader, type TasteMemoryVisibility } from './TasteMemoryReader.js';
 import { tastePullRecallRows } from './taste-pull-recall-cache.js';
 import type { TastePullRecallRow } from './taste-pull-recall-rows.js';
+import { admittedTasteSourcePath } from './taste-source-paths.js';
 
 type Counts = MemoryCueSourceSummary['counts'];
 type Latest = MemoryCueSourceSummary['latest'];
@@ -101,7 +101,9 @@ async function listSourcePaths(
       continue;
     }
     try {
-      paths.push(...(await readdir(join(root, directory))).sort().map((name) => `${directory}/${name}`));
+      const path = admittedTasteSourcePath(root, directory);
+      if (!path) continue;
+      paths.push(...(await readdir(path)).sort().map((name) => `${directory}/${name}`));
     } catch {
       if (directory === 'docs/taste/vignettes') throw new Error('Canonical public Taste directory unavailable');
     }

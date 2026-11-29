@@ -26,6 +26,7 @@ export const accountsCopy = defineShellCopy(
       nativeName: '本机默认登录',
       codexAppName: 'Codex App 登录（本机默认）',
       nativeManaged: '本机默认登录，归原工具管理',
+      agyFileAccount: 'AGY 文件账号',
       cliManaged: 'CLI 管理登录',
       keyReady: '密钥已填',
       keyMissing: '没填密钥',
@@ -51,7 +52,7 @@ export const accountsCopy = defineShellCopy(
       edit: '编辑',
       delete: '删除登记',
       nativeNotice: '这个号由官方工具管理。退出或换号请在原工具里做。',
-      usedDelete: '工具正在用这个号，先换走',
+      usedDelete: '这是工具选定的号，先换成另一个号再删除',
       overrideNotice: '单独指定的猫在成员详情里改。',
       none: '没有',
       duplicateMissing: '已有账号暂时读不到。登记和绑定保持原样，请取消这次登录后核对已有账号。',
@@ -83,7 +84,7 @@ export const accountsCopy = defineShellCopy(
       noTargets: '没有成员；只设定这一家正在用的账号',
       keepExceptions: '这些猫保留原号，记为单独指定。',
       includeOverrides: '也一起换',
-      includedHint: '例外已纳入上方换号名单；取消勾选可保留它们原来的账号。',
+      includedHint: '可切换的例外已纳入上方名单；不兼容的成员仍保留原号。取消勾选可保留例外原来的账号。',
       confirmSwitch: '确认换号',
       readingTargets: '正在读取影响名单…',
       quota: '账号额度',
@@ -94,8 +95,10 @@ export const accountsCopy = defineShellCopy(
       resets: '重置',
       observed: '只读观测',
       updated: '更新',
-      mixed: (n: number, names: string) =>
-        `Codex 的猫现在分别用 ${n} 个号：${names}。选一个作为这一家正在用的号；用别的号的猫会先保留原号。`,
+      mixed: (tool: string, n: number, names: string) =>
+        `${tool} 的猫现在分别用 ${n} 个号：${names}。选一个作为这一家正在用的号；用别的号的猫会先保留原号。`,
+      unusedChoice: (tool: string, name: string, names: string) =>
+        `${tool} 选定的是「${name}」，但在岗的猫现在都没在用它，在用的是：${names}。要换号就在那一行点「换成这个」。`,
       memberCount: (n: number) => ` ${n} 只猫`,
       rejectedCount: (n: number) => `${n} 个用不了的旧账号`,
       more: (name: string) => `${name}更多操作`,
@@ -146,6 +149,7 @@ export const accountsCopy = defineShellCopy(
       nativeName: 'Local default login',
       codexAppName: 'Codex App login (local default)',
       nativeManaged: 'Local default login, managed by the original tool',
+      agyFileAccount: 'AGY file account',
       cliManaged: 'CLI-managed sign-in',
       keyReady: 'Key saved',
       keyMissing: 'No key saved',
@@ -171,7 +175,7 @@ export const accountsCopy = defineShellCopy(
       edit: 'Edit',
       delete: 'Remove registration',
       nativeNotice: 'This login is managed by the official tool. Sign out or switch accounts in that tool.',
-      usedDelete: 'Switch away from this account before removing it.',
+      usedDelete: 'This is the tool’s chosen account. Switch to another before removing it.',
       overrideNotice: 'Change individual overrides in member details.',
       none: 'None',
       duplicateMissing:
@@ -199,7 +203,8 @@ export const accountsCopy = defineShellCopy(
       noTargets: 'No members; only the selected account for this tool changes',
       keepExceptions: 'These members keep their accounts as individual overrides.',
       includeOverrides: 'Switch them too',
-      includedHint: 'Overrides are included above. Uncheck to keep their original accounts.',
+      includedHint:
+        'Compatible overrides are included above. Incompatible members keep their accounts. Uncheck to retain the overrides.',
       confirmSwitch: 'Confirm switch',
       readingTargets: 'Loading affected members…',
       quota: 'Account quota',
@@ -210,8 +215,10 @@ export const accountsCopy = defineShellCopy(
       resets: 'resets',
       observed: 'Read-only observation',
       updated: 'updated',
-      mixed: (n: number, names: string) =>
-        `Codex members use ${n} ${n === 1 ? 'account' : 'accounts'}: ${names}. Choose one for this tool; members on other accounts keep them as overrides.`,
+      mixed: (tool: string, n: number, names: string) =>
+        `${tool} members use ${n} ${n === 1 ? 'account' : 'accounts'}: ${names}. Choose one for this tool; members on other accounts keep them as overrides.`,
+      unusedChoice: (tool: string, name: string, names: string) =>
+        `${tool} is set to “${name}”, but no active member uses it; members use: ${names}. Use “Use account” on a row to switch.`,
       memberCount: (n: number) => ` ${n} ${n === 1 ? 'member' : 'members'}`,
       rejectedCount: (n: number) => `${n} unavailable legacy ${n === 1 ? 'account' : 'accounts'}`,
       more: (name: string) => `More actions for ${name}`,
@@ -240,10 +247,14 @@ export const accountsCopy = defineShellCopy(
   {
     samples: {
       mixed: [
-        [0, 'Fixture A'],
-        [1, 'Fixture A'],
-        [2, 'Fixture A, Fixture B'],
-        [3, 'Fixture A, Fixture B B'],
+        ['Codex', 0, 'Fixture A'],
+        ['Codex', 1, 'Fixture A'],
+        ['Gemini', 2, 'Fixture A, Fixture B'],
+        ['Claude', 3, 'Fixture A, Fixture B B'],
+      ],
+      unusedChoice: [
+        ['Gemini', 'Fixture A', 'Fixture B 5'],
+        ['Codex', 'Fixture C', 'Fixture D 1, Fixture E 2'],
       ],
       memberCount: [[0], [1], [5]],
       rejectedCount: [[0], [1], [2]],

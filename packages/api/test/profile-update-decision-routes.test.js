@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { anchorApproval } from './approval-hub/helpers.js';
 
 // F231 Phase C Task3: profile-update decision routes (user-auth approve/reject HTTP adapter
@@ -102,6 +104,9 @@ describe('profile-update decision routes (approve / reject)', () => {
       },
     };
     app = Fastify();
+    await app.register(cookie);
+    await app.register(sessionAuthPlugin);
+    await app.register(sessionRoute, { ownerUserId: 'alice' });
     routeMod.registerProfileUpdateDecisionRoutes(app, {
       store,
       lock: new MutexMod.SessionMutex(),
@@ -297,6 +302,9 @@ describe('profile-update decision routes (approve / reject)', () => {
     const p = makeProposal();
     await app.close();
     app = Fastify();
+    await app.register(cookie);
+    await app.register(sessionAuthPlugin);
+    await app.register(sessionRoute, { ownerUserId: 'alice' });
     routeMod.registerProfileUpdateDecisionRoutes(app, {
       store,
       lock: new MutexMod.SessionMutex(),
@@ -346,6 +354,9 @@ describe('profile-update decision routes (approve / reject)', () => {
     const p = makeProposal();
     await app.close();
     app = Fastify();
+    await app.register(cookie);
+    await app.register(sessionAuthPlugin);
+    await app.register(sessionRoute, { ownerUserId: 'alice' });
     routeMod.registerProfileUpdateDecisionRoutes(app, {
       store,
       lock: new MutexMod.SessionMutex(),
@@ -368,6 +379,9 @@ describe('profile-update decision routes (approve / reject)', () => {
     const p = makeProposal();
     await app.close();
     app = Fastify();
+    await app.register(cookie);
+    await app.register(sessionAuthPlugin);
+    await app.register(sessionRoute, { ownerUserId: 'alice' });
     routeMod.registerProfileUpdateDecisionRoutes(app, {
       store,
       lock: new MutexMod.SessionMutex(),
@@ -468,5 +482,51 @@ describe('profile-update decision routes (approve / reject)', () => {
 
     assert.equal(res.statusCode, 401);
     assert.equal(store.get(p.proposalId).status, 'pending');
+  });
+
+  it('GET /api/profile-updates/:proposalId reveals watcher attribution only to an owner browser session', async () => {
+    const p = makeProposal({ sourceCatId: 'codex62-sol', sourceRole: 'watcher' });
+
+    const login = await app.inject({
+      method: 'GET',
+      url: '/api/session',
+      headers: { origin: 'http://localhost:3003' },
+    });
+    const sessionCookie = login.headers['set-cookie'].split(';', 1)[0];
+
+    const ownerRes = await app.inject({
+      method: 'GET',
+      url: `/api/profile-updates/${p.proposalId}`,
+      headers: { cookie: sessionCookie, origin: 'http://localhost:3003' },
+    });
+    assert.equal(ownerRes.statusCode, 200);
+    const body = JSON.parse(ownerRes.body);
+    assert.equal(body.proposalId, p.proposalId);
+    assert.equal(body.status, 'pending');
+    assert.equal(body.sourceCatId, 'codex62-sol');
+    assert.equal(body.sourceRole, 'watcher');
+
+    const cliRes = await getProposal('alice', p.proposalId);
+    assert.equal(cliRes.statusCode, 200);
+    assert.doesNotMatch(cliRes.body, /codex62-sol/);
+    const cliBody = JSON.parse(cliRes.body);
+    assert.equal(cliBody.proposalId, p.proposalId);
+    assert.equal(cliBody.status, 'pending');
+    assert.equal(cliBody.sourceCatId, undefined);
+    assert.equal(cliBody.sourceRole, undefined);
+
+    const mixedRes = await app.inject({
+      method: 'GET',
+      url: `/api/profile-updates/${p.proposalId}`,
+      headers: { cookie: sessionCookie, 'x-callback-token': 'agent-tok' },
+    });
+    assert.equal(mixedRes.statusCode, 200);
+    assert.doesNotMatch(mixedRes.body, /codex62-sol/);
+    assert.equal(JSON.parse(mixedRes.body).sourceCatId, undefined);
+
+    const unauthRes = await getProposal(null, p.proposalId);
+    assert.equal(unauthRes.statusCode, 401);
+    const foreignRes = await getProposal('bob', p.proposalId);
+    assert.equal(foreignRes.statusCode, 403);
   });
 });

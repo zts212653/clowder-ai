@@ -67,17 +67,20 @@ function makeInput(overrides = {}) {
 }
 
 describe('Layer resolvers (L1-L7)', () => {
-  it('L1-L7 always fire with empty vars', async () => {
+  it('L1-L7 always fire and L3 supplies CO_CREATOR_MENTION', async () => {
     const { L1Resolver, L2Resolver, L3Resolver, L4Resolver, L5Resolver, L6Resolver, L7Resolver } = await import(
       '../dist/domains/prompt-hooks/resolvers/layer-resolvers.js'
     );
     const input = makeInput();
-    for (const Cls of [L1Resolver, L2Resolver, L3Resolver, L4Resolver, L5Resolver, L6Resolver, L7Resolver]) {
+    for (const Cls of [L1Resolver, L2Resolver, L4Resolver, L5Resolver, L6Resolver, L7Resolver]) {
       const r = new Cls();
       const result = r.resolve(input);
       assert.equal(result.status, 'fired');
       assert.deepEqual(result.vars, {});
     }
+    const l3Result = new L3Resolver().resolve(input);
+    assert.equal(l3Result.status, 'fired');
+    assert.deepEqual(l3Result.vars, { CO_CREATOR_MENTION: '@lang' });
   });
 });
 

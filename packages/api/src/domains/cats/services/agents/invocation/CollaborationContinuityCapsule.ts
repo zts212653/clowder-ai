@@ -45,6 +45,16 @@ export type RouteStateContinuityCapsule = Omit<
   'invocationId' | 'createdAt' | 'seal' | 'replacement'
 >;
 
+/** A session boundary is not unfinished work after that cat's turn succeeded. */
+export function shouldRetainContinuation(capsule: CollaborationContinuityCapsuleV1, succeeded: boolean): boolean {
+  if (capsule.ballState === 'completed') return false;
+  return !(
+    succeeded &&
+    capsule.ballState === 'in_progress' &&
+    (capsule.continuationReason === 'threshold_seal' || capsule.continuationReason === 'runtime_replacement')
+  );
+}
+
 export interface RouteStateCapsuleInput {
   threadId: string;
   catId: string;

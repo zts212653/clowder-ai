@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 export interface ApprovedTaskContinuationDiagnostic {
   stage: 'read' | 'missing' | 'json' | 'identity' | 'provenance' | 'recovery_envelope';
-  object: 'proposal' | 'task' | 'child' | 'history_index' | 'implementation_history';
+  object: 'proposal' | 'task' | 'child' | 'approval_source' | 'history_index' | 'implementation_history';
   keyDigest?: string;
 }
 

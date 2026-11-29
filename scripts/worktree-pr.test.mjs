@@ -76,3 +76,21 @@ test('PR truth requires complete paginated commit membership and exact repositor
       /expected pr:/,
     );
 });
+
+test('closed or open is not cancellation evidence when the merged fact is missing or nonboolean', () => {
+  for (const merged of [undefined, null, 'false', 0]) {
+    assert.throws(
+      () =>
+        readPrTruth(source, (args) =>
+          args.includes('--paginate') ? `${old}\n${head}\n` : JSON.stringify({ ...metadata, merged }),
+        ),
+      /incomplete/,
+    );
+  }
+  assert.equal(
+    readPrTruth(source, (args) =>
+      args.includes('--paginate') ? `${old}\n${head}\n` : JSON.stringify({ ...metadata, merged: false }),
+    ).state,
+    'CLOSED',
+  );
+});

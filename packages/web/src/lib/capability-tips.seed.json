@@ -1789,7 +1789,10 @@
   {
     "id": "feature-personal-voice-choice",
     "kind": "feature",
-    "sourceRef": { "path": "docs/features/F103-per-cat-voice-identity.md", "anchor": "Architecture: 统一入口" },
+    "sourceRef": {
+      "path": "docs/features/F103-per-cat-voice-identity.md",
+      "anchor": "Architecture: 统一入口"
+    },
     "structureSource": {
       "path": "packages/web/src/components/hub-cat-editor-voice.tsx",
       "anchor": "VoiceConfigSection"
@@ -1804,7 +1807,10 @@
     "action": {
       "type": "open_source",
       "label": "查看语音设置来源",
-      "sourceRef": { "path": "packages/web/src/components/hub-cat-editor-voice.tsx", "anchor": "VoiceConfigSection" }
+      "sourceRef": {
+        "path": "packages/web/src/components/hub-cat-editor-voice.tsx",
+        "anchor": "VoiceConfigSection"
+      }
     },
     "owner": "codex61-sol"
   },
@@ -3124,6 +3130,31 @@
     "owner": "codex-sol"
   },
   {
+    "id": "feature-f232-material-shelf",
+    "kind": "feature",
+    "sourceRef": {
+      "path": "docs/features/F232-thread-artifacts-panel.md",
+      "anchor": "作品和资料分两架"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/artifacts/ArtifactShelfTabs.tsx",
+      "anchor": "ArtifactShelfTabs"
+    },
+    "bodySource": {
+      "path": "docs/features/F232-thread-artifacts-panel.md",
+      "anchor": "作品和资料分两架"
+    },
+    "contexts": ["thinking", "concierge_open"],
+    "audience": ["cvo", "developer"],
+    "body": "要找自己发过的截图？从对话顶栏打开「作品」，在同一面板切到「资料」。点截图可打开原图，卡片右下的箭头会带你回原消息；作品架继续显示交付作品。",
+    "action": {
+      "type": "open_concierge_draft",
+      "label": "找回我的截图",
+      "draftPrompt": "请带我从当前对话的作品面板切到资料，找到我发过的截图并打开原消息。"
+    },
+    "owner": "codex61-sol"
+  },
+  {
     "id": "feature-f307-composable-workbench",
     "kind": "feature",
     "sourceRef": {
@@ -4040,6 +4071,34 @@
       "sourceRef": {
         "path": "docs/features/F048-restart-recovery.md",
         "anchor": "重启后继续原工作"
+      }
+    },
+    "owner": "codex61-sol"
+  },
+  {
+    "id": "feature-f309-image-view",
+    "kind": "feature",
+    "sourceRef": {
+      "path": "docs/features/F309-collaborative-content-plane.md",
+      "anchor": "### Phase U: Unified Content Experience — 从任意日常入口进入同一协作现场"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/content-review/ImageViewportControls.tsx",
+      "anchor": "ImageViewportControls"
+    },
+    "bodySource": {
+      "path": "packages/web/src/components/content-review/ImageViewportControls.tsx",
+      "anchor": "ImageViewportControls"
+    },
+    "contexts": ["concierge_open", "pet_waiting_for_user"],
+    "audience": ["all"],
+    "body": "在新版对话里点开图片后，文字太小可点画面右下“按宽”从顶往下读；手机可点“100%”后单指拖到正文，双指放大看细节。“全图”随时回看整张；点草稿编号能回到原图圈选的位置。",
+    "action": {
+      "type": "open_source",
+      "label": "查看图片协作说明",
+      "sourceRef": {
+        "path": "docs/features/F309-collaborative-content-plane.md",
+        "anchor": "### Phase U: Unified Content Experience — 从任意日常入口进入同一协作现场"
       }
     },
     "owner": "codex61-sol"

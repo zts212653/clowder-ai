@@ -160,6 +160,7 @@ export function useReviewMediaSelection({
       cancel();
   }
   return {
+    cancel,
     selecting,
     setSelecting,
     drag,

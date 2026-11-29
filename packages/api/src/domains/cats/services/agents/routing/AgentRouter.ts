@@ -483,9 +483,12 @@ export interface AgentRouterOptions {
   routingDispatchSignalObserver?: import('../../../../routing-context/RoutingDispatchSignalContract.js').RoutingDispatchTerminalObserver;
   /** F337: machine-sleep interruption evidence and the after-wake continuation. */
   hostSleep?: import('../invocation/invoke-single-cat.js').InvocationDeps['hostSleep'];
+  /** F325: bytes each turn sends out. */
+  egressMeter?: import('../invocation/invoke-single-cat.js').InvocationDeps['egressMeter'];
   isRuntimeShuttingDown?: () => boolean | Promise<boolean>;
   /** F276: terminal disposition authority for person-memory write opportunities. */
   writeOpportunityTerminalLedger?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityTerminalLedger'];
+  selfEffortSettings?: import('../invocation/invoke-single-cat.js').InvocationDeps['selfEffortSettings'];
   /** F276: reservation and delivery authority for person-memory write opportunities. */
   writeOpportunityDeliveryStore?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityDeliveryStore'];
   /** F211 Phase A2: runtime sidecar for provider runtime session metadata */
@@ -542,8 +545,8 @@ export interface AgentRouterOptions {
   turnCustodyProjectionService?: import('../../../../ball-custody/TurnCustodyProjectionService.js').TurnCustodyProjectionService;
   /** F222: Frustration auto-issue store */
   frustrationIssueStore?: import('../../stores/ports/FrustrationIssueStore.js').IFrustrationIssueStore;
-  /** F229: Concierge config store for duty-cat岗位 prompt injection */
-  conciergeConfigStore?: import('../../../../concierge/ConciergeConfigStore.js').IConciergeConfigStore;
+  /** F229: 猫猫球 settings for duty-cat岗位 prompt injection */
+  companionSettings?: import('../../../../concierge/companion-settings.js').ReadCompanionSettings;
   /** F229 Phase B: TriagePlan store for triage-plan marker → confirm/cancel card actions */
   conciergeTriagePlanStore?: import('../../../../concierge/ConciergeTriagePlanStore.js').IConciergeTriagePlanStore;
   /** F247 AC-B1c-3 PR-C: Cloud invoke bridge for @gpt-pro → ChatGPT dispatch */
@@ -604,8 +607,10 @@ export class AgentRouter {
   private routingDispatchPreflight?: import('../../../../routing-context/RoutingDispatchPreflightPort.js').RoutingDispatchPreflightPort;
   private routingDispatchSignalObserver?: import('../../../../routing-context/RoutingDispatchSignalContract.js').RoutingDispatchTerminalObserver;
   private hostSleep?: import('../invocation/invoke-single-cat.js').InvocationDeps['hostSleep'];
+  private egressMeter?: import('../invocation/invoke-single-cat.js').InvocationDeps['egressMeter'];
   private isRuntimeShuttingDown?: () => boolean | Promise<boolean>;
   private writeOpportunityTerminalLedger?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityTerminalLedger'];
+  private selfEffortSettings?: import('../invocation/invoke-single-cat.js').InvocationDeps['selfEffortSettings'];
   private writeOpportunityDeliveryStore?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityDeliveryStore'];
   private runtimeSessionStore: IRuntimeSessionStore | undefined;
   private transcriptWriter: TranscriptWriter | undefined;
@@ -649,7 +654,7 @@ export class AgentRouter {
   /** F222 */
   private frustrationIssueStore?: import('../../stores/ports/FrustrationIssueStore.js').IFrustrationIssueStore;
   /** F229 */
-  private conciergeConfigStore?: import('../../../../concierge/ConciergeConfigStore.js').IConciergeConfigStore;
+  private companionSettings?: import('../../../../concierge/companion-settings.js').ReadCompanionSettings;
   /** F229 Phase B */
   private conciergeTriagePlanStore?: import('../../../../concierge/ConciergeTriagePlanStore.js').IConciergeTriagePlanStore;
   /** F247 AC-B1c-3 PR-C */
@@ -724,8 +729,10 @@ export class AgentRouter {
     this.routingDispatchPreflight = options.routingDispatchPreflight;
     this.routingDispatchSignalObserver = options.routingDispatchSignalObserver;
     this.hostSleep = options.hostSleep;
+    this.egressMeter = options.egressMeter;
     this.isRuntimeShuttingDown = options.isRuntimeShuttingDown;
     this.writeOpportunityTerminalLedger = options.writeOpportunityTerminalLedger;
+    this.selfEffortSettings = options.selfEffortSettings;
     this.writeOpportunityDeliveryStore = options.writeOpportunityDeliveryStore;
     this.runtimeSessionStore = options.runtimeSessionStore;
     this.transcriptWriter = options.transcriptWriter;
@@ -757,7 +764,7 @@ export class AgentRouter {
     this.ballCustody = options.ballCustody;
     this.turnCustodyProjectionService = options.turnCustodyProjectionService;
     this.frustrationIssueStore = options.frustrationIssueStore;
-    this.conciergeConfigStore = options.conciergeConfigStore;
+    this.companionSettings = options.companionSettings;
     this.conciergeTriagePlanStore = options.conciergeTriagePlanStore;
     this.cloudInvokeBridge = options.cloudInvokeBridge;
     this.cloudReturnGrantStore = options.cloudReturnGrantStore;
@@ -1484,10 +1491,12 @@ export class AgentRouter {
           ? { routingDispatchSignalObserver: this.routingDispatchSignalObserver }
           : {}),
         ...(this.hostSleep ? { hostSleep: this.hostSleep } : {}),
+        ...(this.egressMeter ? { egressMeter: this.egressMeter } : {}),
         ...(this.isRuntimeShuttingDown ? { isRuntimeShuttingDown: this.isRuntimeShuttingDown } : {}),
         ...(this.writeOpportunityTerminalLedger
           ? { writeOpportunityTerminalLedger: this.writeOpportunityTerminalLedger }
           : {}),
+        ...(this.selfEffortSettings ? { selfEffortSettings: this.selfEffortSettings } : {}),
         ...(this.writeOpportunityDeliveryStore
           ? { writeOpportunityDeliveryStore: this.writeOpportunityDeliveryStore }
           : {}),
@@ -1503,7 +1512,7 @@ export class AgentRouter {
         ...(this.agentPaneRegistry ? { agentPaneRegistry: this.agentPaneRegistry } : {}),
         ...(this.guideSessionStore ? { guideSessionStore: this.guideSessionStore } : {}),
         ...(this.dismissTracker ? { dismissTracker: this.dismissTracker } : {}),
-        ...(this.conciergeConfigStore ? { conciergeConfigStore: this.conciergeConfigStore } : {}),
+        ...(this.companionSettings ? { companionSettings: this.companionSettings } : {}),
         ...(this.conciergeTriagePlanStore ? { conciergeTriagePlanStore: this.conciergeTriagePlanStore } : {}),
         ...(this.cloudInvokeBridge ? { cloudInvokeBridge: this.cloudInvokeBridge } : {}),
         ...(this.cloudReturnGrantStore ? { cloudReturnGrantStore: this.cloudReturnGrantStore } : {}),

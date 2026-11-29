@@ -14,7 +14,6 @@ import {
   assertCoveredMessageIds,
   assertCreatableOutputFence,
   assertCreateTurnExecutionInput,
-  assertRecentSettledLimit,
   assertTurnExecutionTerminalInput,
   type BindCoveredMessageIdsResult,
   type CreateTurnExecutionInput,
@@ -25,10 +24,10 @@ import {
   hasUnconfirmedProviderTeardown,
   type InterruptRunningTurnExecutionsInput,
   type ITurnExecutionStore,
+  type MemberLastEndingsQuery,
   type MemberTurnStartedAfterQuery,
   matchesTurnExecutionSource,
   RESTART_SHUTDOWN_TERMINAL_REASON,
-  type RecentSettledTurnQuery,
   serializeTurnExecutionIdentity,
   type TransitionTurnExecutionResult,
   type TurnExecutionRecord,
@@ -287,19 +286,28 @@ export class InMemoryTurnExecutionStore implements ITurnExecutionStore {
     for (const invocationId of invocationIds) this.owedContinuations.delete(invocationId);
   }
 
-  listRecentSettled(query: RecentSettledTurnQuery): TurnExecutionRecord[] {
-    assertRecentSettledLimit(query.limit);
-    return [...this.records.values()]
-      .filter(
-        (record) =>
-          record.userId === query.userId &&
-          (!query.threadId || record.threadId === query.threadId) &&
-          record.responseSettlement &&
-          record.settledSequence,
+  listMemberLastEndings(query: MemberLastEndingsQuery): TurnExecutionRecord[] {
+    const last = new Map<string, TurnExecutionRecord>();
+    for (const record of this.records.values()) {
+      if (
+        record.userId !== query.userId ||
+        record.threadId !== query.threadId ||
+        record.executionKind === 'watcher' ||
+        record.executionKind === 'cache_retention' ||
+        record.endedAt === undefined
       )
-      .sort((a, b) => b.settledSequence! - a.settledSequence!)
-      .slice(0, query.limit)
-      .map(cloneTurnExecutionRecord);
+        continue;
+      // Same order as the Redis index: (endedAt, invocationId), independent of iteration order.
+      const seen = last.get(record.catId);
+      const seenEnded = seen?.endedAt ?? 0;
+      if (
+        !seen ||
+        seenEnded < record.endedAt ||
+        (seenEnded === record.endedAt && seen.invocationId < record.invocationId)
+      )
+        last.set(record.catId, record);
+    }
+    return [...last.values()].map(cloneTurnExecutionRecord);
   }
 
   listSettled(query: SettledTurnQuery): SettledTurnPage {

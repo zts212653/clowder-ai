@@ -25,6 +25,40 @@ function noopLog() {
 }
 
 /**
+ * Conversation dispatch must retain the same persisted source used by the real send path.
+ * @param {InvocationQueue} queue
+ * @param {MessageStore} messageStore
+ * @param {{ sourceId: string, content: string, autoExecute?: boolean }} options
+ */
+function sendUserInput(queue, messageStore, { sourceId, content, autoExecute = false }) {
+  const input = canonicalTestQueueInput({
+    ownerAuthProvenance: 'unknown',
+    threadId: 'thread-1',
+    userId: 'user-1',
+    kind: 'conversation_input',
+    sourceId,
+    content,
+    source: 'user',
+    targetCats: ['opus'],
+    intent: 'execute',
+    autoExecute,
+  });
+  return queue.send(
+    messageStore,
+    canonicalTestMessageInput({
+      threadId: input.threadId,
+      userId: input.userId,
+      catId: null,
+      content,
+      mentions: input.targetCats,
+      timestamp: Date.now(),
+      deliveryStatus: 'queued',
+    }),
+    input,
+  );
+}
+
+/**
  * Mock router that yields a single done message.
  * Tracks calls for assertion. Can be configured to fail.
  */
@@ -230,9 +264,12 @@ describe('Queue Integration (E2E scenarios)', () => {
   let recordMock;
   /** @type {ReturnType<typeof mockInvocationTracker>} */
   let trackerMock;
+  /** @type {MessageStore} */
+  let messageStore;
 
   beforeEach(() => {
     queue = new InvocationQueue();
+    messageStore = new MessageStore();
     routerMock = mockRouter();
     socketMock = mockSocketManager();
     recordMock = mockInvocationRecordStore();
@@ -244,7 +281,7 @@ describe('Queue Integration (E2E scenarios)', () => {
       invocationRecordStore: recordMock.store,
       router: routerMock.router,
       socketManager: socketMock.manager,
-      messageStore: new MessageStore(),
+      messageStore,
       log: noopLog(),
     });
   });
@@ -254,19 +291,10 @@ describe('Queue Integration (E2E scenarios)', () => {
     trackerMock.setActive('thread-1');
 
     // 2. Enqueue a user message (simulating what POST /api/messages does)
-    const result = await queue.enqueueDurable(
-      canonicalTestQueueInput({
-        ownerAuthProvenance: 'unknown',
-        threadId: 'thread-1',
-        userId: 'user-1',
-        kind: 'conversation_input',
-        sourceId: 'integration-fix-bug',
-        content: 'Fix the bug',
-        source: 'user',
-        targetCats: ['opus'],
-        intent: 'execute',
-      }),
-    );
+    const result = await sendUserInput(queue, messageStore, {
+      sourceId: 'integration-fix-bug',
+      content: 'Fix the bug',
+    });
     assert.strictEqual(result.outcome, 'enqueued');
 
     // 3. Previous invocation completes (succeeded → auto-dequeue)
@@ -294,23 +322,14 @@ describe('Queue Integration (E2E scenarios)', () => {
       invocationRecordStore: recordMock.store,
       router: routerMock.router,
       socketManager: socketMock.manager,
-      messageStore: new MessageStore(),
+      messageStore,
       log: noopLog(),
     });
-    await queue.enqueueDurable(
-      canonicalTestQueueInput({
-        ownerAuthProvenance: 'unknown',
-        threadId: 'thread-1',
-        userId: 'user-1',
-        kind: 'conversation_input',
-        sourceId: 'integration-session-seal',
-        content: 'Run only after the old session pointer is cleared',
-        source: 'user',
-        targetCats: ['opus'],
-        intent: 'execute',
-        autoExecute: true,
-      }),
-    );
+    await sendUserInput(queue, messageStore, {
+      sourceId: 'integration-session-seal',
+      content: 'Run only after the old session pointer is cleared',
+      autoExecute: true,
+    });
 
     const start = await localProcessor.processNext('thread-1', 'user-1');
     assert.equal(start.started, true);
@@ -331,19 +350,10 @@ describe('Queue Integration (E2E scenarios)', () => {
   it('E2E: terminal cancellation requests the next Queue drain', async () => {
     // 1. Enqueue a message
     trackerMock.setActive('thread-1');
-    await queue.enqueueDurable(
-      canonicalTestQueueInput({
-        ownerAuthProvenance: 'unknown',
-        threadId: 'thread-1',
-        userId: 'user-1',
-        kind: 'conversation_input',
-        sourceId: 'integration-terminal-cancel',
-        content: 'Continue working',
-        source: 'user',
-        targetCats: ['opus'],
-        intent: 'execute',
-      }),
-    );
+    await sendUserInput(queue, messageStore, {
+      sourceId: 'integration-terminal-cancel',
+      content: 'Continue working',
+    });
 
     // 2. Terminal cancellation requests a drain.
     trackerMock.clearActive('thread-1');

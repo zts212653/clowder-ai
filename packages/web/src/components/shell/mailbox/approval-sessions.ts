@@ -404,6 +404,7 @@ export function createApprovalSessions(deps: SessionsDeps): ApprovalSessions {
       const items = result.read.items.filter((item) => item.decisionRef === decisionRef);
       if (items.length !== 1) return null;
       const item = items[0];
+      if (item.originalApprovalCardUnverified) return null;
       if (
         item.approval &&
         result.read.items.some((other) => other !== item && other.approval?.proposalId === item.approval?.proposalId)

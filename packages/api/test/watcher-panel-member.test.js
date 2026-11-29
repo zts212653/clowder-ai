@@ -1,53 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { AgyNativeAgentService } from '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
 import { watcherPanelSessionChainKey } from '../dist/domains/cats/services/session/session-scope.js';
 import { runWatcherPanelMember } from '../dist/domains/concierge/watcher/panel/watcher-panel-member.js';
+import { MEMBER, memberWorld, OWNER } from './helpers/watcher-member-world.js';
 import { watcherWorld } from './helpers/watcher-world.js';
-
-const OWNER = 'watcher-owner';
-const MEMBER = 'gpt52';
-
-async function memberWorld(stream = () => []) {
-  const w = await watcherWorld();
-  const [source] = await w.work('把 A 改成了 B');
-  const cutoff = await w.messages.getById(source.responseSettlement.messageId);
-  const invocations = [];
-  const service = {
-    watcherMemberCapability: () => ({ supported: true, context: 'ordinary', readOnly: 'tools' }),
-    supportsToolExecutionPolicy: (policy) => policy.mode === 'watcher_panel',
-    async *invoke(prompt, options) {
-      invocations.push({ prompt, options });
-      yield { type: 'session_init', catId: MEMBER, sessionId: 'native-1', timestamp: Date.now() };
-      for await (const event of stream(cutoff)) yield { catId: MEMBER, timestamp: Date.now(), ...event };
-      yield { type: 'text', catId: MEMBER, content: '看完了。', timestamp: Date.now() };
-      yield { type: 'done', catId: MEMBER, timestamp: Date.now() };
-    },
-  };
-  const owners = {
-    ...w,
-    transcript: { appendDurableEvent: async () => {} },
-    apiUrl: 'http://127.0.0.1:3102',
-    service: (catId) => (catId === MEMBER ? service : undefined),
-  };
-  const run = (extra = {}) =>
-    runWatcherPanelMember(owners, {
-      round: {
-        roundId: `wpr:${source.invocationId}`,
-        userId: OWNER,
-        threadId: w.thread.id,
-        workerCatId: 'codex',
-        cutoffAt: source.responseSettlement.settledAt,
-      },
-      source,
-      cutoff,
-      threadTitle: '测试线程',
-      catId: MEMBER,
-      guidance: { text: '只在有把握时说。', digest: 'sha256:test' },
-      signal: new AbortController().signal,
-      ...extra,
-    });
-  return { ...w, source, cutoff, invocations, run, service };
-}
 
 test('a declared capability cannot silently widen through a carrier without the policy', async () => {
   const f = await memberWorld();
@@ -88,6 +48,8 @@ test('a member runs as an ordinary read-only Codex turn behind the panel fence',
 
   const execution = await f.executions.get(result.invocationId);
   assert.equal(execution.executionKind, 'watcher');
+  assert.ok(execution.providerStartedAt);
+  assert.ok(execution.providerTeardownAt >= execution.providerStartedAt);
   assert.equal(execution.status, 'succeeded');
   assert.equal(execution.parentInvocationId, auth.parentInvocationId, 'observer reads are recognised');
   assert.equal(execution.causal.watcherPanelRoundId, `wpr:${f.source.invocationId}`);
@@ -198,4 +160,549 @@ test('a member without a configured carrier is refused before anything launches'
     },
   );
   assert.deepEqual(result, { status: 'failed', failure: 'watcher_panel_member_service_unavailable' });
+});
+
+test('pre-upgrade unisolated AGY watcher session seals on AGY_NATIVE_RESUME_MISMATCH, switches to cold fresh isolated session, and hot-resumes next round', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'watcher-agy-legacy-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  mkdirSync(join(workspace, '.cat-cafe'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.cat-cafe/capabilities.json'),
+    JSON.stringify({
+      version: 2,
+      capabilities: ['cat-cafe-collab', 'cat-cafe-memory'].map((id) => ({
+        id,
+        type: 'mcp',
+        source: 'cat-cafe',
+        enabled: true,
+        mcpServer: { command: 'node', args: [] },
+      })),
+    }),
+  );
+
+  const w = await watcherWorld();
+  await w.threads.updateProjectPath(w.thread.id, workspace);
+  const [source0] = await w.work('升级前的第零轮消息');
+  const cutoff0 = await w.messages.getById(source0.responseSettlement.messageId);
+
+  const spawned = [];
+  let seq = 0;
+  const fakeSpawnCli = async function* (launch) {
+    const convIdx = launch.args.indexOf('--conversation');
+    const resumedConv = convIdx >= 0 ? launch.args[convIdx + 1] : null;
+    const agentIdx = launch.args.indexOf('--agent');
+    const agentName = launch.args[agentIdx + 1];
+    const cid = resumedConv ?? `agy-watcher-conv-${++seq}`;
+    spawned.push({ resumedConv, cid, agentName });
+    yield {
+      event: 'init',
+      conversation_id: cid,
+      init: {
+        cwd: launch.cwd,
+        agent: agentName,
+        model: 'gemini-3.8-flash-high',
+        permission_mode: 'request-review',
+        tools: ['call_mcp_tool'],
+      },
+    };
+    yield {
+      event: 'result',
+      result: { conversation_id: cid, status: 'SUCCESS', response: '观察完毕。', denied_actions: [], num_turns: 1 },
+    };
+  };
+
+  const agyService = new AgyNativeAgentService({
+    catId: 'gemini38',
+    command: '/usr/bin/true',
+    l0CompilerFn: async () => '## 1. 身份与伙伴声明\nWATCHER-L0\n',
+    profile: {
+      enabled: true,
+      autoApprove: true,
+      profileId: 'gemini38-watcher',
+      homeRoot: join(root, 'profiles'),
+      model: 'gemini-3.8-flash-high',
+      trustedWorkspaces: [workspace],
+    },
+  });
+
+  const serviceWrapper = {
+    freshnessCarrierCapability: () => agyService.freshnessCarrierCapability(),
+    watcherMemberCapability: () => agyService.watcherMemberCapability(),
+    supportsToolExecutionPolicy: (policy) => agyService.supportsToolExecutionPolicy(policy),
+    invoke: (prompt, options) => agyService.invoke(prompt, { ...options, spawnCliOverride: fakeSpawnCli }),
+  };
+
+  const owners = {
+    ...w,
+    transcript: { appendDurableEvent: async () => {} },
+    apiUrl: 'http://127.0.0.1:3102',
+    service: (catId) => (catId === 'gemini38' ? serviceWrapper : undefined),
+  };
+
+  const runForSource = (src, cut, previous) =>
+    runWatcherPanelMember(owners, {
+      round: {
+        roundId: `wpr:${src.invocationId}`,
+        userId: OWNER,
+        threadId: w.thread.id,
+        workerCatId: 'codex',
+        cutoffAt: src.responseSettlement.settledAt,
+      },
+      source: src,
+      cutoff: cut,
+      threadTitle: 'AGY 守望升级测试',
+      catId: 'gemini38',
+      guidance: { text: '只在有把握时说。', digest: 'sha256:test' },
+      ...(previous ? { previous } : {}),
+      signal: new AbortController().signal,
+    });
+
+  // Establish initial bound watcher session, then downgrade its binding to pre-upgrade (no workspaceRulesIsolated)
+  const r0 = await runForSource(source0, cutoff0, undefined);
+  assert.equal(r0.status, 'quiet', r0.failure);
+  const legacyRecord = await w.sessions.get(r0.sessionId);
+  assert.equal(legacyRecord.nativeSessionBinding.workspaceRulesIsolated, true);
+  const { workspaceRulesIsolated: _removed, ...preUpgradeBinding } = legacyRecord.nativeSessionBinding;
+  await w.sessions.update(legacyRecord.id, { nativeSessionBinding: preUpgradeBinding });
+
+  const [source1] = await w.work('升级后的第一轮新消息');
+  const cutoff1 = await w.messages.getById(source1.responseSettlement.messageId);
+  const r1 = await runForSource(source1, cutoff1, {
+    cutoffAt: source0.responseSettlement.settledAt,
+    settledReplyIds: [],
+    sessionId: legacyRecord.id,
+  });
+
+  assert.equal((await w.sessions.get(legacyRecord.id)).status, 'sealed', 'pre-upgrade watcher session must be sealed');
+  assert.equal(r1.status, 'quiet', 'round 1 must recover into a fresh isolated watcher session without failing');
+  assert.notEqual(r1.sessionId, legacyRecord.id, 'must bind a new watcher session record');
+  assert.equal(r1.context.mode, 'cold', 'fresh replacement watcher session must receive cold context');
+  assert.ok(r1.context.messageCount >= 2, 'cold replacement window must include pre-upgrade messages');
+
+  const execution = await w.executions.get(r1.invocationId);
+  assert.ok(execution.providerStartedAt);
+  assert.ok(execution.providerTeardownAt >= execution.providerStartedAt);
+  const upgradedRecord = await w.sessions.get(r1.sessionId);
+  assert.equal(upgradedRecord.status, 'active');
+  assert.equal(upgradedRecord.cliSessionId, 'agy-watcher-conv-2');
+  assert.equal(upgradedRecord.nativeSessionBinding.workspaceRulesIsolated, true);
+
+  // Next round hot-resumes the upgraded isolated session cleanly
+  const [source2] = await w.work('升级后的第二轮增量消息');
+  const cutoff2 = await w.messages.getById(source2.responseSettlement.messageId);
+  const r2 = await runForSource(source2, cutoff2, {
+    cutoffAt: source1.responseSettlement.settledAt,
+    settledReplyIds: [],
+    sessionId: r1.sessionId,
+  });
+  assert.equal(r2.status, 'quiet');
+  assert.equal(r2.sessionId, r1.sessionId);
+  assert.equal(r2.context.mode, 'hot');
+  assert.equal(spawned.at(-1).resumedConv, 'agy-watcher-conv-2');
+});
+
+test('watcher panel still seals active session if AGY_NATIVE_RESUME_MISMATCH cannot complete replacement in the same round', async () => {
+  const f = await memberWorld();
+  const chainKey = watcherPanelSessionChainKey(OWNER, MEMBER, f.thread.id);
+  const stale = await f.sessions.getOrCreateActive({
+    userId: OWNER,
+    catId: MEMBER,
+    threadId: f.thread.id,
+    sessionPurpose: 'watcher',
+    chainKey,
+  });
+  await f.sessions.bindCliSessionIdIfUnbound(stale.id, 'stale-cli-1');
+
+  let calls = 0;
+  f.service.invoke = async function* (_prompt, options) {
+    calls++;
+    f.invocations.push({ options });
+    if (options.sessionId === 'stale-cli-1') {
+      yield {
+        type: 'error',
+        catId: MEMBER,
+        errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+        error: 'Native session binding is missing',
+        metadata: { diagnostics: { agyNative: { resumeMismatchPhase: 'pre_launch' } } },
+        timestamp: Date.now(),
+      };
+      yield { type: 'done', catId: MEMBER, errorCode: 'AGY_NATIVE_RESUME_MISMATCH', timestamp: Date.now() };
+      return;
+    }
+    if (calls === 2) {
+      yield {
+        type: 'error',
+        catId: MEMBER,
+        errorCode: 'AGY_NATIVE_PREFLIGHT',
+        error: 'temporary_down',
+        timestamp: Date.now(),
+      };
+      yield { type: 'done', catId: MEMBER, errorCode: 'AGY_NATIVE_PREFLIGHT', timestamp: Date.now() };
+      return;
+    }
+    yield { type: 'session_init', catId: MEMBER, sessionId: 'fresh-cli-2', timestamp: Date.now() };
+    yield { type: 'text', catId: MEMBER, content: '已恢复。', timestamp: Date.now() };
+    yield { type: 'done', catId: MEMBER, timestamp: Date.now() };
+  };
+
+  const first = await f.run();
+  assert.equal(first.status, 'failed');
+  assert.equal((await f.sessions.get(stale.id)).status, 'sealed');
+
+  const second = await f.run();
+  assert.equal(second.status, 'quiet');
+  assert.notEqual(second.sessionId, stale.id);
+  assert.equal((await f.sessions.get(second.sessionId)).cliSessionId, 'fresh-cli-2');
+});
+
+test('watcher panel seals cold-start and cold-replacement sessions on missing_session when store returns cloned snapshots', async () => {
+  const f = await memberWorld();
+  const rawSessions = f.sessions;
+  const clone = (record) => (record ? structuredClone(record) : record);
+  const snapshotSessions = {
+    get: async (id) => clone(await rawSessions.get(id)),
+    getOrCreateActive: async (opts) => clone(await rawSessions.getOrCreateActive(opts)),
+    bindCliSessionIdIfUnbound: async (id, cliId) => clone(await rawSessions.bindCliSessionIdIfUnbound(id, cliId)),
+    update: async (id, patch) => clone(await rawSessions.update(id, patch)),
+  };
+  const owners = {
+    ...f,
+    sessions: snapshotSessions,
+    transcript: { appendDurableEvent: async () => {} },
+    apiUrl: 'http://127.0.0.1:3102',
+    service: (catId) => (catId === MEMBER ? f.service : undefined),
+  };
+
+  let mode = 'cold_fail';
+  f.service.invoke = async function* (_prompt, options) {
+    f.invocations.push({ options });
+    if (mode === 'cold_fail') {
+      yield { type: 'session_init', catId: MEMBER, sessionId: 'cold-bound-cli-1', timestamp: Date.now() };
+      yield { type: 'error', catId: MEMBER, error: 'Session not found: cold-bound-cli-1', timestamp: Date.now() };
+      yield { type: 'done', catId: MEMBER, timestamp: Date.now() };
+      return;
+    }
+    if (mode === 'replace_then_fail') {
+      if (options.sessionId === 'stale-cli-before-replace') {
+        yield {
+          type: 'error',
+          catId: MEMBER,
+          errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+          error: 'Native session binding is missing',
+          metadata: { diagnostics: { agyNative: { resumeMismatchPhase: 'pre_launch' } } },
+          timestamp: Date.now(),
+        };
+        yield { type: 'done', catId: MEMBER, errorCode: 'AGY_NATIVE_RESUME_MISMATCH', timestamp: Date.now() };
+        return;
+      }
+      yield { type: 'session_init', catId: MEMBER, sessionId: 'replacement-bound-cli-2', timestamp: Date.now() };
+      yield {
+        type: 'error',
+        catId: MEMBER,
+        error: 'Session not found: replacement-bound-cli-2',
+        timestamp: Date.now(),
+      };
+      yield { type: 'done', catId: MEMBER, timestamp: Date.now() };
+      return;
+    }
+    yield { type: 'session_init', catId: MEMBER, sessionId: 'clean-cli-3', timestamp: Date.now() };
+    yield { type: 'text', catId: MEMBER, content: '已恢复。', timestamp: Date.now() };
+    yield { type: 'done', catId: MEMBER, timestamp: Date.now() };
+  };
+
+  // 1) First cold start binds cliSessionId then hits Session not found -> must seal persisted session
+  const rCold = await runWatcherPanelMember(owners, {
+    round: {
+      roundId: 'wpr:snapshot-cold',
+      userId: OWNER,
+      threadId: f.thread.id,
+      workerCatId: 'codex',
+      cutoffAt: f.source.responseSettlement.settledAt,
+    },
+    source: f.source,
+    cutoff: f.cutoff,
+    catId: MEMBER,
+    guidance: { text: '只在有把握时说。', digest: 'sha256:test' },
+    signal: new AbortController().signal,
+  });
+  assert.equal(rCold.status, 'failed');
+  const afterCold = await snapshotSessions.get(rCold.sessionId);
+  assert.equal(afterCold.cliSessionId, 'cold-bound-cli-1');
+  assert.equal(afterCold.status, 'sealed', 'newly bound cold-start session must be sealed on Session not found');
+
+  // 2) Pre-launch mismatch replaces stale session, replacement binds cliSessionId then hits Session not found -> both sealed
+  const chainKey = watcherPanelSessionChainKey(OWNER, MEMBER, f.thread.id);
+  const stale = await snapshotSessions.getOrCreateActive({
+    userId: OWNER,
+    catId: MEMBER,
+    threadId: f.thread.id,
+    sessionPurpose: 'watcher',
+    chainKey,
+  });
+  await snapshotSessions.bindCliSessionIdIfUnbound(stale.id, 'stale-cli-before-replace');
+
+  mode = 'replace_then_fail';
+  const rReplace = await runWatcherPanelMember(owners, {
+    round: {
+      roundId: 'wpr:snapshot-replace',
+      userId: OWNER,
+      threadId: f.thread.id,
+      workerCatId: 'codex',
+      cutoffAt: f.source.responseSettlement.settledAt,
+    },
+    source: f.source,
+    cutoff: f.cutoff,
+    catId: MEMBER,
+    guidance: { text: '只在有把握时说。', digest: 'sha256:test' },
+    signal: new AbortController().signal,
+  });
+  assert.equal(rReplace.status, 'failed');
+  assert.equal((await snapshotSessions.get(stale.id)).status, 'sealed');
+  assert.notEqual(rReplace.sessionId, stale.id);
+  const afterReplace = await snapshotSessions.get(rReplace.sessionId);
+  assert.equal(afterReplace.cliSessionId, 'replacement-bound-cli-2');
+  assert.equal(
+    afterReplace.status,
+    'sealed',
+    'newly bound cold-replacement session must also be sealed on Session not found',
+  );
+});
+
+test('watcher panel does not replay prompt in same round if AGY_NATIVE_RESUME_MISMATCH happens after CLI spawn, while sealing broken session', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'f325-watcher-postspawn-mismatch-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  mkdirSync(join(workspace, '.cat-cafe'), { recursive: true });
+  writeFileSync(
+    join(workspace, '.cat-cafe/capabilities.json'),
+    JSON.stringify({
+      version: 2,
+      capabilities: ['cat-cafe-collab', 'cat-cafe-memory'].map((id) => ({
+        id,
+        type: 'mcp',
+        source: 'cat-cafe',
+        enabled: true,
+        mcpServer: { command: 'node', args: [] },
+      })),
+    }),
+  );
+
+  const w = await watcherWorld();
+  await w.threads.updateProjectPath(w.thread.id, workspace);
+  const [source0] = await w.work('首轮建立守望会话');
+  const cutoff0 = await w.messages.getById(source0.responseSettlement.messageId);
+
+  const spawned = [];
+  let injectReplacedInit = false;
+  const fakeSpawnCli = async function* (launch) {
+    const agentIdx = launch.args.indexOf('--agent');
+    const agentName = agentIdx >= 0 ? launch.args[agentIdx + 1] : '';
+    const convIdx = launch.args.indexOf('--conversation');
+    const resumedConv = convIdx >= 0 ? launch.args[convIdx + 1] : null;
+    spawned.push({ resumedConv, stdinInput: launch.stdinInput });
+    const convId = injectReplacedInit
+      ? 'agy-unexpected-replaced-conv'
+      : (resumedConv ?? `agy-watcher-ok-${spawned.length}`);
+    yield {
+      event: 'init',
+      conversation_id: convId,
+      init: {
+        agent: agentName,
+        cwd: launch.cwd,
+        model: 'gemini-3.8-flash-high',
+        permission_mode: 'request-review',
+        tools: ['call_mcp_tool'],
+      },
+    };
+    yield {
+      event: 'result',
+      result: { conversation_id: convId, status: 'SUCCESS', response: '观察完毕。', denied_actions: [], num_turns: 1 },
+    };
+  };
+
+  const agyService = new AgyNativeAgentService({
+    catId: 'gemini38',
+    command: process.execPath,
+    l0CompilerFn: async () => '## 1. 身份与伙伴声明\nWATCHER-POSTSPAWN-L0\n',
+    profile: {
+      enabled: true,
+      autoApprove: true,
+      profileId: 'gemini38-watcher-postspawn',
+      homeRoot: join(root, 'profiles'),
+      model: 'gemini-3.8-flash-high',
+      trustedWorkspaces: [workspace],
+    },
+  });
+  const serviceWrapper = {
+    freshnessCarrierCapability: () => agyService.freshnessCarrierCapability(),
+    watcherMemberCapability: () => agyService.watcherMemberCapability(),
+    supportsToolExecutionPolicy: (policy) => agyService.supportsToolExecutionPolicy(policy),
+    invoke: (prompt, options) => agyService.invoke(prompt, { ...options, spawnCliOverride: fakeSpawnCli }),
+  };
+  const owners = {
+    ...w,
+    transcript: { appendDurableEvent: async () => {} },
+    apiUrl: 'http://127.0.0.1:3102',
+    service: (catId) => (catId === 'gemini38' ? serviceWrapper : undefined),
+  };
+  const runForSource = (src, cut, previous) =>
+    runWatcherPanelMember(owners, {
+      round: {
+        roundId: `wpr:${src.invocationId}`,
+        userId: OWNER,
+        threadId: w.thread.id,
+        workerCatId: 'codex',
+        cutoffAt: src.responseSettlement.settledAt,
+      },
+      source: src,
+      cutoff: cut,
+      catId: 'gemini38',
+      guidance: { text: '只在有把握时说。', digest: 'sha256:test' },
+      ...(previous ? { previous } : {}),
+      signal: new AbortController().signal,
+    });
+
+  const r0 = await runForSource(source0, cutoff0, undefined);
+  assert.equal(r0.status, 'quiet', r0.failure);
+  assert.equal(spawned.length, 1);
+
+  injectReplacedInit = true;
+  const [source1] = await w.work('次轮 CLI 在启动后返回了错误 conversation_id');
+  const cutoff1 = await w.messages.getById(source1.responseSettlement.messageId);
+  const r1 = await runForSource(source1, cutoff1, {
+    cutoffAt: source0.responseSettlement.settledAt,
+    settledReplyIds: [],
+    sessionId: r0.sessionId,
+  });
+
+  assert.equal(
+    spawned.length,
+    2,
+    'must NOT replay watcher prompt in same round after CLI process already spawned with stdinInput (AC-B4)',
+  );
+  assert.equal(r1.status, 'failed');
+  assert.equal(
+    (await w.sessions.get(r0.sessionId)).status,
+    'sealed',
+    'broken session must still be sealed for next round',
+  );
+
+  injectReplacedInit = false;
+  const [source2] = await w.work('第三轮应当从全新会话冷启动');
+  const cutoff2 = await w.messages.getById(source2.responseSettlement.messageId);
+  const r2 = await runForSource(source2, cutoff2, undefined);
+  assert.equal(r2.status, 'quiet', r2.failure);
+  assert.notEqual(r2.sessionId, r0.sessionId);
+});
+
+test('watcher panel requires explicit pre_launch phase for same-round retry: omitted phase dispatches once, seals session, and recovers next round', async () => {
+  const f = await memberWorld();
+  const chainKey = watcherPanelSessionChainKey(OWNER, MEMBER, f.thread.id);
+  const stale = await f.sessions.getOrCreateActive({
+    userId: OWNER,
+    catId: MEMBER,
+    threadId: f.thread.id,
+    sessionPurpose: 'watcher',
+    chainKey,
+  });
+  await f.sessions.bindCliSessionIdIfUnbound(stale.id, 'stale-unknown-phase-1');
+
+  let callsPerRound = 0;
+  f.service.invoke = async function* (_prompt, options) {
+    callsPerRound++;
+    f.invocations.push({ options });
+    if (options.sessionId === 'stale-unknown-phase-1') {
+      // Synthetic AGY_NATIVE_RESUME_MISMATCH with omitted resumeMismatchPhase -> must NOT retry in the same round
+      yield {
+        type: 'error',
+        catId: MEMBER,
+        errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+        error: 'Ambiguous mismatch without explicit pre_launch phase',
+        timestamp: Date.now(),
+      };
+      yield { type: 'done', catId: MEMBER, errorCode: 'AGY_NATIVE_RESUME_MISMATCH', timestamp: Date.now() };
+      return;
+    }
+    yield { type: 'session_init', catId: MEMBER, sessionId: 'recovered-next-round-2', timestamp: Date.now() };
+    yield { type: 'text', catId: MEMBER, content: '次轮恢复。', timestamp: Date.now() };
+    yield { type: 'done', catId: MEMBER, timestamp: Date.now() };
+  };
+
+  callsPerRound = 0;
+  const first = await f.run();
+  assert.equal(callsPerRound, 1, 'omitted resumeMismatchPhase must dispatch only once in the round (AC-B4)');
+  assert.equal(first.status, 'failed');
+  assert.equal(
+    (await f.sessions.get(stale.id)).status,
+    'sealed',
+    'omitted-phase mismatch must still seal stale session',
+  );
+
+  callsPerRound = 0;
+  const second = await f.run();
+  assert.equal(callsPerRound, 1);
+  assert.equal(second.status, 'quiet');
+  assert.notEqual(second.sessionId, stale.id);
+  assert.equal((await f.sessions.get(second.sessionId)).cliSessionId, 'recovered-next-round-2');
+});
+
+test('a hold during member preparation fences provider invocation through the final launch hook', async () => {
+  const f = await memberWorld(),
+    controller = new AbortController();
+  let checks = 0;
+  const result = await f.run({
+    signal: controller.signal,
+    launch: async () => {
+      checks++;
+      controller.abort(new Error('watcher_shadow_sealed'));
+      throw new Error('watcher_shadow_held_before_provider');
+    },
+  });
+  assert.equal(checks, 1);
+  assert.equal(f.invocations.length, 0);
+  assert.equal(result.status, 'interrupted');
+  const execution = await f.executions.get(result.invocationId);
+  assert.equal(execution.providerStartedAt, undefined);
+  assert.equal(execution.providerTeardownAt, undefined);
+});
+
+test('AGY cold recovery repeats the final launch hook and cannot launch after a new hold', async () => {
+  const f = await memberWorld();
+  const stale = await f.sessions.getOrCreateActive({
+    userId: OWNER,
+    catId: MEMBER,
+    threadId: f.thread.id,
+    sessionPurpose: 'watcher',
+    chainKey: watcherPanelSessionChainKey(OWNER, MEMBER, f.thread.id),
+  });
+  await f.sessions.bindCliSessionIdIfUnbound(stale.id, 'stale-shadow-recovery');
+  f.service.invoke = async function* (_prompt, options) {
+    f.invocations.push({ options });
+    yield {
+      type: 'error',
+      catId: MEMBER,
+      errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+      error: 'Pre-launch mismatch',
+      timestamp: Date.now(),
+      metadata: { diagnostics: { agyNative: { resumeMismatchPhase: 'pre_launch' } } },
+    };
+  };
+  const controller = new AbortController();
+  let checks = 0;
+  const result = await f.run({
+    signal: controller.signal,
+    launch: async (operation) => {
+      if (++checks === 1) return operation();
+      controller.abort(new Error('watcher_shadow_sealed'));
+      throw new Error('watcher_shadow_held_before_provider');
+    },
+  });
+  assert.equal(checks, 2);
+  assert.equal(f.invocations.length, 1, 'the cold replacement must not call the provider');
+  const execution = await f.executions.get(result.invocationId);
+  assert.ok(execution.providerStartedAt);
+  assert.ok(execution.providerTeardownAt >= execution.providerStartedAt);
+  assert.equal(result.status, 'interrupted');
+  assert.equal((await f.sessions.get(stale.id)).status, 'sealed');
 });

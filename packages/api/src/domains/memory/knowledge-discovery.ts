@@ -24,6 +24,7 @@ export interface KnowledgeDiscoverySource<Candidate, Item> {
   projectWave?(candidates: Candidate[]): Promise<Array<Item | null>>;
   /** Mixed-source consumers recheck native authority after all candidate work has finished. */
   revalidate?(item: Item): Promise<Item | null>;
+  revalidateWave?(items: Item[]): Promise<Array<Item | null>>;
   key(item: Item): string;
   /** Same canonical identity, when available before an expensive owner read. */
   candidateKey?(candidate: Candidate): string;
@@ -212,6 +213,37 @@ export async function discoverKnowledge<Candidate, Item>(
   }
 }
 
+async function revalidateSourceWave<Candidate, Item>(
+  adapter: KnowledgeDiscoverySource<Candidate, Item>,
+  result: DiscoverySourceResult<Item>,
+  revalidateWave: (items: Item[]) => Promise<Array<Item | null>>,
+  options: OwnedDiscoveryOptions<Candidate, Item>,
+): Promise<void> {
+  if (result.items.length === 0) return;
+  checkDiscoveryLifetime(options);
+  let sourceFailed = false;
+  const freshWave = await withinDiscoveryLifetime(async () => {
+    try {
+      return await revalidateWave(result.items);
+    } catch (error) {
+      checkDiscoveryLifetime(options);
+      if (!adapter.tolerateError) throw error;
+      sourceFailed = true;
+      return [];
+    }
+  }, options);
+  checkDiscoveryLifetime(options);
+  if (sourceFailed) {
+    result.stopReason = 'error';
+    result.items = [];
+    return;
+  }
+  result.items = result.items.flatMap((item, index) => {
+    const fresh = freshWave[index] ?? null;
+    return fresh !== null && adapter.key(fresh) === adapter.key(item) ? [fresh] : [];
+  });
+}
+
 async function discoverOwned<Candidate, Item>(
   query: string,
   options: OwnedDiscoveryOptions<Candidate, Item>,
@@ -230,6 +262,11 @@ async function discoverOwned<Candidate, Item>(
   for (let index = 0; index < sources.length; index++) {
     const adapter = options.sources[index]!;
     const result = sources[index]!;
+    const revalidateWave = adapter.revalidateWave;
+    if (revalidateWave) {
+      await revalidateSourceWave(adapter, result, revalidateWave, options);
+      continue;
+    }
     if (!adapter.revalidate) continue;
     const current: Item[] = [];
     let sourceFailed = false;

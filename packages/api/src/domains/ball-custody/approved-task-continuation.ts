@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { TaskContractContinuationV1, TaskItem, ThreadProposal } from '@cat-cafe/shared';
+import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import type { ActionSuccessorLease } from './action-successor-state-machine.js';
 import { matchesApprovedTaskIdentity } from './approved-development-proposal.js';
 import { approvedGenericTaskContinuation } from './approved-generic-task-proposal.js';
 import type { ApprovedTaskContinuationDiagnostic } from './approved-task-continuation-diagnostics.js';
 import { autoStartsApprovedTask, deriveApprovedTaskContract } from './approved-task-contract.js';
 import type { ApprovedTaskImplementationHistory } from './approved-task-implementation-history.js';
+import { provesOriginalOwnerAtLegacyApproval } from './legacy-approved-task-owner.js';
 
 /** Only the approval route can submit the approval branch. Callback schemas accept neither actor. */
 export type ApprovedTaskContinuationInput = {
@@ -47,6 +49,7 @@ export function matchesContinuationChild(
 export interface MemoryContinuationAuthority {
   task(taskId: string): TaskItem | null;
   child(threadId: string): ContinuationChild | null;
+  source?(messageId: string): StoredMessage | null;
   implementations(taskId: string, tenant: string): readonly ActionSuccessorLease[];
 }
 
@@ -93,12 +96,14 @@ function isCurrentContinuationAuthority(
   proposal: ThreadProposal,
   task: TaskItem,
   child: ContinuationChild,
+  source: StoredMessage | null | undefined,
 ): boolean {
   return (
     proposal.proposalId === input.proposalId &&
     task.id === input.taskId &&
     task.status !== 'done' &&
-    matchesApprovedTaskIdentity(proposal, task) &&
+    (matchesApprovedTaskIdentity(proposal, task) ||
+      ('actor' in input && provesOriginalOwnerAtLegacyApproval(proposal, task, child, source))) &&
     proposal.subjectTaskTitle === task.title &&
     continuationUserId(input) === task.userId &&
     matchesContinuationChild(proposal, child) &&
@@ -121,6 +126,7 @@ export function decideApprovedTaskContinuation(
   task: TaskItem | null,
   child: ContinuationChild | null,
   implementation: ApprovedTaskImplementationHistory | null,
+  source?: StoredMessage | null,
 ): ApprovedTaskContinuationResult {
   const reject = (
     reason: Extract<ApprovedTaskContinuationResult, { outcome: 'rejected' }>['reason'],
@@ -130,7 +136,7 @@ export function decideApprovedTaskContinuation(
   if (proposal.approvalContractInvalid) return reject('contract_invalid');
   if (proposal.approvedDevelopmentScope !== undefined || task.entrustedWork?.developmentScope !== undefined)
     return reject('scope_present');
-  if (!isCurrentContinuationAuthority(input, proposal, task, child)) return reject('authority_mismatch');
+  if (!isCurrentContinuationAuthority(input, proposal, task, child, source)) return reject('authority_mismatch');
   const fromApproval = 'approvalUserId' in input;
   if (proposal.taskStartOwnerRevision !== undefined && proposal.declaredWorkMode === 'investigation')
     return reject('contract_invalid');

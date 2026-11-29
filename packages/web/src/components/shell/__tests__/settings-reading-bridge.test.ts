@@ -56,6 +56,34 @@ describe('Settings bridge uses the remounted original reading owner', () => {
     vi.unstubAllGlobals();
   });
 
+  it('returns an explicit lobby reading source instead of the new-conversation home', async () => {
+    bridge.dispose();
+    bridge = new SettingsReadingBridge(push);
+    bridge.setRoute('/thread/default', true);
+    const unmount = bridge.registerReadingPort(reader('lobby-before', 'default'), () => 'Actual lobby source');
+    bridge.captureBeforeSettings();
+    const source = bridge.getSnapshot().source;
+    if (!source) throw new Error('Expected the original lobby reading source');
+    bridge.setRoute('/settings', true);
+    unmount();
+    vi.mocked(apiFetch).mockResolvedValueOnce(
+      Response.json({ status: 'available', updated: false, target: { threadId: 'default' } }),
+    );
+    await bridge.returnToSource(source.id);
+    expect(push).toHaveBeenCalledWith('/thread/default');
+    bridge.setRoute('/thread/default', true);
+    const returned = reader('lobby-after', 'default');
+    bridge.registerReadingPort(returned, () => 'Actual lobby source');
+    await tick();
+    expect(returned.restoreReadingRef).toHaveBeenCalledWith(
+      source.readingRef,
+      expect.any(AbortSignal),
+      expect.objectContaining({ refresh: true }),
+    );
+    expect(bridge.getSnapshot().source).toBeNull();
+    expect(readChatReadingRef(source.readingRef)).toBeUndefined();
+  });
+
   it('captures and returns through the full HTTP ref/session chain without native UUID', async () => {
     vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const { source } = enter();

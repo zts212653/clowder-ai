@@ -87,6 +87,8 @@ export type {
   LiveInvocationCancelTarget,
   ManagedCommandActivity,
   ManagedCommandCancelTarget,
+  NativeExecutionSilence,
+  NativeExecutionStepObservation,
 } from './active-execution.js';
 // F178 Phase B: agent-key record + verify result
 export type { AgentKeyRecord, AgentKeyScope, AgentKeyVerifyResult } from './agent-key.js';
@@ -113,6 +115,7 @@ export {
   type ApprovalPublication,
   assertApprovalEnvelopeIdentity,
   commitApprovalEnvelope,
+  isWatcherMemoryApproval,
   SettledApprovalHubItem,
   SettledApprovalItem,
   SettledStatus,
@@ -332,6 +335,8 @@ export type {
   CloudBridgeRetryV1,
 } from './cloud-bridge-outbound-receipt.js';
 export {
+  cloudBridgePreSubmitReason,
+  isCloudBridgeFailureBeforeSubmit,
   isCloudBridgeFailureDiagnosticV1,
   isCloudBridgeOutboundReceiptV1,
   isCloudBridgeRecoveryV1,
@@ -507,6 +512,7 @@ export {
   type QuoteContextSource,
   serializeContextAttachmentsPrompt,
   type ThreadContextAttachment,
+  type WorkContextAttachment,
   type WorkspaceFileContextAttachment,
   type WorkspaceFileQuotePage,
   type WorkspaceFileQuoteReference,
@@ -852,6 +858,19 @@ export type {
   TriageIntentCardInput,
   TriageResult,
 } from './intent-card.js';
+// F325: host-observed network bytes of one cat turn (usage line + thread notice)
+export type {
+  InvocationEgress,
+  InvocationEgressAlert,
+  MeasuredInvocationEgress,
+  UnmeasuredInvocationEgress,
+} from './invocation-egress.js';
+export {
+  EGRESS_BURST_TX_BYTES,
+  EGRESS_BURST_WINDOW_MS,
+  EGRESS_TOTAL_TX_BYTES,
+  formatEgressBytes,
+} from './invocation-egress.js';
 // F299: invocation-first trajectory projection and typed source navigation.
 export type {
   InvocationPromptInputProjection,
@@ -1350,6 +1369,7 @@ export type {
   PluginManagerListItem,
   PluginManagerListResponse,
   PluginManagerLiveState,
+  PluginManagerOperation,
   PluginManagerPackageSource,
   PluginManagerPublicOperation,
   PluginManagerSetEnabledRequest,
@@ -1530,7 +1550,13 @@ export type {
   RememberResult,
   RememberRowResult,
 } from './remember.js';
-export { REMEMBER_QUIET_TARGETS, REMEMBER_TARGETS, rememberInputSchema, rememberItemSchema } from './remember.js';
+export {
+  REMEMBER_QUIET_TARGETS,
+  REMEMBER_TARGETS,
+  REMEMBER_WRITTEN_OUTCOMES,
+  rememberInputSchema,
+  rememberItemSchema,
+} from './remember.js';
 // F299 Phase D: transcript-owned provider request generations.
 export * from './request-generation-envelope.js';
 // Resolution types (F076 Phase 2 — 风险消解)
@@ -1771,9 +1797,11 @@ export type {
 } from './thread-artifact.js';
 // F262: thread-scoped cat effort read/write contract
 export type {
+  SelfEffortMemberStatus,
   ThreadMemberEffortListResponse,
   ThreadMemberEffortPatch,
   ThreadMemberEffortRow,
+  ThreadMemberNextEffort,
 } from './thread-effort.js';
 // F291: thread-scoped Codex requested speed read/write contract
 export type {
@@ -1849,6 +1877,7 @@ export {
 export * from './watcher.js';
 export * from './watcher-panel.js';
 export * from './watcher-routing.js';
+export * from './watcher-sealing.js';
 export type {
   CheckStatus,
   ResumeCapsule,

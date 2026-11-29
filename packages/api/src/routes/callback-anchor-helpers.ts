@@ -12,6 +12,10 @@
  */
 
 import type { MessageContent, RichBlock, RichBlockKind, TaskItem } from '@cat-cafe/shared';
+import {
+  sanitizeWatcherProfileCardMessage,
+  type WatcherProfileCardMessageLike,
+} from '../domains/approval-hub/watcher-profile-card-redaction.js';
 
 /** Per-field and per-message bounds so richBlocksSummary always fits well inside the 24KB envelope. */
 const RICH_SUMMARY_ID_MAX_CHARS = 64;
@@ -219,8 +223,11 @@ export function callbackRichSearchText(blocks: readonly RichBlock[] | undefined)
 }
 
 /** Read-only search/preview text. Full drills retain raw content and structured provenance. */
-export function callbackMessageText(item: { content: string; contentBlocks?: readonly MessageContent[] }): string {
-  const parts = [item.content];
+export function callbackMessageText(
+  item: WatcherProfileCardMessageLike & { contentBlocks?: readonly MessageContent[] },
+): string {
+  const sanitized = sanitizeWatcherProfileCardMessage(item);
+  const parts = [sanitized.content];
   for (const block of item.contentBlocks ?? []) {
     if (block.type !== 'context_attachment' || block.attachment.kind !== 'quote') continue;
     const quote = block.attachment;
@@ -305,13 +312,11 @@ function messageDrillDown(messageId: string, agentKeyCatId?: string): MessageDri
 }
 
 /** Minimal message shape the anchor helpers read from. */
-export interface AnchorableMessage {
+export interface AnchorableMessage extends WatcherProfileCardMessageLike {
   id: string;
   userId: string;
   catId: string | null;
-  content: string;
   contentBlocks?: readonly MessageContent[];
-  extra?: { rich?: { blocks?: readonly RichBlock[] } };
   timestamp: number;
 }
 
@@ -349,12 +354,13 @@ export function anchorThreadMessage(
     imageUrls?: string[];
   },
 ): AnchoredThreadMessage {
+  const sanitized = sanitizeWatcherProfileCardMessage(item);
   const text = callbackMessageText(item);
   const { preview, truncated: textTruncated } =
     opts.keywordTerms && opts.keywordTerms.length > 0
       ? truncateAroundMatch(text, opts.keywordTerms)
       : truncateHead(text);
-  const richSummary = projectRichBlocksSummary(item.extra?.rich?.blocks);
+  const richSummary = projectRichBlocksSummary(sanitized.richBlocks);
   return {
     id: item.id,
     threadId: opts.effectiveThreadId,
@@ -391,14 +397,15 @@ export function anchorPendingMention(
   item: AnchorableMessage,
   opts: { from: string; acked?: boolean },
 ): AnchoredPendingMention {
-  const { preview, truncated: textTruncated } = truncateHeadTail(item.content);
-  const richSummary = projectRichBlocksSummary(item.extra?.rich?.blocks);
+  const sanitized = sanitizeWatcherProfileCardMessage(item);
+  const { preview, truncated: textTruncated } = truncateHeadTail(sanitized.content);
+  const richSummary = projectRichBlocksSummary(sanitized.richBlocks);
   return {
     id: item.id,
     from: opts.from,
     message: preview,
     timestamp: item.timestamp,
-    contentLength: item.content.length,
+    contentLength: sanitized.content.length,
     requiresDrill: richSummary.richBlocksSummary !== undefined ? true : textTruncated,
     drillDown: messageDrillDown(item.id),
     ...richSummary,

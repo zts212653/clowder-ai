@@ -133,7 +133,7 @@ export class RedisConciergeConfigStore implements IConciergeConfigStore {
     if (!config.dutyCatProfileId || !catRegistry.has(config.dutyCatProfileId)) {
       config.dutyCatProfileId = resolveDefaultDutyCatProfileId();
     }
-    return config;
+    return { ...config, appAssistEnabled: appAssistAllowed(config) };
   }
 
   async getSaved(userId: string): Promise<ConciergeConfig> {
@@ -222,7 +222,7 @@ export class MemoryConciergeConfigStore implements IConciergeConfigStore {
     if (!config.dutyCatProfileId || !catRegistry.has(config.dutyCatProfileId)) {
       config.dutyCatProfileId = resolveDefaultDutyCatProfileId();
     }
-    return config;
+    return { ...config, appAssistEnabled: appAssistAllowed(config) };
   }
 
   async getSaved(userId: string): Promise<ConciergeConfig> {
@@ -246,7 +246,9 @@ export class MemoryConciergeConfigStore implements IConciergeConfigStore {
       ...CONCIERGE_CONFIG_DEFAULTS,
       dutyCatProfileId: resolveDefaultDutyCatProfileId(),
     };
-    await this.put(userId, { ...existing, ...patch });
+    // Match the Redis write while retaining the older host's saved preferences.
+    const optIn = patch.appAssistEnabled === true ? { appAssistOverridesLegacy: true } : {};
+    await this.put(userId, { ...existing, ...patch, ...optIn });
   }
 
   async claimAppAssistDay(userId: string, appKey: string, day: string): Promise<AppAssistClaim> {

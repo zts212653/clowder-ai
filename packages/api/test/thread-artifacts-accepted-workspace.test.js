@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 
 await import('tsx/esm');
-const { ArtifactReviewStore } = await import('../src/domains/collaborative-content/artifact-review/store.ts');
+const { ArtifactReviewStore } = await import('../src/domains/collaborative-content/artifact-review/storage/store.ts');
 const { AcceptedWorkspaceArtifactReader, projectAppliedWorkspaceReceipts } = await import(
   '../src/domains/collaborative-content/modification/accepted-workspace-artifacts.ts'
 );
@@ -46,6 +46,7 @@ test('a real Human-accepted F309 text result reaches thread Works as the origina
   assert.equal(items[0].catId, 'codex-astra');
   assert.equal(items[0].createdAt, receipt.appliedAt);
   assert.equal(items[0].sourceMessageId, host.id);
+  assert.equal(items[0].shelf, 'work', 'accepted provenance survives its existing fileLedgerRef');
   assert.equal(items[0].url, undefined, 'an applied original file is not an uploads copy');
   assert.equal(items[0].work, undefined, 'F063 SHA is not an F138 owner revision');
   assert.deepEqual(
@@ -56,6 +57,17 @@ test('a real Human-accepted F309 text result reaches thread Works as the origina
   assert.deepEqual(await readFile(originalPath), originalBytes, 'Works reads never write file bytes');
   assert.deepEqual(f.store.requests.get(f.request.requestId, 'operator'), recordBefore);
   assert.deepEqual(await f.messages.getByThread(f.thread.id, 200, 'operator'), messagesBefore);
+});
+
+test('KD-10 a real accepted workspace result is a homepage candidate even without readable lineage', async (t) => {
+  const f = await acceptedFileFixture(t);
+  assert.equal((await f.accept()).statusCode, 200);
+  const reply = await f.get('operator', '/api/artifacts?view=recent-works&limit=12');
+  assert.equal(reply.statusCode, 200, reply.body);
+  const item = reply.json().artifacts.find((artifact) => artifact.fileLedgerRef);
+  assert.ok(item, 'the same accepted original file reaches the homepage reader');
+  assert.equal(item.shelf, 'work');
+  assert.equal(reply.json().workLineage, 'unavailable');
 });
 
 test('current source recall prevents an applied original file from becoming an artifact capability', async (t) => {
@@ -157,8 +169,8 @@ test('historical applied receipts reach thread and full global Works after owner
     (await f.get('operator', '/api/artifacts?view=recent-works&limit=10'))
       .json()
       .artifacts.some((a) => a.fileLedgerRef),
-    false,
-    'the separate publication-only recent view keeps its declared scope',
+    true,
+    'KD-10 admits the original accepted file to the same homepage work shelf',
   );
   assert.deepEqual(await f.messages.getByThread(f.thread.id, 1000, 'operator'), before);
 });

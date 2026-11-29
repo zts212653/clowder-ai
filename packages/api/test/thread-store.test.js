@@ -753,6 +753,176 @@ describe('ThreadStore', () => {
     assert.deepEqual(store.getMemberEfforts(threadA.id, 'user-1'), { catA: 'max', catB: 'low' });
   });
 
+  test('F262 Phase C: a cat-set next effort is one-shot, isolated by thread and cat, and take clears it', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    const threadA = store.create('user-1', 'next-a');
+    const threadB = store.create('user-1', 'next-b');
+
+    store.setMemberNextEffort(threadA.id, 'catA', { effort: 'xhigh', setAt: 100, why: 'hard bug' });
+    store.setMemberNextEffort(threadA.id, 'catB', { effort: 'low', setAt: 101 });
+
+    assert.deepEqual(store.getMemberNextEfforts(threadA.id), {
+      catA: { effort: 'xhigh', setAt: 100, why: 'hard bug' },
+      catB: { effort: 'low', setAt: 101 },
+    });
+    assert.deepEqual(store.getMemberNextEfforts(threadB.id), {});
+
+    assert.deepEqual(store.takeMemberNextEffort(threadA.id, 'catA'), { effort: 'xhigh', setAt: 100, why: 'hard bug' });
+    assert.equal(store.takeMemberNextEffort(threadA.id, 'catA'), undefined, 'second take finds nothing');
+    assert.deepEqual(store.getMemberNextEfforts(threadA.id), { catB: { effort: 'low', setAt: 101 } });
+  });
+
+  test('F262 Phase C: a newer cat-set effort replaces the pending one, null clears, and it never touches the human override', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    const thread = store.create('user-1', 'next-replace');
+    store.updateMemberEffort(thread.id, 'catA', 'max');
+
+    store.setMemberNextEffort(thread.id, 'catA', { effort: 'low', setAt: 1 });
+    store.setMemberNextEffort(thread.id, 'catA', { effort: 'high', setAt: 2 });
+    assert.deepEqual(store.getMemberNextEfforts(thread.id), { catA: { effort: 'high', setAt: 2 } });
+
+    store.setMemberNextEffort(thread.id, 'catA', null);
+    assert.deepEqual(store.getMemberNextEfforts(thread.id), {});
+    assert.equal(store.get(thread.id).memberNextEfforts, undefined, 'the empty container is removed');
+    assert.equal(store.getMemberEffort(thread.id, 'catA', 'user-1'), 'max', 'human override untouched');
+  });
+
+  test('F262 Phase C: a claim matching the validated human override takes the pending one-shot, once', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    const thread = store.create('user-1', 'claim');
+    assert.deepEqual(store.claimMemberNextEffort(thread.id, 'catA', undefined), {}, 'nothing set: an empty claim');
+
+    store.setMemberNextEffort(thread.id, 'catA', { effort: 'high', setAt: 5 });
+    const first = store.claimMemberNextEffort(thread.id, 'catA', undefined);
+    assert.deepEqual(first.next, { effort: 'high', setAt: 5 });
+    assert.equal(typeof first.revision, 'number', 'a consuming claim hands back the slot revision it left behind');
+    assert.deepEqual(store.claimMemberNextEffort(thread.id, 'catA', undefined), {}, 'consumed by the first claim');
+
+    store.updateMemberEffort(thread.id, 'catA', 'max');
+    store.setMemberNextEffort(thread.id, 'catA', { effort: 'low', setAt: 6 });
+    const claimed = store.claimMemberNextEffort(thread.id, 'catA', 'max');
+    assert.equal(claimed.humanOverride, 'max');
+    assert.deepEqual(claimed.next, { effort: 'low', setAt: 6 });
+    assert.equal(
+      store.getMemberEffort(thread.id, 'catA', 'user-1'),
+      'max',
+      'the human override is only read, never changed',
+    );
+    assert.deepEqual(store.claimMemberNextEffort('no-such-thread', 'catA', undefined), {});
+  });
+
+  test('F262 Phase C: a claim whose validated human override no longer matches consumes NOTHING (a newer choice survives)', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    const thread = store.create('user-1', 'claim-conflict');
+    // admission validated human=max; the human then went back to inherit; the cat legitimately set a new choice
+    store.setMemberNextEffort(thread.id, 'catA', { effort: 'low', setAt: 9 });
+    assert.deepEqual(store.claimMemberNextEffort(thread.id, 'catA', 'max'), { conflict: true });
+    assert.deepEqual(
+      store.getMemberNextEfforts(thread.id),
+      { catA: { effort: 'low', setAt: 9 } },
+      'the new choice is intact',
+    );
+
+    // and the other direction: validated none, human appeared
+    store.updateMemberEffort(thread.id, 'catA', 'high');
+    assert.deepEqual(store.claimMemberNextEffort(thread.id, 'catA', undefined), {
+      humanOverride: 'high',
+      conflict: true,
+    });
+    assert.deepEqual(store.getMemberNextEfforts(thread.id), { catA: { effort: 'low', setAt: 9 } });
+  });
+
+  test('F262 Phase C: restore puts a consumed one-shot back only when nothing at all touched the slot since the claim', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    const thread = store.create('user-1', 'restore');
+    const consumed = { effort: 'high', setAt: 3 };
+    const claim = () => store.claimMemberNextEffort(thread.id, 'catA', undefined);
+
+    store.setMemberNextEffort(thread.id, 'catA', consumed);
+    const first = claim();
+    assert.equal(store.restoreMemberNextEffort(thread.id, 'catA', first.next, undefined, first.revision), true);
+    assert.deepEqual(store.getMemberNextEfforts(thread.id), { catA: consumed });
+    assert.equal(
+      store.restoreMemberNextEffort(thread.id, 'catA', first.next, undefined, first.revision),
+      false,
+      'a claim is restorable once: the restore itself moved the slot on',
+    );
+
+    // the human changed the override since it was validated: do not revive the choice
+    const second = claim();
+    store.updateMemberEffort(thread.id, 'catA', 'max');
+    assert.equal(store.restoreMemberNextEffort(thread.id, 'catA', second.next, undefined, second.revision), false);
+    store.updateMemberEffort(thread.id, 'catA', null);
+    assert.deepEqual(store.getMemberNextEfforts(thread.id), {});
+
+    assert.equal(store.restoreMemberNextEffort('no-such-thread', 'catA', consumed, undefined, 1), false);
+  });
+
+  test('F262 Phase C: every kind of slot change invalidates an in-flight restore, even when the slot is empty again (R3 P1-1)', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const mutations = {
+      // the exact two store calls of the human inherit PATCH: the slot is empty both before and after the take
+      'human clears the empty slot': (store, id) => {
+        store.updateMemberEffort(id, 'catA', null);
+        store.takeMemberNextEffort(id, 'catA');
+      },
+      'cat clears the empty slot': (store, id) => store.setMemberNextEffort(id, 'catA', null),
+      'newer choice written, then used by another start': (store, id) => {
+        store.setMemberNextEffort(id, 'catA', { effort: 'high', setAt: 2 });
+        assert.equal(store.claimMemberNextEffort(id, 'catA', undefined).next.effort, 'high');
+      },
+      'newer choice written, then cleared': (store, id) => {
+        store.setMemberNextEffort(id, 'catA', { effort: 'high', setAt: 2 });
+        store.setMemberNextEffort(id, 'catA', null);
+      },
+      'newer choice written, then taken by a human change': (store, id) => {
+        store.setMemberNextEffort(id, 'catA', { effort: 'high', setAt: 2 });
+        store.takeMemberNextEffort(id, 'catA');
+      },
+    };
+    for (const [name, mutate] of Object.entries(mutations)) {
+      const store = new ThreadStore();
+      const thread = store.create('user-1', name);
+      store.setMemberNextEffort(thread.id, 'catA', { effort: 'low', setAt: 1 });
+      const claim = store.claimMemberNextEffort(thread.id, 'catA', undefined);
+      mutate(store, thread.id);
+      assert.equal(
+        store.restoreMemberNextEffort(thread.id, 'catA', claim.next, undefined, claim.revision),
+        false,
+        name,
+      );
+      assert.deepEqual(store.getMemberNextEfforts(thread.id), {}, `${name}: the old choice stays gone`);
+    }
+  });
+
+  test('F262 Phase C: the slot revision is per (thread, cat) and an unrelated claim or read does not move it', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    const thread = store.create('user-1', 'revision scope');
+    store.setMemberNextEffort(thread.id, 'catA', { effort: 'low', setAt: 1 });
+    store.setMemberNextEffort(thread.id, 'catB', { effort: 'high', setAt: 1 });
+    const claim = store.claimMemberNextEffort(thread.id, 'catA', undefined);
+    // another cat, an empty claim of the same cat and plain reads do not touch this slot's revision
+    store.setMemberNextEffort(thread.id, 'catB', null);
+    store.claimMemberNextEffort(thread.id, 'catA', undefined);
+    store.getMemberNextEfforts(thread.id);
+    store.getMemberEffort(thread.id, 'catA', 'user-1');
+    assert.equal(store.restoreMemberNextEffort(thread.id, 'catA', claim.next, undefined, claim.revision), true);
+  });
+
+  test('F262 Phase C: writes to a missing thread are ignored', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    store.setMemberNextEffort('no-such-thread', 'catA', { effort: 'high', setAt: 1 });
+    assert.equal(store.takeMemberNextEffort('no-such-thread', 'catA'), undefined);
+    assert.deepEqual(store.getMemberNextEfforts('no-such-thread'), {});
+  });
+
   test('F262: clearing the last member effort removes the container', async () => {
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
     const store = new ThreadStore();

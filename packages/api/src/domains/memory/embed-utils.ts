@@ -1,4 +1,5 @@
 import { embedCurrentDocuments } from './embed-current-documents.js';
+import { observeIndexCommit } from './index-yield-workload.js';
 import type { EvidenceItem, IEmbeddingService } from './interfaces.js';
 import { type PassageVectorStore, passageVectorKey } from './PassageVectorStore.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
@@ -62,7 +63,7 @@ export interface PassageEmbedPipelineContext {
   embedding: IEmbeddingService;
   passageVectorStore: PassageVectorStore;
   /** Optional canonical-writer fence for sources that can change during embedding. */
-  commitBatch?: (passages: PassageEmbeddingRow[], vectors: Float32Array[]) => Promise<void>;
+  commitBatch?: (passages: PassageEmbeddingRow[], vectors: Float32Array[]) => Promise<number> | Promise<void>;
 }
 
 export async function embedPassages(ctx: PassageEmbedPipelineContext): Promise<void> {
@@ -72,14 +73,22 @@ export async function embedPassages(ctx: PassageEmbedPipelineContext): Promise<v
 
   for (let offset = 0; offset < ctx.passages.length; offset += INDEX_EMBED_BATCH_SIZE) {
     const batch = ctx.passages.slice(offset, offset + INDEX_EMBED_BATCH_SIZE);
-    const vectors = await ctx.embedding.embed(batch.map((p) => p.content));
-    if (ctx.commitBatch) {
-      await ctx.commitBatch(batch, vectors);
-      continue;
-    }
-    for (let i = 0; i < batch.length; i++) {
-      const passage = batch[i];
-      ctx.passageVectorStore.upsert(passageVectorKey(passage.docAnchor, passage.passageId), vectors[i]);
-    }
+    await observeIndexCommit(
+      batch.length,
+      async () => {
+        const vectors = await ctx.embedding.embed(batch.map((p) => p.content));
+        if (vectors.length !== batch.length) throw new Error('Incomplete passage encoder batch');
+        if (ctx.commitBatch) {
+          const committed = await ctx.commitBatch(batch, vectors);
+          return typeof committed === 'number' ? committed : undefined;
+        }
+        for (let i = 0; i < batch.length; i++) {
+          const passage = batch[i];
+          ctx.passageVectorStore.upsert(passageVectorKey(passage.docAnchor, passage.passageId), vectors[i]);
+        }
+        return batch.length;
+      },
+      () => ({ model: JSON.stringify(ctx.embedding.getModelInfo()), sources: batch.map((p) => p.sourceSnapshot) }),
+    );
   }
 }

@@ -2,8 +2,10 @@ import type { MemoryOwnerSourceResponse } from '@cat-cafe/shared';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ExternalLinkIcon } from '@/components/HubConfigIcons';
+import { useCatData } from '@/hooks/useCatData';
 import { handleTeleportEvent } from '@/hooks/useTeleport';
 import { scrollToMessage } from '@/utils/scrollToMessage';
+import { MemoryWatcherAuthor } from './MemoryAuthorBadge';
 import { isOwnerSource } from './owner-memory-read';
 import type { MemoryOwnerActionState } from './use-memory-owner-action';
 import { formatMemoryDate, useMemoryRead } from './use-memory-read';
@@ -16,6 +18,7 @@ export function MemoryOwnerSource({
   onReadState?: (state: 'loading' | 'ready' | 'unavailable') => void;
 }) {
   const source = useMemoryRead<MemoryOwnerSourceResponse>(endpoint, isOwnerSource);
+  const { getCatById } = useCatData();
   const router = useRouter();
   const state = source.loading ? 'loading' : !source.error && source.data?.status === 'ready' ? 'ready' : 'unavailable';
   useEffect(() => {
@@ -34,33 +37,43 @@ export function MemoryOwnerSource({
   if (source.data?.status === 'not_recorded') return <p className="text-xs text-cafe-muted">来源没有记录下来</p>;
   return (
     <div className="space-y-1 text-xs text-cafe-muted">
-      {source.data?.sources.map((item, index) => (
-        <div key={`${index}:${item.label}`}>
-          <span>
-            {item.label}
-            {item.speaker ? ` · ${item.speaker}` : ''}
-            {item.occurredAt !== null ? ` · ${formatMemoryDate(item.occurredAt)}` : ''}
-          </span>
-          {item.canOpen && item.threadId && item.messageId && (
-            <button
-              type="button"
-              className="ml-2 inline-flex items-center gap-1 text-cafe-accent underline"
-              onClick={() => {
-                if (!item.threadId || !item.messageId) return;
-                handleTeleportEvent({ threadId: item.threadId, messageId: item.messageId }, null, {
-                  pushThreadRoute: (id) => router.push(`/thread/${encodeURIComponent(id)}`),
-                  scrollToMessage,
-                });
-              }}
-            >
-              查看原消息
-              <span aria-hidden="true">
-                <ExternalLinkIcon />
+      {source.data?.sources.map((item, index) => {
+        const recorderCat = item.recorderCatId ? getCatById(item.recorderCatId) : null;
+        const recorderName = recorderCat?.nickname || recorderCat?.displayName || item.recorderCatId;
+        return (
+          <div key={`${index}:${item.label}`} className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <span>
+              {item.label}
+              {item.speaker ? ` · ${item.speaker}` : ''}
+              {item.occurredAt !== null ? ` · ${formatMemoryDate(item.occurredAt)}` : ''}
+            </span>
+            {item.recorderSourceRole === 'watcher' && item.recorderCatId && recorderName ? (
+              <span className="inline-flex items-center gap-1">
+                <span>·</span>
+                <MemoryWatcherAuthor catId={item.recorderCatId} catName={recorderName} size={16} />
               </span>
-            </button>
-          )}
-        </div>
-      ))}
+            ) : null}
+            {item.canOpen && item.threadId && item.messageId && (
+              <button
+                type="button"
+                className="ml-1 inline-flex items-center gap-1 text-cafe-accent underline"
+                onClick={() => {
+                  if (!item.threadId || !item.messageId) return;
+                  handleTeleportEvent({ threadId: item.threadId, messageId: item.messageId }, null, {
+                    pushThreadRoute: (id) => router.push(`/thread/${encodeURIComponent(id)}`),
+                    scrollToMessage,
+                  });
+                }}
+              >
+                查看原消息
+                <span aria-hidden="true">
+                  <ExternalLinkIcon />
+                </span>
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

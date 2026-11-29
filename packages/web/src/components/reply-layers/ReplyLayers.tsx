@@ -8,8 +8,9 @@ import { usePublishLayoutAfterDisclosure } from '../cli-output/CliOutputBlock';
 import { describeMessageInvocationTrajectory, openMessageTrajectoryInWorkspace } from '../InvocationTrajectoryAnchor';
 import { openReplyRecallInWorkspace } from '../memory/recall-navigation';
 import { useMessageDisclosureState } from '../message-disclosure-state';
+import { resolveReplyThinking } from './provider-summary';
 import { ReplyLastLine } from './ReplyLastLine';
-import { ReplyRecord } from './ReplyRecord';
+import { ReplyRecord, ReplyThinkingRow } from './ReplyRecord';
 import type { ReplyOutputProjection } from './reply-output';
 import type { ReplyRecallProjection } from './reply-recall';
 import { summarizeReplyRecord } from './reply-record';
@@ -45,6 +46,7 @@ export interface ReplyLayersProps {
   workingText?: string;
   recall?: ReplyRecallProjection;
   nativeOutput?: ReplyOutputProjection;
+  providerSummary?: string;
 }
 
 function resolveReplyRecall(message: ChatMessage, recall: ReplyRecallProjection | undefined) {
@@ -83,6 +85,7 @@ export function ReplyLayers({
   workingText,
   recall,
   nativeOutput,
+  providerSummary,
 }: ReplyLayersProps) {
   const subexecutions = useMemo(
     () => projectReplySubexecutions(message.metadata?.subexecutionEvents ?? []),
@@ -99,9 +102,14 @@ export function ReplyLayers({
   const execution = deriveReplyExecutionState(executionFacts);
   const terminalRecall = execution === 'terminal' ? effectiveRecall : undefined;
   const recallCount = terminalRecall?.status === 'ready' ? countRecallEvents([...terminalRecall.events]).total : 0;
+  const mergedThinking = resolveReplyThinking(message.thinking, providerSummary);
+  const processRowCount = record.rows.length + (nativeOutput?.processCount ?? 0) + subexecutions.total;
+  const hasProcessItems = processRowCount > 0 || Boolean(workingText);
+  const standaloneThinking = Boolean(mergedThinking && !hasProcessItems);
+  const recordThinking = standaloneThinking ? undefined : mergedThinking;
   const hasRecord = hasReplyRecord({
-    rowCount: record.rows.length + (nativeOutput?.processCount ?? 0) + subexecutions.total,
-    thinking: message.thinking,
+    rowCount: processRowCount,
+    thinking: recordThinking,
     workingText,
     metadata: Boolean(message.metadata) || (message.extra?.startupRecovery?.attempt ?? 0) > 1,
     recall: terminalRecall,
@@ -151,6 +159,11 @@ export function ReplyLayers({
       }}
       data-reply-status={replyStatus?.kind}
     >
+      {standaloneThinking && mergedThinking ? (
+        <div className="min-w-0 text-xs">
+          <ReplyThinkingRow text={mergedThinking} placement="standalone" />
+        </div>
+      ) : null}
       <ReplyLastLine
         status={replyStatus}
         toolCount={record.toolCount}
@@ -160,6 +173,7 @@ export function ReplyLayers({
         startedAt={message.timestamp}
         activityEvent={latestTool ?? undefined}
         rerouted={record.rerouted}
+        egressAlert={record.egressAlert}
         subexecutions={subexecutions}
         hasRecord={hasRecord}
         open={open}
@@ -185,7 +199,7 @@ export function ReplyLayers({
           id={recordId}
           rows={record.rows}
           active={recordActive}
-          thinking={message.thinking}
+          thinking={recordThinking}
           workingText={workingText}
           metadata={message.metadata}
           recall={terminalRecall}

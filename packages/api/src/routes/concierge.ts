@@ -36,7 +36,11 @@ import { executeInvestigation } from '../domains/concierge/ConciergeInvestigatio
 import type { IConciergeRelayStore } from '../domains/concierge/ConciergeRelayStore.js';
 import type { ConciergeThreadService } from '../domains/concierge/ConciergeThreadService.js';
 import type { IConciergeTriagePlanStore } from '../domains/concierge/ConciergeTriagePlanStore.js';
-import { readCompanionSettingsSource } from '../domains/concierge/live/host/companion-settings-read.js';
+import { COMPANION_RUNTIME_FIELDS, type ReadCompanionSettings } from '../domains/concierge/companion-settings.js';
+import {
+  readCompanionSettingsSource,
+  readEffectiveCompanionConfig,
+} from '../domains/concierge/live/host/companion-settings-read.js';
 import { LiveCallAlreadyActiveError } from '../domains/concierge/live/LiveCompanionSessions.js';
 import {
   ConfigurationReadFailedError,
@@ -85,6 +89,13 @@ const patchConciergeConfigSchema = z
   })
   .partial()
   .strict();
+
+const patchCompanionRuntimeSchema = patchConciergeConfigSchema.pick(
+  Object.fromEntries(COMPANION_RUNTIME_FIELDS.map((field) => [field, true])) as Record<
+    (typeof COMPANION_RUNTIME_FIELDS)[number],
+    true
+  >,
+);
 
 /** Schema for POST /api/concierge/relay body (§1a + §1c INVs) */
 const relaySchema = z.object({
@@ -137,6 +148,7 @@ const triageConfirmSchema = z
 
 interface ConciergeRoutesOptions {
   conciergeConfigStore: IConciergeConfigStore;
+  companionSettings?: ReadCompanionSettings;
   conciergeThreadService: ConciergeThreadService;
   conciergeRelayStore: IConciergeRelayStore;
   conciergeConfirmationStore: IConciergeConfirmationStore;
@@ -400,11 +412,27 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
 
   // GET /api/concierge/config — 获取用户前台猫配置
   app.get('/api/concierge/config', async (request, reply) => {
+    if ((request.query as { view?: unknown }).view === 'preferences') {
+      const userId = resolveStrictUserId(request);
+      if (!userId) return reply.code(401).send({ error: 'Identity required' });
+      reply.header('Cache-Control', 'no-store');
+      if (!conciergeConfigStore.getSaved)
+        return reply.code(503).send({ error: 'Saved preferences require an updated configuration store' });
+      try {
+        const config = await conciergeConfigStore.getSaved(userId);
+        const effectiveConfig = await conciergeConfigStore.get(userId);
+        return { view: 'preferences', config, effectiveConfig };
+      } catch {
+        return reply.code(503).send({ error: 'Saved preferences are temporarily unavailable' });
+      }
+    }
     if ((request.query as { view?: unknown }).view === 'native') {
       reply.header('Cache-Control', 'no-store');
       const access = requirePluginOwnerLocalAccess(request, 'read');
       if ('error' in access) return reply.code(access.status).send({ error: access.error });
-      const config = await conciergeConfigStore.get(access.operator);
+      // What is in effect, not the stored record: a saved companion setting lives in its plugin configuration, and
+      // both native readers (movement admission, the scene host's duty cat) must follow it.
+      const config = await readEffectiveCompanionConfig(conciergeConfigStore, opts.companionSettings, access.operator);
       const transitionInactive =
         !opts.withLiveConfigChange || opts.isLiveConfigChangePending?.(access.operator) === false;
       return {
@@ -417,7 +445,7 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
       const access = requirePluginOwnerLocalAccess(request, 'read');
       if ('error' in access) return reply.code(access.status).send({ error: access.error });
       try {
-        const source = await readCompanionSettingsSource(conciergeConfigStore, access.operator);
+        const source = await readCompanionSettingsSource(conciergeConfigStore, opts.companionSettings, access.operator);
         return reply.code(source.status === 'available' ? 200 : 503).send(source);
       } catch {
         return reply.code(503).send({ status: 'unavailable', reason: 'temporarily_unavailable' });
@@ -442,8 +470,12 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
       reply.status(401);
       return { error: 'Identity required' };
     }
+    const preferencesView = (request.query as { view?: unknown }).view === 'preferences';
+    if (preferencesView && !conciergeConfigStore.getSaved)
+      return reply.code(503).send({ error: 'Saved preferences require an updated configuration store' });
     // Schema-validated partial update — prevents bad values poisoning TTL=0 persistent config
-    const parseResult = patchConciergeConfigSchema.safeParse(request.body);
+    const schema = preferencesView ? patchConciergeConfigSchema : patchCompanionRuntimeSchema;
+    const parseResult = schema.safeParse(request.body);
     if (!parseResult.success) {
       reply.status(400);
       return { error: 'Invalid config fields', details: parseResult.error.flatten().fieldErrors };
@@ -512,10 +544,15 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
     } finally {
       if (writeTimer) clearTimeout(writeTimer);
     }
-    // Persistence keeps the exact selected ID; ordinary Web/routing consumers
-    // continue using the same effective selection as their default GET.
+    // Routing still receives the effective choice; preferences read back the saved owner record.
+    let responseConfig: ConciergeConfig;
     try {
       updated = await conciergeConfigStore.get(userId);
+      responseConfig = updated;
+      if (preferencesView) {
+        if (!conciergeConfigStore.getSaved) throw new Error('Saved preferences readback unsupported');
+        responseConfig = await conciergeConfigStore.getSaved(userId);
+      }
     } catch {
       return reply.code(503).send({
         code: 'configuration_write_unconfirmed',
@@ -529,12 +566,20 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
     // Fail-open: getOrCreate self-heals on next call if this races or throws.
     if (updated.dutyCatProfileId) {
       try {
-        await conciergeThreadService.syncPreferredCats(userId, updated.dutyCatProfileId as CatId);
+        const settings = await opts.companionSettings?.(userId);
+        await conciergeThreadService.syncPreferredCats(
+          userId,
+          (settings?.dutyCatProfileId ?? updated.dutyCatProfileId) as CatId,
+        );
       } catch {
         // best-effort — routing stale at worst until next getOrCreate
       }
     }
-    return { config: updated, callStatus };
+    return {
+      config: responseConfig,
+      callStatus,
+      ...(preferencesView ? { view: 'preferences', effectiveConfig: updated } : {}),
+    };
   });
 
   // Passive entry initialization discovers its owner carrier without creating or repairing it.

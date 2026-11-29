@@ -28,8 +28,8 @@ export class L2Resolver implements HookResolver {
 
 /** L3 — 传球三选一 + @ 路由规则 (Ball-Passing & Routing Rules) */
 export class L3Resolver implements HookResolver {
-  resolve(_input: AssemblerInput): ResolveResult {
-    return { status: 'fired', vars: {} };
+  resolve(input: AssemblerInput): ResolveResult {
+    return { status: 'fired', vars: { CO_CREATOR_MENTION: input.coCreatorFirstMention } };
   }
 }
 

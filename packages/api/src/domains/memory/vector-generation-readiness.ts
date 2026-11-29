@@ -3,7 +3,11 @@ import type Database from 'better-sqlite3';
 import type { EmbedModelInfo } from './interfaces.js';
 import { generationIdentity, missingVectorSource, vectorIdentityMatches } from './vector-generation-identity.js';
 import { generationInvalidationState } from './vector-generation-invalidation.js';
-import { generationVectorTableMatches, vectorGenerationTables } from './vector-generation-tables.js';
+import {
+  generationVectorTableMatches,
+  type VectorGenerationId,
+  vectorGenerationTables,
+} from './vector-generation-tables.js';
 import { ELIGIBLE_VECTOR_PASSAGE } from './vector-source-fields.js';
 
 export interface VectorGenerationCoverage {
@@ -126,4 +130,39 @@ export function hasVectorGeneration(db: Database.Database): boolean {
       )
       .get(),
   );
+}
+
+/**
+ * Generation-aware cohort membership for dependent stores:
+ * - Under `g1` (activation or shadow build), any physical vector table marks prior enablement
+ *   so an unprepared G0-only or unfinished G1 store cannot be silently omitted from G1 admission.
+ * - Under `g0`, a dependent store joins only when it carries physical G0 tables OR a previously
+ *   completed (`state='ready'`) G1 generation (rollback). An incomplete/unready `g1` shadow
+ *   (`state !== 'ready'`) without G0 tables has no serving vectors and must never be pulled into
+ *   G0 activation to create unexpected external G0 tables or withdraw ready main G0.
+ */
+export function hasCohortVectorGeneration(db: Database.Database, generationId: VectorGenerationId): boolean {
+  if (generationId === 'g1') return hasVectorGeneration(db);
+  const g0 = vectorGenerationTables('g0');
+  const hasG0 = Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name IN (?,?) AND type='table' LIMIT 1")
+      .get(g0.documents, g0.passages),
+  );
+  if (hasG0) return true;
+  const g1 = vectorGenerationTables('g1');
+  const hasG1 = Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name IN (?,?) AND type='table' LIMIT 1")
+      .get(g1.documents, g1.passages),
+  );
+  if (!hasG1) return false;
+  const hasRegistry = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE name='vector_generations' AND type='table' LIMIT 1").get(),
+  );
+  if (!hasRegistry) return false;
+  const g1Registry = db.prepare("SELECT state FROM vector_generations WHERE id='g1'").get() as
+    | { state: string }
+    | undefined;
+  return g1Registry?.state === 'ready';
 }

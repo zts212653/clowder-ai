@@ -45,6 +45,7 @@ export async function readCompanionDecisionProjection(
   personalPreferences?: DecisionPersonalPreferenceReadOptions,
   sourceMessageStore?: OriginalApprovalCardMessageStore,
   readCollectiveAccountability?: CollectiveAccountabilitySource,
+  ownerApprovalHeaders?: { cookie: string; origin?: string },
 ) {
   const config = {
     approvals: {
@@ -76,7 +77,7 @@ export async function readCompanionDecisionProjection(
       const response = await app.inject({
         method: 'GET',
         url,
-        headers: { 'x-cat-cafe-user': userId },
+        headers: kind === 'approvals' && ownerApprovalHeaders ? ownerApprovalHeaders : { 'x-cat-cafe-user': userId },
       });
       status = sourceStatus(response.statusCode);
       if (response.statusCode === 200) {
@@ -107,6 +108,7 @@ export async function readCompanionDecisionProjection(
         approvalBody.items,
         userId,
         sourceMessageStore ?? originalCardStoreFromMentionStore(messageStore),
+        { redactWatcherProfileTarget: !ownerApprovalHeaders },
       )
     : undefined;
   if (originalApprovalCards) approvals.state.observedAt = Date.now();

@@ -291,7 +291,10 @@ describe('F332 contextual directory and the same-version interpretation', () => 
     assert.equal(catalogue.items.find((item) => item.matterId === changed.matterId).summaryStatus, 'sources_changed');
     const text = await matterOpeningDirectory(service, 'owner', 'codex61-sol', 'here');
     assert.doesNotMatch(text, /UNVERIFIED|RECALLED|PRIVATE/);
-    assert.deepEqual(await service.readReceipt('owner', 'codex61-sol', details), { status: 'changed' });
+    assert.deepEqual(await service.readReceipt('owner', 'codex61-sol', details), {
+      status: 'changed',
+      title: 'Matter',
+    });
     assert.equal((await service.read(actor, changed.matterId)).summaryStatus, 'sources_changed');
     assert.equal(evidence.getDb().prepare('SELECT COUNT(*) AS n FROM memory_cue_events').get().n, 0);
   });

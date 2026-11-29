@@ -37,6 +37,37 @@ export function emitLifecycleMessageUpdated(
   emitSnapshot(emitter, userId, message, 'message_lifecycle_updated', commit);
 }
 
+function snapshotIdentityFields(userId: string, message: StoredMessage) {
+  return {
+    id: message.id,
+    ...(message.from?.kind === 'user' && message.userId === userId && message.clientMessageId
+      ? { clientMessageId: message.clientMessageId }
+      : {}),
+    ...(message.from ? { from: message.from } : {}),
+    catId: message.catId,
+    content: message.content,
+    ...(message.lifecycle ? { lifecycle: message.lifecycle } : {}),
+    timestamp: message.timestamp,
+    ...(message.timelineOrderAt !== undefined ? { timelineOrderAt: message.timelineOrderAt } : {}),
+  };
+}
+
+function snapshotDetailFields(message: StoredMessage) {
+  const source = storedMessageSource(message);
+  return {
+    ...(message.contentBlocks ? { contentBlocks: message.contentBlocks } : {}),
+    ...(message.toolEvents ? { toolEvents: message.toolEvents } : {}),
+    ...(message.thinking ? { thinking: message.thinking } : {}),
+    ...(message.metadata ? { metadata: message.metadata } : {}),
+    ...(message.mentionsUser ? { mentionsUser: true } : {}),
+    ...(message.visibility ? { visibility: message.visibility } : {}),
+    ...(message.extra ? { extra: message.extra } : {}),
+    ...(message.origin ? { origin: message.origin } : {}),
+    ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+    ...(source ? { source } : {}),
+  };
+}
+
 function emitSnapshot(
   emitter: LifecycleUpdateEmitter,
   userId: string,
@@ -44,30 +75,12 @@ function emitSnapshot(
   event: string,
   commit?: LifecycleCommitMarker,
 ): void {
-  const source = storedMessageSource(message);
   emitter.emitToUser(userId, event, {
     ...(commit ? { commit } : {}),
     threadId: message.threadId,
     message: {
-      id: message.id,
-      ...(message.from?.kind === 'user' && message.userId === userId && message.clientMessageId
-        ? { clientMessageId: message.clientMessageId }
-        : {}),
-      ...(message.from ? { from: message.from } : {}),
-      catId: message.catId,
-      content: message.content,
-      ...(message.lifecycle ? { lifecycle: message.lifecycle } : {}),
-      timestamp: message.timestamp,
-      ...(message.timelineOrderAt !== undefined ? { timelineOrderAt: message.timelineOrderAt } : {}),
-      ...(message.contentBlocks ? { contentBlocks: message.contentBlocks } : {}),
-      ...(message.toolEvents ? { toolEvents: message.toolEvents } : {}),
-      ...(message.thinking ? { thinking: message.thinking } : {}),
-      ...(message.metadata ? { metadata: message.metadata } : {}),
-      ...(message.mentionsUser ? { mentionsUser: true } : {}),
-      ...(message.extra ? { extra: message.extra } : {}),
-      ...(message.origin ? { origin: message.origin } : {}),
-      ...(message.replyTo ? { replyTo: message.replyTo } : {}),
-      ...(source ? { source } : {}),
+      ...snapshotIdentityFields(userId, message),
+      ...snapshotDetailFields(message),
     },
   });
 }

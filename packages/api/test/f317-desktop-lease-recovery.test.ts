@@ -77,11 +77,11 @@ test('sleep beyond TTL stays fenced until an owner restore creates fresh desktop
     runtime.desktopWindows!.features.run(oldFeature.executionLease, async () => assert.fail('old effect')),
   );
   // A real Host restart normalizes crashed -> enabled/stopped but retains the loss.
-  await runtime.inventoryStore.transaction((tx) => {
-    const instance = tx.instances.get(installed.pluginInstanceId)!;
+  await runtime.inventoryStore.transaction(async (tx) => {
+    const instance = (await tx.instances.get(installed.pluginInstanceId))!;
     const normalized = normalizePluginInstanceAfterRestart(instance, now);
     assert.ok(normalized);
-    tx.instances.put(normalized);
+    await tx.instances.put(normalized);
   });
   const manager = createPluginManagerRuntimeComposition({
     runtime,
@@ -129,9 +129,9 @@ test('sleep beyond TTL stays fenced until an owner restore creates fresh desktop
   const disabled = await app.inject({ method: 'POST', url: '/api/concierge/desktop/show', headers, payload: {} });
   assert.equal(disabled.statusCode, 409, 'owner disable cannot be re-enabled by restore');
   assert.equal(opens, 2);
-  await runtime.inventoryStore.transaction((tx) => {
-    const instance = tx.instances.get(installed.pluginInstanceId)!;
-    tx.instances.put({ ...instance, activationState: 'enabled', runtimeState: 'crashed' });
+  await runtime.inventoryStore.transaction(async (tx) => {
+    const instance = (await tx.instances.get(installed.pluginInstanceId))!;
+    await tx.instances.put({ ...instance, activationState: 'enabled', runtimeState: 'crashed' });
   });
   await writeFile(
     join(runtime.paths.packagesRoot, packageDirectoryName(entry.packageDigest), 'package.tgz'),

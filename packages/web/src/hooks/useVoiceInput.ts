@@ -36,7 +36,7 @@ const MIN_RECORDING_MS = 500;
 /** Interval (ms) between intermediate streaming transcriptions. */
 const STREAM_INTERVAL_MS = 3000;
 
-export type VoiceState = 'idle' | 'recording' | 'transcribing';
+export type VoiceState = 'idle' | 'opening' | 'recording' | 'transcribing';
 
 function stopTracks(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop();
@@ -103,7 +103,7 @@ async function llmPostProcess(text: string): Promise<string> {
   }
 }
 
-export function useVoiceInput() {
+export function useVoiceInput(onTranscript: (text: string) => void) {
   const settings = useVoiceSettingsStore((s) => s.settings);
 
   const prompt = settings.customPrompt || DEFAULT_PROMPT;
@@ -116,7 +116,6 @@ export function useVoiceInput() {
   );
 
   const [state, setState] = useState<VoiceState>('idle');
-  const [transcript, setTranscript] = useState('');
   const [partialTranscript, setPartialTranscript] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [microphoneIssue, setMicrophoneIssue] = useState<MicrophoneIssue | null>(null);
@@ -148,19 +147,26 @@ export function useVoiceInput() {
     previewRef.current = null;
   }, []);
 
-  useEffect(
-    () => () => {
-      versionRef.current++;
-      clearTimers();
-      signalRef.current?.close();
-      signalRef.current = null;
-      openingRef.current = false;
-      const recorder = mediaRecorderRef.current;
-      mediaRecorderRef.current = null;
-      if (recorder?.state === 'recording') recorder.stop();
-    },
-    [clearTimers],
-  );
+  const releaseRecording = useCallback(() => {
+    versionRef.current++;
+    clearTimers();
+    signalRef.current?.close();
+    signalRef.current = null;
+    openingRef.current = false;
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder?.state === 'recording') recorder.stop();
+  }, [clearTimers]);
+
+  useEffect(() => releaseRecording, [releaseRecording]);
+
+  const cancelRecording = useCallback(() => {
+    releaseRecording();
+    setState('idle');
+    setPartialTranscript('');
+    setError(null);
+    setMicrophoneIssue(null);
+  }, [releaseRecording]);
 
   const finishRecording = useCallback(
     async (chunks: Blob[], startedAt: number, version: number, deviceLabel: string | null, isSilent: boolean) => {
@@ -180,7 +186,7 @@ export function useVoiceInput() {
         const refined = await llmPostProcess(raw);
         if (version !== versionRef.current) return;
         const text = refined.trim() ? correctTranscription(refined, mergedEntries) : '';
-        if (text.trim()) setTranscript(text);
+        if (text.trim()) onTranscript(text);
         else setMicrophoneIssue({ kind: 'no-transcript', deviceLabel });
         setPartialTranscript('');
       } catch (err) {
@@ -191,7 +197,7 @@ export function useVoiceInput() {
         if (version === versionRef.current) setState('idle');
       }
     },
-    [clearTimers, prompt, language, mergedEntries],
+    [clearTimers, prompt, language, mergedEntries, onTranscript],
   );
 
   const refreshPreview = useCallback(
@@ -223,16 +229,17 @@ export function useVoiceInput() {
     if (state !== 'idle' || openingRef.current || mediaRecorderRef.current) return;
     const myVersion = ++versionRef.current;
     openingRef.current = true;
+    setState('opening');
     let stream: MediaStream | undefined;
     try {
       setError(null);
       setMicrophoneIssue(null);
-      setTranscript('');
       setPartialTranscript('');
       setDuration(0);
 
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
         setMicrophoneIssue({ kind: 'unsupported' });
+        setState('idle');
         return;
       }
       const deviceId = settings.microphoneDeviceId;
@@ -297,20 +304,25 @@ export function useVoiceInput() {
   }, [finishRecording, refreshPreview, settings.microphoneDeviceId, state]);
 
   const stopRecording = useCallback(() => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+    if (openingRef.current) {
+      cancelRecording();
+      return;
+    }
+    if (mediaRecorderRef.current?.state === 'recording') {
       clearTimers();
+      setState('transcribing');
       mediaRecorderRef.current.stop();
     }
-  }, [clearTimers]);
+  }, [cancelRecording, clearTimers]);
 
   return {
     state,
-    transcript,
     partialTranscript,
     error,
     microphoneIssue,
     duration,
     startRecording,
     stopRecording,
+    cancelRecording,
   };
 }

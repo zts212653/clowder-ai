@@ -27,7 +27,7 @@ import { tasteDecisionSnapshot } from '../domains/taste/services/taste-decision-
 import type { ITasteProposalStore } from '../domains/taste/stores/ports/TasteProposalStore.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { resolveSessionUserId, resolveStrictUserId } from '../utils/request-identity.js';
-import { authorizeOwnerBrowserAction } from './owner-memory-browser-auth.js';
+import { authorizeOwnerBrowserAction, isOwnerBrowserSessionRead } from './owner-memory-browser-auth.js';
 
 const paramsSchema = z.object({ id: z.string().min(1).max(200) });
 const rejectBodySchema = z.object({ rejectionReason: z.string().trim().min(1).max(500).optional() }).strict();
@@ -62,13 +62,24 @@ export function registerTasteProposalDecisionRoutes(app: FastifyInstance, deps: 
   // GET /api/taste-proposals/:id
   app.get('/api/taste-proposals/:id', async (request, reply) => {
     const resolved = await resolveOwnedTasteProposal(request, reply, tasteProposalStore, false);
-    return resolved ? { proposalId: resolved.proposal.id, status: resolved.proposal.status } : undefined;
+    if (!resolved) return undefined;
+    const { proposal } = resolved;
+    const ownerSessionRead = isOwnerBrowserSessionRead(request, proposal.userId);
+    return {
+      proposalId: proposal.id,
+      status: proposal.status,
+      ...(ownerSessionRead && proposal.catId ? { catId: proposal.catId } : {}),
+      ...(ownerSessionRead && proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
+    };
   });
 
   // Read-only input to the F317 Host confirmation candidate. Never decides a proposal.
   app.get('/api/taste-proposals/:id/decision-preview', async (request, reply) => {
     const resolved = await resolveOwnedTasteProposal(request, reply, tasteProposalStore, false);
     if (!resolved) return;
+    if (resolved.proposal.sourceRole === 'watcher' && !isOwnerBrowserSessionRead(request, resolved.proposal.userId)) {
+      return reply.status(401).send({ error: 'Owner session required' });
+    }
     let preview: ReturnType<typeof tasteDecisionSnapshot>;
     try {
       preview = tasteDecisionSnapshot(resolved.proposal);

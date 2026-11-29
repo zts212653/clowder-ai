@@ -3,12 +3,19 @@
 import { type MemoryMessageSelection, memoryMessageSelectionSchema } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { taskReviewRefusalReceipt } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
+import { readTaskReviewRefusal } from '../domains/ball-custody/ordinary-task-review-refusal.js';
 import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 import type { QueueProcessor } from '../domains/cats/services/agents/invocation/QueueProcessor.js';
 import { extractImageUrls, extractTrustedImagePaths } from '../domains/cats/services/agents/providers/image-paths.js';
 import { getMessageSpeakerName } from '../domains/cats/services/context/ContextAssembler.js';
+import { createMessageBundleCatReader } from '../domains/cats/services/context/MessageBundlePromptResolver.js';
 import { readDurableLocalReviewFact } from '../domains/cats/services/local-review-artifact.js';
-import { readApprovalDecisionReceipt } from '../domains/cats/services/stores/host-message-policy.js';
+import {
+  isAdmittedSystemSource,
+  isWithdrawnMessageSource,
+} from '../domains/cats/services/stores/admitted-system-source.js';
 import { messageFrom } from '../domains/cats/services/stores/message-from.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
@@ -16,11 +23,9 @@ import type {
   ITurnExecutionStore,
   TurnExecutionRecord,
 } from '../domains/cats/services/stores/ports/TurnExecutionStore.js';
-import { isReadableSchedulerWork } from '../domains/cats/services/stores/readable-scheduler-work.js';
 import {
   canViewMessage,
   isAgentReadableManagedHoldMessage,
-  isInternalNonQuotableParent,
   isSystemUserMessage,
   isTimelinePublished,
   type Viewer,
@@ -33,7 +38,6 @@ import { projectRichBlocksSummary, truncateHead } from './callback-anchor-helper
 import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
 import { projectCallbackMessageBody, projectCallbackMessageCitation } from './callback-message-body.js';
 import { coverPublishedMessageReads } from './callback-published-wake-coverage.js';
-import { isReadableApprovalDecisionReceipt } from './callback-readable-approval-receipt.js';
 import { mergeCallbackMessageWindow, readCallbackMessageWindow } from './callback-visible-history.js';
 import { guardLiveCarrierRead, isWatcherRead } from './live-carrier-read-guard.js';
 
@@ -44,6 +48,7 @@ export interface CallbackMessageReadDeps {
   invocationQueue?: InvocationQueue;
   queueProcessor?: Partial<Pick<QueueProcessor, 'adoptExposedQueuedEntries'>>;
   turnExecutionStore?: Pick<ITurnExecutionStore, 'get'>;
+  ordinaryTaskHandoffs?: OrdinaryTaskHandoffService;
   withLiveCarrierOperation?: <T>(
     query: { invocationId: string; catId: string; threadId: string },
     operation: () => Promise<T>,
@@ -91,22 +96,15 @@ export function registerCallbackMessageReadRoutes(app: FastifyInstance, opts: Ca
         return { error: 'Message not found' };
       }
 
-      // A published, owner-bound approval fact is readable, while remaining non-quotable.
-      const admissionThread =
-        (readApprovalDecisionReceipt(message) ||
-          (message.from?.kind === 'system' && message.from.service === 'scheduler')) &&
-        message.userId === principal.userId &&
-        threadStore
-          ? await threadStore.get(message.threadId)
-          : undefined;
-      const isReadableApproval = isReadableApprovalDecisionReceipt(message, principal.userId, admissionThread);
-      const isReadableScheduler = isReadableSchedulerWork(message, principal.userId, admissionThread);
+      const admissionThread = threadStore ? await threadStore.get(message.threadId) : undefined;
       const isReadableManagedHold = isAgentReadableManagedHoldMessage(message) && message.userId === principal.userId;
       if (
-        isInternalNonQuotableParent(message) &&
-        !isReadableManagedHold &&
-        !isReadableApproval &&
-        !isReadableScheduler
+        !isAdmittedSystemSource(message, {
+          userId: principal.userId,
+          thread: admissionThread,
+          catId: principal.catId,
+          purpose: 'read',
+        })
       ) {
         reply.status(404);
         return { error: 'Message not found' };
@@ -151,9 +149,113 @@ export function registerCallbackMessageReadRoutes(app: FastifyInstance, opts: Ca
       }
       if (sourceSelection && !matchesMatterSourceSelection(message, sourceSelection))
         return reply.status(409).send({ error: 'source_revision_changed' });
+      const uploadDir = getDefaultUploadDir(process.env.UPLOAD_DIR);
+      const readBundle = createMessageBundleCatReader({ userId: principal.userId, messageStore, threadStore });
+      // F236 AC-B1: bounded drill terminal. Default preview truncates content (keeps the `content`
+      // field name for consumer continuity + adds contentLength/truncated); mode=full returns the
+      // complete content + contentBlocks. Image hints stay in both modes.
+      const projectMsg = async (m: typeof message) => {
+        const localReviewFact = readDurableLocalReviewFact(m);
+        const imagePaths = await extractTrustedImagePaths(m.contentBlocks, uploadDir, opts.resolveTrustedImagePath);
+        const imageUrls = extractImageUrls(m.contentBlocks);
+        const body = projectCallbackMessageBody(m, await readBundle(m));
+        const richSummary = isFullDrill ? {} : projectRichBlocksSummary(body.richBlocks);
+        const { preview, truncated: textTruncated } = isFullDrill
+          ? { preview: body.content, truncated: false }
+          : truncateHead(body.content);
+        const truncated = richSummary.richBlocksSummary !== undefined ? true : textTruncated;
+        return {
+          id: m.id,
+          userId: m.userId,
+          catId: m.catId,
+          content: preview,
+          contentLength: body.contentLength,
+          ...(body.sourceUnavailableReason ? { sourceUnavailableReason: body.sourceUnavailableReason } : {}),
+          ...(isFullDrill ? projectCallbackMessageCitation(m) : {}),
+          truncated,
+          ...(localReviewFact
+            ? {
+                localReviewFact,
+                ...taskReviewRefusalReceipt(await readTaskReviewRefusal(opts.ordinaryTaskHandoffs, m, principal)),
+              }
+            : {}),
+          // F236 R1 / 云端 Codex P2: preview-mode truncation carries a one-hop drill pointer to the
+          // full content (consistent with thread-context/pending anchors — caller never left guessing).
+          ...(truncated
+            ? {
+                drillDown: {
+                  tool: 'cat_cafe_get_message',
+                  args: {
+                    messageId: m.id,
+                    mode: 'full',
+                    // F236 R1 云端 P2: agent-key caller needs agentKeyCatId in drill pointer for one-hop verbatim
+                    ...(principal.kind === 'agent_key' ? { agentKeyCatId: principal.catId } : {}),
+                  },
+                },
+              }
+            : {}),
+          ...(isFullDrill && m.contentBlocks ? { contentBlocks: m.contentBlocks } : {}),
+          ...(isFullDrill && body.richBlocks ? { richBlocks: body.richBlocks } : {}),
+          ...richSummary,
+          ...(imagePaths.length > 0 ? { imagePaths } : {}),
+          ...(imageUrls.length > 0 ? { imageUrls } : {}),
+          ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+          speaker: getMessageSpeakerName(m),
+          from: messageFrom(m),
+          timestamp: m.timestamp,
+          threadId: m.threadId,
+        };
+      };
+
+      const result: {
+        message: Awaited<ReturnType<typeof projectMsg>>;
+        context?: Awaited<ReturnType<typeof projectMsg>>[];
+      } = {
+        message: await projectMsg(message),
+      };
+
+      const effectiveContextCount = contextCount ?? 0;
+      if (effectiveContextCount > 0 && message.threadId) {
+        const principalUserId = principal.userId;
+        // #699 P1-1b: Apply same visibility predicate to context items as target
+        const include = (m: typeof message): boolean => {
+          if (m.id === messageId) return false;
+          if (isWithdrawnMessageSource(m)) return false;
+          const isReadableManagedHoldNeighbor = isAgentReadableManagedHoldMessage(m) && m.userId === principalUserId;
+          if (
+            !isAdmittedSystemSource(m, {
+              userId: principalUserId,
+              thread,
+              catId: principal.catId,
+              purpose: 'read',
+            })
+          )
+            return false;
+          if (!isReadableManagedHoldNeighbor && !isTimelinePublished(m)) return false;
+          if (m.userId !== principalUserId && !isSystemUserMessage(m)) return false;
+          if (!isReadableManagedHoldNeighbor && !canViewMessage(m, viewer)) return false;
+          return true;
+        };
+        const window = {
+          store: messageStore,
+          threadId: message.threadId,
+          userId: principalUserId,
+          anchor: message,
+          include,
+          count: effectiveContextCount,
+        };
+        const before = await readCallbackMessageWindow({ ...window, direction: 'before' });
+        const after = await readCallbackMessageWindow({ ...window, direction: 'after' });
+        const contextMsgs = mergeCallbackMessageWindow({ before, anchor: message, after, includeAnchor: false });
+        result.context = await Promise.all(contextMsgs.map(projectMsg));
+      }
+
       // A preview is not delivery evidence. Only this exact requested full body may
       // claim an ordinary pending target; typed wait/action/domain owners stay out.
-      if (queuedDrillEntry && principal.kind === 'invocation') {
+      // Claim only after every fallible projection above (bundle sources included)
+      // has succeeded, and only for a fully readable body: a failed read or an
+      // unavailable forward must leave the wake pending, not consumed.
+      if (queuedDrillEntry && principal.kind === 'invocation' && !result.message.sourceUnavailableReason) {
         if (!opts.turnExecutionStore || !queueProcessor?.adoptExposedQueuedEntries) {
           reply.status(503);
           return { error: 'Queued body drill unavailable', code: 'QUEUED_BODY_DRILL_UNAVAILABLE' };
@@ -196,98 +298,6 @@ export function registerCallbackMessageReadRoutes(app: FastifyInstance, opts: Ca
           return { error: 'Queued body drill unavailable', code: 'QUEUED_BODY_DRILL_UNAVAILABLE' };
         }
       }
-      const uploadDir = getDefaultUploadDir(process.env.UPLOAD_DIR);
-      // F236 AC-B1: bounded drill terminal. Default preview truncates content (keeps the `content`
-      // field name for consumer continuity + adds contentLength/truncated); mode=full returns the
-      // complete content + contentBlocks. Image hints stay in both modes.
-      const projectMsg = async (m: typeof message) => {
-        const localReviewFact = readDurableLocalReviewFact(m);
-        const imagePaths = await extractTrustedImagePaths(m.contentBlocks, uploadDir, opts.resolveTrustedImagePath);
-        const imageUrls = extractImageUrls(m.contentBlocks);
-        const body = projectCallbackMessageBody(m);
-        const richSummary = isFullDrill ? {} : projectRichBlocksSummary(body.richBlocks);
-        const { preview, truncated: textTruncated } = isFullDrill
-          ? { preview: body.content, truncated: false }
-          : truncateHead(body.content);
-        const truncated = richSummary.richBlocksSummary !== undefined ? true : textTruncated;
-        return {
-          id: m.id,
-          userId: m.userId,
-          catId: m.catId,
-          content: preview,
-          contentLength: body.contentLength,
-          ...(isFullDrill ? projectCallbackMessageCitation(m) : {}),
-          truncated,
-          ...(localReviewFact ? { localReviewFact } : {}),
-          // F236 R1 / 云端 Codex P2: preview-mode truncation carries a one-hop drill pointer to the
-          // full content (consistent with thread-context/pending anchors — caller never left guessing).
-          ...(truncated
-            ? {
-                drillDown: {
-                  tool: 'cat_cafe_get_message',
-                  args: {
-                    messageId: m.id,
-                    mode: 'full',
-                    // F236 R1 云端 P2: agent-key caller needs agentKeyCatId in drill pointer for one-hop verbatim
-                    ...(principal.kind === 'agent_key' ? { agentKeyCatId: principal.catId } : {}),
-                  },
-                },
-              }
-            : {}),
-          ...(isFullDrill && m.contentBlocks ? { contentBlocks: m.contentBlocks } : {}),
-          ...(isFullDrill && body.richBlocks ? { richBlocks: body.richBlocks } : {}),
-          ...richSummary,
-          ...(imagePaths.length > 0 ? { imagePaths } : {}),
-          ...(imageUrls.length > 0 ? { imageUrls } : {}),
-          ...(m.replyTo ? { replyTo: m.replyTo } : {}),
-          speaker: getMessageSpeakerName(m),
-          from: messageFrom(m),
-          timestamp: m.timestamp,
-          threadId: m.threadId,
-        };
-      };
-
-      const result: {
-        message: Awaited<ReturnType<typeof projectMsg>>;
-        context?: Awaited<ReturnType<typeof projectMsg>>[];
-      } = {
-        message: await projectMsg(message),
-      };
-
-      const effectiveContextCount = contextCount ?? 0;
-      if (effectiveContextCount > 0 && message.threadId) {
-        const principalUserId = principal.userId;
-        // #699 P1-1b: Apply same visibility predicate to context items as target
-        const include = (m: typeof message): boolean => {
-          if (m.id === messageId) return false;
-          if (m.deletedAt) return false;
-          // Apply the same narrow read exception; system reply-parent eligibility stays unchanged.
-          const isReadableManagedHoldNeighbor = isAgentReadableManagedHoldMessage(m) && m.userId === principalUserId;
-          if (
-            isInternalNonQuotableParent(m) &&
-            !isReadableManagedHoldNeighbor &&
-            !isReadableApprovalDecisionReceipt(m, principalUserId, thread) &&
-            !isReadableSchedulerWork(m, principalUserId, thread)
-          )
-            return false;
-          if (!isReadableManagedHoldNeighbor && !isTimelinePublished(m)) return false;
-          if (m.userId !== principalUserId && !isSystemUserMessage(m)) return false;
-          if (!isReadableManagedHoldNeighbor && !canViewMessage(m, viewer)) return false;
-          return true;
-        };
-        const window = {
-          store: messageStore,
-          threadId: message.threadId,
-          userId: principalUserId,
-          anchor: message,
-          include,
-          count: effectiveContextCount,
-        };
-        const before = await readCallbackMessageWindow({ ...window, direction: 'before' });
-        const after = await readCallbackMessageWindow({ ...window, direction: 'after' });
-        const contextMsgs = mergeCallbackMessageWindow({ before, anchor: message, after, includeAnchor: false });
-        result.context = await Promise.all(contextMsgs.map(projectMsg));
-      }
 
       const contextMessages = Array.isArray(result.context) ? result.context : [];
 
@@ -305,7 +315,9 @@ export function registerCallbackMessageReadRoutes(app: FastifyInstance, opts: Ca
             catId: principal.catId,
             invocationId: principal.invocationId,
             parentInvocationId: expectedParentInvocationId!,
-            messageIds: [message.id, ...contextMessages.map((item) => item.id)],
+            messageIds: [result.message, ...contextMessages]
+              .filter((item) => !item.sourceUnavailableReason)
+              .map((item) => item.id),
           });
         } catch (err) {
           app.log.error({ err, messageId }, 'Published wake coverage failed before full drill');
@@ -335,9 +347,7 @@ export function registerCallbackMessageReadRoutes(app: FastifyInstance, opts: Ca
           tool: 'get-message',
           itemIds: [message.id, ...contextMessages.map((m) => m.id)],
           returnedChars: result.message.content.length + contextMessages.reduce((sum, m) => sum + m.content.length, 0),
-          originalChars:
-            projectCallbackMessageBody(message).contentLength +
-            contextMessages.reduce((sum, m) => sum + m.contentLength, 0),
+          originalChars: result.message.contentLength + contextMessages.reduce((sum, m) => sum + m.contentLength, 0),
           modeResolved: 'full',
           modeSource: 'legacy_equivalent',
           catId: principal.catId,
@@ -347,9 +357,7 @@ export function registerCallbackMessageReadRoutes(app: FastifyInstance, opts: Ca
           tool: 'get-message',
           itemIds: [message.id, ...contextMessages.map((m) => m.id)],
           returnedChars: result.message.content.length + contextMessages.reduce((sum, m) => sum + m.content.length, 0),
-          originalChars:
-            projectCallbackMessageBody(message).contentLength +
-            contextMessages.reduce((sum, m) => sum + m.contentLength, 0),
+          originalChars: result.message.contentLength + contextMessages.reduce((sum, m) => sum + m.contentLength, 0),
           modeResolved: 'anchor',
           modeSource: 'legacy_equivalent',
           catId: principal.catId,

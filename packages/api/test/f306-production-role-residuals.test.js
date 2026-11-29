@@ -119,17 +119,18 @@ test('copy destinations and their physical parent/leaf aliases remain protected'
     parity('cp -R ' + join(runtime, 'packages/api/dist') + ' ' + destination, 'deny');
     parity('cp -- ' + source + ' ' + destination, 'deny');
   }
-  for (const destination of [
-    join(output, 'directory'),
-    join(output, 'directory-link'),
-    join(output, 'hard-directory'),
-  ]) {
+  for (const destination of [join(output, 'directory'), join(output, 'directory-link')]) {
     parity('cp -- ' + source + ' ' + destination, 'deny');
   }
-  parity('cp -- ' + source + ' ' + join(output, 'hard-link'), 'deny');
+  // A destination file with another hard link shares its inode with that alias (here the
+  // runtime's file, in practice often a pnpm store file): writing it is a recognised write.
+  for (const destination of [join(output, 'hard-directory'), join(output, 'hard-link')]) {
+    parity('cp -- ' + source + ' ' + destination, 'deny');
+    assert.equal(verdict('cp -- ' + source + ' ' + destination).reasonCode, 'shared_inode_write');
+  }
 });
 
-test('unknown copy controls, generated paths, traversal and multiple sources remain fail-closed', () => {
+test('unresolved copy controls retain their refusal while source globs do not become write targets', () => {
   const source = join(runtime, 'packages/api/dist');
   for (const command of [
     'cp -L -R ' + source + ' ' + join(output, 'copy'),
@@ -137,21 +138,29 @@ test('unknown copy controls, generated paths, traversal and multiple sources rem
     'cp -R ' + source + ' "$DEST"',
     'cp -R ' + source + ' /tmp/$DEST',
     'cp -R ' + source + ' ' + output + '/../ordinary/copy',
-    'cp -R ' + source + '/* ' + join(output, 'copy'),
     'cp --target-directory=' + output + ' -R ' + source,
   ])
     parity(command, 'deny');
   parity('cp -- ' + join(runtime, 'copy-source.txt') + ' /tmp/$DEST', 'deny');
+  const sourceGlob = 'cp -R ' + source + '/* ' + join(output, 'copy');
+  parity(sourceGlob, 'allow');
+  assert.equal(verdict(sourceGlob).effect, 'write');
+  assert.equal(verdict(sourceGlob).target.kind, 'ordinary');
 });
 
-test('copy namespace observations cannot exclude a target after an unknown mutating predecessor', () => {
+test('opaque application code and an alias moved in the same command line stay ordinary', () => {
   const alias = join(output, 'future-alias');
   const prepare = 'node -e \'require("node:fs").symlinkSync("' + runtime + '","' + alias + '")\'';
-  parity(prepare + '; cp -- ' + join(runtime, 'file.txt') + ' ' + join(alias, 'copied.txt'), 'deny');
+  const opaque = prepare + '; cp -- ' + join(runtime, 'file.txt') + ' ' + join(alias, 'copied.txt');
+  parity(opaque, 'allow');
+  assert.equal(verdict(opaque).effect, 'write');
+  assert.equal(verdict(opaque).target.kind, 'ordinary');
 
   const staged = join(output, 'staged-alias');
   const hiddenMove = 'printf %s "$(mv ' + staged + ' ' + alias + ')"';
-  parity(hiddenMove + '; cp -- ' + join(runtime, 'file.txt') + ' ' + join(alias, 'copied.txt'), 'deny');
+  // Renaming an alias earlier in the same command line is the stated boundary of the F306
+  // subtraction (You 2026-11-27), like creating one there.
+  parity(hiddenMove + '; cp -- ' + join(runtime, 'file.txt') + ' ' + join(alias, 'copied.txt'), 'allow');
 });
 
 test('unregistered named status is read-only observation and does not prove Alpha ownership', (t) => {

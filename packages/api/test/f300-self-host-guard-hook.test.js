@@ -57,22 +57,19 @@ describe('F300 Task 1.3: self-host policy on the native guard boundary', () => {
     assert.equal(decide('pnpm runtime:stop').reasonCode, 'self_host_stop');
   });
 
-  it('denies a stop whose target it cannot resolve, when it does know what hosts us', () => {
-    assert.equal(decide('kill $(cat some.pid)').reasonCode, 'self_host_unresolved');
+  // F306 subtraction (You 2026-11-27): a stop whose target cannot be read is not
+  // shown to be us, so it is no longer denied. Recognised targets still are, with any
+  // host confidence; a name-pattern killer with unreadable matches also still is.
+  it('lets a stop whose target it cannot read through, whatever the host confidence', () => {
+    for (const confidence of ['exact', 'ambiguous', 'unreadable']) {
+      const selfHost = () => ({ ...exactFacet(), confidence });
+      assert.equal(decide('kill $(cat some.pid)', { selfHost }).decision, 'allow', confidence);
+    }
   });
 
-  // Reviewed 2026-09-07 (codex-astra): an earlier draft let ambiguity through.
-  // "I cannot tell which of these is my host" is missing evidence, and a stop
-  // that might land on either candidate must not proceed on it.
-  it('does not let an ambiguous host become permission to stop', () => {
+  it('still denies a recognised host stop when the host record is ambiguous', () => {
     const ambiguous = () => ({ ...exactFacet(), confidence: 'ambiguous' });
-    assert.equal(decide('kill $(cat some.pid)', { selfHost: ambiguous }).reasonCode, 'self_host_unresolved');
     assert.equal(decide('kill -TERM 2622', { selfHost: ambiguous }).reasonCode, 'self_host_stop');
-  });
-
-  it('refuses a stop when a named deployment record cannot be read at all', () => {
-    const unreadable = () => ({ ...exactFacet(), confidence: 'unreadable' });
-    assert.equal(decide('kill $(cat some.pid)', { selfHost: unreadable }).reasonCode, 'self_host_unresolved');
   });
 
   it('stays out of the way when no daemon hosts us at all', () => {

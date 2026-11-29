@@ -50,6 +50,41 @@ export interface CloudBridgeFailureDiagnosticV1 {
   readonly fingerprint: CloudBridgeDomFingerprintV1;
 }
 
+/** Page-adapter proof of a failure before the send control was invoked. */
+export function isCloudBridgeFailureBeforeSubmit(diagnostic: CloudBridgeFailureDiagnosticV1 | undefined): boolean {
+  if (!diagnostic) return false;
+  const { phase } = diagnostic.fingerprint;
+  return (
+    phase === 'failed_before_submit' ||
+    (diagnostic.errorCode === 'COMPOSER_DOM_UNSUPPORTED' && (phase === 'empty_check' || phase === 'before_submit'))
+  );
+}
+
+export function cloudBridgePreSubmitReason(errorCode: string): string {
+  switch (errorCode) {
+    case 'COMPOSER_NATIVE_INSERT_UNAVAILABLE':
+    case 'COMPOSER_INSERT_FAILED':
+      return '浏览器没能把消息填进 ChatGPT 输入框。';
+    case 'COMPOSER_NOT_FOUND':
+    case 'COMPOSER_DOM_UNSUPPORTED':
+    case 'COMPOSER_CHANGED_BEFORE_SUBMIT':
+      return 'ChatGPT 输入框暂不可用。';
+    case 'COMPOSER_NOT_EMPTY':
+      return 'ChatGPT 输入框里已有草稿。';
+    case 'COMPOSER_RESTORE_FAILED':
+      return '浏览器未能还原 ChatGPT 输入框，请检查是否留下草稿。';
+    case 'CHATGPT_GENERATING':
+      return 'ChatGPT 正在回复上一条消息。';
+    case 'SEND_BUTTON_NOT_FOUND':
+    case 'SEND_BUTTON_DISABLED':
+    case 'SEND_BUTTON_INVALID':
+    case 'SEND_BUTTON_AMBIGUOUS':
+      return 'ChatGPT 的发送按钮暂不可用。';
+    default:
+      return '浏览器在提交消息前遇到了错误。';
+  }
+}
+
 /** F247: refs-only canonical thread projection for one cloud dispatch attempt. */
 export interface CloudBridgeOutboundReceiptV1 {
   readonly v: 1;

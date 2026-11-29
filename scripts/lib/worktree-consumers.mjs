@@ -43,11 +43,27 @@ function hasExecutionLocation(value) {
   );
 }
 
+function gateExecutionInputs(row) {
+  const root =
+    typeof row.execution_root === 'string' && isAbsolute(row.execution_root)
+      ? { executionRoot: safeRealpath(row.execution_root) }
+      : null;
+  return [root, JSON.parse(row.plan_json), row.materialization_json ? JSON.parse(row.materialization_json) : null];
+}
+
 function gateExecutions(db, common, target, add) {
+  const rootColumn = db
+    .prepare('PRAGMA table_info(gate_execution_jobs)')
+    .all()
+    .some((column) => column.name === 'execution_root')
+    ? 'execution_root'
+    : 'NULL AS execution_root';
   for (const row of db
-    .prepare("SELECT job_id, plan_json, materialization_json FROM gate_execution_jobs WHERE state != 'terminal'")
+    .prepare(
+      `SELECT job_id, plan_json, materialization_json, ${rootColumn} FROM gate_execution_jobs WHERE state != 'terminal'`,
+    )
     .all()) {
-    const input = [JSON.parse(row.plan_json), row.materialization_json ? JSON.parse(row.materialization_json) : null];
+    const input = gateExecutionInputs(row);
     if (references(input, target)) add('gate_execution_jobs', row.job_id);
     else if (row.job_id.startsWith('alpha-browser-')) {
       const digest = row.job_id.slice('alpha-browser-'.length, 'alpha-browser-'.length + 24);

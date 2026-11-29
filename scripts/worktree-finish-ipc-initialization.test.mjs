@@ -14,15 +14,17 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
-import { finishInEnvironment, scheduledFinish } from './lib/worktree-finish-ipc-fixture.mjs';
+import { finishInEnvironment, scheduledFinish, waitForProcessCommand } from './lib/worktree-finish-ipc-fixture.mjs';
 
 async function orphanOwnController(f) {
   const records = f.journal();
   const control = records.findLast((row) => row.phase === 'control');
   const native = records.findLast((row) => row.phase === 'native-client');
   assert.ok(control && native);
-  const command = spawnSync('ps', ['-p', String(control.pid), '-o', 'ppid=,command='], { encoding: 'utf8' }).stdout;
-  assert.ok(command.trimStart().startsWith(`${f.finish.pid} `) && command.includes('worktree-fsmonitor-stop.pl'));
+  await waitForProcessCommand(
+    control.pid,
+    (command) => command.trimStart().startsWith(`${f.finish.pid} `) && command.includes('worktree-fsmonitor-stop.pl'),
+  );
   const exited = once(f.finish, 'exit');
   f.finish.kill('SIGKILL');
   await exited;
@@ -92,10 +94,13 @@ describe('native IPC initialization failures', { skip: process.platform !== 'dar
         'control',
         async (f) => {
           const pid = Number(readFileSync(f.marker, 'utf8'));
-          const process = spawnSync('ps', ['-p', String(pid), '-o', 'ppid=,command='], { encoding: 'utf8' }).stdout;
-          assert.ok(process.includes(String(f.finish.pid)) && process.includes('worktree-fsmonitor-stop.pl'));
+          await waitForProcessCommand(
+            pid,
+            (command) =>
+              command.trimStart().startsWith(`${f.finish.pid} `) && command.includes('worktree-fsmonitor-stop.pl'),
+          );
           const base = f.journal()[0];
-          globalThis.process.kill(pid, 'SIGKILL'); // The exact helper of this fixture's finish.
+          process.kill(pid, 'SIGKILL'); // The exact helper of this fixture's finish.
           assert.notEqual((await f.complete()).code, 0);
           assert.equal(existsSync(`${f.socket}.lock`), false, 'incomplete control setup permanently held startup');
           const released = f.fx.finish(f.path, { cwdProbe: undefined });

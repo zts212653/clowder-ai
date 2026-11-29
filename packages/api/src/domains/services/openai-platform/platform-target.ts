@@ -6,7 +6,8 @@ import { assertPlatformAccountDestination, platformAccountBaseUrl } from '../../
 import { exchangeGoogleCloudAccessToken, readLocalAdc } from './google-cloud-auth.js';
 import {
   assertInferencePath,
-  googleCloudVertexOrigin,
+  assertNotStoragePath,
+  googleCloudOrigin,
   type PlatformProvider,
   type PlatformRequest,
 } from './request-contract.js';
@@ -48,6 +49,7 @@ function apiKeyTarget(projectRoot: string, input: PlatformRequest): PlatformTarg
     const apiKey = profile?.apiKey;
     if (!profile || !apiKey || !/^\S+$/u.test(apiKey)) continue;
     assertProviderBody(provider, input);
+    assertNotStoragePath(input.request.path);
     const wire = API_KEY_WIRE[provider];
     const base = platformAccountBaseUrl(profile, provider);
     const requested = new URL(input.request.path, base.origin);
@@ -81,9 +83,9 @@ async function googleCloudTarget(
   }
   if (!account) return undefined;
   assertProviderBody('google', input);
-  const origin = googleCloudVertexOrigin(input.request.method, input.request.path, account.projectId);
+  const origin = googleCloudOrigin(input.request, account.projectId);
   const url = new URL(input.request.path, origin);
-  if (url.origin !== origin) throw new Error('Google Cloud destination differs from Vertex AI');
+  if (url.origin !== origin) throw new Error('Google Cloud destination differs from its service');
   // The owner's login is read and refreshed by the host only, never handed to the caller.
   const grant = readLocalAdc();
   const token = await exchangeGoogleCloudAccessToken(grant, transport.fetch, transport.signal);
@@ -92,7 +94,7 @@ async function googleCloudTarget(
     url: url.href,
     credentials: [grant.refreshToken, grant.clientSecret, token, ...configuredCredentialValues()],
     authenticate(headers) {
-      if (new URL(url.href).origin !== origin) throw new Error('Google Cloud destination differs from Vertex AI');
+      if (new URL(url.href).origin !== origin) throw new Error('Google Cloud destination differs from its service');
       headers.set('authorization', `Bearer ${token}`);
       headers.set('x-goog-user-project', account.projectId);
     },

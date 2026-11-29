@@ -216,16 +216,10 @@ test('F337: navigation shows how teammates in this thread last stopped, for the 
   assert.doesNotMatch(result.navigationHeader, /\(opus\) · /, 'the reader’s own ending is not a teammate stop');
 });
 
-test('F337: a stop read cut by its page says so instead of presenting the window as complete', async () => {
+test('F337: with no recent stop the navigation adds no stopped-members heading', async () => {
   const { deps, append } = setup();
   deps.threadExecutionSituationSource = {
-    resolve: async () => ({
-      kind: 'thread_execution_situation.v1',
-      complete: true,
-      activeRuns: [],
-      recentStops: [],
-      recentStopsComplete: false,
-    }),
+    resolve: async () => ({ kind: 'thread_execution_situation.v1', complete: true, activeRuns: [], recentStops: [] }),
   };
   const current = append({ kind: 'user', userId: 'owner' }, '谁停了？');
   const result = await assembleIncrementalContext(
@@ -237,7 +231,7 @@ test('F337: a stop read cut by its page says so instead of presenting the window
     'play',
     options('cold', 'serial'),
   );
-  assert.match(result.navigationHeader, /最近停下的成员:\n  （本线程最近结束的轮次很多，只核对了最新的一页/);
+  assert.doesNotMatch(result.navigationHeader, /最近停下的成员/);
 });
 
 test('a pending wake is input provenance only after its full body survives the actual projection', async () => {

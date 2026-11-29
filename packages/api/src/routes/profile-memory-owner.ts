@@ -25,7 +25,7 @@ export interface ProfileMemoryOwnerRoutesOptions {
   evidenceDb?: Database.Database;
   store: Pick<ProfileMemoryLifecycleStore, 'get' | 'list'>;
   lifecycle?: Pick<ProfileMemoryLifecycleService, 'executeOwnerAction'>;
-  proposalStore: Pick<IProfileUpdateProposalStore, 'listByTarget'>;
+  proposalStore: Pick<IProfileUpdateProposalStore, 'listByTarget'> & Partial<Pick<IProfileUpdateProposalStore, 'get'>>;
   sourceReaders: ProfileMemorySourceReaders;
 }
 
@@ -73,7 +73,10 @@ export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRout
       const entry = opts.store.get(owner, request.params.memoryId);
       if (!entry) return reply.status(404).send({ error: 'Profile memory not found' });
       if (entry.revision !== request.query.revision) return reply.status(409).send({ error: 'Revision changed' });
-      return readProfileMemorySource(entry, owner, opts.sourceReaders);
+      return readProfileMemorySource(entry, owner, {
+        ...opts.sourceReaders,
+        proposalStore: opts.sourceReaders.proposalStore ?? opts.proposalStore,
+      });
     },
   );
 

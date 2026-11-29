@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { MessageOutputOwner } from '@cat-cafe/shared';
+import type { MessageOutputOwner, ProviderSummary } from '@cat-cafe/shared';
 import { z } from 'zod';
 import { normalizeJsonUnicode } from '../../../utils/json-unicode.js';
 
@@ -8,7 +8,7 @@ export interface TextSourcePart {
   textSource?: 'provider_summary';
 }
 
-const provenanceSchema = z
+const legacyProvenanceSchema = z
   .object({
     v: z.literal(1),
     owner: z.object({ threadId: z.string(), catId: z.string(), turnInvocationId: z.string() }).strict(),
@@ -18,6 +18,16 @@ const provenanceSchema = z
       .min(1),
   })
   .strict();
+
+const authoredProvenanceSchema = z
+  .object({
+    v: z.literal(2),
+    owner: legacyProvenanceSchema.shape.owner,
+    contentRevision: legacyProvenanceSchema.shape.contentRevision,
+    authoredBreaks: z.array(z.number().int().positive()).min(1),
+  })
+  .strict();
+const provenanceSchema = z.discriminatedUnion('v', [legacyProvenanceSchema, authoredProvenanceSchema]);
 
 /** References the draft's one canonical body; unavailable provenance never grants text authority. */
 export type TextProvenance = z.infer<typeof provenanceSchema> | { v: 1; status: 'unavailable' };
@@ -51,6 +61,28 @@ export function captureTextProvenance(
   return { v: 1, owner, contentRevision: contentRevision(normalizeJsonUnicode(content)), providerSummaryRanges };
 }
 
+/** New drafts index only authored bytes; empty summary markers retain grammar boundaries. */
+export function captureAuthoredTextProvenance(
+  owner: MessageOutputOwner,
+  parts: readonly TextSourcePart[],
+): TextProvenance | undefined {
+  let content = '';
+  let separated = false;
+  const authoredBreaks: number[] = [];
+  for (const part of parts) {
+    if (part.textSource === 'provider_summary') {
+      separated = true;
+      continue;
+    }
+    if (separated && content.length > 0 && part.content.length > 0) authoredBreaks.push(content.length);
+    content += part.content;
+    if (part.content.length > 0) separated = false;
+  }
+  return authoredBreaks.length
+    ? { v: 2, owner, contentRevision: contentRevision(normalizeJsonUnicode(content)), authoredBreaks }
+    : undefined;
+}
+
 /** Legacy drafts have no source map. An invalid, stale or foreign map keeps the entire body passive. */
 export function restoreTextSourceParts(
   content: string,
@@ -72,6 +104,15 @@ export function restoreTextSourceParts(
     return passive;
   const parts: TextSourcePart[] = [];
   let cursor = 0;
+  if (parsed.v === 2) {
+    for (const offset of parsed.authoredBreaks) {
+      if (offset <= cursor || offset >= content.length) return passive;
+      parts.push({ content: content.slice(cursor, offset) }, { content: '', textSource: 'provider_summary' });
+      cursor = offset;
+    }
+    parts.push({ content: content.slice(cursor) });
+    return parts;
+  }
   for (const { start, end } of parsed.providerSummaryRanges) {
     if (start < cursor || end <= start || end > content.length) return passive;
     if (start > cursor) parts.push({ content: content.slice(cursor, start) });
@@ -80,4 +121,18 @@ export function restoreTextSourceParts(
   }
   if (cursor < content.length) parts.push({ content: content.slice(cursor) });
   return parts;
+}
+
+/** Both new messages and legacy draft recovery retain the same response-owned summary. */
+export function providerSummaryFromParts(
+  owner: MessageOutputOwner,
+  parts: readonly TextSourcePart[],
+): ProviderSummary | undefined {
+  const content = normalizeJsonUnicode(
+    parts
+      .filter((part) => part.textSource === 'provider_summary')
+      .map((part) => part.content)
+      .join(''),
+  );
+  return content ? { v: 1, owner, content } : undefined;
 }

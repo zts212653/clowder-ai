@@ -346,6 +346,16 @@ describe('L0 Staging Protocol PR-B-impl (ADR-038)', () => {
       );
       assert.ok(out.includes('merge-gate'), 'all modes still bound by merge-gate (capability ≠ self-authorization)');
       assert.ok(out.includes('靠实测不靠脑补'), 'must carry the empirical-boundary principle');
+      assert.equal(
+        out.includes('interactive-cli'),
+        false,
+        'shared staging must stay carrier-neutral and not claim every cat runs in interactive-cli',
+      );
+      assert.equal(
+        out.includes('background bash'),
+        false,
+        'shared staging must not leak Claude-only background bash wording across carriers',
+      );
     });
   });
 

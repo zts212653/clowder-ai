@@ -42,6 +42,29 @@ describe('deliverPreviewAutoOpenEvent', () => {
     expect(input.apply).toHaveBeenCalled();
   });
 
+  it('keeps an ordinary preview for the current thread when the PDL surface is still starting', () => {
+    const input = makeInput({ apply: vi.fn(() => false) });
+    expect(deliverPreviewAutoOpenEvent(input)).toEqual({
+      status: 'queued',
+      eventId: 'evt-1',
+      reason: 'client_inactive',
+    });
+    expect(input.queueForThread).toHaveBeenCalledExactlyOnceWith('thread-a', { port: 5173, path: '/dash' });
+  });
+
+  it('keeps visible-page proof tied to the current ready surface', () => {
+    const input = makeInput({
+      data: makeEvent({ visiblePageAdmission: { expectedClientRevision: 'a'.repeat(40), requiredDom: [] } }),
+      apply: vi.fn(() => false),
+    });
+    expect(deliverPreviewAutoOpenEvent(input)).toEqual({
+      status: 'skipped',
+      eventId: 'evt-1',
+      reason: 'client_inactive',
+    });
+    expect(input.queueForThread).not.toHaveBeenCalled();
+  });
+
   it('queues into the target thread when it is inactive and acks queued/thread_inactive', () => {
     const input = makeInput({ data: makeEvent({ threadId: 'thread-b' }) });
     const receipt = deliverPreviewAutoOpenEvent(input);

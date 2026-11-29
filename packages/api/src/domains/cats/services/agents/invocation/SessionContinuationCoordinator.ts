@@ -16,7 +16,11 @@
  * 吴浪 Phase A 接 Redis 时不用重写 public API。
  */
 
-import { type CollaborationContinuityCapsuleV1, formatContinuationPrompt } from './CollaborationContinuityCapsule.js';
+import {
+  type CollaborationContinuityCapsuleV1,
+  formatContinuationPrompt,
+  shouldRetainContinuation,
+} from './CollaborationContinuityCapsule.js';
 
 export type SessionStrategy = 'resume' | 'reborn';
 
@@ -62,6 +66,8 @@ export interface CommitInvocationInput {
   consumedContinuation?: ConsumedContinuationToken;
   /** 本次 invocation 产出的 capsule（砚砚 P1：多猫多 capsule，故 Iterable 非单数）。 */
   producedCapsules?: Iterable<CollaborationContinuityCapsuleV1>;
+  /** Exact per-cat witnesses; aggregate success must not retire a failed peer's work. */
+  successfulCatIds?: ReadonlySet<string>;
 }
 
 export interface SessionContinuationCoordinatorDeps {
@@ -122,7 +128,7 @@ export class SessionContinuationCoordinator {
     }
 
     const capsule = await this.deps.threadStore.consumePendingContinuation(threadId, catId, userId);
-    if (!capsule) {
+    if (!capsule || !shouldRetainContinuation(capsule, false)) {
       return { content, sessionPolicy };
     }
 
@@ -138,15 +144,17 @@ export class SessionContinuationCoordinator {
   /**
    * #813 + #836：invocation 收尾的 continuation 提交。优先级（砚砚 P1）：
    * 1. **reborn（per-cat，砚砚 re-review）** → 该 cat 的 capsule/token 跳过（按数据自身 cat 判，不按 commit input 整体判）。
-   * 2. **本次产出新 capsule（produced 非空）** → 存新的，优先于 restore（无论 success/failure，
+   * 2. **该猫已成功的自动边界 / completed capsule** → 退役，不存为下一轮未完成工作。
+   * 3. **本次产出可继续的 capsule** → 存新的，优先于 restore（无论 success/failure，
    *    避免 failure 中产生的最新状态被旧的覆盖丢失）。每个 capsule 存到**它自己携带的**
    *    threadId/catId（砚砚 P1#2：多猫场景下不能都塞 commit input 的 catId）。
-   * 3. **succeeded 且无 produced** → 无 continuation 可存。
-   * 4. **failure/cancel/canceled_by_user 且无 produced 但有 consumed** → restore consumed，
+   * 4. **该猫 succeeded 且无 produced** → 无 continuation 可存。
+   * 5. **failure/cancel/canceled_by_user 且无 produced 但有 consumed** → restore consumed，
    *    用 **token 自身记账的 identity**（砚砚 P2：token 就是为了记录 consume 了谁的）。
    */
   async commitInvocationOutcome(input: CommitInvocationInput): Promise<void> {
     const { finalStatus, userId, consumedContinuation, producedCapsules } = input;
+    const succeeded = (catId: string) => input.successfulCatIds?.has(catId) ?? finalStatus === 'succeeded';
 
     const produced = producedCapsules ? Array.from(producedCapsules) : [];
 
@@ -159,6 +167,12 @@ export class SessionContinuationCoordinator {
       if (capsule.threadId !== input.threadId) {
         continue;
       }
+      const replacesConsumed =
+        capsule.threadId === consumedContinuation?.threadId && capsule.catId === consumedContinuation?.catId;
+      if (!shouldRetainContinuation(capsule, succeeded(capsule.catId))) {
+        consumedSuperseded ||= replacesConsumed;
+        continue;
+      }
       // #836 per-cat（砚砚 re-review）：按 capsule 自身 cat 判 strategy，reborn 跳过这一个——
       // 不按 commit input 整体判，否则混合 resume/reborn 多猫场景会错存 reborn / 错丢 resume。
       if ((await this.resolveSessionStrategyForCommit(capsule.threadId, capsule.catId, userId)) === 'reborn') {
@@ -167,24 +181,18 @@ export class SessionContinuationCoordinator {
       // 砚砚 P1#2：存到 capsule 自身携带的 (threadId, catId)，不是 commit input 的 catId。
       await this.deps.threadStore.setPendingContinuation(capsule.threadId, capsule.catId, userId, capsule);
       // 云端 P1#2：只有覆盖了 consumed token 的 identity 才算 superseded
-      if (
-        consumedContinuation &&
-        capsule.threadId === consumedContinuation.threadId &&
-        capsule.catId === consumedContinuation.catId
-      ) {
-        consumedSuperseded = true;
-      }
+      consumedSuperseded ||= replacesConsumed;
     }
     // consumed 被新 capsule 覆盖 → 不需要 restore。
     if (consumedSuperseded) {
       return;
     }
 
-    if (finalStatus === 'succeeded') {
+    if (!consumedContinuation || succeeded(consumedContinuation.catId)) {
       return;
     }
 
-    if (consumedContinuation) {
+    if (shouldRetainContinuation(consumedContinuation.capsule, false)) {
       // #836 per-cat（砚砚 re-review）：按 token 自身 cat 判 strategy，reborn 则不 restore。
       if (
         (await this.resolveSessionStrategyForCommit(

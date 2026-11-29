@@ -35,7 +35,7 @@ export async function informationalOriginalFixture(
   feature: InformationProducer,
   correction = false,
   options: {
-    tasteInput?: Partial<Pick<TasteProposal, 'scene' | 'quote' | 'resolvedQuotes'>>;
+    tasteInput?: Partial<Pick<TasteProposal, 'scene' | 'quote' | 'resolvedQuotes' | 'sourceRole'>>;
     tasteCard?: (proposal: TasteProposal) => RichCardBlock;
   } = {},
 ) {
@@ -147,6 +147,7 @@ export async function informationalOriginalFixture(
       canonicalProposalId: selected.proposalId,
       ownerUserId: infoOwner,
       requesterCatId: catId,
+      ...(feature === 'F221' && tasteProposal.sourceRole === 'watcher' ? { anonymousWatcher: true } : {}),
       originRef,
       cardThreadId: threadId,
       cardContent: 'Original domain proposal',

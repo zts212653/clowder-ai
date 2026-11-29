@@ -182,7 +182,7 @@ before(async () => {
 
   // 4. Managed Gemini AGY account (in-use, honest "no reading")
   agyRef = `agy-${randomUUID()}`;
-  const agyLayout = prepareAgyAccount(root, agyRef);
+  const agyLayout = await prepareAgyAccount(root, agyRef);
   writeFileSync(
     agyOAuthFile(agyLayout.credentialHome),
     JSON.stringify({

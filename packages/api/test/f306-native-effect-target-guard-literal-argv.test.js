@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { sedScriptEffect } from '../../../scripts/native-effect-sed-classifier.mjs';
 import { expandSegmentBindings, FORGOTTEN } from '../../../scripts/native-effect-shell-expansion.mjs';
 import { shellInvocation } from '../../../scripts/native-effect-shell-tokenizer.mjs';
-import { decideNativeHookPayload } from '../../../scripts/native-effect-target-guard.mjs';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 import { assertGuardedOrUnproved } from './helpers/native-effect-policy-assertions.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'f306-literal-argv-')));

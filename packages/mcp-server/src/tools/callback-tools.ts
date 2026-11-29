@@ -2624,14 +2624,20 @@ export async function handleBootcampEnvCheck(input: WithAgentKey<{ threadId: str
 // ============ Propose Thread (F128) ============
 
 export const proposeThreadInputSchema = {
-  title: z.string().min(1).max(200).describe('Title for the proposed thread (owner can ask the proposer to revise it)'),
+  title: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe(
+      'Title for the proposed thread: prefix with its Feature ID ("F320 bugfix：…"), or state ownership clearly when there is no Feature (owner can ask the proposer to revise it).',
+    ),
   suggestedGroupId: z
     .string()
     .regex(/^attention_[A-Za-z0-9_-]+$/)
     .nullable()
     .optional()
     .describe(
-      'Optional owner Group ID to suggest. Omit to suggest the source conversation Group, then a title F-number match; null suggests no Group. The server verifies ownership. Membership changes only after owner approval.',
+      'Optional owner Group ID to suggest. Omit to match the leading title F-number against existing Groups first, falling back to the source conversation Group; null suggests no Group. The server verifies ownership. Membership changes only after owner approval.',
     ),
   supersedesProposalId: z
     .string()
@@ -2646,19 +2652,21 @@ export const proposeThreadInputSchema = {
     .array(z.string().min(1))
     .max(10)
     .optional()
-    .describe('Optional cat IDs to preselect for the new thread (e.g. ["codex","gemini"])'),
+    .describe(
+      'Optional ordered cat IDs. For an ordinary Task approval that starts execution, put the sole implementer first and keep any selected independent reviewers after them.',
+    ),
   initialMessage: z
     .string()
     .max(4000)
     .optional()
     .describe(
-      'Optional first message body posted as the source cat into the new thread on approval. Do not repeat assignment @mentions at the beginning: preferredCats is the sole assignment source and the server prepends its handles. Server injects routing credentials (threadId + @handle) into the header so downstream cats can cross-post back. The server does NOT infer external PR identity, author role, maintainer policy, or auto-inject the opensource-ops skill; if the child thread will handle a GitHub PR/issue, the first cat must load the opensource-ops skill and perform its own grounding.',
+      'Optional first message body posted as the source cat into the new thread on approval. The server generates the salutation from preferredCats and adds the report-back instructions. The server does NOT infer external PR identity, author role, maintainer policy, or auto-inject the opensource-ops skill; if the child thread will handle a GitHub PR/issue, the first cat must load the opensource-ops skill and perform its own grounding.',
     ),
   reportingMode: z
     .enum(['none', 'final-only', 'state-transitions', 'blocking-ack'])
     .optional()
     .describe(
-      'Optional F128 reporting contract for the sub-thread (AC-AA1: default is final-only). final-only (default): report a summary once on completion via cross_post with routing credentials. none (autonomous): downstream self-governs, no required report-back (only escalate operator/blocker/irreversible/cross-feature conflict per house rules). state-transitions: report at each phase boundary. blocking-ack: wait for source-thread ack at each blocker. Triage/dispatch → none; fork-and-return needing a summary → final-only.',
+      'Optional F128 reporting contract for the sub-thread (default: final-only). For an ordinary Task started by approval, persist the final result in the child and submit status=done with resultMessageId. Other final-only threads report once via cross_post with routing credentials. none: downstream self-governs with no required report-back. state-transitions: report at each phase boundary. blocking-ack: wait for source-thread ack at each blocker.',
     ),
   declaredWorkMode: z
     .enum(['subtask', 'parallel', 'investigation', 'standalone'])
@@ -2867,6 +2875,46 @@ export async function handleProposeSessionHandoff(input: {
       }
     } catch {
       // parse failure is fine
+    }
+  }
+  return result;
+}
+
+// ============ F262 Phase C: Cat-Set Next-Turn Effort ============
+
+export const setNextEffortInputSchema = {
+  effort: z
+    .enum(['low', 'medium', 'high', 'xhigh'])
+    .nullable()
+    .describe(
+      'The thinking level for YOUR NEXT start in this thread. low: greeting, ack, single lookup, mechanical edit. medium: ordinary reading/writing code, summaries. high: multi-step reasoning, normal review, a design with trade-offs. xhigh: a hard problem you expect to need real depth - hard root cause, hidden constraints, irreversible-action gate; jump straight to xhigh, one step up rarely changes anything. null cancels a pending choice. max is not yours to pick.',
+    ),
+  why: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('Optional one-line reason, shown to the owner next to the level. Not parsed.'),
+};
+
+export async function handleSetNextEffort(input: {
+  effort: 'low' | 'medium' | 'high' | 'xhigh' | null;
+  why?: string | undefined;
+  agentKeyCatId?: string | undefined;
+}): Promise<ToolResult> {
+  const result = await callbackPost(
+    '/api/callbacks/set-next-effort',
+    { effort: input.effort, ...(input.why ? { why: input.why } : {}) },
+    agentKeyOptions(input),
+  );
+  if (!result.isError) {
+    try {
+      const data = JSON.parse((result.content[0] as { text: string }).text);
+      if (data?.status === 'stale_ignored')
+        return errorResult('Next-turn effort NOT set: this invocation was superseded by a newer one (stale_ignored).');
+      if (data?.status === 'rejected')
+        return errorResult(`Next-turn effort NOT set (${data.reason}): ${data.message ?? ''}`);
+    } catch {
+      // parse failure is fine: return the raw result
     }
   }
   return result;
@@ -4275,9 +4323,9 @@ export const callbackTools = [
       'Do NOT use to escape the current conversation, to split routine tasks, or proactively without an obvious need. ' +
       'parentThreadId defaults to the current thread. After proposing, continue your current work — do not assume the thread exists until the user approves. ' +
       'ASSIGNMENT: preferredCats is the single source of recipients; do not prepend their @mentions in initialMessage. The server generates that salutation. When the owner asks the proposer to revise, send a complete new proposal with supersedesProposalId; the exact revision request must be your invocation source. ' +
-      'GROUP: suggestedGroupId is only a suggestion. Omission suggests the source conversation Group, then a title F-number match; null means no Group. Only owner approval writes membership. ' +
-      'preferredCats accepts catIds (returned by cat_cafe_get_thread_cats). DISPATCH MODEL: when the user approves, the server wakes ONLY the FIRST cat in preferredCats (the chain starter). Subsequent cats are woken by the chain-driven @-mentions cats write in their own replies. ORDER preferredCats EXACTLY as you want the chain to start (e.g. for 接龙/轮转, put the first 棒 cat first). ' +
-      'FORK-AND-RETURN pattern (thread-orchestration skill Step 5c): use `reportingMode` to set the report-back contract. Ask yourself: "做完后源 thread 是否需要结果回来？" — YES (most cases) → omit reportingMode or set `final-only` (default); NO, downstream self-governs → set `none`; need phase updates → `state-transitions`; need blocking ack → `blocking-ack`. On approval the initial message is prefixed with a "## 主 Thread" header carrying routing credentials (threadId + targetCats/handle) so the last cat knows exactly where and whom to cross-post to. ' +
+      'TITLE & GROUP: start title with its Feature ID ("F320 bugfix：…"), or state ownership clearly when there is no Feature. suggestedGroupId is only a suggestion: omitting it matches the leading title F-number to that Feature\'s Group first (even when proposed from another Feature\'s thread), then falls back to the source conversation Group; null means no Group. Only owner approval writes membership. ' +
+      'preferredCats accepts catIds (returned by cat_cafe_get_thread_cats). Approval wakes the first cat. For an ordinary Task started by approval, keep the selected non-author reviewers after the sole implementer in preferredCats. In the child, the bound author uses cat_cafe_post_message to send one approved reviewer a durable request. A typed reply to that request can resume the Task. Other serial threads use chain-driven @mentions. ' +
+      'FORK-AND-RETURN (thread-orchestration skill Step 5c): use `reportingMode` to choose final-only (default), none, state-transitions, or blocking-ack. The approval seed carries the matching result submission or cross-post instructions. ' +
       'OPEN-SOURCE PR GUIDANCE: when title/reason/initialMessage references a GitHub PR or issue, the child thread should load the `opensource-ops` skill. The server does NOT infer external PR identity, author role, maintainer policy, or auto-inject the opensource-ops skill. Ground the provider object and author in the child workspace, route findings to the external author by default, and only dispatch fixes to local cats with explicit operator or maintainer authorization and provenance. ' +
       'PROJECT OWNERSHIP: if the current/source thread is default/未分类/eval/lobby but the child will do repo or implementation work, pass `projectPath` explicitly. Omit only when the child should inherit the current project, or when it is intentionally meta/eval/unclassified. ' +
       'INTENT — default vs #ideate: by default dispatch wakes only the first preferredCat (serial chain-starter). If you genuinely want PARALLEL independent ideation (everyone replies at once, no chain), tag the message with `#ideate`. With #ideate, dispatch wakes ALL preferredCats simultaneously.',
@@ -4356,6 +4404,33 @@ export const callbackTools = [
       authority: 'callback-owner',
       risk: { level: 'write', openWorld: false },
       runtimeProfiles: ['full'],
+    },
+  }),
+  // F262 Phase C: the cat chooses its OWN next-start thinking level (one-shot, trial models, never max)
+  defineCanonicalTool({
+    name: 'cat_cafe_set_next_effort',
+    description:
+      'Choose the thinking level for your OWN next start in THIS thread. One-shot: it applies to your next start only, then you are back on your default. ' +
+      'It never changes the turn you are in now. ' +
+      'Use when you can see that the next turn will be clearly lighter or clearly harder than usual: lighter (waiting on CI, a status ping, a mechanical follow-up) -> low or medium; harder (a hard root cause, a design with hidden constraints, an irreversible step to gate) -> xhigh. ' +
+      'Raise only when being wrong costs clearly more than thinking longer. If unsure, do not call it - your default level is already good. ' +
+      'The owner sees it on the thread effort panel as "next turn: X (set by the cat)" and can switch this ability off per member in Settings. ' +
+      'Not honored, with the reason returned: the owner manually set your level in this thread (theirs wins), your model is outside the trial list (today: Sonnet 5.5 and Opus 5.5 - changing effort rewrites the prompt cache on other models), the owner switched it off, or you asked for max (human-only). ' +
+      'effort=null cancels a pending choice. The target is always you in this thread; there are no id parameters.',
+    inputSchema: setNextEffortInputSchema,
+    handler: handleSetNextEffort,
+    governance: {
+      implementationExport: 'handleSetNextEffort',
+      resourceFamily: 'thread-member-effort',
+      action: 'update',
+      authority: 'callback-owner',
+      risk: { level: 'write', openWorld: false },
+      runtimeProfiles: ['full'],
+      standaloneReason: {
+        disposition: 'accepted-boundary',
+        kind: 'resource-entry',
+        admissionRef: 'file:docs/features/F262-per-thread-cat-effort-overrides.md',
+      },
     },
   }),
   // F231 Phase E: Promoted to canonical — corpus layer widens input schema (targetLayer + layer)

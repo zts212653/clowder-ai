@@ -69,6 +69,24 @@ function parseCausal(raw: string | undefined): TurnExecutionCausalRefs | undefin
   return { ...(JSON.parse(raw) as TurnExecutionCausalRefs) };
 }
 
+function parseWatcherModelAttempts(raw: string): NonNullable<TurnExecutionRecord['watcherModelAttempts']> {
+  const attempts = JSON.parse(raw) as NonNullable<TurnExecutionRecord['watcherModelAttempts']>;
+  for (const { usage } of Object.values(attempts)) {
+    if (!usage) continue;
+    const partialFields: unknown = usage.partialFields;
+    // Redis Lua cjson loses [] when the attempt map is re-encoded. Restore only
+    // that known empty-array representation; absent or nonempty markers retain their meaning.
+    if (
+      partialFields !== null &&
+      typeof partialFields === 'object' &&
+      !Array.isArray(partialFields) &&
+      Object.keys(partialFields).length === 0
+    )
+      usage.partialFields = [];
+  }
+  return attempts;
+}
+
 function parseCoveredMessageIds(raw: string): string[] {
   const parsed = JSON.parse(raw) as unknown;
   if (!Array.isArray(parsed) || !parsed.every((value): value is string => typeof value === 'string')) {
@@ -161,9 +179,7 @@ export function hydrateTurnExecution(data: RedisTurnExecutionHash): TurnExecutio
     }
     if (data.watcherUsage !== undefined) record.watcherUsage = watcherUsageSchema.parse(JSON.parse(data.watcherUsage));
     if (data.watcherModelAttempts !== undefined)
-      record.watcherModelAttempts = JSON.parse(data.watcherModelAttempts) as NonNullable<
-        TurnExecutionRecord['watcherModelAttempts']
-      >;
+      record.watcherModelAttempts = parseWatcherModelAttempts(data.watcherModelAttempts);
     return withOutputFence(record, data.outputFence);
   } catch {
     return null;

@@ -15,9 +15,11 @@ import {
   type ApprovedTaskImplementationHistory,
   parseApprovedTaskImplementationHistory,
 } from '../../../../ball-custody/approved-task-implementation-history.js';
+import { MessageKeys } from '../redis-keys/message-keys.js';
 import { ProposalKeys } from '../redis-keys/proposals/proposal-keys.js';
 import { TaskKeys } from '../redis-keys/task-keys.js';
 import { ThreadKeys } from '../redis-keys/thread-keys.js';
+import { RedisMessageStore } from './RedisMessageStore.js';
 import { hydrateProposal } from './RedisProposalStoreHelpers.js';
 import { hydrateTask } from './RedisTaskCodec.js';
 import { runWithExclusiveRedisWatchSession } from './RedisWatchSession.js';
@@ -76,11 +78,21 @@ export async function continueRedisApprovedTask(
     if (!rawChild.id) throw new ApprovedTaskContinuationUnavailable('missing', 'child', childKey);
     const implementations = await readWatchedImplementationHistory(session, leaseDetailKey, input);
     const proposal = hydrateProposal(rawProposal);
+    const task = hydrateTask(rawTask);
+    const sourceId = proposal.sourceCatId !== task.ownerCatId ? proposal.sourceMessageId : undefined;
+    const sourceKey = sourceId ? MessageKeys.detail(sourceId) : undefined;
+    if (sourceKey) await session.watch(sourceKey);
+    const source =
+      sourceId && sourceKey
+        ? await readContinuationValue('approval_source', sourceKey, () =>
+            new RedisMessageStore(session).getById(sourceId),
+          )
+        : undefined;
     const priorImplementation = implementations.find((lease) => implementationUsedProposal(lease, proposal)) ?? null;
     const decision = decideApprovedTaskContinuation(
       input,
       proposal,
-      hydrateTask(rawTask),
+      task,
       {
         id: rawChild.id,
         createdBy: rawChild.createdBy ?? '',
@@ -92,6 +104,7 @@ export async function continueRedisApprovedTask(
         deletedAt: rawChild.deletedAt && rawChild.deletedAt !== '0' ? Number(rawChild.deletedAt) : null,
       },
       priorImplementation,
+      source,
     );
     if (decision.outcome === 'rejected') return decision;
     // Replays also validate WATCH: an owner/scope change during this request cannot yield stale success.

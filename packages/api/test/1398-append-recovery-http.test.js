@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { commitLifecycleResponseFromAppendInput } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { queueRoutes } from '../dist/routes/queue.js';
 import { appendRecoveryFixture } from './helpers/append-recovery-fixture.js';
 
@@ -191,4 +192,110 @@ test('History reconciliation checks the exact original input without dispatching
     'accepted',
   );
   assert.equal(dispatches, 1);
+});
+
+test('repeat HTTP refuses to enqueue a duplicate message while a stopped turn is still tearing down, then succeeds once settled', async (t) => {
+  let input;
+  const f = await appendRecoveryFixture(
+    async (value) => {
+      input = value;
+      return { accepted: true, handle: { provider: 'other', carrier: 'other', threadId: 'native', turnId: 'first' } };
+    },
+    { inputCompletionReceipt: true },
+  );
+  await f.append();
+  await input.onInputRead();
+  assert.equal(f.invocationTracker.cancel('thread', 'opus', 'owner', 'user_cancel').cancelled, true);
+  await input.onInputCompleted(false);
+
+  let slotReservationHeld = true;
+  const originalHasReservation = f.processor.hasProcessingSlotReservation?.bind(f.processor);
+  f.processor.hasProcessingSlotReservation = (threadId, catId, invocationId) => {
+    if (threadId === 'thread' && catId === 'opus' && invocationId === 'parent-exec-1' && slotReservationHeld) {
+      return true;
+    }
+    return originalHasReservation ? originalHasReservation(threadId, catId, invocationId) : false;
+  };
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(queueRoutes, {
+    threadStore: { get: async (id) => (id === 'thread' ? { id, createdBy: 'owner' } : null) },
+    invocationQueue: f.queue,
+    queueProcessor: f.processor,
+    invocationTracker: f.invocationTracker,
+    messageStore: f.messageStore,
+    socketManager: { emitToUser() {}, broadcastAgentMessage() {}, getActiveInvocations: () => [] },
+  });
+  const headers = { 'x-cat-cafe-user': 'owner' };
+  const baseUrl = `/api/threads/thread/messages/${f.admission.message.id}/routing-targets/opus`;
+  const payload = { expectedResponseMessageId: f.response.id, expectedInvocationId: 'turn' };
+
+  const statusWhileProcessing = await app.inject({ method: 'GET', url: baseUrl, headers });
+  assert.equal(statusWhileProcessing.statusCode, 200);
+  assert.deepEqual(statusWhileProcessing.json(), { status: 'incomplete', canRepeat: false, stopping: true });
+
+  const repeatWhileProcessing = await app.inject({ method: 'POST', url: `${baseUrl}/repeat`, headers, payload });
+  assert.equal(repeatWhileProcessing.statusCode, 409, repeatWhileProcessing.body);
+  assert.equal(repeatWhileProcessing.json().code, 'APPEND_REPEAT_STOPPING');
+  assert.deepEqual(f.queue.list('thread', 'owner'), []);
+
+  await commitLifecycleResponseFromAppendInput(
+    f.messageStore,
+    f.response.id,
+    'turn',
+    { status: 'canceled', completedAt: Date.now(), reason: 'user_stop' },
+    {
+      from: { kind: 'agent', catId: 'opus' },
+      userId: 'owner',
+      threadId: 'thread',
+      content: '',
+      extra: { stream: { invocationId: 'parent-exec-1', turnInvocationId: 'turn' } },
+      mentions: [],
+      timestamp: Date.now(),
+    },
+  );
+  const statusWhileTrackerTeardown = await app.inject({ method: 'GET', url: baseUrl, headers });
+  assert.equal(statusWhileTrackerTeardown.statusCode, 200);
+  assert.deepEqual(statusWhileTrackerTeardown.json(), { status: 'incomplete', canRepeat: false, stopping: true });
+
+  const repeatWhileTeardownPending = await app.inject({ method: 'POST', url: `${baseUrl}/repeat`, headers, payload });
+  assert.equal(repeatWhileTeardownPending.statusCode, 409, repeatWhileTeardownPending.body);
+  assert.equal(repeatWhileTeardownPending.json().code, 'APPEND_REPEAT_STOPPING');
+  assert.deepEqual(f.queue.list('thread', 'owner'), []);
+
+  f.invocationTracker.complete('thread', 'opus');
+  const statusWhileSlotReserved = await app.inject({ method: 'GET', url: baseUrl, headers });
+  assert.equal(statusWhileSlotReserved.statusCode, 200);
+  assert.deepEqual(statusWhileSlotReserved.json(), { status: 'incomplete', canRepeat: false, stopping: true });
+
+  const repeatWhileSlotReserved = await app.inject({ method: 'POST', url: `${baseUrl}/repeat`, headers, payload });
+  assert.equal(repeatWhileSlotReserved.statusCode, 409, repeatWhileSlotReserved.body);
+  assert.equal(repeatWhileSlotReserved.json().code, 'APPEND_REPEAT_STOPPING');
+
+  slotReservationHeld = false;
+  const statusAfterTeardown = await app.inject({ method: 'GET', url: baseUrl, headers });
+  assert.equal(statusAfterTeardown.statusCode, 200);
+  assert.deepEqual(statusAfterTeardown.json(), { status: 'incomplete', canRepeat: true });
+
+  // Later same-cat turn starts alongside a sibling/watcher: old incomplete append stays repeatable while running,
+  // is temporarily revoked (stopping: true, 409) if that newer same-cat turn is stopped, and recovers once settled.
+  f.invocationTracker.start('thread', 'codex62-sol', 'owner', ['codex62-sol'], 'watcher-exec');
+  f.invocationTracker.start('thread', 'opus', 'owner', ['opus'], 'later-exec');
+  const statusWhileLaterRunning = await app.inject({ method: 'GET', url: baseUrl, headers });
+  assert.deepEqual(statusWhileLaterRunning.json(), { status: 'incomplete', canRepeat: true });
+
+  assert.equal(f.invocationTracker.cancel('thread', 'opus', 'owner', 'user_cancel').cancelled, true);
+  const statusWhileLaterStopping = await app.inject({ method: 'GET', url: baseUrl, headers });
+  assert.deepEqual(statusWhileLaterStopping.json(), { status: 'incomplete', canRepeat: false, stopping: true });
+  const repeatWhileLaterStopping = await app.inject({ method: 'POST', url: `${baseUrl}/repeat`, headers, payload });
+  assert.equal(repeatWhileLaterStopping.statusCode, 409, repeatWhileLaterStopping.body);
+  assert.equal(repeatWhileLaterStopping.json().code, 'APPEND_REPEAT_STOPPING');
+
+  f.invocationTracker.complete('thread', 'opus');
+  const statusAfterLaterTeardown = await app.inject({ method: 'GET', url: baseUrl, headers });
+  assert.deepEqual(statusAfterLaterTeardown.json(), { status: 'incomplete', canRepeat: true });
+
+  const repeatAfterTeardown = await app.inject({ method: 'POST', url: `${baseUrl}/repeat`, headers, payload });
+  assert.equal(repeatAfterTeardown.statusCode, 202, repeatAfterTeardown.body);
+  assert.equal(repeatAfterTeardown.json().status, 'repeated');
 });

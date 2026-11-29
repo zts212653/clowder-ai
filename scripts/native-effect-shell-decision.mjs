@@ -95,6 +95,8 @@ export function decideShellHookPayload(
   initialCopyNamespaceStable = true,
   initialProgramNamespaceStable = true,
   initialScope = {},
+  // A nested or generated command cannot see what ran before it (see linkCountCurrent below).
+  initialLinkCountCurrent = depth === 0,
 ) {
   const lexical = scanShellText(view.judged);
   const raw = lexical.text;
@@ -126,9 +128,10 @@ export function decideShellHookPayload(
       (part, index) =>
         part.text === unitTexts[index] || isShellStructure(part.text) || /^\s*(?:do|then|else|elif)\b/.test(part.text),
     );
+  const concurrent = hasConcurrentShellExecution(lexical, raw);
   const readProgramNamespaceStable = programNamespaceStability(
     parts.map((part) => ({ segment: part.text })),
-    initialProgramNamespaceStable && (!hasConcurrentShellExecution(lexical, raw) || sequentialRead),
+    initialProgramNamespaceStable && (!concurrent || sequentialRead),
   );
   for (let index = 0; index < parts.length; index++) {
     if (!['|', '|&'].includes(parts[index + 1]?.separator)) continue;
@@ -147,7 +150,22 @@ export function decideShellHookPayload(
     units,
     initialCopyNamespaceStable,
     readProgramNamespaceStable,
-    hasConcurrentShellExecution(lexical, raw),
+    concurrent,
+  );
+  // A link count read before the command runs still describes a target only while nothing
+  // earlier in this command line can have replaced the file: `rm f && cp a f` makes a new inode.
+  const linkCountCurrent = units.map(
+    (_, index) =>
+      initialLinkCountCurrent &&
+      !concurrent &&
+      units
+        .slice(0, index)
+        .every(
+          ({ segment }, before) =>
+            !segment.trim() ||
+            isShellBinding(segment) ||
+            classifyShellSegment(segment, { builtinContext: readProgramNamespaceStable[before] }) === 'read',
+        ),
   );
   const executionBoundary = codeInputBoundary(raw, parts, contexts, cwd, source, readProgramNamespaceStable, depth);
   const previewDecisions = units.map(({ segment, contexts }) =>
@@ -208,6 +226,8 @@ export function decideShellHookPayload(
             dataConsumer ? candidateText : units[index].segment,
             copyNamespaceStable[index],
             readProgramNamespaceStable[index],
+            // A substitution in this segment runs before it, like an earlier segment.
+            linkCountCurrent[index] && execution.inner.length === 0,
           ),
           offendingClause: units[index].segment,
         },
@@ -229,12 +249,9 @@ export function decideShellHookPayload(
   const rank = (candidate) => SHELL_EFFECT_PRIORITY.get(candidate.effect) ?? -1;
   const denials = decisions.filter((decision) => decision.decision === 'deny');
   if (denials.length) return denials.reduce((best, candidate) => (rank(candidate) > rank(best) ? candidate : best));
-  if (!lexical.complete) {
-    const candidate = { effect: 'unknown', target: classifyTarget(raw, cwd, 'unknown'), source };
-    return candidate.target.kind === 'protected_branch'
-      ? deny(candidate, 'protected_target_unparsed')
-      : decideNativeEffect(candidate);
-  }
+  // An unparsed command is not a dangerous one, even when it names a protected branch.
+  if (!lexical.complete)
+    return decideNativeEffect({ effect: 'unknown', target: classifyTarget(raw, cwd, 'unknown'), source });
   return (
     decisions.find((decision) => decision.reasonCode === 'copy_target_unresolved') ??
     decisions.reduce((best, candidate) => (rank(candidate) > rank(best) ? candidate : best))
@@ -343,13 +360,12 @@ function protectedBranchBoundary(
     }),
     ...(reader.unresolvedEvidence ?? []).map((text) => ({ text, cwd })),
   ];
+  // Only a recognised effect on a protected branch decides here; an unknown one is not evidence.
   for (const item of evidence) {
     const effect = item.effect ?? 'unknown';
+    if (effect === 'unknown') continue;
     const target = classifyTarget(item.text, item.cwd, effect);
-    if (target.kind === 'protected_branch')
-      return effect === 'unknown'
-        ? deny({ effect, target, source }, 'protected_target_unparsed')
-        : decideNativeEffect({ effect, target, source });
+    if (target.kind === 'protected_branch') return decideNativeEffect({ effect, target, source });
   }
   return null;
 }
@@ -374,6 +390,7 @@ function segmentCandidate(
   roleSource = segment,
   copyNamespaceStable = true,
   readProgramNamespaceStable = copyNamespaceStable,
+  linkCountCurrent = false,
 ) {
   // Pure shell structure (`fi`, `done`, `}`) runs nothing of its own.
   if (!segment.trim()) return { effect: 'read', target: { kind: 'ordinary', value: cwd ?? '' }, source };
@@ -383,7 +400,7 @@ function segmentCandidate(
   // Its mutation segment still needs the same checkout/ancestor protection.
   const contextual = argvPreserved ? contextualGitMutationCandidates(segment, cwd) : null;
   if (contextual?.length === 1) return { ...contextual[0], source };
-  const { command, location, targetCwd, targetText, roles, unprovedReadProgram } = argvPreserved
+  const { command, location, targetCwd, targetText, roles, unprovedReadProgram, sharedInodeWrite } = argvPreserved
     ? segmentView(segment, cwd, roleSource, readProgramNamespaceStable)
     : { command: segment, location: cwd, targetCwd: cwd };
   const observedEffect = bindingViewEffect(command, managedPreview, argvPreserved, readProgramNamespaceStable);
@@ -396,21 +413,21 @@ function segmentCandidate(
   const http = argvPreserved && copyNamespaceStable ? httpOutputTargets(command, location ?? cwd) : null;
   const explicitTarget = argvPreserved ? (explicitTemporaryWorktreeTarget(command) ?? copy?.destination) : undefined;
   const locatedSource = location ? { ...source, cwd: location } : source;
-  if (copy?.destination && (!copy.complete || !copyNamespaceStable)) {
-    return deny(
-      { effect: 'unknown', target: { kind: 'ordinary', value: copy.destination }, source: locatedSource },
-      'protected_target_unparsed',
-    );
-  }
-  if (http && !http.complete)
-    return deny(
-      { effect: 'unknown', target: { kind: 'ordinary', value: http.targetText }, source: locatedSource },
-      'protected_target_unparsed',
-    );
+  // An incompletely parsed copy or download target is judged like any other target
+  // below; it is not itself a denial (F306 subtraction, You 2026-11-27).
   if (managedPreview)
     return { effect, target: { kind: 'ordinary', value: managedPreview.target }, source: locatedSource };
   if (remoteOperation)
     return { effect, target: { kind: 'remote_repository', value: remoteOperation.target }, source: locatedSource };
+  // Writing a file that has another hard link rewrites every alias, such as a pnpm store
+  // file the runtime also loads. The link count is observed, not inferred from text; when the
+  // observation cannot be bound to this write it is deferred (F306 subtraction).
+  const sharedInode = linkCountCurrent ? (copy?.sharedInode ?? http?.sharedInode ?? sharedInodeWrite) : undefined;
+  if (sharedInode)
+    return deny(
+      { effect: 'write', target: { kind: 'ordinary', value: sharedInode }, source: locatedSource },
+      'shared_inode_write',
+    );
   const target = classifyTarget(
     withoutPathTargets(
       http?.targetText ??

@@ -15,3 +15,6 @@ export const HOLD_WAIT_CANDIDATE_FILTER = `${SCHEDULE_LIST_FILTER}
   AND enabled = 1
   AND template_id = 'reminder'
   AND +id GLOB 'hold-ball-*'`;
+
+export const HOLD_WAIT_CANDIDATE_INDEX = `CREATE INDEX IF NOT EXISTS idx_dynamic_hold_wait_candidates
+  ON dynamic_task_defs(created_at DESC) WHERE ${HOLD_WAIT_CANDIDATE_FILTER}`;

@@ -1,6 +1,6 @@
 ---
 name: receive-handoff-grounding
-tips_exempt: true  # F244 exempt renewed 2026-08-31: 行为反射 skill (claim grounding 三问)，非用户级 capability tip。#4164 sync delta 仅术语规范化 (operator→operator, you→operator)，无行为变化
+tips_exempt: "Renewed 2026-11-27: 接球猫内部核验授权、对象新鲜度、原授权内的分支连续性与标准合入 transport；沿既有开发入口执行，没有新增用户配置或能力入口。"
 description: >
   接球前真相核验三问：claim → resolver → verdict (sourceTier T0/T1/T2 + actionFamily)，
   防止把传球者当无审视真相源（F167 Phase O 第一性原理）。
@@ -103,8 +103,12 @@ triggers:
 - subject freshness key 变化只让 review / CI / gate 证据 stale，**不得**让 PR-scoped
   authorization 失效或再次询问 operator；只有授权原文明确限定 `exact-HEAD` 时，HEAD 变化才让
   authorization key 失效。
-- `--admin` / `--force-with-lease` 等执行 transport 若已被 repo policy 定义为同一动作的标准路径，
-  不构成新的 actionFamily 或第二次授权；动作 subject / scope 扩大才需要新授权。
+- 自有 PR 分支因 rebase 需要重发 HEAD 时，先按 [LL-090](../../docs/public-lessons.md)
+  回查原授权、分支 ownership、精确 lease 与 patch-equivalence / continuity。已有授权覆盖该
+  owned 分支 rewrite 时，沿原 scope 用 `--force-with-lease` 发布，不因命令含 `force` 或 SHA
+  变化重复索权。共享分支、main、他人工作或超出原授权的 rewrite 仍单独核授权；lease 本身不授执行权。
+- `--admin` 等执行 transport 若已被 repo policy 定义为同一动作的标准路径，不构成新的
+  actionFamily 或第二次授权；动作 subject / scope 扩大才需要新授权。
 
 #### Resolver budget
 

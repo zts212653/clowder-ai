@@ -1,6 +1,6 @@
 import type { BoundedWatcherRunPort } from '../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
 import { asCodexAppServerRecord } from '../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
-import { watcherProviderOverrides } from '../watcher-provider-config.js';
+import { watcherProviderOverrides } from '../provider/watcher-provider-config.js';
 import { createWatcherRequestBoundary } from '../watcher-request-boundary.js';
 import { watcherToolSurface } from '../watcher-surface.js';
 

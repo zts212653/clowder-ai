@@ -16,6 +16,7 @@
  * or empty preferredCats all yield empty delegates.
  */
 
+import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
 import type {
   ApprovedDelegate,
   DevelopmentScopeSnapshot,
@@ -27,7 +28,8 @@ import {
 } from './approved-development-proposal.js';
 
 import { approvedGenericTaskContinuation } from './approved-generic-task-proposal.js';
-import { continuationEvidenceRef } from './approved-task-contract.js';
+import { continuationEvidenceRef, taskContractContinuationSchema } from './approved-task-contract.js';
+import { isLiveLegacyApprovalSource, legacyApprovalMatchesChild } from './legacy-approved-task-owner.js';
 
 /**
  * Maps a task to a proposal that grants delegation for it, along with
@@ -85,6 +87,7 @@ export class ProposalStoreDelegateProvider implements TaskApprovedDelegateProvid
   constructor(
     private readonly proposalStore: { get(id: string): Promise<ProposalSnapshot | null> },
     private readonly bindingProvider: DelegateBindingProvider,
+    private readonly messages?: Pick<IMessageStore, 'getById'>,
   ) {}
 
   async getForTask(
@@ -123,6 +126,11 @@ export class ProposalStoreDelegateProvider implements TaskApprovedDelegateProvid
         };
         const continuation = approvedGenericTaskContinuation(proposal, task);
         if (!isApprovedDevelopmentProposalForTask(proposal, task) && !continuation) return [];
+        const restoresLegacyOwner = continuation !== null && proposal.sourceCatId !== currentOwnerCatId;
+        if (restoresLegacyOwner) {
+          const origin = proposal.sourceMessageId ? await this.messages?.getById(proposal.sourceMessageId) : null;
+          if (!isLiveLegacyApprovalSource(proposal, origin)) return [];
+        }
 
         // Step 8: preferredCats are the exact approved execution targets.
         const authorizedCats = continuation?.approval ? proposal.preferredCats?.slice(0, 1) : proposal.preferredCats;
@@ -131,6 +139,7 @@ export class ProposalStoreDelegateProvider implements TaskApprovedDelegateProvid
         return authorizedCats.map((catId) => ({
           catId,
           threadId: createdThreadId,
+          ...(restoresLegacyOwner ? { returnsOrdinaryResult: true as const } : {}),
           evidenceRef: continuation
             ? `${continuationEvidenceRef(continuation)}:thread:${createdThreadId}:cat:${catId}`
             : `proposal:${binding.proposalId}:approved:thread:${createdThreadId}:cat:${catId}`,
@@ -150,6 +159,8 @@ export interface ProposalListItem {
   readonly projectPath?: string;
   readonly taskContractContinuation?: unknown;
   readonly proposalId: string;
+  readonly createdAt?: number;
+  readonly approvedAt?: number;
   readonly status: string;
   readonly createdThreadId?: string;
   readonly sourceThreadId: string;
@@ -167,6 +178,13 @@ export interface DelegateChildThreadSnapshot {
   readonly createdBy: string;
   readonly deletedAt?: number | null;
   readonly createdFromProposalId?: string;
+  readonly approvedBy?: string;
+  readonly approvedAt?: number;
+}
+
+function continuationOwner(proposal: ProposalListItem): string | undefined {
+  const parsed = taskContractContinuationSchema.safeParse(proposal.taskContractContinuation);
+  return parsed.success ? parsed.data.ownerCatId : undefined;
 }
 
 function isLiveProposalChild(child: DelegateChildThreadSnapshot, tenantScope: string): boolean {
@@ -225,6 +243,9 @@ export class TaskThreadProposalLister {
           (child.parentThreadId !== proposal.parentThreadId || child.projectPath !== proposal.projectPath)
         )
           return null;
+        const provenOwner = continuationOwner(proposal);
+        if (provenOwner && provenOwner !== proposal.sourceCatId && !legacyApprovalMatchesChild(proposal, child))
+          return null;
         const legacySourceRelation = proposal.sourceThreadId === taskThreadId;
         const parentRelation = proposal.parentThreadId === taskThreadId && child.parentThreadId === taskThreadId;
         return legacySourceRelation || parentRelation ? proposal : null;
@@ -251,10 +272,9 @@ export class TaskThreadProposalLister {
  *   4. Return every independently valid binding. The eventual request is
  *      authorized only when its exact (catId, childThreadId) pair matches a
  *      fully revalidated proposal-backed delegate.
- *   5. `approvedUnderOwner` is set to `proposal.sourceCatId` — the cat
- *      that proposed the delegation. ProposalStoreDelegateProvider.getForTask
- *      Step 2 compares this against the task's current ownerCatId — if the
- *      owner changed from the proposer, the delegation is invalidated (P1-2).
+ *   5. A stored continuation carries the verified owner for an older card
+ *      issued by another proposer. The ordinary proposer-owner relation
+ *      remains in use for bindings without a continuation.
  *
  * Fail-closed per candidate: no proposals or no valid task-matching proposals
  * yield an empty list; tenant mismatch and missing child threads exclude only
@@ -299,7 +319,7 @@ export class ThreadDelegateBindingProvider implements DelegateBindingProvider {
         ? [
             {
               proposalId: proposal.proposalId,
-              approvedUnderOwner: proposal.sourceCatId,
+              approvedUnderOwner: continuationOwner(proposal) ?? proposal.sourceCatId,
               approvedChildThreadId: proposal.createdThreadId,
             },
           ]
@@ -320,6 +340,7 @@ export function createTaskApprovedDelegateProvider(
       parentThreadId: string,
     ): ReadonlyArray<DelegateChildThreadSnapshot> | Promise<ReadonlyArray<DelegateChildThreadSnapshot>>;
   },
+  messages?: Pick<IMessageStore, 'getById'>,
 ): ProposalStoreDelegateProvider {
   const proposalReader = {
     get: async (id: string) => proposals.get(id),
@@ -332,5 +353,6 @@ export function createTaskApprovedDelegateProvider(
   return new ProposalStoreDelegateProvider(
     proposalReader,
     new ThreadDelegateBindingProvider(new TaskThreadProposalLister(proposalReader, threadReader)),
+    messages,
   );
 }

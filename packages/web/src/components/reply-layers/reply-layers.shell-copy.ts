@@ -78,6 +78,7 @@ export const replyLayersCopy = defineShellCopy(
         openTrajectory: '打开这一轮的轨迹',
         toggle: (open: boolean): string => (open ? '收起执行记录' : '展开执行记录'),
         thinking: '思考',
+        collapseThinking: '收起',
       },
       handoff: {
         handoff: '交给',
@@ -164,6 +165,7 @@ export const replyLayersCopy = defineShellCopy(
         openTrajectory: 'Open the trajectory of this turn',
         toggle: (open: boolean): string => (open ? 'Hide activity record' : 'Show activity record'),
         thinking: 'Thinking',
+        collapseThinking: 'Collapse',
       },
       handoff: {
         handoff: 'Handed to',

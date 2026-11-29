@@ -21,6 +21,7 @@ export interface TasteMemory {
   tags: string[];
   dimension: string | null;
   catId: string | null;
+  sourceRole?: 'watcher' | null;
   whenRemembered?: string;
   approval?: {
     status: 'approved' | 'not_recorded' | 'unavailable';
@@ -128,6 +129,7 @@ export function isTasteMemory(value: unknown): value is TasteMemory {
     hasValidTasteCorrections(value) &&
     isNullableText(value.dimension) &&
     isNullableText(value.catId) &&
+    (value.sourceRole === undefined || value.sourceRole === null || value.sourceRole === 'watcher') &&
     (value.whenRemembered === undefined || typeof value.whenRemembered === 'string') &&
     isApproval(value.approval) &&
     isRecall(value.recall)

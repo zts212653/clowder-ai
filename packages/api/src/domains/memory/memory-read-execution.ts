@@ -33,6 +33,7 @@ export class MemoryReadExecution {
   private phase = 'queue';
   private pid?: number;
   private queueMs?: number;
+  private sourceRefreshedBeforeDispatch = false;
   private sqlObservations = 0;
   private observedSqlMs = 0;
   private lastObservedSql?: Record<string, unknown>;
@@ -75,8 +76,9 @@ export class MemoryReadExecution {
     }
   }
 
-  dispatched(pid: number | undefined) {
+  dispatched(pid: number | undefined, sourceRefreshed = false) {
     this.pid = pid;
+    this.sourceRefreshedBeforeDispatch = sourceRefreshed;
     this.queueMs = performance.now() - this.submitted;
     this.phase = 'worker-startup';
   }
@@ -153,6 +155,7 @@ export class MemoryReadExecution {
       outcome,
       phase: this.phase,
       queueMs: this.queueMs,
+      ...(this.sourceRefreshedBeforeDispatch ? { sourceRefreshedBeforeDispatch: true } : {}),
       elapsedMs: performance.now() - this.submitted,
       sqlObservations: this.sqlObservations,
       sqlObservationLimit: 20,

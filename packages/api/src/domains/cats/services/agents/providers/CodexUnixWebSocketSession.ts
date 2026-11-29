@@ -40,6 +40,8 @@ export interface CodexAppServerHostLaunch {
 
 export interface CodexAppServerHostProcess {
   readonly isAlive: boolean;
+  /** Root of the host's process tree (F325 egress: charged to whichever turn holds the lease). */
+  readonly pid?: number;
   readonly socketPath: string;
   close(): Promise<void>;
 }
@@ -194,6 +196,10 @@ class SpawnedCodexAppServerHost implements CodexAppServerHostProcess {
 
   get isAlive(): boolean {
     return this.child.exitCode === null && this.child.signalCode === null;
+  }
+
+  get pid(): number | undefined {
+    return this.child.pid;
   }
 
   async close(): Promise<void> {

@@ -50,6 +50,9 @@ describe('F293 routing context V1 contracts', () => {
       resetAt: 2000,
     };
     expect(routingCapacityWindowV1Schema.parse(window)).toEqual(window);
+    for (const poolKind of ['agy-gemini', 'agy-claude-gpt', 'kimi-subscription'] as const) {
+      expect(routingCapacityWindowV1Schema.parse({ ...window, poolKind })).toEqual({ ...window, poolKind });
+    }
     expect(routingCapacityWindowV1Schema.safeParse({ ...window, applicability: 'proven' }).success).toBe(false);
     expect(routingCapacityWindowV1Schema.safeParse({ ...window, kind: 'credits' }).success).toBe(false);
     expect(routingCapacityWindowV1Schema.safeParse({ ...window, limitId: 'inferred-from-model' }).success).toBe(false);

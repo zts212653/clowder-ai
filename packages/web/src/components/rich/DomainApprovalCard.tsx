@@ -8,6 +8,7 @@ import { EntityConflictResolutionPanel } from '@/components/EntityConflictResolu
 import { useShellCopy } from '@/components/shell/shell-copy';
 import { useShellLanguage } from '@/components/shell/shell-language';
 import { useApprovalItemActions } from '@/components/useApprovalItemActions';
+import { isWatcherMemoryApproval } from '@/lib/approval-presentation';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { ApprovalMember } from './ApprovalMember';
 import { DispatchApprovalContent, EntityApprovalContent, TasteApprovalContent } from './DomainApprovalContent';
@@ -55,7 +56,7 @@ export function DomainApprovalCard({
     >
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--shell-muted)]">
         <span data-testid="approval-feature-badge">{t.kind[item.sourceFeatureId]}</span>
-        <ApprovalMember catId={item.requesterCatId} />
+        <ApprovalMember catId={item.requesterCatId} anonymousWatcher={isWatcherMemoryApproval(item)} />
         <time className="ml-auto whitespace-nowrap">
           {new Date(item.createdAt).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN')}
         </time>

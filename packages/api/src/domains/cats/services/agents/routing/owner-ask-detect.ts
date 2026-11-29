@@ -14,8 +14,8 @@
  * This detector finds those messages so the producers can stop or correct them
  * (owner-ask-correction.ts); it never adds them to the mailbox. It stays narrow:
  * - text asks are read only from the final routing slot (last paragraph,
- *   signature, fences, quotes, blockquotes and URLs removed), the same slot the
- *   other routing checks use;
+ *   standalone paw-feel lines, signature, fences, quotes, blockquotes and URLs
+ *   removed), the same slot used for the correction excerpt;
  * - a message already routed to a cat has a ball holder, so its text is not
  *   inferred as an owner ask (the routed cat can carry the dependency);
  * - negated, delegated ("请…向 You 确认"), conditional-future and
@@ -25,6 +25,7 @@
  */
 
 import { getCoCreatorConfig } from '../../../../../config/cat-config-loader.js';
+import { extractStandalonePawFeelMarkers } from '../../../../../infrastructure/harness-eval/friction/paw-feel-marker.js';
 import { stripTrailingCatSignatures } from './cat-signature-strip.js';
 import { finalRoutingSlot } from './final-routing-slot.js';
 
@@ -50,6 +51,7 @@ export interface OwnerAskInput {
 }
 
 const QUOTED = /`[^`\n]*`|「[^」]*」|“[^”]*”|"[^"\n]*"|『[^』]*』/g;
+const FENCE_DELIMITER_LINE_RE = /^\s*(?:`{3,}|~{3,})/m;
 const PAUSE_ACK = /重启完成|恢复工作的?通知|暂停|停工|停手|安全(?:收住|停下|保存)/;
 const CLAUSE_BREAK = /[，。,；;！!？?：:\n]/;
 const NEGATION = /[不无没别未勿]/;
@@ -126,8 +128,146 @@ function isExcluded(slot: string, start: number, end: number, matched: string, k
   return /^(?:等|待)/.test(matched) && /时[，,]/.test(after.slice(0, 12));
 }
 
+type TextSpan = { start: number; end: number };
+type FenceDelimiter = { char: '`' | '~'; length: number; tail: string };
+type OpenFence = { char: '`' | '~'; start: number; length: number };
+
+function parseFenceDelimiter(line: string): FenceDelimiter | null {
+  const match = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+  if (!match) return null;
+  const run = match[1] ?? '';
+  return { char: run[0] as '`' | '~', length: run.length, tail: match[2] ?? '' };
+}
+
+function isOpeningLineFence(fence: FenceDelimiter | null): fence is FenceDelimiter {
+  return Boolean(fence && (fence.char === '~' || !fence.tail.includes('`')));
+}
+
+function isClosingFence(fence: FenceDelimiter | null, open: OpenFence): boolean {
+  return Boolean(fence && fence.char === open.char && fence.length >= open.length && fence.tail.trim() === '');
+}
+
+function backtickRunEnd(line: string, start: number): number {
+  let end = start;
+  while (end < line.length && line[end] === '`') end++;
+  return end;
+}
+
+function findMatchingBacktickRun(line: string, from: number, runLen: number): number {
+  for (let j = line.indexOf('`', from); j >= 0; j = line.indexOf('`', j)) {
+    const closeEnd = backtickRunEnd(line, j);
+    if (closeEnd - j === runLen) return closeEnd;
+    j = closeEnd;
+  }
+  return -1;
+}
+
+function scanLineInlineBackticks(line: string, lineStart: number, spans: TextSpan[]): OpenFence | null {
+  for (let i = line.indexOf('`'); i >= 0; i = line.indexOf('`', i)) {
+    const runEnd = backtickRunEnd(line, i);
+    const runLen = runEnd - i;
+    const closeEnd = findMatchingBacktickRun(line, runEnd, runLen);
+    if (closeEnd >= 0) {
+      if (runLen >= 3) spans.push({ start: lineStart + i, end: lineStart + closeEnd });
+      i = closeEnd;
+      continue;
+    }
+    if (runLen >= 3 && !line.includes('`', runEnd)) {
+      return { char: '`', start: lineStart + i, length: runLen };
+    }
+    i = runEnd;
+  }
+  return null;
+}
+
+/**
+ * Locate complete markdown fenced blocks (line-start backtick/tilde fences and
+ * inline-opened backtick fences/spans) so we can mask them in place without
+ * mutating or deleting non-report text.
+ */
+function findCompleteFenceSpans(text: string): TextSpan[] {
+  const spans: TextSpan[] = [];
+  let open: OpenFence | null = null;
+  for (let start = 0; start <= text.length; ) {
+    const next = text.indexOf('\n', start);
+    const lineEnd = next < 0 ? text.length : next;
+    const line = text.slice(start, lineEnd).replace(/\r$/, '');
+    const fence = parseFenceDelimiter(line);
+    if (open) {
+      if (isClosingFence(fence, open)) {
+        spans.push({ start: open.start, end: lineEnd });
+        open = null;
+      }
+    } else if (isOpeningLineFence(fence)) {
+      open = { char: fence.char, start, length: fence.length };
+    } else if (line.includes('`')) {
+      open = scanLineInlineBackticks(line, start, spans);
+    }
+    if (next < 0) break;
+    start = next + 1;
+  }
+  return spans;
+}
+
+/**
+ * Mask every non-newline character inside complete fence spans with a
+ * non-whitespace placeholder (`x`) so coordinates and line boundaries stay 1:1
+ * with `text`: a `]` inside an embedded fence cannot truncate a multi-line
+ * report, a marker inside a fence is ignored, and inline code on the same line
+ * stays non-whitespace so inline markers cannot become standalone.
+ */
+function maskSpansPreservingLines(text: string, spans: readonly TextSpan[]): string {
+  if (spans.length === 0) return text;
+  let out = '';
+  let cursor = 0;
+  for (const span of spans) {
+    out += text.slice(cursor, span.start);
+    out += text.slice(span.start, span.end).replace(/[^\r\n]/g, 'x');
+    cursor = span.end;
+  }
+  return out + text.slice(cursor);
+}
+
+function removeSpans(text: string, spans: readonly TextSpan[]): string {
+  if (spans.length === 0) return text;
+  let out = '';
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor) out += text.slice(cursor, span.start);
+    cursor = Math.max(cursor, span.end);
+  }
+  return cursor < text.length ? out + text.slice(cursor) : out;
+}
+
+function stripStandalonePawFeelLines(text: string): string {
+  if (!text.includes('[爪感差:') && !text.includes('[爪感差：')) return text;
+  const masked = maskSpansPreservingLines(text, findCompleteFenceSpans(text));
+  const markers = extractStandalonePawFeelMarkers(masked);
+  if (markers.length === 0) return text;
+  const spans: TextSpan[] = [];
+  for (const marker of markers) {
+    const start = marker.sourceIndex;
+    const end = start + marker.raw.length;
+    const lineStart = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
+    const nextBreak = text.indexOf('\n', end);
+    const lineEnd = nextBreak === -1 ? text.length : nextBreak;
+    const removeEnd = nextBreak === -1 ? text.length : nextBreak + 1;
+    // Confirm standalone line boundaries on the untouched original text, and
+    // never sever an unclosed (unmasked) fence delimiter line.
+    if (text.slice(lineStart, start).trim() !== '' || text.slice(end, lineEnd).trim() !== '') continue;
+    if (FENCE_DELIMITER_LINE_RE.test(masked.slice(lineStart, removeEnd))) continue;
+    spans.push({ start: lineStart, end: removeEnd });
+  }
+  return removeSpans(text, spans);
+}
+
+/** Final paragraph checked by owner-ask detection and excerpted in correction wakes. */
+export function ownerAskFinalSlot(text: string): string {
+  return finalRoutingSlot(stripTrailingCatSignatures(stripStandalonePawFeelLines(text)));
+}
+
 function matchTextAsk(text: string): OwnerAskKind | null {
-  const slot = finalRoutingSlot(stripTrailingCatSignatures(text)).replace(QUOTED, '');
+  const slot = ownerAskFinalSlot(text).replace(QUOTED, '');
   if (!slot || PAUSE_ACK.test(slot)) return null;
   for (const { kind, re } of buildPatterns()) {
     for (const match of slot.matchAll(re)) {

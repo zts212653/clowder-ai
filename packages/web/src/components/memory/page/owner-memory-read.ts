@@ -39,6 +39,8 @@ export function isOwnerSource(value: unknown): value is MemoryOwnerSourceRespons
         text(source.label) &&
         (source.occurredAt === null || typeof source.occurredAt === 'number') &&
         typeof source.canOpen === 'boolean' &&
+        (source.recorderCatId === undefined || text(source.recorderCatId)) &&
+        (source.recorderSourceRole === undefined || source.recorderSourceRole === 'watcher') &&
         (!source.canOpen || (text(source.threadId) && text(source.messageId))),
     )
   );

@@ -1,4 +1,4 @@
-import type { CatId } from '@cat-cafe/shared';
+import type { CatId, CliDiagnostics } from '@cat-cafe/shared';
 import { createModuleLogger } from '../../../../../../../infrastructure/logger.js';
 import type { spawnCli } from '../../../../../../../utils/cli-spawn.js';
 import type { AgentMessage, AgentServiceOptions, MessageMetadata } from '../../../../types.js';
@@ -6,14 +6,24 @@ import { type RawArchiveSink, sanitizeRawEvent } from '../../codex-audit-hooks.j
 import type { createAgyNativeContinuityInput } from '../agy-native-continuity.js';
 import type { AgyNativeLaunchPlan } from '../agy-native-launch.js';
 import { AgyNativeProgress } from '../agy-native-progress.js';
+import { asRecord } from '../agy-native-stream-validation.js';
+import { canonicalAgyNativeFileToolName } from '../agy-native-tools.js';
 import { type AgyNativeObservedTurn, observeAgyNativeTurn, projectAgyNativeTurn } from '../agy-native-turn.js';
 import { AgyNativeCapacityObserver } from './agy-native-capacity-observer.js';
 import { AgyNativeImagePublisher } from './agy-native-image-publisher.js';
+import { AgyInvocationLiveness } from './agy-native-liveness.js';
 import { recoverAgyNativeMcpSpill } from './agy-native-mcp-spill.js';
+import { AgyNativeOutputRecovery, pollAgyNativeOutput } from './agy-native-output-recovery.js';
 import { AgyNativeRunInput } from './agy-native-run-input.js';
 import { AgyNativeRunOutput } from './agy-native-run-output.js';
 
 const log = createModuleLogger('agy-native');
+/**
+ * On Windows, `agy.exe --input-format stream-json` ignores stdin EOF after emitting
+ * its terminal `result` event and lingers until terminated. Allow a brief grace window
+ * for natural (clean or non-zero) exit before terminating the owned process.
+ */
+const WINDOWS_POST_EOF_EXIT_GRACE_MS = 2_000;
 
 async function* archiveNativeStream(
   stream: AsyncIterable<unknown>,
@@ -64,6 +74,26 @@ export async function* runAgyNativeInvocation(input: {
   } = input;
   const inputLifetime = new AbortController();
   const processLifetime = new AbortController();
+  let windowsPostEofTimer: ReturnType<typeof setTimeout> | undefined;
+  let windowsPostEofTriggered = false;
+  let resultBoundaryObserved = false;
+  const armWindowsPostEofShutdown = (): void => {
+    if (process.platform !== 'win32' || windowsPostEofTimer || !resultBoundaryObserved || options?.signal?.aborted) {
+      return;
+    }
+    windowsPostEofTimer = setTimeout(() => {
+      if (options?.signal?.aborted) return;
+      windowsPostEofTriggered = true;
+      log.info(
+        { catId, invocationId: options?.invocationId, graceMs: WINDOWS_POST_EOF_EXIT_GRACE_MS },
+        'Terminating lingering Windows AGY native process after terminal result EOF',
+      );
+      processLifetime.abort();
+    }, WINDOWS_POST_EOF_EXIT_GRACE_MS);
+    windowsPostEofTimer.unref();
+  };
+  inputLifetime.signal.addEventListener('abort', armWindowsPostEofShutdown, { once: true });
+  const liveness = new AgyInvocationLiveness(options?.auditContext);
   const multiTurn = Boolean(options?.activeRunDispatch && !compactionRequested && prompt.trim() !== '/compact');
   const imagePublisher = new AgyNativeImagePublisher(
     catId,
@@ -83,9 +113,18 @@ export async function* runAgyNativeInvocation(input: {
         automaticCheckpoint = !/^\/compact(?:\s|$)/.test(text.trim());
       },
       launch.supplementalUploadDir,
+      launch.steerMailboxDir,
     );
   try {
     const { stdinInput, ...deferredLaunchOptions } = launch.cliOptions;
+    // The CLI starts its turn as soon as it reads the first message, so a bound account's
+    // prompt waits for the init account check. Continuity input already waits for init.
+    let releaseInitialInput: (() => void) | undefined;
+    const writeInitialInput = (write: (input: string) => void) => {
+      if (!stdinInput) return;
+      if (launch.verifyAccountLogin) releaseInitialInput = () => write(stdinInput);
+      else write(stdinInput);
+    };
     const cliOptions = {
       ...deferredLaunchOptions,
       ...(runInput
@@ -93,23 +132,24 @@ export async function* runAgyNativeInvocation(input: {
             onStdinReady: (write: (input: string) => void) => {
               runInput?.onStdinReady(write);
               if (continuityInput) continuityInput.onStdinReady(write);
-              else if (stdinInput) write(stdinInput);
+              else writeInitialInput(write);
             },
           }
         : continuityInput
           ? { onStdinReady: continuityInput.onStdinReady }
-          : { stdinInput }),
+          : launch.verifyAccountLogin
+            ? { onStdinReady: writeInitialInput }
+            : { stdinInput }),
       signal: options?.signal ? AbortSignal.any([options.signal, processLifetime.signal]) : processLifetime.signal,
       stdinCloseSignal: inputLifetime.signal,
       rawArchivePath,
     };
     const stream = options?.spawnCliOverride ? options.spawnCliOverride(cliOptions) : spawnCliFn(cliOptions);
     const progress = new AgyNativeProgress(catId, metadata);
-    let lastNativeEventType: string | undefined;
-    let lastNativeStep:
-      | { stepIndex: number; stepType: string; toolName: string | null; state: string; firstObservedAt: number }
-      | undefined;
     let runOutput: AgyNativeRunOutput | undefined;
+    let recovery: AgyNativeOutputRecovery | undefined;
+    let recoveredFailure: CliDiagnostics | undefined;
+    const recoverableTools = new Set(launch.agentTools.map(canonicalAgyNativeFileToolName));
     let observed: AgyNativeObservedTurn | undefined;
     let capacityObserver: AgyNativeCapacityObserver | undefined;
     const successful = (messages: readonly AgentMessage[]) =>
@@ -128,10 +168,43 @@ export async function* runAgyNativeInvocation(input: {
         log.warn({ error }, 'Native AGY checkpoint capacity evidence could not be persisted');
       }
     };
-    for await (const observation of observeAgyNativeTurn(
+    const settleRecoveredFailure = (turn: AgyNativeObservedTurn): AgyNativeObservedTurn =>
+      recoveredFailure && turn.turn.upstreamStatus !== 'SUCCESS'
+        ? { ...turn, transportError: recoveredFailure.publicSummary, cliDiagnostics: recoveredFailure }
+        : turn;
+    async function* recoverOutput(canSettle = false): AsyncGenerator<AgentMessage> {
+      if (!recovery?.watching) return;
+      const { replies, tools, notices, failure } = await recovery.read(catId);
+      const output = runOutput ?? progress;
+      for (const event of [...replies, ...tools].sort((a, b) => a.stepIndex - b.stepIndex)) {
+        if (event.kind === 'tool') {
+          if (event.name !== 'call_mcp_tool' && recoverableTools.has(canonicalAgyNativeFileToolName(event.name))) {
+            for (const message of output.recoverTool(event)) {
+              liveness.recoveredActivity();
+              yield message;
+            }
+          }
+        } else {
+          const message = output.recover(event);
+          if (message) {
+            liveness.recoveredActivity();
+            yield message;
+          }
+        }
+      }
+      yield* notices;
+      if (failure && !options?.signal?.aborted) {
+        recoveredFailure = failure;
+        // The executor has terminated, and the blocking tools are confirmed
+        // pending rather than running. Tear down this exact process.
+        if (canSettle) processLifetime.abort();
+      }
+    }
+    const observations = observeAgyNativeTurn(
       archiveNativeStream(stream, options?.invocationId, rawArchive, (eventType) => {
-        lastNativeEventType = eventType;
+        liveness.transportEvent(eventType);
         if (eventType === 'result') {
+          resultBoundaryObserved = true;
           if (runInput) runInput.resultBoundary();
           else inputLifetime.abort();
         }
@@ -147,10 +220,31 @@ export async function* runAgyNativeInvocation(input: {
       },
       options?.signal,
       multiTurn,
+      runInput ? (index) => runInput.isVerifiedSupplement(index) : undefined,
+    );
+    for await (const observation of pollAgyNativeOutput(
+      observations,
+      () => recovery?.watching === true,
+      () => processLifetime.abort(),
     )) {
+      if (observation === 'recovery_tick') {
+        yield* recoverOutput(true);
+        continue;
+      }
       if (observation.kind === 'init') {
+        // A bound run that authenticated another account stops here, before any prompt is sent.
+        await launch.verifyAccountLogin?.();
+        releaseInitialInput?.();
+        releaseInitialInput = undefined;
         await launch.bindSession(observation.sessionId);
         await continuityInput?.acceptVerifiedInit(observation.sessionId);
+        if (!compactionRequested) {
+          recovery = new AgyNativeOutputRecovery(launch.binding.profileHome, observation.sessionId, {
+            command: launch.cliOptions.command,
+            signal: null,
+            ...(options?.invocationId ? { invocationId: options.invocationId } : {}),
+          });
+        }
         metadata.sessionId = observation.sessionId;
         metadata.model = model;
         if (launch.capacityScope) {
@@ -169,14 +263,9 @@ export async function* runAgyNativeInvocation(input: {
         };
       } else if (observation.kind === 'step') {
         const event = observation.event;
+        liveness.step(event);
+        recovery?.observe(event);
         capacityObserver?.step(event, automaticCheckpoint);
-        lastNativeStep = {
-          stepIndex: event.stepIndex,
-          stepType: event.stepType,
-          toolName: event.toolName,
-          state: event.state,
-          firstObservedAt: lastNativeStep?.stepIndex === event.stepIndex ? lastNativeStep.firstObservedAt : Date.now(),
-        };
         await runInput?.step(observation.event);
         const messages = runOutput ? runOutput.step(observation.event) : progress.step(observation.event);
         for (const message of messages) {
@@ -188,15 +277,18 @@ export async function* runAgyNativeInvocation(input: {
           );
         }
       } else if (observation.kind === 'result') {
+        liveness.clear();
+        yield* recoverOutput();
+        recovery?.nextTurn();
+        const providerResult = settleRecoveredFailure(observation.observed);
         const resultObserved =
           runInput?.hasUnconfirmedInput && observation.observed.turn.outcome === 'ok'
             ? {
-                ...observation.observed,
+                ...providerResult,
                 transportError:
-                  observation.observed.transportError ??
-                  'AGY native result arrived before its user input was confirmed read',
+                  providerResult.transportError ?? 'AGY native result arrived before its user input was confirmed read',
               }
-            : observation.observed;
+            : providerResult;
         const publication = await imagePublisher.settle(resultObserved);
         yield* publication.messages;
         if (runInput && runOutput) {
@@ -211,6 +303,7 @@ export async function* runAgyNativeInvocation(input: {
           yield* messages;
         }
       } else if (observation.kind === 'turn_complete') {
+        resultBoundaryObserved = false;
         const projected = projectAgyNativeTurn(
           catId,
           { ...metadata },
@@ -227,22 +320,15 @@ export async function* runAgyNativeInvocation(input: {
           break;
         }
       } else if (observation.kind === 'liveness') {
-        const warning = lastNativeStep
-          ? {
-              ...observation.warning,
-              ...(lastNativeEventType === 'step_update' && observation.warning.lastEventType == null
-                ? { lastEventType: 'step_update' }
-                : {}),
-              lastNativeStep,
-            }
-          : observation.warning;
+        const timestamp = Date.now();
+        const warning = liveness.warning(observation.warning, timestamp);
         log.warn(
           {
             catId: catId,
             invocationId: options?.invocationId,
             level: observation.warning.level,
-            silenceMs: observation.warning.silenceDurationMs,
-            ...(lastNativeStep ? { lastNativeStep } : {}),
+            silenceMs: warning.silenceDurationMs,
+            ...(warning.lastNativeStep ? { lastNativeStep: warning.lastNativeStep } : {}),
           },
           'Native AGY liveness warning',
         );
@@ -250,14 +336,27 @@ export async function* runAgyNativeInvocation(input: {
           type: 'system_info',
           catId: catId,
           metadata,
-          timestamp: Date.now(),
+          timestamp,
           content: JSON.stringify({ type: 'liveness_warning', ...warning }),
         };
       } else {
-        observed = observation.observed;
+        yield* recoverOutput();
+        observed = settleRecoveredFailure(observation.observed);
       }
     }
     if (!observed) throw new Error('AGY native stream ended without a terminal observation');
+    if (windowsPostEofTriggered) {
+      metadata.diagnostics = {
+        ...metadata.diagnostics,
+        agyNative: {
+          ...asRecord(metadata.diagnostics?.agyNative),
+          windowsPostEofShutdown: {
+            triggered: true,
+            graceMs: WINDOWS_POST_EOF_EXIT_GRACE_MS,
+          },
+        },
+      };
+    }
     const publication = await imagePublisher.settle(observed);
     observed = publication.observed;
     yield* publication.messages;
@@ -280,8 +379,23 @@ export async function* runAgyNativeInvocation(input: {
       await runInput.completeTurn(successful(messages));
       await runInput.dispose();
       settleCapacity(observed, successful(messages));
-      for (const message of messages)
-        if (message.metadata) message.metadata.contextWindowObservation = metadata.contextWindowObservation;
+      for (const message of messages) {
+        if (message.metadata) {
+          message.metadata.contextWindowObservation = metadata.contextWindowObservation;
+          if (windowsPostEofTriggered) {
+            message.metadata.diagnostics = {
+              ...message.metadata.diagnostics,
+              agyNative: {
+                ...asRecord(message.metadata.diagnostics?.agyNative),
+                windowsPostEofShutdown: {
+                  triggered: true,
+                  graceMs: WINDOWS_POST_EOF_EXIT_GRACE_MS,
+                },
+              },
+            };
+          }
+        }
+      }
       yield* messages;
       return;
     }
@@ -296,6 +410,9 @@ export async function* runAgyNativeInvocation(input: {
     settleCapacity(observed, successful(messages));
     yield* progress.final(messages);
   } finally {
+    if (windowsPostEofTimer) clearTimeout(windowsPostEofTimer);
+    inputLifetime.signal.removeEventListener('abort', armWindowsPostEofShutdown);
+    liveness.clear();
     processLifetime.abort();
     await runInput?.dispose();
   }

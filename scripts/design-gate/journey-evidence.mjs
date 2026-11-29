@@ -71,6 +71,9 @@ function journeyShapeErrors(repoRoot, journey) {
     errors.push('defaultEntryJourney.journeyId must be a kebab-case identifier');
   }
   if (!nonEmptyString(journey.surfaceTestId)) errors.push('defaultEntryJourney.surfaceTestId is required');
+  if (journey.protectSurfaceChanges !== undefined && typeof journey.protectSurfaceChanges !== 'boolean') {
+    errors.push('defaultEntryJourney.protectSurfaceChanges must be a boolean');
+  }
   return errors;
 }
 

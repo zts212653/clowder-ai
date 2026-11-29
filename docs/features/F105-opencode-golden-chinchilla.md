@@ -4,6 +4,7 @@ related_features: [F050, F061, F032, F041, F043]
 topics: [opencode, golden-chinchilla, external-agent, cli-integration, oh-my-opencode, multi-agent]
 doc_kind: done
 created: 2026-03-11
+tips_exempt: "2026-11-20: daily doc guard records PR #7124 (intake clowder-ai#2003 OpenCode 2.0.28 persisted response recovery compatibility); existing OpenCode provider setup and invocation flows are unchanged with no new user-facing entry."
 ---
 
 # F105: opencode 接入 — 金渐层（开源多模型编码猫）

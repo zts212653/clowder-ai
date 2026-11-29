@@ -166,8 +166,8 @@ export class TaskRunnerV2 {
   private cronSlotFired = new Map<string, number>();
   private cronNextSlots = new Map<string, number>();
   private cronWatchdogTimer: ReturnType<typeof setInterval> | null = null;
-  /** Phase 3A: track dynamic task IDs → DynamicTaskDef.id mapping */
-  private dynamicTaskIds = new Map<string, string>();
+  /** Dynamic registration identity and, for persistent intervals, its activation time. */
+  private dynamicTasks = new Map<string, { defId: string; intervalActivatedAt?: number }>();
   /** True after start() has been called — used to auto-schedule late-registered tasks */
   private started = false;
   private logger: TaskRunnerV2Options['logger'];
@@ -236,10 +236,14 @@ export class TaskRunnerV2 {
   }
 
   /** Phase 3A: register a dynamic task and track its def ID */
-  registerDynamic(task: AnyTaskSpec, dynamicDefId: string): void {
+  registerDynamic(task: AnyTaskSpec, dynamicDefId: string, store = this.dynamicTaskStore): void {
     this.configureTimerHoldRecovery(task, dynamicDefId);
+    const intervalActivatedAt =
+      task.trigger.type === 'interval' && task.persistIntervalCadence
+        ? (store?.getIntervalActivationAt(dynamicDefId) ?? Date.now())
+        : undefined;
     this.register(task);
-    this.dynamicTaskIds.set(task.id, dynamicDefId);
+    this.dynamicTasks.set(task.id, { defId: dynamicDefId, intervalActivatedAt });
     // If runner is already started, schedule timer immediately — but defer first tick
     // so that user-registered tasks don't fire at t=0 (bug: "注册上就出触发了")
     if (this.started) {
@@ -256,7 +260,7 @@ export class TaskRunnerV2 {
     }
     const previous = this.tasks[index];
     if (
-      this.dynamicTaskIds.get(task.id) !== dynamicDefId ||
+      this.dynamicTasks.get(task.id)?.defId !== dynamicDefId ||
       previous?.trigger.type === 'once' ||
       JSON.stringify(previous?.trigger) !== JSON.stringify(task.trigger)
     ) {
@@ -267,7 +271,7 @@ export class TaskRunnerV2 {
 
   /**
    * F202 Phase 2: Register a builtin task that may arrive after start() (e.g., plugin schedule activation).
-   * Unlike registerDynamic, this does NOT mark the task in dynamicTaskIds, so it reports
+   * Unlike registerDynamic, this does NOT mark the task in dynamicTasks, so it reports
    * as source: 'builtin' and won't be targeted by SchedulePanel's dynamic PATCH/DELETE.
    */
   registerPostStart(task: AnyTaskSpec): void {
@@ -292,7 +296,7 @@ export class TaskRunnerV2 {
     this.lastRunAt.delete(taskId);
     this.cronSlotFired.delete(taskId);
     this.cronNextSlots.delete(taskId);
-    this.dynamicTaskIds.delete(taskId);
+    this.dynamicTasks.delete(taskId);
     this.onceCancellationReservations.delete(taskId);
     this.onceCancellationDeferredTicks.delete(taskId);
     return true;
@@ -452,7 +456,7 @@ export class TaskRunnerV2 {
       // Override display with persisted display
       spec.display = def.display;
       try {
-        this.registerDynamic(spec, def.id);
+        this.registerDynamic(spec, def.id, store);
         loaded++;
       } catch {
         // Duplicate — skip
@@ -513,24 +517,76 @@ export class TaskRunnerV2 {
     } else if (task.trigger.type === 'once') {
       this.scheduleOnceTick(task);
     } else {
-      const runTick = () => {
-        // Guard: skip if task was unregistered before tick fires (防幽灵执行)
-        if (!this.timers.has(task.id)) return;
-        const current = this.tasks.find((candidate) => candidate.id === task.id);
-        if (!current) return;
-        this.executePipeline(current).catch((err) => {
-          this.logger.error(`[scheduler] ${task.id}: pipeline error`, err);
-        });
-      };
-      if (!deferFirstTick) {
-        // Boot: fire first tick immediately for pollers that need to check pending work
-        setTimeout(runTick, 0);
-      }
-      const timer = setInterval(runTick, task.trigger.ms);
-      if (typeof timer === 'object' && 'unref' in timer) timer.unref();
-      this.timers.set(task.id, timer);
-      this.logger.info(`[scheduler] ${task.id}: registered (profile=${task.profile}, interval=${task.trigger.ms}ms)`);
+      this.scheduleIntervalTask(task, task.trigger.ms, deferFirstTick);
     }
+  }
+
+  private scheduleIntervalTask(task: AnyTaskSpec, period: number, deferFirstTick: boolean): void {
+    const activatedAt = this.dynamicTasks.get(task.id)?.intervalActivatedAt;
+    if (activatedAt !== undefined) {
+      const intervalMs = Math.trunc(period);
+      if (!Number.isSafeInteger(intervalMs) || intervalMs < 1) {
+        this.logger.error(`[scheduler] ${task.id}: interval must be a positive number of milliseconds`);
+        return;
+      }
+      const lastAttemptAt = this.ledger.latestIntervalAttemptAt(task.id);
+      const dueAt = Math.max(activatedAt, lastAttemptAt ?? activatedAt) + intervalMs;
+      this.scheduleIntervalTick(task.id, intervalMs, dueAt);
+      this.logger.info(
+        `[scheduler] ${task.id}: registered (profile=${task.profile}, interval=${intervalMs}ms, next in ${Math.max(0, dueAt - Date.now())}ms)`,
+      );
+      return;
+    }
+    const runTick = () => {
+      // Guard: skip if task was unregistered before tick fires (防幽灵执行)
+      if (!this.timers.has(task.id)) return;
+      const current = this.tasks.find((candidate) => candidate.id === task.id);
+      if (!current) return;
+      this.executePipeline(current).catch((err) => {
+        this.logger.error(`[scheduler] ${task.id}: pipeline error`, err);
+      });
+    };
+    if (!deferFirstTick) {
+      // Boot: fire first tick immediately for pollers that need to check pending work
+      setTimeout(runTick, 0);
+    }
+    const timer = setInterval(runTick, period);
+    if (typeof timer === 'object' && 'unref' in timer) timer.unref();
+    this.timers.set(task.id, timer);
+    this.logger.info(`[scheduler] ${task.id}: registered (profile=${task.profile}, interval=${period}ms)`);
+  }
+
+  private scheduleIntervalTick(taskId: string, intervalMs: number, dueAt: number): void {
+    const delay = Math.max(1, Math.min(TaskRunnerV2.MAX_TIMER_DELAY, dueAt - Date.now()));
+    const timer = setTimeout(() => {
+      if (this.timers.get(taskId) !== timer) return;
+      const firedAt = Date.now();
+      if (firedAt < dueAt) {
+        this.scheduleIntervalTick(taskId, intervalMs, dueAt);
+        return;
+      }
+      const current = this.tasks.find((task) => task.id === taskId);
+      if (!current) return;
+
+      // Coalesce missed periods into one attempt. Keep the original due time as
+      // the occurrence identity so an unrecorded delivery can replay that slot.
+      const latenessMs = firedAt - dueAt;
+      const missedSlots = Math.floor(latenessMs / intervalMs);
+      this.scheduleIntervalTick(taskId, intervalMs, firedAt + intervalMs);
+      this.executePipeline(current, false, {
+        triggerKind: 'interval',
+        scheduledAt: new Date(dueAt).toISOString(),
+        firedAt: new Date(firedAt).toISOString(),
+        latenessMs,
+        missedSlots,
+        late: missedSlots > 0 || latenessMs >= TaskRunnerV2.LATE_THRESHOLD_MS,
+        misfirePolicy: 'merge_late_one',
+      }).catch((err) => {
+        this.logger.error(`[scheduler] ${taskId}: pipeline error`, err);
+      });
+    }, delay);
+    if (typeof timer === 'object' && 'unref' in timer) timer.unref();
+    this.timers.set(taskId, timer);
   }
 
   /** Schedule next cron tick via setTimeout chain */
@@ -608,7 +664,7 @@ export class TaskRunnerV2 {
       firedAt: new Date(firedMs).toISOString(),
       latenessMs,
       missedSlots,
-      late: missedSlots > 0 || latenessMs >= TaskRunnerV2.CRON_LATE_THRESHOLD_MS,
+      late: missedSlots > 0 || latenessMs >= TaskRunnerV2.LATE_THRESHOLD_MS,
       misfirePolicy: 'merge_late_one',
     };
 
@@ -627,7 +683,7 @@ export class TaskRunnerV2 {
   /** Max safe setTimeout delay — Node clamps values above 2^31-1 ms to ~1ms */
   private static MAX_TIMER_DELAY = 2_147_483_647;
   private static CRON_WATCHDOG_INTERVAL_MS = 60_000;
-  private static CRON_LATE_THRESHOLD_MS = 5_000;
+  private static LATE_THRESHOLD_MS = 5_000;
 
   /** #415: Schedule a one-shot task — fires once at fireAt, then auto-retires */
   private scheduleOnceTick(task: AnyTaskSpec): void {
@@ -918,7 +974,7 @@ export class TaskRunnerV2 {
     return this.tasks.map((task) => {
       const lastRuns = this.ledger.query(task.id, 1);
       const stats = this.ledger.stats(task.id);
-      const dynDefId = this.dynamicTaskIds.get(task.id);
+      const dynDefId = this.dynamicTasks.get(task.id)?.defId;
       const taskEnabled = task.enabled();
       // AC-D1: effectiveEnabled reflects global pause + task override + task.enabled
       let effectiveEnabled = taskEnabled;
@@ -994,7 +1050,7 @@ export class TaskRunnerV2 {
     });
 
     // Run-level notification: one message per tick, not per workItem
-    const dynDefId = this.dynamicTaskIds.get(task.id);
+    const dynDefId = this.dynamicTasks.get(task.id)?.defId;
     if (dynDefId && this.dynamicTaskStore) {
       const def = this.dynamicTaskStore.getById(dynDefId);
       if (def) {

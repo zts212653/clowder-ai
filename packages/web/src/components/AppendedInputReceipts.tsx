@@ -8,37 +8,16 @@ import { useShellPresentation } from '@/components/shell/shell-presentation';
 import { useMessageNavigation } from '@/components/thread-chat/MessageNavigationContext';
 import type { CatData } from '@/hooks/useCatData';
 import { useCoCreatorConfig } from '@/hooks/useCoCreatorConfig';
-import {
-  dispatchReadSummary,
-  dispatchReadText,
-  dispatchReceiptDisplay,
-  dispatchReceiptLabel,
-} from '@/lib/dispatch-receipt-display';
+import { dispatchReadSummary, dispatchReadText, dispatchReceiptLabel } from '@/lib/dispatch-receipt-display';
+import { useIsResponseExecutionStopping } from '@/lib/execution-stop-state';
 import { messageSenderThemeColor, resolveMessageSender } from '@/lib/resolve-sender';
 import type { ChatMessage } from '@/stores/chat-types';
 import styles from './AppendedInputReceipts.module.css';
+import { appendedInputText } from './appended-input-text';
+import { appendedInputReadDisplay, projectAppendedInputReceipts } from './message-dispatch-projection';
 
 const COLLAPSED_VISIBLE_ROWS = 3.5;
 const COLLAPSED_FULL_ROWS = Math.floor(COLLAPSED_VISIBLE_ROWS);
-
-export function projectAppendedInputReceipts(
-  response: ChatMessage,
-  timelineMessages: readonly ChatMessage[],
-): readonly ChatMessage[] {
-  if (
-    response.lifecycle?.kind !== 'response' ||
-    response.lifecycle.inputEntryIds.length < 2 ||
-    response.lifecycle.inputMessageIds.length < 2
-  ) {
-    return [];
-  }
-  const startedAt = response.lifecycle.startedAt;
-  const byId = new Map(timelineMessages.map((message) => [message.id, message]));
-  return response.lifecycle.inputMessageIds.slice(1).flatMap((messageId) => {
-    const source = byId.get(messageId);
-    return source && source.timestamp > startedAt ? [source] : [];
-  });
-}
 
 interface AppendedInputRowProps {
   source: ChatMessage;
@@ -46,36 +25,37 @@ interface AppendedInputRowProps {
   expanded: boolean;
   onToggle: () => void;
   response: ChatMessage;
+  responseStopping?: boolean;
   color: string;
 }
 
-/** Only the exact delivered source × response can supply a read observation. */
-export function appendedInputReadDisplay(source: ChatMessage, response: ChatMessage) {
-  const lifecycle = response.lifecycle;
-  const refs =
-    lifecycle?.kind === 'response'
-      ? (source.lifecycle?.dispatchRefs?.filter(
-          (ref) => ref.targetId === lifecycle.targetId && ref.statusMessageId === response.id,
-        ) ?? [])
-      : [];
-  const ref = refs.length === 1 ? refs[0] : undefined;
-  return dispatchReceiptDisplay(
-    ref,
-    lifecycle?.kind === 'response' && lifecycle.status === 'processing',
-    source.lifecycle,
-  );
+function isWarningReceipt(read: ReturnType<typeof appendedInputReadDisplay>): boolean {
+  if (read.state === 'unconfirmed' || read.state === 'unconfirmed_delivery' || read.state === 'unknown') return true;
+  return read.state === 'read' && (read.turn === 'interrupted' || read.turn === 'awaiting_completion');
+}
+
+function hasConfirmedDeliveryMark(read: ReturnType<typeof appendedInputReadDisplay>): boolean {
+  return read.state === 'read' && (read.turn === 'running' || read.turn === 'ended');
 }
 
 /**
  * One appended input: a single line that expands in place when it is actually truncated (the F269
  * overflow rule shared with ExpandableProse), and a separate jump back to the original message.
  */
-function AppendedInputRow({ source, label, expanded, onToggle, response, color }: AppendedInputRowProps) {
+function AppendedInputRow({
+  source,
+  label,
+  expanded,
+  onToggle,
+  response,
+  responseStopping = false,
+  color,
+}: AppendedInputRowProps) {
   const navigateToMessage = useMessageNavigation();
   const contentId = useId();
   const { ref, overflowing } = useMeasuredOverflow<HTMLSpanElement>({ axis: 'inline', active: !expanded });
-  const content = source.content.trim() || '（无文字内容）';
-  const read = appendedInputReadDisplay(source, response);
+  const content = appendedInputText(source);
+  const read = appendedInputReadDisplay(source, response, responseStopping);
   const receiptLabel = dispatchReceiptLabel(read, label, 'appended_source');
   const canToggle = overflowing || expanded;
   return (
@@ -114,9 +94,9 @@ function AppendedInputRow({ source, label, expanded, onToggle, response, color }
       </AppTooltip>
       <span
         data-append-read-status={read.state}
-        className={`w-32 shrink-0 text-right text-label tabular-nums sm:w-36 ${read.state === 'unconfirmed' || read.state === 'unconfirmed_delivery' || read.state === 'unknown' ? 'text-conn-amber-text' : 'text-cafe-muted'}`}
+        className={`shrink-0 whitespace-nowrap text-right text-label tabular-nums ${isWarningReceipt(read) ? 'text-conn-amber-text' : 'text-cafe-muted'}`}
       >
-        {read.state === 'read' ? (
+        {hasConfirmedDeliveryMark(read) ? (
           <span aria-hidden="true" className="text-semantic-success">
             ✓{' '}
           </span>
@@ -140,11 +120,19 @@ interface AppendedInputReceiptsProps {
   response: ChatMessage;
   timelineMessages: readonly ChatMessage[];
   getCatById: (catId: string) => CatData | undefined;
+  threadId?: string;
 }
 
-export function AppendedInputReceipts({ response, timelineMessages, getCatById }: AppendedInputReceiptsProps) {
+export function AppendedInputReceipts({
+  response,
+  timelineMessages,
+  getCatById,
+  threadId,
+}: AppendedInputReceiptsProps) {
   const coCreator = useCoCreatorConfig();
   const classic = useShellPresentation() === 'classic';
+  const targetId = response.lifecycle?.kind === 'response' ? response.lifecycle.targetId : response.catId;
+  const responseStopping = useIsResponseExecutionStopping(threadId, targetId, response);
   const [listExpanded, setListExpanded] = useState(false);
   const [expandedRowIds, setExpandedRowIds] = useState<ReadonlySet<string>>(() => new Set());
   const appendedInputs = projectAppendedInputReceipts(response, timelineMessages);
@@ -180,7 +168,9 @@ export function AppendedInputReceipts({ response, timelineMessages, getCatById }
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-cafe-muted">
         <span className="font-semibold">补充消息 · {appendedInputs.length} 条</span>
         <span className="text-label">
-          {dispatchReadSummary(appendedInputs.map((source) => appendedInputReadDisplay(source, response)))}
+          {dispatchReadSummary(
+            appendedInputs.map((source) => appendedInputReadDisplay(source, response, responseStopping)),
+          )}
         </span>
       </div>
       <ol
@@ -204,6 +194,7 @@ export function AppendedInputReceipts({ response, timelineMessages, getCatById }
               key={source.id}
               source={source}
               response={response}
+              responseStopping={responseStopping}
               color={classic ? messageSenderThemeColor(source, sender, getCatById) : sender.color}
               label={sender.label}
               expanded={expandedRowIds.has(source.id)}

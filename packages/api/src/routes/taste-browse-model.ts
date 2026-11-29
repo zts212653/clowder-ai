@@ -27,10 +27,12 @@ export function projectTasteMemory(
     takeawayCandidate?: import('@cat-cafe/shared').TasteTakeawayCandidate | null;
     pendingCorrectionCount?: number;
     correctionProposals?: import('@cat-cafe/shared').TasteMemoryCorrectionProposalView[];
+    sourceRole?: 'watcher';
   } = {},
 ) {
   const { payload } = memory;
   const trigger = getExplicitApprovedTasteTriggerBySourcePath(memory.sourcePath);
+  const sourceRole = payload.sourceRole ?? lifecycle.sourceRole ?? null;
   return {
     id: tasteMemoryId(memory.sourcePath),
     revision: memory.revision,
@@ -48,6 +50,7 @@ export function projectTasteMemory(
     tags: payload.tags,
     dimension: payload.dimension ?? null,
     catId: payload.catId ?? null,
+    ...(sourceRole ? { sourceRole } : {}),
     whenRemembered: trigger
       ? `提到 ${trigger.triggerKey} 时点名递送这条品味`
       : F315_WORKSPACE_READABILITY_TASTE_BUNDLE_V1.sourcePaths.includes(memory.sourcePath)

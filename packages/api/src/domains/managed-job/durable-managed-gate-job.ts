@@ -170,7 +170,11 @@ function inspectLiveProcess(
       cancel: cancellationRequest,
       updatedAt: now,
     };
-    if (!writeDurableGateRecord(job, cancelling, { now })) return { state: 'pending', record };
+    // Compare-and-set on the state this inspection read: when two workers race, only the one that still finds
+    // it wins the transition and sends the first SIGTERM. The loser stays pending and retryable.
+    if (!writeDurableGateRecord(job, cancelling, { now, expectedState: record.state })) {
+      return { state: 'pending', record };
+    }
     signalExactProcessGroup(job, identity, 'SIGTERM', killProcess);
     return { state: 'pending', record: cancelling };
   }
@@ -187,7 +191,7 @@ function inspectLiveProcess(
     terminationIntent: 'timed_out' as const,
     updatedAt: now,
   };
-  if (!writeDurableGateRecord(job, timedOut, { now })) return { state: 'pending', record };
+  if (!writeDurableGateRecord(job, timedOut, { now, expectedState: record.state })) return { state: 'pending', record };
   signalExactProcessGroup(job, identity, 'SIGTERM', killProcess);
   return { state: 'pending', record: timedOut };
 }

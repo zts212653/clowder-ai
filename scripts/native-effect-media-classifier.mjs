@@ -55,6 +55,8 @@ export function explicitCopyRoles(raw, cwd) {
     destination,
     unresolved,
     recursive,
+    // cp -n leaves an existing destination untouched, so it never writes that inode.
+    sharedInode: parsed.noClobber ? undefined : targets.find(sharedInodeTarget),
     complete:
       physical.every(Boolean) &&
       (!recursive || (targets.length > 1 ? physical.slice(1) : physical).every(recursiveTargetIsUnique)),
@@ -85,6 +87,7 @@ function exactCopyGrammar(raw) {
   if (!tokens || commandName(tokens[0]) !== 'cp') return null;
   let index = 1;
   let recursive = false;
+  let noClobber = false;
   let separated = false;
   for (; index < tokens.length; index++) {
     if (tokens[index] === '--') {
@@ -96,12 +99,27 @@ function exactCopyGrammar(raw) {
     // Neither overwrite policy nor preserving metadata changes source/destination roles.
     if (!/^-[Rnp]+$/.test(tokens[index])) return null;
     recursive ||= tokens[index].includes('R');
+    noClobber ||= tokens[index].includes('n');
   }
   if (tokens.length - index < 2) return null;
   if (!separated && tokens.slice(index).some((token) => token.startsWith('-'))) return null;
   const sources = tokens.slice(index, -1),
     destination = tokens.at(-1);
-  return { source: sources[0], sources, destination, recursive };
+  return { source: sources[0], sources, destination, recursive, noClobber };
+}
+
+/**
+ * An existing regular file with another hard link: writing it changes every alias at once,
+ * for example a pnpm store file that the runtime's node_modules links too. This is read
+ * from the filesystem, not guessed from text, so it is a recognised effect.
+ */
+export function sharedInodeTarget(path) {
+  try {
+    const metadata = statSync(path);
+    return metadata.isFile() && metadata.nlink > 1;
+  } catch {
+    return false;
+  }
 }
 
 export function physicalWriteTarget(path, depth = 0) {
@@ -111,9 +129,8 @@ export function physicalWriteTarget(path, depth = 0) {
     if (metadata.isSymbolicLink()) {
       return physicalWriteTarget(resolve(dirname(path), readlinkSync(path)), depth + 1);
     }
-    // A regular destination with another hard link has no unique physical path:
-    // truncating it mutates every alias, including one in a protected checkout.
-    if (metadata.isFile() && metadata.nlink > 1) return null;
+    // A symlink chain that lands in a protected checkout is located there even when the
+    // file has other hard links; a shared inode itself is reported by sharedInodeTarget.
     return realpathSync.native(path);
   } catch (error) {
     if (error.code !== 'ENOENT' || dirname(path) === path) return null;

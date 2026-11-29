@@ -31,6 +31,7 @@ export interface CreateProfileUpdateProposalInput {
   sourceThreadId: string;
   sourceInvocationId: string;
   sourceCatId: CatId;
+  sourceRole?: 'watcher';
   targetLayer: ProfileUpdateTargetLayer;
   targetPath: string;
   beforeContent: string;
@@ -155,6 +156,7 @@ export class InMemoryProfileUpdateProposalStore implements IProfileUpdateProposa
       sourceThreadId: input.sourceThreadId,
       sourceInvocationId: input.sourceInvocationId,
       sourceCatId: input.sourceCatId,
+      ...(input.sourceRole ? { sourceRole: input.sourceRole } : {}),
       targetLayer: input.targetLayer,
       targetPath: input.targetPath,
       beforeContent: input.beforeContent,

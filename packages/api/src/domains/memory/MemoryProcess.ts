@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { EntityConflictContext } from '@cat-cafe/shared';
 import { EntityConflictInvalidResolutionError, EntityConflictStaleError } from './entity-conflict-mutation.js';
 import { type EntitySurfaceConflictDetails, EntitySurfaceConflictError } from './entity-registry-mutation.js';
+import { bindIndexYieldMember } from './index-yield-workload.js';
 import type { IEmbeddingService } from './interfaces.js';
 import { MemoryProcessDiagnostics } from './memory-process-diagnostics.js';
 import { handleMemoryEmbeddingRequest } from './memory-process-embedding.js';
@@ -16,6 +17,7 @@ import {
   type WalCheckpointResult,
 } from './memory-process-protocol.js';
 import { MemoryReadExecution, type MemoryReadSnapshot } from './memory-read-execution.js';
+import type { MessageHanBatch } from './message-han-index.js';
 import { MESSAGE_SEARCH_ADMISSION_RESERVE_MS } from './message-search-time-budgets.js';
 import { ReadStopError } from './read-stop-diagnostics.js';
 import type { VectorRepackResult } from './repack-passage-vectors.js';
@@ -58,6 +60,8 @@ class MemoryProcess {
       signal?: AbortSignal;
       deadlineAt?: number;
       embedding?: IEmbeddingService;
+      /** Only the chosen reader knows whether a predecessor is actually ahead of this job. */
+      prepareQueuedRefresh?: () => (() => boolean) | undefined;
       onReadSnapshot?: (snapshot: MemoryReadSnapshot) => void;
       onVectorStart?: () => void;
       /** Receives the worker's degrade reports instead of the shared channel; the caller then publishes them. */
@@ -65,10 +69,13 @@ class MemoryProcess {
     },
   ): Promise<T> {
     if (this.pending >= 64) return Promise.reject(new Error('Memory process queue is full'));
+    const refreshBeforeSend = this.pending > 0 ? options?.prepareQueuedRefresh?.() : undefined;
     this.pending++;
+    const memberContext = bindIndexYieldMember();
     const execution = job.kind === 'message-search' ? new MemoryReadExecution(job.kind) : undefined;
     const ownsNativeWrite =
       job.kind === 'schema-initialize' ||
+      job.kind === 'message-han-batch' ||
       job.kind === 'checkpoint' ||
       job.kind === 'vector-repack' ||
       job.kind === 'vector-generation-reconcile';
@@ -117,8 +124,6 @@ class MemoryProcess {
         .then(async () => {
           if (settled) return;
           const child = this.getChild();
-          execution?.dispatched(child.pid);
-          active = child;
           child.ref();
           child.channel?.ref();
           if (child.stderr instanceof Socket) child.stderr.ref();
@@ -176,7 +181,9 @@ class MemoryProcess {
               if (message.type === 'started') {
                 channel('cat-cafe.memory-process').publish({ kind: job.kind, pid: message.pid, id });
               } else if (message.type === 'embedding') {
-                void handleMemoryEmbeddingRequest(child, message, options?.embedding, controller.signal, execution);
+                void memberContext(() =>
+                  handleMemoryEmbeddingRequest(child, message, options?.embedding, controller.signal, execution),
+                );
               } else if (message.type === 'result' && message.id === id) {
                 complete(message.error ? decodeError(message.error) : undefined, message.value as T);
               }
@@ -201,6 +208,16 @@ class MemoryProcess {
             child.once('error', onError);
             child.once('close', onClose);
             child.on('message', onMessage);
+            const sourceRefreshed = refreshBeforeSend?.() === true;
+            if (
+              refreshBeforeSend &&
+              (settled || options?.signal?.aborted || (options?.deadlineAt != null && options.deadlineAt <= Date.now()))
+            ) {
+              if (!settled) abort();
+              return;
+            }
+            execution?.dispatched(child.pid, sourceRefreshed);
+            active = child;
             child.send({ type: 'run', id, job, stderrToken: diagnostics.token } satisfies ParentMessage, (error) => {
               if (error) onError(error);
             });
@@ -289,6 +306,16 @@ export function runMemoryVectorRepack(
   return projections.run<VectorRepackResult>(
     { kind: 'vector-repack', dbPath, generationId: options.generationId },
     { ...options, deadlineAt: options.deadlineAt ?? Date.now() + 120_000 },
+  );
+}
+export function tryRunMessageHanBatch(dbPath: string, signal: AbortSignal): Promise<MessageHanBatch> | undefined {
+  // A background batch must never hold the primary writer queue while waiting behind other maintenance.
+  if (projections.load) return undefined;
+  // A stalled child also owns that queue slot. Its transaction rolls back on close, so the
+  // next ordinary writer can commit before the background retry resumes its durable cursor.
+  return projections.run<MessageHanBatch>(
+    { kind: 'message-han-batch', dbPath },
+    { signal, deadlineAt: Date.now() + 2_000 },
   );
 }
 export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>): Promise<T> {

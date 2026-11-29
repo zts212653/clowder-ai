@@ -50,6 +50,7 @@ export function completedMergedNoticeRelease(repo, subject, { readPr = readPrTru
   const r = completedDirectRelease({ repo, root, path: subject.path });
   if (
     !r ||
+    r.disposition === 'abandoned' ||
     !prRef(subject.sourceRef) ||
     r.owner !== subject.owner ||
     (r.mergedPr ?? r.sourceRef) !== subject.sourceRef ||

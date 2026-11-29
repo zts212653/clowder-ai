@@ -87,6 +87,8 @@ export interface ChatMessageMetadata {
   /** F319 Phase B.2: upstream `response.safety_buffering` flag. */
   upstreamSafetyBuffering?: boolean;
   usage?: TokenUsage;
+  /** F325: bytes this turn's processes sent out, observed by the host. Absent = not observed. */
+  egress?: import('@cat-cafe/shared').InvocationEgress;
   /** Provider-neutral child lifecycle recovered with the owning root message. */
   subexecutionEvents?: readonly ProviderSubexecutionSemanticEvent[];
 }
@@ -115,14 +117,15 @@ export interface ToolEvent {
   executionRef?: string;
   type: 'tool_use' | 'tool_result';
   label: string;
+  toolName?: string;
   detail?: string;
   /** Terminal input for the same native tool call, separate from its output detail. */
   inputDetail?: string;
   resultMeta?: string;
   /** Native provider pair key; Hub UI event ids may differ between use/result rows. */
   toolUseId?: string;
-  /** Persisted tool result status; replay adapter maps error status to failed tool UI. */
-  status?: 'completed' | 'error';
+  /** Stored native outcome, or the existing replay adapter's completed projection. */
+  status?: 'ok' | 'error' | 'unknown' | 'completed';
   timestamp: number;
 }
 
@@ -235,6 +238,7 @@ export interface ChatMessage {
       requestKind: 'approval' | 'question' | 'elicitation' | 'conversation_decision';
     };
     outputLayout?: import('@cat-cafe/shared').MessageOutputLayoutV1;
+    providerSummary?: import('@cat-cafe/shared').ProviderSummary;
     /** F310 source-owner projection; the card rehydrates canonical state before acting. */
     custodyOfferV1?: CustodyOfferV1;
     /** F311 receipt-derived navigation source for this later result. */
@@ -647,6 +651,8 @@ export interface CatInvocationInfo {
   taskProgress?: TaskProgressState;
   /** F118 Phase C: Latest liveness warning snapshot */
   livenessWarning?: LivenessWarningSnapshot;
+  /** A body event on this exact turn invalidates an older hydration snapshot. */
+  lastStreamActivity?: { invocationId?: string; turnInvocationId?: string; occurredAt: number };
   /** F254 D2: canonical Codex app-server protocol stage, consumed by ThreadExecutionBar. */
   appServerLifecycle?: AppServerLifecycleSnapshot;
   /** #939 part A (kimi auth dual-path): Latest provider capability reports keyed by capability
@@ -705,6 +711,9 @@ export interface LivenessWarningSnapshot {
   firstEventAt?: number | null;
   lastEventAt?: number | null;
   lastEventType?: string | null;
+  invocationId?: string;
+  turnInvocationId?: string;
+  lastNativeStep?: import('@cat-cafe/shared').NativeExecutionStepObservation;
   receivedAt: number;
 }
 

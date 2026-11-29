@@ -466,7 +466,6 @@ const REQUIRED_L5_TOOL_NAMES = [
   'limb_list_available',
   'limb_list_tools',
   'limb_invoke_tool',
-  'tool_search',
 ];
 
 test('L5 tool index keeps every canonical tool name (inventory guard, #4686)', () => {
@@ -474,6 +473,7 @@ test('L5 tool index keeps every canonical tool name (inventory guard, #4686)', (
   const content = readFileSync(l5Path, 'utf8');
   const missing = REQUIRED_L5_TOOL_NAMES.filter((name) => !content.includes(name));
   assert.deepEqual(missing, [], `L5 dropped canonical tool names: ${missing.join(', ')}`);
+  assert.equal(content.includes('tool_search'), false, 'L5 must stay carrier-neutral and not hardcode tool_search');
 });
 
 test('L5 tool index no longer routes cats to the retired graph and recent tools (F332 F2)', () => {

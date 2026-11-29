@@ -23,6 +23,7 @@ const reportSchema = z.object({
   period: z.object({ fromMs: number, toMs: number, days: number }),
   filters: z.object({ catId: filter.optional(), toolName: filter.optional() }),
   totalEvents: number,
+  unrecordedResults: number.optional(),
   core: z.object({ consumedAt3: number, consumedMRR: number, reformulationRate: number, searchAbandonRate: number }),
   extended: z.object({
     readthroughAt3: number,

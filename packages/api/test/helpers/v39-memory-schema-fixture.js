@@ -32,6 +32,43 @@ export function installV39MemorySchemaFixture(db) {
     if (!columns.has(name)) db.exec(`ALTER TABLE evidence_docs ADD COLUMN ${name} ${definition}`);
   }
   db.exec(`
+    CREATE TABLE IF NOT EXISTS recall_events (
+      recall_id TEXT PRIMARY KEY,
+      cat_id TEXT NOT NULL,
+      invocation_id TEXT NOT NULL,
+      tool_name TEXT NOT NULL,
+      query TEXT NOT NULL,
+      mode TEXT,
+      scope TEXT,
+      candidates_json TEXT NOT NULL,
+      result_count INTEGER,
+      consumed_json TEXT NOT NULL,
+      reformulated INTEGER NOT NULL DEFAULT 0,
+      fell_back_to_grep INTEGER NOT NULL DEFAULT 0,
+      abandoned INTEGER NOT NULL DEFAULT 0,
+      next_graph_resolve_after_read INTEGER NOT NULL DEFAULT 0,
+      token_cost INTEGER NOT NULL DEFAULT 0,
+      timestamp INTEGER NOT NULL,
+      shadow_ranking_json TEXT,
+      result_set_id TEXT,
+      attribution_clarity TEXT,
+      thread_id TEXT DEFAULT '',
+      result_status TEXT,
+      source TEXT NOT NULL DEFAULT 'pull',
+      push_surface TEXT,
+      presented INTEGER NOT NULL DEFAULT 1,
+      inspected INTEGER NOT NULL DEFAULT 0,
+      outcome TEXT,
+      source_event_id TEXT,
+      expansion_funnel_json TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_recall_events_cat ON recall_events(cat_id);
+    CREATE INDEX IF NOT EXISTS idx_recall_events_ts ON recall_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_recall_events_inv ON recall_events(invocation_id);
+    CREATE INDEX IF NOT EXISTS idx_recall_events_thread ON recall_events(thread_id);
+    CREATE INDEX IF NOT EXISTS idx_recall_events_source ON recall_events(source, push_surface);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_recall_events_source_event_dedup
+      ON recall_events(source_event_id) WHERE source_event_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS message_recall_index_suppressions (
       doc_anchor TEXT NOT NULL,
       passage_id TEXT NOT NULL,

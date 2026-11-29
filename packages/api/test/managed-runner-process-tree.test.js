@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 
 const { TASKKILL_TIMEOUT_MS, armProcessTreeKillEscalation, buildTaskkillArgs, terminateWindowsProcessTree } =
-  await import('../dist/infrastructure/managed-runner-process-tree.js');
+  await import('../dist/infrastructure/managed-runner/managed-runner-process-tree.js');
 
 function createHarness() {
   const child = new EventEmitter();

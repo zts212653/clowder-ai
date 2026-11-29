@@ -48,11 +48,16 @@ import {
   messageSearchAnswerBindingSchema,
   parseCodexStartupRecovery,
   readMessageOutputLayout,
+  readProviderSummary,
   routingPreflightReceiptV1Schema,
   writeOpportunityPresentationRetryCarrierV1Schema,
   writeOpportunityReentryCarrierV1Schema,
 } from '@cat-cafe/shared';
-import { ordinaryTaskHandoffRequestSchema } from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
+import {
+  ordinaryTaskHandoffRequestSchema,
+  ordinaryTaskReviewRefusalSchema,
+  ordinaryTaskReviewReturnSchema,
+} from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
 import { parsePersistedPluginMessageExtra } from '../../../../messaging/envelope.js';
 import { MAX_PERSISTED_SUBEXECUTION_EVENTS, type MessageMetadata } from '../../types.js';
 import { liveResultNoticeSchema, liveReturnProjectionSchema } from '../live-result-carriers.js';
@@ -270,6 +275,8 @@ type ExtraCarrierPersistence = ExtraCarrierPersistenceClassification<{
   cloudBridgeReturn: 'parsed';
   taskHandoff: 'parsed';
   taskHandoffInvalid: 'derived';
+  taskReviewReturn: 'parsed';
+  taskReviewRefusal: 'parsed';
   taskAssignmentRequestDigest: 'parsed';
   collectiveOwnerAdmissionV1: 'parsed';
   collectiveAuthorizationInvalid: 'derived';
@@ -277,6 +284,7 @@ type ExtraCarrierPersistence = ExtraCarrierPersistenceClassification<{
   targetResponse: 'parsed';
   targetResponseResult: 'parsed';
   outputLayout: 'parsed';
+  providerSummary: 'parsed';
   a2aFailureReturn: 'parsed';
   coveredA2AFailureReturns: 'parsed';
   contentModificationRequestV1: 'parsed';
@@ -542,7 +550,13 @@ export function safeParseExtra(raw: string | undefined): StoredMessage['extra'] 
     if (modificationReceipt.success) result.contentModificationReceiptV1 = modificationReceipt.data;
     const outputLayout = readMessageOutputLayout(parsed.outputLayout);
     if (outputLayout) result.outputLayout = outputLayout;
-    let hasField = modification.success || modificationReceipt.success || outputLayout !== undefined;
+    const providerSummary = readProviderSummary(parsed.providerSummary);
+    if (providerSummary) result.providerSummary = providerSummary;
+    let hasField =
+      modification.success ||
+      modificationReceipt.success ||
+      outputLayout !== undefined ||
+      providerSummary !== undefined;
     if (
       typeof parsed.taskAssignmentRequestDigest === 'string' &&
       /^[0-9a-f]{64}$/.test(parsed.taskAssignmentRequestDigest)
@@ -555,6 +569,23 @@ export function safeParseExtra(raw: string | undefined): StoredMessage['extra'] 
       if (handoff.success && parsed.taskHandoffInvalid === undefined) result.taskHandoff = handoff.data;
       else result.taskHandoffInvalid = true;
       hasField = true;
+    }
+    if (parsed.taskReviewReturn !== undefined) {
+      const review = ordinaryTaskReviewReturnSchema.safeParse(parsed.taskReviewReturn);
+      if (review.success && parsed.taskHandoff === undefined) result.taskReviewReturn = review.data;
+      else result.taskHandoffInvalid = true;
+      hasField = true;
+    }
+    if (
+      parsed.taskReviewRefusal !== undefined &&
+      parsed.taskReviewReturn === undefined &&
+      parsed.taskHandoff === undefined
+    ) {
+      const reviewRefusal = ordinaryTaskReviewRefusalSchema.safeParse(parsed.taskReviewRefusal);
+      if (reviewRefusal.success) {
+        result.taskReviewRefusal = reviewRefusal.data;
+        hasField = true;
+      }
     }
     // Legacy receipts remain readable after plugin migration, never executable invocation/delegation carriers.
     if (parsed.collectiveOwnerAdmissionV1 !== undefined) {

@@ -65,6 +65,13 @@
 .owner [data-testid="workspace-content-review-surface"] {
   background: transparent;
 }
+.window:has([data-image-viewport]) {
+  width: calc(100vw - 32px);
+  height: calc(100dvh - 32px);
+}
+.window .owner [data-image-viewport] {
+  margin: 8px;
+}
 @media (max-width: 600px) {
   .window {
     width: calc(100vw - 16px);

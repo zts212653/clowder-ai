@@ -23,10 +23,12 @@ interface IdentityScopedRecoveryState {
   operationError: string | null;
 }
 
+const LOADING_RECOVERY: RecoveryLoadState = { kind: 'loading' };
+
 function loadingState(readKey: string): IdentityScopedRecoveryState {
   return {
     readKey,
-    loadState: { kind: 'loading' },
+    loadState: LOADING_RECOVERY,
     selectedConversationId: null,
     showChoices: false,
     phase: 'idle',
@@ -50,11 +52,15 @@ function selectRecoveryConversation(
   return nextState.candidates.length === 1 ? (nextState.candidates[0]?.conversationId ?? null) : null;
 }
 
-export function useCloudBindingRecovery(identity: RecoveryIdentity) {
+interface RecoveryReadOptions {
+  generation: number;
+  initial?: Pick<IdentityScopedRecoveryState, 'loadState' | 'phase' | 'operationError'>;
+}
+
+export function useCloudBindingRecovery(identity: RecoveryIdentity, options?: RecoveryReadOptions) {
   const { threadId, sourceMessageId, targetCatId, attemptId } = identity;
-  const identityKey = `${identity.threadId}\u0000${identity.sourceMessageId}\u0000${identity.targetCatId}\u0000${identity.attemptId ?? ''}\u0000${identity.deliveryStatus ?? ''}`;
+  const identityKey = `${threadId}\u0000${sourceMessageId}\u0000${targetCatId}\u0000${attemptId ?? ''}`;
   const terminalDelivery = identity.deliveryStatus === 'sent' || identity.deliveryStatus === 'failed';
-  const currentIdentityRef = useRef(identityKey);
   const operationGenerationRef = useRef(0);
   const busyRef = useRef(false);
   const selectionRef = useRef<{ identityKey: string; conversationId: string | null }>({
@@ -66,13 +72,28 @@ export function useCloudBindingRecovery(identity: RecoveryIdentity) {
   const titleSyncRequestedRef = useRef<string | null>(null);
   const source = useId();
   const [refreshGeneration, setRefreshGeneration] = useState(0);
-  const recoveryReadKey = `${identityKey}\u0000${refreshGeneration}`;
+  const keepLastRead = options !== undefined;
+  const recoveryReadKey = `${identityKey}\u0000${identity.deliveryStatus ?? ''}\u0000${options?.generation ?? 0}\u0000${refreshGeneration}`;
   const currentReadKeyRef = useRef(recoveryReadKey);
-  const [state, setState] = useState<IdentityScopedRecoveryState>(() => loadingState(recoveryReadKey));
+  const [state, setState] = useState<IdentityScopedRecoveryState>(() => {
+    const initial = options?.initial;
+    return initial
+      ? {
+          ...loadingState(`${identityKey}\u0000held`),
+          loadState: initial.loadState,
+          phase: initial.phase,
+          operationError: initial.operationError,
+        }
+      : loadingState(recoveryReadKey);
+  });
   const stateIsCurrent = state.readKey === recoveryReadKey;
-  const projectedState = stateIsCurrent ? state : loadingState(recoveryReadKey);
+  // The PDL surface may keep a picture of the last read while remounting. Only
+  // the current read can authorize another write.
+  const projectedState =
+    stateIsCurrent || (keepLastRead && state.readKey.startsWith(`${identityKey}\u0000`))
+      ? state
+      : loadingState(recoveryReadKey);
 
-  currentIdentityRef.current = identityKey;
   currentReadKeyRef.current = recoveryReadKey;
   if (pollIdentityKeyRef.current !== identityKey) {
     pollIdentityKeyRef.current = identityKey;
@@ -106,7 +127,9 @@ export function useCloudBindingRecovery(identity: RecoveryIdentity) {
     const generation = operationGenerationRef.current + 1;
     operationGenerationRef.current = generation;
     busyRef.current = false;
-    setState(loadingState(recoveryReadKey));
+    setState((current) =>
+      keepLastRead && current.readKey.startsWith(`${identityKey}\u0000`) ? current : loadingState(recoveryReadKey),
+    );
 
     if (terminalDelivery) return () => controller.abort();
 
@@ -163,6 +186,7 @@ export function useCloudBindingRecovery(identity: RecoveryIdentity) {
     identity.deliveryStatus,
     terminalDelivery,
     binding,
+    keepLastRead,
   ]);
 
   const refresh = useCallback(() => setRefreshGeneration((current) => current + 1), []);
@@ -193,71 +217,79 @@ export function useCloudBindingRecovery(identity: RecoveryIdentity) {
     [recoveryReadKey],
   );
 
-  const bindAndRetry = useCallback(async () => {
-    if (terminalDelivery || currentIdentityRef.current !== identityKey || state.readKey !== recoveryReadKey) return;
-    const attemptId = state.loadState.kind === 'ready' ? state.loadState.hydratedAttemptId : undefined;
-    const prepared = prepareRecoveryOperation({
-      loadState: state.loadState,
-      selectedConversationId: state.selectedConversationId,
-      attemptId,
-      busy: busyRef.current,
-    });
-    if (!prepared) return;
+  const bindAndRetry = useCallback(
+    async (conversationId?: string) => {
+      if (terminalDelivery || currentReadKeyRef.current !== recoveryReadKey || state.readKey !== recoveryReadKey)
+        return;
+      const attemptId = state.loadState.kind === 'ready' ? state.loadState.hydratedAttemptId : undefined;
+      const prepared = prepareRecoveryOperation({
+        loadState: state.loadState,
+        selectedConversationId: conversationId ?? state.selectedConversationId,
+        attemptId,
+        busy: busyRef.current,
+      });
+      if (!prepared) return;
 
-    const generation = operationGenerationRef.current + 1;
-    operationGenerationRef.current = generation;
-    const isCurrent = () => operationGenerationRef.current === generation && currentIdentityRef.current === identityKey;
-    busyRef.current = true;
-    pollStartedAt.current = Date.now();
-    setState((current) => (current.readKey === recoveryReadKey ? { ...current, operationError: null } : current));
-    const outcome = await executeRecoveryOperation({
-      identity,
-      prepared,
-      isCurrent,
-      setPhase: (phase) =>
-        setState((current) => (current.readKey === recoveryReadKey ? { ...current, phase } : current)),
-      onWriteStart: binding.beginWrite,
-      onWriteSettled: () => announceCloudBindingChange(threadId, source),
-      onBound: () => {
-        // Another surface wrote while this answer was out: the answer may be stale, so it is read again.
-        if (!binding.writeLanded(prepared.selected.conversationId)) return;
+      const generation = operationGenerationRef.current + 1;
+      operationGenerationRef.current = generation;
+      const isCurrent = () =>
+        operationGenerationRef.current === generation && currentReadKeyRef.current === recoveryReadKey;
+      busyRef.current = true;
+      pollStartedAt.current = Date.now();
+      setState((current) => (current.readKey === recoveryReadKey ? { ...current, operationError: null } : current));
+      const outcome = await executeRecoveryOperation({
+        identity,
+        prepared,
+        isCurrent,
+        setPhase: (phase) =>
+          setState((current) => (current.readKey === recoveryReadKey ? { ...current, phase } : current)),
+        onWriteStart: binding.beginWrite,
+        onWriteSettled: () => announceCloudBindingChange(threadId, source),
+        onBound: () => {
+          // Another surface wrote while this answer was out: the answer may be stale, so it is read again.
+          if (!binding.writeLanded(prepared.selected.conversationId)) return;
+          setState((current) =>
+            current.readKey === recoveryReadKey
+              ? {
+                  ...current,
+                  loadState: markConversationBound(current.loadState, prepared.selected.conversationId),
+                }
+              : current,
+          );
+        },
+      });
+      // The session this operation began in: a card that now shows another identity is not touched.
+      binding.operationEnded();
+      if (!isCurrent()) return;
+      busyRef.current = false;
+      if (outcome.kind === 'queued' || outcome.kind === 'connected') {
+        setState((current) => (current.readKey === recoveryReadKey ? { ...current, phase: outcome.kind } : current));
+      }
+      if (outcome.kind === 'reconcile') {
         setState((current) =>
           current.readKey === recoveryReadKey
             ? {
                 ...current,
-                loadState: markConversationBound(current.loadState, prepared.selected.conversationId),
+                phase: 'idle',
+                operationError: '发送状态已变化，请查看这条消息的最新状态。',
               }
             : current,
         );
-      },
-    });
-    // The session this operation began in: a card that now shows another identity is not touched.
-    binding.operationEnded();
-    if (!isCurrent()) return;
-    busyRef.current = false;
-    if (outcome.kind === 'queued' || outcome.kind === 'connected') {
-      setState((current) => (current.readKey === recoveryReadKey ? { ...current, phase: outcome.kind } : current));
-    }
-    if (outcome.kind === 'reconcile') {
-      setState((current) =>
-        current.readKey === recoveryReadKey
-          ? {
-              ...current,
-              phase: 'idle',
-              operationError: '发送状态已变化，请查看这条消息的最新状态。',
-            }
-          : current,
-      );
-    }
-    if (outcome.kind === 'error') {
-      setState((current) =>
-        current.readKey === recoveryReadKey ? { ...current, phase: 'idle', operationError: outcome.message } : current,
-      );
-    }
-  }, [identity, identityKey, recoveryReadKey, state, threadId, source, binding, terminalDelivery]);
+      }
+      if (outcome.kind === 'error') {
+        setState((current) =>
+          current.readKey === recoveryReadKey
+            ? { ...current, phase: 'idle', operationError: outcome.message }
+            : current,
+        );
+      }
+    },
+    [identity, identityKey, recoveryReadKey, state, threadId, source, binding, terminalDelivery],
+  );
 
   return {
     loadState: projectedState.loadState,
+    canBind: stateIsCurrent && !terminalDelivery && state.loadState.kind === 'ready',
     selectedConversationId: projectedState.selectedConversationId,
     showChoices: projectedState.showChoices,
     phase: projectedState.phase,

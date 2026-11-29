@@ -6,6 +6,43 @@ import {
   resolveThreadAttentionGroups,
 } from '../domains/thread-navigation/thread-attention-group-metadata.js';
 
+const LEADING_TITLE_FEATURE_RE = /^\s*(?:[「【|｜[]\s*)?F(\d+)\b/i;
+const LEADING_GROUP_ALIAS_FEATURE_RE = /^\s*(?:[「【|｜[]\s*)?(?:F(\d+)|(\d+)(?![-/.]\d|[年月日号%]))\b/i;
+
+function extractLeadingTitleFeature(text: string): string | undefined {
+  return text.match(LEADING_TITLE_FEATURE_RE)?.[1];
+}
+
+function extractLeadingGroupAliasFeature(alias: string): string | undefined {
+  const match = alias.match(LEADING_GROUP_ALIAS_FEATURE_RE);
+  return match?.[1] ?? match?.[2];
+}
+
+async function matchTitleFeatureGroup(
+  store: IThreadStore,
+  groups: Awaited<ReturnType<typeof resolveThreadAttentionGroups>>,
+  title: string,
+  aliases: Readonly<Record<string, string>>,
+): Promise<string | undefined> {
+  const digits = extractLeadingTitleFeature(title);
+  if (!digits || groups.length === 0) return undefined;
+
+  const aliasedMatch = groups.find((group) => {
+    const alias = aliases[`group:${group.id}`]?.trim();
+    return Boolean(alias && extractLeadingGroupAliasFeature(alias) === digits);
+  });
+  if (aliasedMatch) return aliasedMatch.id;
+
+  for (const group of groups) {
+    if (aliases[`group:${group.id}`]?.trim()) continue;
+    const rootThreadId = group.threadIds[0];
+    if (!rootThreadId) continue;
+    const rootTitle = (await store.get(rootThreadId))?.title?.trim();
+    if (rootTitle && extractLeadingTitleFeature(rootTitle) === digits) return group.id;
+  }
+  return undefined;
+}
+
 export async function suggestProposalGroup(
   store: IThreadStore,
   userId: string,
@@ -21,16 +58,12 @@ export async function suggestProposalGroup(
       throw new Error('Suggested Group does not exist or does not belong to the current user');
     return { suggestedGroupId: explicit, groupSuggestionReason: 'explicit' };
   }
+  const aliases = projectRoot ? resolveThreadAttentionPreferences(projectRoot).aliases : {};
+  const featureGroupId = await matchTitleFeatureGroup(store, groups, title, aliases);
+  if (featureGroupId) return { suggestedGroupId: featureGroupId, groupSuggestionReason: 'feature-title' };
   const source = groups.find((group) => group.threadIds.includes(sourceThreadId));
   if (source) return { suggestedGroupId: source.id, groupSuggestionReason: 'source-thread' };
-  const aliases = projectRoot ? resolveThreadAttentionPreferences(projectRoot).aliases : {};
-  const features = title.match(/\bF\d+\b/gi) ?? [];
-  const match = groups.find((group) =>
-    features.some((feature) => new RegExp(`\\bF?${feature.slice(1)}\\b`, 'i').test(aliases[`group:${group.id}`] ?? '')),
-  );
-  return match
-    ? { suggestedGroupId: match.id, groupSuggestionReason: 'feature-title' }
-    : { groupSuggestionReason: 'none' };
+  return { groupSuggestionReason: 'none' };
 }
 
 export async function validateProposalGroup(

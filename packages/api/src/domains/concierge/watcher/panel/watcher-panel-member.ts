@@ -1,61 +1,33 @@
-import {
-  catRegistry,
-  type SessionRecord,
-  type TurnExecutionRecord,
-  type WatcherPanelMemberEntry,
-  type WatcherPanelRound,
-} from '@cat-cafe/shared';
+import { catRegistry, type SessionRecord, type TurnExecutionRecord } from '@cat-cafe/shared';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { captureCodexLaunchPolicy } from '../../../../config/codex-cli.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
-import type { InvocationRegistry } from '../../../cats/services/agents/invocation/InvocationRegistry.js';
-import { classifyResumeFailure } from '../../../cats/services/agents/invocation/invoke-helpers.js';
 import { assertToolExecutionPolicySupported } from '../../../cats/services/agents/invocation/tool-execution-policy.js';
 import { captureInvocationL0Input } from '../../../cats/services/agents/providers/l0-input-capture.js';
 import { watcherPanelSessionChainKey } from '../../../cats/services/session/session-scope.js';
-import type { TranscriptWriter } from '../../../cats/services/session/TranscriptWriter.js';
-import type { IMessageStore, StoredMessage } from '../../../cats/services/stores/ports/MessageStore.js';
-import type { ISessionChainStore } from '../../../cats/services/stores/ports/SessionChainStore.js';
-import type { IThreadStore } from '../../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../../cats/services/stores/ports/TurnExecutionStore.js';
-import type { AgentService } from '../../../cats/services/types.js';
 import { watcherProviderLaunch } from '../watcher-authority.js';
 import { watcherPanelContext } from './watcher-panel-context.js';
+import type {
+  WatcherPanelMemberInput,
+  WatcherPanelMemberOwners,
+  WatcherPanelMemberResult,
+} from './watcher-panel-member-types.js';
 import { watcherPanelTerminalOutcome } from './watcher-panel-outcomes.js';
 import { watcherPanelToolPolicy } from './watcher-panel-policy.js';
-import { type WatcherPanelGuidance, watcherPanelPrompt } from './watcher-panel-prompt.js';
+import { watcherPanelPrompt } from './watcher-panel-prompt.js';
+import { prepareWatcherSessionSealing, type WatcherSealingReset } from './watcher-panel-sealing.js';
+import {
+  consumeWatcherPanelMemberAttempt,
+  shouldSealWatcherResumeFailure,
+  type WatcherActionCounts,
+} from './watcher-panel-session.js';
 
-export interface WatcherPanelMemberOwners {
-  registry: InvocationRegistry;
-  executions: ITurnExecutionStore;
-  sessions: ISessionChainStore;
-  messages: IMessageStore;
-  threads: IThreadStore;
-  transcript: TranscriptWriter;
-  apiUrl: string;
-  service(catId: string): AgentService | undefined;
-}
-
-export interface WatcherPanelMemberInput {
-  round: Pick<WatcherPanelRound, 'roundId' | 'userId' | 'threadId' | 'workerCatId' | 'quiet'> & { cutoffAt: number };
-  source: TurnExecutionRecord;
-  cutoff: StoredMessage;
-  threadTitle?: string;
-  catId: string;
-  accountRef?: string;
-  guidance: WatcherPanelGuidance;
-  /** This member's last completed look at the thread (ledger) and the replies settled since then. */
-  previous?: { cutoffAt: number; settledReplyIds: readonly string[]; sessionId: string };
-  /** The callback principal exists; the nudge route can now find this member's ledger entry. */
-  onAdmitted?(invocationId: string): void;
-  signal: AbortSignal;
-}
-
-/** `quiet` means the turn finished; whether the member spoke is what the nudge route recorded meanwhile. */
-export type WatcherPanelMemberResult = Pick<
-  WatcherPanelMemberEntry,
-  'invocationId' | 'sessionId' | 'failure' | 'actions' | 'context' | 'executionStatus'
-> & { status: 'quiet' | 'failed' | 'interrupted' };
+export type {
+  WatcherPanelMemberInput,
+  WatcherPanelMemberOwners,
+  WatcherPanelMemberResult,
+} from './watcher-panel-member-types.js';
 
 const fail = (failure: string, extra: Partial<WatcherPanelMemberResult> = {}): WatcherPanelMemberResult => ({
   ...extra,
@@ -63,16 +35,13 @@ const fail = (failure: string, extra: Partial<WatcherPanelMemberResult> = {}): W
   failure: failure.slice(0, 500),
 });
 
-/** Proposals, desk deliveries and memory writes are counted from successful tool results, not self-report. */
-const ACTION_TOOLS: Record<string, keyof NonNullable<WatcherPanelMemberEntry['actions']>> = {
-  cat_cafe_offer_suggestion: 'proposed',
-  cat_cafe_bring_to_desk: 'broughtToDesk',
-  cat_cafe_remember: 'remembered',
-};
-
-function actionOf(toolName: string | undefined) {
-  const name = toolName ? /cat_cafe_[a-z0-9_]+/u.exec(toolName)?.[0] : undefined;
-  return name ? ACTION_TOOLS[name] : undefined;
+function toContextFacts(context: Awaited<ReturnType<typeof watcherPanelContext>>) {
+  return {
+    mode: context.mode,
+    messageCount: context.messageCount,
+    truncated: context.truncated,
+    ...(context.firstMessageId ? { firstMessageId: context.firstMessageId } : {}),
+  };
 }
 
 export async function runWatcherPanelMember(
@@ -89,6 +58,9 @@ export async function runWatcherPanelMember(
   let session: SessionRecord | undefined;
   let invocationId: string | undefined;
   let outcome: WatcherPanelMemberResult | undefined;
+  let contextInputTokens: number | null = null;
+  let contextInputError: string | undefined;
+  let sealingReset: WatcherSealingReset | undefined;
   try {
     const toolExecutionPolicy = watcherPanelToolPolicy();
     assertToolExecutionPolicySupported(service, toolExecutionPolicy);
@@ -98,15 +70,24 @@ export async function runWatcherPanelMember(
       if (!account) return fail(`watcher_panel_account_unavailable:${input.accountRef}`);
       accountSelection = { accountRef: input.accountRef, authType: account.authType };
     }
+    const chainKey = watcherPanelSessionChainKey(round.userId, catId, round.threadId);
     session = await owners.sessions.getOrCreateActive({
       userId: round.userId,
       catId: catConfig.id,
       threadId: round.threadId,
       sessionPurpose: 'watcher',
-      chainKey: watcherPanelSessionChainKey(round.userId, catId, round.threadId),
+      chainKey,
     });
-    const resume = session.cliSessionId;
-    const context = await watcherPanelContext({
+    const sealing = await prepareWatcherSessionSealing(
+      owners.sessions,
+      session,
+      input.sealing,
+      input.previous?.sessionId === session.id ? input.previous.contextInputTokens : undefined,
+    );
+    session = sealing.session;
+    sealingReset = sealing.reset;
+    let resume = session.cliSessionId;
+    let context = await watcherPanelContext({
       messages: owners.messages,
       userId: round.userId,
       threadId: round.threadId,
@@ -115,13 +96,9 @@ export async function runWatcherPanelMember(
         ? { since: { at: input.previous.cutoffAt, settledReplyIds: input.previous.settledReplyIds } }
         : {}),
       signal: input.signal,
+      onOriginals: input.onContext,
     });
-    const contextFacts = {
-      mode: context.mode,
-      messageCount: context.messageCount,
-      truncated: context.truncated,
-      ...(context.firstMessageId ? { firstMessageId: context.firstMessageId } : {}),
-    };
+    let contextFacts = toContextFacts(context);
     const sourceAuth = await owners.registry.peekRecord(source.invocationId);
     // The read guard recognises observer reads by this exact parent, so a member's thread reads never
     // advance its own working delivery cursor or consume queued bodies addressed to it as a worker.
@@ -174,24 +151,22 @@ export async function runWatcherPanelMember(
       service,
     );
     const frozenL0Input = captureInvocationL0Input({ catId, catConfig, userId: round.userId });
-    const prompt = watcherPanelPrompt({
-      threadId: round.threadId,
-      ...(input.threadTitle ? { threadTitle: input.threadTitle } : {}),
-      workerCatId: round.workerCatId,
-      cutoffMessageId: input.cutoff.id,
-      cutoffAt: round.cutoffAt,
-      context,
-      ...(round.quiet ? { quiet: round.quiet } : {}),
-      guidance: input.guidance,
-    });
-    await owners.executions.markProviderStarted(invocationId, Date.now());
-    const actions = { proposed: 0, broughtToDesk: 0, remembered: 0 };
-    const pending = new Map<string, keyof typeof actions>();
-    for await (const message of service.invoke(prompt, {
+    const buildPrompt = (ctx: typeof context) =>
+      watcherPanelPrompt({
+        threadId: round.threadId,
+        ...(input.threadTitle ? { threadTitle: input.threadTitle } : {}),
+        workerCatId: round.workerCatId,
+        cutoffMessageId: input.cutoff.id,
+        cutoffAt: round.cutoffAt,
+        context: ctx,
+        ...(round.quiet ? { quiet: round.quiet } : {}),
+        guidance: input.guidance,
+      });
+    input.signal.throwIfAborted();
+    const actions: WatcherActionCounts = { proposed: 0, broughtToDesk: 0, remembered: 0 };
+    const pending = new Map<string, keyof WatcherActionCounts>();
+    const baseOptions = {
       invocationId,
-      hostSessionId: session.id,
-      ...(resume ? { sessionId: resume } : {}),
-      ...(resume && session.nativeSessionBinding ? { nativeSessionBinding: session.nativeSessionBinding } : {}),
       workingDirectory: workspace.workingDirectory,
       callbackEnv,
       frozenL0Input,
@@ -201,7 +176,11 @@ export async function runWatcherPanelMember(
       ...(binding.resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
       ...(binding.resolvedAccount?.agy ? { agyAccount: binding.resolvedAccount.agy } : {}),
       toolExecutionPolicy,
-      codexLaunchPolicy: { ...captureCodexLaunchPolicy(), sandboxMode: 'read-only', approvalPolicy: 'never' },
+      codexLaunchPolicy: {
+        ...captureCodexLaunchPolicy(),
+        sandboxMode: 'read-only' as const,
+        approvalPolicy: 'never' as const,
+      },
       ...(binding.codexAccountLaunch ? { codexAccountLaunch: binding.codexAccountLaunch } : {}),
       ...(binding.executionAccount ? { executionAccount: binding.executionAccount } : {}),
       signal: input.signal,
@@ -212,45 +191,99 @@ export async function runWatcherPanelMember(
         userId: round.userId,
         catId: catConfig.id,
       },
-    })) {
-      if (message.type === 'session_init' && message.sessionId && message.sessionId !== session.cliSessionId) {
-        const bound = await owners.sessions.bindCliSessionIdIfUnbound(session.id, message.sessionId);
-        if (!bound || bound.cliSessionId !== message.sessionId)
-          throw new Error('watcher_panel_native_session_replaced');
-        session = bound;
-      }
-      if (message.type === 'session_init' && message.nativeSessionBinding)
-        session =
-          (await owners.sessions.update(session.id, { nativeSessionBinding: message.nativeSessionBinding })) ?? session;
-      await owners.transcript.appendDurableEvent(
-        {
-          sessionId: session.id,
+    };
+    const syncSession = (updated: SessionRecord) => {
+      session = updated;
+    };
+    const observeInput = (tokens: number | null, error?: string) => {
+      contextInputTokens = tokens;
+      contextInputError = error;
+    };
+    const firstSession = session;
+    const firstOperation = async () => {
+      input.signal.throwIfAborted();
+      if (!(await owners.executions.markProviderStarted(auth.invocationId, Date.now())))
+        throw new Error('watcher_panel_provider_not_admitted');
+      return {
+        run: consumeWatcherPanelMemberAttempt({
+          service,
+          sessions: owners.sessions,
+          executions: owners.executions,
+          transcript: owners.transcript,
+          session: firstSession,
+          resume,
+          prompt: buildPrompt(context),
+          invocationId: auth.invocationId,
           threadId: round.threadId,
-          catId: session.catId,
-          cliSessionId: session.cliSessionId,
-          seq: session.seq,
-        },
-        message as unknown as Record<string, unknown>,
-        invocationId,
-      );
-      if (message.type === 'error')
-        throw new Error(message.error ?? message.content ?? 'watcher_panel_provider_failed');
-      const action = message.type === 'tool_use' ? actionOf(message.toolName) : undefined;
-      if (action && message.toolUseId) pending.set(message.toolUseId, action);
-      if (message.type === 'tool_result' && message.toolUseId && message.toolResultStatus === 'ok') {
-        const done = pending.get(message.toolUseId);
-        if (done) actions[done]++;
-        pending.delete(message.toolUseId);
+          baseOptions,
+          actions,
+          pending,
+          onSessionUpdated: syncSession,
+          onContextInput: observeInput,
+        }),
+      };
+    };
+    const firstAttempt = await (await (input.launch ? input.launch(firstOperation) : firstOperation())).run;
+    session = firstAttempt.session;
+    if (firstAttempt.status === 'seal_and_retry') {
+      await owners.sessions.update(session.id, { status: 'sealed' });
+      session = await owners.sessions.getOrCreateActive({
+        userId: round.userId,
+        catId: catConfig.id,
+        threadId: round.threadId,
+        sessionPurpose: 'watcher',
+        chainKey,
+      });
+      resume = undefined;
+      if (context.mode !== 'cold') {
+        context = await watcherPanelContext({
+          messages: owners.messages,
+          userId: round.userId,
+          threadId: round.threadId,
+          cutoffAt: round.cutoffAt,
+          signal: input.signal,
+          onOriginals: input.onContext,
+        });
+        contextFacts = toContextFacts(context);
       }
+      input.signal.throwIfAborted();
+      const retrySession = session;
+      const retryOperation = async () => {
+        input.signal.throwIfAborted();
+        return {
+          run: consumeWatcherPanelMemberAttempt({
+            service,
+            sessions: owners.sessions,
+            executions: owners.executions,
+            transcript: owners.transcript,
+            session: retrySession,
+            resume: undefined,
+            prompt: buildPrompt(context),
+            invocationId: auth.invocationId,
+            threadId: round.threadId,
+            baseOptions,
+            actions,
+            pending,
+            onSessionUpdated: syncSession,
+            onContextInput: observeInput,
+          }),
+        };
+      };
+      const retried = await (await (input.launch ? input.launch(retryOperation) : retryOperation())).run;
+      session = retried.session;
     }
     outcome = input.signal.aborted
       ? { status: 'interrupted', failure: 'watcher_panel_aborted', actions, context: contextFacts }
       : { status: 'quiet', actions, context: contextFacts };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // A vanished native history cannot be resumed; the next round starts this member fresh.
-    if (session?.cliSessionId && classifyResumeFailure(message) === 'missing_session')
-      await Promise.resolve(owners.sessions.update(session.id, { status: 'sealed' })).catch(() => undefined);
+    const persisted = session
+      ? ((await Promise.resolve(owners.sessions.get(session.id)).catch(() => null)) ?? session)
+      : undefined;
+    if (persisted) session = persisted;
+    // A vanished or incompatible native history cannot be resumed; seal it so subsequent rounds start fresh.
+    if (persisted?.cliSessionId && shouldSealWatcherResumeFailure(error, message))
+      await Promise.resolve(owners.sessions.update(persisted.id, { status: 'sealed' })).catch(() => undefined);
     outcome = input.signal.aborted ? { status: 'interrupted', failure: message.slice(0, 500) } : fail(message);
   } finally {
     if (invocationId) {
@@ -268,6 +301,9 @@ export async function runWatcherPanelMember(
     ...(outcome ?? fail('watcher_panel_missing_outcome')),
     ...(invocationId ? { invocationId } : {}),
     ...(session ? { sessionId: session.id } : {}),
+    ...(sealingReset ? { sealingReset } : {}),
+    contextInputTokens,
+    ...(contextInputError ? { contextInputError } : {}),
   };
 }
 
@@ -278,12 +314,13 @@ export async function settleWatcherPanelExecution(
   status: WatcherPanelMemberResult['status'] | undefined,
 ): Promise<TurnExecutionRecord | undefined> {
   const now = Date.now();
-  await Promise.resolve(executions.recordProviderTeardown(invocationId, now)).catch(() => undefined);
+  const started = (await executions.get(invocationId))?.providerStartedAt !== undefined;
+  if (started) await Promise.resolve(executions.recordProviderTeardown(invocationId, now)).catch(() => undefined);
   const terminal = await executions.transitionTerminal(invocationId, {
     status: status === 'quiet' ? 'succeeded' : status === 'interrupted' ? 'canceled' : 'failed',
     endedAt: now,
     terminalReason: `watcher_panel_${status ?? 'failed'}`,
-    providerTeardownAt: now,
+    ...(started ? { providerTeardownAt: now } : {}),
   });
   if (terminal.record)
     await executions.markResponseSettled(

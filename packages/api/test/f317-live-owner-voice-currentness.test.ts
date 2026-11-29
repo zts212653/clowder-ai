@@ -24,6 +24,7 @@ async function fixture(store = new TimelineMessageStore()) {
     binding: { userId: 'owner', threadId: 'home', catId: createCatId('codex61-sol'), callId: 'call' },
     householdToolsEnabled: false,
     messageStore: {
+      recordCompanionDeliveryAcceptance: (...args) => store.recordCompanionDeliveryAcceptance(...args),
       appendIdempotent: async (message) => {
         await beforePersist();
         return store.appendIdempotent(message);

@@ -2,11 +2,21 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '@/utils/api-client';
 
+function continuationUrl(path: string, cursor: string, tailLimit?: number): string {
+  if (tailLimit === undefined) return `${path}&cursor=${encodeURIComponent(cursor)}`;
+  const [pathname, rawQuery = ''] = path.split('?');
+  const params = new URLSearchParams(rawQuery);
+  params.set('limit', String(tailLimit));
+  params.set('cursor', cursor);
+  return `${pathname}?${params.toString()}`;
+}
+
 /** A continuation belongs to the exact first-page read, including a same-path refresh. */
 export function useMemoryPageTail<T extends { nextCursor?: string }>(
   path: string,
   base: T | null,
   merge: (previous: T | null, next: T) => T,
+  tailLimit?: number,
 ) {
   const generation = useMemo(() => ({ path, base }), [path, base]);
   const active = useRef<typeof generation | null>(null);
@@ -26,7 +36,7 @@ export function useMemoryPageTail<T extends { nextCursor?: string }>(
     setState({ generation, data: visible.data, loading: true, error: false });
     try {
       // The same cursor can survive a refresh; do not join its pre-refresh GET.
-      const response = await apiFetch(`${path}&cursor=${encodeURIComponent(cursor)}`, undefined, {
+      const response = await apiFetch(continuationUrl(path, cursor, tailLimit), undefined, {
         afterCurrentGet: true,
       });
       if (!response.ok) throw new Error('Page unavailable');

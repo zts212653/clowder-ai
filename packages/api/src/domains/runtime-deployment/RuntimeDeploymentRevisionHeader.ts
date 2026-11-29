@@ -2,7 +2,7 @@ import { DEPLOYMENT_REVISION_HEADER, DEPLOYMENT_REVISION_UNKNOWN } from '@cat-ca
 import type { FastifyInstance } from 'fastify';
 
 /** Response headers a cross-origin Hub page must be able to read. */
-export const API_CORS_EXPOSED_HEADERS: readonly string[] = ['x-clowder-save-id', DEPLOYMENT_REVISION_HEADER];
+export const API_CORS_EXPOSED_HEADERS: readonly string[] = ['x-clowder-save-id', DEPLOYMENT_REVISION_HEADER, 'etag'];
 
 /**
  * F294: publish the revision /api/health reports on every response Fastify sends (raw or hijacked

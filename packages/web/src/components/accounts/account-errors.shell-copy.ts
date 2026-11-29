@@ -3,6 +3,9 @@ import { defineShellCopy } from '../shell/shell-copy';
 // Exact messages owned by the account journey; unknown diagnostics remain intact.
 export const accountErrorsCopy = defineShellCopy({
   zh: {
+    claude_model_requires_gateway_account: '这个模型需要第三方网关账号，不能使用官方 Claude 账号。',
+    claude_gateway_kept_separate: '第三方网关成员保留原账号，不随官方订阅批量切换。',
+    claude_binding_source_unreadable: '原登录来源读不到，保留成员账号，请先核对来源。',
     claude_token_settings_unreadable: 'Claude 设置读不到，请核对后重试。',
     claude_token_settings_conflict: 'Claude 设置中另有 token，无法确认本次所选号；请先核对设置中的认证配置。',
     claude_token_missing_or_expired: 'Token 缺失或已过期，请在此账号更新 token。',
@@ -95,8 +98,18 @@ export const accountErrorsCopy = defineShellCopy({
     'Invalid binding request': '换绑请求无效',
     'Binding preview required': '请先重新预览换号影响',
     'Login attempt required': '请重新开始登录',
+    'AGY personal OAuth account required':
+      '无法切换：AGY 成员只能用 Google 个人登录（本机默认登录或 AGY 文件账号），这个账号不行。',
+    'AGY Native member required': '无法切换：这个入口只给本机 AGY 成员换号。',
+    'AGY 账号未登录或登录文件读不到，请先完成官方登录':
+      '无法切换：这个 AGY 账号还没登录，或登录文件读不到。在这一行「…」→「编辑」里复制登录命令，到终端登录后再切换。',
   },
   en: {
+    claude_model_requires_gateway_account:
+      'This model requires a third-party gateway account and cannot use an official Claude account.',
+    claude_gateway_kept_separate: 'This gateway member keeps its account when switching official subscriptions.',
+    claude_binding_source_unreadable:
+      'The current login source is unreadable. The member keeps its account; check its source first.',
     claude_token_settings_unreadable: 'Claude settings could not be read. Check them and retry.',
     claude_token_settings_conflict:
       'Claude settings contain another token. Check that authentication setting before using this account.',
@@ -200,5 +213,10 @@ export const accountErrorsCopy = defineShellCopy({
     'Invalid binding request': 'Invalid binding request',
     'Binding preview required': 'Preview the account switch first.',
     'Login attempt required': 'Start the login again.',
+    'AGY personal OAuth account required':
+      "Can't switch: AGY members can only use a personal Google login (the local default login or an AGY file account).",
+    'AGY Native member required': "Can't switch: this switch is only for local AGY members.",
+    'AGY 账号未登录或登录文件读不到，请先完成官方登录':
+      "Can't switch: this AGY account isn't signed in, or its login file can't be read. Open “…” → “Edit” on its row, run the sign-in command in a terminal, then switch.",
   },
 });

@@ -45,27 +45,55 @@ export interface PendingSidebarCommand<F extends SidebarCommandField = SidebarCo
   readonly threadId: string;
   readonly field: F;
   readonly value: SidebarCommandValueMap[F];
+  readonly confirmed?: boolean;
+}
+
+export interface SidebarTabCounts {
+  readonly pinned: number;
+  readonly recent: number;
+  readonly project: number;
+  readonly system: number;
+  readonly favorites: number;
+}
+
+export interface SidebarSnapshotMeta {
+  readonly totalCount: number;
+  readonly returnedCount: number;
+  readonly hasMore: boolean;
+  readonly nextOffset: number;
+  readonly tabCounts: SidebarTabCounts;
+  readonly uncategorizedCount: number;
+  readonly projectPaths: readonly string[];
 }
 
 export interface SidebarProjectionState {
   rows: readonly SidebarSnapshotRow[];
+  sidebarMeta: SidebarSnapshotMeta | null;
   appliedGeneration: number;
   hasCanonicalSnapshot: boolean;
   pendingThreadCommands: Readonly<Record<string, PendingSidebarCommand>>;
   refreshing: boolean;
+  loadingMore: boolean;
   applySidebarSnapshot: (
     snapshot: readonly SidebarSnapshotRow[],
     requestGeneration: number,
-    options?: { source?: 'server' | 'cache' },
+    options?: {
+      source?: 'server' | 'cache';
+      mode?: 'replace' | 'append';
+      meta?: SidebarSnapshotMeta | null;
+    },
   ) => boolean;
   beginSidebarCommand: <F extends SidebarCommandField>(
     threadId: string,
     field: F,
     value: SidebarCommandValueMap[F],
+    confirmed?: boolean,
   ) => string;
+  confirmSidebarCommand: (commandId: string) => void;
   failSidebarCommand: (commandId: string) => void;
   clearSidebarCommand: (threadId: string, field: SidebarCommandField) => void;
   setRefreshing: (refreshing: boolean) => void;
+  setLoadingMore: (loadingMore: boolean) => void;
 }
 
 let commandSequence = 0;
@@ -125,27 +153,66 @@ function retireObservedCommands(
   return changed ? next : pending;
 }
 
+function mergeAppendedSnapshotRows(
+  existing: readonly SidebarSnapshotRow[],
+  incoming: readonly SidebarSnapshotRow[],
+): SidebarSnapshotRow[] {
+  const indexById = new Map<string, number>();
+  const merged = existing.map((row, index) => {
+    indexById.set(row.id, index);
+    return row;
+  });
+  for (const row of incoming) {
+    const copied = copySnapshotRow(row);
+    const existingIndex = indexById.get(copied.id);
+    if (existingIndex !== undefined) {
+      merged[existingIndex] = copied;
+    } else {
+      indexById.set(copied.id, merged.length);
+      merged.push(copied);
+    }
+  }
+  return merged;
+}
+
 export const useSidebarProjectionStore = create<SidebarProjectionState>((set, get) => ({
   rows: [],
+  sidebarMeta: null,
   appliedGeneration: 0,
   hasCanonicalSnapshot: false,
   pendingThreadCommands: {},
   refreshing: false,
+  loadingMore: false,
 
   applySidebarSnapshot: (snapshot, requestGeneration, options = {}) => {
     const applyStartedAt = performance.now();
     const source = options.source ?? 'server';
+    const mode = options.mode ?? 'replace';
     const state = get();
     if (source === 'cache') {
       if (state.hasCanonicalSnapshot) return false;
+    } else if (mode === 'append') {
+      if (requestGeneration < state.appliedGeneration) return false;
     } else if (requestGeneration <= state.appliedGeneration) {
       return false;
     }
 
-    const rows = snapshot.map(copySnapshotRow);
+    const rows = mode === 'append' ? mergeAppendedSnapshotRows(state.rows, snapshot) : snapshot.map(copySnapshotRow);
+    const nextMeta =
+      options.meta !== undefined
+        ? options.meta
+        : mode === 'append'
+          ? state.sidebarMeta
+          : source === 'server'
+            ? null
+            : state.sidebarMeta;
+
     set({
       rows,
-      ...(source === 'server' ? { appliedGeneration: requestGeneration, hasCanonicalSnapshot: true } : undefined),
+      sidebarMeta: nextMeta,
+      ...(source === 'server'
+        ? { appliedGeneration: Math.max(state.appliedGeneration, requestGeneration), hasCanonicalSnapshot: true }
+        : undefined),
       pendingThreadCommands:
         source === 'server' ? retireObservedCommands(rows, state.pendingThreadCommands) : state.pendingThreadCommands,
     });
@@ -157,17 +224,26 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
     return true;
   },
 
-  beginSidebarCommand: (threadId, field, value) => {
+  beginSidebarCommand: (threadId, field, value, confirmed) => {
     commandSequence += 1;
     const id = `sidebar-command-${commandSequence}`;
     const key = commandKey(threadId, field);
     set((state) => ({
       pendingThreadCommands: {
         ...state.pendingThreadCommands,
-        [key]: { id, threadId, field, value } as PendingSidebarCommand,
+        [key]: { id, threadId, field, value, ...(confirmed ? { confirmed } : {}) } as PendingSidebarCommand,
       },
     }));
     return id;
+  },
+
+  confirmSidebarCommand: (commandId) => {
+    set((state) => {
+      const match = Object.entries(state.pendingThreadCommands).find(([, command]) => command.id === commandId);
+      if (!match) return state;
+      const [key, command] = match;
+      return { pendingThreadCommands: { ...state.pendingThreadCommands, [key]: { ...command, confirmed: true } } };
+    });
   },
 
   failSidebarCommand: (commandId) => {
@@ -192,6 +268,7 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
   },
 
   setRefreshing: (refreshing) => set({ refreshing }),
+  setLoadingMore: (loadingMore) => set({ loadingMore }),
 }));
 
 export function projectSidebarRows(
@@ -257,6 +334,29 @@ function strings(value: unknown): string[] {
 function parseActiveSince(status: SidebarPresenceStatus, value: unknown): { activeSince: number } | undefined {
   if (status !== 'working' || typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
   return { activeSince: value };
+}
+
+export function parseSidebarSnapshotMeta(value: unknown): SidebarSnapshotMeta | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  const rawCounts =
+    raw.tabCounts && typeof raw.tabCounts === 'object' ? (raw.tabCounts as Record<string, unknown>) : null;
+  if (!rawCounts) return null;
+  return {
+    totalCount: Math.max(0, Math.floor(finiteNumber(raw.totalCount))),
+    returnedCount: Math.max(0, Math.floor(finiteNumber(raw.returnedCount))),
+    hasMore: raw.hasMore === true,
+    nextOffset: Math.max(0, Math.floor(finiteNumber(raw.nextOffset))),
+    tabCounts: {
+      pinned: Math.max(0, Math.floor(finiteNumber(rawCounts.pinned))),
+      recent: Math.max(0, Math.floor(finiteNumber(rawCounts.recent))),
+      project: Math.max(0, Math.floor(finiteNumber(rawCounts.project))),
+      system: Math.max(0, Math.floor(finiteNumber(rawCounts.system))),
+      favorites: Math.max(0, Math.floor(finiteNumber(rawCounts.favorites))),
+    },
+    uncategorizedCount: Math.max(0, Math.floor(finiteNumber(raw.uncategorizedCount))),
+    projectPaths: strings(raw.projectPaths),
+  };
 }
 
 /** Strip the wider Thread response down to the C0-C10 boundary before storage. */

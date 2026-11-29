@@ -4,11 +4,12 @@ import {
   type ConnectorSource,
   decideHoldCancelEntry,
   isStaticConnectorId,
+  type RichBlock,
   readHoldCardCancelability,
   readWorktreeNotice,
 } from '@cat-cafe/shared';
 import type { ReactNode } from 'react';
-import type { CatData } from '@/hooks/useCatData';
+import { type CatData, useCatData } from '@/hooks/useCatData';
 import { useCoCreatorConfig } from '@/hooks/useCoCreatorConfig';
 import { connectorThemeToken } from '@/lib/connector-theme-token';
 import { resolveMessageSender } from '@/lib/resolve-sender';
@@ -24,15 +25,20 @@ import { MessageActionSlot } from './MessageActionSlot';
 import { MessageBubble } from './MessageBubble';
 import { MessageNameplate } from './MessageNameplate';
 import { ManagedJobCard } from './managed-job/ManagedJobCard';
+import { watcherAuthorLabel } from './memory/page/MemoryAuthorBadge';
 import { ReplyPill } from './ReplyPill';
 import { frustrationHistoryCopy } from './rich/frustration-history.shell-copy';
 import { trustedFrustrationMeta, useFrustrationVisibility } from './rich/frustration-visibility';
 import { RichBlocks } from './rich/RichBlocks';
 import { SenderAvatar } from './SenderAvatar';
 import { useShellCopy } from './shell/shell-copy';
+import { useShellLanguage } from './shell/shell-language';
 import { useShellPresentation } from './shell/shell-presentation';
+import { useWatcherSubmissionAuthor } from './watcher/useWatcherSubmissionAuthor';
 import { WatcherPanelReveal } from './watcher/WatcherPanelReveal';
 import { WorktreeNoticeBody } from './worktrees/WorktreeNoticeBody';
+
+const EMPTY_RICH_BLOCKS: readonly RichBlock[] = [];
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -106,9 +112,13 @@ export function ConnectorBubble({
 }: ConnectorBubbleProps) {
   const coCreator = useCoCreatorConfig();
   const shellPresentation = useShellPresentation();
+  const language = useShellLanguage();
+  const { getCatById: getCatFromStore } = useCatData({ fetch: false });
   const source: ConnectorSource = message.source ?? { connector: '', label: '', icon: '' };
   const t = useShellCopy(frustrationHistoryCopy);
-  const visibility = useFrustrationVisibility(message.extra?.rich?.blocks ?? [], source?.connector);
+  const rawRichBlocks = message.extra?.rich?.blocks ?? EMPTY_RICH_BLOCKS;
+  const visibility = useFrustrationVisibility(rawRichBlocks, source?.connector);
+  const watcherSubmissionCatId = useWatcherSubmissionAuthor(message.from, source, rawRichBlocks);
   const feedbackOnly =
     visibility.length > 0 && visibility.every(({ block }) => trustedFrustrationMeta(block, source?.connector));
   const retiredOnly = feedbackOnly && visibility.every((entry) => entry.visibility === 'retired');
@@ -140,14 +150,25 @@ export function ConnectorBubble({
       ? readWorktreeNotice(source.meta?.worktreeNotice, message.content)
       : null;
   const themeToken = connectorThemeToken(connId);
-  const sender = resolveMessageSender({ from: message.from, source }, () => undefined, coCreator);
+  const baseSender = resolveMessageSender({ from: message.from, source }, () => undefined, coCreator);
+  const watcherCat = watcherSubmissionCatId
+    ? (getCatById(watcherSubmissionCatId) ?? getCatFromStore(watcherSubmissionCatId))
+    : undefined;
+  const watcherCatName = watcherCat?.nickname?.trim() || watcherCat?.displayName || '';
+  const sender = watcherSubmissionCatId
+    ? {
+        ...baseSender,
+        watcherCatId: watcherSubmissionCatId,
+        ...(watcherCat ? { watcherCat } : {}),
+      }
+    : baseSender;
   const externalPerson =
     message.from?.kind === 'external' &&
     Boolean(message.from.sender?.id) &&
     !isStaticConnectorId(message.from.connectorId);
   const platform = source.label || (message.from?.kind === 'external' ? message.from.connectorId : source.connector);
   const senderRole = message.from?.kind === 'plugin' ? 'Plugin' : externalPerson ? `External · ${platform}` : 'Host';
-  const avatarShape = externalPerson ? 'round' : 'rounded-square';
+  const avatarShape = externalPerson || Boolean(watcherSubmissionCatId) ? 'round' : 'rounded-square';
   const nameplateSender = externalPerson
     ? { ...sender, color: 'var(--shell-body)', textColor: 'var(--shell-body)' }
     : sender;
@@ -180,7 +201,11 @@ export function ConnectorBubble({
 
   const avatar = <SenderAvatar sender={sender} presentation="message" />;
 
-  const displayName = withdrawnFeedback ? t.title : sender.label;
+  const displayName = withdrawnFeedback
+    ? t.title
+    : watcherSubmissionCatId && watcherCatName
+      ? watcherAuthorLabel(watcherCatName, language)
+      : sender.label;
   const header =
     shellPresentation === 'v2' ? (
       <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-4 min-w-0" data-message-author-row="">
@@ -270,7 +295,12 @@ export function ConnectorBubble({
         <MarkdownContent referenceThreadId={threadId} content={message.content} />
       )}
       {richBlocks && richBlocks.length > 0 && (
-        <RichBlocks blocks={richBlocks} messageSource={message.source} publication={publication} />
+        <RichBlocks
+          blocks={richBlocks}
+          messageId={message.id}
+          messageSource={message.source}
+          publication={publication}
+        />
       )}
       {source.connector === 'watcher-panel' && typeof source.meta?.roundId === 'string' && (
         <WatcherPanelReveal roundId={source.meta.roundId} getCatById={getCatById} />

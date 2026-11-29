@@ -126,6 +126,7 @@ export function useWorkspaceMediaChat({
           anchor: item.selection,
           ...(marked.gallery ? { label: item.id } : {}),
           active: !!referenced && reference?.selectionId === item.id,
+          ...(referenced && reference?.selectionId === item.id ? { focusRequest: reference.focusRequest } : {}),
         }))
       : undefined;
   const addSelection = (anchor: ArtifactReviewAnchor) => {

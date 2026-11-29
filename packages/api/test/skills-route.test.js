@@ -1205,6 +1205,7 @@ describe('Skills Route', () => {
   it('POST /api/skills/sync-skill rejects unknown skills before mounting', async () => {
     const previousOwner = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = 'you';
+    const mainRoot = await realpath(await mkdtemp(join(tmpdir(), 'skills-route-test-sync-skill-unknown-main-')));
     const rawProjectDir = join(tmpdir(), `skills-route-test-sync-skill-unknown-${Date.now()}`);
     await mkdir(rawProjectDir, { recursive: true });
     const projectDir = await realpath(rawProjectDir);
@@ -1213,7 +1214,7 @@ describe('Skills Route', () => {
     await assert.rejects(() => lstat(join(sourceSkillsDir, unknownSkillName)), /ENOENT/);
     await writeCapabilitiesConfig(projectDir, { version: 2, capabilities: [] });
 
-    const app = await buildSessionSkillsApp();
+    const app = await buildSessionSkillsApp({ mainProjectRoot: mainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -1239,6 +1240,7 @@ describe('Skills Route', () => {
       );
     } finally {
       await app.close();
+      await rm(mainRoot, { recursive: true, force: true });
       await rm(projectDir, { recursive: true, force: true });
       if (previousOwner === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
       else process.env.DEFAULT_OWNER_USER_ID = previousOwner;

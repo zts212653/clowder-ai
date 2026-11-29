@@ -16,7 +16,7 @@ import { RedisThreadStore } from '../../dist/domains/cats/services/stores/redis/
 import { RedisTurnExecutionStore } from '../../dist/domains/cats/services/stores/redis/RedisTurnExecutionStore.js';
 import { callbacksRoutes } from '../../dist/routes/callbacks.js';
 import { taskHandoffDispatchAuthority } from '../../dist/routes/task-handoff-dispatch-authority.js';
-export async function taskNativeCallbackFixture(t, redis, existing) {
+export async function taskNativeCallbackFixture(t, redis, existing, { evidenceStore } = {}) {
   const tasks = redis ? new RedisTaskStore(redis) : new TaskStore();
   const messages = redis ? new RedisMessageStore(redis) : new MessageStore();
   const threads = redis ? new RedisThreadStore(redis) : new ThreadStore();
@@ -77,6 +77,7 @@ export async function taskNativeCallbackFixture(t, redis, existing) {
     },
     queueProcessor: { async tryAutoExecute() {} },
     ordinaryTaskHandoffs: handoffs,
+    ...(evidenceStore ? { evidenceStore } : {}),
     actionSuccessorAdmissionService: {
       async admit() {
         leaseCalls++;

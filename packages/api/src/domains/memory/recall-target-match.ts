@@ -3,7 +3,17 @@ import { posix as path } from 'node:path';
 import type { TargetRef } from './f200-types.js';
 import { parseShellReadPaths } from './parse-shell-read-paths.js';
 
-export function targetMatch(method: string, toolInput: Record<string, unknown>, ref: TargetRef): boolean {
+/** Where the read happened: the thread of the invocation that made the call. */
+export interface TargetMatchContext {
+  currentThreadId?: string;
+}
+
+export function targetMatch(
+  method: string,
+  toolInput: Record<string, unknown>,
+  ref: TargetRef,
+  context: TargetMatchContext = {},
+): boolean {
   switch (method) {
     case 'Read': {
       if (ref.kind !== 'doc' && ref.kind !== 'passage') return false;
@@ -45,9 +55,28 @@ export function targetMatch(method: string, toolInput: Record<string, unknown>, 
       return invId !== '' && invId === ref.invocationId;
     }
     case 'get_thread_context': {
+      if (ref.kind === 'message') {
+        // Only the very message counts: a window around another message may or may not reach the hit,
+        // and a whole-thread read says nothing about it. Under-counting a read beats crediting one.
+        // An omitted threadId means the CURRENT thread (the API looks the message up there and
+        // 404s for another thread's), so resolve it from where the call was made; unknown is no match.
+        const readThread = typeof toolInput.threadId === 'string' ? toolInput.threadId : context.currentThreadId;
+        return toolInput.messageId === ref.messageId && readThread !== undefined && readThread === ref.threadId;
+      }
       if (ref.kind !== 'thread') return false;
       const tid = typeof toolInput.threadId === 'string' ? toolInput.threadId : '';
       return tid !== '' && tid === ref.threadId;
+    }
+    case 'read_memory': {
+      if (ref.kind !== 'message') return false;
+      const target = toolInput.ref;
+      if (target === null || typeof target !== 'object') return false;
+      const read = target as { kind?: unknown; messageId?: unknown; threadId?: unknown };
+      // A message ref is located by its id alone: unlike get_thread_context, an omitted
+      // ref.threadId is not "the current thread" and may open a hit of any thread.
+      return (
+        read.kind === 'message' && read.messageId === ref.messageId && sameThreadOrUnnamed(read.threadId, ref.threadId)
+      );
     }
     case 'command_execution': {
       // F200 HW-4 根因②a: Codex reads docs via shell-wrapped commands
@@ -65,6 +94,11 @@ export function targetMatch(method: string, toolInput: Record<string, unknown>, 
     default:
       return false;
   }
+}
+
+/** A message ref may omit the thread; a named thread must be the hit's own. */
+function sameThreadOrUnnamed(readThreadId: unknown, hitThreadId: string | undefined): boolean {
+  return readThreadId === undefined || hitThreadId === undefined || readThreadId === hitThreadId;
 }
 
 /**

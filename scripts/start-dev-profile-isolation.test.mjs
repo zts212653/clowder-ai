@@ -613,6 +613,54 @@ describe('cross-platform pnpm-start profile propagation (#421)', () => {
     }
   });
 
+  it('runs the F247 recovery monitor as a managed job only from the official runtime', () => {
+    const sandboxDir = createSandbox();
+    writeFileSync(join(sandboxDir, 'scripts', 'f247-cloud-services.mjs'), '', 'utf8');
+    try {
+      const result = runSourceOnly({
+        sandboxDir,
+        commands: [
+          'source scripts/start-dev.sh --source-only',
+          'is_official_runtime_data_owner() { [ "$F247_TEST_OFFICIAL" = "yes" ]; }',
+          'node() { printf "%s\\n" "$2" >> launches; }',
+          'F247_TEST_OFFICIAL=no maybe_start_f247_cloud_services',
+          'printf "WORKTREE=%s\\n" "$(paste -sd, launches)"',
+          'rm launches',
+          'F247_TEST_OFFICIAL=yes maybe_start_f247_cloud_services',
+          'wait',
+          'printf "RUNTIME=%s\\nMANAGED=%s\\n" "$(paste -sd, launches)" "${#MANAGED_PIDS[@]}"',
+        ],
+      });
+
+      assert.equal(result.status, 0, shellFailureDetails(result));
+      assert.match(result.stdout, /WORKTREE=start\n/);
+      assert.match(result.stdout, /RUNTIME=start,watch\nMANAGED=1\n/);
+    } finally {
+      rmSync(sandboxDir, { recursive: true, force: true });
+    }
+  });
+
+  it('exports the persisted edge interface to the F247 boot helper', () => {
+    const sandboxDir = createSandbox();
+    writeFileSync(join(sandboxDir, '.env.local'), 'CAT_CAFE_CLOUDFLARED_EDGE_INTERFACE=en0\n');
+    writeFileSync(join(sandboxDir, 'scripts', 'f247-cloud-services.mjs'), '', 'utf8');
+    try {
+      const result = runSourceOnly({
+        sandboxDir,
+        commands: [
+          'source scripts/start-dev.sh --source-only',
+          'node() { printenv CAT_CAFE_CLOUDFLARED_EDGE_INTERFACE; }',
+          'maybe_start_f247_cloud_services',
+        ],
+      });
+
+      assert.equal(result.status, 0, shellFailureDetails(result));
+      assert.match(result.stdout, /^en0$/m);
+    } finally {
+      rmSync(sandboxDir, { recursive: true, force: true });
+    }
+  });
+
   it('reports live F247 degradation without changing daemon status semantics', () => {
     const sandboxDir = createSandbox();
     writeFileSync(join(sandboxDir, 'scripts', 'f247-cloud-services.mjs'), '', 'utf8');
@@ -681,7 +729,7 @@ describe('cross-platform pnpm-start profile propagation (#421)', () => {
     for (const consumer of [
       'packages/api/src/domains/terminal/tmux-gateway.ts',
       'packages/api/src/utils/cli-spawn.ts',
-      'packages/api/src/infrastructure/managed-runner-environment.ts',
+      'packages/api/src/infrastructure/managed-runner/managed-runner-environment.ts',
     ]) {
       const source = readFileSync(resolve(ROOT, consumer), 'utf8');
       assert.match(

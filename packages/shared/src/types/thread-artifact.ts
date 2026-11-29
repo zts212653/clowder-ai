@@ -6,22 +6,27 @@
  * 前端 ArtifactsPanel + useThreadArtifacts 消费。
  */
 
+import type { ArtifactShelf } from '../artifact-shelf.js';
 /** 产物类型 — 决定前端图标 / 筛选分组 */
 import type { MessageMediaItemSelector } from './media-publication-source.js';
 
 export type ThreadArtifactType = 'image' | 'file' | 'code' | 'pr' | 'audio' | 'video' | 'widget';
 
 export interface ThreadArtifactDTO {
+  /** Source-projected shelf. Absent only for implicit ledger entries in the original full catalogue. */
+  shelf?: ArtifactShelf;
   /** 产物类型（图 / 文件 / 代码 / PR / 语音 / 视频 / 小组件） */
   type: ThreadArtifactType;
   /** 显示名（fileName / caption / filePath / PR 标题） */
   name: string;
   /** MIME projected from the original durable file block; a display name must not overwrite this fact. */
   mime?: string;
-  /** 哪只猫产生的（null = 未知 / 系统） */
+  /** Producer cat; null also covers human publications and human-created Works. Shelf is independent. */
   catId: string | null;
   /** 产生 / 更新时间（毫秒 epoch；排序键，时间倒序） */
   createdAt: number;
+  /** Publication time in the owner timeline. Source revision still uses createdAt. */
+  catalogueTime?: number;
   /** 跳回原消息的锚点 messageId（AC-A4；null = 无源消息，如 ledger 文件） */
   sourceMessageId: string | null;
   /** 资源 URL（图 / 文件 / 语音的 /uploads/ 或外链；diff / 无 url 产物省略） */
@@ -54,7 +59,7 @@ export interface ThreadArtifactsResponse {
   workLineage?: 'resolved' | 'unavailable';
   /** Explicit delivery view; the default remains the original full file/PR/publication catalogue. */
   view?: 'works';
-  /** Count of distinct proven sources; exact historical DTOs remain in artifacts for existing return coordinates. */
+  /** Works view: distinct work families only. Exact historical DTOs and materials remain in artifacts for return coordinates. */
   total?: number;
   complete?: boolean;
 }
@@ -84,6 +89,7 @@ export interface GlobalArtifactsResponse {
   view?: 'works' | 'recent-works';
   /** 时间倒序 */
   artifacts: GlobalArtifactDTO[];
+  /** Works view counts projected works; the default full catalogue counts all its original rows. */
   total: number;
   /** `unavailable` means the owner catalogue could not be read completely; no partial work fields are exposed. */
   workLineage: 'resolved' | 'unavailable';
@@ -98,4 +104,7 @@ export interface GlobalWorksPageResponse extends Omit<GlobalArtifactsResponse, '
   view: 'works';
   pageTotal: number;
   complete: boolean;
+  incompleteSources?: boolean;
+  /** Home snapshot position, including at exhaustion, used to refresh only already-consumed source ranges. */
+  refreshCursor?: string;
 }

@@ -31,6 +31,7 @@ export type MemoryProcessJob =
     }
   | ({ kind: 'project-mentions'; dbPath: string; stagingPath: string } & MentionProjectionInput)
   | { kind: 'schema-initialize'; dbPath: string }
+  | { kind: 'message-han-batch'; dbPath: string }
   | { kind: 'checkpoint'; dbPath: string }
   | { kind: 'taste-recall-read'; dbPath: string }
   | { kind: 'vector-repack'; dbPath: string; generationId?: import('./vector-generation-tables.js').VectorGenerationId }

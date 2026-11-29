@@ -1,5 +1,5 @@
 import { createBrowserUuid } from './browser-uuid';
-import { resolveMessageElements } from './scrollToMessage';
+import { cardInRow, openEnclosingFold, resolveMessageElements } from './scrollToMessage';
 import { kickTeleportResolve, type PendingTeleport, peekPendingTeleport, setPendingTeleport } from './teleport';
 
 const STORAGE_KEY = 'cat-cafe:f310:pending-source-action:v1';
@@ -87,15 +87,18 @@ export function resumeMessageSource(threadId: string): void {
   kickTeleportResolve();
 }
 
-export function sourceMessageElement(root: ParentNode, messageId: string, blockId?: string): HTMLElement | undefined {
+/** `reveal` (a jump) opens the folds that hide the card; a check whether the card still renders passes false. */
+export function sourceMessageElement(
+  root: ParentNode,
+  messageId: string,
+  blockId?: string,
+  reveal = true,
+): HTMLElement | undefined {
   const message = resolveMessageElements([messageId], root)[0];
   if (!blockId) return message;
-  return (
-    message &&
-    [...message.querySelectorAll<HTMLElement>('[data-rich-block-id]')].find(
-      (node) => node.dataset.richBlockId === blockId,
-    )
-  );
+  const block = message && cardInRow(message, blockId);
+  if (block && reveal) openEnclosingFold(block);
+  return block;
 }
 
 /** A successful exact owner receipt may focus the source, never scroll a second time. */

@@ -93,6 +93,8 @@ export class RedisAuthInvocationBackend implements IAuthInvocationBackend {
     }
     if (input.a2aTriggerMessageId) fields.push('a2aTriggerMessageId', input.a2aTriggerMessageId);
     if (input.originTriggerMessageId) fields.push('originTriggerMessageId', input.originTriggerMessageId);
+    if (input.triggerSource)
+      fields.push('triggerSourceKind', input.triggerSource.kind, 'triggerSource', JSON.stringify(input.triggerSource));
     if (input.toolExecutionPolicy) fields.push('toolExecutionPolicy', JSON.stringify(input.toolExecutionPolicy));
     if (input.sharedMcpContext) fields.push('sharedMcpContext', JSON.stringify(input.sharedMcpContext));
 

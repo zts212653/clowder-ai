@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { assertNamedAlphaCollectionInput } from '../../utils/named-alpha-path-policy.js';
 import { extractFrontmatter, extractSupersedes } from './CatCafeScanner.js';
 import type { CollectionManifest } from './collection-types.js';
 import { embedIndexedItems } from './embed-utils.js';
@@ -54,6 +55,7 @@ export class CollectionIndexBuilder {
   }
 
   async rebuild(options?: { force?: boolean }): Promise<CollectionRebuildResult> {
+    this.validateSources();
     const force = options?.force ?? false;
     const results = this.scanner.discover(this.manifest.root);
 
@@ -101,6 +103,8 @@ export class CollectionIndexBuilder {
   }
 
   async incrementalUpdate(changedPaths: string[]): Promise<void> {
+    this.validateSources();
+    for (const path of changedPaths) assertNamedAlphaCollectionInput({ id: this.manifest.id, root: path });
     const now = new Date().toISOString();
     for (const filePath of changedPaths) {
       if (!('parseSingle' in this.scanner && typeof this.scanner.parseSingle === 'function')) continue;
@@ -119,6 +123,10 @@ export class CollectionIndexBuilder {
       await this.store.upsert([item]);
       await this.refreshFrontmatterSupersedesEdges(item.anchor, scanned.rawContent);
     }
+  }
+
+  validateSources(): void {
+    assertNamedAlphaCollectionInput(this.manifest);
   }
 
   private async indexResults(results: ScannedEvidence[], force: boolean) {

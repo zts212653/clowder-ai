@@ -20,6 +20,7 @@ import { AgyNativeResumeMismatchError, AgyNativeStartupError } from './agy-nativ
 import { assertAgyMemberAccount, captureAgyMemberOptions } from './agy-native-member.js';
 import { preflightAgyNativeWorkspace } from './agy-native-policy.js';
 import { AgyNativeProfileBusyError } from './agy-native-profile-turn.js';
+import { asRecord } from './agy-native-stream-validation.js';
 import { assertSafeAgyAccountEnv } from './launch/agy-native-launch-env.js';
 import { prepareAgyNativeLaunchWithProgress } from './launch/agy-native-launch-progress.js';
 import { hostAgyNativeAgentName } from './launch/agy-session-compatibility.js';
@@ -68,6 +69,10 @@ export class AgyNativeAgentService implements AgentService {
     this.l0CompilerFn = config.l0CompilerFn ?? compileL0ViaSubprocess;
     this.spawnCliFn = config.spawnCliFn ?? spawnCli;
     this.rawArchive = config.rawArchive ?? new CliRawArchive();
+  }
+
+  get executionModel(): string {
+    return this.model;
   }
 
   injectsL0Natively(): boolean {
@@ -271,6 +276,12 @@ export class AgyNativeAgentService implements AgentService {
       const cancelled = options?.signal?.aborted === true;
       if (!cancelled && error instanceof AgyNativeStartupError && error.cliDiagnostics) {
         metadata.cliDiagnostics = error.cliDiagnostics;
+      }
+      if (!cancelled && error instanceof AgyNativeResumeMismatchError) {
+        metadata.diagnostics = {
+          ...metadata.diagnostics,
+          agyNative: { ...asRecord(metadata.diagnostics?.agyNative), resumeMismatchPhase: error.phase },
+        };
       }
       yield* failure(
         cancelled

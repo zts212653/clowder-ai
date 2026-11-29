@@ -3,6 +3,7 @@ import { createModuleLogger } from '../../infrastructure/logger.js';
 import type { DynamicTaskOwnerAuthorization } from '../../infrastructure/scheduler/DynamicTaskStore.js';
 import { normalizeOwnerAuthProvenance } from '../cats/services/owner-auth-provenance.js';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
+import { resolveManagedCommandJob } from './managed-command-job-reference.js';
 import {
   type ManagedCommandWakeActionLeaseAdmission,
   resolveManagedCommandWakeActionLeaseAdmission,
@@ -170,6 +171,7 @@ export async function publishManagedCommandWakeMessage(
   const triggerContent = `[定时任务] ${claimed.command.wakeContent}`;
   const idempotencyKey = claimed.command.productionIntentKey ?? `${COMPLETION_MESSAGE_KEY_PREFIX}${claimed.task.id}`;
   const actionLeaseRef = readManagedCommandWakeActionLeaseRef(claimed);
+  const ordinaryTaskScope = resolveManagedCommandJob(claimed.task)?.definition?.ordinaryTaskScope;
   const source = {
     connector: 'hold-ball',
     label: '持球通知',
@@ -183,6 +185,7 @@ export async function publishManagedCommandWakeMessage(
       catId: claimed.catId,
       wakeWhen: true,
       ...(claimed.command.jobId ? { jobId: claimed.command.jobId, managedJobReceipt: 'terminal' } : {}),
+      ...(ordinaryTaskScope ? { ordinaryTaskContinuation: true } : {}),
       ...(actionLeaseRef ? { actionLeaseRef } : {}),
     },
   } as const;

@@ -22,7 +22,13 @@ export function projectMessagePartsForImage(
     text && normalize(text) === normalize(projectMarkdownReadableText(message.content))
       ? message.content
       : text.replace(/[\\`*_{}[\]<>#+.!|~-]/g, '\\$&');
-  const blocks = parts.flatMap((item) => (item.kind === 'rich_block' && item.richBlock ? [item.richBlock] : []));
+  const blocks = parts.flatMap((item) => {
+    const projectedBlock = item.kind === 'rich_block' ? item.richBlock : undefined;
+    if (!projectedBlock) return [];
+    // Forwarding projects HTML widgets to static cards. Export paints the selected original in the widget sandbox.
+    const originalBlock = message.extra?.rich?.blocks.find((block) => block.id === projectedBlock.id);
+    return [originalBlock?.kind === 'html_widget' ? originalBlock : projectedBlock];
+  });
   return {
     ...message,
     content,

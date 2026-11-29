@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { WatcherUsage } from '@cat-cafe/shared';
 import { WATCHER_TURN_RESERVE_TOKENS } from './context/watcher-context-budget.js';
 import { createWatcherRequestAccounting, type WatcherContextEstimate } from './context/watcher-request-accounting.js';
-import { watcherProviderHttp } from './watcher-provider-http.js';
+import { watcherProviderHttp } from './provider/watcher-provider-http.js';
 
 export interface WatcherRequestObservation extends WatcherContextEstimate {
   request: number;

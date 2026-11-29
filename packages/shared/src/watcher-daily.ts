@@ -108,7 +108,10 @@ function finalizeDailyMetrics(row: WatcherDailyRow): void {
     // V2 keeps reported sums; V1 consumers must never read a partial sum as a complete total.
     const unassigned = row.unattributedLegacy.length > 0;
     if ((row.usageSamples > 0 || unassigned) && row.coverage[field] === 0) row.knownTotals[field] = null;
-    row[field] = !unassigned && row.coverage[field] === row.usageSamples ? row.knownTotals[field] : null;
+    const incomplete = row.contributions.some((part) =>
+      part.usages.some((usage) => usage?.partialFields?.some((partial) => partial === field)),
+    );
+    row[field] = !unassigned && !incomplete && row.coverage[field] === row.usageSamples ? row.knownTotals[field] : null;
   }
 }
 
@@ -123,7 +126,7 @@ function addUsage(row: WatcherDailyRow, usage: WatcherUsage | null): void {
         ? Math.max(row.knownTotals[field] ?? 0, value)
         : (row.knownTotals[field] ?? 0) + value;
   }
-  if (usage?.inputTokens !== undefined && usage.cacheReadTokens !== undefined) {
+  if (usage?.inputTokens !== undefined && usage.cacheReadTokens !== undefined && usage.cacheRatioEligible !== false) {
     row.cacheRatio.inputTokens += usage.inputTokens;
     row.cacheRatio.cacheReadTokens += usage.cacheReadTokens;
     row.cacheRatio.samples++;

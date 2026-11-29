@@ -187,6 +187,18 @@ describe('PR-3a lifecycle snapshot payload', () => {
     assert.equal(sent[0].data.commit, 'applied');
     assert.equal('commit' in sent[1].data, false);
   });
+
+  test('carries visibility on whisper lifecycle snapshots so clients suppress owner mention alerts', () => {
+    const sent = [];
+    const emitter = { emitToUser: (userId, event, data) => sent.push({ userId, event, data }) };
+
+    emitLifecycleMessageUpdated(emitter, 'owner', { ...message, visibility: 'whisper', mentionsUser: true }, 'applied');
+    emitLifecycleMessageUpdated(emitter, 'owner', { ...message, mentionsUser: true }, 'applied');
+
+    assert.equal(sent[0].data.message.visibility, 'whisper');
+    assert.equal(sent[0].data.message.mentionsUser, true);
+    assert.equal('visibility' in sent[1].data.message, false);
+  });
 });
 
 describe('PR-3a owner-room hint for a stored standalone message', () => {

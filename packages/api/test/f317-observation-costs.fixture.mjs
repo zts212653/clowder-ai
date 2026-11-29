@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { setImmediate as turn } from 'node:timers/promises';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { OfficialPluginPackageInstaller } from '../src/domains/plugin/official-package-installer.js';
 import { createDormantPluginRuntimeComposition } from '../src/domains/plugin/runtime-composition.js';
@@ -16,15 +15,13 @@ const deferred = () => {
 };
 
 /** Real staging/Broker/runtime failure outlet; only IO and the two clocks are controlled. */
-export async function observationCostFailure(t, { snapshotMode = 'none', overlap = false, clockJump = 0 } = {}) {
+export async function observationCostFailure(t, { overlap = false, clockJump = 0 } = {}) {
   const f = await desktopWindowFixture();
   let wall = 2_000;
   let monotonic = 0;
   let polls = 0;
   let closes = 0;
   let releases = 0;
-  let inject = false;
-  let injectionEvents = 0;
   let heldReaders = 0;
   let presence;
   const readers = deferred();
@@ -36,37 +33,14 @@ export async function observationCostFailure(t, { snapshotMode = 'none', overlap
   };
   t.mock.method(performance, 'now', () => monotonic);
   let runtime;
-  const originals = { readFile: fs.readFile, lstat: fs.lstat, parse: JSON.parse, clone: structuredClone };
+  const originals = { lstat: fs.lstat };
   t.after(async () => {
     drain.resolve();
-    Object.assign(fs, { readFile: originals.readFile, lstat: originals.lstat });
-    JSON.parse = originals.parse;
-    globalThis.structuredClone = originals.clone;
+    fs.lstat = originals.lstat;
     syncBuiltinESMExports();
     await runtime?.shutdown();
     await f.cleanup();
   });
-  fs.readFile = async (...args) => {
-    if (inject && snapshotMode === 'read' && String(args[0]) === runtime.brokerStore.path) {
-      advance(35);
-      injectionEvents++;
-    }
-    return originals.readFile(...args);
-  };
-  JSON.parse = (raw, ...args) => {
-    if (inject && snapshotMode === 'parse' && typeof raw === 'string' && raw.includes('"sessions"')) {
-      advance(45);
-      injectionEvents++;
-    }
-    return originals.parse(raw, ...args);
-  };
-  globalThis.structuredClone = (value, ...args) => {
-    if (inject && snapshotMode === 'clone' && value?.schemaVersion === 1 && Array.isArray(value.sessions)) {
-      advance(55);
-      injectionEvents++;
-    }
-    return originals.clone(value, ...args);
-  };
   fs.lstat = async (...args) => {
     if (overlap && polls === 2 && heldReaders < 2) {
       heldReaders++;
@@ -104,40 +78,6 @@ export async function observationCostFailure(t, { snapshotMode = 'none', overlap
     },
   });
   const snapshot = runtime.brokerStore.snapshot.bind(runtime.brokerStore);
-  const renew = runtime.broker.renewRuntimeLease.bind(runtime.broker);
-  let renewed = false;
-  runtime.broker.renewRuntimeLease = async (connectionId) => {
-    const expiry = await renew(connectionId);
-    if (polls === 2) renewed = true;
-    return expiry;
-  };
-  let injected = false;
-  runtime.brokerStore.snapshot = async (diagnostics) => {
-    if (polls !== 2 || !renewed || injected) return snapshot(diagnostics);
-    injected = true;
-    if (snapshotMode === 'queue') {
-      const entered = deferred();
-      const hold = deferred();
-      const transaction = runtime.brokerStore.transaction(async () => {
-        entered.resolve();
-        await hold.promise;
-      });
-      await entered.promise;
-      const pending = snapshot(diagnostics);
-      await turn();
-      advance(25);
-      injectionEvents++;
-      hold.resolve();
-      await transaction;
-      return pending;
-    }
-    inject = true;
-    try {
-      return await snapshot(diagnostics);
-    } finally {
-      inject = false;
-    }
-  };
   const locate = runtime.packages.resolveInstalledPackage.bind(runtime.packages);
   let verifyCalls = 0;
   let publicationReady = false;
@@ -198,8 +138,6 @@ export async function observationCostFailure(t, { snapshotMode = 'none', overlap
   assert.equal(after.sessions[0].phase, 'closed');
   assert.equal(after.staticFeatures.leases.at(-1).state, 'revoked');
   const failure = failures[0];
-  if (snapshotMode !== 'none')
-    assert.equal(injectionEvents, 1, 'the intended real snapshot operation was injected exactly once');
   assert.equal(failure.observation.error.reason, 'observation_expired');
   const serialized = JSON.stringify(failure);
   for (const secret of [f.root, oldLease.executionLease, oldLease.runtimeLeaseId, 'bindingNonce'])

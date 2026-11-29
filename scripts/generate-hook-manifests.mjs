@@ -58,7 +58,7 @@ const TIER1_HOOKS = [
     safetyTier: 'readonly',
     transparencyTier: 'visible-by-default',
     governanceTier: 'immutable',
-    inputs: [],
+    inputs: ['coCreatorFirstMention'],
     userExplanation: '规定猫每轮对话结束时必须决定球传给谁',
   },
   {

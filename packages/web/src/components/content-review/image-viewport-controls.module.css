@@ -1,0 +1,44 @@
+.viewport {
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+.controls {
+  position: absolute;
+  z-index: 7;
+  bottom: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 2px;
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--cafe-border-subtle);
+  border-radius: 8px;
+  background: var(--cafe-surface);
+  color: var(--cafe-text);
+  --chat-background-role: cafe;
+  font-size: var(--console-font-xs);
+  white-space: nowrap;
+}
+.controls button {
+  min-height: 26px;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.controls button:hover,
+.controls button[aria-pressed="true"] {
+  background: var(--cafe-surface-sunken);
+}
+.controls output {
+  min-width: 38px;
+  padding: 0 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  .step {
+    display: none;
+  }
+}

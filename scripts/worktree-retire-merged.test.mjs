@@ -11,6 +11,7 @@ import { retireMergedWorktree } from './worktree-retire-merged.mjs';
 
 const sourceRef = 'pr:fixture/repo#42';
 function setup(f) {
+  git(f.repo, 'config', 'remote.origin.url', 'https://github.com/fixture/repo.git');
   const bin = join(f.root, 'bin');
   mkdirSync(bin);
   const gh = join(bin, 'gh');
@@ -267,7 +268,7 @@ for (const [baseRef, rewritten] of [
       if (baseRef !== 'main') git(f.repo, 'checkout', '-qb', baseRef);
       const remote = join(f.root, 'origin.git');
       git(f.root, 'clone', '--bare', '-q', f.repo, remote);
-      git(f.repo, 'remote', 'add', 'origin', remote);
+      git(f.repo, 'config', `url.${remote}.insteadOf`, 'https://github.com/fixture/repo.git');
       let cached = base;
       if (rewritten) {
         writeFileSync(join(f.repo, 'old-base.txt'), 'superseded base');
@@ -310,6 +311,7 @@ test('a public checkout family keeps its own resident runtime and default Alpha'
   try {
     const repo = join(f.root, 'clowder-ai');
     git(f.root, 'clone', '-q', f.repo, repo);
+    git(repo, 'config', 'remote.origin.url', 'https://github.com/fixture/repo.git');
     git(repo, 'config', 'extensions.worktreeConfig', 'true');
     for (const name of ['clowder-ai-runtime', 'clowder-ai-alpha']) {
       const path = join(f.root, name);

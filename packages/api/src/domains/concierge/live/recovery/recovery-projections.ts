@@ -1,4 +1,5 @@
 import type { SettledApprovalHubItem, TaskItem } from '@cat-cafe/shared';
+import { maskWatcherApprovalForNonOwner } from '../../../approval-hub/watcher-profile-card-redaction.js';
 import { canViewMessage, isTimelinePublished } from '../../../cats/services/stores/visibility.js';
 import type { LiveInboxScope } from '../inbox/live-inbox-contract.js';
 import { type LiveRecoveryOptions, recoveryExcerpt } from './live-recovery-contract.js';
@@ -76,16 +77,17 @@ export class RecoveryProjections {
     if (!(await this.visibleMessage(approvalCardRef.messageId, approvalCardRef.threadId))) return null;
     if (originRef.kind === 'message' && !(await this.visibleMessage(originRef.messageId, originRef.threadId)))
       return null;
+    const projected = maskWatcherApprovalForNonOwner(item);
     // Event-origin approvals are anchored by the visible card; omit the raw event summary/anchor.
     return {
-      proposalId: item.proposalId,
-      sourceFeatureId: item.sourceFeatureId,
-      requesterCatId: item.requesterCatId,
-      summary: recoveryExcerpt(item.summary),
-      resolution: item.resolution,
-      materialization: item.materialization,
-      decidedAt: item.decidedAt,
-      decidedBy: item.decidedBy,
+      proposalId: projected.proposalId,
+      sourceFeatureId: projected.sourceFeatureId,
+      requesterCatId: projected.requesterCatId,
+      summary: recoveryExcerpt(projected.summary),
+      resolution: projected.resolution,
+      materialization: projected.materialization,
+      decidedAt: projected.decidedAt,
+      decidedBy: projected.decidedBy,
       approvalCardRef,
       ...(originRef.kind === 'message' ? { originRef } : {}),
     };

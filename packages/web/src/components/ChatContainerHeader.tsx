@@ -82,7 +82,7 @@ export function ChatContainerHeader({
                 </button>
               </AppTooltip>
             )}
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="shell-chat-header-primary flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
               <ThreadIndicator threadId={threadId} showProject={false} />
               {/* F322 original-B (new shell only): the title's ⌄ menu holds the normal force-reset; it appears only while something runs. Keyed by thread so a question opened for one thread cannot be confirmed against the next. */}
               <ThreadTitleResetMenu key={threadId} threadId={threadId} />
@@ -99,7 +99,7 @@ export function ChatContainerHeader({
             />
             <ThreadSettingsButton threadId={threadId} />
           </div>
-          <div className="shell-chat-header-actions flex flex-none flex-wrap items-center justify-end gap-1 sm:gap-1.5">
+          <div className="shell-chat-header-actions flex flex-none flex-nowrap items-center justify-end gap-1 sm:gap-1.5">
             {onOpenMessageSearch && <MessageSearchButton onOpen={onOpenMessageSearch} open={messageSearchOpen} />}
             <ThreadWorksButton threadId={threadId} />
             <ThreadTasksButton />
@@ -197,11 +197,11 @@ function DaemonActiveIndicator({ threadId }: { threadId: string }) {
         captureSettingsOrigin();
         router.push('/settings?s=ops&ops=agent-sessions');
       }}
-      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-micro font-mono text-conn-amber-text bg-conn-amber-bg hover:opacity-80 transition-colors flex-shrink-0"
+      className="shell-daemon-indicator inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-micro font-mono text-conn-amber-text bg-conn-amber-bg hover:opacity-80 transition-colors flex-shrink-0"
       title={`Daemon ${daemonShortId} 运行中 · 点击查看后台会话`}
     >
       <span className="w-1.5 h-1.5 rounded-full bg-conn-amber-text animate-pulse" />
-      {daemonShortId}
+      <span className="shell-daemon-id">{daemonShortId}</span>
     </button>
   );
 }

@@ -20,15 +20,15 @@ import { fileURLToPath } from 'node:url';
 import type { DurableManagedGateJob } from '../domains/ball-custody/durable-managed-gate-job.js';
 import { readUnixProcessSnapshotSync, type UnixProcessIdentity } from '../utils/cli-process-ownership.js';
 import { createModuleLogger } from './logger.js';
-import { readonlyFailure, runManagedReadonlyCommand } from './managed-readonly-command.js';
-import { READONLY_MAX_TIMEOUT_MS } from './managed-readonly-plan.js';
-import { buildManagedRunnerEnvironment } from './managed-runner-environment.js';
+import { readonlyFailure, runManagedReadonlyCommand } from './managed-runner/managed-readonly-command.js';
+import { READONLY_MAX_TIMEOUT_MS } from './managed-runner/managed-readonly-plan.js';
+import { buildManagedRunnerEnvironment } from './managed-runner/managed-runner-environment.js';
 import {
   armProcessTreeKillEscalation,
   type ProcessTreeKillEscalation,
   terminateWindowsProcessTree,
   type WindowsProcessTreeTerminationResult,
-} from './managed-runner-process-tree.js';
+} from './managed-runner/managed-runner-process-tree.js';
 
 const log = createModuleLogger('managed-runner');
 
@@ -47,7 +47,9 @@ const MAX_LOG_BYTES = 10 * 1024 * 1024;
 const MAX_PARTIAL_LINE_BYTES = 1024 * 1024; // 1MB
 /** Temp directory for runner log files */
 const RUNNER_LOG_DIR = join(tmpdir(), 'cat-cafe-runner');
-const DURABLE_WORKER_PATH = fileURLToPath(new URL('./managed-runner-durable-worker.js', import.meta.url));
+const DURABLE_WORKER_PATH = fileURLToPath(
+  new URL('./managed-runner/managed-runner-durable-worker.js', import.meta.url),
+);
 
 export type ManagedRunnerState = 'idle' | 'running' | 'completed' | 'timed_out' | 'cancelled';
 

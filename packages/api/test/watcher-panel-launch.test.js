@@ -6,9 +6,12 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
 import { watcherPanelToolPolicy } from '../dist/domains/concierge/watcher/panel/watcher-panel-policy.js';
+import { watcherDailyRows } from '../dist/domains/concierge/watcher/watcher-daily.js';
 import { createMockArchive } from './helpers/provider-archive-test-helpers.js';
+import { memberWorld } from './helpers/watcher-member-world.js';
 
 class Wire {
+  omitCache = false;
   writes = [];
   values = [];
   closed = false;
@@ -48,11 +51,39 @@ class Wire {
         'turn/start': { turn: { id: 'turn-1', status: 'inProgress' } },
       }[message.method] ?? {};
     this.push({ id: message.id, result });
-    if (message.method === 'turn/start')
+    if (message.method === 'turn/start') {
+      const quota = (usedPercent) => ({
+        method: 'account/rateLimits/updated',
+        params: {
+          rateLimits: {
+            secondary: { usedPercent, windowDurationMins: 10080, resetsAt: 1900000000 },
+            authorization: 'fixture-secret-never-persist',
+          },
+        },
+      });
+      this.push(quota(3));
+      for (const total of [120, 140])
+        this.push({
+          method: 'thread/tokenUsage/updated',
+          params: {
+            threadId: 'watcher-native',
+            turnId: 'turn-1',
+            tokenUsage: {
+              total: {
+                inputTokens: total,
+                outputTokens: total / 10,
+                ...(!this.omitCache ? { cachedInputTokens: total / 2 } : {}),
+              },
+              last: { inputTokens: 20, outputTokens: 2, ...(!this.omitCache ? { cachedInputTokens: 10 } : {}) },
+            },
+          },
+        });
+      this.push(quota(5));
       this.push({
         method: 'turn/completed',
         params: { threadId: 'watcher-native', turn: { id: 'turn-1', status: 'completed', items: [] } },
       });
+    }
   }
   async close() {
     this.closed = true;
@@ -67,10 +98,11 @@ for (const resume of [false, true])
     writeFileSync(credentialFile, JSON.stringify({ invocationId: 'watcher-inv', callbackToken: 'fixture' }));
     const policy = watcherPanelToolPolicy();
     const wire = new Wire();
+    wire.omitCache = resume;
     let launch;
     const service = new CodexAgentService({
       catId: 'codex',
-      model: 'fixture',
+      model: 'gpt-5.3-codex',
       carrierMode: 'app_server',
       cliCommand: process.execPath,
       rawArchive: createMockArchive(),
@@ -155,4 +187,27 @@ for (const resume of [false, true])
       wire.writes.some((m) => m.method === 'turn/start'),
       true,
     );
+    const done = events.filter((e) => e.type === 'done');
+    assert.equal(done.length, 1, 'usage is not a second terminal event');
+    assert.equal(done[0].metadata.usage.inputTokens, 40);
+    assert.equal(done[0].metadata.usage.outputTokens, 4);
+    if (resume) {
+      assert.equal(done[0].metadata.usage.cacheReadTokens, undefined);
+      assert.equal(done[0].metadata.usage.costUsd, undefined, 'unknown cache cannot be priced as zero cache');
+    }
+    assert.equal(done[0].metadata.usage.quotaSnapshots.first.weeklyUsedPercent, 3);
+    assert.equal(done[0].metadata.usage.quotaSnapshots.last.weeklyUsedPercent, 5);
+    assert.equal(JSON.stringify(done[0].metadata).includes('fixture-secret-never-persist'), false);
+    const member = await memberWorld();
+    member.service.invoke = async function* () {
+      yield* events;
+    };
+    const result = await member.run();
+    assert.equal(result.status, 'quiet');
+    const record = await member.executions.get(result.invocationId);
+    const [daily] = watcherDailyRows([record]);
+    assert.equal(daily.modelAttempts, 2);
+    assert.equal(daily.inputTokens, 40);
+    assert.equal(record.watcherUsage.quotaSnapshots.last.weeklyUsedPercent, 5);
+    assert.match(record.watcherUsage.codexHomeRef, /^[a-f0-9]{64}$/);
   });

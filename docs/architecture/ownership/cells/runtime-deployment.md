@@ -23,6 +23,10 @@ code_anchors:
   - scripts/lib/alpha-identity-diagnostics.mjs
   - scripts/lib/alpha-redis-leases.mjs
   - packages/api/src/config/alpha-coordinates.ts
+  - packages/api/src/bootstrap/named-alpha.ts
+  - packages/api/src/config/named-alpha-storage.ts
+  - packages/api/src/utils/named-alpha-path-policy.ts
+  - packages/api/src/utils/contained-path.ts
   - scripts/daemon-state.mjs
   - scripts/lib/daemon-state.mjs
   - scripts/lib/process-identity.mjs
@@ -52,6 +56,12 @@ cited_by:
 ---
 
 # Runtime Deployment / Daemon Lifecycle
+
+Architecture cell: runtime-deployment
+
+Named Alpha admission and its memory consumers share the frozen tuple's path policy. This keeps
+startup, delayed stores and later scans within the same boundary; storage/scanner ownership remains
+with the memory cell, and the ordinary runtime and deployment authorization contracts are unchanged.
 
 ## Canonical Owner
 

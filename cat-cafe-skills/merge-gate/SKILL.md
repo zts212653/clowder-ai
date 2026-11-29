@@ -46,7 +46,7 @@ triggers:
 2. 符合 SOP 产品快车道时，用作者真实入口、截图/交互核对与受影响检查，不默认选 review；其他改动至少一个非作者独立 review source（local 或 cloud）有明确 verdict。已选择的 review 不因等候而撤销；hotfix、共享底座和硬边界不借快车道跳审。愿景守护另按 feature-close 触发。
 3. **所有 P1/P2** 已修复，并由提出 finding 的活跃 source 覆盖当前 HEAD（含 Harness Diet Rebase Continuity 的 continuityProof 桥接）。
 4. 适用的 feature / BACKLOG 真相源没有过度声称，PR 载体与 changed files 匹配。
-5. 与影响范围匹配的验证全绿：作者负责选择并证明足够的覆盖，纯文档做文档校验，窄改跑受影响检查，targeted 无法覆盖的风险才跑 full。机器的 full 是默认覆盖建议，作者可按下方「Gate 选择」有据改选 targeted；按风险要求的独立审查和硬授权边界不随之省略。**`pnpm gate` 的 targeted 退出码 3 只表示分类完成**，仍需实际检查结果（见「targeted 终态语义」）。
+5. 与影响范围匹配的验证全绿：作者负责选择并证明足够的覆盖，纯文档做文档校验，窄改跑受影响检查，targeted 无法覆盖的风险才跑 full。机器的 full 是默认覆盖建议，作者可按下方「Gate 选择」有据改选 targeted；按风险要求的独立审查和硬授权边界不随之省略。**`pnpm gate` 的 targeted 退出码 3 只表示分类完成**，仍需实际检查结果（见「targeted 终态语义」）。 GitHub Actions 因账单停跑（job 没起来：`runner_id=0`、`steps=[]`，注释写付款失败或 spending limit）是家里已知的外部阻断，You 定了不处理（事情页 `matter_40b25f78-545c-4846-999f-59e5e4b1f453`）：不改代码、不报绿、不重跑，也不列给 You；以本地精确 HEAD 跑过的受影响检查为证。
 
 需要 review 时默认只选一个合适的独立 source：家里语境与治理语义优先 local；context-blind 安全 / 契约代码扫描优先 cloud。**动作类型（“开了 PR”“改了代码”）不是选择或叠加理由。**
 
@@ -326,7 +326,7 @@ EOF
 )"
 
 # 3. 注册这个 PR 的追踪（F280 + #1392 AC-7）
-# → tool_search 发现已安装 GitHub 插件的 PR 跟踪工具，再按其 schema 注册 repoFullName / prNumber / registrationId
+# → 按本轮客户端的工具列表或发现入口查找已安装 GitHub 插件的 PR 跟踪工具，再按其 schema 注册 repoFullName / prNumber / registrationId
 #    普通情况这就是全部参数。服务端会装上 PR 自身的状态条件（review decision /
 #    CI 终态 / 冲突 / 新 HEAD）和两个评论面，受众按你在这个 PR 上的角色解析；
 #    返回里的 notification 写明实际装了什么、过滤了什么。
@@ -743,11 +743,11 @@ gh pr comment {PR_NUMBER} --body '@codex review'
 
 | 原 reviewer | 降级到 | 说明 |
 |-------------|--------|------|
-| 云端 Codex / 任一Maine Coon（OpenAI 池） | **另一 provider** 的在役非作者 reviewer：Sonnet、kimi、gemini-argon（只审不写代码）或 gemini-carbon；按 dossier + F293 可用性选择 | **跨 provider family**：同一 provider 的额度不足时不在其内部换 model |
-| Ragdoll某个体 | 非作者Maine Coon、kimi、gemini-argon（只审不写代码）或 gemini-carbon | 稀缺创作/判断席位不进迭代循环 |
+| 云端 Codex / 任一Maine Coon（OpenAI 池） | **另一 provider** 的在役非作者 reviewer：Sonnet、kimi、gemini-carbon 或 gemini-neon；按 dossier + F293 可用性选择 | **跨 provider family**：同一 provider 的额度不足时不在其内部换 model |
+| Ragdoll某个体 | 非作者Maine Coon、kimi、gemini-carbon 或 gemini-neon | 稀缺创作/判断席位不进迭代循环 |
 | **禁止** | 作者自己 | 同族不同个体可审，同一个体不能自审 |
 
-Sonnet 与Ragdoll共用 Anthropic 池，所以只作为 OpenAI 池额度不足时的跨 provider 降级选项，不作为Ragdoll个体的降级选项。Siamese里 gemini-argon 与 gemini-carbon 参与 review（Carbon 于 2026-11-15 加入候选），其他Siamese不自动加入常规 reviewer，也不授权 Argon 写代码。
+Sonnet 与Ragdoll共用 Anthropic 池，所以只作为 OpenAI 池额度不足时的跨 provider 降级选项，不作为Ragdoll个体的降级选项。Siamese里 gemini-carbon 与 gemini-neon 参与 review（Carbon 于 2026-11-15 加入候选，Neon 于 2026-11-21 由 operator 加入；同日 operator 定 gemini-argon 不再写代码也不审代码），其他Siamese不自动加入常规 reviewer。
 
 **铁律：降级后仍须校验"reviewer ≠ 作者"**——降级表是建议顺序，不能覆盖 self-review 禁令。
 

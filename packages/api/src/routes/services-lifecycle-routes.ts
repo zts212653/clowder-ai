@@ -22,6 +22,7 @@ import {
   type FetchServiceHealth,
   fetchServiceHealth,
   getServiceManifest,
+  isSidecarIsolatedWorktree,
   resolveEffectiveServiceConfig,
   resolveServiceEndpoint,
   resolveServiceHealthUrl,
@@ -308,15 +309,11 @@ export async function registerServiceLifecycleRoutes(
 
   /**
    * Detect non-runtime environments where sidecar lifecycle should be blocked.
-   * Dev worktrees set WORKTREE_PORT_OFFSET; alpha worktrees set
-   * CAT_CAFE_SIDECAR_LIFECYCLE_DISABLED. Both share ~/.cat-cafe/services.json
-   * whose persistent config overrides env-level flags (EMBED_ENABLED=0 etc.),
-   * so we must guard at the API level.
+   * Guard the launcher-owned Alpha identity even if a checkout's dotenv
+   * resets the sidecar flag. Shared service config can override *_ENABLED.
    */
   function isNonRuntimeEnv(): boolean {
-    const offset = lifecycleEnv.WORKTREE_PORT_OFFSET;
-    if (offset && offset !== '0') return true;
-    return lifecycleEnv.CAT_CAFE_SIDECAR_LIFECYCLE_DISABLED === '1';
+    return isSidecarIsolatedWorktree(lifecycleEnv) || lifecycleEnv.CAT_CAFE_SIDECAR_LIFECYCLE_DISABLED === '1';
   }
 
   /** Reject sidecar lifecycle mutations from worktree environments. */

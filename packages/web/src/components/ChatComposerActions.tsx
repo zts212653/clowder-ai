@@ -1,16 +1,15 @@
 'use client';
 
-import { VoiceInputButton } from '@cat-cafe/ui';
-import type { useVoiceInput } from '@/hooks/useVoiceInput';
 import { AppTooltip } from './AppTooltip';
 import { ComposerMicrophonePicker } from './ComposerMicrophonePicker';
 import { chatComposerCopy } from './chat-composer.shell-copy';
 import { useShellCopy } from './shell/shell-copy';
-import { useShellLanguage } from './shell/shell-language';
+import { VoiceInputControl } from './VoiceInputControl';
+import type { VoiceInputTargetControls } from './VoiceInputProvider';
 
 type StopState = 'available' | 'pending' | 'unavailable' | 'hidden';
 interface ChatComposerActionsProps {
-  voice: ReturnType<typeof useVoiceInput>;
+  voice: VoiceInputTargetControls;
   hasText: boolean;
   disabled?: boolean;
   sendDisabled?: boolean;
@@ -22,29 +21,6 @@ interface ChatComposerActionsProps {
 
 const control =
   'shell-focusable flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40';
-
-function ComposerVoiceControl({ voice, disabled }: Pick<ChatComposerActionsProps, 'voice' | 'disabled'>) {
-  const t = useShellCopy(chatComposerCopy);
-  const recording = voice.state === 'recording';
-  const transcribing = voice.state === 'transcribing';
-  const label = recording ? t.stopRecording : transcribing ? t.transcribing : t.voice;
-  const language = useShellLanguage();
-  return (
-    <div className="flex shrink-0 items-center">
-      <AppTooltip label={label} side="top" shortcut={recording || transcribing ? undefined : '⌥V'}>
-        <VoiceInputButton
-          language={language}
-          state={voice.state}
-          disabled={disabled}
-          onStart={voice.startRecording}
-          onStop={voice.stopRecording}
-          className={control}
-        />
-      </AppTooltip>
-      <ComposerMicrophonePicker disabled={disabled || recording || transcribing} />
-    </div>
-  );
-}
 
 /** v2 keeps recording separate from sending. The parent retains voice, queue and steer ownership. */
 export function ChatComposerActions({
@@ -79,14 +55,17 @@ export function ChatComposerActions({
       </button>
     </AppTooltip>
   );
-  if (disabled && showStop) return stop;
+  if (disabled && showStop && voice.state === 'idle') return stop;
 
-  const inputBusy = disabled || sendDisabled || voice.state === 'recording' || voice.state === 'transcribing';
+  const inputBusy = disabled || sendDisabled || voice.state !== 'idle';
   const sendLabel = t.send;
 
   return (
     <>
-      <ComposerVoiceControl voice={voice} disabled={disabled} />
+      <div className="flex shrink-0 items-center">
+        <VoiceInputControl voice={voice} disabled={disabled} />
+        <ComposerMicrophonePicker disabled={disabled || voice.state !== 'idle' || voice.recordingElsewhere} />
+      </div>
       {!hasText && showStop ? (
         stop
       ) : (

@@ -15,7 +15,10 @@ import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { nativeHookTestEnv } from './helpers/native-hook-programs.js';
 
-const { decideNativeEffect, decideNativeHookPayload } = await import('../../../scripts/native-effect-target-guard.mjs');
+const { decideNativeEffect } = await import('../../../scripts/native-effect-target-guard.mjs');
+
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
+
 const claudeHookPath = fileURLToPath(new URL('../../../.claude/hooks/runtime-sanctuary-guard.sh', import.meta.url));
 const publicWithoutClaudeWrapper =
   !existsSync(new URL('../../../sync-manifest.yaml', import.meta.url)) && !existsSync(claudeHookPath);

@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import { assertNoRequestCredential, createPlatformInputReader, type PlatformInputOptions } from './input-files.js';
 import type { PlatformRequest } from './request-contract.js';
+import { veoImageLocator } from './veo-image-role.js';
 
 type InputReader = ReturnType<typeof createPlatformInputReader>;
 type Request = PlatformRequest['request'];
@@ -59,13 +60,20 @@ export function buildPlatformRequestBody(
   input: PlatformRequest,
   options: PlatformInputOptions,
 ): {
-  body?: string | FormData;
+  body?: string | FormData | Uint8Array;
   headers: Headers;
   model: string | null;
 } {
   const request = input.request;
   const headers = requestHeaders(request, options.credentials);
   const reader = createPlatformInputReader(options);
+  if (request.bodyFile) {
+    // Raw bytes go through the same file admission and secret scan as any input, as bytes.
+    if (!request.path.startsWith('/upload/storage/v1/')) throw new Error('A file body is only for media uploads');
+    const bytes = reader.read(request.bodyFile.path);
+    headers.set('content-type', request.bodyFile.contentType);
+    return { headers, body: new Uint8Array(bytes), model: null };
+  }
   const contentType = request.contentType?.toLowerCase();
   if (contentType === 'multipart/form-data') {
     if (request.body !== undefined) throw new Error('Multipart uses fields and files, not a JSON body');
@@ -79,7 +87,7 @@ export function buildPlatformRequestBody(
   if (request.body === undefined) return { headers, model: null };
   if (contentType && contentType !== 'application/json') throw new Error('Use application/json or multipart/form-data');
   const body = JSON.stringify(request.body);
-  reader.accept(body);
+  reader.acceptJson(body, veoImageLocator(options.provider, request.method, request.path));
   headers.set('content-type', 'application/json');
   return { headers, body, model: jsonModel(request.body) };
 }

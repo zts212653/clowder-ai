@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { assertNamedAlphaInput } from '../../../utils/named-alpha-path-policy.js';
 import type { TasteRepository } from '../../taste/services/TasteRepository.js';
 import { resolveCanonicalTasteRoot } from '../../taste/services/TasteRepository.js';
 import type { TasteMemoryLifecycleStore } from './TasteMemoryLifecycleStore.js';
@@ -55,12 +56,19 @@ export async function importTasteTakeawayCandidates(input: {
   for (const inputPath of INPUT_PATHS) {
     let parsed: z.infer<typeof candidateFileSchema>;
     try {
+      assertNamedAlphaInput(join(root, inputPath));
       parsed = candidateFileSchema.parse(JSON.parse(await readFile(join(root, inputPath), 'utf8')));
     } catch {
       unavailableInputs.push(inputPath);
       continue;
     }
     for (const draft of parsed.drafts) {
+      try {
+        assertNamedAlphaInput(join(root, draft.sourcePath));
+      } catch {
+        stale++;
+        continue;
+      }
       const current = await reader.read({
         ownerUserId: input.ownerUserId,
         sourcePath: draft.sourcePath,

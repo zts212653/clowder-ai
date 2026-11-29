@@ -18,6 +18,7 @@ import {
   resolveCodexSharedStateRoots,
 } from '../../../../../config/codex-shared-state.js';
 import { prepareCodexEnvironment } from '../../../../../utils/codex-network-environment.js';
+import { MODEL_ENDPOINT_ENV } from '../invocation/egress/process-markers.js';
 import { toolExecutionPolicyAllowedToolNames } from '../invocation/tool-execution-policy.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { inspectCodexImportSession, listCodexImportSessions } from './CodexLocalSessionSource.js';
@@ -36,6 +37,7 @@ import {
   mergeCodexConfig,
   withoutCodexMcpAssignments,
 } from './codex-config-overrides.js';
+import { withCodexContextInput } from './codex-context-input.js';
 import { CODEX_DESKTOP_ISOLATION_ARGS, CODEX_RESTRICTED_APPS_ARGS } from './codex-desktop-isolation.js';
 import { type CodexMcpInputPlan, captureCodexMcpInput } from './codex-mcp-input.js';
 import { codexWatcherPolicyArgs } from './codex-watcher-policy.js';
@@ -65,6 +67,7 @@ import { extractUserEnvTemplates, hasSupportedEnvTemplate, resolveEnvMap } from 
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -179,6 +182,7 @@ import {
 } from './CodexAppServerRunner.js';
 import { requestCodexAppServerCompaction } from './CodexAppServerSessionControl.js';
 import { requestCodexAppServerFork, requestCodexAppServerStatus } from './CodexAppServerStatusControl.js';
+import { codexUsagePartialFields } from './CodexAppServerWatcherUsage.js';
 import { CodexLiveStartupCancelledError } from './CodexLiveRunPort.js';
 import { LIVE_CONTEXT_TRIGGER } from './CodexLiveTurnInput.js';
 import { buildCodexNativeEffectGuardArgs } from './CodexNativeEffectGuard.js';
@@ -640,6 +644,98 @@ const CODEX_MCP_ROUTING_INSTRUCTION = `Codex MCP tool routing:
 - When functions.exec is available, discover the exact key in ALL_TOOLS and call it on tools; do not infer an unqualified tool call from prompt text.
 - If Codex returns unsupported call, verify tool registration and namespace before diagnosing callback authentication.
 - An absent callback token in the shell alone does not prove missing MCP credentials: a credential file or private HTTP headers may carry them.`;
+
+const CODEX_LONG_TASK_UNIFIED_EXEC_LINE =
+  '- 仅当本轮工具面提供 exec_command / write_stdin 且返回存活 session_id 时，用 write_stdin 续写。';
+const CODEX_LONG_TASK_BACKGROUND_LINE =
+  '- 仅当本轮工具面提供 shell 命令执行工具时：bash&/nohup/disown/setsid = 伪后台；真后台用 detached spawn + unref。';
+const CODEX_LONG_TASK_HOLD_BALL_LINE =
+  '- 仅当本轮工具面提供 cat_cafe_hold_ball 时，命令等待优先走 L0 §4 cat_cafe_hold_ball({ wakeWhen: { command } })；仅 detached 守护进程用 pid/log/exit 探针检查。';
+const CODEX_LONG_TASK_DETACHED_ONLY_LINE =
+  '- 仅当本轮工具面提供 shell 命令执行工具时，detached 守护进程用 pid/log/exit 探针检查。';
+
+interface CodexLongTaskCapabilities {
+  shellTool: boolean;
+  unifiedExec: boolean;
+  collabHoldBall: boolean;
+}
+
+function buildCodexLongTaskInstruction(capabilities: CodexLongTaskCapabilities): string | undefined {
+  if (!capabilities.shellTool) return undefined;
+  const lines: string[] = [];
+  if (capabilities.unifiedExec) {
+    lines.push(CODEX_LONG_TASK_UNIFIED_EXEC_LINE);
+  }
+  lines.push(CODEX_LONG_TASK_BACKGROUND_LINE);
+  lines.push(capabilities.collabHoldBall ? CODEX_LONG_TASK_HOLD_BALL_LINE : CODEX_LONG_TASK_DETACHED_ONLY_LINE);
+  return `Codex CLI 长任务纪律（仅在当前工具面确实提供对应工具时适用）:\n${lines.join('\n')}`;
+}
+
+function parseCodexConfigOverrideSafely(args: readonly string[]): Record<string, unknown> {
+  try {
+    return codexCliConfig(args);
+  } catch {
+    return {};
+  }
+}
+
+function resolveCodexLongTaskCapabilities(input: {
+  restrictedMode: boolean;
+  userConfigArgs: readonly string[];
+  requestedMcpServerNames?: readonly string[];
+  allowedToolNames?: readonly string[];
+}): CodexLongTaskCapabilities {
+  if (input.restrictedMode) {
+    return { shellTool: false, unifiedExec: false, collabHoldBall: false };
+  }
+
+  let shellTool = true;
+  let unifiedExec = true;
+  let userReplacedMcpServersRoot = false;
+
+  for (let i = 0; i < input.userConfigArgs.length; i++) {
+    const feature = parseCodexFeatureArg(input.userConfigArgs, i);
+    if (feature) {
+      const enabled = feature.form.startsWith('--enable');
+      if (feature.feature === 'shell_tool') shellTool = enabled;
+      if (feature.feature === 'unified_exec') unifiedExec = enabled;
+      i += feature.tokenCount - 1;
+      continue;
+    }
+    const config = parseCodexConfigArg(input.userConfigArgs, i);
+    if (config) {
+      if (configKey(config.expression) === 'mcp_servers') userReplacedMcpServersRoot = true;
+      const parsed = parseCodexConfigOverrideSafely(['--config', config.expression]);
+      const features = parsed.features;
+      if (isCodexConfigObject(features)) {
+        if (typeof features.shell_tool === 'boolean') shellTool = features.shell_tool;
+        if (typeof features.unified_exec === 'boolean') unifiedExec = features.unified_exec;
+      }
+      i += config.tokenCount - 1;
+    }
+  }
+
+  let collabHoldBall =
+    input.requestedMcpServerNames !== undefined ? input.requestedMcpServerNames.includes('cat-cafe-collab') : true;
+
+  if (input.requestedMcpServerNames === undefined && input.userConfigArgs.length > 0) {
+    const userConfig = parseCodexConfigOverrideSafely(input.userConfigArgs);
+    if (isCodexConfigObject(userConfig.mcp_servers)) {
+      const collabEntry = userConfig.mcp_servers['cat-cafe-collab'];
+      if (isCodexConfigObject(collabEntry) && typeof collabEntry.enabled === 'boolean') {
+        collabHoldBall = collabEntry.enabled;
+      } else if (userReplacedMcpServersRoot) {
+        collabHoldBall = false;
+      }
+    }
+  }
+
+  if (input.allowedToolNames && !input.allowedToolNames.includes('cat_cafe_hold_ball')) {
+    collabHoldBall = false;
+  }
+
+  return { shellTool, unifiedExec, collabHoldBall };
+}
 
 /** Build the structured Codex reasoning-effort config argument. */
 export function buildCodexReasoningArgs(effortLevel: string): string[] {
@@ -1503,6 +1599,8 @@ export class CodexAgentService implements AgentService {
       delete env.OPENAI_API_BASE;
       delete selectedApiEnv.OPENAI_BASE_URL;
       delete selectedApiEnv.OPENAI_API_BASE;
+      // F325: the endpoint now travels as --config; the egress meter still reads it from here.
+      env[MODEL_ENDPOINT_ENV] = customBaseUrl;
     }
     const executionHome =
       descriptor.authMode === 'api_key' && customBaseUrl
@@ -1603,6 +1701,7 @@ export class CodexAgentService implements AgentService {
     userId?: string,
     projection: 'owner' | 'public' | 'scoped-member' = 'owner',
     frozenInput?: AgentServiceOptions['frozenL0Input'],
+    longTaskInstruction?: string,
   ): Promise<{ value: string } | { error: string; metadata: MessageMetadata }> {
     try {
       const compiledL0 = await this.l0CompilerFn({
@@ -1614,10 +1713,14 @@ export class CodexAgentService implements AgentService {
       });
       const separator = compiledL0.endsWith('\n') ? '\n' : '\n\n';
       const providerInstructions = `${compiledL0}${separator}${CODEX_SIGNATURE_BOUNDARY_INSTRUCTION}`;
-      return {
-        value:
-          projection === 'owner' ? `${providerInstructions}\n\n${CODEX_MCP_ROUTING_INSTRUCTION}` : providerInstructions,
-      };
+      if (projection !== 'owner') {
+        return { value: providerInstructions };
+      }
+      const parts = [providerInstructions, CODEX_MCP_ROUTING_INSTRUCTION];
+      if (longTaskInstruction) {
+        parts.push(longTaskInstruction);
+      }
+      return { value: parts.join('\n\n') };
     } catch (err) {
       return {
         error: `L0 compile failed for ${this.catId as string}: ${(err as Error).message}`,
@@ -1996,6 +2099,16 @@ export class CodexAgentService implements AgentService {
     // F203 Phase C: compile per-cat L0 → OpenAI `developer` role args.
     // fail-closed (generator contract, mirrors the CLI-not-found path below).
     // The bounded observer owns a frozen role prompt and never consumes the work L0.
+    // Long-task CLI guidance (exec_command / write_stdin / hold_ball) follows the
+    // turn's effective shell, unified_exec, and cat-cafe-collab capabilities.
+    const longTaskInstruction = buildCodexLongTaskInstruction(
+      resolveCodexLongTaskCapabilities({
+        restrictedMode: Boolean(readOnly || live || native || watcherPanel),
+        userConfigArgs,
+        requestedMcpServerNames,
+        allowedToolNames: toolExecutionPolicyAllowedToolNames(options?.toolExecutionPolicy),
+      }),
+    );
     const l0Result = watcher
       ? { value: watcher.instructions }
       : await this.compileDeveloperInstructions(
@@ -2003,6 +2116,7 @@ export class CodexAgentService implements AgentService {
           native ? undefined : options?.callbackEnv?.CAT_CAFE_USER_ID,
           native ? native.kind : 'owner',
           options?.frozenL0Input,
+          longTaskInstruction,
         );
     if (native) await native.assertCurrent();
     if ('error' in l0Result) {
@@ -2185,7 +2299,7 @@ export class CodexAgentService implements AgentService {
               (watcherPanel
                 ? codexConfigObjectFromArgs(catCafeMcpArgs)
                 : privateMcpRpc
-                  ? codexNativeMcpThreadConfig(catCafeMcpArgs, mcpCallbackEnv!, privateMcpServers)
+                  ? await codexNativeMcpThreadConfig(catCafeMcpArgs, mcpCallbackEnv!, privateMcpServers)
                   : usePooledAppServer
                     ? codexConfigObjectFromArgs(catCafeMcpArgs)
                     : {}),
@@ -2203,6 +2317,7 @@ export class CodexAgentService implements AgentService {
       model: cliModel,
       ...(options?.executionAccount ? { executionAccount: options.executionAccount } : {}),
     };
+    let invocationBillingObserved = false;
     const auditContext = options?.auditContext;
     const recentStreamErrors: string[] = [];
     const errorEvidence = new CodexErrorEvidence();
@@ -2259,6 +2374,8 @@ export class CodexAgentService implements AgentService {
         delete rawEnv.OPENAI_API_BASE;
         delete selectedApiEnv.OPENAI_BASE_URL;
         delete selectedApiEnv.OPENAI_API_BASE;
+        // F325: the endpoint now travels as --config; the egress meter still reads it from here.
+        rawEnv[MODEL_ENDPOINT_ENV] = customBaseUrl;
       }
       // For API Key mode: use temp HOME to prevent OAuth token refresh interference.
       // On Windows, Rust/codex uses USERPROFILE (not HOME) for config directory.
@@ -2342,6 +2459,11 @@ export class CodexAgentService implements AgentService {
             ...(apiSharedRoots ? { sharedConversationRoots: apiSharedRoots } : {}),
           });
       codexEnv = { ...finalAccountEnv };
+      if (finalAccountEnv.CODEX_HOME)
+        metadata.usage = {
+          ...metadata.usage,
+          codexHomeRef: createHash('sha256').update(finalAccountEnv.CODEX_HOME).digest('hex'),
+        };
       if (!native && !readOnly && !live && privateMcpRpc) {
         Object.assign(codexEnv, codexLoopbackProxyEnvironment(codexEnv));
       }
@@ -2566,8 +2688,19 @@ export class CodexAgentService implements AgentService {
           removeCredentialFileFromMcpConfig(appServerThreadConfig ?? {});
           return createDirectSession(sessionOptions);
         }
-        if (pooledCredentialEnv && !writeSessionCredentialFile(options?.callbackEnv, pooledCredentialEnv.path)) {
+        const credentialPublished =
+          !pooledCredentialEnv ||
+          (await writeSessionCredentialFile(options?.callbackEnv, pooledCredentialEnv.path, options?.signal));
+        if (!credentialPublished || options?.signal?.aborted) {
           await wire.close().catch(() => {});
+          if (
+            options?.signal?.aborted &&
+            credentialPublished &&
+            pooledCredentialEnv &&
+            (!sessionOptions.sessionId || wire.reusedSessionHost === false)
+          )
+            await rm(pooledCredentialEnv.path, { force: true });
+          options?.signal?.throwIfAborted();
           forceDirectAppServer = true;
           removeCredentialFileFromMcpConfig(appServerThreadConfig ?? {});
           return createDirectSession(sessionOptions);
@@ -3101,12 +3234,26 @@ export class CodexAgentService implements AgentService {
           }
         }
 
-        // F8: Capture usage from turn.completed events (not passed through transform)
+        // Keep quota/context and final billing metadata before the nonterminal transform.
         if (typeof event === 'object' && event !== null) {
           const raw = event as Record<string, unknown>;
+          if (raw.type === 'app_server.context_usage') {
+            metadata.usage = withCodexContextInput(metadata.usage, raw.last_input_tokens);
+          }
+          if (raw.type === 'app_server.account_quota') {
+            const observation = raw.observation as NonNullable<TokenUsage['quotaSnapshots']>['first'];
+            metadata.usage = {
+              ...metadata.usage,
+              quotaSnapshots: { first: metadata.usage?.quotaSnapshots?.first ?? observation, last: observation },
+            };
+          }
           if (raw.type === 'app_server.live_turn_completed') {
+            invocationBillingObserved = true;
             const u = raw.usage as Record<string, unknown> | undefined;
-            const usage: TokenUsage = { ...metadata.usage };
+            const usage = withCodexContextInput(metadata.usage, raw.last_input_tokens);
+            usage.partialFields = [
+              ...new Set([...(usage.partialFields ?? []), ...codexUsagePartialFields(raw.usage_partial_fields)]),
+            ];
             if (typeof u?.input_tokens === 'number') usage.inputTokens = (usage.inputTokens ?? 0) + u.input_tokens;
             if (typeof u?.output_tokens === 'number') usage.outputTokens = (usage.outputTokens ?? 0) + u.output_tokens;
             if (typeof u?.cached_input_tokens === 'number')
@@ -3115,16 +3262,26 @@ export class CodexAgentService implements AgentService {
           }
           if (raw.type === 'turn.completed') {
             semanticCompletionController.abort();
+            invocationBillingObserved ||= raw.usage_scope === 'invocation';
+            if (Object.hasOwn(raw, 'last_input_tokens'))
+              metadata.usage = withCodexContextInput(metadata.usage, raw.last_input_tokens);
             const u = raw.usage as Record<string, unknown> | undefined;
             if (u) {
-              const usage: TokenUsage = {};
+              const usage: TokenUsage = { ...metadata.usage };
+              if (raw.usage_scope === 'invocation')
+                usage.partialFields = codexUsagePartialFields(raw.usage_partial_fields);
               if (typeof u.input_tokens === 'number') usage.inputTokens = u.input_tokens;
               if (typeof u.output_tokens === 'number') usage.outputTokens = u.output_tokens;
               if (typeof u.cached_input_tokens === 'number') usage.cacheReadTokens = u.cached_input_tokens;
               // F24-fallback: turn.completed is always available from codex exec --json.
               // Note: Codex session token_count is a more accurate source for context fill;
               // this value may be overwritten by contextSnapshotResolver when available.
-              if (typeof u.input_tokens === 'number') usage.lastTurnInputTokens = u.input_tokens;
+              if (
+                typeof raw.last_input_tokens !== 'number' &&
+                typeof u.input_tokens === 'number' &&
+                !invocationBillingObserved
+              )
+                usage.lastTurnInputTokens = u.input_tokens;
               metadata.usage = usage;
             }
           }
@@ -3252,7 +3409,13 @@ export class CodexAgentService implements AgentService {
       // asked for, not necessarily what ran — else metadata.model (= effectiveModel)
       // rather than getCatModel() which misses per-invocation overrides (review P1-2).
       const pricedModel = metadata.servedModel ?? metadata.model;
-      if (metadata.usage && metadata.usage.costUsd == null && pricedModel) {
+      const completeNativeBill =
+        !invocationBillingObserved ||
+        (!metadata.usage?.partialFields?.length &&
+          [metadata.usage?.inputTokens, metadata.usage?.outputTokens, metadata.usage?.cacheReadTokens].every(
+            (value) => typeof value === 'number',
+          ));
+      if (metadata.usage && metadata.usage.costUsd == null && pricedModel && completeNativeBill) {
         const inputTokens = metadata.usage.inputTokens ?? metadata.usage.lastTurnInputTokens ?? 0;
         const outputTokens = metadata.usage.outputTokens ?? 0;
         if (inputTokens > 0 || outputTokens > 0) {
@@ -3286,12 +3449,12 @@ export class CodexAgentService implements AgentService {
             // token_count is available, prefer last_token_usage for this turn.
             // For Codex, each Clowder AI invocation is one CLI turn, so
             // last_token_usage is the invocation input, not a session total.
-            if (!options?.liveCompanion) usage.inputTokens = snapshot.contextUsedTokens;
+            if (!options?.liveCompanion && !invocationBillingObserved) usage.inputTokens = snapshot.contextUsedTokens;
 
             if (snapshot.contextResetsAtMs != null) {
               usage.contextResetsAtMs = snapshot.contextResetsAtMs;
             }
-            if (!options?.liveCompanion) {
+            if (!options?.liveCompanion && !invocationBillingObserved) {
               if (snapshot.lastCachedInputTokens != null) {
                 usage.cacheReadTokens = snapshot.lastCachedInputTokens;
               } else {

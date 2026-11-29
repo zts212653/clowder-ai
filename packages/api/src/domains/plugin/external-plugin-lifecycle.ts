@@ -1,6 +1,7 @@
 import { hasRetainedDesktopLoss } from './desktop-window-runtime/desktop-loss.js';
 import {
   logPluginStartFailure,
+  logPluginStopFailure,
   type PluginStartPhase,
   pluginStartFailureReport,
   startFailureRecord,
@@ -137,7 +138,12 @@ export class ExternalPluginLifecycleService {
       assertRevision(current, expectedRevision);
       await this.beforeStop(instanceId);
       const disabling = await this.advance(instanceId, expectedRevision, { activationState: 'disabling' });
-      await this.stopOrFail(instanceId, disabling.lifecycleRevision, PLUGIN_OWNER_UNINSTALLED_REASON);
+      // The owner's removal goes through even when the plugin's own stop cannot run (e.g. its module no longer loads).
+      try {
+        await this.options.supervisor.stop(instanceId, PLUGIN_OWNER_UNINSTALLED_REASON);
+      } catch (error) {
+        logPluginStopFailure(instanceId, PLUGIN_OWNER_UNINSTALLED_REASON, error);
+      }
       return this.advance(instanceId, disabling.lifecycleRevision, {
         lifecycleState: 'retired',
         activationState: 'disabled',
@@ -193,6 +199,9 @@ export class ExternalPluginLifecycleService {
         await this.stopOrFail(input.instanceId, initial.lifecycleRevision, input.stopReason);
         stopped = await this.advance(input.instanceId, initial.lifecycleRevision, { runtimeState: 'stopped' });
       } else if (initial.runtimeState === 'crashed') {
+        // A crashed projection can still retain a carrier owner or unfinished cleanup.
+        // Keep the owner's activation intent if cleanup must be retried before any mutation.
+        await this.stopOrFail(input.instanceId, initial.lifecycleRevision, input.stopReason, initial.activationState);
         stopped = await this.advance(input.instanceId, initial.lifecycleRevision, { runtimeState: 'stopped' });
       }
       let result: T;
@@ -483,11 +492,17 @@ export class ExternalPluginLifecycleService {
     }
   }
 
-  private async stopOrFail(instanceId: string, revision: number, reason: string): Promise<void> {
+  private async stopOrFail(
+    instanceId: string,
+    revision: number,
+    reason: string,
+    failureActivationState: ActivationState = 'error',
+  ): Promise<void> {
     try {
       await this.options.supervisor.stop(instanceId, reason);
-    } catch {
-      await this.advance(instanceId, revision, { activationState: 'error' });
+    } catch (error) {
+      logPluginStopFailure(instanceId, reason, error);
+      await this.advance(instanceId, revision, { activationState: failureActivationState });
       throw new PluginLifecycleError('STOP_FAILED', 'official plugin runtime failed to stop');
     }
   }

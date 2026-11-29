@@ -36,7 +36,12 @@ function observation(input: MessageOutputTextInput) {
   // Outer textMode replaces the whole bubble. Native textMode applies only to this run.
   const nativeMode = metadata?.textMode === undefined ? 'append' : metadata.textMode;
   const mode = input.fragment?.mode ?? nativeMode;
-  const prefix = input.fragment?.mode === 'append' ? undefined : metadata?.displayPrefixLength;
+  const prefix =
+    input.textSource === 'provider_summary'
+      ? input.summaryPrefixLength
+      : input.fragment?.mode === 'append'
+        ? undefined
+        : metadata?.displayPrefixLength;
   const validPrefix = prefix === undefined || (prefix === 2 && input.content.startsWith('\n\n'));
   return {
     identity,

@@ -6,6 +6,7 @@ import {
   sameUnixProcess,
   type UnixProcessIdentity,
 } from '../../../../../../../utils/cli-process-ownership.js';
+import { currentWindowsApiJob } from '../../../../../../../utils/windows-job-owner.js';
 import {
   AgyNativeProfileBusyError,
   type AgyNativeTurnScope,
@@ -16,6 +17,7 @@ import {
   parseNativeTurnOwner,
   retireOrphanCredentials,
 } from './store.js';
+import { isWin32NativeTurnRetired, readWin32ProcessIdentity } from './win32-process-identity.js';
 
 let ownIdentity: UnixProcessIdentity | undefined;
 function sqliteBusy(error: unknown): boolean {
@@ -26,6 +28,7 @@ function sqliteBusy(error: unknown): boolean {
 async function isRetired(owner: ProfileTurnOwner, home: string): Promise<boolean> {
   // A verified birth identity is stable for this API's entire lifetime.
   if (owner.identity.pid === process.pid && sameUnixProcess(owner.identity, ownIdentity)) return false;
+  if (process.platform === 'win32') return isWin32NativeTurnRetired(owner, home);
   const exact = await readUnixProcessSnapshot({ pids: [owner.identity.pid] });
   if (!exact || sameUnixProcess(owner.identity, exact.get(owner.identity.pid))) return false;
   const snapshot = await readUnixProcessSnapshot({
@@ -35,15 +38,22 @@ async function isRetired(owner: ProfileTurnOwner, home: string): Promise<boolean
   return snapshot !== null && isNativeTurnRetiredFromSnapshot(owner, home, snapshot);
 }
 
+export type AsyncProfileTurnLease = (() => Promise<void>) & {
+  bindRun?: (runHome: string, runId: string, signal?: AbortSignal) => Promise<void>;
+};
+
 /** Async proof happens outside the write transaction; exact token+owner CAS fences the subsequent claim. */
 export async function acquireAgyNativeProfileTurnAsync(
   home: string,
   invocationId?: string,
   scope: AgyNativeTurnScope = {},
   signal?: AbortSignal,
-): Promise<() => Promise<void>> {
+): Promise<AsyncProfileTurnLease> {
   signal?.throwIfAborted();
-  ownIdentity ??= (await readUnixProcessSnapshot({ pids: [process.pid] }))?.get(process.pid);
+  ownIdentity ??=
+    process.platform === 'win32'
+      ? ((await readWin32ProcessIdentity(process.pid)) ?? undefined)
+      : (await readUnixProcessSnapshot({ pids: [process.pid] }))?.get(process.pid);
   if (!ownIdentity) throw new Error('Native profile ownership requires a verified process birth identity');
   const identity = ownIdentity;
   let store: ReturnType<typeof openNativeTurnStore>;
@@ -69,13 +79,25 @@ export async function acquireAgyNativeProfileTurnAsync(
         | undefined;
       if (current?.token !== previous?.token || current?.owner !== previous?.owner)
         throw new AgyNativeProfileBusyError('Native profile ownership changed during process observation');
-      if (owner && !owner.preparation) retireOrphanCredentials(owner.runHome ?? home, home);
+      if (owner && !owner.preparation && !owner.preBind)
+        retireOrphanCredentials(owner.runHome ?? home, home, owner.runId);
+      const activeWinJob = process.platform === 'win32' ? currentWindowsApiJob() : null;
       const next: ProfileTurnOwner = {
         identity,
         dataRoot: resolveCatCafeDataRoot(),
         ...(invocationId ? { invocationId } : {}),
         ...(scope.runHome ? { runHome: scope.runHome } : {}),
+        ...(scope.runId ? { runId: scope.runId } : {}),
         ...(scope.preparation ? { preparation: true } : {}),
+        ...(scope.conversationId && !scope.runHome ? { preBind: true } : {}),
+        ...(activeWinJob
+          ? {
+              windowsJob: {
+                jobName: activeWinJob.record.jobName,
+                sessionId: activeWinJob.record.sessionId,
+              },
+            }
+          : {}),
       };
       db.prepare(`INSERT INTO ${table} (${key}, token, owner) VALUES (?, ?, ?)
         ON CONFLICT(${key}) DO UPDATE SET token = excluded.token, owner = excluded.owner`).run(
@@ -90,7 +112,7 @@ export async function acquireAgyNativeProfileTurnAsync(
     throw error;
   }
   let releasing: Promise<void> | undefined;
-  return () => {
+  const release: AsyncProfileTurnLease = () => {
     releasing ??= (async () => {
       const deadline = Date.now() + 5000;
       try {
@@ -109,4 +131,50 @@ export async function acquireAgyNativeProfileTurnAsync(
     })();
     return releasing;
   };
+  release.bindRun = async (runHome: string, runId: string, bindSignal?: AbortSignal) => {
+    const effectiveSignal = bindSignal ?? signal;
+    effectiveSignal?.throwIfAborted();
+    if (releasing) {
+      throw new AgyNativeProfileBusyError('Native conversation lease was released before binding run');
+    }
+    const activeWinJob = process.platform === 'win32' ? currentWindowsApiJob() : null;
+    const updated: ProfileTurnOwner = {
+      identity,
+      dataRoot: resolveCatCafeDataRoot(),
+      ...(invocationId ? { invocationId } : {}),
+      runHome,
+      runId,
+      ...(scope.preparation ? { preparation: true } : {}),
+      ...(activeWinJob
+        ? {
+            windowsJob: {
+              jobName: activeWinJob.record.jobName,
+              sessionId: activeWinJob.record.sessionId,
+            },
+          }
+        : {}),
+    };
+    const payload = JSON.stringify(updated);
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      effectiveSignal?.throwIfAborted();
+      if (releasing) {
+        throw new AgyNativeProfileBusyError('Native conversation lease was released before binding run');
+      }
+      try {
+        const result = db
+          .prepare(`UPDATE ${table} SET owner = ? WHERE ${key} = ? AND token = ?`)
+          .run(payload, value, token);
+        if (result.changes !== 1) {
+          throw new AgyNativeProfileBusyError('Native conversation lease token is no longer active during run bind');
+        }
+        return;
+      } catch (error) {
+        if (!sqliteBusy(error)) throw error;
+        if (Date.now() >= deadline) throw new AgyNativeProfileBusyError('Native profile database is busy');
+        await delay(25, undefined, effectiveSignal ? { signal: effectiveSignal } : undefined);
+      }
+    }
+  };
+  return release;
 }

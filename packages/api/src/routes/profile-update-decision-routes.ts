@@ -29,6 +29,7 @@ import type { IProfileUpdateProposalStore } from '../domains/cats/services/store
 import { profileUpdateApproved, profileUpdateRejected } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
+import { isOwnerBrowserSessionRead } from './owner-memory-browser-auth.js';
 
 const paramsSchema = z.object({ proposalId: z.string().min(1).max(200) });
 const rejectBodySchema = z.object({ rejectionReason: z.string().trim().min(1).max(500).optional() }).strict();
@@ -109,7 +110,13 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
     const owned = await resolveOwnedProfileUpdate(request, reply, store, proposalId);
     if (!owned) return;
     const { proposal } = owned;
-    return { proposalId: proposal.proposalId, status: proposal.status };
+    const ownerSessionRead = isOwnerBrowserSessionRead(request, proposal.createdBy);
+    return {
+      proposalId: proposal.proposalId,
+      status: proposal.status,
+      ...(ownerSessionRead && proposal.sourceCatId ? { sourceCatId: proposal.sourceCatId } : {}),
+      ...(ownerSessionRead && proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
+    };
   });
 
   app.post('/api/profile-updates/:proposalId/approve', async (request, reply) => {

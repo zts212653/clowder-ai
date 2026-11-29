@@ -54,7 +54,22 @@ export async function projectTasteContext(
 }
 
 export async function readTasteApproval(memory: TasteMemoryReadResult, owner: string, readers: TasteSourceReaders) {
-  if (!memory.payload.proposalId) return { status: 'not_recorded' };
+  const resolved = await readTasteApprovalWithRole(memory, owner, readers);
+  return resolved.approval;
+}
+
+export async function readTasteApprovalWithRole(
+  memory: TasteMemoryReadResult,
+  owner: string,
+  readers: TasteSourceReaders,
+): Promise<{
+  approval:
+    | { status: 'not_recorded' }
+    | { status: 'unavailable' }
+    | { status: 'approved'; proposedAt: number; approvedAt: number | null; href?: string };
+  sourceRole?: 'watcher';
+}> {
+  if (!memory.payload.proposalId) return { approval: { status: 'not_recorded' } };
   try {
     const proposal = await readers.proposalStore.get(memory.payload.proposalId);
     if (
@@ -63,16 +78,19 @@ export async function readTasteApproval(memory: TasteMemoryReadResult, owner: st
       proposal.status !== 'approved' ||
       proposal.vignettePath !== memory.sourcePath
     )
-      return { status: 'unavailable' };
+      return { approval: { status: 'unavailable' } };
     const href = await tasteApprovalHref(proposal, owner, readers);
     return {
-      status: 'approved',
-      proposedAt: proposal.createdAt,
-      approvedAt: proposal.approvedAt ?? null,
-      ...(href ? { href } : {}),
+      approval: {
+        status: 'approved',
+        proposedAt: proposal.createdAt,
+        approvedAt: proposal.approvedAt ?? null,
+        ...(href ? { href } : {}),
+      },
+      ...(proposal.sourceRole === 'watcher' ? { sourceRole: 'watcher' as const } : {}),
     };
   } catch {
-    return { status: 'unavailable' };
+    return { approval: { status: 'unavailable' } };
   }
 }
 

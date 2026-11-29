@@ -21,6 +21,10 @@ export class InMemoryQueueLedgerStore implements QueueLedgerStore {
 
   private readonly privateAdmissions = new InMemoryQueueLedgerPrivateAdmissions();
 
+  async readPrivateAdmissionFingerprint(threadId: string, entryId: string): Promise<string | null> {
+    return this.privateAdmissions.read(threadId, entryId);
+  }
+
   replayPrivateAdmissionNow(entry: QueueLedgerEntry): QueueLedgerEnqueueResult | null {
     const verdict = this.privateAdmissions.verdict(entry.threadId, entry);
     if (verdict === 'unseen') return null;

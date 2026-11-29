@@ -210,6 +210,8 @@ export interface MemoryOwnerActionReceipt {
 
 export interface MemoryOwnerSourceCoordinate {
   speaker?: string;
+  recorderCatId?: string;
+  recorderSourceRole?: 'watcher';
   label: string;
   occurredAt: number | null;
   canOpen: boolean;

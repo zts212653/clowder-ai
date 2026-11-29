@@ -13,9 +13,9 @@ import {
 } from '../dist/domains/managed-job/durable-managed-gate-job-store.js';
 import { claimDurableGateSupervisor } from '../dist/domains/managed-job/durable-managed-gate-supervisor.js';
 import { ManagedJobService } from '../dist/domains/managed-job/ManagedJobService.js';
-import { runManagedCommandWorker } from '../dist/infrastructure/managed-runner-command-worker.js';
-import { cleanupAndDrainDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner-durable-child.js';
-import { buildManagedRunnerEnvironment } from '../dist/infrastructure/managed-runner-environment.js';
+import { runManagedCommandWorker } from '../dist/infrastructure/managed-runner/managed-runner-command-worker.js';
+import { cleanupAndDrainDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner/managed-runner-durable-child.js';
+import { buildManagedRunnerEnvironment } from '../dist/infrastructure/managed-runner/managed-runner-environment.js';
 import { readUnixProcessSnapshotSync } from '../dist/utils/cli-process-ownership.js';
 
 const principal = { userId: 'observation-user', threadId: 'observation-thread', catId: 'codex-astra' };

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { findNewApiSyncCalls } from './lib/api-sync-calls.mjs';
+import { findNewApiSyncCalls, REVIEWED_SYNC_CALLS } from './lib/api-sync-calls.mjs';
 
 const route = 'packages/api/src/routes/example.ts';
 const named = "import {execFileSync as run} from 'node:child_process';\n";
@@ -69,4 +70,49 @@ test('the policy stays scoped to API production source', () => {
 
 test('unparseable production input is reported instead of certifying a clean scan', () => {
   assert.throws(() => findNewApiSyncCalls(route, '', 'export function broken( {'), /parse/i);
+});
+
+// --- The one reviewed synchronous call: the legacy start-time reread (#2025 intake). ---
+const legacyFile = 'packages/api/src/utils/cli-process-legacy-start.ts';
+const legacyKey = 'process:spawnSync:readLegacyProcessStartsSync';
+const spawnImport = "import {spawnSync} from 'node:child_process';\n";
+const legacyCall = `${spawnImport}export function readLegacyProcessStartsSync(){ spawnSync('ps'); }`;
+
+test('the reviewed allow-list is exactly one file, one scope, one call', () => {
+  assert.deepEqual(
+    [...REVIEWED_SYNC_CALLS].map(([file, scopes]) => [file, [...scopes]]),
+    [[legacyFile, [[legacyKey, 1]]]],
+  );
+});
+
+test('the reviewed legacy reread is allowed only in its exact file and scope', () => {
+  assert.deepEqual(findNewApiSyncCalls(legacyFile, '', legacyCall), []);
+});
+
+test('the same call and scope in any other API file is still rejected', () => {
+  assert.equal(findNewApiSyncCalls('packages/api/src/utils/other.ts', '', legacyCall).length, 1);
+});
+
+test('another scope in the reviewed file is still rejected', () => {
+  const other = `${spawnImport}export function somethingElse(){ spawnSync('ps'); }`;
+  assert.equal(findNewApiSyncCalls(legacyFile, '', other).length, 1);
+});
+
+test('a second call in the reviewed scope is rejected even when the first is already frozen', () => {
+  const two = `${spawnImport}export function readLegacyProcessStartsSync(){ spawnSync('ps'); spawnSync('ps'); }`;
+  assert.equal(findNewApiSyncCalls(legacyFile, legacyCall, two).length, 1);
+  assert.ok(findNewApiSyncCalls(legacyFile, '', two).length >= 1);
+});
+
+test('the reviewed call is behind an executable main-thread refusal and the API entry marks first', () => {
+  const root = new URL('../packages/api/src/', import.meta.url);
+  const legacy = readFileSync(new URL('utils/cli-process-legacy-start.ts', root), 'utf8');
+  const body = legacy.slice(legacy.indexOf('export function readLegacyProcessStartsSync'));
+  const refusal = body.indexOf('onApiMainThread()');
+  const spawn = body.indexOf('spawnSync(');
+  assert.ok(refusal !== -1 && spawn !== -1 && refusal < spawn, 'the refusal must come before the spawn');
+  assert.match(body.slice(refusal, spawn), /throw new Error\(/u, 'the refusal must throw, not return null');
+  const entry = readFileSync(new URL('index.ts', root), 'utf8');
+  assert.match(entry.match(/^import .*$/mu)[0], /api-main-thread-mark\.js/u, 'the mark must be the first import');
+  assert.match(readFileSync(new URL('utils/api-main-thread-mark.ts', root), 'utf8'), /^markApiMainThread\(\);$/mu);
 });

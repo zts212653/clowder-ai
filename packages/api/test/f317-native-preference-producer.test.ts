@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CONCIERGE_CONFIG_DEFAULTS, catRegistry } from '@cat-cafe/shared';
+import { catRegistry } from '@cat-cafe/shared';
 import { validateCompanionReply as validateBeta20Reply } from '@clowder-ai/plugin-contract-beta20';
 import { validateCompanionReply as validateBeta21Reply } from '@clowder-ai/plugin-contract-beta21';
 import cookie from '@fastify/cookie';
@@ -16,11 +16,18 @@ import { MemoryConciergeConfirmationStore } from '../src/domains/concierge/Conci
 import { MemoryConciergeRelayStore } from '../src/domains/concierge/ConciergeRelayStore.js';
 import { ConciergeThreadService } from '../src/domains/concierge/ConciergeThreadService.js';
 import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHostBridge.js';
+import { CompanionBridgeError, CompanionOwnerClient } from '../src/domains/concierge/live/companion-owner-client.js';
+import {
+  readCompanionSceneReply,
+  writeCompanionSceneReply,
+} from '../src/domains/concierge/live/host/companion-scene-host.js';
 import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
 import { createLiveConfigChange } from '../src/domains/concierge/live/live-config-transition.js';
 import { validateHostCompanionReply } from '../src/domains/plugin/desktop-window-runtime/companion-private-wire.js';
+import { readPluginConfig } from '../src/domains/plugin/plugin-config-store.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
+import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
 import { createIsolatedTemplateRoot } from './helpers/isolated-template-root.js';
 
 const require = createRequire(import.meta.url);
@@ -42,13 +49,18 @@ async function fixture(t: TestContext, includeFenceRead = true) {
   const app = Fastify();
   const store = new MemoryConciergeConfigStore();
   const sessions = new LiveCompanionSessions();
-  await store.put(owner, { ...CONCIERGE_CONFIG_DEFAULTS, dutyCatProfileId: carrier.id, behaviorEnabled: true });
+  const companion = companionConfigurationFixture({ dutyCatProfileId: carrier.id, behaviorEnabled: true });
   await app.register(cookie);
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute, { ownerUserId: owner });
+  companion.register(app);
   await app.register(conciergeRoutes, {
     conciergeConfigStore: store,
-    conciergeThreadService: new ConciergeThreadService({ conciergeConfigStore: store, threadStore: new ThreadStore() }),
+    companionSettings: companion.read,
+    conciergeThreadService: new ConciergeThreadService({
+      companionSettings: companion.read,
+      threadStore: new ThreadStore(),
+    }),
     conciergeRelayStore: new MemoryConciergeRelayStore(),
     conciergeConfirmationStore: new MemoryConciergeConfirmationStore(),
     messageStore: new MessageStore(),
@@ -89,7 +101,7 @@ async function fixture(t: TestContext, includeFenceRead = true) {
     request: (command: unknown) => bridge.request(command),
   });
   t.after(() => managed.close());
-  return { app, store, owner, bridge, f, managed };
+  return { app, store, companion, owner, bridge, f, managed };
 }
 
 test('actual Host state drives persisted native movement while the alpha.13 renderer keeps beta.21/20 replies', async (t) => {
@@ -112,37 +124,36 @@ test('actual Host state drives persisted native movement while the alpha.13 rend
   );
   await f.f.request({ kind: 'prepare' }, true);
   assert.ok(f.managed.motionLease());
-  const config = await f.store.getSaved(f.owner);
-  await f.store.put(f.owner, { ...config, behaviorEnabled: false });
+  f.companion.set({ behaviorEnabled: false });
   await f.f.request({ kind: 'state' });
   assert.equal(f.managed.motionLease(), null);
 });
 
 test('a configured write transition without its status reader cannot prove native movement admission', async (t) => {
   const f = await fixture(t, false);
-  assert.equal((await f.store.getSaved(f.owner)).behaviorEnabled, true);
+  assert.equal((await f.companion.read()).behaviorEnabled, true);
   await f.f.request({ kind: 'state' });
   assert.equal(f.managed.motionLease(), null);
 });
 
-test('a saved record predating the behavior preference uses the same default as the Web projection', async (t) => {
+test('an unsaved behavior preference uses the plugin manifest default', async (t) => {
   const f = await fixture(t);
-  const legacy = await f.store.getSaved(f.owner);
-  delete legacy.behaviorEnabled;
-  await f.store.put(f.owner, legacy);
+  // An older owner record still says off; the installed package now declares the setting, so its default decides.
+  await f.store.put(f.owner, { ...(await f.store.getSaved(f.owner)), behaviorEnabled: false });
+  f.companion.set({ behaviorEnabled: null });
   const login = await f.app.inject({ url: '/api/session' });
   const headers = { cookie: String(login.headers['set-cookie']).split(';')[0]!, origin: 'http://localhost:5102' };
   const ordinary = (await f.app.inject({ url: '/api/concierge/config', headers })).json().config;
-  assert.equal(ordinary.behaviorEnabled, undefined);
+  assert.equal(ordinary.behaviorEnabled, false, 'the older owner record is left as it was');
   const native = await f.app.inject({ url: '/api/concierge/config?view=native', headers });
   assert.equal(native.statusCode, 200);
-  assert.equal(native.json().behaviorEnabled, ordinary.behaviorEnabled ?? true);
+  assert.equal(native.json().behaviorEnabled, true);
   const state = await f.bridge.request({ kind: 'state' });
   assert.equal('behaviorEnabled' in state && state.behaviorEnabled, true);
   await f.f.request({ kind: 'state' });
   assert.ok(f.managed.motionLease());
   assert.equal(
-    (await f.store.getSaved(f.owner)).behaviorEnabled,
+    readPluginConfig(f.companion.projectRoot, 'official.companion').behaviorEnabled,
     undefined,
     'reading a default does not backfill storage',
   );
@@ -157,10 +168,10 @@ test('an unconfirmed write cannot re-arm native movement from its old persisted 
     release = resolve;
   });
   t.after(release);
-  const put = f.store.put.bind(f.store);
-  f.store.put = async (owner, config) => {
+  const patch = f.store.patch.bind(f.store);
+  f.store.patch = async (owner, config) => {
     await pending;
-    await put(owner, config);
+    await patch(owner, config);
   };
   const login = await f.app.inject({ url: '/api/session' });
   const headers = { cookie: String(login.headers['set-cookie']).split(';')[0]!, origin: 'http://localhost:5102' };
@@ -168,11 +179,11 @@ test('an unconfirmed write cannot re-arm native movement from its old persisted 
     method: 'PUT',
     url: '/api/concierge/config',
     headers,
-    payload: { behaviorEnabled: false },
+    payload: { householdReadsAllowed: false },
   });
   assert.equal(response.statusCode, 503);
   assert.equal(response.json().code, 'configuration_write_unconfirmed');
-  assert.equal((await f.store.getSaved(f.owner)).behaviorEnabled, true, 'the old record is still present');
+  assert.equal((await f.store.get(f.owner)).householdReadsAllowed, undefined, 'the old record is still present');
   await f.f.request({ kind: 'state' });
   assert.equal(
     f.managed.motionLease(),
@@ -182,6 +193,56 @@ test('an unconfirmed write cannot re-arm native movement from its old persisted 
   release();
   await new Promise((resolve) => setImmediate(resolve));
   await f.f.request({ kind: 'state' });
-  assert.equal(f.managed.motionLease(), null);
-  assert.equal((await f.store.getSaved(f.owner)).behaviorEnabled, false);
+  assert.ok(f.managed.motionLease(), 'movement re-arms only after the write settles');
+  assert.equal((await f.store.get(f.owner)).householdReadsAllowed, false);
+});
+
+test('the native view follows the saved plugin configuration, not the older owner record', async (t) => {
+  const f = await fixture(t);
+  const login = await f.app.inject({ url: '/api/session' });
+  const headers = { cookie: String(login.headers['set-cookie']).split(';')[0]!, origin: 'http://localhost:5102' };
+  const native = async () => (await f.app.inject({ url: '/api/concierge/config?view=native', headers })).json();
+  assert.equal((await native()).behaviorEnabled, true);
+  f.companion.set({ behaviorEnabled: false, displayName: 'Renamed in the plugin' });
+  const off = await native();
+  assert.equal(off.behaviorEnabled, false, 'a saved off is what the older Host lines read as the movement preference');
+  assert.equal(off.config.behaviorEnabled, false);
+  assert.equal(off.config.displayName, 'Renamed in the plugin');
+  assert.equal((await f.store.getSaved(f.owner)).behaviorEnabled, true, 'the older owner record was not written');
+  f.companion.set({ behaviorEnabled: true });
+  assert.equal((await native()).behaviorEnabled, true);
+});
+
+test('the scene host reads and writes the scene of the duty cat the plugin configuration names', async (t) => {
+  const f = await fixture(t);
+  const first = (await f.companion.read()).dutyCatProfileId;
+  const second = Object.keys(catRegistry.getAllConfigs()).find((id) => id !== first);
+  assert.ok(second, 'the roster has another member');
+  const touched: string[] = [];
+  const client = new CompanionOwnerClient({
+    app: f.app,
+    ownerUserId: f.owner,
+    origin: 'http://localhost:5102',
+    assertCurrent: async () => {},
+  });
+  client.readCompanionScene = async (catId) => {
+    touched.push(`read:${catId}`);
+    return { status: 'not_found' } as never;
+  };
+  client.writeCompanionScene = async (catId) => {
+    touched.push(`write:${catId}`);
+    return { status: 'saved' } as never;
+  };
+  const write = (catId: string) =>
+    writeCompanionSceneReply(client, { kind: 'scene.put', catId, baseRevision: 0, snapshot: {} } as never);
+  assert.equal((await readCompanionSceneReply(client)).catId, first);
+  f.companion.set({ dutyCatProfileId: second });
+  assert.equal((await readCompanionSceneReply(client)).catId, second, 'the changed duty cat is the scene owner');
+  await assert.rejects(
+    write(first),
+    (error: unknown) => error instanceof CompanionBridgeError && error.code === 'selection_changed',
+    'a write addressed to the previous duty cat never lands on the new one',
+  );
+  await write(second);
+  assert.deepEqual(touched, [`read:${first}`, `read:${second}`, `write:${second}`]);
 });

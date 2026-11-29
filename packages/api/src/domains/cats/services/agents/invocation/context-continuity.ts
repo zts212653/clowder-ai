@@ -21,6 +21,7 @@ function unknownCarrier(capability: AgentContextCapability): ProviderCarrier {
 
 const PROVIDER_CARRIERS: Readonly<Record<string, ProviderCarrier>> = Object.freeze({
   'anthropic\0print_sdk': { provider: 'claude', carrier: 'print_sdk' },
+  'anthropic\0agent_sdk': { provider: 'claude', carrier: 'agent_sdk' },
   'anthropic\0bg': { provider: 'claude', carrier: 'bg_daemon' },
   'anthropic\0interactive_pty': { provider: 'claude', carrier: 'interactive_pty' },
   'anthropic\0api_key': { provider: 'claude', carrier: 'api_key' },
@@ -152,9 +153,13 @@ export function resolveContextContinuity(input: {
 export function carrierHasProviderContinuityPreflight(providerCarrier: ProviderCarrier): boolean {
   // F325: fixed official AGY 1.3.5 emits init before stdin. The adapter verifies
   // its runtime id and launch binding before allowing any prompt bytes through.
+  // Claude agent_sdk: with a managed SessionStart startup|resume hook, Claude
+  // Code 2.1.328 announces the session it actually loaded before reading stdin,
+  // and rejects a missing/corrupt resume outright (claude-sdk-continuity.ts).
   return (
     (providerCarrier.provider === 'codex' && providerCarrier.carrier === 'app_server') ||
-    (providerCarrier.provider === 'gemini' && providerCarrier.carrier === 'agy_stream_json')
+    (providerCarrier.provider === 'gemini' && providerCarrier.carrier === 'agy_stream_json') ||
+    (providerCarrier.provider === 'claude' && providerCarrier.carrier === 'agent_sdk')
   );
 }
 

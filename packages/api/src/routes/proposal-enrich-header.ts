@@ -21,6 +21,11 @@ import { getCoCreatorDisplay } from '../config/co-creator-display.js';
  */
 
 import type { CatId, DeclaredWorkMode, ReportingMode } from '@cat-cafe/shared';
+import { approvedTaskReviewers } from '@cat-cafe/shared/proposal-message';
+import {
+  type OrdinaryTaskHandoffRequest,
+  type TaskReviewAcceptedSource,
+} from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
 import { parseIntent } from '../domains/cats/services/context/IntentParser.js';
 import { primaryMentionHandleForCatId } from '../utils/cat-mention-handle.js';
 
@@ -187,6 +192,24 @@ function buildChainProtocol(
   return lines;
 }
 
+function buildTaskReviewProtocol(preferredCats: readonly CatId[], acceptedSource?: TaskReviewAcceptedSource): string[] {
+  const reviewers = approvedTaskReviewers(preferredCats);
+  const lines = ['', '## 独立审查'];
+  if (reviewers.length === 0) return [...lines, '本次批准未指定独审猫。需要独审时，由原负责人核定接续。'];
+  return [
+    ...lines,
+    `本次批准可独审：${reviewers.join('、')}。需要独审时，当前 Task 执行者在本线程用 \`cat_cafe_post_message\` 选择其中一位，例如 \`targetCats: ${JSON.stringify(reviewers.slice(0, 1))}\`。`,
+    '请求带上 PR、精确 HEAD 及下方两项。审查猫用同一工具直接回复这条持久送审请求，在 typed verdict 中原样填入两项。',
+    ...(acceptedSource
+      ? [
+          '接受坐标取自已持久化的提案来源。审批回执用来确认批准状态。',
+          `\`acceptedSourceRef=${acceptedSource.acceptedSourceRef}\``,
+          `\`acceptedRevision=${acceptedSource.acceptedRevision}\``,
+        ]
+      : ['本条缺少接受坐标，请原 Task 负责人确认后再送审。']),
+  ];
+}
+
 /**
  * Inject the "## 主 Thread" header (parent thread pointer + reporting protocol
  * + cat-driven chain protocol) into the first sub-thread message.
@@ -216,7 +239,8 @@ export function enrichWithParentThreadHeader(
   sourceCatHandle?: string | null,
   /** F277: immutable placement truth selected at approval. */
   declaredWorkMode?: DeclaredWorkMode,
-  taskId?: string,
+  taskHandoff?: OrdinaryTaskHandoffRequest,
+  taskReviewAcceptedSource?: TaskReviewAcceptedSource,
 ): string {
   let isParallelMode = false;
   if (rawInitialMessage) {
@@ -248,18 +272,25 @@ export function enrichWithParentThreadHeader(
   // Phase AA: routing credentials (sourceThreadId + sourceCatHandle) injected into
   // all modes so cats know exactly where and whom to cross-post to (AC-AA6/AA7).
   headerLines.push(
-    ...(taskId
+    ...(taskHandoff
       ? [
           '**回报模式：final-only**。全部验收后，执行猫先用 cat_cafe_post_message 在本线程发布最终结果。',
-          `然后用 cat_cafe_update_task 提交 Task \`${taskId}\`，传入 status=done 和该结果的 resultMessageId。系统向原负责人送达一次。投递失败时沿用同一个结果消息。`,
+          `然后用 cat_cafe_update_task 提交 Task \`${taskHandoff.taskId}\`，传入 status=done 和该结果的 resultMessageId。系统向原负责人送达一次。投递失败时沿用同一个结果消息。`,
         ]
       : buildReportingProtocol(reportingMode, isParallelMode, reporterHandle, sourceThreadId, sourceCatHandle ?? null)),
   );
 
-  // Chain protocol section: wake dimension, serial only (C-Y5 tail handled inside).
-  if (!isParallelMode && preferredCats && preferredCats.length > 0) {
+  // A native Task seed teaches the review callback that can resume its assignment.
+  if (taskHandoff && 'approval' in taskHandoff.issuer) {
+    headerLines.push(...buildTaskReviewProtocol(preferredCats ?? [], taskReviewAcceptedSource));
+  } else if (!isParallelMode && preferredCats && preferredCats.length > 0) {
     headerLines.push(
-      ...buildChainProtocol(preferredCats, taskId ? 'none' : reportingMode, resolveHandle, sourceCatHandle ?? null),
+      ...buildChainProtocol(
+        preferredCats,
+        taskHandoff ? 'none' : reportingMode,
+        resolveHandle,
+        sourceCatHandle ?? null,
+      ),
     );
   }
 

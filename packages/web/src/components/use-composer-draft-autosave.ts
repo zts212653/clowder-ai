@@ -6,6 +6,7 @@ import type { DurableDraftSnapshot } from './durable-composer-draft-helpers';
 import { enqueueComposerDraftSave } from './durable-composer-draft-save-queue';
 
 interface DraftAutosaveOptions {
+  holdWrites: boolean;
   threadId?: string;
   hydratedRef: MutableRefObject<boolean>;
   hydrationGenerationRef: MutableRefObject<number>;
@@ -28,6 +29,7 @@ interface DraftAutosaveOptions {
 /** Editing keeps its debounce; page exit and accepted sends flush through the same revisioned owner queue. */
 export function useComposerDraftAutosave(options: DraftAutosaveOptions) {
   const {
+    holdWrites,
     threadId,
     hydratedRef,
     hydrationGenerationRef,
@@ -58,7 +60,7 @@ export function useComposerDraftAutosave(options: DraftAutosaveOptions) {
   }, [admissionsPendingRef, captureCurrentDraft, hydratedRef, ownerIdRef, persistDraftSnapshot, threadId]);
 
   useEffect(() => {
-    if (!threadId || !hydratedRef.current || admissionsPendingRef.current > 0) return;
+    if (holdWrites || !threadId || !hydratedRef.current || admissionsPendingRef.current > 0) return;
     void admissionEpoch;
     void images;
     void contextAttachments;
@@ -77,6 +79,7 @@ export function useComposerDraftAutosave(options: DraftAutosaveOptions) {
     captureCurrentDraft,
     contextAttachments,
     hydratedRef,
+    holdWrites,
     images,
     input,
     ownerIdRef,

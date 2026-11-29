@@ -71,28 +71,36 @@ describe('merge-gate review provenance contract', () => {
     );
   });
 
-  it('L0 template, compiler overlay, and runtime prompt builder carry the same reflex', () => {
-    const l0 = read('assets/system-prompts/system-prompt-l0.md');
-    const compiler = read('scripts/compile-system-prompt-l0.mjs');
+  it('native L0 (§4) and non-native S6 runtime prompt builder carry the same reflex', () => {
+    const l0Template = read('assets/system-prompts/system-prompt-l0.md');
+    const l3Routing = read('assets/prompt-templates/l3-routing-rules.md');
     const runtimeBuilder = read('packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts');
 
-    assert.ok(l0.includes('merge-gate source provenance 反射'), 'L0 template must name the merge-gate reflex');
+    assert.ok(l0Template.includes('{{L3_CONTENT}}'), 'L0 template must embed the shared L3 routing section');
+    assert.ok(l3Routing.includes('merge-gate source provenance 反射'), 'L3 routing must name the merge-gate reflex');
     assert.ok(
-      l0.includes('外部 finding 修完后等 PR truth'),
-      'L0 must route completed external findings to PR truth source without ambiguous 修后 wording',
+      l3Routing.includes('外部 finding 修完后等 PR truth'),
+      'L3 routing must route completed external findings to PR truth source without ambiguous 修后 wording',
     );
-    assert.ok(!l0.includes('）修后等 PR truth'), 'L0 must not keep ambiguous 修后 wording');
-    assert.ok(l0.includes('不 @ 本地旧 reviewer'), 'L0 must block projection to local reviewer');
+    assert.ok(!l3Routing.includes('）修后等 PR truth'), 'L3 routing must not keep ambiguous 修后 wording');
+    assert.ok(l3Routing.includes('不 @ 本地旧 reviewer'), 'L3 routing must block projection to local reviewer');
 
-    for (const [label, source] of [
-      ['compiler overlay', compiler],
-      ['runtime prompt builder', runtimeBuilder],
-    ]) {
-      assert.ok(source.includes('MERGE_GATE_SOURCE_PROVENANCE_TRIGGER'), `${label} must define shared trigger text`);
-      assert.ok(source.includes('MG provenance override'), `${label} must include source provenance override`);
-      assert.ok(source.includes('外部finding修完后等PR truth'), `${label} must name completed external findings`);
-      assert.ok(source.includes('不@旧reviewer'), `${label} must override generic review ping`);
-    }
+    assert.ok(
+      runtimeBuilder.includes('MERGE_GATE_SOURCE_PROVENANCE_TRIGGER'),
+      'non-native runtime prompt builder must keep S6 provenance trigger (buildStaticIdentity omits L3)',
+    );
+    assert.ok(
+      runtimeBuilder.includes('MG provenance override'),
+      'non-native runtime prompt builder must include source provenance override',
+    );
+    assert.ok(
+      runtimeBuilder.includes('外部finding修完后等PR truth'),
+      'non-native runtime prompt builder must name completed external findings',
+    );
+    assert.ok(
+      runtimeBuilder.includes('不@旧reviewer'),
+      'non-native runtime prompt builder must override generic review ping',
+    );
   });
 
   it('F167 fixture documents the regression scenario and expected route', () => {

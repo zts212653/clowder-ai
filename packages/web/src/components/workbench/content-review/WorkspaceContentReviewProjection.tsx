@@ -12,6 +12,7 @@ import commentStyles from '@/components/content-review/review-comment.module.css
 import toolbarStyles from '@/components/content-review/review-toolbar.module.css';
 import styles from '@/components/content-review/review-workspace.module.css';
 import { reviewMediaDisplayPath } from '@/components/content-review/useReviewMediaSource';
+import { DismissibleDetails } from '@/components/DismissibleDetails';
 import { useShellCopy } from '@/components/shell/shell-copy';
 import { useShellPresentation } from '@/components/shell/shell-presentation';
 import { useChatStore } from '@/stores/chatStore';
@@ -182,13 +183,13 @@ export function WorkspaceContentReviewProjection({
         </label>
         <AddToChatButton chat={mediaChat} />
         {imageChatPrimary ? (
-          <details className={commentStyles.annotationActions}>
+          <DismissibleDetails closeOnSelect className={commentStyles.annotationActions}>
             <summary aria-label="批注操作" title="批注操作">
               <ReviewToolbarIcon name="more" />
               <span className="sr-only">批注操作</span>
             </summary>
             <div className={commentStyles.annotationActionsBody}>{saveAnnotation}</div>
-          </details>
+          </DismissibleDetails>
         ) : (
           saveAnnotation
         )}

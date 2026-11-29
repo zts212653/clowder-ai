@@ -1,9 +1,14 @@
 import { type CatId, entrustedWorkV1Schema, type TaskItem, type TaskKind } from '@cat-cafe/shared';
 import {
+  ordinaryTaskReviewExecutionSchema,
+  ordinaryTaskSuccessorOriginsSchema,
+} from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
+import {
   parseTypedWaitRegistration,
   TYPED_WAIT_REGISTRATION_FIELD,
   type TypedWaitRegistrationSnapshot,
 } from '../../../../ball-custody/TypedWaitRegistration.js';
+import { sameTaskExecution } from '../ports/OrdinaryTaskMutation.js';
 
 /** Hydrate the task and its co-located typed wait receipt from one atomic read. */
 export function hydrateWaitRegistration(data: Record<string, string>): TypedWaitRegistrationSnapshot | null {
@@ -13,6 +18,8 @@ export function hydrateWaitRegistration(data: Record<string, string>): TypedWait
 }
 
 export function serializeTask(task: TaskItem): Record<string, string> {
+  const { handoffMessageId, execution, reviewRequestOrigins, managedCommandOrigin } =
+    task.ordinaryReviewExecution ?? {};
   const out: Record<string, string> = {
     id: task.id,
     kind: task.kind ?? 'work',
@@ -24,6 +31,18 @@ export function serializeTask(task: TaskItem): Record<string, string> {
     ownerChangedAt: task.ownerChangedAt === undefined ? '' : String(task.ownerChangedAt),
     lastAppliedHandoffMessageRef: task.lastAppliedHandoffMessageRef ?? '',
     executionRef: task.executionRef ? JSON.stringify(task.executionRef) : '',
+    ordinaryReviewExecution: execution ? JSON.stringify({ handoffMessageId, execution }) : '',
+    // Keep the existing strict cursor readable by a previous runtime. The extra state belongs to the exact cursor.
+    ordinaryTaskSuccessorOrigins:
+      execution && (reviewRequestOrigins?.length || managedCommandOrigin)
+        ? JSON.stringify({
+            handoffMessageId,
+            execution,
+            ownerRevision: task.ownerRevision ?? 0,
+            reviewRequestOrigins,
+            managedCommandOrigin,
+          })
+        : '',
     status: task.status,
     why: task.why,
     createdBy: task.createdBy,
@@ -68,6 +87,25 @@ export function hydrateTask(data: Record<string, string>): TaskItem {
     resolveMode: data.resolveMode ? (data.resolveMode as TaskItem['resolveMode']) : undefined,
   };
   hydrated = parseJsonField(hydrated, 'ordinaryFinalReport', data.ordinaryFinalReport);
+  if (data.ordinaryReviewExecution) {
+    const review = ordinaryTaskReviewExecutionSchema.parse(JSON.parse(data.ordinaryReviewExecution));
+    const origins = data.ordinaryTaskSuccessorOrigins
+      ? ordinaryTaskSuccessorOriginsSchema.parse(JSON.parse(data.ordinaryTaskSuccessorOrigins))
+      : undefined;
+    hydrated = {
+      ...hydrated,
+      ordinaryReviewExecution:
+        origins?.handoffMessageId === review.handoffMessageId &&
+        origins.ownerRevision === (hydrated.ownerRevision ?? 0) &&
+        sameTaskExecution(origins.execution, review.execution)
+          ? {
+              ...review,
+              reviewRequestOrigins: origins.reviewRequestOrigins,
+              managedCommandOrigin: origins.managedCommandOrigin,
+            }
+          : review,
+    };
+  }
   hydrated = parseJsonField(hydrated, 'pluginWait', data.pluginWait);
   // Invalid execution coordinates fail closed rather than making an occupied Task appear idle.
   if (data.executionRef) {

@@ -17,11 +17,15 @@ export function agyReplyEvidence(input: {
   upstreamStatus: string | null;
   upstreamError: string | null;
   hasDeniedActions: boolean;
+  isVerifiedSupplement?: (stepIndex: number) => boolean;
 }) {
   const { lastStepIndex, finalText } = input;
   const steps = [...input.steps.entries()];
   const inputs = steps.filter(([, step]) => step.type === 'user_input' && step.state === 'DONE');
-  const inputIndex = inputs.length === 1 ? inputs[0]?.[0] : undefined;
+  const [initial, ...supplements] = inputs;
+  const inputIndex = supplements.every(([index]) => input.isVerifiedSupplement?.(index) === true)
+    ? initial?.[0]
+    : undefined;
   const finalStep = lastStepIndex === null ? undefined : input.steps.get(lastStepIndex);
   // Preserve actual observation order; revisiting an earlier index is not completion.
   const finalStepIsLatest = lastStepIndex !== null && steps.every(([index]) => index <= lastStepIndex);

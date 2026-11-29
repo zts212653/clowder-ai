@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import type { PublishedTasteSnapshot } from '../../../taste/services/PublishedTasteSnapshot.js';
 import { resolveCanonicalTasteRoot, type TasteRepository } from '../../../taste/services/TasteRepository.js';
 import type { TasteMemoryLifecycleStore } from '../../taste/TasteMemoryLifecycleStore.js';
-import { TasteMemoryReader, type TasteMemoryReadResult } from '../../taste/TasteMemoryReader.js';
+import {
+  type TasteDecisionPayload,
+  TasteMemoryReader,
+  type TasteMemoryReadResult,
+} from '../../taste/TasteMemoryReader.js';
+import { admittedTasteSourcePath } from '../../taste/taste-source-paths.js';
 import {
   EXPLICIT_APPROVED_TASTE_SOURCE_ANCHOR_PREFIX,
   getExplicitApprovedTasteTrigger,
@@ -54,15 +59,31 @@ interface TasteSnapshot {
   totalCount: number;
 }
 
+export type TasteMemoryCueAudience = 'cat' | 'owner';
+
 export type TasteMemoryCueReadResult =
   | { status: 'ok'; payload: unknown }
   | { status: 'not_available'; invalidationReason: 'source_corrected' | 'source_forgotten' };
+
+function maskTastePayloadForCat(payload: TasteDecisionPayload): TasteDecisionPayload {
+  if (payload.sourceRole !== 'watcher') return payload;
+  const { catId: _hiddenCatId, ...rest } = payload;
+  return rest;
+}
+
+function maskTasteReadResultForCat(result: TasteMemoryReadResult): TasteMemoryReadResult {
+  return result.payload.sourceRole === 'watcher'
+    ? { ...result, payload: maskTastePayloadForCat(result.payload) }
+    : result;
+}
 
 async function listSourcePaths(root: string, published: PublishedTasteSnapshot | null): Promise<string[]> {
   const paths: string[] = published ? await published.list() : [];
   for (const directory of published ? [PRIVATE_DIRECTORY] : [PUBLIC_DIRECTORY, PRIVATE_DIRECTORY]) {
     try {
-      const entries = await readdir(join(root, directory), { withFileTypes: true });
+      const path = admittedTasteSourcePath(root, directory);
+      if (!path) continue;
+      const entries = await readdir(path, { withFileTypes: true });
       paths.push(
         ...entries
           .filter((entry) => entry.isFile() || entry.isSymbolicLink())
@@ -168,15 +189,17 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
     ownerUserId: string;
     anchor: string;
     expectedRevision: string;
+    audience?: TasteMemoryCueAudience;
   }): Promise<TasteMemoryCueReadResult> {
     if (input.ownerUserId !== this.ownerUserId) {
       return { status: 'not_available', invalidationReason: 'source_forgotten' };
     }
+    const audience: TasteMemoryCueAudience = input.audience ?? 'cat';
     if (input.anchor.startsWith(TASTE_TASK_BUNDLE_SOURCE_ANCHOR_PREFIX)) {
-      return this.readTaskBundleItem(input);
+      return this.readTaskBundleItem({ ...input, audience });
     }
     if (input.anchor.startsWith(EXPLICIT_APPROVED_TASTE_SOURCE_ANCHOR_PREFIX)) {
-      return this.readExplicit(input);
+      return this.readExplicit({ ...input, audience });
     }
     if (!input.anchor.startsWith('taste-dimensions:')) {
       return { status: 'not_available', invalidationReason: 'source_forgotten' };
@@ -195,7 +218,7 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
       payload: {
         dimensions: snapshot.dimensions,
         totalCount: snapshot.totalCount,
-        vignettes: snapshot.results,
+        vignettes: audience === 'owner' ? snapshot.results : snapshot.results.map(maskTasteReadResultForCat),
       },
     };
   }
@@ -204,6 +227,7 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
     ownerUserId: string;
     anchor: string;
     expectedRevision: string;
+    audience: TasteMemoryCueAudience;
   }): Promise<TasteMemoryCueReadResult> {
     const coordinate = parseTasteTaskBundleAnchor(input.anchor);
     if (!coordinate) return { status: 'not_available', invalidationReason: 'source_forgotten' };
@@ -217,7 +241,7 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
       payload: {
         bundleId: coordinate.definition.bundleId,
         consumerTaskRef: coordinate.definition.consumerTaskRef,
-        vignette: current,
+        vignette: input.audience === 'owner' ? current : maskTasteReadResultForCat(current),
       },
     };
   }
@@ -226,6 +250,7 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
     ownerUserId: string;
     anchor: string;
     expectedRevision: string;
+    audience: TasteMemoryCueAudience;
   }): Promise<TasteMemoryCueReadResult> {
     const sourcePath = input.anchor.slice(EXPLICIT_APPROVED_TASTE_SOURCE_ANCHOR_PREFIX.length);
     const trigger = getExplicitApprovedTasteTriggerBySourcePath(sourcePath);
@@ -243,7 +268,7 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
       payload: {
         triggerKey: trigger.triggerKey,
         applicationContract: trigger.applicationContract,
-        vignette: current.payload,
+        vignette: input.audience === 'owner' ? current.payload : maskTastePayloadForCat(current.payload),
       },
     };
   }

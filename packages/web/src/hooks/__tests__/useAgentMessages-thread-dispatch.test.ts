@@ -65,6 +65,7 @@ const mockGetThreadState = vi.fn(() => mockThreadState);
 
 const storeState = {
   messages: [] as Array<{ id: string; type: string; catId?: string; content: string; timestamp: number }>,
+  catInvocations: {} as Record<string, { invocationId?: string }>,
   addMessage: mockAddMessage,
   appendToMessage: mockAppendToMessage,
   appendToolEvent: mockAppendToolEvent,
@@ -146,6 +147,7 @@ describe('useAgentMessages — F173 Phase E single dispatch (KD-1 handler unific
     captured = undefined;
     storeState.currentThreadId = 'thread-active';
     storeState.messages = [];
+    storeState.catInvocations = {};
     mockThreadState.messages = [];
     mockThreadState.isLoading = false;
     mockThreadState.hasActiveInvocation = false;

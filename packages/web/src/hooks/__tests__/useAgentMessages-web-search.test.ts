@@ -44,6 +44,7 @@ const storeState = {
     timestamp: number;
     extra?: Record<string, unknown>;
   }>,
+  catInvocations: {} as Record<string, { invocationId?: string }>,
   addMessage: mockAddMessage,
   appendToMessage: mockAppendToMessage,
   appendToolEvent: mockAppendToolEvent,
@@ -113,6 +114,7 @@ describe('useAgentMessages system_info web_search', () => {
     root = createRoot(container);
     captured = undefined;
     storeState.messages = [];
+    storeState.catInvocations = {};
     mockAddMessage.mockReset();
     mockAddMessage.mockImplementation((message) => {
       storeState.messages = [...storeState.messages, message];

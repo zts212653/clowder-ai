@@ -22,8 +22,35 @@ function runningInput(overrides = {}) {
   };
 }
 
+/** The terminal script of the release before PR #7312, frozen verbatim: it never revisits an ended record. */
+const PREVIOUS_RELEASE_TERMINALIZE_LUA = `
+local current = redis.call('HGET', KEYS[1], 'status')
+if not current then return -1 end
+if current ~= 'running' then return 0 end
+
+local tracked = redis.call('HGET', KEYS[1], 'providerLifecycleTracked')
+local dispatched = redis.call('HGET', KEYS[1], 'providerStartedAt')
+local teardown = redis.call('HGET', KEYS[1], 'providerTeardownAt')
+if ARGV[1] == 'succeeded' and tracked == '1' and dispatched and dispatched ~= '' and
+  (not teardown or teardown == '') and (not ARGV[5] or ARGV[5] == '') then return -2 end
+
+redis.call('HSET', KEYS[1],
+  'status', ARGV[1],
+  'endedAt', ARGV[2],
+  'terminalReason', ARGV[3])
+if ARGV[5] and ARGV[5] ~= '' then redis.call('HSET', KEYS[1], 'providerTeardownAt', ARGV[5]) end
+redis.call('SREM', KEYS[2], ARGV[4])
+redis.call('SADD', KEYS[3], ARGV[4])
+if redis.call('HGET', KEYS[1], 'executionKind') ~= 'cache_retention' and
+  ((ARGV[1] == 'failed' and ARGV[3] == ARGV[6]) or ARGV[3] == ARGV[7]) then redis.call('SADD', KEYS[4], ARGV[4]) end
+return 1
+
+`;
+
 describe('RedisTurnExecutionStore', { skip: redisIsolationSkipReason(REDIS_URL) }, () => {
   let RedisTurnExecutionStore;
+  let initializeMemberLastEndings;
+  let readRecentStops;
   let createRedisClient;
   let redis;
   let store;
@@ -33,6 +60,12 @@ describe('RedisTurnExecutionStore', { skip: redisIsolationSkipReason(REDIS_URL) 
     assertRedisIsolationOrThrow(REDIS_URL, 'RedisTurnExecutionStore');
     ({ RedisTurnExecutionStore } = await import(
       '../dist/domains/cats/services/stores/redis/RedisTurnExecutionStore.js'
+    ));
+    ({ initializeMemberLastEndings } = await import(
+      '../dist/domains/cats/services/stores/redis/turn-execution-member-last-ended.js'
+    ));
+    ({ readRecentStops } = await import(
+      '../dist/domains/cats/services/agents/invocation/thread-execution-situation.js'
     ));
     ({ createRedisClient } = await import('@cat-cafe/shared/utils'));
     redis = createRedisClient({ url: REDIS_URL });
@@ -90,34 +123,133 @@ describe('RedisTurnExecutionStore', { skip: redisIsolationSkipReason(REDIS_URL) 
     assert.deepEqual(await store.listOwedContinuations(), []);
   });
 
-  test('F337: recent settled turns read newest first, per thread, for the owner only', async () => {
-    const settle = async (invocationId, threadId, userId, at) => {
-      await store.createRunning(
-        runningInput({ invocationId, parentInvocationId: `p-${invocationId}`, threadId, userId, startedAt: at }),
+  test('F337: each member’s last-ended work turn in this thread is recorded at its terminal', async () => {
+    const start = (invocationId, overrides) =>
+      store.createRunning(
+        runningInput({ invocationId, parentInvocationId: `p-${invocationId}`, threadId: 'thread-a', ...overrides }),
       );
-      await store.transitionTerminal(invocationId, {
-        status: 'canceled',
-        endedAt: at + 1,
-        terminalReason: 'user_cancel',
+    const end = (invocationId, status, endedAt) =>
+      store.transitionTerminal(invocationId, {
+        status,
+        endedAt,
+        ...(status === 'canceled' ? { terminalReason: 'user_cancel' } : {}),
+        ...(status === 'failed' ? { terminalReason: 'provider_error' } : {}),
       });
-      await store.markResponseSettled(invocationId, { kind: 'no_response', reason: 'empty_turn', settledAt: at + 2 });
-    };
-    await settle('recent-a1', 'thread-a', 'redis-user-1', 100);
-    await settle('recent-b1', 'thread-b', 'redis-user-1', 200);
-    await settle('recent-a2', 'thread-a', 'redis-user-1', 300);
-    await settle('recent-other-user', 'thread-a', 'redis-user-2', 400);
+    // Review R1 (codex61-sol, PR #7312): an older-started turn ends after three short ones.
+    await start('codex-older', { startedAt: 100 });
+    for (const at of [200, 300, 400]) {
+      await start(`codex-short-${at}`, { startedAt: at });
+      await end(`codex-short-${at}`, 'succeeded', at + 10);
+    }
+    await end('codex-older', 'canceled', 500);
+    // A terminal written later but ending earlier does not replace the last ending.
+    await start('codex-late-write', { startedAt: 450 });
+    await end('codex-late-write', 'succeeded', 480);
+    await start('kimi-done', { catId: 'kimi31-pro', startedAt: 200 });
+    await end('kimi-done', 'succeeded', 210);
+    await start('kimi-watch', { catId: 'kimi31-pro', executionKind: 'watcher', startedAt: 600 });
+    await end('kimi-watch', 'failed', 610);
+    await start('codex-maintenance', { executionKind: 'cache_retention', startedAt: 700 });
+    await end('codex-maintenance', 'failed', 710);
+    await start('codex-other-thread', { threadId: 'thread-b', startedAt: 800 });
+    await end('codex-other-thread', 'canceled', 810);
+    await start('codex-other-user', { userId: 'redis-user-2', startedAt: 800 });
+    await end('codex-other-user', 'canceled', 810);
 
-    const thread = await store.listRecentSettled({ userId: 'redis-user-1', threadId: 'thread-a', limit: 10 });
+    const endings = await store.listMemberLastEndings({ userId: 'redis-user-1', threadId: 'thread-a' });
     assert.deepEqual(
-      thread.map((record) => record.invocationId),
-      ['recent-a2', 'recent-a1'],
+      endings
+        .map((record) => [record.catId, record.invocationId, record.status, record.endedAt])
+        .sort((left, right) => left[0].localeCompare(right[0])),
+      [
+        ['codex-sol', 'codex-older', 'canceled', 500],
+        ['kimi31-pro', 'kimi-done', 'succeeded', 210],
+      ],
     );
-    const owner = await store.listRecentSettled({ userId: 'redis-user-1', limit: 2 });
+  });
+
+  // Review R1 addendum (codex61-sol, PR #7312): the previous release's terminal never revisits a record.
+  test('F337 upgrade: endings the previous release wrote are folded in on boot, keeping the later one', async () => {
+    const NOW = 1795196000000;
+    const legacyEnd = async (invocationId, catId, startedAt, status, endedAt) => {
+      await store.createRunning(
+        runningInput({ invocationId, parentInvocationId: `p-${invocationId}`, threadId: 'thread-u', catId, startedAt }),
+      );
+      const result = await redis.eval(
+        PREVIOUS_RELEASE_TERMINALIZE_LUA,
+        4,
+        `turnexec:record:${invocationId}`,
+        'turnexec:running',
+        'turnexec:response-pending',
+        'turnexec:sleep-continuation-owed',
+        status,
+        String(endedAt),
+        status === 'canceled' ? 'user_cancel' : '',
+        invocationId,
+        '',
+        'host_sleep',
+        'restart_shutdown',
+      );
+      assert.equal(Number(result), 1);
+    };
+    // kimi was canceled a minute before the stop and its reply never settled.
+    await legacyEnd('kimi-cancel', 'kimi31-pro', NOW - 120_000, 'canceled', NOW - 60_000);
+    // opus was canceled earlier, then succeeded: the success must keep hiding the older stop.
+    await legacyEnd('opus-cancel', 'opus', NOW - 300_000, 'canceled', NOW - 240_000);
+    await legacyEnd('opus-done', 'opus', NOW - 200_000, 'succeeded', NOW - 180_000);
+    const scope = { userId: 'redis-user-1', threadId: 'thread-u' };
+    assert.deepEqual(await readRecentStops(store, scope, NOW), [], 'nothing is indexed before the census');
+
+    await initializeMemberLastEndings(redis);
     assert.deepEqual(
-      owner.map((record) => record.invocationId),
-      ['recent-a2', 'recent-b1'],
+      (await readRecentStops(store, scope, NOW)).map((stop) => [stop.catId, stop.terminalReason, stop.endedAt]),
+      [['kimi31-pro', 'user_cancel', NOW - 60_000]],
     );
-    await assert.rejects(() => store.listRecentSettled({ userId: 'redis-user-1', limit: 0 }));
+
+    // Review R2 (codex61-sol, PR #7312): a rollback to the previous release writes endings the index
+    // never sees; the next boot must fold them in again, in both directions.
+    await legacyEnd('kimi-done', 'kimi31-pro', NOW - 40_000, 'succeeded', NOW - 30_000);
+    await legacyEnd('opus-cancel-again', 'opus', NOW - 25_000, 'canceled', NOW - 20_000);
+    const census = await initializeMemberLastEndings(redis);
+    assert.deepEqual(
+      (await readRecentStops(store, scope, NOW)).map((stop) => [stop.catId, stop.terminalReason, stop.endedAt]),
+      [['opus', 'user_cancel', NOW - 20_000]],
+      'the rollback cancel shows and the rollback success hides the older cancel',
+    );
+    assert.deepEqual([census.startKeys, census.endedTurns], [2, 5]);
+  });
+
+  // Watcher note on PR #7312 R3: same-millisecond endings must not depend on write order, or a boot
+  // fold replaying starts in start order would flip the live answer with no new turn.
+  test('F337: same-millisecond endings keep one answer whatever the write order, across a boot fold', async () => {
+    const pick = async (threadId, order) => {
+      for (const [invocationId, startedAt] of [
+        [`${threadId}-a`, 100],
+        [`${threadId}-b`, 200],
+      ]) {
+        await store.createRunning(
+          runningInput({ invocationId, parentInvocationId: `p-${invocationId}`, threadId, startedAt }),
+        );
+      }
+      for (const invocationId of order(threadId)) {
+        const canceled = invocationId.endsWith('-b');
+        await store.transitionTerminal(invocationId, {
+          status: canceled ? 'canceled' : 'succeeded',
+          endedAt: 500,
+          ...(canceled ? { terminalReason: 'user_cancel' } : {}),
+        });
+      }
+      const live = (await store.listMemberLastEndings({ userId: 'redis-user-1', threadId })).map((r) => r.invocationId);
+      await initializeMemberLastEndings(redis);
+      const folded = (await store.listMemberLastEndings({ userId: 'redis-user-1', threadId })).map(
+        (r) => r.invocationId,
+      );
+      assert.deepEqual(folded, live, 'the boot fold does not flip the live answer');
+      return live;
+    };
+    const bFirst = await pick('tie-1', (t) => [`${t}-b`, `${t}-a`]);
+    const aFirst = await pick('tie-2', (t) => [`${t}-a`, `${t}-b`]);
+    assert.deepEqual([bFirst, aFirst], [['tie-1-b'], ['tie-2-b']], 'the larger invocation id wins a tie');
   });
 
   test('F337: member start index answers later turns exactly and the owed sleep ledger follows the terminal', async () => {

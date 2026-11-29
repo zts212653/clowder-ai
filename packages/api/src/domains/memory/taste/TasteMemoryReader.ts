@@ -6,6 +6,7 @@ import type { TasteDimension } from '@cat-cafe/shared';
 import { parse as parseYaml } from 'yaml';
 import { resolveCanonicalTasteRoot, type TasteRepository } from '../../taste/services/TasteRepository.js';
 import type { TasteMemoryLifecycleStore } from './TasteMemoryLifecycleStore.js';
+import { admittedTasteSourcePath, canReadPublishedTasteSource } from './taste-source-paths.js';
 
 export const MAX_TASTE_DECISION_PAYLOAD_CHARS = 16_384;
 export const TASTE_MEMORY_READER_CONTRACT_REF = 'packages/api/src/domains/memory/taste/TasteMemoryReader.ts';
@@ -42,6 +43,7 @@ export interface TasteDecisionPayload {
   tags: string[];
   dimension?: TasteDimension;
   catId?: string;
+  sourceRole?: 'watcher';
   proposalId?: string;
 }
 
@@ -96,7 +98,7 @@ export function buildTasteDecisionPassage(payload: TasteDecisionPayload): string
     ...(payload.takeaway ? [`Takeaway hypothesis: ${payload.takeaway}`] : []),
     ...(payload.dimension ? [`Dimension: ${payload.dimension}`] : []),
     `Tags: ${payload.tags.join(', ')}`,
-    ...(payload.catId ? [`Cat: ${payload.catId}`] : []),
+    ...(payload.sourceRole === 'watcher' ? ['Cat: watcher'] : payload.catId ? [`Cat: ${payload.catId}`] : []),
     ...(payload.proposalId ? [`Proposal: ${payload.proposalId}`] : []),
     'Quotes:',
     ...payload.quotes.map((quote) => `- ${quote}`),
@@ -125,11 +127,14 @@ export class TasteMemoryReader {
       if (visibility === 'public' && this.repository.publishedSnapshot) {
         const snapshot = await this.repository.publishedSnapshot();
         if (snapshot) {
+          if (!(await canReadPublishedTasteSource(this.repository, request.sourcePath))) return null;
           const content = await snapshot.read(request.sourcePath);
           return content === null ? null : this.project(request, visibility, content);
         }
       }
-      const root = await realpath(await resolveCanonicalTasteRoot(this.repository));
+      const repositoryRoot = await resolveCanonicalTasteRoot(this.repository);
+      if (!admittedTasteSourcePath(repositoryRoot, request.sourcePath)) return null;
+      const root = await realpath(repositoryRoot);
       const candidate = resolve(root, request.sourcePath);
       const canonicalFile = await realpath(candidate);
       if (canonicalFile !== candidate) return null;
@@ -245,18 +250,22 @@ function parseTasteCore(
 
 function parseTasteMetadata(
   parsed: Record<string, unknown>,
-): Pick<TasteDecisionPayload, 'dimension' | 'catId' | 'proposalId'> | null {
+): Pick<TasteDecisionPayload, 'dimension' | 'catId' | 'sourceRole' | 'proposalId'> | null {
   const rawDimension = optionalBoundedString(parsed.dimension, MAX_METADATA_CHARS);
   const dimension =
     rawDimension && TASTE_DIMENSIONS.has(rawDimension as TasteDimension) ? (rawDimension as TasteDimension) : undefined;
   const catId = optionalBoundedString(parsed.catId, MAX_METADATA_CHARS);
+  const rawSourceRole = optionalBoundedString(parsed.sourceRole, MAX_METADATA_CHARS);
+  const sourceRole = rawSourceRole === 'watcher' ? ('watcher' as const) : undefined;
   const proposalId = optionalBoundedString(parsed.proposalId, MAX_METADATA_CHARS);
   if (parsed.dimension !== undefined && dimension === undefined) return null;
   if (parsed.catId !== undefined && catId === undefined) return null;
+  if (parsed.sourceRole !== undefined && sourceRole === undefined) return null;
   if (parsed.proposalId !== undefined && proposalId === undefined) return null;
   return {
     ...(dimension ? { dimension } : {}),
     ...(catId ? { catId } : {}),
+    ...(sourceRole ? { sourceRole } : {}),
     ...(proposalId ? { proposalId } : {}),
   };
 }

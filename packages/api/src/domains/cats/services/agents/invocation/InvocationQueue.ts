@@ -128,6 +128,8 @@ export interface QueueEnqueueInput {
   suggestedSkill?: string;
   callerTraceContext?: CallerTraceContext;
   a2aTriggerMessageId?: string;
+  persistentSourceCoords?: QueueLedgerEntry['execution']['persistentSourceCoords'];
+  failureReturnSourceMessageIdsByCat?: QueueLedgerEntry['execution']['failureReturnSourceMessageIdsByCat'];
   cloudDispatchProvenance?: CloudDispatchProvenance;
   requiresExactCloudDispatchProvenance?: boolean;
   dedupeProcessing?: boolean;
@@ -534,6 +536,8 @@ export class InvocationQueue {
       liveSessionId: input.liveSessionId,
       priority: input.priority,
       sourceCategory: input.sourceCategory,
+      persistentSourceCoords: input.persistentSourceCoords,
+      failureReturnSourceMessageIdsByCat: input.failureReturnSourceMessageIdsByCat,
       a2aParentInvocationId: input.a2aParentInvocationId,
       readOnlyToolPolicy: input.readOnlyToolPolicy,
       actionSuccessorFence: input.actionSuccessorFence,
@@ -545,6 +549,10 @@ export class InvocationQueue {
       requiresExactCloudDispatchProvenance: input.requiresExactCloudDispatchProvenance,
       enqueuedAt,
     });
+  }
+
+  readPrivateAdmissionFingerprint(threadId: string, entryId: string): Promise<string | null> {
+    return this.ledgerStore.readPrivateAdmissionFingerprint(threadId, entryId);
   }
 
   private static projectLedgerEntry(entry: QueueLedgerEntry): QueueEntry {
@@ -1106,6 +1114,11 @@ export class InvocationQueue {
                   threadId: entry.threadId,
                   owner: entry.owner,
                   sourceCategory: 'a2a_failure',
+                  persistentSourceCoords: {
+                    sourceThreadId: source.threadId,
+                    sourceMessageId: source.id,
+                    failureMessageId: failureId,
+                  },
                   sourceId: failureId,
                   content: '',
                   targetCatIds: [caller],

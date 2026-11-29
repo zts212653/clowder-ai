@@ -16,6 +16,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { useShallow } from 'zustand/react/shallow';
 import { GalleryDraftSummary } from '@/components/content-review/GalleryDraftSummary';
 import { useCatData } from '@/hooks/useCatData';
 import { type ProspectiveThreadRouting, useChatComposerRouting } from '@/hooks/useChatComposerRouting';
@@ -25,8 +26,9 @@ import { useMessageDispositionPreference } from '@/hooks/useMessageDispositionPr
 import { usePathCompletion } from '@/hooks/usePathCompletion';
 import { refreshPluginMentionTargets, usePluginMentionTargets } from '@/hooks/usePluginMentionTargets';
 import type { UploadStatus, WhisperOptions } from '@/hooks/useSendMessage';
-import { useThreadLiveness } from '@/hooks/useThreadScopedSelectors';
+import { selectThreadMessages, useThreadLiveness } from '@/hooks/useThreadScopedSelectors';
 import { formatCatDisplayName } from '@/lib/cat-display-name';
+import { extractInThreadCatIds, type MentionPickerItem, moveMentionSelection } from '@/lib/mention-picker-model';
 import { useChatStore } from '@/stores/chatStore';
 import { useInputHistoryStore } from '@/stores/inputHistoryStore';
 import { isPreparedComposerDraft } from '@/stores/send-attempt-store';
@@ -40,13 +42,14 @@ import { ChatInputActionButton } from './ChatInputActionButton';
 import { ChatInputAddMenu } from './ChatInputAddMenu';
 import { ChatInputMenus } from './ChatInputMenus';
 import { ChatInputStickers } from './ChatInputStickers';
+import { ClassicLegacyDraftNotice } from './ClassicLegacyDraftNotice';
 import { ComposerLinkMirror } from './ComposerLinkMirror';
 import { ComposerLinkNotice } from './ComposerLinkNotice';
 import { ComposerRoutingPreview } from './ComposerRoutingPreview';
 import { useCatCardComposer } from './cat-profile-card/CatProfileCardContext';
 import { chatComposerCopy } from './chat-composer.shell-copy';
 import { type ContextPickerMode, detectContextShortcut } from './chat-context-reference';
-import { buildCatOptions, type CatOption, detectMenuTrigger, filterMentionOptions } from './chat-input-options';
+import { buildMentionPickerViewFromCats, detectMenuTrigger } from './chat-input-options';
 import {
   deriveImageLifecycleStatus,
   type ImageLifecycleStatus,
@@ -77,6 +80,7 @@ import {
 import { useComposerKeyboardFocus } from './use-composer-keyboard-focus';
 import { useDurableComposerDraft } from './useDurableComposerDraft';
 import { useTextareaAutosize } from './useTextareaAutosize';
+import { useVoiceInputTarget } from './VoiceInputProvider';
 import { WhisperCatSelector } from './WhisperCatSelector';
 import { useWorkspaceChatWorkScope } from './workbench/WorkspaceChatWorkScope';
 
@@ -93,7 +97,15 @@ export {
 
 const MAX_IMAGE_DRAFT_THREADS = 5;
 const NO_CONTEXT_ATTACHMENTS: ContextAttachment[] = [];
+const EMPTY_STRING_LIST: readonly string[] = [];
 const COMPOSER_GRID_ROWS = ['row-start-1', 'row-start-2', 'row-start-3', 'row-start-4'] as const;
+
+function getMentionMatrixColumns(): number {
+  if (typeof window === 'undefined') return 4;
+  if (window.innerWidth < 640) return 2;
+  if (window.innerWidth < 768) return 3;
+  return 4;
+}
 const subscribeNothing = () => () => {};
 /** False while hydrating server HTML, true afterwards (and on any plain client mount). */
 function useHydrated(): boolean {
@@ -224,29 +236,51 @@ export function ChatInput({
   const pluginTargets = usePluginMentionTargets();
   const ime = useIMEGuard();
   const [routingCompositionActive, setRoutingCompositionActive] = useState(false);
-  const catOptions = useMemo(() => buildCatOptions(cats, pluginTargets), [cats, pluginTargets]);
+  const [compositionDraft, setCompositionDraft] = useState<string | null>(null);
+  const composingTextRef = useRef<string | null>(null);
   // F108 Scene 2: whisper-eligible cats (CatData[] for WhisperCatSelector)
   const whisperCats = useMemo(() => cats.filter((c) => c.roster?.available !== false), [cats]);
+
+  const composerIdentity = useSyncExternalStore(
+    apiSessionIdentity.subscribe,
+    apiSessionIdentity.getSnapshot,
+    apiSessionIdentity.getSnapshot,
+  );
+  const displayedDraftSession = useRef(composerIdentity);
 
   // #699: Reply-to (quote) state — thread-scoped to prevent split-pane leaks
   const rawReplyToMessage = useChatStore((s) => s.replyToMessage);
   const setReplyToStore = useChatStore((s) => s.setReplyTo);
   const clearReplyTo = useChatStore((s) => s.clearReplyTo);
   // Only surface the reply when it belongs to this ChatInput's thread
-  const replyToMessage = rawReplyToMessage?.threadId === threadId ? rawReplyToMessage : null;
+  const replyToMessage =
+    displayedDraftSession.current === composerIdentity && rawReplyToMessage?.threadId === threadId
+      ? rawReplyToMessage
+      : null;
   const replyHydrationThreadRef = useRef<string | null>(null);
   const replyPersistenceThreadRef = useRef<string | null>(null);
 
   // #934: Restore reply context from thread draft store before mount-time persistence.
   // ChatInput is keyed by threadId so this runs once per thread visit.
   useLayoutEffect(() => {
+    if (displayedDraftSession.current !== composerIdentity) {
+      displayedDraftSession.current = composerIdentity;
+      composingTextRef.current = null;
+      setCompositionDraft(null);
+      setRoutingCompositionActive(false);
+      const saved = threadId ? threadReplyDrafts.get(threadId) : undefined;
+      if (saved) setReplyToStore(saved);
+      else clearReplyTo();
+      replyHydrationThreadRef.current = threadId ?? null;
+      return;
+    }
     if (!threadId || replyHydrationThreadRef.current === threadId) return;
     replyHydrationThreadRef.current = threadId;
     const savedReply = threadReplyDrafts.get(threadId);
     if (savedReply && rawReplyToMessage?.threadId !== threadId) {
       setReplyToStore(savedReply);
     }
-  }, [threadId, rawReplyToMessage, setReplyToStore]);
+  }, [threadId, rawReplyToMessage, setReplyToStore, clearReplyTo, composerIdentity]);
 
   // F122B AC-B10: track which cats are actively executing (for whisper disable)
   const currentThreadId = useChatStore((s) => s.currentThreadId);
@@ -295,10 +329,16 @@ export function ChatInput({
     () => getThreadDraft(threadId),
     () => '',
   );
-  const input = threadId ? scopedInput : unscopedInput;
+  const input = compositionDraft ?? (threadId ? scopedInput : unscopedInput);
   const webLinks = useMemo(() => composerWebLinks(shellV2 ? input : ''), [input, shellV2]);
   const setInput = useCallback<Dispatch<SetStateAction<string>>>(
     (next) => {
+      if (composingTextRef.current !== null) {
+        const value = typeof next === 'function' ? next(composingTextRef.current) : next;
+        composingTextRef.current = value;
+        setCompositionDraft(value);
+        return;
+      }
       if (!threadId) {
         setUnscopedInput(next);
         return;
@@ -323,11 +363,14 @@ export function ChatInput({
   // Context drafts are restored from this browser session, which the server never sees: keep them in state (so the
   // draft sync below never clears them) but render them only once hydration is over, like the text draft.
   const hydrated = useHydrated();
-  const composerIdentity = useSyncExternalStore(
-    apiSessionIdentity.subscribe,
-    apiSessionIdentity.getSnapshot,
-    apiSessionIdentity.getSnapshot,
-  );
+  const [draftScope, setDraftScope] = useState({ threadId, session: composerIdentity });
+  if (draftScope.threadId !== threadId || draftScope.session !== composerIdentity) {
+    setDraftScope({ threadId, session: composerIdentity });
+    setImages(threadId ? (threadImageDrafts.get(threadId) ?? []) : []);
+    setContextAttachments(threadId ? [...(threadContextAttachmentDrafts.get(threadId) ?? [])] : []);
+    replyHydrationThreadRef.current = null;
+    replyPersistenceThreadRef.current = null;
+  }
   const mountedComposer = useRef(true);
   const mountedComposerThread = useRef(threadId);
   mountedComposerThread.current = threadId;
@@ -383,6 +426,8 @@ export function ChatInput({
   const ghostRef = useRef<string | null>(null);
   const [showHistorySearch, setShowHistorySearch] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const voice = useVoiceInputTarget(textareaRef);
+  const dictating = voice.state !== 'idle';
   const [textareaReady, setTextareaReady] = useState(false);
   const attachTextarea = useCallback((node: HTMLTextAreaElement | null) => {
     textareaRef.current = node;
@@ -427,6 +472,7 @@ export function ChatInput({
   const imageLifecycleStatus = deriveImageLifecycleStatus(isPreparingImages, uploadStatus);
 
   const {
+    restoreLegacyDraft,
     beginAdmission: beginComposerDraftAdmission,
     discardUnrestoredImages,
     markOptimisticallyCleared: markComposerDraftOptimisticallyCleared,
@@ -434,6 +480,7 @@ export function ChatInput({
     retryUnrestoredImages,
     unrestoredImageCount,
   } = useDurableComposerDraft({
+    holdWrites: routingCompositionActive,
     isDraftHandedOff: localSendFeedback ? isPreparedComposerDraft : undefined,
     threadId,
     input,
@@ -450,26 +497,38 @@ export function ChatInput({
   const sendTemporarilyDisabled =
     sendBlocked || isPreparingSend || isComposerSendBlocked(imageLifecycleStatus, v2UnrestoredImageCount);
 
-  const handleTranscript = useCallback(
-    (text: string) => {
-      setInput((prev) => {
-        const separator = prev && !prev.endsWith(' ') ? ' ' : '';
-        return prev + separator + text;
-      });
-    },
-    [setInput],
-  );
-
   useEffect(() => {
     if (showMentions) void refreshPluginMentionTargets();
   }, [showMentions]);
-  const filteredCatOptions = useMemo(() => {
-    const choices = whisperMode ? catOptions.filter((option) => !option.isPlugin) : catOptions;
-    return filterMentionOptions(choices, mentionFilter);
-  }, [catOptions, mentionFilter, whisperMode]);
+  const inThreadCatIds = useChatStore(
+    useShallow((state) =>
+      showMentions ? extractInThreadCatIds(selectThreadMessages(state, effectiveThreadId)) : EMPTY_STRING_LIST,
+    ),
+  );
+  const preferredCatIds = preferredCatControl?.selectedCatIds ?? EMPTY_STRING_LIST;
+  const browseMentionView = useMemo(
+    () =>
+      buildMentionPickerViewFromCats(cats, pluginTargets, '', {
+        inThreadCatIds,
+        preferredCatIds,
+        includePlugins: !whisperMode,
+      }),
+    [cats, inThreadCatIds, pluginTargets, preferredCatIds, whisperMode],
+  );
+  const mentionView = useMemo(
+    () =>
+      mentionFilter
+        ? buildMentionPickerViewFromCats(cats, pluginTargets, mentionFilter, {
+            inThreadCatIds,
+            preferredCatIds,
+            includePlugins: !whisperMode,
+          })
+        : browseMentionView,
+    [browseMentionView, cats, inThreadCatIds, mentionFilter, pluginTargets, preferredCatIds, whisperMode],
+  );
 
   const activeMenu = showMentions ? 'mention' : null;
-  const activeOptions = filteredCatOptions;
+  const activeOptions = mentionView.flatItems;
 
   const addHistoryEntry = useInputHistoryStore((s) => s.addEntry);
   const findHistoryMatch = useInputHistoryStore((s) => s.findMatch);
@@ -540,7 +599,7 @@ export function ChatInput({
   }, [beginComposerDraftAdmission, clearSentSnapshot, composerIdentity.ownerUserId, localSendFeedback, threadId]);
 
   const doSend = useCallback(() => {
-    if (sendTemporarilyDisabled || preparingSendRef.current) return;
+    if (dictating || sendTemporarilyDisabled || preparingSendRef.current) return;
     const answer = replyToMessage?.runtimeAnswerContext;
     if (answer) {
       if (disabled || boundAnswerSubmitting.current || !input.trim()) return;
@@ -680,6 +739,7 @@ export function ChatInput({
     messageDisposition.effective,
     answerCopy,
     disabled,
+    dictating,
     onSend,
     images,
     contextAttachments,
@@ -745,7 +805,7 @@ export function ChatInput({
   );
 
   const insertMention = useCallback(
-    (option: CatOption) => {
+    (option: Pick<MentionPickerItem, 'insert'>) => {
       const before = input.slice(0, mentionStart);
       const after = input.slice(textareaRef.current?.selectionStart ?? mentionStart + 1);
       setInput(before + option.insert + after);
@@ -781,18 +841,18 @@ export function ChatInput({
         if (trigger.filter) {
           setSelectedIdx(0);
         } else {
-          const idx = catOptions.findIndex((opt) => !opt.isGroup);
+          const idx = browseMentionView.flatItems.findIndex((opt) => !opt.isGroup);
           // idx = -1 when no individual cats loaded yet → point past all options
           // so the existing Enter guard (opt === undefined → closeMenus) fires
           // instead of accidentally inserting @thread
-          setSelectedIdx(idx >= 0 ? idx : catOptions.length);
+          setSelectedIdx(idx >= 0 ? idx : browseMentionView.flatItems.length);
         }
       } else {
         closeMenus();
         setMentionFilter('');
       }
     },
-    [closeMenus, catOptions, openContextPicker, setInput],
+    [browseMentionView, closeMenus, openContextPicker, setInput],
   );
 
   const handleHistorySelect = useCallback(
@@ -841,18 +901,29 @@ export function ChatInput({
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIdx((i) => (i + 1) % activeOptions.length);
+        setSelectedIdx((i) => moveMentionSelection(mentionView, i, 'down', getMentionMatrixColumns()));
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIdx((i) => (i - 1 + activeOptions.length) % activeOptions.length);
+        setSelectedIdx((i) => moveMentionSelection(mentionView, i, 'up', getMentionMatrixColumns()));
+        return;
+      }
+      if (
+        (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
+        mentionView.mode === 'browse' &&
+        mentionView.layout === 'matrix'
+      ) {
+        e.preventDefault();
+        setSelectedIdx((i) =>
+          moveMentionSelection(mentionView, i, e.key === 'ArrowRight' ? 'right' : 'left', getMentionMatrixColumns()),
+        );
         return;
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
         if (activeMenu === 'mention') {
-          const opt = filteredCatOptions[selectedIdx];
+          const opt = mentionView.flatItems[selectedIdx];
           if (!opt) {
             closeMenus();
             return;
@@ -990,8 +1061,8 @@ export function ChatInput({
   // Clamp selection when the available mention options change.
   useEffect(() => {
     if (!showMentions) return;
-    setSelectedIdx((i) => Math.min(i, Math.max(0, filteredCatOptions.length - 1)));
-  }, [filteredCatOptions, showMentions]);
+    setSelectedIdx((i) => Math.min(i, Math.max(0, mentionView.flatItems.length - 1)));
+  }, [mentionView.flatItems.length, showMentions]);
 
   // Reconcile whisperTargets: remove invalid ids + remove newly-active cats (B10)
   useEffect(() => {
@@ -1018,7 +1089,8 @@ export function ChatInput({
   // Persist attachments and reply context before unmount on a thread switch.
   useLayoutEffect(() => {
     if (!threadId) return;
-    const hasDraft = input.trim().length > 0 || images.length > 0 || contextAttachments.length > 0;
+    const committedText = compositionDraft === null ? input : getThreadDraft(threadId);
+    const hasDraft = committedText.trim().length > 0 || images.length > 0 || contextAttachments.length > 0;
     const firstPersistenceForThread = replyPersistenceThreadRef.current !== threadId;
     const replyDraft = replyToMessage ?? (firstPersistenceForThread ? (threadReplyDrafts.get(threadId) ?? null) : null);
     syncContextAttachmentDraftToStorage(threadId, contextAttachments);
@@ -1040,7 +1112,7 @@ export function ChatInput({
     }
     setThreadHasDraft(threadId, hasDraft || Boolean(replyDraft));
     replyPersistenceThreadRef.current = threadId;
-  }, [input, images, contextAttachments, threadId, setThreadHasDraft, replyToMessage]);
+  }, [input, images, contextAttachments, threadId, setThreadHasDraft, replyToMessage, compositionDraft]);
 
   useEffect(() => {
     onDraftChange?.({
@@ -1128,7 +1200,7 @@ export function ChatInput({
   const controlsRow = COMPOSER_GRID_ROWS[(headerRowCount + draftExtrasRowCount + 1) as 1 | 2 | 3];
   const inputMenus = (
     <ChatInputMenus
-      catOptions={filteredCatOptions}
+      mentionView={mentionView}
       showMentions={showMentions}
       selectedIdx={selectedIdx}
       onSelectIdx={setSelectedIdx}
@@ -1164,6 +1236,11 @@ export function ChatInput({
         />
       )}
 
+      <ClassicLegacyDraftNotice
+        threadId={threadId}
+        disabled={sendBlocked || ime.isComposing() || isPreparingSend || isPreparingImages}
+        restore={restoreLegacyDraft}
+      />
       {!shellV2 && inputMenus}
 
       {whisperMode && !showMentions && (
@@ -1300,16 +1377,23 @@ export function ChatInput({
           )}
           <textarea
             ref={attachTextarea}
+            data-voice-input-prose
+            data-voice-input-scope={effectiveThreadId}
             value={input}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             onCompositionStart={() => {
               ime.onCompositionStart();
+              composingTextRef.current = input;
+              setCompositionDraft(input);
               setRoutingCompositionActive(true);
             }}
-            onCompositionEnd={() => {
+            onCompositionEnd={(event) => {
               ime.onCompositionEnd();
+              composingTextRef.current = null;
+              setCompositionDraft(null);
               setRoutingCompositionActive(false);
+              setInput(event.currentTarget.value);
             }}
             onPaste={handlePaste}
             onFocus={() => onFocusChange?.(true)}
@@ -1366,7 +1450,7 @@ export function ChatInput({
             presentation={shellV2 ? 'v2' : 'classic'}
           />
           <ChatInputActionButton
-            onTranscript={handleTranscript}
+            voice={voice}
             onSend={handleSend}
             onStop={() => void handleProjectedStop()}
             stopState={stopState}

@@ -1,3 +1,7 @@
+import {
+  InvocationSourceError,
+  type PrivateAdmissionReader,
+} from '../domains/cats/services/agents/invocation/private-control-source.js';
 /**
  * Callback task routes — MCP post_message 回传的任务更新端点
  */
@@ -16,7 +20,10 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { adoptOrdinaryTaskTenant } from '../domains/ball-custody/adopt-ordinary-task-tenant.js';
-import { OrdinaryTaskHandoffError } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import {
+  OrdinaryTaskHandoffError,
+  taskReviewRefusalReceipt,
+} from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
 import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
 import type { OwnedWaitStatusReader } from '../domains/ball-custody/OwnedWaitStatus.js';
 import { resolveCatTarget } from '../domains/cats/services/agents/routing/cat-target-resolver.js';
@@ -215,6 +222,7 @@ export function registerCallbackTaskRoutes(
     developmentDocuments?: DevelopmentScopeDocuments;
     liveTaskAuthority?: LiveTaskAuthority;
     ordinaryTaskHandoffs?: OrdinaryTaskHandoffService;
+    privateAdmissions?: PrivateAdmissionReader;
     ordinaryTaskResultDelivery?: OrdinaryTaskResultDeliveryDeps;
     taskRecovery?: Pick<
       import('../domains/ball-custody/TaskRecoveryReadModel.js').TaskRecoveryReadModel,
@@ -330,6 +338,7 @@ export function registerCallbackTaskRoutes(
             tasks: taskStore,
             messages: messageStore,
             handoffs: deps.ordinaryTaskHandoffs,
+            privateAdmissions: deps.privateAdmissions,
             fence: {
               ...(resultMessageId ? { watchKeys: [`msg:${resultMessageId}`, ...resultWatchKeys] } : {}),
               async assertCurrent() {
@@ -345,7 +354,7 @@ export function registerCallbackTaskRoutes(
                   ((deps.registry.isLatest && !(await deps.registry.isLatest(record.invocationId))) ||
                     !(await deps.registry.verify(record.invocationId, record.callbackToken)).ok)
                 )
-                  throw new Error('TASK_CALLBACK_AUTHORITY_RETIRED');
+                  throw new OrdinaryTaskHandoffError('TASK_CALLBACK_AUTHORITY_RETIRED');
               },
             },
           });
@@ -357,7 +366,10 @@ export function registerCallbackTaskRoutes(
           updated = result.task;
         } else updated = await taskStore.update(taskId, updateData);
       } catch (error) {
-        if (error instanceof OrdinaryTaskHandoffError) return reply.code(409).send({ error: error.code });
+        if (error instanceof InvocationSourceError)
+          return reply.code(409).send({ error: error.code, reason: error.code });
+        if (error instanceof OrdinaryTaskHandoffError)
+          return reply.code(409).send({ error: error.code, ...taskReviewRefusalReceipt(error.taskReviewRefusal) });
         if (isEntrustedWorkTerminalActionRequiredError(error)) {
           reply.status(409);
           return {

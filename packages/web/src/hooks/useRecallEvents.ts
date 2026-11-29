@@ -257,6 +257,7 @@ export function useThreadRecall(options: { threadId?: string; messages?: readonl
       history.scope === scope && (history.events.length > 0 || (history.cueInvocationIds?.length ?? 0) > 0),
     cuesFailed: deliveries.scope === scope && deliveries.failed,
     cuesLoading: deliveries.scope !== scope || deliveries.loading,
+    hasConfirmedCues: deliveries.scope === scope && deliveries.events.length > 0,
     retry,
   };
 }

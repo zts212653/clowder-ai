@@ -2,7 +2,7 @@ import { normalizeJsonUnicode } from '../../../../utils/json-unicode.js';
 import type { TextSourcePart } from '../text-provenance.js';
 import { messageOutputSeparator } from './message-output-materializer.js';
 
-/** Shared by live completion and durable draft recovery: summaries stay literal and non-executable. */
+/** Live completion and legacy draft recovery share one authored-only body. */
 export function projectAuthoredTextParts(parts: readonly TextSourcePart[], transform: (content: string) => string) {
   const groups: TextSourcePart[] = [];
   for (const part of parts) {
@@ -11,18 +11,19 @@ export function projectAuthoredTextParts(parts: readonly TextSourcePart[], trans
     else groups.push({ ...part });
   }
   let content = '';
-  let authoredContent = '';
+  let summaryBoundary = false;
   for (const part of groups) {
     if (part.textSource === 'provider_summary') {
-      const summary = normalizeJsonUnicode(part.content);
-      content += messageOutputSeparator(content, summary) + summary;
-      // Removed summaries must not join authored fragments into a command.
-      authoredContent += '\n\n';
-    } else {
-      const cleaned = transform(normalizeJsonUnicode(part.content));
-      content += messageOutputSeparator(content, cleaned) + cleaned;
-      authoredContent += cleaned;
+      summaryBoundary = true;
+      continue;
     }
+    // Transform each authored group independently: removing a summary must
+    // never assemble fragments on its two sides into executable prose syntax.
+    const cleaned = transform(normalizeJsonUnicode(part.content));
+    if (summaryBoundary && cleaned) content += messageOutputSeparator(content, cleaned);
+    content += cleaned;
+    if (cleaned) summaryBoundary = false;
   }
-  return { content: content.trimEnd(), authoredContent: authoredContent.trimEnd() };
+  const authoredContent = content.trimEnd();
+  return { content: authoredContent, authoredContent };
 }

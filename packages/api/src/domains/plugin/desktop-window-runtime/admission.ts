@@ -1,4 +1,9 @@
-import type { DesktopWindowContribution, PluginManifest } from '@clowder-ai/plugin-contract';
+import {
+  type DesktopWindowContribution,
+  type PluginManifest,
+  validateCompanionCommand as validateConsoleCommand,
+  validateCompanionReply as validateConsoleReply,
+} from '@clowder-ai/plugin-contract';
 import {
   validateCompanionCommand as validateDeskCommand,
   validateCompanionReply as validateDeskReply,
@@ -37,6 +42,7 @@ const COMMAND_VALIDATORS: Record<CompanionContract, (value: unknown) => boolean>
   '0.1.0-beta.29': validateAppAssistCommand,
   '0.3.3-candidate.0': validateDeskCommand,
   '0.3.3-candidate.3': validateLivingBodyCommand,
+  '0.4.0-candidate.0': validateConsoleCommand,
 };
 
 /** The complete reply the desktop session assembles (base + `appAssist`, and `desk` from 0.3.3). */
@@ -44,6 +50,7 @@ const FULL_REPLY_VALIDATORS: Partial<Record<CompanionContract, (value: unknown) 
   '0.1.0-beta.29': validateAppAssistReply,
   '0.3.3-candidate.0': validateDeskReply,
   '0.3.3-candidate.3': validateLivingBodyReply,
+  '0.4.0-candidate.0': validateConsoleReply,
 };
 
 export function companionCommandValidator(contract: CompanionContract = '0.1.0-beta.21') {
@@ -68,7 +75,6 @@ export function desktopWindowContribution(manifest: PluginManifest): DesktopWind
   if (
     manifest.runtime?.transport !== 'builtin' ||
     manifest.runtime.entrypoint !== undefined ||
-    (manifest.configuration?.length ?? 0) !== 0 ||
     (manifest.data?.length ?? 0) !== 0 ||
     manifest.signals !== undefined ||
     contributions.length !== 1 ||

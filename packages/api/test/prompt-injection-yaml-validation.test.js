@@ -166,6 +166,53 @@ describe('prompt-injection YAML validation', () => {
         await app.close();
       }
     });
+
+    it('renders L3 preview using the configured coCreator mention handle without literal placeholders', async () => {
+      const { mkdtempSync, rmSync } = await import('node:fs');
+      const { tmpdir } = await import('node:os');
+      const fixtureRoot = mkdtempSync(join(tmpdir(), 'prompt-injection-l3-preview-'));
+      const prevConfigRoot = process.env.CAT_CAFE_CONFIG_ROOT;
+      const prevTemplatePath = process.env.CAT_TEMPLATE_PATH;
+      try {
+        const baseTemplate = JSON.parse(readFileSync(join(TEMPLATES_DIR, '../../cat-template.json'), 'utf-8'));
+        baseTemplate.coCreator = {
+          name: 'Luna',
+          aliases: ['luna'],
+          mentionPatterns: ['@luna.owner', '@co-creator'],
+        };
+        writeFileSync(join(fixtureRoot, 'cat-template.json'), JSON.stringify(baseTemplate, null, 2), 'utf-8');
+        process.env.CAT_CAFE_CONFIG_ROOT = fixtureRoot;
+        delete process.env.CAT_TEMPLATE_PATH;
+
+        const app = await buildApp();
+        try {
+          const l3Raw = readFileSync(join(TEMPLATES_DIR, 'l3-routing-rules.md'), 'utf-8');
+          const res = await app.inject({
+            method: 'POST',
+            url: '/api/prompt-injection/segment/L3/preview',
+            headers: AUTH_HEADERS,
+            payload: { content: l3Raw },
+          });
+          assert.equal(res.statusCode, 200, `expected 200, got ${res.statusCode}`);
+          const body = JSON.parse(res.body);
+          assert.equal(body.segmentId, 'L3');
+          assert.ok(body.rendered.includes('@luna.owner'), 'L3 preview must render custom coCreator mention');
+          assert.equal(
+            body.rendered.includes('{{CO_CREATOR_MENTION}}'),
+            false,
+            'L3 preview must not leave unresolved {{CO_CREATOR_MENTION}} placeholders',
+          );
+        } finally {
+          await app.close();
+        }
+      } finally {
+        if (prevConfigRoot === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+        else process.env.CAT_CAFE_CONFIG_ROOT = prevConfigRoot;
+        if (prevTemplatePath === undefined) delete process.env.CAT_TEMPLATE_PATH;
+        else process.env.CAT_TEMPLATE_PATH = prevTemplatePath;
+        rmSync(fixtureRoot, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('PUT /api/prompt-injection/segment/:id/override', () => {

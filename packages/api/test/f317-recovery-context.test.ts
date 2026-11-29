@@ -23,7 +23,12 @@ test('rebuilds old unfinished work and real settled decisions while withholding 
   assert.ok(f.summaries.get(recap.id));
   assert.equal(result.decisions.items[0]?.proposalId, proposal.proposalId);
   assert.equal(result.decisions.items[0]?.resolution, 'accepted');
-  assert.equal(result.decisions.items[0]?.materialization.state, 'outcome_unknown');
+  // The settled proposal carries its owner-recorded created thread; that canonical receipt (and nothing a
+  // bare "approved" status could imply) is what upgrades the outcome from unknown to succeeded.
+  assert.deepEqual(result.decisions.items[0]?.materialization, {
+    state: 'succeeded',
+    effectProofRef: 'thread:result-thread',
+  });
   assert.equal(result.decisions.coverage, 'producer_bounded_history');
   assert.equal(f.tasks.get(task.id)?.status, 'todo');
   assert.equal(f.messages.getById(source.id)?.queueCustody, undefined);

@@ -45,7 +45,9 @@ function selectVisibleHomeWorks(
   localEntryId: string | undefined,
 ) {
   const retainedIds = new Set([returnArtifactId, localEntryId]);
-  const retained = artifacts.filter((artifact) => retainedIds.has(artifactObjectId(artifact)));
+  const retained = artifacts.filter(
+    (artifact) => artifact.shelf === 'work' && retainedIds.has(artifactObjectId(artifact)),
+  );
   // Both owners need their exact card. Retain distinct keys, then fill the three-card summary in catalogue order.
   const visibleIds = new Set(retained.map(artifactObjectId));
   for (const artifact of primary) {

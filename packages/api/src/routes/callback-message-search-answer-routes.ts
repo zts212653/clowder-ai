@@ -2,6 +2,7 @@ import { selectedMessageSourcesSchema } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { readInvocationTriggerSource } from '../domains/cats/services/agents/invocation/invocation-trigger-source.js';
 import type { CloudReturnGrantStore } from '../domains/cats/services/cloud-bridge/cloud-return-grant.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { MessageSearchAnswerPublicationService } from '../domains/memory/MessageSearchAnswerPublicationService.js';
@@ -57,6 +58,7 @@ export function registerCallbackMessageSearchAnswerRoutes(
     const record = principal.kind === 'invocation' ? requireCallbackAuth(request, reply) : null;
     const cloud =
       principal.kind === 'agent_key' && (principal.cloudBoundary || principal.scope === 'cloud-conversation');
+    const source = record ? readInvocationTriggerSource(record) : undefined;
     const sourceId =
       record?.originTriggerMessageId ?? record?.a2aTriggerMessageId ?? (cloud ? parsed.data.replyTo : undefined);
     if (cloud && (!sourceId || !deps.cloudReturnGrantStore))
@@ -80,7 +82,7 @@ export function registerCallbackMessageSearchAnswerRoutes(
               userId: principal.userId,
               viewer: { type: 'cat', catId: principal.catId },
               publicReply: true,
-              ...(sourceId ? { source: { threadId: record?.threadId ?? scope.threadId, messageId: sourceId } } : {}),
+              ...(source ? { source } : sourceId ? { source: { threadId: scope.threadId, messageId: sourceId } } : {}),
             },
           },
           {

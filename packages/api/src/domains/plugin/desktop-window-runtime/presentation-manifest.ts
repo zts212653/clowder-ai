@@ -18,6 +18,7 @@ const PUBLISHED_MANIFESTS: Partial<
   '0.1.0-beta.29': { validate: validateAppAssistManifest, bridgeVersion: '1.6.0' },
   '0.3.3-candidate.0': { validate: validateDeskManifest, bridgeVersion: '1.7.0' },
   '0.3.3-candidate.3': { validate: validateLivingBodyManifest, bridgeVersion: '1.8.0' },
+  '0.4.0-candidate.0': { validate: validateManifest, bridgeVersion: '1.8.0' },
 };
 /** Bridge literals that only a pinned companion release may carry, never the generic manifest ABI. */
 const PINNED_BRIDGES = new Set(['1.7.0', '1.8.0']);

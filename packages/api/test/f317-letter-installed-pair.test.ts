@@ -6,7 +6,6 @@ import { createCatId } from '@cat-cafe/shared';
 import { validateCompanionReply } from '@clowder-ai/plugin-contract-beta28';
 import { createCompanionClient } from '@clowder-ai/plugin-sdk-beta24/companion';
 import { PUBLISHED_COMPANION_LETTER } from '../src/domains/plugin/desktop-window-runtime/published-companion-v2.js';
-import { FilePluginInventoryStore } from '../src/domains/plugin/host-inventory/stores.js';
 import { modernCompanionInstallFixture } from './helpers/f317-companion-install-fixture.js';
 
 test('the installed letter package and registry SDK traverse original draft, exact retry, history and body through Host', async (t) => {
@@ -141,7 +140,7 @@ test('the installed letter package and registry SDK traverse original draft, exa
   assert.equal(completed.status, 'available');
   if (completed.status === 'available')
     assert.equal(completed.messages.find((row) => row.id === answer.id)?.responsePhase, 'completed');
-  const inventory = await new FilePluginInventoryStore(f.runtime.paths.inventorySnapshotPath).snapshot();
+  const inventory = await f.runtime.inventoryStore.snapshot();
   const installed = inventory.packages.find(
     (p) => p.pluginId === 'official.companion' && p.version === '0.1.0-alpha.25',
   );

@@ -14,7 +14,14 @@ export function agyNativePolicyDiagnostics(
 }
 
 /** The requested native conversation cannot be resumed; the router must rebuild cold. */
-export class AgyNativeResumeMismatchError extends Error {}
+export class AgyNativeResumeMismatchError extends Error {
+  constructor(
+    message: string,
+    readonly phase: 'pre_launch' | 'post_spawn_init' = 'pre_launch',
+  ) {
+    super(message);
+  }
+}
 
 /** Startup failed before init; keep the existing safe CLI diagnostic surface intact. */
 export class AgyNativeStartupError extends Error {

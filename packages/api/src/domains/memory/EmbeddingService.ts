@@ -6,7 +6,9 @@
 
 import { normalizeLoopbackUrl } from '../services/loopback-url.js';
 import { getServiceConfig } from '../services/service-config.js';
-import { getServiceManifest, resolveServiceEndpoint } from '../services/service-manifest.js';
+import { getServiceManifest, isSidecarIsolatedWorktree, resolveServiceEndpoint } from '../services/service-manifest.js';
+import type { EncoderAdmissionReceipt } from './index-yield-proof.js';
+import { dispatchIndexEmbedding } from './index-yield-workload.js';
 import type { EmbedConfig, EmbedModelInfo, IEmbeddingService } from './interfaces.js';
 
 interface EmbeddingServiceConfig {
@@ -22,6 +24,7 @@ interface EmbeddingServiceConfig {
 }
 
 interface EmbedApiResponse {
+  admission?: EncoderAdmissionReceipt;
   data: Array<{ embedding: number[]; index: number }>;
   model: string;
   dim?: number;
@@ -65,6 +68,7 @@ export class EmbeddingService implements IEmbeddingService {
   // outdated thread). EMBED_URL / EMBED_PORT env still win because
   // resolveServiceEndpoint reads endpointEnvVars and portFallback first.
   private resolveBaseUrl(): string {
+    if (isSidecarIsolatedWorktree(process.env)) throw new Error('Embedding is disabled in this worktree');
     if (this.config.embedUrl) return normalizeLoopbackUrl(this.config.embedUrl);
     const service = getServiceManifest('embedding-model');
     if (!service) {
@@ -168,13 +172,42 @@ export class EmbeddingService implements IEmbeddingService {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = parentSignal ? AbortSignal.any([parentSignal, timeoutSignal]) : timeoutSignal;
     const deadlineMs = Date.now() + timeoutMs;
+    let endpoint: string;
+    try {
+      endpoint = this.resolveBaseUrl();
+    } catch (error) {
+      if (!signal.aborted) this.retireAvailability(revision);
+      throw error;
+    }
+    let receipt: EncoderAdmissionReceipt | undefined;
+    return dispatchIndexEmbedding(
+      endpoint,
+      signal,
+      (includeTiming) =>
+        this.requestBatch(endpoint, texts, signal, deadlineMs, revision, includeTiming, (value) => {
+          receipt = value;
+        }),
+      () => receipt,
+    );
+  }
+
+  private async requestBatch(
+    endpoint: string,
+    texts: string[],
+    signal: AbortSignal,
+    deadlineMs: number,
+    revision: number,
+    includeTiming: boolean,
+    onReceipt: (r: EncoderAdmissionReceipt | undefined) => void,
+  ) {
     let res: Response;
     try {
-      res = await fetch(`${this.resolveBaseUrl()}/v1/embeddings`, {
+      res = await fetch(`${endpoint}/v1/embeddings`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           input: texts,
+          ...(includeTiming ? { include_admission_timing: true } : {}),
           deadline_ms: deadlineMs,
           max_model_mem_mb: this.config.maxModelMemMb,
           ...(this.config.representationFingerprint
@@ -198,6 +231,7 @@ export class EmbeddingService implements IEmbeddingService {
     try {
       const body = (await res.json()) as EmbedApiResponse;
       this.assertIdentity(body);
+      onReceipt(body.admission);
       const targetDim = this.config.embedDim;
       if (!Array.isArray(body.data) || body.data.length !== texts.length)
         throw new Error('Embedding response shape mismatch');

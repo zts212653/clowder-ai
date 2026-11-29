@@ -241,23 +241,26 @@ class QwenWorkerOwnershipTest(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.api._shutdown_qwen_worker()
 
-    def test_qwen_forwards_user_hint_as_the_models_system_prompt(self):
+    def test_qwen_forwards_language_and_system_prompt(self):
         hint = "猫名宪宪。按音频区分宪宪和线线，没听到的话不要补。"
         model = object()
         generator = types.ModuleType("mlx_audio.stt.generate")
+        languages = []
 
-        def generate_transcription(*, system_prompt=None, **kwargs):
+        def generate_transcription(*, system_prompt=None, language=None, **kwargs):
             self.assertIs(kwargs["model"], model)
             self.assertEqual(system_prompt, hint)
+            languages.append(language)
             return types.SimpleNamespace(text=" 宪宪，检查 pull request。 ")
 
         generator.generate_transcription = generate_transcription
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(sys.modules, {"mlx_audio.stt.generate": generator}):
                 self.api._qwen_model = model
-                text = self.api._transcribe_qwen3(str(Path(directory) / "speech.wav"), "zh", hint)
-
-        self.assertEqual(text, "宪宪，检查 pull request。")
+                for language in ("zh", "en", None):
+                    text = self.api._transcribe_qwen3(str(Path(directory) / "speech.wav"), language, hint)
+                    self.assertEqual(text, "宪宪，检查 pull request。")
+        self.assertEqual(languages, ["Chinese", "English", None])
 
     async def test_qwen_load_first_and_consecutive_inference_share_one_worker(self):
         owner_thread = None
@@ -269,7 +272,7 @@ class QwenWorkerOwnershipTest(unittest.IsolatedAsyncioTestCase):
             owner_thread = threading.get_ident()
             return object()
 
-        def infer(model, label, _initial_prompt):
+        def infer(model, label, _initial_prompt, *, language=None):
             self.assertIs(model, self.api._qwen_model)
             inference_threads.append(threading.get_ident())
             return label

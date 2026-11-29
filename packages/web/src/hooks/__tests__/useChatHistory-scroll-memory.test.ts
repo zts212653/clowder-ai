@@ -7,8 +7,13 @@ import type { ChatMessage, ThreadState } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { CHAT_LAYOUT_CHANGED_EVENT } from '@/utils/chat-layout-change';
-import { readChatScrollState } from '@/utils/chat-scroll-memory';
-import { MESSAGE_VIEWPORT_MOUNTED_EVENT, MOUNT_DEFERRED_MESSAGE_EVENT } from '@/utils/scrollToMessage';
+import { readChatScrollState, saveChatScrollState } from '@/utils/chat-scroll-memory';
+import {
+  captureMessageScrollAnchor,
+  captureMessageScrollAnchorForRichBlock,
+  MESSAGE_VIEWPORT_MOUNTED_EVENT,
+  MOUNT_DEFERRED_MESSAGE_EVENT,
+} from '@/utils/scrollToMessage';
 import { __resetPendingTeleportForTest, setPendingTeleport } from '@/utils/teleport';
 import { useChatHistory } from '../useChatHistory';
 
@@ -1784,5 +1789,334 @@ describe('useChatHistory scroll memory (#27)', () => {
     });
     expect(top.get()).toBe(490);
     expect(writes).toHaveBeenCalledOnce();
+  });
+
+  // 小团团审 #7517 第四至六轮（守望猫补内层与切走再回来）：主人手动收起折叠（外层回执折叠或内层「更正前」）后，
+  // 布局校正既不重新打开它，也不拿被藏段落的零坐标把页面滚走；切走再回来仍收着；回复还在写时点开的回执留在视野里。
+  it.each([
+    'keyboard',
+    'pointer',
+  ])('closing memory fold after navigating to its card stays closed during layout correction (%s)', async (kind) => {
+    const threadId = 'thread-memory-fold-close';
+    const messages = [makeMsg('reply', 1)];
+    useChatStore.setState({
+      currentThreadId: threadId,
+      messages,
+      hasMore: false,
+      isLoadingHistory: false,
+      threadStates: { [threadId]: makeThreadState(messages) },
+    });
+    await act(async () => root.render(React.createElement(HookHost, { threadId })));
+    const el = capturedHook!.scrollContainerRef.current!;
+    defineMutableNumberProp(el, 'scrollTop', 200);
+    defineMutableNumberProp(el, 'clientHeight', 600);
+    defineMutableNumberProp(el, 'scrollHeight', 1200);
+    el.getBoundingClientRect = () => ({ top: 100, bottom: 700 }) as DOMRect;
+    const boundary = appendMessageBoundary(el, 'reply', () => ({ top: 180, bottom: 650 }));
+    boundary.firstElementChild!.innerHTML =
+      '<details data-memo-fold open><summary>记忆</summary><div data-message-id="receipt"><div data-rich-block-id="block"><p>Read receipt</p></div></div></details>';
+    const fold = boundary.querySelector('details')!;
+    const card = boundary.querySelector<HTMLElement>('[data-rich-block-id]')!;
+    card.getBoundingClientRect = () =>
+      ({ top: fold.open ? 300 : 0, bottom: fold.open ? 320 : 0, height: fold.open ? 20 : 0 }) as DOMRect;
+    const paragraph = boundary.querySelector('p')!;
+    paragraph.getBoundingClientRect = () =>
+      ({ top: fold.open ? 300 : 0, bottom: fold.open ? 320 : 0, height: fold.open ? 20 : 0 }) as DOMRect;
+    cancelInitialRestoreWithWheel(el, -1);
+    await act(async () => {
+      for (let i = 0; i < 8; i++) {
+        flushAnimationFrames();
+        await Promise.resolve();
+      }
+    });
+    const priorReading = captureMessageScrollAnchorForRichBlock(el, card);
+    expect(priorReading).toMatchObject({ messageId: 'reply', richBlockId: 'block', richBlockViewportOffsetPx: 200 });
+    saveChatScrollState(threadId, { top: 200, anchor: 'offset', messageAnchor: priorReading });
+    if (kind === 'pointer')
+      act(() => {
+        boundary
+          .querySelector('summary')!
+          .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientY: 200 }));
+        window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientY: 200 }));
+      });
+    act(() => {
+      boundary.querySelector('summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(fold.open).toBe(false);
+    const beforeLayout = el.scrollTop;
+    act(() => {
+      window.dispatchEvent(new Event(CHAT_LAYOUT_CHANGED_EVENT));
+      flushAnimationFrames();
+    });
+    expect(fold.open).toBe(false);
+    expect(el.scrollTop).toBe(beforeLayout);
+  });
+
+  it.each([
+    'keyboard',
+    'pointer',
+  ])('closing nested old-content disclosure stays closed during layout correction (%s)', async (kind) => {
+    const threadId = `thread-memory-fold-inner-${kind}`;
+    const messages = [makeMsg('reply', 1)];
+    useChatStore.setState({
+      currentThreadId: threadId,
+      messages,
+      hasMore: false,
+      isLoadingHistory: false,
+      threadStates: { [threadId]: makeThreadState(messages) },
+    });
+    await act(async () => root.render(React.createElement(HookHost, { threadId })));
+    const el = capturedHook!.scrollContainerRef.current!;
+    defineMutableNumberProp(el, 'scrollTop', 200);
+    defineMutableNumberProp(el, 'clientHeight', 600);
+    defineMutableNumberProp(el, 'scrollHeight', 1200);
+    el.getBoundingClientRect = () => ({ top: 100, bottom: 700 }) as DOMRect;
+    const boundary = appendMessageBoundary(el, 'reply', () => ({ top: 180, bottom: 650 }));
+    boundary.firstElementChild!.innerHTML =
+      '<details data-memo-fold open><summary>记忆</summary><div data-message-id="receipt"><div data-rich-block-id="block"><details data-before-correction open><summary>更正前</summary><p>Read previous content</p></details></div></div></details>';
+    const outer = boundary.querySelector<HTMLDetailsElement>('[data-memo-fold]')!;
+    const inner = boundary.querySelector<HTMLDetailsElement>('[data-before-correction]')!;
+    const paragraph = inner.querySelector('p')!;
+    paragraph.getBoundingClientRect = () =>
+      ({
+        top: outer.open && inner.open ? 300 : 0,
+        bottom: outer.open && inner.open ? 320 : 0,
+        height: outer.open && inner.open ? 20 : 0,
+      }) as DOMRect;
+    cancelInitialRestoreWithWheel(el, -1);
+    await act(async () => {
+      for (let i = 0; i < 8; i++) {
+        flushAnimationFrames();
+        await Promise.resolve();
+      }
+    });
+    const priorReading = captureMessageScrollAnchor(el);
+    expect(priorReading).toMatchObject({
+      messageId: 'reply',
+      blockFingerprint: 'p:Read previous content',
+      blockViewportOffsetPx: 200,
+    });
+    saveChatScrollState(threadId, { top: 200, anchor: 'offset', messageAnchor: priorReading });
+    const summary = inner.querySelector('summary')!;
+    if (kind === 'pointer')
+      act(() => {
+        summary.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientY: 200 }));
+        window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientY: 200 }));
+      });
+    act(() => {
+      summary.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(inner.open).toBe(false);
+    const beforeLayout = el.scrollTop;
+    act(() => {
+      window.dispatchEvent(new Event(CHAT_LAYOUT_CHANGED_EVENT));
+      flushAnimationFrames();
+    });
+    expect(inner.open).toBe(false);
+    expect(el.scrollTop).toBe(beforeLayout);
+  });
+
+  // 小团团审 #7517 第五轮：主人在底部、回复还在写时点开回执，回复在回执上方继续增长，打开的回执要留在视野里
+  // （点折叠标题不改阅读锚点，底部跟随照旧）。
+  it('keeps the just-opened receipt in view as the streaming reply above grows', async () => {
+    const threadId = 'thread-memory-fold-stream-bottom';
+    const messages = [makeMsg('reply', 1)];
+    useChatStore.setState({
+      currentThreadId: threadId,
+      messages,
+      hasMore: false,
+      isLoadingHistory: false,
+      threadStates: { [threadId]: makeThreadState(messages) },
+    });
+    await act(async () => root.render(React.createElement(HookHost, { threadId })));
+    const el = capturedHook!.scrollContainerRef.current!;
+    const top = defineMutableNumberProp(el, 'scrollTop', 1400);
+    defineMutableNumberProp(el, 'clientHeight', 600);
+    const height = defineMutableNumberProp(el, 'scrollHeight', 2000);
+    el.getBoundingClientRect = () => ({ top: 100, bottom: 700 }) as DOMRect;
+    let added = 0;
+    const boundary = appendMessageBoundary(el, 'reply', () => ({
+      top: 1580 - top.get(),
+      bottom: 2050 + added - top.get(),
+    }));
+    boundary.firstElementChild!.innerHTML =
+      '<p>streaming body</p><details data-memo-fold><summary>记忆</summary><div>receipt</div></details>';
+    const summary = boundary.querySelector('summary')!;
+    summary.getBoundingClientRect = () =>
+      ({ top: 1700 + added - top.get(), bottom: 1720 + added - top.get(), height: 20 }) as DOMRect;
+    capturedHook!.messagesEndRef.current!.scrollIntoView = vi.fn(() => top.set(height.get() - 600));
+    cancelInitialRestoreWithWheel(el, 1);
+    await act(async () => {
+      for (let i = 0; i < 8; i++) {
+        flushAnimationFrames();
+        await Promise.resolve();
+      }
+    });
+    saveChatScrollState(threadId, { top: 1400, anchor: 'bottom' });
+    act(() => summary.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(boundary.querySelector('details')!.open).toBe(true);
+    expect(summary.getBoundingClientRect().top).toBe(300);
+    added = 600;
+    height.set(2600);
+    act(() => {
+      window.dispatchEvent(new Event(CHAT_LAYOUT_CHANGED_EVENT));
+      flushAnimationFrames();
+    });
+    expect(summary.getBoundingClientRect().top).toBeLessThan(el.getBoundingClientRect().bottom);
+  });
+
+  // 回访时阅读位置在一个收起的回执折叠里：回访恢复打开它再对齐（布局校正和核对不打开，见上面收起的两条）。
+  it('keeps a manually closed fold closed after visiting another thread and returning', async () => {
+    const threadA = 'thread-close-revisit-a',
+      threadB = 'thread-close-revisit-b';
+    const a = [makeMsg('reply', 1)],
+      b = [makeMsg('other', 2)];
+    useChatStore.setState({
+      currentThreadId: threadA,
+      messages: a,
+      hasMore: false,
+      isLoadingHistory: false,
+      threadStates: { [threadA]: makeThreadState(a), [threadB]: makeThreadState(b) },
+    });
+    await act(async () => root.render(React.createElement(HookHost, { threadId: threadA })));
+    const el = capturedHook!.scrollContainerRef.current!;
+    const top = defineMutableNumberProp(el, 'scrollTop', 200);
+    defineMutableNumberProp(el, 'clientHeight', 600);
+    defineMutableNumberProp(el, 'scrollHeight', 1200);
+    el.getBoundingClientRect = () => ({ top: 100, bottom: 700 }) as DOMRect;
+    let boundary = appendMessageBoundary(el, 'reply', () => ({ top: 180 - top.get(), bottom: 1180 - top.get() }));
+    const addFold = (open: boolean) => {
+      boundary.firstElementChild!.innerHTML = `<details data-memo-fold ${open ? 'open' : ''}><summary>记忆</summary><div data-message-id="receipt"><p>Read receipt</p></div></details>`;
+      const fold = boundary.querySelector('details')!;
+      boundary.querySelector('p')!.getBoundingClientRect = () =>
+        fold.open
+          ? ({ top: 500 - top.get(), bottom: 520 - top.get(), height: 20 } as DOMRect)
+          : ({ top: 0, bottom: 0, height: 0 } as DOMRect);
+      return fold;
+    };
+    const original = addFold(true);
+    cancelInitialRestoreWithWheel(el, -1);
+    await act(async () => {
+      for (let i = 0; i < 8; i++) {
+        flushAnimationFrames();
+        await Promise.resolve();
+      }
+    });
+    top.set(200);
+    const anchor = captureMessageScrollAnchor(el);
+    expect(anchor?.blockFingerprint).toBe('p:Read receipt');
+    saveChatScrollState(threadA, { top: 200, anchor: 'offset', messageAnchor: anchor });
+    act(() => original.querySelector('summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(original.open).toBe(false);
+    await act(async () => {
+      useChatStore.getState().setCurrentThread(threadB);
+      root.render(React.createElement(HookHost, { threadId: threadB }));
+    });
+    boundary.remove();
+    await act(async () => root.render(React.createElement(HookHost, { threadId: threadA })));
+    boundary = appendMessageBoundary(el, 'reply', () => ({ top: 180 - top.get(), bottom: 1180 - top.get() }));
+    const revisited = addFold(false);
+    act(() => useChatStore.getState().setCurrentThread(threadA));
+    await act(async () => {
+      for (let i = 0; i < 8; i++) {
+        flushAnimationFrames();
+        await Promise.resolve();
+      }
+    });
+    expect(revisited.open).toBe(false);
+  });
+  // 回访时阅读位置在一个收起的回执折叠里：恢复不开关折叠（开合是主人的，经典界面按记下的状态画），
+  // 被藏的段落量不到，就退回这条消息本身落位，不用零坐标写滚动位置。
+  it('a revisit whose reading position sits in a closed receipt fold leaves it closed and lands on the message', async () => {
+    const threadA = 'thread-memory-fold-revisit';
+    const messages = [makeMsg('reply', 1)];
+    useChatStore.setState({
+      currentThreadId: 'thread-elsewhere',
+      messages,
+      hasMore: false,
+      isLoadingHistory: false,
+      threadStates: { [threadA]: makeThreadState(messages) },
+    });
+    await act(async () => root.render(React.createElement(HookHost, { threadId: threadA })));
+    const el = capturedHook!.scrollContainerRef.current!;
+    const top = defineMutableNumberProp(el, 'scrollTop', 0);
+    defineMutableNumberProp(el, 'clientHeight', 600);
+    defineMutableNumberProp(el, 'scrollHeight', 1200);
+    el.getBoundingClientRect = () => ({ top: 100, bottom: 700 }) as DOMRect;
+    const boundary = appendMessageBoundary(el, 'reply', () => ({ top: 180 - top.get(), bottom: 1180 - top.get() }));
+    boundary.firstElementChild!.innerHTML =
+      '<details data-memo-fold><summary>记忆</summary><div data-message-id="receipt"><p>Read receipt</p></div></details>';
+    const fold = boundary.querySelector('details')!;
+    boundary.querySelector('p')!.getBoundingClientRect = () =>
+      (fold.open
+        ? { top: 500 - top.get(), bottom: 520 - top.get(), height: 20 }
+        : { top: 0, bottom: 0, height: 0 }) as DOMRect;
+    saveChatScrollState(threadA, {
+      top: 200,
+      anchor: 'offset',
+      messageAnchor: {
+        messageId: 'reply',
+        viewportOffsetPx: -120,
+        blockIndex: 0,
+        blockFingerprint: 'p:Read receipt',
+        blockViewportOffsetPx: 200,
+      },
+    });
+    act(() => useChatStore.getState().setCurrentThread(threadA));
+    await act(async () => {
+      for (let i = 0; i < 8; i++) {
+        flushAnimationFrames();
+        await Promise.resolve();
+      }
+    });
+    expect(fold.open).toBe(false);
+    expect(top.get()).toBe(200);
+  });
+
+  // 小团团审 #7517 第七轮：回访恢复跑满全部帧也不打开主人收起的折叠（末帧只查卡片在不在）。
+  it('a closed fold around a card anchor stays closed even after the entire restoration budget', async () => {
+    const threadId = 'thread-review-closed-card';
+    const messages = [makeMsg('reply', 1), makeMsg('receipt', 2)];
+    useChatStore.setState({
+      currentThreadId: 'thread-elsewhere',
+      messages,
+      hasMore: false,
+      isLoadingHistory: false,
+      threadStates: { [threadId]: makeThreadState(messages) },
+    });
+    await act(async () => root.render(React.createElement(HookHost, { threadId })));
+    const el = capturedHook!.scrollContainerRef.current!;
+    const top = defineMutableNumberProp(el, 'scrollTop', 0);
+    defineMutableNumberProp(el, 'clientHeight', 600);
+    defineMutableNumberProp(el, 'scrollHeight', 1200);
+    el.getBoundingClientRect = () => ({ top: 100, bottom: 700 }) as DOMRect;
+    const boundary = appendMessageBoundary(el, 'reply', () => ({ top: 180 - top.get(), bottom: 1180 - top.get() }));
+    boundary.firstElementChild!.innerHTML =
+      '<details data-memo-fold><summary>记忆</summary><div data-message-id="receipt"><div data-rich-block-id="block">card</div></div></details>';
+    const fold = boundary.querySelector('details')!;
+    const card = boundary.querySelector<HTMLElement>('[data-rich-block-id]')!;
+    card.getBoundingClientRect = () =>
+      (fold.open
+        ? { top: 500 - top.get(), bottom: 520 - top.get(), height: 20 }
+        : { top: 0, bottom: 0, height: 0 }) as DOMRect;
+    fold.open = true;
+    top.set(200);
+    const savedAnchor = captureMessageScrollAnchorForRichBlock(el, card);
+    expect(savedAnchor).toMatchObject({ messageId: 'reply', richBlockId: 'block', richBlockViewportOffsetPx: 200 });
+    fold.open = false;
+    top.set(0);
+    saveChatScrollState(threadId, {
+      top: 200,
+      anchor: 'offset',
+      messageAnchor: savedAnchor,
+    });
+    act(() => useChatStore.getState().setCurrentThread(threadId));
+    await act(async () => {
+      for (let i = 0; i < 120; i++) {
+        flushAnimationFrames();
+        await Promise.resolve();
+      }
+    });
+    expect(fold.open).toBe(false);
   });
 });

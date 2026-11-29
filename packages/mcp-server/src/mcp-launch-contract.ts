@@ -27,3 +27,10 @@ export const MCP_CALLBACK_ENV_KEYS = [
  * session's credentials (#1099).
  */
 export const MCP_SESSION_ENV_KEYS = ['CAT_CAFE_CREDENTIAL_FILE'] as const;
+
+export const MCP_INVOCATION_CREDENTIAL_ENV_KEYS = [
+  'CAT_CAFE_INVOCATION_ID',
+  'CAT_CAFE_CALLBACK_TOKEN',
+  ...MCP_SESSION_ENV_KEYS,
+  'CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE',
+] as const;

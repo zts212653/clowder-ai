@@ -61,7 +61,10 @@ export function isOwnerRepeatableAppendTarget(
       response.lifecycle.targetId !== targetCatId)
   )
     return false;
-  if (failure.acceptance === 'incomplete') return ref.appendDelivery?.requiresCompletion === true;
+  if (failure.acceptance === 'incomplete') {
+    if (response?.lifecycle?.kind === 'response' && response.lifecycle.status === 'processing') return false;
+    return ref.appendDelivery?.requiresCompletion === true;
+  }
   if (ref.inputRead?.status === 'read' || ref.appendAcceptance === 'written') return false;
   return failure.acceptance === 'not_accepted' || failure.checkedAt !== undefined;
 }

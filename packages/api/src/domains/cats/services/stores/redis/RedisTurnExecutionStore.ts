@@ -5,7 +5,6 @@ import {
   assertCoveredMessageIds,
   assertCreatableOutputFence,
   assertCreateTurnExecutionInput,
-  assertRecentSettledLimit,
   assertTurnExecutionTerminalInput,
   type BindCoveredMessageIdsResult,
   type CreateTurnExecutionInput,
@@ -15,10 +14,10 @@ import {
   HOST_SLEEP_TERMINAL_REASON,
   type InterruptRunningTurnExecutionsInput,
   type ITurnExecutionStore,
+  type MemberLastEndingsQuery,
   type MemberTurnStartedAfterQuery,
   matchesTurnExecutionSource,
   RESTART_SHUTDOWN_TERMINAL_REASON,
-  type RecentSettledTurnQuery,
   serializeTurnExecutionIdentity,
   type TransitionTurnExecutionResult,
   type TurnExecutionRecord,
@@ -26,7 +25,7 @@ import {
   type TurnExecutionTerminalInput,
   type TurnOutputFenceVerdict,
 } from '../ports/TurnExecutionStore.js';
-import { TurnExecutionKeys } from '../redis-keys/turn-execution-keys.js';
+import { prefixedScanPattern, TurnExecutionKeys } from '../redis-keys/turn-execution-keys.js';
 import { RedisTurnExecutionCacheFacts } from './RedisTurnExecutionCacheFacts.js';
 import { RedisTurnExecutionSettlement } from './RedisTurnExecutionSettlement.js';
 import { readAuthoritativeHash } from './redis-pipeline-reply.js';
@@ -187,7 +186,7 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
   async listBySource(query: TurnExecutionSourceQuery): Promise<TurnExecutionRecord[]> {
     // Recovery reads existing persistent records; no delivery ledger or private IDs in public History.
     const prefix = this.redis.options.keyPrefix ?? '';
-    const pattern = `${prefix.replace(/[\\*?[\]]/g, '\\$&')}${TurnExecutionKeys.record('*')}`;
+    const pattern = prefixedScanPattern(prefix, TurnExecutionKeys.record('*'));
     const records = new Map<string, TurnExecutionRecord>();
     let cursor = '0';
     do {
@@ -281,11 +280,12 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
     const result = Number(
       await this.redis.eval(
         TERMINALIZE_TURN_EXECUTION_LUA,
-        4,
+        5,
         TurnExecutionKeys.record(invocationId),
         TurnExecutionKeys.running,
         TurnExecutionKeys.responsePending,
         TurnExecutionKeys.continuationOwed,
+        TurnExecutionKeys.memberLastEnded(before.userId, before.threadId),
         input.status,
         String(input.endedAt),
         input.terminalReason ?? '',
@@ -293,6 +293,7 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
         input.providerTeardownAt === undefined ? '' : String(input.providerTeardownAt),
         HOST_SLEEP_TERMINAL_REASON,
         RESTART_SHUTDOWN_TERMINAL_REASON,
+        before.catId as string,
       ),
     );
     if (result === -2) throw new Error('provider_teardown_unconfirmed');
@@ -398,19 +399,13 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
     if (invocationIds.length > 0) await this.redis.srem(TurnExecutionKeys.continuationOwed, ...invocationIds);
   }
 
-  async listRecentSettled(query: RecentSettledTurnQuery): Promise<TurnExecutionRecord[]> {
-    assertRecentSettledLimit(query.limit);
-    const key = query.threadId
-      ? TurnExecutionKeys.settledThread(query.userId, query.threadId)
-      : TurnExecutionKeys.settledUser(query.userId);
-    const ids = await this.redis.zrevrange(key, 0, query.limit - 1);
+  async listMemberLastEndings(query: MemberLastEndingsQuery): Promise<TurnExecutionRecord[]> {
+    const pointers = await this.redis.hgetall(TurnExecutionKeys.memberLastEnded(query.userId, query.threadId));
+    const ids = Object.values(pointers).map((pointer) => pointer.slice(pointer.indexOf(':') + 1));
     const records = await Promise.all(ids.map((id) => this.get(id)));
     return records.filter(
       (record): record is TurnExecutionRecord =>
-        record !== null &&
-        Boolean(record.responseSettlement) &&
-        record.userId === query.userId &&
-        (query.threadId === undefined || record.threadId === query.threadId),
+        record !== null && record.userId === query.userId && record.threadId === query.threadId,
     );
   }
 

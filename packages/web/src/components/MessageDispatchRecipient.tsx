@@ -1,19 +1,32 @@
 'use client';
 
-import { getLifecycleAppendOutcome, isAppendRepeatSource, type LifecycleActiveRun } from '@cat-cafe/shared';
+import {
+  getLifecycleAppendOutcome,
+  isAppendRepeatSource,
+  type LifecycleActiveRun,
+  type LifecycleDispatchRef,
+} from '@cat-cafe/shared';
 
 import { useMessageNavigation } from '@/components/thread-chat/MessageNavigationContext';
 import { usePluginTargets } from '@/hooks/usePluginMentionTargets';
 import { dispatchReadText, dispatchReceiptDisplay, dispatchReceiptLabel } from '@/lib/dispatch-receipt-display';
+import {
+  useEffectiveDispatchThreadId,
+  useIsRepeatBlockedByStoppingExecution,
+  useIsResponseExecutionStopping,
+} from '@/lib/execution-stop-state';
 import type { ChatMessage } from '@/stores/chat-types';
 import { hasAssistantBody } from './assistant-message-renderability';
 import { CatAvatar } from './CatAvatar';
 import { cloudDispatchAudit, cloudDispatchReceipt, pendingCloudDeliveryLabel } from './cloud-dispatch-receipt';
 import { HistoryAppendActions } from './HistoryAppendActions';
 import {
+  hasExplicitAppendEvidence,
+  isAppendedInputForRun,
   type MessageDispatchAvatarProjection,
   pluginDeliveryReceipt,
   resolveDispatchReplyArrow,
+  resolveExactUnloadedActiveRun,
   resolveUnloadedDispatchReply,
 } from './message-dispatch-projection';
 import { PluginTargetIcon } from './PluginTargetIcon';
@@ -45,6 +58,13 @@ const responseOutcome = {
   interrupted: '回复中断',
 } as const;
 
+function exactDispatchRefForMessage(
+  ref: LifecycleDispatchRef | undefined,
+  statusMessageId: string | undefined,
+): LifecycleDispatchRef | undefined {
+  return statusMessageId && ref?.statusMessageId === statusMessageId ? ref : undefined;
+}
+
 export function MessageDispatchRecipient({
   projection,
   message,
@@ -58,9 +78,10 @@ export function MessageDispatchRecipient({
 }: RecipientProps) {
   const navigateToMessage = useMessageNavigation();
   const shell = useShellPresentation();
+  const effectiveThreadId = useEffectiveDispatchThreadId(threadId);
   const { knownTargets } = usePluginTargets();
   const cloud = shell === 'v2' ? cloudDispatchReceipt(message, projection.targetId, timelineMessages) : undefined;
-  const logical = useCloudReply(cloud?.identity, threadId, timelineMessages, { readDotEvent: shell === 'v2' });
+  const logical = useCloudReply(cloud?.identity, effectiveThreadId, timelineMessages, { readDotEvent: shell === 'v2' });
   const ref = message.lifecycle?.dispatchRefs?.find((candidate) => candidate.targetId === projection.targetId);
   const linkedMessage = timelineMessages.find(
     (candidate) => candidate.id === (projection.statusMessageId ?? ref?.statusMessageId),
@@ -83,6 +104,7 @@ export function MessageDispatchRecipient({
   const checking = uncertain && (!failure || (failure.acceptance === 'unknown' && failure.checkedAt === undefined));
   const notAccepted = appendOutcome === 'not_accepted';
   const incomplete = appendOutcome === 'incomplete';
+  const baseUnloadedDisqualified = Boolean(cloud) || pluginRecipient || notAccepted || incomplete || uncertain;
   const { selfIndex, exactActiveRun, unloadedSettledAppended, unloadedLinkedReply } = resolveUnloadedDispatchReply({
     message,
     targetId: projection.targetId,
@@ -90,27 +112,59 @@ export function MessageDispatchRecipient({
     linkedMessage,
     timelineMessages,
     activeRuns,
-    disqualified:
-      Boolean(cloud) ||
-      pluginRecipient ||
-      notAccepted ||
-      incomplete ||
-      uncertain ||
-      appendOutcome === 'awaiting_completion',
+    disqualified: baseUnloadedDisqualified || appendOutcome === 'awaiting_completion',
   });
-  const processing =
-    (projection.phase === 'processing' || exactActiveRun !== undefined) &&
-    !uncertain &&
-    failure?.acceptance !== 'incomplete';
+  const matchedActiveRun = exactActiveRun
+    ? exactActiveRun
+    : resolveExactUnloadedActiveRun({
+        message,
+        targetId: projection.targetId,
+        ref,
+        linkedMessage,
+        activeRuns,
+        disqualified: baseUnloadedDisqualified,
+      });
+  const ownTurnCompleted =
+    ref?.appendDelivery?.requiresCompletion === true && ref.appendAcceptance === 'accepted' && !incomplete;
+  const responseStopping = useIsResponseExecutionStopping(
+    effectiveThreadId,
+    projection.targetId,
+    linkedMessage,
+    matchedActiveRun?.invocationId,
+  );
+  const repeatBlockedByStop = useIsRepeatBlockedByStoppingExecution(
+    effectiveThreadId,
+    projection.targetId,
+    linkedMessage,
+    failure,
+  );
   const linked = linkedMessage?.lifecycle;
   const response = linked?.kind === 'response' ? linked : undefined;
+  const exactResponseRef = exactDispatchRefForMessage(ref, linkedMessage?.id);
+  const exactRunRef = exactDispatchRefForMessage(ref, exactActiveRun?.responseMessageId);
   const appended = response
-    ? response.inputMessageIds.indexOf(message.id) > 0 && message.timestamp > response.startedAt
+    ? isAppendedInputForRun(message, response.inputMessageIds, response.startedAt, exactResponseRef)
     : exactActiveRun
-      ? exactActiveRun.inputMessageIds.indexOf(message.id) > 0 && message.timestamp > exactActiveRun.startedAt
+      ? isAppendedInputForRun(message, exactActiveRun.inputMessageIds, exactActiveRun.startedAt, exactRunRef)
       : unloadedSettledAppended;
-  const running = response ? response.status === 'processing' : exactActiveRun ? true : ref?.phase !== 'settled';
-  const receipt = dispatchReceiptDisplay(ref, running, message.lifecycle);
+  const isAppended = Boolean(appended) || hasExplicitAppendEvidence(linkedMessage ? exactResponseRef : ref);
+  const appendStopping = isAppended && responseStopping;
+  const processing =
+    (projection.phase === 'processing' || matchedActiveRun !== undefined) &&
+    !appendStopping &&
+    !uncertain &&
+    !ownTurnCompleted &&
+    failure?.acceptance !== 'incomplete';
+  const canProjectOptimisticCancel = response ? response.status === 'processing' : matchedActiveRun !== undefined;
+  const effectiveResponseStatus = appendStopping && canProjectOptimisticCancel ? 'canceled' : response?.status;
+  const running =
+    (response
+      ? effectiveResponseStatus === 'processing'
+      : matchedActiveRun
+        ? !appendStopping
+        : ref?.phase !== 'settled') && !appendStopping;
+  const supplementRunning = running && !ownTurnCompleted;
+  const receipt = dispatchReceiptDisplay(ref, supplementRunning, message.lifecycle, effectiveResponseStatus);
   const audit = cloud ? cloudDispatchAudit(cloud, logical.state === 'source_replied') : undefined;
   const title = pluginReply
     ? '插件的回复已到达'
@@ -145,32 +199,46 @@ export function MessageDispatchRecipient({
     cloud?.receipt?.status === 'failed' &&
     cloud.receipt.transport === 'none' &&
     cloud.receipt.idempotency.disposition === 'not_attempted';
-  const outcome = response && response.status !== 'processing' ? responseOutcome[response.status] : undefined;
+  const outcome =
+    effectiveResponseStatus && effectiveResponseStatus !== 'processing'
+      ? effectiveResponseStatus === 'completed'
+        ? isAppended || receipt.state === 'unconfirmed'
+          ? undefined
+          : responseOutcome.completed
+        : ownTurnCompleted
+          ? undefined
+          : responseOutcome[effectiveResponseStatus]
+      : undefined;
+  const incompleteCopy = incomplete || (appendOutcome === 'awaiting_completion' && outcome !== undefined);
   const pendingCloud = cloud ? pendingCloudDeliveryLabel(cloud) : undefined;
   const memberProgress = notAccepted
     ? '未并进上一轮（未接收）'
-    : incomplete
-      ? '追加未完成'
-      : appendOutcome === 'awaiting_completion'
-        ? '收到，本条补充消息还未确认完成'
-        : logical.state === 'replied'
-          ? '收到，已回复'
-          : logical.state === 'source_replied'
-            ? '这条消息已有回信'
-            : pendingCloud
-              ? pendingCloud
-              : notSent
-                ? '尚未发送'
-                : awaitingCloudReply
-                  ? '收到，回复状态待核对'
-                  : uncertain
-                    ? checking
-                      ? `正在核对 ${label} 收到没…`
-                      : '已送出，没确认收到'
-                    : failedDelivery
-                      ? '没送到'
-                      : appended
-                        ? `收到，并进了${running ? '正在回' : '已结束'}的这一轮${outcome ? ` · ${outcome}` : ''} · ${dispatchReadText(receipt)}`
+    : incompleteCopy
+      ? receipt.state === 'read'
+        ? `追加未完成 · ${dispatchReadText(receipt)}`
+        : '追加未完成'
+      : logical.state === 'replied'
+        ? '收到，已回复'
+        : logical.state === 'source_replied'
+          ? '这条消息已有回信'
+          : pendingCloud
+            ? pendingCloud
+            : notSent
+              ? '尚未发送'
+              : awaitingCloudReply
+                ? '收到，回复状态待核对'
+                : uncertain
+                  ? checking
+                    ? `正在核对 ${label} 收到没…`
+                    : '已送出，没确认收到'
+                  : failedDelivery
+                    ? '没送到'
+                    : appended
+                      ? outcome
+                        ? `收到，${outcome} · ${dispatchReadText(receipt)}`
+                        : `收到，并进了${supplementRunning ? '正在回' : '已结束'}的这一轮 · ${dispatchReadText(receipt)}`
+                      : isAppended
+                        ? `收到${outcome ? `，${outcome} · ` : '，'}${dispatchReadText(receipt)}`
                         : processing
                           ? '收到，正在回…'
                           : outcome
@@ -193,14 +261,11 @@ export function MessageDispatchRecipient({
                 : '未确认接收 · 请检查插件后重新发送'
               : memberProgress;
   const late = projection.dispatchedAt !== undefined && projection.dispatchedAt - message.timestamp > 60_000;
-  return (
-    <li
-      data-dispatch-target={projection.targetId}
-      data-dispatch-phase={projection.phase}
-      title={title}
-      aria-description={audit}
-      className={`inline-flex flex-wrap items-center gap-1 ${failedDelivery ? 'text-conn-red-text' : ''}`}
-    >
+  const time = late ? `${formatTime(projection.dispatchedAt!)} ` : '';
+  const rightAligned = message.type === 'user' && !message.catId;
+  const showFailureDetails = progress === '没送出去' && audit !== undefined;
+  const recipient = (
+    <>
       {agentSource ? (
         <span>{recipientCount > 1 ? '同时交给' : '交给'}</span>
       ) : whisper ? (
@@ -212,22 +277,55 @@ export function MessageDispatchRecipient({
         <CatAvatar catId={projection.targetId} size={16} status={processing ? 'streaming' : undefined} />
       )}
       {!checking ? <span className="font-medium text-cafe-secondary">{label}</span> : null}
-      <span>
-        {late ? `${formatTime(projection.dispatchedAt!)} ` : ''}
-        {progress}
-      </span>
-      {(uncertain || notAccepted || incomplete) && ref && threadId ? (
+    </>
+  );
+  const deliveryInvocationId = response ? response.invocationId : failure?.invocationId;
+  return (
+    <li
+      data-dispatch-target={projection.targetId}
+      data-dispatch-phase={projection.phase}
+      title={showFailureDetails ? undefined : title}
+      aria-description={showFailureDetails ? undefined : audit}
+      className={`inline-flex max-w-full flex-wrap items-center gap-1 ${failedDelivery ? 'text-conn-red-text' : ''}`}
+    >
+      {showFailureDetails ? (
+        <details className="max-w-full">
+          <summary
+            aria-label="没送出去，发送详情"
+            className={`flex cursor-pointer list-none items-center gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-current [&::-webkit-details-marker]:hidden ${rightAligned ? 'justify-end' : ''}`}
+          >
+            {recipient}
+            <span>
+              {time}
+              <span className="text-conn-red-text underline decoration-dotted underline-offset-2">{progress}</span>
+            </span>
+          </summary>
+          <p className="mt-1 whitespace-pre-line text-left text-cafe-muted [overflow-wrap:anywhere]">{audit}</p>
+        </details>
+      ) : (
+        <>
+          {recipient}
+          <span>
+            {time}
+            {progress}
+          </span>
+        </>
+      )}
+      {(uncertain || notAccepted || (incomplete && !repeatBlockedByStop)) && ref && effectiveThreadId ? (
         <HistoryAppendActions
           key={`${message.id}:${ref.targetId}:${ref.statusMessageId}`}
-          threadId={threadId}
+          threadId={effectiveThreadId}
           messageId={message.id}
           delivery={{
             targetId: ref.targetId,
             responseMessageId: ref.statusMessageId,
-            ...(response?.invocationId ? { invocationId: response.invocationId } : {}),
+            ...(deliveryInvocationId ? { invocationId: deliveryInvocationId } : {}),
           }}
           canRepeat={Boolean(
-            isAppendRepeatSource(message.from, ref, failure) && failure && (notAccepted || incomplete || !checking),
+            isAppendRepeatSource(message.from, ref, failure) &&
+              failure &&
+              !repeatBlockedByStop &&
+              (notAccepted || incomplete || !checking),
           )}
           repeatKind={notAccepted ? 'not_accepted' : incomplete ? 'incomplete' : 'unknown'}
         />

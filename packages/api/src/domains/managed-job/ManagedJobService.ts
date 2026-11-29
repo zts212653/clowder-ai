@@ -3,6 +3,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMainThread } from 'node:worker_threads';
+import { createModuleLogger } from '../../infrastructure/logger.js';
 import type { ManagedRunner, ManagedRunnerStartResult } from '../../infrastructure/managed-runner.js';
 import { resolveCatCafeDataRoot } from '../../utils/cli-process-ownership.js';
 import { findMonorepoRoot } from '../../utils/monorepo-root.js';
@@ -18,6 +19,7 @@ import {
   cancelDurableManagedGateJob,
   type DurableManagedGateJob,
   initializeDurableManagedGateJob,
+  inspectDurableManagedGateJob,
   isDurableManagedGateCommand,
   type ManagedJobPrincipal,
 } from './durable-managed-gate-job.js';
@@ -46,9 +48,20 @@ import {
   type ManagedJobStatusSnapshot,
   readManagedJobStatus,
 } from './managed-job-status.js';
-import type { ManagedJobAccess, ManagedJobSubmission } from './managed-job-types.js';
+import type {
+  DurableGateCancellationOutcome,
+  DurableGateInspection,
+  ManagedJobAccess,
+  ManagedJobSubmission,
+} from './managed-job-types.js';
 
 export type { ManagedJobAccess, ManagedJobSubmission } from './managed-job-types.js';
+
+const log = createModuleLogger('managed-job/cancel');
+
+type CancelRequest =
+  | { kind: 'cancel'; principal: ManagedJobAccess; jobId: string }
+  | { kind: 'cancel_descriptor'; job: DurableManagedGateJob; cancelledBy: string; reason: string };
 
 export class ManagedJobService {
   constructor(
@@ -191,6 +204,7 @@ export class ManagedJobService {
         cwd,
         ...(input.originInvocationId ? { originInvocationId: input.originInvocationId } : {}),
         ...(input.originScheduleId ? { originScheduleId: input.originScheduleId } : {}),
+        ...(input.ordinaryTaskScope ? { ordinaryTaskScope: input.ordinaryTaskScope } : {}),
         idempotencyKey: input.idempotencyKey,
         retryPolicy: 'never',
         retryEpoch,
@@ -300,12 +314,85 @@ export class ManagedJobService {
     });
   }
 
+  /** Worker/internal form: it reads process identity synchronously, so API callers use cancelOffLoop. */
   cancel(principal: ManagedJobAccess, jobId: string) {
     const job = this.authorized(principal, jobId);
     return cancelDurableManagedGateJob(job, {
       cancelledBy: 'kind' in principal ? `operator:${principal.userId}` : principal.catId,
       reason: 'explicit_job_cancel',
+      supervisorEpoch: this.supervisorEpoch,
     });
+  }
+
+  /**
+   * Worker/internal descriptor cancel. It carries the API's supervisor epoch to the final claim: every worker
+   * thread has its own random module epoch, so without it a later worker would read the previous worker's
+   * unexpired lease as another live supervisor and stop at `pending` before reaching the identity read.
+   */
+  cancelDescriptor(job: DurableManagedGateJob, options: { cancelledBy: string; reason: string; now?: number }) {
+    return cancelDurableManagedGateJob(job, { ...options, supervisorEpoch: this.supervisorEpoch });
+  }
+
+  /** Worker/internal descriptor inspection under the same API supervisor epoch as `cancelDescriptor`. */
+  inspectDescriptor(job: DurableManagedGateJob, now?: number) {
+    return inspectDurableManagedGateJob(job, { now, supervisorEpoch: this.supervisorEpoch });
+  }
+
+  /**
+   * The same authorized cancel + inspect, off the API loop. Persisted cancellation request, lease/epoch,
+   * cleanup and result semantics are the worker's; this only awaits them. A bridge failure is reported as
+   * `rejected` (retryable: cancellation admission is idempotent), exactly as a failed sync cancel is.
+   */
+  async cancelOffLoop(principal: ManagedJobAccess, jobId: string): Promise<DurableGateCancellationOutcome> {
+    if (!isMainThread) return this.cancel(principal, jobId);
+    return this.cancelThroughWorker({ kind: 'cancel', principal, jobId }, jobId);
+  }
+
+  /**
+   * Cancellation for a validated pre-SQLite descriptor (no `recordStorage`). The descriptor is neither
+   * re-admitted nor rewritten; it is only carried to the worker that already owns identity reads.
+   */
+  async cancelDescriptorOffLoop(
+    job: DurableManagedGateJob,
+    options: { cancelledBy: string; reason: string; now?: number },
+  ): Promise<DurableGateCancellationOutcome> {
+    if (!isMainThread) return this.cancelDescriptor(job, options);
+    const { now, ...cancellation } = options;
+    return this.cancelThroughWorker({ kind: 'cancel_descriptor', job, ...cancellation }, job.jobId, now);
+  }
+
+  /** The unchanged descriptor inspection (no reference registration, no recovery ledger), run in the worker. */
+  async inspectDescriptorOffLoop(job: DurableManagedGateJob, now = Date.now()): Promise<DurableGateInspection> {
+    if (!isMainThread) return this.inspectDescriptor(job, now);
+    return reconcileManagedJobsOffLoop<DurableGateInspection>({
+      kind: 'inspect_descriptor',
+      job,
+      now,
+      dataRoot: this.dataRoot,
+      maxConcurrent: this.maxConcurrent,
+      operatorUserId: this.operatorUserId,
+      supervisorEpoch: this.supervisorEpoch,
+    });
+  }
+
+  private async cancelThroughWorker(
+    request: CancelRequest,
+    jobId: string,
+    now = Date.now(),
+  ): Promise<DurableGateCancellationOutcome> {
+    try {
+      return await reconcileManagedJobsOffLoop<DurableGateCancellationOutcome>({
+        ...request,
+        now,
+        dataRoot: this.dataRoot,
+        maxConcurrent: this.maxConcurrent,
+        operatorUserId: this.operatorUserId,
+        supervisorEpoch: this.supervisorEpoch,
+      });
+    } catch (error) {
+      log.error({ jobId, err: error }, 'managed job cancellation could not complete off the API loop');
+      return { state: 'rejected', admitted: false };
+    }
   }
 
   tail(principal: ManagedJobAccess, jobId: string, maxBytes = 16_384): string {
@@ -409,6 +496,16 @@ export function reconcileManagedJobsInWorker(input: ManagedJobReconciliationRequ
     input.supervisorEpoch,
   );
   if (input.kind === 'status') return readManagedJobStatus(service, input);
+  // Cancellation keeps its synchronous identity reads, now on the worker thread instead of the API loop. All
+  // three run under the API's supervisor epoch (the service carries it), never this worker's own module epoch.
+  if (input.kind === 'cancel') return service.cancel(input.principal, input.jobId);
+  if (input.kind === 'cancel_descriptor')
+    return service.cancelDescriptor(input.job, {
+      cancelledBy: input.cancelledBy,
+      reason: input.reason,
+      now: input.now,
+    });
+  if (input.kind === 'inspect_descriptor') return service.inspectDescriptor(input.job, input.now);
   return input.kind === 'one'
     ? service.reconcileJob(input.principal, input.jobId, input.now)
     : service.reconcile(input.legacyJobs, input.now);

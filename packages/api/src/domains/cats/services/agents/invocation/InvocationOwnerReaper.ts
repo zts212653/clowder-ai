@@ -13,9 +13,9 @@ import {
   collectInvocationOwnerCandidates,
   type InvocationOwnerTrackerLike,
   type OwnerCandidate,
-  type StaleProcessingOwnerLease,
 } from './InvocationOwnerLeaseCandidates.js';
 import { DEFAULT_INVOCATION_SLOT_TTL_MS } from './InvocationTracker.js';
+import type { QueueProcessor } from './QueueProcessor.js';
 import { type ExitedChildRecovery, retireExitedChildExecutions } from './RetireExitedChildExecutions.js';
 import type { ReconcileZombieResult, ZombieRecord } from './reconcileZombies.js';
 
@@ -38,10 +38,10 @@ export interface InvocationOwnerReaperOptions extends ExitedChildRecovery {
   releaseExactOwner(threadId: string, targetCats: readonly string[], executionId: string): void | Promise<void>;
   /** Durable running records cover process-local owner projections that were already lost. */
   listRunningRecords?: () => InvocationRecord[] | Promise<InvocationRecord[]>;
-  /** Queue reservations whose tracker owner was installed but later disappeared. */
-  listStaleProcessingLeases?: (now?: number) => StaleProcessingOwnerLease[];
-  /** Pre-provider reservations are safe to recover without probing provider lifecycle. */
-  reapStalePrestartReservations?: (now?: number) => number | Promise<number>;
+  queueProcessor?: Pick<
+    QueueProcessor,
+    'hasLiveDispatchPreparation' | 'listStaleProcessingLeases' | 'reapStalePrestartReservations'
+  >;
   ownerLeaseTtlMs?: number;
   healthSlaMs?: number;
   now?: () => number;
@@ -86,7 +86,7 @@ export class InvocationOwnerReaper {
     const now = this.now();
     this.health.startRound();
     const result = emptyResult();
-    result.prestartReaped = (await this.options.reapStalePrestartReservations?.(now)) ?? 0;
+    result.prestartReaped = (await this.options.queueProcessor?.reapStalePrestartReservations(now)) ?? 0;
     const candidates = await this.collectCandidates(now, result);
     result.scanned = candidates.length;
 
@@ -120,7 +120,7 @@ export class InvocationOwnerReaper {
   private async collectCandidates(now: number, result: InvocationOwnerReaperRunResult): Promise<OwnerCandidate[]> {
     return collectInvocationOwnerCandidates({
       invocationTracker: this.options.invocationTracker,
-      listStaleProcessingLeases: this.options.listStaleProcessingLeases,
+      listStaleProcessingLeases: (at) => this.options.queueProcessor?.listStaleProcessingLeases(at) ?? [],
       listRunningRecords: this.options.listRunningRecords,
       ownerLeaseTtlMs: this.ownerLeaseTtlMs,
       now,
@@ -156,6 +156,20 @@ export class InvocationOwnerReaper {
     if (candidate.scopeCollision) {
       result.deferredUnknown += 1;
       await this.warnUnknown({ executionId: candidate.executionId, reason: 'execution_scope_collision' });
+      return;
+    }
+    // Sample preparation before reading durable children. A route that has
+    // left preparation has already published its child to the execution store.
+    if (
+      this.options.queueProcessor?.hasLiveDispatchPreparation(
+        candidate.threadId,
+        candidate.userId,
+        candidate.executionId,
+        candidate.targetCats,
+        now,
+      )
+    ) {
+      result.keptActive += 1;
       return;
     }
 

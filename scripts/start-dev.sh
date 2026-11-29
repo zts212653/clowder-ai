@@ -1180,7 +1180,11 @@ api_launch_command() {
     if [ "$DEBUG_MODE" = true ]; then
         env_prefix="${env_prefix}LOG_LEVEL=debug "
     fi
-    if api_uses_no_watch; then
+    if [ -n "$CLI_CAT_CAFE_ALPHA_COORDINATES_OVERRIDE" ]; then
+        # The native launcher selects admission, not an optional inherited
+        # preload. Keep this Node PID for both admission and the production API.
+        printf '%s' "cd packages/api && exec env -u NODE_OPTIONS -u npm_config_node_options ${env_prefix}node dist/bootstrap/named-alpha.js"
+    elif api_uses_no_watch; then
         printf '%s' "cd packages/api && exec env ${env_prefix}pnpm run start"
     else
         printf '%s' "cd packages/api && exec env ${env_prefix}pnpm run dev"
@@ -1571,12 +1575,13 @@ maybe_start_f247_cloud_services() {
     if ! node "$helper" start --optional --owner-file="$F247_CLOUD_OWNER_FILE"; then
         node "$helper" stop-owned --owner-file="$F247_CLOUD_OWNER_FILE" >/dev/null 2>&1 || true
         rm -f "$F247_CLOUD_OWNER_FILE"
-        F247_CLOUD_OWNER_FILE=""
         printf '%b  ⚠ F247 cloud supporting services degraded; local %s startup will continue.%b\n' "$YELLOW" "$STARTUP_DISPLAY_NAME" "$NC"
-        return 0
     fi
 
-    if [ ! -s "$F247_CLOUD_OWNER_FILE" ]; then
+    if is_official_runtime_data_owner; then
+        node "$helper" watch --owner-file="$F247_CLOUD_OWNER_FILE" </dev/null &
+        register_managed_pid "$!"
+    elif [ ! -s "$F247_CLOUD_OWNER_FILE" ]; then
         rm -f "$F247_CLOUD_OWNER_FILE"
         F247_CLOUD_OWNER_FILE=""
     fi

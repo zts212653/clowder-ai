@@ -12,9 +12,9 @@ import {
 } from '../src/domains/plugin/desktop-window-runtime/published-companion-v2.js';
 import type { DesktopWindowFailure, DesktopWindowLaunch } from '../src/domains/plugin/desktop-window-runtime/types.js';
 import { normalizePluginInstanceAfterRestart } from '../src/domains/plugin/host-inventory/restart-recovery.js';
-import { FilePluginInventoryStore } from '../src/domains/plugin/host-inventory/stores.js';
 import { OfficialPluginPackageInstaller } from '../src/domains/plugin/official-package-installer.js';
 import { createDormantPluginRuntimeComposition } from '../src/domains/plugin/runtime-composition.js';
+import { SqlitePluginInventoryStore } from '../src/domains/plugin/state-worker/stores.js';
 import { desktopWindowFixture } from './f317-window.fixture.js';
 
 test('optional public Companion fields require the exact verified alpha.13 archive', () => {
@@ -232,7 +232,8 @@ test('a live desktop loss records the bounded first cause without changing the i
   );
   assert.equal(reported[0]?.initiator, 'executor');
   assert.ok(failed.lastRuntimeError);
-  const reloaded = await new FilePluginInventoryStore(runtime.paths.inventorySnapshotPath).snapshot();
+  const reader = new SqlitePluginInventoryStore(runtime.paths.inventorySnapshotPath);
+  const reloaded = await reader.snapshot().finally(() => reader.close());
   assert.deepEqual(reloaded.instances[0]?.lastRuntimeError, failed.lastRuntimeError);
   const afterRestart = normalizePluginInstanceAfterRestart(failed, now + 1);
   assert.ok(afterRestart);

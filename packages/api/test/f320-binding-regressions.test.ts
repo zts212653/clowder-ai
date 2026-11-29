@@ -7,6 +7,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { accountsRoutes } from '../src/routes/accounts.js';
 import { catsRoutes } from '../src/routes/cats.js';
+import { readMemberRequestRevision } from './helpers/member-request-revision.js';
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -146,8 +147,11 @@ const commit = (previewToken: string, includeOverrides = false, ref = 'next') =>
     headers,
     payload: { scope: 'local', includeOverrides, previewToken },
   });
-const patch = (id: string, payload: object) =>
-  server.inject({ method: 'PATCH', url: `/api/cats/${id}`, headers, payload });
+const patch = async (id: string, payload: object) => {
+  const url = `/api/cats/${id}`;
+  const expectedRevision = await readMemberRequestRevision(server, url, headers);
+  return server.inject({ method: 'PATCH', url, headers, payload: { ...payload, expectedRevision } });
+};
 
 test('local binding preserves all non-target ACP and raw extension fields', async () => {
   const before = raw();

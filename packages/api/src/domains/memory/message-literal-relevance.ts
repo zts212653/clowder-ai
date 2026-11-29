@@ -39,12 +39,17 @@ export function messageLiteralRelevance(query: string) {
   const coverage = literalTermCoverage(words);
   const chineseWords = splitLexicalBackfillWords(query).filter((word) => /[一-鿿㐀-䶿]/.test(word));
   const chinese = chineseLiteralMatch(chineseWords);
+  // SQLite LOWER folds only ASCII. A term without ASCII letters sees exactly
+  // the same matches in the original body, without allocating a folded copy.
+  const coverageBody = words.some((word) => /[a-z]/.test(word)) ? 'LOWER(p.content)' : 'p.content';
+  const chineseBody = chineseWords.some((word) => /[a-z]/.test(word)) ? 'LOWER(p.content)' : 'p.content';
   // A full term hit must contain every unchanged Han run in that term. This
   // bounded necessary condition can reject bodies in SQLite before copying
   // them to JavaScript. The complete terms still decide membership below.
   // Bound needle width too: long shared prefixes must not turn native instr
   // into an unbounded per-character comparison. Neither bound truncates terms.
-  const chinesePrefilter = chineseWords.length <= 4 ? [...new Set(chineseWords.map(chineseNecessarySubstring))] : [];
+  const indexNeedles = [...new Set(chineseWords.map(chineseNecessarySubstring))];
+  const chinesePrefilter = chineseWords.length <= 4 ? indexNeedles : [];
   const phrase = fold(query.trim());
   // Spaces between CJK terms are query separators, not stronger evidence in
   // quoted query/diagnostic messages than the same adjacent words in an original.
@@ -73,21 +78,28 @@ export function messageLiteralRelevance(query: string) {
     scores.set(passage, result);
     return result;
   };
+  // UTF-8 binding replaces an unpaired UTF-16 code unit. SQL still chooses
+  // the same two limited pools; their final merge must compare the original JS query.
+  const compareOriginalQuery = /[\uD800-\uDFFF]/u.test(query)
+    ? (a: LiteralPassage, b: LiteralPassage) => {
+        const left = score(a);
+        const right = score(b);
+        return right.coverage - left.coverage || right.specificity - left.specificity;
+      }
+    : undefined;
 
   return {
-    selectSql: `message_literal_coverage(LOWER(p.content)) AS literalCoverage,
-      CASE WHEN ${phrases.map(() => 'instr(LOWER(p.content), ?) > 0').join(' OR ')} THEN 1.0 / MAX(1, length(p.content)) ELSE 0 END AS literalSpecificity`,
+    selectSql: `message_literal_coverage(${coverageBody}) AS literalCoverage,
+      CASE WHEN ${phrases.map(() => `instr(${coverageBody}, ?) > 0`).join(' OR ')} THEN 1.0 / MAX(1, length(p.content)) ELSE 0 END AS literalSpecificity`,
     params: phrases,
     chinesePrefilter,
+    indexNeedles,
+    chineseBody,
+    compareOriginalQuery,
     // SQL LOWER does the same ASCII fold once in native code per callback.
     coverageFolded: coverage,
     matchesChineseFolded(content: string): number {
       return chinese(content);
-    },
-    compareLexical(a: PassageResult, b: PassageResult): number {
-      const left = score(a);
-      const right = score(b);
-      return right.coverage - left.coverage || right.specificity - left.specificity;
     },
     compareHybrid(a: PassageResult, b: PassageResult): number {
       const left = score(a);

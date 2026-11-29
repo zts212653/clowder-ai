@@ -16,6 +16,8 @@ import type {
 import { COLLECTION_SENSITIVITY_ORDER, validateManifestInput } from '../domains/memory/collection-types.js';
 import { prepareCollectionVectorBinding } from '../domains/memory/collection-vector-binding.js';
 import {
+  resolveCollectionArchivePaths,
+  resolveCollectionManifestPath,
   resolveCollectionStorePath,
   saveExternalCollection,
   updateExternalCollection,
@@ -29,6 +31,11 @@ import { getRecallStats24h } from '../domains/memory/recall-stats.js';
 import { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
 import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js';
 import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator.js';
+import {
+  assertNamedAlphaCollectionInput,
+  assertNamedAlphaInput,
+  assertNamedAlphaWritablePath,
+} from '../utils/named-alpha-path-policy.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
@@ -168,6 +175,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       root?: string;
       sensitivity?: string;
       scannerLevel?: number | 'auto';
+      indexPolicy?: { autoRebuild?: boolean };
       exclude?: string[];
     };
 
@@ -179,6 +187,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
         return { error: 'Invalid collection id: path traversal characters not allowed' };
       }
       const vaultDir = join(opts.managedVaultBase, 'library', 'sources', safeId);
+      assertNamedAlphaWritablePath(vaultDir);
       mkdirSync(vaultDir, { recursive: true });
       resolvedRoot = vaultDir;
     }
@@ -187,6 +196,8 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(400);
       return { error: 'root is required (or configure managedVaultBase for managed vault mode)' };
     }
+
+    assertNamedAlphaInput(resolvedRoot);
 
     try {
       validateManifestInput({ ...body, root: resolvedRoot });
@@ -216,7 +227,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       ...(ownerUserId ? { ownerUserId } : {}),
       scannerLevel: (body.scannerLevel ?? 'auto') as CollectionManifest['scannerLevel'],
       status: 'registered',
-      indexPolicy: { autoRebuild: false },
+      indexPolicy: { autoRebuild: body.indexPolicy?.autoRebuild === true },
       reviewPolicy: { authorityCeiling: 'validated', requireOwnerApproval: true },
       exclude: body.exclude,
       createdAt: now,
@@ -224,12 +235,11 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     };
 
     const dataDir = opts.dataDir;
-    if (dataDir) saveExternalCollection(dataDir, manifest);
-
-    opts.catalog.register(manifest);
     const storePath = dataDir
       ? resolveCollectionStorePath(dataDir, manifest.id)
       : resolveCollectionStorePath('/tmp/cat-cafe-dev', manifest.id);
+    if (dataDir) saveExternalCollection(dataDir, manifest);
+    opts.catalog.register(manifest);
     mkdirSync(dirname(storePath), { recursive: true });
     const store = new SqliteEvidenceStore(storePath);
     await store.initialize();
@@ -265,26 +275,37 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     return { manifest };
   });
 
-  app.get<{ Params: { collectionId: string } }>('/api/library/:collectionId/documents', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
-      reply.status(403);
-      return { error: 'Forbidden: localhost only' };
-    }
-    const { collectionId } = request.params;
-    const manifest = opts.catalog.get(collectionId);
-    if (!manifest) {
-      reply.status(404);
-      return { error: `Collection "${collectionId}" not found` };
-    }
-    const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
-    const db = store?.getDb?.();
-    if (!db) {
-      return { collectionId, groups: [] };
-    }
-    const groups = CollectionReadModel.computeDocumentGroups(collectionId, db);
-    return { collectionId, groups };
-  });
+  app.get<{ Params: { collectionId: string }; Querystring: { offset: number } }>(
+    '/api/library/:collectionId/documents',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: { offset: { type: 'integer', minimum: 0, maximum: 1000000, default: 0 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const ip = request.ip;
+      if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+        reply.status(403);
+        return { error: 'Forbidden: localhost only' };
+      }
+      const { collectionId } = request.params;
+      const manifest = opts.catalog.get(collectionId);
+      if (!manifest) {
+        reply.status(404);
+        return { error: `Collection "${collectionId}" not found` };
+      }
+      const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
+      const db = store?.getDb?.();
+      if (!db) {
+        return { collectionId, groups: [] };
+      }
+      const groups = CollectionReadModel.computeDocumentGroups(collectionId, db, 20, request.query.offset);
+      return { collectionId, groups };
+    },
+  );
 
   app.post<{ Params: { collectionId: string } }>('/api/library/:collectionId/rebuild', async (request, reply) => {
     const ip = request.ip;
@@ -304,13 +325,21 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     }
     const body = request.body as { force?: boolean } | undefined;
     const force = body?.force === true;
+    if (opts.dataDir) resolveCollectionManifestPath(opts.dataDir);
 
     if (manifest.id === 'project:cat-cafe' && opts.indexBuilder) {
+      opts.indexBuilder.validateSources?.();
       setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
-      const result = await opts.indexBuilder.rebuild({ force });
-      setCollectionStatusBestEffort(opts.catalog, manifest.id, 'active');
-      persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'active');
-      return { indexed: result.docsIndexed, skipped: result.docsSkipped, blocked: false, secretFindings: [] };
+      try {
+        const result = await opts.indexBuilder.rebuild({ force });
+        setCollectionStatusBestEffort(opts.catalog, manifest.id, 'active');
+        persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'active');
+        return { indexed: result.docsIndexed, skipped: result.docsSkipped, blocked: false, secretFindings: [] };
+      } catch (error) {
+        setCollectionStatusBestEffort(opts.catalog, manifest.id, 'blocked');
+        persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'blocked');
+        throw error;
+      }
     }
 
     const scanner = resolveCollectionScanner(manifest);
@@ -387,6 +416,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(400);
       return { error: `Cannot archive built-in collection "${collectionId}"` };
     }
+    const paths = opts.dataDir ? resolveCollectionArchivePaths(opts.dataDir, collectionId) : undefined;
     try {
       const manifest = opts.catalog.archive(collectionId);
       const store = opts.stores.get(collectionId);
@@ -394,13 +424,10 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
         (store as { close: () => void }).close();
       }
       opts.stores.delete(collectionId);
-      if (opts.dataDir) {
-        const safeId = collectionId.replace(/:/g, '-');
-        const activeDir = join(opts.dataDir, 'library', safeId);
-        const archiveDir = join(opts.dataDir, 'library', 'archives', safeId);
+      if (paths) {
         try {
-          mkdirSync(join(opts.dataDir, 'library', 'archives'), { recursive: true });
-          renameSync(activeDir, archiveDir);
+          mkdirSync(dirname(paths.archiveDir), { recursive: true });
+          renameSync(paths.activeDir, paths.archiveDir);
         } catch {
           /* move best-effort — index stays accessible but store is removed from map */
         }
@@ -429,18 +456,17 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(404);
       return { error: `Collection "${collectionId}" not found` };
     }
+    assertNamedAlphaCollectionInput(existing);
+    const paths = opts.dataDir ? resolveCollectionArchivePaths(opts.dataDir, collectionId) : undefined;
     try {
       opts.catalog.unarchive(collectionId);
-      if (opts.dataDir) {
-        const safeId = collectionId.replace(/:/g, '-');
-        const archiveDir = join(opts.dataDir, 'library', 'archives', safeId);
-        const activeDir = join(opts.dataDir, 'library', safeId);
+      if (paths) {
         try {
-          renameSync(archiveDir, activeDir);
+          renameSync(paths.archiveDir, paths.activeDir);
         } catch {
           /* restore best-effort — will be recreated on rebuild */
         }
-        const storePath = resolveCollectionStorePath(opts.dataDir, collectionId);
+        const storePath = paths.storePath;
         mkdirSync(dirname(storePath), { recursive: true });
         const newStore = new SqliteEvidenceStore(storePath);
         await newStore.initialize();
@@ -494,6 +520,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     }
 
     const nextSensitivity = sensitivity as CollectionSensitivity;
+    if (opts.dataDir) resolveCollectionManifestPath(opts.dataDir);
     const change = opts.catalog.updateSensitivity(collectionId, nextSensitivity);
     const ownerUserId =
       nextSensitivity === 'private' || nextSensitivity === 'restricted'

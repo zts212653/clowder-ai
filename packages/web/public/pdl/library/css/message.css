@@ -1,0 +1,42 @@
+/* 边界：一个含义一个组件、不为接口定制、不按位置推导样式 */
+/* 对话消息：作者行、气泡、过程记录 */
+/* ── 对话消息：作者行 · 气泡 · 过程记录（按 issue4 视觉稿） ── */
+.msg.cat { display: flex; flex-direction: column; align-items: stretch; width: fit-content; max-width: min(var(--span-10), 100%); }
+.msg.cat:not([data-surface="none"]) { width: var(--span-10); }
+.cat-bubble .msg-body code.cmd { background: var(--bg-code); padding: var(--sp-hairline) var(--sp-xs); border-radius: var(--r-xs); color: var(--fg-strong); }
+/* 过程记录贴近正文；组内连续发言之间留小一点的间隔 */
+.msg.cat > .msg-meta { grid-column: auto; justify-content: flex-start; margin-top: 0; padding-top: var(--sp-hair); }
+.cat-bubble .msg-body p:last-child { margin-bottom: 0; }
+/* 执行记录里的工具列表：最多露出 10.5 条，提示还能往下滚 */
+/* 同一组连续发言：竖线连成一条，像同一条消息的不同段落 */
+/* 消息悬停工具条放在右下（和过程记录同一行），不盖住右上角的引用 */
+.cafe-m > .cafe-acts { top: auto; bottom: -6px; right: calc(100% - var(--span-10)); }
+/* 中间折叠（第二版）：没有横线、不占正文；开头和结尾几乎贴在一起，靠上下渐变暗示中间收起了；开关在消息右侧 */
+.cat-bubble { background: none; border-left: 3px solid var(--c, var(--identity-fallback)); border-radius: 0; padding: var(--sp-hair) 0 var(--sp-hair) var(--sp-l); overflow-wrap: anywhere; min-width: 0; max-width: none; position: relative; }
+/* 折叠开关：小、无底色 */
+/* 图标按钮的统一悬停（按钮组件的在上面“只有图标”）：不加底色，线条从灰色变成主题色 */
+.nav-pin:hover,
+.cafe-acts .btn:hover,
+.msg-meta button:hover, .meta-btn:hover { background: none; color: var(--accent-fg); }
+.menu button.danger:hover { color: var(--danger); }
+
+[data-reply-usage] { min-width: 0; margin-top: var(--sp-hair); color: var(--fg-muted); font-size: 12px; overflow-wrap: anywhere; }
+[data-reply-usage] .ws-fold { gap: var(--sp-hair); }
+[data-reply-usage] .ws-fold-h { width: fit-content; min-width: 0; padding: 0; align-items: baseline; color: inherit; font: inherit; }
+[data-reply-usage] .ws-fold-h:hover { color: var(--fg-strong); background: none; }
+[data-reply-usage] ul { margin: 0 0 0 var(--sp-l); padding: 0; list-style: none; user-select: text; }
+[data-reply-usage-summary] { font-variant-numeric: tabular-nums; }
+[data-reply-usage-summary] [data-tone="warning"] { color: color-mix(in oklch, var(--semantic-warning, var(--warn)) 55%, var(--shell-ink, var(--fg-strong))); }
+/* 这一轮写的记忆：和用量那一行同一种安静的样子；页名长了省略，数字和失败不让位 */
+[data-memo-fold] { min-width: 0; margin-top: var(--sp-xs); color: var(--fg-muted); font-size: 12px; }
+[data-memo-fold] .ws-fold { gap: var(--sp-xs); }
+[data-memo-fold] .ws-fold-h { width: fit-content; max-width: 100%; min-width: 0; padding: 0; align-items: center; color: inherit; font: inherit; }
+[data-memo-fold] .ws-fold-h:hover { color: var(--fg-strong); background: none; }
+[data-memo-fold] .ws-fold-h > span:not(.ws-fold-s):not(.grow) { min-width: 0; }
+[data-memo-fold-summary] { display: flex; align-items: center; gap: var(--sp-xs); min-width: 0; white-space: nowrap; }
+[data-memo-fold-summary] > * { flex: none; }
+[data-memo-fold-summary] .ic { color: var(--fg-muted); }
+[data-memo-fold-count] { color: var(--fg); font-weight: 500; }
+[data-memo-fold-summary] > [data-memo-fold-page] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+[data-memo-fold] .ws-fold-b > p { margin: 0; }
+.reply-usage-dot { display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--sp-xs); border-radius: 50%; background: var(--semantic-warning, var(--warn)); }

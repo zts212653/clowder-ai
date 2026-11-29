@@ -108,7 +108,7 @@ test('a waiting receipt without delivery metadata remains readable but cannot au
   assert.equal(f.stats.reads, 0);
 });
 
-for (const phase of ['waiting', 'status', undefined]) {
+for (const phase of ['waiting', 'status', 'terminal', undefined]) {
   test(`a delivered ${phase ?? 'missing-phase'} hold receipt cannot authorize an invocation`, async (t) => {
     const f = await schedulerReadFixture(t);
     const source = wake(f, { source: holdSource(f, phase) });
@@ -155,4 +155,14 @@ test('a delivered managed source is re-admitted after withdrawal while retrieval
   assert.equal(f.stats.reads, 1);
   assert.equal(res.statusCode, 403, res.body);
   assert.equal(res.json().results, undefined);
+});
+
+// Terminal command receipts remain owner-readable; they do not awaken a new search authority.
+test('owner can drill a terminal hold receipt while search still refuses it as an invocation source', async (t) => {
+  const f = await schedulerReadFixture(t);
+  const terminal = wake(f, { source: holdSource(f, 'terminal') });
+  const read = await f.read(terminal);
+  assert.equal(read.statusCode, 200, read.body);
+  const search = await f.search(await f.auth(terminal));
+  assert.equal(search.statusCode, 403, search.body);
 });

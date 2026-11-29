@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { planAgyAccountBinding } from '../config/agy-account-binding.js';
+import type { AgyQuotaOwnerOptions } from '../config/agy-quota-identity.js';
 import { toAllCatConfigs } from '../config/cat-config-loader.js';
 import { reconcileCatRegistry } from '../config/cat-registry-reconciliation.js';
 import { planClaudeAccountBinding } from '../config/claude-account-binding.js';
@@ -29,7 +30,8 @@ const schema = z
       .optional(),
   })
   .strict();
-export function registerCodexBindingRoutes(app: FastifyInstance): void {
+/** `agyOwner` lets tests stand in for the profile keychains the builtin AGY login lives in. */
+export function registerCodexBindingRoutes(app: FastifyInstance, agyOwner?: AgyQuotaOwnerOptions): void {
   for (const tool of ['codex', 'claude', 'agy'] as const) {
     const client = tool === 'codex' ? 'openai' : tool === 'agy' ? 'google' : 'anthropic';
     app.get(`/api/accounts/${tool}/members`, async (request, reply) => {
@@ -66,19 +68,21 @@ export function registerCodexBindingRoutes(app: FastifyInstance): void {
             tool === 'codex'
               ? planCodexAccountBinding(root, catalog, selection)
               : tool === 'agy'
-                ? planAgyAccountBinding(root, catalog, selection)
+                ? await planAgyAccountBinding(root, catalog, selection, agyOwner)
                 : await planClaudeAccountBinding(root, catalog, selection);
           if (action === 'commit') {
             if (!parsed.data.previewToken) return reply.code(400).send({ error: 'Binding preview required' });
             if (preview.previewToken !== parsed.data.previewToken)
               throw new Error('Binding preview changed; please review it again');
-            const bind =
-              tool === 'codex'
-                ? bindRuntimeCodexAccounts
-                : tool === 'agy'
-                  ? bindRuntimeAgyAccounts
-                  : bindRuntimeClaudeAccounts;
-            await bind(memberRoot, selection, parsed.data.previewToken, root);
+            if (tool === 'agy')
+              await bindRuntimeAgyAccounts(memberRoot, selection, parsed.data.previewToken, root, agyOwner);
+            else
+              await (tool === 'codex' ? bindRuntimeCodexAccounts : bindRuntimeClaudeAccounts)(
+                memberRoot,
+                selection,
+                parsed.data.previewToken,
+                root,
+              );
             reconcileCatRegistry(memberRoot, new Set(Object.keys(toAllCatConfigs(catalog))));
             await configEventBus.emitChangeAsync({
               source: 'cat-config',

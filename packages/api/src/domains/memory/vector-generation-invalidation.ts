@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import { notePassageVectorWrite } from './passage-vector-write-epoch.js';
 import {
   type VectorGenerationTables,
   validateVectorGenerationTables,
@@ -56,6 +57,69 @@ export function quarantineRecoveredSince(
     | { value: string }
     | undefined;
   return row !== undefined && Number(row.value) > Number(captured.epoch);
+}
+
+/** Only for a job still in the parent queue. Bind the exact observed cut, never one read later. */
+export function prepareQueuedSourceRefresh(
+  db: Database.Database,
+  input: VectorGenerationTables,
+  captured: GenerationInvalidationState,
+  bindingCurrent: () => boolean,
+  useSnapshot: (value: GenerationInvalidationState) => void,
+): (() => boolean) | undefined {
+  if (captured.quarantined || db.inTransaction) return;
+  try {
+    const { metadata } = validateVectorGenerationTables(input);
+    // Each statement observes all facts at one SQLite snapshot. A rebuild that drops/recreates
+    // the native tables or a quarantine lifted during the wait cannot authorize this advance.
+    // initMeta leaves the initial epoch row absent. Only an absent row denotes zero.
+    const statement = db.prepare(`SELECT schema_version AS schemaVersion,
+      CASE WHEN epoch.key IS NULL THEN '0' ELSE epoch.value END AS epoch,
+      (SELECT value FROM ${metadata} WHERE key=?) AS quarantine,
+      (SELECT value FROM ${metadata} WHERE key=?) AS recovered
+      FROM pragma_schema_version LEFT JOIN ${metadata} epoch ON epoch.key=?`);
+    const read = () =>
+      statement.get(QUARANTINE, RECOVERED_AT, EPOCH) as {
+        schemaVersion: number;
+        epoch: string | null;
+        quarantine: string | null;
+        recovered: string | null;
+      };
+    const start = read();
+    if (start.epoch !== captured.epoch || !/^(0|[1-9]\d*)$/.test(captured.epoch) || start.quarantine !== null) return;
+    const originalEpoch = BigInt(captured.epoch);
+    if (
+      start.recovered !== null &&
+      (!/^(0|[1-9]\d*)$/.test(start.recovered) || BigInt(start.recovered) > originalEpoch)
+    )
+      return;
+    return () => {
+      try {
+        if (db.inTransaction) return false;
+        return db
+          .transaction(() => {
+            const next = read();
+            if (
+              next.quarantine !== null ||
+              next.recovered !== start.recovered ||
+              next.schemaVersion !== start.schemaVersion ||
+              !next.epoch ||
+              !/^(0|[1-9]\d*)$/.test(next.epoch) ||
+              BigInt(next.epoch) <= originalEpoch ||
+              !bindingCurrent()
+            )
+              return false;
+            useSnapshot({ epoch: next.epoch, quarantined: false });
+            return true;
+          })
+          .deferred();
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function advanceEpoch(db: Database.Database, tables: VectorGenerationTables): void {
@@ -190,6 +254,7 @@ export function reconcileGenerationInvalidations(db: Database.Database, input: V
         `DELETE FROM ${tables[kind]} WHERE ${key} IN (SELECT ${key} FROM ${source} WHERE revision_hash='invalidated')`,
       );
       db.exec(`DELETE FROM ${source} WHERE revision_hash='invalidated'`);
+      if (kind === 'passages') notePassageVectorWrite(db);
     }
     if (generationInvalidationState(db, tables).quarantined) {
       advanceEpoch(db, tables);

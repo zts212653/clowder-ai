@@ -8,7 +8,8 @@ import type { ArtworkGallery } from './artwork-gallery';
 import { sameGalleryGroup } from './media-chat-selection';
 import { useLiveArtworkReference } from './useLiveArtworkReference';
 
-const ReferenceContext = createContext<FloatingArtwork['reference']>(undefined);
+type ArtworkReference = NonNullable<FloatingArtwork['reference']> & { focusRequest?: FloatingArtwork['reference'] };
+const ReferenceContext = createContext<ArtworkReference | undefined>(undefined);
 export function useArtworkReference() {
   return useContext(ReferenceContext);
 }
@@ -50,7 +51,7 @@ export function ArtworkGalleryScope({
   }, [gallery, attachments, live.attachments, reference?.origin]);
   return (
     <SourceContext.Provider value={reference?.attachment.source}>
-      <ReferenceContext.Provider value={live.reference}>
+      <ReferenceContext.Provider value={live.reference ? { ...live.reference, focusRequest: reference } : undefined}>
         <Context.Provider value={counted}>{children}</Context.Provider>
       </ReferenceContext.Provider>
     </SourceContext.Provider>

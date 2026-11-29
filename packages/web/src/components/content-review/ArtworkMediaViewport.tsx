@@ -1,9 +1,15 @@
 'use client';
 
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useMemo } from 'react';
+import type { ArtworkPoint, ImageView } from './artwork-image-geometry';
 
 type Position = { seconds: number; paused: boolean };
 const Context = createContext<Map<string, Position> | null>(null);
+type ImagePosition = { view: ImageView; scale: number | null; position: ArtworkPoint | null };
+const ImageContext = createContext<Map<string, ImagePosition> | null>(null);
+export function useArtworkImagePositions() {
+  return useContext(ImageContext);
+}
 
 /** Thread-local viewport continuity only. A position is neither a media grant nor presented-frame evidence. */
 export function ArtworkMediaViewportProvider({ children, scopeKey }: { children: ReactNode; scopeKey: number }) {
@@ -11,7 +17,13 @@ export function ArtworkMediaViewportProvider({ children, scopeKey }: { children:
   // cleanup may still write its captured map; it cannot populate the new one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: this map belongs to one presentation visit.
   const positions = useMemo(() => new Map<string, Position>(), [scopeKey]);
-  return <Context.Provider value={positions}>{children}</Context.Provider>;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: image positions belong to the same presentation visit.
+  const images = useMemo(() => new Map<string, ImagePosition>(), [scopeKey]);
+  return (
+    <Context.Provider value={positions}>
+      <ImageContext.Provider value={images}>{children}</ImageContext.Provider>
+    </Context.Provider>
+  );
 }
 
 export function useArtworkVideoPosition(

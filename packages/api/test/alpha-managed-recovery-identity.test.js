@@ -10,7 +10,7 @@ import {
 } from '../dist/domains/ball-custody/durable-managed-gate-recovery.js';
 import { hasDurableGateRecoveryReadyReceipt } from '../dist/domains/ball-custody/durable-managed-gate-recovery-child-contract.js';
 import { ManagedJobService } from '../dist/domains/managed-job/ManagedJobService.js';
-import { createDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner-durable-attempt.js';
+import { createDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner/managed-runner-durable-attempt.js';
 
 const owner = { pid: 41, ppid: 1, pgid: 41, startedAt: 'fixture-birth' };
 const principal = { userId: 'owner', threadId: 'alpha-thread', catId: 'codex-astra' };

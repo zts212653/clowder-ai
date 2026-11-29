@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
+import { assertNamedAlphaInput } from '../../utils/named-alpha-path-policy.js';
 import { CollectionIndexBuilder, type CollectionRebuildResult } from './CollectionIndexBuilder.js';
 import type { CollectionManifest } from './collection-types.js';
 import { prepareCollectionVectorBinding } from './collection-vector-binding.js';
@@ -24,6 +25,14 @@ export function deriveProjectCollectionId(projectPath: string): string {
   return `project:${name}-${pathHash}`;
 }
 
+function assertProjectCollectionOwner(owner: string, candidates: Array<CollectionManifest | undefined>): void {
+  for (const existing of candidates) {
+    if (!existing) continue;
+    if (!existing.ownerUserId) throw new Error('project_collection_owner_unbound');
+    if (existing.ownerUserId !== owner) throw new Error('project_collection_owner_mismatch');
+  }
+}
+
 export async function ensureProjectCollection(
   projectPath: string,
   catalog: LibraryCatalog,
@@ -31,9 +40,11 @@ export async function ensureProjectCollection(
   dataDir: string,
   ownerUserId: string,
   getEmbeddingService?: () => IEmbeddingService | undefined,
+  getEmbedMode?: () => 'on' | 'shadow' | undefined,
 ): Promise<{ docsIndexed: number; durationMs: number }> {
   const owner = ownerUserId?.trim();
   if (!owner) throw new Error('project_collection_owner_required');
+  assertNamedAlphaInput(projectPath);
   const startMs = Date.now();
   const collectionId = deriveProjectCollectionId(projectPath);
 
@@ -43,15 +54,12 @@ export async function ensureProjectCollection(
   // Startup may project a legacy owner for reads without persisting that binding.
   // A project rebuild must honor the saved owner as well as the current catalog.
   const persistedManifest = getExternalCollection(dataDir, collectionId);
-  for (const existing of [persistedManifest, manifest]) {
-    if (!existing) continue;
-    if (!existing.ownerUserId) throw new Error('project_collection_owner_unbound');
-    if (existing.ownerUserId !== owner) throw new Error('project_collection_owner_mismatch');
-  }
+  assertProjectCollectionOwner(owner, [persistedManifest, manifest]);
 
   // An unavailable project may have been omitted from the startup catalog.
   // Its saved policy and identity still describe an existing collection.
   manifest ??= persistedManifest;
+  if (manifest) assertNamedAlphaInput(manifest.root);
 
   if (!manifest) {
     const now = new Date().toISOString();
@@ -102,10 +110,11 @@ export async function ensureProjectCollection(
   try {
     const currentStore = store;
     const scanner = resolveCollectionScanner(manifest);
+    const resolveEmbedMode = () => (getEmbedMode ? getEmbedMode() : 'shadow');
     const builder = new CollectionIndexBuilder(store, manifest, scanner, async () => {
-      if (!getEmbeddingService?.()?.isReady()) return;
+      if (!getEmbeddingService?.()?.isReady() || !resolveEmbedMode()) return;
       vectorAttempted = true;
-      prepared = await prepareCollectionVectorBinding(currentStore, () => getEmbeddingService?.());
+      prepared = await prepareCollectionVectorBinding(currentStore, () => getEmbeddingService?.(), resolveEmbedMode);
       return prepared?.deps;
     });
     result = await builder.rebuild();

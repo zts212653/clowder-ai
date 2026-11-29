@@ -2,6 +2,7 @@
 
 import { type RefObject, useEffect, useRef } from 'react';
 import { useShellLanguage } from '@/components/shell/shell-language';
+import { useArtworkActionsVisible } from './ArtworkChrome';
 import { type ArtworkGallery, galleryNavigationBlocked } from './artwork-gallery';
 import styles from './artwork-gallery.module.css';
 
@@ -65,7 +66,8 @@ export function useArtworkGalleryNavigation(gallery: ArtworkGallery | undefined,
 
 export function ArtworkGalleryArrows({ gallery }: { gallery: ArtworkGallery }) {
   const english = useShellLanguage() === 'en';
-  if (gallery.items.length < 2) return null;
+  const visible = useArtworkActionsVisible();
+  if (!visible || gallery.items.length < 2) return null;
   return (
     <>
       <button

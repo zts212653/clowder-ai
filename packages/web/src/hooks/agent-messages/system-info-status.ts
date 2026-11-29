@@ -226,7 +226,15 @@ const STATUS_PROJECTORS = new Map<string, StatusProjector>([
     // F118 Phase C: status + invocation snapshot.
     'liveness_warning',
     (parsed, msg, port) => {
-      const warning = parseLivenessWarning(parsed);
+      const warning = parseLivenessWarning(parsed, msg);
+      const current = port.catInvocation(msg.catId);
+      if (
+        warning.lastNativeStep &&
+        current?.turnInvocationId &&
+        warning.turnInvocationId &&
+        current.turnInvocationId !== warning.turnInvocationId
+      )
+        return;
       port.setCatStatus(msg.catId, warning.level);
       port.setCatInvocation(msg.catId, { livenessWarning: warning });
     },

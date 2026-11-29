@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { hasMessageHanIndex, messageHanMatch } from './message-han-index.js';
 import { PASSAGE_FTS_TRIGGER_STATEMENTS, SCHEMA_V3_FTS } from './schema.js';
 
 // The shared FTS table also indexes non-message and unreadable passages. Bound
@@ -53,13 +54,13 @@ function canUseVocabulary(db: Database.Database): boolean {
 }
 
 /** A necessary rowid set only. Full literal matching, admission and ordering stay with the caller. */
-export function messageCjkPassageSource(
+function vocabularySource(
   db: Database.Database,
   needleParameter: number,
   needleCount: number,
-  filter: { sql: string; params: readonly unknown[] },
+  largeScope: boolean,
 ): string {
-  if (needleCount < 1 || needleCount > 4 || !hasLargeMessageScope(db, filter) || !canUseVocabulary(db))
+  if (needleCount < 1 || needleCount > 4 || !largeScope || !canUseVocabulary(db))
     return 'evidence_passages p JOIN evidence_docs d ON d.anchor = p.doc_anchor';
   // TEMP virtual tables expose this connection's existing index, including
   // readonly workers. They neither copy bodies nor build an index in main.
@@ -91,4 +92,37 @@ export function messageCjkPassageSource(
       LEFT JOIN passage_fts_docsize size_row ON size_row.id=missing.rowid WHERE size_row.id IS NULL
   ) candidates CROSS JOIN evidence_passages p ON p.rowid=candidates.rowid
     CROSS JOIN evidence_docs d ON d.anchor=p.doc_anchor`;
+}
+
+export type MessageCjkCandidateSource = 'bigram' | 'not_ready' | 'legacy';
+
+export function messageCjkPassageSource(
+  db: Database.Database,
+  needleParameter: number,
+  literal: { chinesePrefilter: string[]; indexNeedles: string[] },
+  filter: { sql: string; params: readonly unknown[] },
+): { from: string; candidateSource: MessageCjkCandidateSource; binding?: string } {
+  const ready =
+    hasMessageHanIndex(db) &&
+    !!db.prepare('SELECT 1 FROM message_han_progress WHERE singleton=1 AND segments_at_ready IS NOT NULL').get();
+  const match = ready ? messageHanMatch(literal.indexNeedles) : undefined;
+  const large = (Boolean(match) || literal.chinesePrefilter.length > 0) && hasLargeMessageScope(db, filter);
+  if (match && large) {
+    // Dirty keys cover every source write that the indexer has yet to consume.
+    // Live joins and the existing matcher verify both streams within this statement's snapshot.
+    return {
+      candidateSource: 'bigram',
+      binding: match,
+      from: `(
+      SELECT rowid AS id FROM message_han_postings WHERE message_han_postings MATCH ?${needleParameter}
+      UNION SELECT id FROM message_han_pending
+      ) candidates CROSS JOIN evidence_passages p ON p.rowid=candidates.id
+        CROSS JOIN evidence_docs d ON d.anchor=p.doc_anchor`,
+    };
+  }
+  return {
+    candidateSource: ready ? 'legacy' : 'not_ready',
+    from: vocabularySource(db, needleParameter, literal.chinesePrefilter.length, large),
+    ...(literal.chinesePrefilter.length ? { binding: JSON.stringify(literal.chinesePrefilter) } : {}),
+  };
 }

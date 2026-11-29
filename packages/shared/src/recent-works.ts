@@ -1,17 +1,6 @@
+import { artifactCatalogueTime } from './thread-works.js';
 import { messageMediaItemKey } from './types/media-publication-source.js';
 import type { GlobalArtifactDTO, GlobalArtifactsResponse } from './types/thread-artifact.js';
-
-const RECENT_WORK_TYPES = new Set<GlobalArtifactDTO['type']>(['image', 'video', 'file']);
-
-/** F232 KD-9 / F322: the single work-admission predicate shared by the bounded API and its page. */
-export function isRecentWork(artifact: GlobalArtifactDTO): boolean {
-  const savedHtmlWork = artifact.type === 'widget' && artifact.work?.contentRef.startsWith('work:');
-  return (
-    artifact.catId !== null &&
-    (RECENT_WORK_TYPES.has(artifact.type) || savedHtmlWork === true) &&
-    artifact.fileLedgerRef === undefined
-  );
-}
 
 function publicationKey(artifact: GlobalArtifactDTO): string {
   return artifact.publicationItem ? messageMediaItemKey(artifact.publicationItem) : '';
@@ -19,7 +8,7 @@ function publicationKey(artifact: GlobalArtifactDTO): string {
 
 function compareRecentWorks(left: GlobalArtifactDTO, right: GlobalArtifactDTO): number {
   return (
-    right.createdAt - left.createdAt ||
+    artifactCatalogueTime(right) - artifactCatalogueTime(left) ||
     left.threadId.localeCompare(right.threadId) ||
     (left.sourceMessageId ?? '').localeCompare(right.sourceMessageId ?? '') ||
     publicationKey(left).localeCompare(publicationKey(right)) ||
@@ -40,7 +29,7 @@ export function projectRecentWorks(
   workLineage: GlobalArtifactsResponse['workLineage'],
   limit = 3,
 ): GlobalArtifactDTO[] {
-  const candidates = artifacts.filter(isRecentWork).sort(compareRecentWorks);
+  const candidates = artifacts.filter((artifact) => artifact.shelf === 'work').sort(compareRecentWorks);
   if (workLineage !== 'resolved') return candidates.slice(0, limit);
 
   const noWork: GlobalArtifactDTO[] = [];

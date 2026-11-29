@@ -116,6 +116,8 @@ describe('F118 useAgentMessages liveness warning', () => {
       captured?.handleAgentMessage({
         type: 'system_info',
         catId: 'codex',
+        invocationId: 'exec-a',
+        turnInvocationId: 'turn-a',
         content: JSON.stringify({
           type: 'liveness_warning',
           __livenessWarning: true,
@@ -127,6 +129,13 @@ describe('F118 useAgentMessages liveness warning', () => {
           firstEventAt: 1000,
           lastEventAt: 2000,
           lastEventType: 'turn.started',
+          lastNativeStep: {
+            stepIndex: 8,
+            stepType: 'tool',
+            toolName: 'run_command',
+            state: 'ACTIVE',
+            firstObservedAt: 1900,
+          },
         }),
       });
     });
@@ -142,6 +151,15 @@ describe('F118 useAgentMessages liveness warning', () => {
           firstEventAt: 1000,
           lastEventAt: 2000,
           lastEventType: 'turn.started',
+          invocationId: 'exec-a',
+          turnInvocationId: 'turn-a',
+          lastNativeStep: {
+            stepIndex: 8,
+            stepType: 'tool',
+            toolName: 'run_command',
+            state: 'ACTIVE',
+            firstObservedAt: 1900,
+          },
         }),
       }),
     );

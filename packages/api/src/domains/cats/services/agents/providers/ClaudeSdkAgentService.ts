@@ -15,6 +15,7 @@ import type {
   AgentService,
   AgentServiceOptions,
   MessageMetadata,
+  ProviderContinuityPreflight,
   ToolExecutionPolicy,
 } from '../../types.js';
 import { resolveDefaultClaudeMcpServerPath } from './ClaudeAgentService.js';
@@ -22,6 +23,12 @@ import { captureClaudeMcpConfig } from './claude-mcp-config.js';
 import { extractClaudeUsage, transformClaudeEvent } from './claude-ndjson-parser.js';
 import { captureClaudeMemberOptions } from './claude-scoped-native.js';
 import { sdkCompactionHooks } from './claude-sdk-compaction-hooks.js';
+import {
+  type ClaudeContinuityObservation,
+  claudeContinuitySeamEligible,
+  observeClaudeContinuity,
+  replayClaudeFrames,
+} from './claude-sdk-continuity.js';
 import { prepareClaudeSdkLaunch } from './claude-sdk-launch.js';
 import { assertClaudeSdkSendCurrent, loadClaudeSdkQuery } from './claude-sdk-query.js';
 import { type ClaudeSdkRuntime, captureClaudeSdkRuntime } from './claude-sdk-runtime.js';
@@ -37,7 +44,12 @@ const log = createModuleLogger('claude-sdk-agent');
 export type ClaudeSdkQueryFn = (params: {
   prompt: AsyncIterable<SDKUserMessage>;
   options: ClaudeSdkOptions;
-}) => AsyncIterable<unknown> & { close(): void; interrupt?(): Promise<unknown> };
+}) => AsyncIterable<unknown> & {
+  close(): void;
+  interrupt?(): Promise<unknown>;
+  /** SDK initialize response: stdin-independent, after any SessionStart announcement. */
+  initializationResult?(): Promise<unknown>;
+};
 interface ClaudeSdkAgentServiceOptions {
   catId?: CatId;
   model?: string;
@@ -160,9 +172,32 @@ export class ClaudeSdkAgentService implements AgentService {
     };
   }
 
-  async *invoke(prompt: string, options?: AgentServiceOptions): AsyncIterable<AgentMessage> {
+  invoke(prompt: string, options?: AgentServiceOptions): AsyncIterable<AgentMessage> {
+    return this.run(prompt, options);
+  }
+
+  /**
+   * F296: hold the first prompt until the provider has announced, via
+   * `SessionStart:startup|resume`, which session it actually loaded, or the SDK
+   * initialize response passed without it. `settle` then builds the only bytes
+   * this query will ever send. Entries that cannot observe authoritative
+   * compaction (or must keep hooks disabled) settle cold before launch and run
+   * the ordinary path. See claude-sdk-continuity.ts for the probe facts.
+   */
+  invokeWithContinuityPreflight(
+    preflight: ProviderContinuityPreflight,
+    options?: AgentServiceOptions,
+  ): AsyncIterable<AgentMessage> {
+    return this.run(preflight, options);
+  }
+
+  private async *run(
+    source: string | ProviderContinuityPreflight,
+    options?: AgentServiceOptions,
+  ): AsyncIterable<AgentMessage> {
     const member = captureClaudeMemberOptions(options);
     options = member ?? captureWatcherOptions(options) ?? options;
+    const seam = typeof source !== 'string' && claudeContinuitySeamEligible(options) ? source : undefined;
     const abortController = new AbortController();
     const turnInputs = new ClaudeSdkTurnInputState();
     const inputReadCallbacks = new Map<string, () => Promise<void>>();
@@ -263,6 +298,17 @@ export class ClaudeSdkAgentService implements AgentService {
     };
 
     try {
+      const prompt =
+        typeof source === 'string'
+          ? source
+          : seam
+            ? ''
+            : (
+                await source.settle({
+                  evidence: { kind: 'unavailable', reason: 'carrier_unsupported' },
+                  compactions: [],
+                })
+              ).prompt;
       const prepared = await prepareClaudeSdkLaunch({
         prompt,
         model: this.model,
@@ -272,6 +318,7 @@ export class ClaudeSdkAgentService implements AgentService {
         abortController,
         runtime: options?.claudeSdkRuntime ?? (await this.runtimeResolver(abortController.signal)),
         options,
+        ...(seam ? { continuityMarker: true } : {}),
       });
       const queryFn = this.queryFn ?? (await loadClaudeSdkQuery(abortController.signal));
       if (!queryFn || abortController.signal.aborted) {
@@ -286,17 +333,56 @@ export class ClaudeSdkAgentService implements AgentService {
       };
       await member?.pluginNativeLaunch?.assertCurrent();
       await options?.cacheRetentionReplay?.assertSendCurrent?.();
-      assertClaudeSdkSendCurrent({
-        catId: this.catId,
-        model: prepared.model,
-        invocationId: options?.invocationId,
-        sessionId: sdkOptions.resume,
-        retentionSourceInvocationId: options?.cacheRetentionReplay?.sourceInvocationId,
-      });
+      const assertSendCurrent = () =>
+        assertClaudeSdkSendCurrent({
+          catId: this.catId,
+          model: prepared.model,
+          invocationId: options?.invocationId,
+          sessionId: sdkOptions.resume,
+          retentionSourceInvocationId: options?.cacheRetentionReplay?.sourceInvocationId,
+        });
+      // The one-shot send permit is spent exactly once, at the last synchronous
+      // point before the primary input can reach the SDK, and never after a
+      // cancellation that landed during the preparation awaited above.
+      if (!seam) {
+        if (abortController.signal.aborted) {
+          yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
+          return;
+        }
+        assertSendCurrent();
+      }
       query = queryFn({ prompt: turnInputs.input, options: sdkOptions });
-      turnInputs.push(createSdkUserMessage(prepared.prompt, activeSessionId, initialMessageId));
-      archive({ type: 'sdk_input', kind: 'primary', uuid: initialMessageId });
-      for await (const rawEvent of query) {
+      const sendPrimary = (text: string) => {
+        turnInputs.push(createSdkUserMessage(text, activeSessionId, initialMessageId));
+        archive({ type: 'sdk_input', kind: 'primary', uuid: initialMessageId });
+      };
+      const frames = query[Symbol.asyncIterator]();
+      let observed: Pick<ClaudeContinuityObservation, 'buffered' | 'pending'> = { buffered: [] };
+      if (seam) {
+        // Nothing is queued until the provider has said which session it loaded.
+        const observation = await observeClaudeContinuity({
+          frames,
+          initialized: query.initializationResult?.(),
+          ...(options?.sessionId ? { requestedRuntimeSessionId: options.sessionId } : {}),
+        });
+        observed = observation;
+        // No evidence = the launch failed first (missing/corrupt transcript):
+        // nothing is settled or sent, and the provider error surfaces below.
+        if (observation.evidence && !abortController.signal.aborted) {
+          const generation = await seam.settle({ evidence: observation.evidence, compactions: [] });
+          const text = appendLocalImagePathHints(generation.prompt, prepared.imagePaths);
+          if (!abortController.signal.aborted) {
+            await options?.beforeProviderLaunch?.({ ...prepared.request, message: Object.freeze({ body: text }) });
+          }
+          // Synchronous from here to the queue: no await may separate the
+          // cancellation check, the permit and the send.
+          if (!abortController.signal.aborted) {
+            assertSendCurrent();
+            sendPrimary(text);
+          }
+        }
+      } else sendPrimary(prepared.prompt);
+      for await (const rawEvent of replayClaudeFrames(observed, frames)) {
         const event = redactClaudeLaunchToken(
           rawEvent,
           options?.claudeTokenAccount ? options.accountEnv?.CLAUDE_CODE_OAUTH_TOKEN : undefined,

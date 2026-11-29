@@ -1,4 +1,9 @@
-import { type GlobalArtifactDTO, type GlobalArtifactsResponse, messageMediaItemKey } from '@cat-cafe/shared';
+import {
+  artifactCatalogueTime,
+  type GlobalArtifactDTO,
+  type GlobalArtifactsResponse,
+  messageMediaItemKey,
+} from '@cat-cafe/shared';
 
 type Lineage = GlobalArtifactsResponse['workLineage'];
 
@@ -29,7 +34,7 @@ export function mergeArtifactPages(
   }
   return [...rows.values(), ...unidentified].sort(
     (a, b) =>
-      b.createdAt - a.createdAt ||
+      artifactCatalogueTime(b) - artifactCatalogueTime(a) ||
       a.threadId.localeCompare(b.threadId) ||
       (a.sourceMessageId ?? '').localeCompare(b.sourceMessageId ?? '') ||
       (a.publicationItem ? messageMediaItemKey(a.publicationItem) : '').localeCompare(

@@ -78,6 +78,25 @@ for (const mode of ['active', 'background'] as const) {
       expect(hydrated[0].extra?.outputLayout).toEqual(output);
     });
 
+    it('summary-only live output survives active/background writes and a history merge without entering content', () => {
+      begin();
+      const providerSummary = {
+        v: 1 as const,
+        owner: { threadId: THREAD, catId: 'codex', turnInvocationId: TURN },
+        content: '可见的供应商摘要。',
+      };
+      send({ ...snapshot(''), extra: { providerSummary } });
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0].content).toBe('');
+      expect(rows()[0].extra?.providerSummary).toEqual(providerSummary);
+      const hydrated = mergeReplaceHydrationMessages([{ ...rows()[0] }], rows()).messages;
+      expect(hydrated[0].extra?.providerSummary).toEqual(providerSummary);
+      expect(hydrated[0].content).toBe('');
+      send({ ...snapshot('真实正文。'), extra: { providerSummary } });
+      expect(rows()[0].content).toBe('真实正文。');
+      expect(rows()[0].extra?.providerSummary).toEqual(providerSummary);
+    });
+
     it('a replacement without native proof clears the old layout instead of reusing old offsets', () => {
       begin();
       send(snapshot('旧正文', layout('旧正文')));

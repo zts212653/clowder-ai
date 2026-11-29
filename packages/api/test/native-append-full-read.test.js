@@ -264,6 +264,86 @@ test('ordinary public A2A uses one full-read receiver instead of also enqueueing
   assert.equal(writes, 0);
 });
 
+const publicA2AIntoCurrentTurn = {
+  from: { kind: 'agent', catId: 'codex' },
+  inputCompletionReceipt: true,
+  currentTurnInput: true,
+  messageDisposition: 'continue_current',
+};
+const coverRead = (f) =>
+  coverPublishedMessageReads(
+    {
+      invocationQueue: f.queue,
+      messageStore: f.messageStore,
+      queueProcessor: f.processor,
+      turnExecutionStore: {
+        get: async () => ({
+          invocationId: 'turn',
+          parentInvocationId: 'parent',
+          threadId: 'thread',
+          userId: 'owner',
+          catId: 'opus',
+          status: 'running',
+        }),
+      },
+    },
+    {
+      threadId: 'thread',
+      userId: 'owner',
+      catId: 'opus',
+      invocationId: 'turn',
+      parentInvocationId: 'parent',
+      messageIds: [f.admission.message.id],
+    },
+  );
+const autoAppend = (f) =>
+  f.processor.tryAutoAppendExactEntry({
+    threadId: 'thread',
+    userId: 'owner',
+    entryId: f.admission.entry.id,
+    targetCatId: 'opus',
+  });
+const inputOwners = async (f) =>
+  (await f.messageStore.getById(f.response.id)).lifecycle.inputMessageIds.filter((id) => id === f.admission.message.id)
+    .length;
+
+test('ordinary public A2A enters a running turn that takes input within that turn, then a full read adds no second receiver', async () => {
+  let writes = 0;
+  const f = await appendRecoveryFixture(async () => {
+    writes++;
+    return {
+      accepted: true,
+      handle: { provider: 'google', carrier: 'agy_stream_json', threadId: 'native', turnId: 'initial' },
+    };
+  }, publicA2AIntoCurrentTurn);
+  await f.messageStore.markDelivered(f.admission.message.id, Date.now());
+  const appended = await autoAppend(f);
+  assert.equal(appended.outcome, 'appended', JSON.stringify(appended));
+  assert.equal(writes, 1, 'the busy cat receives the original message in its current turn');
+  assert.equal(await f.queue.getDurableEntry('thread', f.admission.entry.id), null);
+  await coverRead(f);
+  assert.equal(writes, 1, 'a later full read cannot hand the same message over again');
+  assert.equal(await inputOwners(f), 1, 'one message, one owning response');
+  const again = await autoAppend(f);
+  assert.equal(again.outcome, 'rejected', JSON.stringify(again));
+  assert.equal(writes, 1);
+});
+
+test('a full read that takes a public A2A first leaves nothing for the current-turn carrier', async () => {
+  let writes = 0;
+  const f = await appendRecoveryFixture(async () => {
+    writes++;
+    return { accepted: true };
+  }, publicA2AIntoCurrentTurn);
+  await f.messageStore.markDelivered(f.admission.message.id, Date.now());
+  await coverRead(f);
+  assert.equal(await f.queue.getDurableEntry('thread', f.admission.entry.id), null);
+  const appended = await autoAppend(f);
+  assert.equal(appended.outcome, 'rejected', JSON.stringify(appended));
+  assert.equal(writes, 0);
+  assert.equal(await inputOwners(f), 1);
+});
+
 for (const example of [
   { name: 'user input', from: { kind: 'user', userId: 'owner' }, inputCompletionReceipt: true },
   { name: 'private A2A', from: { kind: 'agent', catId: 'codex' }, inputCompletionReceipt: true, visibility: 'whisper' },

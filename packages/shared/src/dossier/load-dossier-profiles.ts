@@ -16,15 +16,27 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { DossierFamilyBaseline } from './family-baselines.js';
+import { parseDossierFamilyBaselinesWithDiagnostics } from './family-baselines.js';
 import type { DossierProfile, DossierProfileDiagnostic } from './parse-dossier-profiles.js';
 import { parseDossierProfilesWithDiagnostics } from './parse-dossier-profiles.js';
 
 const DOSSIER_RELATIVE_PATH = 'docs/team/cat-dossier.md';
 
 export type DossierSnapshot =
-  | { state: 'absent'; profiles: Map<string, DossierProfile> }
-  | { state: 'unreadable'; profiles: Map<string, DossierProfile>; errorCode: string }
-  | { state: 'loaded'; profiles: Map<string, DossierProfile>; diagnostics: DossierProfileDiagnostic[] };
+  | { state: 'absent'; profiles: Map<string, DossierProfile>; familyBaselines: readonly DossierFamilyBaseline[] }
+  | {
+      state: 'unreadable';
+      profiles: Map<string, DossierProfile>;
+      familyBaselines: readonly DossierFamilyBaseline[];
+      errorCode: string;
+    }
+  | {
+      state: 'loaded';
+      profiles: Map<string, DossierProfile>;
+      familyBaselines: readonly DossierFamilyBaseline[];
+      diagnostics: DossierProfileDiagnostic[];
+    };
 
 let cached: { projectRoot: string; content: string; snapshot: DossierSnapshot } | null = null;
 
@@ -39,27 +51,35 @@ export function loadDossierProfiles(projectRoot: string): Map<string, DossierPro
 /** Read bytes and their diagnostics together; absence is only an ENOENT result. */
 export function loadDossierSnapshot(projectRoot: string): DossierSnapshot {
   const dossierPath = resolve(projectRoot, DOSSIER_RELATIVE_PATH);
+  let content: string;
   try {
-    const content = readFileSync(dossierPath, 'utf-8');
-    if (cached?.projectRoot === projectRoot && cached.content === content) {
-      return cached.snapshot;
-    }
-    const snapshot: DossierSnapshot = { state: 'loaded', ...parseDossierProfilesWithDiagnostics(content) };
-    cached = { projectRoot, content, snapshot };
-    if (snapshot.diagnostics.length > 0) {
-      console.warn(`[F208 KD-9] Dossier block diagnostics: ${JSON.stringify(snapshot.diagnostics)} (${dossierPath})`);
-    }
-    return snapshot;
+    content = readFileSync(dossierPath, 'utf-8');
   } catch (err: unknown) {
     cached = null;
     const errorCode = (err as NodeJS.ErrnoException).code ?? 'unknown';
     if (errorCode === 'ENOENT') {
       // Community scenario — no dossier file. Silent fallback OK per KD-9.
-      return { state: 'absent', profiles: new Map() };
+      return { state: 'absent', profiles: new Map(), familyBaselines: [] };
     }
     console.warn(`[F208 KD-9] Dossier exists but failed to load (${errorCode}): ${dossierPath}`);
-    return { state: 'unreadable', profiles: new Map(), errorCode };
+    return { state: 'unreadable', profiles: new Map(), familyBaselines: [], errorCode };
   }
+  if (cached?.projectRoot === projectRoot && cached.content === content) {
+    return cached.snapshot;
+  }
+  const parsedProfiles = parseDossierProfilesWithDiagnostics(content);
+  const parsedFamilies = parseDossierFamilyBaselinesWithDiagnostics(content);
+  const snapshot: DossierSnapshot = {
+    state: 'loaded',
+    profiles: parsedProfiles.profiles,
+    familyBaselines: parsedFamilies.familyBaselines,
+    diagnostics: [...parsedProfiles.diagnostics, ...parsedFamilies.diagnostics],
+  };
+  cached = { projectRoot, content, snapshot };
+  if (snapshot.diagnostics.length > 0) {
+    console.warn(`[F208 KD-9] Dossier block diagnostics: ${JSON.stringify(snapshot.diagnostics)} (${dossierPath})`);
+  }
+  return snapshot;
 }
 
 /**
@@ -101,16 +121,6 @@ export function getDossierL0SelfDescription(catId: string, projectRoot: string):
 }
 
 /**
- * Get pronouns only when the dossier explicitly opts this identity fact into
- * the scarce L0 roster. The marker is reserved for evidence-backed repeat
- * failures; ordinary dossier pronouns stay available without spending tokens.
- */
-export function getDossierL0Pronouns(catId: string, projectRoot: string): string | undefined {
-  const identity = loadDossierProfiles(projectRoot).get(catId)?.identity;
-  return identity?.l0PronounReminder ? identity.pronouns : undefined;
-}
-
-/**
  * Whether a specific cat has a structured-profile entry in the dossier.
  * Used to scope KD-9 drift warnings: only warn for tracked cats (those with
  * dossier entries) whose l0RosterSummary is missing. Runtime/custom cats
@@ -119,6 +129,14 @@ export function getDossierL0Pronouns(catId: string, projectRoot: string): string
 export function hasDossierEntry(catId: string, projectRoot: string): boolean {
   const profiles = loadDossierProfiles(projectRoot);
   return profiles.has(catId);
+}
+
+/**
+ * Load non-empty family baseline entries from the dossier.
+ * Cached alongside profiles per projectRoot and exact dossier content.
+ */
+export function loadDossierFamilyBaselines(projectRoot: string): readonly DossierFamilyBaseline[] {
+  return loadDossierSnapshot(projectRoot).familyBaselines;
 }
 
 /** Reset the cache (for testing). */

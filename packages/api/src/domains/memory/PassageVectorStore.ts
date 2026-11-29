@@ -2,6 +2,7 @@
 
 import type Database from 'better-sqlite3';
 import type { FileVectorQueryReader } from './file-vector-read-window.js';
+import { notePassageVectorWrite } from './passage-vector-write-epoch.js';
 import { generationInvalidationCurrent, generationInvalidationState } from './vector-generation-invalidation.js';
 import {
   type VectorGenerationTables,
@@ -48,6 +49,7 @@ export class PassageVectorStore {
 
   delete(passageKey: string): void {
     this.db.prepare(`DELETE FROM ${this.tables.passages} WHERE passage_key = ?`).run(passageKey);
+    notePassageVectorWrite(this.db);
   }
 
   /** Read vec0's indexed key map without loading its vector BLOBs (also used by vector repacking). */
@@ -72,6 +74,7 @@ export class PassageVectorStore {
 
   clearAll(): void {
     this.db.exec(`DELETE FROM ${this.tables.passages}`);
+    notePassageVectorWrite(this.db);
   }
 
   count(): number {

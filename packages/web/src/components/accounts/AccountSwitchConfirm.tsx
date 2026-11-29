@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { accountRequest } from '../codex-accounts/account-request';
 import type { AccountSelection, ProfileItem } from '../hub-accounts.types';
 import { useShellCopy } from '../shell/shell-copy';
-import { useShellLanguage } from '../shell/shell-language';
+import { type ShellLanguage, useShellLanguage } from '../shell/shell-language';
 import { accountDisplayName } from './account-directory-view';
 import { accountMessage } from './account-message';
 import { accountsCopy } from './accounts.shell-copy';
@@ -12,8 +12,38 @@ interface Preview {
   previewToken: string;
   accountRef: string;
   targets: Array<{ catId: string; name: string; previousAccountRef: string }>;
-  exceptions: Array<{ catId: string; name: string; previousAccountRef: string; previousAccountName?: string }>;
+  exceptions: Array<{
+    catId: string;
+    name: string;
+    previousAccountRef: string;
+    previousAccountName?: string;
+    canSwitch?: boolean;
+    reason?: string;
+  }>;
   selection?: AccountSelection;
+}
+
+function BlockedAccountReasons({
+  exceptions,
+  language,
+}: {
+  exceptions: Preview['exceptions'];
+  language: ShellLanguage;
+}) {
+  return exceptions.map((m) =>
+    m.canSwitch === false && m.reason ? (
+      <p key={m.catId}>
+        {m.name}：{accountMessage(m.reason, language)}
+      </p>
+    ) : null,
+  );
+}
+function hasSwitchableOverrides(preview: Preview, included: boolean): boolean {
+  return included || preview.exceptions.some((m) => m.canSwitch !== false);
+}
+function accountSwitchTool(account: ProfileItem): 'claude' | 'agy' | 'codex' {
+  if (account.clientId === 'anthropic') return 'claude';
+  return account.clientId === 'google' && !account.googleCloud ? 'agy' : 'codex';
 }
 export function AccountSwitchConfirm({
   account,
@@ -26,12 +56,7 @@ export function AccountSwitchConfirm({
 }) {
   const t = useShellCopy(accountsCopy);
   const language = useShellLanguage();
-  const tool =
-    account.clientId === 'anthropic'
-      ? 'claude'
-      : account.clientId === 'google' && !account.googleCloud
-        ? 'agy'
-        : 'codex';
+  const tool = accountSwitchTool(account);
   const [includeOverrides, setIncludeOverrides] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
@@ -97,9 +122,10 @@ export function AccountSwitchConfirm({
                 )}
               </p>
               <p>{t.keepExceptions}</p>
+              <BlockedAccountReasons exceptions={preview.exceptions} language={language} />
             </div>
           )}
-          {(preview.exceptions.length > 0 || includeOverrides) && (
+          {hasSwitchableOverrides(preview, includeOverrides) && (
             <div>
               <label>
                 <input

@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { IEmbeddingService } from './interfaces.js';
 import type { PassageVectorStore } from './PassageVectorStore.js';
+import { getPassageVectorWriteEpoch } from './passage-vector-write-epoch.js';
 import { generationInvalidationState } from './vector-generation-invalidation.js';
 
 export interface PassageWarmupState {
@@ -16,6 +17,47 @@ export function countPassagesAfter(db: Database.Database, id: number): number {
     .count;
 }
 
+function buildPassageWarmupSource(
+  db: Database.Database,
+  vectors: PassageVectorStore,
+  embedding: IEmbeddingService,
+  epoch: string,
+): string {
+  // Canonical writers advance invalidation.epoch; cross-connection writes and
+  // table recreation change SQLite versions; same-connection direct vector
+  // mutations advance getPassageVectorWriteEpoch(db).
+  return JSON.stringify([
+    vectors.tables.passages,
+    embedding.getModelInfo(),
+    epoch,
+    db.pragma('data_version', { simple: true }),
+    db.pragma('schema_version', { simple: true }),
+    getPassageVectorWriteEpoch(db),
+  ]);
+}
+
+/**
+ * Cheap O(1) source fingerprint check without scanning `evidence_passages` or
+ * `passage_vectors_rowids` (`count(*)`). Used on 30-second periodic warmup ticks
+ * when a valid completion certificate already exists.
+ */
+export function readPassageWarmupSource(
+  db: Database.Database,
+  vectors: PassageVectorStore | undefined,
+  embedding: IEmbeddingService,
+): string | undefined {
+  try {
+    if (!vectors || !embedding.isReady()) return;
+    return db.transaction(() => {
+      const invalidation = generationInvalidationState(db, vectors.tables);
+      if (invalidation.quarantined) return;
+      return buildPassageWarmupSource(db, vectors, embedding, invalidation.epoch);
+    })();
+  } catch {
+    return;
+  }
+}
+
 /** A completed scan can be reused; unavailable evidence merely keeps the ordinary scan. */
 export function readPassageWarmupState(
   db: Database.Database,
@@ -27,16 +69,7 @@ export function readPassageWarmupState(
     return db.transaction(() => {
       const invalidation = generationInvalidationState(db, vectors.tables);
       if (invalidation.quarantined) return;
-      // Canonical writers advance the existing epoch; cross-connection writes and
-      // table recreation change SQLite versions. The key-map count also catches
-      // a same-connection physical clear without inspecting vector payloads.
-      const source = JSON.stringify([
-        vectors.tables.passages,
-        embedding.getModelInfo(),
-        invalidation.epoch,
-        db.pragma('data_version', { simple: true }),
-        db.pragma('schema_version', { simple: true }),
-      ]);
+      const source = buildPassageWarmupSource(db, vectors, embedding, invalidation.epoch);
       const { count } = db.prepare(`SELECT count(*) AS count FROM ${vectors.tables.passages}_rowids`).get() as {
         count: number;
       };

@@ -7,6 +7,7 @@ import { access, readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setImmediate as yieldToIo } from 'node:timers/promises';
+import { assertNamedAlphaInput, assertNamedAlphaPrivateInput } from '../../utils/named-alpha-path-policy.js';
 import { CatCafeScanner } from './CatCafeScanner.js';
 import { isPublicTasteVignettePath } from './CatCafeScannerParsing.js';
 import { GenericRepoScanner } from './GenericRepoScanner.js';
@@ -48,7 +49,12 @@ import { buildSearchableMessageContent } from './message-search-content.js';
 import { type PassageVectorStore, passageVectorKey } from './PassageVectorStore.js';
 import { readPassageEmbeddingPage } from './passage-embedding-page.js';
 import { PassageWarmupDiagnostics } from './passage-warmup-diagnostics.js';
-import { countPassagesAfter, type PassageWarmupState, readPassageWarmupState } from './passage-warmup-state.js';
+import {
+  countPassagesAfter,
+  type PassageWarmupState,
+  readPassageWarmupSource,
+  readPassageWarmupState,
+} from './passage-warmup-state.js';
 import { prepareDocumentVectors } from './prepare-document-vectors.js';
 import { type DocumentPassageSource, replaceDocumentPassages } from './replace-document-passages.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
@@ -85,8 +91,9 @@ import {
  *  14 — F321: quote text and owner comments backfill into canonical message passages
  *  15 — explicitly anchored supporting docs retain feature keywords across all scanners
  *  16 — split lessons hash and index their exact section body rather than only the title
+ *  17 — watcher F231 primer cards strip member-keyed relationshipKey before thread summary/passage indexing
  */
-export const INDEXING_VERSION = 16;
+export const INDEXING_VERSION = 17;
 
 /** Higher number = higher priority for anchor ownership */
 const KIND_PRIORITY: Record<EvidenceKind, number> = {
@@ -354,6 +361,12 @@ export class IndexBuilder implements IIndexBuilder {
     );
   }
 
+  /** Route preflight and actual reads share the same source classes. */
+  validateSources(): void {
+    assertNamedAlphaInput(this.scanRoot);
+    if (this.transcriptDataDir) assertNamedAlphaPrivateInput(this.transcriptDataDir);
+  }
+
   private async withPublishedSnapshot<T>(operation: () => Promise<T>, fetchRemote = false): Promise<T> {
     try {
       this.publishedSnapshot = await this.publishedDocuments?.open(fetchRemote);
@@ -418,6 +431,7 @@ export class IndexBuilder implements IIndexBuilder {
     deferDocumentEmbedding?: boolean;
     onProgress?: (phase: string, percent: number) => void;
   }): Promise<RebuildResult> {
+    this.validateSources();
     this.store.invalidateVectorProjection();
     const report = options?.onProgress ?? (() => {});
     const start = Date.now();
@@ -747,20 +761,29 @@ export class IndexBuilder implements IIndexBuilder {
     if (this.passageEmbeddingWarmupInFlight) return this.passageEmbeddingWarmupInFlight;
 
     const deps = this.embedDeps;
-    const state = () =>
-      deps ? readPassageWarmupState(this.store.getDb(), deps.passageVectorStore, deps.embedding) : undefined;
-    const before = state();
     const completed = this.completedPassageWarmup;
-    if (
-      before &&
-      completed &&
+    const certificateCurrent =
+      deps !== undefined &&
+      completed !== undefined &&
       completed.deps === deps &&
-      completed.state.source === before.source &&
-      completed.state.vectorCount === before.vectorCount &&
       // A run that looked only at new rows vouches for nothing below them. Its certificate lapses
       // when the next full walk is due, also when nothing has been written since.
       (completed.fullWalk ||
-        (this.passageWalk !== undefined && Date.now() - this.passageWalk.walkedAt < PASSAGE_FULL_WALK_INTERVAL_MS))
+        (this.passageWalk !== undefined && Date.now() - this.passageWalk.walkedAt < PASSAGE_FULL_WALK_INTERVAL_MS));
+    if (certificateCurrent) {
+      const currentSource = readPassageWarmupSource(this.store.getDb(), deps.passageVectorStore, deps.embedding);
+      if (currentSource !== undefined && currentSource === completed.state.source) {
+        return Promise.resolve();
+      }
+    }
+    const state = () =>
+      deps ? readPassageWarmupState(this.store.getDb(), deps.passageVectorStore, deps.embedding) : undefined;
+    const before = state();
+    if (
+      certificateCurrent &&
+      before &&
+      completed.state.source === before.source &&
+      completed.state.vectorCount === before.vectorCount
     )
       return Promise.resolve();
     this.completedPassageWarmup = undefined;
@@ -852,6 +875,7 @@ export class IndexBuilder implements IIndexBuilder {
   }
 
   private async incrementalUpdateOnce(changedPaths: string[]): Promise<void> {
+    for (const path of changedPaths) assertNamedAlphaInput(path);
     // Two-pass: deletions first, then upserts.
     // This ensures that when a higher-priority owner is deleted and a lower-priority
     // doc is updated in the same batch, the deletion clears the way for the upsert.
@@ -1122,6 +1146,7 @@ export class IndexBuilder implements IIndexBuilder {
    */
   private async discoverSessionDigests(excludedThreadIds?: Set<string>): Promise<EvidenceItem[]> {
     if (!this.transcriptDataDir) return [];
+    assertNamedAlphaPrivateInput(this.transcriptDataDir);
     const results: EvidenceItem[] = [];
     const threadsDir = join(this.transcriptDataDir, 'threads');
 
@@ -1343,8 +1368,11 @@ export class IndexBuilder implements IIndexBuilder {
     });
     try {
       await this.store.refreshEntityMentions([docAnchor]);
+      // The SQLite transaction above already deleted the passage, sanitized the
+      // document title/summary, and invalidated both passage and document vectors.
+      // Mark the thread dirty for the background flusher instead of blocking the
+      // recall HTTP request on full dirty-thread reindexing and embedding.
       this.markThreadDirty(threadId);
-      await this.flushDirtyThreads();
       return lease;
     } catch (error) {
       try {
@@ -1755,8 +1783,9 @@ export class IndexBuilder implements IIndexBuilder {
                 JSON.stringify(deps.embedding.getModelInfo()) !== modelSignature
               ) {
                 observation?.stop('retired', 'dependencies-changed');
-                return;
+                return 0;
               }
+              let committed = 0;
               for (let i = 0; i < batch.length; i++) {
                 const row = batch[i];
                 if (
@@ -1766,8 +1795,10 @@ export class IndexBuilder implements IIndexBuilder {
                   if (observation) observation.sourceChanged++;
                   continue;
                 }
+                committed++;
                 if (observation) observation.committedVectors++;
               }
+              return committed;
             });
           },
         });
@@ -1910,6 +1941,7 @@ export class IndexBuilder implements IIndexBuilder {
   async backfillPassagesFromTranscript(threadId: string, signal?: AbortSignal): Promise<number> {
     signal?.throwIfAborted();
     if (!this.transcriptDataDir) return 0;
+    assertNamedAlphaPrivateInput(this.transcriptDataDir);
     const db = this.store.getDb();
     const threadDir = join(this.transcriptDataDir, 'threads', threadId);
 

@@ -213,7 +213,7 @@ describe('F325 AGY Work Parity Slice 2 — Contracts', () => {
     });
   });
 
-  it('Order 6a: F306 main-checkout read-only shell for-loops pass while dynamic git/eval/exec loops stay denied', () => {
+  it('Order 6a: read-only loops pass, known rewrites stay denied, and unresolved controls remain unproved', () => {
     withTempRoot((root) => {
       const mainRepo = join(root, 'projects/relay-station/cat-cafe');
       mkdirSync(mainRepo, { recursive: true });
@@ -235,14 +235,24 @@ describe('F325 AGY Work Parity Slice 2 — Contracts', () => {
       );
       assert.equal(wideVerdict.decision, 'allow', JSON.stringify(wideVerdict));
 
-      for (const bad of [
-        'for sub in reset status; do git $sub --hard; done',
+      const rewrite = 'for sub in reset status; do git $sub --hard; done';
+      const denied = decideNativeHookPayload(
+        { tool_name: 'Bash', tool_input: { command: rewrite }, cwd: mainRepo },
+        {},
+      );
+      assert.equal(denied.decision, 'deny', `expected deny for: ${rewrite}`);
+
+      // Defer unproved execution to ordinary permission policy; this does
+      // not certify generated argv as read-only or invent a concrete mutation.
+      for (const unproved of [
         'for sub in $UNKNOWN_GIT_OPS; do git $sub; done',
         'for c in ls pwd; do eval "$c"; done',
         'for bin in $UNKNOWN_BINS; do command $bin --version; done',
       ]) {
-        const v = decideNativeHookPayload({ tool_name: 'Bash', tool_input: { command: bad }, cwd: mainRepo }, {});
-        assert.equal(v.decision, 'deny', `expected deny for: ${bad}`);
+        const v = decideNativeHookPayload({ tool_name: 'Bash', tool_input: { command: unproved }, cwd: mainRepo }, {});
+        assert.equal(v.decision, 'allow', unproved);
+        assert.equal(v.effect, 'unknown', unproved);
+        assert.equal(v.reasonCode, 'ordinary_policy_deferred', unproved);
       }
     });
   });
@@ -392,9 +402,46 @@ describe('F325 AGY Work Parity Slice 2 — Contracts', () => {
         options: { invocationId: 'inv-img', uploadDir, spawnCliOverride: async function* () {} },
       });
       try {
-        assert.ok(plan.cliOptions.args.includes(uploadDir), 'prepareAgyNativeLaunch must include canonical uploadDir');
+        assert.equal(
+          plan.supplementalUploadDir,
+          uploadDir,
+          'default-agent launch must retain canonical supplementalUploadDir',
+        );
+        assert.equal(
+          plan.cliOptions.args.includes('--add-dir'),
+          false,
+          'default-agent launch must omit --add-dir to avoid rule walking',
+        );
       } finally {
         await plan.disposeCredentials?.();
+      }
+
+      const sandboxPlan = await prepareAgyNativeLaunch({
+        catId: 'gemini-carbon',
+        model: 'gemini-4-carbon-high',
+        workspace,
+        profileConfig: {
+          enabled: true,
+          carrier: 'native',
+          autoApprove: false,
+          model: 'gemini-4-carbon-high',
+          profileId: 'gemini-carbon',
+          homeRoot,
+          trustedWorkspaces: [workspace],
+        },
+        prompt: 'initial',
+        body: '# L0',
+        command: '/usr/bin/true',
+        options: { invocationId: 'inv-img-sandbox', uploadDir, spawnCliOverride: async function* () {} },
+      });
+      try {
+        assert.equal(sandboxPlan.supplementalUploadDir, uploadDir);
+        assert.ok(
+          sandboxPlan.cliOptions.args.includes(uploadDir),
+          'custom-agent sandbox launch must include canonical uploadDir via --add-dir',
+        );
+      } finally {
+        await sandboxPlan.disposeCredentials?.();
       }
 
       let registeredDispatch;
@@ -536,6 +583,74 @@ describe('F325 AGY Work Parity Slice 2 — Contracts', () => {
         assert.equal(plan.cliOptions.env.CUSTOM_DEV_FLAG, 'enabled');
       } finally {
         await plan.disposeCredentials?.();
+      }
+
+      const neonOverridePlan = await prepareAgyNativeLaunch({
+        catId: 'gemini-neon',
+        model: 'gemini-4-neon-high',
+        workspace,
+        profileConfig: {
+          enabled: true,
+          carrier: 'native',
+          autoApprove: true,
+          model: 'gemini-4-neon-high',
+          profileId: 'gemini-neon',
+          homeRoot,
+          trustedWorkspaces: [workspace],
+        },
+        prompt: 'hi',
+        body: '# L0',
+        command: '/usr/bin/true',
+        options: {
+          invocationId: 'inv-neon-xhigh',
+          reasoningEffortOverride: 'xhigh',
+          spawnCliOverride: async function* () {},
+        },
+      });
+      try {
+        const modelIdx = neonOverridePlan.cliOptions.args.indexOf('--model');
+        const effortIdx = neonOverridePlan.cliOptions.args.indexOf('--effort');
+        assert.equal(neonOverridePlan.cliOptions.args[modelIdx + 1], 'gemini-4-neon-xhigh');
+        assert.equal(neonOverridePlan.cliOptions.args[effortIdx + 1], 'xhigh');
+      } finally {
+        await neonOverridePlan.disposeCredentials?.();
+      }
+
+      const neonMemberEffortPlan = await prepareAgyNativeLaunch({
+        catId: 'gemini-neon',
+        model: 'gemini-4-neon-high',
+        workspace,
+        profileConfig: {
+          enabled: true,
+          carrier: 'native',
+          autoApprove: true,
+          model: 'gemini-4-neon-high',
+          profileId: 'gemini-neon',
+          homeRoot,
+          trustedWorkspaces: [workspace],
+        },
+        prompt: 'hi',
+        body: '# L0',
+        command: '/usr/bin/true',
+        options: {
+          invocationId: 'inv-neon-member-xhigh',
+          executionPreferences: {
+            configurationSource: 'managed_account',
+            model: 'gemini-4-neon-high',
+            effort: 'xhigh',
+            effortSource: 'member',
+            nativeAuthentication: false,
+          },
+          spawnCliOverride: async function* () {},
+        },
+      });
+      try {
+        const modelIdx = neonMemberEffortPlan.cliOptions.args.indexOf('--model');
+        const effortIdx = neonMemberEffortPlan.cliOptions.args.indexOf('--effort');
+        assert.equal(neonMemberEffortPlan.cliOptions.args[modelIdx + 1], 'gemini-4-neon-xhigh');
+        assert.equal(neonMemberEffortPlan.cliOptions.args[effortIdx + 1], 'xhigh');
+      } finally {
+        await neonMemberEffortPlan.disposeCredentials?.();
       }
 
       // Dangerous accountEnv keys rejected on both Native and ACP

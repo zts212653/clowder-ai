@@ -1,0 +1,583 @@
+[
+  {
+    "route": "serial",
+    "threadId": "thread-test",
+    "api": {
+      "id": "0001795441433356-000000-eb82bc0f",
+      "type": "assistant",
+      "from": {
+        "kind": "agent",
+        "catId": "opus"
+      },
+      "catId": "opus",
+      "content": "真实正文。",
+      "lifecycle": {
+        "kind": "response",
+        "orderKey": "1795441433356:child-1",
+        "invocationId": "child-1",
+        "targetId": "opus",
+        "inputEntryIds": [],
+        "inputMessageIds": [],
+        "startedAt": 1795441433356,
+        "status": "completed",
+        "completedAt": 1795441433377
+      },
+      "origin": "stream",
+      "extra": {
+        "outputLayout": {
+          "v": 1,
+          "owner": {
+            "threadId": "thread-test",
+            "catId": "opus",
+            "turnInvocationId": "child-1"
+          },
+          "status": "unavailable",
+          "reason": "content_changed",
+          "contentRevision": {
+            "length": 5,
+            "sha256": "f7e087076748203dba0593a9396520a61b431496ee611eb80dfa3c0746d38e20"
+          }
+        },
+        "providerSummary": {
+          "v": 1,
+          "owner": {
+            "threadId": "thread-test",
+            "catId": "opus",
+            "turnInvocationId": "child-1"
+          },
+          "content": "开头摘要。\n\n结尾摘要。"
+        },
+        "stream": {
+          "invocationId": "child-1",
+          "turnInvocationId": "child-1"
+        }
+      },
+      "timestamp": 1795441433356
+    },
+    "live": [
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "timestamp": 1795441433363,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 0,
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "origin": "stream",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "\n\n真实正文。",
+        "timestamp": 1795441433365,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          }
+        },
+        "invocationId": "child-1",
+        "origin": "stream",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "summaryPrefixLength": 2,
+        "timestamp": 1795441433366,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。\n\n结尾摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "origin": "stream",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      }
+    ],
+    "replay": [
+      {
+        "type": "system_info",
+        "catId": "opus",
+        "turnInvocationId": "child-1",
+        "turnExecutionStartedAt": 1795441433356,
+        "lifecycleResponseMessageId": "0001795441433356-000000-eb82bc0f",
+        "lifecyclePriorFrontierMessageId": null,
+        "extra": {
+          "turnExecution": {
+            "invocationId": "child-1",
+            "parentInvocationId": "child-1",
+            "executionKind": "ordinary"
+          }
+        },
+        "content": "{\"type\":\"invocation_created\",\"invocationId\":\"child-1\",\"parentInvocationId\":\"child-1\",\"executionKind\":\"ordinary\",\"startedAt\":1795441433356,\"freshnessCarrierCapability\":{\"provider\":\"other\",\"carrier\":\"other\",\"deliverySemantics\":\"undeclared\",\"activeInvocationGuidance\":\"undeclared\"},\"effectiveStrategy\":{\"config\":{\"strategy\":\"handoff\",\"thresholds\":{\"warn\":0.8,\"action\":0.9},\"turnBudget\":12000,\"safetyMargin\":4000},\"source\":\"provider_default\",\"revision\":\"provider_default:2913b19a0cc0dac745542b513f7b8591322043a2e84a3a59b266ce8555dc7152\",\"changedAt\":0,\"execution\":{\"status\":\"unavailable\",\"missingCapabilities\":[\"effective_input_ceiling\",\"carrier_binding\",\"authoritative_usage\",\"session_rotation\",\"continuity_bootstrap\"]}}}",
+        "timestamp": 1795441433359,
+        "invocationId": "child-1",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "timestamp": 1795441433363,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 0,
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "origin": "stream",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "\n\n真实正文。",
+        "timestamp": 1795441433365,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          }
+        },
+        "invocationId": "child-1",
+        "origin": "stream",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "summaryPrefixLength": 2,
+        "timestamp": 1795441433366,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。\n\n结尾摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "origin": "stream",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "system_info",
+        "catId": "opus",
+        "content": "{\"type\":\"invocation_metrics\",\"kind\":\"invocation_complete\",\"invocationId\":\"child-1\",\"durationMs\":10}",
+        "timestamp": 1795441433366,
+        "invocationId": "child-1",
+        "messageId": "0001795441433356-000000-eb82bc0f",
+        "threadId": "thread-test"
+      }
+    ]
+  },
+  {
+    "route": "parallel",
+    "threadId": "thread-test",
+    "api": {
+      "id": "0001795441433503-000001-aa87d8ef",
+      "type": "assistant",
+      "from": {
+        "kind": "agent",
+        "catId": "opus"
+      },
+      "catId": "opus",
+      "content": "真实正文。",
+      "lifecycle": {
+        "kind": "response",
+        "orderKey": "1795441433503:child-1",
+        "invocationId": "child-1",
+        "targetId": "opus",
+        "inputEntryIds": [],
+        "inputMessageIds": [],
+        "startedAt": 1795441433503,
+        "status": "completed",
+        "completedAt": 1795441433506
+      },
+      "origin": "stream",
+      "extra": {
+        "outputLayout": {
+          "v": 1,
+          "owner": {
+            "threadId": "thread-test",
+            "catId": "opus",
+            "turnInvocationId": "child-1"
+          },
+          "status": "unavailable",
+          "reason": "content_changed",
+          "contentRevision": {
+            "length": 5,
+            "sha256": "f7e087076748203dba0593a9396520a61b431496ee611eb80dfa3c0746d38e20"
+          }
+        },
+        "providerSummary": {
+          "v": 1,
+          "owner": {
+            "threadId": "thread-test",
+            "catId": "opus",
+            "turnInvocationId": "child-1"
+          },
+          "content": "开头摘要。\n\n结尾摘要。"
+        },
+        "stream": {
+          "invocationId": "child-1",
+          "turnInvocationId": "child-1",
+          "parallelBatchId": "964ff5f2-83b7-4699-b833-d1e3973022a5"
+        }
+      },
+      "timestamp": 1795441433503
+    },
+    "live": [
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "timestamp": 1795441433505,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 0,
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "\n\n真实正文。",
+        "timestamp": 1795441433505,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          }
+        },
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "summaryPrefixLength": 2,
+        "timestamp": 1795441433505,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。\n\n结尾摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      }
+    ],
+    "replay": [
+      {
+        "type": "system_info",
+        "catId": "opus",
+        "turnInvocationId": "child-1",
+        "turnExecutionStartedAt": 1795441433503,
+        "lifecycleResponseMessageId": "0001795441433503-000001-aa87d8ef",
+        "lifecyclePriorFrontierMessageId": null,
+        "extra": {
+          "turnExecution": {
+            "invocationId": "child-1",
+            "parentInvocationId": "child-1",
+            "executionKind": "ordinary"
+          }
+        },
+        "content": "{\"type\":\"invocation_created\",\"invocationId\":\"child-1\",\"parentInvocationId\":\"child-1\",\"executionKind\":\"ordinary\",\"startedAt\":1795441433503,\"freshnessCarrierCapability\":{\"provider\":\"other\",\"carrier\":\"other\",\"deliverySemantics\":\"undeclared\",\"activeInvocationGuidance\":\"undeclared\"},\"effectiveStrategy\":{\"config\":{\"strategy\":\"handoff\",\"thresholds\":{\"warn\":0.8,\"action\":0.9},\"turnBudget\":12000,\"safetyMargin\":4000},\"source\":\"provider_default\",\"revision\":\"provider_default:2913b19a0cc0dac745542b513f7b8591322043a2e84a3a59b266ce8555dc7152\",\"changedAt\":0,\"execution\":{\"status\":\"unavailable\",\"missingCapabilities\":[\"effective_input_ceiling\",\"carrier_binding\",\"authoritative_usage\",\"session_rotation\",\"continuity_bootstrap\"]}}}",
+        "timestamp": 1795441433504,
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "timestamp": 1795441433505,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 0,
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "\n\n真实正文。",
+        "timestamp": 1795441433505,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          }
+        },
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "text",
+        "catId": "opus",
+        "content": "",
+        "textSource": "provider_summary",
+        "summaryPrefixLength": 2,
+        "timestamp": 1795441433505,
+        "textMode": "append",
+        "extra": {
+          "outputLayout": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "contentRevision": {
+              "length": 7,
+              "sha256": "597100daff0c168c7ff816df76eb81f7453a271df14687633e3b3eba636ac5b7"
+            },
+            "status": "unavailable",
+            "reason": "unknown_output"
+          },
+          "providerSummary": {
+            "v": 1,
+            "owner": {
+              "threadId": "thread-test",
+              "catId": "opus",
+              "turnInvocationId": "child-1"
+            },
+            "content": "开头摘要。\n\n结尾摘要。"
+          }
+        },
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      },
+      {
+        "type": "system_info",
+        "catId": "opus",
+        "content": "{\"type\":\"invocation_metrics\",\"kind\":\"invocation_complete\",\"invocationId\":\"child-1\",\"durationMs\":2}",
+        "timestamp": 1795441433505,
+        "invocationId": "child-1",
+        "messageId": "0001795441433503-000001-aa87d8ef",
+        "threadId": "thread-test"
+      }
+    ]
+  }
+]

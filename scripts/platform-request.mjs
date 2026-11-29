@@ -7,6 +7,25 @@ const flags = new Map();
 let sendRef = null;
 const write = (stream, value) =>
   new Promise((resolve, reject) => stream.write(`${value}\n`, (error) => (error ? reject(error) : resolve())));
+// A refusal says why and where, by stable code, rule and field. It never carries the request or any matched text.
+const SAFE_REASONS = /^(?:secret_[a-z_]+|credential_source_blocked_before_read)$/u;
+function admissionReason(error) {
+  if (error?.code === 'secret_content_detected') {
+    const { ruleId, line, column } = error.finding ?? {};
+    // A hit in the raw request file has no field to name; its line and column locate it. Positions only.
+    return {
+      code: error.code,
+      ruleId,
+      field: error.field,
+      source: error.source,
+      ...(error.field === 'request file' ? { line, column } : {}),
+    };
+  }
+  if (error?.code === 'platform_credential_in_request') return { code: error.code };
+  if (typeof error?.message === 'string' && SAFE_REASONS.test(error.message))
+    return { code: error.message, ruleId: error.finding?.ruleId };
+  return undefined;
+}
 try {
   for (let index = 2; index < process.argv.length; index++) {
     const name = process.argv[index];
@@ -32,7 +51,7 @@ try {
   );
   const projectRoot = platformAccountProjectRoot();
   const reader = createPlatformInputReader({ projectRoot, fileRoot: dirname(resolve(requestPath)), credentials: [] });
-  const input = JSON.parse(reader.read(resolve(requestPath)).toString('utf8'));
+  const input = reader.readRequest(resolve(requestPath));
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.once('SIGINT', cancel);
@@ -57,21 +76,27 @@ try {
     process.removeListener('SIGTERM', cancel);
   }
 } catch (error) {
+  const reason = sendRef ? undefined : admissionReason(error);
+  const where = [reason?.ruleId, reason?.field && `at ${reason.field}`].filter(Boolean).join(' ');
   await write(
     process.stderr,
     JSON.stringify({
       status: sendRef ? 'unconfirmed' : 'not_sent',
       code: sendRef
         ? 'receipt_unavailable'
-        : error?.code === 'platform_account_unavailable'
-          ? error.code
-          : 'admission_failed',
+        : (reason?.code ?? (error?.code === 'platform_account_unavailable' ? error.code : 'admission_failed')),
+      ...(reason?.ruleId ? { ruleId: reason.ruleId } : {}),
+      ...(reason?.field ? { field: reason.field } : {}),
+      ...(reason?.source ? { source: reason.source } : {}),
+      ...(reason?.line ? { line: reason.line, column: reason.column } : {}),
       ...(sendRef ?? {}),
       error: sendRef
         ? 'Platform request could not return a receipt; inspect the callId audit before repeating a potentially charged request'
-        : error?.code === 'platform_account_unavailable'
-          ? `${error.message}. No request was sent.`
-          : `Request input, installation or output admission failed; no request was sent. Usage: ${usage}`,
+        : reason
+          ? `Request refused before sending${where ? ` (${where})` : ''}; no request was sent.`
+          : error?.code === 'platform_account_unavailable'
+            ? `${error.message}. No request was sent.`
+            : `Request input, installation or output admission failed; no request was sent. Usage: ${usage}`,
     }),
   );
   process.exitCode = 1;

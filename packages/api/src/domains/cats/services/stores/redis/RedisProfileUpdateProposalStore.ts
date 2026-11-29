@@ -66,6 +66,7 @@ export class RedisProfileUpdateProposalStore implements IProfileUpdateProposalSt
       sourceThreadId: input.sourceThreadId,
       sourceInvocationId: input.sourceInvocationId,
       sourceCatId: input.sourceCatId,
+      ...(input.sourceRole ? { sourceRole: input.sourceRole } : {}),
       targetLayer: input.targetLayer,
       targetPath: input.targetPath,
       beforeContent: input.beforeContent,

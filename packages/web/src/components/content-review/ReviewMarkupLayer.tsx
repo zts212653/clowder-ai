@@ -61,6 +61,7 @@ export function ReviewMarkupLayer({
   color,
   strokeWidth,
   screenScale = 1,
+  cancellation = 0,
   onAdd,
   onUpdate,
   onSelect,
@@ -83,6 +84,7 @@ export function ReviewMarkupLayer({
   color: ReviewMarkupMark['color'];
   strokeWidth: ReviewMarkupMark['strokeWidth'];
   screenScale?: number;
+  cancellation?: number;
   onAdd: (mark: ReviewMarkupMark) => void;
   onUpdate: (mark: ReviewMarkupMark) => void;
   onSelect: (id: string | null) => void;
@@ -144,7 +146,7 @@ export function ReviewMarkupLayer({
   useEffect(() => {
     reset();
     return releaseDrawing;
-  }, [drawingIdentity, tool, color, strokeWidth, canAdd, reset, releaseDrawing]);
+  }, [drawingIdentity, tool, color, strokeWidth, canAdd, cancellation, reset, releaseDrawing]);
   const create = (kind: ShapeTool, from: MediaPoint, to: MediaPoint): Preview | null => {
     const id = crypto.randomUUID();
     if (kind === 'arrow') {

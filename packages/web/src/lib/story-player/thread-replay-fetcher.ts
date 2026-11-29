@@ -30,10 +30,11 @@ async function fetchThreadSessionIds(threadId: string): Promise<string[]> {
     throw new Error(`Failed to fetch thread sessions: ${res.status}`);
   }
   const data = (await res.json()) as {
-    sessions?: Array<{ id: string; status: 'active' | 'sealing' | 'sealed' }>;
+    sessions?: Array<{ id: string; status: 'active' | 'sealing' | 'sealed'; sessionPurpose?: 'watcher' }>;
   };
-  // Only replay sealed sessions — active/sealing sessions have incomplete events
-  return (data.sessions ?? []).filter((s) => s.status === 'sealed').map((s) => s.id);
+  // Only replay sealed conversation sessions — active/sealing sessions have incomplete events and
+  // watcher sessions are background observer histories, not thread conversation turns.
+  return (data.sessions ?? []).filter((s) => s.status === 'sealed' && s.sessionPurpose !== 'watcher').map((s) => s.id);
 }
 
 /**

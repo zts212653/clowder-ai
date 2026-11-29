@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { kernelPath, unfoldedJoin } from './lib/shell-directory.mjs';
-import { physicalWriteTarget } from './native-effect-media-classifier.mjs';
+import { physicalWriteTarget, sharedInodeTarget } from './native-effect-media-classifier.mjs';
 import { commandName, shellInvocation } from './native-effect-shell-tokenizer.mjs';
 
 function curlWords(raw) {
@@ -103,6 +103,7 @@ export function httpOutputTargets(raw, cwd) {
   const physical = paths.map((path) => (path ? physicalWriteTarget(path) : null));
   return {
     complete: physical.length > 0 && physical.every(Boolean),
+    sharedInode: paths.find((path) => path && sharedInodeTarget(path)),
     targetText: [...paths, ...physical]
       .filter(Boolean)
       .map((path) => JSON.stringify(path))

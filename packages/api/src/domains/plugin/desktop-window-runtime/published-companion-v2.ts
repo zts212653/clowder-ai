@@ -33,6 +33,7 @@ export const COMPANION_CONTRACT_LINES = [
   '0.1.0-beta.29',
   '0.3.3-candidate.0',
   '0.3.3-candidate.3',
+  '0.4.0-candidate.0',
 ] as const;
 export type CompanionContract = (typeof COMPANION_CONTRACT_LINES)[number];
 
@@ -153,17 +154,26 @@ export const COMPANION_ARCHIVE_CONTRACTS: readonly CompanionArchiveContract[] = 
     packageDigest: 'sha512-Rfi8xNXa1eRvqCkeOiNmQHJAKIxTCAfnml5ggPu03h010w+M1QxsJ1hLutIxIMTYdhQLJWYiYfmYtH6yI0wh8w==',
     contract: '0.3.3-candidate.3',
   },
+  {
+    // Original npm archive verified against #227's published digest.
+    version: '0.1.0-alpha.41',
+    packageDigest: 'sha512-yOJJy8lotrZr4HZioxJSMHGo4oNwrhhH/hhyPR8b/nVuigRf3BTZJZCOqNhl5lYjJEGcaIgNSSZhChWwzaNIxw==',
+    contract: '0.4.0-candidate.0',
+  },
 ];
 
 export function isModernCompanionContract(contract: CompanionContract | undefined): boolean {
   return companionContractHas(contract, 'modern');
 }
 
+/** Catalog archives run under their exact pinned contract; a locally admitted package runs under the current one. */
 export function resolveCompanionArchiveContract(
-  pkg: Pick<PluginPackageRecord, 'pluginId' | 'version' | 'packageDigest'>,
+  pkg: Pick<PluginPackageRecord, 'pluginId' | 'version' | 'packageDigest' | 'provenance'>,
   archives: readonly CompanionArchiveContract[] = COMPANION_ARCHIVE_CONTRACTS,
 ): CompanionArchiveContract['contract'] | undefined {
   if (pkg.pluginId !== 'official.companion') return undefined;
+  if (pkg.provenance?.kind === 'local-archive' || pkg.provenance?.kind === 'local-directory')
+    return archives.at(-1)?.contract;
   return archives.find((row) => row.version === pkg.version && row.packageDigest === pkg.packageDigest)?.contract;
 }
 

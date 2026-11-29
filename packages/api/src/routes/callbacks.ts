@@ -2,6 +2,7 @@ import { getCoCreatorDisplay } from '../config/co-creator-display.js';
 import { cloudPrincipalStanding } from '../domains/cats/services/cloud-bridge/cloud-conversation-identity.js';
 import { cloudReturnProof } from '../domains/cats/services/cloud-bridge/cloud-return-proof.js';
 import { makeCallbackAuthError } from './callback-errors.js';
+import { registerCallbackWorktreeRetirementRoutes } from './callback-worktree-retirement-routes.js';
 /**
  * Callback API Routes — MCP 回传端点
  * 安全: 每个请求都需要 invocationId + callbackToken 验证。
@@ -66,7 +67,12 @@ import {
   currentOrphanCarrierRecovery,
   isCarrierRefreshGeneration,
 } from '../domains/ball-custody/action-successor-state-machine.js';
-import { OrdinaryTaskHandoffError } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import {
+  OrdinaryTaskHandoffError,
+  taskReviewRefusalReceipt,
+} from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import { prepareTaskReviewReturn } from '../domains/ball-custody/ordinary-task-review-continuation.js';
+import { readTaskReviewRefusal } from '../domains/ball-custody/ordinary-task-review-refusal.js';
 import {
   type ActionSuccessorCarrierAdmissionOutcome,
   type ActionSuccessorCarrierDisposition,
@@ -97,6 +103,7 @@ import { resolveRichMediaBlocks } from '../domains/cats/services/agents/routing/
 import { buildVoteNotification } from '../domains/cats/services/agents/routing/vote-intercept.js';
 import { buildCloudReturnMessageIdempotencyKey } from '../domains/cats/services/cloud-bridge/cloud-return-message.js';
 import { getMessageSpeakerName, getSenderName } from '../domains/cats/services/context/ContextAssembler.js';
+import { createMessageBundleCatReader } from '../domains/cats/services/context/MessageBundlePromptResolver.js';
 import { FreshnessAttentionEventLog } from '../domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import type { AgentRouter } from '../domains/cats/services/index.js';
 import {
@@ -138,7 +145,7 @@ import {
   type Viewer,
 } from '../domains/cats/services/stores/visibility.js';
 import { getVoiceBlockSynthesizer } from '../domains/cats/services/tts/VoiceBlockSynthesizer.js';
-import type { IConciergeConfigStore } from '../domains/concierge/ConciergeConfigStore.js';
+import type { ReadCompanionSettings } from '../domains/concierge/companion-settings.js';
 import {
   hasConciergeNavigationMarker,
   projectConciergeStoredContent,
@@ -248,6 +255,7 @@ import {
   resolvePrincipalThread,
   resolveScopedThreadId,
 } from './callback-scope-helpers.js';
+import { registerCallbackSetNextEffortRoutes } from './callback-set-next-effort-routes.js';
 import {
   type CallbackSkillConsumptionDeps,
   registerCallbackSkillConsumptionRoutes,
@@ -712,9 +720,8 @@ function hasTypedConciergeNavigationAction(richBlocks: readonly RichBlock[]): bo
 
 async function projectCallbackContentForStorage(
   threadStore: IThreadStore | undefined,
-  conciergeConfigStore: IConciergeConfigStore | undefined,
+  companionSettings: ReadCompanionSettings | undefined,
   threadId: string,
-  userId: string,
   senderCatId: string,
   content: string,
   richBlocks: readonly RichBlock[],
@@ -723,7 +730,7 @@ async function projectCallbackContentForStorage(
   try {
     const thread = await threadStore.get(threadId);
     if (thread?.threadKind !== 'concierge') return { ok: true, content };
-    if (!conciergeConfigStore) {
+    if (!companionSettings) {
       return {
         ok: false,
         statusCode: 503,
@@ -731,8 +738,7 @@ async function projectCallbackContentForStorage(
         message: 'Concierge duty ownership is unavailable; no callback content was persisted.',
       };
     }
-    const config = await conciergeConfigStore.get(userId);
-    if (config.dutyCatProfileId !== senderCatId) return { ok: true, content };
+    if ((await companionSettings()).dutyCatProfileId !== senderCatId) return { ok: true, content };
     if (hasConciergeNavigationMarker(content) && !hasTypedConciergeNavigationAction(richBlocks)) {
       return {
         ok: false,
@@ -831,6 +837,7 @@ async function ensureDuplicateCallbackWake(input: {
 }
 
 export interface CallbackRoutesOptions {
+  worktreeRetirement?: { projectRoot: string; scriptRoot: string };
   proposalProjectRoot?: string;
   resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
   liveTaskAuthority?: import('./live-task-authority.js').LiveTaskAuthority;
@@ -882,7 +889,7 @@ export interface CallbackRoutesOptions {
   /** For thinking mode filtering in thread-context + thread-cats discovery */
   threadStore?: IThreadStore;
   /** F229: duty-cat ownership for callback projection and action admission. */
-  conciergeConfigStore?: IConciergeConfigStore;
+  companionSettings?: ReadCompanionSettings;
   /** F211 Phase B: external IDE-direct runtime session registration. */
   sessionChainStore?: import('../domains/cats/services/stores/ports/SessionChainStore.js').ISessionChainStore;
   runtimeSessionStore?: IRuntimeSessionStore;
@@ -891,6 +898,11 @@ export interface CallbackRoutesOptions {
   proposalStore?: import('../domains/cats/services/stores/ports/ProposalStore.js').IProposalStore;
   /** F225: cat-initiated session handoff proposals (propose endpoint) */
   handoffProposalStore?: import('../domains/cats/services/stores/ports/SessionHandoffProposalStore.js').ISessionHandoffProposalStore;
+  /** F262 Phase C: the owner's per-member switch; absent = the set-next-effort tool answers "switch off". */
+  selfEffortSettings?: Pick<
+    import('../domains/cats/services/self-effort/SelfEffortSettingsService.js').SelfEffortSettingsService,
+    'isEnabled'
+  >;
   /** F231 Phase C: cat-side profile-update proposals (propose endpoint) */
   profileUpdateProposalStore?: import('../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js').IProfileUpdateProposalStore;
   /** F276: owner-private people and relationship memory proposals. */
@@ -1225,6 +1237,9 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     ...(callbackAuthNotifier ? { notifier: callbackAuthNotifier } : {}),
     ...(agentKeyRegistry ? { agentKeyRegistry } : {}),
   });
+  if (opts.worktreeRetirement) {
+    registerCallbackWorktreeRetirementRoutes(app, { ...opts, ...opts.worktreeRetirement });
+  }
   if (opts.companionProjectPath) {
     registerCompanionWorkReadRoutes(
       app,
@@ -1472,9 +1487,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         ? { ok: true, content: durableCloudReturnDuplicate.content }
         : await projectCallbackContentForStorage(
             threadStore,
-            opts.conciergeConfigStore,
+            opts.companionSettings,
             effectiveThreadId,
-            principal.userId,
             senderCatId,
             storedContent,
             extractedBlocks,
@@ -3006,9 +3020,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     // admission evidence: a navigation action must be carried by this callback.
     const contentProjection = await projectCallbackContentForStorage(
       threadStore,
-      opts.conciergeConfigStore,
+      opts.companionSettings,
       effectiveThreadId,
-      actor.userId,
       senderCatId,
       storedContent,
       extractedBlocks,
@@ -3327,6 +3340,25 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       }
 
       const causalTriggerMessage = causalTriggerId ? await messageStore.getById(causalTriggerId) : null;
+      const taskReview =
+        !isCrossThread &&
+        localReviewFactInput &&
+        localReviewFactInput.verdict !== 'commented' &&
+        opts.ordinaryTaskHandoffs &&
+        causalTriggerMessage &&
+        causalTriggerMessage.id === validatedReplyTo &&
+        wakeTargets.length === 1 &&
+        mentions.length === 1
+          ? await prepareTaskReviewReturn(
+              opts.ordinaryTaskHandoffs,
+              actor,
+              wakeTargets[0]!,
+              causalTriggerMessage,
+              localReviewFactInput.acceptedSourceRef,
+            )
+          : undefined;
+      const reviewRefusalReceipt = async (message: StoredMessage) =>
+        taskReviewRefusalReceipt(await readTaskReviewRefusal(opts.ordinaryTaskHandoffs, message, actor));
 
       // Store the message (scoped to the effective thread)
       // AC-B6-P1: When A2A mentions will be enqueued (invocationQueue available),
@@ -3342,6 +3374,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       const persistedExtra = {
         ...(extra ?? {}),
         ...(taskHandoff ? { taskHandoff } : {}),
+        ...taskReview,
         stream: {
           invocationId: effectiveInvId,
           turnInvocationId: invocationId ?? effectiveInvId,
@@ -3537,6 +3570,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
             message: 'The review fact is durable; retry the same clientMessageId to restore its author wake.',
             messageId: duplicateMsg.id,
             clientMessageId,
+            ...(await reviewRefusalReceipt(duplicateMsg)),
           };
         }
         const persistedCoordination = readStoredCoordination(duplicateMsg);
@@ -3545,6 +3579,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           threadId: effectiveThreadId,
           messageId: duplicateMsg.id,
           ...notificationDeliveryReceipt(duplicateMsg.extra?.notificationDelivery?.withoutWakeCatIds),
+          ...(await reviewRefusalReceipt(duplicateMsg)),
           ...(duplicateMsg.replyTo ? { replyTo: duplicateMsg.replyTo } : {}),
           ...(clientMessageId ? { clientMessageId } : {}),
           ...(persistedCoordination ? { coordination: persistedCoordination } : {}),
@@ -3800,6 +3835,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           message: 'The review fact is durable; retry the same clientMessageId to restore its author wake.',
           messageId: storedMsg.id,
           ...(clientMessageId ? { clientMessageId } : {}),
+          ...(await reviewRefusalReceipt(storedMsg)),
         };
       }
 
@@ -3914,6 +3950,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         threadId: effectiveThreadId,
         messageId: storedMsg.id,
         routed: routingOutcome.routed,
+        ...(await reviewRefusalReceipt(storedMsg)),
         ...(deliveryDecision.routingAdmission ? { routing_admission: deliveryDecision.routingAdmission } : {}),
         ...(validatedReplyTo ? { replyTo: validatedReplyTo } : {}),
         ...(clientMessageId ? { clientMessageId } : {}),
@@ -4009,10 +4046,14 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       const cmp = compareCursors(ic, lastAckId);
       return cmp < 0 || (cmp === 0 && ic === lastAckId);
     };
+    const readMentionBundle = createMessageBundleCatReader({ userId: record.userId, messageStore, threadStore });
+    const mentionBodies = await Promise.all(
+      mentions.map(async (item) => projectCallbackMessageBody(item, await readMentionBundle(item))),
+    );
     const payload = {
       mentions: await Promise.all(
-        mentions.map(async (item) => {
-          const body = projectCallbackMessageBody(item);
+        mentions.map(async (item, index) => {
+          const body = mentionBodies[index]!;
           if (isMentionFullMode) {
             // F236 Track-1 full mode: return complete mention content, no truncation
             return {
@@ -4021,6 +4062,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
               message: body.content,
               timestamp: item.timestamp,
               contentLength: body.contentLength,
+              ...(body.sourceUnavailableReason ? { sourceUnavailableReason: body.sourceUnavailableReason } : {}),
               ...(body.contentBlocks ? { contentBlocks: body.contentBlocks } : {}),
               ...(body.richBlocks ? { richBlocks: body.richBlocks } : {}),
               requiresDrill: false,
@@ -4064,7 +4106,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       tool: 'pending-mentions',
       itemIds: mentions.map((m) => m.id),
       returnedChars: payload.mentions.reduce((sum, m) => sum + m.message.length, 0),
-      originalChars: mentions.reduce((sum, m) => sum + projectCallbackMessageBody(m).contentLength, 0),
+      originalChars: mentionBodies.reduce((sum, body) => sum + body.contentLength, 0),
       modeResolved: mentionModeResolved,
       modeSource: mentionModeSource,
       catId: record.catId,
@@ -4542,6 +4584,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         .filter((message): message is StoredMessage => message !== null)
         .map((message) => [message.id, message]),
     );
+    // One bundle reader per read: bundles from the same source share one snapshot.
+    const readBundle = createMessageBundleCatReader({ userId: principalUserId, messageStore, threadStore });
     // Keep unread persisted continuation ahead of execution-owned queued bodies.
     const queuedFullMessages = await Promise.all(
       (unreadTailContinuationSelection ? [] : queuedFullEntries)
@@ -4560,6 +4604,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
               userId: principalUserId,
               catId: principalCatId,
               viewer,
+              readBundle,
             },
           );
           const id = entry.messageId ?? `queued:${entry.entryId}`;
@@ -4628,7 +4673,10 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
               entry.status !== 'terminal' && (entry.targets.length === 0 || entry.targets.includes(principalCatId)),
           );
         const queuedProjection = queueEntry ? { deliveryStatus: 'queued' as const, queueEntryId: queueEntry.id } : {};
-        const anchored = anchorThreadMessage(item, {
+        const messageBundle = await readBundle(item);
+        const projectedBody = projectCallbackMessageBody(item, messageBundle);
+        // A bundle's stored body is only its label; the preview must stand for what full mode returns.
+        const anchored = anchorThreadMessage(messageBundle ? { ...item, content: projectedBody.content } : item, {
           effectiveThreadId,
           speaker: getMessageSpeakerName(item),
           keywordTerms,
@@ -4640,6 +4688,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         const localReviewProjection = localReviewFact
           ? {
               localReviewFact,
+              ...taskReviewRefusalReceipt(await readTaskReviewRefusal(opts.ordinaryTaskHandoffs, item, principal)),
               localReviewLoopBrakeOnArrival: classifyLocalReviewLoopBrake(
                 durableLocalReviewHistory
                   ?.filter(({ message }) => compareChronological(message, item) <= 0)
@@ -4650,9 +4699,11 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
               ),
             }
           : {};
-        const projectedBody = projectCallbackMessageBody(item);
         const anchorProjection: Record<string, unknown> = {
           ...anchored,
+          ...(projectedBody.sourceUnavailableReason
+            ? { sourceUnavailableReason: projectedBody.sourceUnavailableReason }
+            : {}),
           from: messageFrom(item),
           ...queuedProjection,
           ...localReviewProjection,
@@ -4732,11 +4783,15 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
                 speaker: message.speaker,
                 ...(message.sourceUnavailableReason
                   ? { sourceUnavailableReason: message.sourceUnavailableReason }
-                  : {
+                  : {}),
+                // An unavailable forward keeps its visible notice; it is never full-read evidence.
+                ...(!message.sourceUnavailableReason || message.content
+                  ? {
                       content: message.content,
                       ...(message.contentBlocks ? { contentBlocks: message.contentBlocks } : {}),
                       ...(message.richBlocks ? { richBlocks: message.richBlocks } : {}),
-                    }),
+                    }
+                  : {}),
                 contentLength: message.contentLength,
                 truncated: Boolean(message.sourceUnavailableReason),
                 deliveryStatus: message.deliveryStatus,
@@ -4809,7 +4864,12 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     );
     const fullPublishedIds = new Set(
       envelopePage.candidates
-        .filter((candidate) => candidate.source === 'published' && typeof candidate.projection.content === 'string')
+        .filter(
+          (candidate) =>
+            candidate.source === 'published' &&
+            typeof candidate.projection.content === 'string' &&
+            candidate.projection.sourceUnavailableReason === undefined,
+        )
         .map((candidate) => candidate.id),
     );
     let returnedFiltered = filtered.filter((message) => returnedPublishedIds.has(message.id));
@@ -4818,7 +4878,9 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       envelopePage.candidates
         .filter(
           (candidate) =>
-            typeof candidate.projection.queueEntryId === 'string' && typeof candidate.projection.content === 'string',
+            typeof candidate.projection.queueEntryId === 'string' &&
+            typeof candidate.projection.content === 'string' &&
+            candidate.projection.sourceUnavailableReason === undefined,
         )
         .map((candidate) => String(candidate.projection.queueEntryId)),
     );
@@ -5981,6 +6043,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
 
   if (taskStore) {
     registerCallbackTaskRoutes(app, {
+      privateAdmissions: opts.invocationQueue,
       taskStore,
       registry,
       ...(opts.ordinaryTaskHandoffs ? { ordinaryTaskHandoffs: opts.ordinaryTaskHandoffs } : {}),
@@ -6052,7 +6115,12 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
   }
 
   // F332: bounded facade over the original memory submission routes.
-  registerCallbackRememberRoutes(app, { registry, messageStore: opts.messageStore, socketManager });
+  registerCallbackRememberRoutes(app, {
+    registry,
+    messageStore: opts.messageStore,
+    socketManager,
+    ...(opts.turnExecutionStore ? { turnExecutionStore: opts.turnExecutionStore } : {}),
+  });
 
   // F231 Phase C: Cat-side profile-update proposal callback
   if (opts.profileUpdateProposalStore && opts.profileRepository) {
@@ -6150,6 +6218,15 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     });
   }
 
+  // F262 Phase C: cat sets its own next-turn effort (one-shot, trial models only)
+  if (threadStore) {
+    registerCallbackSetNextEffortRoutes(app, {
+      registry,
+      threadStore,
+      settings: opts.selfEffortSettings ?? { isEnabled: async () => false },
+    });
+  }
+
   // F225: Cat-initiated session handoff propose callback
   if (opts.handoffProposalStore && opts.sessionChainStore) {
     registerCallbackProposeSessionHandoffRoutes(app, {
@@ -6163,6 +6240,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
   }
 
   await registerCallbackMemoryRoutes(app, {
+    privateAdmissions: opts.invocationQueue,
     cloudReturnGrantStore: opts.cloudReturnGrantStore,
     registry,
     messageSearchAnswerService: opts.messageSearchAnswerService,

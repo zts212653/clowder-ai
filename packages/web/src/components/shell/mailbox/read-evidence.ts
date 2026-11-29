@@ -1,4 +1,9 @@
-import type { ApprovalHubItem, UnifiedAttentionReadV1, UnifiedAttentionVisibleApproval } from '@cat-cafe/shared';
+import type {
+  ApprovalHubItem,
+  UnifiedAttentionItemV1,
+  UnifiedAttentionReadV1,
+  UnifiedAttentionVisibleApproval,
+} from '@cat-cafe/shared';
 import type { MailboxRead } from '../unified-mailbox-state';
 import { matchHostedApproval } from './approval-match';
 import type { CanonicalRead, ReadEvidence, SettledLookup } from './approval-reconcile';
@@ -45,18 +50,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Every copy of this approval the read lists. A row that carries no readable approval is not this approval. */
-export function listedCopies(
-  read: UnifiedAttentionReadV1,
-  address: ApprovalAddress,
-): UnifiedAttentionVisibleApproval[] {
-  return read.items.flatMap((item) => {
+type ListedApproval = UnifiedAttentionItemV1 & { approval: UnifiedAttentionVisibleApproval };
+
+/** Return every row that carries this approval's address. */
+function listedApprovalRows(read: UnifiedAttentionReadV1, address: ApprovalAddress): ListedApproval[] {
+  return read.items.filter((item): item is ListedApproval => {
     const approval: unknown = isRecord(item) ? item.approval : undefined;
-    return isRecord(approval) &&
+    return (
+      isRecord(approval) &&
       approval.proposalId === address.proposalId &&
       approval.sourceFeatureId === address.sourceFeatureId
-      ? [approval as UnifiedAttentionVisibleApproval]
-      : [];
+    );
   });
 }
 
@@ -70,14 +74,15 @@ export function listedCopiesAligned(
   storeItems: readonly ApprovalHubItem[],
   now: number,
 ): boolean {
-  const copies = listedCopies(read, address);
+  const rows = listedApprovalRows(read, address);
   return (
     mailboxSourcesReadable(read, 'approvals') &&
-    copies.length > 0 &&
-    copies.every(
-      (copy) =>
-        matchHostedApproval({ read: copy, readOwnerUserId: read.identity.ownerUserId, storeItems, now }).kind ===
-        'matched',
+    rows.length > 0 &&
+    rows.every(
+      (row) =>
+        !row.originalApprovalCardUnverified &&
+        matchHostedApproval({ read: row.approval, readOwnerUserId: read.identity.ownerUserId, storeItems, now })
+          .kind === 'matched',
     )
   );
 }
@@ -114,7 +119,7 @@ export async function buildReadEvidence(input: BuildReadEvidenceInput): Promise<
     return { generation, sameOwner: false, result: unconsulted, settled: UNAVAILABLE };
   }
 
-  if (listedCopies(read, address).length > 0) {
+  if (listedApprovalRows(read, address).length > 0) {
     const aligned = listedCopiesAligned(read, address, storeItems, now);
     return { generation, sameOwner: true, result: { kind: 'present', aligned }, settled: UNAVAILABLE };
   }

@@ -10,9 +10,29 @@ const FORBIDDEN = new Map([
 const CHILD_ENTRIES = new Set([
   'packages/api/src/utils/cli-supervisor.ts',
   'packages/api/src/config/codex-login-terminal-worker.ts',
-  'packages/api/src/infrastructure/managed-runner-durable-worker.ts',
+  'packages/api/src/infrastructure/managed-runner/managed-runner-durable-worker.ts',
   'packages/api/src/domains/memory/memory-process-entry.ts',
 ]);
+
+// Reviewed narrow exceptions: exact file + `module:member:scope` key, with the TOTAL number of such calls the file
+// may hold (not "new ones": a second call, another scope, or the same scope elsewhere stays rejected). Each entry
+// must refuse the API main thread by an executable check placed before the call, and the API entry must mark
+// itself first (see packages/api/src/utils/cli-process-legacy-start.ts and api-main-thread-mark.ts); the unit
+// tests for this guard read those sources to keep that true.
+export const REVIEWED_SYNC_CALLS = new Map([
+  [
+    'packages/api/src/utils/cli-process-legacy-start.ts',
+    new Map([['process:spawnSync:readLegacyProcessStartsSync', 1]]),
+  ],
+]);
+
+function withinReviewedAllowance(file, after, fresh) {
+  const reviewed = REVIEWED_SYNC_CALLS.get(file);
+  if (!reviewed) return fresh;
+  const totals = new Map();
+  for (const call of calls(file, after)) totals.set(call.key, (totals.get(call.key) ?? 0) + 1);
+  return fresh.filter((call) => (totals.get(call.key) ?? 0) > (reviewed.get(call.key) ?? 0));
+}
 
 export function isApiProductionSource(file) {
   return /^packages\/api\/src\/.+\.(?:[cm]?[jt]sx?)$/u.test(file);
@@ -68,10 +88,11 @@ export function findNewApiSyncCalls(file, before, after) {
   if (!isApiProductionSource(file) || CHILD_ENTRIES.has(file)) return [];
   const remaining = new Map();
   for (const call of calls(file, before)) remaining.set(call.key, (remaining.get(call.key) ?? 0) + 1);
-  return calls(file, after).filter((call) => {
+  const fresh = calls(file, after).filter((call) => {
     const count = remaining.get(call.key) ?? 0;
     if (!count) return true;
     remaining.set(call.key, count - 1);
     return false;
   });
+  return withinReviewedAllowance(file, after, fresh);
 }

@@ -28,6 +28,7 @@ export async function readProfileMemoryProposals(
         suggestedContent: proposal.afterContent,
         rationale: proposal.rationale,
         sourceCatId: proposal.sourceCatId,
+        ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
         sourceThreadId: proposal.sourceThreadId,
         createdAt: proposal.createdAt,
         decisionEndpointBase: '/api/profile-updates' as const,

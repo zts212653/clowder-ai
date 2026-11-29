@@ -16,6 +16,7 @@ const COMPANION_CONTRACT_LINES = Object.freeze([
   '0.1.0-beta.29',
   '0.3.3-candidate.0',
   '0.3.3-candidate.3',
+  '0.4.0-candidate.0',
 ]);
 
 const COMPANION_CAPABILITY_SINCE = Object.freeze({

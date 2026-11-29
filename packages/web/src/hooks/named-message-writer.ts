@@ -105,9 +105,6 @@ function writeStreamed(target: NamedMessageTarget, write: (store: NamedMessageSt
   }
   // A committed response is the server's final truth; stream output can no longer change it.
   if (before.lifecycle?.kind === 'response' && before.lifecycle.status !== 'processing') return;
-  // PR-3a2: this page does not hold the start of the response's stream (`stream-position`), so it
-  // cannot tell where a live delta goes; the History draft shows until the terminal snapshot.
-  if (before.streamPrefix === 'incomplete') return;
   const hadBody = target.threadId === store.currentThreadId || hasAssistantBody(before);
   write(store);
   if (before.isStreaming !== true) source().setThreadMessageStreaming(target.threadId, target.messageId, true);
@@ -122,6 +119,7 @@ export type StreamExecutionIdentity = Pick<
 
 export interface StreamTextWrite {
   outputLayout?: NonNullable<ChatMessage['extra']>['outputLayout'];
+  providerSummary?: NonNullable<ChatMessage['extra']>['providerSummary'];
   content: string;
   textMode?: 'append' | 'replace';
   metadata?: ChatMessageMetadata;
@@ -145,6 +143,11 @@ export function writeStreamText(target: NamedMessageTarget, text: StreamTextWrit
       if (named?.extra?.outputLayout || text.outputLayout) {
         store.patchThreadMessage(target.threadId, target.messageId, {
           extra: { ...named?.extra, outputLayout: text.outputLayout },
+        });
+      }
+      if (text.providerSummary) {
+        store.patchThreadMessage(target.threadId, target.messageId, {
+          extra: { providerSummary: text.providerSummary },
         });
       }
       const execution = text.execution;
@@ -190,7 +193,12 @@ export function writeRichBlock(target: NamedMessageTarget, block: RichBlock, sou
  */
 export function writeMessageMetadata(
   target: Pick<NamedMessageTarget, 'threadId' | 'messageId'>,
-  write: { metadata?: ChatMessageMetadata; usage?: TokenUsage; served?: ServedModelFacts },
+  write: {
+    metadata?: ChatMessageMetadata;
+    usage?: TokenUsage;
+    served?: ServedModelFacts;
+    egress?: ChatMessageMetadata['egress'];
+  },
   source: StoreSource = liveStore,
 ) {
   const store = source();
@@ -199,8 +207,10 @@ export function writeMessageMetadata(
   if (write.metadata) store.setThreadMessageMetadata(target.threadId, target.messageId, write.metadata);
   if (write.usage) store.setThreadMessageUsage(target.threadId, target.messageId, write.usage);
   const current = store.getThreadState(target.threadId).messages.find((message) => message.id === target.messageId);
-  if (write.served && current?.metadata) {
-    store.patchThreadMessage(target.threadId, target.messageId, { metadata: { ...current.metadata, ...write.served } });
+  if ((write.served || write.egress) && current?.metadata) {
+    store.patchThreadMessage(target.threadId, target.messageId, {
+      metadata: { ...current.metadata, ...write.served, ...(write.egress ? { egress: write.egress } : {}) },
+    });
   }
 }
 

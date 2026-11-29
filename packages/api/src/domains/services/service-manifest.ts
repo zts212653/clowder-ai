@@ -453,11 +453,17 @@ export function deriveLegacyServiceConfig(
   return config;
 }
 
+/** Both Alpha and nonzero-offset worktree launchers reserve the shared sidecars for the runtime. */
+export function isSidecarIsolatedWorktree(env: NodeJS.ProcessEnv): boolean {
+  return env.CAT_CAFE_DEPLOYMENT_ID === 'alpha' || (env.WORKTREE_PORT_OFFSET || '0') !== '0';
+}
+
 export function resolveEffectiveServiceConfig(
   service: ServiceManifest,
   config: ServiceConfig | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): ServiceConfig | undefined {
+  if (service.id === 'embedding-model' && isSidecarIsolatedWorktree(env)) return { enabled: false, installed: false };
   const legacy = deriveLegacyServiceConfig(service, env);
   // F195 historically used QWEN3_ASR_* before qwen3-asr and Whisper were
   // unified under whisper-stt. An explicit active Qwen contract is stronger
@@ -493,6 +499,7 @@ export function resolveServiceEndpoint(
   env: NodeJS.ProcessEnv = process.env,
   config: ServiceConfig | undefined = getServiceConfig(service.id),
 ): string | null {
+  if (service.id === 'embedding-model' && isSidecarIsolatedWorktree(env)) return null;
   return resolveConfiguredServiceEndpoint(service, env, config, PORT_ENV_VARS[service.id]);
 }
 

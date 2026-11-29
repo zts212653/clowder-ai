@@ -7,8 +7,10 @@ import { useCatNameResolver } from '@/hooks/useCatNameResolver';
 import {
   approvalDisplayTitle,
   approvalLifecyclePresentation,
+  approvalRequesterLabel,
   formatApprovalAbsoluteTime,
   formatApprovalRelativeTime,
+  isWatcherMemoryApproval,
 } from '@/lib/approval-presentation';
 import { type ApprovalCardDetails, ApprovalCardShell } from './ApprovalCardShell';
 import { ApprovalFeatureBadge } from './ApprovalFeatureBadge';
@@ -16,6 +18,7 @@ import { ApprovalProvenanceLinks } from './ApprovalProvenanceLinks';
 import { ApprovalTechnicalDetailContent } from './ApprovalTechnicalDetails';
 import { approvalHistoryCopy } from './approval-history.shell-copy';
 import { CompactLabel } from './content-overflow';
+import { ApprovalMember } from './rich/ApprovalMember';
 import { useShellCopy } from './shell/shell-copy';
 import { useShellLanguage } from './shell/shell-language';
 
@@ -78,13 +81,23 @@ export function SettledHistoryCard({ item }: SettledHistoryCardProps) {
       titleLines={2}
       titleTestId="settled-card-summary"
       context={
-        <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1" data-testid="settled-card-actors">
-          <CompactLabel
-            label={t.requester}
-            value={`${t.requester}${language === 'zh' ? '：' : ': '}${resolveCatName(item.requesterCatId)}`}
-            density="compact"
-            className="min-w-0 flex-1 basis-48 text-micro text-cafe-secondary"
-          />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="settled-card-actors">
+          {isWatcherMemoryApproval(item) ? (
+            <span
+              className="inline-flex min-w-0 flex-1 basis-48 items-center gap-1.5 text-micro text-cafe-secondary"
+              data-testid="settled-card-requester"
+            >
+              <span className="shrink-0">{`${t.requester}${language === 'zh' ? '：' : ': '}`}</span>
+              <ApprovalMember catId={item.requesterCatId} anonymousWatcher showModel={false} />
+            </span>
+          ) : (
+            <CompactLabel
+              label={t.requester}
+              value={`${t.requester}${language === 'zh' ? '：' : ': '}${approvalRequesterLabel(item, resolveCatName, language)}`}
+              density="compact"
+              className="min-w-0 flex-1 basis-48 text-micro text-cafe-secondary"
+            />
+          )}
           <CompactLabel
             label={t.decider}
             value={`${t.decider}${language === 'zh' ? '：' : ': '}${resolveCatName(item.decidedBy)}`}

@@ -14,6 +14,18 @@ export const RECALL_RESULT_STATUSES = [
 
 export type RecallResultStatus = (typeof RECALL_RESULT_STATUSES)[number];
 
+/**
+ * The ledger holds no usable result for these: the search ran, but what came
+ * back was never recorded (`result_unmerged`) or could not be read
+ * (`parser_miss`). Whether the cat read anything is unknown, so rate metrics
+ * keep them out of both the "did not read" counts and the denominators.
+ */
+export const RECALL_UNRECORDED_STATUSES = ['result_unmerged', 'parser_miss'] as const;
+
+export function isRecallResultUnrecorded(status: unknown): boolean {
+  return typeof status === 'string' && (RECALL_UNRECORDED_STATUSES as readonly string[]).includes(status);
+}
+
 export const RECALL_MATCH_RANKS = ['high', 'mid', 'low'] as const;
 export type RecallMatchRank = (typeof RECALL_MATCH_RANKS)[number];
 

@@ -1,5 +1,9 @@
 import type { ThreadProposal } from '@cat-cafe/shared';
-import { stripProposalLeadingMentions } from '@cat-cafe/shared/proposal-message';
+import {
+  approvedTaskReviewers,
+  autoStartsApprovedTask,
+  stripProposalLeadingMentions,
+} from '@cat-cafe/shared/proposal-message';
 import { useEffect, useRef } from 'react';
 import type { ApprovalHost } from '@/components/ApprovalHost';
 import { MarkdownContent } from '@/components/MarkdownContent';
@@ -60,7 +64,11 @@ export function ProposalCardV2({
     ]),
   ];
   const reason = proposal.groupSuggestionReason;
-  const names = proposal.preferredCats.map((id) => knownCatName(id, getCatById) ?? UNKNOWN_CAT_NAME);
+  const startsTask = autoStartsApprovedTask(proposal);
+  const reviewers = startsTask ? approvedTaskReviewers(proposal.preferredCats) : [];
+  const memberIds = startsTask ? [...proposal.preferredCats.slice(0, 1), ...reviewers] : proposal.preferredCats;
+  const names = memberIds.map((id) => knownCatName(id, getCatById) ?? UNKNOWN_CAT_NAME);
+  const seedNames = startsTask ? names.slice(0, 1) : names;
   const handles = [
     ...(cats ?? []).flatMap((cat) => [
       `@${cat.id}`,
@@ -113,15 +121,20 @@ export function ProposalCardV2({
       <dl className={styles.fields}>
         <dt>{t.assigned}</dt>
         <dd className={styles.cats}>
-          {proposal.preferredCats.length
-            ? proposal.preferredCats.map((id, index) => (
+          {memberIds.length
+            ? memberIds.map((id, index) => (
                 <span key={id} className={styles.cat}>
                   <ShellCatAvatar catId={id} size={20} />
                   {names[index]}
-                  {index === 0 ? <span className={styles.first}>{t.first}</span> : null}
+                  {startsTask ? (
+                    <span className={styles.first}>{index === 0 ? t.implementer : t.eligibleReviewer}</span>
+                  ) : index === 0 ? (
+                    <span className={styles.first}>{t.first}</span>
+                  ) : null}
                 </span>
               ))
             : t.unspecified}
+          {startsTask && reviewers.length === 0 ? <span className={styles.why}>{t.unspecifiedReviewer}</span> : null}
         </dd>
         <dt>
           <label htmlFor={`project-${proposal.proposalId}`}>{t.project}</label>
@@ -176,9 +189,9 @@ export function ProposalCardV2({
       </dl>
       <details open className={styles.message} data-testid="proposal-initial-message">
         <summary>{t.firstMessage}</summary>
-        {names.length ? (
+        {seedNames.length ? (
           <span className={styles.auto} data-testid="proposal-auto-mentions">
-            {names.map((name) => `@${name}`).join(' ')}
+            {seedNames.map((name) => `@${name}`).join(' ')}
           </span>
         ) : null}
         {messageBody ? (

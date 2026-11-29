@@ -33,7 +33,7 @@ export function publicAgyProfile(profile?: AgyProfileConfig): AgyProfileConfig |
   return profile;
 }
 
-export function resolveAgyNativeMemberPatch(input: {
+export async function resolveAgyNativeMemberPatch(input: {
   projectRoot: string;
   requested: MemberSettings | null | undefined;
   current?: AgyProfileConfig;
@@ -44,7 +44,7 @@ export function resolveAgyNativeMemberPatch(input: {
   accountRef?: string;
   previousAccountRef?: string;
   cliConfigArgs?: readonly string[];
-}): AgyProfileConfig | null | undefined {
+}): Promise<AgyProfileConfig | null | undefined> {
   if (input.requested === null) return null;
   const proposed = input.requested ?? input.current;
   const selectedAcp = input.carrier === 'acp' || (input.carrier === undefined && input.acp != null);
@@ -75,7 +75,7 @@ export function resolveAgyNativeMemberPatch(input: {
   if (
     account.agy &&
     input.accountRef !== input.previousAccountRef &&
-    !['ready', 'refreshable'].includes(inspectAgyLogin(account.agy.credentialHome))
+    !['ready', 'refreshable'].includes(await inspectAgyLogin(account.agy.credentialHome))
   )
     throw new Error('AGY 账号未登录或登录文件读不到，请先完成官方登录');
   if (input.cliConfigArgs?.length) throw new Error('AGY Native does not accept CLI extension arguments');

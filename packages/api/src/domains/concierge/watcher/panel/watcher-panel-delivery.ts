@@ -30,7 +30,9 @@ export function watcherPanelDeliveryContent(round: WatcherPanelRound): string | 
       : '';
     return `**${member.label}**：${member.sentence}${cite}`;
   });
-  return `@${round.workerCatId}\n\n守望猫看了刚结束的这一轮，有 ${spoke.length} 句：\n\n${items.join('\n\n')}`;
+  const review =
+    '本来要回话时，可顺手留一行「守望回看（对应守望消息ID或链接）：决定性（没它会错或漏）／有帮助但自己也会发现／多余／带偏」；每句选一档并写对应理由，多句按实际显示的标签逐句标明。可直接引用已有输入坐标；拿不到坐标或暂时判不了可略过，不为这行另开回合。';
+  return `@${round.workerCatId}\n\n守望猫看了刚结束的这一轮，有 ${spoke.length} 句：\n\n${items.join('\n\n')}\n\n${review}`;
 }
 
 export async function deliverWatcherPanelRound(

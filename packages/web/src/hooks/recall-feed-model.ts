@@ -39,6 +39,29 @@ export function recallEventDisplayTitle(event: RecallEvent): string {
     (event.toolName === 'list_recent' ? '最近记忆' : '未记录查询词')
   );
 }
+/**
+ * What the ledger can say about one search, in the three terms a reader cares about:
+ * it found nothing, it failed, or it ran but its result was never recorded.
+ * "unrecorded" is NOT "no hits": the cat searched, we just have no result to show.
+ */
+export type RecallResultKind = 'cue' | 'failed' | 'no_hits' | 'unrecorded' | 'hits';
+export function recallResultKind(event: RecallEvent): RecallResultKind {
+  if (event.cueStatus) return 'cue';
+  if (event.resultStatus === 'error' || event.resultStatus === 'timeout' || event.resultStatus === 'cancelled')
+    return 'failed';
+  if (event.resultCount === 0 || event.resultStatus === 'no_results') return 'no_hits';
+  if (event.resultCount == null) return 'unrecorded';
+  return 'hits';
+}
+/** A search or relation query the cat made. Deliveries and the cat's own reads are other things. */
+export function isRecallSearch(event: RecallEvent): boolean {
+  const kind = recallKind(event);
+  return kind === 'search' || kind === 'graph';
+}
+/** Searches that ran but whose result was never recorded; delivery cues and reads are not searches. */
+export function countUnrecordedRecalls(events: readonly RecallEvent[]): number {
+  return events.filter((event) => isRecallSearch(event) && recallResultKind(event) === 'unrecorded').length;
+}
 export function recallEventResultLabel(event: RecallEvent): string {
   if (event.cueStatus === 'drilled' && event.source === 'pull') return '已读取';
   if (event.cueStatus) {
@@ -53,9 +76,9 @@ export function recallEventResultLabel(event: RecallEvent): string {
   if (event.resultStatus === 'error') return '检索失败';
   if (event.resultStatus === 'timeout') return '检索超时';
   if (event.resultStatus === 'cancelled') return '检索已取消';
-  if (event.resultStatus === 'parser_miss') return '无法读取检索结果';
-  if (event.resultCount === 0 || event.resultStatus === 'no_results') return '没有命中';
-  if (event.resultCount == null) return '结果没有记录下来';
+  const kind = recallResultKind(event);
+  if (kind === 'no_hits') return '没找到';
+  if (kind === 'unrecorded') return '搜了，但结果没记下来';
   const reads = recallReadCount(event);
   return `命中 ${event.resultCount} 条 · ${reads ? `之后读了 ${reads} 条` : '之后没看到读取'}`;
 }

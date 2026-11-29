@@ -24,7 +24,7 @@ const record = (catId, status, endedAt, extra = {}) => ({
   ...extra,
 });
 
-async function endTurn(store, invocationId, threadId, catId, status, endedAt, terminalReason) {
+async function endTurn(store, invocationId, threadId, catId, status, endedAt, terminalReason, startedAt = endedAt - 1) {
   await store.createRunning({
     invocationId,
     parentInvocationId: `p-${invocationId}`,
@@ -32,7 +32,7 @@ async function endTurn(store, invocationId, threadId, catId, status, endedAt, te
     userId: 'owner',
     catId,
     executionKind: 'ordinary',
-    startedAt: endedAt - 1,
+    startedAt,
   });
   await store.transitionTerminal(invocationId, { status, endedAt, ...(terminalReason ? { terminalReason } : {}) });
   await store.markResponseSettled(invocationId, { kind: 'no_response', reason: 'empty_turn', settledAt: endedAt });
@@ -98,17 +98,14 @@ describe('F337 thread execution situation recent stops', () => {
       listActiveRuns: () => [],
       listRecentStops: async ({ threadId, userId }) => {
         assert.deepEqual([threadId, userId], ['thread-a', 'owner']);
-        return {
-          stops: [{ catId: 'kimi31-pro', status: 'canceled', terminalReason: 'user_cancel', endedAt: NOW }],
-          complete: true,
-        };
+        return [{ catId: 'kimi31-pro', status: 'canceled', terminalReason: 'user_cancel', endedAt: NOW }];
       },
     });
     const situation = await source.resolve('thread-a', 'owner');
     assert.deepEqual(situation.recentStops, [
       { catId: 'kimi31-pro', status: 'canceled', terminalReason: 'user_cancel', endedAt: NOW },
     ]);
-    assert.equal(situation.recentStopsComplete, true);
+    assert.equal('recentStopsComplete' in situation, false, 'per-member reads leave no coverage gap to report');
   });
 
   // Review R5 (codex61-sol, PR #7038): private-only work is still work.
@@ -127,10 +124,9 @@ describe('F337 thread execution situation recent stops', () => {
           startedAt: 1000,
         },
       ],
-      listRecentStops: async () => ({
-        stops: [{ catId: 'kimi31-pro', status: 'canceled', terminalReason: 'user_cancel', endedAt: 999 }],
-        complete: true,
-      }),
+      listRecentStops: async () => [
+        { catId: 'kimi31-pro', status: 'canceled', terminalReason: 'user_cancel', endedAt: 999 },
+      ],
     });
     const situation = await source.resolve('thread-a', 'owner');
     assert.deepEqual(situation.recentStops, []);
@@ -143,7 +139,7 @@ describe('F337 thread execution situation recent stops', () => {
       listActiveRuns: () => {
         throw new Error('tracker unavailable');
       },
-      listRecentStops: async () => ({ stops: [{ catId: 'k', status: 'canceled', endedAt: NOW }], complete: true }),
+      listRecentStops: async () => [{ catId: 'k', status: 'canceled', endedAt: NOW }],
     });
     assert.equal('recentStops' in (await unreadableRuns.resolve('thread-a', 'owner')), false);
 
@@ -165,36 +161,109 @@ describe('F337 thread execution situation recent stops', () => {
     for (let index = 0; index < 401; index += 1) {
       await endTurn(store, `other-${index}`, 'thread-b', 'codex61-sol', 'succeeded', NOW - 30_000 + index);
     }
-    const records = await store.listRecentSettled({ userId: 'owner', threadId: 'thread-a', limit: 100 });
+    const stops = await readRecentStops(store, { threadId: 'thread-a', userId: 'owner' }, NOW);
     assert.deepEqual(
-      selectRecentStops(records, NOW).map((stop) => stop.catId),
+      stops.map((stop) => stop.catId),
       ['kimi31-pro'],
     );
   });
 });
 
-// Review R4-round2 (codex61-sol, PR #7038): settlement order is not end-time order.
-describe('F337 readRecentStops coverage', () => {
-  test('a full page is incomplete even when its oldest entry is a late-settled old reply', async () => {
+// Review R4-round2 (codex61-sol, PR #7038): settlement order is not end-time order, so a page of the
+// newest settlements can never vouch for the window. Each member's last ending is recorded when it ends.
+describe('F337 readRecentStops reads each member’s last ending', () => {
+  const scope = { threadId: 'thread-a', userId: 'owner' };
+
+  test('a stop stays visible however many turns settled after it, late-settled old replies included', async () => {
     const store = new InMemoryTurnExecutionStore();
     await endTurn(store, 'kimi-cancel', 'thread-a', 'kimi31-pro', 'canceled', NOW - 60_000, 'user_cancel');
     await endTurn(store, 'opus-yesterday', 'thread-a', 'opus', 'succeeded', NOW - 86_400_000);
-    for (let index = 0; index < 99; index += 1) {
+    for (let index = 0; index < 150; index += 1) {
       await endTurn(store, `opus-now-${index}`, 'thread-a', 'opus', 'succeeded', NOW - 1_000 + index);
     }
-    const read = await readRecentStops(store, { threadId: 'thread-a', userId: 'owner' }, NOW);
-    assert.equal(read.complete, false);
-  });
-
-  test('fewer turns than a page is complete', async () => {
-    const store = new InMemoryTurnExecutionStore();
-    await endTurn(store, 'kimi-cancel', 'thread-a', 'kimi31-pro', 'canceled', NOW - 60_000, 'user_cancel');
-    const read = await readRecentStops(store, { threadId: 'thread-a', userId: 'owner' }, NOW);
+    const stops = await readRecentStops(store, scope, NOW);
     assert.deepEqual(
-      read.stops.map((stop) => stop.catId),
+      stops.map((stop) => stop.catId),
       ['kimi31-pro'],
     );
-    assert.equal(read.complete, true);
+  });
+
+  test('a member’s newest start is not always its latest ending', async () => {
+    const store = new InMemoryTurnExecutionStore();
+    // A queued turn can start while the previous one is still being cut (boot 95, `cf19436f`).
+    await endTurn(store, 'kimi-cut', 'thread-a', 'kimi31-pro', 'canceled', NOW - 10_000, 'user_cancel', NOW - 120_000);
+    await endTurn(store, 'kimi-quick', 'thread-a', 'kimi31-pro', 'succeeded', NOW - 90_000, undefined, NOW - 100_000);
+    const stops = await readRecentStops(store, scope, NOW);
+    assert.deepEqual(
+      stops.map((stop) => [stop.catId, stop.terminalReason]),
+      [['kimi31-pro', 'user_cancel']],
+    );
+  });
+
+  // Review R1 (codex61-sol, PR #7312): no fixed number of starts proves which turn ended last.
+  for (const [lastStatus, shortStatus] of [
+    ['canceled', 'succeeded'],
+    ['succeeded', 'canceled'],
+  ]) {
+    test(`an older-started turn that ends last (${lastStatus}) wins over three short turns (${shortStatus})`, async () => {
+      const store = new InMemoryTurnExecutionStore();
+      await store.createRunning({
+        invocationId: 'older',
+        parentInvocationId: 'p-older',
+        threadId: 'thread-a',
+        userId: 'owner',
+        catId: 'kimi31-pro',
+        executionKind: 'ordinary',
+        startedAt: NOW - 120_000,
+      });
+      for (let index = 0; index < 3; index += 1) {
+        const at = NOW - 90_000 + index * 20_000;
+        const reason = shortStatus === 'canceled' ? 'user_cancel' : undefined;
+        await endTurn(store, `short-${index}`, 'thread-a', 'kimi31-pro', shortStatus, at + 1_000, reason, at);
+      }
+      await store.transitionTerminal('older', {
+        status: lastStatus,
+        endedAt: NOW - 1_000,
+        ...(lastStatus === 'canceled' ? { terminalReason: 'user_cancel' } : {}),
+      });
+      const stops = await readRecentStops(store, scope, NOW);
+      assert.deepEqual(
+        stops.map((stop) => [stop.catId, stop.endedAt]),
+        lastStatus === 'canceled' ? [['kimi31-pro', NOW - 1_000]] : [],
+      );
+    });
+  }
+
+  test('same-millisecond endings give one answer whatever the order they were written', async () => {
+    const answers = [];
+    for (const order of [
+      ['tie-a', 'tie-b'],
+      ['tie-b', 'tie-a'],
+    ]) {
+      const store = new InMemoryTurnExecutionStore();
+      for (const id of order) {
+        const canceled = id === 'tie-b';
+        await endTurn(
+          store,
+          id,
+          'thread-a',
+          'kimi31-pro',
+          canceled ? 'canceled' : 'succeeded',
+          NOW - 5_000,
+          canceled ? 'user_cancel' : undefined,
+          NOW - 10_000,
+        );
+      }
+      answers.push((await readRecentStops(store, scope, NOW)).map((stop) => stop.terminalReason));
+    }
+    assert.deepEqual(answers, [['user_cancel'], ['user_cancel']]);
+  });
+
+  test('a later success clears the member’s earlier stop', async () => {
+    const store = new InMemoryTurnExecutionStore();
+    await endTurn(store, 'kimi-cancel', 'thread-a', 'kimi31-pro', 'canceled', NOW - 60_000, 'user_cancel');
+    await endTurn(store, 'kimi-again', 'thread-a', 'kimi31-pro', 'succeeded', NOW - 30_000);
+    assert.deepEqual(await readRecentStops(store, scope, NOW), []);
   });
 });
 

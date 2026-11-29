@@ -1105,4 +1105,342 @@ describe('Session Chain Routes', () => {
 
     assert.equal(res.statusCode, 403);
   });
+
+  it('POST /api/sessions/:sessionId/seal rejects watcher and scoped sessions without changing status', async () => {
+    const store = await setup();
+    const watcher = store.create({
+      cliSessionId: 'cli-watcher-live',
+      threadId: 'thread-1',
+      catId: 'codex-astra',
+      userId: 'user-1',
+      sessionPurpose: 'watcher',
+      chainKey: 'watcher-panel:["user-1","codex-astra","thread-1"]',
+    });
+    const scoped = store.create({
+      threadId: 'thread-1',
+      catId: 'opus',
+      userId: 'user-1',
+      scopedInvocation: {
+        invocationId: 'inv-scoped-1',
+        originMessageId: 'msg-1',
+        executionScope: 'collective-participation',
+      },
+    });
+
+    for (const target of [watcher, scoped]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/sessions/${target.id}/seal`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(res.statusCode, 409);
+      assert.equal(JSON.parse(res.payload).code, 'SESSION_NOT_HOME');
+      assert.equal(store.get(target.id).status, 'active');
+    }
+  });
+
+  it('GET /api/threads/:threadId/sessions marks canonical vs displaced active home sessions and omits flag on watcher', async () => {
+    const store = await setup();
+    const displaced = store.create({
+      cliSessionId: 'cli-home-old',
+      threadId: 'thread-1',
+      catId: 'codex-sol',
+      userId: 'user-1',
+    });
+    const canonical = store.create({
+      cliSessionId: 'cli-home-current',
+      threadId: 'thread-1',
+      catId: 'codex-sol',
+      userId: 'user-1',
+    });
+    const watcher = store.create({
+      cliSessionId: 'cli-watcher-1',
+      threadId: 'thread-1',
+      catId: 'codex-sol',
+      userId: 'user-1',
+      sessionPurpose: 'watcher',
+      chainKey: 'watcher:["user-1","codex-sol","thread-1"]',
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/threads/thread-1/sessions',
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(res.statusCode, 200);
+    const sessions = JSON.parse(res.payload).sessions;
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    assert.equal(byId.get(canonical.id)?.isCanonicalActive, true);
+    assert.equal(byId.get(displaced.id)?.isCanonicalActive, false);
+    assert.equal(byId.get(watcher.id)?.sessionPurpose, 'watcher');
+    assert.equal('isCanonicalActive' in (byId.get(watcher.id) ?? {}), false);
+  });
+
+  it('GET /api/threads/:threadId/sessions keeps owner audit chain complete while view=panel isolates foreign users and watcher sessions and exposes backend allowedActions', async () => {
+    const store = await setup();
+    const viewerSession = store.create({
+      cliSessionId: 'cli-viewer-active',
+      threadId: 'thread-1',
+      catId: 'opus5',
+      userId: 'user-1',
+    });
+    const viewerSealed = store.create({
+      cliSessionId: 'cli-viewer-sealed',
+      threadId: 'thread-1',
+      catId: 'opus',
+      userId: 'user-1',
+    });
+    store.update(viewerSealed.id, { status: 'sealed', sealReason: 'manual', sealedAt: Date.now() });
+    const schedulerSession = store.create({
+      cliSessionId: 'cli-scheduler-active',
+      threadId: 'thread-1',
+      catId: 'opus5',
+      userId: 'scheduler',
+    });
+    const schedulerSealed = store.create({
+      cliSessionId: 'cli-scheduler-sealed',
+      threadId: 'thread-1',
+      catId: 'opus',
+      userId: 'scheduler',
+    });
+    store.update(schedulerSealed.id, { status: 'sealed', sealReason: 'manual', sealedAt: Date.now() });
+    const systemSession = store.create({
+      cliSessionId: 'cli-system-active',
+      threadId: 'thread-1',
+      catId: 'opus5',
+      userId: 'system',
+    });
+    const foreignSession = store.create({
+      cliSessionId: 'cli-foreign-active',
+      threadId: 'thread-1',
+      catId: 'opus5',
+      userId: 'other-user',
+    });
+    const watcherSession = store.create({
+      cliSessionId: 'cli-watcher-active',
+      threadId: 'thread-1',
+      catId: 'opus5',
+      userId: 'user-1',
+      sessionPurpose: 'watcher',
+      chainKey: 'watcher-panel:["user-1","opus5","thread-1"]',
+    });
+
+    // 1. Original owner audit route stays intact: includes foreign, watcher, and legacy system/scheduler records.
+    const auditRes = await app.inject({
+      method: 'GET',
+      url: '/api/threads/thread-1/sessions',
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(auditRes.statusCode, 200);
+    const auditIds = new Set(JSON.parse(auditRes.payload).sessions.map((s) => s.id));
+    assert.equal(auditIds.has(foreignSession.id), true, 'owner audit list must retain complete thread chain');
+    assert.equal(auditIds.has(watcherSession.id), true, 'owner audit list must retain watcher session');
+    const auditSingle = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${foreignSession.id}`,
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(auditSingle.statusCode, 200, 'owner single-session audit read must remain intact');
+
+    // 2. Dedicated panel view filters out foreign human users and watcher sessions server-side,
+    // collapses legacy scheduler/system sessions behind viewer canonical active, and declares allowedActions.
+    for (const url of [
+      '/api/threads/thread-1/sessions?view=panel',
+      '/api/threads/thread-1/sessions?view=panel&catId=opus5',
+    ]) {
+      const res = await app.inject({
+        method: 'GET',
+        url,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(res.statusCode, 200, url);
+      const sessions = JSON.parse(res.payload).sessions;
+      const byId = new Map(sessions.map((s) => [s.id, s]));
+      assert.equal(byId.has(foreignSession.id), false, `${url} must exclude foreign human user session`);
+      assert.equal(byId.has(watcherSession.id), false, `${url} must exclude watcher session`);
+
+      assert.equal(byId.get(viewerSession.id)?.isCanonicalActive, true, url);
+      assert.equal(byId.get(viewerSession.id)?.ownerScope, 'viewer', url);
+      assert.deepEqual(byId.get(viewerSession.id)?.allowedActions, {
+        seal: true,
+        compact: true,
+        restore: false,
+        bind: true,
+      });
+
+      assert.equal(byId.get(schedulerSession.id)?.isCanonicalActive, false, url);
+      assert.equal(byId.get(schedulerSession.id)?.ownerScope, 'legacy_system', url);
+      assert.deepEqual(byId.get(schedulerSession.id)?.allowedActions, {
+        seal: true,
+        compact: false,
+        restore: false,
+        bind: false,
+      });
+
+      assert.equal(byId.get(systemSession.id)?.isCanonicalActive, false, url);
+      assert.equal(byId.get(systemSession.id)?.ownerScope, 'legacy_system', url);
+      assert.deepEqual(byId.get(systemSession.id)?.allowedActions, {
+        seal: true,
+        compact: false,
+        restore: false,
+        bind: false,
+      });
+
+      if (!url.includes('catId=')) {
+        assert.equal(byId.get(viewerSealed.id)?.ownerScope, 'viewer');
+        assert.deepEqual(byId.get(viewerSealed.id)?.allowedActions, {
+          seal: false,
+          compact: false,
+          restore: true,
+          bind: false,
+        });
+        assert.equal(byId.get(schedulerSealed.id)?.ownerScope, 'legacy_system');
+        assert.deepEqual(byId.get(schedulerSealed.id)?.allowedActions, {
+          seal: false,
+          compact: false,
+          restore: false,
+          bind: false,
+        });
+      }
+    }
+  });
+
+  it('GET /api/threads/:threadId/sessions?view=panel handles solo legacy scheduler session, multi-system ambiguity, and multi-viewer + scheduler together', async () => {
+    const store = await setup();
+    // 1. Solo legacy scheduler session (no viewer session for this cat): single card, sealable only (no compact/bind).
+    const soloScheduler = store.create({
+      cliSessionId: 'cli-solo-scheduler',
+      threadId: 'thread-1',
+      catId: 'opus-47',
+      userId: 'scheduler',
+    });
+    // 2. Multiple legacy system/scheduler sessions with no viewer session: stay ambiguous (flag omitted).
+    const orphanScheduler = store.create({
+      cliSessionId: 'cli-orphan-scheduler',
+      threadId: 'thread-1',
+      catId: 'kimi',
+      userId: 'scheduler',
+    });
+    const orphanSystem = store.create({
+      cliSessionId: 'cli-orphan-system',
+      threadId: 'thread-1',
+      catId: 'kimi',
+      userId: 'system',
+    });
+    // 3. Multiple viewer active sessions + a legacy scheduler session: only the active owner viewer session is true.
+    const viewerOld = store.create({
+      cliSessionId: 'cli-viewer-old',
+      threadId: 'thread-1',
+      catId: 'codex-sol',
+      userId: 'user-1',
+    });
+    const viewerCurrent = store.create({
+      cliSessionId: 'cli-viewer-current',
+      threadId: 'thread-1',
+      catId: 'codex-sol',
+      userId: 'user-1',
+    });
+    const extraScheduler = store.create({
+      cliSessionId: 'cli-extra-scheduler',
+      threadId: 'thread-1',
+      catId: 'codex-sol',
+      userId: 'scheduler',
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/threads/thread-1/sessions?view=panel',
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(res.statusCode, 200);
+    const byId = new Map(JSON.parse(res.payload).sessions.map((s) => [s.id, s]));
+
+    assert.equal(byId.get(soloScheduler.id)?.isCanonicalActive, false);
+    assert.equal(byId.get(soloScheduler.id)?.ownerScope, 'legacy_system');
+    assert.deepEqual(byId.get(soloScheduler.id)?.allowedActions, {
+      seal: true,
+      compact: false,
+      restore: false,
+      bind: false,
+    });
+    assert.equal(byId.get(orphanScheduler.id)?.isCanonicalActive, false);
+    assert.equal(byId.get(orphanSystem.id)?.isCanonicalActive, false);
+    assert.equal(byId.get(viewerCurrent.id)?.isCanonicalActive, true);
+    assert.equal(byId.get(viewerOld.id)?.isCanonicalActive, false);
+    assert.equal(byId.get(extraScheduler.id)?.isCanonicalActive, false);
+    assert.equal(byId.get(extraScheduler.id)?.ownerScope, 'legacy_system');
+  });
+
+  it('viewer + scheduler pair: sealing viewer leaves scheduler non-canonical and viewer can restore with expectedActiveSessionId=null', async () => {
+    const store = await setup();
+    const viewerSession = store.create({
+      cliSessionId: 'cli-viewer-roundtrip',
+      threadId: 'thread-1',
+      catId: 'opus5',
+      userId: 'user-1',
+    });
+    const schedulerSession = store.create({
+      cliSessionId: 'cli-scheduler-roundtrip',
+      threadId: 'thread-1',
+      catId: 'opus5',
+      userId: 'scheduler',
+    });
+
+    const sealViewer = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${viewerSession.id}/seal`,
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(sealViewer.statusCode, 200);
+
+    const panelRes = await app.inject({
+      method: 'GET',
+      url: '/api/threads/thread-1/sessions?view=panel',
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(panelRes.statusCode, 200);
+    const byId = new Map(JSON.parse(panelRes.payload).sessions.map((s) => [s.id, s]));
+    assert.equal(byId.get(schedulerSession.id)?.isCanonicalActive, false);
+    assert.equal(byId.get(schedulerSession.id)?.ownerScope, 'legacy_system');
+    assert.equal(byId.get(viewerSession.id)?.ownerScope, 'viewer');
+    assert.equal(byId.get(viewerSession.id)?.allowedActions?.restore, true);
+
+    const restoreViewer = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${viewerSession.id}/unseal`,
+      headers: { 'x-cat-cafe-user': 'user-1' },
+      payload: { expectedActiveSessionId: null },
+    });
+    assert.equal(restoreViewer.statusCode, 200);
+    assert.equal(JSON.parse(restoreViewer.payload).mode, 'restored');
+    assert.equal(store.get(viewerSession.id).status, 'active');
+  });
+
+  it('thread owner can archive a legacy scheduler session but cannot restore it as their current session', async () => {
+    const store = await setup();
+    const schedulerSession = store.create({
+      cliSessionId: 'cli-legacy-scheduler-seal',
+      threadId: 'thread-1',
+      catId: 'fable-5',
+      userId: 'scheduler',
+    });
+
+    const sealRes = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${schedulerSession.id}/seal`,
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(sealRes.statusCode, 200);
+    assert.equal(JSON.parse(sealRes.payload).session.status, 'sealed');
+    assert.equal(store.get(schedulerSession.id).status, 'sealed');
+
+    const unsealRes = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${schedulerSession.id}/unseal`,
+      headers: { 'x-cat-cafe-user': 'user-1' },
+    });
+    assert.equal(unsealRes.statusCode, 409);
+    assert.equal(JSON.parse(unsealRes.payload).code, 'SESSION_OWNER_MISMATCH');
+    assert.equal(store.get(schedulerSession.id).status, 'sealed');
+  });
 });

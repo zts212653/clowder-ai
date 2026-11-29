@@ -81,6 +81,8 @@ export function createCarrierByTier(tier: CarrierTier | string, catId: CatId): A
   switch (tier) {
     case CARRIER_AGENT_SDK:
       return new ClaudeSdkAgentService({ catId });
+    // F325: the egress meter does not observe these two opt-in tiers (bg work runs in Claude's shared
+    // daemon, PTY under tmux): their replies show no "传出". Unused while CAT_CAFE_CLAUDE_CARRIER is unset.
     case CARRIER_BG_DAEMON:
       return new ClaudeBgCarrierService({ catId });
     case CARRIER_INTERACTIVE_PTY:

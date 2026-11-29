@@ -1,11 +1,12 @@
+// @vitest-environment jsdom
 /**
  * PR-3a (docs/plans/2026-11-05-hub-pr3-background-thread-contract.md 3.5–3.7): a user-room lifecycle
  * snapshot is the background thread's "this turn ended". Writing it and alerting are separate; only
  * a snapshot the store seam marked `applied` may alert.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/stores/chat-types';
-import { useChatStore } from '@/stores/chatStore';
+import { __resetOwnerMentionNotificationsForTests, useChatStore } from '@/stores/chatStore';
 import { useToastStore } from '@/stores/toastStore';
 
 const invalidateSidebarProjection = vi.fn(() => Promise.resolve(true));
@@ -102,6 +103,7 @@ describe('lifecycle snapshot: background terminal alerts', () => {
     expect(toasts()).toHaveLength(1);
     expect(toasts()[0]).toMatchObject({ type: 'success', title: 'opus 完成', threadId: 'thread-bg' });
     expect(toasts()[0].message).toBe(message.content);
+    expect(toasts()[0].reply).toEqual({ catId: message.catId, messageId: message.id });
   });
 
   it('projects the cached member name', () => {
@@ -238,5 +240,211 @@ describe('lifecycle snapshot: background slot ending', () => {
     expect(Object.keys(useChatStore.getState().getThreadState('thread-bg').activeInvocations ?? {})).toEqual([
       'parent-2',
     ]);
+  });
+});
+
+describe('lifecycle snapshot: background owner mention alerts', () => {
+  const shown: Array<{ title: string; tag?: string }> = [];
+  class FakeNotification {
+    static permission = 'granted';
+    static requestPermission = vi.fn();
+    onclick: (() => void) | null = null;
+    constructor(title: string, options?: { tag?: string }) {
+      shown.push({ title, tag: options?.tag });
+    }
+    close() {}
+  }
+
+  let originalNotification: unknown;
+
+  beforeEach(() => {
+    originalNotification = (window as unknown as { Notification?: unknown }).Notification;
+    (window as unknown as { Notification: unknown }).Notification = FakeNotification;
+    (globalThis as unknown as { Notification: unknown }).Notification = FakeNotification;
+    shown.length = 0;
+    useChatStore.setState({
+      currentThreadId: 'thread-open',
+      threadStates: {},
+      threads: [
+        {
+          id: 'thread-bg',
+          title: 'A5 指挥线',
+          createdAt: 1,
+          updatedAt: 1,
+        } as never,
+      ],
+    });
+    useToastStore.setState({ toasts: [] });
+    invalidateSidebarProjection.mockClear();
+    __resetLifecycleAlertsForTests();
+    __resetOwnerMentionNotificationsForTests();
+  });
+
+  afterEach(() => {
+    (window as unknown as { Notification?: unknown }).Notification = originalNotification;
+    (globalThis as unknown as { Notification?: unknown }).Notification = originalNotification;
+    vi.restoreAllMocks();
+  });
+
+  it('notifies desktop, marks background hasUserMention, and shows a persistent mention toast on applied @user completion', () => {
+    const message = response('completed', {
+      id: 'resp-mention-1',
+      catId: 'cat-eqdvbcxw',
+      content: '@co-creator A5 指挥线需要你拍板',
+      mentionsUser: true,
+    });
+
+    observe(message, { commit: 'applied' });
+
+    expect(shown).toEqual([{ title: '缅因猫（sol） @ 了你', tag: 'cocreator-mention-resp-mention-1' }]);
+    const bgState = useChatStore.getState().getThreadState('thread-bg');
+    expect(bgState.hasUserMention).toBe(true);
+    expect(bgState.unreadCount).toBeGreaterThanOrEqual(1);
+
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]).toMatchObject({
+      type: 'mention',
+      title: '缅因猫（sol） @ 了你',
+      contextLabel: 'A5 指挥线',
+      message: '@co-creator A5 指挥线需要你拍板',
+      duration: 0,
+      pinned: true,
+      action: {
+        label: '跳到消息',
+        threadId: 'thread-bg',
+        messageId: 'resp-mention-1',
+      },
+    });
+    expect(toasts()[0].threadId).toBeUndefined();
+  });
+
+  it('leaves non-mention background completions unchanged (no desktop notification, no red dot, 5s success toast)', () => {
+    const message = response('completed', { id: 'resp-normal-1', content: '普通回复完成' });
+
+    observe(message, { commit: 'applied' });
+
+    expect(shown).toHaveLength(0);
+    expect(useChatStore.getState().getThreadState('thread-bg').hasUserMention).toBe(false);
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]).toMatchObject({
+      type: 'success',
+      title: 'opus 完成',
+      message: '普通回复完成',
+      threadId: 'thread-bg',
+      duration: 5000,
+    });
+  });
+
+  it('alerts only once across processing, unmarked, duplicate applied, and replayed snapshots of one reply', () => {
+    const processing = response('processing', {
+      id: 'resp-multi-1',
+      content: '@co-creator 草稿中…',
+      mentionsUser: true,
+    });
+    const completed = response('completed', {
+      id: 'resp-multi-1',
+      content: '@co-creator 终稿请看',
+      mentionsUser: true,
+    });
+
+    observe(processing, { commit: 'applied' });
+    expect(shown).toHaveLength(0);
+    expect(useChatStore.getState().getThreadState('thread-bg').hasUserMention).toBe(false);
+    expect(toasts()).toHaveLength(0);
+
+    observe(completed);
+    expect(shown).toHaveLength(0);
+    expect(toasts()).toHaveLength(0);
+
+    observe(completed, { commit: 'applied' });
+    observe(completed, { commit: 'applied' });
+    observe(completed, { commit: 'replayed' });
+
+    expect(shown).toHaveLength(1);
+    expect(toasts()).toHaveLength(1);
+    expect(useChatStore.getState().getThreadState('thread-bg').hasUserMention).toBe(true);
+  });
+
+  it('suppresses desktop notification, red dot, and mention toast for whisper replies', () => {
+    const whisper = response('completed', {
+      id: 'resp-whisper-1',
+      content: '@co-creator 悄悄话',
+      mentionsUser: true,
+      visibility: 'whisper',
+    });
+
+    observe(whisper, { commit: 'applied' });
+
+    expect(shown).toHaveLength(0);
+    expect(useChatStore.getState().getThreadState('thread-bg').hasUserMention).toBe(false);
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]).toMatchObject({
+      type: 'success',
+      title: 'opus 完成',
+      threadId: 'thread-bg',
+      duration: 5000,
+    });
+  });
+
+  it('does not notify or mark red dot for a replayed terminal mention', () => {
+    const replayed = response('completed', {
+      id: 'resp-replay-1',
+      content: '@co-creator 旧消息补发',
+      mentionsUser: true,
+    });
+
+    observe(replayed, { commit: 'replayed' });
+
+    expect(shown).toHaveLength(0);
+    expect(useChatStore.getState().getThreadState('thread-bg').hasUserMention).toBe(false);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('notifies desktop for an open-thread mention only while the page is unfocused, without background toast or red dot', () => {
+    const focusSpy = vi.spyOn(document, 'hasFocus');
+    focusSpy.mockReturnValue(true);
+
+    observe(
+      response('completed', { id: 'resp-open-focused', content: '@co-creator 当前页已聚焦', mentionsUser: true }),
+      {
+        commit: 'applied',
+        threadId: 'thread-open',
+      },
+    );
+    expect(shown).toHaveLength(0);
+    expect(toasts()).toHaveLength(0);
+
+    focusSpy.mockReturnValue(false);
+    observe(
+      response('completed', { id: 'resp-open-blurred', content: '@co-creator 当前页在后台', mentionsUser: true }),
+      {
+        commit: 'applied',
+        threadId: 'thread-open',
+      },
+    );
+    expect(shown).toEqual([{ title: 'opus @ 了你', tag: 'cocreator-mention-resp-open-blurred' }]);
+    expect(toasts()).toHaveLength(0);
+    expect(useChatStore.getState().getThreadState('thread-open').hasUserMention).toBe(false);
+  });
+
+  it('keeps the pinned mention toast even when >10 transient completion toasts arrive afterward', () => {
+    observe(
+      response('completed', {
+        id: 'resp-mention-pinned',
+        content: '@co-creator 重要提醒',
+        mentionsUser: true,
+      }),
+      { commit: 'applied' },
+    );
+
+    for (let index = 0; index < 12; index += 1) {
+      observe(response('completed', { id: `resp-transient-${index}`, content: `完成 ${index}` }), {
+        commit: 'applied',
+      });
+    }
+
+    expect(
+      toasts().some((toast) => toast.type === 'mention' && toast.action?.messageId === 'resp-mention-pinned'),
+    ).toBe(true);
   });
 });

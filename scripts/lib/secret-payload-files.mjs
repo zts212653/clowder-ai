@@ -27,8 +27,11 @@ export function scanSecretPayload(content) {
   return [];
 }
 
-/** Read an already opened regular file once; the executor only receives this copy. */
-export function readSecretPayload(path, cwd, credentialSources, input) {
+/**
+ * Read an already opened regular file once, bounded and checked for change. The content is not inspected here:
+ * a caller that must inspect it differently owns that step and the copy it hands on.
+ */
+export function readBoundedPayload(path, cwd, credentialSources) {
   if (isCredentialSource(path, cwd, credentialSources)) throw new Error('credential_source_blocked_before_read');
   let fd;
   try {
@@ -47,12 +50,17 @@ export function readSecretPayload(path, cwd, credentialSources, input) {
     ) {
       throw new Error('secret_payload_changed');
     }
-    const content = bytes.subarray(0, length);
-    assertSecretFree(content, input);
-    return content;
+    return bytes.subarray(0, length);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/** Read an already opened regular file once; the executor only receives this copy. */
+export function readSecretPayload(path, cwd, credentialSources, input) {
+  const content = readBoundedPayload(path, cwd, credentialSources);
+  assertSecretFree(content, input);
+  return content;
 }
 
 export function createPayloadSnapshot() {

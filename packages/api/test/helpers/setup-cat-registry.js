@@ -40,6 +40,11 @@ process.on('exit', () => {
 });
 process.env.CAT_TEMPLATE_PATH = templatePath;
 
+// A test process never inherits the operator session's MCP credentials. The callback tools read the credential file
+// before the invocation id and token a test sets for itself, so a cat's shell (which has one) answered every such
+// test with 401 unknown_invocation, while a clean shell passed.
+for (const key of ['CAT_CAFE_CREDENTIAL_FILE', 'CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE']) delete process.env[key];
+
 async function registerAllCats() {
   const { loadResolvedCatConfig, toAllCatConfigs } = await import('../../dist/config/cat-config-loader.js');
   // The isolated template has no catalog overlay; preserve template provenance too.

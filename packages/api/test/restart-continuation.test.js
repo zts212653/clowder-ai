@@ -95,6 +95,8 @@ describe('F048 Phase C restart continuation', () => {
     assert.equal(continuationMessages(home.messages, 'thread-a').length, 1);
     assert.equal(visible.content, RESTART_CONTINUATION_CONTENT);
     assert.deepEqual(visible.from, { kind: 'system', service: RESTART_CONTINUATION_CONNECTOR });
+    assert.equal(visible.source.label, '重启接续');
+    assert.equal(visible.source.icon, 'refresh-cw');
     assert.equal(visible.source.meta.interruptedInvocationId, 'opus-latest');
     for (const thread of ['thread-c', 'thread-d']) assert.equal(continuationMessages(home.messages, thread).length, 0);
 

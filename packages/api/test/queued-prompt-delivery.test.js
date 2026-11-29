@@ -14,6 +14,7 @@ import { DeliveryCursorStore } from '../dist/domains/cats/services/stores/ports/
 import { InvocationRecordStore } from '../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
+import { resolveFailedResponseReturn } from '../dist/routes/a2a-failure-callers.js';
 import { migrateRouterOpts } from './helpers/agent-registry-helpers.js';
 
 const noop = () => {};
@@ -117,12 +118,96 @@ for (const topology of ['serial', 'parallel'])
               messageDisposition: 'next_work',
             },
           );
-        const first = await admit(
-          FIRST,
-          topology === 'parallel' ? ['opus', 'codex'] : ['opus'],
-          'codex',
-          failureCarrier ? 'a2a_failure' : 'a2a',
-        );
+        // A failure wake is bound to the persisted failed response that carries it and to the caller input committed
+        // with it for each woken caller (invocation-trigger-source.ts); a published input cannot be relabelled into one.
+        // The producer never wakes the member that failed, so that member is not one of the callers it wakes.
+        const failedMember = 'kimi';
+        const admitFailureCarrier = async (content, targets) => {
+          // Every woken caller's own input, which was dispatched to the failed member.
+          const callerInputs = targets.map((catId, index) =>
+            messages.append({
+              userId: 'owner',
+              threadId: thread.id,
+              from: { kind: 'agent', catId },
+              content: `the ${catId} input the failed work was started from`,
+              mentions: [failedMember],
+              origin: 'stream',
+              timestamp: Date.now(),
+              lifecycle: { kind: 'input', orderKey: `0:caller-input-${index}` },
+            }),
+          );
+          const receipt = (input, index) => ({
+            triggerMessageId: input.id,
+            callerCatId: targets[index],
+            ownerAuthProvenance: 'strict',
+            parentInvocationId: 'failure-carrier',
+            isFailureReport: false,
+          });
+          const carrier = messages.append({
+            userId: 'owner',
+            threadId: thread.id,
+            from: { kind: 'agent', catId: failedMember },
+            content,
+            mentions: targets,
+            origin: 'stream',
+            timestamp: Date.now(),
+            lifecycle: {
+              kind: 'response',
+              orderKey: '1:failure-carrier',
+              invocationId: 'failure-carrier',
+              targetId: failedMember,
+              inputEntryIds: [],
+              inputMessageIds: callerInputs.map((input) => input.id),
+              status: 'failed',
+              startedAt: 1,
+              completedAt: 2,
+            },
+            extra: {
+              a2aFailureReturn: receipt(callerInputs[0], 0),
+              ...(callerInputs.length > 1
+                ? { coveredA2AFailureReturns: callerInputs.slice(1).map((input, index) => receipt(input, index + 1)) }
+                : {}),
+            },
+          });
+          for (const input of callerInputs)
+            for (const phase of ['dispatched', 'settled'])
+              assert.equal(
+                messages.advanceLifecycleInputDispatch(input.id, {
+                  orderKey: input.lifecycle.orderKey,
+                  targetId: failedMember,
+                  statusMessageId: carrier.id,
+                  phase,
+                  ...(phase === 'dispatched' ? { dispatchedAt: 2 } : {}),
+                }).kind,
+                'applied',
+              );
+          // What the queue is told is what the producer derives from the failed response, not a hand-written copy.
+          const produced = await resolveFailedResponseReturn(messages, carrier);
+          assert.deepEqual([...produced.targetCats].sort(), [...targets].sort());
+          const admission = await queue.enqueueExistingMessageDurable(messages, carrier.id, {
+            from: carrier.from,
+            kind: 'message_wake',
+            userId: 'owner',
+            threadId: thread.id,
+            content,
+            messageId: carrier.id,
+            sourceId: carrier.id,
+            sourceCategory: 'a2a_failure',
+            failureReturnSourceMessageIdsByCat: produced.localSourceMessageIdsByCat,
+            targetCats: produced.targetCats,
+            ownerAuthProvenance: 'strict',
+            intent: 'execute',
+            autoExecute: true,
+            messageDisposition: 'next_work',
+            a2aTriggerMessageId: carrier.id,
+            idempotencyKey: content,
+          });
+          return { ...admission, message: carrier };
+        };
+        const firstTargets = topology === 'parallel' ? ['opus', 'codex'] : ['opus'];
+        const first = failureCarrier
+          ? await admitFailureCarrier(FIRST, firstTargets)
+          : await admit(FIRST, firstTargets, 'codex', 'a2a');
         const hiddenBody = 'NOT_YET_ADMITTED_INPUT';
         const hidden =
           middle === 'conversation_input'

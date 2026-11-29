@@ -9,6 +9,15 @@ cited_by: []
 code_anchors:
   - scripts/worktree-new.mjs
   - scripts/worktree-finish.mjs
+  - scripts/lib/worktree-pr-remote.mjs
+  - scripts/lib/worktree-owner-cancellation.mjs
+  - scripts/worktree-owner-retirement-worker.mjs
+  - packages/shared/src/worktree-owner-retirement.ts
+  - packages/api/src/routes/callback-worktree-retirement-routes.ts
+  - packages/api/src/domains/worktree/owner-retirement-admission.ts
+  - packages/api/src/domains/worktree/owner-retirement-worker.ts
+  - packages/api/src/domains/worktree/owner-retirement-pr.ts
+  - packages/mcp-server/src/tools/worktree-retirement-tools.ts
   - scripts/worktree-retire-merged.mjs
   - scripts/lib/worktree-reaper-core.mjs
   - scripts/lib/worktree-inventory.mjs
@@ -25,6 +34,14 @@ doc_anchors:
   - feature-discussions/2026-10-23-worktree-leak-mechanism-gaps.md
   - docs/ops/daily-cycle-workspace.md
 static_scan_hints: [WorktreeNoticeService, worktreeInventory, finishWorktree, withCycleWorkspace]
+mcp_admission_status: accepted
+mcp_admission_ref: "file:docs/architecture/ownership/cells/worktree-storage.md"
+mcp_admission_claims:
+  - ref: "file:docs/architecture/ownership/cells/worktree-storage.md"
+    toolName: cat_cafe_retire_worktree
+    resourceFamily: worktree-storage
+    boundaryKind: resource-entry
+    decision: accepted
 ---
 
 # Worktree Storage Lifecycle
@@ -40,10 +57,43 @@ after the fact. The runner discards inherited metadata before supplying the curr
 
 The read-only inventory includes undeclared and nonstandard registered paths. GitHub PR evidence
 uses canonical gh, exact repository/PR and the complete commit list; unknown stays unknown.
+Explicit merged finish resolves the PR's repository to a configured GitHub remote and uses that
+remote's actual base tracking ref, rather than assuming `origin`. PR correction uses the same
+repository identity and rechecks it before committing private config. Every release probe rechecks
+the mapping; missing, mixed or ambiguous remote identities preserve the checkout. This does not
+expand the automatic sweep's repository or owner admission. Human-authorized asset custody can
+use the existing native operator fields: the historic registered owner stays intact, while
+`performedBy` and `authorizationRef` name the actual custodian and the specific human grant.
 Explicit owner finish and the authorized periodic merged-checkout consumer share the same protected/
 owner/dirty/process/durable-consumer/index/archive checks. Runtime paths stay excluded. Legacy
 ownership is never invented; automatic retirement requires valid origin, exact repository/PR/HEAD
 and no active named retention. Alpha, never-policy and locked trees stay protected.
+
+Explicit canceled-checkout retirement is a separate owner action, never a new automatic candidate.
+`cat_cafe_retire_worktree` uses the current invocation's actual cat/user/thread, the immutable birth
+source, exact HEAD, and either the locally bound closed/unmerged PR or a live human original scoped
+through the birth Task and associated PR. The original owner must read and interpret the decision and
+explicitly confirm that this version is unused. The Host verifies provenance and reference scope; it
+does not classify natural-language stop intent. The owner command, rather than an inferred phrase, is
+the explicit cancellation decision. Cross-thread sources must belong to the same user; an OPEN PR is
+permitted only on the human-message path. Any merged/unknown associated PR is rejected.
+
+The Host paginates `commits/{HEAD}/pulls` itself and unions those candidates with local/birth bindings
+and the optional caller hint. Exact commit membership selects the relevant PRs before state checks:
+any such MERGED PR blocks cancellation; closed-PR retirement also requires no such OPEN PR. Historical
+PRs without the checkout HEAD are not merge evidence. An empty successful association result is
+different from failed or incomplete lookup. A human quote must identify the birth Task or one verified
+exact-HEAD PR in both same-thread and cross-thread calls; an invocation-only birth without either
+reference cannot borrow an unrelated user message.
+
+Hashing and native Git run in a private worker. Each native release guard asks the Host to revalidate
+the current invocation and evidence before continuing, including immediately before removal.
+There is no new storage, signing protocol, standalone CLI authority, Queue delivery, or automatic HTTP
+retry. Exact replays reuse the verified native receipt; failures preserve pending recovery materials.
+The existing ledger and archive bind `disposition=abandoned`, birth origin/source and cancellation
+kind/ref/reason. `--check` verifies them; merged notices ignore abandoned receipts. Branches, pinned
+reflog objects and original bytes survive; ordinary native merged release and every consumer/dirty/busy
+guard remain unchanged. A source change is not a deployed or physically removed result.
 
 The API's existing five-minute sweep verifies the recorded user against the original thread before
 invoking native finish. Its system actor is recorded as `worktree-lifecycle`, never the author.

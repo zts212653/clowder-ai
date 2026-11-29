@@ -558,7 +558,7 @@ commit body 补一行 `Why:` 说明决策理由。
 
 `@operator` / `@co-creator` 不是默认出口，是**硬条件出口**。默认三选一是"接（自决去做）/ 退（退回原 caller）/ 升（@ operator）"——**"升"只在以下任一硬条件下合法**：
 
-1. **不可逆操作前**：删数据 / force push / 合第三方 PR / close feat / 改 production data boundary
+1. **不可逆操作前**：删数据 / force push（原授权内自有 PR 的等价 rebase `--force-with-lease` 除外，见 LL-090） / 合第三方 PR / close feat / 改 production data boundary
 2. **愿景级决策**：改 VISION / 砍整块 feat / 开新 family / 重定 Phase
 3. **跨猫僵局**：2+ 猫已直接冲突、push back 两轮无共识
 

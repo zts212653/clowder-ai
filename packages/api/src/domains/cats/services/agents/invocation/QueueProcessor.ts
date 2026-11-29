@@ -96,12 +96,14 @@ import {
 } from '../../types.js';
 import { extractImagePaths } from '../providers/image-paths.js';
 import { appendContextAttachmentsToPrompt } from '../routing/context-attachment-prompt.js';
+import { OWNER_ASK_CHECK_CONNECTOR } from '../routing/owner-ask-correction.js';
 import { userFacingSystemInfoNoticeContent } from '../routing/persist-system-info-warnings.js';
 import {
   type PersistedPromptMessage,
   type PersistenceContext,
   type RouteExecutionOptions,
   type RouteOptions,
+  sanitizeInjectedContent,
 } from '../routing/route-helpers.js';
 import {
   accumulateTextAggregate,
@@ -119,6 +121,7 @@ import {
   extractContinuityCapsuleFromAgentMessage,
   formatContinuationPrompt,
   isCollaborationContinuityCapsuleV1,
+  shouldRetainContinuation,
 } from './CollaborationContinuityCapsule.js';
 import { type EnsureTerminalDeps, ensureTerminalStatus, RouteChainCompletionTracker } from './ensureTerminalStatus.js';
 import type { StaleProcessingOwnerLease } from './InvocationOwnerLeaseCandidates.js';
@@ -140,6 +143,7 @@ import {
   type ExecutionAdmissionGuard,
   type ExecutionOwnerMatch,
 } from './InvocationTracker.js';
+import { bindQueueInvocationSourceForCat } from './invocation-trigger-source.js';
 import { projectLifecycleAppendAction } from './lifecycle-append-projection.js';
 import { emitLifecycleMessageUpdated, emitStoredMessageUpdated } from './lifecycle-message-update.js';
 import {
@@ -266,6 +270,12 @@ interface TrackerLike {
   classifyExecutionId?(threadId: string, catId: string, executionId: string): ExecutionOwnerMatch;
   /** F254: exact per-cat cancel tombstone for durable terminal witness derivation. */
   getSlotState?(threadId: string, catId: string): 'active' | 'canceled' | 'absent';
+  getCanceledSlotIdentity?(threadId: string, catId: string): { executionId: string; userId: string } | undefined;
+  hasPendingTeardown?(threadId: string, catId: string): boolean;
+  hasUnsettledActiveRun?(
+    threadId: string,
+    expected: { targetId: string; invocationId: string; responseMessageId?: string },
+  ): boolean;
   /** F-parallel-cancel: aggregate final status — whole-invocation abort vs per-cat cancel. */
   resolveFinalStatus?(
     threadId: string,
@@ -339,7 +349,14 @@ interface DrainRequestOptions {
   continuationAdmission?: AutomaticAdmission;
 }
 
-type ProcessingSlotReservation = PrestartRetirementReservation & { automaticAdmission?: AutomaticAdmission };
+// One sweep interval gives local dispatch preparation time to publish its durable child.
+// The 30-second prestart reservation timeout still governs claims without a tracker.
+const QUEUE_DISPATCH_PREPARATION_TIMEOUT_MS = 5 * 60_000;
+
+type ProcessingSlotReservation = PrestartRetirementReservation & {
+  automaticAdmission?: AutomaticAdmission;
+  dispatchPreparation?: { expiresAt: number; pendingTargets: Set<string> };
+};
 
 export type PrestartRetirementOutcome = 'retired' | 'state_changed' | 'terminalization_failed';
 
@@ -1016,23 +1033,31 @@ export class QueueProcessor {
         );
       return { outcome: 'rejected', reason: awaitingDispatcher ? 'active_run_pending' : 'append_unavailable' };
     }
-    // Public ordinary A2A already has an exact full-read handoff. Do not also
-    // enqueue a Native supplemental turn whose separate completion would own
-    // the same input. Unread work stays queued until that parent finishes.
+    // Public ordinary A2A already has an exact full-read handoff. A carrier whose
+    // accepted input waits behind the running turn must not also take it: that
+    // parent can read and act on the message, then a separate supplemental turn
+    // would own the same input. There, unread work stays queued until the parent
+    // finishes. A carrier that can hand input to the turn already open receives the
+    // original message, bound to that turn only: it may never be held for a later one.
     const expectedRuns = [];
+    let currentTurnOnly = false;
     for (const run of projection.action.expectedRuns) {
       const dispatcher = invocationTracker.getAgentClientActiveRunDispatcher?.(input.threadId, run.targetId);
-      const fullReadCandidates =
+      const fullReadCandidate =
         dispatcher?.capabilities.inputCompletionReceipt && entry.kind === 'message_wake' && entry.payload.messageId
-          ? await queue.projectedWakeCandidates(
-              input.threadId,
-              input.userId,
-              run.targetId,
-              [entry.payload.messageId],
-              this.deps.messageStore,
-            )
-          : [];
-      if (!fullReadCandidates.some((candidate) => candidate.entryId === entry.id)) expectedRuns.push(run);
+          ? (
+              await queue.projectedWakeCandidates(
+                input.threadId,
+                input.userId,
+                run.targetId,
+                [entry.payload.messageId],
+                this.deps.messageStore,
+              )
+            ).some((candidate) => candidate.entryId === entry.id)
+          : false;
+      if (fullReadCandidate && !dispatcher?.capabilities.currentTurnInput) continue;
+      currentTurnOnly ||= fullReadCandidate;
+      expectedRuns.push(run);
     }
     if (!expectedRuns.length) return { outcome: 'rejected', reason: 'active_run_pending' };
     return this.appendExactEntry(
@@ -1042,6 +1067,7 @@ export class QueueProcessor {
         entryId: input.entryId,
         expectedQueueRevision: projection.action.expectedQueueRevision,
         expectedRuns,
+        ...(currentTurnOnly ? { currentTurnOnly } : {}),
       },
       onHandoff,
     );
@@ -1090,6 +1116,8 @@ export class QueueProcessor {
       entryId: string;
       expectedQueueRevision: string;
       expectedRuns: readonly { targetId: string; invocationId: string; responseMessageId: string }[];
+      /** The receiver can also read this input in full; only its open turn may take it. */
+      currentTurnOnly?: boolean;
     },
     onHandoff?: () => void,
   ): Promise<AppendExactEntryResult> {
@@ -1221,10 +1249,36 @@ export class QueueProcessor {
       // attachments): a quote-only comment keeps its words in contentBlocks and
       // leaves Queue text empty. A body that is still empty reaches no carrier;
       // its source goes back to the Queue for a fresh turn to project.
-      const appendBody = appendContextAttachmentsToPrompt(
-        claimed.payload.content,
-        sourceMessagesBeforeAdmission.flatMap((message) => message.contentBlocks ?? []),
-      );
+      // A bundle's Queue text is only its summary label. The running turn gets the
+      // projection a fresh turn would see; an unresolvable bundle goes back to the
+      // Queue, whose fresh turn reports it instead of handing over a bare label.
+      const bundleBodies: string[] = [];
+      for (const source of sourceMessagesBeforeAdmission) {
+        if (!source.extra?.messageBundle) continue;
+        const bundle = this.deps.threadStore?.get
+          ? await resolveMessageBundlePrompt({
+              bundleMessageId: source.id,
+              forwarderUserId: source.userId,
+              carrier: source.extra.messageBundle,
+              messageStore,
+              threadStore: { get: (threadId) => this.deps.threadStore!.get!(threadId) },
+            })
+          : undefined;
+        if (bundle?.status !== 'ready') {
+          await queue.restoreClaimedEntries(input.threadId, [input.entryId]);
+          return { outcome: 'rejected', reason: 'append_unavailable' };
+        }
+        bundleBodies.push(sanitizeInjectedContent(bundle.content));
+      }
+      const appendBody = [
+        appendContextAttachmentsToPrompt(
+          claimed.payload.content,
+          sourceMessagesBeforeAdmission.flatMap((message) => message.contentBlocks ?? []),
+        ),
+        ...bundleBodies,
+      ]
+        .filter(Boolean)
+        .join('\n');
       if (!appendBody.trim() && imagePaths.length === 0) {
         await queue.restoreClaimedEntries(input.threadId, [input.entryId]);
         return { outcome: 'rejected', reason: 'append_unavailable' };
@@ -1343,10 +1397,19 @@ export class QueueProcessor {
                 ...(imagePaths.length > 0 ? { imagePaths } : {}),
                 messageIds: inputMessageIds,
                 deliveryId: appendDeliveryId(inputMessageIds[0]!, run.targetId, run.invocationId),
+                ...(input.currentTurnOnly ? { currentTurnOnly: true } : {}),
                 ...(dispatchers[index]!.capabilities.inputCompletionReceipt
                   ? {
-                      onInputCompleted: async (completed: boolean) => {
-                        if (completed)
+                      onInputCompleted: async (outcome: boolean | 'not_accepted') => {
+                        // The carrier never handed this input over, but the receiver read it in
+                        // full meanwhile. Its effects are unknown: neither complete nor replayable.
+                        const completed =
+                          outcome === 'not_accepted' &&
+                          input.currentTurnOnly &&
+                          (await this.wasReadByRun(inputMessageIds, run))
+                            ? false
+                            : outcome;
+                        if (completed === true)
                           await this.confirmLifecycleAppendAcceptance({
                             threadId: input.threadId,
                             userId: input.userId,
@@ -1357,11 +1420,12 @@ export class QueueProcessor {
                           await this.compensateLifecycleAppendTargets({
                             entry: claimed,
                             inputMessageIds,
+                            canResume,
                             failures: [
                               {
                                 ...run,
-                                reason: 'provider_rejected',
-                                acceptance: 'incomplete',
+                                reason: completed === 'not_accepted' ? 'active_run_closed' : 'provider_rejected',
+                                acceptance: completed === 'not_accepted' ? 'not_accepted' : 'incomplete',
                                 at: Math.max(Date.now(), seenAt + 1),
                               },
                             ],
@@ -1371,7 +1435,7 @@ export class QueueProcessor {
                           input.userId,
                           input.threadId,
                           queue.list(input.threadId, input.userId),
-                          completed ? 'append_completed' : 'append_incomplete',
+                          completed === true ? 'append_completed' : 'append_incomplete',
                         );
                       },
                     }
@@ -1638,6 +1702,21 @@ export class QueueProcessor {
   }
 
   /** Full MCP exposure proves reading by this child, never completion of an already-written native turn. */
+  /** Durable read evidence of every input for this exact receiving response. */
+  private async wasReadByRun(
+    messageIds: readonly string[],
+    run: { targetId: string; responseMessageId: string },
+  ): Promise<boolean> {
+    for (const messageId of messageIds) {
+      const source = await this.deps.messageStore.getById(messageId);
+      const ref = source?.lifecycle?.dispatchRefs?.find(
+        (item) => item.targetId === run.targetId && item.statusMessageId === run.responseMessageId,
+      );
+      if (ref?.inputRead?.status !== 'read') return false;
+    }
+    return messageIds.length > 0;
+  }
+
   async observeExposedAppendedInputs(input: {
     threadId: string;
     userId: string;
@@ -2491,6 +2570,33 @@ export class QueueProcessor {
       });
     }
     return result;
+  }
+
+  /** An exact, still-tracked Queue attempt may be preparing before its child exists. */
+  hasLiveDispatchPreparation(
+    threadId: string,
+    userId: string,
+    executionId: string,
+    targetCats: Iterable<string>,
+    now: number,
+  ): boolean {
+    for (const catId of targetCats) {
+      const reservation = this.processingSlots.get(QueueProcessor.slotKey(threadId, catId));
+      const preparation = reservation?.dispatchPreparation;
+      if (
+        reservation?.invocationId !== executionId ||
+        reservation.userId !== userId ||
+        !preparation ||
+        now >= preparation.expiresAt
+      )
+        continue;
+      for (const pendingCat of preparation.pendingTargets) {
+        if (this.deps.invocationTracker.classifyExecutionId?.(threadId, pendingCat, executionId) === 'matching') {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Expose queued-state for route fairness decisions in non-queue entry paths (retry/connector). */
@@ -3709,7 +3815,7 @@ export class QueueProcessor {
           failure.targetId === input.targetId &&
           failure.invocationId === input.invocationId &&
           failure.responseMessageId === input.responseMessageId &&
-          failure.acceptance === 'incomplete',
+          (failure.acceptance === 'incomplete' || failure.acceptance === 'not_accepted'),
       ) === true;
     for (const messageId of input.messageIds) {
       const source = await this.deps.messageStore.getById(messageId);
@@ -3827,7 +3933,9 @@ export class QueueProcessor {
         if (!known && !['pending', 'written'].includes(ref.appendAcceptance ?? '')) continue;
         const receivedNative =
           nativeCompletion && (ref.appendAcceptance === 'written' || ref.inputRead?.status === 'read');
-        if (nativeCompletion && this.isExactActiveRun(threadId, run) && (!known || receivedNative)) continue;
+        const unsettledNativeRun =
+          this.isExactActiveRun(threadId, run) || (invocationTracker.hasUnsettledActiveRun?.(threadId, run) ?? false);
+        if (nativeCompletion && unsettledNativeRun && (!known || receivedNative)) continue;
         if (known && known.acceptance !== 'unknown') continue;
         if (known?.checkedAt !== undefined && !force && !receivedNative) continue;
         const failure: LifecycleAppendFailure =
@@ -4054,7 +4162,7 @@ export class QueueProcessor {
     const attemptedQueueEntryIds = [entry.id, ...claimedBatchMembers.map((candidate) => candidate.id)];
     const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
     const taskSource = taskSourceId ? await this.deps.messageStore.getById(taskSourceId) : null;
-    if (taskSource?.extra?.taskHandoff || taskSource?.extra?.taskHandoffInvalid) {
+    if (taskSource && isTaskHandoffSource(taskSource)) {
       let admission;
       try {
         admission = await this.deps.ordinaryTaskHandoffs?.apply(taskSource.id);
@@ -4070,7 +4178,8 @@ export class QueueProcessor {
       if (admission.kind === 'refused') {
         await this.deps.queue.restoreClaimedEntries(entry.threadId, attemptedQueueEntryIds);
         await this.deps.queue.terminalizeEntryDurable(entry.threadId, queueEntryOwnerId(entry), entry.id);
-        await this.cancelMessageIds([taskSource.id], this.deps.log, 'task_assignment_rejected');
+        if (!taskSource.extra?.taskReviewReturn)
+          await this.cancelMessageIds([taskSource.id], this.deps.log, 'task_assignment_rejected');
         return false;
       }
     }
@@ -5194,6 +5303,7 @@ export class QueueProcessor {
       (registration) => !registration.targetCatId || targetCats.includes(registration.targetCatId),
     );
     const hookResponseTextByTarget = new Map<string, string>();
+    const persistenceContext: PersistenceContext = { failed: false, errors: [] };
     const cursorBoundaries = new Map<string, string>();
     const continuationCapsules = new Map<string, CollaborationContinuityCapsuleV1>();
     // Cloud Codex P2: track consumed continuation so we can re-store on failure/cancel.
@@ -5804,6 +5914,10 @@ export class QueueProcessor {
       }
       if (processingReservation) {
         processingReservation.trackerStarted = true;
+        processingReservation.dispatchPreparation = {
+          expiresAt: Date.now() + QUEUE_DISPATCH_PREPARATION_TIMEOUT_MS,
+          pendingTargets: new Set(targetCats),
+        };
         delete processingReservation.automaticAdmission;
       }
       for (const catId of targetCats) {
@@ -5958,7 +6072,6 @@ export class QueueProcessor {
       }
 
       // 7. Route execution
-      const persistenceContext: PersistenceContext = { failed: false, errors: [] };
       const collectedTextParts: string[] = [];
       // #845 fix: per-cat token usage from done events (same pattern as messages.ts).
       // Without this, queued/connector invocations succeed without writing usageByCat, leaving 159+ orphans
@@ -6191,6 +6304,17 @@ export class QueueProcessor {
         return executionResult(preRouteStatus);
       }
 
+      const invocationTriggerSources = Object.fromEntries(
+        await Promise.all(
+          targetCats.map(async (catId) => {
+            const sourceEntry = admissionEntries.find(
+              (candidate) => candidate.claimedTargetIds?.includes(catId) || candidate.targets.includes(catId),
+            );
+            if (!sourceEntry) throw new Error(`Claimed invocation source missing for ${catId}`);
+            return [catId, await bindQueueInvocationSourceForCat(sourceEntry, catId, messageStore)] as const;
+          }),
+        ),
+      );
       routePreparationStartedAt = performance.now();
       for await (const msg of router.routeExecution(
         userId,
@@ -6293,7 +6417,14 @@ export class QueueProcessor {
               },
               input,
             ),
+          invocationTriggerSources,
           ...(entry.sourceCategory === 'a2a_failure' ? { a2aFailureReport: true } : {}),
+          ...(admissionEntries.length > 0 &&
+          admissionEntries.every(
+            (candidate) => candidate.from.kind === 'system' && candidate.from.service === OWNER_ASK_CHECK_CONNECTOR,
+          )
+            ? { ownerAskCorrectionTurn: true }
+            : {}),
           hasPendingForCat: (tid: string, uid: string, catId: string) =>
             queue.hasPendingForCat(tid, catId, { excludeEntryId: entry.id, userId: uid }),
           cursorBoundaries,
@@ -6367,6 +6498,35 @@ export class QueueProcessor {
           onLifecycleInvocationStarted: async (
             input: Parameters<NonNullable<RouteOptions['onLifecycleInvocationStarted']>>[0],
           ) => {
+            const preparation = processingReservation?.dispatchPreparation;
+            if (processingReservation && preparation?.pendingTargets.has(input.catId)) {
+              // A stopped target in this exact attempt still needs to settle its
+              // Queue claim through the existing interrupted response path.
+              const canceled = invocationTracker.getCanceledSlotIdentity?.(threadId, input.catId);
+              const settlingCancellation =
+                canceled?.executionId === input.parentInvocationId && canceled.userId === userId;
+              const trackerOwner = invocationTracker.classifyExecutionId?.(
+                threadId,
+                input.catId,
+                input.parentInvocationId,
+              );
+              // With the child already persisted, fence a lost/expired
+              // preparation before publishing a response or consuming a claim.
+              if (
+                !this.ownsProcessingSlotInvocation(
+                  QueueProcessor.slotKey(threadId, primaryCat),
+                  processingReservation,
+                  input.parentInvocationId,
+                ) ||
+                (trackerOwner !== undefined && trackerOwner !== 'matching' && !settlingCancellation)
+              ) {
+                throw new Error('Queue dispatch preparation lost its exact owner');
+              }
+              if (!settlingCancellation && Date.now() >= preparation.expiresAt) {
+                throw new Error('preflight_timeout: queue dispatch preparation');
+              }
+              preparation.pendingTargets.delete(input.catId);
+            }
             const responseAdmissionStartedAt = performance.now();
             let interruptLifecycleResponse: ((reason: string) => Promise<void>) | undefined;
             let lifecycleResponseInterrupted = false;
@@ -7507,46 +7667,6 @@ export class QueueProcessor {
             );
           }
         }
-        const producedCapsules = [...continuationCapsules.values()];
-        for (const continuationCapsule of producedCapsules) {
-          if (finalStatus === 'canceled_by_user') {
-            log.info(
-              { threadId, catId: continuationCapsule.catId },
-              '[QueueProcessor] F224: user-canceled invocation — storing continuation without auto-enqueue',
-            );
-            continue;
-          }
-          if (!(await this.shouldEnqueueContinuation(continuationCapsule, userId, finalStatus))) {
-            log.info(
-              { threadId, catId: continuationCapsule.catId },
-              '[QueueProcessor] #836: reborn session — skipping continuation enqueue',
-            );
-            continue;
-          }
-          await this.enqueueContinuation({
-            threadId,
-            userId,
-            ownerAuthProvenance: entry.execution.ownerAuthProvenance,
-            ...(entry.execution.readOnlyToolPolicy ? { toolExecutionPolicy: entry.execution.readOnlyToolPolicy } : {}),
-            catId: continuationCapsule.catId,
-            capsule: continuationCapsule,
-          });
-        }
-        if (this.sessionContinuationCoordinator) {
-          try {
-            await this.sessionContinuationCoordinator.commitInvocationOutcome({
-              finalStatus,
-              threadId,
-              catId: primaryCat,
-              userId,
-              consumedContinuation,
-              producedCapsules,
-            });
-          } catch (err) {
-            log.warn({ threadId, targetCats, err }, '[QueueProcessor] F224: commitInvocationOutcome failed');
-          }
-        }
-        await emitQueueUpdated(socketManager, userId, threadId, queue.list(threadId, userId), 'completed');
         let completionHookStatus = finalStatus;
         let completionHookResponse = responseText;
         if (entry.execution.actionSuccessorFence && !actionFencePreflightRejected && !replayClaimLost) {
@@ -7574,6 +7694,59 @@ export class QueueProcessor {
           completionHookStatus = 'canceled';
           completionHookResponse = '';
         }
+        // A rejected action cannot publish a new continuation or settle prior,
+        // independent work. Finalize the action first: rejection can happen in
+        // the outcome CAS after all provider done frames have already arrived.
+        const outputRejected = actionFencePreflightRejected || persistenceContext.actionOutputCommitRejected === true;
+        const producedCapsules = outputRejected ? [] : [...continuationCapsules.values()];
+        // Provider done is insufficient when this cat's response failed to save.
+        // Keep a committed peer's success even when that failure fails the batch.
+        const persistenceFailedCatIds = new Set(persistenceContext.errors.map(({ catId }) => catId));
+        const successfulCatIds = new Set(
+          outputRejected
+            ? []
+            : terminalDispositions.getSuccessfulCatIds().filter((catId) => !persistenceFailedCatIds.has(catId)),
+        );
+        for (const continuationCapsule of producedCapsules) {
+          if (finalStatus === 'canceled_by_user') {
+            log.info(
+              { threadId, catId: continuationCapsule.catId },
+              '[QueueProcessor] F224: user-canceled invocation — storing continuation without auto-enqueue',
+            );
+            continue;
+          }
+          if (!(await this.shouldEnqueueContinuation(continuationCapsule, userId, successfulCatIds))) {
+            log.info(
+              { threadId, catId: continuationCapsule.catId },
+              '[QueueProcessor] completed continuation or reborn session — skipping continuation enqueue',
+            );
+            continue;
+          }
+          await this.enqueueContinuation({
+            threadId,
+            userId,
+            ownerAuthProvenance: entry.execution.ownerAuthProvenance,
+            ...(entry.execution.readOnlyToolPolicy ? { toolExecutionPolicy: entry.execution.readOnlyToolPolicy } : {}),
+            catId: continuationCapsule.catId,
+            capsule: continuationCapsule,
+          });
+        }
+        if (this.sessionContinuationCoordinator) {
+          try {
+            await this.sessionContinuationCoordinator.commitInvocationOutcome({
+              finalStatus,
+              threadId,
+              catId: primaryCat,
+              userId,
+              consumedContinuation,
+              producedCapsules,
+              successfulCatIds,
+            });
+          } catch (err) {
+            log.warn({ threadId, targetCats, err }, '[QueueProcessor] F224: commitInvocationOutcome failed');
+          }
+        }
+        await emitQueueUpdated(socketManager, userId, threadId, queue.list(threadId, userId), 'completed');
         // F122B B6: Fire completion hook (one-shot) and clean up
         const registeredCompleteHooks = this.entryCompleteHooks.get(entry.id) ?? [];
         const completeHooks = registeredCompleteHooks.filter(
@@ -7630,16 +7803,15 @@ export class QueueProcessor {
   private async shouldEnqueueContinuation(
     capsule: CollaborationContinuityCapsuleV1,
     userId: string,
-    finalStatus: InvocationFinalStatus,
+    successfulCatIds: ReadonlySet<string>,
   ): Promise<boolean> {
     // A handled dispatch continues inside the same Agent Client session. It is
     // terminal evidence for this Queue attempt, never admission for another
     // Queue row / InvocationRecord.
     if (capsule.continuationReason === 'dispatch_handled') return false;
-    // runtime_replacement describes how this attempt recovered its writer. Once
-    // that recovered attempt succeeds, replaying the capsule creates a second,
-    // source-less invocation and can publish a duplicate terminal bubble.
-    if (capsule.continuationReason === 'runtime_replacement' && finalStatus === 'succeeded') return false;
+    // Retirement must agree with pending-state persistence, using this cat's
+    // terminal witness rather than the aggregate outcome of its peers.
+    if (!shouldRetainContinuation(capsule, successfulCatIds.has(capsule.catId))) return false;
     if (!this.sessionContinuationCoordinator?.resolveSessionStrategy) return true;
     try {
       return (

@@ -7,7 +7,7 @@ import type { RoutingMessageOutputProjection } from './message-output-projection
 import { extractRichFromText } from './rich-block-extract.js';
 import { sanitizeInjectedContent } from './route-helpers.js';
 
-/** One visible body, with an authored-only view for executable text grammars. */
+/** Only authored text forms the visible body and executable prose; narration is separate. */
 export function prepareResponseText(
   text: string,
   projection: Pick<RoutingMessageOutputProjection, 'projectAuthoredText'> | undefined,

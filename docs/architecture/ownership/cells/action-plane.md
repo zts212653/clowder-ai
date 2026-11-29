@@ -13,9 +13,9 @@ code_anchors:
   - packages/api/src/infrastructure/scheduler/templates/alpha-managed-control.ts
   - packages/api/src/domains/managed-job/managed-job-ledger.ts
   - packages/api/src/domains/managed-job/durable-managed-gate-supervisor.ts
-  - packages/api/src/infrastructure/managed-runner-command-worker.ts
+  - packages/api/src/infrastructure/managed-runner/managed-runner-command-worker.ts
   - packages/api/src/domains/ball-custody/durable-managed-gate-child-contract.ts
-  - packages/api/src/infrastructure/managed-runner-environment.ts
+  - packages/api/src/infrastructure/managed-runner/managed-runner-environment.ts
   - packages/api/src/domains/ball-custody/ManagedCommandWakeRecoverySweep.ts
   - packages/api/src/routes/callback-wecom-action-routes.ts
   - packages/api/src/routes/callback-lark-action-routes.ts

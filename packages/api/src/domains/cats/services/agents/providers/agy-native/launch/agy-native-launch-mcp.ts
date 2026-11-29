@@ -33,7 +33,7 @@ export async function materializeAgyLaunchMcp(
     return undefined;
   }
   const ordinary = input.options?.toolExecutionPolicy?.mode !== 'read_only';
-  const credential = ordinary && callbackEnv ? prepareAgyNativeCredentialFile(home, callbackEnv) : undefined;
+  const credential = ordinary && callbackEnv ? await prepareAgyNativeCredentialFile(home, callbackEnv) : undefined;
   try {
     const watcherPolicy =
       input.options?.toolExecutionPolicy?.mode === 'watcher_panel' ? input.options.toolExecutionPolicy : undefined;
@@ -58,8 +58,12 @@ export async function materializeAgyLaunchMcp(
       : undefined;
     const resolvedServers =
       watcherPlan && credential
-        ? materializeProviderMcpConfig(watcherPlan, { callbackEnv: watcherEnv, credentialFile: credential.path })
-            .servers
+        ? (
+            await materializeProviderMcpConfig(watcherPlan, {
+              callbackEnv: watcherEnv,
+              credentialFile: credential.path,
+            })
+          ).servers
         : ordinary && credential
           ? await resolveProviderMcpConfig({
               callbackEnv: { ...callbackEnv, CAT_CAFE_CAT_ID: input.catId },

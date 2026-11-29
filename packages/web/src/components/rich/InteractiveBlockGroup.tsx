@@ -104,7 +104,7 @@ export function InteractiveBlockGroup({
 
     // Build and send combined message
     const text = buildGroupMessage(blocks, selections, customTexts);
-    if (!(await dispatchInteractiveSend(text, sendContext))) {
+    if (!(await dispatchInteractiveSend(text, sendContext, messageId))) {
       setSubmitted(false);
       return;
     }

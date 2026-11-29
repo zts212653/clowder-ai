@@ -15,6 +15,8 @@ export async function settleWatcherPanelDelivery(
   aborted: boolean,
   now: number,
 ): Promise<NonNullable<WatcherPanelRound['delivery']>> {
+  if (round.shadowCaseId || (await deps.shadow?.silences(round.userId, round.threadId)))
+    return { skipped: 'shadow_held' };
   if (aborted) return { skipped: 'control_changed' };
   if (!round.members.some((member) => member.status === 'spoke')) return { skipped: 'nobody_spoke' };
   if (round.quiet) return { skipped: 'quiet' };

@@ -17,7 +17,14 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { debuglog, isDeepStrictEqual } from 'node:util';
 import { macProcessEnvironmentCommand } from '#process-environment-snapshot';
 import { persistCliExecutionStopEvidence } from './cli-execution-stop-evidence.js';
-import { CLI_PROCESS_OWNER_ENV } from './cli-process-environment.js';
+import { CLI_PROCESS_OWNER_ENV, processTableEnvironment } from './cli-process-environment.js';
+import {
+  isCLocaleProcessStart,
+  legacyProcessStartOf,
+  legacyStartUnavailableFor,
+  withLegacyProcessStarts,
+  withLegacyProcessStartsSync,
+} from './cli-process-legacy-start.js';
 
 export { CLI_PROCESS_OWNER_ENV } from './cli-process-environment.js';
 export const CLI_EXECUTION_ID_ENV = 'CAT_CAFE_EXECUTION_ID';
@@ -36,6 +43,9 @@ export interface UnixProcessIdentity {
   pgid: number;
   startedAt: string;
 }
+
+/** Anything carrying a recorded process start; only `startedAt` decides identity. */
+export type ProcessStartIdentity = Pick<UnixProcessIdentity, 'startedAt'> & Partial<UnixProcessIdentity>;
 
 export interface UnixProcessSnapshotEntry extends UnixProcessIdentity {
   commandAndEnvironment?: string;
@@ -155,6 +165,10 @@ function attachLinuxProcEnvironment(entry: UnixProcessSnapshotEntry, includeEnvi
   const environment = readLinuxProcEnvironmentSync(entry.pid);
   if (environment === undefined) delete entry.commandAndEnvironment;
   else entry.commandAndEnvironment = environment;
+}
+
+function parseLegacyStartLine(line: string): UnixProcessSnapshotEntry | null {
+  return parseSnapshotLine(line, false);
 }
 
 function parseSnapshotLine(line: string, includeEnvironment: boolean): UnixProcessSnapshotEntry | null {
@@ -366,6 +380,7 @@ export function readUnixProcessSnapshotSync(
   if (options.includeEnvironment) processDebug('ownership-process-table-scan');
   const result = spawnSync(command.file, command.args, {
     encoding: 'utf8',
+    env: processTableEnvironment(),
     timeout: CLI_PROCESS_SNAPSHOT_TIMEOUT_MS,
     maxBuffer: options.includeEnvironment ? 32 * 1024 * 1024 : 4 * 1024 * 1024,
   });
@@ -392,7 +407,7 @@ export function readUnixProcessSnapshotSync(
     attachLinuxProcEnvironment(entry, options.includeEnvironment === true);
     snapshot.set(entry.pid, entry);
   }
-  return snapshot;
+  return withLegacyProcessStartsSync(snapshot, options.includeEnvironment === true, pids, parseLegacyStartLine);
 }
 
 /** Non-blocking process-table read for request paths. Reapers keep the sync form. */
@@ -417,6 +432,7 @@ export function readUnixProcessSnapshot(
       command.args,
       {
         encoding: 'utf8',
+        env: processTableEnvironment(),
         timeout: CLI_PROCESS_SNAPSHOT_TIMEOUT_MS,
         maxBuffer: options.includeEnvironment ? 32 * 1024 * 1024 : 4 * 1024 * 1024,
       },
@@ -446,14 +462,41 @@ export function readUnixProcessSnapshot(
           }
           snapshot.set(entry.pid, entry);
         }
-        resolveSnapshot(snapshot);
+        resolveSnapshot(
+          await withLegacyProcessStarts(snapshot, options.includeEnvironment === true, pids, parseLegacyStartLine),
+        );
       },
     );
   });
 }
 
-export function sameUnixProcess(expected: UnixProcessIdentity, actual: UnixProcessIdentity | undefined): boolean {
-  return actual?.startedAt === expected.startedAt;
+export type UnixProcessVerdict = 'same' | 'different' | 'unverifiable';
+
+/**
+ * Three-state identity. `unverifiable` is only a legacy-shaped record compared with an entry read on the API
+ * main thread, where the blocking legacy reread is refused: the process may well be the same one. Callers that
+ * would act on "not the same" (take over, clean up, reap) must treat it as still alive.
+ */
+export function compareUnixProcess(
+  expected: ProcessStartIdentity,
+  actual: ProcessStartIdentity | undefined,
+): UnixProcessVerdict {
+  if (!actual) return 'different';
+  if (actual.startedAt === expected.startedAt) return 'same';
+  if (isCLocaleProcessStart(expected.startedAt)) return 'different';
+  if (legacyProcessStartOf(actual) === expected.startedAt) return 'same';
+  return legacyStartUnavailableFor(actual) ? 'unverifiable' : 'different';
+}
+
+/**
+ * Exact PID/start identity. A start recorded before the #2025 locale fix is compared only with the same
+ * process read the way that build read it, so the format change alone never makes a live owner look gone.
+ * A comparison that cannot be decided on the API loop throws instead of answering "not the same".
+ */
+export function sameUnixProcess(expected: ProcessStartIdentity, actual: ProcessStartIdentity | undefined): boolean {
+  const verdict = compareUnixProcess(expected, actual);
+  if (verdict === 'unverifiable') throw new Error('legacy_start_comparison_needs_async_or_worker_read');
+  return verdict === 'same';
 }
 
 function containsOwnerToken(text: string | undefined, ownerId: string): boolean {

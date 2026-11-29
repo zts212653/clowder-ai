@@ -35,6 +35,8 @@ export interface TasteProposal {
   userId: string;
   /** Cat that proposed this taste signal — server-derived. */
   catId: string;
+  /** Server-attested presentation role, retained through staged recovery. */
+  sourceRole?: 'watcher';
   /** Thread where the taste signal was observed. */
   threadId: string;
   /** Message that triggered the observation (audit trail). */

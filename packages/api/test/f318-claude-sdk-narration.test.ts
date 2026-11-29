@@ -170,5 +170,6 @@ test('the official SDK carrier passes narration through the production output pr
     false,
   );
   assert.equal(events.at(-1)?.type, 'done');
-  assert.equal(projection.snapshot().content, `${PURPOSE}\n\n${ANSWER}`);
+  assert.equal(projection.snapshot().content.trim(), ANSWER);
+  assert.equal(projection.providerSummary()?.content, PURPOSE);
 });

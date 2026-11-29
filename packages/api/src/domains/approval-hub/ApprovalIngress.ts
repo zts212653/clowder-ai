@@ -4,6 +4,7 @@ import type { SocketManager } from '../../infrastructure/websocket/index.js';
 import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import { isSystemUserMessage } from '../cats/services/stores/visibility.js';
 import { ApprovalOriginValidationError } from './ApprovalOriginValidationError.js';
+import { approvalCardOrigin, approvalCardSocketMessage } from './approval-card-presentation.js';
 import { approvalCardIdempotencyKey, buildApprovalCardBlock } from './buildApprovalCardBlock.js';
 import type { ApprovalPublicationStore } from './ports/ApprovalPublicationStore.js';
 
@@ -42,6 +43,8 @@ export interface ApprovalPublishDraft {
   canonicalProposalId: string;
   ownerUserId: string;
   requesterCatId: CatId;
+  /** Only a server-attested memory producer chooses anonymous chat presentation. */
+  anonymousWatcher?: boolean;
   originRef: ApprovalOriginRef;
   cardThreadId: string;
   cardContent: string;
@@ -118,7 +121,7 @@ export class ApprovalIngress {
     if (!stored) {
       try {
         stored = await this.deps.messageStore.append({
-          from: { kind: 'agent', catId: draft.requesterCatId },
+          ...approvalCardOrigin(draft.requesterCatId, draft.anonymousWatcher),
           userId: draft.ownerUserId,
           content: draft.cardContent,
           mentions: [],
@@ -306,15 +309,7 @@ export class ApprovalIngress {
       'connector_message',
       {
         threadId: draft.cardThreadId,
-        message: {
-          id: stored.id,
-          from: stored.from,
-          type: 'cat',
-          catId: draft.requesterCatId,
-          content: stored.content,
-          timestamp: stored.timestamp,
-          extra: stored.extra,
-        },
+        message: approvalCardSocketMessage(stored, draft.requesterCatId),
       },
     );
   }

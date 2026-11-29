@@ -12,6 +12,7 @@ import {
   type ManagedCommandExecution,
 } from '../domains/cats/services/agents/invocation/active-execution-service.js';
 import type { NativeControlReceiptPort } from '../domains/cats/services/agents/invocation/NativeControlReceipt.js';
+import { readAgyNativeSilence } from '../domains/cats/services/agents/providers/agy-native/run/agy-native-liveness.js';
 import { resolveThreadAccess, threadAccessDeniedBody } from '../domains/cats/services/session/thread-access-policy.js';
 import type { IThreadStore, Thread } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../domains/cats/services/stores/ports/TurnExecutionStore.js';
@@ -191,6 +192,10 @@ function projectLiveExecution(
   const executionId = canControl
     ? realExecutionId
     : foreignOccupancyExecutionId(thread.id, candidate.catId, candidate.startedAt);
+  const nativeSilence =
+    canControl && candidate.invocationId
+      ? readAgyNativeSilence(thread.id, candidate.catId, candidate.invocationId)
+      : undefined;
   return {
     executionId,
     ...(canControl && candidate.invocationId ? { turnInvocationId: candidate.invocationId } : {}),
@@ -215,6 +220,7 @@ function projectLiveExecution(
           reason: 'foreign_principal',
         },
     ...(canControl && candidate.inputCapabilities ? { inputCapabilities: candidate.inputCapabilities } : {}),
+    ...(nativeSilence ? { nativeSilence } : {}),
   };
 }
 

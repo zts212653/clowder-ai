@@ -50,6 +50,8 @@ import { warnPluginPackageFailure } from './plugin-package-diagnostics.js';
 type PluginManagerRouteService = Pick<
   PluginManagerService,
   | 'list'
+  | 'pdl'
+  | 'pdlSubtree'
   | 'listLocal'
   | 'search'
   | 'searchLocal'
@@ -211,6 +213,7 @@ export function registerPluginManagerRoutes(app: FastifyInstance, options: Plugi
       addressRevision: target.addressRevision,
       installed: target.installed,
       enabled: target.enabled,
+      ...(target.icon ? { addressIcon: target.icon } : {}),
       icon: target.icon
         ? { type: 'png' as const, src: target.icon }
         : (listing.plugins.find((plugin) => plugin.pluginId === target.pluginId)?.icon ?? 'blocks'),

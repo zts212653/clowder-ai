@@ -1,12 +1,23 @@
 import { CODEX_LIVE_DISABLED_FEATURES } from '../../../domains/cats/services/agents/providers/codex-live-policy.js';
 import type { CliSpawnOptions } from '../../../utils/cli-types.js';
 
+/** Observe the actual launch environment only; it does not set or guess an account home. */
+export function watcherNativeStateRoot(
+  provider: string,
+  recordNativeSession: boolean | undefined,
+  launch: CliSpawnOptions,
+): string | undefined {
+  return recordNativeSession && provider === 'openai' ? (launch.env?.CODEX_HOME ?? undefined) : undefined;
+}
+
 export function restrictWatcherLaunch(
   provider: 'openai' | 'anthropic',
   original: CliSpawnOptions,
   schemaPath?: string,
   schema?: string,
+  options: { recordNativeSession?: boolean } = {},
 ): CliSpawnOptions {
+  if (options.recordNativeSession && provider !== 'openai') throw new Error('native_journal_provider_unsupported');
   if (provider === 'anthropic') {
     if (
       !original.args.includes('--tools') ||
@@ -23,6 +34,11 @@ export function restrictWatcherLaunch(
   const boundary = original.args.indexOf('--');
   if (boundary < 0 || original.args[boundary + 1] !== '-') throw new Error('watcher_requires_stdin_prompt');
   const args = original.args.slice(0, boundary);
+  if (options.recordNativeSession) {
+    if (args[0] !== 'exec' || args.includes('resume')) throw new Error('fresh_native_session_required');
+    const ephemeral = args.indexOf('--ephemeral');
+    if (ephemeral >= 0) args.splice(ephemeral, 1);
+  }
   const legacySandbox = args.indexOf('--sandbox');
   if (legacySandbox >= 0) {
     if (args[legacySandbox + 1] !== 'read-only') throw new Error('watcher_requires_read_only_base');
@@ -49,7 +65,9 @@ export function restrictWatcherLaunch(
     ...original,
     args: [
       ...args,
-      ...['--ignore-user-config', '--ephemeral'].filter((flag) => !args.includes(flag)),
+      ...['--ignore-user-config', ...(options.recordNativeSession ? [] : ['--ephemeral'])].filter(
+        (flag) => !args.includes(flag),
+      ),
       ...(schemaPath ? ['--output-schema', schemaPath] : []),
       ...configs.flatMap((value) => ['--config', value]),
       ...original.args.slice(boundary),

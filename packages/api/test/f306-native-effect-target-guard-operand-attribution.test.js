@@ -12,9 +12,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 import { assertGuardedOrUnproved } from './helpers/native-effect-policy-assertions.js';
 
-const { decideNativeHookPayload } = await import('../../../scripts/native-effect-target-guard.mjs');
 const { shellInvocation } = await import('../../../scripts/native-effect-shell-tokenizer.mjs');
 const { classifyShellSegment, splitShellExecutionSegments } = await import(
   '../../../scripts/native-effect-shell-classifier.mjs'

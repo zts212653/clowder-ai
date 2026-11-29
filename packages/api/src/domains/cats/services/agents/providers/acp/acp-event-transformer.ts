@@ -16,6 +16,7 @@
 import type { CatId } from '@cat-cafe/shared';
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
 import type { AgentMessage, MessageMetadata } from '../../../types.js';
+import { sumVerifiedInputTokens } from '../context-input-tokens.js';
 import { type AcpToolSnapshot, transformAcpToolEvent } from './acp-tool-events.js';
 import type { AcpSessionUpdate } from './types.js';
 
@@ -233,9 +234,9 @@ export function transformAcpEvent(
 
   switch (sessionUpdate) {
     case 'usage_update': {
-      const used = typeof inner.used === 'number' && Number.isFinite(inner.used) ? inner.used : undefined;
-      const size = typeof inner.size === 'number' && Number.isFinite(inner.size) ? inner.size : undefined;
-      if (used == null && size == null) return withFlush(null);
+      const used = sumVerifiedInputTokens([inner.used]);
+      const size = sumVerifiedInputTokens([inner.size]);
+      // An unknown newer observation still has to invalidate the consumer's older measurement.
       return withFlush({
         type: 'agent_loop',
         catId,

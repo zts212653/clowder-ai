@@ -5,6 +5,7 @@ import {
   resolveContextContinuity,
   resolveInvocationOrigin,
   supportsPreProviderContinuityCapability,
+  supportsProviderContinuityPreflight,
   supportsWriteOpportunityPresentationCapability,
   supportsWriteOpportunityPresentationHandshake,
 } from '../dist/domains/cats/services/agents/invocation/context-continuity.js';
@@ -22,6 +23,7 @@ const CODEX_EXEC = {
 };
 
 const CODEX_APP_SERVER = { ...CODEX_EXEC, carrier: 'app_server' };
+const CLAUDE_AGENT_SDK = { ...CODEX_EXEC, provider: 'anthropic', carrier: 'agent_sdk' };
 
 describe('F296 B0 context continuity handshake', () => {
   it('keeps provider carrier, invocation origin and route topology independent', () => {
@@ -122,5 +124,49 @@ describe('F296 B0 context continuity handshake', () => {
       supportsWriteOpportunityPresentationCapability({ ...CODEX_EXEC, provider: 'anthropic', carrier: 'print_sdk' }),
       false,
     );
+  });
+});
+
+describe('F296 Claude agent_sdk continuity seam', () => {
+  it('maps agent_sdk to its own carrier instead of unknown', () => {
+    const result = resolveContextContinuity({
+      capability: CLAUDE_AGENT_SDK,
+      invocationId: 'invocation-claude-sdk',
+      requestedRuntimeSessionId: 'prior-session',
+      invocationOrigin: 'interactive',
+      routeTopology: 'serial',
+      providerPreflightAvailable: true,
+    });
+    assert.deepEqual(result.coordinate.providerCarrier, { provider: 'claude', carrier: 'agent_sdk' });
+    // The provider has not spoken yet: the seam defers, it does not claim resumed.
+    assert.equal(result.disposition.state, 'unknown');
+    assert.equal(result.disposition.reason, 'signal_unavailable');
+    assert.equal(supportsProviderContinuityPreflight(result), true);
+  });
+
+  it('declaring the seam without using it keeps agent_sdk unsupported', () => {
+    const result = resolveContextContinuity({
+      capability: CLAUDE_AGENT_SDK,
+      invocationId: 'invocation-claude-sdk-no-seam',
+      requestedRuntimeSessionId: 'prior-session',
+      invocationOrigin: 'interactive',
+      routeTopology: 'serial',
+    });
+    assert.equal(result.disposition.reason, 'carrier_unsupported');
+  });
+
+  it('print_sdk, bg and pty stay without a pre-prompt seam', () => {
+    for (const carrier of ['print_sdk', 'bg', 'interactive_pty']) {
+      const result = resolveContextContinuity({
+        capability: { ...CLAUDE_AGENT_SDK, carrier },
+        invocationId: `invocation-claude-${carrier}`,
+        requestedRuntimeSessionId: 'prior-session',
+        invocationOrigin: 'interactive',
+        routeTopology: 'serial',
+        providerPreflightAvailable: true,
+      });
+      assert.equal(supportsProviderContinuityPreflight(result), false, carrier);
+      assert.equal(result.disposition.reason, 'carrier_unsupported', carrier);
+    }
   });
 });

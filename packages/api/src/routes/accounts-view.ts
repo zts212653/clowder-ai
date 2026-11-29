@@ -1,7 +1,7 @@
 import { type AccountConfig, accountQuotaOwnerMatches, builtinAccountFamilyForRef } from '@cat-cafe/shared';
 import { readAccountStoreSnapshot } from '../config/account-store-snapshot.js';
-import { agyLoginCommand, inspectAgyLogin } from '../config/agy-account.js';
-import type { AgyKeychainIdentityInspector } from '../config/agy-quota-identity.js';
+import { type AgyLoginStatus, agyLoginCommand, inspectAgyLogin } from '../config/agy-account.js';
+import type { AgyKeychainIdentityInspector, AgyQuotaUnavailableReason } from '../config/agy-quota-identity.js';
 import { type AgyAccountQuotaObservationView, readAgyQuotaView } from '../config/agy-quota-store.js';
 import { readClaudeQuotaView } from '../config/claude-quota-store.js';
 import { claudeTokenStatus } from '../config/claude-token-account.js';
@@ -19,7 +19,13 @@ export function accountToView(
   projectRoot?: string,
   nativeDefault = false,
   options?: {
-    agyQuotaView?: { agyQuotaReady: boolean; agyQuota?: AgyAccountQuotaObservationView };
+    agyQuotaView?: {
+      agyQuotaReady: boolean;
+      agyQuotaCredentialVersion?: string;
+      agyQuotaReason?: AgyQuotaUnavailableReason;
+      agyQuota?: AgyAccountQuotaObservationView;
+    };
+    agyLoginStatus?: AgyLoginStatus;
     claudeQuota?: Awaited<ReturnType<typeof readClaudeQuotaView>>;
   },
 ) {
@@ -73,6 +79,10 @@ export function accountToView(
     ...(agyQuotaView
       ? {
           agyQuotaReady: agyQuotaView.agyQuotaReady,
+          ...(agyQuotaView.agyQuotaCredentialVersion
+            ? { agyQuotaCredentialVersion: agyQuotaView.agyQuotaCredentialVersion }
+            : {}),
+          ...(agyQuotaView.agyQuotaReason ? { agyQuotaReason: agyQuotaView.agyQuotaReason } : {}),
           ...(agyQuotaView.agyQuota ? { agyQuota: agyQuotaView.agyQuota } : {}),
         }
       : {}),
@@ -94,7 +104,7 @@ export function accountToView(
     ...(account.agy
       ? {
           agy: account.agy,
-          agyLoginStatus: inspectAgyLogin(account.agy.credentialHome),
+          agyLoginStatus: options?.agyLoginStatus ?? 'unreadable',
           agyLoginCommand: agyLoginCommand(account.agy.credentialHome),
         }
       : {}),
@@ -140,7 +150,12 @@ export async function accountToViewAsync(
     projectRoot && clientId === 'anthropic' && account.authType === 'oauth'
       ? await readClaudeQuotaView(projectRoot, id)
       : undefined;
-  return accountToView(id, account, apiKeyPresent, projectRoot, nativeDefault, { agyQuotaView, claudeQuota });
+  const agyLoginStatus = account.agy ? await inspectAgyLogin(account.agy.credentialHome) : undefined;
+  return accountToView(id, account, apiKeyPresent, projectRoot, nativeDefault, {
+    agyQuotaView,
+    agyLoginStatus,
+    claudeQuota,
+  });
 }
 
 /** Derive a slug-like ID from display name, avoiding collisions with existing accounts. */

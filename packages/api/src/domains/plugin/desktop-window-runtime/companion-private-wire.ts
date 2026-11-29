@@ -1,6 +1,12 @@
 // Pin the existing legacy Companion ABI independently of the current manifest schema.
 
 import {
+  type CompanionCommand as ConsoleCompanionCommand,
+  type CompanionReply as ConsoleCompanionReply,
+  validateCompanionCommand as validateConsoleCompanionCommand,
+  validateCompanionReply as validateConsoleCompanionReply,
+} from '@clowder-ai/plugin-contract';
+import {
   type CompanionCommand as DeskCompanionCommand,
   type CompanionReply as DeskCompanionReply,
   validateCompanionCommand as validateDeskCompanionCommand,
@@ -259,6 +265,7 @@ export type HostCompanionCommand =
   | Exclude<AppAssistCompanionCommand, { kind: `audio.${string}` }>
   | Exclude<DeskCompanionCommand, { kind: `audio.${string}` }>
   | Exclude<LivingBodyCompanionCommand, { kind: `audio.${string}` | `body.${string}` | `scene.${string}` }>
+  | Exclude<ConsoleCompanionCommand, { kind: `audio.${string}` | `body.${string}` | `scene.${string}` }>
   | z.infer<typeof offer>
   | z.infer<typeof f221ConfirmTrial>
   | z.infer<typeof sceneRead>
@@ -273,6 +280,7 @@ export type HostCompanionReply =
   | AppAssistCompanionReply
   | DeskCompanionReply
   | LivingBodyCompanionReply
+  | ConsoleCompanionReply
   | HostCompanionState
   | z.infer<typeof answer>
   | HostF221Preview
@@ -291,6 +299,7 @@ const PUBLIC_COMMANDS: Record<CompanionContract, PublicSchema> = {
   '0.1.0-beta.29': validateAppAssistCommand,
   '0.3.3-candidate.0': validateDeskCompanionCommand,
   '0.3.3-candidate.3': validateLivingBodyCompanionCommand,
+  '0.4.0-candidate.0': validateConsoleCompanionCommand,
 };
 const PUBLIC_REPLIES: Record<CompanionContract, PublicSchema> = {
   '0.1.0-beta.21': validateCompanionReply,
@@ -302,6 +311,7 @@ const PUBLIC_REPLIES: Record<CompanionContract, PublicSchema> = {
   '0.1.0-beta.29': validateAppAssistReply,
   '0.3.3-candidate.0': validateDeskCompanionReply,
   '0.3.3-candidate.3': validateLivingBodyCompanionReply,
+  '0.4.0-candidate.0': validateConsoleCompanionReply,
 };
 /** The living body's own commands never travel this pipe: the kernel answers body.* itself and turns
  * scene.get / scene.report into the private scene.read / scene.write below, on a livingBody line only. */

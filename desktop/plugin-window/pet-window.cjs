@@ -12,6 +12,9 @@ const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
  * has just been told the living skin (living-mode.cjs). Until then this window is the ball, placed,
  * clickable and travelling as before, so the ball hides where it is instead of being carried onto
  * the cat (#7292 R1 P1-3; the panel learns the skin on its next state read). */
+/** Panels the page's show('none') re-shows instead of closing (alpha.38 pet-controls.mjs ambientPanels). */
+const RESHOWN_BY_THE_PAGE = new Set(['none', 'bubble', 'actions', 'app-assist', 'desk']);
+
 function createPetWindow({ win, screen, publish, motionLease, badge, travelOptions = {}, now = Date.now }) {
   // Native placement and hit testing use DIP coordinates. Page/pinch zoom must
   // not silently shrink the CSS viewport; the persisted ballSize owns sizing.
@@ -101,6 +104,17 @@ function createPetWindow({ win, screen, publish, motionLease, badge, travelOptio
       width: layout.bounds.width,
       height: layout.bounds.height,
     };
+  }
+  // The page places its anchor box and panels only from its own view.layout replies. A re-placement it did not ask
+  // for (the living body handed over, concealed, replaced or detached) moves the cat inside the window: the ball
+  // rests at 32,18 of a 175x156 window, his anchor box is the whole 120x130 window. So ask the page to lay out
+  // again, as endDrag does, or its badges and ambient panels sit outside the window and the click gates miss them
+  // (11-23 F336 acceptance; #7527 review). view-dismiss re-shows the page's ambient panel (pet-controls.mjs
+  // setAmbient/show), so these lay out again without closing. A panel the owner opened (menu, chat, settings,
+  // decisions, transcript) is not closed for this: it stays whole in the window and lays out again when it closes.
+  function replaceUnasked() {
+    apply(panelRequest, menuPointer);
+    if (RESHOWN_BY_THE_PAGE.has(panelKind)) publish({ kind: 'view-dismiss' });
   }
   function resetPosition() {
     if (!layout) apply(panelRequest, menuPointer);
@@ -283,7 +297,7 @@ function createPetWindow({ win, screen, publish, motionLease, badge, travelOptio
       handedOver = false;
       startTicking();
       if (was) {
-        apply(panelRequest, menuPointer); // a replaced body: the ball until the new one is handed over
+        replaceUnasked(); // a replaced body: the ball until the new one is handed over
         resumeTravel();
       }
     },
@@ -296,14 +310,14 @@ function createPetWindow({ win, screen, publish, motionLease, badge, travelOptio
       dragging = undefined;
       travel?.pause();
       living.reveal();
-      apply(panelRequest, menuPointer);
+      replaceUnasked();
     },
     /** A swap out begins: he leaves the screen now and this window is the ball again at once. */
     concealBody() {
       if (!living || !handedOver) return; // never revealed: already transparent and click-through
       living.conceal();
       handedOver = false;
-      apply(panelRequest, menuPointer);
+      replaceUnasked();
       resumeTravel();
     },
     /** Internal swap out: back to the ball inside the panel window. */
@@ -312,7 +326,7 @@ function createPetWindow({ win, screen, publish, motionLease, badge, travelOptio
       living.release();
       living = undefined;
       handedOver = false;
-      apply(panelRequest, menuPointer);
+      replaceUnasked();
       resumeTravel();
     },
     /** body.* commands from the body route; only the current generation is heard. */

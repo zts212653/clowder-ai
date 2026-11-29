@@ -4,7 +4,9 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { WorkspaceFileNavigationOrigin } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
-import { pushThreadRouteWithHistory } from './ThreadSidebar/thread-navigation';
+import { chatThreadMessageActionRef, resolveChatThreadHref } from '@/utils/chat-thread-link';
+import { openSourcePlace } from './shell/mailbox/open-exact-place';
+import { getThreadHref, pushThreadRouteWithHistory } from './ThreadSidebar/thread-navigation';
 import {
   cancelActiveWorkspaceDocumentResolution,
   claimWorkspaceDocumentResolution,
@@ -24,7 +26,6 @@ export interface WorkspacePathLinkTarget extends WorkspaceDocumentTarget {
 const MARKDOWN_FILE_HREF_RE = /^(.*\.mdx?)(?::(\d+))?$/i;
 const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const WINDOWS_ABSOLUTE_PATH_RE = /^[a-z]:\//i;
-const THREAD_HREF_RE = /^\/thread\/([^/?#]+)$/;
 
 type WorkspaceLinkResolveState = 'idle' | 'resolving' | 'error';
 type WorkspacePathOpenActions = Pick<
@@ -32,16 +33,7 @@ type WorkspacePathOpenActions = Pick<
   'setWorkspaceOpenFile' | 'setWorkspaceMode' | 'openWorkspacePath'
 >;
 
-export function resolveChatThreadHref(href: string | undefined): string | null {
-  const encodedId = href?.match(THREAD_HREF_RE)?.[1];
-  if (!encodedId) return null;
-  try {
-    const threadId = decodeURIComponent(encodedId);
-    return /^thread_[a-zA-Z0-9_-]+$/.test(threadId) ? threadId : null;
-  } catch {
-    return null;
-  }
-}
+export { resolveChatThreadHref } from '@/utils/chat-thread-link';
 
 function normalizeHrefPath(path: string): string {
   return path.replace(/\\/g, '/');
@@ -268,15 +260,30 @@ export function ChatWorkspaceLink({ href, children }: { href?: string; children:
   };
 
   if (threadTarget) {
+    // Native new-tab/copy navigation must enter the cold reader with the same coordinate as a click.
+    const threadHref = threadTarget.messageId
+      ? `/thread/${threadTarget.threadId}?${new URLSearchParams({
+          message: threadTarget.messageId,
+          ...(threadTarget.blockId ? { block: threadTarget.blockId } : {}),
+        })}`
+      : getThreadHref(threadTarget.threadId);
+    const sourceActionRef = chatThreadMessageActionRef(threadTarget);
     return (
       <a
-        href={href}
+        href={threadHref}
         onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          // The lobby's SPA root is New conversation. Its explicit source URL uses the existing cold reader.
+          if (threadTarget.threadId === 'default' && sourceActionRef) return;
           event.preventDefault();
-          pushThreadRouteWithHistory(threadTarget, typeof window !== 'undefined' ? window : undefined);
+          if (sourceActionRef) {
+            openSourcePlace(sourceActionRef, window.location.pathname);
+          } else {
+            pushThreadRouteWithHistory(threadTarget.threadId, window);
+          }
         }}
         className="text-conn-blue-text hover:underline break-all"
-        title={`打开 Thread ${threadTarget}`}
+        title={`打开 Thread ${threadTarget.threadId}`}
       >
         {children}
       </a>

@@ -12,5 +12,12 @@ export function assertGuardedOrUnproved(verdict, message) {
     assert.notEqual(verdict.reasonCode, 'read_only', message);
     return;
   }
+  // F306 subtraction (You 2026-11-27): a protected-branch operation not recognised as a
+  // delete or rewrite is deferred, not denied as unparsed. GitHub's main rules reject a
+  // remote force push or deletion; a recognised delete/rewrite still has to be refused.
+  if (verdict.target.kind === 'protected_branch' && ['unknown', 'write'].includes(verdict.effect)) {
+    assert.notEqual(verdict.reasonCode, 'read_only', message);
+    return;
+  }
   assert.equal(verdict.decision, 'deny', message);
 }

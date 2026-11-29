@@ -16,12 +16,13 @@ import type {
 import { backgroundImageUrlSchema, createCatId } from '@cat-cafe/shared';
 import { saveSpan } from '../utils/member-save-diagnostics.js';
 import { planAgyAccountBinding } from './agy-account-binding.js';
+import type { AgyQuotaOwnerOptions } from './agy-quota-identity.js';
 import { clearBudgetCache } from './cat-budgets.js';
 import { bootstrapCatCatalog, readCatCatalog, resolveCatCatalogPath } from './cat-catalog-store.js';
 import type { AcpVariantConfig } from './cat-config-loader.js';
 import { _resetCachedConfig, loadCatConfig, parseRawCatConfig, toAllCatConfigs } from './cat-config-loader.js';
 import { clearVoiceCache } from './cat-voices.js';
-import { planClaudeAccountBinding } from './claude-account-binding.js';
+import { assertClaudeMemberMutationReady, planClaudeAccountBinding } from './claude-account-binding.js';
 import { coCreatorMentionInputSchema } from './co-creator-mention.js';
 import {
   assertCodexMemberMutationReady,
@@ -406,13 +407,19 @@ export function readRuntimeAccountMembers(projectRoot: string): CatCafeConfig {
 }
 
 /** One synchronous catalog commit for the complete confirmed selection, never a per-member PATCH loop. */
-export function bindRuntimeAgyAccounts(
+export async function bindRuntimeAgyAccounts(
   projectRoot: string,
   selection: CodexBindingSelection,
   previewToken: string,
   accountProjectRoot = projectRoot,
-): CatCafeConfig {
-  return bindRuntimeLocalAccounts(projectRoot, selection, previewToken, accountProjectRoot, 'google');
+  options?: AgyQuotaOwnerOptions,
+): Promise<CatCafeConfig> {
+  const current = readRuntimeAccountMembers(projectRoot);
+  const plan = await planAgyAccountBinding(accountProjectRoot, current, selection, options);
+  // The builtin login check reads profile keychains; never write a catalog that changed meanwhile.
+  if (!isDeepStrictEqual(current, readRuntimeAccountMembers(projectRoot)))
+    throw new Error('Binding preview changed; please review it again');
+  return commitRuntimeLocalAccountBinding(projectRoot, current, selection, previewToken, 'google', plan);
 }
 export async function bindRuntimeClaudeAccounts(
   projectRoot: string,
@@ -433,21 +440,9 @@ export function bindRuntimeCodexAccounts(
   previewToken: string,
   accountProjectRoot = projectRoot,
 ): CatCafeConfig {
-  return bindRuntimeLocalAccounts(projectRoot, selection, previewToken, accountProjectRoot, 'openai');
-}
-function bindRuntimeLocalAccounts(
-  projectRoot: string,
-  selection: CodexBindingSelection,
-  previewToken: string,
-  accountProjectRoot: string,
-  client: 'openai' | 'google',
-): CatCafeConfig {
   const current = readRuntimeAccountMembers(projectRoot);
-  const plan =
-    client === 'openai'
-      ? planCodexAccountBinding(accountProjectRoot, current, selection)
-      : planAgyAccountBinding(accountProjectRoot, current, selection);
-  return commitRuntimeLocalAccountBinding(projectRoot, current, selection, previewToken, client, plan);
+  const plan = planCodexAccountBinding(accountProjectRoot, current, selection);
+  return commitRuntimeLocalAccountBinding(projectRoot, current, selection, previewToken, 'openai', plan);
 }
 
 function commitRuntimeLocalAccountBinding(
@@ -456,7 +451,11 @@ function commitRuntimeLocalAccountBinding(
   selection: CodexBindingSelection,
   previewToken: string,
   client: 'openai' | 'anthropic' | 'google',
-  plan: { previewToken: string; targets: readonly { catId: string }[] },
+  plan: {
+    previewToken: string;
+    targets: readonly { catId: string }[];
+    exceptions?: readonly { catId: string; canSwitch?: boolean }[];
+  },
 ): CatCafeConfig {
   if (plan.previewToken !== previewToken) throw new Error('Binding preview changed; please review it again');
   const targets = new Set(plan.targets.map((target) => target.catId));
@@ -486,7 +485,11 @@ function commitRuntimeLocalAccountBinding(
             return {
               ...variant,
               // Inactive members keep their effective ref but retain explicit intent for re-enable.
-              accountBindingMode: member.bindingMode === 'follow' ? ('follow' as const) : ('override' as const),
+              accountBindingMode:
+                member.bindingMode === 'follow' &&
+                !plan.exceptions?.some((m) => m.catId === id && m.canSwitch === false)
+                  ? ('follow' as const)
+                  : ('override' as const),
             };
         }
         return variant;
@@ -537,6 +540,7 @@ export function createRuntimeCat(projectRoot: string, input: RuntimeCatInput): C
     };
   }
   assertCodexMemberMutationReady(projectRoot, catalog as unknown as CatCafeConfig, input.catId);
+  assertClaudeMemberMutationReady(projectRoot, catalog as unknown as CatCafeConfig, input.catId);
   return writeAndValidateCatalog(projectRoot, catalog);
 }
 
@@ -749,7 +753,7 @@ export function updateRuntimeCat(projectRoot: string, catId: string, patch: Runt
         ? 'follow'
         : patch.accountBindingMode;
   }
-  if (
+  const inheritsSelectedAccount =
     patch.available === true &&
     patch.accountRef === undefined &&
     patch.accountBindingMode === undefined &&
@@ -757,9 +761,8 @@ export function updateRuntimeCat(projectRoot: string, catId: string, patch: Runt
     ['openai', 'anthropic'].includes(variant.clientId) &&
     variant.cli &&
     catId !== 'gpt-pro' &&
-    selectedAccountRef
-  )
-    variant.accountRef = selectedAccountRef;
+    Boolean(selectedAccountRef);
+  if (inheritsSelectedAccount) variant.accountRef = selectedAccountRef;
   if (patch.contextWindow !== undefined) {
     if (patch.contextWindow != null) {
       variant.contextWindow = patch.contextWindow;
@@ -875,6 +878,14 @@ export function updateRuntimeCat(projectRoot: string, catId: string, patch: Runt
     catId,
     previous,
     patch.available === true || patch.accountBindingMode !== undefined,
+  );
+  assertClaudeMemberMutationReady(
+    projectRoot,
+    catalog as unknown as CatCafeConfig,
+    catId,
+    previous,
+    patch.available === true || patch.accountBindingMode !== undefined,
+    inheritsSelectedAccount,
   );
   return writeAndValidateCatalog(projectRoot, catalog);
 }

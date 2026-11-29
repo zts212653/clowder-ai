@@ -12,6 +12,7 @@ title: Memory / Evidence
 summary: Evidence indexing、retrieval、scanner selection、bootstrap、library memory，以及带 append-only content-free owner outcome refs 的 execution-time cue orchestration。
 canonical_features: [F102, F152, F209, F221, F227, F231, F255, F260, F263, F271, F276, F282, F287, F321, F332]
 code_anchors:
+  - packages/api/src/utils/memory-paths.ts
   - packages/api/src/domains/memory/read-usage/MemoryDirectReadEvidence.ts
   - packages/api/src/domains/memory/read-usage/MemoryReadUsageReader.ts
   - packages/api/src/routes/event-memory-read-usage.ts
@@ -43,6 +44,10 @@ code_anchors:
   - packages/api/src/domains/memory/taste/TasteMemoryLifecycleService.ts
   - packages/api/src/domains/memory/taste/TasteMemoryLifecycleStore.ts
   - packages/api/src/domains/memory/taste/TasteMemoryProjectionWriter.ts
+  - packages/api/src/domains/memory/taste/taste-source-paths.ts
+  - packages/api/src/domains/taste/services/GitTastePublisher.ts
+  - packages/api/src/domains/taste/services/writeVignette.ts
+  - packages/api/src/routes/taste-browse-reader.ts
   - packages/api/src/domains/memory/taste/TasteTakeawayCandidateImporter.ts
   - packages/api/src/domains/cats/services/profile/ProfileRepository.ts
   - packages/api/src/domains/cats/services/profile/writeProfileUpdate.ts
@@ -197,6 +202,25 @@ recovery/publication remains on the Store's original path. Cancellation waits fo
 the owned schema child to close, preventing a late parent open after Store close.
 This moves blocking preparation, not memory authority, schema ownership or the
 entity writer. Task229's private lock/state/retry checks cover this boundary.
+
+## Named Alpha input and output admission
+
+Architecture cell: memory; runtime-deployment retains the mandatory bootstrap and frozen instance tuple.
+Map delta: source anchors for shared path checks and their existing Taste, collection and index consumers; no owner moves.
+Why: startup and later operations must use the same source class and final paths before persisting an operation's status.
+
+Canonical source: `packages/api/src/utils/named-alpha-path-policy.ts` derives knowledge-read and private-only roots from
+the validated tuple. `taste-source-paths.ts` applies those classes before optional Taste enumeration/read, without
+redirecting the canonical repository. Collection internal-archive/restore share their computed path plan. Library/MarkerQueue
+remain lifecycle owners and preflight actual scanner/output paths before changing status.
+Shared Taste Git publication belongs to the ordinary owner runtime. Named instances consume shared Taste read-only and
+refuse at the publisher entry before checkout allocation, hooks, tools or object-store work; instance-private database and file persistence
+remain admitted. The production repository is fixed by API assembly, with no private Git destination parameter.
+Consumer evidence: `rg -n 'assertNamedAlpha|resolveCollectionArchivePaths|validateSources|admittedTasteSourcePath|Named Alpha shared Taste' packages/api/src`.
+Claim guard: `named-alpha-{library-runtime,scan-refresh,materialization,taste-runtime,taste-owner}.test.ts` refuses
+unadmitted paths before side effects while retaining ordinary/public and admitted private controls.
+`taste-publication-boundary.test.ts` protects owner-only scratch permissions, ordinary runtime-only publication and
+named shared-publication refusal with real hooks/tools/shared-object counterexamples and producer rollback.
 
 ## F321 owner lifecycle consumers
 

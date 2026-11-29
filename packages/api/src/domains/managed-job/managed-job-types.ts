@@ -7,6 +7,15 @@ export interface ManagedJobSource {
   readonly originScheduleId?: string;
 }
 
+/** Captured from the approved Task binding by the authenticated hold callback. */
+export interface ManagedJobOrdinaryTaskScope {
+  readonly taskId: string;
+  readonly handoffMessageId: string;
+  readonly ownerRevision: number;
+  readonly originParentInvocationId: string;
+  readonly originSourceMessageId: string;
+}
+
 export interface ManagedJobSubmission extends ManagedJobSource {
   readonly command: string;
   readonly cwd?: string;
@@ -16,6 +25,7 @@ export interface ManagedJobSubmission extends ManagedJobSource {
   readonly retryOfJobId?: string;
   readonly executionSlaMs: number;
   readonly wakeTarget: DurableManagedGateJob['wakeTarget'];
+  readonly ordinaryTaskScope?: ManagedJobOrdinaryTaskScope;
 }
 
 export type ManagedJobAccess =
@@ -67,6 +77,7 @@ export interface ManagedJobDefinition {
   readonly principal: ManagedJobPrincipal;
   readonly originInvocationId?: string;
   readonly originScheduleId?: string;
+  readonly ordinaryTaskScope?: ManagedJobOrdinaryTaskScope;
   readonly command: string;
   readonly cwd: string;
   readonly idempotencyKey: string;

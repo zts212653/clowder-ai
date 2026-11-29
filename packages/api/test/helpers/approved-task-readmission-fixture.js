@@ -10,11 +10,14 @@ export async function runningFixture(t) {
 
 // Inject at the actual Redis commit, both before and after the WATCH-based fix.
 export function revokeAtCommit(f, field = 'title', value = 'Different work at commit') {
+  return invalidateAtRedisCommit(f, () => f.redis.hset(`task:${f.task.id}`, field, value));
+}
+export function invalidateAtRedisCommit(f, invalidate) {
   let changed = false;
   const revoke = async () => {
     if (changed) return;
     changed = true;
-    await f.redis.hset(`task:${f.task.id}`, field, value);
+    await invalidate();
   };
   const evaluate = f.redis.eval.bind(f.redis);
   f.redis.eval = async (script, ...args) => {

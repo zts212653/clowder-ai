@@ -5,7 +5,7 @@ debt_ids: []
 topics: [mcp, architecture, agent-collaboration]
 doc_kind: feature-spec
 created: 2026-02-27
-tips_exempt: "F286 removes two obsolete MCP tools from this completed architecture; it introduces no new user-invokable capability or workflow."
+tips_exempt: "Renewed 2026-11-20: daily doc guard records PR #7261 (intake clowder-ai#2012 extending the existing 7-second slow-start MCP probe budget in mcp-probe.ts to uvx/bunx/uv run/uv tool run/bun x/pipx run package runners); existing F286 tool removal rationale unchanged and no new user-invokable capability or workflow is added."
 ---
 
 # F043: MCP 归一化 — Server 拆分 + 协作工具补全

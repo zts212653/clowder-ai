@@ -39,6 +39,16 @@ it('resolves owned thread titles and only gives an exact readable target a link'
   });
   assert.deepEqual(await read('thread-thread-foreign'), { kind: 'thread', href: null });
 });
+it('shows a message-search hit as its owned thread, and nothing of a foreign one', async () => {
+  const read = recallCandidateViewReader(db, 'owner', stores);
+  assert.deepEqual(await read('message:thread-owned:0001795-000001-abcd'), {
+    title: '真实对话标题',
+    kind: 'thread',
+    href: '/thread/thread-owned',
+  });
+  assert.deepEqual(await read('message:thread-foreign:0001795-000001-abcd'), { kind: 'thread', href: null });
+  assert.deepEqual(await read('message:no-message-part'), { href: null });
+});
 it('uses the owner-scoped person reader and hides retired or foreign identities', async () => {
   const read = recallCandidateViewReader(db, 'owner', stores);
   assert.deepEqual(await read('person-memory:person_active'), {

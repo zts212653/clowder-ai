@@ -492,9 +492,13 @@ describe('SystemPromptBuilder', () => {
     );
     assert.ok(opencodeId.includes('### 执行纪律'), 'OpenCode workflow should include execution discipline');
     assert.ok(opencodeId.includes('出口一问'), 'OpenCode workflow should include exit check (出口一问)');
-    assert.ok(opencodeId.includes('OMOC Sisyphus'), 'OpenCode workflow should keep golden-chinchilla governance');
+    assert.equal(
+      opencodeId.includes('OMOC Sisyphus'),
+      false,
+      'OpenCode harness guidance (OMOC Sisyphus) belongs in assets/prompt-templates/opencode-harness.md, not breed workflow-triggers.yaml',
+    );
     for (const prompt of [opusId, codexId, opencodeId, buildStaticIdentity('gemini25')]) {
-      assert.match(prompt, /常规 reviewer（缅因猫、Sonnet、kimi、gemini-argon 或 gemini-carbon；Argon 只审不写）/);
+      assert.match(prompt, /常规 reviewer（缅因猫、Sonnet、kimi、gemini-carbon 或 gemini-neon）/);
     }
   });
 
@@ -722,7 +726,7 @@ describe('SystemPromptBuilder', () => {
     assert.ok(!rosterSection.includes('| 布偶猫/宪宪'), 'Opus default should not list itself');
   });
 
-  test('roster hydrates an explicit dossier fixture and falls back without that installation', async (t) => {
+  test('roster hydrates an explicit dossier fixture, keeps per-cat pronouns out, and falls back without that installation', async (t) => {
     await withFreshRuntimeRegistry(async () => {
       const { buildTeammateRoster } = await import('../dist/domains/cats/services/context/SystemPromptBuilder.js');
       const { writeDossierFixture } = await import('./helpers/dossier-fixture.js');
@@ -730,9 +734,55 @@ describe('SystemPromptBuilder', () => {
       t.after(() => rmSync(root, { recursive: true, force: true }));
       writeDossierFixture(root);
       const roster = buildTeammateRoster('codex', root);
-      assert.match(roster, /（戊）/);
+      // M130: pronouns are stated once for the household (family baseline `*`), never per row.
+      assert.doesNotMatch(roster, /（戊）/);
       assert.match(roster, /fixture-roster-canary/);
-      assert.doesNotMatch(buildTeammateRoster('codex', join(root, 'absent')), /（戊）|fixture-roster-canary/);
+      assert.doesNotMatch(buildTeammateRoster('codex', join(root, 'absent')), /fixture-roster-canary/);
+    });
+  });
+
+  test('buildTeammateRoster renders dossier family baseline lines above the table and skips blank families', async (t) => {
+    await withFreshRuntimeRegistry(async () => {
+      const { buildTeammateRoster } = await import('../dist/domains/cats/services/context/SystemPromptBuilder.js');
+      const { writeDossierFixture } = await import('./helpers/dossier-fixture.js');
+      const { readFileSync, writeFileSync } = await import('node:fs');
+      const root = mkdtempSync(join(tmpdir(), 'spb-family-baselines-'));
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      writeDossierFixture(root);
+      const baselineRoster = buildTeammateRoster('codex', root);
+      const dossierPath = join(root, 'docs/team/cat-dossier.md');
+      writeFileSync(
+        dossierPath,
+        `${readFileSync(dossierPath, 'utf8')}
+\`\`\`yaml
+# structured-family-baselines
+families:
+  - id: "ragdoll"
+    label: "布偶猫"
+    baseline: "占位：布偶猫家族底色"
+  - id: "siamese"
+    label: "暹罗猫"
+    baseline: ""
+\`\`\`
+`,
+      );
+      const nextRoster = buildTeammateRoster('codex', root);
+      assert.ok(
+        baselineRoster?.startsWith('## 队友名册\n| 猫猫 | @mention · 当前模型 | 擅长 | 注意 |'),
+        'empty family baselines must keep heading-to-table bytes unchanged',
+      );
+      assert.ok(
+        nextRoster?.includes(
+          '## 队友名册\n- 布偶猫：占位：布偶猫家族底色\n\n| 猫猫 | @mention · 当前模型 | 擅长 | 注意 |',
+        ),
+        'configured family baseline list must be separated from the GFM table by a blank line',
+      );
+      assert.doesNotMatch(nextRoster ?? '', /^- 暹罗猫：/m);
+      const tableHeader = '| 猫猫 | @mention · 当前模型 | 擅长 | 注意 |';
+      assert.equal(
+        nextRoster?.slice(nextRoster.indexOf(tableHeader)),
+        baselineRoster?.slice(baselineRoster.indexOf(tableHeader)),
+      );
     });
   });
 
@@ -1973,6 +2023,62 @@ describe('SystemPromptBuilder', () => {
     assert.ok(codexId.includes('进度说明无需 @ 或唤醒队友'));
     assert.ok(!codexId.includes('只发状态迁移消息'));
     assert.ok(codexId.includes('serial/handoff 场景且需要对方行动 → @ 对应猫'));
+  });
+
+  test('non-native buildSystemPrompt preserves external wait rule in parallel and non-a2a independent turns', async () => {
+    const build = await getBuilder();
+    const expectedWaitRule = '等外部条件走 `cat_cafe_hold_ball(...)` 或结构化回调，不把云端 / GitHub bot 投射成本地猫';
+    const parallelPrompt = build({
+      catId: 'codex',
+      mode: 'parallel',
+      teammates: ['opus'],
+      mcpAvailable: true,
+    });
+    assert.ok(
+      parallelPrompt.includes(expectedWaitRule),
+      'non-native parallel turn skips D21 and must keep the external wait rule via S9',
+    );
+    const nonA2aIndependentPrompt = build({
+      catId: 'opus',
+      mode: 'independent',
+      a2aEnabled: false,
+      teammates: ['codex'],
+      mcpAvailable: true,
+    });
+    assert.ok(
+      nonA2aIndependentPrompt.includes(expectedWaitRule),
+      'non-native independent + a2aEnabled:false turn skips D21 and must keep the external wait rule via S9',
+    );
+  });
+
+  test('maine-coon and golden-chinchilla preserve notify-before-execute and artifact-in-code discipline', async () => {
+    const build = await getBuilder();
+    const mainePrompt = build({
+      catId: 'codex',
+      mode: 'independent',
+      teammates: [],
+      mcpAvailable: false,
+    });
+    assert.ok(
+      mainePrompt.includes('若识别到角色不匹配或方向有问题，先通知对方再执行（Rule 0）'),
+      'maine-coon must preserve notify-before-execute ordering',
+    );
+    assert.ok(mainePrompt.includes('中间产物留在代码里'), 'maine-coon must preserve artifact-in-code discipline');
+    assert.ok(
+      !mainePrompt.includes('进度按共享约定区分'),
+      'maine-coon should not duplicate the §3 progress-boundary clause',
+    );
+
+    const goldenPrompt = build({
+      catId: 'opencode',
+      mode: 'independent',
+      teammates: [],
+      mcpAvailable: false,
+    });
+    assert.ok(
+      goldenPrompt.includes('若识别到角色不匹配或方向有问题，先通知对方再执行（Rule 0）'),
+      'golden-chinchilla must preserve notify-before-execute ordering',
+    );
   });
 
   // ─── F129 Pack Block Injection ──────────────────────────────────────

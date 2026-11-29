@@ -1,7 +1,8 @@
 import { getCachedCats } from '@/hooks/useCatData';
 import { formatCatDisplayName } from '@/lib/cat-display-name';
 import type { ChatMessage } from '@/stores/chat-types';
-import { useChatStore } from '@/stores/chatStore';
+import { fireOwnerMentionNotification, useChatStore } from '@/stores/chatStore';
+import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { useToastStore } from '@/stores/toastStore';
 import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
 import {
@@ -64,6 +65,22 @@ function catName(catId: string | undefined | null): string {
   return cat ? formatCatDisplayName(cat) : catId;
 }
 
+function isOwnerMentionResponse(message: ChatMessage): boolean {
+  return (
+    message.lifecycle?.kind === 'response' &&
+    message.lifecycle.status === 'completed' &&
+    Boolean(message.mentionsUser) &&
+    message.visibility !== 'whisper'
+  );
+}
+
+function threadTitleOf(threadId: string): string | undefined {
+  const fromProjection = useSidebarProjectionStore.getState().rows.find((row) => row.id === threadId)?.title;
+  if (fromProjection?.trim()) return fromProjection.trim();
+  const fromChat = useChatStore.getState().threads.find((thread) => thread.id === threadId)?.title;
+  return fromChat?.trim() || undefined;
+}
+
 type Toast = Parameters<ReturnType<typeof useToastStore.getState>['addToast']>[0];
 
 function alertFor(threadId: string, message: ChatMessage): Toast | null {
@@ -74,11 +91,28 @@ function alertFor(threadId: string, message: ChatMessage): Toast | null {
   if (lifecycle?.kind !== 'response') return null;
   const name = catName(message.catId);
   if (lifecycle.status === 'completed') {
+    if (isOwnerMentionResponse(message)) {
+      const contextLabel = threadTitleOf(threadId);
+      return {
+        type: 'mention',
+        title: `${name} @ 了你`,
+        ...(contextLabel ? { contextLabel } : {}),
+        message: message.content || '在后台对话中提到了你',
+        action: {
+          label: '跳到消息',
+          threadId,
+          messageId: message.id,
+        },
+        duration: 0,
+        pinned: true,
+      };
+    }
     return {
       type: 'success',
       title: `${name} 完成`,
       message: message.content || '已完成处理',
       threadId,
+      ...(message.catId ? { reply: { catId: message.catId, messageId: message.id } } : {}),
       duration: 5000,
     };
   }
@@ -140,12 +174,20 @@ function endBackgroundSlot(threadId: string, message: ChatMessage): void {
   markThreadInvocationComplete(terminal, options);
 }
 
-/** The background completed / failed toast: once per message, and only for a commit the seam marked new. */
+/** The background completed / failed / mention alert: once per message, and only for a commit the seam marked new. */
 function alertBackgroundTerminal(threadId: string, message: ChatMessage, commit: LifecycleCommit | undefined): void {
   if (commit !== 'applied') return;
+  const isMention = isOwnerMentionResponse(message);
   const toast = alertFor(threadId, message);
-  if (!toast || !claimAlert(message.id)) return;
-  useToastStore.getState().addToast(toast);
+  if (!toast && !isMention) return;
+  if (!claimAlert(message.id)) return;
+  if (isMention) {
+    useChatStore.getState().markThreadUserMention(threadId);
+    fireOwnerMentionNotification(message, threadId);
+  }
+  if (toast) {
+    useToastStore.getState().addToast(toast);
+  }
 }
 
 export interface ObservedLifecycleSnapshot {
@@ -158,7 +200,19 @@ export interface ObservedLifecycleSnapshot {
 export function observeLifecycleSnapshot({ threadId, message, commit }: ObservedLifecycleSnapshot): void {
   if (!isTerminalLifecycleMessage(message)) return;
   void invalidateSidebarProjection();
-  if (threadId === useChatStore.getState().currentThreadId) return;
+  if (threadId === useChatStore.getState().currentThreadId) {
+    // Same rule as standalone messages: notify on the open thread only when the page is unfocused.
+    if (
+      commit === 'applied' &&
+      isOwnerMentionResponse(message) &&
+      typeof document !== 'undefined' &&
+      !document.hasFocus() &&
+      claimAlert(message.id)
+    ) {
+      fireOwnerMentionNotification(message, threadId);
+    }
+    return;
+  }
   endBackgroundSlot(threadId, message);
   alertBackgroundTerminal(threadId, message, commit);
 }

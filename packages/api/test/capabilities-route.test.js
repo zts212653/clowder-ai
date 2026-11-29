@@ -724,7 +724,17 @@ describe('GET /api/capabilities (Fastify)', () => {
   });
 
   it('returns CapabilityBoardResponse with items and catFamilies', async (t) => {
-    useCapabilityWriterFixture(t);
+    const { configRoot } = useCapabilityWriterFixture(t);
+    assert.equal(
+      process.env.CAT_CAFE_WORKSPACE_ROOT,
+      configRoot,
+      'capability writer fixture must isolate CAT_CAFE_WORKSPACE_ROOT away from the checkout root',
+    );
+    const checkoutCapabilitiesPath = join(findRepoRoot(), '.cat-cafe', 'capabilities.json');
+    const checkoutBefore = await readFile(checkoutCapabilitiesPath).catch((err) => {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    });
     const Fastify = (await import('fastify')).default;
     const { capabilitiesRoutes } = await import('../dist/routes/capabilities.js');
 
@@ -761,6 +771,19 @@ describe('GET /api/capabilities (Fastify)', () => {
       assert.ok(family.id, 'family should have id');
       assert.ok(family.name, 'family should have name');
       assert.ok(Array.isArray(family.catIds), 'family should have catIds array');
+    }
+
+    const checkoutAfter = await readFile(checkoutCapabilitiesPath).catch((err) => {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    });
+    if (checkoutBefore === null) {
+      assert.equal(checkoutAfter, null, 'checkout-root .cat-cafe/capabilities.json must not be created');
+    } else {
+      assert.ok(
+        checkoutAfter?.equals(checkoutBefore),
+        'checkout-root .cat-cafe/capabilities.json must not be modified',
+      );
     }
 
     await app.close();

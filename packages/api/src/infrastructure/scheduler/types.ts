@@ -210,6 +210,8 @@ export interface TaskSpec_P1<Signal = unknown> {
   id: string;
   profile: TaskProfile;
   trigger: TriggerSpec;
+  /** Code-owned opt-in for dynamic intervals that keep their deadline across process restarts. */
+  persistIntervalCadence?: true;
   /** F167 Phase M: optional pre-fire defer policy (busy thread → re-arm instead of fire) */
   firePolicy?: FirePolicy;
   /** Code-owned recovery policy; never accepted from public dynamic-task params. */

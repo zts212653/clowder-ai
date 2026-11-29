@@ -73,7 +73,7 @@ test('a 304 revalidation carries the current revision so it overwrites the cache
   }
 });
 
-test('a cross-origin Hub page is allowed to read the revision and the existing save trace', async () => {
+test('a cross-origin Hub page can read validators, the revision and the save trace', async () => {
   const app = await fixture(() => 'a'.repeat(40));
   try {
     const response = await app.inject({ url: '/api/threads', headers: hub });
@@ -82,6 +82,7 @@ test('a cross-origin Hub page is allowed to read the revision and the existing s
       .map((name) => name.trim().toLowerCase());
     assert.ok(exposed.includes(DEPLOYMENT_REVISION_HEADER), exposed.join(','));
     assert.ok(exposed.includes('x-clowder-save-id'), exposed.join(','));
+    assert.ok(exposed.includes('etag'), exposed.join(','));
   } finally {
     await app.close();
   }

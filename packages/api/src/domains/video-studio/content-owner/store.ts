@@ -30,6 +30,7 @@ export interface SourcePublicationMatch {
 export interface RetainedMediaHead {
   readonly contentRef: string;
   readonly ownerRevision: number;
+  readonly mediaType: string;
   readonly publicationScope: ContentPublicationScopeV1;
   readonly committedAt: string;
   readonly committedBy: ContentActorV1;
@@ -157,6 +158,7 @@ export class ProjectContentOwnerStore {
       yield {
         contentRef: state.contentRef,
         ownerRevision: state.currentOwnerRevision,
+        mediaType: state.mediaType,
         publicationScope: { ...state.publicationScope },
         committedAt: revision.committedAt,
         committedBy: { ...revision.committedBy },
@@ -180,6 +182,7 @@ export class ProjectContentOwnerStore {
       yield {
         contentRef: ref,
         ownerRevision: state.currentOwnerRevision,
+        mediaType: state.mediaType,
         publicationScope: { ...scope },
         committedAt: revision.committedAt,
         committedBy: { ...revision.committedBy },

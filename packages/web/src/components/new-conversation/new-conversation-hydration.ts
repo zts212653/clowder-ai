@@ -1,5 +1,6 @@
 import type { ContextAttachment } from '@cat-cafe/shared';
 import { apiFetch } from '@/utils/api-client';
+import { getContextAttachmentDraft, threadImageDrafts } from '../thread-drafts';
 import type { PendingNewConversationIntent } from './first-message-admission';
 import { loadNewConversationIntent } from './new-conversation-intent-store';
 
@@ -46,13 +47,18 @@ export interface HydratedAdmissionState {
   contextAttachments: ContextAttachment[];
 }
 
-export async function hydrateAdmissionState(signal: AbortSignal): Promise<HydratedAdmissionState> {
-  const [ownerUserId, cwd] = await Promise.all([readOwner(signal), readCwd(signal)]);
+export async function hydrateAdmissionState(
+  signal: AbortSignal,
+  projectDefault: 'working-directory' | 'explicit' = 'explicit',
+): Promise<HydratedAdmissionState> {
+  const explicitProject = projectDefault === 'explicit';
+  const [ownerUserId, cwd] = await Promise.all([readOwner(signal), explicitProject ? undefined : readCwd(signal)]);
   const stored = await loadNewConversationIntent(ownerUserId);
   return {
     ownerUserId,
     intent: stored?.intent ?? freshIntent(cwd),
-    files: stored?.files ?? [],
-    contextAttachments: stored?.contextAttachments ?? [],
+    files: stored?.files ?? (explicitProject ? (threadImageDrafts.get('default') ?? []) : []),
+    contextAttachments:
+      stored?.contextAttachments ?? (explicitProject ? [...getContextAttachmentDraft('default')] : []),
   };
 }

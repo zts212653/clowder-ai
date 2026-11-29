@@ -9,6 +9,7 @@ import {
   deriveApprovedTaskContract,
   taskContractContinuationSchema,
 } from './approved-task-contract.js';
+import { hasLegacyOwnerContract } from './legacy-approved-task-owner.js';
 
 /** Scope absence is not authority. Only the immutable continuation of this exact full contract is. */
 export function approvedGenericTaskContinuation(
@@ -16,7 +17,7 @@ export function approvedGenericTaskContinuation(
   task: DevelopmentTaskAuthoritySnapshot,
 ): TaskContractContinuationV1 | null {
   if (
-    !matchesApprovedTaskIdentity(proposal, task) ||
+    (!matchesApprovedTaskIdentity(proposal, task) && !hasLegacyOwnerContract(proposal, task)) ||
     proposal.approvedDevelopmentScope !== undefined ||
     task.developmentScope !== undefined ||
     !task.title ||
@@ -33,7 +34,7 @@ export function approvedGenericTaskContinuation(
     autoStartsApprovedTask(proposal) !== Boolean(r.approval) ||
     (r.approval &&
       (r.approval.ownerRevision !== proposal.taskStartOwnerRevision ||
-        r.approval.ownerRevision !== task.ownerRevision)) ||
+        r.approval.ownerRevision !== (task.ownerRevision ?? 0))) ||
     r.approvalContractKind !== (proposal.approvedTaskContract ? 'frozen' : 'legacy') ||
     r.proposalId !== proposal.proposalId ||
     r.taskId !== task.id ||

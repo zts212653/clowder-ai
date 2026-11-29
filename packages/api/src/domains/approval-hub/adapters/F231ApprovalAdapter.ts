@@ -63,6 +63,7 @@ function toItem(p: ProfileUpdateProposal): ApprovalItem | null {
     status: 'pending' as const,
     summary: `${p.targetLayer === 'corpus' ? 'Corpus' : 'Profile'} update: ${p.rationale.slice(0, 80)}`,
     detail: {
+      ...(p.sourceRole ? { sourceRole: p.sourceRole } : {}),
       rationale: p.rationale,
       targetLayer: p.targetLayer,
       targetPath: p.targetPath,
@@ -94,6 +95,7 @@ function toSettledItem(p: ProfileUpdateProposal): SettledApprovalItem | null {
     summary: `${p.targetLayer === 'corpus' ? 'Corpus' : 'Profile'} update: ${p.rationale.slice(0, 80)}`,
     detail: {
       ...decision.detail,
+      ...(p.sourceRole ? { sourceRole: p.sourceRole } : {}),
       ...(p.status === 'approved' && p.writtenPath?.trim() && p.provenancePath?.trim()
         ? { canonicalEffectProofRef: `profile-update:${p.proposalId}:provenance:${p.provenancePath}` }
         : {}),

@@ -7,6 +7,8 @@ import type { AgyProfileConfig } from '@cat-cafe/shared';
 export interface ResolveAgyProfileInput {
   /** Native acquires the cross-process profile lease before writing mutable settings. */
   readonly materializeSettings?: boolean;
+  /** Set false for read-only inspection so nonexistent profile directories are not created on disk. */
+  readonly ensureDirectories?: boolean;
   readonly catId: string;
   readonly expectedModel: string;
   readonly workingDirectory: string;
@@ -261,15 +263,17 @@ export function resolveAgyProfile(input: ResolveAgyProfileInput): AgyProfile | n
   if (!expectedModel) throw new Error('Explicit AGY profile model label is required.');
   const trustedWorkspaces = uniqueResolvedPaths([...(config.trustedWorkspaces ?? []), input.workingDirectory]);
 
-  mkdirSync(settingsDir, { recursive: true });
-  mkdirSync(cwdPath, { recursive: true }); // F210 cache-leak: agy spawn cwd sandbox（cwd-relative cache 落此）
+  if (input.ensureDirectories !== false) {
+    mkdirSync(settingsDir, { recursive: true });
+    mkdirSync(cwdPath, { recursive: true }); // F210 cache-leak: agy spawn cwd sandbox（cwd-relative cache 落此）
+  }
   const currentSettings = readSettings(settingsPath);
   const nextSettings = {
     ...currentSettings,
     model: expectedModel,
     trustedWorkspaces,
   };
-  if (input.materializeSettings !== false)
+  if (input.materializeSettings !== false && input.ensureDirectories !== false)
     writeFileSync(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`, 'utf8');
 
   return {
@@ -330,7 +334,7 @@ export function resolveAgySpawnCwd(agyProfile: AgyProfile | null, catId: string,
     }
   }
   mkdirSync(sandbox, { recursive: true });
-  return sandbox;
+  return realpathSync(sandbox);
 }
 
 function isRealUserAntigravitySettingsPath(path: string): boolean {

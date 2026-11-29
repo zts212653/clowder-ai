@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { daemonStatePaths, writeDaemonState } from './lib/daemon-state.mjs';
 import { stop } from './lib/preview-alpha-settlement-test-fixture.mjs';
 import { ordinaryUnclaimedFixture } from './lib/preview-ordinary-unclaimed-test-fixture.mjs';
+import { bindCommand } from './lib/preview-predecessor-test-fixture.mjs';
 import { previewProcessRecordId } from './lib/preview-process-record-key.mjs';
 import { isQuiescentHistoricalPredecessor } from './lib/preview-standard-alpha-predecessor.mjs';
 import { standardAlphaDeadFixture } from './lib/preview-standard-alpha-test-fixture.mjs';
@@ -31,8 +32,9 @@ const LAUNCHD_PRED_LABEL = `com.catcafe.preview.${LAUNCHD_PRED_ID}`;
 
 function writeSidecarPredecessor(f, suffix, data) {
   const compPath = join(f.config.stateDir, 'dddddddddddddddd.1.completion.json');
-  writeOlderPredecessor(f, 'dddddddddddddddd', { completionPath: compPath });
+  const record = writeOlderPredecessor(f, 'dddddddddddddddd', { completionPath: compPath });
   f.write(`${compPath}${suffix}`, data);
+  return { path: join(f.config.stateDir, `${record.id}.json`), record };
 }
 
 function writeLaunchdPredecessor(f, overrides = {}, plist = { Label: LAUNCHD_PRED_LABEL, KeepAlive: false }) {
@@ -62,8 +64,8 @@ const predCase = (suffix, overrides, after) => [
 const sidecarCase = (suffix, fileSuffix, data, after) => [
   `older port-3011 registration ${suffix}`,
   (f) => {
-    writeSidecarPredecessor(f, fileSuffix, data);
-    after?.(f);
+    const p = writeSidecarPredecessor(f, fileSuffix, data);
+    after?.(f, p);
   },
 ];
 const launchdCase = (suffix, overrides, readJob, plist) => [
@@ -162,6 +164,12 @@ for (const [label, mutate] of [
     f.recovery.groupRunning = (pgid) => pgid === 900000891;
   }),
   predCase('with empty completionPath', { completionPath: '' }),
+  predCase('whose unobserved child still works in its checkout', { command: ['node', 'server.js'] }, (f) => {
+    f.recovery.readCwds = () => [{ pid: 900000895, cwd: join(f.directory, 'cat-cafe-old-cccccccccccccccc', 'build') }];
+  }),
+  predCase('whose unobserved child still works in its derived Alpha tree', {}, (f) => {
+    f.recovery.readCwds = () => [{ pid: 900000895, cwd: join(f.directory, 'cat-cafe-alpha', 'build') }];
+  }),
   predCase('with non-string completionPath', { completionPath: 42 }),
   sidecarCase('with invalid .owner.json pid/processGroupId', '.owner.json', { pid: 1, processGroupId: 1 }),
   sidecarCase(
@@ -190,8 +198,9 @@ for (const [label, mutate] of [
     'whose bound command group is still live',
     '.command.json',
     { version: 1, identityStatus: 'observed', pid: 900000893, processGroupId: 900000894 },
-    (f) => {
-      f.recovery.groupRunning = (pgid) => pgid === 900000894;
+    (f, p) => {
+      const proof = bindCommand(f, p);
+      f.recovery.groupRunning = (pgid) => pgid === proof.value.processGroupId;
     },
   ),
   launchdCase('with unrecognized origin', { origin: 'systemd' }, unloadedLaunchd, null),
@@ -243,6 +252,14 @@ for (const [label, mutate] of [
           idleLaunchdReadJob({ Label: 'com.catcafe.preview.other', KeepAlive: false }),
           { Label: 'com.catcafe.preview.other', KeepAlive: false },
         ),
+        ...[
+          ['StartInterval', 60],
+          ['StartCalendarInterval', { Minute: 0 }],
+          ['WatchPaths', ['/tmp/preview-trigger']],
+        ].map(([key, value]) => {
+          const plist = { Label: LAUNCHD_PRED_LABEL, KeepAlive: false, [key]: value };
+          return launchdCase(`whose idle loaded plist includes ${key}`, {}, idleLaunchdReadJob(plist), plist);
+        }),
         launchdCase('when plutil fails on loaded plist', {}, (cmd) => {
           if (cmd === 'plutil') throw new Error('corrupt plist');
           return '\tstate = not running\n';

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stop } from './lib/preview-alpha-settlement-test-fixture.mjs';
+import { bindCommand } from './lib/preview-predecessor-test-fixture.mjs';
 import { readPreviewSettlement, readRetiredPreviewRecord } from './lib/preview-registration-receipts.mjs';
 import { standardAlphaDeadFixture } from './lib/preview-standard-alpha-test-fixture.mjs';
 import { removeLaunchdJob } from './preview-process-launchers.mjs';
@@ -175,12 +176,7 @@ test('standard Alpha dead registration retires cleanly when older dead historica
     commandExitCode: 0,
     cleanupExitCode: 1,
   });
-  f.write(`${olderV2CompletionPath}.command.json`, {
-    version: 1,
-    identityStatus: 'observed',
-    pid: 900000884,
-    processGroupId: 900000884,
-  });
+  bindCommand(f, { path: olderV2Path, record: JSON.parse(readFileSync(olderV2Path, 'utf8')) });
 
   f.write(olderUnknownCmdPath, {
     version: 1,
@@ -191,14 +187,14 @@ test('standard Alpha dead registration retires cleanly when older dead historica
     origin: 'detached',
     pid: 900000886,
     startedAt: olderIso,
+    expiresAt: new Date(targetStartMs - 30_000).toISOString(),
     completionPath: olderUnknownCmdCompletionPath,
   });
-  f.write(`${olderUnknownCmdCompletionPath}.command.json`, {
-    version: 1,
-    identityStatus: 'unknown',
-    pid: null,
-    processGroupId: null,
-  });
+  bindCommand(
+    f,
+    { path: olderUnknownCmdPath, record: JSON.parse(readFileSync(olderUnknownCmdPath, 'utf8')) },
+    'unknown',
+  );
 
   const beforeUnloaded = readFileSync(unloadedPath);
   const beforeLoadedIdle = readFileSync(loadedIdlePath);

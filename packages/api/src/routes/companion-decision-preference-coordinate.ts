@@ -42,6 +42,7 @@ function exactVersionPayload(item: UnifiedAttentionItemV1): unknown | null {
       cardRef: item.choiceRequest.cardRef,
     };
   }
+  const originalApprovalCard = item.originalApprovalCardUnverified ? null : item.originalApprovalCard;
   if (item.runtimeInteraction) {
     return {
       kind: 'runtime_interaction',
@@ -52,7 +53,7 @@ function exactVersionPayload(item: UnifiedAttentionItemV1): unknown | null {
         cardRef: item.runtimeInteraction.cardRef,
       },
       ...(item.approval ? { approval: item.approval } : {}),
-      ...(item.originalApprovalCard ? { originalApprovalCard: item.originalApprovalCard } : {}),
+      ...(originalApprovalCard !== undefined ? { originalApprovalCard } : {}),
     };
   }
   if (item.choiceRequest) {
@@ -67,7 +68,7 @@ function exactVersionPayload(item: UnifiedAttentionItemV1): unknown | null {
     return {
       kind: 'approval',
       approval: item.approval,
-      ...(item.originalApprovalCard ? { originalApprovalCard: item.originalApprovalCard } : {}),
+      ...(originalApprovalCard !== undefined ? { originalApprovalCard } : {}),
     };
   }
   return receiptVersionPayload(item);

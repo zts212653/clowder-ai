@@ -27,6 +27,7 @@ export function parseCodexReconnectNotice(event: unknown): CodexReconnectNotice 
 
 import { normalizeTaskStatus } from '../invocation/invoke-helpers.js';
 import { withNativeSignatureRemoval } from '../message-output-native-finalization.js';
+import { codexUsagePartialFields } from './CodexAppServerWatcherUsage.js';
 import { type CodexApprovalSurface, classifyCodexGithubAppApprovalFailure } from './codex-app-approval-routing.js';
 import { buildCodexAsyncQuestionMessages } from './codex-async-question.js';
 import { codexOutputMessage } from './codex-output-message.js';
@@ -536,7 +537,25 @@ export function transformCodexEvent(
     return null;
   }
 
+  if (e.type === 'app_server.model_usage') {
+    const u = e.usage as Record<string, unknown> | undefined;
+    if (typeof e.observationId !== 'string' || typeof e.observedAt !== 'number' || !u) return null;
+    const usage: NonNullable<AgentMessage['usageObservation']>['usage'] = {};
+    usage.partialFields = codexUsagePartialFields(e.partialFields);
+    if (typeof e.cacheRatioEligible === 'boolean') usage.cacheRatioEligible = e.cacheRatioEligible;
+    if (typeof u.input_tokens === 'number') usage.inputTokens = u.input_tokens;
+    if (typeof u.output_tokens === 'number') usage.outputTokens = u.output_tokens;
+    if (typeof u.cached_input_tokens === 'number') usage.cacheReadTokens = u.cached_input_tokens;
+    return {
+      type: 'agent_loop',
+      catId,
+      usageObservation: { observationId: e.observationId, observedAt: e.observedAt, usage },
+      timestamp: e.observedAt,
+    };
+  }
+
   if (e.type === 'turn.completed') {
+    // CodexAgentService captures billing and emits one terminal done after cleanup.
     return null;
   }
 

@@ -11,6 +11,7 @@ import {
   requestAgyNativeApproval,
   resolveBoundCommandTask,
 } from './agy-native-task-ledger.mjs';
+import { decideAgyMediaRead } from './lib/agy-media-read-budget.mjs';
 import { readSelfHostFacet } from './lib/self-host-facet.mjs';
 import { kernelPath } from './lib/shell-directory.mjs';
 import { appendNativeDenial, guardReason } from './native-effect-audit.mjs';
@@ -204,6 +205,15 @@ export function decideAgyNativeHookPayload(payload, options = {}) {
   const secretDenial = nativeSecretDenial({ tool_name: secretTool, tool_input: secretInput, cwd });
   if (secretDenial) return deny(secretDenial);
   if (options.readOnly && !READERS.has(name)) return deny('read-only invocation');
+  if (name === 'read_file' || name === 'view_file') {
+    const media = decideAgyMediaRead({
+      target: args.Path ?? args.AbsolutePath ?? args.TargetFile,
+      cwd,
+      conversationId: payload.conversationId,
+      profileHome: options.profileHome,
+    });
+    if (media?.decision === 'deny') return deny(media.reason);
+  }
 
   let toolName;
   let toolInput;

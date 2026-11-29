@@ -35,7 +35,7 @@ export function canonicalJourneyTestPath(repoRoot, testPath) {
   return repoRelative;
 }
 
-// Journey test paths bound by committed claims. Unreadable contracts are skipped
+// Journey test paths and opted-in production surfaces bound by committed claims. Unreadable contracts are skipped
 // here on purpose: the claims directory itself always forces the full route, and
 // `check:design-gate-real-interaction` is where a broken contract turns red.
 export function listDefaultEntryJourneyPaths(repoRoot, claimsDirectory = DESIGN_GATE_CLAIMS_DIRECTORY) {
@@ -49,11 +49,14 @@ export function listDefaultEntryJourneyPaths(repoRoot, claimsDirectory = DESIGN_
     } catch {
       continue;
     }
-    const testPath = canonicalJourneyTestPath(
-      repoRoot,
-      contract?.claims?.productIntegration?.defaultEntryJourney?.testPath,
-    );
+    const integration = contract?.claims?.productIntegration;
+    const journey = integration?.defaultEntryJourney;
+    const testPath = canonicalJourneyTestPath(repoRoot, journey?.testPath);
     if (testPath) paths.add(testPath);
+    if (journey?.protectSurfaceChanges === true && Array.isArray(integration.mountChain)) {
+      const surface = canonicalJourneyTestPath(repoRoot, integration.mountChain.at(-1)?.path);
+      if (surface) paths.add(surface);
+    }
   }
   return [...paths].sort();
 }

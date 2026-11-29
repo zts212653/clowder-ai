@@ -140,5 +140,12 @@ export async function resolveKimiMcpSurface(
     throw new Error('Kimi native project root changed since admission; retry this invocation.');
   const servers = structuredClone(plan.mcpConfig.servers);
   await denyUnapprovedNativeServers(servers, plan.denialLayers);
-  return materializeProviderMcpConfig({ ...plan.mcpConfig, servers }, input).servers;
+  const resolved = (await materializeProviderMcpConfig({ ...plan.mcpConfig, servers }, input)).servers;
+  // This surface is written into a project file. The stdio binder keeps the turn identity
+  // inline for private launch data; here the named credential file already carries it.
+  for (const name of plan.mcpConfig.catCafeMcpServerNames) {
+    const env = resolved[name]?.env as Record<string, string> | undefined;
+    if (env?.CAT_CAFE_CREDENTIAL_FILE) delete env.CAT_CAFE_INVOCATION_ID;
+  }
+  return resolved;
 }

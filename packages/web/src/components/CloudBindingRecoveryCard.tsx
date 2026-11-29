@@ -310,7 +310,7 @@ function ActiveRecoveryCard(props: CloudBindingRecoveryCardProps) {
       onRefresh={controller.refreshTitles}
       onSelect={controller.selectConversation}
       onToggleChoices={controller.toggleChoices}
-      onSubmit={controller.bindAndRetry}
+      onSubmit={() => void controller.bindAndRetry()}
     />
   );
 }

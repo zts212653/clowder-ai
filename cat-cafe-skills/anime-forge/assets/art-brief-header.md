@@ -10,6 +10,7 @@
   - Maine Coon `/uploads/1790412642419-92ef1cbe.jpg`
   - Ragdoll `/uploads/1790412642412-bd4b0996.jpg`
 - 全身正典：`docs/videos/cucu-pr-flow/character-bible-v0.1.md` §7 的锁定参考表（`assets/references/character-sheets/` 下的 r03 / r02；小狐狸 `fable-r01.png`）。
+- Ragdoll画全身或动作（跑、跳、走、飞）时，全身正典用 F336 定妆照和设定表；做法先读 F336 手册 §2、§3、§5：每张参考图管什么、不参考什么都写进提示词，不写品种，腿长两头写清，头朝观众偏约 15°。生图走 `image-generation` 技能（家里的 gpt-image-2.6），白毛用主体蒙版抠。11-24 片头只给了头像一张，Ragdoll被画成短毛、大色块、细尾巴（错题本 M107）。
 - 为连续性附的上一格图，只能用去掉角色的空底图。带角色的旧图会把上一张的走样一张张传下去。
 - 不要用文字重新描述脸。要写，也只照抄正典的特征。
 - 写实只管身体和家具的比例，头和脸照正典的画法。

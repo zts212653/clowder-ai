@@ -121,20 +121,32 @@ function lsofSelection(invocation) {
 
   for (let index = 0; index < operands.length; index++) {
     const token = operands[index];
-    // Combined short flags, e.g. -ti or -ti:PORT.
-    const combined = token.match(/^-([a-zA-Z]+)(.*)$/);
-    if (!combined) return undefined; // A bare operand is a file/name selector we do not model.
-    const [, flags, inlineValue] = combined;
-    if (!/^[ti]+$/.test(flags) && !/^[tip]+$/.test(flags)) return undefined;
-
-    if (flags.includes('t')) terse = true;
-    let value = inlineValue;
-    if (!value && (flags.includes('i') || flags.includes('p'))) {
+    // A bare operand is a file/name selector we do not model.
+    if (!/^-[a-zA-Z]/.test(token)) return undefined;
+    // Combined short flags, e.g. -ti, -nP, -ti:PORT, -tiTCP:PORT. -n and -P only change
+    // how names and ports are printed, never which processes are selected.
+    let at = 1;
+    while (at < token.length && 'tnP'.includes(token[at])) {
+      if (token[at] === 't') terse = true;
+      at += 1;
+    }
+    if (at === token.length) continue;
+    const flag = token[at];
+    if (!'ips'.includes(flag)) return undefined;
+    let value = token.slice(at + 1);
+    if (flag === 's') {
+      // -s PROTO:STATE only narrows the selection; a bare -s prints sizes.
+      const state = /^(?:tcp|udp):[a-z_,^]+$/i;
+      if (value && !state.test(value)) return undefined;
+      if (!value && state.test(operands[index + 1] ?? '')) index += 1;
+      continue;
+    }
+    if (!value) {
       value = operands[index + 1];
       index += 1;
     }
 
-    if (flags.includes('p')) {
+    if (flag === 'p') {
       // `-p s` takes a comma-separated PID set (`man lsof`), so parsing the
       // prefix and stopping would silently drop every target after the first
       // comma while still claiming the producer was fully understood.
@@ -144,7 +156,7 @@ function lsofSelection(invocation) {
       pids.push(...parsed);
       continue;
     }
-    if (flags.includes('i')) {
+    if (flag === 'i') {
       const port = String(value ?? '').match(/^(?:tcp|udp)?:?(\d{2,5})$/i);
       if (!port) return undefined; // Host/protocol selectors we do not model.
       ports.push(Number(port[1]));
@@ -155,6 +167,42 @@ function lsofSelection(invocation) {
   // not something a killer consumes in the shape we are reasoning about.
   if (!terse || (pids.length === 0 && ports.length === 0)) return undefined;
   return { pids, ports };
+}
+
+// Filters that pass a pid list from stdin to stdout. Every word must be an option; a number is
+// accepted only as the value of head/tail -n or -c. A bare word is a file operand.
+const PID_LIST_FILTERS = new Set(['head', 'tail', 'sort', 'uniq']);
+const COUNT_OPTIONS = new Set(['-n', '-c']);
+function readsOnlyStdin(invocation) {
+  if (!PID_LIST_FILTERS.has(invocation.name)) return false;
+  const words = invocation.operands;
+  for (let at = 0; at < words.length; at += 1) {
+    const counted = ['head', 'tail'].includes(invocation.name) && COUNT_OPTIONS.has(words[at]);
+    if (counted && /^\d+$/.test(words[at + 1] ?? '')) at += 1;
+    else if (!words[at].startsWith('-')) return false;
+  }
+  return true;
+}
+// Only standard error may be redirected; stdout must stay in the pipe that feeds the kill.
+const keepsStdout = (invocation) => (invocation.redirections ?? []).every(({ operator }) => /^2>/.test(operator));
+// A consumer whose stdin is redirected no longer reads the pipe.
+const keepsStdin = (invocation) => !(invocation.redirections ?? []).some(({ operator }) => /^\d*</.test(operator));
+
+/**
+ * `kill $(lsof -ti :P)` / `kill $(lsof -ti :P | sort -u)`: the kill operand is a substitution
+ * whose whole source is one lsof list flowing through stdin-only filters, so the execution
+ * graph binds the pid list to this kill. Anything else (several commands, a filter reading a
+ * file, stdout redirected, a variable assigned elsewhere) is not proved to feed the kill and
+ * stays unresolved.
+ */
+function consumedSelection(evidence) {
+  const substitution = /^"?(?:\$\(([\s\S]*)\)|`([\s\S]*)`)"?$/.exec(evidence);
+  if (!substitution) return undefined;
+  const graph = executedInvocations(substitution[1] ?? substitution[2], { builtinContext: true });
+  if (!graph.complete || graph.pipelines.length !== 1) return undefined;
+  const [producer, ...filters] = graph.pipelines[0];
+  if (![producer, ...filters].every(keepsStdout) || !filters.every(readsOnlyStdin)) return undefined;
+  return lsofSelection(producer);
 }
 
 function servicePorts(operands) {
@@ -199,8 +247,10 @@ function resolveStopTargets(pipelines, observations) {
           // Only what feeds this stage directly can describe its stdin. An
           // earlier producer says nothing once something in between replaces
           // the stream: in `lsof -ti tcp:P | cat host.pid | xargs kill` the
-          // pids come from the file, and the port never constrained them.
-          const producer = index > 0 ? lsofSelection(pipeline[index - 1]) : undefined;
+          // pids come from the file, and the port never constrained them. The same holds when
+          // the producer's stdout or this consumer's stdin is redirected away from the pipe.
+          const feeder = index > 0 ? pipeline[index - 1] : undefined;
+          const producer = feeder && keepsStdout(feeder) && keepsStdin(invocation) ? lsofSelection(feeder) : undefined;
           if (producer) {
             pids.push(...producer.pids);
             ports.push(...producer.ports);
@@ -211,7 +261,16 @@ function resolveStopTargets(pipelines, observations) {
         // Inline operands still count, but they never make stdin readable.
         const operands = killer.operands === undefined ? undefined : signalOperands(killer.operands);
         if (operands) pids.push(...operands.pids);
-        else unresolved = true;
+        else {
+          unresolved = true;
+          // A port selection names this kill's targets only when the kill consumes it.
+          for (const evidence of invocation.argumentEvidence ?? []) {
+            const selection = consumedSelection(evidence);
+            if (!selection) continue;
+            pids.push(...selection.pids);
+            ports.push(...selection.ports);
+          }
+        }
         continue;
       }
 

@@ -20,6 +20,8 @@ export interface ReplyRecordSummary {
    * is nothing to compare against, so never true then. The warning lives on the reply it describes and must outlive a closed record.
    */
   rerouted: boolean;
+  /** F325: the turn sent far too much out. Like the reroute it must outlive a closed record; null when it did not. */
+  egressAlert: NonNullable<ChatMessageMetadata['egress']> | null;
   rows: ReplyRecordRow[];
 }
 
@@ -40,6 +42,7 @@ export function summarizeReplyRecord(
     errorCount: rows.filter((row) => row.failed).length,
     durationMs: typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : null,
     rerouted: isServedModelRerouted(metadata),
+    egressAlert: metadata?.egress?.alert ? metadata.egress : null,
     rows,
   };
 }

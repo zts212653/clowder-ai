@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { existsSync, linkSync, lstatSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { scheduledFinish } from './lib/worktree-finish-ipc-fixture.mjs';
+import { scheduledFinish, waitForProcessCommand } from './lib/worktree-finish-ipc-fixture.mjs';
 
 describe('native fsmonitor admission and lifetime', { skip: process.platform !== 'darwin', timeout: 120000 }, () => {
   it('holds native startup admission through removal when there was initially no daemon or IPC', () =>
@@ -159,8 +159,11 @@ describe('native fsmonitor admission and lifetime', { skip: process.platform !==
       const control = records.findLast((row) => row.phase === 'control');
       const native = records.findLast((row) => row.phase === 'native-client');
       assert.ok(control && native);
-      const command = spawnSync('ps', ['-p', String(control.pid), '-o', 'command='], { encoding: 'utf8' }).stdout;
-      assert.ok(command.includes('worktree-fsmonitor-stop.pl') && command.includes(f.path));
+      await waitForProcessCommand(
+        control.pid,
+        (command) => command.includes('worktree-fsmonitor-stop.pl') && command.includes(f.path),
+        'command=',
+      );
       const exited = once(f.finish, 'exit');
       f.finish.kill('SIGKILL');
       await exited;

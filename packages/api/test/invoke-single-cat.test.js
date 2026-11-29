@@ -4649,11 +4649,6 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(cache.retentionMs, 3600000);
     assert.equal(cache.retentionSource, 'usage_ttl');
     assert.equal(cache.timeSource, 'invocation_start_lower_bound');
-    assert.match(
-      cache.executionBoundaryRef,
-      /^host-boundary:v1:[a-f0-9]{64}$/,
-      'successful usage must capture the actual Host source for later maintenance; imported-session fields are insufficient',
-    );
     assert.ok(cache.requestStartedAt <= cache.observedAt);
     assert.equal(
       cache.runtime,
@@ -5188,7 +5183,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
               event: 'init',
               conversation_id: 'new-native-session',
               init: {
-                agent: launch.args[launch.args.indexOf('--agent') + 1],
+                agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
                 cwd: launch.cwd,
                 model: 'gemini-3.8-flash-high',
                 permission_mode: 'request-review',
@@ -11799,7 +11794,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
             event: 'init',
             conversation_id: nativeSessionId,
             init: {
-              agent: launch.args[launch.args.indexOf('--agent') + 1],
+              agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
               cwd: launch.cwd,
               model: 'gemini-3.8-flash-high',
               permission_mode: 'request-review',

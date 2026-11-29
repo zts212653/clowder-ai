@@ -75,7 +75,7 @@ export async function watcherInvocationAuthority(
   return { scopeEnv, configuredSurface, parentInvocationId, auth };
 }
 
-export { watcherProviderLaunch } from './watcher-provider-launch.js';
+export { watcherProviderLaunch } from './provider/watcher-provider-launch.js';
 
 /** Only the watcher role's exact session and an owner-settled ordinary source may enter this invocation. */
 export async function loadWatcherInvocationSession(

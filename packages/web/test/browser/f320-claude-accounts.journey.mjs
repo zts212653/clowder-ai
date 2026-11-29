@@ -39,20 +39,80 @@ export async function runClaudeAccountJourney({ preview, browser }) {
     const br = await b.getAttribute('data-account-id');
     b = page.locator(`[data-account-id="${br}"]`);
     assert.equal(await a.getByText('正在用', { exact: true }).count(), 0);
-    async function select(row) {
+    async function select(row, all = false) {
       await row.getByRole('button', { name: '换成这个', exact: true }).click();
       const region = page.getByRole('region', { name: '换号确认' });
+      if (all) {
+        await region.getByText('这个模型需要第三方网关账号，不能使用官方 Claude 账号。', { exact: false }).waitFor();
+        await region.getByRole('checkbox', { name: '也一起换', exact: true }).check();
+        await region.getByText('不兼容的成员仍保留原号', { exact: false }).waitFor();
+        if (process.env.F320_EVIDENCE_DIR) {
+          await mkdir(process.env.F320_EVIDENCE_DIR, { recursive: true });
+          await page.screenshot({
+            path: join(process.env.F320_EVIDENCE_DIR, 'claude-all-keeps-gateway.png'),
+            fullPage: true,
+          });
+        }
+      }
       await region.getByText('会跟着换的 2 只：', { exact: true }).waitFor();
       await region.getByRole('button', { name: '确认换号', exact: true }).click();
       await row.getByText('正在用', { exact: true }).waitFor();
     }
     await select(a);
+    // Seed only the isolated journey installation. The real API owns the fake
+    // gateway account; the gateway and a compatible override exercise the same All checkbox.
+    const gateway = await page.request.post(`${preview.apiUrl}/api/accounts`, {
+      headers: { 'x-cat-cafe-user': 'fixture' },
+      data: {
+        clientId: 'anthropic',
+        authType: 'api_key',
+        displayName: '网关样本',
+        baseUrl: 'https://gateway.example.test',
+        apiKey: 'fixture-only-gateway',
+      },
+    });
+    assert.equal(gateway.status(), 200, await gateway.text());
+    const gatewayRef = (await gateway.json()).profile.id;
+    const catalogPath = join(preview.root, '.cat-cafe/cat-catalog.json');
+    const members = await (await page.request.get(`${preview.apiUrl}/api/cats`)).json();
+    const override = members.cats.find((cat) => cat.id === 'sonnet');
+    const overridden = await page.request.patch(`${preview.apiUrl}/api/cats/sonnet`, {
+      data: { accountRef: 'claude', expectedRevision: override.configurationRevision },
+    });
+    assert.equal(overridden.status(), 200, await overridden.text());
+    const created = await page.request.post(`${preview.apiUrl}/api/cats`, {
+      data: {
+        catId: 'gateway-fixture',
+        breedId: 'ragdoll',
+        name: '网关样本',
+        displayName: '网关成员样本',
+        color: { primary: '#123456', secondary: '#abcdef' },
+        mentionPatterns: ['@gateway-fixture'],
+        roleDescription: 'fixture',
+        clientId: 'anthropic',
+        defaultModel: 'other-vendor/claude-fable-5-2',
+        accountRef: gatewayRef,
+      },
+    });
+    assert.equal(created.status(), 201, await created.text());
+    const pinned = await page.request.patch(`${preview.apiUrl}/api/cats/gateway-fixture`, {
+      data: { accountRef: gatewayRef, expectedRevision: (await created.json()).cat.configurationRevision },
+    });
+    assert.equal(pinned.status(), 200, await pinned.text());
+    const gatewayMember = JSON.parse(await readFile(catalogPath, 'utf8'))
+      .breeds.find((breed) => breed.id === 'ragdoll')
+      .variants.find((cat) => cat.catId === 'gateway-fixture');
     let release, started;
     const done = new Promise((r) => (release = r));
     const launch = new Promise((r) => (started = r));
     const inFlight = preview.reply('in flight with A', 'opus', done, started);
     await launch;
-    await select(b);
+    await select(b, true);
+    const afterAll = JSON.parse(await readFile(catalogPath, 'utf8')).breeds.find((breed) => breed.id === 'ragdoll');
+    assert.deepEqual(
+      afterAll.variants.find((cat) => cat.catId === 'gateway-fixture'),
+      gatewayMember,
+    );
     release();
     const old = await inFlight;
     assert.equal(old.accountRef, ar);

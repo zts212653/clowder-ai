@@ -41,9 +41,9 @@ const CONTINUATION_KINDS: Record<
     content: RESTART_CONTINUATION_CONTENT,
     keyPrefix: 'restart-continuation',
     label: '重启接续',
-    icon: '🔁',
+    icon: 'refresh-cw',
   },
-  host_sleep: { content: SLEEP_CONTINUATION_CONTENT, keyPrefix: 'sleep-continuation', label: '睡眠接续', icon: '💤' },
+  host_sleep: { content: SLEEP_CONTINUATION_CONTENT, keyPrefix: 'sleep-continuation', label: '睡眠接续', icon: 'moon' },
 };
 
 export interface RestartContinuationDeps {

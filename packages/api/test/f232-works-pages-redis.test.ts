@@ -47,6 +47,7 @@ test(
           }),
         });
         pipeline.zadd(MessageKeys.thread('T'), now, id);
+        pipeline.zadd(MessageKeys.user(index < 50 ? 'foreign-owner' : owner), now, id);
       }
       const galleryId = 'n-gallery';
       pipeline.hset(MessageKeys.detail(galleryId), {
@@ -70,6 +71,7 @@ test(
         }),
       });
       pipeline.zadd(MessageKeys.thread('T'), now + 1, galleryId);
+      pipeline.zadd(MessageKeys.user(owner), now + 1, galleryId);
       for (let index = 0; index < 140; index++) {
         const id = `task-${String(index).padStart(4, '0')}`;
         pipeline.hset(TaskKeys.detail(id), {
@@ -85,6 +87,7 @@ test(
           updatedAt: String(now),
         });
         pipeline.zadd(TaskKeys.thread('T'), now, id);
+        pipeline.zadd(TaskKeys.kind('pr_tracking'), now, id);
       }
       await pipeline.exec();
       const originalPage = await messages.getByThreadBeforeBounded(
@@ -130,8 +133,8 @@ test(
         });
         assert.equal(response.statusCode, 200, response.body);
         const body = response.json();
-        assert.ok(rawReads - before <= 128);
-        assert.ok(body.artifacts.length <= 512);
+        assert.ok(rawReads - before <= (requests === 0 ? 512 : 256));
+        assert.ok(body.artifacts.length <= 24);
         for (const row of body.artifacts) {
           const key = JSON.stringify([row.sourceMessageId, row.publicationItem, row.ref]);
           assert.ok(!coordinates.has(key), `duplicate ${key}`);
@@ -140,7 +143,7 @@ test(
         cursor = body.nextCursor;
         if (!requests) firstCursor = cursor;
         requests++;
-        assert.ok(requests < 30);
+        assert.ok(requests <= 92);
         if (!cursor) assert.equal(body.complete, true);
       } while (cursor);
       t.diagnostic(

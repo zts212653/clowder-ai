@@ -59,7 +59,7 @@ Actor 类型、仓库归属、`authorAssociation` 都不是 predicate。Bot CI �
 
 ## 注册示例
 
-先用 `tool_search` 查找已安装 GitHub 插件的 PR 跟踪工具，按其 schema 提交 `repoFullName`、`prNumber` 和唯一 `registrationId`；未知响应后重试时复用该 ID 与参数。普通跟踪省略 `when`；仅等 CI、冲突、HEAD 或 review 时，显式选择对应 predicate。等待已登记成功才进入事件驱动。
+按本轮客户端的工具列表或发现入口查找已安装 GitHub 插件的 PR 跟踪工具，按其 schema 提交 `repoFullName`、`prNumber` 和唯一 `registrationId`；未知响应后重试时复用该 ID 与参数。普通跟踪省略 `when`；仅等 CI、冲突、HEAD 或 review 时，显式选择对应 predicate。等待已登记成功才进入事件驱动。
 
 `nextStep` 可选、只显示、不解析；省略时服务端写一条确定性的。它不会变成隐藏的 mode。baseline 由服务端实时读取，调用方不能提交 HEAD、cursor 或 CI bucket。
 

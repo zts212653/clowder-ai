@@ -1,4 +1,5 @@
 import { isLifecycleAppendFailure, isMessageFrom, routingAdmissionProvenanceV1Schema } from '@cat-cafe/shared';
+import { persistentSourceCoordsSchema } from '../invocation-trigger-source.js';
 import type { QueueLedgerEntry, QueueLedgerExecution, QueueLedgerPayload, QueueOwner } from './QueueLedger.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,6 +78,14 @@ function assertQueueExecution(value: unknown): asserts value is QueueLedgerExecu
   if (typeof value.intent !== 'string' || !value.intent) throw new Error('queue ledger execution intent is invalid');
   // Compare the raw value: `String(['strict'])` is `'strict'`, so coercing here would accept an
   // array (or any object with a matching `toString`) as proven owner authorization.
+  if (value.persistentSourceCoords !== undefined) persistentSourceCoordsSchema.parse(value.persistentSourceCoords);
+  if (value.failureReturnSourceMessageIdsByCat !== undefined) {
+    if (!isRecord(value.failureReturnSourceMessageIdsByCat)) throw new Error('failure return sources are invalid');
+    for (const [catId, ids] of Object.entries(value.failureReturnSourceMessageIdsByCat)) {
+      assertQueueTargets(ids);
+      if (!catId || ids.length === 0) throw new Error('failure return sources require a recipient and source');
+    }
+  }
   const ownerAuthProvenance = value.ownerAuthProvenance;
   if (
     typeof ownerAuthProvenance !== 'string' ||

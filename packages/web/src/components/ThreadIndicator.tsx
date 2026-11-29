@@ -130,7 +130,11 @@ export function ThreadIndicator({ threadId, showProject = true }: { threadId: st
   }, []);
 
   if (threadId === 'default') {
-    return <p className="text-xs text-cafe-secondary">{copy.lobby}</p>;
+    return (
+      <p className="shell-thread-indicator text-xs text-cafe-secondary" data-testid="thread-indicator">
+        {copy.lobby}
+      </p>
+    );
   }
 
   // 'default' is a sentinel for threads without a real projectPath — match exact value, not basename
@@ -164,7 +168,10 @@ export function ThreadIndicator({ threadId, showProject = true }: { threadId: st
   };
 
   return (
-    <div className="flex min-w-0 items-baseline text-xs text-cafe-secondary">
+    <div
+      className="flex min-w-0 items-baseline text-xs text-cafe-secondary shell-thread-indicator"
+      data-testid="thread-indicator"
+    >
       {isEditing ? (
         <input
           ref={inputRef}

@@ -4,6 +4,8 @@ import { useChatStore } from '@/stores/chatStore';
 import { applyContextAttachmentDelta } from './durable-composer-draft-merge';
 import { getContextAttachmentDraft } from './thread-drafts';
 
+export { applyContextAttachmentDelta } from './durable-composer-draft-merge';
+
 /**
  * What a place chosen in a file or on a picture needs to know about the chat input before it is queued for it: what
  * the input holds right now, and whether the slot it is queued in is busy carrying something the server confirmed.

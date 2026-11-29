@@ -1,8 +1,10 @@
 'use client';
 
 import { type RefObject, useEffect, useState } from 'react';
+import { openSourcePlace } from '@/components/shell/mailbox/open-exact-place';
+import { useWorkspaceChatReveal } from '@/components/workbench/WorkspaceChatReveal';
 
-type Destination = { href: string; label: string };
+type Destination = { href: string; label: string; source?: { threadId: string; messageId: string } };
 const RESERVED_PORTS = new Set([
   3001, 3002, 3003, 3004, 6397, 6398, 6399, 18888, 19999, 9876, 9877, 9878, 9879, 9880, 9881,
 ]);
@@ -27,7 +29,11 @@ export function resolveWidgetNavigation(value: unknown, origin: string): Destina
     /^[A-Za-z0-9_-]{1,200}$/.test(query[0][1])
   ) {
     url.search = new URLSearchParams({ message: query[0][1] }).toString();
-    return { href: url.href, label: '打开原消息' };
+    return {
+      href: url.href,
+      label: '打开原消息',
+      source: { threadId: url.pathname.slice('/thread/'.length), messageId: query[0][1] },
+    };
   }
   if (
     url.origin === 'https://www.openstreetmap.org' &&
@@ -57,6 +63,7 @@ export function HtmlWidgetNavigationGate({
   iframeRef: RefObject<HTMLIFrameElement | null>;
   contentKey: string;
 }) {
+  const revealChat = useWorkspaceChatReveal();
   const [pending, setPending] = useState<(Destination & { contentKey: string }) | null>(null);
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -88,11 +95,19 @@ export function HtmlWidgetNavigationGate({
       <span className="min-w-0 flex-1 break-all">此作品请求打开：{pending.href}</span>
       <a
         href={pending.href}
-        target="_blank"
+        target={pending.source ? undefined : '_blank'}
         rel="noopener noreferrer"
+        onClick={(event) => {
+          if (!pending.source) return;
+          event.preventDefault();
+          setPending(null);
+          revealChat?.(pending.source.threadId);
+          openSourcePlace(`message:${pending.source.threadId}:${pending.source.messageId}`, window.location.pathname);
+        }}
         className="rounded-md px-3 py-1.5 font-semibold text-cafe-accent hover:bg-cafe-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cafe-accent"
       >
-        {pending.label} ↗
+        {pending.label}
+        {pending.source ? '' : ' ↗'}
       </a>
       <button
         type="button"

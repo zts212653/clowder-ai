@@ -9,10 +9,12 @@ import { ArtworkMediaFooter } from '@/components/content-review/ArtworkMediaFoot
 import videoStyles from '@/components/content-review/artwork-video-fullscreen.module.css';
 import { GifFrameControls } from '@/components/content-review/GifFrameMedia';
 import { ImageArtworkControls } from '@/components/content-review/ImageArtworkControls';
+import { ImageViewportControls } from '@/components/content-review/ImageViewportControls';
+import viewportStyles from '@/components/content-review/image-viewport-controls.module.css';
 import { ReviewCanvasPopover } from '@/components/content-review/ReviewCanvasPopover';
 import { type ReviewCanvasMode } from '@/components/content-review/ReviewCanvasToolbar';
 import { ReviewMediaOverlay } from '@/components/content-review/ReviewMediaOverlay';
-import { browserTimeToTick } from '@/components/content-review/review-geometry';
+import { anchorBounds, browserTimeToTick } from '@/components/content-review/review-geometry';
 import {
   MARKUP_COLORS,
   MARKUP_STROKE_WIDTHS,
@@ -190,14 +192,16 @@ export function WorkspaceContentReviewMedia({
     setSeconds,
   });
   useCanvasFocus(stage, canvasFocusRequest);
-  const focusedPlace = pendingChatMarks?.find((item) => item.active)?.id;
+  const focusedMark = pendingChatMarks?.find((item) => item.active);
+  const focusedPlace = focusedMark?.id;
+  const focusRequest = focusedMark?.focusRequest ?? focusedPlace;
   useEffect(() => {
-    if (!focusedPlace) return;
+    if (media.kind === 'image' || !focusedPlace) return;
     const mark = [...(stage.current?.querySelectorAll<SVGGElement>('[data-selection-id]') ?? [])].find(
       (item) => item.dataset.selectionId === focusedPlace,
     );
     mark?.focus();
-  }, [focusedPlace, src]);
+  }, [focusedPlace, src, media.kind]);
   const markup = useReviewMarkupDraft(
     draftKey ?? `workspace-content-review:${reviewId}:${sourceRevision}:markup`,
     media,
@@ -209,13 +213,6 @@ export function WorkspaceContentReviewMedia({
   });
   const { saving, savingIds, notice: saveNotice } = markSave;
   const drawingKey = draftKey ?? `workspace-content-review:${reviewId}:${sourceRevision}`;
-  const viewport = useArtworkViewport(
-    viewportRef,
-    media,
-    imageChatPrimary ? 1 : Number.POSITIVE_INFINITY,
-    imageChatPrimary,
-    (gallery?.items.length ?? 0) > 1,
-  );
   const selection = useReviewMediaSelection({
     media,
     mode,
@@ -230,6 +227,35 @@ export function WorkspaceContentReviewMedia({
     identity: `${drawingKey}:${src ?? 'pending'}`,
     imageFrame: gif.frame,
   });
+  const viewport = useArtworkViewport(
+    viewportRef,
+    media,
+    imageChatPrimary ? 1 : Number.POSITIVE_INFINITY,
+    imageChatPrimary,
+    (gallery?.items.length ?? 0) > 1,
+    media.kind === 'image'
+      ? {
+          mode: mode === 'view' && selection.selectionActive ? 'comment' : mode,
+          identity: `${drawingKey}:${src ?? 'pending'}`,
+        }
+      : undefined,
+  );
+  const cancelSelection = selection.cancel;
+  useEffect(() => {
+    cancelSelection();
+  }, [viewport.gestureVersion, cancelSelection]);
+  const latestFocus = useRef({ mark: focusedMark, reveal: viewport.reveal });
+  latestFocus.current = { mark: focusedMark, reveal: viewport.reveal };
+  useEffect(() => {
+    if (!focusRequest || !viewport.ready || !viewport.image) return;
+    const place = latestFocus.current.mark;
+    const bounds = place && anchorBounds(place.anchor);
+    if (bounds) latestFocus.current.reveal(bounds);
+    const mark = [...(stage.current?.querySelectorAll<SVGGElement>('[data-selection-id]') ?? [])].find(
+      (item) => item.dataset.selectionId === place?.id,
+    );
+    mark?.focus({ preventScroll: true });
+  }, [focusRequest, src, viewport.ready, viewport.image]);
   const onModeChange = (next: ReviewCanvasMode) => {
     if (next === 'markup' && !canMarkup) return;
     if (next !== 'view') {
@@ -282,6 +308,7 @@ export function WorkspaceContentReviewMedia({
   const overlay = (
     <ReviewMediaOverlay
       media={media}
+      screenScale={media.kind === 'image' ? viewport.renderedScale : undefined}
       frame={frame}
       marks={attachedMarks}
       annotations={attachedAnnotations.filter((item) => gifVisible(item.anchor))}
@@ -310,6 +337,7 @@ export function WorkspaceContentReviewMedia({
               color,
               strokeWidth,
               screenScale: viewport.renderedScale,
+              cancellation: viewport.gestureVersion,
               onAdd: (mark) => markup.add(gif.frame ? { ...mark, animationFrame: gif.frame } : mark),
               onUpdate: (mark) => markup.replace(gif.frame ? { ...mark, animationFrame: gif.frame } : mark),
               onSelect: markup.select,
@@ -408,8 +436,9 @@ export function WorkspaceContentReviewMedia({
       ) : null}
       <section
         ref={viewportRef}
+        data-image-viewport={media.kind === 'image' ? '' : undefined}
         data-artwork-video-viewport={media.kind === 'video' ? '' : undefined}
-        className={styles.media}
+        className={`${styles.media} ${media.kind === 'image' ? viewportStyles.viewport : ''}`}
         aria-label="作品画面"
         {...viewport.handlers}
         style={{
@@ -453,6 +482,7 @@ export function WorkspaceContentReviewMedia({
           {src && !error ? overlay : null}
         </div>
         {gallery ? <ArtworkGalleryArrows gallery={gallery} /> : null}
+        {media.kind === 'image' ? <ImageViewportControls viewport={viewport} /> : null}
       </section>
       <GifFrameControls
         playback={gif}

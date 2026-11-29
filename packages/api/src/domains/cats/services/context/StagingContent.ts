@@ -263,6 +263,31 @@ export function buildStagingPrepend(catId: CatId): string {
   return `${header}\n\n${renderRuntimePlaceholders(body).trim()}`;
 }
 
+/** The staging item that stays visible every turn: it is the matter directory's pointer. */
+const ALWAYS_VISIBLE_STAGING_MARKER = '**全家共用的记事本**';
+
+/**
+ * F296: split staging into the always-visible notebook pointer and the rest.
+ *
+ * Within one proven context epoch the rest is byte-identical every turn, so the
+ * continuity-capable path presents it once per epoch through the presentation
+ * ledger. The notebook line stays every turn (You #7160: keep the entry point
+ * visible; save only the repeated body).
+ */
+export function buildStagingSections(catId: CatId): {
+  readonly header: string;
+  readonly body: string;
+  readonly alwaysVisible: string;
+} {
+  const full = buildStagingPrepend(catId);
+  if (!full) return { header: '', body: '', alwaysVisible: '' };
+  const [header = '', ...rest] = full.split('\n\n');
+  const paragraphs = rest.join('\n\n').split(/\n{2,}/);
+  const alwaysVisible = paragraphs.filter((paragraph) => paragraph.startsWith(ALWAYS_VISIBLE_STAGING_MARKER));
+  const body = paragraphs.filter((paragraph) => !paragraph.startsWith(ALWAYS_VISIBLE_STAGING_MARKER));
+  return { header, body: body.join('\n\n'), alwaysVisible: alwaysVisible.join('\n\n') };
+}
+
 /**
  * Returns the parsed manifest for guard tests / token budget invariants.
  * Hard invariant (per ADR-038 双层守恒):

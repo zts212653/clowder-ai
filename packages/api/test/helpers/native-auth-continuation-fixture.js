@@ -93,6 +93,7 @@ export async function runNativeAuthContinuation(mode = 'confirmed', evidence = {
     __cliError: true,
     exitCode: 3,
     signal: null,
+    ...evidence.transportExit,
     command: '/usr/bin/true',
     message: 'CLI exit 3',
     reasonCode: 'auth_failed',
@@ -100,7 +101,7 @@ export async function runNativeAuthContinuation(mode = 'confirmed', evidence = {
       reasonCode: 'auth_failed',
       publicSummary: 'API authentication failed',
       publicHint: 'Check CLI sign-in',
-      debugRef: { command: '/usr/bin/true', exitCode: 3, signal: null },
+      debugRef: { command: '/usr/bin/true', exitCode: 3, signal: null, ...evidence.transportExit },
     },
   });
   const actual = service.invokeWithContinuityPreflight.bind(service);
@@ -108,6 +109,9 @@ export async function runNativeAuthContinuation(mode = 'confirmed', evidence = {
     calls++;
     return actual(preflight, {
       ...options,
+      ...(evidence.multiTurn
+        ? { activeRunDispatch: { invocationId: `inv-${threadId}`, register: () => () => {} } }
+        : {}),
       ...(mode === 'workspace-drift' && calls > 1 ? { workingDirectory: unrelatedWorkspace } : {}),
       spawnCliOverride: async function* (launch) {
         const attempt = launches.length + 1;
@@ -117,7 +121,7 @@ export async function runNativeAuthContinuation(mode = 'confirmed', evidence = {
           event: 'init',
           conversation_id: 'same-native',
           init: {
-            agent: launch.args[launch.args.indexOf('--agent') + 1],
+            agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
             cwd: launch.cwd,
             model: 'gemini-3.8-flash-high',
             permission_mode: 'always-proceed',

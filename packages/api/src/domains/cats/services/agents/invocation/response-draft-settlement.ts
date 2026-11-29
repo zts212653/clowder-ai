@@ -14,9 +14,9 @@ import type {
   TurnOutputFence,
   TurnOutputFenceVerdict,
 } from '../../stores/ports/TurnExecutionStore.js';
-import { restoreTextSourceParts } from '../../text-provenance.js';
 import { projectAuthoredTextParts } from '../message-output-authored-text.js';
 import { prepareResponseText } from '../routing/response-text.js';
+import { readResponseDraftOutput } from './response-draft-output.js';
 
 /**
  * F117 KD-21: a streaming draft is the in-flight body of its response R and lives exactly as long as
@@ -298,7 +298,10 @@ function terminalPatchFromDraft(
   const streamed = streamedContent(response, draft, input.explanation);
   const toolEvents = draft?.toolEvents ? draft.toolEvents.filter(isStoredToolEvent) : response.toolEvents;
   const thinking = draft?.thinking ?? response.thinking;
-  const extra = withRichBlocks(response.extra, streamed.blocks);
+  const extra = withRichBlocks(
+    streamed.providerSummary ? { ...response.extra, providerSummary: streamed.providerSummary } : response.extra,
+    streamed.blocks,
+  );
   const startedAt = response.lifecycle?.kind === 'response' ? response.lifecycle.startedAt : input.endedAt;
   return {
     invocationId: input.invocationId,
@@ -334,14 +337,15 @@ function streamedContent(
   response: StoredMessage,
   draft: DraftRecord | undefined,
   explanation: string | undefined,
-): { content: string; blocks: RichBlock[] } {
-  const parts = draft
-    ? restoreTextSourceParts(draft.content, draft.textProvenance, {
+): { content: string; blocks: RichBlock[]; providerSummary?: import('@cat-cafe/shared').ProviderSummary } {
+  const output = draft
+    ? readResponseDraftOutput(draft, {
         threadId: response.threadId,
         catId: response.catId ?? '',
         turnInvocationId: response.lifecycle?.kind === 'response' ? response.lifecycle.invocationId : '',
       })
-    : [];
+    : undefined;
+  const parts = output?.parts ?? [];
   const streamed = draft
     ? prepareResponseText(
         draft.content,
@@ -349,9 +353,15 @@ function streamedContent(
         false,
       )
     : { content: response.content, blocks: [] };
-  const body = streamed.content.trim();
+  // Source-aware preparation owns authored leading cleanup. A second trim
+  // here would turn a literal leading summary code block into ordinary prose.
+  const body = streamed.content.trimEnd();
   const suffix = explanation && !body.includes(explanation) ? [explanation] : [];
-  return { content: [body, ...suffix].filter(Boolean).join('\n\n'), blocks: streamed.blocks };
+  return {
+    content: [body, ...suffix].filter(Boolean).join('\n\n'),
+    blocks: streamed.blocks,
+    ...(output?.providerSummary ? { providerSummary: output.providerSummary } : {}),
+  };
 }
 
 function withRichBlocks(extra: StoredMessage['extra'], blocks: readonly RichBlock[]): StoredMessage['extra'] {

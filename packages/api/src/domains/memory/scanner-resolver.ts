@@ -2,6 +2,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { assertNamedAlphaCollectionInput, assertNamedAlphaInput } from '../../utils/named-alpha-path-policy.js';
 import type { CollectionManifest } from './collection-types.js';
 import { FlatScanner } from './FlatScanner.js';
 import type { RepoScanner } from './interfaces.js';
@@ -9,6 +10,7 @@ import { ProfileCollectionScanner } from './profile/ProfileCollectionScanner.js'
 import { StructuredScanner } from './StructuredScanner.js';
 
 export function resolveCollectionScanner(manifest: CollectionManifest): RepoScanner {
+  assertNamedAlphaCollectionInput(manifest);
   if (manifest.id === 'domain:user-profile') return new ProfileCollectionScanner(manifest.id, manifest.exclude);
   const level = manifest.scannerLevel === 'auto' ? detectScannerLevel(manifest.root) : manifest.scannerLevel;
 
@@ -17,6 +19,7 @@ export function resolveCollectionScanner(manifest: CollectionManifest): RepoScan
 }
 
 export function detectScannerLevel(root: string): 0 | 1 {
+  assertNamedAlphaInput(root);
   if (existsSync(join(root, 'SUMMARY.md'))) return 1;
 
   const docsDir = join(root, 'docs');

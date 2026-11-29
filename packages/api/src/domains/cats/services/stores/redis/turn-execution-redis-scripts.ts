@@ -30,7 +30,25 @@ if ARGV[7] ~= 'watcher' and ARGV[7] ~= 'cache_retention' then redis.call('ZADD',
 return 1
 `;
 
-export const TERMINALIZE_TURN_EXECUTION_LUA = `
+/**
+ * F337: keep the member's last-ended work turn. Endings are ordered by (endedAt, invocationId), a total
+ * order, so the kept turn is the maximum whatever order the writes arrive in: the live terminal and
+ * the boot fold always agree, even on same-millisecond endings.
+ */
+const RECORD_MEMBER_LAST_ENDED = `
+local function recordMemberLastEnded(hash, catId, endedAt, invocationId)
+  local last = redis.call('HGET', hash, catId)
+  if last then
+    local sep = string.find(last, ':', 1, true)
+    local lastEnded = tonumber(string.sub(last, 1, sep - 1))
+    local ended = tonumber(endedAt)
+    if lastEnded > ended or (lastEnded == ended and string.sub(last, sep + 1) >= invocationId) then return end
+  end
+  redis.call('HSET', hash, catId, endedAt .. ':' .. invocationId)
+end
+`;
+
+export const TERMINALIZE_TURN_EXECUTION_LUA = `${RECORD_MEMBER_LAST_ENDED}
 local current = redis.call('HGET', KEYS[1], 'status')
 if not current then return -1 end
 if current ~= 'running' then return 0 end
@@ -48,8 +66,16 @@ redis.call('HSET', KEYS[1],
 if ARGV[5] and ARGV[5] ~= '' then redis.call('HSET', KEYS[1], 'providerTeardownAt', ARGV[5]) end
 redis.call('SREM', KEYS[2], ARGV[4])
 redis.call('SADD', KEYS[3], ARGV[4])
-if redis.call('HGET', KEYS[1], 'executionKind') ~= 'cache_retention' and
+local kind = redis.call('HGET', KEYS[1], 'executionKind')
+if kind ~= 'cache_retention' and
   ((ARGV[1] == 'failed' and ARGV[3] == ARGV[6]) or ARGV[3] == ARGV[7]) then redis.call('SADD', KEYS[4], ARGV[4]) end
+if kind ~= 'watcher' and kind ~= 'cache_retention' then recordMemberLastEnded(KEYS[5], ARGV[8], ARGV[2], ARGV[4]) end
+return 1
+`;
+
+/** F337 upgrade census: records an ending the previous release wrote without the member index. */
+export const RECORD_MEMBER_LAST_ENDED_LUA = `${RECORD_MEMBER_LAST_ENDED}
+recordMemberLastEnded(KEYS[1], ARGV[1], ARGV[2], ARGV[3])
 return 1
 `;
 

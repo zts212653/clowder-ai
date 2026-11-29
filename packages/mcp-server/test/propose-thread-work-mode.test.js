@@ -20,4 +20,19 @@ describe('F277 cat_cafe_propose_thread declaredWorkMode contract', () => {
     const { handleProposeThread } = await import('../dist/tools/callback-tools.js');
     assert.match(handleProposeThread.toString(), /declaredWorkMode/);
   });
+
+  test('tool and schema descriptions state F-number title prefix and title-first default group priority', async () => {
+    const { createServer } = await import('../dist/index.js');
+    const tool = createServer()._registeredTools.cat_cafe_propose_thread;
+    const groupField = tool.inputSchema._def.shape().suggestedGroupId;
+    const titleField = tool.inputSchema._def.shape().title;
+    const groupDesc = groupField._def.innerType?._def.description ?? groupField._def.description ?? '';
+    const titleDesc = titleField._def.description ?? '';
+
+    assert.match(tool.description, /F320 bugfix/);
+    assert.doesNotMatch(tool.description, /suggests the source conversation Group, then a title F-number match/i);
+    assert.match(groupDesc, /title F-number.*first.*source conversation Group/i);
+    assert.doesNotMatch(groupDesc, /suggest the source conversation Group, then a title F-number match/i);
+    assert.match(titleDesc, /F320 bugfix/);
+  });
 });

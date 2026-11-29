@@ -121,10 +121,12 @@ describe('F325 AGY Work Parity Slice 2 — Real agy CLI Loopback Wire', () => {
                   },
                 },
               ];
-            } else if (multiTurnStep === 1) {
+            } else if (multiTurnStep === 1 && !JSON.stringify(body.contents ?? []).includes('Please also inspect')) {
               multiTurnStep = 2;
               parts = [{ text: 'FIRST-TURN-WITH-RG-OK' }];
-            } else if (multiTurnStep === 2) {
+            } else if (multiTurnStep <= 2) {
+              // Mid-turn hook delivery puts the supplement into the first turn; the
+              // legacy next-internal-turn path reaches this branch on the second turn.
               multiTurnStep = 3;
               parts = [
                 {

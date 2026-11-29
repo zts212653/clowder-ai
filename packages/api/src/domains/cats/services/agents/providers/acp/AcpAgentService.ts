@@ -1,5 +1,7 @@
+import { rm } from 'node:fs/promises';
 import { deploymentDefaults } from '@cat-cafe/shared';
 import { buildCliDiagnosticContext } from '../../../../../../utils/cli-diagnostics.js';
+import { bindInvocationProcess } from '../../../../../../utils/invocation-process-binding.js';
 import { isInvocationBoundMcpLaunch } from '../session-credential-file.js';
 import { extractMissingCredential } from './dsh/credential-error.js';
 import { invokeDshWatcher } from './dsh/dsh-watcher-invocation.js';
@@ -56,6 +58,7 @@ import {
 import { type AcpLease, type AcpProcessPool, DEFAULT_ACP_IDLE_TTL_MS, type PoolKey } from './AcpProcessPool.js';
 import {
   bindSessionCredentialFile,
+  getBoundSessionCredentialFile,
   type PreparedCredentialEnv,
   prepareSessionCredentialFile,
   resolveSessionCredentialFile,
@@ -202,6 +205,8 @@ export interface AcpAgentServiceConfig {
   contextBinding?: import('../../../types.js').AgentContextBinding;
   /** When false, disables ALL MCP servers (base + per-project) for this member. */
   mcpSupport?: boolean;
+  /** True only when Kimi's preload adaptation is active so Host takes over same-root/Git-root `.mcp.json`. */
+  kimiProjectMcpAdapted?: boolean;
   /**
    * #1186: Configured ACP Idle TTL from member's pool config (ms).
    * Used as the authoritative idle stall threshold for all "no events" termination
@@ -257,6 +262,7 @@ export class AcpAgentService implements AgentService {
   private readonly defaultPermissionDecision?: 'allow' | 'reject';
   private readonly appliedContextBinding?: import('../../../types.js').AgentContextBinding;
   private readonly mcpSupportEnabled: boolean;
+  private readonly kimiProjectMcpAdapted: boolean;
   /**
    * #1186: Resolved ACP idle TTL — authoritative threshold for all no-event termination.
    * Always concrete: defaults to DEFAULT_ACP_IDLE_TTL_MS (30m) when config omits it,
@@ -292,6 +298,7 @@ export class AcpAgentService implements AgentService {
     this.defaultPermissionDecision = config.defaultPermissionDecision;
     this.appliedContextBinding = config.contextBinding;
     this.mcpSupportEnabled = config.mcpSupport !== false;
+    this.kimiProjectMcpAdapted = config.kimiProjectMcpAdapted === true;
     this.idleTtlMs = config.idleTtlMs ?? DEFAULT_ACP_IDLE_TTL_MS;
     this.agentBusyRetryDelaysMs = config.agentBusyRetryDelaysMs ?? DEFAULT_AGENT_BUSY_RETRY_DELAYS_MS;
   }
@@ -314,6 +321,7 @@ export class AcpAgentService implements AgentService {
       mcpWhitelist: input.mcpWhitelist ?? this.mcpWhitelist,
       userProjectRoot: input.workingDirectory,
       legacyServers: this.mcpServers,
+      includeExtendedProjectMcp: this.kimiProjectMcpAdapted,
     });
     const toolIssues = mcpSupport ? invocationPluginMcpIssues(input.mcpWhitelist ?? this.mcpWhitelist) : [];
     return {
@@ -647,6 +655,8 @@ export class AcpAgentService implements AgentService {
       return;
     }
 
+    // F325: the carrier process sends on behalf of this turn until the lease is released.
+    const unbindEgress = bindInvocationProcess(invocationId, lease.client.pid);
     // Pool returns AcpPoolClient; we know it's actually an AcpClient with full protocol methods
     const client = lease.client as unknown as {
       newSession(
@@ -660,6 +670,7 @@ export class AcpAgentService implements AgentService {
         mcpServers?: AcpMcpServer[],
         meta?: Record<string, unknown>,
       ): Promise<AcpNewSessionResult>;
+      getReusableSession?(sessionId: string, cwd: string, mcpServers: AcpMcpServer[]): AcpNewSessionResult | undefined;
       resumeSession(
         sessionId: string,
         cwd: string,
@@ -784,6 +795,12 @@ export class AcpAgentService implements AgentService {
     // If they exceed the threshold, OpenCode is in a compaction → auto-continue loop.
     let scratchpadSuppressedEvents = 0;
     const MAX_SCRATCHPAD_SUPPRESSED_EVENTS = 50;
+    const unboundCredentialFiles = new Set<string>();
+    const discardUnboundCredentialFile = async (path: string) => {
+      if (!unboundCredentialFiles.has(path)) return;
+      await rm(path, { force: true });
+      unboundCredentialFiles.delete(path);
+    };
 
     try {
       const agy = this.antigravity
@@ -798,6 +815,26 @@ export class AcpAgentService implements AgentService {
         : undefined;
       if (agy && options?.sessionId && lease.canResumeRequestedSession === false)
         throw new Error('AGY ACP session is sealed; start a new session explicitly');
+      const credentialNamespace = agy
+        ? JSON.stringify([
+            'acp-agy',
+            this.poolKey.projectPath,
+            this.poolKey.providerProfile,
+            agy.binding.profileHome,
+            agy.binding.agentName,
+          ])
+        : undefined;
+      const prepareFreshCredentials = async () => {
+        if (isInvocationBoundMcpLaunch(options?.callbackEnv)) return null;
+        const prepared = await prepareSessionCredentialFile(options?.callbackEnv, undefined, credentialNamespace);
+        if (prepared) unboundCredentialFiles.add(prepared.path);
+        return prepared;
+      };
+      const bindPreparedCredentials = (id: string | undefined, prepared: PreparedCredentialEnv | null) => {
+        if (!id || !prepared) return;
+        bindSessionCredentialFile(id, prepared.path, credentialNamespace);
+        unboundCredentialFiles.delete(prepared.path);
+      };
       // Read once before any session/prompt. All retries reuse the same complete image bytes.
       const imageBlocks = await readAcpImageBlocks(
         options?.contentBlocks,
@@ -810,15 +847,16 @@ export class AcpAgentService implements AgentService {
       // (multi_mention, post_message, etc.) get CAT_CAFE_API_URL / token / invocationId.
       // #1099 review P1: the credential refresh file is SESSION-scoped — the nonce path
       // is decided before session/new (MCP subprocess env freezes at session creation),
-      // and resume rewrites the same file with fresh creds. A superseded process keeps
-      // its own file, which stops updating — its late callbacks fail registry.isLatest().
+      // and only validated reuse refreshes that process's file. A cold wire load
+      // receives its own path; a confirmed AGY host refreshes after resume ACK.
+      // A superseded process keeps its old file; late callbacks fail registry.isLatest().
       const unavailableBeforeSetup = removeUnavailablePluginMcp();
       if (unavailableBeforeSetup) yield unavailableBeforeSetup;
-      const buildSessionConfig = (preparedCreds: PreparedCredentialEnv | null) => {
+      const buildSessionConfig = async (preparedCreds: PreparedCredentialEnv | null) => {
         options?.signal?.throwIfAborted();
         const invocationBound = isInvocationBoundMcpLaunch(options?.callbackEnv);
-        if (agy && options?.callbackEnv?.CAT_CAFE_INVOCATION_ID && !preparedCreds && !invocationBound)
-          throw new Error('AGY ACP invocation credentials could not be prepared');
+        if (options?.callbackEnv?.CAT_CAFE_INVOCATION_ID && !preparedCreds && !invocationBound)
+          throw new Error('ACP invocation credentials could not be prepared');
         const sessionCallbackEnv = invocationBound
           ? options?.callbackEnv
           : (preparedCreds?.env ?? options?.callbackEnv);
@@ -846,10 +884,9 @@ export class AcpAgentService implements AgentService {
             envDiag: callbackEnvDiagnostic(sessionCallbackEnv),
           };
         }
-        return {
-          mcpServers: materializeSessionMcpServers(invokeServers, sessionCallbackEnv, Boolean(agy)),
-          envDiag: callbackEnvDiagnostic(sessionCallbackEnv),
-        };
+        const mcpServers = await materializeSessionMcpServers(invokeServers, sessionCallbackEnv, Boolean(agy));
+        options?.signal?.throwIfAborted();
+        return { mcpServers, envDiag: callbackEnvDiagnostic(sessionCallbackEnv) };
       };
       let sessionMcpServers: AcpMcpServer[] = invokeServers;
       let envDiag = callbackEnvDiagnostic(options?.callbackEnv);
@@ -896,12 +933,40 @@ export class AcpAgentService implements AgentService {
       };
       let resumedSession: AcpNewSessionResult | undefined;
       if (resumeSessionId) {
-        const resumeCreds = isInvocationBoundMcpLaunch(options?.callbackEnv)
-          ? null
-          : agy
-            ? prepareSessionCredentialFile(options?.callbackEnv, resumeSessionId)
-            : resolveSessionCredentialFile(options?.callbackEnv, resumeSessionId);
-        const resumeConfig = buildSessionConfig(resumeCreds);
+        const invocationBound = isInvocationBoundMcpLaunch(options?.callbackEnv);
+        const boundPath = getBoundSessionCredentialFile(resumeSessionId, credentialNamespace);
+        const refreshExistingAgyFile = Boolean(
+          agy && !invocationBound && boundPath && lease.reusedSessionHost === true,
+        );
+        let resumeCreds: PreparedCredentialEnv | null = null;
+        let resumeConfig: Awaited<ReturnType<typeof buildSessionConfig>> | undefined;
+        let reusableSession: AcpNewSessionResult | undefined;
+        if (!invocationBound && !agy && boundPath && client.getReusableSession) {
+          const boundCreds = resolveSessionCredentialFile(options?.callbackEnv, resumeSessionId, credentialNamespace);
+          const boundConfig = await buildSessionConfig(boundCreds);
+          reusableSession = client.getReusableSession(resumeSessionId, cwd, boundConfig.mcpServers);
+          if (reusableSession) {
+            // The same lease validated the original cwd/MCP/running-state binding.
+            // Failure is terminal here; it must never enter load -> fresh fallback.
+            const refreshed = await writeSessionCredentialFile(options?.callbackEnv, boundPath, options?.signal);
+            options?.signal?.throwIfAborted();
+            if (!refreshed) throw new Error('ACP live session credential refresh failed');
+            resumeCreds = boundCreds;
+            resumeConfig = boundConfig;
+          }
+        }
+        if (!invocationBound && !reusableSession) {
+          if (refreshExistingAgyFile) {
+            // This carrier already hosts the MCP using this path. Keep its old
+            // authority until the same profile/session has acknowledged resume.
+            resumeCreds = resolveSessionCredentialFile(options?.callbackEnv, resumeSessionId, credentialNamespace);
+          } else {
+            // A wire load gets its own file. An old MCP must never observe a
+            // new invocation merely because an attempted load is still pending.
+            resumeCreds = await prepareFreshCredentials();
+          }
+        }
+        resumeConfig ??= await buildSessionConfig(resumeCreds);
         // iCode: the per-turn overlay (externals + member gateway with fresh
         // credentials) is re-injected on load — the previous turn's live
         // instance was closed, so the rebuild takes the new overlay instead of
@@ -918,21 +983,33 @@ export class AcpAgentService implements AgentService {
             },
             'ACP session resume: loading existing session',
           );
-          const session = agy?.resume
-            ? await client.resumeSession(resumeSessionId, cwd, resumeOverlayServers, agy.meta)
-            : await client.loadSession(resumeSessionId, cwd, resumeOverlayServers, agy?.meta);
+          const session =
+            reusableSession ??
+            (agy?.resume
+              ? await client.resumeSession(resumeSessionId, cwd, resumeOverlayServers, agy.meta)
+              : await client.loadSession(resumeSessionId, cwd, resumeOverlayServers, agy?.meta));
           if (agy && session.sessionId && session.sessionId !== resumeSessionId)
             throw new Error('AGY ACP restored a different session ID');
-          if (agy) await selectAgyAcpModel(client, session, resumeSessionId, this.modelName);
           resumedSession = session;
           sessionId = session.sessionId || resumeSessionId;
+          bindPreparedCredentials(sessionId, resumeCreds);
+          if (resumeCreds && sessionId !== resumeSessionId)
+            bindSessionCredentialFile(resumeSessionId, resumeCreds.path, credentialNamespace);
+          if (agy) {
+            await selectAgyAcpModel(client, session, resumeSessionId, this.modelName);
+            options?.signal?.throwIfAborted();
+            if (refreshExistingAgyFile && resumeCreds) {
+              const refreshed = await writeSessionCredentialFile(
+                options?.callbackEnv,
+                resumeCreds.path,
+                options?.signal,
+              );
+              options?.signal?.throwIfAborted();
+              if (!refreshed) throw new Error('AGY ACP resumed session credential refresh failed');
+            }
+          }
           this.pool.rememberSession?.(this.poolKey, sessionId, lease);
           if (sessionId !== resumeSessionId) this.pool.rememberSession?.(this.poolKey, resumeSessionId, lease);
-          if (resumeCreds) {
-            writeSessionCredentialFile(options?.callbackEnv, resumeCreds.path);
-            bindSessionCredentialFile(sessionId, resumeCreds.path);
-            if (sessionId !== resumeSessionId) bindSessionCredentialFile(resumeSessionId, resumeCreds.path);
-          }
           sessionMcpServers = resumeConfig.mcpServers;
           envDiag = resumeConfig.envDiag;
           metadata.sessionId = sessionId;
@@ -950,6 +1027,7 @@ export class AcpAgentService implements AgentService {
             }
           }
         } catch (err) {
+          if (resumeCreds) await discardUnboundCredentialFile(resumeCreds.path);
           if (agy || err instanceof AcpSessionBindingError || options?.signal?.aborted) throw err;
           // The existing resume -> fresh fallback uses the same one-shot budget.
           initializationRecoveryUsed = true;
@@ -970,10 +1048,8 @@ export class AcpAgentService implements AgentService {
       }
 
       if (resumeDisposition !== 'resumed') {
-        const freshCreds = isInvocationBoundMcpLaunch(options?.callbackEnv)
-          ? null
-          : prepareSessionCredentialFile(options?.callbackEnv);
-        let freshConfig = buildSessionConfig(freshCreds);
+        let freshCreds = await prepareFreshCredentials();
+        let freshConfig = await buildSessionConfig(freshCreds);
         sessionMcpServers = freshConfig.mcpServers;
         envDiag = freshConfig.envDiag;
         log.info(
@@ -989,16 +1065,18 @@ export class AcpAgentService implements AgentService {
           if (!unavailable) throw error;
           initializationRecoveryUsed = true;
           yield unavailable;
-          freshConfig = buildSessionConfig(freshCreds);
+          if (freshCreds) await discardUnboundCredentialFile(freshCreds.path);
+          freshCreds = await prepareFreshCredentials();
+          freshConfig = await buildSessionConfig(freshCreds);
           sessionMcpServers = freshConfig.mcpServers;
           envDiag = freshConfig.envDiag;
           session = await client.newSession(cwd, sessionMcpServers, agy?.meta);
         }
-        await configureNative(session, true);
         sessionId = session.sessionId;
+        bindPreparedCredentials(sessionId, freshCreds);
+        await configureNative(session, true);
         if (agy) await selectAgyAcpModel(client, session, sessionId, this.modelName);
         this.pool.rememberSession?.(this.poolKey, sessionId, lease);
-        if (freshCreds) bindSessionCredentialFile(sessionId, freshCreds.path);
         metadata.sessionId = sessionId;
         log.info({ ...ctx, sessionId }, 'ACP newSession completed');
 
@@ -1322,22 +1400,19 @@ export class AcpAgentService implements AgentService {
         promptPhase = 'not_started';
         const replacedSessionId = sessionId; // captured: `sessionId` is repointed below
         try {
-          const retryCreds = isInvocationBoundMcpLaunch(options?.callbackEnv)
-            ? null
-            : prepareSessionCredentialFile(options?.callbackEnv);
-          const retryConfig = buildSessionConfig(retryCreds);
+          const retryCreds = await prepareFreshCredentials();
+          const retryConfig = await buildSessionConfig(retryCreds);
           const freshSession = await client.newSession(cwd, retryConfig.mcpServers);
-          await configureNative(freshSession, true);
           const freshSessionId = freshSession.sessionId;
+          bindPreparedCredentials(freshSessionId, retryCreds);
+          // Stop must target the replacement even while native configuration awaits.
+          sessionId = freshSessionId;
+          await configureNative(freshSession, true);
           this.pool.rememberSession?.(this.poolKey, freshSessionId, lease);
           // Replacement retry is a NEW ACP session, so it must get a fresh
           // credential file path. Reusing the failed resume path would let the
           // dead session read future replacement-session credentials.
-          if (retryCreds) bindSessionCredentialFile(freshSessionId, retryCreds.path);
           metadata.sessionId = freshSessionId;
-          // Repoint the outer sessionId so the abort handler cancels the fresh
-          // session, not the dead resumed one.
-          sessionId = freshSessionId;
           if (dshTurn && options) {
             await dshTurn.dispose();
             dshTurn = new DshTurnInput(lease.client as unknown as AcpClient, freshSessionId, options);
@@ -1600,6 +1675,15 @@ export class AcpAgentService implements AgentService {
       if (sessionId && client.hasPromptFinalResponse?.(sessionId) === true) markPromptAcknowledged();
       deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
     } finally {
+      await Promise.all(
+        [...unboundCredentialFiles].map(async (path) => {
+          try {
+            await discardUnboundCredentialFile(path);
+          } catch (error) {
+            log.warn({ ...ctx, err: String(error) }, 'ACP unbound credential file cleanup failed');
+          }
+        }),
+      );
       const [dshSettlement] = await Promise.allSettled([dshTurn?.dispose()]);
       if (sessionId) cancelActivePromptSession(sessionId);
       agyActive = false;
@@ -1664,6 +1748,7 @@ export class AcpAgentService implements AgentService {
         }
         let releaseError: unknown;
         let releaseStoppedCarrier = false;
+        unbindEgress();
         try {
           releaseStoppedCarrier = await lease.release();
         } catch (err) {

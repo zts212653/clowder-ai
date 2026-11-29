@@ -1,6 +1,6 @@
 'use client';
 
-import { type GlobalArtifactDTO, projectThreadWorks, type ThreadArtifactDTO } from '@cat-cafe/shared';
+import { type GlobalArtifactDTO, matchesWorkType, projectThreadWorks, type ThreadArtifactDTO } from '@cat-cafe/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useArtifactLightbox } from '@/components/content-review/useArtifactLightbox';
 import { messageFindReturnHref, requestMessageFindReturn } from '@/components/message-search/message-find-events';
@@ -18,6 +18,8 @@ import { resolveCatNameplateName } from '@/lib/cat-display-name';
 import { useChatStore } from '@/stores/chatStore';
 import { scrollToMessage } from '@/utils/scrollToMessage';
 import { kickTeleportResolve, planTeleport } from '@/utils/teleport';
+import { ArtifactShelfTabs } from './ArtifactShelfTabs';
+import { ArtifactTypeSelect } from './ArtifactTypeSelect';
 import type { GroupingMode } from './artifact-grouping';
 import type { ArtifactListOrigin, ArtifactListView } from './artifact-list-state';
 import { useProgressiveWorks } from './useProgressiveWorks';
@@ -40,9 +42,6 @@ export type WorksPanelProps = {
 type Work = ThreadArtifactDTO | GlobalArtifactDTO;
 type Filter = ArtifactListView['filter'];
 const sourceThread = (artifact: Work, host: string) => ('threadId' in artifact ? artifact.threadId : host);
-const matches = (artifact: Work, filter: Filter) =>
-  filter === 'all' ||
-  (filter === 'codepr' ? artifact.type === 'code' || artifact.type === 'pr' : artifact.type === filter);
 
 /** The existing artifact-list owner and origin schema, with the original content open callback. */
 export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact, initialView }: WorksPanelProps) {
@@ -53,6 +52,8 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
   const cardCopy = useShellCopy(workspaceV3Copy);
   const { getCatById } = useCatData();
   const [scope, setScope] = useState(initialView?.scope ?? (threadId === 'default' ? 'global' : 'thread'));
+  const [shelf, setShelf] = useState(initialView?.shelf ?? 'work');
+  const listCopy = shelf === 'material' ? t.material : t;
   const [filter, setFilter] = useState<Filter>(initialView?.filter ?? 'all');
   const [query, setQuery] = useState(initialView?.query ?? '');
   const grouping: GroupingMode = initialView?.grouping ?? 'time';
@@ -63,14 +64,24 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
   const scroll = useRef<HTMLDivElement>(null);
   const surfaceVisible = useWorkspaceSurfaceVisibility();
   const thread = useThreadArtifacts(threadId, 'works', surfaceVisible && scope === 'thread');
-  const global = useGlobalArtifacts(scope === 'global', { view: 'works' }, undefined, { paused: !surfaceVisible });
+  const global = useGlobalArtifacts(scope === 'global', { view: 'works', type: filter, shelf }, undefined, {
+    paused: !surfaceVisible,
+  });
   const active = scope === 'global' ? global : thread;
   const globalWorks = useMemo(
     () => projectThreadWorks(global.artifacts, global.workLineage === 'resolved'),
     [global.artifacts, global.workLineage],
   );
-  const works: Work[] = scope === 'global' ? globalWorks : thread.works;
-  const complete = active.complete && (scope !== 'global' || global.workLineage === 'resolved');
+  const workShelf: Work[] = scope === 'global' ? globalWorks : thread.works;
+  const materials = (scope === 'global' ? global.artifacts : thread.artifacts).filter(
+    (item) => item.shelf === 'material',
+  );
+  const works: Work[] = shelf === 'material' ? materials : workShelf;
+  const catalogueComplete = scope === 'global' ? global.complete && !global.incompleteSources : thread.materialComplete;
+  const workComplete =
+    active.complete && (scope !== 'global' || (global.workLineage === 'resolved' && !global.incompleteSources));
+  const complete = shelf === 'material' ? catalogueComplete : workComplete;
+  const allTypesRead = scope !== 'global' || filter === 'all';
   const author = (id: string | null) => {
     const cat = id ? getCatById(id) : undefined;
     return id && cat ? resolveCatNameplateName(id, getCatById) : cardCopy.unknownAuthor;
@@ -83,17 +94,17 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
   useEffect(() => {
     if (
       surfaceVisible &&
-      (scope !== 'global' || complete) &&
+      scope === 'thread' &&
       !active.loading &&
       !active.error &&
       filter !== 'all' &&
-      !byAuthor.some((item) => matches(item, filter))
+      !byAuthor.some((item) => matchesWorkType(item, filter))
     ) {
       setFilter('all');
     }
-  }, [surfaceVisible, scope, complete, active.loading, active.error, filter, byAuthor]);
+  }, [surfaceVisible, scope, active.loading, active.error, filter, byAuthor]);
   const visible = byAuthor.filter(
-    (item) => matches(item, filter) && item.name.toLowerCase().includes(query.trim().toLowerCase()),
+    (item) => matchesWorkType(item, filter) && item.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const required = initialView?.viewport?.anchor
     ? visible.findIndex((artifact) => workKey(artifact) === initialView.viewport?.anchor?.key) + 1
@@ -102,11 +113,15 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
       : 0;
   const progressive = useProgressiveWorks(
     visible.length,
-    JSON.stringify([threadId, scope, query, filter, catFilter]),
+    JSON.stringify([threadId, scope, shelf, query, filter, catFilter]),
     scroll,
     required,
   );
-  useWorksViewportReturn(scroll, initialView?.viewport, surfaceVisible && !active.loading && !active.error);
+  useWorksViewportReturn(
+    scroll,
+    initialView?.viewport,
+    surfaceVisible && !active.loading && !active.error && shelf === (initialView?.shelf ?? 'work'),
+  );
   useEffect(() => {
     setNotice(undefined);
   }, [threadId, scope]);
@@ -122,6 +137,7 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
       threadId,
       view: {
         scope,
+        shelf,
         filter,
         query,
         grouping,
@@ -189,17 +205,31 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
           </button>
         )}
         <div className="v2-works-topline">
-          <h2 className="text-sm font-semibold">{t.title}</h2>
+          <ArtifactShelfTabs
+            shelf={shelf}
+            workCount={workComplete && allTypesRead ? workShelf.length : null}
+            materialCount={catalogueComplete && allTypesRead ? materials.length : null}
+            showMaterials={materials.length > 0 || shelf === 'material' || !catalogueComplete || !allTypesRead}
+            labels={{ work: t.title, material: t.material.title, count: t.itemCount }}
+            onChange={(value) => {
+              if (value === shelf) return;
+              setShelf(value);
+              setFilter('all');
+              setQuery('');
+              setCatFilter(null);
+              if (scroll.current) scroll.current.scrollTop = 0;
+            }}
+          />
           <span className="v2-works-count text-xs text-cafe-muted">
             {active.loading && !complete
               ? cardCopy.worksLoading
               : active.error && works.length === 0
                 ? cardCopy.worksUnavailable
                 : complete
-                  ? `${t.total(works.length)} · ${t.latest}`
+                  ? t.latest
                   : scope === 'global'
-                    ? t.loaded(works.length)
-                    : t.incomplete}
+                    ? listCopy.loaded(works.length)
+                    : listCopy.incomplete}
           </span>
           <div className="v2-works-scope" role="group" aria-label={t.title}>
             {(['thread', 'global'] as const).map((value) => (
@@ -210,6 +240,7 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
                 aria-pressed={scope === value}
                 disabled={value === 'thread' && threadId === 'default'}
                 onClick={() => {
+                  if (value === scope) return;
                   setScope(value);
                   setFilter('all');
                   setQuery('');
@@ -229,34 +260,29 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
         <div className="v2-works-tools">
           <input
             value={query}
-            aria-label={t.search}
-            placeholder={t.search}
+            aria-label={listCopy.search}
+            placeholder={listCopy.search}
             onChange={(event) => setQuery(event.target.value)}
             className="v2-works-search shell-focusable"
           />
-          <select
-            aria-label={t.type}
+          <ArtifactTypeSelect
             value={filter}
-            className="v2-works-type shell-focusable"
-            onChange={(event) => setFilter(event.target.value as Filter)}
-          >
-            <option value="all">{t.allTypes}</option>
-            {(Object.keys(t.filters) as Filter[])
-              .filter((value) => value !== 'all')
-              .map((value) => {
-                const count = byAuthor.filter((item) => matches(item, value)).length;
-                return count || value === filter ? (
-                  <option key={value} value={value}>
-                    {t.filters[value]} · {count}
-                  </option>
-                ) : null;
-              })}
-          </select>
+            artifacts={byAuthor}
+            onChange={setFilter}
+            label={listCopy.type}
+            allTypes={t.allTypes}
+            labels={t.filters}
+          />
         </div>
         {scope === 'global' && (
           <div className="flex items-center gap-2 text-xs text-cafe-muted">
-            {!complete && <span>{t.loadedMatches(visible.length)}</span>}
+            {!active.loading && !active.error && !complete && (
+              <span>
+                {visible.length === 0 && global.hasMore ? listCopy.noneLoaded : listCopy.loadedMatches(visible.length)}
+              </span>
+            )}
             {global.stale && <span>{t.updates}</span>}
+            {global.incompleteSources && <span role="status">{listCopy.incomplete}</span>}
             <button type="button" className="shell-focusable" disabled={global.loadingMore} onClick={global.restart}>
               {t.refresh}
             </button>
@@ -271,7 +297,11 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
       </header>
       <div ref={scroll} className="v2-works-scroll">
         {floating.error && <p role="alert">{floating.error}</p>}
-        {!active.loading && !active.error && complete && !visible.length && <p className="text-xs">{t.empty}</p>}
+        {!active.loading &&
+          !active.error &&
+          complete &&
+          !visible.length &&
+          !(scope === 'global' && global.incompleteSources) && <p className="text-xs">{listCopy.empty}</p>}
         {(works.length > 0 || (!active.loading && !active.error)) && (
           <>
             <div className="v2-works-grid">

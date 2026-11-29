@@ -23,6 +23,12 @@ After：授权目标页面后，插件取得已有预览/模型，生成来源�
 
 ## Current State
 
+2026-11-28 续接真实订阅生成。You 在 F329 指挥线程 `[thread-id]#private-source-id` 明确允许使用已登录 Chrome 与 Studio 订阅积分，要求后台操作；随后 `private-source-id` 撤去逐次前台采样和扣分报告要求。当前交付是安装可用版本、一次交齐 Chrome 原生确认步骤，再以奶盖选定的猫耳黄铜火种提灯实际生成并取回正式模型文件。保留一次提交与结果不确定时不自动重试的既有保护。
+
+截至 11-28 19:52 PST，插件仓 [#261](https://github.com/zts212653/clowder-ai-plugins/pull/261) 已合入 main `c38f7719b359611402aa52e5273ab3bd547f48d9`：将误升至 `0.4.0-candidate.0` 的协议要求恢复为迁移前的 `0.1.0`，发行版本 v0.2.1。26 项包级检查、双归档搬迁加载及正式 Host verifier 通过；codex62-sol 对 `a466cc94ddbad800e59fd5f2a53bf50c10abb9f9` 独立放行，required CI run `46220949611` 成功，合入后的 Tripo 源码与已审提交字节一致。开发工位已释放，受审归档保留供后续家内安装。
+
+11-28 20:18，原 Task220 已交回 Host 窄修复 [#7537](https://github.com/zts212653/clowder-ai/pull/7537)，main `055c41a6a5f09c42083659c02eb8fec5a5d4edb6`；只将缺 npm 包名的旧本地归档纳入既有精确替换确认。非作者独审放行，隔离 Alpha 自身 API 构建及 compiled 准入检查 131/131、0 skip；Alpha、已审提交与合入版本的两份源码 SHA-256 已逐一核对一致。正式 Host 鲜读仍 `04099914`、原 v0.1.5/r10，Chrome 未连接；修复尚未在正式实例加载。
+
 2026-10-20 新框架源码接入已完成：插件仓 [#85](https://github.com/zts212653/clowder-ai-plugins/pull/85) 合入 main `22c29f1cc8b779a9ebea8cddd63231231a9ae472`，[#87](https://github.com/zts212653/clowder-ai-plugins/pull/87) 随后转 main 并合入 `fe8df82bae742dd3aef4bf2f9dc1c82837ade3fd`。授权来自 You 本线程 `private-source-id` 及 `private-source-id`（CI 通过即直接合入，不再等待额外审查）。默认 CODEOWNER 门禁未改全局规则；本次沿该明确授权使用单次管理员合入，不声称 reviewer 已批准。
 
 保留现有 MCP contribution，新增公开结构契约的 builtin 模块与 Settings 状态操作；安装、打开设置和启用不启动 Chrome、不准备 Native 注册，关闭设置或停用取消未完成探测。SDK 为可选辅助包，本次不新增 SDK 运行依赖或复制 Host 内部实现。审模版 19 项、订阅候选 26 项检查和隔离 Chromium 检查通过；两版均经当前仓 canonical/self-contained packer 从实际归档完成搬迁加载验证。#85 固定工具链本地 `gate:ci` 全 35 步通过（沿用已有 intake pack 例外）；远端 Contract CI #85 run `39389182479`、#87 run `39389180408` 均成功。

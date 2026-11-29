@@ -16,7 +16,7 @@ export function ArtworkMediaFooter({
 }) {
   return (
     <div className={styles.mediaFooter}>
-      <ArtworkViewportControls viewport={viewport} />
+      {!viewport.image ? <ArtworkViewportControls viewport={viewport} /> : null}
       <ReviewMediaControls {...controls} />
       <button type="button" className={styles.badgeButton} onClick={onOpenDiscussion} aria-label="打开作品讨论">
         讨论 <span className={styles.count}>{discussionCount}</span>

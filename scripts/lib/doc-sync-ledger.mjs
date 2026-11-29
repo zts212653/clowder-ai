@@ -7,6 +7,7 @@
 //                 doc path and its Status text, so any later change reopens the row
 
 import { createHash } from 'node:crypto';
+import { renderCensus } from './doc-sync-uncommitted.mjs';
 
 const DAY_MS = 86400000;
 const OVERLAP_MS = 3600000;
@@ -132,7 +133,8 @@ function section(title, items, toLine) {
 }
 
 export function hasCandidates(report) {
-  return report.prs.missing.length + report.backlog.findings.length + report.prs.unlinked.length > 0;
+  const unpublished = report.uncommitted?.needsOwner.length ?? 0;
+  return report.prs.missing.length + report.backlog.findings.length + report.prs.unlinked.length + unpublished > 0;
 }
 
 export function render(report) {
@@ -147,7 +149,7 @@ export function render(report) {
   if (report.truncatedDays.length > 0) {
     lines.push(`INCOMPLETE: PR list hit the limit on ${report.truncatedDays.join(', ')}; rerun with a shorter window.`);
   }
-  if (!hasCandidates(report)) return [...lines, '', 'No candidates.'].join('\n');
+  if (!hasCandidates(report)) return [...lines, ...renderCensus(report.uncommitted), '', 'No candidates.'].join('\n');
   return [
     ...lines,
     ...section('## Merged with a feature id, no doc follow-up naming the PR, no Doc-Sync note', prs.missing, prLine),
@@ -158,5 +160,6 @@ export function render(report) {
       (item) =>
         `- #${item.number} ${item.mergedAt}${item.carried ? ` [open since ${item.firstSeenAt}]` : ''} ${item.title}${item.docSyncHint ? ` -- ${item.docSyncHint}` : ''}`,
     ),
+    ...renderCensus(report.uncommitted),
   ].join('\n');
 }

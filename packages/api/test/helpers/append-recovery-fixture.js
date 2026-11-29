@@ -16,6 +16,7 @@ export async function appendRecoveryFixture(
     from = { kind: 'user', userId: 'owner' },
     content = 'one original input',
     inputCompletionReceipt = false,
+    currentTurnInput = false,
     executionScope,
     ownerAuthProvenance = 'strict',
     replyTo,
@@ -103,13 +104,14 @@ export async function appendRecoveryFixture(
     },
     'parent',
   );
-  invocationTracker.bindAgentClientActiveRunDispatcher('thread', 'opus', {
+  const releaseDispatcher = invocationTracker.bindAgentClientActiveRunDispatcher('thread', 'opus', {
     invocationId,
     capabilities: {
       append: true,
       steer: true,
       inputReadReceipt: true,
       ...(inputCompletionReceipt ? { inputCompletionReceipt } : {}),
+      ...(currentTurnInput ? { currentTurnInput } : {}),
     },
     handle: { provider: 'anthropic', carrier: 'claude_agent_sdk', threadId: 'native-thread', turnId: 'native-turn' },
     dispatch,
@@ -124,7 +126,7 @@ export async function appendRecoveryFixture(
       expectedQueueRevision: queue.snapshotRevision('thread', 'owner'),
       expectedRuns: [{ targetId: 'opus', invocationId, responseMessageId: response.id }],
     });
-  return { messageStore, invocationTracker, queue, processor, admission, response, append };
+  return { messageStore, invocationTracker, queue, processor, admission, response, append, releaseDispatcher };
 }
 
 export function recoveryProcessor({

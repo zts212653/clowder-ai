@@ -1,8 +1,21 @@
+import { deploymentDefaults } from '@cat-cafe/shared';
 import { defineShellCopy } from './shell/shell-copy';
 
 export const microphoneCopy = defineShellCopy({
   zh: {
     choose: '选择麦克风',
+    opening: '正在打开麦克风…',
+    recording: '正在听写',
+    stopHint: '结束',
+    focusEditor: '请先把光标放进文字输入框',
+    insertFailed: '无法插入转写文字',
+    dismiss: '关闭',
+    shortcutTitle: '语音输入快捷键',
+    changeShortcut: '更改语音输入快捷键',
+    pressShortcut: '按下组合键',
+    resetShortcut: '恢复默认快捷键',
+    shortcutConflict: `这个组合已被浏览器、系统或${deploymentDefaults.brand.displayName}使用，请换一个。`,
+    shortcutInstructions: '按住 Option（Alt）、Control 或 Command，再按一个字母或数字。按 Esc 取消。',
     browserDefault: '浏览器默认',
     noSignal: '没收到声音',
     noTranscript: '这段录音没转出文字',
@@ -22,6 +35,18 @@ export const microphoneCopy = defineShellCopy({
   },
   en: {
     choose: 'Choose microphone',
+    opening: 'Opening microphone…',
+    recording: 'Dictating',
+    stopHint: 'to stop',
+    focusEditor: 'Place the cursor in a text field',
+    insertFailed: 'Could not insert the transcript',
+    dismiss: 'Dismiss',
+    shortcutTitle: 'Voice input shortcut',
+    changeShortcut: 'Change voice input shortcut',
+    pressShortcut: 'Press a shortcut',
+    resetShortcut: 'Restore default shortcut',
+    shortcutConflict: `The browser, system, or ${deploymentDefaults.brand.displayName} already uses this shortcut. Choose another.`,
+    shortcutInstructions: 'Hold Option (Alt), Control, or Command and press a letter or number. Press Esc to cancel.',
     browserDefault: 'Browser default',
     noSignal: 'No sound received',
     noTranscript: 'No text was transcribed from this recording',

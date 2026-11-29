@@ -110,7 +110,8 @@ describe('F332 normalized content provenance through real entrypoints', () => {
       [1, initial.entries[0].entryId, 409, 'stale_revision'],
       [1, current.entries[0].entryId, 409, 'stale_revision'],
       [2, 'entry_missing', 404, 'not_available'],
-      [2, initial.entries[0].entryId, 404, 'not_available'],
+      // the current revision with the id from before the correction: say which entry replaced it (11-26 #000153)
+      [2, initial.entries[0].entryId, 409, 'entry_superseded'],
     ]) {
       const response = await fixture.app.inject({
         method: 'POST',

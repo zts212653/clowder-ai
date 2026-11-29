@@ -4,7 +4,7 @@ related_features: [F335, F287, F200]
 doc_kind: architecture
 topics: [memory, matter, provenance, callback]
 created: 2026-11-02
-updated: 2026-11-16
+updated: 2026-11-23
 owner: codex-astra
 description: "Canonical matter summaries with return pointers, optional exact quotations and honest explicit-read receipts."
 description_source: model
@@ -31,10 +31,23 @@ supersedes mandatory exact-selection admission below. `remember(target=matter)` 
 Sources are optional `{threadId,messageId?}` return addresses. Exact selections remain an optional,
 backwards-compatible branch, including original author/quoted-speaker checks.
 
+Source admission (2026-11-23) reuses callback get-message's exact-read admission for that reader
+(published, visible to that viewer, `isAdmittedSystemSource`, which also refuses withdrawn and briefing
+rows) on top of the existing tenant, thread, recall and deletion checks; it is not public reply-parent
+eligibility. An admitted system message such as a watcher delivery is therefore a valid explicit source
+for the cat it addresses, and the owner reads every delivery in their own thread. Because watcher
+deliveries are recipient-scoped, explicitly citing one still causes other cats to see that page withheld
+by the every-source rule below (known limitation); system rows without read admission stay unavailable,
+and public-reply projections keep their own gate. A writer-supplied message coordinate whose message lives
+in another thread returns `invalid_source` `reason=thread_mismatch` naming that thread only when the
+writer could cite it there; otherwise the same opaque not_available. The server never normalizes the
+coordinate silently.
+
 Without sources, the authenticated callback supplies the actual invocation thread and
 originTriggerMessageId/a2aTriggerMessageId. The original source projection confirms the message;
-without a currently readable, published source it retains the real thread alone. It never picks the
-last human message or makes a system/cat trigger human-authored. This return address records where
+without a currently readable, published source—or when the trigger is a recipient-scoped watcher
+delivery—it retains the real thread alone so watcher-woken writes do not silently withhold shared pages
+from other cats. It never picks the last human message or makes a system/cat trigger human-authored. This return address records where
 the summary happened, not proof of verified verbatim speech. Author fields are not model inputs.
 An authoritative whisper trigger also creates a server-owned page access dependency, even when the
 writer explicitly chooses a public thread/message/quotation as the return address. Every projection

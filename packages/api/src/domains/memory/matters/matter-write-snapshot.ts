@@ -17,6 +17,7 @@ export function matterWriteSnapshot(
   sources: MatterSourceReference[],
   before: MatterPage | undefined,
   writer?: MessageFrom,
+  writerRole?: 'watcher',
 ): MatterWriteSnapshot {
   const inputs =
     input.operation === 'create' || input.operation === 'append'
@@ -47,16 +48,18 @@ export function matterWriteSnapshot(
     matter: { matterId: matter.matterId, title: matter.title, revision: matter.revision },
     recordedAt: matter.updatedAt,
     ...(writer ? { writer } : {}),
+    ...(writer && writerRole === 'watcher' ? { writerRole: 'watcher' as const } : {}),
     ...(input.operation === 'edit' && before && input.title !== before.matter.title
       ? { titleChange: { before: before.matter.title, after: input.title } }
       : {}),
-    ...((input.operation === 'edit' && before && input.description !== before.matter.description) ||
+    ...((before && matter.description !== before.matter.description) ||
     (input.operation === 'create' && matter.description)
       ? {
           descriptionChange: {
             before: before?.matter.description ?? '',
             after: matter.description,
             ...(matter.descriptionAuthor ? { author: matter.descriptionAuthor } : {}),
+            ...(matter.descriptionAuthorRole ? { authorRole: matter.descriptionAuthorRole } : {}),
           },
         }
       : {}),

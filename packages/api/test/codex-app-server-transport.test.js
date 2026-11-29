@@ -186,6 +186,49 @@ class ProtocolWire {
   }
 }
 
+test('ordinary app-server usage counts every continuation once and excludes old/foreign native work', async () => {
+  const wire = new ProtocolWire();
+  const write = wire.write.bind(wire);
+  wire.write = async (message) => {
+    await write(message);
+    if (message.method !== 'turn/start') return;
+    const usage = (total, threadId = 'thread-1', turnId = 'turn-1') => ({
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId,
+        turnId,
+        tokenUsage: {
+          total: { inputTokens: total, outputTokens: total / 10, cachedInputTokens: total / 2 },
+          last: { inputTokens: 20, outputTokens: 2, cachedInputTokens: 10 },
+        },
+      },
+    });
+    wire.inbox.push(usage(120));
+    wire.inbox.push(usage(120));
+    wire.inbox.push(usage(140, 'foreign-thread'));
+    wire.inbox.push(usage(160, 'thread-1', 'old-turn'));
+    wire.inbox.push(usage(140));
+    wire.inbox.push({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
+    });
+  };
+  const values = await collect(
+    new CodexAppServerClient({ wire }).run({ prompt: frozenPrompt('No model'), thread: { kind: 'start' } }),
+  );
+  const completed = values.filter((v) => v.type === 'turn.completed');
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].usage.input_tokens, 40, 'both requests, excluding the previous native total of 100');
+  assert.equal(completed[0].usage.cached_input_tokens, 20);
+  const observed = values.filter((v) => v.type === 'app_server.model_usage');
+  assert.equal(observed.length, 2, 'repeated usage snapshots and foreign work cannot become requests');
+  assert.notEqual(observed[0].observationId, observed[1].observationId);
+  assert.equal(
+    observed.reduce((sum, v) => sum + v.usage.input_tokens, 0),
+    40,
+  );
+});
+
 test('app-server rejects unpaired surrogates before sending any malformed request', async () => {
   for (const overrides of [
     { prompt: frozenPrompt('dispatch summary ends with \ud83d…') },

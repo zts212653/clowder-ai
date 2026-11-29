@@ -1,6 +1,11 @@
 'use client';
 
-import type { CliEffortPreset, ThreadMemberEffortListResponse, ThreadMemberEffortRow } from '@cat-cafe/shared';
+import type {
+  CliEffortPreset,
+  ThreadMemberEffortListResponse,
+  ThreadMemberEffortRow,
+  ThreadMemberNextEffort,
+} from '@cat-cafe/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CatAvatar } from '@/components/CatAvatar';
 import { apiFetch } from '@/utils/api-client';
@@ -62,6 +67,8 @@ export function ThreadEffortSettingsContent({ threadId }: ThreadEffortSettingsCo
         effective: next && isCompatible ? next : row.inherited,
         source: next && isCompatible ? 'thread_override' : 'inherited',
         compatibility: isCompatible ? 'compatible' : 'incompatible',
+        // Any human change clears the cat's pending one-shot on the server; mirror that now.
+        nextEffort: null,
       };
       setSaveError(null);
       setSavingCatId(String(row.catId));
@@ -73,7 +80,7 @@ export function ThreadEffortSettingsContent({ threadId }: ThreadEffortSettingsCo
           body: JSON.stringify({ effort: next }),
         });
         if (!response.ok) throw new Error('save failed');
-        const saved = (await response.json()) as ThreadMemberEffortRow;
+        const saved = { ...((await response.json()) as ThreadMemberEffortRow), nextEffort: null };
         setRows((current) => current?.map((item) => (item.catId === row.catId ? saved : item)) ?? current);
       } catch {
         setRows((current) => current?.map((item) => (item.catId === row.catId ? previous : item)) ?? current);
@@ -191,10 +198,25 @@ function EffortGroup({
                 当前模型不支持 {row.override}，暂按 {row.effective} 运行
               </p>
             )}
+            {row.nextEffort && <NextEffortNote catId={catId} next={row.nextEffort} />}
             {saveError === catId && <p className="mt-1 text-micro text-conn-red-text">保存失败，已恢复原设置</p>}
           </div>
         );
       })}
     </section>
+  );
+}
+
+/** F262 Phase C: display-only note for a one-shot effort the cat chose for its own next start. */
+function NextEffortNote({ catId, next }: { catId: string; next: ThreadMemberNextEffort }) {
+  return (
+    <p
+      data-testid="next-effort"
+      data-cat-id={catId}
+      title={next.why || undefined}
+      className="mt-1 text-micro text-cafe-secondary"
+    >
+      下一轮：{next.effort}（猫自己设的）
+    </p>
   );
 }

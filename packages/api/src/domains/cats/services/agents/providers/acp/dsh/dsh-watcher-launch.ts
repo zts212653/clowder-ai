@@ -60,7 +60,7 @@ export async function prepareDshWatcherLaunch(input: {
       })),
     names,
   );
-  const servers = materializeProviderMcpConfig(plan, { callbackEnv }).servers;
+  const servers = (await materializeProviderMcpConfig(plan, { callbackEnv })).servers;
   const root = await mkdtemp(join(tmpdir(), 'cat-cafe-dsh-watcher-'));
   const dispose = () => rm(root, { recursive: true, force: true });
   try {

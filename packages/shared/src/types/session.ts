@@ -52,6 +52,16 @@ export interface NativeSessionBinding {
   readonly model: string;
   readonly permissionMode: 'request-review' | 'always-proceed';
   readonly agentName: string;
+  /** AGY run directory slot reused by resumed turns so the rendered prompt prefix stays cache-stable. */
+  readonly runSlot?: string;
+  /** True when Turn 1 isolated workspace customizations via explicit run-local rules/hooks; resumed turns must claim `runSlot` or fail closed. */
+  readonly workspaceRulesIsolated?: boolean;
+  /** Canonical workspace hook config paths admitted on Turn 1 when `allowWorkspaceExecutableConfig` is enabled. */
+  readonly workspaceHookFiles?: readonly string[];
+  /** Canonical workspace plugin directory/manifest paths admitted on Turn 1 when `allowWorkspaceExecutableConfig` is enabled. */
+  readonly workspacePluginEntries?: readonly string[];
+  /** Canonical workspace subagent directory paths admitted on Turn 1. */
+  readonly workspaceAgentEntries?: readonly string[];
 }
 
 /** Selected Host launch boundary, NOT native adoption evidence or a complete compatibility key. */
@@ -167,6 +177,8 @@ export interface SessionRecord {
 
 /** Slim usage snapshot persisted per session (subset of full TokenUsage). */
 export interface SessionUsageSnapshot {
+  /** Last provider request input, not the sum billed across a tool-using invocation. */
+  lastTurnInputTokens?: number;
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;

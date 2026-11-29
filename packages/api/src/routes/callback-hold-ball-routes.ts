@@ -42,6 +42,8 @@ import {
 import { settleNoSpawnDurableGate } from '../domains/ball-custody/managed-command-no-spawn-terminal.js';
 import { readDeclaredManagedTerminalState } from '../domains/ball-custody/managed-command-terminal-declaration.js';
 import type { ManagedCommandWakeRecoveryDeps } from '../domains/ball-custody/managed-command-wake-lifecycle.js';
+import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
+import { captureOrdinaryTaskManagedCommandScope } from '../domains/ball-custody/ordinary-task-managed-command.js';
 import type {
   InvocationRecord as CallbackInvocationRecord,
   InvocationRegistry,
@@ -55,7 +57,7 @@ import { extractHoldBallClaims } from '../infrastructure/grounding/claim-extract
 import { checkGrounding } from '../infrastructure/grounding/grounding-checker.js';
 import { groundingSampleStore } from '../infrastructure/grounding/grounding-sample-singleton.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
-import { READONLY_MAX_TIMEOUT_MS } from '../infrastructure/managed-readonly-plan.js';
+import { READONLY_MAX_TIMEOUT_MS } from '../infrastructure/managed-runner/managed-readonly-plan.js';
 import {
   KILL_GRACE_MS,
   ManagedRunner,
@@ -338,6 +340,7 @@ const holdBallSchema = z
   );
 
 export interface HoldBallRouteDeps extends CustodyEventRouteDeps, EventWaitDispositionRouteDeps {
+  ordinaryTaskHandoffs?: OrdinaryTaskHandoffService;
   registry: InvocationRegistry;
   taskRunner: TaskRunnerV2;
   templateRegistry: { get(id: string): TaskTemplate | undefined };
@@ -1018,11 +1021,21 @@ export function registerCallbackHoldBallRoutes(app: FastifyInstance, deps: HoldB
     }
     if (wakeWhen && managedSubmission) {
       try {
+        const ordinaryTaskScope =
+          deps.ordinaryTaskHandoffs && userId === triggerUserId
+            ? await captureOrdinaryTaskManagedCommandScope(deps.ordinaryTaskHandoffs, {
+                userId,
+                threadId,
+                catId,
+                invocationId: record.invocationId,
+              })
+            : undefined;
         durableJob = await managedJobs.submit(managedPrincipal, {
           ...managedSubmission,
           originTaskId: taskId,
           originInvocationId: record.invocationId,
           wakeTarget,
+          ...(ordinaryTaskScope ? { ordinaryTaskScope } : {}),
         });
         if (durableJob.originTaskId !== taskId) {
           await releaseQuota();

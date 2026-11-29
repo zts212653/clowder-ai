@@ -68,6 +68,7 @@ export class NativeWatcherObservation {
   }
 
   private failureReason(aborted: boolean): string | undefined {
+    if (this.call.error) return this.call.error;
     if (this.call.nativeToolSurface === 'unexpected') return 'unexpected_native_tool';
     if (aborted) return 'native_call_cancelled_or_timeout';
     if (!this.terminal || this.failed) return 'native_call_incomplete';
@@ -84,6 +85,14 @@ export class NativeWatcherObservation {
   }
 
   private observeCodex(event: Record<string, unknown>): void {
+    if (event.type === 'thread.started' && typeof event.thread_id === 'string') {
+      if (this.call.nativeSessionId && this.call.nativeSessionId !== event.thread_id) {
+        this.call.error = 'native_session_changed';
+        this.cancel();
+        return;
+      }
+      this.call.nativeSessionId = event.thread_id;
+    }
     const item = record(event.item);
     if (typeof item.type === 'string' && !['agent_message', 'reasoning', 'todo_list', 'error'].includes(item.type)) {
       this.rejectSurface();

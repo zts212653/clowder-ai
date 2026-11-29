@@ -76,7 +76,12 @@ export const accountsRoutes: FastifyPluginAsync<{
     ? { agyKeychainIdentityInspector: options.agyKeychainIdentityInspector }
     : undefined;
   registerCodexLoginRoutes(app, loginManager);
-  registerCodexBindingRoutes(app);
+  registerCodexBindingRoutes(
+    app,
+    options.agyKeychainIdentityInspector
+      ? { keychainIdentityInspector: options.agyKeychainIdentityInspector }
+      : undefined,
+  );
   registerCodexQuotaRoutes(app, options.quotaFetcher);
   registerClaudeQuotaRoutes(app);
   registerKimiQuotaRoutes(app, options.kimiQuotaSampler);
@@ -191,7 +196,7 @@ export const accountsRoutes: FastifyPluginAsync<{
           displayName: account.displayName || 'Codex 账号',
           codex: describeCodexManagedLayout(projectRoot, profileId),
         };
-      if (managedAgy) account = { ...account, agy: prepareAgyAccount(projectRoot, profileId) };
+      if (managedAgy) account = { ...account, agy: await prepareAgyAccount(projectRoot, profileId) };
       writeCatalogAccount(projectRoot, profileId, account);
       if (account.codex) {
         account = { ...account, codex: prepareCodexManagedLayout(account.codex, projectRoot) };

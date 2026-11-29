@@ -36,6 +36,11 @@ export class InMemorySuggestionStore implements ISuggestionStore {
     return { kind: 'created' };
   }
 
+  async getForMessage(messageId: string): Promise<SuggestionRecord | null> {
+    const id = this.byMessage.get(messageId);
+    return id ? this.get(id) : null;
+  }
+
   async get(id: string): Promise<SuggestionRecord | null> {
     return parseRecord(this.records.get(id));
   }

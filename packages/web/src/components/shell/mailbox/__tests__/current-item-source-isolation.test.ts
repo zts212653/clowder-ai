@@ -42,6 +42,16 @@ function harness(row = approvalRow(storeItem({ sourceFeatureId: 'F225' }))) {
 }
 
 describe('Native card current item follows its own source', () => {
+  it('refuses an unverified original without withholding a healthy original in the same read', () => {
+    const h = harness();
+    const damaged = approvalRow(storeItem({ sourceFeatureId: 'F231', proposalId: 'damaged' }), 'damaged');
+    damaged.originalApprovalCardUnverified = true;
+    h.setResult(okRead([h.row, damaged]));
+    expect(parseUnifiedAttentionRead(h.read())).not.toBeNull();
+    expect(h.current()).toBe(h.row);
+    expect(h.sessions.currentItem?.(OWNER, damaged.decisionRef)).toBeNull();
+  });
+
   it.each([
     'F225',
     'F231',

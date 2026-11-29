@@ -61,6 +61,7 @@ export async function executeSidebarFieldCommand<F extends SidebarCommandField>(
           store.failSidebarCommand(commandId);
           return false;
         }
+        if (command.field === 'title') store.confirmSidebarCommand(commandId);
         await invalidateSidebarProjection();
         return true;
       } finally {

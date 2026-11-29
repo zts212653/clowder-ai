@@ -6,6 +6,8 @@ export interface PendingChatMark {
   readonly anchor: ArtifactReviewAnchor;
   readonly label?: string;
   readonly active?: boolean;
+  /** The stable input reference represents this click, not subsequent viewport renders. */
+  readonly focusRequest?: { readonly selectionId?: string };
 }
 
 function thumbnailBadgeCenter(position: number, extent: number, radius: number, fitted: boolean) {
@@ -21,14 +23,16 @@ export function ReviewPendingChatMarks({
   marks,
   media,
   badgeRadius,
+  screenScale,
   preview = false,
 }: {
   marks: readonly PendingChatMark[];
   media: ImmutableMedia;
   badgeRadius?: number;
+  screenScale?: number;
   preview?: boolean;
 }) {
-  const radius = badgeRadius ?? Math.max(8, media.width / 65);
+  const radius = badgeRadius ?? (screenScale ? 10 / screenScale : Math.max(8, media.width / 65));
   return (
     <>
       {marks.map((mark, index) => {
@@ -82,6 +86,7 @@ export function ReviewPendingChatMarks({
                   fill="var(--cafe-accent)"
                   stroke="var(--cafe-surface)"
                   strokeWidth={2}
+                  vectorEffect={screenScale ? 'non-scaling-stroke' : undefined}
                 />
                 <text
                   x={cx}
@@ -89,7 +94,7 @@ export function ReviewPendingChatMarks({
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill="var(--cafe-surface)"
-                  fontSize={Math.max(11, radius * 1.2)}
+                  fontSize={screenScale && badgeRadius === undefined ? 12 / screenScale : Math.max(11, radius * 1.2)}
                   fontWeight={600}
                 >
                   {mark.label ?? index + 1}

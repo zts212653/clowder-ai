@@ -19,10 +19,17 @@ export type ManagedJobReconciliationRequest = {
 } & (
   | { kind: 'all'; legacyJobs: readonly DurableManagedGateJob[] }
   | { kind: 'one'; principal: ManagedJobAccess; jobId: string }
+  | { kind: 'cancel'; principal: ManagedJobAccess; jobId: string }
+  | { kind: 'cancel_descriptor'; job: DurableManagedGateJob; cancelledBy: string; reason: string }
+  | { kind: 'inspect_descriptor'; job: DurableManagedGateJob }
   | ({ kind: 'status' } & ManagedJobStatusRequest)
 );
 
-/** One existing reconciliation or status read, off the HTTP loop; no scheduling queue or job admission. */
+/**
+ * One existing reconciliation, status read or cancellation, off the HTTP loop; no scheduling queue or job
+ * admission. Cancellation is the same authorized cancel + inspect the worker already owns, so its identity
+ * reads (and any legacy start-time read they need) stay in the worker.
+ */
 export function reconcileManagedJobsOffLoop<T>(input: ManagedJobReconciliationRequest): Promise<T> {
   return new Promise((resolve, reject) => {
     const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
@@ -40,7 +47,14 @@ export function reconcileManagedJobsOffLoop<T>(input: ManagedJobReconciliationRe
       | { ok: false; error: { name: string; message: string; code?: string } }
       | undefined;
     let failure: Error | undefined;
-    const budgetMs = { all: 10_000, one: 120_000, status: 15_000 }[input.kind];
+    const budgetMs = {
+      all: 10_000,
+      one: 120_000,
+      status: 15_000,
+      cancel: 15_000,
+      cancel_descriptor: 15_000,
+      inspect_descriptor: 15_000,
+    }[input.kind];
     const timer = setTimeout(() => {
       failure = new Error(`Managed job reconciliation exceeded ${budgetMs}ms`);
       void worker.terminate();

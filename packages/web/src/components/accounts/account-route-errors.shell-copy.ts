@@ -19,6 +19,18 @@ export const accountRouteErrorsCopy = defineShellCopy(
       endpointIdentity: (ref: string, protocol: string, family: string) =>
         `绑定账号「${ref}」的身份与 ${family} 官方端点的 ${protocol} 协议不兼容`,
       invalidRoot: (path: string) => `账号配置根目录无法解析：目录无效 ${path}`,
+      agyDefaultLogin: (reason: string, names: string) =>
+        `无法切换：${
+          reason === 'not_logged_in'
+            ? `${names}在本机默认登录下还没有登录（成员档案里没有 AGY 登录），切过去会启动失败`
+            : reason === 'identity_conflict'
+              ? `${names}的本机默认登录不是同一个 Google 账号，切过去会各用各的号`
+              : reason === 'profile_missing'
+                ? `${names}还没有成员档案，本机默认登录无从核对`
+                : reason === 'unsupported_platform'
+                  ? `这台机器上没法核对${names}的本机默认登录`
+                  : `${names}的本机默认登录读不到（成员档案的钥匙串或登录文件不可读）`
+        }。可以用「+ 添加账号 → AGY · Google OAuth」把要用的号登录成 AGY 文件账号，再从那一行切换。`,
     },
     en: {
       notFound: (ref: string) => `Account "${ref}" not found`,
@@ -38,6 +50,18 @@ export const accountRouteErrorsCopy = defineShellCopy(
       endpointIdentity: (ref: string, protocol: string, family: string) =>
         `bound provider profile "${ref}" identity is incompatible with ${protocol} at official ${family} endpoint`,
       invalidRoot: (path: string) => `accounts root unresolvable: invalid directory ${path}`,
+      agyDefaultLogin: (reason: string, names: string) =>
+        `Can't switch: ${
+          reason === 'not_logged_in'
+            ? `nothing is signed in under the local default login for ${names} (no AGY login in the member profile), so launching would fail`
+            : reason === 'identity_conflict'
+              ? `the local default login is not the same Google account for ${names}, so members would run on different accounts`
+              : reason === 'profile_missing'
+                ? `there is no member profile yet for ${names}, so the local default login can't be checked`
+                : reason === 'unsupported_platform'
+                  ? `the local default login for ${names} can't be checked on this machine`
+                  : `the local default login for ${names} can't be read (member profile keychain or login file)`
+        }. Use “+ Add account → AGY · Google OAuth” to sign the account you want in as an AGY file account, then switch from its row.`,
     },
   },
   {
@@ -69,6 +93,13 @@ export const accountRouteErrorsCopy = defineShellCopy(
         ['team-b', 'openai-responses', 'openai'],
       ],
       invalidRoot: [['/fixture/a'], ['/fixture/b']],
+      agyDefaultLogin: [
+        ['not_logged_in', 'Fixture A'],
+        ['identity_conflict', 'Fixture A, Fixture B'],
+        ['profile_missing', 'Fixture A'],
+        ['unsupported_platform', 'Fixture A'],
+        ['keychain_unavailable', 'Fixture A'],
+      ],
     },
   },
 );

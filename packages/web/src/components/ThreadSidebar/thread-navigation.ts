@@ -36,6 +36,10 @@ export function getThreadHref(threadId: string): string {
   return threadId === 'default' ? '/' : `/thread/${threadId}`;
 }
 
+export function getReadingThreadHref(threadId: string): string {
+  return `/thread/${encodeURIComponent(threadId)}`;
+}
+
 export function getThreadIdFromPathname(pathname: string): string {
   if (!pathname || pathname === '/') return 'default';
   const match = pathname.match(/^\/thread\/([^/?#]+)/);
@@ -43,7 +47,17 @@ export function getThreadIdFromPathname(pathname: string): string {
 }
 
 export function pushThreadRouteWithHistory(threadId: string, windowObj: ThreadNavigationWindow | undefined): string {
-  const href = getThreadHref(threadId);
+  return pushThreadHrefWithHistory(getThreadHref(threadId), windowObj);
+}
+
+export function pushReadingThreadRouteWithHistory(
+  threadId: string,
+  windowObj: ThreadNavigationWindow | undefined,
+): string {
+  return pushThreadHrefWithHistory(getReadingThreadHref(threadId), windowObj);
+}
+
+function pushThreadHrefWithHistory(href: string, windowObj: ThreadNavigationWindow | undefined): string {
   if (!windowObj) return href;
   if (windowObj.location.pathname === href) return href;
 

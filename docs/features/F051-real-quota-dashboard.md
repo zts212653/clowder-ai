@@ -111,6 +111,8 @@ v1（Phase 1-5，Maine Coon实现）的核心问题：
 |------|--------|--------------|---------|
 | Per-model quotas | Google internal API | `@gemini` `@gemini25` | Gemini 各模型余量 |
 
+> ⚠️ **2026-11-26 起不要实现这条**：`cloudcode-pa.googleapis.com` 的 `v1internal:*`（含 `retrieveUserQuotaSummary`、`fetchAvailableModels`）是 Google 内部接口。据 T3 Code PR #43026（2026-11-25 合入）的说明，Google 告知他们第三方直接调用会让用户的 Google 账号被标记，T3 Code 因此整块删掉了这类额度探测（You 11-26 转来的社区帖，未见 Google 公开文档）。家里现行做法：AGY 额度只通过官方 `agy` CLI 跑 `/usage` 读取（`packages/api/src/routes/accounts-agy-quota.ts`），不直连内部接口。下面是 3 月照 ClaudeBar 记的旧方案，仅留作历史。
+
 - **API**: `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota`
 - **认证**: Bearer token，凭证来自 `~/.gemini/oauth_creds.json` (Google OAuth)
 - **请求体**: `{"project": "projectId"}` 或 `{}`

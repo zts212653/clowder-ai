@@ -37,7 +37,7 @@ import { isDomainApprovalPublication } from './read-domain-approval-source';
 import type { RuntimeConversationBinding } from './runtime-conversation-model';
 import { isScheduleMutationProposalCardBlock, ScheduleMutationProposalCard } from './ScheduleMutationProposalCard';
 
-function RichCardRenderer({
+export function RichCardRenderer({
   block,
   messageId,
   messageSource,

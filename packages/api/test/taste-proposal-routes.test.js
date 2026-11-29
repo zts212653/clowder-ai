@@ -114,6 +114,38 @@ describe('taste-proposal-decision-routes', () => {
   // ── GET /api/taste-proposals/:id ──
 
   describe('GET /api/taste-proposals/:id', () => {
+    it('returns watcher attribution only for an owner browser session, never for CLI/agent headers', async () => {
+      const p = await makeProposal({ catId: 'codex62-sol', sourceRole: 'watcher' });
+
+      const ownerRes = await inject('GET', `/api/taste-proposals/${p.id}`);
+      assert.equal(ownerRes.statusCode, 200);
+      const ownerJson = ownerRes.json();
+      assert.equal(ownerJson.proposalId, p.id);
+      assert.equal(ownerJson.status, 'pending');
+      assert.equal(ownerJson.catId, 'codex62-sol');
+      assert.equal(ownerJson.sourceRole, 'watcher');
+
+      const cliRes = await app.inject({
+        method: 'GET',
+        url: `/api/taste-proposals/${p.id}`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(cliRes.statusCode, 200);
+      assert.doesNotMatch(cliRes.body, /codex62-sol/);
+      assert.equal(cliRes.json().catId, undefined);
+      assert.equal(cliRes.json().sourceRole, undefined);
+
+      const mixedRes = await app.inject({
+        method: 'GET',
+        url: `/api/taste-proposals/${p.id}`,
+        headers: { ...browserHeaders, 'x-callback-token': 'agent-tok' },
+      });
+      assert.equal(mixedRes.statusCode, 200);
+      assert.doesNotMatch(mixedRes.body, /codex62-sol/);
+      assert.equal(mixedRes.json().catId, undefined);
+      assert.equal(mixedRes.json().sourceRole, undefined);
+    });
+
     it('returns proposal status', async () => {
       const p = await makeProposal();
       const res = await inject('GET', `/api/taste-proposals/${p.id}`);
@@ -121,6 +153,8 @@ describe('taste-proposal-decision-routes', () => {
       const json = res.json();
       assert.equal(json.proposalId, p.id);
       assert.equal(json.status, 'pending');
+      assert.equal(json.catId, p.catId);
+      assert.equal(json.sourceRole, undefined);
     });
 
     it('returns 404 for unknown id', async () => {

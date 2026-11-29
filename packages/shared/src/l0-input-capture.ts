@@ -4,7 +4,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { collectRosterFamilyLabels, formatRosterLabel } from './cat-display-name.js';
 import { resolveL0Projections, resolvePromptTemplateVariables } from './deployment-defaults.js';
-import { getDossierL0Pronouns, loadDossierProfiles } from './dossier/index.js';
+import { formatDossierFamilyBaselineLines, loadDossierFamilyBaselines, loadDossierProfiles } from './dossier/index.js';
 import { freezeL0Input, L0_COMPILER_VERSION } from './l0-input.js';
 import { resolveMemberIdentity } from './member-identity.js';
 import {
@@ -27,7 +27,6 @@ export const L0_SECTION_TEMPLATES = {
   L6_CONTENT: 'l6-capability-wakeup.md',
   L7_CONTENT: 'l7-collaboration-philosophy.md',
 };
-const provenanceTrigger = '- MG provenance override：外部finding修完后等PR truth，不@旧reviewer。';
 const familyBreeds = { 布偶猫: 'ragdoll', 缅因猫: 'maine-coon', 暹罗猫: 'siamese' };
 
 /** Workflow overlays belong to the Host workspace, independently of a task's repository. */
@@ -108,14 +107,7 @@ function workflowTriggers(templates: string, projectRoot: string, variables: Rea
           .replace(/\{\{(\w+)\}\}/g, (match, name: string) =>
             Object.hasOwn(variables, name) ? variables[name]! : match,
           );
-        return [
-          [
-            key,
-            text.includes('MG provenance override') && text.includes('外部finding修完后等PR truth')
-              ? text
-              : `${text}\n${provenanceTrigger}`,
-          ],
-        ];
+        return [[key, text]];
       }),
     );
   };
@@ -215,16 +207,19 @@ export function captureFrozenL0Input(
   ];
   const teammates = input.teammates.filter((entry) => entry.catId !== catId);
   const labels = collectRosterFamilyLabels(teammates.map((entry) => entry.config));
+  // Cells hug the pipes: each space is paid in every cat's L0 on every turn; the saving carries the household line (M130).
   const rows = teammates.map(({ catId: id, config: cfg, model }) => {
     const mention = cfg.mentionPatterns?.[0] ?? `@${id}`;
-    const pronoun = getDossierL0Pronouns(id, dossierRoot)?.split('/')[0]?.trim();
-    const baseLabel = formatRosterLabel(cfg, labels);
-    const label = pronoun ? `${cfg.nickname ?? baseLabel}（${pronoun}）` : baseLabel;
+    const label = formatRosterLabel(cfg, labels);
     const restrictions = cfg.restrictions?.length ? `**硬限制**：${cfg.restrictions.join('、')}` : null;
     const note = resolveMemberIdentity(cfg, dossier.get(id)).routingNote;
     const route = [note, restrictions].filter(Boolean).join('；') || '—';
-    return `| ${label} | ${model ? `${mention} · ${model}` : mention} | ${route} |`;
+    return `|${label}|${model ? `${mention} · ${model}` : mention}|${route}|`;
   });
+  const familyBaselineLines = formatDossierFamilyBaselineLines(
+    teammates.map((entry) => entry.config),
+    loadDossierFamilyBaselines(dossierRoot),
+  );
   const edition = resolvePromptTemplateVariables();
   const triggers = workflowTriggers(templates, input.overlayRoot, edition);
   const family = Object.entries(familyBreeds).find(([label]) => config.displayName?.startsWith(label))?.[1];
@@ -234,6 +229,7 @@ export function captureFrozenL0Input(
     (family ? triggers[family] : undefined) ??
     '## 工作流\n（无 per-breed 触发点配置）';
   const name = input.coCreator.name;
+  const coCreatorMention = input.coCreator.mentionPatterns?.[0] ?? '@co-creator';
   const handles = (input.coCreator.mentionPatterns ?? []).map((p) => `\`${p}\``).join(' / ');
   return freezeL0Input({
     schemaVersion: 1,
@@ -251,15 +247,22 @@ export function captureFrozenL0Input(
     ),
     variables: {
       ...edition,
+      CO_CREATOR_MENTION: coCreatorMention,
       IDENTITY_BLOCK: identityLines.join('\n'),
       // Home Work retains home identity/rules, excluding the entire owner capsule slot and its source reads.
       USER_CAPSULE:
         projection === 'owner' && input.profileDir
           ? resolveUserCapsule(input.profileDir, resolveRelationshipKey(config, catId))
           : '',
-      TEAMMATE_ROSTER: rows.length
-        ? ['## 队友名册', '| 猫猫 | @mention · 当前模型 | 路由边界 |', '|------|---------|------|', ...rows].join('\n')
-        : '（无其他可用队友）',
+      // The household line speaks for the current cat too, so a lone cat keeps it (M130).
+      TEAMMATE_ROSTER:
+        rows.length || familyBaselineLines.length
+          ? [
+              '## 队友名册',
+              ...(familyBaselineLines.length > 0 ? [...familyBaselineLines, ''] : []),
+              ...(rows.length ? ['|猫猫|@mention · 当前模型|路由边界|', '|-|-|-|', ...rows] : ['（无其他可用队友）']),
+            ].join('\n')
+          : '（无其他可用队友）',
       GOVERNANCE_L0: input.governanceText,
       WORKFLOW_TRIGGERS: workflow,
       CVO_REF: `${name}（co-creator/operator）。重要决策由${name}拍板。需要关注时行首写 ${handles}。`,

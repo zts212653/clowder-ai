@@ -28,6 +28,7 @@ export interface AgentEventExtra {
   cloudBridgeReturn?: import('@cat-cafe/shared').CloudBridgeReturnV1;
   startupRecovery?: import('@cat-cafe/shared').CodexStartupRecovery;
   outputLayout?: NonNullable<ChatMessage['extra']>['outputLayout'];
+  providerSummary?: NonNullable<ChatMessage['extra']>['providerSummary'];
   crossPost?: { sourceThreadId: string; sourceInvocationId?: string };
   a2aRouting?: { fromCatId?: string; targetCatId?: string; invocationId?: string; routing?: A2ARoutingProjection };
   /** #814: the event is an explicit post_message — always its own message. */
@@ -61,6 +62,7 @@ export interface AgentEventFields {
   toolUseId?: string;
   toolExecutionRef?: string;
   toolName?: string;
+  toolResultStatus?: 'ok' | 'error' | 'unknown';
   toolInput?: Record<string, unknown>;
   /** stream = the turn's own output; callback = a post_message with its own stored id. */
   origin?: 'stream' | 'callback';

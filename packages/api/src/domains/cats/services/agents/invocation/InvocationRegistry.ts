@@ -22,6 +22,11 @@ import type { ITurnExecutionStore } from '../../stores/ports/TurnExecutionStore.
 import type { ToolExecutionPolicy } from '../../types.js';
 import { authTerminalFromTurnExecution } from './CallbackAuthTurnExecutionProjection.js';
 import type { AuthInvocationMigrationResult, IAuthInvocationBackend } from './IAuthInvocationBackend.js';
+import {
+  type InvocationTriggerSource,
+  invocationTriggerSourceSchema,
+  readInvocationTriggerSource,
+} from './invocation-trigger-source.js';
 import { MemoryAuthInvocationBackend } from './MemoryAuthInvocationBackend.js';
 import type { OwnerAuthProvenance } from './owner-auth-provenance.js';
 import type { RetiredAuthorizationSnapshot } from './retired-auth-authorization.js';
@@ -48,6 +53,8 @@ export interface InvocationRecord {
    * Kept separate from a2aTriggerMessageId because direct turns must not acquire A2A replyTo semantics.
    */
   originTriggerMessageId?: string;
+  /** Server-bound trigger shape; private controls are never Message identifiers. */
+  readonly triggerSource?: InvocationTriggerSource;
   traceContext?: CallerTraceContext;
   /** ADR-042 callback authorization boundary, persisted across API restarts. */
   toolExecutionPolicy?: ToolExecutionPolicy;
@@ -163,6 +170,11 @@ export type AuthFailureReason = 'invalid_token' | 'unknown_invocation' | 'stale_
 
 export type VerifyResult = { ok: true; record: InvocationRecord } | { ok: false; reason: AuthFailureReason };
 
+interface CallbackAuthReadContext {
+  readonly signal: AbortSignal;
+  terminalReason?: AuthTerminalDisposition | 'unknown_invocation';
+}
+
 export class InvocationRegistry {
   isWatcherToolCallAdmitted(invocationId: string, callId: string): Promise<boolean> {
     return this.backend.isWatcherToolCallAdmitted(invocationId, callId);
@@ -185,6 +197,9 @@ export class InvocationRegistry {
     return this.backend.completeWatcherToolCallback(...args);
   }
   private readonly backend: IAuthInvocationBackend;
+  // Readers retain their context across awaits. Removing the lookup entry after
+  // terminal projection must not erase a pending reader's stop/terminal evidence.
+  private readonly callbackReadContexts = new Map<string, CallbackAuthReadContext>();
   private readonly turnExecutionStore?: Pick<ITurnExecutionStore, 'get'>;
   private readonly onLifecycleSignal?: (signal: CallbackAuthLifecycleSignal) => void;
   private startupRecoveryComplete: boolean;
@@ -233,6 +248,8 @@ export class InvocationRegistry {
     ownerAuthProvenance: OwnerAuthProvenance = 'unknown',
     managedWorkBinding?: ManagedWorkBinding,
     sharedMcpContext?: SharedInvocationContext,
+    triggerSource?: InvocationTriggerSource,
+    cancellationSignal?: AbortSignal,
   ): Promise<{ invocationId: string; callbackToken: string }> {
     if (managedWorkBinding) {
       if (ownerAuthProvenance !== 'strict') {
@@ -242,6 +259,12 @@ export class InvocationRegistry {
         throw new Error('Managed-work invocation binding requires non-empty server identifiers');
       }
     }
+    const boundSource = readInvocationTriggerSource({
+      threadId,
+      triggerSource,
+      originTriggerMessageId,
+      a2aTriggerMessageId,
+    });
     const invocationId = randomUUID();
     const callbackToken = randomUUID();
     const now = Date.now();
@@ -257,7 +280,8 @@ export class InvocationRegistry {
       threadId,
       ...(parentInvocationId ? { parentInvocationId } : {}),
       ...(a2aTriggerMessageId ? { a2aTriggerMessageId } : {}),
-      ...(originTriggerMessageId ? { originTriggerMessageId } : {}),
+      ...(originTriggerMessageId && triggerSource?.kind !== 'private_control' ? { originTriggerMessageId } : {}),
+      ...(boundSource ? { triggerSource: invocationTriggerSourceSchema.parse(boundSource) } : {}),
       ...(toolExecutionPolicy
         ? {
             toolExecutionPolicy: normalizeToolExecutionPolicy(toolExecutionPolicy),
@@ -267,6 +291,7 @@ export class InvocationRegistry {
       createdAt: now,
     });
 
+    if (cancellationSignal) this.callbackReadContexts.set(invocationId, { signal: cancellationSignal });
     return { invocationId, callbackToken };
   }
 
@@ -277,7 +302,11 @@ export class InvocationRegistry {
    * instead of regex-matching error strings. (F174 Phase A — KD-4)
    */
   async verify(invocationId: string, callbackToken: string): Promise<VerifyResult> {
-    return await this.repairFromCanonical(await this.backend.verify(invocationId, callbackToken));
+    const context = this.callbackReadContexts.get(invocationId);
+    return this.finishAuthRead(
+      await this.repairFromCanonical(await this.backend.verify(invocationId, callbackToken)),
+      context,
+    );
   }
 
   /**
@@ -286,7 +315,10 @@ export class InvocationRegistry {
    * (Cloud Codex P1 + 缅因猫 R3 suggestion)
    */
   async isLatest(invocationId: string): Promise<boolean> {
-    return this.backend.isLatest(invocationId);
+    const context = this.callbackReadContexts.get(invocationId);
+    if (context?.signal.aborted || context?.terminalReason) return false;
+    const latest = await this.backend.isLatest(invocationId);
+    return latest && context?.signal.aborted !== true && context?.terminalReason === undefined;
   }
 
   /** Get the latest invocationId for a given thread+cat slot, if any. */
@@ -340,15 +372,32 @@ export class InvocationRegistry {
    * refresh-token onRequest hook so bad-auth requests can't burn cooldown.
    */
   async peek(invocationId: string, callbackToken: string): Promise<VerifyResult> {
-    return await this.repairFromCanonical(await this.backend.peek(invocationId, callbackToken));
+    const context = this.callbackReadContexts.get(invocationId);
+    return this.finishAuthRead(
+      await this.repairFromCanonical(await this.backend.peek(invocationId, callbackToken)),
+      context,
+    );
   }
 
   async verifyLatest(invocationId: string, callbackToken: string): Promise<VerifyResult> {
-    return await this.repairFromCanonical(await this.backend.verifyLatest(invocationId, callbackToken));
+    const context = this.callbackReadContexts.get(invocationId);
+    return this.finishAuthRead(
+      await this.repairFromCanonical(await this.backend.verifyLatest(invocationId, callbackToken)),
+      context,
+    );
   }
 
   async commitTerminal(input: AuthTerminalCommitInput): Promise<AuthTerminalCommitResult> {
+    const context = this.callbackReadContexts.get(input.invocationId);
+    // The trusted owner's terminal request denies local reads while projection
+    // is pending; canonical execution and the backend keep their existing order.
+    if (context) context.terminalReason ??= input.disposition;
     const result = await this.backend.commitTerminal(input);
+    if (context) {
+      if (result.outcome === 'not_found') context.terminalReason = 'unknown_invocation';
+      else if (result.record.state !== 'active') context.terminalReason = result.record.state;
+    }
+    this.callbackReadContexts.delete(input.invocationId);
     if (result.outcome === 'already_terminal' && result.record.state !== input.disposition) {
       this.onLifecycleSignal?.({
         kind: 'callback_auth_terminal_conflict',
@@ -368,11 +417,19 @@ export class InvocationRegistry {
     return this.backend.migrateLegacyRecords();
   }
 
+  private finishAuthRead(result: VerifyResult, context: CallbackAuthReadContext | undefined): VerifyResult {
+    // Backend token failures win over local stop/terminal evidence.
+    if (!result.ok || !context) return result;
+    if (context.terminalReason) return { ok: false, reason: context.terminalReason };
+    if (context.signal.aborted) return { ok: false, reason: 'canceled' };
+    return result;
+  }
+
   private async repairFromCanonical(result: VerifyResult): Promise<VerifyResult> {
     if (!result.ok || !this.turnExecutionStore) return result;
     const canonical = await this.turnExecutionStore.get(result.record.invocationId);
     if (!canonical) {
-      const repaired = await this.backend.commitTerminal({
+      const repaired = await this.commitTerminal({
         invocationId: result.record.invocationId,
         disposition: 'revoked',
         endedAt: Date.now(),

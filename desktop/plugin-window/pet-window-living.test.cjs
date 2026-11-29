@@ -69,6 +69,7 @@ function fixture() {
   let cursor = { x: 5, y: 30 };
   const moves = [];
   const panelIgnores = [];
+  const published = [];
   const lease = {
     generation: 1,
     signal: new AbortController().signal,
@@ -94,7 +95,7 @@ function fixture() {
       getDisplayNearestPoint: () => ({ workArea: area }),
       getCursorScreenPoint: () => cursor,
     },
-    publish() {},
+    publish: (event) => published.push(event),
     motionLease: () => lease,
     now: time.now,
     travelOptions: {
@@ -114,6 +115,7 @@ function fixture() {
     time,
     moves,
     panelIgnores,
+    published,
     bounds: () => ({ ...bounds }),
     cursor: (point) => {
       cursor = point;
@@ -203,6 +205,73 @@ test('the panel opens next to the reported body rect and stays there while open;
   const resting = f.bounds();
   f.host.requestBody(current(1), { kind: 'body.anchor', rect: { ...lying, x: lying.x - 260 } });
   assert.deepEqual(f.bounds(), { ...resting, x: resting.x - 60 }, 'with no panel the anchor box goes with him');
+});
+
+// 11-23 F336 acceptance: after a restart, or a swap with no panel open, the badge was not drawn until a panel opened.
+// The page places its anchor box only from its own view.layout replies; the Host re-placed the window for the body
+// (ball 175x156 with the cat at 32,18 -> his 120x130 anchor box at 0,0) without a reply, so the badge sat outside.
+test('a re-placement the page did not ask for has it lay out again, so its anchor box is where the window puts the cat', (t) => {
+  const f = fixture();
+  t.after(() => f.host.close());
+  // the page: it knows only what its replies told it, and lays out again (panel none) on view-dismiss
+  let told;
+  const layOut = () => {
+    told = f.host.request({ kind: 'view.layout', panel: 'none', width: 120, height: 130 }).pet;
+  };
+  const settle = () => {
+    while (f.published.length) if (f.published.shift().kind === 'view-dismiss') layOut();
+  };
+  const actual = () => {
+    const before = f.bounds();
+    const fresh = f.host.request({ kind: 'view.layout', panel: 'none', width: 120, height: 130 }).pet;
+    assert.deepEqual(f.bounds(), before, 'reading where the cat is moves nothing');
+    return fresh;
+  };
+  layOut();
+  const ball = told;
+  f.host.attachBody(fakeBody(), 1);
+  drawn(f.host, 1);
+  settle();
+  assert.notDeepEqual(told, ball, 'the body changes where the window puts the cat');
+  assert.deepEqual(told, actual(), 'handed over: the page was told the anchor box he gets');
+  f.host.concealBody();
+  settle();
+  assert.deepEqual(told, ball, 'concealed: the ball is back where the page draws it');
+  f.host.attachBody(fakeBody(), 2);
+  drawn(f.host, 2);
+  settle();
+  f.host.detachBody();
+  settle();
+  assert.deepEqual(told, actual(), 'detached: the ball again');
+});
+
+test('an ambient panel (call controls, desk delivery, app assist) is laid out again by the page, not left outside', (t) => {
+  for (const panel of ['actions', 'desk', 'app-assist']) {
+    const f = fixture();
+    t.after(() => f.host.close());
+    f.host.request({ kind: 'view.layout', panel, width: 300, height: 64 });
+    f.host.attachBody(fakeBody(), 1);
+    drawn(f.host, 1);
+    assert.deepEqual(
+      f.published.filter((event) => event.kind === 'view-dismiss'),
+      [{ kind: 'view-dismiss' }],
+      `${panel}: the page re-shows it at the window the Host just placed`,
+    );
+  }
+});
+
+test('an owner-opened panel is not closed to lay it out again; it lays out again when it closes', (t) => {
+  const f = fixture();
+  t.after(() => f.host.close());
+  f.host.request({ kind: 'view.layout', panel: 'settings', width: 360, height: 400 });
+  f.host.attachBody(fakeBody(), 1);
+  drawn(f.host, 1);
+  f.host.concealBody();
+  assert.deepEqual(
+    f.published.filter((event) => event.kind === 'view-dismiss'),
+    [],
+    'the owner who just chose a skin in settings keeps the settings panel',
+  );
 });
 
 test('an anchor or hit from an old generation is refused and changes nothing', (t) => {

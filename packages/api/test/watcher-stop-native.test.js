@@ -46,7 +46,7 @@ async function admission(context) {
     ts.transpileModule(`const handler=${callback};handler;`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText,
-    context,
+    { cacheRetentionCoordinator: undefined, ...context },
   );
 }
 

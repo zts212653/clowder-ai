@@ -63,7 +63,9 @@ test('a deferred authored fragment cannot borrow summary authority or absorb a s
     }
   }
   const body = projection.projectAuthoredText((content) => content);
-  assert.ok(body.content.includes(summary));
+  assert.ok(!body.content.includes(summary));
+  assert.ok(!projection.snapshot().content.includes(summary));
+  assert.equal(projection.providerSummary()?.content.trim(), summary);
   assert.equal(body.authoredContent, '保留正文。\n{');
   assert.ok(!body.authoredContent.includes('@codex'));
 });

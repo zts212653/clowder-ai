@@ -30,8 +30,8 @@ export interface DevelopmentTaskAuthoritySnapshot {
   readonly ownerRevision?: number;
 }
 
-/** One exact, current Task relation through either its legacy source or approved parent thread. */
-export function matchesApprovedTaskIdentity(
+/** The operator approved this exact Task and child for the same tenant. */
+export function matchesApprovedTaskCoordinates(
   proposal: ApprovedDevelopmentProposalSnapshot,
   task: DevelopmentTaskAuthoritySnapshot,
 ): boolean {
@@ -42,12 +42,18 @@ export function matchesApprovedTaskIdentity(
       proposal.status === 'approved' &&
       proposal.createdThreadId &&
       (proposal.sourceThreadId === task.threadId || proposal.parentThreadId === task.threadId) &&
-      proposal.sourceCatId === task.ownerCatId &&
       proposal.createdBy === task.userId &&
       proposal.approvedBy === task.userId &&
       Number.isFinite(proposal.approvedAt) &&
       proposal.subjectTaskId === task.id,
   );
+}
+
+export function matchesApprovedTaskIdentity(
+  proposal: ApprovedDevelopmentProposalSnapshot,
+  task: DevelopmentTaskAuthoritySnapshot,
+): boolean {
+  return matchesApprovedTaskCoordinates(proposal, task) && proposal.sourceCatId === task.ownerCatId;
 }
 
 export function isApprovedDevelopmentProposalForTask(

@@ -9,16 +9,20 @@ import type {
   CatConfig,
   CatId,
   CompiledPackBlocks,
-  ConciergeConfig,
   CrossThreadCoordination,
   WorldContextEnvelope,
 } from '@cat-cafe/shared';
 import { catRegistry, collectRosterFamilyLabels, formatRosterLabel, resolveMemberIdentity } from '@cat-cafe/shared';
-import { getDossierL0Pronouns, loadDossierProfiles } from '@cat-cafe/shared/dossier';
+import {
+  formatDossierFamilyBaselineLines,
+  loadDossierFamilyBaselines,
+  loadDossierProfiles,
+} from '@cat-cafe/shared/dossier';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../../config/cat-models.js';
 import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
 import { sliceUnicodeSafe } from '../../../../utils/unicode-safe-slice.js';
+import type { CompanionSettings } from '../../../concierge/companion-settings.js';
 // F167 Phase F P1 (cloud Codex): roster model cell must resolve via getCatModel
 // (env CAT_{CATID}_MODEL → registry → defaults), not from static config.defaultModel,
 // otherwise env overrides cause exactly the handle/model drift Phase F is killing.
@@ -179,10 +183,10 @@ export interface InvocationContext {
    */
   threadKind?: 'concierge';
   /**
-   * F229: Per-user concierge configuration.
+   * F229: 猫猫球's settings (official.companion plugin configuration).
    * Required when threadKind === 'concierge'. Provides displayName / personaTone / dutyCatProfileId.
    */
-  conciergeConfig?: ConciergeConfig;
+  conciergeConfig?: CompanionSettings;
   /** Server-owned admitted Live surface; never inferred from a concierge thread or message content. */
   liveCompanion?: { householdToolsEnabled: boolean; compositionInstructions?: string };
 }
@@ -357,20 +361,25 @@ function ensureMergeGateSourceProvenanceTrigger(content: string): string {
 /**
  * F-Ground-3: Build teammate roster table.
  * Lists all other cats with @mention, strengths, and caution.
- * Excludes the current cat. Returns null if no teammates.
+ * Excludes the current cat. Returns null if there is neither a teammate nor a household line.
  */
 /** @internal F237 — exported for ContextAssembler bridge */
 export function buildTeammateRoster(currentCatId: CatId, projectRoot = findMonorepoRoot()): string | null {
   const allConfigs = getAllConfigs();
   const entries = Object.entries(allConfigs).filter(([id]) => id !== currentCatId && isCatAvailable(id));
-  if (entries.length === 0) return null;
+  const familyBaselineLines = formatDossierFamilyBaselineLines(
+    entries.map(([, config]) => config),
+    loadDossierFamilyBaselines(projectRoot),
+  );
+  // The household line speaks for the current cat too, so a lone cat keeps it (M130).
+  if (entries.length === 0) {
+    return familyBaselineLines.length > 0 ? ['## 队友名册', ...familyBaselineLines].join('\n') : null;
+  }
 
   const rows: string[] = [];
   const familyLabels = collectRosterFamilyLabels(entries.map(([, config]) => config));
   for (const [id, config] of entries) {
-    const label = formatRosterLabel(config, familyLabels);
-    const pronouns = getDossierL0Pronouns(id, projectRoot)?.split('/')[0]?.trim();
-    const rosterLabel = pronouns ? `${config.nickname ?? label}（${pronouns}）` : label;
+    const rosterLabel = formatRosterLabel(config, familyLabels);
     const mention = pickVariantMention(id, config);
     // F167 Phase F (KD-21): surface resolved runtime model next to the @mention so
     // sender's 认知真相 aligns with runtime catalog. Handle is identity constant;
@@ -408,6 +417,7 @@ export function buildTeammateRoster(currentCatId: CatId, projectRoot = findMonor
 
   return [
     '## 队友名册',
+    ...(familyBaselineLines.length > 0 ? [...familyBaselineLines, ''] : []),
     '| 猫猫 | @mention · 当前模型 | 擅长 | 注意 |',
     '|------|---------|------|------|',
     ...rows,

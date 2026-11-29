@@ -4,7 +4,7 @@
  * Pure functions: bucket artifacts into groups by time / thread / cat.
  * Design spec: docs/designs/F232-phase-b-design-spec.md §2.1–2.4
  */
-import type { GlobalArtifactDTO } from '@cat-cafe/shared';
+import { artifactCatalogueTime, type GlobalArtifactDTO } from '@cat-cafe/shared';
 
 export type GroupingMode = 'none' | 'time' | 'thread' | 'cat';
 
@@ -47,7 +47,7 @@ export function groupByTime(artifacts: GlobalArtifactDTO[], now?: number): Artif
   const buckets = new Map<string, GlobalArtifactDTO[]>();
 
   for (const a of artifacts) {
-    const key = timeBucket(a.createdAt, ts);
+    const key = timeBucket(artifactCatalogueTime(a), ts);
     const list = buckets.get(key);
     if (list) list.push(a);
     else buckets.set(key, [a]);

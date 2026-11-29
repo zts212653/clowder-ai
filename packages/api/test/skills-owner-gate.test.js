@@ -4,16 +4,17 @@
  */
 
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { DEFAULT_MOUNT_RULES } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { writeCapabilitiesConfig } from '../dist/config/capabilities/capability-orchestrator.js';
 import { writeMountRules } from '../dist/config/mount/mount-rules-store.js';
 import { skillsRoutes } from '../dist/routes/skills.js';
 import { skillsWriteRoutes } from '../dist/routes/skills-write.js';
+import { resolveStartupProjectRoot } from '../dist/utils/startup-root.js';
 
 const OWNER_ID = 'owner-user';
 const NON_OWNER_ID = 'random-visitor';
@@ -23,6 +24,17 @@ const LOCAL_WRITE_HEADERS = {
   host: 'localhost:3003',
 };
 
+const CHECKOUT_CAPABILITIES_PATH = join(resolveStartupProjectRoot(), '.cat-cafe', 'capabilities.json');
+
+async function readCheckoutCapabilitiesBytes() {
+  try {
+    return await readFile(CHECKOUT_CAPABILITIES_PATH);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
 async function buildSkillsApp(opts = {}) {
   const app = Fastify();
   app.addHook('preHandler', async (request) => {
@@ -31,7 +43,7 @@ async function buildSkillsApp(opts = {}) {
       request.sessionUserId = sessionUser.trim();
     }
   });
-  await app.register(skillsRoutes);
+  await app.register(skillsRoutes, opts);
   await app.register(skillsWriteRoutes, opts);
   await app.ready();
   return app;
@@ -47,11 +59,41 @@ async function pathExists(path) {
 }
 
 describe('Skills write-route owner gate (AC-E4)', () => {
+  /** @type {Buffer | null} */
+  let checkoutCapabilitiesBefore;
+  /** @type {string} */
+  let defaultMainRoot;
+
+  beforeEach(async () => {
+    checkoutCapabilitiesBefore = await readCheckoutCapabilitiesBytes();
+    defaultMainRoot = await realpath(await mkdtemp(join(tmpdir(), 'skills-owner-gate-main-')));
+  });
+
+  afterEach(async () => {
+    try {
+      const checkoutCapabilitiesAfter = await readCheckoutCapabilitiesBytes();
+      if (checkoutCapabilitiesBefore === null) {
+        assert.equal(
+          checkoutCapabilitiesAfter,
+          null,
+          'skills-owner-gate tests must never create checkout-root .cat-cafe/capabilities.json',
+        );
+      } else {
+        assert.ok(
+          checkoutCapabilitiesAfter?.equals(checkoutCapabilitiesBefore),
+          'skills-owner-gate tests must never modify checkout-root .cat-cafe/capabilities.json',
+        );
+      }
+    } finally {
+      await rm(defaultMainRoot, { recursive: true, force: true });
+    }
+  });
+
   it('POST /api/skills/sync returns 403 when user is not owner', async () => {
     const prev = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = OWNER_ID;
 
-    const app = await buildSkillsApp();
+    const app = await buildSkillsApp({ mainProjectRoot: defaultMainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -74,7 +116,7 @@ describe('Skills write-route owner gate (AC-E4)', () => {
     const prev = process.env.DEFAULT_OWNER_USER_ID;
     delete process.env.DEFAULT_OWNER_USER_ID;
 
-    const app = await buildSkillsApp();
+    const app = await buildSkillsApp({ mainProjectRoot: defaultMainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -83,7 +125,12 @@ describe('Skills write-route owner gate (AC-E4)', () => {
         payload: {},
       });
 
-      assert.notEqual(res.statusCode, 403, 'should not 403 in single-user mode');
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(
+        await pathExists(join(defaultMainRoot, '.cat-cafe/capabilities.json')),
+        true,
+        'sync writes must stay confined to the isolated temporary root',
+      );
     } finally {
       if (prev === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
       else process.env.DEFAULT_OWNER_USER_ID = prev;
@@ -96,7 +143,7 @@ describe('Skills write-route owner gate (AC-E4)', () => {
     process.env.DEFAULT_OWNER_USER_ID = OWNER_ID;
     const projectDir = await mkdtemp(join(tmpdir(), 'skills-sync-route-remote-origin-'));
 
-    const app = await buildSkillsApp();
+    const app = await buildSkillsApp({ mainProjectRoot: defaultMainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -161,7 +208,7 @@ describe('Skills write-route owner gate (AC-E4)', () => {
     const prev = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = OWNER_ID;
 
-    const app = await buildSkillsApp();
+    const app = await buildSkillsApp({ mainProjectRoot: defaultMainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -185,7 +232,7 @@ describe('Skills write-route owner gate (AC-E4)', () => {
     const prev = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = OWNER_ID;
 
-    const app = await buildSkillsApp();
+    const app = await buildSkillsApp({ mainProjectRoot: defaultMainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -194,8 +241,12 @@ describe('Skills write-route owner gate (AC-E4)', () => {
         payload: {},
       });
 
-      assert.notEqual(res.statusCode, 403, 'owner should not get 403');
-      assert.notEqual(res.statusCode, 401, 'owner should not get 401');
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(
+        await pathExists(join(defaultMainRoot, '.cat-cafe/capabilities.json')),
+        true,
+        'sync writes must stay confined to the isolated temporary root',
+      );
     } finally {
       if (prev === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
       else process.env.DEFAULT_OWNER_USER_ID = prev;
@@ -216,7 +267,7 @@ describe('Skills write-route owner gate (AC-E4)', () => {
     };
     await writeMountRules(projectDir, rules);
 
-    const app = await buildSkillsApp();
+    const app = await buildSkillsApp({ mainProjectRoot: defaultMainRoot });
     try {
       const res = await app.inject({
         method: 'POST',

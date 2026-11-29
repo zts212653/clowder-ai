@@ -1,6 +1,7 @@
 'use client';
 
 import { suggestedReportingModeForWorkMode, type ThreadProposal } from '@cat-cafe/shared';
+import { approvedTaskReviewers, autoStartsApprovedTask } from '@cat-cafe/shared/proposal-message';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -59,6 +60,12 @@ export function useProposalCardState({ block, proposal }: ProposalCardInput) {
     `/api/proposals/${encodeURIComponent(proposalId ?? '')}`,
     !proposal,
   );
+  const nativeProposal = native.record as Partial<ThreadProposal> | null;
+  const implementer = nativeProposal?.preferredCats?.[0];
+  const taskRoles =
+    !native.stale && implementer && nativeProposal?.proposalId === proposalId && autoStartsApprovedTask(nativeProposal)
+      ? { implementer, reviewers: approvedTaskReviewers(nativeProposal.preferredCats ?? []) }
+      : null;
   const [status, setStatus] = useState<ProposalCardStatus>(
     proposal?.status ?? (native.status as ProposalCardStatus | null) ?? 'pending',
   );
@@ -311,6 +318,7 @@ export function useProposalCardState({ block, proposal }: ProposalCardInput) {
   return {
     proposalId,
     status,
+    taskRoles,
     resultThreadId,
     editing,
     setEditing,

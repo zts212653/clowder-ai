@@ -2,11 +2,24 @@ import type { RoutingAccountCapacityV1, RoutingCapacityWindowV1 } from '@cat-caf
 import type { RoutingSnapshotReadModel } from '../RoutingContextReadService.js';
 
 const windowNames = { five_hour: '5h', seven_day: '7d', monthly: 'month', credits: 'credits', unknown: 'window?' };
-const column = (window: RoutingCapacityWindowV1) =>
-  window.poolKind === 'claude-subscription'
-    ? `Claude/${window.windowKey === 'seven_day_overage_included' ? 'Fable7d' : window.windowKey === 'seven_day' ? '7d' : window.windowKey === 'five_hour' ? '5h' : `${window.windowKey}${window.observedModel ? `@${window.observedModel}` : ''}`}`
-    : `${window.poolKind.replace('codex-', '')}/${windowNames[window.kind]}`;
-const columnFamily = (name: string) => (name.startsWith('Claude/') ? 'Claude' : 'Codex');
+const windowSuffix = (window: RoutingCapacityWindowV1) =>
+  window.kind === 'unknown' && window.windowKey ? window.windowKey : windowNames[window.kind];
+const column = (window: RoutingCapacityWindowV1) => {
+  if (window.poolKind === 'claude-subscription') {
+    return `Claude/${window.windowKey === 'seven_day_overage_included' ? 'Fable7d' : window.windowKey === 'seven_day' ? '7d' : window.windowKey === 'five_hour' ? '5h' : `${window.windowKey}${window.observedModel ? `@${window.observedModel}` : ''}`}`;
+  }
+  if (window.poolKind === 'agy-gemini') return `AGY-Gemini/${windowSuffix(window)}`;
+  if (window.poolKind === 'agy-claude-gpt') return `AGY-ClaudeGPT/${windowSuffix(window)}`;
+  if (window.poolKind === 'kimi-subscription') return `Kimi/${windowSuffix(window)}`;
+  return `${window.poolKind.replace('codex-', '')}/${windowNames[window.kind]}`;
+};
+const columnFamily = (name: string) => {
+  if (name.startsWith('Claude/')) return 'Claude';
+  if (name.startsWith('AGY-Gemini/')) return 'AGY-Gemini';
+  if (name.startsWith('AGY-ClaudeGPT/')) return 'AGY-ClaudeGPT';
+  if (name.startsWith('Kimi/')) return 'Kimi';
+  return 'Codex';
+};
 
 /** A compact table shares labels/timestamps, never balances or pool applicability. */
 export function routingSelectionFacts(model: RoutingSnapshotReadModel): string {
@@ -72,7 +85,7 @@ export function routingSelectionFacts(model: RoutingSnapshotReadModel): string {
   const lines = [
     ...(columns.length
       ? [
-          `账号剩余；applicability unknown。列: ${columnGroups.size > 1 ? [...columnGroups].map(([family, keys]) => `${family}[${keys.map((key) => key.replace('Claude/', '')).join('|')}]`).join(';') : columns.join('|')}`,
+          `账号剩余；applicability unknown。列: ${columnGroups.size > 1 ? [...columnGroups].map(([family, keys]) => `${family}[${keys.map((key) => (key.startsWith(`${family}/`) ? key.slice(family.length + 1) : key)).join('|')}]`).join(';') : columns.join('|')}`,
         ]
       : []),
     ...[...current.values()].map(

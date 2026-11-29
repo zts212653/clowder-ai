@@ -3,6 +3,9 @@ import { defineShellCopy } from '@/components/shell/shell-copy';
 export const imageArtworkCopy = defineShellCopy({
   zh: {
     tools: '作品画布工具',
+    imageView: '图片查看',
+    wholeImage: '全图',
+    byWidth: '按宽',
     modes: '作品操作模式',
     circle: '圈选',
     brush: '画笔',
@@ -23,6 +26,9 @@ export const imageArtworkCopy = defineShellCopy({
   },
   en: {
     tools: 'Artwork tools',
+    imageView: 'Image view',
+    wholeImage: 'Fit',
+    byWidth: 'Width',
     modes: 'Artwork actions',
     circle: 'Select',
     brush: 'Brush',

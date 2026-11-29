@@ -211,6 +211,50 @@ describe('worktree sidecar guard', () => {
       }
     }));
 
+  for (const [name, deploymentId, offset] of [
+    ['Alpha', 'alpha', '0'],
+    ['Offset worktree', '', '-40'],
+  ]) {
+    it(`${name} blocks embedding health checks and activation despite an enabled shared service`, () =>
+      withOwnerEnv(async () => {
+        const env = {
+          ...buildWorktreeTestEnv(offset),
+          CAT_CAFE_DEPLOYMENT_ID: deploymentId,
+          CAT_CAFE_SIDECAR_LIFECYCLE_DISABLED: '0',
+          EMBED_URL: 'http://127.0.0.1:19880',
+        };
+        const probes = [];
+        const app = await buildApp({
+          env,
+          fetchHealth: async (url) => {
+            probes.push(url);
+            return { ok: true, status: 200 };
+          },
+          lifecycle: {
+            ...NOOP_LIFECYCLE,
+            serviceConfig: {
+              get: (id) => (id === 'embedding-model' ? { enabled: true, installed: true } : undefined),
+              set: () => assert.fail('Isolated worktrees must not write shared service settings'),
+            },
+          },
+        });
+        try {
+          const health = await app.inject({ url: '/api/services/embedding-model/health', headers: SESSION_HEADERS });
+          assert.equal(health.statusCode, 200);
+          assert.equal(health.json().endpoint, null);
+          assert.deepEqual(probes, []);
+          const start = await app.inject({
+            method: 'POST',
+            url: '/api/services/embedding-model/start',
+            headers: SESSION_HEADERS,
+          });
+          assert.equal(start.statusCode, 409);
+        } finally {
+          await app.close();
+        }
+      }));
+  }
+
   it('allows service start when WORKTREE_PORT_OFFSET is 0 (runtime)', () =>
     withOwnerEnv(async () => {
       const app = await buildApp({ env: buildWorktreeTestEnv('0'), lifecycle: NOOP_LIFECYCLE });

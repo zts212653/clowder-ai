@@ -150,7 +150,15 @@ describe('fetchThreadReplayEvents', () => {
       const path = String(url);
 
       if (path === '/api/threads/thread_1/sessions') {
-        return new Response(JSON.stringify({ sessions: [{ id: 'session_opus', status: 'sealed' }] }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              { id: 'session_opus', status: 'sealed' },
+              { id: 'session_watcher', status: 'sealed', sessionPurpose: 'watcher' },
+            ],
+          }),
+          { status: 200 },
+        );
       }
 
       if (path === '/api/messages?threadId=thread_1&limit=10000') {
@@ -210,7 +218,15 @@ describe('fetchThreadReplayEvents', () => {
       const path = String(url);
 
       if (path === '/api/threads/thread_1/sessions') {
-        return new Response(JSON.stringify({ sessions: [{ id: 'session_opus', status: 'sealed' }] }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              { id: 'session_opus', status: 'sealed' },
+              { id: 'session_watcher', status: 'sealed', sessionPurpose: 'watcher' },
+            ],
+          }),
+          { status: 200 },
+        );
       }
 
       if (path === '/api/messages?threadId=thread_1&limit=10000') {

@@ -1,4 +1,5 @@
 /** Identity and occupancy proof shared by the parent and the closed-admission validator. */
+import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { busyProcess, git, safeRealpath } from './worktree-reaper-probes.mjs';
@@ -14,9 +15,7 @@ export const mustGit = (path, args) => {
 };
 
 function nativeEvidence(pid, refs, executable) {
-  const command = refs.argvProcesses?.find((row) => row.pid === pid)?.command;
-  const match = command?.match(/^(.+) fsmonitor--daemon run(?: (?:--detach|--ipc-threads=\d+))*$/);
-  const argv = !!match && basename(match[1]) === 'git';
+  let command = refs.argvProcesses?.find((row) => row.pid === pid)?.command;
   const image =
     refs.executableProcesses?.some((row) => {
       if (row.pid !== pid) return false;
@@ -26,6 +25,21 @@ function nativeEvidence(pid, refs, executable) {
         return false;
       }
     }) === true;
+  // Darwin's bulk ps can expose only comm. Reobserve that verified Git image once;
+  // the placeholder itself never qualifies as native daemon argv.
+  if (image && command === '(git)' && Number.isSafeInteger(pid) && pid > 0) {
+    try {
+      command = execFileSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 2000,
+      }).trim();
+    } catch {
+      command = undefined;
+    }
+  }
+  const match = command?.match(/^(.+) fsmonitor--daemon run(?: (?:--detach|--ipc-threads=\d+))*$/);
+  const argv = !!match && basename(match[1]) === 'git';
   return { argv, image };
 }
 export function nativeMonitor(pid, refs, executable) {

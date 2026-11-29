@@ -143,7 +143,6 @@ function ensureSession(): Promise<void> {
       if (sessionGate === gate) {
         sessionGate = null;
         sessionCsrfToken = null;
-        observeApiSessionOwner(null);
       }
       throw err;
     });
@@ -176,7 +175,6 @@ export function refreshApiSession(): Promise<void> {
       if (sessionGate === gate) {
         sessionGate = null;
         sessionCsrfToken = null;
-        observeApiSessionOwner(null);
       }
       throw err;
     })
@@ -192,7 +190,8 @@ function invalidateSession(observedGate: Promise<void>) {
   if (sessionGate === observedGate) {
     sessionGate = null;
     sessionCsrfToken = null;
-    observeApiSessionOwner(null);
+    // An expired cookie is not evidence of a different owner. A successful
+    // bootstrap still changes identity (and aborts old work) when its owner differs.
   }
 }
 

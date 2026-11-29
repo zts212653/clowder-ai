@@ -155,4 +155,31 @@ describe('production PWA cache policy', () => {
     assert.ok(chunkCacheControl.has('max-age=31536000'));
     assert.ok(chunkCacheControl.has('immutable'));
   });
+
+  it('keeps the classic global styles out of PDL chat documents', async () => {
+    const previousDeployment = process.env.CAT_CAFE_DEPLOYMENT_ID;
+    process.env.CAT_CAFE_DEPLOYMENT_ID = 'alpha';
+    try {
+      for (const route of CHAT_DOCUMENT_ROUTES) {
+        const response = await fetch(`${origin}${route}`);
+        assert.equal(response.status, 200, route);
+        const html = await response.text();
+        assert.match(html, /data-cat-cafe-web-shell="pdl"/, route);
+        for (const [link] of html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/g)) {
+          const href = link.match(/\bhref="([^"]+)"/)?.[1];
+          if (!href?.startsWith('/_next/static/css/')) continue;
+          const stylesheet = await fetch(`${origin}${href}`);
+          assert.equal(stylesheet.status, 200, href);
+          assert.doesNotMatch(
+            await stylesheet.text(),
+            /\[data-message-action-unavailable\]|\.w-chip-avatars\b|(?:^|[},])\s*\.work-gallery-open::?after\b/,
+            `${route} must keep the classic global styles out (${href})`,
+          );
+        }
+      }
+    } finally {
+      if (previousDeployment === undefined) delete process.env.CAT_CAFE_DEPLOYMENT_ID;
+      else process.env.CAT_CAFE_DEPLOYMENT_ID = previousDeployment;
+    }
+  });
 });

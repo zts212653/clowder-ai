@@ -428,7 +428,10 @@ for (const committed of [false, true]) {
 }
 
 for (const unknown of [false, true]) {
-  test(`Append lost admission reply ${unknown ? 'with unavailable' : 'with readable'} History never requeues committed target or calls provider`, async (t) => {
+  const outcome = unknown
+    ? 'with unavailable History never requeues committed target or calls provider'
+    : 'with readable History queues the never-sent target for a later run';
+  test(`Append lost admission reply ${outcome}`, async (t) => {
     const f = await fixture(t);
     const a = await f.enqueue();
     let calls = 0;
@@ -471,12 +474,25 @@ for (const unknown of [false, true]) {
       assert.deepEqual(row.claimedTargetIds, ['opus']);
       assert.deepEqual(row.targets, ['opus', 'codex']);
     } else {
-      assert.deepEqual(row.targets, ['codex']);
-      assert.equal(get(a.message.id).lifecycle.dispatchRefs.find((ref) => ref.targetId === 'opus').phase, 'settled');
+      // The provider was never called, so queueing again cannot duplicate it: History keeps
+      // the failed attempt and opus waits for a later run (ADR-043, #6580).
+      assert.equal(row.status, 'queued');
+      assert.deepEqual(row.targets, ['codex', 'opus']);
+      assert.equal(row.delivery.authorIntentByTarget.opus.requested, 'next_work');
+      const { lifecycle } = get(a.message.id);
+      assert.ok(!lifecycle.dispatchRefs.some((ref) => ref.targetId === 'opus'));
+      assert.deepEqual(
+        lifecycle.appendFailures.map(({ targetId, acceptance }) => ({ targetId, acceptance })),
+        [{ targetId: 'opus', acceptance: 'not_accepted' }],
+      );
+      assert.ok(!get(f.response.id).lifecycle.inputMessageIds.includes(a.message.id));
     }
     f.messages.getById = get;
     await f.queue.hydrateFromLedger(f.messages);
-    assert.deepEqual((await f.queue.getDurableEntry(f.threadId, a.entry.id)).targets, ['codex']);
+    assert.deepEqual(
+      (await f.queue.getDurableEntry(f.threadId, a.entry.id)).targets,
+      unknown ? ['codex'] : ['codex', 'opus'],
+    );
     assert.equal(calls, 0);
   });
 }

@@ -74,6 +74,11 @@ export function shouldAcceptAutoOpen(
   return isPreviewWorktreeScopeAcceptable(sessionWorktreeId, eventWorktreeId);
 }
 
+export interface PreviewOpenCommand {
+  data: PreviewAutoOpenEvent;
+  ran: boolean;
+}
+
 export function deliverPreviewAutoOpenEvent(input: {
   data: PreviewAutoOpenEvent;
   activeThreadId: string | null;
@@ -88,7 +93,7 @@ export function deliverPreviewAutoOpenEvent(input: {
    * callers must fail closed. `null` = the thread exists but has no worktree.
    */
   resolveTargetWorktreeId: (threadId: string) => string | null | undefined;
-  apply: (data: PreviewAutoOpenEvent) => void;
+  apply: (data: PreviewAutoOpenEvent) => boolean | void;
   queueForThread: (threadId: string, preview: { port: number; path: string }) => void;
 }): PreviewAutoOpenReceipt {
   const { data } = input;
@@ -119,7 +124,9 @@ export function deliverPreviewAutoOpenEvent(input: {
         if (!isPreviewWorktreeScopeAcceptable(input.sessionWorktreeId, data.worktreeId)) {
           return { status: 'skipped', eventId, reason: 'client_inactive' };
         }
-        input.apply(data);
+        if (input.apply(data) === false) {
+          input.queueForThread(targetThreadId, { port: data.port, path: data.path ?? '/' });
+        }
         return { status: 'queued', eventId, reason: 'client_inactive' };
       }
       const scopeWorktreeId = input.resolveTargetWorktreeId(targetThreadId);
@@ -144,6 +151,7 @@ export function deliverPreviewAutoOpenEvent(input: {
     if (targetWorktreeId === undefined || !isPreviewWorktreeScopeAcceptable(targetWorktreeId, data.worktreeId)) {
       return { status: 'skipped', eventId, reason: 'worktree_mismatch' };
     }
+    if (data.visiblePageAdmission) return { status: 'skipped', eventId, reason: 'client_inactive' };
     input.queueForThread(data.threadId, { port: data.port, path: data.path ?? '/' });
     return { status: 'queued', eventId, reason: 'thread_inactive' };
   }
@@ -153,6 +161,12 @@ export function deliverPreviewAutoOpenEvent(input: {
     return { status: 'skipped', eventId, reason: 'worktree_mismatch' };
   }
 
-  input.apply(data);
+  if (input.apply(data) === false) {
+    if (!input.activeThreadId || data.visiblePageAdmission) {
+      return { status: 'skipped', eventId, reason: 'client_inactive' };
+    }
+    input.queueForThread(input.activeThreadId, { port: data.port, path: data.path ?? '/' });
+    return { status: 'queued', eventId, reason: 'client_inactive' };
+  }
   return { status: 'applied', eventId };
 }

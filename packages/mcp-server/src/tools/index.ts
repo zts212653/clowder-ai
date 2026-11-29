@@ -347,3 +347,4 @@ export {
   suggestionTools,
 } from './suggestion-tools.js';
 export { workTools } from './work-tools.js';
+export { worktreeRetirementTools } from './worktree-retirement-tools.js';

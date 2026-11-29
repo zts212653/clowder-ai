@@ -19,6 +19,7 @@ function createEntry(key: string, threadId: string | undefined, view?: 'works') 
     error: false,
     total: null as number | null,
     complete: false,
+    materialComplete: false,
   };
   const listeners = new Set<() => void>();
   let activeListeners = 0;
@@ -58,6 +59,7 @@ function createEntry(key: string, threadId: string | undefined, view?: 'works') 
         error: false,
         total: validTotal ? (result.total ?? null) : view ? null : artifacts.length,
         complete: view ? result.complete === true && result.workLineage === 'resolved' && validTotal : true,
+        materialComplete: view ? result.complete === true : true,
       });
       if (view) {
         const signal = (titleLifetime ??= new AbortController()).signal;
@@ -77,7 +79,15 @@ function createEntry(key: string, threadId: string | undefined, view?: 'works') 
       }
     } catch {
       if (!current.signal.aborted)
-        publish({ artifacts: empty, works: empty, loading: false, error: true, total: null, complete: false });
+        publish({
+          artifacts: empty,
+          works: empty,
+          loading: false,
+          error: true,
+          total: null,
+          complete: false,
+          materialComplete: false,
+        });
     } finally {
       if (controller === current) {
         controller = undefined;

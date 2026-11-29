@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, type ReactNode } from 'react';
+import { DismissibleDetails } from '@/components/DismissibleDetails';
 import { useArtworkLightboxScope, useFloatingArtworkPresentation } from './ArtworkLightboxScope';
 import styles from './artwork-annotation-toolbar.module.css';
 import { type ReviewIconName, ReviewToolbarIcon } from './ReviewToolbarIcon';
@@ -48,7 +49,7 @@ export function ArtworkAnnotationToolbar({
         </Fragment>
       ))}
       {more ? (
-        <details className={styles.more}>
+        <DismissibleDetails closeOnSelect className={styles.more}>
           <summary aria-label={more.label}>
             <ReviewToolbarIcon name="more" />
           </summary>
@@ -58,7 +59,7 @@ export function ArtworkAnnotationToolbar({
           >
             {more.children}
           </div>
-        </details>
+        </DismissibleDetails>
       ) : null}
     </div>
   );

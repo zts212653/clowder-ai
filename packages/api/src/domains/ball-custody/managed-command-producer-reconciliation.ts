@@ -3,11 +3,7 @@ import { readDurableGateRecord } from '../managed-job/durable-managed-gate-job-s
 import { ManagedJobService } from '../managed-job/ManagedJobService.js';
 import { readManagedJobRecovery } from '../managed-job/managed-job-recovery-ledger.js';
 import { durableManagedGateConsumerLines, projectDurableManagedGateConsumer } from './durable-managed-gate-consumer.js';
-import {
-  cancelDurableManagedGateJob,
-  inspectDurableManagedGateJob,
-  validateDurableManagedGateJob,
-} from './durable-managed-gate-job.js';
+import { inspectDurableManagedGateJob, validateDurableManagedGateJob } from './durable-managed-gate-job.js';
 import { resolveManagedCommandJob } from './managed-command-job-reference.js';
 import { recoverManagedCommandProduction } from './managed-command-production-recovery.js';
 import type {
@@ -68,7 +64,8 @@ export async function reconcileManagedCommandProducers(
       (lifecycle as Record<string, unknown>).status === 'cancel_requested'
     ) {
       const cancellation = lifecycle as Record<string, unknown>;
-      cancelDurableManagedGateJob(durableJob, {
+      // Cancel + inspect read process identity synchronously; keep that on the managed-job worker, not this sweep.
+      await service.cancelDescriptorOffLoop(durableJob, {
         cancelledBy:
           typeof cancellation.cancelledBy === 'string' ? cancellation.cancelledBy : 'persisted_hold_cancellation',
         reason: 'explicit_hold_cancel',
@@ -78,7 +75,7 @@ export async function reconcileManagedCommandProducers(
     const inspection =
       readDurableGateRecord(durableJob)?.state === 'terminal'
         ? inspectDurableManagedGateJob(durableJob, { now: now() })
-        : (observed.get(durableJob.jobId) ?? inspectDurableManagedGateJob(durableJob, { now: now() }));
+        : (observed.get(durableJob.jobId) ?? (await service.inspectDescriptorOffLoop(durableJob, now())));
     if (!('result' in inspection)) {
       pending += 1;
       continue;

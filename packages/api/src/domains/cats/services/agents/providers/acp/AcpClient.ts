@@ -24,6 +24,7 @@ import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-superv
 import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from '../pi/pi-bridge-contract.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import { projectWireAcpMcpServers } from './acp-session-env.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import {
   DSH_TURN_METHODS,
@@ -37,6 +38,7 @@ import {
   parseDshTurnInputState,
   parseDshTurnSteerResult,
 } from './dsh/dsh-turn-protocol.js';
+import { isKimiPreloadLaunchArgs } from './kimi/kimi-acp-launch.js';
 import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
@@ -489,6 +491,25 @@ export class AcpClient {
     return this.initResult;
   }
 
+  private prepareWireSessionMcp(
+    mcpServers: AcpMcpServer[],
+    meta?: Record<string, unknown>,
+  ): {
+    compatible: AcpMcpServer[];
+    wireServers: AcpMcpServer[];
+    wireMeta: Record<string, unknown> | undefined;
+  } {
+    const compatible = this.filterMcpByCapabilities(mcpServers);
+    const isKimiClient = this.initResult?.agentInfo?.name === 'Kimi Code CLI';
+    const hasKimiPreload = isKimiPreloadLaunchArgs(this.config.preparedSpawn?.args);
+    const { wireServers, wireMeta } = projectWireAcpMcpServers(compatible, {
+      isKimi: isKimiClient && hasKimiPreload,
+      dropExtendedUserProject: isKimiClient && !hasKimiPreload,
+      meta,
+    });
+    return { compatible, wireServers, wireMeta };
+  }
+
   async newSession(
     cwd?: string,
     mcpServers: AcpMcpServer[] = [],
@@ -496,7 +517,7 @@ export class AcpClient {
   ): Promise<AcpNewSessionResult> {
     // F161: Filter MCP servers by client's announced mcpCapabilities.
     // Per ACP spec: stdio is mandatory (always passes), http/sse are optional.
-    const compatible = this.filterMcpByCapabilities(mcpServers);
+    const { compatible, wireServers, wireMeta } = this.prepareWireSessionMcp(mcpServers, meta);
     if (compatible.length !== mcpServers.length) {
       log.info(
         {
@@ -535,8 +556,8 @@ export class AcpClient {
     const t0 = Date.now();
     const resp = await this.sendRequest(ACP_METHODS.sessionNew, {
       cwd: effectiveCwd,
-      mcpServers: compatible,
-      ...(meta ? { _meta: meta } : {}),
+      mcpServers: wireServers,
+      ...(wireMeta ? { _meta: wireMeta } : {}),
     });
     log.info({ durationMs: Date.now() - t0, hasResult: !!resp.result }, 'ACP session/new: response received');
     return this.liveSessions.remember(resp.result as unknown as AcpNewSessionResult, effectiveCwd, compatible);
@@ -547,13 +568,25 @@ export class AcpClient {
     await this.sendRequest(ACP_METHODS.authenticate, { methodId }, 0);
   }
 
+  /** Validate live-cache reuse without sending a load or changing its MCP binding. */
+  getReusableSession(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): AcpNewSessionResult | undefined {
+    if (this.initResult?.agentCapabilities?.loadSession) return undefined;
+    const { compatible } = this.prepareWireSessionMcp(mcpServers);
+    return this.liveSessions.get(
+      sessionId,
+      cwd,
+      compatible,
+      !this.closed && !this.exited && !this.unquiescedSessionIds.has(sessionId),
+    );
+  }
+
   async loadSession(
     sessionId: string,
     cwd?: string,
     mcpServers: AcpMcpServer[] = [],
     meta?: Record<string, unknown>,
   ): Promise<AcpNewSessionResult> {
-    const compatible = this.filterMcpByCapabilities(mcpServers);
+    const { compatible, wireServers, wireMeta } = this.prepareWireSessionMcp(mcpServers, meta);
     if (compatible.length !== mcpServers.length) {
       log.info(
         {
@@ -579,12 +612,7 @@ export class AcpClient {
         ? ACP_METHODS.sessionResume
         : ACP_METHODS.sessionLoad;
     if (!this.initResult?.agentCapabilities?.loadSession) {
-      const active = this.liveSessions.get(
-        sessionId,
-        effectiveCwd,
-        compatible,
-        !this.closed && !this.exited && !this.unquiescedSessionIds.has(sessionId),
-      );
+      const active = this.getReusableSession(sessionId, effectiveCwd, compatible);
       if (active) return active;
       if (this.initResult && !this.initResult.agentCapabilities?.sessionCapabilities?.resume)
         throw new AcpSessionBindingError('ACP 工具未声明会话恢复能力，原历史已保留。');
@@ -592,8 +620,8 @@ export class AcpClient {
     const resp = await this.sendRequest(method, {
       sessionId,
       cwd: effectiveCwd,
-      mcpServers: compatible,
-      ...(meta ? { _meta: meta } : {}),
+      mcpServers: wireServers,
+      ...(wireMeta ? { _meta: wireMeta } : {}),
     }).catch((error: unknown) => {
       if (
         this.initResult?.agentInfo?.name === PI_BRIDGE_NAME &&
@@ -624,11 +652,12 @@ export class AcpClient {
     mcpServers: AcpMcpServer[],
     meta?: Record<string, unknown>,
   ): Promise<AcpNewSessionResult> {
+    const { wireServers, wireMeta } = this.prepareWireSessionMcp(mcpServers, meta);
     const resp = await this.sendRequest('session/resume', {
       sessionId,
       cwd,
-      mcpServers: this.filterMcpByCapabilities(mcpServers),
-      ...(meta ? { _meta: meta } : {}),
+      mcpServers: wireServers,
+      ...(wireMeta ? { _meta: wireMeta } : {}),
     });
     if (resp.result?.sessionId && resp.result.sessionId !== sessionId)
       throw new Error('ACP resume returned a different session ID');

@@ -10,9 +10,9 @@ import {
   WATCHER_DIRECTORY_TOOL,
   watcherDirectoryReader,
 } from './context/watcher-directory-read.js';
+import { watcherProviderOverrides } from './provider/watcher-provider-config.js';
 import { commitWatcherCheckpoint, recoverWatcherAttempt, saveWatcherState } from './watcher-checkpoint.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
-import { watcherProviderOverrides } from './watcher-provider-config.js';
 import { createWatcherRequestBoundary } from './watcher-request-boundary.js';
 import type { watcherToolSurface } from './watcher-surface.js';
 

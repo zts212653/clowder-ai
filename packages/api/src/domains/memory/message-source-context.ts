@@ -4,18 +4,20 @@ import {
   type MessageNavigationAdmission,
   type MessageNavigationReference,
 } from '@cat-cafe/shared';
+import { sanitizeWatcherProfileCardMessage } from '../approval-hub/watcher-profile-card-redaction.js';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import { buildSearchableMessageContent } from './message-search-content.js';
 import { projectMessageSearchSpeaker } from './message-search-projection.js';
 import { messageSourceText } from './message-source-text.js';
 
 function sourceBody(message: StoredMessage): NonNullable<MessageNavigationAdmission['message']> {
+  const sanitized = sanitizeWatcherProfileCardMessage(message);
   const canonical = buildSearchableMessageContent({
-    content: message.content,
+    content: sanitized.content,
     contentBlocks: message.contentBlocks,
-    richBlocks: message.extra?.rich?.blocks,
+    richBlocks: sanitized.richBlocks,
   });
-  const text = messageSourceText(message.content, message.contentBlocks);
+  const text = messageSourceText(sanitized.content, message.contentBlocks);
   return {
     threadId: message.threadId,
     messageId: message.id,

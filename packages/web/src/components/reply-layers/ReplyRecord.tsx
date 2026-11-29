@@ -5,7 +5,7 @@ import {
   MESSAGE_BUNDLE_CLI_QUOTE_PROJECTION_VERSION_V2,
   MESSAGE_BUNDLE_CLI_QUOTE_PROJECTION_VERSION_V3,
 } from '@cat-cafe/shared';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { countRecallEvents } from '@/hooks/recall-feed-model';
 import type { ChatMessageMetadata } from '@/stores/chat-types';
 import { usePublishLayoutAfterDisclosure } from '../cli-output/CliOutputBlock';
@@ -162,30 +162,94 @@ function ToolRow({ row, state }: { row: ReplyRecordRow; state: ToolRowState }) {
   );
 }
 
-function ThinkingRow({ text }: { text: string }) {
+function ThinkingChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="flex-none transition-transform duration-150"
+      style={{ color: 'var(--shell-muted)', transform: open ? 'rotate(90deg)' : undefined }}
+    >
+      <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
+}
+
+const LONG_THINKING_CHAR_THRESHOLD = 280;
+const LONG_THINKING_LINE_THRESHOLD = 4;
+
+export function ReplyThinkingRow({
+  text,
+  placement = 'record',
+}: {
+  text: string;
+  placement?: 'record' | 'standalone';
+}) {
   const t = useShellCopy(replyLayersCopy);
+  const contentId = useId();
   const [open, setOpen] = useState(false);
   usePublishLayoutAfterDisclosure(open);
+  const normalizedPreview = text.replace(/\s+/g, ' ').trim();
+  const preview = normalizedPreview.length > 160 ? `${normalizedPreview.slice(0, 160)}…` : normalizedPreview;
+  const showBottomCollapse =
+    text.length > LONG_THINKING_CHAR_THRESHOLD || text.split('\n').length > LONG_THINKING_LINE_THRESHOLD;
+
   return (
-    <div data-testid="reply-record-thinking" className="min-w-0">
+    <div data-testid="reply-record-thinking" data-thinking-placement={placement} className="min-w-0">
       <button
         type="button"
+        data-testid="reply-thinking-toggle"
+        data-reading-disclosure
         aria-expanded={open}
+        aria-controls={contentId}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-5 w-full min-w-0 items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cafe-accent"
+        className="shell-focusable flex min-h-5 w-full min-w-0 items-center gap-2 rounded text-left"
       >
-        <span className="flex-none" style={{ color: 'var(--shell-muted)' }}>
+        <ThinkingChevronIcon open={open} />
+        <span className="flex-none font-medium" style={{ color: 'var(--shell-muted)' }}>
           {t.record.thinking}
         </span>
         {open ? null : (
-          <span className="min-w-0 truncate" style={{ color: 'var(--shell-body)' }}>
-            {text.replace(/\s+/g, ' ').trim()}
+          <span
+            data-testid="reply-thinking-preview"
+            className="min-w-0 flex-1 truncate"
+            style={{ color: 'var(--shell-body)' }}
+          >
+            {preview}
           </span>
         )}
       </button>
       {open ? (
-        <div className="mt-1 whitespace-pre-wrap break-words pl-0" style={{ color: 'var(--shell-body)' }}>
-          {text}
+        <div className="mt-1 pl-5">
+          <div
+            id={contentId}
+            data-testid="reply-thinking-content"
+            className="whitespace-pre-wrap break-words leading-[1.6]"
+            style={{ color: 'var(--shell-body)' }}
+          >
+            {text}
+          </div>
+          {showBottomCollapse ? (
+            <button
+              type="button"
+              data-testid="reply-thinking-collapse-bottom"
+              data-reading-disclosure
+              aria-expanded={open}
+              aria-controls={contentId}
+              onClick={() => setOpen(false)}
+              className="shell-focusable mt-1 rounded text-xs font-medium underline-offset-2 hover:underline"
+              style={{ color: 'var(--shell-muted)' }}
+            >
+              {t.record.collapseThinking}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -264,7 +328,7 @@ export function ReplyRecord({
         </p>
       ) : null}
       {recall ? <RecallRow recall={recall} /> : null}
-      {thinking ? <ThinkingRow text={thinking} /> : null}
+      {thinking ? <ReplyThinkingRow text={thinking} placement="record" /> : null}
       {workingText ? (
         <div
           data-testid="reply-record-working-text"

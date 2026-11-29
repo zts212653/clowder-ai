@@ -44,7 +44,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleAckMentions",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_act_artifact_review",
@@ -1318,7 +1318,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleAdmitEntrustedWork",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_advance_evolution_program_change",
@@ -2186,7 +2186,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleBootcampEnvCheck",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_bring_to_desk",
@@ -2937,7 +2937,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCloseEntrustedWork",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_constitute_evolution_program",
@@ -3155,7 +3155,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleContinueApprovedTask",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_create_rich_block",
@@ -3285,7 +3285,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCreateRichBlock",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_create_task",
@@ -3379,7 +3379,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCreateTask",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_cross_post_message",
@@ -3715,7 +3715,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCrossPostMessage",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_development_return",
@@ -4386,7 +4386,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleDisposeDeferredPersonMemory",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_drill_person_memory",
@@ -4483,7 +4483,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleDrillPersonMemory",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_edit_office_document",
@@ -4673,7 +4673,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleFeatIndex",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_finance_query",
@@ -4830,7 +4830,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGenerateDocument",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_available_guides",
@@ -4866,7 +4866,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetAvailableGuides",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_custody_events",
@@ -4917,7 +4917,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetCustodyEvents",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_evolution_program",
@@ -5056,7 +5056,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetHoldStatus",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_message",
@@ -5122,7 +5122,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetMessage",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_pending_decisions",
@@ -5171,7 +5171,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPendingDecisions",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_pending_mentions",
@@ -5218,7 +5218,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPendingMentions",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_person_memory_proposal_status",
@@ -5269,7 +5269,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPersonMemoryProposalStatus",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_recall_metrics",
@@ -5395,7 +5395,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetRunningWork",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_thread_cats",
@@ -5452,7 +5452,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadCats",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_thread_context",
@@ -5558,7 +5558,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadContext",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_thread_metadata",
@@ -5592,7 +5592,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadMetadata",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_get_workflow_sop",
@@ -5641,7 +5641,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetWorkflowSop",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_guide_control",
@@ -5689,7 +5689,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGuideControl",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_hold_ball",
@@ -5837,7 +5837,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleHoldBall",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_home_action",
@@ -6748,7 +6748,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListLabels",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_list_paw_feel_inbox",
@@ -7031,7 +7031,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListTasks",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_list_threads",
@@ -7109,7 +7109,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListThreads",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_manage_conversation_decision",
@@ -7668,7 +7668,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleMultiMention",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_offer_custody",
@@ -7728,7 +7728,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleOfferCustody",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_offer_suggestion",
@@ -8403,8 +8403,47 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "id": {
+                      "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                    },
+                    "kind": {
+                      "const": "work",
+                      "type": "string"
+                    },
+                    "title": {
+                      "maxLength": 500,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "v": {
+                      "const": 1,
+                      "type": "number"
+                    },
+                    "version": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "workId": {
+                      "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                    }
+                  },
+                  "required": [
+                    "v",
+                    "id",
+                    "kind",
+                    "workId",
+                    "version",
+                    "title"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
                     "branch": {
-                      "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/worktreeId"
+                      "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/worktreeId"
                     },
                     "id": {
                       "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
@@ -8414,7 +8453,7 @@
                       "type": "string"
                     },
                     "lineEnd": {
-                      "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/lineStart"
+                      "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/lineStart"
                     },
                     "lineStart": {
                       "exclusiveMinimum": 0,
@@ -8464,7 +8503,7 @@
                       "type": "string"
                     },
                     "selectionEnd": {
-                      "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/selectionStart"
+                      "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selectionStart"
                     },
                     "selectionStart": {
                       "maximum": 10000000,
@@ -8480,10 +8519,10 @@
                               "additionalProperties": false,
                               "properties": {
                                 "displayDigest": {
-                                  "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/revision"
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/revision"
                                 },
                                 "fileName": {
-                                  "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/worktreeId"
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/worktreeId"
                                 },
                                 "item": {
                                   "anyOf": [
@@ -8516,7 +8555,7 @@
                                       "additionalProperties": false,
                                       "properties": {
                                         "blockId": {
-                                          "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/source/anyOf/0/properties/artifactFile/properties/item/anyOf/0/properties/blockId"
+                                          "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/artifactFile/properties/item/anyOf/0/properties/blockId"
                                         },
                                         "kind": {
                                           "const": "rich-file",
@@ -8533,7 +8572,7 @@
                                       "additionalProperties": false,
                                       "properties": {
                                         "index": {
-                                          "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/source/anyOf/0/properties/artifactFile/properties/item/anyOf/0/properties/itemIndex"
+                                          "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/artifactFile/properties/item/anyOf/0/properties/itemIndex"
                                         },
                                         "kind": {
                                           "const": "content-block",
@@ -8569,7 +8608,7 @@
                               "type": "object"
                             },
                             "displayLabel": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/worktreeId"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/worktreeId"
                             },
                             "kind": {
                               "const": "message",
@@ -8593,34 +8632,77 @@
                           "type": "object"
                         },
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "kind": {
-                              "const": "cli_output",
-                              "type": "string"
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "cli_output",
+                                  "type": "string"
+                                },
+                                "messageId": {
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                                },
+                                "segmentId": {
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/worktreeId"
+                                },
+                                "threadId": {
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "threadId",
+                                "messageId"
+                              ],
+                              "type": "object"
                             },
-                            "messageId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
-                            },
-                            "segmentId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/worktreeId"
-                            },
-                            "threadId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "executionRef": {
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                                },
+                                "kind": {
+                                  "const": "cli_output",
+                                  "type": "string"
+                                },
+                                "messageId": {
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                                },
+                                "part": {
+                                  "enum": [
+                                    "call",
+                                    "input",
+                                    "result",
+                                    "meta"
+                                  ],
+                                  "type": "string"
+                                },
+                                "threadId": {
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                                },
+                                "toolUseId": {
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/1/properties/id"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "threadId",
+                                "messageId",
+                                "toolUseId",
+                                "executionRef",
+                                "part"
+                              ],
+                              "type": "object"
                             }
-                          },
-                          "required": [
-                            "kind",
-                            "threadId",
-                            "messageId"
-                          ],
-                          "type": "object"
+                          ]
                         },
                         {
                           "additionalProperties": false,
                           "properties": {
                             "branch": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/worktreeId"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/worktreeId"
                             },
                             "kind": {
                               "const": "workspace_file",
@@ -8632,19 +8714,19 @@
                               "type": "string"
                             },
                             "lineEnd": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/lineStart"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/lineStart"
                             },
                             "lineStart": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/lineStart"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/lineStart"
                             },
                             "path": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/path"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/path"
                             },
                             "revision": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/revision"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/revision"
                             },
                             "worktreeId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/2/properties/worktreeId"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/worktreeId"
                             }
                           },
                           "required": [
@@ -8725,10 +8807,10 @@
                           "type": "integer"
                         },
                         "item": {
-                          "$ref": "#/properties/contextAttachments/items/anyOf/3/properties/source/anyOf/0/properties/artifactFile/properties/item"
+                          "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/artifactFile/properties/item"
                         },
                         "messageId": {
-                          "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/gallery/properties/threadId"
+                          "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/gallery/properties/threadId"
                         },
                         "messageRevision": {
                           "maxLength": 64,
@@ -8839,17 +8921,17 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "endFrameIndex": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/0/properties/endFrameIndex"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/0/properties/endFrameIndex"
                                   },
                                   "frameIndex": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/0/properties/frameIndex"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/0/properties/frameIndex"
                                   },
                                   "kind": {
                                     "const": "image-point",
                                     "type": "string"
                                   },
                                   "timestampMs": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/0/properties/timestampMs"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/0/properties/timestampMs"
                                   },
                                   "x": {
                                     "minimum": 0,
@@ -8871,19 +8953,19 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "endTick": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/2/properties/startTick"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/2/properties/startTick"
                                   },
                                   "framePoint": {
                                     "additionalProperties": false,
                                     "properties": {
                                       "tick": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/2/properties/startTick"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/2/properties/startTick"
                                       },
                                       "x": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/1/properties/x"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/1/properties/x"
                                       },
                                       "y": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/1/properties/y"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/1/properties/y"
                                       }
                                     },
                                     "required": [
@@ -8897,19 +8979,19 @@
                                     "additionalProperties": false,
                                     "properties": {
                                       "height": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/0/properties/height"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/0/properties/height"
                                       },
                                       "tick": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/2/properties/startTick"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/2/properties/startTick"
                                       },
                                       "width": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/0/properties/width"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/0/properties/width"
                                       },
                                       "x": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/0/properties/x"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/0/properties/x"
                                       },
                                       "y": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/selection/anyOf/0/properties/y"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/selection/anyOf/0/properties/y"
                                       }
                                     },
                                     "required": [
@@ -8958,7 +9040,7 @@
                                     "type": "object"
                                   },
                                   "streamId": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/selections/items/properties/id"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/id"
                                   }
                                 },
                                 "required": [
@@ -8988,7 +9070,7 @@
                           "properties": {
                             "annotationIds": {
                               "items": {
-                                "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/contentRef"
+                                "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/0/properties/contentRef"
                               },
                               "maxItems": 12,
                               "minItems": 1,
@@ -9036,13 +9118,13 @@
                               "type": "string"
                             },
                             "media": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/input"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/0/properties/input"
                             },
                             "reviewId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/contentRef"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/0/properties/contentRef"
                             },
                             "screeningId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/contentRef"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/0/properties/contentRef"
                             }
                           },
                           "required": [
@@ -9061,7 +9143,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "expectedReviewRevision": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/round"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/round"
                             },
                             "kind": {
                               "const": "artifact-review",
@@ -9091,7 +9173,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "expectedReviewRevision": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/round"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/round"
                             },
                             "expectedSourceRevision": {
                               "pattern": "^sha256:[a-f0-9]{64}$",
@@ -9131,14 +9213,14 @@
                                   "type": "object"
                                 },
                                 "mediaRef": {
-                                  "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/2/properties/locator/properties/experimentRef"
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/2/properties/locator/properties/experimentRef"
                                 },
                                 "programId": {
                                   "pattern": "^evolution-program:[a-f0-9]{32}$",
                                   "type": "string"
                                 },
                                 "recordRef": {
-                                  "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/2/properties/locator/properties/experimentRef"
+                                  "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/2/properties/locator/properties/experimentRef"
                                 }
                               },
                               "required": [
@@ -9150,7 +9232,7 @@
                               "type": "object"
                             },
                             "reviewId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/reviewId"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/reviewId"
                             }
                           },
                           "required": [
@@ -9166,20 +9248,20 @@
                           "additionalProperties": false,
                           "properties": {
                             "contentRef": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/reviewId"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/reviewId"
                             },
                             "expectedLedgerRevision": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/round"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/round"
                             },
                             "kind": {
                               "const": "publication",
                               "type": "string"
                             },
                             "ledgerRef": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/reviewId"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/reviewId"
                             },
                             "ownerRevision": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/round"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/round"
                             }
                           },
                           "required": [
@@ -9195,10 +9277,10 @@
                           "additionalProperties": false,
                           "properties": {
                             "expectedReviewRevision": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/round"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/round"
                             },
                             "expectedSourceRevision": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/2/properties/expectedSourceRevision"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/2/properties/expectedSourceRevision"
                             },
                             "kind": {
                               "const": "workspace",
@@ -9225,7 +9307,7 @@
                               "type": "object"
                             },
                             "reviewId": {
-                              "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/1/properties/reviewId"
+                              "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/1/properties/reviewId"
                             }
                           },
                           "required": [
@@ -9243,7 +9325,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "expectedReviewRevision": {
-                          "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/taskContext/properties/expectedTaskRevision"
+                          "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/taskContext/properties/expectedTaskRevision"
                         },
                         "expectedTaskRevision": {
                           "exclusiveMinimum": 0,
@@ -9256,10 +9338,10 @@
                           "type": "string"
                         },
                         "reviewId": {
-                          "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/taskContext/properties/taskId"
+                          "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/taskContext/properties/taskId"
                         },
                         "round": {
-                          "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/taskContext/properties/expectedTaskRevision"
+                          "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/taskContext/properties/expectedTaskRevision"
                         },
                         "taskId": {
                           "maxLength": 256,
@@ -9302,7 +9384,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "contentRef": {
-                      "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/id"
+                      "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/id"
                     },
                     "id": {
                       "maxLength": 256,
@@ -9310,24 +9392,24 @@
                       "type": "string"
                     },
                     "input": {
-                      "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/input"
+                      "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/0/properties/input"
                     },
                     "kind": {
                       "const": "project-screening",
                       "type": "string"
                     },
                     "media": {
-                      "$ref": "#/properties/contextAttachments/items/anyOf/4/properties/source/anyOf/0/properties/input"
+                      "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/source/anyOf/0/properties/input"
                     },
                     "screeningId": {
-                      "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/id"
+                      "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/id"
                     },
                     "selections": {
                       "items": {
                         "additionalProperties": false,
                         "properties": {
                           "canvasRegion": {
-                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/1"
+                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/1"
                           },
                           "comment": {
                             "maxLength": 8000,
@@ -9335,10 +9417,10 @@
                             "type": "string"
                           },
                           "displayRegion": {
-                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/0"
+                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/0"
                           },
                           "id": {
-                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/id"
+                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/id"
                           },
                           "mediaRange": {
                             "additionalProperties": false,
@@ -9445,7 +9527,7 @@
                                             "type": "string"
                                           },
                                           "height": {
-                                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/endTick"
+                                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/endTick"
                                           },
                                           "rotation": {
                                             "enum": [
@@ -9457,7 +9539,7 @@
                                             "type": "number"
                                           },
                                           "width": {
-                                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/endTick"
+                                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/endTick"
                                           }
                                         },
                                         "required": [
@@ -9473,21 +9555,21 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "bbox": {
-                                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/0/properties/bbox"
+                                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/0/properties/bbox"
                                           },
                                           "coordinateSpace": {
                                             "const": "canvas-pixels",
                                             "type": "string"
                                           },
                                           "height": {
-                                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/endTick"
+                                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/endTick"
                                           },
                                           "rotation": {
                                             "const": 0,
                                             "type": "number"
                                           },
                                           "width": {
-                                            "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/endTick"
+                                            "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/endTick"
                                           }
                                         },
                                         "required": [
@@ -9502,7 +9584,7 @@
                                     ]
                                   },
                                   "segmentId": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
                                   },
                                   "tick": {
                                     "maximum": 9007199254740991,
@@ -9513,10 +9595,10 @@
                                     "additionalProperties": false,
                                     "properties": {
                                       "denominator": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/endTick"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/endTick"
                                       },
                                       "numerator": {
-                                        "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/endTick"
+                                        "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/endTick"
                                       }
                                     },
                                     "required": [
@@ -9526,7 +9608,7 @@
                                     "type": "object"
                                   },
                                   "visualUseId": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
                                   }
                                 },
                                 "required": [
@@ -9540,17 +9622,17 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "assetVersionRef": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
                                   },
                                   "kind": {
                                     "const": "artwork",
                                     "type": "string"
                                   },
                                   "region": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/0"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/2/properties/region/anyOf/0"
                                   },
                                   "visualUseId": {
-                                    "$ref": "#/properties/contextAttachments/items/anyOf/5/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
+                                    "$ref": "#/properties/contextAttachments/items/anyOf/6/properties/selections/items/properties/target/anyOf/1/properties/segmentId"
                                   }
                                 },
                                 "required": [
@@ -9869,7 +9951,7 @@
         ],
         "type": "object"
       },
-      "inputSchemaDigest": "sha256:e35f3e1d9149e3c2aa4474f7843f31661bab9a31344230bb3a78124e882845da",
+      "inputSchemaDigest": "sha256:edee2aa97d812d5a270a87873e9c931e31e3b36f51917367bc55f6fccf7cce76",
       "annotations": {
         "destructiveHint": false,
         "openWorldHint": false,
@@ -9887,7 +9969,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handlePostMessage",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_prepare_artifact_review",
@@ -10023,7 +10105,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handlePrepareMemoryContext",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_prepare_request_review_consumption",
@@ -10642,7 +10724,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleProposeSessionHandoff",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_propose_thread",
@@ -10652,10 +10734,10 @@
         "create"
       ],
       "activeState": "canonical",
-      "description": "Propose a new thread to the user. Returns proposalId, NOT a threadId — the thread is only created after the user approves the proposal card. Use sparingly: only when a clearly separable, long-running discussion genuinely deserves its own thread, or when the owner asks for \"新开一个 thread\". Do NOT use to escape the current conversation, to split routine tasks, or proactively without an obvious need. parentThreadId defaults to the current thread. After proposing, continue your current work — do not assume the thread exists until the user approves. ASSIGNMENT: preferredCats is the single source of recipients; do not prepend their @mentions in initialMessage. The server generates that salutation. When the owner asks the proposer to revise, send a complete new proposal with supersedesProposalId; the exact revision request must be your invocation source. GROUP: suggestedGroupId is only a suggestion. Omission suggests the source conversation Group, then a title F-number match; null means no Group. Only owner approval writes membership. preferredCats accepts catIds (returned by cat_cafe_get_thread_cats). DISPATCH MODEL: when the user approves, the server wakes ONLY the FIRST cat in preferredCats (the chain starter). Subsequent cats are woken by the chain-driven @-mentions cats write in their own replies. ORDER preferredCats EXACTLY as you want the chain to start (e.g. for 接龙/轮转, put the first 棒 cat first). FORK-AND-RETURN pattern (thread-orchestration skill Step 5c): use `reportingMode` to set the report-back contract. Ask yourself: \"做完后源 thread 是否需要结果回来？\" — YES (most cases) → omit reportingMode or set `final-only` (default); NO, downstream self-governs → set `none`; need phase updates → `state-transitions`; need blocking ack → `blocking-ack`. On approval the initial message is prefixed with a \"## 主 Thread\" header carrying routing credentials (threadId + targetCats/handle) so the last cat knows exactly where and whom to cross-post to. OPEN-SOURCE PR GUIDANCE: when title/reason/initialMessage references a GitHub PR or issue, the child thread should load the `opensource-ops` skill. The server does NOT infer external PR identity, author role, maintainer policy, or auto-inject the opensource-ops skill. Ground the provider object and author in the child workspace, route findings to the external author by default, and only dispatch fixes to local cats with explicit operator or maintainer authorization and provenance. PROJECT OWNERSHIP: if the current/source thread is default/未分类/eval/lobby but the child will do repo or implementation work, pass `projectPath` explicitly. Omit only when the child should inherit the current project, or when it is intentionally meta/eval/unclassified. INTENT — default vs #ideate: by default dispatch wakes only the first preferredCat (serial chain-starter). If you genuinely want PARALLEL independent ideation (everyone replies at once, no chain), tag the message with `#ideate`. With #ideate, dispatch wakes ALL preferredCats simultaneously.",
-      "descriptionDigest": "sha256:7b53e4b3a19c8def6fd21aaf89eba1442d4b09791c3c06d352d1d349d7e0c5f8",
-      "descriptionCharacters": 3004,
-      "descriptionTokensCl100kBase": 668,
+      "description": "Propose a new thread to the user. Returns proposalId, NOT a threadId — the thread is only created after the user approves the proposal card. Use sparingly: only when a clearly separable, long-running discussion genuinely deserves its own thread, or when the owner asks for \"新开一个 thread\". Do NOT use to escape the current conversation, to split routine tasks, or proactively without an obvious need. parentThreadId defaults to the current thread. After proposing, continue your current work — do not assume the thread exists until the user approves. ASSIGNMENT: preferredCats is the single source of recipients; do not prepend their @mentions in initialMessage. The server generates that salutation. When the owner asks the proposer to revise, send a complete new proposal with supersedesProposalId; the exact revision request must be your invocation source. TITLE & GROUP: start title with its Feature ID (\"F320 bugfix：…\"), or state ownership clearly when there is no Feature. suggestedGroupId is only a suggestion: omitting it matches the leading title F-number to that Feature's Group first (even when proposed from another Feature's thread), then falls back to the source conversation Group; null means no Group. Only owner approval writes membership. preferredCats accepts catIds (returned by cat_cafe_get_thread_cats). Approval wakes the first cat. For an ordinary Task started by approval, keep the selected non-author reviewers after the sole implementer in preferredCats. In the child, the bound author uses cat_cafe_post_message to send one approved reviewer a durable request. A typed reply to that request can resume the Task. Other serial threads use chain-driven @mentions. FORK-AND-RETURN (thread-orchestration skill Step 5c): use `reportingMode` to choose final-only (default), none, state-transitions, or blocking-ack. The approval seed carries the matching result submission or cross-post instructions. OPEN-SOURCE PR GUIDANCE: when title/reason/initialMessage references a GitHub PR or issue, the child thread should load the `opensource-ops` skill. The server does NOT infer external PR identity, author role, maintainer policy, or auto-inject the opensource-ops skill. Ground the provider object and author in the child workspace, route findings to the external author by default, and only dispatch fixes to local cats with explicit operator or maintainer authorization and provenance. PROJECT OWNERSHIP: if the current/source thread is default/未分类/eval/lobby but the child will do repo or implementation work, pass `projectPath` explicitly. Omit only when the child should inherit the current project, or when it is intentionally meta/eval/unclassified. INTENT — default vs #ideate: by default dispatch wakes only the first preferredCat (serial chain-starter). If you genuinely want PARALLEL independent ideation (everyone replies at once, no chain), tag the message with `#ideate`. With #ideate, dispatch wakes ALL preferredCats simultaneously.",
+      "descriptionDigest": "sha256:b1260ea7e845c12e772f5ecfde52a94669f7176338b4095eed0f8419293a89e6",
+      "descriptionCharacters": 2966,
+      "descriptionTokensCl100kBase": 619,
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -10677,7 +10759,7 @@
             "type": "string"
           },
           "initialMessage": {
-            "description": "Optional first message body posted as the source cat into the new thread on approval. Do not repeat assignment @mentions at the beginning: preferredCats is the sole assignment source and the server prepends its handles. Server injects routing credentials (threadId + @handle) into the header so downstream cats can cross-post back. The server does NOT infer external PR identity, author role, maintainer policy, or auto-inject the opensource-ops skill; if the child thread will handle a GitHub PR/issue, the first cat must load the opensource-ops skill and perform its own grounding.",
+            "description": "Optional first message body posted as the source cat into the new thread on approval. The server generates the salutation from preferredCats and adds the report-back instructions. The server does NOT infer external PR identity, author role, maintainer policy, or auto-inject the opensource-ops skill; if the child thread will handle a GitHub PR/issue, the first cat must load the opensource-ops skill and perform its own grounding.",
             "maxLength": 4000,
             "type": "string"
           },
@@ -10687,7 +10769,7 @@
             "type": "string"
           },
           "preferredCats": {
-            "description": "Optional cat IDs to preselect for the new thread (e.g. [\"codex\",\"gemini\"])",
+            "description": "Optional ordered cat IDs. For an ordinary Task approval that starts execution, put the sole implementer first and keep any selected independent reviewers after them.",
             "items": {
               "minLength": 1,
               "type": "string"
@@ -10708,7 +10790,7 @@
             "type": "string"
           },
           "reportingMode": {
-            "description": "Optional F128 reporting contract for the sub-thread (AC-AA1: default is final-only). final-only (default): report a summary once on completion via cross_post with routing credentials. none (autonomous): downstream self-governs, no required report-back (only escalate operator/blocker/irreversible/cross-feature conflict per house rules). state-transitions: report at each phase boundary. blocking-ack: wait for source-thread ack at each blocker. Triage/dispatch → none; fork-and-return needing a summary → final-only.",
+            "description": "Optional F128 reporting contract for the sub-thread (default: final-only). For an ordinary Task started by approval, persist the final result in the child and submit status=done with resultMessageId. Other final-only threads report once via cross_post with routing credentials. none: downstream self-governs with no required report-back. state-transitions: report at each phase boundary. blocking-ack: wait for source-thread ack at each blocker.",
             "enum": [
               "none",
               "final-only",
@@ -10733,7 +10815,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional owner Group ID to suggest. Omit to suggest the source conversation Group, then a title F-number match; null suggests no Group. The server verifies ownership. Membership changes only after owner approval."
+            "description": "Optional owner Group ID to suggest. Omit to match the leading title F-number against existing Groups first, falling back to the source conversation Group; null suggests no Group. The server verifies ownership. Membership changes only after owner approval."
           },
           "supersedesProposalId": {
             "description": "Replace your pending proposal after an owner asks you to revise it. Requires the exact revision-request message as this invocation source; publish the complete revised proposal. The old card is superseded only after the new card is visible. Omitted fields retain the original assignments, message, workflow, parent and Task binding; inherited Task ownership is revalidated.",
@@ -10742,7 +10824,7 @@
             "type": "string"
           },
           "title": {
-            "description": "Title for the proposed thread (owner can ask the proposer to revise it)",
+            "description": "Title for the proposed thread: prefix with its Feature ID (\"F320 bugfix：…\"), or state ownership clearly when there is no Feature (owner can ask the proposer to revise it).",
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
@@ -10754,7 +10836,7 @@
         ],
         "type": "object"
       },
-      "inputSchemaDigest": "sha256:60716aca4f9845c2db9895d8f9307e6a7f3ec5968ad49ea5f78958ef26db06bf",
+      "inputSchemaDigest": "sha256:55f85c50451777613c6d1c1812275dd37a7be506a7efd919327b9d05251bc606",
       "annotations": {
         "destructiveHint": false,
         "openWorldHint": false,
@@ -10768,7 +10850,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleProposeThread",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_publish_harness_history",
@@ -13095,7 +13177,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRecallPersonRelationship",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_record_eval_lifecycle",
@@ -13619,7 +13701,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRecordMemoryCueOutcome",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_record_request_review_consumption",
@@ -14115,7 +14197,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRegisterDeploymentWait",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_register_external_runtime_session",
@@ -16286,7 +16368,7 @@
                           "type": "object"
                         }
                       ],
-                      "description": "Create, append to, correct or retire a shared matter page. Give summary: your interpretation in one sentence or more; sources are optional threadId pointers, with messageId when known. On create or append, omitting sources binds this real invocation thread and any confirmed trigger, including a cat/system message; a pointer is not verified original speech. No quote, selected block, attachment or offsets are needed. On correct, omitted summary or source preserves its current value. A summary-only correction keeps the saved source version even if the referenced message changed; after reading that original, pass source alone to refresh its version without resending summary. The server records the actual summary writer. description is optional page context/applicability. Exact quotations remain optional and use their original raw UTF-16 selection fields. Updates need expectedRevision from cat_cafe_read_memory({ref:{kind:\"matter\",matterId}}). Reuse requestId only for the exact same change."
+                      "description": "Create, append to, correct or retire a shared matter page. Give summary: your interpretation in one sentence or more; sources are optional threadId pointers, with messageId when known. On create or append, omitting sources binds this real invocation thread and any confirmed trigger, including a cat/system message; a pointer is not verified original speech. No quote, selected block, attachment or offsets are needed. On correct, omitted summary or source preserves its current value. A summary-only correction keeps the saved source version even if the referenced message changed; after reading that original, pass source alone to refresh its version without resending summary. Each correct gives the entry a new entryId: the receipt returns it in entryIds (create and append list theirs too), and the old id then answers entry_superseded with currentEntryId. Take the next entryId from the receipt or a reread, not from before the correction. The server records the actual summary writer. description is optional page context/applicability. Exact quotations remain optional and use their original raw UTF-16 selection fields. Updates need expectedRevision from cat_cafe_read_memory({ref:{kind:\"matter\",matterId}}). Reuse requestId only for the exact same change."
                     },
                     "target": {
                       "const": "matter",
@@ -16335,7 +16417,7 @@
         ],
         "type": "object"
       },
-      "inputSchemaDigest": "sha256:462fe7ac2c239aedeb24868ef81ca092d89ff599699e6cc6eda9f602c2524262",
+      "inputSchemaDigest": "sha256:d332bab93d8e361c246014a37f3d817021441a5446ee2c1198bd9a680db7705d",
       "annotations": {
         "destructiveHint": false,
         "openWorldHint": false,
@@ -16349,7 +16431,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/remember-tool.js#handleRemember",
-      "protectedImplementationDigest": "sha256:81bdb6b53559681b20c0c11d40aafb7eaf102117facb024a96699f5c8015f34f"
+      "protectedImplementationDigest": "sha256:98b4ce229b87190c3744307ed041c7091543b029280072095ab6a44c21f84dd0"
     },
     {
       "name": "cat_cafe_remove_scheduled_task",
@@ -17030,6 +17112,123 @@
       "protectedImplementationDigest": "sha256:563c0db89d27e667d6c99cfdf7875050f310ca36d79ecff4e0e234f245168176"
     },
     {
+      "name": "cat_cafe_retire_worktree",
+      "serverFamily": "collab",
+      "resourceFamily": "worktree-storage",
+      "actions": [
+        "delete"
+      ],
+      "activeState": "canonical",
+      "description": "Archive and remove one unused, explicitly canceled, unmerged checkout belonging to the authenticated original owner. Use when: a locally bound PR was closed without merging, or after reading a real human stop decision and deciding this exact implementation has no remaining use. Not for: automatic cleanup, another owner or thread, merged work (use worktree:finish), dirty or busy checkouts, or changing birth provenance. Output: preserves the branch, unique ignored originals and private Git metadata in the native verified recovery archive, removes the checkout without force, and returns the actual abandoned released/removed receipt and restore command. Pass the current receipt sourceRef, exact HEAD, nonempty reason and confirmUnused=true. Human proof uses a verbatim quote from the original message; relatedPr must occur in that quote. The Host checks identity, original and scope; the caller remains responsible for interpreting the human decision. GOTCHA: a timeout is not proof of failure; run the same-source native worktree:finish --check before retrying. No automatic retries or Queue delivery occur.",
+      "descriptionDigest": "sha256:8fc1653c0a34113d00cf9e3baf3d98f3af89a9652c981d9bc2ca400c75be4ee1",
+      "descriptionCharacters": 1113,
+      "descriptionTokensCl100kBase": 211,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "cancellation": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "pr-closed-unmerged",
+                    "type": "string"
+                  },
+                  "prSource": {
+                    "pattern": "^pr:[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+#[1-9]\\d*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "prSource"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "human-stop-message",
+                    "type": "string"
+                  },
+                  "messageId": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "quote": {
+                    "maxLength": 4000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "relatedPr": {
+                    "$ref": "#/properties/cancellation/anyOf/0/properties/prSource"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "messageId",
+                  "quote"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "confirmUnused": {
+            "const": true,
+            "type": "boolean"
+          },
+          "expectedHead": {
+            "pattern": "^[a-f0-9]{40}$",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "^\\/",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceRef": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sourceRef",
+          "expectedHead",
+          "reason",
+          "confirmUnused",
+          "cancellation"
+        ],
+        "type": "object"
+      },
+      "inputSchemaDigest": "sha256:758b5c8e3a6861908969e7505bd8a02242599fe2fca0373b822b69c8cacbbbcd",
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "runtimeProfiles": [
+        "full"
+      ],
+      "schemaDelivery": {
+        "evidenceRef": "file:packages/mcp-server/src/tools/worktree-retirement-tools.ts",
+        "policy": "host-default"
+      },
+      "implementationRef": "module:./tools/worktree-retirement-tools.js#handleRetireWorktree",
+      "protectedImplementationDigest": "sha256:f71abf7e91c27baaf2caf63c0af3ae7a4cbbdd314c090a2c95bc9a0a0358cb53"
+    },
+    {
       "name": "cat_cafe_retry_custody_admission",
       "serverFamily": "collab",
       "resourceFamily": "source-custody",
@@ -17173,7 +17372,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRetryCustodyAdmission",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_revise_person_memory",
@@ -17476,7 +17675,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRevisePersonMemory",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_run_perspective",
@@ -17796,6 +17995,66 @@
       "protectedImplementationDigest": "sha256:e533818c05eeb82bb5fd9e44cfbb054f48754c329b49ea2330c123255c1155e7"
     },
     {
+      "name": "cat_cafe_set_next_effort",
+      "serverFamily": "collab",
+      "resourceFamily": "thread-member-effort",
+      "actions": [
+        "update"
+      ],
+      "activeState": "canonical",
+      "description": "Choose the thinking level for your OWN next start in THIS thread. One-shot: it applies to your next start only, then you are back on your default. It never changes the turn you are in now. Use when you can see that the next turn will be clearly lighter or clearly harder than usual: lighter (waiting on CI, a status ping, a mechanical follow-up) -> low or medium; harder (a hard root cause, a design with hidden constraints, an irreversible step to gate) -> xhigh. Raise only when being wrong costs clearly more than thinking longer. If unsure, do not call it - your default level is already good. The owner sees it on the thread effort panel as \"next turn: X (set by the cat)\" and can switch this ability off per member in Settings. Not honored, with the reason returned: the owner manually set your level in this thread (theirs wins), your model is outside the trial list (today: Sonnet 5.5 and Opus 5.5 - changing effort rewrites the prompt cache on other models), the owner switched it off, or you asked for max (human-only). effort=null cancels a pending choice. The target is always you in this thread; there are no id parameters.",
+      "descriptionDigest": "sha256:a68f5c458fb493d7b63ea4265aca479ed0ef2706f92caaacf1addaae2138e3a8",
+      "descriptionCharacters": 1136,
+      "descriptionTokensCl100kBase": 258,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "effort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thinking level for YOUR NEXT start in this thread. low: greeting, ack, single lookup, mechanical edit. medium: ordinary reading/writing code, summaries. high: multi-step reasoning, normal review, a design with trade-offs. xhigh: a hard problem you expect to need real depth - hard root cause, hidden constraints, irreversible-action gate; jump straight to xhigh, one step up rarely changes anything. null cancels a pending choice. max is not yours to pick."
+          },
+          "why": {
+            "description": "Optional one-line reason, shown to the owner next to the level. Not parsed.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "effort"
+        ],
+        "type": "object"
+      },
+      "inputSchemaDigest": "sha256:413f6764dd3aab5e93c724a504e71e8dc843e3b92a9a8ef8bfa6c8671f96e3e8",
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "runtimeProfiles": [
+        "full"
+      ],
+      "schemaDelivery": {
+        "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
+        "policy": "host-default"
+      },
+      "implementationRef": "module:./tools/callback-tools.js#handleSetNextEffort",
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
+    },
+    {
       "name": "cat_cafe_set_read_mode",
       "serverFamily": "collab",
       "resourceFamily": "runtime-control",
@@ -17840,7 +18099,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleSetReadMode",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_set_thread_metadata",
@@ -18085,7 +18344,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleSetThreadMetadata",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_settle_present_loop",
@@ -18787,7 +19046,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleStartGuide",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_start_vote",
@@ -18865,7 +19124,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleStartVote",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_submit_evolution_preparation",
@@ -20603,7 +20862,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateBootcampState",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_update_entrusted_work",
@@ -20788,7 +21047,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateEntrustedWork",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_update_evolution_program",
@@ -21135,7 +21394,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateGuideState",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_update_scheduled_task_params",
@@ -21294,7 +21553,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateTask",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_update_workflow",
@@ -21444,7 +21703,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateWorkflow",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_video_project_command",
@@ -22165,7 +22424,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleWithdrawThreadProposal",
-      "protectedImplementationDigest": "sha256:164607010c1409aa835f0df21e19068f3ad6b7c9f06f6811776130613aa6c733"
+      "protectedImplementationDigest": "sha256:2d3bea458e773a03d03d12c82d82500192d4cceed3a06ffe942987dedb1340d4"
     },
     {
       "name": "cat_cafe_work",

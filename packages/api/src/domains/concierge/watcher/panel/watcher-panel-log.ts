@@ -13,7 +13,10 @@ function roundRef(round: WatcherPanelRound) {
 export function createWatcherPanelLog(sink: WatcherPanelLogger = createModuleLogger('watcher-panel')) {
   return {
     skipped(round: WatcherPanelRound) {
-      sink.info({ ...roundRef(round), reason: round.quiet }, 'Watcher panel round skipped');
+      sink.info(
+        { ...roundRef(round), reason: round.shadowCaseId ? 'shadow_followup' : round.quiet },
+        'Watcher panel round skipped',
+      );
     },
     started(round: WatcherPanelRound) {
       sink.info(

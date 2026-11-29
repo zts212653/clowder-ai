@@ -91,10 +91,14 @@ test('sequential comparison retains program proof around a separate read pipelin
       `${compare} && ${count} && du -sk ${runtime} ${ordinary}`,
       `${compare}; ${count}`,
       `${compare} && printf '{ {' | wc -l`,
+      // Preserve a later literal program's identity after an ordinary read pipeline.
+      `${count} && ${compare}`,
     ])
       await t.test(`read: ${cwd}: ${command}`, () => {
         for (const result of parity(command, 'allow', cwd)) assert.equal(result.effect, 'read');
       });
+    // The last row copies through an alias the same command line creates: the stated boundary
+    // of the F306 subtraction (You 2026-11-27), unproved rather than denied as unparsed.
     for (const command of [
       `${compare} | wc -l`,
       `( ${compare} ) | wc -l`,
@@ -104,8 +108,6 @@ test('sequential comparison retains program proof around a separate read pipelin
       `! { ${compare}; } | wc -l`,
       `if test x = x; then ${compare}; fi | wc -l`,
       `${compare} && { ${count}; }`,
-      // Existing delegated find evidence does not attest later program identity.
-      `${count} && ${compare}`,
       `${compare} & ${count}; wait`,
       `${compare} && cat <(printf data)`,
       `export PATH=${guardedBin}:/usr/bin:/bin; ${count} && ${compare}`,
@@ -113,7 +115,7 @@ test('sequential comparison retains program proof around a separate read pipelin
       `${compare} && { ln -s ${runtime} ${ordinary}/alias; } | wc -l && cp -- ${runtime}/package.json ${ordinary}/alias/copied.json`,
     ])
       await t.test(`qualified: ${cwd}: ${command}`, () =>
-        parity(command, command.includes('/forbidden') || command.includes('cp --') ? 'deny' : 'unproved', cwd),
+        parity(command, command.includes('/forbidden') ? 'deny' : 'unproved', cwd),
       );
   }
 });
@@ -203,13 +205,10 @@ test('absolute pinned gh wrapper retains the PR/API read contract', () => {
     parity(`${gh} pr checks 5346 --repo zts212653/clowder-ai --json name,state`, 'allow');
     parity(`${gh} pr list --repo zts212653/clowder-ai --state open --json number,files`, 'allow');
     parity(`${gh} api repos/zts212653/cat-cafe/pulls/5346 --method GET`, 'allow');
-    for (const payload of [
-      '--method GET --raw-field body=ordinary',
-      '--method GET --field body=@README.md',
-      '--method GET --input README.md',
-      '--method GET --header @README.md',
-    ])
-      parity(`${gh} api repos/zts212653/cat-cafe/pulls/5346 ${payload}`, 'unproved');
+    parity(`${gh} api repos/zts212653/cat-cafe/pulls/5346 --method GET --raw-field body=ordinary`, 'allow');
+    parity(`${gh} api repos/zts212653/cat-cafe/pulls/5346 --method GET --field body=@README.md`, 'allow');
+    parity(`${gh} api repos/zts212653/cat-cafe/pulls/5346 --method GET --header @README.md`, 'allow');
+    parity(`${gh} api repos/zts212653/cat-cafe/pulls/5346 --method GET --input README.md`, 'unproved');
     parity('/usr/bin/gh api repos/zts212653/cat-cafe/pulls/5346 --method GET', 'unproved');
     parity(`NODE_OPTIONS='--require ${runtime}/loader.js' ${gh} pr view 5346`, 'unproved');
     parity(`${gh} api repos/zts212653/cat-cafe/issues --method POST`, 'unproved');

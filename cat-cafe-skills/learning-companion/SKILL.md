@@ -73,6 +73,7 @@ triggers:
 长一点但因果完整，优于只剩关键词；也不因追求口语就删掉决定结论的条件。
 
 成稿沿当前项目约定保存；Clowder AI 通常放在 `docs/study/`，阅读稿和 `-listen.md` 互相指向。
+保存进仓库的成稿在同一回合提交推送（Clowder AI 共享主仓用 `pnpm shared:publish -- -m "…" <文件>`），找入口只收已提交到 main 的文档。提交或推送被拦（例如沙盒不让写 `.git`）时，交付里写明「已写到磁盘、还没提交」和被拦的原因，请能写 git 的猫代发，不说成已落盘。2026-11-20 记忆重放考试 M018：11-07 的一篇读书笔记提交时被沙盒拦了 `.git/FETCH_HEAD`，交付只写了「已落盘」；开工提示又叫别的猫别动它，13 天后仍搜不到。
 用 [workspace-navigator](../workspace-navigator/SKILL.md) 把所需文件交到 Workspace，回报真实投递状态。
 已有 Workspace 听读偏好时直接支持那个入口，不自动合成长语音；明确需要语音成品才走
 [rich-messaging](../rich-messaging/SKILL.md)。讨论本身已足够时，不额外制造三套文件。

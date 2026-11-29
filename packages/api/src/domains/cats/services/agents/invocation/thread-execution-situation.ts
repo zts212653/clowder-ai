@@ -37,13 +37,6 @@ export interface ThreadExecutionSituation {
   readonly activeRuns: readonly ThreadExecutionSituationRun[];
   /** F337: absent when not read (or unreadable); never inferred from chat. */
   readonly recentStops?: readonly ThreadRecentStop[];
-  /** F337: false when the read was cut by its page size, so older stops in the window may be missing. */
-  readonly recentStopsComplete?: boolean;
-}
-
-export interface ThreadRecentStopsRead {
-  readonly stops: readonly ThreadRecentStop[];
-  readonly complete: boolean;
 }
 
 export interface ThreadExecutionSituationSource {
@@ -84,26 +77,24 @@ export function selectRecentStops(records: readonly TurnExecutionRecord[], now: 
     }));
 }
 
-export const RECENT_STOP_PAGE = 100;
-
 /**
- * This thread's newest settled turns (one page). Settlement order is not end-time order — a reply
- * can settle late — so a full page never claims to cover the whole window.
+ * Each member's last-ended turn in this thread, recorded when it ended. No sample of starts or
+ * settlements stands in for it, so busy threads, late settlements and out-of-order endings cannot
+ * hide a stop or resurrect an older one.
  */
 export async function readRecentStops(
-  turns: Pick<ITurnExecutionStore, 'listRecentSettled'>,
+  turns: Pick<ITurnExecutionStore, 'listMemberLastEndings'>,
   scope: { readonly threadId: string; readonly userId: string },
   now: number,
-): Promise<ThreadRecentStopsRead> {
-  const records = await turns.listRecentSettled({ ...scope, limit: RECENT_STOP_PAGE });
-  return { stops: selectRecentStops(records, now), complete: records.length < RECENT_STOP_PAGE };
+): Promise<ThreadRecentStop[]> {
+  return selectRecentStops(await turns.listMemberLastEndings(scope), now);
 }
 
 export function createThreadExecutionSituationSource(input: {
   readonly messageStore: Pick<IMessageStore, 'getById'>;
   readonly listActiveRuns: (threadId: string) => readonly LifecycleActiveRun[];
   /** F337: recent non-successful endings of this thread's turns, newest first. */
-  readonly listRecentStops?: (scope: { threadId: string; userId: string }) => Promise<ThreadRecentStopsRead>;
+  readonly listRecentStops?: (scope: { threadId: string; userId: string }) => Promise<readonly ThreadRecentStop[]>;
 }): ThreadExecutionSituationSource {
   /**
    * `runningCatIds` comes from every live run, including private-only input the public projection
@@ -117,12 +108,8 @@ export function createThreadExecutionSituationSource(input: {
   ): Promise<ThreadExecutionSituation> => {
     if (!userId || !input.listRecentStops) return situation;
     try {
-      const read = await input.listRecentStops({ threadId, userId });
-      return {
-        ...situation,
-        recentStops: read.stops.filter((stop) => !runningCatIds.has(stop.catId)),
-        recentStopsComplete: read.complete,
-      };
+      const stops = await input.listRecentStops({ threadId, userId });
+      return { ...situation, recentStops: stops.filter((stop) => !runningCatIds.has(stop.catId)) };
     } catch {
       return situation;
     }

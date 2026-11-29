@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
 const file = z.object({ path: z.string().min(1), filename: z.string().optional(), contentType: z.string().optional() });
@@ -12,6 +13,13 @@ export const platformRequestSchema = z.object({
     body: z.unknown().optional(),
     fields: z.record(z.union([field, z.array(field)])).optional(),
     files: z.record(z.union([file, z.array(file)])).optional(),
+    // Raw media bytes from one input file, for a Cloud Storage upload: scanned as bytes, never as base64 text.
+    bodyFile: z
+      .object({
+        path: z.string().min(1),
+        contentType: z.string().regex(/^(?:(?:video|audio|image)\/[a-z0-9][a-z0-9.+-]{0,100}|application\/pdf)$/u),
+      })
+      .optional(),
   }),
   timeoutMs: z.number().int().min(1000).max(900_000).default(300_000),
   maxResponseBytes: z
@@ -26,11 +34,11 @@ export function parsePlatformRequest(value: unknown): PlatformRequest {
   const parsed = platformRequestSchema.safeParse(value);
   if (!parsed.success) throw new Error('Invalid platform request envelope');
   const input = parsed.data;
-  if (
-    input.request.method !== 'POST' &&
-    (input.request.body !== undefined || input.request.fields || input.request.files)
-  )
+  const { body, fields, files, bodyFile } = input.request;
+  if (input.request.method !== 'POST' && (body !== undefined || fields || files || bodyFile))
     throw new Error('GET and DELETE platform requests must not contain a body');
+  if (bodyFile && (body !== undefined || fields || files || input.request.contentType))
+    throw new Error('A file body is the whole request body');
   return input;
 }
 export interface PlatformRequestReceipt {
@@ -81,6 +89,16 @@ const GOOGLE_PATHS: Record<Method, RegExp> = {
   ),
   DELETE: /(?!)/u,
 };
+// Cloud Storage, for the one-shot media review only: the account's own media bucket (create, read) and its
+// content-addressed objects (look up, upload raw). No listing, ACLs, IAM, deletion or any other bucket.
+const BUCKET = '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]';
+const MEDIA_OBJECT = /^media-[0-9a-f]{64}\.[a-z0-9]{1,8}$/u;
+const STORAGE_PATHS: Record<Method, RegExp> = {
+  POST: new RegExp(`^/(?:storage/v1/b|upload/storage/v1/b/${BUCKET}/o)$`, 'u'),
+  GET: new RegExp(`^/storage/v1/b/${BUCKET}(?:/o/media-[0-9a-f]{64}\\.[a-z0-9]{1,8})?$`, 'u'),
+  DELETE: /(?!)/u,
+};
+const isStoragePath = (path: string) => /^\/(?:upload\/)?storage\//u.test(path);
 
 /** API families, not model/parameter whitelists. No key, organization, billing or training administration. */
 export function assertInferencePath(provider: PlatformProvider, method: Method, path: string): void {
@@ -93,8 +111,92 @@ export function assertInferencePath(provider: PlatformProvider, method: Method, 
   // Google also accepts ?key=; the host alone authenticates, in a header.
   if (provider === 'google' && new URLSearchParams(path.slice(pathname.length + 1)).has('key'))
     throw new Error('Platform authentication belongs to the host');
-  if (!(provider === 'google' ? GOOGLE_PATHS : OPENAI_PATHS)[method].test(pathname))
-    throw new Error('Platform API path is outside inference and file access');
+  const allowed =
+    provider === 'google'
+      ? GOOGLE_PATHS[method].test(pathname) || STORAGE_PATHS[method].test(pathname)
+      : OPENAI_PATHS[method].test(pathname);
+  if (!allowed) throw new Error('Platform API path is outside inference and file access');
+}
+
+/** The one Cloud Storage bucket a Google Cloud login may use, named after its project. */
+export function googleCloudMediaBucket(projectId: string): string {
+  return `${projectId}-cat-cafe-media`;
+}
+
+/** Every query parameter is one of `names`, none repeated: no ACL, projection or other options slip in. */
+function queryOnly(url: URL, ...names: string[]): boolean {
+  const keys = [...url.searchParams.keys()];
+  return keys.every((key) => names.includes(key)) && new Set(keys).size === keys.length;
+}
+
+/**
+ * The one bucket configuration You approved (11-24): private (uniform access, public access prevention
+ * enforced), every object deleted 7 days after it was written, no soft-delete copy billing 7 more days.
+ */
+export function googleCloudMediaBucketPolicy(projectId: string) {
+  return {
+    name: googleCloudMediaBucket(projectId),
+    location: 'US-CENTRAL1',
+    storageClass: 'STANDARD',
+    iamConfiguration: { uniformBucketLevelAccess: { enabled: true }, publicAccessPrevention: 'enforced' },
+    lifecycle: { rule: [{ action: { type: 'Delete' }, condition: { age: 7 } }] },
+    softDeletePolicy: { retentionDurationSeconds: '0' },
+    labels: { purpose: 'cat-cafe-one-shot-media-review' },
+  };
+}
+
+function assertBucketCreate(url: URL, request: PlatformRequest['request'], projectId: string): void {
+  if (!queryOnly(url, 'project') || url.searchParams.get('project') !== projectId)
+    throw new Error('Cloud Storage can only create the account media bucket');
+  // Any other field (ACLs, CORS, a narrower lifecycle, another location) is outside the approval.
+  if (!isDeepStrictEqual(request.body, googleCloudMediaBucketPolicy(projectId)))
+    throw new Error('Cloud Storage creates the media bucket only with the approved private 7-day policy');
+}
+
+function assertMediaUpload(url: URL, request: PlatformRequest['request']): void {
+  if (!queryOnly(url, 'uploadType', 'name', 'ifGenerationMatch') || url.searchParams.get('uploadType') !== 'media')
+    throw new Error('Cloud Storage uploads are simple media uploads without ACL options');
+  if (!MEDIA_OBJECT.test(url.searchParams.get('name') ?? '') || !request.bodyFile)
+    throw new Error('Cloud Storage uploads a media file body');
+}
+
+function assertStorageRequest(request: PlatformRequest['request'], projectId: string): void {
+  const url = new URL(request.path, 'https://storage.googleapis.com');
+  if (url.pathname === '/storage/v1/b') {
+    assertBucketCreate(url, request, projectId);
+    return;
+  }
+  const uploading = url.pathname.startsWith('/upload/');
+  // /storage/v1/b/{bucket}[/o/{object}] or /upload/storage/v1/b/{bucket}/o
+  const segments = url.pathname.split('/');
+  const bucket = uploading ? segments[5] : segments[4];
+  if (bucket !== googleCloudMediaBucket(projectId))
+    throw new Error('Cloud Storage requests must name the account media bucket');
+  if (uploading) {
+    assertMediaUpload(url, request);
+    return;
+  }
+  const object = segments[6];
+  if (!queryOnly(url) || (object !== undefined && !MEDIA_OBJECT.test(object)))
+    throw new Error('Cloud Storage reads are limited to the bucket and its media objects');
+}
+
+/**
+ * A Google Cloud login spends one project. Vertex: the path names it and its location picks the host.
+ * Cloud Storage: only the project's media bucket. A raw file body exists for media uploads alone.
+ */
+export function googleCloudOrigin(request: PlatformRequest['request'], projectId: string): string {
+  if (isStoragePath(request.path)) {
+    assertStorageRequest(request, projectId);
+    return 'https://storage.googleapis.com';
+  }
+  if (request.bodyFile) throw new Error('A file body is only for Cloud Storage media uploads');
+  return googleCloudVertexOrigin(request.method, request.path, projectId);
+}
+
+/** API-key accounts have no project, so no Cloud Storage bucket. */
+export function assertNotStoragePath(path: string): void {
+  if (isStoragePath(path)) throw new Error('Cloud Storage needs a Google Cloud login');
 }
 
 /** Vertex names the model in the path; OpenAI bodies carry their own. */

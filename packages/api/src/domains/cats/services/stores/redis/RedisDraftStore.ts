@@ -10,7 +10,7 @@
  * 旧 EXPIRE 到期会连带删掉升级后新写入的草稿引用，所以 upsert 顺手 PERSIST 两个 key。
  */
 
-import { type CatId, readMessageOutputLayout } from '@cat-cafe/shared';
+import { type CatId, readMessageOutputLayout, readProviderSummary } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { readTextProvenance } from '../../text-provenance.js';
 import type { DraftRecord, IDraftStore } from '../ports/DraftStore.js';
@@ -45,7 +45,7 @@ export class RedisDraftStore implements IDraftStore {
     }
 
     if (draft.metadata) fields.metadata = JSON.stringify(draft.metadata);
-    if (draft.extra?.outputLayout) fields.extra = JSON.stringify({ outputLayout: draft.extra.outputLayout });
+    if (draft.extra) fields.extra = JSON.stringify(draft.extra);
     if (draft.textProvenance !== undefined) fields.textProvenance = JSON.stringify(draft.textProvenance);
     const pipeline = this.redis.multi();
     if (!fields.extra) pipeline.hdel(detailKey, 'extra');
@@ -138,7 +138,7 @@ export class RedisDraftStore implements IDraftStore {
         /* ignore parse errors */
       }
     }
-    const outputLayout = this.parseOutputLayout(d.extra);
+    const extra = this.parseExtra(d);
     const metadata = safeParseMetadata(d.metadata);
     return {
       userId: d.userId ?? '',
@@ -152,14 +152,24 @@ export class RedisDraftStore implements IDraftStore {
       ...(d.thinking ? { thinking: d.thinking } : {}),
       ...(metadata ? { metadata } : {}),
       ...(d.textProvenance !== undefined ? { textProvenance: this.parseTextProvenance(d.textProvenance) } : {}),
-      ...(outputLayout ? { extra: { outputLayout } } : {}),
+      ...(extra ? { extra } : {}),
     };
   }
 
-  private parseOutputLayout(raw: string | undefined) {
+  private parseExtra(draft: Record<string, string>): DraftRecord['extra'] {
+    const raw = draft.extra;
     if (!raw) return undefined;
     try {
-      return readMessageOutputLayout(JSON.parse(raw)?.outputLayout);
+      const parsed = JSON.parse(raw);
+      const outputLayout = readMessageOutputLayout(parsed?.outputLayout);
+      const providerSummary = readProviderSummary(parsed?.providerSummary, {
+        threadId: draft.threadId ?? '',
+        catId: draft.catId ?? '',
+        turnInvocationId: draft.invocationId ?? '',
+      });
+      return outputLayout || providerSummary
+        ? { ...(outputLayout ? { outputLayout } : {}), ...(providerSummary ? { providerSummary } : {}) }
+        : undefined;
     } catch {
       return undefined;
     }

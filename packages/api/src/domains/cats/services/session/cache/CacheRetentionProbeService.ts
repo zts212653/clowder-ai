@@ -208,7 +208,7 @@ export class CacheRetentionProbeService {
           ? { CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE: binding.executionPreferences.model }
           : {}),
       };
-      const credential = prepareSessionCredentialFile('cache-retention-probe', callbackEnv);
+      const credential = await prepareSessionCredentialFile('cache-retention-probe', callbackEnv);
       if (!credential) throw new CacheRetentionProbeRefusal('cache_retention_binding_unavailable');
       credentialPath = credential.path;
       callbackEnv.CAT_CAFE_CREDENTIAL_FILE = credential.path;

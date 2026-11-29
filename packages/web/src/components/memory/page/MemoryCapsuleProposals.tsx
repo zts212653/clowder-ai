@@ -6,6 +6,7 @@ import { ProfileDiffView } from '@/components/rich/ProfileDiffView';
 import { useCatData } from '@/hooks/useCatData';
 import { handleTeleportEvent } from '@/hooks/useTeleport';
 import { scrollToMessage } from '@/utils/scrollToMessage';
+import { MemoryWatcherAuthor } from './MemoryAuthorBadge';
 import { capsulePrimary } from './MemoryCapsuleEditor';
 import { MemoryProfileBody } from './MemoryProfileBody';
 
@@ -15,12 +16,17 @@ export const pendingCapsuleProposals = (items: ProfileMemoryProposalView[] | und
 export function CapsulePendingLabel({ proposal }: { proposal: ProfileMemoryProposalView }) {
   const { getCatById } = useCatData();
   const cat = getCatById(proposal.sourceCatId);
+  const catName = cat?.nickname || cat?.displayName || '猫';
   return (
     <p className="mt-2 flex items-start gap-2 text-compact">
       <span aria-hidden="true" className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--semantic-warning)]" />
       <span>
-        {cat?.nickname || cat?.displayName || '猫'}起草了新版本 ·{' '}
-        {proposal.status === 'approving' ? '正在确认结果' : '待你决定'}
+        {proposal.sourceRole === 'watcher' ? (
+          <MemoryWatcherAuthor catId={proposal.sourceCatId} catName={catName} size={18} suffix="起草了新版本" />
+        ) : (
+          `${catName}起草了新版本`
+        )}{' '}
+        · {proposal.status === 'approving' ? '正在确认结果' : '待你决定'}
       </span>
     </p>
   );

@@ -80,6 +80,12 @@ export class ApprovalDecisionReceiptService {
         ) {
           throw new Error('Canonical approval decision receipt identity mismatch');
         }
+        // The original anonymous card and canonical decision remain the human result entry.
+        // A second public receipt would expose the watcher's immutable audit identity.
+        if (['F231', 'F221'].includes(subject.producerId) && decision.item.detail.sourceRole === 'watcher') {
+          outbox.remove(subject);
+          return true;
+        }
         const appended = await messageStore.appendIdempotent({
           userId: ownerUserId,
           from: { kind: 'system', service: 'approval-hub' },

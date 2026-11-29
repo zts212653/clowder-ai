@@ -45,8 +45,14 @@ export async function watcherPanelPrevious(
   catId: string,
   roundId: string,
 ) {
-  for (const round of await deps.ledger.list({ userId: source.userId, threadId: source.threadId, limit: 50 })) {
-    if (round.roundId === roundId) continue;
+  let latestMemberSeen = false;
+  const rounds = await deps.ledger.list({ userId: source.userId, threadId: source.threadId, limit: 50 });
+  for (const round of rounds.sort(
+    (a, b) => b.createdAt - a.createdAt || b.sourceSettledSequence - a.sourceSettledSequence,
+  )) {
+    if (round.roundId === roundId || !round.members.some((member) => member.catId === catId)) continue;
+    const latest = !latestMemberSeen;
+    latestMemberSeen = true;
     const reconciled = await reconcileWatcherPanelRound(deps.executions, {
       ...round,
       members: round.members.filter((member) => member.catId === catId),
@@ -70,7 +76,13 @@ export async function watcherPanelPrevious(
       .flatMap((record) =>
         record.responseSettlement?.kind === 'message' ? [record.responseSettlement.messageId] : [],
       );
-    return { cutoffAt: round.cutoffAt, settledReplyIds, sessionId: entry.sessionId };
+    return {
+      cutoffAt: round.cutoffAt,
+      settledReplyIds,
+      sessionId: entry.sessionId,
+      // A newer failed/incomplete/unknown look cannot borrow an earlier look's fullness.
+      contextInputTokens: latest && !entry.contextInputError ? (entry.contextInputTokens ?? null) : null,
+    };
   }
   return undefined;
 }

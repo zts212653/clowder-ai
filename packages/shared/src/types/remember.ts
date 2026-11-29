@@ -17,6 +17,21 @@ export const REMEMBER_QUIET_TARGETS: ReadonlySet<(typeof REMEMBER_TARGETS)[numbe
   'person_defer',
   'person_abstain',
 ]);
+/**
+ * Outcomes of a direct write that wrote, or replayed an identical earlier write; any other outcome (stale_ignored,
+ * conflict, not_available, unavailable, refused...) wrote nothing, whatever its HTTP status. The PDL chat fold
+ * (public/pdl-app/chat.js MEMO_WRITTEN) keeps the same list.
+ */
+export const REMEMBER_WRITTEN_OUTCOMES: ReadonlySet<string> = new Set([
+  'applied',
+  'replayed',
+  'forgotten',
+  'saved',
+  'updated',
+  'written',
+  'joined',
+  'deduped',
+]);
 export const rememberItemSchema = z
   .object({
     itemId: z.string().min(1).max(64),
@@ -50,11 +65,19 @@ export interface RememberGroupRow {
   personId?: string;
   status?: string;
   error?: string;
+  /** Presentation only: the cat turn whose attempt this row shows. Rows of one card may come from different turns. */
+  turnInvocationId?: string;
 }
 export interface RememberGroup {
   v: 1;
   groupId: string;
   rows: RememberGroupRow[];
+  /**
+   * Presentation only: the one cat turn every row of this card comes from, so a chat view can fold the card into that
+   * turn's reply. Absent when the rows come from different turns, or from no recorded turn: the card then stays where
+   * it is. It lives on the card rather than in `extra.stream`, which would make the card count as the turn's reply.
+   */
+  turnInvocationId?: string;
 }
 export interface RememberRowResult {
   itemId: string;

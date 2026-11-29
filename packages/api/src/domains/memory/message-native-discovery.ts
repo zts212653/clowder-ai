@@ -1,4 +1,5 @@
 import type { MessageSearchInput } from '@cat-cafe/shared';
+import { invocationSourceMessageCoordinate } from '../cats/services/agents/invocation/invocation-trigger-source.js';
 import type { Thread } from '../cats/services/stores/ports/ThreadStore.js';
 import type { IEvidenceStore } from './interfaces.js';
 import type { MessageSearchPrincipal } from './MessageSearchService.js';
@@ -28,7 +29,7 @@ export function messageNativeDiscovery(
   const source = messageDiscoverySource({
     search: input,
     threadIds,
-    source: principal.source,
+    source: invocationSourceMessageCoordinate(principal.source),
     read: async (request) => {
       observation?.close();
       lifetime = {
@@ -52,7 +53,7 @@ export function messageNativeDiscovery(
             onReadSnapshot: current.worker,
             visibleThreadIds: [...threadIds],
             threadId: input.threadId,
-            excludeSource: principal.source,
+            excludeSource: invocationSourceMessageCoordinate(principal.source),
             mode: input.mode ?? 'hybrid',
             sort: 'relevance',
             candidateOrder: 'relevance',

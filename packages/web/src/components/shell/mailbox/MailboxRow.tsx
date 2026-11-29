@@ -1,6 +1,7 @@
 import type { UnifiedAttentionItemV1 } from '@cat-cafe/shared';
 import { useId, useSyncExternalStore } from 'react';
 import { reviewDecisionCopy } from '@/components/content-review/review-decision.shell-copy';
+import { WatcherAuthorAvatar } from '@/components/memory/page/MemoryAuthorBadge';
 import { memoryCorrectionCopy } from '@/components/memory/page/memory-correction.shell-copy';
 import { isCorrectionRecoveryProjection } from '@/components/memory/page/read-correction-approval';
 import { ApprovalMember } from '@/components/rich/ApprovalMember';
@@ -146,7 +147,7 @@ export function MailboxRow({
   const repairCopy = useShellCopy(evalRepairCopy);
   const personCopy = useShellCopy(personMemoryCopy);
   const bodyId = useId();
-  const { catId, lead, title, source, time } = useMailboxRowText(item);
+  const { catId, watcher, lead, title, source, time } = useMailboxRowText(item);
   const heading = lead ? `${lead} ${title}` : title;
   const open = expanded;
   const nativeProposal =
@@ -212,7 +213,11 @@ export function MailboxRow({
                       ? runtimeKind
                       : t.newConversation}
               </span>
-              {catId ? <ApprovalMember catId={catId} /> : null}
+              {catId ? (
+                <ApprovalMember catId={catId} anonymousWatcher={Boolean(watcher)} />
+              ) : lead ? (
+                <span>{lead}</span>
+              ) : null}
               {time ? <time className="ml-auto flex-none whitespace-nowrap">{time}</time> : null}
             </div>
             {nativeProposal ? (
@@ -281,7 +286,11 @@ export function MailboxRow({
                 <span className="flex w-full items-start gap-2">
                   {catId ? (
                     <span className="mt-px flex-none" data-testid="mailbox-item-avatar">
-                      <ShellCatAvatar catId={catId} size={24} />
+                      {watcher ? (
+                        <WatcherAuthorAvatar catId={catId} size={24} watcher ring="none" fetchCats={false} />
+                      ) : (
+                        <ShellCatAvatar catId={catId} size={24} />
+                      )}
                     </span>
                   ) : null}
                   <span className={`${open ? 'block' : 'line-clamp-2 block'} min-w-0 flex-1`}>

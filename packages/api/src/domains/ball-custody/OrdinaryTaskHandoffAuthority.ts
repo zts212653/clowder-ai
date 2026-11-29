@@ -1,4 +1,4 @@
-import type { TaskItem } from '@cat-cafe/shared';
+import type { TaskItem, TurnExecutionRecord } from '@cat-cafe/shared';
 import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import type { IProposalStore } from '../cats/services/stores/ports/ProposalStore.js';
 import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
@@ -26,7 +26,7 @@ export async function currentTaskDelegates(task: TaskItem, provider?: TaskApprov
         task.userId,
         undefined,
         task.title,
-        task.ownerRevision ?? 0,
+        task.ownerRevision,
       )
     : [];
 }
@@ -132,6 +132,11 @@ export async function authorizeTaskHandoff(
   const originalCoordinator = task.createdBy === request.issuer.catId;
   if (!owner && !collaborator && !originalCoordinator && !assignedDelegate)
     throw new OrdinaryTaskHandoffError('task_issuer_has_no_standing');
+  if (!('approval' in request.issuer) && request.approvedAnchor?.returnsOrdinaryResult) {
+    if (!owner) throw new OrdinaryTaskHandoffError('task_issuer_has_no_standing');
+    if (request.approvedAnchor.catId !== request.targetCatId)
+      throw new OrdinaryTaskHandoffError('task_target_mismatch');
+  }
   const delegates =
     request.targetThreadId !== task.threadId || source.projectPath !== home.projectPath
       ? await currentTaskDelegates(task, deps.delegates)
@@ -139,7 +144,11 @@ export async function authorizeTaskHandoff(
   const isCurrentApprovedChild = (anchor: OrdinaryTaskHandoffRequest['approvedAnchor'], threadId: string) =>
     anchor?.threadId === threadId &&
     delegates.some(
-      (d) => d.catId === anchor.catId && d.threadId === anchor.threadId && d.evidenceRef === anchor.evidenceRef,
+      (d) =>
+        d.catId === anchor.catId &&
+        d.threadId === anchor.threadId &&
+        d.evidenceRef === anchor.evidenceRef &&
+        d.returnsOrdinaryResult === anchor.returnsOrdinaryResult,
     );
   // Project differences require the exact live proposal/continuation proof for
   // each child. Same-user or creator standing alone never grants this exception.
@@ -149,25 +158,25 @@ export async function authorizeTaskHandoff(
     (target.projectPath !== home.projectPath && !isCurrentApprovedChild(request.approvedAnchor, target.id))
   )
     throw new OrdinaryTaskHandoffError('task_thread_authority_mismatch');
-  const ownsQueuedDeploymentOutcome =
+  const outstanding = hasOutstandingDeploymentWait(task);
+  const deliveredWithCarrier =
     task.deploymentWait?.waitOutcome?.delivery === 'delivered' && task.deploymentWait.transportAttempt !== undefined;
-  if (
-    (hasOutstandingDeploymentWait(task) || ownsQueuedDeploymentOutcome) &&
-    (request.targetThreadId === task.threadId ||
-      request.ownerCatId !== task.ownerCatId ||
-      request.approvedAnchor?.catId !== request.targetCatId ||
-      !isCurrentApprovedChild(request.approvedAnchor, request.targetThreadId) ||
-      !(await retainedDeploymentWaitAllowsHandoff(task, deps.tasks, deps.messages)))
-  )
-    throw new OrdinaryTaskHandoffError('task_wait_active');
+  const requiresWaitProof = outstanding || deliveredWithCarrier;
   if (request.targetThreadId === task.threadId) {
+    if (requiresWaitProof) throw new OrdinaryTaskHandoffError('task_wait_active');
     if (request.ownerCatId !== request.targetCatId) throw new OrdinaryTaskHandoffError('task_target_mismatch');
     return;
   }
-  // The canonical Task remains at home. Exact approved targets govern initial child admission.
+  // A settled wait cannot supply the missing approval for an execution child.
   const anchor = request.approvedAnchor;
   if (!anchor || request.ownerCatId !== task.ownerCatId || !isCurrentApprovedChild(anchor, request.targetThreadId))
-    throw new OrdinaryTaskHandoffError('task_approved_contract_unavailable');
+    throw new OrdinaryTaskHandoffError(outstanding ? 'task_wait_active' : 'task_approved_contract_unavailable');
+  if (
+    requiresWaitProof &&
+    (anchor.catId !== request.targetCatId ||
+      !(await retainedDeploymentWaitAllowsHandoff(task, deps.tasks, deps.messages)))
+  )
+    throw new OrdinaryTaskHandoffError('task_wait_active');
   if (anchor.catId === request.targetCatId) return;
   // A later same-child successor inherits only an anchor already used by this exact Task assignment.
   if (
@@ -201,4 +210,24 @@ export function assertTaskHandoffSource(message: StoredMessage, request: Ordinar
       : message.origin !== 'callback')
   )
     throw new OrdinaryTaskHandoffError('task_handoff_source_mismatch');
+}
+
+export function hasStoppedOrdinaryTaskExecution(
+  userId: string | undefined,
+  ref: NonNullable<TaskItem['executionRef']>,
+  turn: TurnExecutionRecord | null,
+): boolean {
+  return Boolean(
+    turn &&
+      turn.invocationId === ref.invocationId &&
+      turn.userId === userId &&
+      turn.threadId === ref.threadId &&
+      turn.catId === ref.catId &&
+      turn.parentInvocationId === ref.parentInvocationId &&
+      turn.status !== 'running' &&
+      (turn.providerTeardownAt !== undefined ||
+        (turn.providerLifecycleTracked &&
+          turn.providerStartedAt === undefined &&
+          turn.terminalReason === 'process_restart')),
+  );
 }

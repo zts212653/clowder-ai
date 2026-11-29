@@ -110,7 +110,18 @@ export async function matterCallbackFixture() {
   });
   registerCallbackMessageReadRoutes(app, { messageStore, threadStore });
   await app.ready();
-  return { app, evidenceStore, messageStore, threadStore, threadA, threadB, credentials, original, correction };
+  return {
+    app,
+    evidenceStore,
+    matterMemoryService,
+    messageStore,
+    threadStore,
+    threadA,
+    threadB,
+    credentials,
+    original,
+    correction,
+  };
 }
 export const headers = (invocationId) => ({
   'x-invocation-id': invocationId,

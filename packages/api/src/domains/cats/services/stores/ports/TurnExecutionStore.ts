@@ -106,14 +106,9 @@ export interface MemberTurnStartedAfterQuery {
   readonly startedAfter: number;
 }
 
-export interface RecentSettledTurnQuery {
+export interface MemberLastEndingsQuery {
   readonly userId: string;
-  readonly threadId?: string;
-  readonly limit: number;
-}
-
-export function assertRecentSettledLimit(limit: number): void {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('invalid recent settled turn page size');
+  readonly threadId: string;
 }
 
 export interface ITurnExecutionStore {
@@ -167,8 +162,12 @@ export interface ITurnExecutionStore {
     settlement: TurnResponseSettlement,
   ): SettleTurnResponseResult | Promise<SettleTurnResponseResult>;
   listSettled(query: SettledTurnQuery): SettledTurnPage | Promise<SettledTurnPage>;
-  /** F337: the newest settled turns first (optionally of one thread); one bounded page, 1–200. */
-  listRecentSettled(query: RecentSettledTurnQuery): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
+  /**
+   * F337: for each member, the work turn in this thread that ended last — recorded atomically with
+   * the terminal, so start order, settlement order and page sizes play no part. Observers and cache
+   * maintenance are not members' work and are never recorded.
+   */
+  listMemberLastEndings(query: MemberLastEndingsQuery): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
   /** F337: did member work start after `startedAfter`? Observers and cache maintenance are not work. */
   hasMemberTurnStartedAfter(query: MemberTurnStartedAfterQuery): boolean | Promise<boolean>;
   /**

@@ -47,13 +47,13 @@ function recallEmptyDetail(event: RecallEvent): string {
     case 'cancelled':
       return '检索在返回结果前取消';
     case 'parser_miss':
-      return '工具已返回，结果未能解析';
+      return '搜了，工具也返回了结果，但没能读出来；不是没找到';
     case 'result_unmerged':
-      return '这次检索的结果尚未记录';
+      return '搜了，但这次的结果没有记下来；不是没找到';
     case 'no_results':
-      return '没有命中';
+      return '没找到';
     default:
-      return event.resultCount === 0 ? '没有命中' : '命中详情没有记录下来';
+      return event.resultCount === 0 ? '没找到' : '搜了，但命中详情没有记下来；不是没找到';
   }
 }
 

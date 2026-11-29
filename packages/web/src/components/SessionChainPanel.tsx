@@ -23,7 +23,14 @@ import {
 } from './session-chain-copy';
 import { useSessionChainCompletionRevision } from './useSessionChainCompletionRevision';
 
-/** Minimal session record from API GET /api/threads/:id/sessions */
+export interface SessionAllowedActions {
+  seal: boolean;
+  compact: boolean;
+  restore: boolean;
+  bind: boolean;
+}
+
+/** Minimal session record from API GET /api/threads/:id/sessions?view=panel */
 export interface SessionSummary {
   cacheWarmth?: import('@cat-cafe/shared').SessionCacheWarmth;
   id: string;
@@ -49,7 +56,31 @@ export interface SessionSummary {
     costUsd?: number;
   };
   runtimeSession?: RuntimeSessionSummary;
+  sessionPurpose?: 'watcher';
   scopedInvocation?: SessionRecord['scopedInvocation'];
+  isCanonicalActive?: boolean;
+  ownerScope?: 'viewer' | 'legacy_system';
+  allowedActions?: SessionAllowedActions;
+}
+
+export function resolveSessionPanelCapabilities(
+  session: SessionSummary,
+  threadId: string,
+): SessionAllowedActions & { isLegacySystem: boolean } {
+  const isLegacySystem = session.ownerScope === 'legacy_system';
+  if (session.allowedActions) {
+    return { ...session.allowedActions, isLegacySystem };
+  }
+  const home = !session.scopedInvocation && session.sessionPurpose !== 'watcher';
+  const activeHome = home && session.status === 'active';
+  const sealedHome = home && session.status === 'sealed';
+  return {
+    isLegacySystem,
+    seal: activeHome,
+    compact: activeHome && !isLegacySystem && Boolean(session.cliSessionId),
+    restore: sealedHome && !isLegacySystem,
+    bind: activeHome && !isLegacySystem && threadId !== 'default',
+  };
 }
 
 interface RuntimeSessionSummary {
@@ -96,6 +127,36 @@ function isSessionSummary(value: unknown): value is SessionSummary {
     isFiniteNumber(session.messageCount) &&
     isFiniteNumber(session.createdAt)
   );
+}
+
+export function isViewerActiveHomeSession(session: SessionSummary): boolean {
+  return session.status === 'active' && !session.scopedInvocation && session.ownerScope !== 'legacy_system';
+}
+
+export function partitionActiveHomeSessions(sessions: readonly SessionSummary[]): {
+  primary: SessionSummary[];
+  extra: SessionSummary[];
+} {
+  const legacySessions = sessions.filter((session) => session.ownerScope === 'legacy_system');
+  const viewerSessions = sessions.filter((session) => session.ownerScope !== 'legacy_system');
+  const canonical = viewerSessions.filter((session) => session.isCanonicalActive === true);
+  const hasResolvedCanonical =
+    viewerSessions.length > 1 &&
+    canonical.length === 1 &&
+    viewerSessions.every((session) => typeof session.isCanonicalActive === 'boolean');
+  if (hasResolvedCanonical) {
+    const canonicalId = canonical[0]?.id;
+    return {
+      primary: canonical,
+      extra: [...viewerSessions.filter((session) => session.id !== canonicalId), ...legacySessions].sort(
+        (a, b) => b.createdAt - a.createdAt,
+      ),
+    };
+  }
+  return {
+    primary: [...viewerSessions],
+    extra: [...legacySessions].sort((a, b) => b.createdAt - a.createdAt),
+  };
 }
 
 export function __resetSessionChainCacheForTest() {
@@ -257,6 +318,8 @@ export function SessionChainPanel({
   const [actionFailure, setActionFailure] = useState<SessionActionFailure | null>(null);
   const actionError = actionFailure?.message ?? null;
   const [chainCollapsed, setChainCollapsed] = useState(false);
+  const [expandedExtrasThreadId, setExpandedExtrasThreadId] = useState<string | null>(null);
+  const extraUnsealedCollapsed = expandedExtrasThreadId !== threadId;
   const [sealedCollapsed, setSealedCollapsed] = useState(true);
 
   const colorsForCat = (catId: string): SessionColors => {
@@ -291,7 +354,7 @@ export function SessionChainPanel({
     }
     setLoadError(null);
     setLoading(true);
-    apiFetch(`/api/threads/${threadId}/sessions`)
+    apiFetch(`/api/threads/${threadId}/sessions?view=panel`)
       .then(async (res) => {
         if (cancelled) return;
         if (!res.ok) {
@@ -339,17 +402,33 @@ export function SessionChainPanel({
     };
   }, [threadId, sealSignal, refreshKey, completionRevision]);
 
-  const visibleSessions = loadedThreadId === threadId ? sessions : [];
-  const unsealedSessions = visibleSessions.filter((s) => s.status === 'active');
-  const activeCatIds = new Set(unsealedSessions.map((s) => s.catId));
+  const visibleSessions = loadedThreadId === threadId ? sessions.filter((s) => s.sessionPurpose !== 'watcher') : [];
+  const unsealedSessions = visibleSessions.filter((s) => s.status === 'active' && !s.scopedInvocation);
+  const viewerUnsealedSessions = unsealedSessions.filter(isViewerActiveHomeSession);
+  const activeCatIds = new Set(viewerUnsealedSessions.map((s) => s.catId));
   const runningCatIds = new Set(Object.values(activeInvocations).map((invocation) => invocation.catId));
   const unsealedCountByCat = new Map<string, number>();
-  for (const session of unsealedSessions) {
+  for (const session of viewerUnsealedSessions) {
     unsealedCountByCat.set(session.catId, (unsealedCountByCat.get(session.catId) ?? 0) + 1);
   }
   const hasMultipleUnsealedRecords = (catId: string) => (unsealedCountByCat.get(catId) ?? 0) > 1;
+  const unsealedByCat = new Map<string, SessionSummary[]>();
+  for (const session of unsealedSessions) {
+    const list = unsealedByCat.get(session.catId);
+    if (list) list.push(session);
+    else unsealedByCat.set(session.catId, [session]);
+  }
+  const primaryUnsealedSessions: SessionSummary[] = [];
+  const extraUnsealedSessions: SessionSummary[] = [];
+  for (const catSessions of unsealedByCat.values()) {
+    const { primary, extra } = partitionActiveHomeSessions(catSessions);
+    primaryUnsealedSessions.push(...primary);
+    extraUnsealedSessions.push(...extra);
+  }
   const isObservedRunningSession = (session: SessionSummary) =>
-    runningCatIds.has(session.catId) && unsealedCountByCat.get(session.catId) === 1;
+    isViewerActiveHomeSession(session) &&
+    runningCatIds.has(session.catId) &&
+    unsealedCountByCat.get(session.catId) === 1;
   const sealedSessions = visibleSessions
     .filter((s) => s.status === 'sealed' || s.status === 'sealing')
     .sort((a, b) => (b.sealedAt ?? b.createdAt) - (a.sealedAt ?? a.createdAt));
@@ -391,7 +470,7 @@ export function SessionChainPanel({
 
   const handleRestoreAsCurrent = async (session: SessionSummary) => {
     if (restoringSessionId || runningCatIds.has(session.catId) || hasMultipleUnsealedRecords(session.catId)) return;
-    const current = unsealedSessions.find((candidate) => candidate.catId === session.catId);
+    const current = viewerUnsealedSessions.find((candidate) => candidate.catId === session.catId);
     if (current && !window.confirm(t.restoreConfirm(session.seq + 1, current.seq + 1))) {
       return;
     }
@@ -489,6 +568,169 @@ export function SessionChainPanel({
     });
   }
 
+  const renderUnsealedSessionCard = (session: SessionSummary) => {
+    const inv = catInvocations[session.catId];
+    const isDisplaced = session.isCanonicalActive === false;
+    const multipleUnsealedRecords = hasMultipleUnsealedRecords(session.catId);
+    const capabilities = resolveSessionPanelCapabilities(session, threadId);
+    const lifecycle = unsealedSessionLifecycle(isObservedRunningSession(session), multipleUnsealedRecords, t);
+    const health: ContextHealthData | undefined =
+      (isObservedRunningSession(session) ? inv?.contextHealth : undefined) ??
+      (session.contextHealth
+        ? {
+            ...session.contextHealth,
+            measuredAt: session.createdAt,
+          }
+        : undefined);
+    // Prefer live invocation usage, fallback to persisted session usage
+    const usage = (isObservedRunningSession(session) ? inv?.usage : undefined) ?? session.lastUsage;
+    const cachePct = cachePercent(usage?.cacheReadTokens, usage?.inputTokens);
+    const invocationIsActive = runningCatIds.has(session.catId);
+
+    const colors = colorsForCat(session.catId);
+
+    return (
+      <div key={session.id} className="mb-2">
+        <div className="flex items-center gap-1 mb-1">
+          <span className={`inline-block h-1.5 w-1.5 rounded-full ${lifecycle.dotClass}`} />
+          <span className={`text-micro font-bold ${lifecycle.labelClass}`}>{lifecycle.label}</span>
+        </div>
+        <div
+          data-testid="session-card-active"
+          data-cat-id={session.catId}
+          data-session-lifecycle={lifecycle.kind}
+          className="console-list-card session-corner-arcs rounded-xl p-2.5"
+          style={{ boxShadow: colors.cardShadow }}
+        >
+          <div className="flex items-center justify-between gap-1 mb-1 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+              <span className="shrink-0 text-xs font-semibold text-cafe">{t.segment(session.seq + 1)}</span>
+              <SessionIdTag id={session.cliSessionId ?? session.id} />
+            </div>
+            <span
+              data-testid="session-badge-active"
+              data-cat-id={session.catId}
+              className="shrink min-w-[5ch] truncate text-micro px-1.5 py-0.5 rounded-full font-medium"
+              style={{ backgroundColor: colors.badgeBg, color: colors.badgeText }}
+              title={labelForCat(session.catId)}
+            >
+              {labelForCat(session.catId)}
+            </span>
+          </div>
+          <div className="text-micro text-cafe-muted mb-1.5">
+            {t.started(timeAgo(session.createdAt, t))}
+            {session.messageCount > 0 ? ` · ${t.messages(session.messageCount)}` : ''}
+            {session.compressionCount != null && session.compressionCount > 0 && (
+              <span className="text-conn-amber-text"> · {t.compressions(session.compressionCount ?? 0)}</span>
+            )}
+            {session.compressionCount == null && <span className="text-cafe-muted"> · {t.compressionUnknown}</span>}
+            {session.compressionCount === 0 && <span className="text-cafe-muted"> · {t.noCompression}</span>}
+          </div>
+          {session.runtimeSession && (
+            <div
+              data-testid="runtime-session-summary"
+              className="mb-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-micro text-cafe-muted"
+            >
+              <span>{t.runtime}</span>
+              <SessionIdTag id={session.runtimeSession.runtimeSessionId} />
+              <span>{session.runtimeSession.runtime}</span>
+              <span>{runtimeLifecycleLabel(session.runtimeSession.lifecycleState, t)}</span>
+              {session.runtimeSession.runtimeConversationId && (
+                <SessionIdTag id={session.runtimeSession.runtimeConversationId} label={t.runtimeConversationId} />
+              )}
+            </div>
+          )}
+          {session.runtimeSession?.unexpectedRuntimeSessionSwitch && (
+            <div
+              data-testid="runtime-session-warning"
+              className="mb-1 rounded border border-conn-amber-ring bg-conn-amber-bg px-2 py-1 text-micro text-conn-amber-text"
+            >
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="font-medium">{t.unexpectedSwitch}</span>
+                <SessionIdTag id={session.runtimeSession.unexpectedRuntimeSessionSwitch.previousRuntimeSessionId} />
+                <span>-&gt;</span>
+                <SessionIdTag id={session.runtimeSession.unexpectedRuntimeSessionSwitch.currentRuntimeSessionId} />
+              </div>
+            </div>
+          )}
+          {/* Token counts + cache: prefer live invocation, fallback to persisted */}
+          {usage && (usage.inputTokens != null || usage.outputTokens != null) && (
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-micro font-mono mb-1">
+              {usage.inputTokens != null && (
+                <span
+                  className="text-cafe-secondary"
+                  title="Input tokens reported for this invocation; may include multiple model calls and can reset after CLI compression/session changes. Not necessarily context fill."
+                >
+                  {fmtTokens(usage.inputTokens)}
+                  <span className="text-cafe-muted ml-0.5">↓</span>
+                </span>
+              )}
+              {usage.outputTokens != null && (
+                <span className="text-cafe-secondary">
+                  {fmtTokens(usage.outputTokens)}
+                  <span className="text-cafe-muted ml-0.5">↑</span>
+                </span>
+              )}
+              {cachePct > 0 && <span className="text-conn-emerald-text">{t.cache(cachePct)}</span>}
+            </div>
+          )}
+          {/* Context health bar (already shows % internally, no duplicate text) */}
+          {health && <ContextHealthBar catId={session.catId} health={health} />}
+          <SessionCacheStatus warmth={session.cacheWarmth} />
+          {capabilities.isLegacySystem && <p className="mt-0.5 text-micro text-cafe-muted">{t.legacySystemSession}</p>}
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            {capabilities.compact && (
+              <button
+                type="button"
+                data-testid={`compact-native-session-${session.id}`}
+                onClick={() => void handleNativeCompact(session)}
+                disabled={compactingSessionId !== null || isStale || invocationIsActive || multipleUnsealedRecords}
+                title={
+                  invocationIsActive ? t.stopBeforeCompact : multipleUnsealedRecords ? t.verifyTarget : t.compactHint
+                }
+                className="rounded border border-cafe-subtle px-2 py-0.5 text-micro text-cafe-secondary hover:bg-cafe-surface-elevated disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {compactingSessionId === session.id ? t.compacting : t.compact}
+              </button>
+            )}
+            {capabilities.seal && (
+              <button
+                type="button"
+                data-testid={`seal-session-${session.id}`}
+                className="rounded border border-[var(--_accent-20)] px-2 py-0.5 text-micro text-[var(--color-cafe-accent)] hover:bg-[var(--_accent-5)] disabled:cursor-not-allowed disabled:opacity-50"
+                style={
+                  {
+                    '--_accent-20': 'color-mix(in oklch, var(--color-cafe-accent) 20%, transparent)',
+                    '--_accent-5': 'color-mix(in oklch, var(--color-cafe-accent) 5%, transparent)',
+                  } as React.CSSProperties
+                }
+                onClick={() => void handleSeal(session.id)}
+                disabled={sealingSessionId !== null || isStale || invocationIsActive}
+                title={invocationIsActive ? t.stopBeforeSeal : isDisplaced ? t.sealExtraHint : t.sealHint}
+              >
+                {sealingSessionId === session.id ? t.sealingEllipsis : isDisplaced ? t.sealExtra : t.sealCurrent}
+              </button>
+            )}
+          </div>
+          {(invocationIsActive || multipleUnsealedRecords) && (
+            <p className="mt-1 text-micro text-conn-amber-text">
+              {invocationIsActive ? t.runningGuard : t.ambiguousGuard}
+            </p>
+          )}
+          {/* Bind CLI session ID (skip default thread — system-owned, bind returns 403) */}
+          {capabilities.bind && (
+            <BindSessionInput
+              threadId={threadId}
+              catId={session.catId}
+              onBound={() => setRefreshKey((k) => k + 1)}
+              disabled={isStale || invocationIsActive || multipleUnsealedRecords}
+            />
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <section className={`${settingsResourceCardClass} p-2.5`}>
       <button
@@ -540,176 +782,29 @@ export function SessionChainPanel({
       )}
 
       {/* Current unsealed sessions. Storage status "active" does not imply live execution. */}
-      {!chainCollapsed &&
-        unsealedSessions.map((session) => {
-          const inv = catInvocations[session.catId];
-          const multipleUnsealedRecords = hasMultipleUnsealedRecords(session.catId);
-          const lifecycle = unsealedSessionLifecycle(isObservedRunningSession(session), multipleUnsealedRecords, t);
-          const health: ContextHealthData | undefined =
-            (isObservedRunningSession(session) ? inv?.contextHealth : undefined) ??
-            (session.contextHealth
-              ? {
-                  ...session.contextHealth,
-                  measuredAt: session.createdAt,
-                }
-              : undefined);
-          // Prefer live invocation usage, fallback to persisted session usage
-          const usage = (isObservedRunningSession(session) ? inv?.usage : undefined) ?? session.lastUsage;
-          const cachePct = cachePercent(usage?.cacheReadTokens, usage?.inputTokens);
-          const invocationIsActive = runningCatIds.has(session.catId);
-
-          const colors = colorsForCat(session.catId);
-
-          return (
-            <div key={session.id} className="mb-2">
-              <div className="flex items-center gap-1 mb-1">
-                <span className={`inline-block h-1.5 w-1.5 rounded-full ${lifecycle.dotClass}`} />
-                <span className={`text-micro font-bold ${lifecycle.labelClass}`}>{lifecycle.label}</span>
-              </div>
-              <div
-                data-testid="session-card-active"
-                data-cat-id={session.catId}
-                data-session-lifecycle={lifecycle.kind}
-                className="console-list-card session-corner-arcs rounded-xl p-2.5"
-                style={{ boxShadow: colors.cardShadow }}
-              >
-                <div className="flex items-center justify-between gap-1 mb-1 min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
-                    <span className="shrink-0 text-xs font-semibold text-cafe">{t.segment(session.seq + 1)}</span>
-                    <SessionIdTag id={session.cliSessionId ?? session.id} />
-                  </div>
-                  <span
-                    data-testid="session-badge-active"
-                    data-cat-id={session.catId}
-                    className="shrink min-w-[5ch] truncate text-micro px-1.5 py-0.5 rounded-full font-medium"
-                    style={{ backgroundColor: colors.badgeBg, color: colors.badgeText }}
-                    title={labelForCat(session.catId)}
-                  >
-                    {labelForCat(session.catId)}
-                  </span>
-                </div>
-                <div className="text-micro text-cafe-muted mb-1.5">
-                  {t.started(timeAgo(session.createdAt, t))}
-                  {session.messageCount > 0 ? ` · ${t.messages(session.messageCount)}` : ''}
-                  {session.compressionCount != null && session.compressionCount > 0 && (
-                    <span className="text-conn-amber-text"> · {t.compressions(session.compressionCount ?? 0)}</span>
-                  )}
-                  {session.compressionCount == null && (
-                    <span className="text-cafe-muted"> · {t.compressionUnknown}</span>
-                  )}
-                  {session.compressionCount === 0 && <span className="text-cafe-muted"> · {t.noCompression}</span>}
-                </div>
-                {session.runtimeSession && (
-                  <div
-                    data-testid="runtime-session-summary"
-                    className="mb-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-micro text-cafe-muted"
-                  >
-                    <span>{t.runtime}</span>
-                    <SessionIdTag id={session.runtimeSession.runtimeSessionId} />
-                    <span>{session.runtimeSession.runtime}</span>
-                    <span>{runtimeLifecycleLabel(session.runtimeSession.lifecycleState, t)}</span>
-                    {session.runtimeSession.runtimeConversationId && (
-                      <SessionIdTag id={session.runtimeSession.runtimeConversationId} label={t.runtimeConversationId} />
-                    )}
-                  </div>
-                )}
-                {session.runtimeSession?.unexpectedRuntimeSessionSwitch && (
-                  <div
-                    data-testid="runtime-session-warning"
-                    className="mb-1 rounded border border-conn-amber-ring bg-conn-amber-bg px-2 py-1 text-micro text-conn-amber-text"
-                  >
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="font-medium">{t.unexpectedSwitch}</span>
-                      <SessionIdTag
-                        id={session.runtimeSession.unexpectedRuntimeSessionSwitch.previousRuntimeSessionId}
-                      />
-                      <span>-&gt;</span>
-                      <SessionIdTag
-                        id={session.runtimeSession.unexpectedRuntimeSessionSwitch.currentRuntimeSessionId}
-                      />
-                    </div>
-                  </div>
-                )}
-                {/* Token counts + cache: prefer live invocation, fallback to persisted */}
-                {usage && (usage.inputTokens != null || usage.outputTokens != null) && (
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-micro font-mono mb-1">
-                    {usage.inputTokens != null && (
-                      <span
-                        className="text-cafe-secondary"
-                        title="Input tokens reported for this invocation; may include multiple model calls and can reset after CLI compression/session changes. Not necessarily context fill."
-                      >
-                        {fmtTokens(usage.inputTokens)}
-                        <span className="text-cafe-muted ml-0.5">↓</span>
-                      </span>
-                    )}
-                    {usage.outputTokens != null && (
-                      <span className="text-cafe-secondary">
-                        {fmtTokens(usage.outputTokens)}
-                        <span className="text-cafe-muted ml-0.5">↑</span>
-                      </span>
-                    )}
-                    {cachePct > 0 && <span className="text-conn-emerald-text">{t.cache(cachePct)}</span>}
-                  </div>
-                )}
-                {/* Context health bar (already shows % internally, no duplicate text) */}
-                {health && <ContextHealthBar catId={session.catId} health={health} />}
-                <SessionCacheStatus warmth={session.cacheWarmth} />
-                <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  {session.cliSessionId && (
-                    <button
-                      type="button"
-                      data-testid={`compact-native-session-${session.id}`}
-                      onClick={() => void handleNativeCompact(session)}
-                      disabled={
-                        compactingSessionId !== null || isStale || invocationIsActive || multipleUnsealedRecords
-                      }
-                      title={
-                        invocationIsActive
-                          ? t.stopBeforeCompact
-                          : multipleUnsealedRecords
-                            ? t.verifyTarget
-                            : t.compactHint
-                      }
-                      className="rounded border border-cafe-subtle px-2 py-0.5 text-micro text-cafe-secondary hover:bg-cafe-surface-elevated disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {compactingSessionId === session.id ? t.compacting : t.compact}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid={`seal-session-${session.id}`}
-                    className="rounded border border-[var(--_accent-20)] px-2 py-0.5 text-micro text-[var(--color-cafe-accent)] hover:bg-[var(--_accent-5)] disabled:cursor-not-allowed disabled:opacity-50"
-                    style={
-                      {
-                        '--_accent-20': 'color-mix(in oklch, var(--color-cafe-accent) 20%, transparent)',
-                        '--_accent-5': 'color-mix(in oklch, var(--color-cafe-accent) 5%, transparent)',
-                      } as React.CSSProperties
-                    }
-                    onClick={() => void handleSeal(session.id)}
-                    disabled={sealingSessionId !== null || isStale || invocationIsActive}
-                    title={invocationIsActive ? t.stopBeforeSeal : t.sealHint}
-                  >
-                    {sealingSessionId === session.id ? t.sealingEllipsis : t.sealCurrent}
-                  </button>
-                </div>
-                {(invocationIsActive || multipleUnsealedRecords) && (
-                  <p className="mt-1 text-micro text-conn-amber-text">
-                    {invocationIsActive ? t.runningGuard : t.ambiguousGuard}
-                  </p>
-                )}
-                {/* Bind CLI session ID (skip default thread — system-owned, bind returns 403) */}
-                {threadId !== 'default' && (
-                  <BindSessionInput
-                    threadId={threadId}
-                    catId={session.catId}
-                    onBound={() => setRefreshKey((k) => k + 1)}
-                    disabled={isStale || invocationIsActive || multipleUnsealedRecords}
-                  />
-                )}
-              </div>
-            </div>
-          );
-        })}
+      {!chainCollapsed && primaryUnsealedSessions.map(renderUnsealedSessionCard)}
+      {!chainCollapsed && extraUnsealedSessions.length > 0 && (
+        <div className="mb-2">
+          <button
+            type="button"
+            aria-expanded={!extraUnsealedCollapsed}
+            data-testid="extra-active-toggle"
+            onClick={() => setExpandedExtrasThreadId((current) => (current === threadId ? null : threadId))}
+            className="flex w-full items-center gap-1.5 mb-1"
+          >
+            <span
+              className="text-micro text-cafe-muted transition-transform duration-150"
+              style={{ transform: extraUnsealedCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
+            >
+              ▾
+            </span>
+            <span className="text-micro font-bold text-cafe-muted tracking-wider">
+              {t.extraUnarchived(extraUnsealedSessions.length)}
+            </span>
+          </button>
+          {!extraUnsealedCollapsed && extraUnsealedSessions.map(renderUnsealedSessionCard)}
+        </div>
+      )}
 
       {/* Sealed sessions */}
       {sealedSessions.length > 0 && (
@@ -734,6 +829,7 @@ export function SessionChainPanel({
               {visibleSealedSessions.map((session) => {
                 const sealedColors = colorsForCat(session.catId);
                 const lifecycle = terminalSessionLifecycle(session.status, t);
+                const capabilities = resolveSessionPanelCapabilities(session, threadId);
                 return (
                   <div
                     key={session.id}
@@ -781,11 +877,12 @@ export function SessionChainPanel({
                         <p className="text-micro text-cafe-muted">{sealedSessionSummary(session, t)}</p>
                         <p className="text-micro text-cafe-muted">{sealedSessionDetails(session, t)}</p>
                       </div>
-                      {(runningCatIds.has(session.catId) || hasMultipleUnsealedRecords(session.catId)) && (
-                        <p className="text-micro text-conn-amber-text">
-                          {runningCatIds.has(session.catId) ? t.runningRestore : t.ambiguousRestore}
-                        </p>
-                      )}
+                      {capabilities.restore &&
+                        (runningCatIds.has(session.catId) || hasMultipleUnsealedRecords(session.catId)) && (
+                          <p className="text-micro text-conn-amber-text">
+                            {runningCatIds.has(session.catId) ? t.runningRestore : t.ambiguousRestore}
+                          </p>
+                        )}
                     </div>
                     {(session.status === 'sealed' || session.status === 'sealing') && (
                       <div
@@ -804,7 +901,9 @@ export function SessionChainPanel({
                             Canonical replay is now Theater Overlay via ThreadItem "回放剧场" (PR E-1). */}
                         {session.scopedInvocation ? (
                           <span className="text-micro text-cafe-muted">{t.independent}</span>
-                        ) : session.status === 'sealed' ? (
+                        ) : capabilities.isLegacySystem ? (
+                          <span className="text-micro text-cafe-muted">{t.legacySystemSession}</span>
+                        ) : capabilities.restore ? (
                           <button
                             type="button"
                             className="text-micro px-2 py-0.5 rounded border border-[var(--_accent-20)] text-[var(--color-cafe-accent)] hover:bg-[var(--_accent-5)] disabled:opacity-50"
@@ -834,9 +933,9 @@ export function SessionChainPanel({
                           >
                             {restoringSessionId === session.id ? t.restoring : t.restoreCurrent}
                           </button>
-                        ) : (
+                        ) : session.status === 'sealing' ? (
                           <span className="text-micro text-cafe-muted">{t.sealingEllipsis}</span>
-                        )}
+                        ) : null}
                       </div>
                     )}
                   </div>

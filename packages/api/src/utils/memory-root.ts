@@ -21,6 +21,8 @@ export function resolveMemoryRepoPaths(
     repoRoot,
     knowledgeRoot,
     docsRoot,
-    markersDir: resolve(docsRoot, 'markers'),
+    markersDir: env.CAT_CAFE_ALPHA_COORDINATES
+      ? resolve(env.CAT_CAFE_DATA_DIR ?? resolve(repoRoot, '.cat-cafe'), 'markers')
+      : resolve(docsRoot, 'markers'),
   };
 }

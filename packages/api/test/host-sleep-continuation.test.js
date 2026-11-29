@@ -269,6 +269,7 @@ describe('F337 continueInterruptedCats(host_sleep)', () => {
     assert.equal(home.sent[0].idempotencyKey, 'sleep-continuation:inv-kimi');
     assert.equal(home.sent[0].source.connector, RESTART_CONTINUATION_CONNECTOR);
     assert.equal(home.sent[0].source.label, '睡眠接续');
+    assert.equal(home.sent[0].source.icon, 'moon');
   });
 
   // Review R1 (codex61-sol, PR #7038): the owner's later stop wins over an older automatic wake.

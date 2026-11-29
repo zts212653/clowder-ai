@@ -165,6 +165,8 @@ export function projectAgyNativeTurn(
       ...(readObservations.length ? { readObservations } : {}),
     },
   };
+  // A projection may reuse metadata. No current model telemetry must clear old context proof.
+  metadata.usage = undefined;
   if (turn.turnUsage) {
     const inputTokens = turn.turnUsage.inputTokens + turn.turnUsage.cacheReadTokens;
     metadata.usage = {

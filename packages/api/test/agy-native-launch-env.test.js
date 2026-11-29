@@ -15,6 +15,15 @@ test('isolated OAuth uses the native temporary directory for TMPDIR', () => {
   });
 });
 
+// F325 incident 2026-11-24: AGY's own model-API retry defaults to 9 attempts, each
+// re-sending the full request body. One retry still absorbs a transient blip.
+test('managed AGY caps its internal model-API retries at one, and accounts cannot raise it', () => {
+  assert.equal(isolatedOAuthEnv('/isolated/profile').AGY_CLI_MODEL_API_MAX_RETRIES, '1');
+  withEnv({ AGY_CLI_MODEL_API_MAX_RETRIES: '8' }, () => {
+    assert.equal(isolatedOAuthEnv('/isolated/profile').AGY_CLI_MODEL_API_MAX_RETRIES, '1');
+  });
+});
+
 const proxies = {
   HTTP_PROXY: 'http://proxy.example:8080',
   http_proxy: 'http://lowercase.example:8081',

@@ -4,17 +4,17 @@ related_features: [F017, F052, F063, F193, F264, F290, F322]
 topics: [message-selection, quote-selection, context-attachments, message-bundle, export, rich-message, cross-thread, lineage]
 doc_kind: spec
 created: 2026-08-11
-updated: 2026-11-14
+updated: 2026-11-28
 description: "让用户从一条 Thread 精确选择整条消息、普通/CLI 文字片段或单个 Rich Block，以同一份有来源的 Message Bundle 导出、留言转发，并安全衔接 Collective 发布。"
 description_source: human
 description_author: codex-sol
 description_updated_at: 2026-08-12T01:28:05Z
-tips_exempt: "Renewed 2026-11-14: PR #6664 adds passive deployment-revision response headers and request queue-wait telemetry for the existing deployment admission guard without introducing any new user-facing capability or action."
+tips_exempt: "Renewed 2026-11-22: daily doc guard records PR #7343 (fixing selected HTML widget PNG export to render the original loaded widget via the existing sandbox renderer at reading width, while keeping text export and forwarding on readable projections) alongside prior #6664; no new user entry or tip surface is added."
 ---
 
 # F294: Selective Message Bundles — 消息多选、选择性导出与跨 Thread 富文本转发
 
-> **Status**: in-progress / Phase A/B complete and operator Alpha UAT accepted; only Phase C remains, waiting for F290's Collective public-projection implementation | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1
+> **Status**: in-progress / Phase A/B complete and operator Alpha UAT accepted; only Phase C remains, waiting for F290's Collective public-projection implementation | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1 | **现状（11-27）**：PR #7502 修复转发给猫只剩标签的问题（回合中途追加、get_message / get_thread_context / get_pending_mentions、历史增量），已合入 main `9836e61c`，11-28 00:35 UTC 随 boot 111（`5b02b8a7`）加载并在正式环境核过；PDL 外壳的划选与多选转发入口由 #7506（`b7195cc1`）恢复，同随 boot 111 加载。**11-27 16:46 PST You 把正式实例退回无 PDL 的 `04099914`，两项修复目前在正式环境都未生效**，等前滚（复核 Task `private-source-id`）
 
 Architecture cell: `hub-action-surface` + `bubble-pipeline` + `transport`
 

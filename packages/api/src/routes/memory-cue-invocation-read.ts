@@ -105,7 +105,7 @@ export const memoryCueInvocationReadRoutes: FastifyPluginAsync<MemoryCueInvocati
         (entry) => entry.cueId === cueId && entry.consumerCatId === catId && entry.resolverFamily === 'matter',
       );
       if (!cue?.readDetails || !opts.matterMemoryService) return reply.status(404).send({ error: 'not_available' });
-      return opts.matterMemoryService.readReceipt(userId, catId as CatId, cue.readDetails, true);
+      return opts.matterMemoryService.readReceipt(userId, catId as CatId, cue.readDetails, true, { audience: 'owner' });
     },
   );
 };

@@ -5,6 +5,7 @@ import {
   projectMarkdownReadableText,
 } from '@cat-cafe/shared';
 import type { Link, LinkReference, PhrasingContent, Root, RootContent } from 'mdast';
+import { resolveChatThreadHref } from '@/utils/chat-thread-link';
 import { attachReferenceAffixes } from './chat-reference-affixes';
 
 const token =
@@ -26,9 +27,11 @@ function link(value: string, format: 'text' | 'code' | 'link', children?: Phrasi
     type: 'link',
     url: value,
     children: children ?? [{ type: 'text', value }],
-    data: {
-      hProperties: { 'data-chat-reference': value, 'data-chat-format': format, 'data-chat-source-text': value },
-    },
+    data: resolveChatThreadHref(value)
+      ? undefined
+      : {
+          hProperties: { 'data-chat-reference': value, 'data-chat-format': format, 'data-chat-source-text': value },
+        },
   };
 }
 function splitText(value: string, node: PhrasingContent, source: string | undefined): PhrasingContent[] {
@@ -61,7 +64,7 @@ function splitText(value: string, node: PhrasingContent, source: string | undefi
 
 type Node = Root | RootContent | PhrasingContent;
 function markReference(node: Link, source: string | undefined, original: Link | LinkReference = node) {
-  if (!candidate(node.url)) return;
+  if (resolveChatThreadHref(node.url) || !candidate(node.url)) return;
   const start = original.children[0]?.position?.start.offset,
     end = original.children.at(-1)?.position?.end.offset;
   node.data = {

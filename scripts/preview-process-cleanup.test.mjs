@@ -8,6 +8,8 @@ import { dirname, join } from 'node:path';
 import { test as nodeTest } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { cleanupOwnerResultPath } from './lib/preview-cleanup-result.mjs';
+import { isProcessRunning } from './lib/process-tree.mjs';
+import { hasRunningLaunchdJob } from './preview-process-launchers.mjs';
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), 'preview-process.mjs');
 const test =
@@ -222,6 +224,15 @@ test('lease expiry also waits for a reported wrapped launcher cleanup', async (t
     1,
     'the cooperating owner drains once despite pnpm signal forwarding',
   );
+  // The owner's last log precedes the runner's durable completion and exit.
+  // Let expiry finish independently before asking stop to reconcile its record.
+  const config = { launchdLabel: f.record.launchdLabel, plistPath: f.record.plistPath };
+  const expiredRunnerFinished = () =>
+    existsSync(f.record.completionPath) &&
+    isProcessRunning(f.record.pid) === false &&
+    !hasRunningLaunchdJob(config, f.record);
+  while (Date.now() < deadline && !expiredRunnerFinished()) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(expiredRunnerFinished(), 'expiry must publish completion and exit within the original deadline');
   const stopped = f.run('stop');
   assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
 });

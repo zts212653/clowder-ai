@@ -1,12 +1,14 @@
-import { DEFAULT_MESSAGE_SEARCH_SORT, type MessageSearchInput } from '@cat-cafe/shared';
+import { DEFAULT_MESSAGE_SEARCH_SORT, type MessageSearchInput, type MessageSearchResponse } from '@cat-cafe/shared';
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { logMemberSearchOutcome, observeMemberHttp, withMemberSearch } from '../domains/memory/index-yield-workload.js';
 import {
   MessageSearchAccessError,
   type MessageSearchPrincipal,
   type MessageSearchService,
 } from '../domains/memory/MessageSearchService.js';
 import { MessageSelectionError } from '../domains/memory/message-selected-quote.js';
+import { withVectorSearchRequestId } from '../domains/memory/vector-search-degrade-report.js';
 
 const dateOnly = z
   .string()
@@ -51,17 +53,64 @@ export function toMessageSearchInput(query: z.infer<typeof messageSearchQuerySch
   };
 }
 
+export type MessageSearchCaller =
+  | { role: 'member'; invocationId: string }
+  | { role: 'watcher' | 'user' | 'agent_key' | 'scoped_callback' | 'unknown' };
+
+const observedDegradeReasons = new Set([
+  'passage_vector_admission_budget_insufficient',
+  'passage_vector_budget_exhausted',
+  'passage_vector_search_error',
+  'passage_embedding_unavailable',
+  'raw_lexical_only',
+  'evidence_store_error',
+  'message_search_unavailable',
+  'message_search_timeout',
+  'message_search_error',
+]);
+
 export async function executeMessageSearch(
   service: MessageSearchService | undefined,
   input: MessageSearchInput,
   principal: MessageSearchPrincipal,
   reply: FastifyReply,
+  caller: MessageSearchCaller = { role: principal.viewer.type === 'user' ? 'user' : 'unknown' },
 ) {
-  if (!service) {
+  const run = async (): ReturnType<typeof executeMessageSearchOperation<MessageSearchResponse>> => {
+    if (service)
+      return withVectorSearchRequestId(reply.request?.id, () =>
+        executeMessageSearchOperation((execution) => service.search(input, principal, execution), reply),
+      );
     reply.status(503);
     return { error: 'Message search unavailable', degraded: true, degradeReason: 'message_search_unavailable' };
-  }
-  return executeMessageSearchOperation((execution) => service.search(input, principal, execution), reply);
+  };
+  const searchStartedAt = caller.role === 'member' ? Date.now() : undefined;
+  return withMemberSearch(caller.role === 'member', async (trialId) => {
+    const response = await observeMemberHttp(reply.request?.id, run, (value) => ({
+      failed:
+        'error' in value ||
+        Boolean(value.meta?.degraded) ||
+        (input.mode !== 'lexical' && value.meta?.effectiveMode === 'lexical'),
+      effectiveMode: 'meta' in value ? value.meta.effectiveMode : null,
+    }));
+    logMemberSearchOutcome(trialId, () => {
+      const meta = 'meta' in response ? response.meta : undefined;
+      const reason = meta?.degradeReason ?? ('degradeReason' in response ? response.degradeReason : undefined);
+      reply.log.info(
+        {
+          messageSearchOutcome: {
+            caller,
+            searchStartedAt,
+            requestedMode: input.mode ?? 'hybrid',
+            effectiveMode: meta?.effectiveMode ?? null,
+            degradeReason: reason ? (observedDegradeReasons.has(reason) ? reason : 'other') : null,
+          },
+        },
+        'Message search outcome',
+      );
+    });
+    return response;
+  });
 }
 
 /** The existing 15s cancellation owner also bounds explicit answer preparation. */

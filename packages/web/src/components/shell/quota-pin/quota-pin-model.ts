@@ -2,7 +2,7 @@ import { accountQuotaOwnerMatches, builtinAccountIdForClient, claudeQuotaWindows
 import type { CatData } from '@/hooks/useCatData';
 import {
   accountDisplayName,
-  accountIsSelected,
+  accountIsInUse,
   accountLoginReady,
   accountMembers,
   accountProvider,
@@ -398,7 +398,7 @@ export function buildQuotaRingModel(input: {
       family === 'kimi'
         ? kimiAccountActivity(account, input.cats)
         : {
-            inUse: accountIsSelected(account, input.cats, selection),
+            inUse: accountIsInUse(account, input.cats, selection),
             activeMemberCount: accountMembers(account, input.cats, selection).filter((m) => m.available).length,
           };
     return [
@@ -420,7 +420,12 @@ export function buildQuotaRingModel(input: {
   for (const family of QUOTA_FAMILY_ORDER) {
     const selection = selectionForFamily(family, input);
     const familyItems = rawEntries.filter((e) => e.family === family);
-    mixedByFamily.set(family, selection ? selection.state === 'mixed' : !familyItems.some((e) => e.inUse));
+    // No account in use, including a confirmed choice no active member runs on: the bar reads the
+    // accounts members actually run on, as for a mixed selection (F051: bars show actual use).
+    mixedByFamily.set(
+      family,
+      selection ? selection.state === 'mixed' || !familyItems.some((e) => e.inUse) : !familyItems.some((e) => e.inUse),
+    );
   }
 
   const allEntries: QuotaRingAccountView[] = rawEntries.map((entry) => ({

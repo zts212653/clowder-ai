@@ -13,6 +13,10 @@ export const TurnExecutionKeys = {
   settledThread: (userId: string, threadId: string) =>
     `turnexec:settled:thread:${encodeURIComponent(userId)}:${encodeURIComponent(threadId)}`,
   /** F337: non-watcher turns of one member in one thread, scored by startedAt (written at create). */
+  /** Hash per thread: catId → `${endedAt}:${invocationId}` of that member's last-ended work turn. */
+  memberLastEnded: (userId: string, threadId: string) =>
+    `turnexec:member-last-ended:${encodeURIComponent(userId)}:${encodeURIComponent(threadId)}`,
+  memberStartedPattern: 'turnexec:member-started:*',
   memberStarted: (userId: string, threadId: string, catId: string) =>
     `turnexec:member-started:${encodeURIComponent(userId)}:${encodeURIComponent(threadId)}:${encodeURIComponent(catId)}`,
   /**
@@ -22,3 +26,11 @@ export const TurnExecutionKeys = {
    */
   continuationOwed: 'turnexec:sleep-continuation-owed',
 } as const;
+
+/**
+ * A SCAN MATCH pattern for `keyPattern` under the client's keyPrefix. SCAN does not apply the prefix,
+ * and the prefix is literal text: glob characters in it (e.g. `source-query:[*]:`) must not match.
+ */
+export function prefixedScanPattern(keyPrefix: string, keyPattern: string): string {
+  return `${keyPrefix.replace(/[\\*?[\]]/g, '\\$&')}${keyPattern}`;
+}

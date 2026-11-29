@@ -4,6 +4,7 @@ import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports
 import { ordinaryTaskExpectation, type TaskMutationActor } from '../cats/services/stores/ports/OrdinaryTaskMutation.js';
 import type { IProposalStore } from '../cats/services/stores/ports/ProposalStore.js';
 import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
+import type { TaskMutationWriteFence } from '../cats/services/stores/ports/TaskStoreContract.js';
 import { isOrdinaryImplementTask } from '../cats/services/stores/ports/TaskStoreContract.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../cats/services/stores/ports/TurnExecutionStore.js';
@@ -13,18 +14,28 @@ import { ThreadKeys } from '../cats/services/stores/redis-keys/thread-keys.js';
 import type { TaskApprovedDelegateProvider } from './action-subject-delegate-contract.js';
 import { adoptOrdinaryTaskTenant } from './adopt-ordinary-task-tenant.js';
 import type { LegacyTaskExecutionResolver } from './LegacyTaskExecution.js';
-import { assertTaskHandoffSource, authorizeTaskHandoff, currentTaskDelegates } from './OrdinaryTaskHandoffAuthority.js';
 import {
+  assertTaskHandoffSource,
+  authorizeTaskHandoff,
+  currentTaskDelegates,
+  hasStoppedOrdinaryTaskExecution,
+} from './OrdinaryTaskHandoffAuthority.js';
+import {
+  handoffUsesOrdinaryTaskResult,
   OrdinaryTaskHandoffError,
   type OrdinaryTaskHandoffInput,
   type OrdinaryTaskHandoffRequest,
   type OrdinaryTaskHandoffResult,
+  type OrdinaryTaskReviewRefusal,
 } from './OrdinaryTaskHandoffContract.js';
 import { bindOrdinaryDeploymentWake } from './ordinary-task-deployment-wait.js';
+import { readTaskReviewRefusal } from './ordinary-task-review-refusal.js';
+import { bindTaskSuccessor, readTaskSuccessorAdmission } from './ordinary-task-successor-binding.js';
+import { isOrdinaryManagedCommandWake } from './task-handoff-source.js';
 
 export interface OrdinaryTaskHandoffDeps {
   tasks: ITaskStore;
-  messages: Pick<IMessageStore, 'getById'>;
+  messages: Pick<IMessageStore, 'getById' | 'getByIdempotencyKey'>;
   threads: Pick<IThreadStore, 'get'>;
   delegates?: TaskApprovedDelegateProvider;
   proposals?: Pick<IProposalStore, 'get'>;
@@ -116,6 +127,12 @@ export class OrdinaryTaskHandoffService {
   private async applyCurrent(sourceMessageId: string): Promise<OrdinaryTaskHandoffResult> {
     const source = await this.deps.messages.getById(sourceMessageId);
     if (source?.extra?.taskHandoffInvalid) throw new OrdinaryTaskHandoffError('task_handoff_source_invalid');
+    if (source && (source.extra?.taskReviewReturn || isOrdinaryManagedCommandWake(source))) {
+      const successor = await readTaskSuccessorAdmission(this, source);
+      return successor.kind === 'ready' || successor.kind === 'bound'
+        ? { kind: 'replayed', task: successor.task }
+        : successor;
+    }
     const request = source?.extra?.taskHandoff;
     if (!source || !request) return { kind: 'refused', reason: 'task_handoff_source_missing' };
     assertTaskHandoffSource(source, request);
@@ -143,7 +160,8 @@ export class OrdinaryTaskHandoffService {
     await this.assertCurrentSource(sourceMessageId, request);
     task = await this.adoptLegacyExecution(task);
     if (task.executionRef) {
-      if (!(await this.releaseStoppedExecution(task))) {
+      const sourceFence = await this.authorityFence(sourceMessageId, task, request);
+      if (!(await this.releaseStoppedExecution(task, sourceFence))) {
         if (request.stopPrevious)
           this.deps.tracker?.cancelExact(
             task.executionRef.threadId,
@@ -153,7 +171,7 @@ export class OrdinaryTaskHandoffService {
             'task_handoff',
           );
         if (request.stopPrevious) await this.deps.stopExecution?.(task.executionRef, request.issuer.userId);
-        if (request.stopPrevious && (await this.releaseStoppedExecution(task)))
+        if (request.stopPrevious && (await this.releaseStoppedExecution(task, sourceFence)))
           return this.applyCurrent(sourceMessageId);
         return { kind: 'waiting', task, executionRef: task.executionRef };
       }
@@ -182,10 +200,16 @@ export class OrdinaryTaskHandoffService {
     const previous = previousId ? await this.deps.messages.getById(previousId) : null;
     const predecessor = previous?.extra?.taskHandoff;
     const predecessorSnapshot = JSON.stringify(predecessor);
-    const proposals = [request.approvedAnchor, predecessor?.approvedAnchor].flatMap((anchor) => {
+    const anchors = [request.approvedAnchor, predecessor?.approvedAnchor].flatMap((anchor) => {
       const id = /^proposal:([^:]+):/.exec(anchor?.evidenceRef ?? '')?.[1];
-      return id ? [ProposalKeys.detail(id)] : [];
+      return id ? [{ id, returnsOrdinaryResult: anchor?.returnsOrdinaryResult }] : [];
     });
+    const legacyApprovalIds = new Set(
+      anchors.filter((anchor) => anchor.returnsOrdinaryResult).map((anchor) => anchor.id),
+    );
+    const proposalSources = await Promise.all(
+      [...legacyApprovalIds].map(async (id) => (await this.deps.proposals?.get(id))?.sourceMessageId),
+    );
     const approval =
       'approval' in request.issuer ? await this.deps.proposals?.get(request.issuer.approval.proposalId) : null;
     const wait = task.deploymentWait ? await this.deps.tasks.getWaitRegistration(task.id) : null;
@@ -203,7 +227,8 @@ export class OrdinaryTaskHandoffService {
       ThreadKeys.detail(request.targetThreadId),
       ...(task.sourceMessageId ? [MessageKeys.detail(task.sourceMessageId)] : []),
       ...(previousId ? [MessageKeys.detail(previousId)] : []),
-      ...proposals,
+      ...anchors.map((anchor) => ProposalKeys.detail(anchor.id)),
+      ...proposalSources.flatMap((id) => (id ? [MessageKeys.detail(id)] : [])),
     ];
     return {
       watchKeys,
@@ -216,7 +241,7 @@ export class OrdinaryTaskHandoffService {
     };
   }
 
-  private async assertCurrentSource(id: string, request: OrdinaryTaskHandoffRequest) {
+  async assertCurrentSource(id: string, request: OrdinaryTaskHandoffRequest): Promise<TaskItem> {
     const source = await this.deps.messages.getById(id);
     if (!source?.extra?.taskHandoff || JSON.stringify(source.extra.taskHandoff) !== JSON.stringify(request))
       throw new OrdinaryTaskHandoffError('task_handoff_source_changed');
@@ -226,6 +251,7 @@ export class OrdinaryTaskHandoffService {
       throw new OrdinaryTaskHandoffError('ordinary_task_unavailable');
     await authorizeTaskHandoff(this.deps, currentTask, request, source);
     await this.deps.dispatchAuthority?.assertCurrent(source, request);
+    return currentTask;
   }
 
   async adoptLegacyExecution(task: TaskItem): Promise<TaskItem> {
@@ -244,7 +270,7 @@ export class OrdinaryTaskHandoffService {
     return result.task;
   }
 
-  async releaseStoppedExecution(task: TaskItem): Promise<boolean> {
+  async releaseStoppedExecution(task: TaskItem, writeFence?: TaskMutationWriteFence): Promise<boolean> {
     const ref = task.executionRef;
     if (!ref) return true;
     let turn = await this.deps.turns.get(ref.invocationId);
@@ -267,27 +293,16 @@ export class OrdinaryTaskHandoffService {
         });
       turn = await this.deps.turns.get(ref.invocationId);
     }
-    if (
-      !turn ||
-      turn.userId !== task.userId ||
-      turn.threadId !== ref.threadId ||
-      turn.catId !== ref.catId ||
-      turn.parentInvocationId !== ref.parentInvocationId ||
-      turn.status === 'running' ||
-      !(
-        turn.providerTeardownAt !== undefined ||
-        (turn.providerLifecycleTracked &&
-          turn.providerStartedAt === undefined &&
-          turn.terminalReason === 'process_restart')
-      )
-    )
-      return false;
-    const result = await this.deps.tasks.mutateOrdinaryTask({
-      kind: 'release_execution',
-      taskId: task.id,
-      expected: ordinaryTaskExpectation(task),
-      execution: ref,
-    });
+    if (!hasStoppedOrdinaryTaskExecution(task.userId, ref, turn)) return false;
+    const result = await this.deps.tasks.mutateOrdinaryTask(
+      {
+        kind: 'release_execution',
+        taskId: task.id,
+        expected: ordinaryTaskExpectation(task),
+        execution: ref,
+      },
+      writeFence,
+    );
     return result.kind === 'updated' || result.kind === 'replayed';
   }
 
@@ -295,10 +310,21 @@ export class OrdinaryTaskHandoffService {
     sourceMessageId: string,
     actor: TaskMutationActor,
     parentInvocationId: string,
+    onReviewRefusal?: (refusal: OrdinaryTaskReviewRefusal) => void,
   ): Promise<string | undefined> {
     const source = await this.deps.messages.getById(sourceMessageId);
     if (source?.extra?.taskHandoffInvalid) throw new OrdinaryTaskHandoffError('task_handoff_source_invalid');
+    if (source && (source.extra?.taskReviewReturn || isOrdinaryManagedCommandWake(source)))
+      return bindTaskSuccessor(this, source, actor, parentInvocationId);
     const request = source?.extra?.taskHandoff;
+    if (
+      onReviewRefusal &&
+      source?.extra?.taskReviewRefusal?.reason === 'task_review_accepted_source_mismatch' &&
+      source.mentions[0] === actor.catId
+    ) {
+      const refusal = await readTaskReviewRefusal(this, source, actor);
+      if (refusal) onReviewRefusal(refusal);
+    }
     if (!request) return source ? bindOrdinaryDeploymentWake(this.deps, source, actor, parentInvocationId) : undefined;
     if (
       actor.userId !== request.issuer.userId ||
@@ -307,7 +333,7 @@ export class OrdinaryTaskHandoffService {
     )
       throw new OrdinaryTaskHandoffError('task_execution_target_mismatch');
     const applied = await this.apply(sourceMessageId);
-    if (applied.kind === 'waiting' || applied.kind === 'refused')
+    if (applied.kind === 'waiting' || applied.kind === 'refused' || applied.kind === 'notification')
       throw new OrdinaryTaskHandoffError(applied.kind === 'waiting' ? 'task_execution_still_running' : applied.reason);
     const task = applied.task;
     const result = await this.deps.tasks.mutateOrdinaryTask(
@@ -315,6 +341,7 @@ export class OrdinaryTaskHandoffService {
         kind: 'bind_execution',
         taskId: task.id,
         expected: ordinaryTaskExpectation(task),
+        ...(handoffUsesOrdinaryTaskResult(request) ? { trackSuccessors: true } : {}),
         execution: {
           invocationId: actor.invocationId,
           parentInvocationId,

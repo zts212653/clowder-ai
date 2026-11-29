@@ -228,8 +228,10 @@ export interface UnifiedAttentionItemV1 {
   /** One Service-authorized, still-operable named-Human responsibility request. */
   collectiveProjectAttention?: CollectiveProjectAttentionItem;
   collectiveAccountabilityRequest?: CollectiveAccountabilityAttentionItem;
-  /** Present only after the canonical live F225/F231 source message passes its closed producer validator. */
+  /** Present only after the canonical live original passes its producer's validator. */
   originalApprovalCard?: UnifiedAttentionOriginalApprovalCard;
+  /** This row's required original could not be verified. Approval membership was still read. */
+  originalApprovalCardUnverified?: true;
   linkedNeedsMe: { ownerRead: UnifiedAttentionWork; receipt: UnifiedAttentionReceipt }[];
   /** Server-issued exact-version coordinate for the owner-private presentation preference writer. */
   preferenceCoordinate?: UnifiedAttentionPreferenceCoordinate;

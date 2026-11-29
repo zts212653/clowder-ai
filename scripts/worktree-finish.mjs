@@ -8,6 +8,7 @@ import { directReleaseReceipt, removeFinishedWorktree } from './lib/worktree-dir
 import { quiesceFsmonitor } from './lib/worktree-fsmonitor.mjs';
 import { closeAdmissions } from './lib/worktree-fsmonitor-lifetime.mjs';
 import { requireVisibleWorktreeIndex } from './lib/worktree-light.mjs';
+import { ownerCancellationFields, requireOwnerCancellation } from './lib/worktree-owner-cancellation.mjs';
 import { parsePrSource, prBaseTrackingRef, readPrTruth } from './lib/worktree-pr.mjs';
 import { quarantineRoot, readQuarantineRecords } from './lib/worktree-quarantine.mjs';
 import { isProtected, LIFECYCLE_POLICIES, parseWorktreePorcelain } from './lib/worktree-reaper-core.mjs';
@@ -127,8 +128,11 @@ function requireCleanTarget(path) {
 }
 
 function requireMergedContent(entry, opts) {
+  if (requireOwnerCancellation(entry, opts)) return;
   if (opts.prTruth) {
     if (!opts.prTruth.commits.includes(entry.head)) fail('PR does not contain the exact checkout HEAD');
+    if (prBaseTrackingRef(opts.repo, opts.prTruth) !== opts.prBaseTrackingRef)
+      fail('PR repository remote changed before finishing');
     if (isAncestor(opts.repo, opts.mergedAt, opts.prBaseTrackingRef) !== true)
       fail(`PR merge commit must be in ${opts.prBaseTrackingRef} history; fetch the actual PR base before finishing`);
     return;
@@ -140,7 +144,9 @@ function requireMergedContent(entry, opts) {
   if (opts.mergedAt && isAncestor(opts.repo, opts.mergedAt, 'origin/main') !== true)
     fail('merged-at must be a commit in origin/main history');
   if (isContainedIn(opts.repo, entry.head, opts.mergedAt ?? 'origin/main') !== true)
-    fail('not-merged or ancestry unknown; fetch origin/main or retain');
+    fail(
+      'not-merged or ancestry unknown; fetch origin/main or retain; stopped unused versions use the authenticated cat_cafe_retire_worktree owner entry',
+    );
 }
 
 function releaseProbe(entry, opts) {
@@ -281,6 +287,7 @@ function releaseOwnedWorktree(initial, opts) {
       finishSourceRef: opts.sourceRef,
       mergedAt: opts.mergedAt,
       mergedPr: opts.mergedPr,
+      ...ownerCancellationFields(opts.cancelAdmission),
     },
     validate: () => {
       const final = ownedWorktreeFacts(opts);

@@ -2,8 +2,10 @@ import type { ProfileUpdateProposal } from '@cat-cafe/shared';
 import { relationshipKeyFromPrimerRelativePath } from '@cat-cafe/shared/profile-contract';
 import type { FastifyReply } from 'fastify';
 import type { ApprovalIngress } from '../domains/approval-hub/ApprovalIngress.js';
+import { WATCHER_PRIMER_CARD_CONTENT } from '../domains/approval-hub/watcher-profile-card-redaction.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IProfileUpdateProposalStore } from '../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
+import { beforeWatcherShadowEffect } from '../domains/concierge/watcher/shadow/watcher-shadow-effect.js';
 import { buildProfileUpdateCardBlock, summarizeProfileProposalDiff } from './profile-update-card-block.js';
 import {
   isEligibleProfileOrigin,
@@ -65,9 +67,11 @@ export async function visibleDedupResponse(
       messageId: cardMessageId,
       diff: summarizeProfileProposalDiff(proposal),
       deduped: true,
+      ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
     };
   }
   if (proposal) {
+    if (proposal.publication?.state === 'staged') await beforeWatcherShadowEffect();
     const envelope = await publishProfileUpdateApproval(ingress, proposalStore, proposal);
     return {
       proposalId: proposal.proposalId,
@@ -75,6 +79,7 @@ export async function visibleDedupResponse(
       messageId: envelope.approvalCardRef.messageId,
       diff: summarizeProfileProposalDiff(proposal),
       deduped: true,
+      ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
     };
   }
   reply.status(503);
@@ -115,6 +120,8 @@ export function publishProfileUpdateApproval(
     cardContent = '提议更新开场简介';
   } else if (proposal.targetLayer === 'corpus') {
     cardContent = '提议更新共享事实档案（corpus）';
+  } else if (proposal.sourceRole === 'watcher') {
+    cardContent = WATCHER_PRIMER_CARD_CONTENT;
   } else {
     const relationshipKey = relationshipKeyFromPrimerRelativePath(proposal.targetPath);
     cardContent = `提议更新 ${relationshipKey} persona 的关系档案（primer）`;
@@ -128,6 +135,7 @@ export function publishProfileUpdateApproval(
       originRef: { kind: 'message', threadId: proposal.signalProvenance.sourceThreadId, messageId: sourceMessageId },
       cardThreadId: proposal.sourceThreadId,
       cardContent,
+      ...(proposal.sourceRole === 'watcher' ? { anonymousWatcher: true } : {}),
       cardBlock: buildProfileUpdateCardBlock(proposal),
       createdAt: proposal.createdAt,
     },

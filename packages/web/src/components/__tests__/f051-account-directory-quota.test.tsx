@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CatData } from '@/hooks/useCatData';
-import { CliAccountQuotaControl } from '../accounts/CliAccountQuotaControl';
+import { CliAccountQuotaControl, resetCliQuotaAutoAttemptsForTest } from '../accounts/CliAccountQuotaControl';
 import { AccountRequestError } from '../codex-accounts/account-request';
 import { HubAccountsTab } from '../HubAccountsTab';
 import type { AccountSelection, ProfileItem } from '../hub-accounts.types';
@@ -19,6 +19,7 @@ const mockState = vi.hoisted(() => ({
   pinPref: { pinned: true, selectedAccountRefs: null as string[] | null },
   calls: [] as Array<{ url: string; method: string; body?: unknown }>,
   postQuotaHandler: null as null | ((url: string) => Promise<Response>),
+  getAccountsHandler: null as null | (() => Promise<Response>),
 }));
 
 function selectionResponseForUrl(url: string): Response | null {
@@ -60,6 +61,9 @@ async function handleMockApiFetch(path: string, init?: RequestInit): Promise<Res
       exceptions: [],
     });
   }
+  if (method === 'GET' && url === '/api/accounts' && mockState.getAccountsHandler) {
+    return mockState.getAccountsHandler();
+  }
   return Response.json({ projectPath: '/fixture', providers: mockState.accounts });
 }
 
@@ -99,8 +103,10 @@ describe('F051 /settings?s=accounts AGY & Kimi directory parity and ownership bo
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.spyOn(Date, 'now').mockReturnValue(FIXED_NOW);
+    resetCliQuotaAutoAttemptsForTest();
     mockState.calls = [];
     mockState.postQuotaHandler = null;
+    mockState.getAccountsHandler = null;
     mockState.pinPref = { pinned: true, selectedAccountRefs: null };
     mockState.cats = [
       {
@@ -490,17 +496,17 @@ describe('F051 /settings?s=accounts AGY & Kimi directory parity and ownership bo
 
     const row = (id: string) => requireEl<HTMLElement>(host, `[data-account-id="${id}"]`);
 
-    // 1. Ready gemini with no reading yet: zero fake 0% meter, shows Check quota button
+    // 1. Ready gemini with no reading yet: auto-probes once, renders zero fake 0% meters, shows specific empty-usage error + Retry button
     expect(row('gemini').querySelectorAll('[role="meter"]')).toHaveLength(0);
     expect(row('gemini').textContent).toContain('已登录');
-    expect(row('gemini').textContent).toContain('尚无可确认的读数');
-    const checkGeminiBtn = requireButtonByText(row('gemini'), '查额度');
+    expect(row('gemini').textContent).toContain('AGY /usage 未返回可解析的 5 小时或每周额度窗口');
+    const retryGeminiBtn = requireButtonByText(row('gemini'), '重试');
 
-    // Simulate 409 credential rotation on manual query
+    // Simulate 409 credential rotation on manual retry
     mockState.postQuotaHandler = async () => {
       throw new AccountRequestError('agy_quota_credential_changed', 409);
     };
-    await act(async () => checkGeminiBtn.click());
+    await act(async () => retryGeminiBtn.click());
     expect(row('gemini').textContent).toContain('此号的登录已变化，请刷新账号列表后重试');
 
     // Switch-back button on builtin gemini hits /api/accounts/gemini/agy/binding/preview (NOT /codex/binding/preview)
@@ -509,17 +515,20 @@ describe('F051 /settings?s=accounts AGY & Kimi directory parity and ownership bo
     expect(mockState.calls.some((c) => c.url === '/api/accounts/gemini/agy/binding/preview')).toBe(true);
     expect(mockState.calls.some((c) => c.url.includes('/codex/binding/preview'))).toBe(false);
 
-    // 2. Managed AGY profile in active use: renders Google · AGY + 登录文件已就绪 + 2 separated pool meters
-    expect(row('agy-backup').textContent).toContain('Google · AGY');
+    // 2. Managed AGY profile in active use: groups under Gemini + AGY 文件账号 + 登录文件已就绪 + 2 separated pool meters
+    expect(row('agy-backup').textContent).toContain('Gemini');
+    expect(row('agy-backup').textContent).not.toContain('Google · AGY');
+    expect(row('agy-backup').textContent).toContain('AGY 文件账号');
     expect(row('agy-backup').textContent).toContain('登录文件已就绪');
     expect(
       [...row('agy-backup').querySelectorAll('[role="meter"]')].map((m) => m.getAttribute('aria-valuenow')),
     ).toEqual(['64', '72']);
 
-    // 3. Conflict/unreadable AGY row: zero meters, no query button
+    // 3. Conflict/unreadable AGY row: zero meters, no query button, explains why quota cannot be read
     expect(row('agy-conflict').querySelectorAll('[role="meter"]')).toHaveLength(0);
     expect(row('agy-conflict').textContent).toContain('读不到');
     expect(row('agy-conflict').textContent).toContain('这个号查不了额度');
+    expect(row('agy-conflict').textContent).toContain('登录文件无法读取或已失效');
 
     // 4. Kimi with mismatched owner: zero leaked meters, no "换成这个" button, handles owner_unknown error honestly
     expect(row('kimi-code-native').querySelectorAll('[role="meter"]')).toHaveLength(0);
@@ -873,5 +882,619 @@ describe('F051 /settings?s=accounts AGY & Kimi directory parity and ownership bo
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('F320: groups builtin Gemini OAuth and managed AGY file accounts under Gemini, auto-fetches missing AGY quota without manual click, and displays specific failure reasons', async () => {
+    mockState.agySelection = {
+      state: 'consensus',
+      accountRef: 'gemini',
+      members: [
+        {
+          id: 'gemini-carbon',
+          name: '碳碳',
+          avatar: '/avatars/gemini.png',
+          accountRef: 'gemini',
+          available: true,
+          bindingMode: 'follow',
+        },
+        {
+          id: 'gemini-neon',
+          name: '奶盖',
+          avatar: '/avatars/gemini.png',
+          accountRef: 'gemini',
+          available: true,
+          bindingMode: 'follow',
+        },
+      ],
+    };
+
+    const agySecondAutoOk: ProfileItem = {
+      id: 'agy-auto-ok',
+      name: 'as01086314931',
+      displayName: 'as01086314931',
+      authType: 'oauth',
+      kind: 'oauth',
+      builtin: false,
+      clientId: 'google',
+      mode: 'subscription',
+      hasApiKey: false,
+      createdAt: '',
+      updatedAt: '',
+      agy: { storage: 'cli_file', credentialHome: '/fixture/agy-auto-ok' },
+      agyLoginStatus: 'ready',
+      agyQuotaReady: true,
+    };
+
+    const agyThirdAutoFail: ProfileItem = {
+      id: 'agy-auto-fail',
+      name: '失效备用号',
+      displayName: '失效备用号',
+      authType: 'oauth',
+      kind: 'oauth',
+      builtin: false,
+      clientId: 'google',
+      mode: 'subscription',
+      hasApiKey: false,
+      createdAt: '',
+      updatedAt: '',
+      agy: { storage: 'cli_file', credentialHome: '/fixture/agy-auto-fail' },
+      agyLoginStatus: 'ready',
+      agyQuotaReady: true,
+    };
+
+    mockState.accounts = [
+      {
+        id: 'gemini',
+        name: 'Gemini (OAuth)',
+        displayName: 'Gemini (OAuth)',
+        authType: 'oauth',
+        kind: 'builtin',
+        builtin: true,
+        clientId: 'google',
+        mode: 'subscription',
+        hasApiKey: false,
+        createdAt: '',
+        updatedAt: '',
+        agyQuotaReady: true,
+        agyQuota: {
+          owner: { accountRef: 'gemini', credentialVersion: 'cv-gemini-live' },
+          observedAt: FIXED_NOW - 30_000,
+          items: [
+            { label: 'Gemini · 每周使用限额', usedPercent: 71, percentKind: 'remaining', poolId: 'agy-gemini' },
+            { label: 'Gemini · 5小时使用限额', usedPercent: 97, percentKind: 'remaining', poolId: 'agy-gemini' },
+          ],
+        },
+      },
+      {
+        id: 'kimi-code-native',
+        name: 'Kimi Code Native',
+        displayName: 'Kimi Code Native',
+        authType: 'oauth',
+        kind: 'builtin',
+        builtin: true,
+        clientId: 'kimi',
+        mode: 'subscription',
+        hasApiKey: false,
+        createdAt: '',
+        updatedAt: '',
+        kimiLoginReady: true,
+        kimiQuota: {
+          owner: { accountRef: 'kimi-code-native', credentialVersion: 'cv-kimi-live' },
+          observedAt: FIXED_NOW - 30_000,
+          items: [{ label: '每周使用限额', usedPercent: 35, percentKind: 'used', poolId: 'kimi-weekly' }],
+        },
+      },
+      agySecondAutoOk,
+      agyThirdAutoFail,
+      {
+        id: 'google-cloud-vertex',
+        name: 'Google Cloud',
+        displayName: 'Google Cloud',
+        authType: 'oauth',
+        kind: 'oauth',
+        builtin: false,
+        clientId: 'google',
+        mode: 'subscription',
+        hasApiKey: false,
+        createdAt: '',
+        updatedAt: '',
+        googleCloud: { credential: 'local_adc', projectId: 'proj-vertex' },
+      },
+    ];
+
+    const autoPostedUrls: string[] = [];
+    mockState.postQuotaHandler = async (url) => {
+      autoPostedUrls.push(url);
+      if (url === '/api/accounts/agy-auto-ok/agy/quota') {
+        const agyQuota = {
+          owner: { accountRef: 'agy-auto-ok', credentialVersion: 'cv-auto-ok' },
+          observedAt: FIXED_NOW,
+          items: [
+            {
+              label: 'Gemini · 每周使用限额',
+              usedPercent: 100,
+              percentKind: 'remaining' as const,
+              poolId: 'agy-gemini',
+              resetsAt: new Date(FIXED_NOW + 7 * 86_400_000).toISOString(),
+            },
+            {
+              label: 'Gemini · 5小时使用限额',
+              usedPercent: 99,
+              percentKind: 'remaining' as const,
+              poolId: 'agy-gemini',
+              resetsAt: new Date(FIXED_NOW + 5 * 3_600_000).toISOString(),
+            },
+          ],
+        };
+        mockState.accounts = mockState.accounts.map((acc) => (acc.id === 'agy-auto-ok' ? { ...acc, agyQuota } : acc));
+        return Response.json({ accountRef: 'agy-auto-ok', agyQuota });
+      }
+      if (url === '/api/accounts/agy-auto-fail/agy/quota') {
+        throw new AccountRequestError('agy_quota_auth_required', 503);
+      }
+      throw new Error(`Unexpected quota POST: ${url}`);
+    };
+
+    await act(async () => root.render(<HubAccountsTab />));
+
+    // 1. Grouping order: Gemini OAuth + both AGY file accounts sit together before Kimi, while Google Cloud stays separate
+    const orderedIds = [...host.querySelectorAll('tr[data-account-id]')].map((tr) =>
+      tr.getAttribute('data-account-id'),
+    );
+    expect(orderedIds.slice(0, 3)).toEqual(['gemini', 'agy-auto-ok', 'agy-auto-fail']);
+    expect(orderedIds.indexOf('kimi-code-native')).toBeGreaterThan(2);
+    expect(orderedIds.indexOf('google-cloud-vertex')).toBeGreaterThan(2);
+
+    const providerCell = (id: string) =>
+      requireEl<HTMLElement>(host, `[data-account-id="${id}"] td.account-provider`).textContent?.trim() ?? '';
+    expect(providerCell('gemini')).toBe('Gemini');
+    expect(providerCell('agy-auto-ok')).toBe('');
+    expect(providerCell('agy-auto-fail')).toBe('');
+    expect(providerCell('google-cloud-vertex')).toContain('Google Cloud');
+
+    // 2. Auto-fetch ran ONCE for each ready AGY account without a reading, and ZERO times for gemini (already has reading)
+    expect(autoPostedUrls.sort()).toEqual([
+      '/api/accounts/agy-auto-fail/agy/quota',
+      '/api/accounts/agy-auto-ok/agy/quota',
+    ]);
+
+    // 3. agy-auto-ok renders its 5-hour and weekly meters automatically without manual click
+    const okRow = requireEl<HTMLElement>(host, '[data-account-id="agy-auto-ok"]');
+    expect(okRow.textContent).toContain('Gemini · 本周');
+    expect(okRow.textContent).toContain('Gemini · 5 小时');
+    expect([...okRow.querySelectorAll('[role="meter"]')].map((m) => m.getAttribute('aria-valuenow'))).toEqual([
+      '100',
+      '99',
+    ]);
+
+    // 4. agy-auto-fail shows the SPECIFIC reason (NOT bare "尚无可确认的读数") plus a retry button
+    const failRow = requireEl<HTMLElement>(host, '[data-account-id="agy-auto-fail"]');
+    expect(failRow.querySelectorAll('[role="meter"]')).toHaveLength(0);
+    expect(failRow.textContent).not.toContain('尚无可确认的读数');
+    expect(failRow.textContent).toContain('重新登录授权');
+    expect(requireButtonByText(failRow, '重试')).toBeTruthy();
+  });
+
+  it('P1-1 review regression: keeps specific failure reason across search unmount/remount without looping, and re-probes after unready->ready recovery or credential rotation', async () => {
+    const failingAccount: ProfileItem = {
+      id: 'agy-recover',
+      name: '恢复测试号',
+      displayName: '恢复测试号',
+      authType: 'oauth',
+      kind: 'oauth',
+      builtin: false,
+      clientId: 'google',
+      mode: 'subscription',
+      hasApiKey: false,
+      createdAt: '',
+      updatedAt: '',
+      agy: { storage: 'cli_file', credentialHome: '/fixture/agy-recover' },
+      agyLoginStatus: 'ready',
+      agyQuotaReady: true,
+      agyQuotaCredentialVersion: 'cv-before-repair',
+    };
+    mockState.accounts = [failingAccount];
+
+    let postCount = 0;
+    let shouldSucceed = false;
+    mockState.postQuotaHandler = async (url) => {
+      expect(url).toBe('/api/accounts/agy-recover/agy/quota');
+      postCount += 1;
+      if (!shouldSucceed) {
+        throw new AccountRequestError('agy_quota_auth_required', 503);
+      }
+      const agyQuota = {
+        owner: { accountRef: 'agy-recover', credentialVersion: 'cv-after-repair' },
+        observedAt: FIXED_NOW,
+        items: [
+          { label: 'Gemini · 每周使用限额', usedPercent: 75, percentKind: 'remaining' as const, poolId: 'agy-gemini' },
+        ],
+      };
+      mockState.accounts = mockState.accounts.map((acc) => (acc.id === 'agy-recover' ? { ...acc, agyQuota } : acc));
+      return Response.json({ accountRef: 'agy-recover', agyQuota });
+    };
+
+    await act(async () => root.render(<HubAccountsTab />));
+    expect(postCount).toBe(1);
+    expect(requireEl(host, '[data-account-id="agy-recover"]').textContent).toContain('重新登录授权');
+
+    // 1. Search hides the row (unmounts CliAccountQuotaControl) and clearing search remounts it:
+    //    must NOT loop POST, and must KEEP showing the specific failure reason (NOT bare "尚无可确认的读数").
+    const searchInput = requireEl<HTMLInputElement>(host, 'input[type="search"]');
+    const setInputValue = (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(searchInput, value);
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    await act(async () => setInputValue('不存在的账号名'));
+    expect(host.querySelector('[data-account-id="agy-recover"]')).toBeNull();
+    await act(async () => setInputValue(''));
+    const remountedRow = requireEl<HTMLElement>(host, '[data-account-id="agy-recover"]');
+    expect(postCount).toBe(1);
+    expect(remountedRow.textContent).toContain('重新登录授权');
+    expect(remountedRow.textContent).not.toContain('尚无可确认的读数');
+    expect(requireButtonByText(remountedRow, '重试')).toBeTruthy();
+
+    // 2. Account transitions through an unready state (agyQuotaReady: false) and then recovers to ready:
+    //    must clear stale failed state and automatically probe again.
+    mockState.accounts = [
+      { ...failingAccount, agyLoginStatus: 'unreadable', agyQuotaReady: false, agyQuotaReason: 'login_unreadable' },
+    ];
+    await act(async () => {
+      window.dispatchEvent(new Event('accounts-changed'));
+    });
+    expect(requireEl(host, '[data-account-id="agy-recover"]').textContent).toContain('登录文件无法读取或已失效');
+
+    shouldSucceed = true;
+    mockState.accounts = [{ ...failingAccount, agyLoginStatus: 'ready', agyQuotaReady: true }];
+    await act(async () => {
+      window.dispatchEvent(new Event('accounts-changed'));
+    });
+    expect(postCount).toBe(2);
+    expect(requireEl(host, '[data-account-id="agy-recover"] [role="meter"]').getAttribute('aria-valuenow')).toBe('75');
+
+    // 3. Direct re-login without passing through unready (credentialVersion rotates cv-a -> cv-b):
+    //    failed auto-probe on cv-a must NOT block auto-probe on cv-b.
+    shouldSucceed = false;
+    mockState.accounts = [
+      {
+        ...failingAccount,
+        id: 'agy-rotate',
+        displayName: '直接重登号',
+        agyQuotaCredentialVersion: 'cv-a',
+        agyQuota: undefined,
+      },
+    ];
+    postCount = 0;
+    mockState.postQuotaHandler = async () => {
+      postCount += 1;
+      if (!shouldSucceed) throw new AccountRequestError('agy_quota_timeout', 503);
+      const agyQuota = {
+        owner: { accountRef: 'agy-rotate', credentialVersion: 'cv-b' },
+        observedAt: FIXED_NOW,
+        items: [
+          { label: 'Gemini · 每周使用限额', usedPercent: 88, percentKind: 'remaining' as const, poolId: 'agy-gemini' },
+        ],
+      };
+      mockState.accounts = mockState.accounts.map((acc) => (acc.id === 'agy-rotate' ? { ...acc, agyQuota } : acc));
+      return Response.json({ accountRef: 'agy-rotate', agyQuota });
+    };
+    await act(async () => {
+      window.dispatchEvent(new Event('accounts-changed'));
+    });
+    expect(postCount).toBe(1);
+    expect(requireEl(host, '[data-account-id="agy-rotate"]').textContent).toContain('超时');
+
+    shouldSucceed = true;
+    mockState.accounts = [
+      {
+        ...failingAccount,
+        id: 'agy-rotate',
+        displayName: '直接重登号',
+        agyQuotaCredentialVersion: 'cv-b',
+        agyQuota: undefined,
+      },
+    ];
+    await act(async () => {
+      window.dispatchEvent(new Event('accounts-changed'));
+    });
+    expect(postCount).toBe(2);
+    expect(requireEl(host, '[data-account-id="agy-rotate"] [role="meter"]').getAttribute('aria-valuenow')).toBe('88');
+  });
+
+  it('P1-1 review supplement: explicit AgyAccountModal refresh re-probes ready->ready accounts without GET retry loops', async () => {
+    const dialogProto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal?: () => void };
+    const originalShowModal = dialogProto.showModal;
+    dialogProto.showModal = function showModal() {
+      this.setAttribute('open', '');
+    };
+    try {
+      const account: ProfileItem = {
+        id: 'agy-modal-refresh',
+        name: '终端重登号',
+        displayName: '终端重登号',
+        authType: 'oauth',
+        kind: 'oauth',
+        builtin: false,
+        clientId: 'google',
+        mode: 'subscription',
+        hasApiKey: false,
+        createdAt: '',
+        updatedAt: '',
+        agy: { storage: 'cli_file', credentialHome: '/fixture/agy-modal-refresh' },
+        agyLoginStatus: 'ready',
+        agyQuotaReady: true,
+        agyLoginCommand: 'agy login --fixture',
+      };
+      mockState.accounts = [account];
+
+      let postCount = 0;
+      let outcome: 'auth_required' | 'timeout' | 'ok' = 'auth_required';
+      mockState.postQuotaHandler = async (url) => {
+        expect(url).toBe('/api/accounts/agy-modal-refresh/agy/quota');
+        postCount += 1;
+        if (outcome === 'auth_required') throw new AccountRequestError('agy_quota_auth_required', 503);
+        if (outcome === 'timeout') throw new AccountRequestError('agy_quota_timeout', 504);
+        const agyQuota = {
+          owner: { accountRef: 'agy-modal-refresh', credentialVersion: 'cv-same-ready' },
+          observedAt: FIXED_NOW,
+          items: [
+            {
+              label: 'Gemini · 每周使用限额',
+              usedPercent: 84,
+              percentKind: 'remaining' as const,
+              poolId: 'agy-gemini',
+            },
+          ],
+        };
+        mockState.accounts = mockState.accounts.map((acc) =>
+          acc.id === 'agy-modal-refresh' ? { ...acc, agyQuota } : acc,
+        );
+        return Response.json({ accountRef: 'agy-modal-refresh', agyQuota });
+      };
+
+      await act(async () => root.render(<HubAccountsTab />));
+      expect(postCount).toBe(1);
+      expect(requireEl(host, '[data-account-id="agy-modal-refresh"]').textContent).toContain('重新登录授权');
+
+      // Ordinary directory refresh (like safeReload) must NOT trigger a retry loop.
+      await act(async () => {
+        window.dispatchEvent(new Event('accounts-changed'));
+      });
+      expect(postCount).toBe(1);
+
+      // Open AgyAccountModal from row actions ("编辑")
+      const row = requireEl<HTMLElement>(host, '[data-account-id="agy-modal-refresh"]');
+      const editBtn = requireButtonByText(row, '编辑');
+      await act(async () => editBtn.click());
+      const dialog = document.body.querySelector('dialog[aria-label="AGY · Google OAuth"]');
+      expect(dialog).toBeTruthy();
+
+      // First modal refresh while still failing (timeout) -> triggers exactly 1 re-probe, keeps new reason,
+      // does NOT loop on subsequent ordinary GET, and preserves failure reason across search hide/clear.
+      outcome = 'timeout';
+      const refreshBtn = requireButtonByText(dialog as HTMLElement, '刷新登录状态');
+      await act(async () => refreshBtn.click());
+      expect(postCount).toBe(2);
+      expect(requireEl(host, '[data-account-id="agy-modal-refresh"]').textContent).toContain('超时');
+
+      await act(async () => {
+        window.dispatchEvent(new Event('accounts-changed'));
+      });
+      expect(postCount).toBe(2);
+
+      const searchInput = requireEl<HTMLInputElement>(host, 'input[type="search"]');
+      const setInputValue = (value: string) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(searchInput, value);
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      await act(async () => setInputValue('没有这个账号'));
+      expect(host.querySelector('[data-account-id="agy-modal-refresh"]')).toBeNull();
+      await act(async () => setInputValue(''));
+      expect(postCount).toBe(2);
+      expect(requireEl(host, '[data-account-id="agy-modal-refresh"]').textContent).toContain('超时');
+
+      // Now terminal re-login completes (account stays ready->ready with no prior reading or credentialVersion diff)
+      // and user clicks "刷新登录状态" -> auto re-probes once and displays real quota meter.
+      outcome = 'ok';
+      await act(async () => refreshBtn.click());
+      expect(postCount).toBe(3);
+      expect(
+        requireEl(host, '[data-account-id="agy-modal-refresh"] [role="meter"]').getAttribute('aria-valuenow'),
+      ).toBe('84');
+    } finally {
+      dialogProto.showModal = originalShowModal;
+    }
+  });
+
+  it('P1-1 concurrency regression: in-flight auto-probe settling after search unmount still updates remounted row', async () => {
+    const account: ProfileItem = {
+      id: 'agy-inflight',
+      name: '进行中筛选号',
+      displayName: '进行中筛选号',
+      authType: 'oauth',
+      kind: 'oauth',
+      builtin: false,
+      clientId: 'google',
+      mode: 'subscription',
+      hasApiKey: false,
+      createdAt: '',
+      updatedAt: '',
+      agy: { storage: 'cli_file', credentialHome: '/fixture/agy-inflight' },
+      agyLoginStatus: 'ready',
+      agyQuotaReady: true,
+    };
+    mockState.accounts = [account];
+
+    let postCount = 0;
+    let resolvePost!: (res: Response) => void;
+    mockState.postQuotaHandler = () => {
+      postCount += 1;
+      return new Promise<Response>((resolve) => {
+        resolvePost = resolve;
+      });
+    };
+
+    await act(async () => root.render(<HubAccountsTab />));
+    expect(postCount).toBe(1);
+    expect(requireEl(host, '[data-account-id="agy-inflight"]').textContent).toContain('正在读取额度');
+
+    // Filter row out and back in while first POST is still in-flight: must NOT fire duplicate POST
+    // and must keep showing reading status rather than "尚无可确认的读数".
+    const searchInput = requireEl<HTMLInputElement>(host, 'input[type="search"]');
+    const setInputValue = (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(searchInput, value);
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    await act(async () => setInputValue('筛掉'));
+    expect(host.querySelector('[data-account-id="agy-inflight"]')).toBeNull();
+    await act(async () => setInputValue(''));
+    expect(postCount).toBe(1);
+    expect(requireEl(host, '[data-account-id="agy-inflight"]').textContent).toContain('正在读取额度');
+
+    // Original in-flight POST now succeeds and persists quota on server, while the follow-up
+    // GET /api/accounts is still in flight: remounted row must NOT fire a duplicate POST and
+    // must pick up the reading once GET /api/accounts resolves.
+    const agyQuota = {
+      owner: { accountRef: 'agy-inflight', credentialVersion: 'cv-inflight' },
+      observedAt: FIXED_NOW,
+      items: [
+        { label: 'Gemini · 每周使用限额', usedPercent: 93, percentKind: 'remaining' as const, poolId: 'agy-gemini' },
+      ],
+    };
+    mockState.accounts = mockState.accounts.map((acc) => (acc.id === 'agy-inflight' ? { ...acc, agyQuota } : acc));
+    let resolveDelayedAccountsGet!: (res: Response) => void;
+    mockState.getAccountsHandler = () =>
+      new Promise<Response>((resolve) => {
+        resolveDelayedAccountsGet = resolve;
+      });
+    try {
+      await act(async () => {
+        resolvePost(Response.json({ accountRef: 'agy-inflight', agyQuota }));
+      });
+      expect(postCount).toBe(1);
+      expect(requireEl(host, '[data-account-id="agy-inflight"] [role="meter"]').getAttribute('aria-valuenow')).toBe(
+        '93',
+      );
+
+      mockState.getAccountsHandler = null;
+      await act(async () => {
+        resolveDelayedAccountsGet(Response.json({ projectPath: '/fixture', providers: mockState.accounts }));
+      });
+      expect(postCount).toBe(1);
+      expect(requireEl(host, '[data-account-id="agy-inflight"] [role="meter"]').getAttribute('aria-valuenow')).toBe(
+        '93',
+      );
+    } finally {
+      mockState.getAccountsHandler = null;
+    }
+
+    // Also verify in-flight failure settling after search unmount surfaces the exact error on the remounted row.
+    const failingInflight: ProfileItem = {
+      ...account,
+      id: 'agy-inflight-fail',
+      displayName: '进行中失败号',
+      agyQuota: undefined,
+    };
+    let rejectPost!: (err: unknown) => void;
+    postCount = 0;
+    mockState.postQuotaHandler = () => {
+      postCount += 1;
+      return new Promise<Response>((_, reject) => {
+        rejectPost = reject;
+      });
+    };
+    mockState.accounts = [failingInflight];
+    await act(async () => {
+      window.dispatchEvent(new Event('accounts-changed'));
+    });
+    expect(postCount).toBe(1);
+    await act(async () => setInputValue('筛掉'));
+    expect(host.querySelector('[data-account-id="agy-inflight-fail"]')).toBeNull();
+    await act(async () => setInputValue(''));
+    expect(postCount).toBe(1);
+    expect(requireEl(host, '[data-account-id="agy-inflight-fail"]').textContent).toContain('正在读取额度');
+
+    await act(async () => {
+      rejectPost(new AccountRequestError('agy_quota_timeout', 504));
+    });
+    expect(postCount).toBe(1);
+    const failedRow = requireEl<HTMLElement>(host, '[data-account-id="agy-inflight-fail"]');
+    expect(failedRow.textContent).toContain('超时');
+    expect(requireButtonByText(failedRow, '重试')).toBeTruthy();
+  });
+
+  it('P1-2 login status clarity: distinguishes confirmed not_logged_in, unreadable credentials, and signed-in quota failure for builtin gemini and managed AGY', async () => {
+    const baseGemini: ProfileItem = {
+      id: 'gemini',
+      name: 'Gemini (OAuth)',
+      displayName: 'Gemini (OAuth)',
+      authType: 'oauth',
+      kind: 'builtin',
+      builtin: true,
+      clientId: 'google',
+      mode: 'subscription',
+      hasApiKey: false,
+      createdAt: '',
+      updatedAt: '',
+    };
+    const managedUnlogged: ProfileItem = {
+      id: 'agy-unlogged',
+      name: '未登录文件号',
+      displayName: '未登录文件号',
+      authType: 'oauth',
+      kind: 'oauth',
+      builtin: false,
+      clientId: 'google',
+      mode: 'subscription',
+      hasApiKey: false,
+      createdAt: '',
+      updatedAt: '',
+      agy: { storage: 'cli_file', credentialHome: '/fixture/agy-unlogged' },
+      agyLoginStatus: 'not_logged_in',
+      agyQuotaReady: false,
+      agyQuotaReason: 'not_logged_in',
+    };
+
+    // 1. Confirmed not_logged_in -> login column shows "没登录" (NOT "读不到"), quota column shows "尚未完成官方登录"
+    mockState.accounts = [{ ...baseGemini, agyQuotaReady: false, agyQuotaReason: 'not_logged_in' }, managedUnlogged];
+    await act(async () => root.render(<HubAccountsTab />));
+
+    const geminiNotLoggedIn = requireEl<HTMLElement>(host, '[data-account-id="gemini"]');
+    expect(geminiNotLoggedIn.textContent).toContain('没登录');
+    expect(geminiNotLoggedIn.textContent).not.toContain('读不到');
+    expect(geminiNotLoggedIn.textContent).toContain('尚未完成官方登录');
+
+    const managedNotLoggedIn = requireEl<HTMLElement>(host, '[data-account-id="agy-unlogged"]');
+    expect(managedNotLoggedIn.textContent).toContain('没登录');
+    expect(managedNotLoggedIn.textContent).not.toContain('读不到');
+    expect(managedNotLoggedIn.textContent).toContain('尚未完成官方登录');
+
+    // 2. Genuinely unreadable credentials -> login column shows "读不到" + specific reason
+    mockState.accounts = [{ ...baseGemini, agyQuotaReady: false, agyQuotaReason: 'keychain_unavailable' }];
+    await act(async () => {
+      window.dispatchEvent(new Event('accounts-changed'));
+    });
+    const geminiUnreadable = requireEl<HTMLElement>(host, '[data-account-id="gemini"]');
+    expect(geminiUnreadable.textContent).toContain('读不到');
+    expect(geminiUnreadable.textContent).toContain('本机 Keychain 凭据缺失或不可读');
+
+    // 3. Confirmed signed in (agyQuotaReady: true) whose quota query fails -> login column stays "已登录",
+    //    quota column surfaces the specific failure reason + "重试" button
+    mockState.postQuotaHandler = async () => {
+      throw new AccountRequestError('agy_quota_timeout', 504);
+    };
+    mockState.accounts = [{ ...baseGemini, agyQuotaReady: true }];
+    await act(async () => {
+      window.dispatchEvent(new Event('accounts-changed'));
+    });
+    const geminiQuotaFailed = requireEl<HTMLElement>(host, '[data-account-id="gemini"]');
+    expect(geminiQuotaFailed.textContent).toContain('已登录');
+    expect(geminiQuotaFailed.textContent).not.toContain('没登录');
+    expect(geminiQuotaFailed.textContent).not.toContain('读不到');
+    expect(geminiQuotaFailed.textContent).toContain('查询 AGY 额度超时');
+    expect(requireButtonByText(geminiQuotaFailed, '重试')).toBeTruthy();
   });
 });

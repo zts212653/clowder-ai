@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import {
+  artifactShelf,
   type ContentModificationReceiptV1,
   contentModificationReceiptV1Schema,
   isSourceCodeExtension,
@@ -10,7 +11,7 @@ import type { IMessageStore, StoredMessage } from '../../cats/services/stores/po
 import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
 import { WorkspaceContentSourceError } from '../../workspace/workspace-content-source.js';
 import type { WorkspaceWritebackService } from '../../workspace/writeback/service.js';
-import type { ArtifactReviewStore } from '../artifact-review/store.js';
+import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';
 import { assertModificationSourceAuthority } from './request-authority.js';
 
 export interface AppliedWorkspaceReceiptMessage {
@@ -138,6 +139,7 @@ export class AcceptedWorkspaceArtifactReader implements AcceptedWorkspaceArtifac
     const name = basename(written.targetPath);
     const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
     return {
+      shelf: artifactShelf({ kind: 'accepted-workspace' }),
       type: isSourceCodeExtension(extension) ? 'code' : 'file',
       name,
       ref: written.targetPath,

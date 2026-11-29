@@ -275,20 +275,23 @@ function persistHoldCancellation(
   return { applied, durableJob };
 }
 
-function cancelDurableGateIfPresent(
+/**
+ * Both durable shapes cancel through the same off-loop worker, so the identity reads inside cancel + inspect
+ * never run on this HTTP loop. A valid pre-SQLite descriptor (no recordStorage) is carried as it is: it is
+ * not re-admitted, re-owned or rewritten to reach the new path.
+ */
+async function cancelDurableGateIfPresent(
   durableJob: DurableManagedGateJob | undefined,
   taskId: string,
   access: HoldAccessDecision,
   operatorUserId: string,
-): ReturnType<typeof cancelDurableManagedGateJob> | null {
+): Promise<ReturnType<typeof cancelDurableManagedGateJob> | null> {
   if (!durableJob || !validateDurableManagedGateJob(durableJob, taskId)) return null;
+  const service = new ManagedJobService(undefined, 4, operatorUserId);
   if (durableJob.recordStorage === 'sqlite_v1') {
-    return new ManagedJobService(undefined, 4, operatorUserId).cancel(
-      jobAccess(access, durableJob.wakeTarget.threadId),
-      durableJob.jobId,
-    );
+    return service.cancelOffLoop(jobAccess(access, durableJob.wakeTarget.threadId), durableJob.jobId);
   }
-  return cancelDurableManagedGateJob(durableJob, {
+  return service.cancelDescriptorOffLoop(durableJob, {
     cancelledBy: `${access.actor.kind}:${access.actor.id}:${access.actor.userId}`,
     reason: 'explicit_hold_cancel',
   });
@@ -525,7 +528,12 @@ export function registerHoldBallCancelRoutes(app: FastifyInstance, deps: HoldBal
       // F295: the deleted task may already have been replaced in the same thread+cat slot.
       // Fence by taskId so a stale bubble cannot terminate the replacement command.
       if (retained !== 'not_started') cancelExactManagedRunner(deps, taskId, threadId, catId);
-      const durableCancellation = cancelDurableGateIfPresent(mutation.durableJob, taskId, access, deps.ownerUserId);
+      const durableCancellation = await cancelDurableGateIfPresent(
+        mutation.durableJob,
+        taskId,
+        access,
+        deps.ownerUserId,
+      );
       const durableDescriptorInvalid = Boolean(mutation.durableJob && !durableCancellation);
       const cancellationState =
         retained === 'pending' && !mutation.durableJob

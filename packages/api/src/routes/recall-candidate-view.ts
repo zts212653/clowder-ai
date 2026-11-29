@@ -75,6 +75,9 @@ export function recallCandidateViewReader(db: Database.Database, userId: string,
   };
   const resolve = async (anchor: string): Promise<RecallCandidateView> => {
     if (anchor.startsWith('thread-')) return readThread(anchor.slice(7));
+    // A message-search hit (`message:<threadId>:<messageId>`) shows as the thread it lives in.
+    const hitThread = /^message:([^:]+):[^:]+$/.exec(anchor)?.[1];
+    if (hitThread) return readThread(hitThread);
     if (anchor.startsWith('person-memory:')) return readPerson(anchor.slice('person-memory:'.length));
     const doc = statement.get(anchor, ...RECALL_DISPLAY_DOC_KINDS) as { title: string; kind: string } | undefined;
     return doc?.title.trim() ? { ...doc, href: `/memory/search?q=${encodeURIComponent(anchor)}` } : { href: null };
@@ -85,7 +88,7 @@ export function recallCandidateViewReader(db: Database.Database, userId: string,
       pending = resolve(anchor).catch(() => ({
         href: null,
         titleStatus: 'unavailable' as const,
-        ...(anchor.startsWith('thread-')
+        ...(anchor.startsWith('thread-') || anchor.startsWith('message:')
           ? { kind: 'thread' }
           : anchor.startsWith('person-memory:')
             ? { kind: 'person_entity' }

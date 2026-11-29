@@ -7,8 +7,10 @@ import { approvalOriginThreadId } from '@/lib/approval-navigation';
 import {
   approvalDisplayTitle,
   approvalLifecyclePresentation,
+  approvalRequesterLabel,
   formatApprovalAbsoluteTime,
   formatApprovalRelativeTime,
+  isWatcherMemoryApproval,
 } from '@/lib/approval-presentation';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import type { Thread } from '@/stores/chat-types';
@@ -18,6 +20,7 @@ import { ApprovalFeatureBadge } from './ApprovalFeatureBadge';
 import { ApprovalTechnicalDetailContent } from './ApprovalTechnicalDetails';
 import { GenericApprovalDecisionActions } from './GenericApprovalDecisionActions';
 import { GenericApprovalRecommendation } from './GenericApprovalRecommendation';
+import { ApprovalMember } from './rich/ApprovalMember';
 import { MailboxApprovalExplanation } from './shell/mailbox/MailboxApprovalExplanation';
 import { useApprovalItemActions } from './useApprovalItemActions';
 
@@ -115,7 +118,15 @@ export function GenericApprovalItemCard({ item }: { item: ApprovalHubItem }) {
         title={approvalDisplayTitle(item, { resolveCatName })}
         actionReason={
           item.resolution === 'open' ? (
-            <>由 {resolveCatName(item.requesterCatId)} 发起，需要你作出决定。</>
+            isWatcherMemoryApproval(item) ? (
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <span>由</span>
+                <ApprovalMember catId={item.requesterCatId} anonymousWatcher showModel={false} />
+                <span>发起，需要你作出决定。</span>
+              </span>
+            ) : (
+              <>由 {approvalRequesterLabel(item, resolveCatName)} 发起，需要你作出决定。</>
+            )
           ) : (
             <>审批决议已记录；后续状态只认 canonical owner receipt。</>
           )

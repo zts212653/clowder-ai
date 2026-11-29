@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { MemoryOwnerActionError } from '@cat-cafe/shared';
 import type { FastifyRequest } from 'fastify';
 import { isOriginAllowed, resolveFrontendCorsOrigins } from '../config/frontend-origin.js';
+import { resolveSessionUserId } from '../utils/request-identity.js';
 
 const FORBIDDEN_OWNER_ACTION_HEADERS = [
   'x-invocation-id',
@@ -25,6 +26,17 @@ export function authorizeOwnerBrowserAction(request: FastifyRequest): OwnerBrows
   const presentedCsrf = request.headers['x-csrf-token'];
   if (typeof presentedCsrf !== 'string' || !equalSecret(presentedCsrf, request.sessionCsrfToken)) return null;
   return { sessionBindingId: request.sessionBindingId, csrfToken: request.sessionCsrfToken };
+}
+
+/**
+ * Read-only owner browser session check for owner-only attribution fields.
+ * Rejects callback principals and all header/CLI/agent identity channels so working cats
+ * cannot query proposal attribution using a card's proposalId + X-Cat-Cafe-User.
+ */
+export function isOwnerBrowserSessionRead(request: FastifyRequest, ownerUserId: string): boolean {
+  if (request.callbackPrincipal) return false;
+  if (FORBIDDEN_OWNER_ACTION_HEADERS.some((name) => request.headers[name] !== undefined)) return false;
+  return resolveSessionUserId(request) === ownerUserId;
 }
 
 export function ownerMemoryActionHttpStatus(outcome: MemoryOwnerActionError | 'invalid_action'): number {

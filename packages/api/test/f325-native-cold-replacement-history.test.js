@@ -100,7 +100,7 @@ describe('F325 AGY Native session continuity & cold-replacement history backfill
                 event: 'init',
                 conversation_id: convId,
                 init: {
-                  agent: launch.args[launch.args.indexOf('--agent') + 1],
+                  agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
                   cwd: launch.cwd,
                   model: 'gemini-3.8-flash-high',
                   permission_mode: 'request-review',
@@ -367,7 +367,7 @@ describe('F325 AGY Native session continuity & cold-replacement history backfill
                 event: 'init',
                 conversation_id: convId,
                 init: {
-                  agent: launch.args[launch.args.indexOf('--agent') + 1],
+                  agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
                   cwd: launch.cwd,
                   model: 'gemini-3.8-flash-high',
                   permission_mode: 'request-review',

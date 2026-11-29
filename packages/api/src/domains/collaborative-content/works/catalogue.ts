@@ -1,6 +1,6 @@
-import type { GlobalArtifactDTO, ThreadArtifactDTO } from '@cat-cafe/shared';
+import type { GlobalArtifactDTO, ThreadArtifactDTO, WorkTypeFilter } from '@cat-cafe/shared';
 import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { WorkListReader } from './catalogue-read.js';
+import type { ChronologicalWorkWindow, WorkListReader } from './catalogue-read.js';
 import type { WorkCatalogueReadObserver } from './catalogue-read-timing.js';
 import type { WorkContextStore } from './context-store.js';
 import type { LivingWorkService } from './service.js';
@@ -13,7 +13,13 @@ export interface IndependentWorkCataloguePort {
     consume: (reader: IndependentWorkCataloguePort) => Promise<T>,
     observer?: WorkCatalogueReadObserver,
   ): Promise<T>;
-  readRecent?(input: { ownerUserId: string; threadTitles: ReadonlyMap<string, string>; limit: number }): Promise<{
+  readRecent?(input: {
+    ownerUserId: string;
+    threadTitles: ReadonlyMap<string, string>;
+    limit: number;
+    type?: WorkTypeFilter;
+    window?: ChronologicalWorkWindow;
+  }): Promise<{
     artifacts: GlobalArtifactDTO[];
     complete: boolean;
   }>;
@@ -75,6 +81,8 @@ export class WorkCatalogue implements IndependentWorkCataloguePort {
       { userId: input.ownerUserId, threadId, actor: { kind: 'human', actorId: input.ownerUserId } },
       [...input.threadTitles.keys()],
       input.limit,
+      input.type,
+      input.window,
     );
     const artifacts: GlobalArtifactDTO[] = items.map((item) => {
       const scope = item.description.publicationScope;

@@ -80,6 +80,7 @@ export const CONTEXT_PROJECTION_ENUMS = Object.freeze({
   ] as const),
   carriers: Object.freeze([
     'print_sdk',
+    'agent_sdk',
     'bg_daemon',
     'interactive_pty',
     'api_key',

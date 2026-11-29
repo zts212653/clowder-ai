@@ -35,12 +35,17 @@ import type { RuntimeSessionMetadata } from '../domains/cats/services/runtime-se
 import type { IRuntimeSessionStore } from '../domains/cats/services/runtime-session/RuntimeSessionStore.js';
 import { backfillBoundSessionHistory } from '../domains/cats/services/session/BoundSessionHistoryImporter.js';
 import type { ISessionSealer } from '../domains/cats/services/session/SessionSealer.js';
-import { catMayReadSession, isWatcherPanelSession } from '../domains/cats/services/session/session-scope.js';
+import {
+  catMayReadSession,
+  isHomeSession,
+  isWatcherPanelSession,
+} from '../domains/cats/services/session/session-scope.js';
 import type { TranscriptReader } from '../domains/cats/services/session/TranscriptReader.js';
 import {
   canReadThreadRecord,
   filterThreadRecords,
   resolveThreadAccess,
+  type ThreadAccessDecision,
   threadAccessDeniedBody,
   threadRecordAccessDeniedBody,
 } from '../domains/cats/services/session/thread-access-policy.js';
@@ -50,6 +55,7 @@ import type {
   RestoreActiveSessionResult,
 } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
+import { SYSTEM_USER_IDS } from '../domains/cats/services/stores/visibility.js';
 import { canAccessThread, isSharedDefaultThread } from '../domains/guides/guide-state-access.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { resolveUserId } from '../utils/request-identity.js';
@@ -66,7 +72,7 @@ const restoreSessionSchema = z
   })
   .strict();
 const listSessionPageSchema = z.object({
-  view: z.literal('import').optional(),
+  view: z.enum(['import', 'panel']).optional(),
   catId: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   offset: z.coerce.number().int().min(0).optional(),
@@ -143,6 +149,16 @@ async function resolveManualSealCandidate(input: {
   if (!canReadThreadRecord(access, session)) {
     return { kind: 'error', status: 403, body: { error: 'Access denied', code: 'SESSION_ACCESS_DENIED' } };
   }
+  if (!isHomeSession(session)) {
+    return {
+      kind: 'error',
+      status: 409,
+      body: {
+        error: 'Only ordinary conversation sessions can be manually sealed',
+        code: 'SESSION_NOT_HOME',
+      },
+    };
+  }
   if (session.status !== 'active') {
     return {
       kind: 'error',
@@ -218,15 +234,128 @@ async function attachRuntimeSessionSummary<T extends SessionRecord>(
   };
 }
 
+interface PanelSessionAllowedActions {
+  seal: boolean;
+  compact: boolean;
+  restore: boolean;
+  bind: boolean;
+}
+
+interface PanelSessionMeta {
+  ownerScope: 'viewer' | 'legacy_system';
+  allowedActions: PanelSessionAllowedActions;
+}
+
+function isPanelVisibleSession(
+  session: SessionRecord,
+  access: Extract<ThreadAccessDecision, { status: 200 }>,
+  viewerUserId: string,
+): boolean {
+  if (session.sessionPurpose === 'watcher') return false;
+  if (session.userId === viewerUserId) return true;
+  return access.scope === 'thread' && SYSTEM_USER_IDS.has(session.userId);
+}
+
+function resolvePanelSessionMeta(session: SessionRecord, viewerUserId: string, threadId: string): PanelSessionMeta {
+  const isViewerOwned = session.userId === viewerUserId;
+  const home = isHomeSession(session);
+  const activeHome = home && session.status === 'active';
+  const sealedHome = home && session.status === 'sealed';
+  return {
+    ownerScope: isViewerOwned ? 'viewer' : 'legacy_system',
+    allowedActions: {
+      seal: activeHome,
+      compact: activeHome && isViewerOwned && Boolean(session.cliSessionId),
+      restore: sealedHome && isViewerOwned,
+      bind: activeHome && isViewerOwned && threadId !== 'default',
+    },
+  };
+}
+
+async function resolveCanonicalActiveId(
+  candidates: readonly SessionRecord[],
+  sessionChainStore: ISessionChainStore,
+): Promise<string | null> {
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0]?.id ?? null;
+  const matches = await Promise.all(
+    candidates.map(async (session) =>
+      (await sessionChainStore.isActiveOwnerSession(session.id, session.cliSessionId)) ? session.id : null,
+    ),
+  );
+  const canonicalIds = matches.filter((id): id is string => id !== null);
+  return canonicalIds.length === 1 ? (canonicalIds[0] ?? null) : null;
+}
+
+async function resolveCanonicalActiveHomeFlags(
+  sessions: readonly SessionRecord[],
+  sessionChainStore: ISessionChainStore,
+  viewerUserId: string,
+  panelView: boolean,
+): Promise<Map<string, boolean>> {
+  const activeHomeByGroup = new Map<string, SessionRecord[]>();
+  for (const session of sessions) {
+    if (!isHomeSession(session) || session.status !== 'active') continue;
+    const key = panelView
+      ? `${session.catId}\0${session.threadId}`
+      : `${session.userId}\0${session.catId}\0${session.threadId}`;
+    const list = activeHomeByGroup.get(key);
+    if (list) list.push(session);
+    else activeHomeByGroup.set(key, [session]);
+  }
+  const flags = new Map<string, boolean>();
+  for (const list of activeHomeByGroup.values()) {
+    if (panelView) {
+      const viewerSessions = list.filter((session) => session.userId === viewerUserId);
+      const canonicalId = await resolveCanonicalActiveId(viewerSessions, sessionChainStore);
+      for (const session of list) {
+        if (session.userId !== viewerUserId) {
+          flags.set(session.id, false);
+        } else if (canonicalId) {
+          flags.set(session.id, session.id === canonicalId);
+        }
+      }
+      continue;
+    }
+    const canonicalId = await resolveCanonicalActiveId(list, sessionChainStore);
+    if (!canonicalId) continue;
+    for (const session of list) {
+      flags.set(session.id, session.id === canonicalId);
+    }
+  }
+  return flags;
+}
+
 async function attachRuntimeSessionSummaries<T extends SessionRecord>(
   sessions: T[],
   runtimeSessionStore?: IRuntimeSessionStore,
   readRetentionProof?: SessionChainRouteOptions['readRetentionProof'],
+  canonicalActiveFlags?: ReadonlyMap<string, boolean>,
+  panelContext?: { viewerUserId: string; threadId: string },
 ): Promise<
-  Array<Omit<T, 'hostExecutionBoundary'> & { cacheWarmth: SessionCacheWarmth; runtimeSession?: RuntimeSessionSummary }>
+  Array<
+    Omit<T, 'hostExecutionBoundary'> & {
+      cacheWarmth: SessionCacheWarmth;
+      runtimeSession?: RuntimeSessionSummary;
+      isCanonicalActive?: boolean;
+      ownerScope?: PanelSessionMeta['ownerScope'];
+      allowedActions?: PanelSessionAllowedActions;
+    }
+  >
 > {
   return Promise.all(
-    sessions.map((session) => attachRuntimeSessionSummary(session, runtimeSessionStore, readRetentionProof)),
+    sessions.map(async (session) => {
+      const summary = await attachRuntimeSessionSummary(session, runtimeSessionStore, readRetentionProof);
+      const isCanonicalActive = canonicalActiveFlags?.get(session.id);
+      const panelMeta = panelContext
+        ? resolvePanelSessionMeta(session, panelContext.viewerUserId, panelContext.threadId)
+        : undefined;
+      return {
+        ...summary,
+        ...(isCanonicalActive === undefined ? {} : { isCanonicalActive }),
+        ...(panelMeta ?? {}),
+      };
+    }),
   );
 }
 
@@ -335,6 +464,17 @@ async function loadRestoreTarget(
   if (!canReadThreadRecord(access, session)) {
     return { response: { statusCode: 403, body: { error: 'Access denied' } } };
   }
+  if (session.userId !== userId) {
+    return {
+      response: {
+        statusCode: 409,
+        body: {
+          error: 'Legacy system or scheduler sessions cannot be restored as your current session',
+          code: 'SESSION_OWNER_MISMATCH',
+        },
+      },
+    };
+  }
   if (session.status === 'active') {
     return {
       response: { statusCode: 200, body: { session, mode: 'already_active' } },
@@ -362,7 +502,7 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
 
   app.get<{
     Params: { threadId: string };
-    Querystring: { catId?: string; limit?: string; offset?: string; view?: 'import' };
+    Querystring: { catId?: string; limit?: string; offset?: string; view?: 'import' | 'panel' };
   }>('/api/threads/:threadId/sessions', async (request, reply) => {
     const userId = resolveUserId(request, { defaultUserId: 'default-user' });
     if (!userId) {
@@ -415,22 +555,41 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
           : null;
       return reply.send({ importedSession: imported ? { catId: imported.catId, ...imported.externalImport } : null });
     }
+    const isPanelView = parsedPage.data.view === 'panel';
+    const panelContext = isPanelView ? { viewerUserId: userId, threadId } : undefined;
     const sendSessions = async (visibleSessions: SessionRecord[]) => {
+      const scopedSessions = isPanelView
+        ? visibleSessions.filter((session) => isPanelVisibleSession(session, access, userId))
+        : visibleSessions;
       diagnostic.phase('runtime_metadata');
+      const canonicalActiveFlags = await resolveCanonicalActiveHomeFlags(
+        scopedSessions,
+        sessionChainStore,
+        userId,
+        isPanelView,
+      );
       if (limit === undefined && offset === undefined) {
         const sessions = await attachRuntimeSessionSummaries(
-          visibleSessions,
+          scopedSessions,
           runtimeSessionStore,
           opts.readRetentionProof,
+          canonicalActiveFlags,
+          panelContext,
         );
         diagnostic.phase('response');
         return reply.send({ sessions });
       }
       const pageLimit = limit ?? 20;
       const pageOffset = offset ?? 0;
-      const selected = visibleSessions.slice(pageOffset, pageOffset + pageLimit);
-      const hasMore = pageOffset + selected.length < visibleSessions.length;
-      const sessions = await attachRuntimeSessionSummaries(selected, runtimeSessionStore, opts.readRetentionProof);
+      const selected = scopedSessions.slice(pageOffset, pageOffset + pageLimit);
+      const hasMore = pageOffset + selected.length < scopedSessions.length;
+      const sessions = await attachRuntimeSessionSummaries(
+        selected,
+        runtimeSessionStore,
+        opts.readRetentionProof,
+        canonicalActiveFlags,
+        panelContext,
+      );
       diagnostic.phase('response');
       return reply.send({
         sessions,

@@ -1,8 +1,10 @@
 import type { CatId } from '@cat-cafe/shared';
+import { sanitizeCliStderr } from '../../../../../../utils/sanitize-cli-stderr.js';
 import type { AgentMessage, MessageMetadata } from '../../../types.js';
 import { AgyStepEvidence } from '../agy-step-evidence.js';
 import type { AgyStreamJsonEvent } from '../agy-stream-json-parser.js';
 import { agyNativeToolIdentity, agyNativeToolResultContent } from './agy-native-tool-result.js';
+import type { AgyRecoveredReply, AgyRecoveredTool } from './run/agy-native-output-recovery.js';
 
 /** Incremental presentation only. Terminal authority stays with the completed turn. */
 export class AgyNativeProgress {
@@ -12,6 +14,9 @@ export class AgyNativeProgress {
   private readonly parameters = new Map<number, Record<string, unknown>>();
   private readonly errors = new Map<number, string>();
   private readonly checkpoints = new Set<number>();
+  private readonly wireText = new Map<number, string>();
+  private readonly recoveredText = new Map<number, string>();
+  private lastTextIndex = -1;
   private text = '';
 
   constructor(
@@ -51,16 +56,8 @@ export class AgyNativeProgress {
         },
       });
     }
-    if (event.textDelta) {
-      this.text += event.textDelta;
-      messages.push({
-        type: 'text',
-        catId: this.catId,
-        content: event.textDelta,
-        metadata: this.metadata,
-        timestamp: Date.now(),
-      });
-    }
+    const text = this.observeText(event.stepIndex, event.textDelta);
+    if (text) messages.push(text);
     if (event.stepType !== 'tool' || !event.toolName) return messages;
     const toolUseId = `${this.metadata.sessionId}:${event.stepIndex}`;
     let started = this.started.get(toolUseId);
@@ -114,7 +111,69 @@ export class AgyNativeProgress {
     return messages;
   }
 
+  get visibleText(): string {
+    return this.text;
+  }
+
+  private appendText(stepIndex: number, content: string): AgentMessage | undefined {
+    if (!content) return undefined;
+    this.lastTextIndex = Math.max(this.lastTextIndex, stepIndex);
+    this.text += content;
+    return { type: 'text', catId: this.catId, content, metadata: this.metadata, timestamp: Date.now() };
+  }
+
+  private observeText(stepIndex: number, delta: string | null | undefined): AgentMessage | undefined {
+    if (!delta) return undefined;
+    const previous = this.wireText.get(stepIndex) ?? '';
+    const next = previous + delta;
+    this.wireText.set(stepIndex, next);
+    const recovered = this.recoveredText.get(stepIndex);
+    if (recovered === undefined || previous.startsWith(recovered)) return this.appendText(stepIndex, delta);
+    // Stdout may catch up a chunk at a time. Only forward its unseen suffix.
+    if (next.startsWith(recovered)) return this.appendText(stepIndex, next.slice(recovered.length));
+    return undefined;
+  }
+
+  recover({ stepIndex, text }: AgyRecoveredReply): AgentMessage | undefined {
+    if (stepIndex < this.lastTextIndex || this.recoveredText.has(stepIndex)) return undefined;
+    const wire = this.wireText.get(stepIndex) ?? '';
+    const snapshot = text.endsWith('\n') ? text : `${text}\n`;
+    if (snapshot.length <= wire.length || !snapshot.startsWith(wire)) return undefined;
+    this.recoveredText.set(stepIndex, snapshot);
+    const event = this.appendText(stepIndex, snapshot.slice(wire.length));
+    // A recovered reply is a committed snapshot. The host flushes replacements
+    // to the live draft immediately, even after a recent tool-only flush.
+    return event && { ...event, textMode: 'replace', content: this.text };
+  }
+
+  recoverTool({ stepIndex, name, state, error }: AgyRecoveredTool): AgentMessage[] {
+    const toolUseId = `${this.metadata.sessionId}:${stepIndex}`;
+    const started = this.started.get(toolUseId);
+    if (this.finished.has(toolUseId) || (started && started.nativeName !== name)) return [];
+    this.finished.add(toolUseId);
+    this.started.set(toolUseId, { nativeName: name, emitted: true });
+    const identity = agyNativeToolIdentity(name, this.parameters.get(stepIndex) ?? {});
+    const common = {
+      catId: this.catId,
+      metadata: this.metadata,
+      toolName: identity.toolName,
+      toolSource: identity.toolSource,
+      toolUseId,
+      timestamp: Date.now(),
+    };
+    return [
+      ...(started?.emitted ? [] : [{ ...common, type: 'tool_use' as const, toolInput: identity.toolInput }]),
+      {
+        ...common,
+        type: 'tool_result',
+        content: state === 'DONE' ? 'AGY 已记录工具完成。' : error ? sanitizeCliStderr(error) : 'AGY 已记录工具失败。',
+        toolResultStatus: state === 'DONE' ? 'ok' : 'error',
+      },
+    ];
+  }
+
   final(messages: readonly AgentMessage[]): AgentMessage[] {
+    const failed = messages.at(-1)?.errorCode !== undefined;
     return messages.flatMap((message) => {
       if (message.type === 'session_init' || message.type === 'tool_use') return [];
       if (message.type === 'tool_result') {
@@ -123,10 +182,15 @@ export class AgyNativeProgress {
         this.finished.add(id);
         return [message];
       }
-      if (message.type !== 'text' || !this.text) return [message];
+      if (message.type !== 'text' || !message.content) return [message];
       // result.response is a snapshot, not another delta. A corrected snapshot
       // replaces partial output; a matching snapshot must never duplicate it.
-      return message.content === this.text ? [] : [{ ...message, textMode: 'replace' as const }];
+      const previous = this.text;
+      if (message.content === previous) return [];
+      // Cancel/error result snapshots can stop at the same stale stdout position.
+      if (failed && this.recoveredText.size && previous.startsWith(message.content.trimEnd())) return [];
+      this.text = message.content;
+      return previous ? [{ ...message, textMode: 'replace' as const }] : [message];
     });
   }
 }

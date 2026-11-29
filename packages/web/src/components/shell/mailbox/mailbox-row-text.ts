@@ -1,7 +1,8 @@
 import type { UnifiedAttentionItemV1 } from '@cat-cafe/shared';
 import { useCatNameResolver } from '@/hooks/useCatNameResolver';
+import { useCatShortNameResolver } from '@/hooks/useCatShortNameResolver';
 import { APPROVAL_FEATURES } from '@/lib/approval-features';
-import { approvalDisplayTitle } from '@/lib/approval-presentation';
+import { approvalDisplayTitle, approvalRequesterLabel, isWatcherMemoryApproval } from '@/lib/approval-presentation';
 import { formatRelativeTime } from '../../ThreadSidebar/thread-utils';
 import { useShellCopy } from '../shell-copy';
 import { useShellLanguage } from '../shell-language';
@@ -18,6 +19,8 @@ function featureLabel(featureId: string, language: 'zh' | 'en'): string {
 export interface MailboxRowText {
   /** The cat this row is about, for the avatar. Absent when the contract does not name one. */
   catId: string | null;
+  /** True when the row represents a watcher-attributed memory submission. */
+  watcher?: boolean;
   /** Bold lead-in before the rest of the title: an approval is "who proposed what". */
   lead: string | null;
   title: string;
@@ -32,6 +35,7 @@ export interface MailboxRowText {
  */
 export function useMailboxRowText(item: UnifiedAttentionItemV1): MailboxRowText {
   const resolveCatName = useCatNameResolver();
+  const resolveShortName = useCatShortNameResolver();
   const language = useShellLanguage();
   const t = useShellCopy(mailboxEntryCopy);
   const time = (value: number) =>
@@ -103,11 +107,12 @@ export function useMailboxRowText(item: UnifiedAttentionItemV1): MailboxRowText 
   }
   if (approval) {
     const { lead, title } = leadAndTitle(
-      resolveCatName(approval.requesterCatId),
+      approvalRequesterLabel(approval, resolveCatName, language, resolveShortName),
       approvalDisplayTitle(approval, { resolveCatName }),
     );
     return {
       catId: approval.requesterCatId,
+      watcher: isWatcherMemoryApproval(approval),
       lead,
       title,
       source: featureLabel(approval.sourceFeatureId, language),

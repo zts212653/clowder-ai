@@ -37,6 +37,65 @@ describe('detectUnaddressedOwnerAsk: a cat waits for the owner without a mention
     assert.equal(ask('测试全部通过。\n\n你点头我就合入。\n\n[宪宪/Opus 5.5🐾]'), 'after');
   });
 
+  it('skips standalone paw-feel lines when selecting the final paragraph', () => {
+    assert.equal(
+      ask(
+        '这条不用你做什么，掉球检查报错了。\n\n' +
+          '[爪感差: 掉球检查把「以后会单独 @ 你」这种说明当成在等co-creator，连着三轮误报，每轮都逼猫多发一条消息]\n\n' +
+          '[宪宪/Opus 5.5🐾]',
+      ),
+      null,
+    );
+    assert.equal(ask('[爪感差: 工具超时，还在等co-creator处理]\n\n[宪宪/Opus 5.5🐾]'), null);
+    assert.equal(ask('测试全部通过。\r\n\r\n  [爪感差：多行\r\n还在等co-creator] \r\n\r\n[宪宪/Opus 5.5🐾]'), null);
+    assert.equal(
+      ask('两版都画好了。\n\n你点头我就交给小太阳开工。\n\n[爪感差: 工具输出慢]\n\n[宪宪/Opus 5.5🐾]'),
+      'after',
+    );
+    assert.equal(ask('你点头我就交给小太阳开工。\n[爪感差: 工具输出慢]'), 'after');
+    assert.equal(ask('你点头我就交给小太阳开工。\n\n[宪宪/Opus 5.5🐾]\n\n[爪感差: 工具输出慢]'), 'after');
+    assert.equal(ask('刚记了 [爪感差: 工具超时]，等你拍板再合入。'), 'wait');
+    assert.equal(
+      ask('这条不用你做什么。\n\n[爪感差: 工具日志如下\n```\nfoo\n]\n需要你重启\n```\n]\n\n[宪宪/Opus 5.5🐾]'),
+      null,
+    );
+    assert.equal(
+      ask('这条不用你做什么。\n\n[爪感差: 嵌套示例\n````md\n```\n]\n需要你重启\n```\n````\n]\n\n[宪宪/Opus 5.5🐾]'),
+      null,
+    );
+    assert.equal(
+      ask('这条不用你做什么。\n\n[爪感差: 行内起围栏 ```\nfoo\n]\n需要你重启\n```\n]\n\n[宪宪/Opus 5.5🐾]'),
+      null,
+    );
+    assert.equal(
+      ask(
+        '两版都画好了。\n\n你点头我就交给小太阳开工。\n\n[爪感差: 日志如下\n```\nfoo\n]\n需要你重启\n```\n]\n\n[宪宪/Opus 5.5🐾]',
+      ),
+      'after',
+    );
+    assert.equal(ask('~~~md\n````\n```\n~~~\n\n还剩一步：要你重启一次。\n\n```\nlog\n```'), 'need');
+    assert.equal(
+      ask(
+        '~~~md\n````\n```\n~~~\n\n还剩一步：要你重启一次。\n\n```\nlog\n```\n\n[爪感差: 工具超时]\n\n[宪宪/Opus 5.5🐾]',
+      ),
+      'need',
+    );
+    assert.equal(
+      ask('这条不用你做什么。\n\n[爪感差: 工具日志如下\n~~~\nfoo\n]\n需要你重启\n~~~\n]\n\n[宪宪/Opus 5.5🐾]'),
+      null,
+    );
+    assert.equal(ask('旧讨论：等你确认一下。\n\n```log``` [爪感差: 日志输出偏慢]'), null);
+    assert.equal(ask('旧讨论：等你确认一下。\n\n[爪感差: 日志输出偏慢] ```log```'), null);
+    assert.equal(
+      ask('前面一段日志 ```\nfoo\n```\n\n等你确认清晰度后我再批量处理。\n\n```log\nbar\n```\n\n[爪感差: 工具输出慢]'),
+      'wait',
+    );
+    assert.equal(
+      ask('前面一段日志 ```\nfoo\n```\n\n等你确认清晰度后我再批量处理。\n\n```\nbar\n```\n\n[爪感差: 工具输出慢]'),
+      'wait',
+    );
+  });
+
   it('keeps a negation in another clause from hiding the ask', () => {
     assert.equal(ask('默认分支先不改，等你定了再说。'), 'wait');
   });

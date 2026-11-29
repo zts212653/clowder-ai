@@ -176,8 +176,9 @@ function attachOriginalApprovalCards(
   if (!originalApprovalCards) return;
   for (const item of items) {
     if (!item.approval) continue;
-    const proof = originalApprovalCards.proofs.get(originalApprovalCardKey(item.approval));
+    const proof = originalApprovalCards.get(originalApprovalCardKey(item.approval));
     if (proof) item.originalApprovalCard = proof;
+    else if (proof === null) item.originalApprovalCardUnverified = true;
   }
 }
 
@@ -201,7 +202,7 @@ export function projectCompanionDecisions(
   const needsMe = workRead.ownerReads;
   assertDecisionOwner(approvals, needsMe, userId);
   const unified = projectDecisionItems(approvals, needsMe);
-  const reasons = new Set([...unified.reasons, ...(originalApprovalCards?.reasons ?? [])]);
+  const reasons = new Set(unified.reasons);
   unified.items.push(...collectiveAccountabilityItems(collectiveAccountability, reasons));
   attachOriginalApprovalCards(unified.items, originalApprovalCards);
   mergeStructuredChoices(unified.items, structuredChoices, reasons, userId, conversationPresentations);

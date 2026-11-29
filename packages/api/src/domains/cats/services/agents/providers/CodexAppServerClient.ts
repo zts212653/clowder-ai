@@ -58,6 +58,7 @@ import {
 } from './codex-app-server-rpc-error.js';
 import { mergeCodexConfig } from './codex-config-overrides.js';
 import { inspectCodexInput, readCodexTurnMetadata } from './codex-history-reader.js';
+import { codexUsageQuota } from './codex-usage-quota.js';
 
 export type {
   CodexAppServerLifecycleEvent,
@@ -256,7 +257,8 @@ export class CodexAppServerClient {
     // so carrier shutdown grace cannot expose it as unhandled under Node strict mode.
     void this.pumpPromise.catch(() => {});
     let latestUsage: JsonObject | null = null;
-    let watcherUsage = input.boundedWatcher ? new WatcherTokenUsage() : undefined;
+    let lastInputTokens: number | undefined;
+    let watcherUsage = new WatcherTokenUsage();
     let activeThreadId: string | null = null;
     let activeTurnId: string | null = null;
     let activeRunDispatchOpen = false;
@@ -583,7 +585,7 @@ export class CodexAppServerClient {
       if (typeof turn?.id !== 'string') throw new Error('Codex app-server did not return a turn id');
       activeTurnId = turn.id;
       this.deps.onTurnAccepted?.({ threadId, turnId: activeTurnId });
-      if (input.boundedWatcher) watcherUsage = new WatcherTokenUsage();
+      watcherUsage = new WatcherTokenUsage();
       await input.boundedWatcher?.accepted({ threadId, turnId: activeTurnId });
       if (initialClientId) {
         inputReadCallbacks.set(initialClientId, {
@@ -606,8 +608,10 @@ export class CodexAppServerClient {
           await this.deps.onBeforeTurnStart?.({ threadId });
         }
         activeTurnId = accepted;
+        watcherUsage = new WatcherTokenUsage();
         this.deps.onTurnAccepted?.({ threadId, turnId: accepted });
         latestUsage = null;
+        lastInputTokens = undefined;
         // The RPC receipt is authoritative even when retries arrive before turn/started.
         this.lifecycle.transition('turn_accepted', {
           threadId,
@@ -757,10 +761,16 @@ export class CodexAppServerClient {
         }
         const record = asCodexAppServerRecord(envelope);
         const params = asCodexAppServerRecord(record?.params);
+        if (record?.method === 'account/rateLimits/updated') {
+          const observation = codexUsageQuota(params);
+          if (observation) yield { type: 'app_server.account_quota', observation };
+        }
         if (input.live && params?.threadId === threadId) {
           const started = asCodexAppServerRecord(params.turn);
           if (record?.method === 'turn/started' && typeof started?.id === 'string' && started.id !== activeTurnId) {
             latestUsage = null;
+            lastInputTokens = undefined;
+            watcherUsage = new WatcherTokenUsage();
             activeTurnId = started.id;
             subexecutionTracker.advanceRootTurn(activeTurnId);
           }
@@ -814,14 +824,33 @@ export class CodexAppServerClient {
         if (boundary && boundary.threadId === threadId && boundary.turnId === activeTurnId)
           await deliverAtBoundary('tool_complete');
 
-        if (isCodexAppServerTokenUsageNotification(record)) {
+        if (
+          isCodexAppServerTokenUsageNotification(record) &&
+          params?.threadId === threadId &&
+          activeTurnId &&
+          params?.turnId === activeTurnId
+        ) {
           const tokenUsage = asCodexAppServerRecord(record?.params)?.tokenUsage;
-          if (!activeTurnId || params?.turnId === activeTurnId) {
-            latestUsage = mapCodexAppServerTokenUsage(tokenUsage) ?? latestUsage;
-          }
-          if (activeTurnId && params?.turnId === activeTurnId) {
-            watcherUsage?.observe(tokenUsage);
-            if (params?.threadId === threadId) this.deps.onTurnUsageObserved?.({ threadId, turnId: activeTurnId });
+          const delta = watcherUsage.observe(tokenUsage);
+          const measured = { ...watcherUsage.knownValue(), ...watcherUsage.value() };
+          latestUsage = Object.keys(measured).length ? measured : null;
+          const contextInput = mapCodexAppServerTokenUsage(tokenUsage)?.input_tokens;
+          lastInputTokens =
+            typeof contextInput === 'number' && Number.isSafeInteger(contextInput) && contextInput >= 0
+              ? contextInput
+              : undefined;
+          // A newer observation without last input invalidates the earlier fullness, including in consumers.
+          yield { type: 'app_server.context_usage', last_input_tokens: lastInputTokens ?? null };
+          if (delta) {
+            yield {
+              type: 'app_server.model_usage',
+              observationId: `${activeTurnId}:${watcherUsage.count()}`,
+              observedAt: Date.now(),
+              usage: delta,
+              partialFields: watcherUsage.partialFields(),
+              cacheRatioEligible: watcherUsage.ratioEligible(),
+            };
+            this.deps.onTurnUsageObserved?.({ threadId, turnId: activeTurnId });
           }
         }
 
@@ -863,7 +892,13 @@ export class CodexAppServerClient {
 
         const mapped = mapCodexAppServerNotification(envelope);
         await this.observeUnsupportedNotification(envelope);
-        if (mapped?.type === 'turn.completed' && latestUsage) mapped.usage = latestUsage;
+        if (mapped?.type === 'turn.completed') {
+          if (latestUsage) mapped.usage = latestUsage;
+          mapped.usage_scope = 'invocation';
+          mapped.usage_observations = watcherUsage.count();
+          mapped.usage_partial_fields = watcherUsage.aggregatePartialFields();
+          mapped.last_input_tokens = lastInputTokens ?? null;
+        }
         if (mapped && !(input.live && isLiveDraftEvent(mapped))) yield mapped;
         if (activeTurnId && isExactCodexRootTurnCompletion(envelope, { threadId, turnId: activeTurnId })) {
           if (input.boundedWatcher) {
@@ -890,6 +925,8 @@ export class CodexAppServerClient {
               type: 'app_server.live_turn_completed',
               turnId: activeTurnId,
               ...(latestUsage ? { usage: latestUsage } : {}),
+              usage_partial_fields: watcherUsage.aggregatePartialFields(),
+              last_input_tokens: lastInputTokens ?? null,
             };
             activeTurnId = null;
             await deliverAtBoundary('turn_complete');

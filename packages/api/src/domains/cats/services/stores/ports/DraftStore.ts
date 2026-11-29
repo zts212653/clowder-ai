@@ -12,7 +12,7 @@
  *   draft is gone, so a failed delete is retried by the next settlement instead of leaking.
  */
 
-import type { CatId, MessageOutputLayoutV1 } from '@cat-cafe/shared';
+import type { CatId, MessageOutputLayoutV1, ProviderSummary } from '@cat-cafe/shared';
 import type { TextProvenance } from '../../text-provenance.js';
 import type { MessageMetadata } from '../../types.js';
 
@@ -27,7 +27,7 @@ export interface DraftRecord {
   /** Same optional provider carrier as the formal message, for active F5 recovery. */
   metadata?: MessageMetadata;
   /** Optional message-owned references; content remains the one full body. */
-  extra?: { outputLayout?: MessageOutputLayoutV1 };
+  extra?: { outputLayout?: MessageOutputLayoutV1; providerSummary?: ProviderSummary };
   /** Durable source references, independent of optional display-layout availability. */
   textProvenance?: TextProvenance;
   /** First time this draft was created. Stable across touch/upsert updates. */

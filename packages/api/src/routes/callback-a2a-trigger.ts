@@ -438,16 +438,17 @@ async function commitFailedResponsePatchAndEnqueueA2ACaller(
     throw new Error('failed response identity mismatch');
   const failedTargetId = current.lifecycle.targetId;
   const invocationQueue = deps.invocationQueue;
-  const { targetCats, crossThreadSources, ownerAuthProvenance } = await resolveFailedResponseReturn(
-    deps.messageStore,
-    current,
-    opts.ownerAuthProvenance === undefined
-      ? undefined
-      : {
-          ...(opts.predecessorCatId ? { callerCatId: opts.predecessorCatId } : {}),
-          ownerAuthProvenance: opts.ownerAuthProvenance,
-        },
-  );
+  const { targetCats, localSourceMessageIdsByCat, crossThreadSources, ownerAuthProvenance } =
+    await resolveFailedResponseReturn(
+      deps.messageStore,
+      current,
+      opts.ownerAuthProvenance === undefined
+        ? undefined
+        : {
+            ...(opts.predecessorCatId ? { callerCatId: opts.predecessorCatId } : {}),
+            ownerAuthProvenance: opts.ownerAuthProvenance,
+          },
+    );
   const terminalPatch = {
     ...opts.terminalPatch,
     expectedInputMessageIds: current.lifecycle.inputMessageIds,
@@ -482,6 +483,7 @@ async function commitFailedResponsePatchAndEnqueueA2ACaller(
           messageId: opts.responseMessageId,
           sourceId: opts.responseMessageId,
           sourceCategory: 'a2a_failure',
+          failureReturnSourceMessageIdsByCat: localSourceMessageIdsByCat,
           targetCats,
           intent: 'execute',
           autoExecute: true,

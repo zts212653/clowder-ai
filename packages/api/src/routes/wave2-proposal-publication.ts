@@ -75,6 +75,7 @@ export function publishTasteProposal(
       originRef,
       cardThreadId: proposal.threadId,
       cardContent: proposal.correctionTarget ? '提议更正品味记忆' : '提议捕捉品味信号',
+      ...(proposal.sourceRole === 'watcher' ? { anonymousWatcher: true } : {}),
       cardBlock: buildTasteProposalCardBlock(proposal),
       createdAt: proposal.createdAt,
     },

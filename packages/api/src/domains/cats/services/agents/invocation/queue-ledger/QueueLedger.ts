@@ -12,6 +12,7 @@ import type { CallerTraceContext } from '../../../../../../infrastructure/teleme
 import type { ActionSuccessorFence } from '../../../../../ball-custody/ActionSuccessorAdmissionContract.js';
 import type { CloudDispatchProvenance } from '../../../cloud-bridge/types.js';
 import type { ToolExecutionPolicy } from '../../../types.js';
+import type { PersistentSourceCoords } from '../invocation-trigger-source.js';
 import type { OwnerAuthProvenance } from '../owner-auth-provenance.js';
 
 export type QueueOwner = { kind: 'user'; userId: string } | { kind: 'system'; service: string };
@@ -40,6 +41,10 @@ export interface QueueLedgerPayload {
 }
 
 export interface QueueLedgerExecution {
+  /** Server producer annotation; bound into the callback principal and rechecked against persisted messages. */
+  persistentSourceCoords?: PersistentSourceCoords;
+  /** Exact local inputs selected by the failure-return resolver at response+Queue admission. */
+  failureReturnSourceMessageIdsByCat?: Record<string, string[]>;
   intent: string;
   ownerAuthProvenance: OwnerAuthProvenance;
   /** Domain execution restriction; never an owner-authentication grant. */
@@ -144,6 +149,7 @@ export type QueueLedgerTransitionResult =
 export type QueueLedgerCommitMode = 'claimed' | 'queued' | 'processing' | 'withdrawn';
 
 export interface QueueLedgerStore {
+  readPrivateAdmissionFingerprint(threadId: string, entryId: string): Promise<string | null>;
   enqueue(entries: readonly QueueLedgerEntry[], maxQueuedUserEntries?: number): Promise<QueueLedgerEnqueueResult>;
   /** Read the immutable private producer receipt before resolving a new target. */
   replayPrivateAdmission(entry: QueueLedgerEntry): Promise<QueueLedgerEnqueueResult | null>;
@@ -238,7 +244,15 @@ export function queueLedgerAdmissionsMatch(existing: QueueLedgerEntry, incoming:
 
 /** Private targets are derived; the producer envelope survives target retirement and config changes. */
 function admissionIdentity(entry: QueueLedgerEntry) {
-  const { callerTraceContext: _trace, ...execution } = entry.execution;
+  // These server annotations were added after durable receipts shipped. They do not change
+  // producer identity: sourceRecordId/content already bind the producer's exact source. Binding
+  // copies coordinates from the admitted row and verifies their persisted relationship at use time.
+  const {
+    callerTraceContext: _trace,
+    persistentSourceCoords: _coords,
+    failureReturnSourceMessageIdsByCat: _failureSources,
+    ...execution
+  } = entry.execution;
   const payload = { ...entry.payload };
   // Browser correlation is not producer identity; old admissions have no such metadata.
   delete payload.clientMessageId;

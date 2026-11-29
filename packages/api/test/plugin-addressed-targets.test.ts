@@ -271,6 +271,41 @@ test('address edits do not change activation revision; icon can be restored and 
   );
 });
 
+test('an instance keeps its chosen avatar after a package icon update and across retired history', async () => {
+  const store = new MemoryPluginInventoryStore(snapshot(), { contract });
+  const targets = service(store);
+  await targets.list();
+  await targets.configure('pi_original', { alias: 'dot', icon: '/uploads/chosen-dot.png', expectedRevision: 1 });
+  const nextDigest = `sha512-${createHash('sha512').update('upstream-new-icon').digest('base64')}`;
+  await store.transaction(async (tx) => {
+    const old = await tx.packages.get(digest);
+    assert.ok(old);
+    await tx.packages.put({
+      ...old,
+      packageDigest: nextDigest,
+      version: '1.1.0',
+      manifest: { ...old.manifest, version: '1.1.0', icon: { type: 'svg', src: 'assets/upstream-logo.svg' } },
+    });
+    const instance = await tx.instances.get('pi_original');
+    assert.ok(instance);
+    await tx.instances.put({ ...instance, packageDigest: nextDigest });
+  });
+  const [updated] = await targets.list();
+  assert.equal(updated?.id, 'pi_original');
+  assert.equal(updated?.alias, 'dot');
+  assert.equal(updated?.icon, '/uploads/chosen-dot.png');
+  assert.equal(updated?.addressRevision, 2);
+  await store.transaction(async (tx) => {
+    const instance = await tx.instances.get('pi_original');
+    assert.ok(instance);
+    await tx.instances.put({ ...instance, lifecycleState: 'retired', retiredAt: 100 });
+  });
+  assert.deepEqual(await targets.list(), []);
+  const [historical] = await targets.known();
+  assert.equal(historical?.id, 'pi_original');
+  assert.equal(historical?.icon, '/uploads/chosen-dot.png');
+});
+
 test('real message ingress admits mixed member/plugin targets, rejects unknowns and keeps whispers member-only', async () => {
   const [
     { default: Fastify },

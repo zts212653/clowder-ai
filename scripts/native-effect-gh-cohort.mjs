@@ -88,6 +88,15 @@ const PUBLISHED_7025_COHORT = 'c0ed34b83f30656894d2aaea8d45189bb4167ca35381819fe
 const PUBLISHED_PRE_RELIEF_COHORT = '63e51e7589500f0b90b81bed9a3a3195476c22543db1e331b697b3a7e65d8048';
 // Reviewed #7270, merged b4a5887e77. Cats can load PR1 before this wrapper update.
 const PUBLISHED_GUARD_RELIEF_COHORT = 'cb4f1f4bb587176f28d6c1c787c98ac8cf8ebcced76f44e1b789acbe376346c2';
+// Immutable main 43add09b2c, also independently matched to the deployed source
+// and deterministic stage: retain its complete scanner identity during this upgrade.
+const PUBLISHED_PRE_SQLITE_ARGV_COHORT = '26326b979cda4045b17c4682a3b64910d669871e3b956b77d4d0b8f1d34047c8';
+// F317 Veo PNG role: the bounded read leaves readSecretPayload. Main 5ee2d75ae7 and the formal boot 107
+// (8869d3db2b) agree on this complete cohort, source and deterministic stage alike: keep that wrapper valid.
+const PUBLISHED_PRE_VEO_PNG_COHORT = '7f7b43669caf9da22ad25b7a7af9dd7fcd083a26f7469a3f530f0bfcb4335fb7';
+// F306 guard subtraction (You 2026-11-27): main 7f5606962a and the formal boot 110 (04099914bb)
+// agree on this complete cohort, source and deterministic stage alike: keep that wrapper valid.
+const PUBLISHED_PRE_SUBTRACTION_COHORT = '4dd0cbcaac66a3110f2522631003b9e6b20dc84970db86b61e729e77e1b3b412';
 const PRE_RELIEF_FILES = GH_COHORT_FILES.filter((file) => file !== 'scripts/native-effect-copy-namespace.mjs');
 const LEGACY_FILES = [
   ...PRE_RELIEF_FILES.filter((file) => file !== 'scripts/native-effect-gh-cohort.mjs'),
@@ -150,7 +159,15 @@ export function verifiedGhCohort(entry, stage) {
   if (current) {
     if (selected) {
       if (GH_COHORT_FILES.every((file) => selected.get(file) === ownCohort.get(file))) return true;
-      if (cohortDigest(selected, GH_COHORT_FILES) === PUBLISHED_GUARD_RELIEF_COHORT) return true;
+      if (
+        [
+          PUBLISHED_GUARD_RELIEF_COHORT,
+          PUBLISHED_PRE_SQLITE_ARGV_COHORT,
+          PUBLISHED_PRE_VEO_PNG_COHORT,
+          PUBLISHED_PRE_SUBTRACTION_COHORT,
+        ].includes(cohortDigest(selected, GH_COHORT_FILES))
+      )
+        return true;
     }
     const previous = selected ?? cohort(root, stage, PRE_RELIEF_FILES);
     if (!previous) return false;

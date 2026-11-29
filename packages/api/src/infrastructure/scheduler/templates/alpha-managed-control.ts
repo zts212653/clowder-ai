@@ -113,7 +113,7 @@ export function createAlphaManagedControl(options: {
         await started.admission;
       }
     } else if (request.action === 'cancel') {
-      service.cancel(principal, job.jobId);
+      await service.cancelOffLoop(principal, job.jobId);
     } else if (request.action === 'inspect') {
       if (Date.now() - (reconciledAt.get(job.jobId) ?? 0) >= 5000) {
         try {

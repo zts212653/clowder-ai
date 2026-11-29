@@ -89,4 +89,27 @@ describe('buildCancelMessages (production function)', () => {
     assert.equal(messages[0].type, 'status');
     assert.equal(messages[0].catId, 'unknown-cat');
   });
+
+  test('attaches exact executionId as invocationId when tracker slot owns a bound execution, and never invents one otherwise', () => {
+    const tracker = new InvocationTracker();
+    tracker.start('t1', 'opus', 'user1', ['opus'], 'exec-bound-1');
+    const exactResult = tracker.cancel('t1', 'opus', 'user1');
+    const exactMessages = buildCancelMessages(exactResult);
+    assert.equal(exactMessages.length, 1);
+    assert.equal(exactMessages[0].catId, 'opus');
+    assert.equal(exactMessages[0].invocationId, 'exec-bound-1');
+
+    tracker.start('t2', 'opus', 'user1', ['opus'], 'exec-all-1');
+    tracker.start('t2', 'codex', 'user1', ['codex']);
+    const allResult = tracker.cancelAll('t2', 'user1', 'cancel_all');
+    const allMessages = buildCancelMessages({
+      cancelled: true,
+      catIds: [...allResult.catIds, 'recovered-lock-cat'],
+      executionIdByCatId: allResult.executionIdByCatId,
+    });
+    const byCat = Object.fromEntries(allMessages.map((m) => [m.catId, m.invocationId]));
+    assert.equal(byCat.opus, 'exec-all-1');
+    assert.equal(byCat.codex, undefined);
+    assert.equal(byCat['recovered-lock-cat'], undefined);
+  });
 });

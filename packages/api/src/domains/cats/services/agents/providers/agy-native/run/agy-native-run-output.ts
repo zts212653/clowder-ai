@@ -3,6 +3,7 @@ import type { AgentMessage, MessageMetadata } from '../../../../types.js';
 import type { AgyStreamJsonEvent } from '../../agy-stream-json-parser.js';
 import { AgyNativeProgress } from '../agy-native-progress.js';
 import { type AgyNativeObservedTurn, projectAgyNativeTurn } from '../agy-native-turn.js';
+import type { AgyRecoveredReply, AgyRecoveredTool } from './agy-native-output-recovery.js';
 
 /** Per-turn presentation, invocation-wide accounting and one final terminal. */
 export class AgyNativeRunOutput {
@@ -28,6 +29,15 @@ export class AgyNativeRunOutput {
     return this.progress.step(event);
   }
 
+  recover(reply: AgyRecoveredReply): AgentMessage | undefined {
+    const message = this.progress.recover(reply);
+    return message && { ...message, content: this.completedText + message.content };
+  }
+
+  recoverTool(tool: AgyRecoveredTool): AgentMessage[] {
+    return this.progress.recoverTool(tool);
+  }
+
   result(observed: AgyNativeObservedTurn): AgentMessage[] {
     if (this.metadata.contextWindowObservation)
       this.turnMetadata.contextWindowObservation = this.metadata.contextWindowObservation;
@@ -47,7 +57,7 @@ export class AgyNativeRunOutput {
       );
     this.accountUsage(this.turnMetadata);
     this.lastMetadata = this.turnMetadata;
-    this.completedText += observed.turn.finalText;
+    this.completedText += this.progress.visibleText;
     this.resultSeen = true;
     this.turnMetadata = { ...this.metadata, usage: undefined };
     this.progress = new AgyNativeProgress(this.catId, this.turnMetadata);
@@ -68,7 +78,13 @@ export class AgyNativeRunOutput {
     if (!this.resultSeen) this.accountUsage(terminalMetadata);
     const final = this.resultSeen
       ? messages.filter((m) => m.type === 'error' || m.type === 'done')
-      : this.progress.final(messages);
+      : this.progress
+          .final(messages)
+          .map((message) =>
+            message.type === 'text' && message.textMode === 'replace'
+              ? { ...message, content: this.completedText + message.content }
+              : message,
+          );
     return final.map((message) => ({
       ...message,
       metadata: { ...terminalMetadata, ...(this.usage ? { usage: this.usage } : {}) },
@@ -77,7 +93,10 @@ export class AgyNativeRunOutput {
 
   private accountUsage(metadata: MessageMetadata): void {
     const current = metadata.usage;
-    if (!current) return;
+    if (!current) {
+      if (this.usage) delete this.usage.lastTurnInputTokens;
+      return;
+    }
     this.usage = {
       inputTokens: (this.usage?.inputTokens ?? 0) + (current.inputTokens ?? 0),
       outputTokens: (this.usage?.outputTokens ?? 0) + (current.outputTokens ?? 0),

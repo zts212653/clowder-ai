@@ -198,6 +198,16 @@ export function createReleaseArchive({ repo, entry, archivePath, txn, coldSocket
     head: entry.head,
     ...(entry.mergedAt ? { mergedAt: entry.mergedAt } : {}),
     ...(entry.mergedPr ? { mergedPr: entry.mergedPr } : {}),
+    ...(entry.disposition === 'abandoned'
+      ? {
+          origin: entry.lifecycle.origin,
+          disposition: entry.disposition,
+          originSourceRef: entry.originSourceRef,
+          cancelKind: entry.cancelKind,
+          cancelRef: entry.cancelRef,
+          cancelReason: entry.cancelReason,
+        }
+      : {}),
     branch: entry.branch,
     originals,
     originalDirectories,

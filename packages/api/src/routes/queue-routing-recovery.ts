@@ -77,15 +77,40 @@ export function registerQueueRoutingRecovery(
     return { userId: owner.userId, threadId, entryId, targetCatId, source, status, dispatch, response, failure };
   };
 
+  const isAppendTargetStillStopping = (current: NonNullable<Awaited<ReturnType<typeof resolve>>>): boolean => {
+    if (deps.invocationTracker.hasPendingTeardown?.(current.threadId, current.targetCatId)) return true;
+    if (current.failure?.acceptance !== 'incomplete') return false;
+    const responseLifecycle = current.response?.lifecycle?.kind === 'response' ? current.response.lifecycle : undefined;
+    if (responseLifecycle?.status === 'processing') return true;
+    if (
+      responseLifecycle?.status !== 'completed' &&
+      deps.invocationTracker.hasUnsettledActiveRun?.(current.threadId, {
+        targetId: current.targetCatId,
+        invocationId: current.failure.invocationId,
+        responseMessageId: current.failure.responseMessageId,
+      })
+    )
+      return true;
+    const stream = (current.response?.extra as { stream?: { invocationId?: unknown } } | undefined)?.stream;
+    const parentExecutionId = typeof stream?.invocationId === 'string' ? stream.invocationId : undefined;
+    return Boolean(
+      parentExecutionId &&
+        deps.queueProcessor.hasProcessingSlotReservation?.(current.threadId, current.targetCatId, parentExecutionId),
+    );
+  };
+
   app.get<{ Params: Params }>(
     '/api/threads/:threadId/messages/:sourceMessageId/routing-targets/:targetCatId',
     async (request, reply) => {
       const current = await resolve(request, reply);
-      if (current)
+      if (current) {
+        const stopping = isAppendTargetStillStopping(current);
         return {
           status: current.status,
-          canRepeat: isOwnerRepeatableAppendTarget(current.source, current.targetCatId, current.response),
+          canRepeat: !stopping && isOwnerRepeatableAppendTarget(current.source, current.targetCatId, current.response),
+          ...(stopping ? { stopping: true } : {}),
         };
+      }
     },
   );
   app.post<{ Params: Params }>(
@@ -126,6 +151,10 @@ export function registerQueueRoutingRecovery(
         (expected.data.expectedInvocationId && current.failure?.invocationId !== expected.data.expectedInvocationId)
       )
         return reply.code(409).send({ error: '原投递状态已变化，请刷新状态', code: 'APPEND_REPEAT_STALE' });
+      if (isAppendTargetStillStopping(current))
+        return reply
+          .code(409)
+          .send({ error: '上一轮仍在停止中，请等停止完成后再发一次', code: 'APPEND_REPEAT_STOPPING' });
       const result = await repeatUncertainAppend(
         deps.invocationQueue,
         deps.messageStore,

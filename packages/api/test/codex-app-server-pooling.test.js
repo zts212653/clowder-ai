@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
@@ -1358,3 +1360,105 @@ for (const conflict of [false, true])
     assert.equal(methods.includes('app/list'), !conflict);
     assert.deepEqual(wire.writes.find((message) => message.method === 'account/read').params, { refreshToken: false });
   });
+
+for (const sameHost of [true, false]) {
+  for (const phase of ['staged', 'committing']) {
+    test(
+      `cancelled pooled credential refresh at ${phase} closes the lease without a turn; same host=${sameHost}`,
+      { timeout: 5_000 },
+      async (t) => {
+        const pool = new FakeHostPool();
+        const service = new CodexAgentService({
+          carrierMode: 'app_server',
+          appServerHostPool: pool,
+          cliCommand: process.execPath,
+          l0CompilerFn: fakeL0Compiler,
+          model: 'gpt-5.3-codex',
+        });
+        await drain(
+          service.invoke('seed', {
+            workingDirectory: credsDir,
+            invocationId: `cancel-${phase}-old`,
+            callbackEnv: callbackEnv(`cancel-${phase}-old`, 'synthetic-old'),
+          }),
+        );
+        const oldPath = managedCredentialPath(
+          pool.wires[0].writes.find((message) => message.method === 'thread/start'),
+        );
+        if (!sameHost) pool.replacementSessionIds.add('codex-thread-1');
+        const controller = new AbortController();
+        const originalWrite = fsPromises.writeFile;
+        const originalRename = fsPromises.rename;
+        const originalRm = fsPromises.rm;
+        const removed = Promise.withResolvers();
+        let preparedPath;
+        let closed = 0;
+        const closedWire = Promise.withResolvers();
+        const createSession = pool.createSession.bind(pool);
+        pool.createSession = async (options) => {
+          const wire = await createSession(options);
+          const close = wire.close.bind(wire);
+          wire.close = async () => {
+            closed++;
+            closedWire.resolve();
+            return close();
+          };
+          return wire;
+        };
+        const write = t.mock.method(fsPromises, 'writeFile', async (target, ...args) => {
+          await originalWrite(target, ...args);
+          if (
+            String(target).startsWith(credsDir) &&
+            String(target).endsWith('.tmp') &&
+            JSON.parse(args[0]).invocationId === `cancel-${phase}-new`
+          ) {
+            preparedPath = String(target).replace(/\.[^.]+\.tmp$/, '');
+            if (phase === 'staged') controller.abort();
+          }
+        });
+        const rename = t.mock.method(fsPromises, 'rename', async (source, destination) => {
+          if (phase === 'committing' && destination === preparedPath) controller.abort();
+          return originalRename(source, destination);
+        });
+        const remove = t.mock.method(fsPromises, 'rm', async (target, ...args) => {
+          const result = await originalRm(target, ...args);
+          if (target === preparedPath) removed.resolve();
+          return result;
+        });
+        syncBuiltinESMExports();
+        try {
+          await drain(
+            service.invoke('stopped refresh', {
+              workingDirectory: credsDir,
+              invocationId: `cancel-${phase}-new`,
+              sessionId: 'codex-thread-1',
+              callbackEnv: callbackEnv(`cancel-${phase}-new`, 'synthetic-new'),
+              signal: controller.signal,
+            }),
+          );
+          await closedWire.promise;
+          if (!sameHost && phase === 'committing') await removed.promise;
+          assert.equal(controller.signal.aborted, true);
+          assert.equal(
+            JSON.parse(readFileSync(oldPath, 'utf8')).invocationId,
+            `cancel-${phase}-${!sameHost || phase === 'staged' ? 'old' : 'new'}`,
+          );
+          if (!sameHost) assert.equal(existsSync(preparedPath), false, 'unadopted cold-host credential is released');
+          assert.equal(pool.calls.length, 2, 'no additional pool acquisition after cancellation');
+          assert.ok(closed > 0, 'release the acquired wire even when cancellation precedes protocol setup');
+          assert.equal(
+            pool.wires[1].writes.some(
+              (message) => message.method === 'thread/resume' || message.method === 'turn/start',
+            ),
+            false,
+          );
+        } finally {
+          write.mock.restore();
+          rename.mock.restore();
+          remove.mock.restore();
+          syncBuiltinESMExports();
+        }
+      },
+    );
+  }
+}

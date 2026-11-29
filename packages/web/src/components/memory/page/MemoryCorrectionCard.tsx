@@ -6,13 +6,14 @@ import { useShellLanguage } from '@/components/shell/shell-language';
 import { notifyMemoryChanged } from '@/hooks/memory-changed';
 import { useCatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
+import { MemoryWatcherAuthor } from './MemoryAuthorBadge';
 import { memoryCorrectionCopy } from './memory-correction.shell-copy';
 
 export type MemoryCorrectionDecision = 'approve' | 'reject';
 type Proposal = Pick<
   EventMemoryCorrectionProposalView,
   'proposalId' | 'status' | 'expectedRevision' | 'reason' | 'sourceCatId'
->;
+> & { sourceRole?: 'watcher' };
 
 /** Shared presentation only; each original lane supplies its own endpoint and receipt contract. */
 export function MemoryCorrectionCard({
@@ -110,6 +111,8 @@ export function MemoryCorrectionCard({
   }
   const stale = proposal.expectedRevision !== revision;
   const pending = proposal.status === 'pending';
+  const isWatcher = proposal.sourceRole === 'watcher';
+  const catName = cat?.nickname || cat?.displayName || t.unavailableCat;
   const primaryClass =
     host.presentation === 'mailbox'
       ? 'shell-focusable rounded-md px-3 py-1.5 disabled:opacity-50'
@@ -125,7 +128,7 @@ export function MemoryCorrectionCard({
     >
       {heading ?? (
         <p className="text-compact font-medium">
-          {cat?.nickname || cat?.displayName || t.unavailableCat}
+          {isWatcher ? <MemoryWatcherAuthor catId={proposal.sourceCatId} catName={catName} size={18} /> : catName}
           {t.suggestion} · {t.statuses[proposal.status]}
         </p>
       )}

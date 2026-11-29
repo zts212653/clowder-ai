@@ -6,7 +6,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { decideNativeHookPayload } from '../../../scripts/native-effect-target-guard.mjs';
+import {
+  assertNativeHookFixtureResult,
+  decideNativeHookFixture as decideNativeHookPayload,
+} from './helpers/native-effect-fixture.js';
 import { nativeHookPrograms, nativeHookTestEnv } from './helpers/native-hook-programs.js';
 
 function admitted(command, cwd) {
@@ -16,8 +19,7 @@ function admitted(command, cwd) {
       input: JSON.stringify({ tool_name, cwd, tool_input: { cmd: command, command } }),
       encoding: 'utf8',
     });
-    assert.equal(result.status, 0, result.stderr);
-    assert.ok(!result.stdout.includes('"deny"'), result.stdout);
+    assertNativeHookFixtureResult(result, { tool_name, cwd, tool_input: { cmd: command, command } });
   }
 }
 function command(argv, cwd) {

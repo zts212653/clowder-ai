@@ -133,7 +133,7 @@ def _is_mlx_whisper_model(name: str) -> bool:
 
 
 def _transcribe_qwen3(tmp_path: str, language: str | None, initial_prompt: str | None) -> str:
-    return transcribe_qwen(_qwen_model, tmp_path, initial_prompt)
+    return transcribe_qwen(_qwen_model, tmp_path, initial_prompt, language=language)
 
 
 def _transcribe_mlx(tmp_path: str, language: str | None, initial_prompt: str | None) -> str:
@@ -192,7 +192,7 @@ def _run_deep_health_probe() -> str:
 async def transcribe(
     request: Request,
     file: UploadFile = File(...),
-    language: str = Form("zh"),
+    language: str = Form(""),
     initial_prompt: str = Form(""),
 ):
     """OpenAI-compatible transcription endpoint."""

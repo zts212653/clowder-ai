@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { WorkReference } from '@cat-cafe/shared';
+import { matchesWorkType, type WorkReference, type WorkTypeFilter } from '@cat-cafe/shared';
 import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
 import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
 import type { RetainedMediaHead } from '../../video-studio/content-owner/store.js';
@@ -7,9 +7,23 @@ import type { WorkPublicationScopeV1 } from '../../video-studio/content-owner/ty
 import { isWorkPublicationScope } from '../../video-studio/content-owner/types.js';
 import { createWorkCatalogueReadTiming, type WorkCatalogueReadObserver } from './catalogue-read-timing.js';
 import type { WorkAuthorizationInput, WorkPrincipal, WorkReadResult } from './types.js';
+import { workArtifactType } from './work-card-artifact.js';
+
+export type ChronologicalWorkWindow = {
+  startedAt: number;
+  after?: { timestamp: number; id: string };
+  through?: { timestamp: number; id?: string };
+  home: boolean;
+};
 
 export interface WorkListReader {
-  recent?(principal: WorkPrincipal, threadIds: readonly string[], limit: number): Promise<WorkReadResult[]>;
+  recent?(
+    principal: WorkPrincipal,
+    threadIds: readonly string[],
+    limit: number,
+    type?: WorkTypeFilter,
+    window?: ChronologicalWorkWindow,
+  ): Promise<WorkReadResult[]>;
   list(
     principal: WorkPrincipal,
     after?: string,
@@ -54,36 +68,29 @@ export async function withWorkCatalogueRead<T>(
   const returned: { principal: WorkPrincipal; scope: WorkPublicationScopeV1 }[] = [];
   let active = true;
   const reader: WorkListReader = {
-    async recent(principal, threadIds, limit) {
+    async recent(principal, threadIds, limit, type = 'all', window) {
       if (!active || principal.userId !== ownerUserId) throw new MediaOwnerError('access_denied');
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 512) throw new TypeError('Invalid recent Work limit');
       await timing.measure('admission', () => deps.authorize({ principal, permission: 'read' }));
       timing.counts.pages++;
-      const pending = new Set(threadIds).values();
-      const heads: RetainedMediaHead[] = [];
-      const reads = await Promise.allSettled(
-        Array.from({ length: Math.min(4, threadIds.length) }, async () => {
-          for (const threadId of pending) heads.push(...(await catalogueFor(threadId)));
-        }),
+      const heads = window ? await catalogueFor() : await readRecentThreadHeads(threadIds, catalogueFor);
+      const candidates = heads.filter(
+        (head) =>
+          matchesWorkType({ type: workArtifactType(head.mediaType) }, type) && (!window || inWorkWindow(head, window)),
       );
-      reads.forEach((result) => {
-        if (result.status === 'rejected') throw result.reason;
-      });
-      const visible = new Set(
-        (await timing.measure('visibility', () => visibleHeads(deps, heads, principal, new Set(threadIds)))).map(
-          (item) => item.contentRef,
-        ),
-      );
-      const candidates = heads.filter((head) => visible.has(head.contentRef) && head.committedBy.kind === 'cat');
       if (candidates.some((head) => !Number.isFinite(Date.parse(head.committedAt))))
         throw new MediaOwnerError('media_unavailable');
       candidates.sort(
         (a, b) =>
           Date.parse(b.committedAt) - Date.parse(a.committedAt) ||
-          a.publicationScope.threadId.localeCompare(b.publicationScope.threadId) ||
-          a.contentRef.localeCompare(b.contentRef),
+          (window
+            ? b.contentRef.localeCompare(a.contentRef)
+            : a.publicationScope.threadId.localeCompare(b.publicationScope.threadId) ||
+              a.contentRef.localeCompare(b.contentRef)),
       );
-      const selected = candidates.slice(0, limit);
+      const selected = await timing.measure('visibility', () =>
+        visibleHeads(deps, candidates, principal, new Set(threadIds), limit),
+      );
       timing.counts.selectedVersions += selected.length;
       const items = await timing.measure('selectedVersions', () => readSelectedVersions(deps, selected, principal));
       for (const item of items) {
@@ -158,6 +165,7 @@ async function visibleHeads(
   heads: readonly RetainedMediaHead[],
   principal: WorkPrincipal,
   threadFilter?: string | ReadonlySet<string>,
+  limit = Infinity,
 ) {
   const visible: WorkReference[] = [];
   for (const head of heads) {
@@ -172,6 +180,7 @@ async function visibleHeads(
     try {
       await deps.authorize({ principal, permission: 'read', scope });
       visible.push({ contentRef: head.contentRef, ownerRevision: head.ownerRevision });
+      if (visible.length === limit) break;
     } catch (error) {
       if (error instanceof MediaOwnerError && error.code === 'access_denied') continue;
       throw error;
@@ -191,4 +200,35 @@ async function readHeads(owner: Dependencies['owner'], ownerUserId: string, thre
     if (heads.length > 10000) throw new MediaOwnerError('media_unavailable');
   }
   return heads.sort((a, b) => a.contentRef.localeCompare(b.contentRef));
+}
+
+function inWorkWindow(head: RetainedMediaHead, window: ChronologicalWorkWindow) {
+  const timestamp = Date.parse(head.committedAt);
+  if (!Number.isFinite(timestamp)) throw new MediaOwnerError('media_unavailable');
+  if (timestamp > window.startedAt) return false;
+  const through = window.through;
+  if (
+    through &&
+    (timestamp < through.timestamp ||
+      (timestamp === through.timestamp && through.id && head.contentRef.localeCompare(through.id) < 0))
+  )
+    return false;
+  const after = window.after;
+  if (!after) return true;
+  return timestamp < after.timestamp || (timestamp === after.timestamp && head.contentRef.localeCompare(after.id) < 0);
+}
+
+async function readRecentThreadHeads(
+  threadIds: readonly string[],
+  read: (threadId: string) => Promise<RetainedMediaHead[]>,
+) {
+  const pending = new Set(threadIds).values();
+  const heads: RetainedMediaHead[] = [];
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(4, threadIds.length) }, async () => {
+      for (const threadId of pending) heads.push(...(await read(threadId)));
+    }),
+  );
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  return heads;
 }

@@ -57,23 +57,25 @@ export function registerComposerDraftConsumption(
   };
 }
 
-export function acknowledgeComposerDraftConsumption(receipt: ComposerDraftConsumption): void {
+export function acknowledgeComposerDraftConsumption(receipt: ComposerDraftConsumption): boolean {
   if (
     !Number.isSafeInteger(receipt.expectedRevision) ||
     receipt.expectedRevision < 0 ||
     !Number.isSafeInteger(receipt.revision) ||
     receipt.revision !== receipt.expectedRevision + 1
   )
-    return;
+    return false;
   consumers.get(receipt.threadId)?.(receipt);
+  return true;
 }
 
 export function acknowledgeSendComposerDraftConsumption(
   threadId: string,
   body: { userMessageId?: string; composerDraftConsumption?: ComposerDraftConsumption } | null,
-): void {
-  if (body?.userMessageId && body.composerDraftConsumption?.threadId === threadId) {
-    acknowledgeComposerDraftConsumption(body.composerDraftConsumption);
+): ComposerDraftConsumption | undefined {
+  const receipt = body?.composerDraftConsumption;
+  if (body?.userMessageId && receipt?.threadId === threadId && acknowledgeComposerDraftConsumption(receipt)) {
+    return receipt;
   }
 }
 

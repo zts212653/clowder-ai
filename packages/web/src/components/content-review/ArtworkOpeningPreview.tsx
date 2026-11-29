@@ -5,6 +5,7 @@ import { ArtworkActionsVisibility } from './ArtworkChrome';
 import type { FloatingArtwork } from './ArtworkLightboxScope';
 import { ArtworkPreviewMedia } from './ArtworkPreviewMedia';
 import { artworkActionsCopy } from './artwork-actions.shell-copy';
+import { handoffArtworkImage } from './artwork-image-handoff';
 import styles from './artwork-lightbox.module.css';
 
 /** The original owner still loads normally. Its decoded pixels replace the
@@ -74,6 +75,12 @@ function MediaOpeningPreview({ work, children }: { work: FloatingArtwork; childr
       stop = node
         ? observeMediaPresentation(node, (ready) => {
             if (!ready) return;
+            if (node instanceof HTMLImageElement) {
+              handoffArtworkImage(
+                preview.current?.querySelector<HTMLElement>('[data-image-viewport]') ?? null,
+                node.closest<HTMLElement>('[data-image-viewport]'),
+              );
+            }
             const player = preview.current?.querySelector('video');
             if (node instanceof HTMLVideoElement && player) {
               if (!handoff) {

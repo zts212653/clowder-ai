@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { createCardSelectionApiFixture } from './card-selection-api-fixture.mjs';
+import { createCardSelectionApiFixture, WIDGET_PAINT_HEIGHT } from './card-selection-api-fixture.mjs';
+import { countMagentaPixels } from './f294-export-trace.harness.mjs';
 import { createNextDevTestEnvironment } from './next-dev-test-environment.mjs';
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -23,7 +24,7 @@ async function freePort() {
 }
 
 test(
-  'card selection forwards to a real isolated conversation and exports only the same selected parts',
+  'card selection forwards a read-only copy and downloads a selected widget in an isolated frame',
   { timeout: 240_000 },
   async () => {
     const fixture = await createCardSelectionApiFixture();
@@ -75,6 +76,7 @@ test(
         if (message.type() === 'error') network.push(message.text());
       });
       await page.addInitScript(() => {
+        if (window !== window.top) return;
         localStorage.setItem('cat-cafe:shell-language', 'zh');
         localStorage.setItem('cat-cafe:shell-presentation', 'v2');
       });
@@ -131,7 +133,10 @@ test(
         hydrated.items.map((item) => item.kind),
         ['quote', 'rich_block', 'message'],
       );
-      assert.ok(hydrated.items.some((item) => item.richBlock?.id === 'result-card'));
+      const forwardedWidget = hydrated.items.find((item) => item.kind === 'rich_block')?.richBlock;
+      assert.equal(forwardedWidget?.id, 'result-card');
+      assert.equal(forwardedWidget.kind, 'card');
+      assert.equal(forwardedWidget.html, undefined);
       assert.ok(!JSON.stringify(hydrated).includes('quota-card'));
       assert.ok(!JSON.stringify(hydrated).includes('额度表 · 本周'));
       // Re-enter the real selection owner to export the same basket after forward success clears it.
@@ -147,19 +152,45 @@ test(
       const chunks = [];
       for await (const chunk of stream) chunks.push(chunk);
       const text = Buffer.concat(chunks).toString('utf8');
-      const imageResponse = await fetch(`${apiUrl}/api/threads/${fixture.sourceThread.id}/export-selection-image`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: forward.request().postDataJSON().messageBundle.items }),
-      });
-      assert.equal(imageResponse.status, 200, imageResponse.status === 200 ? '' : await imageResponse.text());
-      assert.match(imageResponse.headers.get('content-type'), /image\/png/);
-      const image = Buffer.from(await imageResponse.arrayBuffer());
-      if (evidenceDir) await writeFile(path.join(evidenceDir, 'export.png'), image);
       assert.match(text, /消息数: 2/);
       assert.match(text, /两件都弄好了/);
       assert.match(text, /审批卡统一结果行/);
       assert.doesNotMatch(text, /额度表|3 个号/);
+
+      await page.getByTestId('message-selection-toolbar').waitFor({ state: 'hidden' });
+      await source.hover({ position: { x: 130, y: 18 } });
+      await select.click();
+      await richRow.getByRole('checkbox', { name: '取消选择这条消息' }).click();
+      await richRow.getByRole('checkbox', { name: '选择卡片：审批卡统一结果行' }).click();
+      const imageResponseReady = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === `/api/threads/${fixture.sourceThread.id}/export-selection-image`,
+      );
+      const imageDownloadReady = page.waitForEvent('download');
+      await page.getByRole('button', { name: '长图', exact: true }).click();
+      const imageResponse = await imageResponseReady;
+      assert.equal(imageResponse.status(), 200, imageResponse.status() === 200 ? '' : await imageResponse.text());
+      assert.deepEqual(imageResponse.request().postDataJSON(), {
+        items: [
+          {
+            kind: 'rich_block',
+            messageId: fixture.rich.id,
+            sourceMessageIds: [fixture.rich.id],
+            blockId: 'result-card',
+          },
+        ],
+      });
+      const imageDownload = await imageDownloadReady;
+      assert.match(imageDownload.suggestedFilename(), /\.png$/);
+      const image = await readFile(await imageDownload.path());
+      if (evidenceDir) await writeFile(path.join(evidenceDir, 'export.png'), image);
+      const magentaPixels = await countMagentaPixels(image);
+      assert.ok(
+        magentaPixels > 10_000,
+        `downloaded PNG must show the selected widget paint with capture data confined to the main page; got ${magentaPixels} pixels`,
+      );
+      const widgetPaintWidth = magentaPixels / WIDGET_PAINT_HEIGHT;
+      assert.ok(widgetPaintWidth > 600, `the widget's paint should use the reading column, got ${widgetPaintWidth}px`);
       if (evidenceDir) {
         await writeFile(path.join(evidenceDir, 'export.txt'), text);
         await writeFile(

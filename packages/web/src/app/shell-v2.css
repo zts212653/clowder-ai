@@ -19,8 +19,192 @@
 /* Chat chrome responds to its own pane, including narrow desktop split views.
  * Keep navigation and work actions intact instead of overflowing the shared
  * scroll host, which lets keyboard focus pan the entire conversation sideways. */
+[data-shell="v2"] .cafe-tooltip {
+  max-width: min(320px, calc(100vw - 16px));
+}
+
 [data-shell-header="v2"] {
   container: chat-header / inline-size;
+}
+
+/* Cap inline watcher avatars at 3 (matching ConversationViewMenu SHOWN_AVATARS = 3);
+ * full 5-member roster remains in AppTooltip and aria-label. */
+[data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-chip-avatars .w-av:nth-child(n + 4) {
+  display: none;
+}
+
+/* Flatten navigation and primary wrappers so every left-side control and the
+ * right-side .shell-chat-header-actions group are direct flex items of
+ * .shell-chat-header-layout: line-breaking uses exact flex-basis + column-gap
+ * with zero nested min-content drift, while max-width:max-content on the title
+ * plus margin-left:auto on the view switcher keeps watcher hugging short titles. */
+[data-shell-header="v2"] .shell-chat-header-navigation,
+[data-shell-header="v2"] .shell-chat-header-primary {
+  display: contents;
+}
+
+[data-shell-header="v2"] [data-testid="conversation-view-control"] {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+[data-shell-header="v2"] .shell-thread-indicator {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 0 4rem;
+  min-width: 4rem;
+  max-width: max-content;
+}
+
+[data-shell-header="v2"] .shell-thread-indicator:has(input) {
+  flex: 1 1 8rem;
+  max-width: none;
+}
+
+[data-shell-header="v2"] .w-chip {
+  flex: 0 0 auto;
+}
+
+/* Continuous non-overlap invariant across all widths and all thread states
+ * (idle or running, watcher off or on, 1-digit or multi-digit counts): whenever
+ * single-row space cannot fit the readable title floor + controls,
+ * .shell-chat-header-actions wraps cleanly onto row 2. */
+[data-shell-header="v2"] .shell-chat-header-layout {
+  height: auto;
+  min-height: 52px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  row-gap: 4px;
+}
+
+[data-shell-header="v2"] .shell-chat-header-actions {
+  margin-left: auto;
+}
+
+@container chat-header (min-width: 921px) {
+  [data-shell-header="v2"] .shell-thread-indicator {
+    flex: 1 0 9rem;
+    min-width: 9rem;
+  }
+  [data-shell-header="v2"] .w-chip {
+    flex: 0 1 auto;
+    min-width: 6rem;
+  }
+}
+
+@container chat-header (min-width: 921px) and (max-width: 1060px) {
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-chip-suffix {
+    display: none;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-dot.is-watching {
+    display: inline-block;
+  }
+}
+
+@container chat-header (max-width: 920px) {
+  /* Tight pane (split Workspace, laptop split, Studio, mobile):
+   * Watcher collapses to avatar(s) + status dot with full details in AppTooltip;
+   * View switcher collapses to avatar(s) + ⌄ so the conversation title stays readable. */
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip {
+    gap: 8px;
+    padding: 0 7px 0 5px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-dot.is-reviewing {
+    margin-inline: 0;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-chip-avatars {
+    gap: 0;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-chip-avatars .w-av + .w-av {
+    margin-left: -5px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-chip-label,
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-chip-suffix {
+    display: none;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-dot.is-watching {
+    display: inline-block;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation [data-testid="conversation-view-control"] {
+    flex: 0 0 auto;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation [data-testid="conversation-view-menu-toggle"] {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  [data-shell-header="v2"]
+    .shell-chat-header-navigation
+    [data-testid="conversation-view-menu-toggle"]
+    .shell-conversation-view-label {
+    display: none;
+  }
+}
+
+@container chat-header (max-width: 720px) {
+  [data-shell-header="v2"] .shell-chat-header-actions button {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  /* Accessible names, AppTooltip and numeric counts remain on the controls. */
+  [data-shell-header="v2"] .shell-chat-header-actions [data-testid="header-works"] > span:nth-child(2),
+  [data-shell-header="v2"] .shell-chat-header-actions [data-testid="header-tasks"] > span:nth-child(2) {
+    display: none;
+  }
+}
+
+@container chat-header (max-width: 600px) {
+  [data-shell-header="v2"] .shell-chat-header-layout {
+    padding-left: 8px;
+    padding-right: 8px;
+    column-gap: 3px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation {
+    gap: 2px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-primary {
+    gap: 3px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation [data-testid="header-sidebar-expand"] {
+    width: 28px;
+    height: 28px;
+    margin-left: -2px;
+    margin-right: 0;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation [data-testid="thread-settings-toggle"],
+  [data-shell-header="v2"] .shell-chat-header-actions [data-testid="message-search-entry"],
+  [data-shell-header="v2"] .shell-chat-header-actions [data-testid="workspace-panel-toggle"] {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    margin-left: 0;
+    padding-inline: 0;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip {
+    gap: 8px;
+    padding: 0 8px 0 4px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .w-chip .w-chip-avatars .w-av:nth-child(n + 2) {
+    display: none;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation [data-testid="conversation-view-menu-toggle"] {
+    height: 28px;
+    max-width: none;
+    padding-inline: 4px;
+    gap: 2px;
+  }
+  [data-shell-header="v2"]
+    .shell-chat-header-navigation
+    [data-testid="conversation-view-menu-toggle"]
+    .shell-conversation-view-avatar:nth-child(n + 2) {
+    display: none;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .shell-daemon-indicator {
+    padding-inline: 4px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation .shell-daemon-indicator .shell-daemon-id {
+    display: none;
+  }
 }
 
 /* Use the chat pane's available width, including desktop split panes. */
@@ -46,47 +230,55 @@
 }
 
 @container chat-header (max-width: 420px) {
-  .shell-chat-header-layout {
+  [data-shell-header="v2"] .shell-chat-header-layout {
     height: auto;
     min-height: 52px;
-    flex-wrap: nowrap;
-    padding: 8px 12px;
-    gap: 4px;
+    padding: 6px;
+    column-gap: 2px;
   }
-
-  .shell-chat-header-navigation {
-    flex: 1 1 0;
-    min-width: 0;
-    gap: 2px;
-  }
-  /* The menu already truncates its label; let its wrapper yield space to the
-   * fixed controls instead of painting over search in a narrow English pane. */
-  .shell-chat-header-navigation [data-testid="conversation-view-control"] {
-    flex: 0 1 auto;
+  [data-shell-header="v2"] .shell-chat-header-navigation [data-testid="conversation-view-control"] {
+    flex: 0 0 auto;
     min-width: 28px;
   }
-  .shell-chat-header-navigation [data-testid="conversation-view-menu-toggle"] {
-    max-width: 100%;
-    padding-inline: 4px;
+  [data-shell-header="v2"] .shell-chat-header-navigation [data-testid="conversation-view-menu-toggle"] {
+    padding-inline: 3px;
     gap: 2px;
   }
-  .shell-chat-header-navigation [data-testid="conversation-view-menu-toggle"] > span[aria-hidden="true"] {
-    display: none;
-  }
-  .shell-chat-header-actions {
+  [data-shell-header="v2"] .shell-chat-header-actions {
     flex: 0 0 auto;
     flex-wrap: nowrap;
     gap: 2px;
   }
-  .shell-chat-header-actions button {
+  [data-shell-header="v2"] .shell-chat-header-actions button {
+    height: 28px;
     min-width: 28px;
-    padding-inline: 6px;
+    padding-inline: 5px;
     gap: 3px;
   }
-  /* Accessible names and real counts remain on the existing controls. */
-  .shell-chat-header-actions [data-testid="header-works"] > span:nth-child(2),
-  .shell-chat-header-actions [data-testid="header-tasks"] > span:nth-child(2) {
-    display: none;
+}
+
+@container chat-header (max-width: 260px) {
+  /* Extreme split drag (e.g. 768px viewport at 20% chatBasis ≈ 143px): flatten
+   * sub-groups so controls flow cleanly across compact rows without horizontal overflow. */
+  [data-shell-header="v2"] .shell-chat-header-layout {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 52px;
+    padding: 6px 4px;
+    row-gap: 4px;
+    column-gap: 2px;
+  }
+  [data-shell-header="v2"] .shell-chat-header-navigation,
+  [data-shell-header="v2"] .shell-chat-header-primary,
+  [data-shell-header="v2"] .shell-chat-header-actions {
+    display: contents;
+  }
+  [data-shell-header="v2"] [data-testid="conversation-view-control"] {
+    margin-left: 0;
+  }
+  [data-shell-header="v2"] .shell-thread-indicator {
+    flex: 1 0 3rem;
+    min-width: 3rem;
   }
 }
 

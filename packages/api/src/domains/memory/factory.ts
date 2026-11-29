@@ -3,8 +3,9 @@ import { deploymentDefaults } from '@cat-cafe/shared';
 
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
+import { resolveMemoryStoragePaths } from '../../utils/memory-paths.js';
+import { CatCafeScanner } from './CatCafeScanner.js';
 import type { IEventMemoryStore } from './EventMemoryStore.js';
 import { EventMemoryStore } from './EventMemoryStore.js';
 import { loadEntitySeeds, shouldSkipProposalEntity } from './entity-seeds.js';
@@ -122,10 +123,7 @@ export function computeChildExcludes(parentRoot: string, children: Array<{ root:
  * keep that factory's cognitive complexity bounded. :memory: passes through (tests).
  */
 function resolveEventMemoryDbPath(config: MemoryConfig, sqlitePath: string): string {
-  return (
-    process.env.EVENT_MEMORY_DB ??
-    (config.sqlitePath === ':memory:' ? ':memory:' : join(dirname(resolve(sqlitePath)), 'event-memory.sqlite'))
-  );
+  return resolveMemoryStoragePaths({ ...config, sqlitePath }).eventPath;
 }
 
 async function buildEventMemoryStore(config: MemoryConfig, sqlitePath: string): Promise<EventMemoryStore> {
@@ -139,7 +137,8 @@ async function buildEventMemoryStore(config: MemoryConfig, sqlitePath: string): 
 }
 
 export async function createMemoryServices(config: MemoryConfig): Promise<MemoryServices> {
-  const sqlitePath = config.sqlitePath ?? 'evidence.sqlite';
+  const paths = resolveMemoryStoragePaths(config);
+  const { sqlitePath, dataDir, globalPath, memoryRoot, skillsRoot, distilledRoot } = paths;
   const docsRoot = config.docsRoot ?? 'docs';
   const markersDir = config.markersDir ?? 'docs/markers';
   const embedConfig = resolveEmbedConfig(config.embed);
@@ -168,7 +167,6 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
 
   // Pre-load external manifests to compute child excludes (AC-H1)
   // Must happen before IndexBuilder so CatCafeScanner gets the exclude patterns
-  const dataDir = config.dataDir ?? join(homedir(), '.cat-cafe');
   const externals = loadExternalCollections(dataDir);
   const childExcludes = computeChildExcludes(docsRoot, externals);
 
@@ -204,7 +202,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     config.threadListFn,
     config.messageListFn,
     config.excludeThreadIdsFn,
-    undefined,
+    paths.materializationWriteRoots ? new CatCafeScanner(childExcludes) : undefined,
     childExcludes.length > 0 ? childExcludes : undefined,
     publishedDocuments,
   );
@@ -218,7 +216,12 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
   });
 
   const markerQueue = new MarkerQueue(markersDir);
-  const materializationService = new MaterializationService(markerQueue, docsRoot, indexBuilder);
+  const materializationService = new MaterializationService(
+    markerQueue,
+    docsRoot,
+    indexBuilder,
+    paths.materializationWriteRoots,
+  );
   const reflectionService = new ReflectionService(
     async () => '[reflect not configured — use search_evidence to find project knowledge]',
   );
@@ -227,7 +230,6 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
   let globalStore: SqliteEvidenceStore | undefined;
   let personalStore: SqliteEvidenceStore | undefined;
   let globalIndexBuilder: GlobalIndexBuilder | undefined;
-  const globalPath = config.globalDbPath ?? process.env.GLOBAL_KNOWLEDGE_DB ?? join(dataDir, 'global_knowledge.sqlite');
   try {
     mkdirSync(dirname(globalPath), { recursive: true });
     globalStore = new SqliteEvidenceStore(globalPath);
@@ -235,15 +237,15 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     personalStore = await createPersonalMemoryStore({
       dataDir,
       globalPath,
-      memoryRoot: config.memoryRoot,
+      memoryRoot,
       privateUserId: config.privateUserId,
     });
     globalIndexBuilder = new GlobalIndexBuilder({
-      skillsRoot: config.skillsRoot ?? join(homedir(), '.claude', 'skills'),
-      memoryRoot: config.memoryRoot ?? join(homedir(), '.claude', 'projects'),
+      skillsRoot,
+      memoryRoot,
       globalStore,
       personalStore,
-      distilledRoot: join(dataDir, 'distilled-truths'),
+      distilledRoot,
     });
   } catch {
     globalStore = undefined;
@@ -291,7 +293,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     stores,
     externalManifests: externals,
     dataDir,
-    memoryRoot: config.memoryRoot,
+    memoryRoot,
     privateUserId: config.privateUserId,
     personalStore,
     now,

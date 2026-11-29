@@ -9,6 +9,7 @@ function isTasteCorrection(value: unknown): value is TasteMemoryCorrectionPropos
   return (
     memoryObject(value) &&
     ['proposalId', 'sourceCatId', 'sourceThreadId'].every((key) => typeof value[key] === 'string' && !!value[key]) &&
+    (value.sourceRole === undefined || value.sourceRole === 'watcher') &&
     ['pending', 'approving', 'approved', 'rejected'].includes(String(value.status)) &&
     ['unsupported_by_source', 'outdated', 'not_applicable_here'].includes(String(value.reason)) &&
     memoryOwnerRevisionSchema.safeParse(value.expectedRevision).success &&

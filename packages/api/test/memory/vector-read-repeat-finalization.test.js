@@ -3,7 +3,11 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { test } from 'node:test';
 import { reconcileGenerationInvalidations } from '../../dist/domains/memory/vector-generation-invalidation.js';
 import { vectorGenerationTables } from '../../dist/domains/memory/vector-generation-tables.js';
-import { onVectorReadRepeat, onVectorSearchDegrade } from '../../dist/domains/memory/vector-search-degrade-report.js';
+import {
+  logVectorSearchDegradesTo,
+  onVectorReadRepeat,
+  onVectorSearchDegrade,
+} from '../../dist/domains/memory/vector-search-degrade-report.js';
 import { cohortFixture, model } from './g0-ready-tail-fixture.js';
 
 async function readyIndex(t) {
@@ -63,6 +67,15 @@ for (const change of ['rebound', 'quarantined-and-recovered']) {
 
 test('cancellation during the final lexical read records cancellation, not a completed degradation', async (t) => {
   const { f, read, repeats, write } = await readyIndex(t);
+  const warningOutcomes = [];
+  t.after(
+    logVectorSearchDegradesTo({
+      warn(fields) {
+        if (fields.outcome) warningOutcomes.push(fields.outcome);
+        throw new Error('fixture warning failed during caller cancellation');
+      },
+    }),
+  );
   let probes = 0;
   f.hooks.duringProbe = () => write(`retire-${++probes}`);
   const controller = new AbortController();
@@ -78,6 +91,7 @@ test('cancellation during the final lexical read records cancellation, not a com
 
   assert.equal(reads, 3, 'first attempt, repeat, then a fresh lexical read');
   assert.equal(probes, 2);
+  assert.deepEqual(warningOutcomes, ['cancelled']);
   assert.deepEqual(
     repeats.map((record) => record.outcome),
     ['cancelled'],

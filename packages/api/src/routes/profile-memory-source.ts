@@ -4,6 +4,7 @@ import type { MemoryOwnerSourceCoordinate, MemoryOwnerSourceResponse } from '@ca
 import { LEGACY_PROFILE_CAPSULE_RELATIVE_PATH } from '@cat-cafe/shared/profile-contract';
 import { readProfileOpeningReference } from '@cat-cafe/shared/profile-opening-reference';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import type { IProfileUpdateProposalStore } from '../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import { resolveThreadMessageVisibility } from '../domains/cats/services/stores/visibility.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
@@ -12,12 +13,16 @@ import type { StoredProfileMemoryEntry } from '../domains/memory/profile/Profile
 export interface ProfileMemorySourceReaders {
   threadStore: Pick<IThreadStore, 'get' | 'list'>;
   messageStore: Pick<IMessageStore, 'getById'>;
+  proposalStore?: Partial<Pick<IProfileUpdateProposalStore, 'get'>>;
 }
 
 interface ProfileProvenanceCoordinate {
   label?: string;
   threadId?: string;
   messageId?: string;
+  proposalId?: string;
+  recorderCatId?: string;
+  recorderSourceRole?: 'watcher';
   occurredAt: number | null;
 }
 
@@ -38,7 +43,7 @@ export async function readProfileMemorySource(
   if (provenance.length === 0) return { status: 'not_recorded', sources: [] };
   const sources: MemoryOwnerSourceCoordinate[] = [];
   for (const coordinate of provenance) {
-    const source = await projectCoordinate(coordinate, ownerUserId, readers);
+    const source = await projectCoordinate(coordinate, entry, ownerUserId, readers);
     if (source && !sources.some((item) => sourceKey(item) === sourceKey(source))) sources.push(source);
   }
   return sources.length > 0 ? { status: 'ready', sources } : { status: 'unavailable', sources: [] };
@@ -67,13 +72,25 @@ function listTargetProvenance(entry: StoredProfileMemoryEntry): ProfileProvenanc
       continue;
     const threadId = fields.signalSourceThread ?? fields.thread;
     const messageId = fields.signalSourceMessage;
+    const proposalId = parseProposalId(content);
+    const recorderCatId = fields.cat?.trim() || undefined;
+    const recorderSourceRole = fields.sourceRole === 'watcher' ? ('watcher' as const) : undefined;
     result.push({
       ...(threadId ? { threadId } : {}),
       ...(messageId ? { messageId } : {}),
+      ...(proposalId ? { proposalId } : {}),
+      ...(recorderCatId ? { recorderCatId } : {}),
+      ...(recorderSourceRole ? { recorderSourceRole } : {}),
       occurredAt: Number.isFinite(modifiedAt) ? modifiedAt : null,
     });
   }
   return result;
+}
+
+function parseProposalId(content: string): string | undefined {
+  const firstLine = content.split('\n', 1)[0] ?? '';
+  const match = /^# Provenance: profile-update (\S+)\s*$/.exec(firstLine);
+  return match?.[1];
 }
 
 function parseMetadata(content: string): Record<string, string> {
@@ -86,18 +103,56 @@ function parseMetadata(content: string): Record<string, string> {
   return fields;
 }
 
+async function resolveRecorder(
+  coordinate: ProfileProvenanceCoordinate,
+  entry: StoredProfileMemoryEntry,
+  ownerUserId: string,
+  readers: ProfileMemorySourceReaders,
+): Promise<Pick<MemoryOwnerSourceCoordinate, 'recorderCatId' | 'recorderSourceRole'>> {
+  let recorderCatId = coordinate.recorderCatId;
+  let recorderSourceRole = coordinate.recorderSourceRole;
+  if (!recorderSourceRole && coordinate.proposalId && readers.proposalStore?.get) {
+    try {
+      const proposal = await readers.proposalStore.get(coordinate.proposalId);
+      if (
+        proposal &&
+        proposal.createdBy === ownerUserId &&
+        (proposal.targetPath === entry.targetPath ||
+          (entry.layer === 'capsule' && proposal.targetPath === LEGACY_PROFILE_CAPSULE_RELATIVE_PATH))
+      ) {
+        if (!recorderCatId) recorderCatId = proposal.sourceCatId;
+        if (proposal.sourceRole === 'watcher') recorderSourceRole = 'watcher';
+      }
+    } catch {
+      // Provenance stays readable even if the proposal store is temporarily unavailable.
+    }
+  }
+  if (recorderSourceRole !== 'watcher' || !recorderCatId) return {};
+  return {
+    recorderCatId,
+    recorderSourceRole: 'watcher',
+  };
+}
+
 async function projectCoordinate(
   coordinate: ProfileProvenanceCoordinate,
+  entry: StoredProfileMemoryEntry,
   ownerUserId: string,
   readers: ProfileMemorySourceReaders,
 ): Promise<MemoryOwnerSourceCoordinate | null> {
+  const recorder = await resolveRecorder(coordinate, entry, ownerUserId, readers);
   if (!coordinate.threadId) {
-    return { label: '画像更新记录', occurredAt: coordinate.occurredAt, canOpen: false };
+    return { label: '画像更新记录', occurredAt: coordinate.occurredAt, canOpen: false, ...recorder };
   }
   const thread = await readers.threadStore.get(coordinate.threadId);
   if (!thread || thread.deletedAt || !(await canReadThread(thread, ownerUserId, readers.threadStore))) return null;
   if (!coordinate.messageId) {
-    return { label: thread.title?.trim() || '画像更新记录', occurredAt: coordinate.occurredAt, canOpen: false };
+    return {
+      label: thread.title?.trim() || '画像更新记录',
+      occurredAt: coordinate.occurredAt,
+      canOpen: false,
+      ...recorder,
+    };
   }
   const message = await readers.messageStore.getById(coordinate.messageId);
   if (!message || message.threadId !== thread.id || message.deletedAt) return null;
@@ -108,6 +163,7 @@ async function projectCoordinate(
     canOpen: true,
     threadId: thread.id,
     messageId: message.id,
+    ...recorder,
   };
 }
 
@@ -121,5 +177,5 @@ async function canReadThread(
 }
 
 function sourceKey(source: MemoryOwnerSourceCoordinate): string {
-  return `${source.threadId ?? ''}\0${source.messageId ?? ''}\0${source.label}`;
+  return `${source.threadId ?? ''}\0${source.messageId ?? ''}\0${source.label}\0${source.recorderCatId ?? ''}\0${source.recorderSourceRole ?? ''}`;
 }

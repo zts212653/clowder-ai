@@ -34,6 +34,54 @@ function canonical(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+type SourceRead = UnifiedAttentionReadV1['sources']['approvals'];
+type PublicSlot = PublicUnifiedDecisions['sources']['needsMe'];
+
+/** One public slot from its producers. The contract allows a slot that was not read only unknown coverage, so a
+ * producer read is unknown once unread, whatever it walked before failing (boot38: F290 unavailable + partial). */
+function slot(producers: SourceRead[]): PublicSlot {
+  const [first, ...others] = new Set(
+    producers.filter((value) => value.status !== 'available').map((value) => value.status),
+  );
+  if (first) return { status: others.length === 0 ? first : 'unavailable', coverage: 'unknown' };
+  if (producers.every((value) => value.exhaustiveness === 'complete'))
+    return { status: 'available', coverage: 'complete' };
+  const partial = producers.some((value) => value.exhaustiveness === 'partial');
+  return { status: 'available', coverage: partial ? 'partial' : 'unknown' };
+}
+
+/** The installed ABI has two source slots: approvals, and Needs Me with every newer producer folded in so a failed
+ * source stays visibly partial on old renderers. The slots and the page status must satisfy the reply contract
+ * together (11-23 F336 acceptance: an unavailable F290 beside a partial Needs Me failed the whole page). */
+function publicSources(source: UnifiedAttentionReadV1): {
+  status: PublicUnifiedDecisions['status'];
+  sources: PublicUnifiedDecisions['sources'];
+} {
+  const all = Object.values(source.sources).filter((value) => value !== undefined);
+  // A producer that was not read yet claims complete coverage is a contradictory page.
+  if (all.some((value) => value.status !== 'available' && value.exhaustiveness === 'complete'))
+    throw new CompanionBridgeError('unavailable');
+  const { approvals: approvalSource, personalPreferences, ...rest } = source.sources;
+  const business = Object.values(rest).filter((value) => value !== undefined);
+  const approvals = slot([approvalSource]);
+  let needsMe = slot(personalPreferences ? [...business, personalPreferences] : business);
+  // With approvals unread too, two unread slots would contradict a partial page that still holds readable Needs Me
+  // rows; the folded slot then says what was read: available, partially. Rows need readable preferences.
+  if (
+    approvals.status !== 'available' &&
+    needsMe.status !== 'available' &&
+    personalPreferences?.status === 'available' &&
+    business.some((value) => value.status === 'available')
+  )
+    needsMe = { status: 'available', coverage: 'partial' };
+  // Every business source unread beside readable preferences is an unread page, not a partial one.
+  const status =
+    source.status === 'partial' && approvals.status !== 'available' && needsMe.status !== 'available'
+      ? 'unavailable'
+      : source.status;
+  return { status, sources: { approvals, needsMe } };
+}
+
 function destinations(item: UnifiedAttentionItemV1) {
   const targets: Partial<Record<CompanionDecisionNavigationTarget, CompanionDecisionDestination>> = {};
   const nav = item.approval?.navigation;
@@ -135,20 +183,7 @@ export class CompanionUnifiedDecisions {
     throw new CompanionBridgeError('unavailable');
   }
   private publicRead(source: UnifiedAttentionReadV1, items: PublicUnifiedDecisions['items']): PublicUnifiedDecisions {
-    // The installed ABI has two source slots. Fold newer non-approval producers
-    // into Needs Me so a failed source remains visibly partial on old renderers.
-    const needsMeSources = Object.entries(source.sources)
-      .filter(([name]) => name !== 'approvals')
-      .map(([, value]) => value)
-      .filter((value) => value !== undefined);
-    const needsMe = {
-      status: needsMeSources.find((value) => value.status !== 'available')?.status ?? 'available',
-      coverage: needsMeSources.every((value) => value.exhaustiveness === 'complete')
-        ? ('complete' as const)
-        : needsMeSources.some((value) => value.exhaustiveness === 'partial')
-          ? ('partial' as const)
-          : ('unknown' as const),
-    };
+    const { status, sources } = publicSources(source);
     const complete =
       source.status === 'available' &&
       source.consistency.state === 'verified' &&
@@ -158,12 +193,9 @@ export class CompanionUnifiedDecisions {
     const result = {
       kind: 'decisions' as const,
       version: 1 as const,
-      status: source.status,
+      status,
       observedAt: source.observedAt,
-      sources: {
-        approvals: { status: source.sources.approvals.status, coverage: source.sources.approvals.exhaustiveness },
-        needsMe,
-      },
+      sources,
       items,
       ...(complete && source.totalCount !== undefined ? { totalCount: source.totalCount } : {}),
       page: source.page,

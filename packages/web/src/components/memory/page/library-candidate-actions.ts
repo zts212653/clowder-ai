@@ -1,12 +1,26 @@
 import { apiFetch } from '@/utils/api-client';
 
-type ActionResult = { kind: 'confirm' } | { kind: 'blocked'; message: string } | { kind: 'done'; message: string };
-function collectedMessage(payload: Record<string, unknown>, targetName: string | undefined): string {
-  const result = payload.materialized;
-  if (!result || typeof result !== 'object' || !('outputPath' in result) || typeof result.outputPath !== 'string')
-    return '已批准 · 收录结果暂时读不到';
-  return 'reindexed' in result && result.reindexed === true ? `已收录到 ${targetName}` : '已写入文档，索引稍后更新';
+interface CandidateMaterialization {
+  outputPath: string;
+  reindexed: boolean;
 }
+
+type ActionResult =
+  | { kind: 'confirm' }
+  | { kind: 'blocked'; message: string }
+  | { kind: 'done'; status: 'approved' | 'rejected'; materialized: CandidateMaterialization | null; message: string };
+
+function readMaterialization(value: unknown): CandidateMaterialization | null {
+  if (!value || typeof value !== 'object' || !('outputPath' in value) || typeof value.outputPath !== 'string')
+    return null;
+  return { outputPath: value.outputPath, reindexed: 'reindexed' in value && value.reindexed === true };
+}
+
+function collectedMessage(result: CandidateMaterialization | null, targetName: string | undefined): string {
+  if (!result) return '已批准 · 收录结果暂时读不到';
+  return result.reindexed ? `已收录到 ${targetName}` : '已写入文档，索引稍后更新';
+}
+
 export async function writeLibraryCandidate(
   action: 'approve' | 'reject',
   markerId: string,
@@ -38,5 +52,11 @@ export async function writeLibraryCandidate(
     throw new Error('Write unavailable');
   }
   if (payload.status !== (action === 'approve' ? 'approved' : 'rejected')) throw new Error('Invalid write response');
-  return { kind: 'done', message: action === 'reject' ? '已选择不收录' : collectedMessage(payload, target?.name) };
+  const materialized = readMaterialization(payload.materialized);
+  return {
+    kind: 'done',
+    status: action === 'approve' ? 'approved' : 'rejected',
+    materialized,
+    message: action === 'reject' ? '已选择不收录' : collectedMessage(materialized, target?.name),
+  };
 }

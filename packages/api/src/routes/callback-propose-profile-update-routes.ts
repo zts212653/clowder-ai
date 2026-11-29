@@ -1,3 +1,4 @@
+import { beforeWatcherShadowEffect } from '../domains/concierge/watcher/shadow/watcher-shadow-effect.js';
 /**
  * F231 Phase C Task3: cat-side propose-profile-update callback route.
  *
@@ -41,6 +42,7 @@ import {
   releaseEmptyProfileReservation,
   visibleDedupResponse,
 } from './profile-update-proposal-publication.js';
+import { isWatcherMemoryInvocation } from './watcher-memory-source.js';
 
 export interface ProposeProfileUpdateDeps {
   registry: InvocationRegistry;
@@ -143,6 +145,7 @@ export function registerCallbackProposeProfileUpdateRoutes(app: FastifyInstance,
       return reply.status(409).send({ error: 'profile_revision_changed', recovery: 'read_profile_then_revise' });
     }
 
+    await beforeWatcherShadowEffect();
     // Reserve dedup BEFORE create so a concurrent retry's loser creates nothing.
     const proposalId = generateProposalId();
     if (clientRequestId) {
@@ -168,6 +171,7 @@ export function registerCallbackProposeProfileUpdateRoutes(app: FastifyInstance,
         sourceThreadId: record.threadId,
         sourceInvocationId: invocationId,
         sourceCatId: record.catId,
+        ...(isWatcherMemoryInvocation(record) ? { sourceRole: 'watcher' as const } : {}),
         targetLayer,
         targetPath,
         beforeContent,
@@ -202,6 +206,7 @@ export function registerCallbackProposeProfileUpdateRoutes(app: FastifyInstance,
     return {
       proposalId: proposal.proposalId,
       status: proposal.status,
+      ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
       messageId: envelope.approvalCardRef.messageId,
       diff: summarizeProfileProposalDiff(proposal),
       ...(tasteAdvisory ? { routing_advisory: tasteAdvisory } : {}),

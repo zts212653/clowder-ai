@@ -27,6 +27,7 @@ import { registerConciergeCompanionSceneRoutes } from '../../src/routes/concierg
 import { desktopWindowManifest, windowHtml } from '../f317-window.fixture.js';
 import { approval } from '../growing/unified-attention-fixtures.js';
 import { staticEditorFixture } from '../plugin-static-editor.fixture.js';
+import { COMPANION_DEFAULTS } from './companion-configuration-fixture.js';
 
 export const livingBodyHtml = '<!doctype html><html><body>Living body fixture</body></html>';
 function livingBodyManifest(version: string): PluginManifest {
@@ -114,7 +115,7 @@ export async function modernCompanionInstallFixture(
   await app.register(cookie);
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute, { ownerUserId: owner });
-  const config = { ...CONCIERGE_CONFIG_DEFAULTS, dutyCatProfileId: 'composition-selected' };
+  const config = { ...CONCIERGE_CONFIG_DEFAULTS, ...COMPANION_DEFAULTS, dutyCatProfileId: 'composition-selected' };
   app.get('/api/concierge/config', async () => ({
     status: 'available',
     config,
@@ -134,12 +135,29 @@ export async function modernCompanionInstallFixture(
       : reply.code(503).send({ error: 'fixture source unavailable' }),
   );
   app.get('/api/concierge/work/decisions', async (request, reply) => {
-    const query = request.query as { view?: 'unified'; offset?: string; limit?: string };
+    const query = request.query as {
+      view?: 'unified';
+      offset?: string;
+      limit?: string;
+      personalView?: 'visible' | 'ignored';
+    };
+    // The unified Host bridge always asks for the owner's personal view; this owner ignored nothing.
+    const personal = query.personalView
+      ? {
+          mode: query.personalView,
+          read: async (ownerUserId: string) => ({ ownerUserId, revision: 0, entries: [] }),
+        }
+      : undefined;
     const result = companionDecisionWireResponse(
-      await readCompanionDecisionProjection(app, owner, {
-        offset: Number(query.offset ?? 0),
-        limit: Number(query.limit ?? 20),
-      }),
+      await readCompanionDecisionProjection(
+        app,
+        owner,
+        { offset: Number(query.offset ?? 0), limit: Number(query.limit ?? 20) },
+        undefined,
+        undefined,
+        undefined,
+        personal,
+      ),
       query.view,
     );
     return reply.code(result.statusCode).send(result.body);

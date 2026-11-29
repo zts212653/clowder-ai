@@ -11,7 +11,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   _resetDossierCache,
-  getDossierL0Pronouns,
   getDossierL0RoutingNote,
   getDossierL0SelfDescription,
   getDossierRosterSummary,
@@ -30,7 +29,6 @@ const MINIMAL_DOSSIER = `
 entityId: "cat:opus"
 identity:
   pronouns: "他/he"  # operator-confirmed identity fact
-  l0PronounReminder: true  # repeated correction; hydrate into the scarce roster
 oneLiner: "Main architect"
 l0RosterSummary: "Architecture and deep thinking"
 l0RoutingNote: "Architecture decisions only"
@@ -43,7 +41,7 @@ l0SelfDescription: "Architect; state the stopping condition before deep research
 # structured-profile: cat:sonnet
 entityId: "cat:sonnet"
 identity:
-  pronouns: "她/she"
+  pronouns: "他/him"
 oneLiner: "Fast and flexible"
 l0RosterSummary: "Quick and versatile coding"
 \`\`\`
@@ -142,9 +140,7 @@ engagementPolicy:
     try {
       const profiles = loadDossierProfiles(tempRoot);
       expect(profiles.get('opus')?.identity?.pronouns).toBe('他/he');
-      expect(getDossierL0Pronouns('opus', tempRoot)).toBe('他/he');
-      expect(profiles.get('sonnet')?.identity?.pronouns).toBe('她/she');
-      expect(getDossierL0Pronouns('sonnet', tempRoot)).toBeUndefined();
+      expect(profiles.get('sonnet')?.identity?.pronouns).toBe('他/him');
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }

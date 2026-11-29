@@ -15,7 +15,7 @@ const PORT_ROLES = ['frontend', 'api', 'preview', 'redis'];
 const EXACT_SHA = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
 const SAFE_PATH = /^[A-Za-z0-9._/@+-]+$/;
 
-function readProcessCwds() {
+export function readProcessCwds() {
   const output = execFileSync('lsof', ['-nP', '-a', '-d', 'cwd', '-Fpn'], {
     encoding: 'utf8',
     timeout: 5_000,
@@ -214,6 +214,14 @@ export function namedAlphaEnvironment(coordinates) {
     CAT_CAFE_WORKSPACE_ROOT: mainRoot,
     CAT_CAFE_MCP_SERVER_PATH: join(alphaRoot, 'packages/mcp-server/dist/index.js'),
     CAT_CAFE_DATA_DIR: join(alphaRoot, '.cat-cafe'),
+    CAT_CAFE_HOME: join(alphaRoot, '.cat-cafe'),
+    CAT_CAFE_SERVICES_CONFIG: join(alphaRoot, '.cat-cafe/services.json'),
+    EVIDENCE_DB: join(alphaRoot, '.cat-cafe/evidence.sqlite'),
+    EVENT_MEMORY_DB: join(alphaRoot, '.cat-cafe/event-memory.sqlite'),
+    GLOBAL_KNOWLEDGE_DB: join(alphaRoot, '.cat-cafe/global_knowledge.sqlite'),
+    WORLD_DB: join(alphaRoot, '.cat-cafe/world.sqlite'),
+    TASK_OUTCOME_DB: join(alphaRoot, '.cat-cafe/task-outcome-episodes.sqlite'),
+    LISTEN_MODE_DB: join(alphaRoot, '.cat-cafe/listen-mode.sqlite'),
     UPLOAD_DIR: join(alphaRoot, '.cat-cafe/uploads'),
     TRANSCRIPT_DATA_DIR: join(alphaRoot, '.cat-cafe/transcripts'),
     ANNOTATION_DATA_DIR: join(alphaRoot, '.cat-cafe/stories'),

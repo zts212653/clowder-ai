@@ -79,6 +79,7 @@ import {
 } from '../message-search-answer-binding.js';
 import { storedMessageSource } from '../message-source.js';
 import { notifyMessageTimelineChange } from '../notify-message-timeline-change.js';
+import { withPluginMessageRich } from '../plugin-message-rich.js';
 import { type UserMentionHandlingMetadata, UserMentionIndex } from '../user-mention-index.js';
 import {
   getTimelineOrderTime,
@@ -267,6 +268,7 @@ export interface StoredToolEvent {
   detail?: string;
   /** Finalized call input carried by a result; replaces provisional use detail without adding a call. */
   inputDetail?: string;
+  resultMeta?: string;
   timestamp: number;
   /** F153 Phase J AC-J7: native provider tool id, used to pair tool_use ↔ tool_result
    *  and to key the synthesized span on hydrate. Set by provider transformer via
@@ -329,6 +331,9 @@ export interface StoredMessage {
     /** F167: one authenticated immutable ordinary Task handoff, recovered by the existing Queue. */
     taskHandoff?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').OrdinaryTaskHandoffRequest;
     taskHandoffInvalid?: true;
+    /** Server-derived linkage from an authenticated, same-child formal review to the original ordinary Task. */
+    taskReviewReturn?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').OrdinaryTaskReviewReturn;
+    taskReviewRefusal?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').OrdinaryTaskReviewRefusal;
     /** Immutable parameter digest for the human Task assignment source. */
     taskAssignmentRequestDigest?: string;
     /** Read-only pre-plugin Host receipt; new admission belongs to the plugin Task controller. */
@@ -347,6 +352,8 @@ export interface StoredMessage {
     };
     /** Optional references into this message's one normalized full body. */
     outputLayout?: import('@cat-cafe/shared').MessageOutputLayoutV1;
+    /** Readable provider narration; never part of authored content or automatic context. */
+    providerSummary?: import('@cat-cafe/shared').ProviderSummary;
     startupRecovery?: import('@cat-cafe/shared').CodexStartupRecovery;
     /** Server-written admission provenance for the original response's failure return, not another owner. */
     a2aFailureReturn?: {
@@ -770,6 +777,8 @@ export type HostMessageExtra = Omit<
   | 'custodyOfferV1'
   | 'evolutionPreparationSubmissionV1'
   | 'deliveryBoundary'
+  | 'taskReviewReturn'
+  | 'taskReviewRefusal'
   | 'collectiveOwnerAdmissionV1'
   | 'collectiveWorkInvocationV1'
   | 'collectiveWorkDelegationV1'
@@ -2223,6 +2232,15 @@ export interface IMessageStore {
   getPawFeelSourceProjections?(
     ids: readonly string[],
   ): Map<string, PawFeelSourceProjectionRead> | Promise<Map<string, PawFeelSourceProjectionRead>>;
+  /**
+   * F332 Matter source projection read path: batches narrow message fields
+   * (skipping toolEvents, thinking, metadata, plugin/custody carriers and
+   * unrelated extra schemas) while preserving visibility, recall, contentBlocks,
+   * and extra.rich.blocks for exact revision checks.
+   */
+  getMatterSourceMessages?(
+    ids: readonly string[],
+  ): Map<string, StoredMessage | null> | Promise<Map<string, StoredMessage | null>>;
   /** Read the persistent owner+thread composer draft. Missing means revision 0. */
   getOwnerComposerDraft(
     ownerUserId: string,
@@ -2296,7 +2314,7 @@ export interface IMessageStore {
     limit: number,
     beforeId: string | undefined,
     scanLimit: number,
-    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages'>,
+    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): BoundedOwnerMessagePage | Promise<BoundedOwnerMessagePage>;
   getByThread(
     threadId: string,
@@ -3003,6 +3021,7 @@ export class MessageStore {
       ...payload,
       id: reservedId ?? generateSortableId(normalizedMessage.timestamp),
       threadId,
+      ...(payload.extra ? { extra: withPluginMessageRich(payload.extra) } : {}),
     };
     this.messages.push(stored);
     this.threadTimeline.upsert(stored);
@@ -3935,6 +3954,8 @@ export class MessageStore {
       evolutionPreparationSubmissionV1: _stripPreparation,
       dotAsk: _stripDotAsk,
       deliveryBoundary: _stripBoundary,
+      taskReviewReturn: _stripTaskReviewReturn,
+      taskReviewRefusal: _stripTaskReviewRefusal,
       collectiveOwnerAdmissionV1: _stripCollectiveAdmission,
       collectiveAuthorizationInvalid: _stripCollectiveInvalid,
       collectiveWorkInvocationV1: _stripCollectiveInvocation,
@@ -3942,7 +3963,9 @@ export class MessageStore {
       ...hostOnly
     } = extra as Record<string, unknown>;
     const previousRich = JSON.stringify(msg.extra?.rich);
-    msg.extra = preserveMessageSearchAnswerBlock({ ...msg.extra, ...hostOnly }, msg.extra?.messageSearchAnswer);
+    msg.extra = withPluginMessageRich(
+      preserveMessageSearchAnswerBlock({ ...msg.extra, ...hostOnly }, msg.extra?.messageSearchAnswer),
+    );
     if (hostOnly.rich !== undefined && previousRich !== JSON.stringify(msg.extra?.rich))
       notifyMessageTimelineChange(this, msg);
     return msg;
@@ -3986,7 +4009,7 @@ export class MessageStore {
     const msg = this.messages.find((m) => m.id === id);
     if (!msg) return null;
     if (msg.extra?.pluginMessage?.revision !== expectedRevision) return null;
-    msg.extra = { ...msg.extra, pluginMessage };
+    msg.extra = withPluginMessageRich({ ...msg.extra, pluginMessage });
     return msg;
   }
 

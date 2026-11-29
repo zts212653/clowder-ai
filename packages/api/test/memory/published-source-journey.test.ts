@@ -92,8 +92,10 @@ test('MCP search → versioned source read shares the publication and preserves 
       { invocationId: undefined, callbackToken: undefined, userId: 'source-owner', apiUrl: 'http://localhost' },
       async () => {
         const search = await handleSearchEvidence({ query: '短锚点', scope: 'docs' });
-        assert.match(search.content[0].text, /exact_title/);
-        assert.ok(search.content[0].text.includes(uri));
+        // The find entry may lead with a group status line; the docs rows are their own block.
+        const docs = search.content.find((block) => block.text.includes(uri));
+        assert.ok(docs, search.content.map((block) => block.text).join('\n'));
+        assert.match(docs.text, /exact_title/);
         const read = await handleReadFileSlice({ path: uri, startLine: 1, endLine: 4 });
         assert.equal(read.isError, undefined);
         assert.match(read.content[0].text, /PublishedQuasarDecision/);

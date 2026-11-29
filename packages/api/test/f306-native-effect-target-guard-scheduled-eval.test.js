@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 import { assertGuardedOrUnproved } from './helpers/native-effect-policy-assertions.js';
 
-const { decideNativeHookPayload } = await import('../../../scripts/native-effect-target-guard.mjs');
 const { constrainedGhPullRequestOperation } = await import('../../../scripts/native-effect-repository-classifier.mjs');
 const runtimeRoot = '/home/user/cat-cafe-runtime';
 const shellClassifierPath = fileURLToPath(

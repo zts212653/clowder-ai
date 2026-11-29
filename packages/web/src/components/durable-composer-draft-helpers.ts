@@ -155,14 +155,16 @@ export async function writeOwnerComposerDraft(
   threadId: string,
   revision: number,
   snapshot: DurableDraftSnapshot,
+  signal?: AbortSignal,
 ): Promise<DurableDraftWriteResult> {
   try {
     const request = buildDraftRequest(revision, snapshot);
+    if (signal) request.signal = signal;
     // Fetch keepalive bodies share a 64KiB browser budget. Large drafts still use the normal save path.
     if (typeof request.body === 'string' && new Blob([request.body]).size <= 60_000) request.keepalive = true;
     const response = await apiFetch(`/api/threads/${threadId}/composer-draft`, request);
     if (response.status === 409) {
-      const current = await loadOwnerComposerDraft(threadId);
+      const current = await loadOwnerComposerDraft(threadId, signal);
       return { kind: 'conflict', ...current };
     }
     if (!response.ok) return { kind: 'failed' };

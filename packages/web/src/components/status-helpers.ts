@@ -151,3 +151,15 @@ export function formatTokenCount(n: number): string {
 export function formatCost(usd: number): string {
   return `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`;
 }
+
+export function cachePercent(input?: number, cacheRead?: number): number | null {
+  if (cacheRead == null || !input) return null;
+  return Math.round((cacheRead / input) * 100);
+}
+
+export function turnStateFact(length: number | undefined): { text: string; attr: string } {
+  if (typeof length === 'number' && Number.isFinite(length)) {
+    return { text: `turn-state ${length}`, attr: String(length) };
+  }
+  return { text: 'turn-state 未观测', attr: 'unobserved' };
+}

@@ -11,7 +11,21 @@ import { useGlobalArtifacts } from '../useGlobalArtifacts';
 const page = (nextCursor?: string) =>
   Response.json({
     view: 'works',
-    artifacts: [],
+    artifacts: nextCursor
+      ? [
+          {
+            shelf: 'work',
+            type: 'file',
+            name: 'Visible work',
+            catId: 'codex',
+            createdAt: 1,
+            sourceMessageId: null,
+            threadId: 'T',
+            threadTitle: 'Thread',
+            ref: 'work.pdf',
+          },
+        ]
+      : [],
     complete: !nextCursor,
     workLineage: 'resolved',
     nextCursor,

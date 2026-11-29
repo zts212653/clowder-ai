@@ -23,11 +23,21 @@ export interface AgyAccountQuotaView {
   readonly items: AccountQuotaObservation['items'];
 }
 
+export type AgyQuotaUnavailableReason =
+  | 'not_logged_in'
+  | 'login_unreadable'
+  | 'keychain_unavailable'
+  | 'identity_conflict'
+  | 'profile_missing'
+  | 'unsupported_platform';
+
 export interface ProfileItem {
   agy?: { storage: 'cli_file'; credentialHome: string };
   agyLoginStatus?: 'ready' | 'refreshable' | 'not_logged_in' | 'unreadable';
   agyLoginCommand?: string;
   agyQuotaReady?: boolean;
+  agyQuotaCredentialVersion?: string;
+  agyQuotaReason?: AgyQuotaUnavailableReason;
   agyQuota?: AgyAccountQuotaView;
   kimiLoginReady?: boolean;
   kimiQuota?: KimiAccountQuotaView;

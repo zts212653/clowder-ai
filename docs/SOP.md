@@ -313,11 +313,11 @@ PR-3 是 interim 方案 —— 仍开 per-run PR，只是 label + 猫自决 merg
 
 | 本轮要判断什么 | 选谁 |
 |---|---|
-| 测试能兜住的实现正确性 | 非作者Maine Coon、Sonnet、kimi、gemini-argon（只审不写代码）或 gemini-carbon，同族不同个体也行 |
+| 测试能兜住的实现正确性 | 非作者Maine Coon、Sonnet、kimi、gemini-carbon 或 gemini-neon，同族不同个体也行 |
 | 方向和形状 | 创作位，一次给完；新界面/改版、架构模块或归属变化、做片子，动手前出稿 |
 | 安全、鉴权、生产数据、外部契约 | 优先 cloud；cloud 不可用时只换成一只本地 reviewer，不拆成两路 |
 
-在这几只里按派活时各家粮的实际情况和现行有效安排挑，已撤销或已过期的暂停、稀缺标签不作排除依据。2026-10-15 试行的 Sonnet 常规 review 暂停已于 2026-10-23 由 operator 撤销（见 dossier v0.13）。Siamese里 gemini-argon 和 gemini-carbon 参与常规 review（Carbon 于 2026-11-15 加入候选，依据见 dossier v0.24），不自动扩大到其他Siamese；gemini-argon 仍只审不写代码。2026-11-15 operator：Claude 额度放宽后按能力分配；经验上Ragdoll写、Maine Coon审是好搭档。这两条是取舍，不是固定流水线，不覆盖非作者要求、风险路由和明确点名（见 dossier「全家派活取舍」）。
+在这几只里按派活时各家粮的实际情况和现行有效安排挑，已撤销或已过期的暂停、稀缺标签不作排除依据。2026-10-15 试行的 Sonnet 常规 review 暂停已于 2026-10-23 由 operator 撤销（见 dossier v0.13）。Siamese里 gemini-carbon 和 gemini-neon 参与常规 review（Carbon 于 2026-11-15 加入候选；2026-11-21 operator 定 Neon 加入、gemini-argon 不再写代码也不审代码，依据见 dossier v0.27），不自动扩大到其他Siamese。2026-11-15 operator：Claude 额度放宽后按能力分配；经验上Ragdoll写、Maine Coon审是好搭档。这两条是取舍，不是固定流水线，不覆盖非作者要求、风险路由和明确点名（见 dossier「全家派活取舍」）。
 
 只有两个风险面确实需要不同的人时才加第二只，并写明各自理由。迭代修复只请改动所在那一面的 reviewer 复审；稀缺席位不进迭代循环，按 dossier `engagementPolicy` 交付单次判断后退出。
 

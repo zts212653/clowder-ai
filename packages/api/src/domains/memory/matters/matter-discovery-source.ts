@@ -9,6 +9,12 @@ import {
   readMatterDiscoveryCursor,
 } from './matter-catalog-cursor.js';
 import { type MatterDiscoveryIndex, type MatterDiscoveryRow } from './matter-discovery-index.js';
+import {
+  combineMatterStorageReads,
+  createMatterProjectionSession,
+  type MatterCatalogReadStats,
+  type MatterProjectionSession,
+} from './matter-projection-session.js';
 import { type MatterActor, matterDigest } from './matter-source.js';
 
 export interface MatterDiscoveryCandidate {
@@ -26,12 +32,13 @@ export interface AdmittedMatterCandidate {
 export interface MatterDiscoverySource
   extends KnowledgeDiscoverySource<MatterDiscoveryCandidate, AdmittedMatterCandidate> {
   admittedPage(candidate: AdmittedMatterCandidate, reader: MatterActor): MatterPage | null;
+  readStats?(matterIds: readonly string[]): MatterCatalogReadStats;
 }
 
 /** Index selects coordinates; the original project() remains the only page/permission owner. */
 export function bindMatterDiscoverySource(
   index: MatterDiscoveryIndex,
-  project: (actor: MatterActor, matterId: string) => Promise<MatterPage | null>,
+  project: (actor: MatterActor, matterId: string, session?: MatterProjectionSession) => Promise<MatterPage | null>,
   actor: MatterActor,
   options: MatterCatalogContext & { cursor?: string; limit?: number; signal?: AbortSignal },
 ) {
@@ -50,8 +57,10 @@ export function bindMatterDiscoverySource(
     related: preference && state.after?.related !== false,
     offset: 0,
   };
-  let pages = new Map<string, MatterPage | null>();
+  let pages = new Map<string, Promise<MatterPage | null>>();
   let admittedPages = new WeakMap<AdmittedMatterCandidate, MatterPage>();
+  let projectSession = createMatterProjectionSession();
+  let revalidateSession: MatterProjectionSession | undefined;
   let activeSignal = options.signal;
   let activeQuery = options.query;
   let progressAfter = initial;
@@ -60,14 +69,33 @@ export function bindMatterDiscoverySource(
     const cache = pages;
     const handoff = admittedPages;
     const { row } = candidate;
-    if (!fresh) progressAfter = candidate.progressAfter;
+    if (!fresh) {
+      progressAfter = candidate.progressAfter;
+      revalidateSession = undefined;
+    }
     signal?.throwIfAborted();
     if (!index.current(actor.userId, row)) return null;
-    if (fresh || !cache.has(row.matterId)) cache.set(row.matterId, await project({ ...actor, signal }, row.matterId));
+    let page: MatterPage | null;
+    if (fresh) {
+      revalidateSession ??= createMatterProjectionSession();
+      const freshPage = project({ ...actor, signal }, row.matterId, revalidateSession);
+      cache.set(row.matterId, freshPage);
+      page = await freshPage;
+    } else {
+      let cachedPage = cache.get(row.matterId);
+      if (!cachedPage) {
+        const pendingPage = project({ ...actor, signal }, row.matterId, projectSession).catch((err) => {
+          if (cache.get(row.matterId) === pendingPage) cache.delete(row.matterId);
+          throw err;
+        });
+        cachedPage = pendingPage;
+        cache.set(row.matterId, cachedPage);
+      }
+      page = await cachedPage;
+    }
     signal?.throwIfAborted();
     if (cache !== pages) return null;
     if (!index.current(actor.userId, row)) return null;
-    const page = cache.get(row.matterId)!;
     const key = { related: false, updatedAt: row.updatedAt, matterId: row.matterId };
     if (!page)
       return management && !activeQuery
@@ -99,12 +127,22 @@ export function bindMatterDiscoverySource(
     handoff.set(admitted, page);
     return admitted;
   };
+  const computeReadStats = (matterIds: readonly string[]): MatterCatalogReadStats => {
+    const latestSession = revalidateSession ?? projectSession;
+    const counts = latestSession.entryCountsForPages(matterIds);
+    return {
+      ...counts,
+      storageReads: combineMatterStorageReads(projectSession.stats, revalidateSession?.stats),
+    };
+  };
   const source: MatterDiscoverySource = {
     id: 'matters',
     read: async ({ query, cursor, limit: batchLimit, signal }) => {
       if ((signal ?? options.signal) !== activeSignal) {
         pages = new Map();
         admittedPages = new WeakMap();
+        projectSession = createMatterProjectionSession();
+        revalidateSession = undefined;
       }
       activeSignal = signal ?? options.signal;
       activeQuery = options.query ?? query;
@@ -134,28 +172,37 @@ export function bindMatterDiscoverySource(
       };
     },
     project: (candidate) => admit(candidate),
+    projectWave: (candidates) => Promise.all(candidates.map((candidate) => source.project(candidate))),
     key: ({ key }) => key.matterId,
     revalidate: (row) => admit(row.candidate, true),
+    revalidateWave: (rows) =>
+      Promise.all(rows.map((row) => (source.revalidate ? source.revalidate(row) : Promise.resolve(row)))),
     admittedPage: (row, reader) => {
       activeSignal?.throwIfAborted();
       if (!reader || readerScope(reader) !== boundReader) return null;
       return admittedPages.get(row) ?? null;
     },
+    readStats: computeReadStats,
   };
-  return { source, state, limit, progressAfter: () => progressAfter };
+  return { source, state, limit, progressAfter: () => progressAfter, readStats: computeReadStats };
 }
 
 export async function discoverMatterCatalog(
   index: MatterDiscoveryIndex,
-  project: (actor: MatterActor, matterId: string) => Promise<MatterPage | null>,
+  project: (actor: MatterActor, matterId: string, session?: MatterProjectionSession) => Promise<MatterPage | null>,
   actor: MatterActor,
-  options: MatterCatalogContext & { cursor?: string; limit?: number; signal?: AbortSignal },
+  options: MatterCatalogContext & {
+    cursor?: string;
+    limit?: number;
+    signal?: AbortSignal;
+    onReadStats?: (stats: MatterCatalogReadStats) => void;
+  },
 ): Promise<MatterCatalog> {
   const binding = bindMatterDiscoverySource(index, project, actor, options);
   const { state, limit } = binding;
   const discovery = await KnowledgeResolver.discover(options.query ?? '', {
     limit: limit + 1,
-    waveSize: 1,
+    waveSize: limit + 1,
     candidateBudget: 1000,
     signal: options.signal,
     sources: [binding.source],
@@ -169,5 +216,12 @@ export async function discoverMatterCatalog(
       : source.stopReason === 'limit' || source.stopReason === 'candidate_budget'
         ? matterCatalogCursor(actor, options, state.after, binding.progressAfter())
         : undefined;
-  return { items: admitted.slice(0, limit).map(({ item }) => item), ...(next ? { nextCursor: next } : {}) };
+  const items = admitted.slice(0, limit).map(({ item }) => item);
+  if (options.onReadStats) {
+    const visibleIds = items
+      .filter((item): item is Exclude<typeof item, { unavailable: true }> => !('unavailable' in item))
+      .map((item) => item.matterId);
+    options.onReadStats(binding.readStats(visibleIds));
+  }
+  return { items, ...(next ? { nextCursor: next } : {}) };
 }

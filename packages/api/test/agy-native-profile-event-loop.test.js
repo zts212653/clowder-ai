@@ -10,7 +10,7 @@ import {
   acquireAgyNativeProfileTurn,
   waitForAgyNativeProfileTurn,
 } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-profile-turn.js';
-import { cleanupDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner-durable-attempt.js';
+import { cleanupDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner/managed-runner-durable-attempt.js';
 
 test('waiting for a known live Native owner never synchronously enumerates the host', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'native-loop-'));

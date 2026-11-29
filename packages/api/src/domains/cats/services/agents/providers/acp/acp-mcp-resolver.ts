@@ -9,8 +9,8 @@
  * F145 Phase E: community users' own project MCP servers auto-merge into ACP sessions.
  */
 
-import { existsSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { CapabilitiesConfig, CapabilityEntry } from '@cat-cafe/shared';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
@@ -147,19 +147,118 @@ function capabilityEntryToAcpMcpServer(
 interface McpJsonEntry {
   command?: string;
   args?: string[];
+  cwd?: string;
   env?: Record<string, string>;
   type?: string;
+  transport?: string;
+  enabled?: boolean;
   url?: string;
   headers?: Record<string, string>;
+  [key: string]: unknown;
 }
 
-/** Convert a .mcp.json entry to the correct AcpMcpServer variant, or null if invalid. */
-function toAcpMcpServer(name: string, entry: McpJsonEntry): AcpMcpServer | null {
-  const isHttp = entry.type === 'http' || entry.type === 'streamableHttp';
-  const isSse = entry.type === 'sse';
+function normalizeBoundaryPath(target: string): string {
+  const abs = resolve(target);
+  let real = abs;
+  try {
+    real = realpathSync(abs);
+  } catch {
+    // Keep resolved path when target does not yet exist.
+  }
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+
+function isWithinDirectory(candidate: string, ancestor: string): boolean {
+  const rel = relative(normalizeBoundaryPath(ancestor), normalizeBoundaryPath(candidate));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+function resolveAllowedRootFloor(startDir: string): string | null {
+  const raw = process.env.CAT_CAFE_PROJECT_ALLOWED_ROOTS?.trim();
+  if (!raw) return null;
+  const matching = raw
+    .split(delimiter)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && isWithinDirectory(startDir, entry));
+  if (matching.length === 0) return null;
+  matching.sort((a, b) => normalizeBoundaryPath(b).length - normalizeBoundaryPath(a).length);
+  return matching[0] ?? null;
+}
+
+function findGitWorkTreeRoot(startDir: string, floorDir: string | null): string | null {
+  let current = resolve(startDir);
+  while (true) {
+    if (existsSync(join(current, '.git'))) return current;
+    if (floorDir && normalizeBoundaryPath(current) === normalizeBoundaryPath(floorDir)) return null;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    if (floorDir && !isWithinDirectory(parent, floorDir)) return null;
+    current = parent;
+  }
+}
+
+/**
+ * Locate the project `.mcp.json` directory for a working directory.
+ * Checks `userProjectRoot/.mcp.json` first, then walks up to the enclosing Git
+ * worktree root (matching Kimi Code CLI's `resolveMcpJsonPaths` behavior) without
+ * escaping `CAT_CAFE_PROJECT_ALLOWED_ROOTS` or walking above `hostProjectRoot`
+ * when `userProjectRoot` is the host root itself.
+ */
+function resolveUserProjectMcpJsonRoot(userProjectRoot: string, hostProjectRoot?: string): string {
+  const normalized = resolve(userProjectRoot);
+  if (existsSync(join(normalized, '.mcp.json'))) return normalized;
+  const sameAsHost = hostProjectRoot
+    ? normalizeBoundaryPath(normalized) === normalizeBoundaryPath(hostProjectRoot)
+    : false;
+  if (sameAsHost) return normalized;
+  const gitRoot = findGitWorkTreeRoot(normalized, resolveAllowedRootFloor(normalized));
+  if (gitRoot && existsSync(join(gitRoot, '.mcp.json'))) return gitRoot;
+  return normalized;
+}
+
+/** Convert a .mcp.json entry to the correct AcpMcpServer variant, or null if invalid or disabled. */
+function toAcpMcpServer(
+  name: string,
+  entry: McpJsonEntry,
+  options?: {
+    readonly stdioCwdBase?: string;
+    readonly defaultCwd?: string;
+    readonly userProjectScope?: 'direct' | 'extended';
+  },
+): AcpMcpServer | null {
+  if (entry.enabled === false) {
+    log.debug({ name }, 'Skipping disabled .mcp.json server entry (enabled: false)');
+    return null;
+  }
+  const userProjectNative = options?.stdioCwdBase
+    ? {
+        userProjectNative: {
+          cwdBase: options.stdioCwdBase,
+          raw: structuredClone(entry) as Record<string, unknown>,
+          ...(options.userProjectScope ? { scope: options.userProjectScope } : {}),
+        },
+      }
+    : {};
+  const rawTransport = (
+    typeof entry.transport === 'string' && entry.transport.trim().length > 0
+      ? entry.transport
+      : typeof entry.type === 'string'
+        ? entry.type
+        : ''
+  )
+    .trim()
+    .toLowerCase();
+  const isHttp =
+    rawTransport === 'http' ||
+    rawTransport === 'streamablehttp' ||
+    rawTransport === 'streamable-http' ||
+    rawTransport === 'streamable_http' ||
+    (!rawTransport && !entry.command && Boolean(entry.url));
+  const isSse = rawTransport === 'sse';
 
   if (isHttp && entry.url) {
     return {
+      ...userProjectNative,
       type: 'http' as const,
       name,
       url: entry.url,
@@ -168,6 +267,7 @@ function toAcpMcpServer(name: string, entry: McpJsonEntry): AcpMcpServer | null 
   }
   if (isSse && entry.url) {
     return {
+      ...userProjectNative,
       type: 'sse' as const,
       name,
       url: entry.url,
@@ -175,11 +275,17 @@ function toAcpMcpServer(name: string, entry: McpJsonEntry): AcpMcpServer | null 
     };
   }
   if (entry.command) {
+    const rawCwd = typeof entry.cwd === 'string' ? entry.cwd.trim() : '';
+    const resolvedCwd = rawCwd
+      ? resolveAcpMcpWorkingDir(rawCwd, options?.stdioCwdBase ?? process.cwd())
+      : options?.defaultCwd;
     return {
+      ...userProjectNative,
       name,
       command: entry.command,
       args: entry.args ?? [],
       env: entry.env ? Object.entries(entry.env).map(([k, v]) => ({ name: k, value: v })) : [],
+      ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
     };
   }
   // No valid transport — skip
@@ -225,6 +331,9 @@ export function resolveAcpUserProjectExcludeNames(
   if (disabledServerIds) {
     for (const name of disabledServerIds) names.add(name);
   }
+  // Clowder AI managed names (legacy monolith + split servers) are provisioned
+  // exclusively by Host admission and must never leak back from raw `.mcp.json`.
+  names.add('cat-cafe');
   return expandManagedMcpNamesForUserMerge(names);
 }
 
@@ -425,8 +534,11 @@ export async function resolveAcpMcpServers(
   if (userProjectRoot) {
     const resolvedNames = resolveAcpUserProjectExcludeNames(effectiveWhitelist, disabled);
     for (const server of servers) resolvedNames.add(server.name);
-    const userMcpJsonPath = join(userProjectRoot, '.mcp.json');
+    const mcpJsonRoot = resolveUserProjectMcpJsonRoot(userProjectRoot, projectRoot);
+    const userMcpJsonPath = join(mcpJsonRoot, '.mcp.json');
     const userServers = readMcpJson(userMcpJsonPath);
+    const defaultCwd =
+      normalizeBoundaryPath(mcpJsonRoot) !== normalizeBoundaryPath(userProjectRoot) ? mcpJsonRoot : undefined;
 
     for (const [name, entry] of Object.entries(userServers)) {
       if (isRetiredGithubMcpConfigEntry(name, entry)) continue;
@@ -434,7 +546,7 @@ export async function resolveAcpMcpServers(
         log.debug({ name }, 'User project server shadowed by higher-priority server');
         continue;
       }
-      const server = toAcpMcpServer(name, entry);
+      const server = toAcpMcpServer(name, entry, { stdioCwdBase: mcpJsonRoot, defaultCwd });
       if (server) servers.push(server);
     }
   }
@@ -491,18 +603,34 @@ export function resolveDisabledServerIds(
  *
  * Returns [] if .mcp.json is missing or has no mcpServers key.
  */
-export function resolveUserProjectMcpServers(userProjectRoot: string, exclude: ReadonlySet<string>): AcpMcpServer[] {
-  const mcpJsonPath = join(userProjectRoot, '.mcp.json');
+export function resolveUserProjectMcpServers(
+  userProjectRoot: string,
+  exclude: ReadonlySet<string>,
+  options?: { readonly hostProjectRoot?: string; readonly allowGitRootFallback?: boolean },
+): AcpMcpServer[] {
+  const effectiveExclude = expandManagedMcpNamesForUserMerge(exclude);
+  const normalizedUserRoot = resolve(userProjectRoot);
+  const allowGitRoot = options?.allowGitRootFallback !== false;
+  const mcpJsonRoot = allowGitRoot
+    ? resolveUserProjectMcpJsonRoot(userProjectRoot, options?.hostProjectRoot)
+    : normalizedUserRoot;
+  const mcpJsonPath = join(mcpJsonRoot, '.mcp.json');
   const entries = readMcpJson(mcpJsonPath);
+  const fromGitParent = normalizeBoundaryPath(mcpJsonRoot) !== normalizeBoundaryPath(userProjectRoot);
+  const sameAsHost = options?.hostProjectRoot
+    ? normalizeBoundaryPath(userProjectRoot) === normalizeBoundaryPath(options.hostProjectRoot)
+    : false;
+  const defaultCwd = fromGitParent ? mcpJsonRoot : undefined;
+  const userProjectScope: 'direct' | 'extended' = sameAsHost || fromGitParent ? 'extended' : 'direct';
   const servers: AcpMcpServer[] = [];
 
   for (const [name, entry] of Object.entries(entries)) {
     if (isRetiredGithubMcpConfigEntry(name, entry)) continue;
-    if (exclude.has(name)) {
+    if (effectiveExclude.has(name)) {
       log.debug({ name, userProjectRoot }, 'User project server shadowed by base server');
       continue;
     }
-    const server = toAcpMcpServer(name, entry);
+    const server = toAcpMcpServer(name, entry, { stdioCwdBase: mcpJsonRoot, defaultCwd, userProjectScope });
     if (server) servers.push(server);
   }
 

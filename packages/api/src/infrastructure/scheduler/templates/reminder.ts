@@ -13,6 +13,9 @@ function formatLateness(ms: number): string {
 }
 
 function formatScheduleTiming(schedule: ScheduleRunTiming | undefined): string {
+  // An interval can replay a slot after Queue admission but before its ledger write.
+  // Keep the reminder body stable for that slot. Actual timing lives in the ledger.
+  if (schedule?.triggerKind === 'interval') return '';
   if (!schedule?.late || !schedule.scheduledAt) return '';
   const merged = schedule.missedSlots > 0 ? `，已合并 ${schedule.missedSlots} 个后续错过 slot` : '';
   return `本次是 ${schedule.scheduledAt} 预定任务的补拍，实际 ${schedule.firedAt} 触发，迟到 ${formatLateness(schedule.latenessMs)}${merged}。\n`;
@@ -73,6 +76,7 @@ export const reminderTemplate: TaskTemplate = {
       id: instanceId,
       profile: 'awareness',
       trigger: p.trigger,
+      persistIntervalCadence: true,
       ...(deferWhileThreadBusy && threadId ? { firePolicy: { deferWhileThreadBusy: true, threadId } } : {}),
       admission: {
         dependsOnThreadActivity: false,

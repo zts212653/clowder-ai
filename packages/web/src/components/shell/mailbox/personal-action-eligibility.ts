@@ -2,7 +2,14 @@ import type { UnifiedAttentionReadV1 } from '@cat-cafe/shared';
 import { mailboxSourcesReadable, sourceReadComplete } from './source-read-eligibility';
 
 export type PersonalActionSource = 'mentions' | 'structuredChoices' | 'approvals' | 'needsMe' | 'all';
-export type PersonalActionRefusal = 'refreshing' | 'saving' | 'identity' | 'preferences' | 'changed' | 'source';
+export type PersonalActionRefusal =
+  | 'refreshing'
+  | 'saving'
+  | 'identity'
+  | 'preferences'
+  | 'changed'
+  | 'source'
+  | 'unverifiedOriginal';
 
 /** Global counts need every source. A personal presentation action needs its own proven producer. */
 export function personalSourceRefusal(

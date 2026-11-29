@@ -6,15 +6,20 @@ export interface InteractiveSendDetail {
   text?: string;
   sendContext?: string;
   targetThreadId?: string;
+  sourceMessageId?: string;
   onResult?: (sent: boolean) => void;
 }
 
 /** The owning chat surface acknowledges admission; dispatch alone is not a send receipt. */
-export function dispatchInteractiveSend(text: string, sendContext?: string): Promise<boolean> {
+export function dispatchInteractiveSend(
+  text: string,
+  sendContext?: string,
+  sourceMessageId?: string,
+): Promise<boolean> {
   return new Promise((resolve) => {
     window.dispatchEvent(
       new CustomEvent<InteractiveSendDetail>('cat-cafe:interactive-send', {
-        detail: { text, sendContext, onResult: resolve },
+        detail: { text, sendContext, sourceMessageId, onResult: resolve },
       }),
     );
   });

@@ -35,10 +35,12 @@ async function discoverMicrophones(requestAccess: boolean): Promise<ListState> {
 
 function MicrophoneOptions({
   anchor,
+  annotationPopoverId,
   onClose,
   presentation,
 }: {
   anchor: RefObject<HTMLButtonElement>;
+  annotationPopoverId?: string;
   onClose: () => void;
   presentation: 'classic' | 'v2';
 }) {
@@ -83,6 +85,8 @@ function MicrophoneOptions({
   return (
     <ComposerPopover
       anchor={anchor}
+      id={annotationPopoverId}
+      layerClassName={annotationPopoverId ? 'z-[90]' : undefined}
       label={t.choose}
       onClose={onClose}
       preferredWidth={270}
@@ -127,7 +131,9 @@ export function ComposerMicrophonePicker({
   disabled,
   presentation = 'v2',
   standalone = false,
+  annotationPopoverId,
 }: {
+  annotationPopoverId?: string;
   disabled?: boolean;
   presentation?: 'classic' | 'v2';
   standalone?: boolean;
@@ -146,6 +152,7 @@ export function ComposerMicrophonePicker({
           type="button"
           aria-label={t.choose}
           aria-haspopup="dialog"
+          aria-controls={open ? annotationPopoverId : undefined}
           aria-expanded={open && !disabled}
           disabled={disabled}
           onClick={() => setOpen(!open)}
@@ -158,7 +165,12 @@ export function ComposerMicrophonePicker({
         </button>
       </AppTooltip>
       {open && !disabled && (
-        <MicrophoneOptions anchor={anchor} onClose={() => setOpen(false)} presentation={presentation} />
+        <MicrophoneOptions
+          anchor={anchor}
+          annotationPopoverId={annotationPopoverId}
+          onClose={() => setOpen(false)}
+          presentation={presentation}
+        />
       )}
     </>
   );

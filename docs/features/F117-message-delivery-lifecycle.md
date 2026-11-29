@@ -4,9 +4,9 @@ related_features: [F039, F047, F086, F122, F167, F173, F183, F233, F254, F264, F
 topics: [message, queue, delivery, lifecycle, context]
 doc_kind: spec
 created: 2026-03-14
-tips_exempt: "2026-11-14: History append and sender-local recovery use existing message receipt/draft actions covered by F117/F047 tips; immediate feedback is automatic and has no separate discovery surface."
+tips_exempt: "Renewed 2026-11-22: daily doc guard records PRs #7341/#7352/#7356/#7376 (four-state appended-input receipt projection, stop-moment copy alignment, backend teardown fencing, and backend repeat-readiness gating on existing HistoryAppendActions); no new discovery surface is added."
 related_decisions: [043]
-updated: 2026-11-14
+updated: 2026-11-22
 ---
 
 # F117: Message Delivery Lifecycle — 消息投递生命周期真相源

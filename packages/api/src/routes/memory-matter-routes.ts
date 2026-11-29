@@ -6,6 +6,7 @@ import { type MatterActor, MatterMemoryError } from '../domains/memory/matters/m
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
 import { authorizeOwnerBrowserAction } from './owner-memory-browser-auth.js';
+import { isWatcherMemoryInvocation } from './watcher-memory-source.js';
 
 const catalogQuery = z
   .object({
@@ -27,7 +28,10 @@ function failure(reply: FastifyReply, error: unknown) {
     const status =
       error.code === 'not_available'
         ? 404
-        : error.code === 'stale_revision' || error.code === 'request_conflict'
+        : error.code === 'stale_revision' ||
+            error.code === 'request_conflict' ||
+            error.code === 'entry_superseded' ||
+            error.code === 'entry_retired'
           ? 409
           : 400;
     const messages = {
@@ -39,11 +43,14 @@ function failure(reply: FastifyReply, error: unknown) {
         'This requestId already identifies a different change. Retry the original payload or use a new requestId.',
       invalid_cursor:
         'Restart from the directory or page; reuse nextCursor only with the same reader, query and page version.',
+      entry_superseded: 'A later correction replaced this entry; change the current entry instead.',
+      entry_retired: 'This entry is no longer on the page.',
     };
     return reply.status(status).send({
       error: error.code,
       message: error.detail?.hint ?? messages[error.code],
       ...(error.detail ? { reason: error.detail.reason } : {}),
+      ...(error.detail?.currentEntryId ? { currentEntryId: error.detail.currentEntryId } : {}),
     });
   }
   throw error;
@@ -91,6 +98,7 @@ export function registerCallbackMatterMemoryRoutes(app: FastifyInstance, service
         {
           userId: record.userId,
           viewer: { type: 'cat', catId: record.catId },
+          ...(isWatcherMemoryInvocation(record) ? { sourceRole: 'watcher' as const } : {}),
           invocation: {
             threadId: record.threadId,
             triggerMessageId: record.originTriggerMessageId ?? record.a2aTriggerMessageId,

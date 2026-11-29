@@ -13,6 +13,7 @@ import {
   streamTextWrite,
   touchStreamActivity,
 } from './named-target';
+import { resumedStream } from './stream-liveness';
 import { applySemanticEvent, consumeSystemInfo } from './system-info';
 import { appServerLifecycleFromStatus, appServerStageStatus, isAppServerRecoveryStatus } from './system-projections';
 import { randomIdSuffix, skipFileChangeCard, toolResultEvent, toolUseEvent } from './tool-events';
@@ -71,10 +72,10 @@ function handleActiveStatus(msg: AgentMsg, ctx: ActiveContext): void {
 }
 
 function handleActiveText(msg: AgentMsg, threadId: string, ctx: ActiveContext): void {
-  if (!msg.content) return;
+  if (!msg.content && !msg.extra?.providerSummary) return;
   ctx.actions.setCatStatus(msg.catId, 'streaming');
   // F118: output resumed, so the liveness warning no longer applies.
-  ctx.actions.setCatInvocation(msg.catId, { livenessWarning: undefined });
+  if (msg.origin !== 'callback') recordActivity(msg, ctx);
 
   if (msg.origin === 'callback') {
     // A post_message is its own persisted message beside the response; a replay adds nothing.
@@ -94,6 +95,7 @@ function handleActiveText(msg: AgentMsg, threadId: string, ctx: ActiveContext): 
 
 function handleActiveToolUse(msg: AgentMsg, threadId: string, ctx: ActiveContext): void {
   ctx.actions.setCatStatus(msg.catId, 'streaming');
+  recordActivity(msg, ctx);
   const event = toolUseEvent({
     id: msg.toolEventId ?? `tool-${Date.now()}-${randomIdSuffix()}`,
     executionRef: msg.toolExecutionRef,
@@ -112,16 +114,23 @@ function handleActiveToolUse(msg: AgentMsg, threadId: string, ctx: ActiveContext
 
 function handleActiveToolResult(msg: AgentMsg, threadId: string, ctx: ActiveContext): void {
   ctx.actions.setCatStatus(msg.catId, 'streaming');
+  recordActivity(msg, ctx);
   const event = toolResultEvent({
     id: msg.toolEventId ?? `toolr-${Date.now()}-${randomIdSuffix()}`,
     executionRef: msg.toolExecutionRef,
     toolUseId: msg.toolUseId,
     catId: msg.catId,
     content: msg.content,
+    toolResultStatus: msg.toolResultStatus,
     toolInput: msg.toolInput,
     timestamp: Date.now(),
   });
   writeActiveToolEvent(msg, threadId, event);
+}
+
+function recordActivity(msg: AgentMsg, ctx: ActiveContext): void {
+  const patch = resumedStream(msg, useChatStore.getState().catInvocations?.[msg.catId]);
+  if (patch) ctx.actions.setCatInvocation(msg.catId, patch);
 }
 
 function writeActiveToolEvent(msg: AgentMsg, threadId: string, event: ToolEvent): boolean {

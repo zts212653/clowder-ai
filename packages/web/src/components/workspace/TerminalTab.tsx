@@ -251,7 +251,7 @@ function TerminalTabCore({ worktreeId, copy }: TerminalTabProps & { copy: Termin
           </button>
         )}
       </div>
-      <div ref={containerRef} style={{ flex: 1, overflow: 'hidden' }} />
+      <div ref={containerRef} data-voice-input-disabled style={{ flex: 1, overflow: 'hidden' }} />
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
   type ParentMessage,
 } from './memory-process-protocol.js';
 import type { MemoryReadDiagnostic } from './memory-read-execution.js';
+import { maintainMessageHanBatch } from './message-han-index.js';
 import { describePassageVectorRead } from './native-vector-read-context.js';
 import { openEvidenceDatabase } from './open-evidence-database.js';
 import { openVectorGeneration } from './open-vector-generation.js';
@@ -81,6 +82,15 @@ async function execute(
     const db = openEvidenceDatabase(job.dbPath, 'schema');
     db.close();
     return;
+  }
+  if (job.kind === 'message-han-batch') {
+    const db = new Database(job.dbPath, { fileMustExist: true, timeout: 50 });
+    try {
+      started();
+      return maintainMessageHanBatch(db);
+    } finally {
+      db.close();
+    }
   }
   if (job.kind === 'scan') {
     started();

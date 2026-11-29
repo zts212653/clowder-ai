@@ -60,6 +60,10 @@ function accountRouteMessage(message: string, language: ShellLanguage): string |
       (m) => t.endpointIdentity(m[1], m[2], m[3]),
     ],
     [/^accounts root unresolvable: invalid directory (.+)$/, (m) => t.invalidRoot(m[1])],
+    [
+      /^agy_default_login_(not_logged_in|login_unreadable|keychain_unavailable|identity_conflict|profile_missing|unsupported_platform): (.+)$/,
+      (m) => t.agyDefaultLogin(m[1], m[2].split(', ').join(language === 'zh' ? '、' : ', ')),
+    ],
   ];
   for (const [pattern, format] of formats) {
     const match = pattern.exec(message);

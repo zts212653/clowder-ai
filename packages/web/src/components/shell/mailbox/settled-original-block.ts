@@ -1,4 +1,5 @@
 import { isValidRichBlock, type RichCardBlock, type SettledApprovalHubItem } from '@cat-cafe/shared';
+import { isWatcherMemoryApproval } from '@/lib/approval-presentation';
 import { apiFetch } from '@/utils/api-client';
 
 const object = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -9,10 +10,18 @@ function publishedBlock(
   threadId: string,
 ): RichCardBlock | null {
   const rich = object(message.extra) ? message.extra.rich : null;
+  const from = object(message.from) ? message.from : null;
+  const source = object(message.source) ? message.source : null;
+  const authorMatches = isWatcherMemoryApproval(item)
+    ? from?.kind === 'system' &&
+      from.service === 'watcher-panel' &&
+      source?.connector === 'watcher-panel' &&
+      (message.catId === undefined || message.catId === null)
+    : message.catId === item.requesterCatId;
   if (
     message.deletedAt !== undefined ||
     message._tombstone === true ||
-    message.catId !== item.requesterCatId ||
+    !authorMatches ||
     (message.userId !== undefined && message.userId !== item.ownerUserId) ||
     (message.threadId !== undefined && message.threadId !== threadId) ||
     !object(rich) ||

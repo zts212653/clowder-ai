@@ -7,7 +7,7 @@ import {
 } from '@cat-cafe/shared';
 import { normalizeJsonUnicode } from '../../../../../utils/json-unicode.js';
 import type { StoredToolEvent } from '../../stores/ports/MessageStore.js';
-import { captureTextProvenance } from '../../text-provenance.js';
+import { captureAuthoredTextProvenance, providerSummaryFromParts, type TextSourcePart } from '../../text-provenance.js';
 import type { AgentMessage } from '../../types.js';
 import {
   accumulateMessageOutputText,
@@ -32,10 +32,12 @@ export class RoutingMessageOutputProjection {
 
   text(message: AgentMessage, fragment?: OutputFragmentFacts): AgentMessage {
     const before = this.snapshot().content;
+    const beforeSummary = message.textSource === 'provider_summary' ? this.providerSummary()?.content : undefined;
     const callback = message.origin === 'callback' || message.extra?.isExplicitPost;
     this.state = accumulateMessageOutputText(this.state, {
       content: message.content ?? '',
       ...(message.textSource ? { textSource: message.textSource } : {}),
+      ...(message.summaryPrefixLength ? { summaryPrefixLength: message.summaryPrefixLength } : {}),
       textMode: callback ? 'replace' : message.textMode,
       outputMessage: callback ? undefined : message.outputMessage,
       hostOutput: callback ? undefined : message.hostOutput,
@@ -54,11 +56,13 @@ export class RoutingMessageOutputProjection {
       message.textMode !== 'replace' &&
       !callback &&
       snapshot.content.startsWith(before);
+    const providerSummary = message.textSource === 'provider_summary' ? this.providerSummary() : undefined;
+    const summaryChanged = providerSummary && providerSummary.content !== beforeSummary;
     return {
       ...message,
       content: incrementalAppend ? snapshot.content.slice(before.length) : snapshot.content,
       textMode: incrementalAppend ? 'append' : 'replace',
-      extra: { ...message.extra, outputLayout: snapshot.layout },
+      extra: { ...message.extra, outputLayout: snapshot.layout, ...(summaryChanged ? { providerSummary } : {}) },
     };
   }
 
@@ -71,20 +75,45 @@ export class RoutingMessageOutputProjection {
     return projectAuthoredTextParts(messageOutputTextParts(this.state), transform);
   }
 
+  hasProviderSummary(): boolean {
+    return this.state.entries.some(
+      (entry) => entry.kind === 'text' && entry.textSource === 'provider_summary' && entry.text.length > 0,
+    );
+  }
+
   textProvenance() {
-    return captureTextProvenance(this.owner, messageOutputTextParts(this.state));
+    const bodyParts = messageOutputTextParts({ ...this.state, entries: authoredOutputEntries(this.state) });
+    let index = 0;
+    const parts: TextSourcePart[] = this.state.entries.flatMap((entry) => {
+      if (entry.kind === 'tool') return [];
+      if (entry.kind === 'text' && entry.textSource === 'provider_summary')
+        return [{ content: '', textSource: 'provider_summary' as const }];
+      return [bodyParts[index++]!];
+    });
+    return captureAuthoredTextProvenance(this.owner, parts);
+  }
+
+  providerSummary() {
+    // Materialize only the summary plane: host glue from authored text is not narration.
+    const entries = this.state.entries.filter(
+      (entry) => entry.kind === 'text' && entry.textSource === 'provider_summary',
+    );
+    return providerSummaryFromParts(this.owner, messageOutputTextParts({ ...this.state, entries }));
   }
 
   settle(settlement: MessageOutputSettlement): void {
     this.settlement = settlement;
   }
 
-  snapshot(content = materializeMessageOutput(this.state).content): {
+  snapshot(content?: string): {
     content: string;
     layout: MessageOutputLayoutV1;
   } {
-    const original = materializeMessageOutput(this.state, this.settlement);
-    const published = normalizeJsonUnicode(content);
+    const original = materializeMessageOutput(
+      { ...this.state, entries: authoredOutputEntries(this.state) },
+      this.settlement,
+    );
+    const published = normalizeJsonUnicode(content ?? original.content);
     if (published === original.content) return original;
     const aligned = alignTrimmedToolBoundary(original.content, published, original.layout);
     if (aligned) return { content: published, layout: aligned };
@@ -104,15 +133,29 @@ export class RoutingMessageOutputProjection {
   }
 }
 
-export function outputLayoutExtra(projection: RoutingMessageOutputProjection | undefined, content?: string) {
-  return projection ? { outputLayout: projection.snapshot(content).layout } : {};
+function authoredOutputEntries(state: MessageOutputState): MessageOutputState['entries'] {
+  const entries: MessageOutputState['entries'][number][] = [];
+  let summaryBoundary = false;
+  for (const entry of state.entries) {
+    if (entry.kind === 'text' && entry.textSource === 'provider_summary') {
+      summaryBoundary = true;
+    } else {
+      entries.push(entry.kind === 'text' && summaryBoundary ? { ...entry, paragraphBoundary: true } : entry);
+      if (entry.kind === 'text') summaryBoundary = false;
+    }
+  }
+  return entries;
 }
 
-/** All draft producers carry source authority along with the body and display layout. */
+export function outputLayoutExtra(projection: RoutingMessageOutputProjection | undefined, content?: string) {
+  const providerSummary = projection?.providerSummary();
+  return projection
+    ? { outputLayout: projection.snapshot(content).layout, ...(providerSummary ? { providerSummary } : {}) }
+    : {};
+}
+
+/** Drafts bind authored source boundaries and the independent summary without duplicating the body. */
 export function draftOutputFields(projection: RoutingMessageOutputProjection | undefined, content: string) {
   const textProvenance = projection?.textProvenance();
-  return {
-    extra: outputLayoutExtra(projection, content),
-    ...(textProvenance ? { textProvenance } : {}),
-  };
+  return { extra: outputLayoutExtra(projection, content), ...(textProvenance ? { textProvenance } : {}) };
 }

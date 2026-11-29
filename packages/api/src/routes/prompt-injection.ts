@@ -18,6 +18,8 @@ import {
   requireCapabilityWriteOwner,
   requireLocalCapabilityWriteRequest,
 } from '../config/capabilities/capability-write-guards.js';
+import { getCoCreatorConfig, loadResolvedCatConfig } from '../config/cat-config-loader.js';
+import { resolveProjectTemplatePath } from '../config/project-template-path.js';
 import { clearL0Cache } from '../domains/cats/services/agents/providers/l0-compiler.js';
 import {
   getOverrideStatus,
@@ -28,6 +30,7 @@ import {
   stripComments,
 } from '../domains/cats/services/context/prompt-template-loader.js';
 import { RICH_BLOCK_SHORT } from '../domains/cats/services/context/rich-block-rules.js';
+import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveHookContent } from './prompt-injection-hooks.js';
 
@@ -132,11 +135,13 @@ interface SegmentMeta {
   vars: string[];
 }
 
-/** Known runtime values for template variable preview rendering */
-const KNOWN_PREVIEW_VARS: Record<string, string> = {
-  RICH_BLOCK_SHORT: RICH_BLOCK_SHORT,
-  CC_MENTION: '@co-creator',
-};
+function resolvePreviewCoCreatorMention(): string {
+  const projectTemplate = resolveProjectTemplatePath(resolveActiveProjectRoot());
+  const catalog = loadResolvedCatConfig(existsSync(projectTemplate) ? projectTemplate : undefined, {
+    persistMigrations: false,
+  });
+  return getCoCreatorConfig(catalog).mentionPatterns[0] ?? '@co-creator';
+}
 
 /** Derive segment meta dynamically from TEMPLATE_FILES registry (all 49 segments) */
 function resolveSegmentMeta(id: string): SegmentMeta | null {
@@ -157,8 +162,14 @@ function resolveVars(segmentId: string): Record<string, string> {
   const meta = resolveSegmentMeta(segmentId);
   if (!meta) return {};
   const result: Record<string, string> = {};
+  let coCreatorMention: string | undefined;
+  const getCoCreatorMention = (): string => {
+    coCreatorMention ??= resolvePreviewCoCreatorMention();
+    return coCreatorMention;
+  };
   for (const v of meta.vars) {
-    if (v in KNOWN_PREVIEW_VARS) result[v] = KNOWN_PREVIEW_VARS[v];
+    if (v === 'RICH_BLOCK_SHORT') result[v] = RICH_BLOCK_SHORT;
+    else if (v === 'CC_MENTION' || v === 'CO_CREATOR_MENTION') result[v] = getCoCreatorMention();
   }
   return result;
 }

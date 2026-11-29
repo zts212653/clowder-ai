@@ -47,6 +47,23 @@ export class RunLedger {
       .all(taskId, limit) as RunLedgerRow[];
   }
 
+  latestIntervalAttemptAt(taskId: string): number | null {
+    // A planned interval records the fire time even on failure or skip. Older
+    // rows lack a planned slot (and may lack a kind). Their start time is only
+    // a conservative spacing anchor, never proof that an old tick was due.
+    const row = this.db
+      .prepare(
+        `SELECT MAX(CASE
+           WHEN trigger_kind = 'interval' AND scheduled_at IS NOT NULL THEN COALESCE(fired_at, started_at)
+           ELSE started_at
+         END) AS attempted_at FROM task_run_ledger
+         WHERE task_id = ? AND (trigger_kind = 'interval' OR trigger_kind IS NULL)`,
+      )
+      .get(taskId) as { attempted_at: string | null };
+    const attemptedAt = row.attempted_at ? Date.parse(row.attempted_at) : NaN;
+    return Number.isFinite(attemptedAt) ? attemptedAt : null;
+  }
+
   /** Phase 2: query runs filtered by exact subject_key */
   queryBySubject(taskId: string, subjectKey: string, limit: number): RunLedgerRow[] {
     return this.db

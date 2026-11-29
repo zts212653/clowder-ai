@@ -6,6 +6,7 @@ import {
   type AuthTerminalDisposition,
   type InvocationRecord,
 } from './InvocationRegistry.js';
+import { invocationTriggerSourceSchema } from './invocation-trigger-source.js';
 import { normalizeOwnerAuthProvenance } from './owner-auth-provenance.js';
 import { type RetiredAuthorizationSnapshot, readRetiredAuthorization } from './retired-auth-authorization.js';
 import { parseToolExecutionPolicy } from './tool-execution-policy.js';
@@ -37,6 +38,13 @@ function applyOptionalFields(
   fields: Record<string, string>,
   retiredAuthorization: RetiredAuthorizationSnapshot | undefined,
 ): void {
+  if (fields.triggerSourceKind && !fields.triggerSource) throw new Error('Missing bound invocation source');
+  if (fields.triggerSource) {
+    const source = invocationTriggerSourceSchema.parse(JSON.parse(fields.triggerSource));
+    if (fields.triggerSourceKind && fields.triggerSourceKind !== source.kind)
+      throw new Error('Invalid invocation source kind');
+    Object.assign(record, { triggerSource: source });
+  }
   if (fields.parentInvocationId) record.parentInvocationId = fields.parentInvocationId;
   if (fields.a2aTriggerMessageId) record.a2aTriggerMessageId = fields.a2aTriggerMessageId;
   if (fields.originTriggerMessageId) record.originTriggerMessageId = fields.originTriggerMessageId;

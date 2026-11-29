@@ -48,7 +48,7 @@ export function createCompanionEntryHarness() {
     }
     browser = await chromium.launch({ headless: true });
   }
-  async function open(mode = 'missing', width = 1280, presentation = 'v2') {
+  async function open(mode = 'missing', width = 1280, presentation = 'v2', configurePage) {
     const fixture = createEntryFixture(mode);
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const page = await context.newPage();
@@ -70,6 +70,7 @@ export function createCompanionEntryHarness() {
             },
           });
     });
+    await configurePage?.({ page, context, fixture });
     await page.goto(`${origin}/thread/${OTHER_THREAD}?shell=${presentation}`, {
       waitUntil: 'domcontentloaded',
       timeout: 90000,

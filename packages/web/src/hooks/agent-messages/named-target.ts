@@ -46,6 +46,7 @@ export function streamTextWrite(msg: AgentEventFields): StreamTextWrite {
     content: msg.content ?? '',
     ...(msg.contentBlocks?.length ? { contentBlocks: msg.contentBlocks } : {}),
     ...(msg.extra?.outputLayout ? { outputLayout: msg.extra.outputLayout } : {}),
+    ...(msg.extra?.providerSummary ? { providerSummary: msg.extra.providerSummary } : {}),
     ...(msg.textMode ? { textMode: msg.textMode } : {}),
     ...(msg.metadata ? { metadata: msg.metadata } : {}),
     ...(msg.replyTo ? { replyTo: msg.replyTo } : {}),

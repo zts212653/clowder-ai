@@ -144,3 +144,59 @@ for (const redirected of [false, true]) {
     }
   });
 }
+
+for (const priorRunId of [undefined, 'run-x']) {
+  test(
+    'a stale lease cannot retire credentials from a newer occupant (prior identity: ' + (priorRunId ?? 'legacy') + ')',
+    async (t) => {
+      const retired = await retiredProcessIdentity(t);
+      const home = mkdtempSync(join(tmpdir(), 'f325-slot-reuse-'));
+      t.after(() => rmSync(home, { recursive: true, force: true }));
+      const slot = join(home, '.cat-cafe-native-runs/run-slot01');
+      const credential = join(slot, '.gemini/config/cat-cafe-credentials/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.json');
+      const runIdFile = join(slot, '.cat-cafe-run-id');
+      const retire = (invocationId) => {
+        const release = acquireAgyNativeProfileTurn(home, invocationId, {
+          conversationId: 'X',
+          runHome: slot,
+          ...(priorRunId ? { runId: priorRunId } : {}),
+        });
+        const db = new Database(join(home, '.cat-cafe-native-turn.sqlite'));
+        try {
+          const owner = JSON.parse(db.prepare('SELECT owner FROM native_conversation_turn').get().owner);
+          owner.identity = retired;
+          owner.dataRoot = join(home, 'isolated-data');
+          db.prepare('UPDATE native_conversation_turn SET owner = ?').run(JSON.stringify(owner));
+        } finally {
+          db.close();
+        }
+        return release;
+      };
+
+      // X removed the directory and died before releasing the lease. Y then claimed the pathname.
+      mkdirSync(slot, { recursive: true });
+      const releaseFirst = retire('dead-x');
+      try {
+        rmSync(slot, { recursive: true });
+        mkdirSync(join(slot, '.gemini/config/cat-cafe-credentials'), { recursive: true });
+        writeFileSync(runIdFile, 'run-y');
+        writeFileSync(credential, '{}');
+        acquireAgyNativeProfileTurn(home, 'next-x', { conversationId: 'X' })();
+        assert.equal(existsSync(credential), true, "a stale lease must preserve the new run's credential");
+      } finally {
+        releaseFirst();
+      }
+
+      // The stale owner's own run is still cleaned, including legacy unmarked directories.
+      if (priorRunId) writeFileSync(runIdFile, priorRunId);
+      else rmSync(runIdFile);
+      const releaseSecond = retire('dead-x2');
+      try {
+        acquireAgyNativeProfileTurn(home, 'next-x2', { conversationId: 'X' })();
+        assert.equal(existsSync(credential), false, "a stale lease still retires its own run's credential");
+      } finally {
+        releaseSecond();
+      }
+    },
+  );
+}

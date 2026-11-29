@@ -58,6 +58,8 @@ function readAnchorGeometry(trigger: HTMLButtonElement) {
 /** Shared composer controls use an anchor popup; import can opt into a viewport sheet. */
 export function ComposerPopover({
   anchor,
+  id,
+  layerClassName = 'z-[70]',
   label,
   onClose,
   preferredWidth,
@@ -66,6 +68,8 @@ export function ComposerPopover({
   children,
 }: {
   anchor: RefObject<HTMLButtonElement>;
+  id?: string;
+  layerClassName?: string;
   label: string;
   onClose: () => void;
   preferredWidth?: number;
@@ -136,6 +140,7 @@ export function ComposerPopover({
   return createPortal(
     <div
       ref={panel}
+      id={id}
       role="dialog"
       aria-label={label}
       style={
@@ -148,7 +153,7 @@ export function ComposerPopover({
               preferredWidth,
             )
       }
-      className={`z-[70] flex flex-col ${scrollContent ? 'overflow-hidden' : 'overflow-y-auto'} overscroll-contain ${
+      className={`${layerClassName} flex flex-col ${scrollContent ? 'overflow-hidden' : 'overflow-y-auto'} overscroll-contain ${
         presentation === 'classic'
           ? 'rounded-2xl bg-cafe-surface-canvas p-1.5 text-cafe-secondary shadow-xl'
           : `${presentation === 'viewport' ? 'rounded-t-xl sm:rounded-xl' : 'rounded-lg'} border border-[var(--shell-hairline-strong)] bg-[var(--shell-paper)] p-1 text-[var(--shell-body)] shadow-lg`

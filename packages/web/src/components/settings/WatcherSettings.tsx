@@ -6,6 +6,8 @@ import { SettingsField, SettingsSection, SettingsText } from './primitives';
 import { WatcherDailyUsage } from './WatcherDailyUsage';
 import { WatcherQuietLabels } from './WatcherQuietLabels';
 import { type WatcherMemberChoice, WatcherRoutingSettings, watcherRoutingChoice } from './WatcherRoutingSettings';
+import { WatcherSealingSettings } from './WatcherSealingSettings';
+import { WatcherShadowSettings } from './WatcherShadowSettings';
 
 interface Snapshot {
   config: WatcherConfig;
@@ -103,6 +105,8 @@ export function WatcherSettings() {
                 onChange={(ids) => void save({ doNotDisturbLabelIds: ids })}
               />
             </SettingsField>
+            <WatcherShadowSettings />
+            <WatcherSealingSettings watcherEnabled={state.config.enabled} />
             <WatcherDailyUsage />
             {!state.rolloutEnabled && <SettingsText tone="muted">守望猫尚未开始查看。</SettingsText>}
           </div>

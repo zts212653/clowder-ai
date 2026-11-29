@@ -727,7 +727,9 @@ test('durable managed job keeps restart-safe logs within the configured bound', 
 });
 
 test('priority: managed shell invocation lowers CPU and disk priority only on macOS', async () => {
-  const { managedShellInvocation } = await import('../dist/infrastructure/managed-runner-environment.js');
+  const { managedShellInvocation } = await import(
+    '../dist/infrastructure/managed-runner/managed-runner-environment.js'
+  );
   assert.deepStrictEqual(managedShellInvocation('make all && echo ok', 'darwin'), {
     file: '/usr/sbin/taskpolicy',
     args: ['-d', 'utility', '/usr/bin/nice', '-n', '10', '/bin/sh', '-c', 'make all && echo ok'],

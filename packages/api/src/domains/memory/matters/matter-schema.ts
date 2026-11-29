@@ -33,11 +33,43 @@ CREATE TABLE IF NOT EXISTS memory_matter_requests (
   result_json TEXT NOT NULL CHECK (json_valid(result_json)),
   PRIMARY KEY(owner_user_id, actor_key, request_id)
 );
+CREATE INDEX IF NOT EXISTS idx_memory_matter_requests_matter ON memory_matter_requests(owner_user_id, matter_id);
 CREATE TABLE IF NOT EXISTS memory_matter_forget_fences (
   owner_user_id TEXT NOT NULL,
   matter_id TEXT NOT NULL,
   forgotten_at INTEGER NOT NULL,
   PRIMARY KEY(owner_user_id, matter_id)
+);
+`;
+
+const MATTER_AUTHOR_ROLE_COLUMNS = [
+  [
+    'memory_matters',
+    ["description_author_role TEXT CHECK (description_author_role IS NULL OR description_author_role = 'watcher')"],
+  ],
+  [
+    'memory_matter_entries',
+    ["summary_author_role TEXT CHECK (summary_author_role IS NULL OR summary_author_role = 'watcher')"],
+  ],
+] as const;
+
+/** V85 idempotent migration: add watcher role columns to existing V84 databases. */
+export function addMatterAuthorRoles(db: Database.Database): void {
+  for (const [table, definitions] of MATTER_AUTHOR_ROLE_COLUMNS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    for (const definition of definitions) {
+      if (!columns.some((column) => column.name === definition.split(' ')[0]))
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+    }
+  }
+}
+
+/** V86 durable completion & rollback audit ledger for historical watcher matter author role backfills. */
+export const MATTER_AUTHOR_ROLE_BACKFILL_SCHEMA = `
+CREATE TABLE IF NOT EXISTS memory_matter_author_role_backfills (
+  migration_id TEXT PRIMARY KEY,
+  completed_at TEXT NOT NULL,
+  summary_json TEXT NOT NULL CHECK (json_valid(summary_json))
 );
 `;
 

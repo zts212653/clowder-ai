@@ -1,6 +1,8 @@
 import type { MatterSourcePointer, MatterSourcePointerInput, ReadRef } from '@cat-cafe/shared';
+import { sanitizeWatcherProfileCardMessage } from '../../approval-hub/watcher-profile-card-redaction.js';
 import { messageFrom } from '../../cats/services/stores/message-from.js';
 import type { StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
+import { isWatcherPanelDelivery } from '../../concierge/watcher/panel/watcher-panel-delivery.js';
 import { messageContentRevision } from '../message-search-content.js';
 import {
   canReadMatterThread,
@@ -9,12 +11,18 @@ import {
   type MatterSourceReaders,
   matterDigest,
   readMatterMessage,
+  unavailableMatterSourceError,
 } from './matter-source.js';
+
+export function matterPointerSourceRevision(message: StoredMessage): string {
+  return matterDigest([message.content, message.contentBlocks, message.extra?.rich?.blocks, messageFrom(message)]);
+}
 
 function messagePointer(
   message: StoredMessage,
   origin: MatterSourcePointer['origin'],
 ): Extract<MatterSourcePointer, { kind: 'message' }> {
+  const sanitized = sanitizeWatcherProfileCardMessage(message);
   return {
     kind: 'message',
     threadId: message.threadId,
@@ -23,16 +31,11 @@ function messagePointer(
     author: messageFrom(message),
     timestamp: message.timestamp,
     // Raw snapshot changes and the reader's normalized citation version serve different purposes.
-    sourceRevision: matterDigest([
-      message.content,
-      message.contentBlocks,
-      message.extra?.rich?.blocks,
-      messageFrom(message),
-    ]),
+    sourceRevision: matterPointerSourceRevision(message),
     contentRevision: messageContentRevision({
-      content: message.content,
+      content: sanitized.content,
       contentBlocks: message.contentBlocks,
-      richBlocks: message.extra?.rich?.blocks,
+      richBlocks: sanitized.richBlocks,
     }),
   };
 }
@@ -43,8 +46,9 @@ export async function captureMatterPointer(
   input: MatterSourcePointerInput,
 ): Promise<MatterSourcePointer> {
   if (input.messageId) {
-    const message = await readMatterMessage(readers, actor, { threadId: input.threadId, messageId: input.messageId });
-    if (!message) throw new MatterMemoryError('not_available');
+    const cited = { threadId: input.threadId, messageId: input.messageId };
+    const message = await readMatterMessage(readers, actor, cited);
+    if (!message) throw await unavailableMatterSourceError(readers, actor, cited);
     return messagePointer(message, 'explicit');
   }
   if (!(await canReadMatterThread(readers, actor, input.threadId))) throw new MatterMemoryError('not_available');
@@ -63,9 +67,20 @@ export async function captureMatterInvocation(
       threadId: invocation.threadId,
       messageId: invocation.triggerMessageId,
     });
-    if (message) return messagePointer(message, 'invocation');
+    // Watcher deliveries are recipient-scoped; default invocation binding falls back to the thread
+    // alone so a watcher-woken write without explicit sources does not hide a shared page from other cats.
+    if (message && !isWatcherPanelDelivery(message)) return messagePointer(message, 'invocation');
   }
   return { kind: 'thread', threadId: invocation.threadId, origin: 'invocation' };
+}
+
+export function projectLoadedMatterPointer(
+  message: StoredMessage,
+  pointer: Extract<MatterSourcePointer, { kind: 'message' }>,
+): { sourceStatus: 'current' | 'changed' } {
+  return {
+    sourceStatus: matterPointerSourceRevision(message) === pointer.sourceRevision ? 'current' : 'changed',
+  };
 }
 
 export async function projectMatterPointer(
@@ -77,10 +92,7 @@ export async function projectMatterPointer(
     return (await canReadMatterThread(readers, actor, pointer.threadId)) ? { sourceStatus: 'thread_only' } : null;
   const message = await readMatterMessage(readers, actor, pointer);
   if (!message) return null;
-  return {
-    sourceStatus:
-      messagePointer(message, pointer.origin).sourceRevision === pointer.sourceRevision ? 'current' : 'changed',
-  };
+  return projectLoadedMatterPointer(message, pointer);
 }
 
 export function matterEntryReadRef(source: import('@cat-cafe/shared').MatterSourceReference): ReadRef | undefined {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
+import { assertNamedAlphaDatabase } from '../../utils/named-alpha-path-policy.js';
 import { type AutoDreamAuditEventRecord, listAuditEvents as listAuditEventsOperation } from './audit-operations.js';
 import {
   createCatLifePreview as createCatLifePreviewOperation,
@@ -107,6 +108,7 @@ export class AutoDreamStore implements F255PendingCueSink {
   }
 
   async initialize(): Promise<void> {
+    assertNamedAlphaDatabase(this.dbPath);
     if (this.dbPath !== ':memory:') mkdirSync(dirname(this.dbPath), { recursive: true });
     this.db = new Database(this.dbPath);
     this.db.pragma('journal_mode = WAL');

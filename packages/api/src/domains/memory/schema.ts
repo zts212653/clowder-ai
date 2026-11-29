@@ -2,15 +2,23 @@ import { CONTEXT_SOURCE_OPPORTUNITY_SCHEMA } from './cue/ContextSourceOpportunit
 import { installWorkPreparationSchema } from './cue/preparation/preparation-schema.js';
 import { admitMatterCueFamily } from './matters/matter-cue-schema.js';
 import { MATTER_DISCOVERY_SCHEMA } from './matters/matter-discovery-index.js';
-import { addMatterSummaries, MATTER_MEMORY_SCHEMA } from './matters/matter-schema.js';
+import {
+  addMatterAuthorRoles,
+  addMatterSummaries,
+  MATTER_AUTHOR_ROLE_BACKFILL_SCHEMA,
+  MATTER_MEMORY_SCHEMA,
+} from './matters/matter-schema.js';
 import { addMessageSearchAnswerRecoveryColumn, MESSAGE_SEARCH_ANSWER_SCHEMA } from './message-search-answer-schema.js';
 import { PROFILE_READ_SCHEMA } from './profile/profile-read-schema.js';
 import { DIRECT_MEMORY_READ_SCHEMA } from './read-usage/direct-read-schema.js';
 // F102: SQLite schema — evidence_docs + evidence_fts + edges + markers + schema_version
 // Phase C adds: embedding_meta (V2) + evidence_vectors (vec0, decoupled)
 
+import { performance } from 'node:perf_hooks';
 import type Database from 'better-sqlite3';
+import { createModuleLogger } from '../../infrastructure/logger.js';
 import { addDevelopmentReturnColumn } from '../../infrastructure/scheduler/development-return/development-return-schema.js';
+import { HOLD_WAIT_CANDIDATE_INDEX } from '../../infrastructure/scheduler/hold-wait-candidate-schema.js';
 import { installManagedCommandRecoverySchema } from '../../infrastructure/scheduler/managed-command/recovery-schema.js';
 import { MANAGED_COMMAND_CANDIDATE_INDEX } from '../../infrastructure/scheduler/managed-command-candidate-schema.js';
 import { migrateScheduleParameterUpdates } from '../../infrastructure/scheduler/mutations/schedule-parameter-update-schema.js';
@@ -95,7 +103,9 @@ END`,
 
 // Versions 53-57 were deployed by reverted F323 migrations and remain in live
 // schema_version ledgers. They must never be reused even though main returned to V52.
-export const CURRENT_SCHEMA_VERSION = 84;
+export const CURRENT_SCHEMA_VERSION = 87;
+
+const schemaLog = createModuleLogger('memory-schema');
 
 function memoryCueLedgerHasConsumerBinding(db: Database.Database): boolean {
   return (db.prepare('PRAGMA table_info(memory_cue_events)').all() as Array<{ name: string }>).some(
@@ -111,6 +121,8 @@ function ensureEntityHardForgetProjectionFence(db: Database.Database): void {
     )
     .all() as Array<{ name: string }>;
   if (new Set(tables.map((row) => row.name)).size !== 2) return;
+  // Reserve the writer before reading transaction metadata, so a busy WAL
+  // database waits at BEGIN instead of failing its read-to-write upgrade.
   db.transaction(() => {
     for (const table of ['entity_mentions', 'entity_aliases']) {
       const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
@@ -145,7 +157,7 @@ function ensureEntityHardForgetProjectionFence(db: Database.Database): void {
         SELECT RAISE(ABORT, 'owner-forgotten Entity cannot be restored');
       END;
     `);
-  })();
+  }).immediate();
 }
 
 // F163 Phase A: experiment infrastructure tables (cohorts, suggestions, logs)
@@ -303,7 +315,10 @@ CREATE TABLE IF NOT EXISTS dynamic_task_defs (
  * Safe to call on empty DB (creates schema_version table first).
  * Idempotent — skips already-applied versions.
  */
-export function applyMigrations(db: Database.Database): void {
+export function applyMigrations(
+  db: Database.Database,
+  migrationLogger?: { info?: (fields: Record<string, unknown>, msg?: string) => void },
+): void {
   // P1 fix (codex review R2): schema_version may not exist on empty DB.
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER PRIMARY KEY,
@@ -1904,6 +1919,41 @@ export function applyMigrations(db: Database.Database): void {
       addMatterSummaries(db);
       db.prepare('INSERT INTO schema_version(version,applied_at) VALUES (?,?)').run(84, new Date().toISOString());
     })();
+  }
+  if (currentVersion < 85) {
+    db.transaction(() => {
+      addMatterAuthorRoles(db);
+      db.prepare('INSERT INTO schema_version(version,applied_at) VALUES (?,?)').run(85, new Date().toISOString());
+    })();
+  }
+  if (currentVersion < 86) {
+    db.transaction(() => {
+      db.exec(MATTER_AUTHOR_ROLE_BACKFILL_SCHEMA);
+      db.prepare('INSERT INTO schema_version(version,applied_at) VALUES (?,?)').run(86, new Date().toISOString());
+    })();
+  }
+  // V87 (F332 Task 838): eliminate verified main-thread synchronous SQLite full-table scans
+  // on evidence_docs COLLATE NOCASE lookups, dynamic_task_defs template/hold-wait polls,
+  // and recall_events non-empty consumed metric refreshes.
+  if (currentVersion < 87) {
+    const startedAt = performance.now();
+    db.transaction(() => {
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_evidence_docs_anchor_nocase
+        ON evidence_docs(anchor COLLATE NOCASE)`);
+      // Index `(template_id || '')` rather than bare `template_id` so SQLite's heuristic
+      // planner never hijacks `template_id = 'reminder'` queries (`listManagedCommandCandidates`,
+      // `listHoldWaitCandidates`) away from their tombstone-excluding partial indexes.
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_dynamic_task_defs_template_created
+        ON dynamic_task_defs((template_id || ''), created_at DESC)`);
+      db.exec(HOLD_WAIT_CANDIDATE_INDEX);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_recall_events_nonempty_consumed
+        ON recall_events(timestamp) WHERE consumed_json != '[]'`);
+      db.prepare('INSERT INTO schema_version(version,applied_at) VALUES (?,?)').run(87, new Date().toISOString());
+    })();
+    (migrationLogger ?? schemaLog).info?.(
+      { version: 87, elapsedMs: Math.round(performance.now() - startedAt) },
+      '[F332] Applied schema V87 scan-elimination indexes',
+    );
   }
 }
 

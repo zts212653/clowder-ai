@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
+import { taskReviewRefusalReceipt } from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
+import { isTaskHandoffSource } from '../../../../ball-custody/task-handoff-source.js';
 import type {
   ContextSourceAdmission,
   ContextSourceDecision,
@@ -49,7 +51,7 @@ import { isHomeSession } from '../../session/session-scope.js';
 
 const execFileAsync = promisify(execFile);
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -75,7 +77,9 @@ import {
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { captureInvocationMcpSources } from '../../../../../config/capabilities/invoke-mcp-config.js';
 import { pluginMcpExposureProject } from '../../../../../config/capabilities/plugin-mcp-exposure.js';
+import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
+import { getCatModel } from '../../../../../config/cat-models.js';
 import { isPublishedCatalogSnapshotCurrent } from '../../../../../config/cat-registry-reconciliation.js';
 import { parseOpenCodeModel, resolveEffectiveOpenCodeModel } from '../../../../../config/opencode-model.js';
 import { shouldTakeAction } from '../../../../../config/session-strategy.js';
@@ -136,7 +140,23 @@ import type {
   EntityNudgePromptPresentation,
   EntityNudgeService,
 } from '../../../../memory/EntityNudgeService.js';
-import { matterOpeningDirectory } from '../../../../memory/matters/matter-opening-directory.js';
+import {
+  type MatterOpeningDirectorySnapshot,
+  matterOpeningDirectorySnapshot,
+} from '../../../../memory/matters/matter-opening-directory.js';
+import {
+  buildPreActionReminderSessionKeys,
+  decidePreActionReminderTurn,
+  type PreActionReminderDecision,
+  type PreActionReminderDecisionOptions,
+  resolvePreActionReminderFamily,
+} from '../../../../memory/matters/pre-action-reminder.js';
+import {
+  lookupPreActionReminderSessionState,
+  PreActionReminderTurnTracker,
+  recordPreActionReminderDeliveryInMemory,
+  recordPreActionReminderTurn,
+} from '../../../../memory/matters/pre-action-reminder-log.js';
 import {
   AsrPersonMemoryOpportunityPromptService,
   type AsrPersonMemoryPresentationEnvelope,
@@ -160,8 +180,16 @@ import type { BridgeDispatchOutcome, CloudDispatchProvenance } from '../../cloud
 import { createPromptDigest } from '../../context/prompt-digest.js';
 // L0-budget-defense PR-B-impl (ADR-038): staging layer prepend, wired here
 // (next to F225 contextHintPrefix) so it lands every turn including resumes.
-import { buildStagingPrepend } from '../../context/StagingContent.js';
+import { buildStagingPrepend, buildStagingSections } from '../../context/StagingContent.js';
 import { AuditEventTypes, getEventAuditLog } from '../../orchestration/EventAuditLog.js';
+import {
+  claimSelfEffortAtAdmission,
+  readSelfEffortGate,
+  restoreSelfEffortClaim,
+  type SelfEffortClaimResult,
+  type SelfEffortGate,
+} from '../../self-effort/resolve-self-effort-at-admission.js';
+import type { SelfEffortSettingsService } from '../../self-effort/SelfEffortSettingsService.js';
 import {
   authenticatedCompactionSequenceForInvocation,
   authoritativeCompactionEventFromSession,
@@ -181,10 +209,11 @@ import { AgyNativeAgentService } from '../providers/agy-native/AgyNativeAgentSer
 import { resolveDefaultClaudeMcpServerPath } from '../providers/ClaudeAgentService.js';
 import { ClaudeSdkAgentService } from '../providers/ClaudeSdkAgentService.js';
 import { buildClaudeCompactionLaunchPlan } from '../providers/claude-compaction-launch-plan.js';
+import { claudeContinuitySeamEligible } from '../providers/claude-sdk-continuity.js';
 import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
 import { servedFactsPayload } from '../providers/codex-served-model.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
-import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
+import { compileL0ViaSubprocess, resolveL0CompilerScriptPath } from '../providers/l0-compiler.js';
 import { OC_INSTRUCTIONS_ONLY_ENV } from '../providers/OpenCodeAgentService.js';
 import {
   deriveOpenCodeApiType,
@@ -229,6 +258,13 @@ import { createRequestGenerationRecorder } from './request-generation-recorder.j
 import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-member-launch.js';
 import { resolveManagedSessionPolicySnapshot } from './session-policy-snapshot.js';
 import { prepareSharedMcpLaunch } from './shared-mcp-launch.js';
+import {
+  decideStandingSurfaces,
+  PRESENT_ALL_STANDING_SURFACES,
+  type StandingSurfaceCandidate,
+  type StandingSurfaceDecision,
+  standingSurfaceVersion,
+} from './standing-surface-presentation.js';
 
 const log = createModuleLogger('invoke');
 const tracer = trace.getTracer('cat-cafe-api', '0.1.0');
@@ -676,6 +712,7 @@ import {
   completeCapsuleForSeal,
   type RouteStateContinuityCapsule,
 } from './CollaborationContinuityCapsule.js';
+import { type TurnEgressSlot, withTurnEgress } from './egress/turn-egress-stream.js';
 import type { ResumeFailureKind } from './invoke-helpers.js';
 import {
   classifyResumeFailure,
@@ -1172,6 +1209,10 @@ async function syncAntigravityRuntimeMetadata(input: {
  * Shared dependencies for all cat invocations within one AgentRouter
  */
 export interface InvocationDeps {
+  /** F325: bytes this turn's processes send out (usage line + one thread notice). Absent = not measured. */
+  readonly egressMeter?: Pick<import('./egress/InvocationEgressMeter.js').InvocationEgressMeter, 'beginTurn'>;
+  /** F262 Phase C: the owner's per-member switch for cat-set next-turn effort. Absent = the feature is off. */
+  readonly selfEffortSettings?: Pick<SelfEffortSettingsService, 'isEnabled'>;
   /** F337: tells a mid-turn machine sleep apart from a provider failure and waits for the lid to open. */
   readonly hostSleep?: {
     readonly readEvidence: import('./host-sleep/HostSleepEvidence.js').HostSleepEvidenceReader;
@@ -1197,7 +1238,8 @@ export interface InvocationDeps {
   /** F293: observes routing evidence only after the canonical child terminal is durable. */
   readonly routingDispatchSignalObserver?: import('../../../../routing-context/RoutingDispatchSignalContract.js').RoutingDispatchTerminalObserver;
   /** F296 B3b-1: single owner of context epoch and cold/hot mode for provider-bound invocations. */
-  readonly contextEpochOwner?: Pick<ContextEpochOwner, 'resolve' | 'observeCompaction' | 'confirmColdConsumed'>;
+  readonly contextEpochOwner?: Pick<ContextEpochOwner, 'resolve' | 'observeCompaction' | 'confirmColdConsumed'> &
+    Partial<Pick<ContextEpochOwner, 'retireUnattestedGeneration'>>;
   /** Live project-hook auth readiness required before Claude can own a compaction sequence. */
   readonly hookAuthenticationReady?: boolean | (() => boolean);
   /** Active-workspace PreCompact carrier readiness; independent from callback registry recovery. */
@@ -1247,8 +1289,8 @@ export interface InvocationDeps {
   readonly guideSessionStore?: import('../../../../guides/GuideSessionRepository.js').IGuideSessionStore;
   /** F155 B-6: Dismiss tracker for guide offer suppression */
   readonly dismissTracker?: import('../../../../guides/GuideDismissTracker.js').IGuideDismissTracker;
-  /** F229: Concierge config store for duty-cat岗位 prompt injection (optional, fail-open) */
-  readonly conciergeConfigStore?: import('../../../../concierge/ConciergeConfigStore.js').IConciergeConfigStore;
+  /** F229: 猫猫球 settings for duty-cat岗位 prompt injection (optional, fail-open) */
+  readonly companionSettings?: import('../../../../concierge/companion-settings.js').ReadCompanionSettings;
   /** F229 Phase B: TriagePlan store for triage-plan marker → confirm/cancel card actions (optional, fail-open) */
   readonly conciergeTriagePlanStore?: import('../../../../concierge/ConciergeTriagePlanStore.js').IConciergeTriagePlanStore;
   /**
@@ -1292,6 +1334,8 @@ export interface InvocationDeps {
  * Per-invocation parameters
  */
 export interface InvocationParams {
+  /** F325: where the route reads what this turn sent out at its commit point (Stop included). */
+  readonly egressSlot?: TurnEgressSlot;
   readonly toolEventLog?: ToolEventLog;
   /** Owner-admitted member context; only its declared native MCP and approved prompt are projected. */
   readonly scopedMemberLaunch?: AgentServiceOptions['pluginNativeLaunch'];
@@ -1341,6 +1385,12 @@ export interface InvocationParams {
   /** F296 B0: ingress provenance and route shape remain independent of carrier identity. */
   readonly invocationOrigin?: InvocationOrigin;
   readonly routeTopology?: RouteTopology;
+  /** F332: optional overrides for pre-action reminder holdout/switch/log path (primarily tests). */
+  readonly preActionReminderOptions?: PreActionReminderDecisionOptions & {
+    readonly logPath?: string;
+    readonly acpCommand?: string;
+    readonly acpStartupArgs?: readonly string[];
+  };
   /**
    * F247 AC-B1c-2/12: For cloud-cat dispatches via the bridge, the **raw**
    * mention text (the user's / mentioning cat's words — NOT the fully
@@ -1380,6 +1430,7 @@ export interface InvocationParams {
   readonly parentInvocationId?: string;
   /** F121: The A2A trigger message ID for auto-replyTo */
   readonly a2aTriggerMessageId?: string;
+  readonly triggerSource?: import('./invocation-trigger-source.js').InvocationTriggerSource;
   /** F153 Phase E: Parent route span — invocation span becomes its child */
   readonly routeSpan?: import('@opentelemetry/api').Span;
   /** F153: mutable ref so caller can capture the invocation span for trace propagation */
@@ -1460,7 +1511,10 @@ function resolveInvocationMcpServerPath() {
 }
 
 export async function prepareInvocationExecutionBinding(
-  deps: Pick<InvocationDeps, 'threadStore' | 'profileRepository' | 'resolveInvocationPluginMcpView' | 'apiUrl'>,
+  deps: Pick<
+    InvocationDeps,
+    'threadStore' | 'profileRepository' | 'resolveInvocationPluginMcpView' | 'apiUrl' | 'selfEffortSettings'
+  >,
   input: {
     catId: CatId;
     threadId: string;
@@ -1534,10 +1588,13 @@ export async function prepareInvocationExecutionBinding(
     };
   };
   const { workspace, threadPreferences } = await captureThread();
+  const agyExecutionModel =
+    input.service instanceof AgyNativeAgentService ? input.service.executionModel || undefined : undefined;
   const binding = await freezeExecutionAccountBinding({
     catId: input.catId,
     catConfig,
     model: input.model,
+    ...(agyExecutionModel ? { agyExecutionModel } : {}),
     workspace,
   });
   input.signal?.throwIfAborted();
@@ -1637,7 +1694,38 @@ export async function prepareInvocationExecutionBinding(
       : undefined;
   const threadConflict = 'Thread execution configuration changed during admission; retry this invocation.';
   let currentAccountBinding: FrozenExecutionBinding;
+  // F262 Phase C: everything the cat's one-shot needs to know beforehand is read here, inside the watched window and
+  // before the re-capture below, so a human change made while it waits is caught by those same currentness checks.
+  // getCatModel throws for a cat the registry no longer knows (removed while queued, scoped members), so it is only
+  // asked for a registered Claude member; every other member never reaches the model lookup at all.
+  const selfEffortInput = {
+    threadStore: threadPreferences.effortReadFailed ? undefined : (deps.threadStore ?? undefined),
+    settings: deps.selfEffortSettings,
+    userId: input.userId,
+    threadId: input.threadId,
+    catId: input.catId,
+    provider: catConfig?.clientId,
+    model: catConfig?.clientId === 'anthropic' ? (input.model ?? getCatModel(input.catId)) : undefined,
+    humanOverride: threadPreferences.reasoningEffortOverride,
+    guard: <T>(work: Promise<T>, label: string) => preflightRace(work, label, input.signal),
+    // The compensation after a failed admission may run because the signal fired, so it must not listen to it; it is
+    // bounded by the same preflight budget instead, and the original error is what the caller sees either way.
+    compensate: <T>(work: Promise<T>, label: string) => preflightRace(work, label),
+    ...(input.signal ? { signal: input.signal } : {}),
+    log,
+  };
+  let selfEffortGate: SelfEffortGate = { kind: 'off' };
+  let selfEffortClaim: Extract<SelfEffortClaimResult, { kind: 'resolved' }> = {
+    kind: 'resolved',
+    admission: threadPreferences.reasoningEffortOverride
+      ? { effort: threadPreferences.reasoningEffortOverride, source: 'thread_override' }
+      : { effort: undefined, source: 'member_default' },
+  };
+  // If admission fails AFTER the claim consumed the cat's pending one-shot, the retry must still get it.
+  const undoSelfEffortClaim = () => restoreSelfEffortClaim(selfEffortInput, selfEffortClaim.consumed);
   try {
+    selfEffortGate = await readSelfEffortGate(selfEffortInput);
+    input.signal?.throwIfAborted();
     const currentThread = await captureThread();
     const workspaceChanged = (
       ['workingDirectory', 'workingProjectRoot', 'threadProjectPath', 'usesDefaultWorkspace'] as const
@@ -1648,72 +1736,92 @@ export async function prepareInvocationExecutionBinding(
       catId: input.catId,
       catConfig,
       model: input.model,
+      ...(agyExecutionModel ? { agyExecutionModel } : {}),
       workspace,
     });
     input.signal?.throwIfAborted();
+    // F262 Phase C: the one consuming step of admission, an atomic conditional claim. It is the LAST await of the
+    // admission and sits inside the watched window, so a thread write made while it waits (project path, bootcamp,
+    // human effort) trips the watcher check right below; everything after this point is synchronous. The claim itself
+    // refuses to consume when the human override differs from the one validated above.
+    const claimed = await claimSelfEffortAtAdmission(selfEffortInput, selfEffortGate);
+    if (claimed.kind === 'conflict') throw new ExecutionAdmissionConflict(threadConflict, true);
+    selfEffortClaim = claimed;
     if (threadSettings?.isCurrent() === false) throw new ExecutionAdmissionConflict(threadConflict, true);
+  } catch (error) {
+    await undoSelfEffortClaim();
+    throw error;
   } finally {
     threadSettings?.close();
   }
-  if (catRegistry.getRevision() !== memberRegistryRevision || !isPublishedCatalogSnapshotCurrent(catConfig))
-    throw new ExecutionAdmissionConflict(
-      'Member configuration changed during execution admission; retry this invocation.',
-      true,
-    );
-  if (!isDeepStrictEqual(binding, currentAccountBinding))
-    throw new ExecutionAdmissionConflict(
-      'Execution configuration changed during execution admission; retry this invocation.',
-      true,
-    );
-  if (
-    input.service?.implementationSnapshot &&
-    !isDeepStrictEqual(input.service.implementationSnapshot(), implementation)
-  )
-    throw new ExecutionAdmissionConflict('session_host_generation_changed', true);
-  if (!mcpSources.isCurrent())
-    throw new ExecutionAdmissionConflict(
-      'MCP configuration changed during execution admission; retry this invocation.',
-      true,
-    );
-  if (!isPluginMcpCurrent())
-    throw new ExecutionAdmissionConflict(
-      'Plugin MCP activation changed during execution admission; retry this invocation.',
-      true,
-    );
-  const frozenL0Input =
-    catConfig && (input.service?.injectsL0Natively?.() || catConfig.clientId === 'opencode')
-      ? captureInvocationL0Input(
-          isScopedMember
-            ? {
-                catId: input.catId,
-                catConfig,
-                model:
-                  (catConfig.clientId === 'kimi' && binding.accountEnv?.KIMI_MODEL_NAME) ||
-                  binding.executionPreferences?.model ||
-                  catConfig.defaultModel,
-                projection: 'scoped-member',
-              }
-            : {
-                catId: input.catId,
-                catConfig,
-                userId: input.userId,
-                model: binding.executionPreferences?.model,
-                profileRepository: deps.profileRepository,
-              },
-        )
-      : undefined;
-  const prepared = {
-    ...binding,
-    ...deepFreeze(captured),
-    memberRegistryRevision,
-    ...(implementation ? { implementation } : {}),
-    threadPreferences,
-    ...(frozenL0Input ? { frozenL0Input } : {}),
-  };
-  return Object.freeze({
-    ...prepared,
-    hostExecutionBoundary: captureHostExecutionBoundary(prepared, carrier?.carrier ?? 'undeclared'),
-  });
+  try {
+    if (catRegistry.getRevision() !== memberRegistryRevision || !isPublishedCatalogSnapshotCurrent(catConfig))
+      throw new ExecutionAdmissionConflict(
+        'Member configuration changed during execution admission; retry this invocation.',
+        true,
+      );
+    if (!isDeepStrictEqual(binding, currentAccountBinding))
+      throw new ExecutionAdmissionConflict(
+        'Execution configuration changed during execution admission; retry this invocation.',
+        true,
+      );
+    if (
+      input.service?.implementationSnapshot &&
+      !isDeepStrictEqual(input.service.implementationSnapshot(), implementation)
+    )
+      throw new ExecutionAdmissionConflict('session_host_generation_changed', true);
+    if (!mcpSources.isCurrent())
+      throw new ExecutionAdmissionConflict(
+        'MCP configuration changed during execution admission; retry this invocation.',
+        true,
+      );
+    if (!isPluginMcpCurrent())
+      throw new ExecutionAdmissionConflict(
+        'Plugin MCP activation changed during execution admission; retry this invocation.',
+        true,
+      );
+    const frozenL0Input =
+      catConfig && (input.service?.injectsL0Natively?.() || catConfig.clientId === 'opencode')
+        ? captureInvocationL0Input(
+            isScopedMember
+              ? {
+                  catId: input.catId,
+                  catConfig,
+                  model:
+                    (catConfig.clientId === 'kimi' && binding.accountEnv?.KIMI_MODEL_NAME) ||
+                    binding.executionPreferences?.model ||
+                    catConfig.defaultModel,
+                  projection: 'scoped-member',
+                }
+              : {
+                  catId: input.catId,
+                  catConfig,
+                  userId: input.userId,
+                  model: binding.executionPreferences?.model,
+                  profileRepository: deps.profileRepository,
+                },
+          )
+        : undefined;
+    const selfEffort = selfEffortClaim.admission;
+    const prepared = {
+      ...binding,
+      ...deepFreeze(captured),
+      memberRegistryRevision,
+      ...(implementation ? { implementation } : {}),
+      threadPreferences:
+        selfEffort.source === 'cat_self'
+          ? Object.freeze({ ...threadPreferences, reasoningEffortOverride: selfEffort.effort })
+          : threadPreferences,
+      ...(frozenL0Input ? { frozenL0Input } : {}),
+    };
+    return Object.freeze({
+      ...prepared,
+      hostExecutionBoundary: captureHostExecutionBoundary(prepared, carrier?.carrier ?? 'undeclared'),
+    });
+  } catch (error) {
+    await undoSelfEffortClaim();
+    throw error;
+  }
 }
 
 export async function* invokeSingleCat(deps: InvocationDeps, params: InvocationParams): AsyncIterable<AgentMessage> {
@@ -1743,13 +1851,20 @@ export async function* invokeSingleCat(deps: InvocationDeps, params: InvocationP
       yield { type: 'done', catId: params.catId, timestamp: Date.now() };
       return;
     }
-    yield* invokePreparedSingleCat(invocationDeps, { ...params, executionBinding, service });
+    // F325: every terminal is preceded by what the turn sent out; metering ends after provider cleanup.
+    yield* withTurnEgress(params.catId, params.egressSlot ?? {}, (egressSlot) =>
+      invokePreparedSingleCat(invocationDeps, { ...params, executionBinding, service }, egressSlot),
+    );
   } finally {
     await services.dispose();
   }
 }
 
-async function* invokePreparedSingleCat(deps: InvocationDeps, params: InvocationParams): AsyncIterable<AgentMessage> {
+async function* invokePreparedSingleCat(
+  deps: InvocationDeps,
+  params: InvocationParams,
+  egressSlot: TurnEgressSlot = {},
+): AsyncIterable<AgentMessage> {
   const { registry, sessionManager, threadStore, apiUrl } = deps;
   const { catId, userId, threadId, isLastCat, signal: callerSignal } = params;
   const frozenExecutionBinding = params.executionBinding;
@@ -1849,6 +1964,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     params.ownerAuthProvenance,
     managedWorkBinding,
     sharedMcpContext,
+    params.triggerSource,
+    callerSignal,
   );
   let invocationMcpCredentialFile: string | undefined;
   let invocationHasAuthoritativeUsage = false;
@@ -2079,13 +2196,106 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let memoryCuePresentationEnvelopes: readonly InvocationPresentationEnvelope[] = [];
   let omittedMemoryCueOpportunityIds: readonly string[] = [];
   let entityNudgePromptPresentation: EntityNudgePromptPresentation | undefined;
-  const resolveInvocationMemoryCues = async (): Promise<void> => {
+  // F296: the directory is rendered at compose time so entries already shown in
+  // this proven context epoch can be left out; its slot keeps the original order.
+  let matterDirectory: MatterOpeningDirectorySnapshot | undefined;
+  // F332: freeze the family switch + session/epoch-level holdout decision per cohortKey
+  // so repeated prompt compositions within the same turn stay byte-identical and resumed
+  // turns in the same native session never flip cohorts mid-conversation.
+  const invocationCatConfig = catRegistry.tryGet(catId as string)?.config;
+  let preActionReminderDecision: PreActionReminderDecision | undefined;
+  let preActionReminderDecisionCohortKey: string | undefined;
+  let preActionReminderDelivered = false;
+  let preActionReminderDeliveredNativeAuth = false;
+  let preActionReminderDeliveredContextMode: string | undefined;
+  let preActionReminderDeliveredContextEpoch: number | undefined;
+  let preActionReminderDeliveredCarrier: string | undefined;
+  let preActionReminderDeliveredTracksCompaction = false;
+  let preActionReminderObservedNativeSessionId: string | undefined;
+  const preActionReminderTracker = new PreActionReminderTurnTracker();
+  const resolvePreActionReminderDecision = async (input: {
+    readonly nativeSessionId?: string;
+    readonly contextEpoch?: number;
+    readonly tracksCompactionEpochs: boolean;
+    readonly hasPreexistingNativeSession: boolean;
+    readonly currentCohortAlreadyDelivered: boolean;
+  }): Promise<PreActionReminderDecision> => {
+    const keys = buildPreActionReminderSessionKeys({
+      userId,
+      threadId,
+      catId: catId as string,
+      invocationId,
+      nativeSessionId: input.nativeSessionId,
+      contextEpoch: input.contextEpoch,
+      tracksCompactionEpochs: input.tracksCompactionEpochs,
+    });
+    if (preActionReminderDecision && preActionReminderDecisionCohortKey === keys.cohortKey) {
+      return preActionReminderDecision;
+    }
+    const opts = params.preActionReminderOptions;
+    let acpCommand = opts?.acpCommand;
+    let acpStartupArgs = opts?.acpStartupArgs;
+    if (!acpCommand && invocationCatConfig?.clientId === 'acp') {
+      try {
+        const acpConfig = getRegisteredAcpConfig(catId as string, resolveActiveProjectRoot());
+        acpCommand = acpConfig?.command;
+        acpStartupArgs = acpConfig?.startupArgs;
+      } catch {
+        // Fail-closed to catConfig fields if ACP variant metadata cannot be resolved.
+      }
+    }
+    const family = resolvePreActionReminderFamily({
+      catConfig: invocationCatConfig,
+      ...(acpCommand ? { acpCommand } : {}),
+      ...(acpStartupArgs ? { acpStartupArgs } : {}),
+    });
+    const sessionState = await lookupPreActionReminderSessionState(
+      {
+        ...keys,
+        hasPreexistingNativeSession: input.hasPreexistingNativeSession,
+        currentCohortAlreadyDelivered: input.currentCohortAlreadyDelivered,
+        tracksCompactionEpochs: input.tracksCompactionEpochs,
+        ...(input.contextEpoch !== undefined ? { contextEpoch: input.contextEpoch } : {}),
+      },
+      opts?.logPath ? { logPath: opts.logPath } : {},
+    ).catch(() => ({
+      sessionHadPriorReminder: false,
+      priorReminderEvidence: 'unverified' as const,
+    }));
+    preActionReminderDecision = decidePreActionReminderTurn({
+      family,
+      ...sessionState,
+      ...(opts?.familySwitch ? { familySwitch: opts.familySwitch } : {}),
+      ...(opts?.holdoutRate !== undefined ? { holdoutRate: opts.holdoutRate } : {}),
+      ...(opts?.random ? { random: opts.random } : {}),
+    });
+    preActionReminderDecisionCohortKey = keys.cohortKey;
+    return preActionReminderDecision;
+  };
+  const MATTER_DIRECTORY_SLOT = '\u0000f296-matter-directory\u0000';
+  const resolveInvocationMemoryCues = async (cueContext?: {
+    readonly nativeSessionId?: string;
+    readonly contextEpoch?: number;
+    readonly tracksCompactionEpochs?: boolean;
+    readonly hasPreexistingNativeSession?: boolean;
+    readonly currentCohortAlreadyDelivered?: boolean;
+  }): Promise<void> => {
     invocationPromptAdditions.length = 0;
+    matterDirectory = undefined;
     if (isScopedMember) return;
     if (deps.matterMemoryService && params.ownerAuthProvenance === 'strict') {
-      invocationPromptAdditions.push(
-        await matterOpeningDirectory(deps.matterMemoryService, userId, catId, threadId, { invocationId }),
-      );
+      const reminderDecision = await resolvePreActionReminderDecision({
+        nativeSessionId: cueContext?.nativeSessionId ?? contextSourceDecision?.boundRuntimeSessionId,
+        contextEpoch: cueContext?.contextEpoch ?? contextSourceDecision?.contextEpoch,
+        tracksCompactionEpochs: cueContext?.tracksCompactionEpochs === true,
+        hasPreexistingNativeSession: cueContext?.hasPreexistingNativeSession === true,
+        currentCohortAlreadyDelivered: cueContext?.currentCohortAlreadyDelivered === true,
+      });
+      matterDirectory = await matterOpeningDirectorySnapshot(deps.matterMemoryService, userId, catId, threadId, {
+        invocationId,
+        includePreActionReminder: reminderDecision.reminderShown,
+      });
+      invocationPromptAdditions.push(MATTER_DIRECTORY_SLOT);
     }
     if (deps.runtimeInteractionPort && params.ownerAuthProvenance === 'strict') {
       try {
@@ -2462,6 +2672,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     timestamp: Date.now(),
   });
   let ordinaryTaskExecutionId: string | undefined;
+  let taskReviewRefusalPrompt: string | undefined;
   let presentationDelivery: { confirm(): Promise<AgentMessage[]>; release(reason: string): Promise<void> } | undefined;
   let currentPresentationAttempt: ProviderPresentationAttempt<InvocationPresentationReceipt> | undefined;
   let requestGenerationRecorder: ReturnType<typeof createRequestGenerationRecorder> | undefined;
@@ -2534,8 +2745,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // F152: Track active invocations — must be inside try so add/sub symmetry
     // is guaranteed by the finally block, even on generator early abort.
     activeInvocations.add(1, { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke' });
+    egressSlot.turn = deps.egressMeter?.beginTurn({ invocationId, catId, threadId, userId });
     if (sharedMcpContext) {
-      const prepared = prepareSessionCredentialFile('invocation-mcp-turn', callbackEnv);
+      const prepared = await prepareSessionCredentialFile('invocation-mcp-turn', callbackEnv);
       if (!prepared) throw new Error('Shared MCP launch credentials unavailable');
       invocationMcpCredentialFile = prepared.path;
       callbackEnv.CAT_CAFE_CREDENTIAL_FILE = prepared.path;
@@ -2632,11 +2844,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           taskSourceId,
           { userId, catId, threadId, invocationId },
           executionParentInvocationId,
+          isScopedMember
+            ? undefined
+            : (refusal) => {
+                const receipt = taskReviewRefusalReceipt(refusal).taskReviewRefusal;
+                if (receipt) taskReviewRefusalPrompt = `[Task review continuation refused]\n${receipt.nextStep}`;
+              },
         );
       } else {
         const taskSource = await deps.messageStore?.getById(taskSourceId);
-        if (taskSource?.extra?.taskHandoff || taskSource?.extra?.taskHandoffInvalid)
-          throw new Error('task_execution_authority_unavailable');
+        if (isTaskHandoffSource(taskSource)) throw new Error('task_execution_authority_unavailable');
       }
     }
 
@@ -3543,11 +3760,37 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         mkdirSync(configDir, { recursive: true });
         const l0Path = join(configDir, 'system-prompt-l0.md');
         writeFileSync(l0Path, l0Content, 'utf8');
-        // Resolve OPENCODE.md from project root (OpenCode-specific addendum: question deny, interaction channel).
-        const opencodeInstructionsPath = resolve(projectRoot, 'OPENCODE.md');
-        openCodeL0InstructionPaths = [l0Path, opencodeInstructionsPath];
+        // Include bundled host OpenCode harness guidance (OMOC isolation + question deny)
+        // from the installation assets so separate config roots and packaged apps never lose it,
+        // while preserving any project-level OPENCODE.md when present.
+        const instructionPaths: string[] = [l0Path];
+        const canonicalPath = (targetPath: string): string => {
+          try {
+            return realpathSync(targetPath);
+          } catch {
+            return resolve(targetPath);
+          }
+        };
+        const seenInstructionPaths = new Set<string>([canonicalPath(l0Path)]);
+        const appendInstructionIfReadable = (candidatePath: string | undefined): void => {
+          if (!candidatePath || !existsSync(candidatePath)) return;
+          const normalized = resolve(candidatePath);
+          const canonical = canonicalPath(normalized);
+          if (seenInstructionPaths.has(canonical)) return;
+          seenInstructionPaths.add(canonical);
+          instructionPaths.push(normalized);
+        };
+        const l0ScriptPath = resolveL0CompilerScriptPath();
+        const installRoot = l0ScriptPath ? resolve(dirname(l0ScriptPath), '..') : undefined;
+        appendInstructionIfReadable(
+          installRoot ? resolve(installRoot, 'assets', 'prompt-templates', 'opencode-harness.md') : undefined,
+        );
+        for (const rootDir of [projectRoot, workingProjectRoot, workingDirectory]) {
+          appendInstructionIfReadable(rootDir ? resolve(rootDir, 'OPENCODE.md') : undefined);
+        }
+        openCodeL0InstructionPaths = instructionPaths;
         log.debug(
-          { catId, invocationId, l0Path, opencodeInstructionsPath, l0Bytes: l0Content.length },
+          { catId, invocationId, l0Path, instructionPaths, l0Bytes: l0Content.length },
           'Compiled L0 for OpenCode (F203 Phase I)',
         );
       } catch (err) {
@@ -3751,7 +3994,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         : undefined;
     // F296 B4a: the adapter must expose the seam AND the carrier must be one we
     // dynamically proved has it. Either half missing keeps the carrier cold.
-    const providerPreflightAvailable = typeof service.invokeWithContinuityPreflight === 'function';
+    // Claude agent_sdk additionally needs this launch to carry the authoritative
+    // compaction hooks and to be an ordinary (not watcher/member/read-only) entry.
+    const providerPreflightAvailable =
+      typeof service.invokeWithContinuityPreflight === 'function' &&
+      (contextCapability?.provider !== 'anthropic' ||
+        contextCapability.carrier !== 'agent_sdk' ||
+        claudeContinuitySeamEligible({
+          ...(effectiveToolExecutionPolicy ? { toolExecutionPolicy: effectiveToolExecutionPolicy } : {}),
+          ...(claudeCompactionHooks ? { claudeCompactionHooks } : {}),
+          ...(scopedMemberLaunch ? { pluginNativeLaunch: scopedMemberLaunch } : {}),
+        }));
     let contextContinuityHandshake: ContextContinuityHandshake | undefined = contextCapability
       ? resolveContextContinuity({
           capability: contextCapability,
@@ -3870,7 +4123,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
         prompt = await params.rebuildPromptAfterSessionSeal();
       }
-      await resolveInvocationMemoryCues();
+      await resolveInvocationMemoryCues({
+        nativeSessionId: contextEpochDecision?.boundRuntimeSessionId ?? sessionId,
+        contextEpoch: contextEpochDecision?.contextEpoch,
+        tracksCompactionEpochs: usesProviderContinuityPreflight,
+        hasPreexistingNativeSession:
+          contextEpochDecision?.normalizedDisposition.state === 'resumed' ||
+          (contextEpochDecision?.normalizedDisposition.state !== 'fresh' &&
+            (contextEpochDecision?.contextMode === 'hot' || Boolean(sessionId))),
+        currentCohortAlreadyDelivered: contextEpochDecision?.contextMode === 'hot',
+      });
       resolveEntityNudgePresentation();
       await resolveAsrPersonMemoryOpportunities(contextContinuityHandshake);
     };
@@ -3930,6 +4192,72 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // (independent of injectSystemPrompt). Staging content goes to runtime
     // prompt path, NOT compiled native L0 (砚砚 PR #2221 R1 P2 boundary).
     const stagingPrepend = isScopedMember ? '' : buildStagingPrepend(catId);
+    // F296 AC-B6: on a carrier whose continuity is provider-proven, unchanged
+    // standing bodies are not repeated within one context epoch. The decision
+    // is rebuilt with each final generation and is all-present by default.
+    const stagingSections = isScopedMember ? undefined : buildStagingSections(catId);
+    let standingDecision: StandingSurfaceDecision = PRESENT_ALL_STANDING_SURFACES;
+    let standingBuild = 0;
+    const STAGING_BODY_KEY = 'staging-body';
+    const directoryEntryKey = (entryKey: string) => `matter-directory:${entryKey}`;
+    const renderStagingPrepend = (): string => {
+      if (!stagingSections || !standingDecision.omittedKeys.has(STAGING_BODY_KEY)) return stagingPrepend;
+      return [
+        stagingSections.header,
+        '本代上下文已送达过、未变化的暂存层条目不再重复；压缩、换会话或内容变化时会整份重发。',
+        stagingSections.alwaysVisible,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    };
+    const renderMatterDirectory = (): string => {
+      if (!matterDirectory) return '';
+      const presented = new Set(
+        matterDirectory.entries
+          .filter((entry) => standingDecision.omittedKeys.has(directoryEntryKey(entry.key)))
+          .map((entry) => entry.key),
+      );
+      return matterDirectory.render(presented);
+    };
+    const decideCurrentStandingSurfaces = async (): Promise<void> => {
+      await standingDecision.release();
+      standingDecision = PRESENT_ALL_STANDING_SURFACES;
+      if (
+        !deps.presentationLedger ||
+        !contextEpochDecision ||
+        !usesProviderContinuityPreflight ||
+        nativeAuthContinuation ||
+        isScopedMember
+      )
+        return;
+      const candidates: StandingSurfaceCandidate[] = [];
+      if (stagingSections?.body) {
+        candidates.push({
+          key: STAGING_BODY_KEY,
+          subjectKey: `standing:staging:${catId}`,
+          version: standingSurfaceVersion(stagingSections.body),
+          requested: 'state',
+        });
+      }
+      for (const entry of matterDirectory?.unavailable ? [] : (matterDirectory?.entries ?? [])) {
+        candidates.push({
+          key: directoryEntryKey(entry.key),
+          subjectKey: `standing:matter-directory:${entry.key}`,
+          version: entry.version,
+          requested: 'pointer',
+        });
+      }
+      if (candidates.length === 0) return;
+      standingBuild += 1;
+      standingDecision = await decideStandingSurfaces({
+        ledger: deps.presentationLedger,
+        scope: { scopeKey: contextEpochDecision.scopeKey, contextEpoch: contextEpochDecision.contextEpoch },
+        hot: contextEpochDecision.contextMode === 'hot',
+        generationId: `standing:${invocationId}:${standingBuild}`,
+        candidates,
+        log,
+      });
+    };
     let promptWithInvocationAdditions = '';
     let effectivePrompt = '';
     let projectionDeltaSize: 'small' | 'large' | undefined;
@@ -3952,8 +4280,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       // F070-P2: missionPrefix (dispatch context) is prepended for external projects.
       const composedPrompt = [
         prompt,
+        taskReviewRefusalPrompt,
         firstReplyNamingInstruction,
-        ...invocationPromptAdditions,
+        ...invocationPromptAdditions.map((addition) =>
+          addition === MATTER_DIRECTORY_SLOT ? renderMatterDirectory() : addition,
+        ),
         ...presentationSegments,
       ]
         .filter(Boolean)
@@ -3964,7 +4295,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           ? `${params.systemPrompt}\n\n---\n\n${promptWithMission}`
           : `${promptWithMission}`;
       if (contextHintPrefix) composedEffectivePrompt = `${contextHintPrefix}\n\n---\n\n${composedEffectivePrompt}`;
-      if (stagingPrepend) composedEffectivePrompt = `${stagingPrepend}\n\n---\n\n${composedEffectivePrompt}`;
+      const renderedStaging = renderStagingPrepend();
+      if (renderedStaging) composedEffectivePrompt = `${renderedStaging}\n\n---\n\n${composedEffectivePrompt}`;
       if (routingContextPrepend) {
         composedEffectivePrompt = `${routingContextPrepend}\n\n---\n\n${composedEffectivePrompt}`;
       }
@@ -4040,13 +4372,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         });
       }
       const providerCarrier = contextContinuityHandshake?.coordinate.providerCarrier;
-      presentationDelivery = createPresentationDeliveryAttempt({
+      const providerAdapterId = providerCarrier
+        ? `${providerCarrier.provider}:${providerCarrier.carrier}`
+        : 'unknown:unknown';
+      const generationStanding = standingDecision;
+      const generationDelivery = createPresentationDeliveryAttempt({
         catId,
         invocationId,
         attempt,
-        providerAdapterId: providerCarrier
-          ? `${providerCarrier.provider}:${providerCarrier.carrier}`
-          : 'unknown:unknown',
+        providerAdapterId,
         omittedOpportunityIds: nativeAuthContinuation ? [] : omittedMemoryCueOpportunityIds,
         ...(deps.memoryCuePromptService ? { memoryCuePromptService: deps.memoryCuePromptService } : {}),
         asrPersonMemoryPromptService,
@@ -4058,6 +4392,51 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           recordLedgerOutcome: (outcome) => recordContextProjectionLedgerOutcome(invocationSpan, outcome),
         },
       });
+      // Standing surfaces ride the same provider-acceptance and release points as
+      // the rest of this generation, so no path can commit one without the other.
+      presentationDelivery = {
+        async confirm() {
+          preActionReminderDelivered = true;
+          preActionReminderDeliveredNativeAuth = Boolean(nativeAuthContinuation);
+          preActionReminderDeliveredContextMode = contextEpochDecision?.contextMode ?? 'unknown';
+          preActionReminderDeliveredContextEpoch = contextEpochDecision?.contextEpoch;
+          preActionReminderDeliveredCarrier = providerAdapterId;
+          preActionReminderDeliveredTracksCompaction = usesProviderContinuityPreflight;
+          preActionReminderObservedNativeSessionId ??= contextEpochDecision?.boundRuntimeSessionId ?? sessionId;
+          if (preActionReminderDecision && !isScopedMember && !preActionReminderDeliveredNativeAuth) {
+            const confirmKeys = buildPreActionReminderSessionKeys({
+              userId,
+              threadId,
+              catId: catId as string,
+              invocationId,
+              nativeSessionId: preActionReminderObservedNativeSessionId,
+              contextEpoch: preActionReminderDeliveredContextEpoch,
+              tracksCompactionEpochs: preActionReminderDeliveredTracksCompaction,
+            });
+            recordPreActionReminderDeliveryInMemory(
+              {
+                cohortKey: confirmKeys.cohortKey,
+                exposureScopeKey: confirmKeys.exposureScopeKey,
+                nativeSessionKey: confirmKeys.nativeSessionKey,
+                arm: preActionReminderDecision.arm,
+                reminderShown: preActionReminderDecision.reminderShown,
+                priorReminderEvidence: preActionReminderDecision.priorReminderEvidence,
+                cohortEntryEvidence: preActionReminderDecision.cohortEntryEvidence,
+                ...(preActionReminderDeliveredContextEpoch !== undefined
+                  ? { contextEpoch: preActionReminderDeliveredContextEpoch }
+                  : {}),
+              },
+              params.preActionReminderOptions?.logPath ? { logPath: params.preActionReminderOptions.logPath } : {},
+            );
+          }
+          await generationStanding.confirm({ providerReceivedAt: Date.now(), providerAdapterId });
+          return generationDelivery.confirm();
+        },
+        async release(reason) {
+          await generationStanding.release();
+          await generationDelivery.release(reason);
+        },
+      };
     };
     /**
      * F296 B4a: construct exactly one final generation — epoch decision,
@@ -4111,7 +4490,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         await applyEpochScopedPrompt();
         computeIdentityInjection();
       }
-      await prepareCurrentPresentationDelivery();
+      await decideCurrentStandingSurfaces();
+      try {
+        await prepareCurrentPresentationDelivery();
+      } catch (error) {
+        // Not yet joined to presentationDelivery: give the standing reservations
+        // back here, or they stay pending until TTL and block the next copy.
+        await standingDecision.release();
+        standingDecision = PRESENT_ALL_STANDING_SURFACES;
+        throw error;
+      }
     };
     if (!usesProviderContinuityPreflight) await buildFinalGeneration();
 
@@ -5333,6 +5721,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
         if (sessionRuntimeBindingAccepted) {
           appliedIdentityCoordinate = isBgCarrier ? (invocationPolicyRecordId ?? bgChainKey) : msg.sessionId;
+          preActionReminderObservedNativeSessionId = msg.sessionId;
           try {
             await sessionManager.store(userId, catId, threadId, msg.sessionId);
           } catch {
@@ -5665,6 +6054,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             };
           }
           toolSpanTracker.end(msg.toolUseId, msg.toolResultStatus ?? 'unknown');
+        }
+
+        if (msg.type === 'tool_use' && msg.toolName) {
+          preActionReminderTracker.observeToolUse(msg);
+        }
+        if (msg.type === 'tool_result') {
+          preActionReminderTracker.observeToolResult(msg);
         }
 
         outputs.push(attachInvocationIdToTaskProgress(enrichedMsg));
@@ -6252,6 +6648,25 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             });
           }
           if (support.status === 'unsupported') {
+            // A trusted provider boundary we could not attest: the runtime may
+            // have rewritten its memory, so never let the next turn stay hot.
+            // No compaction receipt is minted; the error below is unchanged.
+            if (
+              support.reason === 'hook_invocation_attestation_unavailable' &&
+              !('event' in msg.contextCompaction) &&
+              deps.contextEpochOwner?.retireUnattestedGeneration
+            ) {
+              await deps.contextEpochOwner
+                .retireUnattestedGeneration({
+                  userId,
+                  catId,
+                  threadId,
+                  evidenceRef: `context-compaction-unattested:${invocationId}:${msg.contextCompaction.eventSource}`,
+                })
+                .catch((err: unknown) =>
+                  log.warn({ err, invocationId }, 'F296 unattested compaction could not retire the epoch'),
+                );
+            }
             throw new Error(`authoritative_compaction_unsupported:${support.reason}`);
           }
           if (!deps.contextEpochOwner) throw new Error('authoritative_compaction_owner_unavailable');
@@ -6595,7 +7010,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // rebuilding so a retired entity cannot retain a previously resolved
         // private-person handle. This rejected attempt made no provider request.
         entityNudgePromptPresentation = undefined;
-        await resolveInvocationMemoryCues();
+        await resolveInvocationMemoryCues({
+          nativeSessionId: contextEpochDecision?.boundRuntimeSessionId ?? sessionId,
+          contextEpoch: contextEpochDecision?.contextEpoch,
+          tracksCompactionEpochs: usesProviderContinuityPreflight,
+        });
         resolveEntityNudgePresentation();
         if (!usesProviderContinuityPreflight) await prepareCurrentPresentationDelivery();
         attempt -= 1;
@@ -6785,7 +7204,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           if (params.rebuildPromptAfterSessionSeal) {
             prompt = await params.rebuildPromptAfterSessionSeal();
           }
-          await resolveInvocationMemoryCues();
+          await resolveInvocationMemoryCues({
+            nativeSessionId: contextEpochDecision?.boundRuntimeSessionId ?? sessionId,
+            contextEpoch: contextEpochDecision?.contextEpoch,
+            tracksCompactionEpochs: usesProviderContinuityPreflight,
+          });
           resolveEntityNudgePresentation();
           injectSystemPrompt = true;
           contextContinuityHandshake = contextCapability
@@ -7207,6 +7630,61 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     }
 
     await finalizeTaskProgress();
+
+    if (
+      preActionReminderDecision &&
+      preActionReminderDelivered &&
+      !isScopedMember &&
+      !preActionReminderDeliveredNativeAuth
+    ) {
+      const toolSnapshot = preActionReminderTracker.snapshot();
+      const finalNativeSessionId =
+        preActionReminderObservedNativeSessionId ?? contextSourceDecision?.boundRuntimeSessionId ?? undefined;
+      const finalKeys = buildPreActionReminderSessionKeys({
+        userId,
+        threadId,
+        catId: catId as string,
+        invocationId,
+        nativeSessionId: finalNativeSessionId,
+        contextEpoch: preActionReminderDeliveredContextEpoch,
+        tracksCompactionEpochs: preActionReminderDeliveredTracksCompaction,
+      });
+      await recordPreActionReminderTurn(
+        {
+          invocationId,
+          threadId,
+          catId: catId as string,
+          family: preActionReminderDecision.family,
+          clientId: invocationCatConfig?.clientId ?? 'unknown',
+          ...(invocationCatConfig?.defaultModel ? { model: invocationCatConfig.defaultModel } : {}),
+          ...(preActionReminderDeliveredCarrier ? { carrier: preActionReminderDeliveredCarrier } : {}),
+          assignmentUnit: finalKeys.assignmentUnit,
+          ...(finalNativeSessionId ? { nativeSessionId: finalNativeSessionId } : {}),
+          ...(finalKeys.nativeSessionKey ? { nativeSessionKey: finalKeys.nativeSessionKey } : {}),
+          exposureScopeKey: finalKeys.exposureScopeKey,
+          cohortKey: finalKeys.cohortKey,
+          assignmentReused: preActionReminderDecision.assignmentReused,
+          sessionHadPriorReminder: preActionReminderDecision.sessionHadPriorReminder,
+          priorReminderEvidence: preActionReminderDecision.priorReminderEvidence,
+          cohortEntryEvidence: preActionReminderDecision.cohortEntryEvidence,
+          ...(originTriggerMessageId ? { originTriggerMessageId } : {}),
+          arm: preActionReminderDecision.arm,
+          reminderShown: preActionReminderDecision.reminderShown,
+          holdoutRate: preActionReminderDecision.holdoutRate,
+          contextMode: preActionReminderDeliveredContextMode ?? 'unknown',
+          ...(preActionReminderDeliveredContextEpoch !== undefined
+            ? { contextEpoch: preActionReminderDeliveredContextEpoch }
+            : {}),
+          invocationOrigin: params.invocationOrigin ?? 'unknown',
+          ordinaryWorkTurn: params.invocationOrigin === 'interactive' && !params.liveCompanion && !isScopedMember,
+          directoryAvailable: matterDirectory !== undefined && !matterDirectory.unavailable,
+          ...toolSnapshot,
+        },
+        params.preActionReminderOptions?.logPath ? { logPath: params.preActionReminderOptions.logPath } : {},
+      ).catch((err) => {
+        log.warn({ err, invocationId, threadId, catId }, '[F332] pre-action reminder turn observation write failed');
+      });
+    }
 
     // F152: Record invocation duration and decrement active count
     const finalDurationMs = Date.now() - startTime;

@@ -24,6 +24,19 @@
 .next {
   right: 8px;
 }
+:global([data-image-viewport]) > .arrow {
+  top: auto;
+  bottom: 8px;
+  transform: none;
+  width: 28px;
+  height: 32px;
+  border-radius: 6px;
+  box-shadow: none;
+}
+:global([data-image-viewport]) > .next {
+  left: 40px;
+  right: auto;
+}
 .thumbnails {
   display: flex;
   justify-content: safe center;

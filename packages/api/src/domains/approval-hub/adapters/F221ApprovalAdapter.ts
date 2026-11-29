@@ -67,6 +67,7 @@ function toItem(p: TasteProposal): ApprovalItem | null {
     status: p.status,
     summary: `${p.correctionTarget ? 'Taste correction' : 'Taste'} [${p.dimension}]: ${(p.takeaway ?? p.quote).slice(0, 60)}`,
     detail: {
+      ...(p.sourceRole ? { sourceRole: p.sourceRole } : {}),
       scene: p.scene,
       quote: p.quote,
       ...(p.resolvedQuotes ? { quotes: [...p.resolvedQuotes] } : {}),
@@ -112,6 +113,7 @@ function toSettledItem(p: TasteProposal): SettledApprovalItem | null {
     summary: `${p.correctionTarget ? 'Taste correction' : 'Taste'} [${p.dimension}]: ${(p.takeaway ?? p.quote).slice(0, 60)}`,
     detail: {
       ...decision.detail,
+      ...(p.sourceRole ? { sourceRole: p.sourceRole } : {}),
       ...(p.status === 'approved' && p.vignetteSlug?.trim() && p.vignettePath?.trim()
         ? { canonicalEffectProofRef: `taste-proposal:${p.id}:vignette:${p.vignetteSlug}` }
         : {}),

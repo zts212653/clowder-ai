@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { ApprovedTaskContractV1, TaskContractContinuationV1, ThreadProposal } from '@cat-cafe/shared';
 import { z } from 'zod';
-import { parseIntent } from '../cats/services/context/IntentParser.js';
+
+export { autoStartsApprovedTask } from '@cat-cafe/shared/proposal-message';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const approvedTaskContractSchema = z.object({ v: z.literal(1), digest }).strict();
@@ -125,18 +126,6 @@ export function deriveApprovedTaskContract(proposal: Partial<CompleteProposalCon
       : {}),
   };
   return { v: 1, digest: createHash('sha256').update(canonicalJson(fields)).digest('hex') };
-}
-
-/** A new owner-proposed, single-writer execution card. Legacy and investigation cards keep their original carrier. */
-export function autoStartsApprovedTask(proposal: Partial<CompleteProposalContract>): boolean {
-  return (
-    proposal.taskStartOwnerRevision !== undefined &&
-    proposal.declaredWorkMode === 'subtask' &&
-    proposal.reportingMode === 'final-only' &&
-    proposal.sourceThreadId === proposal.parentThreadId &&
-    !proposal.approvedDevelopmentScope &&
-    parseIntent(proposal.initialMessage ?? '', 1).intent !== 'ideate'
-  );
 }
 
 /** Called only while finalizing a new approval, after approval-time overrides. */

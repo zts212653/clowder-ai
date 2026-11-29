@@ -14,6 +14,8 @@
  */
 
 import {
+  type ArtifactShelfSource,
+  artifactShelf,
   isSourceCodeExtension,
   type MessageContent,
   messageMediaItemKey,
@@ -85,6 +87,7 @@ export interface AggregatorMessage {
   id: string;
   catId: string | null;
   timestamp: number;
+  source?: StoredMessage['source'];
   extra?: { rich?: { blocks?: RichBlock[] } };
   contentBlocks?: readonly MessageContent[];
 }
@@ -125,6 +128,13 @@ function ledgerArtifactType(f: AggregatorFileLedgerEntry): 'file' | 'code' {
 
 type ArtifactVisitor = (artifact: ThreadArtifactDTO) => void;
 
+function messageShelf(msg: AggregatorMessage, content: Extract<ArtifactShelfSource, { kind: 'message' }>['content']) {
+  // The existing recovery marker identifies completed agent media even when legacy rows lack `from`.
+  // Other unattributed external/plugin/system attachments remain reference material.
+  const deliveredByCat = msg.catId !== null || msg.source?.meta?.kind === 'generated_media_publication';
+  return artifactShelf({ kind: 'message', producer: deliveredByCat ? 'cat' : 'human', content });
+}
+
 /** 单个 rich block → 产物；visitor 让有界 reader 不必先物化整个 gallery。 */
 function visitBlockArtifacts(b: RichBlock, msg: AggregatorMessage, visit: ArtifactVisitor): void {
   const base = { catId: msg.catId, createdAt: msg.timestamp, sourceMessageId: msg.id };
@@ -133,6 +143,7 @@ function visitBlockArtifacts(b: RichBlock, msg: AggregatorMessage, visit: Artifa
       for (const [itemIndex, item] of b.items.entries()) {
         visit({
           ...base,
+          shelf: messageShelf(msg, 'image'),
           type: 'image',
           name: item.caption ?? item.alt ?? 'image',
           url: item.url,
@@ -146,6 +157,7 @@ function visitBlockArtifacts(b: RichBlock, msg: AggregatorMessage, visit: Artifa
       const isVideo = projectFileContent({ name: b.fileName, url: b.url, mime: b.mimeType }).kind === 'video';
       visit({
         ...base,
+        shelf: messageShelf(msg, 'file'),
         type: isVideo ? 'video' : 'file',
         name: b.fileName,
         ...(b.mimeType ? { mime: b.mimeType } : {}),
@@ -155,11 +167,12 @@ function visitBlockArtifacts(b: RichBlock, msg: AggregatorMessage, visit: Artifa
       return;
     }
     case 'diff':
-      visit({ ...base, type: 'code', name: b.filePath, ref: b.filePath });
+      visit({ ...base, shelf: messageShelf(msg, 'diff'), type: 'code', name: b.filePath, ref: b.filePath });
       return;
     case 'audio':
       visit({
         ...base,
+        shelf: messageShelf(msg, 'audio'),
         type: 'audio',
         name: b.title ?? (b.text ? b.text.slice(0, AUDIO_NAME_MAX) : 'voice'),
         url: b.url,
@@ -167,11 +180,22 @@ function visitBlockArtifacts(b: RichBlock, msg: AggregatorMessage, visit: Artifa
       return;
     case 'html_widget':
       // 只带定位，不带 HTML 正文：面板按坐标回原消息读取，并在读取时复核 kind。
-      visit({ ...base, type: 'widget', name: b.title ?? 'Widget', widgetBlockId: b.id });
+      visit({
+        ...base,
+        shelf: messageShelf(msg, 'html_widget'),
+        type: 'widget',
+        name: b.title ?? 'Widget',
+        widgetBlockId: b.id,
+      });
       return;
     case 'interactive':
       // interactive 是审批/选择控件，仍回原消息处理；不给块坐标，避免被当成 HTML 预览。
-      visit({ ...base, type: 'widget', name: b.title ?? b.description ?? 'Interactive' });
+      visit({
+        ...base,
+        shelf: messageShelf(msg, 'interactive'),
+        type: 'widget',
+        name: b.title ?? b.description ?? 'Interactive',
+      });
       return;
     default:
       return; // card / checklist 不收录
@@ -182,6 +206,7 @@ function visitContentArtifacts(msg: AggregatorMessage, visit: ArtifactVisitor): 
   for (const [index, block] of (msg.contentBlocks ?? []).entries()) {
     if (block.type !== 'image' && block.type !== 'file') continue;
     visit({
+      shelf: messageShelf(msg, block.type),
       catId: msg.catId,
       createdAt: msg.timestamp,
       sourceMessageId: msg.id,
@@ -215,17 +240,21 @@ export function projectMessageArtifacts(messages: readonly AggregatorMessage[]):
 }
 
 /** A single gallery cannot make one catalogue response or one F309 lookup unbounded. */
-export function projectMessageArtifactSlice(message: AggregatorMessage, offset: number, limit: number) {
+export function projectMessageArtifactSlice(
+  message: AggregatorMessage,
+  offset: number,
+  limit: number,
+  matches?: (artifact: ThreadArtifactDTO) => boolean,
+) {
   const artifacts: ThreadArtifactDTO[] = [];
   let total = 0;
   visitMessageArtifacts([message], (artifact) => {
+    if (matches && !matches(artifact)) return;
     if (total >= offset && artifacts.length < limit) artifacts.push(artifact);
     total += 1;
   });
   return { artifacts, total };
 }
-
-const RECENT_MESSAGE_ARTIFACT_TYPES = new Set<ThreadArtifactDTO['type']>(['image', 'video', 'file']);
 
 function compareMessageRecentArtifacts(left: ThreadArtifactDTO, right: ThreadArtifactDTO): number {
   const leftPublication = left.publicationItem ? messageMediaItemKey(left.publicationItem) : '';
@@ -265,7 +294,7 @@ export function projectRecentMessageArtifactPage(message: AggregatorMessage, lim
   const out: ThreadArtifactDTO[] = [];
   let total = 0;
   visitMessageArtifacts([message], (artifact) => {
-    if (artifact.catId === null || !RECENT_MESSAGE_ARTIFACT_TYPES.has(artifact.type)) return;
+    if (artifact.shelf !== 'work') return;
     total += 1;
     insertBoundedRecentArtifact(out, artifact, limit);
   });
@@ -278,6 +307,7 @@ function prTasksToArtifacts(prTasks: AggregatorPrTask[]): ThreadArtifactDTO[] {
     if (!task.subjectKey) continue;
     const prRef = task.subjectKey.replace(/^pr:/, '');
     out.push({
+      shelf: artifactShelf({ kind: 'pr' }),
       type: 'pr',
       name: task.title,
       catId: task.ownerCatId,
@@ -291,6 +321,7 @@ function prTasksToArtifacts(prTasks: AggregatorPrTask[]): ThreadArtifactDTO[] {
 
 function fileLedgerToArtifacts(fileLedger: AggregatorFileLedgerEntry[]): ThreadArtifactDTO[] {
   return fileLedger.map((f) => ({
+    shelf: artifactShelf({ kind: 'implicit-ledger' }),
     type: ledgerArtifactType(f),
     name: f.label,
     catId: f.updatedBy,

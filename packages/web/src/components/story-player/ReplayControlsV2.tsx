@@ -1,5 +1,6 @@
 'use client';
 
+import { DismissibleDetails } from '@/components/DismissibleDetails';
 import type { ChapterKind } from '@/lib/story-player/chapters';
 import type { SpeedMultiplier } from '@/lib/story-player/types';
 import type { UseThreadReplayResult } from '@/lib/story-player/useThreadReplay';
@@ -95,7 +96,7 @@ export function ReplayControlsV2({ replay }: { replay: UseThreadReplayResult }) 
             跳过空闲
           </button>
         </AppTooltip>
-        <details className="replay-v2-more">
+        <DismissibleDetails className="replay-v2-more">
           <summary aria-label="更多回放操作">···</summary>
           <div>
             <button type="button" disabled={!hasEvents} onClick={replay.doStepBackward}>
@@ -122,7 +123,7 @@ export function ReplayControlsV2({ replay }: { replay: UseThreadReplayResult }) 
               </div>
             )}
           </div>
-        </details>
+        </DismissibleDetails>
       </div>
       {activeSkip && (
         <p className="replay-v2-skip" role="status">

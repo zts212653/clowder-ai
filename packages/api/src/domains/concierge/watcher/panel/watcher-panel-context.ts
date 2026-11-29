@@ -25,7 +25,7 @@ export interface WatcherPanelContextWindow {
 export const watcherMessageTime = (message: Pick<StoredMessage, 'timelineOrderAt' | 'timestamp'>) =>
   message.timelineOrderAt ?? message.timestamp;
 
-function visible(message: StoredMessage, userId: string, threadId: string): boolean {
+export function watcherPanelMessageVisible(message: StoredMessage, userId: string, threadId: string): boolean {
   return (
     message.threadId === threadId &&
     !message.deletedAt &&
@@ -47,7 +47,13 @@ function render(message: StoredMessage): string {
 }
 
 /** Newest-first originals fit into the budget, then render oldest-first. */
-function pack(newestFirst: StoredMessage[], budget: number, mode: 'cold' | 'hot', more: boolean) {
+function pack(
+  newestFirst: StoredMessage[],
+  budget: number,
+  mode: 'cold' | 'hot',
+  more: boolean,
+  onOriginals?: (rows: readonly StoredMessage[]) => void,
+) {
   const kept: string[] = [];
   const ids: string[] = [];
   let used = 0;
@@ -63,6 +69,7 @@ function pack(newestFirst: StoredMessage[], budget: number, mode: 'cold' | 'hot'
     ids.push(message.id);
     used += cost;
   }
+  onOriginals?.(structuredClone(newestFirst.filter((message) => ids.includes(message.id))));
   kept.reverse();
   ids.reverse();
   return {
@@ -83,6 +90,7 @@ export async function watcherPanelContext(input: {
   /** Resumed member: its previous lock, and the replies settled since then that began before it. */
   since?: { at: number; settledReplyIds: readonly string[] };
   signal?: AbortSignal;
+  onOriginals?(rows: readonly StoredMessage[]): void;
 }): Promise<WatcherPanelContextWindow> {
   const read = <T>(value: T | Promise<T>) => awaitStoreRead(Promise.resolve(value), { signal: input.signal });
   const budget = input.since ? WATCHER_PANEL_HOT_BUDGET_TOKENS : WATCHER_PANEL_COLD_BUDGET_TOKENS;
@@ -96,7 +104,7 @@ export async function watcherPanelContext(input: {
     if (page.length === 0) break;
     for (const message of [...page].reverse()) {
       if (input.since && watcherMessageTime(message) <= input.since.at) break pages;
-      if (!visible(message, input.userId, input.threadId)) continue;
+      if (!watcherPanelMessageVisible(message, input.userId, input.threadId)) continue;
       collected.push(message);
       tokens += estimateTokens(message.content?.slice(0, MAX_BODY_CHARS) ?? '');
     }
@@ -114,10 +122,20 @@ export async function watcherPanelContext(input: {
     for (const id of input.since.settledReplyIds) {
       if (seen.has(id)) continue;
       const reply = await read(input.messages.getById(id));
-      if (reply && visible(reply, input.userId, input.threadId) && watcherMessageTime(reply) <= input.cutoffAt)
+      if (
+        reply &&
+        watcherPanelMessageVisible(reply, input.userId, input.threadId) &&
+        watcherMessageTime(reply) <= input.cutoffAt
+      )
         collected.push(reply);
     }
     collected.sort((left, right) => watcherMessageTime(right) - watcherMessageTime(left));
   }
-  return pack(collected, budget, input.since ? 'hot' : 'cold', more || collected.length >= MAX_MESSAGES);
+  return pack(
+    collected,
+    budget,
+    input.since ? 'hot' : 'cold',
+    more || collected.length >= MAX_MESSAGES,
+    input.onOriginals,
+  );
 }

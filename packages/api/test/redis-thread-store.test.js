@@ -779,6 +779,211 @@ describe('RedisThreadStore', { skip: redisIsolationSkipReason(REDIS_URL) }, () =
     assert.equal((await store.get(thread.id)).memberEffortOverrides, undefined);
   });
 
+  it('F262 Phase C: stores the cat-set next effort as a sidecar field, takes it atomically once, TTL=0', async () => {
+    const persistentStore = new RedisThreadStore(redis, { ttlSeconds: 0 });
+    const thread = await persistentStore.create('user1', 'Next Effort');
+    await persistentStore.setMemberNextEffort(thread.id, 'opus55', { effort: 'xhigh', setAt: 1700, why: 'hard bug' });
+    await persistentStore.setMemberNextEffort(thread.id, 'sonnet', { effort: 'low', setAt: 1701 });
+
+    assert.deepEqual(JSON.parse(await redis.hget(threadDetailKey(thread.id), 'memberNextEffort:opus55')), {
+      effort: 'xhigh',
+      setAt: 1700,
+      why: 'hard bug',
+    });
+    assert.deepEqual(await persistentStore.getMemberNextEfforts(thread.id), {
+      opus55: { effort: 'xhigh', setAt: 1700, why: 'hard bug' },
+      sonnet: { effort: 'low', setAt: 1701 },
+    });
+    assert.equal((await persistentStore.get(thread.id)).memberNextEfforts, undefined, 'not hydrated into Thread');
+    assert.equal(await redis.ttl(threadDetailKey(thread.id)), -1);
+
+    const taken = await Promise.all([
+      persistentStore.takeMemberNextEffort(thread.id, 'opus55'),
+      persistentStore.takeMemberNextEffort(thread.id, 'opus55'),
+      persistentStore.takeMemberNextEffort(thread.id, 'opus55'),
+    ]);
+    assert.equal(taken.filter(Boolean).length, 1, 'concurrent takes hand the one-shot to exactly one caller');
+    assert.deepEqual(taken.find(Boolean), { effort: 'xhigh', setAt: 1700, why: 'hard bug' });
+    assert.equal(await redis.hget(threadDetailKey(thread.id), 'memberNextEffort:opus55'), null);
+    assert.deepEqual(await persistentStore.getMemberNextEfforts(thread.id), { sonnet: { effort: 'low', setAt: 1701 } });
+  });
+
+  it('F262 Phase C: claim is one atomic conditional step: matching human value takes the pending, exactly one winner', async () => {
+    const persistentStore = new RedisThreadStore(redis, { ttlSeconds: 0 });
+    const thread = await persistentStore.create('user1', 'Claim');
+    assert.deepEqual(await persistentStore.claimMemberNextEffort(thread.id, 'opus55', undefined), {});
+
+    await persistentStore.updateMemberEffort(thread.id, 'opus55', 'max');
+    await persistentStore.setMemberNextEffort(thread.id, 'opus55', { effort: 'low', setAt: 9 });
+    const claims = await Promise.all([
+      persistentStore.claimMemberNextEffort(thread.id, 'opus55', 'max'),
+      persistentStore.claimMemberNextEffort(thread.id, 'opus55', 'max'),
+      persistentStore.claimMemberNextEffort(thread.id, 'opus55', 'max'),
+    ]);
+    assert.equal(claims.filter((c) => c.next).length, 1, 'concurrent claims hand the one-shot to exactly one');
+    assert.ok(
+      claims.every((c) => c.humanOverride === 'max' && !c.conflict),
+      'every claim sees the matching human override',
+    );
+    assert.deepEqual(claims.find((c) => c.next).next, { effort: 'low', setAt: 9 });
+    assert.equal(
+      typeof claims.find((c) => c.next).revision,
+      'number',
+      'only the winner gets a revision to restore with',
+    );
+    assert.equal(claims.filter((c) => c.revision !== undefined).length, 1);
+    assert.equal(
+      await redis.hget(threadDetailKey(thread.id), 'memberEffort:opus55'),
+      'max',
+      'human override untouched',
+    );
+    assert.equal(await redis.hget(threadDetailKey(thread.id), 'memberNextEffort:opus55'), null);
+
+    await redis.hset(threadDetailKey(thread.id), 'memberNextEffort:corrupt', 'not json');
+    assert.deepEqual(
+      await persistentStore.claimMemberNextEffort(thread.id, 'corrupt', undefined),
+      {},
+      'a corrupt value is dropped, never used',
+    );
+    assert.equal(await redis.hget(threadDetailKey(thread.id), 'memberNextEffort:corrupt'), null, 'and it is consumed');
+    assert.equal(await redis.ttl(threadDetailKey(thread.id)), -1);
+  });
+
+  it('F262 Phase C: a claim whose validated human override no longer matches consumes nothing, and restore never overwrites or revives', async () => {
+    const persistentStore = new RedisThreadStore(redis, { ttlSeconds: 0 });
+    const thread = await persistentStore.create('user1', 'ClaimConflict');
+    const key = threadDetailKey(thread.id);
+
+    // validated human=max, human went back to inherit, the cat wrote a new choice
+    await persistentStore.setMemberNextEffort(thread.id, 'opus55', { effort: 'low', setAt: 9 });
+    assert.deepEqual(await persistentStore.claimMemberNextEffort(thread.id, 'opus55', 'max'), { conflict: true });
+    assert.deepEqual(
+      JSON.parse(await redis.hget(key, 'memberNextEffort:opus55')),
+      { effort: 'low', setAt: 9 },
+      'the newer choice survives',
+    );
+
+    // validated none, but a human value appeared
+    await persistentStore.updateMemberEffort(thread.id, 'opus55', 'high');
+    assert.deepEqual(await persistentStore.claimMemberNextEffort(thread.id, 'opus55', undefined), {
+      humanOverride: 'high',
+      conflict: true,
+    });
+    assert.notEqual(await redis.hget(key, 'memberNextEffort:opus55'), null);
+    await persistentStore.updateMemberEffort(thread.id, 'opus55', null);
+
+    // restore: only with the claim's own revision, the human value unchanged, on a thread that still exists
+    const consumed = await persistentStore.claimMemberNextEffort(thread.id, 'opus55', undefined);
+    assert.deepEqual(consumed.next, { effort: 'low', setAt: 9 });
+    assert.equal(
+      await persistentStore.restoreMemberNextEffort(thread.id, 'opus55', consumed.next, undefined, consumed.revision),
+      true,
+    );
+    assert.deepEqual(JSON.parse(await redis.hget(key, 'memberNextEffort:opus55')), { effort: 'low', setAt: 9 });
+    assert.equal(
+      await persistentStore.restoreMemberNextEffort(thread.id, 'opus55', consumed.next, undefined, consumed.revision),
+      false,
+      'a claim is restorable once: the restore itself moved the slot on',
+    );
+    const again = await persistentStore.claimMemberNextEffort(thread.id, 'opus55', undefined);
+    await persistentStore.updateMemberEffort(thread.id, 'opus55', 'max');
+    assert.equal(
+      await persistentStore.restoreMemberNextEffort(thread.id, 'opus55', again.next, undefined, again.revision),
+      false,
+      'human changed: not revived',
+    );
+    assert.equal(await redis.hget(key, 'memberNextEffort:opus55'), null);
+    assert.equal(await redis.ttl(key), -1);
+
+    await persistentStore.delete(thread.id);
+    assert.equal(
+      await persistentStore.restoreMemberNextEffort(thread.id, 'opus55', { effort: 'low', setAt: 9 }, 'max', 1),
+      false,
+      'no ghost hash for a deleted thread',
+    );
+    assert.deepEqual(await redis.hkeys(key), []);
+  });
+
+  for (const [name, mutate] of Object.entries({
+    // the exact two store calls of the human inherit PATCH: the slot is empty both before and after the take
+    'human clears the empty slot': async (s, id) => {
+      await s.updateMemberEffort(id, 'opus55', null);
+      await s.takeMemberNextEffort(id, 'opus55');
+    },
+    'cat clears the empty slot': (s, id) => s.setMemberNextEffort(id, 'opus55', null),
+    'newer choice written, then used by another start': async (s, id) => {
+      await s.setMemberNextEffort(id, 'opus55', { effort: 'high', setAt: 2 });
+      assert.equal((await s.claimMemberNextEffort(id, 'opus55', undefined)).next.effort, 'high');
+    },
+    'newer choice written, then cleared': async (s, id) => {
+      await s.setMemberNextEffort(id, 'opus55', { effort: 'high', setAt: 2 });
+      await s.setMemberNextEffort(id, 'opus55', null);
+    },
+  })) {
+    it(`F262 Phase C: ${name} while a claim is in flight => the restore is a no-op, the slot is not revived (R3 P1-1)`, async () => {
+      const persistentStore = new RedisThreadStore(redis, { ttlSeconds: 0 });
+      const thread = await persistentStore.create('user1', 'RestoreFence');
+      await persistentStore.setMemberNextEffort(thread.id, 'opus55', { effort: 'low', setAt: 1 });
+      const claim = await persistentStore.claimMemberNextEffort(thread.id, 'opus55', undefined);
+      await mutate(persistentStore, thread.id);
+      assert.equal(
+        await persistentStore.restoreMemberNextEffort(thread.id, 'opus55', claim.next, undefined, claim.revision),
+        false,
+      );
+      assert.deepEqual(await persistentStore.getMemberNextEfforts(thread.id), {});
+      assert.equal(await redis.ttl(threadDetailKey(thread.id)), -1);
+    });
+  }
+
+  it('F262 Phase C: the slot revision is per cat, written with the slot change, never created for a deleted thread, and not hydrated', async () => {
+    const persistentStore = new RedisThreadStore(redis, { ttlSeconds: 0 });
+    const thread = await persistentStore.create('user1', 'RevisionScope');
+    const key = threadDetailKey(thread.id);
+    await persistentStore.setMemberNextEffort(thread.id, 'opus55', { effort: 'low', setAt: 1 });
+    await persistentStore.setMemberNextEffort(thread.id, 'sonnet', { effort: 'high', setAt: 1 });
+    const claim = await persistentStore.claimMemberNextEffort(thread.id, 'opus55', undefined);
+    assert.equal(await redis.hget(key, 'memberNextRev:opus55'), String(claim.revision));
+    assert.equal(await redis.hget(key, 'memberNextRev:sonnet'), '1', 'the other cat has its own counter');
+    // other cat, an empty claim of the same cat and plain reads leave this slot alone
+    await persistentStore.setMemberNextEffort(thread.id, 'sonnet', null);
+    await persistentStore.claimMemberNextEffort(thread.id, 'opus55', undefined);
+    await persistentStore.getMemberNextEfforts(thread.id);
+    assert.equal(
+      await persistentStore.restoreMemberNextEffort(thread.id, 'opus55', claim.next, undefined, claim.revision),
+      true,
+    );
+    assert.deepEqual(await persistentStore.getMemberNextEfforts(thread.id), { opus55: { effort: 'low', setAt: 1 } });
+    assert.equal((await persistentStore.get(thread.id)).memberNextEffortRevs, undefined, 'not hydrated into Thread');
+
+    await persistentStore.delete(thread.id);
+    await persistentStore.takeMemberNextEffort(thread.id, 'opus55');
+    await persistentStore.setMemberNextEffort(thread.id, 'opus55', null);
+    assert.deepEqual(await redis.hkeys(key), [], 'neither a clear nor a take recreates a hash for a deleted thread');
+  });
+
+  it('F262 Phase C: clear, corrupt raw values, max-by-cat, and deleted-thread writes fail closed', async () => {
+    const thread = await store.create('user1', 'Next Effort Safety');
+    await store.setMemberNextEffort(thread.id, 'opus55', { effort: 'high', setAt: 5 });
+    await store.setMemberNextEffort(thread.id, 'opus55', null);
+    assert.equal(await store.takeMemberNextEffort(thread.id, 'opus55'), undefined);
+
+    const key = threadDetailKey(thread.id);
+    await redis.hset(key, 'memberNextEffort:a', 'not json');
+    await redis.hset(key, 'memberNextEffort:b', JSON.stringify({ effort: 'max', setAt: 1 }));
+    await redis.hset(key, 'memberNextEffort:c', JSON.stringify({ effort: 'high' }));
+    assert.deepEqual(
+      await store.getMemberNextEfforts(thread.id),
+      {},
+      'cats may only ever store low..xhigh with a timestamp',
+    );
+    assert.equal(await store.takeMemberNextEffort(thread.id, 'b'), undefined, 'a corrupt value is dropped, not used');
+    assert.equal(await redis.hget(key, 'memberNextEffort:b'), null, 'and it is consumed so it cannot linger');
+
+    await store.delete(thread.id);
+    await store.setMemberNextEffort(thread.id, 'opus55', { effort: 'high', setAt: 6 });
+    assert.deepEqual(await redis.hkeys(key), [], 'no ghost hash for a deleted thread');
+  });
+
   it('F262: clear, corrupt raw value, and deleted-thread writes fail closed', async () => {
     const thread = await store.create('user1', 'Effort Safety');
     await store.updateMemberEffort(thread.id, 'codex-sol', 'ultra');

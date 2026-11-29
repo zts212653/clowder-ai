@@ -182,6 +182,9 @@ import {
 } from '../../types.js';
 import { buildCapsuleFromRouteState } from '../invocation/CollaborationContinuityCapsule.js';
 import { resolveInvocationOrigin } from '../invocation/context-continuity.js';
+import { withInvocationEgress, withSettledTurnEgress } from '../invocation/egress/egress-metadata.js';
+import type { TurnEgressSlot } from '../invocation/egress/turn-egress-stream.js';
+import { buildRoutingExecutionBindingProof } from '../invocation/execution-account-binding.js';
 import {
   applyActiveSessionCapacityPin,
   resolveInvocationCapacitySnapshot,
@@ -213,17 +216,16 @@ import { detectInlineActionMentionsWithShadow, getMaxA2ADepth, parseA2AMentions 
 import { registerWorklist, unregisterWorklist } from '../routing/WorklistRegistry.js';
 import { accumulateTextAggregate } from '../text-aggregation.js';
 import { CallbackPostTracker, parseCallbackPostResult } from './callback-post-result.js';
-import { stripTrailingCatSignatures } from './cat-signature-strip.js';
 import { commitCompletedRouteResponse } from './commit-completed-response.js';
 import { extractContextEvalSignals } from './context-eval.js';
 import { readDurableA2ALineage } from './durable-a2a-lineage.js';
-import { finalRoutingSlot, validateRoutingSyntax } from './final-routing-slot.js';
+import { validateRoutingSyntax } from './final-routing-slot.js';
 import { buildBriefingMessage } from './format-briefing.js';
 import { resolveEventBackedRoutingExit } from './guards/event-backed-routing-exit.js';
 import { isDirectOwnerDispositionOrigin } from './human-disposition-invocation-origin.js';
 import { draftOutputFields, outputLayoutExtra, RoutingMessageOutputProjection } from './message-output-projection.js';
-import { requestOwnerAskCorrection } from './owner-ask-correction.js';
-import { detectUnaddressedOwnerAsk, opensOwnerDecision } from './owner-ask-detect.js';
+import { isOwnerAskCorrectionMessage, requestOwnerAskCorrection } from './owner-ask-correction.js';
+import { detectUnaddressedOwnerAsk, opensOwnerDecision, ownerAskFinalSlot } from './owner-ask-detect.js';
 import { persistUserFacingSystemInfoNotices } from './persist-system-info-warnings.js';
 import { appendRemoteCancellationNotice, createRemoteCancellationObserver } from './remote-cancellation.js';
 import { recordStoppedRecallCalls, resolveResponseTerminal, stoppedByMemberTimeout } from './response-terminal.js';
@@ -624,7 +626,7 @@ export async function* routeSerial(
   });
 
   // F229: Concierge interceptor — load duty-cat 岗位 context for concierge threads
-  const conciergeCtx = await prepareConciergeContext(routeThread, userId, deps.invocationDeps.conciergeConfigStore);
+  const conciergeCtx = await prepareConciergeContext(routeThread, userId, deps.invocationDeps.companionSettings);
   checkpointPreparation('guide_and_concierge');
 
   // F229 KD-23: Pre-fetch search context → per-invocation handle table + prompt context.
@@ -856,20 +858,7 @@ export async function* routeSerial(
               model: executionBinding.executionPreferences?.model ?? executionBinding.catConfig?.defaultModel ?? '',
             },
           ],
-          executionBindings: [
-            {
-              catId,
-              providerId: executionBinding.catConfig?.provider?.trim() || executionBinding.catConfig?.clientId,
-              ...(executionBinding.executionAccount
-                ? {
-                    accountRevision: executionBinding.executionAccount.accountRevision,
-                    ...(executionBinding.executionAccount.credentialVersion
-                      ? { credentialVersion: executionBinding.executionAccount.credentialVersion }
-                      : {}),
-                  }
-                : {}),
-            },
-          ],
+          executionBindings: [buildRoutingExecutionBindingProof(catId, executionBinding)],
           ...(index < targetCats.length && isRoutingOwnerAttempt(options, catId)
             ? { ownerRequestedAttempt: true }
             : {}),
@@ -950,6 +939,9 @@ export async function* routeSerial(
       const streamReplyTo = activeA2ATriggerMessageId ?? queueTriggerReplyTo;
       const turnTriggerMessageId = streamReplyTo ?? currentUserMessageId ?? a2aTriggerMessageId;
       const turnTriggerMessage = turnTriggerMessageId ? await deps.messageStore.getById(turnTriggerMessageId) : null;
+      const isOwnerAskCorrectionTurn =
+        (isOriginalTarget && Boolean(options.ownerAskCorrectionTurn)) ||
+        isOwnerAskCorrectionMessage(turnTriggerMessage);
       const turnTriggerThreadId = turnTriggerMessage?.threadId === threadId ? threadId : undefined;
       const streamReplyPreview = streamReplyTo
         ? await hydrateReplyPreview(deps.messageStore, streamReplyTo)
@@ -1956,7 +1948,7 @@ export async function* routeSerial(
         }
       };
       const toStreamEvent = (effectiveMsg: AgentMessage): AgentMessage | null => {
-        if (effectiveMsg.type === 'text' && !effectiveMsg.content) return null;
+        if (effectiveMsg.type === 'text' && !effectiveMsg.content && !effectiveMsg.extra?.providerSummary) return null;
         // F194 Phase Z9 砚砚 R1 P1-1: stamp ownInvocationId on yielded stream events
         // so downstream broadcaster (messages.ts) doesn't fall back to parent when
         // assigning turnInvocationId. CLI text/done/tool events don't carry
@@ -1988,7 +1980,13 @@ export async function* routeSerial(
         },
         'Delivery route preparation timing',
       );
+      // F325: what the turn sent out, settled even when a Stop ends this loop before its terminal.
+      const egressSlot: TurnEgressSlot = {};
       for await (const msg of invokeSingleCat(deps.invocationDeps, {
+        egressSlot,
+        ...(isOriginalTarget && options.invocationTriggerSources?.[catId]
+          ? { triggerSource: options.invocationTriggerSources?.[catId] }
+          : {}),
         toolEventLog: deps.toolEventLog,
         executionBinding,
         ...(options.routingAdmission ? { routingAdmission: options.routingAdmission } : {}),
@@ -2150,7 +2148,7 @@ export async function* routeSerial(
             } else if (fragment) {
               textContent = accumulateTextAggregate(textContent, fragment, effectiveMsg.textMode);
             }
-            if (fragment) voiceChunker?.feed(fragment);
+            if (fragment && effectiveMsg.textSource !== 'provider_summary') voiceChunker?.feed(fragment);
           }
           // F045: Accumulate thinking blocks for persistence (F5 recovery)
           if (effectiveMsg.type === 'system_info' && effectiveMsg.content) {
@@ -2173,6 +2171,8 @@ export async function* routeSerial(
               }
               // F118 AC-C3 / F117: timeout diagnostics persist with the response they explain.
               persistedMetadata = withTimeoutDiagnostics(persistedMetadata, parsed);
+              // F325: what the turn sent out persists with the reply it belongs to, cancelled ones included.
+              persistedMetadata = withInvocationEgress(persistedMetadata, parsed);
               // F215 AC-C3: detect 46-接力 relay signal — set flag to push opus-4.6 after loop.
               // This is an internal routing signal; must be consumed here and NOT yielded to the frontend.
               if (parsed.type === 'malformed_toolcall_relay_46') {
@@ -2350,6 +2350,7 @@ export async function* routeSerial(
             const childUpdate = effectiveMsg.semanticEvent?.kind === 'subexecution';
             if (
               childUpdate ||
+              effectiveMsg.textSource === 'provider_summary' ||
               (effectiveMsg.type === 'text' &&
                 charDelta !== 0 &&
                 (neverFlushed ||
@@ -2442,6 +2443,7 @@ export async function* routeSerial(
         }
       }
 
+      persistedMetadata = await withSettledTurnEgress(persistedMetadata, egressSlot);
       if (ownInvocationId && catSignal?.aborted) {
         recordStoppedRecallCalls(deps.toolEventLog, threadId, ownInvocationId, catId, pendingToolResults, catSignal);
         completedCatInvocationIds.push([catId, ownInvocationId]);
@@ -2697,7 +2699,7 @@ export async function* routeSerial(
           // F117 KD-21: R is terminal and its output was rejected, so its draft has no reader left.
           deps.draftStore?.delete(userId, threadId, ownInvocationId)?.catch?.(noop);
         }
-      } else if (textContent) {
+      } else if (textContent || outputProjection?.hasProviderSummary()) {
         catProducedOutput = true;
         const preparedText = prepareResponseText(
           textContent,
@@ -2931,7 +2933,7 @@ export async function* routeSerial(
         // mention never reach the mailbox. Remind the cat next turn; after storage, wake it once
         // to decide or mention the owner when he is away (see owner-ask-correction.ts).
         const unaddressedOwnerAsk =
-          localCvoHasCoCreatorLineStartMention || detectUserMention(authoredContent)
+          isOwnerAskCorrectionTurn || localCvoHasCoCreatorLineStartMention || detectUserMention(authoredContent)
             ? null
             : detectUnaddressedOwnerAsk({
                 text: authoredContent,
@@ -3168,7 +3170,7 @@ export async function* routeSerial(
                     routingWarnings: [{ kind: 'handoff_blocked_by_failed_turn' as const, targetCats: bodyA2AMentions }],
                   }
                 : {}),
-              ...(outputProjection ? { outputLayout: outputProjection.snapshot(persistedContent).layout } : {}),
+              ...outputLayoutExtra(outputProjection, persistedContent),
               ...(allRichBlocks.length > 0 ? { rich: { v: 1 as const, blocks: allRichBlocks } } : {}),
               ...(deliveryBoundary ? { deliveryBoundary } : {}),
               // F194 Phase Z3: dual id — invocationId=parent (legacy SoT for liveness/queue/cancel),
@@ -3308,8 +3310,9 @@ export async function* routeSerial(
                   catId: catId as string,
                   askMessageId: storedMsg.id,
                   answeredAt: Date.now(),
-                  ...(currentUserMessageId ? { triggerMessageId: currentUserMessageId } : {}),
-                  excerpt: finalRoutingSlot(stripTrailingCatSignatures(authoredContent)),
+                  ...(turnTriggerMessageId ? { triggerMessageId: turnTriggerMessageId } : {}),
+                  ...(isOwnerAskCorrectionTurn ? { isCorrectionTurn: true } : {}),
+                  excerpt: ownerAskFinalSlot(authoredContent),
                 },
               );
               log.info({ catId: catId as string, threadId, outcome: correction.outcome }, 'Owner ask correction');

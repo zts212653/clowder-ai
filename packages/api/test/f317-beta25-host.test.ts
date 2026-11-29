@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
-import { CONCIERGE_CONFIG_DEFAULTS } from '@cat-cafe/shared';
+import { CONCIERGE_CONFIG_DEFAULTS, catRegistry } from '@cat-cafe/shared';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHostBridge.js';
 import { assertCompanionWorkProject } from '../src/domains/concierge/live/host/companion-work-port.js';
 import { CompanionWorkOverview } from '../src/domains/concierge/live/work/companion-work-overview.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
+import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
 import { workFixture } from './helpers/f317-companion-work-fixture.mjs';
 
 async function fixture(t: TestContext, owner = 'beta25-owner') {
@@ -14,12 +15,18 @@ async function fixture(t: TestContext, owner = 'beta25-owner') {
   await app.register(cookie);
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute, { ownerUserId: owner });
-  const config = { ...CONCIERGE_CONFIG_DEFAULTS, ballSize: 43, dutyCatProfileId: 'codex61-sol' };
+  // The settings read only adopts a duty cat the roster knows, so the fixture picks a registered member.
+  const duty = Object.keys(catRegistry.getAllConfigs())[0];
+  assert.ok(duty, 'the test roster has a member');
+  const config = {
+    ...CONCIERGE_CONFIG_DEFAULTS,
+    ...(await companionConfigurationFixture({ ballSize: 43, dutyCatProfileId: duty }).read()),
+  };
   app.get('/api/concierge/config', async () => ({
     status: 'available',
     config,
     selectedCompanionStatus: 'available',
-    companions: [{ catProfileId: 'codex61-sol', displayName: 'Sol', available: true }],
+    companions: [{ catProfileId: duty, displayName: 'Duty', available: true }],
   }));
   t.after(() => app.close());
   return {

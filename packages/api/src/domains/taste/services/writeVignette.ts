@@ -18,6 +18,7 @@ import { dirname, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { TasteProposal } from '@cat-cafe/shared';
 import { parse as parseYaml } from 'yaml';
+import { assertNamedAlphaInput, assertNamedAlphaWritablePath } from '../../../utils/named-alpha-path-policy.js';
 import { parseTasteVignette } from '../../memory/taste/TasteMemoryReader.js';
 import {
   type GitTastePublicationOptions,
@@ -108,6 +109,7 @@ function formatVignetteLines(
     `dimension: ${proposal.dimension}`,
     `privacy: ${proposal.privacy}`,
     `catId: ${proposal.catId}`,
+    ...(proposal.sourceRole === 'watcher' ? ['sourceRole: watcher'] : []),
     `proposalId: ${proposal.id}`,
     '---',
     '',
@@ -166,6 +168,7 @@ function readsBackExactly(content: string, proposal: TasteProposal): boolean {
  * appends before the "如何新增" section as fallback.
  */
 export function insertIntoIndex(indexPath: string, slug: string, proposal: TasteProposal): string | null {
+  assertNamedAlphaWritablePath(indexPath);
   const originalContent = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null;
 
   // Idempotency: skip if this slug already exists in the index (retry after
@@ -183,6 +186,7 @@ export function insertIntoIndex(indexPath: string, slug: string, proposal: Taste
       tags: proposal.tags,
       dimension: proposal.dimension,
       catId: proposal.catId,
+      ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
       proposalId: proposal.id,
     }),
     'utf8',
@@ -191,6 +195,7 @@ export function insertIntoIndex(indexPath: string, slug: string, proposal: Taste
 }
 
 function readExistingFile(path: string): string | null {
+  assertNamedAlphaInput(path);
   return existsSync(path) ? readFileSync(path, 'utf8') : null;
 }
 
@@ -203,6 +208,8 @@ function materializePublicProjection(
 ): 'changed' | 'already-published' {
   const vignettePath = join(checkoutRoot, relPath);
   const indexPath = join(checkoutRoot, 'docs/taste/index.md');
+  assertNamedAlphaWritablePath(vignettePath);
+  assertNamedAlphaWritablePath(indexPath);
   const existingVignette = readExistingFile(vignettePath);
   const existingIndex = readExistingFile(indexPath);
   let indexed = false;
@@ -285,6 +292,7 @@ export function createVignetteWriter(
       const outDir = resolveOutputDir(persistentRoot, proposal.privacy);
       const vignettePath = join(outDir, `${slug}.md`);
       const relPath = relative(persistentRoot, vignettePath);
+      assertNamedAlphaWritablePath(vignettePath);
       mkdirSync(outDir, { recursive: true });
       writeFileSync(vignettePath, content, 'utf8');
       return { slug, path: relPath };

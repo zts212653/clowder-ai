@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { test } from 'node:test';
+import Fastify from 'fastify';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
+import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { settleResponseFromDraft } from '../dist/domains/cats/services/agents/invocation/response-draft-settlement.js';
 import { transformClaudeEvent } from '../dist/domains/cats/services/agents/providers/claude-ndjson-parser.js';
 import {
@@ -9,13 +12,26 @@ import {
 } from '../dist/domains/cats/services/agents/providers/codex-event-transform.js';
 import { routeParallel } from '../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
+import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { RedisDraftStore } from '../dist/domains/cats/services/stores/redis/RedisDraftStore.js';
+import { ResponseStreamRecords } from '../dist/infrastructure/websocket/ResponseStreamRecords.js';
 import { commitCompletedResponseAndEnqueueA2ATargets } from '../dist/routes/callback-a2a-trigger.js';
+import { messagesRoutes } from '../dist/routes/messages.js';
+import { appendRecoveryFixture } from './helpers/append-recovery-fixture.js';
 import { HashRedis } from './helpers/f322-draft-redis.mjs';
 import { subexecutionReadbackFrames } from './helpers/f322-subexecution-readback.mjs';
-import { appendTestLifecycleResponseSource } from './helpers/message-from-fixtures.js';
+import {
+  appendTestLifecycleResponseSource,
+  canonicalTestMessageInput,
+  canonicalTestQueueInput,
+} from './helpers/message-from-fixtures.js';
+
+const formattingSamples = [];
+const summaryStreamTraces = [];
 
 function fixture(realProducer = false, childFrames = [], childBeforeText = false, legacyFrames = [], cat = 'codex') {
   const records = [],
@@ -156,7 +172,7 @@ function fixture(realProducer = false, childFrames = [], childBeforeText = false
   return { deps, records, drafts, live };
 }
 
-function claudeFrames(summary, authored = '') {
+function claudeFrames(summary, authored = '', withTool = false, separator) {
   const state = {
     currentMessageId: undefined,
     partialTextMessageIds: new Set(),
@@ -172,6 +188,29 @@ function claudeFrames(summary, authored = '') {
         content: [{ type: 'thinking', thinking: summary, signature: 'opaque' }],
       },
     },
+    ...(separator !== undefined
+      ? [
+          {
+            type: 'assistant',
+            narration_block_indexes: [1],
+            message: {
+              id: 'summary',
+              content: [
+                { type: 'text', text: separator },
+                { type: 'thinking', thinking: '继续分析。', signature: 'opaque' },
+              ],
+            },
+          },
+        ]
+      : []),
+    ...(withTool
+      ? [
+          {
+            type: 'assistant',
+            message: { id: 'summary', content: [{ type: 'tool_use', id: 'format-read', name: 'Read', input: {} }] },
+          },
+        ]
+      : []),
     ...(authored
       ? [{ type: 'assistant', message: { id: 'answer', content: [{ type: 'text', text: authored }] } }]
       : []),
@@ -232,12 +271,16 @@ for (const authored of ['', '@codex\n请接这项工作。']) {
     }
     assert.deepEqual(persistenceContext.errors, []);
     const response = await deps.messageStore.getById(responseId);
-    assert.ok(response.content.includes(summary), 'summary must remain readable after persistence');
+    assert.ok(!response.content.includes(summary));
+    assert.equal(response.extra.providerSummary.content, summary, 'summary remains readable after persistence');
     assert.equal(response.lifecycle.status, 'completed');
     assert.deepEqual(response.mentions, authored ? ['codex'] : []);
     const queued = queue.list('thread-test', 'user-test');
     assert.equal(queued.length, authored ? 1 : 0, 'only an authored instruction can enter the real queue');
-    if (authored) assert.equal(queued[0].payload.sourceRecordId, responseId);
+    if (authored) {
+      assert.equal(queued[0].payload.sourceRecordId, responseId);
+      assert.ok(!JSON.stringify(queued[0].payload).includes(summary), 'the real handoff carries no provider summary');
+    }
   });
 }
 
@@ -245,6 +288,118 @@ for (const [name, route] of [
   ['serial', routeSerial],
   ['parallel', routeParallel],
 ]) {
+  test(`${name}: summaries reach the stream immediately, before body and after body`, async () => {
+    const { deps, live } = fixture(false, [], false, [], 'opus');
+    const reconnect = new ResponseStreamRecords();
+    let responseId;
+    const state = { currentMessageId: undefined, partialTextMessageIds: new Set(), thinkingBuffer: '' };
+    const map = (raw) => {
+      const result = transformClaudeEvent(raw, 'opus', state);
+      return Array.isArray(result) ? result : result ? [result] : [];
+    };
+    deps.services.opus.invoke = async function* () {
+      yield* map({
+        type: 'assistant',
+        narration_block_indexes: [0],
+        message: { id: 'first', content: [{ type: 'thinking', thinking: '开头摘要。' }] },
+      });
+      assert.equal(
+        live.filter((event) => event.type === 'text').at(-1)?.extra?.providerSummary?.content,
+        '开头摘要。',
+        'summary must arrive while its provider is still running',
+      );
+      yield* map({ type: 'assistant', message: { id: 'answer', content: [{ type: 'text', text: '真实正文。' }] } });
+      yield* map({
+        type: 'assistant',
+        narration_block_indexes: [0],
+        message: { id: 'tail', content: [{ type: 'thinking', thinking: '结尾摘要。' }] },
+      });
+      assert.ok(
+        live
+          .filter((event) => event.type === 'text')
+          .at(-1)
+          ?.extra?.providerSummary?.content.endsWith('结尾摘要。'),
+        'a post-body summary arrives before done',
+      );
+      yield { type: 'done', catId: 'opus', timestamp: 6 };
+    };
+    for await (const event of route(deps, ['opus'], 'hello', 'user-test', 'thread-test', {
+      onLifecycleInvocationStarted: async (input) => {
+        const response = await appendTestLifecycleResponseSource(deps.messageStore, {
+          invocationId: input.invocationId,
+          catId: input.catId,
+          threadId: input.threadId,
+          userId: input.userId,
+          timestamp: input.startedAt,
+        });
+        responseId = response.id;
+        reconnect.open(response);
+        return { responseMessageId: response.id, priorFrontierMessageId: null };
+      },
+    })) {
+      const named = { ...event, messageId: responseId, threadId: 'thread-test' };
+      live.push(named);
+      reconnect.record(named, 'thread-test');
+    }
+    const summaries = live.filter((event) => event.type === 'text' && event.extra?.providerSummary);
+    assert.equal(summaries.length, 2);
+    assert.ok(summaries.every((event) => event.content === '' && event.textMode === 'append'));
+    assert.ok(!live.some((event) => event.type === 'error'));
+    const replay = reconnect.forThread('thread-test')[0];
+    assert.equal(replay.complete, true);
+    const app = Fastify();
+    try {
+      await app.register(messagesRoutes, { registry: new InvocationRegistry(), messageStore: deps.messageStore });
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/messages?threadId=thread-test',
+        headers: { 'x-cat-cafe-user': 'user-test' },
+      });
+      assert.equal(response.statusCode, 200);
+      const api = response.json().messages.find((message) => message.id === responseId);
+      assert.equal(api.content, '真实正文。');
+      assert.equal(api.extra.providerSummary.content, '开头摘要。\n\n结尾摘要。');
+      summaryStreamTraces.push({
+        route: name,
+        threadId: 'thread-test',
+        api,
+        live: live.filter((event) => event.type === 'text'),
+        replay: replay.events,
+      });
+      if (process.env.PROVIDER_SUMMARY_STREAM_OUTPUT)
+        writeFileSync(process.env.PROVIDER_SUMMARY_STREAM_OUTPUT, JSON.stringify(summaryStreamTraces, null, 2) + '\n');
+    } finally {
+      await app.close();
+    }
+  });
+  test(`${name}: summary-only completion survives the real browser-history projection`, async () => {
+    const summary = '这张车票用来预览主画面。';
+    const { deps, records, drafts } = fixture(false, [], false, claudeFrames(summary), 'opus');
+    for await (const _event of route(deps, ['opus'], 'hello', 'user-test', 'thread-test')) {
+      /* consume */
+    }
+    const stored = records.find((record) => record.catId === 'opus' && record.origin === 'stream');
+    assert.ok(stored);
+    assert.equal(stored.content, '');
+    assert.equal(stored.extra.providerSummary.content, summary);
+    assert.equal(drafts[0]?.content, '');
+    assert.equal(drafts[0]?.extra?.providerSummary?.content, summary);
+    const app = Fastify();
+    try {
+      await app.register(messagesRoutes, { registry: new InvocationRegistry(), messageStore: deps.messageStore });
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/messages?threadId=thread-test',
+        headers: { 'x-cat-cafe-user': 'user-test' },
+      });
+      assert.equal(response.statusCode, 200);
+      const reread = response.json().messages.find((message) => message.id === stored.id);
+      assert.equal(reread.content, '');
+      assert.deepEqual(reread.extra.providerSummary, stored.extra.providerSummary);
+    } finally {
+      await app.close();
+    }
+  });
   for (const status of ['canceled', 'interrupted']) {
     test(`${name}: ${status} recovery keeps narration literal and extracts only authored rich blocks`, async () => {
       const card = (id) =>
@@ -276,10 +431,20 @@ for (const [name, route] of [
           return { responseMessageId: response.id, priorFrontierMessageId: null };
         },
       })) {
-        if (drafts.at(-1)?.content.includes(authored ? '"authored-card"' : '"summary-card"')) break;
+        if (
+          authored
+            ? drafts.at(-1)?.content.includes('"authored-card"')
+            : drafts.at(-1)?.extra?.providerSummary?.content.includes('"summary-card"')
+        )
+          break;
       }
       const draft = drafts.at(-1);
-      assert.ok(draft?.content.includes(summary), 'the real route wrote the source text to its draft');
+      assert.equal(
+        draft?.extra?.providerSummary?.content,
+        summary,
+        'the real route wrote the separate summary to its draft',
+      );
+      assert.ok(!draft.content.includes(summary));
       assert.equal((await deps.messageStore.getById(responseId)).lifecycle.status, 'processing');
 
       // No in-memory projection survives: read the real serialized Redis wire in a fresh store.
@@ -310,7 +475,8 @@ for (const [name, route] of [
       );
       const stored = await deps.messageStore.getById(responseId);
       assert.equal(stored.lifecycle.status, status);
-      assert.ok(stored.content.includes(summary), 'summary rich syntax must remain readable verbatim');
+      assert.equal(stored.extra.providerSummary.content, summary, 'summary rich syntax remains readable verbatim');
+      assert.ok(!stored.content.includes(summary));
       assert.deepEqual(stored.extra?.rich?.blocks?.map((block) => block.id) ?? [], authored ? ['authored-card'] : []);
       if (authored) assert.ok(!stored.content.includes('"authored-card"'));
       assert.deepEqual(await recoveredDrafts.getByThread(draft.userId, draft.threadId), []);
@@ -348,7 +514,10 @@ for (const [name, route] of [
       /* consume */
     }
     const stored = records.find((record) => record.catId === 'opus' && record.origin === 'stream');
-    assert.ok(stored.content.includes(summary), 'summary syntax must remain visible as text');
+    assert.equal(stored.extra.providerSummary.content, summary, 'summary syntax remains separately visible as text');
+    assert.equal(stored.content, '真实正文。', 'only authored prose enters automatic context');
+    assert.equal(stored.extra.outputLayout.status, 'unavailable');
+    assert.equal(stored.extra.outputLayout.reason, 'content_changed');
     assert.deepEqual(votes, [], 'a provider summary is not a vote');
     assert.deepEqual(
       stored.extra.rich.blocks.map((block) => block.id),
@@ -356,6 +525,229 @@ for (const [name, route] of [
     );
     assert.ok(!stored.content.includes('"authored-card"'), 'authored rich blocks keep ordinary extraction');
   });
+  test(`${name}: actual mid-run Append and Claude compaction retain the canonical process layout`, async () => {
+    const { deps, live } = fixture(false, [], false, [], 'opus');
+    let delivery;
+    const f = await appendRecoveryFixture(
+      async (input) => {
+        delivery = input;
+        return {
+          accepted: true,
+          handle: {
+            provider: 'anthropic',
+            carrier: 'claude_agent_sdk',
+            threadId: 'native-thread',
+            turnId: 'native-turn',
+          },
+        };
+      },
+      { messageStore: deps.messageStore, invocationId: 'child-1', content: '新增的用户批注：第五条也要看。' },
+    );
+    const state = { currentMessageId: undefined, partialTextMessageIds: new Set(), thinkingBuffer: '' };
+    const chain = new SessionChainStore();
+    const session = await chain.create({
+      cliSessionId: 'controlled-native',
+      userId: 'owner',
+      catId: 'opus',
+      threadId: 'thread',
+      compressionCount: 0,
+    });
+    const epochOwner = new ContextEpochOwner(new InMemoryContextEpochStore());
+    const compacted = [];
+    const observe = epochOwner.observeCompaction.bind(epochOwner);
+    epochOwner.observeCompaction = async (input) => {
+      const result = await observe(input);
+      compacted.push(result);
+      return result;
+    };
+    deps.invocationDeps.contextEpochOwner = epochOwner;
+    deps.invocationDeps.sessionChainStore = chain;
+    deps.invocationDeps.claudeCompactionHooks = ({ invocationId }) => ({
+      preCompact: async () => {
+        chain.recordCompressionEvent(session.id, 'controlled-policy', invocationId);
+      },
+      postCompactContext: async () => undefined,
+    });
+    deps.services.opus.contextCapability = () => ({
+      provider: 'anthropic',
+      carrier: 'agent_sdk',
+      observesCompression: true,
+      reportsRuntimeWindow: false,
+      authoritativeUsage: false,
+      usageTelemetry: 'unavailable',
+      nativeWindowControl: false,
+      nativeCompressionControl: false,
+      reason: 'controlled fixture',
+    });
+    let quoteAdmission;
+    const map = (event) => {
+      const result = transformClaudeEvent(event, 'opus', state);
+      return Array.isArray(result) ? result : result ? [result] : [];
+    };
+    deps.services.opus.invoke = async function* (_prompt, options) {
+      yield* map({
+        type: 'assistant',
+        narration_block_indexes: [0],
+        message: {
+          id: 'summary',
+          content: [{ type: 'thinking', thinking: '先读原始资料🐾。\n\n', signature: 'opaque' }],
+        },
+      });
+      assert.equal((await f.append()).outcome, 'appended');
+      await delivery.onInputRead();
+      yield* map({
+        type: 'assistant',
+        message: { id: 'summary', content: [{ type: 'tool_use', id: 'read', name: 'Read', input: {} }] },
+      });
+      quoteAdmission = await f.queue.send(
+        deps.messageStore,
+        canonicalTestMessageInput({
+          from: { kind: 'user', userId: 'owner' },
+          userId: 'owner',
+          threadId: 'thread',
+          catId: null,
+          content: '',
+          mentions: ['opus'],
+          timestamp: Date.now(),
+          deliveryStatus: 'queued',
+          contentBlocks: Array.from({ length: 5 }, (_, index) => ({
+            type: 'context_attachment',
+            attachment: {
+              v: 1,
+              id: `quote-${index}`,
+              kind: 'quote',
+              text: `被引用的原话${index + 1}`,
+              comment: `这是用户批注${index + 1}`,
+              source: { kind: 'message', threadId: 'thread', messageId: 'controlled-original' },
+            },
+          })),
+        }),
+        canonicalTestQueueInput({
+          from: { kind: 'user', userId: 'owner' },
+          userId: 'owner',
+          threadId: 'thread',
+          kind: 'conversation_input',
+          content: '',
+          targetCats: ['opus'],
+          intent: 'execute',
+          autoExecute: true,
+          sourceId: 'quote-source',
+        }),
+      );
+      assert.equal(
+        (
+          await f.processor.appendExactEntry({
+            threadId: 'thread',
+            userId: 'owner',
+            entryId: quoteAdmission.entry.id,
+            expectedQueueRevision: f.queue.snapshotRevision('thread', 'owner'),
+            expectedRuns: [{ targetId: 'opus', invocationId: 'child-1', responseMessageId: f.response.id }],
+          })
+        ).outcome,
+        'appended',
+      );
+      await delivery.onInputRead();
+      await options.claudeCompactionHooks.preCompact();
+      yield* map({ type: 'system', subtype: 'compact_boundary', pre_tokens: 1000 });
+      yield* map({
+        type: 'assistant',
+        message: { id: 'answer', content: [{ type: 'text', text: '继续后的结论：批注已核对，原文仍完整保留。' }] },
+      });
+      yield { type: 'done', catId: 'opus', timestamp: 6 };
+    };
+    for await (const event of route(deps, ['opus'], '原始问题', 'owner', 'thread', {
+      onLifecycleInvocationStarted: async (input) => {
+        assert.equal(input.invocationId, 'child-1');
+        return {
+          responseMessageId: f.response.id,
+          priorFrontierMessageId: null,
+          activeRun: {
+            threadId: 'thread',
+            targetId: 'opus',
+            invocationId: 'child-1',
+            responseMessageId: f.response.id,
+            inputEntryIds: [],
+            inputMessageIds: [],
+            privateInputEntryIds: [],
+            startedAt: f.response.lifecycle.startedAt,
+          },
+        };
+      },
+    }))
+      live.push(event);
+    const stored = await deps.messageStore.getById(f.response.id);
+    assert.equal(
+      stored.lifecycle.status,
+      'completed',
+      JSON.stringify({ stored, errors: live.filter((event) => event.type === 'error') }),
+    );
+    assert.ok(
+      stored.lifecycle.inputMessageIds.includes(f.admission.message.id),
+      'real queue Append joined this response',
+    );
+    const appended = await deps.messageStore.getById(quoteAdmission.message.id);
+    assert.equal(stored.lifecycle.inputEntryIds.length, 2);
+    assert.equal(appended.contentBlocks.length, 5);
+    assert.equal(appended.lifecycle.dispatchRefs[0].inputRead.status, 'read');
+    assert.equal(appended.lifecycle.dispatchRefs[0].statusMessageId, stored.id);
+    assert.equal(stored.content, '继续后的结论：批注已核对，原文仍完整保留。');
+    assert.equal(stored.extra.providerSummary.content, '先读原始资料🐾。\n\n');
+    assert.equal(stored.extra.outputLayout.status, 'available');
+    assert.equal(stored.extra.outputLayout.basis, 'successful_turn_last_tool');
+    assert.equal(compacted.length, 1, 'the real ContextEpochOwner consumed the authenticated compact boundary');
+    assert.equal(compacted[0].transition, 'context_compacted');
+    assert.deepEqual(
+      live.filter((event) => event.type === 'done').at(-1).extra.outputLayout,
+      stored.extra.outputLayout,
+    );
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(await deps.messageStore.getById(stored.id))).extra.outputLayout,
+      stored.extra.outputLayout,
+    );
+    if (name === 'serial' && process.env.F322_PROCESS_SOURCE_OUTPUT)
+      writeFileSync(
+        process.env.F322_PROCESS_SOURCE_OUTPUT,
+        JSON.stringify({ sampleKind: 'controlled-claude-append-compaction-v1', stored, appended, live }, null, 2),
+      );
+  });
+  for (const [kind, summary, body, expected, separator] of [
+    ['literal-summary-code', '    const safe = 1;\n    const value = safe;', '结论。', '结论。'],
+    ['authored-heading', '先检查。', '    ## 核对结果\n\n正文', '## 核对结果\n\n正文'],
+    ['separator-only', '先核实。', '结论。', '结论。', '\n\n'],
+  ])
+    test(`${name}: canonical formatting preserves ${kind}`, async () => {
+      const { deps, live } = fixture(false, [], false, claudeFrames(summary, body, true, separator), 'opus');
+      let responseId;
+      for await (const event of route(deps, ['opus'], 'work', 'owner', 'thread', {
+        onLifecycleInvocationStarted: async (input) => {
+          const response = await appendTestLifecycleResponseSource(deps.messageStore, {
+            invocationId: input.invocationId,
+            catId: input.catId,
+            threadId: input.threadId,
+            userId: input.userId,
+            timestamp: input.startedAt,
+          });
+          responseId = response.id;
+          return { responseMessageId: response.id, priorFrontierMessageId: null };
+        },
+      }))
+        live.push(event);
+      const stored = await deps.messageStore.getById(responseId);
+      assert.equal(stored.lifecycle.status, 'completed');
+      assert.equal(stored.content, expected);
+      assert.deepEqual(
+        live.filter((event) => event.type === 'done').at(-1).extra.outputLayout,
+        stored.extra.outputLayout,
+      );
+      assert.equal(stored.extra.outputLayout.status, 'available', 'whole-body authored trim keeps the proof valid');
+      if (name === 'serial' && process.env.F322_PROCESS_SOURCE_OUTPUT) {
+        formattingSamples.push({ kind, stored });
+        writeFileSync(
+          `${process.env.F322_PROCESS_SOURCE_OUTPUT}.formatting.json`,
+          JSON.stringify(formattingSamples, null, 2),
+        );
+      }
+    });
   test(`${name}: Claude narration remains in the streamed reply and cold message readback`, async () => {
     const state = {
       currentMessageId: undefined,
@@ -390,9 +782,15 @@ for (const [name, route] of [
     for await (const event of route(deps, ['opus'], 'hello', 'user-test', 'thread-test')) live.push(event);
     const stored = records.find((record) => record.catId === 'opus' && record.origin === 'stream');
     assert.ok(stored);
-    assert.equal(stored.content, '车票用来预览主画面。\n\n候选图已经发上来了。');
+    assert.equal(stored.content, '候选图已经发上来了。');
+    assert.equal(stored.extra.providerSummary.content, '车票用来预览主画面。');
     assert.equal((await deps.messageStore.getById(stored.id)).content, stored.content);
-    assert.ok(live.some((event) => event.type === 'text' && event.content.includes('车票用来预览主画面。')));
+    assert.ok(
+      live.some(
+        (event) => event.type === 'text' && event.extra?.providerSummary?.content.includes('车票用来预览主画面。'),
+      ),
+    );
+    assert.ok(!live.some((event) => event.type === 'text' && event.content?.includes('车票用来预览主画面。')));
   });
   for (const native of [false, true]) {
     test(`${name}: ${native ? 'native' : 'non-native'} done layout uses the normalized persisted body`, async () => {

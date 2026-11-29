@@ -1,10 +1,14 @@
+import { isRecallResultUnrecorded } from '@cat-cafe/shared';
 import type Database from 'better-sqlite3';
 import type { ConsumedEntry, RecallCandidate } from './f200-types.js';
 
 export interface RecallMetricsReport {
   period: { fromMs: number; toMs: number; days: number };
   filters: { catId?: string; toolName?: string };
+  /** Searches whose result was recorded: the population every rate below is taken over. */
   totalEvents: number;
+  /** Searches whose result was never recorded (`result_unmerged` / `parser_miss`); in no rate. */
+  unrecordedResults: number;
   core: {
     consumedAt3: number;
     consumedMRR: number;
@@ -61,6 +65,7 @@ interface RawRow {
   token_cost: number;
   timestamp: number;
   shadow_ranking_json: string | null;
+  result_status: string | null;
 }
 
 type ParsedRow = RawRow & {
@@ -90,7 +95,11 @@ export class RecallMetricsComputer {
     const rows = this.fetchRows(fromMs, opts.catId, opts.toolName);
     if (rows.length === 0) return this.emptyReport(fromMs, toMs, days, opts);
 
-    const parsed = rows.map((r) => ({
+    const recordedRows = rows.filter((r) => !isRecallResultUnrecorded(r.result_status));
+    const unrecordedResults = rows.length - recordedRows.length;
+    if (recordedRows.length === 0) return { ...this.emptyReport(fromMs, toMs, days, opts), unrecordedResults };
+
+    const parsed = recordedRows.map((r) => ({
       ...r,
       candidates: JSON.parse(r.candidates_json) as RecallCandidate[],
       consumed: JSON.parse(r.consumed_json) as ConsumedEntry[],
@@ -103,6 +112,7 @@ export class RecallMetricsComputer {
       period: { fromMs, toMs, days },
       filters: { catId: opts.catId, toolName: opts.toolName },
       totalEvents: parsed.length,
+      unrecordedResults,
       core: this.computeCore(parsed),
       extended: this.computeExtended(parsed),
       graph: this.computeGraph(parsed),
@@ -421,6 +431,7 @@ export class RecallMetricsComputer {
       period: { fromMs, toMs, days },
       filters: { catId: opts.catId, toolName: opts.toolName },
       totalEvents: 0,
+      unrecordedResults: 0,
       core: { consumedAt3: 0, consumedMRR: 0, reformulationRate: 0, searchAbandonRate: 0 },
       extended: {
         readthroughAt3: 0,

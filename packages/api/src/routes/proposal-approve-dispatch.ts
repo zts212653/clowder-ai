@@ -1,5 +1,8 @@
 import { type CatId, createCatId, type DeclaredWorkMode, type ReportingMode } from '@cat-cafe/shared';
-import type { OrdinaryTaskHandoffRequest } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import {
+  type OrdinaryTaskHandoffRequest,
+  taskReviewMessageAnchor,
+} from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
 import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 import type { OwnerAuthProvenance } from '../domains/cats/services/agents/invocation/owner-auth-provenance.js';
 import { parseIntent } from '../domains/cats/services/context/IntentParser.js';
@@ -185,7 +188,10 @@ export async function appendApprovedInitialMessage({
   // can ground the external object. Append it after a clear separator; routing
   // already consumes rawInitialMessage, so injected envelope text cannot leak
   // into @-mention / #ideate parsing.
-  const displayMessage = assignedProposalMessage(rawInitialMessage, preferredCats ?? []);
+  const displayMessage = assignedProposalMessage(
+    rawInitialMessage,
+    taskHandoff ? [taskHandoff.targetCatId] : (preferredCats ?? []),
+  );
   const seedContent = displayMessage ? `${displayMessage}\n\n---\n${sourceEnvelopeContent}` : sourceEnvelopeContent;
   const routingInput = rawInitialMessage ?? '';
 
@@ -195,6 +201,10 @@ export async function appendApprovedInitialMessage({
   // explicit text controls routing/seed, while the blocks provide the original
   // attachments/links.
   const sourceContentBlocks = await resolveSourceContentBlocks(sourceEnvelope, messageStore);
+  const taskReviewAcceptedSource =
+    taskHandoff && 'approval' in taskHandoff.issuer && sourceEnvelope.sourceMessageId
+      ? taskReviewMessageAnchor(sourceThreadId, sourceEnvelope.sourceMessageId)
+      : undefined;
 
   // Phase AA (AC-AA5): crossPost metadata for frontend pill + jump-to-source.
   // Also carry the exact source message id so the child can dereference the
@@ -227,6 +237,8 @@ export async function appendApprovedInitialMessage({
       reportingMode,
       sourceCatHandle,
       declaredWorkMode,
+      taskHandoff,
+      taskReviewAcceptedSource,
     );
     const stored = await messageStore.append({
       from: sourceCatId ? { kind: 'agent', catId: sourceCatId } : { kind: 'user', userId },
@@ -277,7 +289,8 @@ export async function appendApprovedInitialMessage({
     reportingMode,
     sourceCatHandle, // Phase AA (AC-AA6): routing credentials
     declaredWorkMode,
-    taskHandoff?.taskId,
+    taskHandoff,
+    taskReviewAcceptedSource,
   );
 
   if (targetCats.length === 0) {

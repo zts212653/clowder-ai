@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { catRegistry, isDshLauncher } from '@cat-cafe/shared';
+import { catRegistry, getCliEffortOptionsForProvider, inferGoogleModelEffort, isDshLauncher } from '@cat-cafe/shared';
 import { parse } from 'smol-toml';
+import { AGY_NATIVE_KNOWN_MODELS } from '../config/agy-gemini-models.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { resolveDshSetupLaunch } from './dsh-setup-launch.js';
@@ -74,6 +75,21 @@ export async function discoverNativeRuntimes(projectRoot: string, commandFor = r
       transport: id === 'codex' ? 'app_server' : 'stream_json',
     };
   });
+  const configuredAgyModels = Object.values(catRegistry.getAllConfigs())
+    .filter((cat) => cat.clientId === 'google' && cat.agyProfile?.enabled)
+    .flatMap((cat) => (cat.agyProfile?.model ? [cat.agyProfile.model] : []));
+  const agyKnownLabels = new Map(AGY_NATIVE_KNOWN_MODELS.map((entry) => [entry.id, entry.label]));
+  const agyModelIds = [...new Set([...configuredAgyModels, ...AGY_NATIVE_KNOWN_MODELS.map((entry) => entry.id)])];
+  const agyModelCatalog = agyModelIds.map((value) => {
+    const efforts = getCliEffortOptionsForProvider('google', value);
+    const defaultEffort = inferGoogleModelEffort(value) ?? undefined;
+    return {
+      value,
+      label: agyKnownLabels.get(value) ?? value,
+      ...(defaultEffort ? { defaultEffort } : {}),
+      ...(efforts ? { efforts: efforts.map((effort) => ({ value: effort, label: effort })) } : {}),
+    };
+  });
   const acp = Object.values(catRegistry.getAllConfigs()).flatMap((cat) => {
     const config = getRegisteredAcpConfig(cat.id, projectRoot);
     if (!config || (cat.agentProvider !== undefined ? cat.agentProvider : config.agentProvider)) return [];
@@ -111,16 +127,14 @@ export async function discoverNativeRuntimes(projectRoot: string, commandFor = r
               acp: { command: config.command, startupArgs: config.startupArgs, transport: config.transport },
             }
           : {}),
-        models: [],
-        defaultsStatus: 'session_only',
+        ...(agy
+          ? { modelCatalog: agyModelCatalog, models: agyModelIds, defaultsStatus: 'configured_only' }
+          : { models: [], defaultsStatus: 'session_only' }),
         transport: 'acp',
       },
     ];
   });
   const dsh = await discoverDshRuntimes();
-  const agyModels = Object.values(catRegistry.getAllConfigs())
-    .filter((cat) => cat.clientId === 'google' && cat.agyProfile?.enabled)
-    .flatMap((cat) => (cat.agyProfile?.model ? [cat.agyProfile.model] : []));
   const agy = (
     [
       ['agy-native', 'AGY Native', 'agy', 'native'],
@@ -137,7 +151,8 @@ export async function discoverNativeRuntimes(projectRoot: string, commandFor = r
       agyCarrier,
       command: command ?? undefined,
       installed: Boolean(command),
-      models: [...new Set(agyModels)],
+      modelCatalog: agyModelCatalog,
+      models: agyModelIds,
       defaultsStatus: 'configured_only',
       ...(agyCarrier === 'acp' ? { acp: { command: executable, startupArgs: [], transport: 'stdio' as const } } : {}),
     };

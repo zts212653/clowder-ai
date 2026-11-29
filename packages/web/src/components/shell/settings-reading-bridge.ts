@@ -4,7 +4,7 @@ import { readChatReadingRef, releaseChatReadingRef } from '@/utils/chat-scroll-m
 import { connectionDiagnosticId, recordConnectionDiagnostic } from '@/utils/connection-diagnostics';
 import { readingDiagnosticId } from '@/utils/reading-restore-diagnostics';
 import { verifyMessageNavigationSource } from '../message-search/verify-message-navigation-source';
-import { getThreadHref, getThreadIdFromPathname } from '../ThreadSidebar/thread-navigation';
+import { getReadingThreadHref, getThreadIdFromPathname } from '../ThreadSidebar/thread-navigation';
 import type { ChatReadingPort } from '../thread-chat/useThreadChatReadingPort';
 import { getSettingsReadingScope } from './settings-reading-scope';
 import {
@@ -236,9 +236,7 @@ export class SettingsReadingBridge {
       return;
     }
     operation.admitted = true;
-    this.push(
-      source.threadId === 'default' ? getThreadHref('default') : `/thread/${encodeURIComponent(source.threadId)}`,
-    );
+    this.push(getReadingThreadHref(source.threadId));
     if (this.reader) void this.drive(operation, this.reader.port);
   }
   private async drive(operation: PendingReturn, port: ChatReadingPort): Promise<void> {

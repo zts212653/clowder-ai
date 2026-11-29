@@ -86,6 +86,12 @@ function MultiHookComponent() {
   return null;
 }
 
+function SubscriptionHookComponent() {
+  hookResultA = useCatData();
+  hookResultB = useCatData({ fetch: false });
+  return null;
+}
+
 function PassiveHookComponent() {
   hookResult = useCatData({ fetch: false });
   return null;
@@ -136,6 +142,36 @@ afterEach(() => {
 // ── Tests ──────────────────────────────────────────────────
 
 describe('useCatData retry mechanism', () => {
+  it.each([
+    { name: 'nonempty', cats: API_CATS },
+    { name: 'empty', cats: [] },
+  ])('shares successful $name roster recovery with active and passive subscribers', async ({ cats }) => {
+    let fail = true;
+    mockApiFetch.mockImplementation(async (path: string) => ({
+      ok: path === '/api/cats' && !fail,
+      json: async () => ({ cats }),
+    }));
+    await act(async () => root.render(React.createElement(SubscriptionHookComponent)));
+    expect(hookResultA.hasFetched).toBe(false);
+    expect(hookResultB.hasFetched).toBe(false);
+    await act(async () => window.dispatchEvent(new Event('cat-config-changed')));
+    expect(hookResultA.hasFetched).toBe(false);
+    expect(hookResultB.hasFetched).toBe(false);
+
+    fail = false;
+    await act(async () => window.dispatchEvent(new Event('cat-config-changed')));
+    expect(hookResultA.cats.map((cat) => cat.id)).toEqual(cats.map((cat) => cat.id));
+    expect(hookResultB.cats).toEqual(hookResultA.cats);
+    expect(hookResultA.hasFetched).toBe(true);
+    expect(hookResultB.hasFetched).toBe(true);
+
+    fail = true;
+    await act(async () => window.dispatchEvent(new Event('cat-config-changed')));
+    expect(hookResultA.cats.map((cat) => cat.id)).toEqual(cats.map((cat) => cat.id));
+    expect(hookResultA.hasFetched).toBe(true);
+    expect(hookResultB.hasFetched).toBe(true);
+  });
+
   it('lets leaf presentation consumers subscribe without starting registry I/O', async () => {
     await act(async () => {
       root.render(React.createElement(PassiveHookComponent));

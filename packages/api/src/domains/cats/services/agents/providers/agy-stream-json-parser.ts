@@ -1,6 +1,7 @@
 import { agyReplyEvidence } from './agy-reply-evidence.js';
 import { AgyStepEvidence, isAgyAnonymousCompletion } from './agy-step-evidence.js';
-import { parseAgyResultFields, parseAgyToolFields } from './agy-stream-json-fields.js';
+import { parseAgyResultFields, parseAgySubagentFields, parseAgyToolFields } from './agy-stream-json-fields.js';
+import { sumVerifiedInputTokens } from './context-input-tokens.js';
 
 /**
  * F210: AGY stream-json carrier — 事件解析与回合归纳。
@@ -87,6 +88,8 @@ export type AgyStreamJsonEvent =
       readonly anomalies: readonly AgyProtocolAnomaly[];
       readonly durationSeconds: number | null;
       readonly usage: AgyStreamJsonUsage | null;
+      /** Present only when this update asserts usage; null explicitly invalidates that step's context proof. */
+      readonly contextInputTokens?: number | null;
     }
   | {
       readonly kind: 'result';
@@ -208,19 +211,28 @@ function parseStepEvent(step: Record<string, unknown>): AgyStreamJsonEvent {
   // Decode that recorded spelling once for both live and terminal consumers;
   // the unchanged index, owner and error fields still pass normal validation.
   const finishCompleted = step.step_type === 'finish' && step.state === 'DONE' && step.tool_name === undefined;
+  // Official subagent steps describe this declared tool's launch receipt. Keep
+  // its state and parent identity; nested child IDs are payload, not stream owners.
+  const subagentLaunch = step.step_type === 'subagent' && step.tool_name === 'invoke_subagent';
+  const usage = asRecord(step.usage);
   return {
     kind: 'step',
     conversationId: asString(step.conversation_id) ?? '',
     stepIndex: asNumber(step.step_index) ?? -1,
     state: parseState(step.state),
     rawState: asString(step.state) ?? '',
-    stepType: finishCompleted ? 'tool' : (asString(step.step_type) ?? 'unknown'),
+    stepType: finishCompleted || subagentLaunch ? 'tool' : (asString(step.step_type) ?? 'unknown'),
     ...(isAgyAnonymousCompletion(step) ? { anonymousCompletion: true as const } : {}),
     textDelta: asString(step.text_delta),
     toolName: finishCompleted ? 'finish' : asString(step.tool_name),
-    ...parseAgyToolFields(step.tool_info),
+    ...(subagentLaunch
+      ? parseAgySubagentFields(step.subagent_info, step.tool_info)
+      : parseAgyToolFields(step.tool_info)),
     durationSeconds: asNumber(step.duration_seconds),
     usage: parseUsage(step.usage),
+    ...(Object.hasOwn(step, 'usage')
+      ? { contextInputTokens: sumVerifiedInputTokens([usage?.input_tokens, usage?.cache_read_tokens]) ?? null }
+      : {}),
   };
 }
 
@@ -308,7 +320,10 @@ interface TurnAccumulator {
   readonly unknownEvents: string[];
   readonly anomalies: AgyProtocolAnomaly[];
   readonly deltas: string[];
-  readonly steps: Map<number, { type: string; state: AgyStepState; text: string; anonymousCompletion: boolean }>;
+  readonly steps: Map<
+    number,
+    { type: string; state: AgyStepState; text: string; anonymousCompletion: boolean; contextInputTokens: number | null }
+  >;
   conversationId: string | null;
   firstStepIndex: number | null;
   lastStepIndex: number | null;
@@ -331,6 +346,9 @@ function absorbStep(state: TurnAccumulator, observed: Extract<AgyStreamJsonEvent
       state: event.state,
       anonymousCompletion: event.anonymousCompletion === true,
       text: event.stepType === 'agent_response' ? (previous?.text ?? '') + (event.textDelta ?? '') : '',
+      // Sparse ACTIVE/DONE updates may reuse evidence only for this same model request.
+      contextInputTokens:
+        event.contextInputTokens === undefined ? (previous?.contextInputTokens ?? null) : event.contextInputTokens,
     });
   }
   if (event.stepIndex >= 0 && event.stepType === 'agent_response' && event.usage) {
@@ -406,7 +424,10 @@ function accumulateTurn(lines: Iterable<string>): TurnAccumulator {
   return state;
 }
 
-export function summarizeAgyStreamJsonTurn(lines: Iterable<string>): AgyStreamJsonTurn {
+export function summarizeAgyStreamJsonTurn(
+  lines: Iterable<string>,
+  isVerifiedSupplement?: (stepIndex: number) => boolean,
+): AgyStreamJsonTurn {
   const state = accumulateTurn(lines);
   const { result, conversationId, firstStepIndex, lastStepIndex, unknownEvents } = state;
   if (result && !result.hasResponse) {
@@ -437,8 +458,11 @@ export function summarizeAgyStreamJsonTurn(lines: Iterable<string>): AgyStreamJs
         EMPTY_USAGE,
       )
     : null;
-  const latestUsage = usageSteps.at(-1)?.[1];
   const steps = [...state.steps.entries()];
+  const latestModelStep = steps
+    .filter(([, step]) => step.type === 'agent_response')
+    .sort(([a], [b]) => a - b)
+    .at(-1)?.[1];
   const unconfirmedStepIndices = steps.filter(([, step]) => step.anonymousCompletion).map(([index]) => index);
   const {
     completedResponseStep,
@@ -454,6 +478,7 @@ export function summarizeAgyStreamJsonTurn(lines: Iterable<string>): AgyStreamJs
     upstreamStatus,
     upstreamError: result?.error ?? null,
     hasDeniedActions: deniedActions.length > 0,
+    ...(isVerifiedSupplement ? { isVerifiedSupplement } : {}),
   });
   if (
     (outcome === 'ok' || (outcome === 'error' && retainedAttemptEOF && anonymousReplyComplete)) &&
@@ -480,7 +505,7 @@ export function summarizeAgyStreamJsonTurn(lines: Iterable<string>): AgyStreamJs
     deniedActions,
     usage: result?.usage ?? EMPTY_USAGE,
     turnUsage,
-    lastTurnInputTokens: latestUsage ? latestUsage.inputTokens + latestUsage.cacheReadTokens : null,
+    lastTurnInputTokens: latestModelStep?.contextInputTokens ?? null,
     upstreamStatus,
     upstreamError: result?.error ?? null,
     sessionTurnCount: result?.numTurns ?? 0,

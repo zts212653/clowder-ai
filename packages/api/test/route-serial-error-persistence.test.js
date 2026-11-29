@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { queueEntryId } from '../dist/domains/cats/services/agents/invocation/queue-ledger/QueueLedger.js';
 
 for (const wake of [
   { kind: 'legacy', reason: 'carrier_missing' },
@@ -161,9 +162,9 @@ function createMockDeps(services, appendCalls) {
 }
 
 describe('route-serial error persistence (F5 reload)', () => {
-  async function lifecycleResponseStoreFor(input) {
+  async function lifecycleResponseStoreFor(input, { sourceStore, original } = {}) {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
-    const store = new MessageStore();
+    const store = sourceStore ?? new MessageStore();
     const response = await store.append({
       from: { kind: 'agent', catId: input.catId },
       userId: input.userId,
@@ -172,17 +173,30 @@ describe('route-serial error persistence (F5 reload)', () => {
       origin: 'stream',
       timestamp: input.startedAt,
       threadId: input.threadId,
+      ...(original ? { replyTo: original.id } : {}),
       lifecycle: {
         kind: 'response',
         orderKey: `${input.startedAt}:${input.invocationId}`,
         invocationId: input.invocationId,
         targetId: input.catId,
-        inputEntryIds: ['entry-1'],
-        inputMessageIds: [],
+        inputEntryIds: original ? [queueEntryId(original.id)] : ['entry-1'],
+        inputMessageIds: original ? [original.id] : [],
         status: 'processing',
         startedAt: input.startedAt,
       },
     });
+    if (original)
+      assert.equal(
+        store.advanceLifecycleInputDispatch(original.id, {
+          kind: 'input',
+          orderKey: original.lifecycle.orderKey,
+          targetId: input.catId,
+          phase: 'dispatched',
+          statusMessageId: response.id,
+          dispatchedAt: input.startedAt,
+        }).kind,
+        'applied',
+      );
     return { store, response };
   }
 
@@ -346,14 +360,28 @@ describe('route-serial error persistence (F5 reload)', () => {
       const deps = createMockDeps({ bengal: createErrorService('bengal', 'model unavailable') }, []);
       const queue = new InvocationQueue();
       const threadId = `failure-carrier-${strategy}`;
+      const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+      const sourceStore = new MessageStore();
+      const originalRequest = () =>
+        sourceStore.append({
+          from: { kind: 'agent', catId: 'opus' },
+          userId: 'user1',
+          threadId,
+          content: 'Original predecessor request',
+          mentions: ['bengal'],
+          timestamp: Date.now(),
+          lifecycle: { kind: 'input', orderKey: `original-${sourceStore.getByThread(threadId).length}` },
+        });
+      let original = originalRequest();
+      deps.messageStore = sourceStore;
       let responseMessageId;
       const reportsForCurrentResponse = async () =>
         (await queue.listAllDurable(threadId)).filter((entry) => entry.payload.messageId === responseMessageId);
       const commonOptions = {
-        a2aTriggerMessageId: 'source-from-opus',
+        a2aTriggerMessageId: original.id,
         a2aCallerCatId: 'opus',
         onLifecycleInvocationStarted: async (input) => {
-          const admission = await lifecycleResponseStoreFor(input);
+          const admission = await lifecycleResponseStoreFor(input, { sourceStore, original });
           deps.messageStore = admission.store;
           responseMessageId = admission.response.id;
           return { responseMessageId, priorFrontierMessageId: null };
@@ -381,11 +409,14 @@ describe('route-serial error persistence (F5 reload)', () => {
       assert.equal(normalReports[0].from.catId, 'bengal');
       assert.deepEqual(normalReports[0].targets, ['opus']);
       assert.equal(normalReports[0].sourceCategory, 'a2a_failure');
+      assert.deepEqual(normalReports[0].execution.failureReturnSourceMessageIdsByCat, { opus: [original.id] });
       assert.equal(deps.messageStore.getById(responseMessageId).lifecycle.status, 'failed');
       assert.match(deps.messageStore.getById(responseMessageId).content, /model unavailable/);
 
+      original = originalRequest();
       for await (const _ of route(deps, ['bengal'], 'failure report carrier', 'user1', threadId, {
         ...commonOptions,
+        a2aTriggerMessageId: original.id,
         a2aFailureReport: true,
       })) {
         void _;

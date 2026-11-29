@@ -2,24 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observationCostFailure } from './f317-observation-costs.fixture.mjs';
 
-for (const [snapshotMode, expectedMs] of [
-  ['queue', 25],
-  ['read', 35],
-  ['parse', 45],
-  ['clone', 55],
-]) {
-  test(`${snapshotMode}: actual runtime loss separates snapshot waiting, file await and synchronous work`, async (t) => {
-    const observation = await observationCostFailure(t, { snapshotMode });
-    const snapshot = observation.costs?.snapshot;
-    assert.ok(snapshot, 'snapshot costs must survive the actual runtime failure outlet');
-    assert.equal(snapshot[`${snapshotMode}Ms`], expectedMs);
-    for (const other of ['queue', 'read', 'parse', 'clone'].filter((v) => v !== snapshotMode))
-      assert.equal(snapshot[`${other}Ms`], 0, `${other} cannot inherit the injected ${snapshotMode} delay`);
-  });
-}
-
+// Host authority reads are keyed SQLite worker reads (#6447): the observation path no longer loads,
+// parses or clones a whole Broker snapshot, so there are no queue/read/parse/clone costs to attribute.
+// The failure outlet must say nothing about them rather than report a measured-looking zero.
 test('actual observer and overlapping owner presence share the seal budget but retain caller evidence', async (t) => {
   const observation = await observationCostFailure(t, { overlap: true });
+  assert.equal(observation.costs?.snapshot, undefined, 'keyed reads have no whole-snapshot cost to report');
   const seal = observation.costs?.seal;
   assert.ok(seal, 'per-consumer seal costs must survive the actual runtime failure outlet');
   assert.equal(seal.caller, 'observer');

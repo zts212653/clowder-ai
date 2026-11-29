@@ -596,6 +596,18 @@ describe('F293 home routing through canonical Queue dispatch', () => {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
     const queue = new InvocationQueue();
     const messageStore = new MessageStore();
+    const original = messageStore.append({
+      from: { kind: 'agent', catId: 'fable' },
+      threadId: 'thread-failed-a2a',
+      userId: 'owner-1',
+      content: 'Original predecessor request',
+      mentions: ['codex'],
+      timestamp: 90,
+      lifecycle: { kind: 'input', orderKey: 'original-predecessor-order' },
+    });
+    const { queueEntryId } = await import(
+      '../dist/domains/cats/services/agents/invocation/queue-ledger/QueueLedger.js'
+    );
     const processing = messageStore.append({
       from: { kind: 'agent', catId: 'codex' },
       threadId: 'thread-failed-a2a',
@@ -604,18 +616,30 @@ describe('F293 home routing through canonical Queue dispatch', () => {
       mentions: [],
       origin: 'stream',
       timestamp: 100,
+      replyTo: original.id,
       lifecycle: {
         kind: 'response',
         orderKey: '0000000000100:response-codex',
         from: { kind: 'agent', catId: 'codex' },
         invocationId: 'inv-codex',
         targetId: 'codex',
-        inputEntryIds: ['entry-source'],
-        inputMessageIds: ['message-source'],
+        inputEntryIds: [queueEntryId(original.id)],
+        inputMessageIds: [original.id],
         status: 'processing',
         startedAt: 100,
       },
     });
+    assert.equal(
+      messageStore.advanceLifecycleInputDispatch(original.id, {
+        kind: 'input',
+        orderKey: original.lifecycle.orderKey,
+        targetId: 'codex',
+        phase: 'dispatched',
+        statusMessageId: processing.id,
+        dispatchedAt: 100,
+      }).kind,
+      'applied',
+    );
     const observedBusinessDispatches = [];
     const deps = {
       invocationQueue: queue,
@@ -644,6 +668,7 @@ describe('F293 home routing through canonical Queue dispatch', () => {
         mentions: [],
         origin: 'stream',
         timestamp: 200,
+        replyTo: original.id,
       },
       userId: 'owner-1',
       ownerAuthProvenance: 'strict',
@@ -662,6 +687,7 @@ describe('F293 home routing through canonical Queue dispatch', () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].sourceCategory, 'a2a_failure');
     assert.deepEqual(rows[0].targets, ['fable']);
+    assert.deepEqual(rows[0].execution.failureReturnSourceMessageIdsByCat, { fable: [original.id] });
     assert.equal(rows[0].payload.messageId, processing.id);
     assert.deepEqual(
       observedBusinessDispatches,

@@ -3,11 +3,14 @@
 // Lists feature-linked PRs whose feature doc has no follow-up naming the PR,
 // BACKLOG rows that disagree with or lag behind their feature doc Status, and
 // PRs without any feature id that nobody has disposed of yet.
+// Also a census of docs/**/*.md in this checkout that are older than a day and not on the ref
+// (scripts/lib/doc-sync-uncommitted.mjs), so unpublished writing gets an owner.
 // Candidates are leads to verify, never verdicts.
 //
 // Usage:
 //   node scripts/doc-sync-candidates.mjs [--days 7] [--ref origin/main] [--no-fetch] [--json] [--update-ledger]
 //   node scripts/doc-sync-candidates.mjs --dispose-row F128 --note "row already matches the doc"
+//   node scripts/doc-sync-candidates.mjs --mark-uncommitted docs/x.md --owner <catId|unowned> [--note "..."]
 // The ledger docs/ops/doc-sync-dispositions.json is read from and written to this
 // checkout (run it in the main checkout; publish with pnpm shared:publish).
 // Guide: docs/ops/daily-doc-sync.md
@@ -36,6 +39,7 @@ import {
   rowDisposition,
   scanStart,
 } from './lib/doc-sync-ledger.mjs';
+import { markUncommitted, uncommittedCensus } from './lib/doc-sync-uncommitted.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const LEDGER = resolve(repoRoot, 'docs/ops/doc-sync-dispositions.json');
@@ -81,7 +85,14 @@ function rowFileAt(ref) {
 
 function parseArgs(argv) {
   const opts = { days: 7, ref: 'origin/main', fetch: true, json: false, updateLedger: false };
-  const takes = { '--days': 'days', '--ref': 'ref', '--dispose-row': 'disposeRow', '--note': 'note' };
+  const takes = {
+    '--days': 'days',
+    '--ref': 'ref',
+    '--dispose-row': 'disposeRow',
+    '--note': 'note',
+    '--mark-uncommitted': 'markUncommitted',
+    '--owner': 'owner',
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (takes[arg]) opts[takes[arg]] = argv[++i];
@@ -90,9 +101,14 @@ function parseArgs(argv) {
     else if (arg === '--update-ledger') opts.updateLedger = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
+  return validateArgs(opts);
+}
+
+function validateArgs(opts) {
   opts.days = Number(opts.days);
   if (!Number.isFinite(opts.days) || opts.days <= 0) throw new Error('--days must be a positive number');
   if (opts.disposeRow && !opts.note?.trim()) throw new Error('--dispose-row needs --note "<reason>"');
+  if (opts.markUncommitted && !opts.owner?.trim()) throw new Error('--mark-uncommitted needs --owner <catId|unowned>');
   return opts;
 }
 
@@ -350,6 +366,11 @@ function disposeRow(ref, docs, ledger, id, note) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.markUncommitted) {
+    const { markUncommitted: path, owner, note } = opts;
+    const entry = markUncommitted({ repoRoot, path, owner: owner.trim(), note });
+    return process.stdout.write(`Marked ${path}: owner ${entry.owner}. It stays counted until published.\n`);
+  }
   if (opts.fetch) run('git', ['fetch', 'origin', 'main', '--quiet']);
   const ledger = readLedger();
   const docs = featureDocs(opts.ref);
@@ -372,6 +393,7 @@ function main() {
     truncatedDays: window.truncatedDays,
     prs,
     backlog: backlogFindings(opts.ref, docs, ledger),
+    uncommitted: uncommittedCensus({ run, repoRoot, ref: opts.ref, nowMs, write: opts.updateLedger }),
   };
   if (opts.updateLedger) {
     ledger.openPrs = nextOpenPrs(ledger.openPrs, prs.evaluated, new Date(nowMs).toISOString());

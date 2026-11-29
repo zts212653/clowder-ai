@@ -6,6 +6,7 @@ import {
   codexAppServerHostWarmReuse,
   codexAppServerLeaseActive,
 } from '../../../../../infrastructure/telemetry/instruments.js';
+import { bindInvocationProcess } from '../../../../../utils/invocation-process-binding.js';
 import type { AgentCarrierSession, AgentCarrierSessionOptions } from '../../types.js';
 import { createCodexAppServerHostAttachment } from './CodexAppServerHostAttachment.js';
 import { wrapReservedHostConnection } from './CodexAppServerHostConnections.js';
@@ -37,6 +38,10 @@ import {
 } from './codex-app-server-host-pool-deps.js';
 
 export type { CodexAppServerHostPoolConfig, CodexAppServerHostPoolDeps } from './codex-app-server-host-pool-deps.js';
+
+/** F325: a pooled host sends on behalf of the turn holding its lease, and of no turn once released. */
+const leaseEgressBindings = new WeakMap<CodexAppServerHostLease, () => void>();
+
 export class CodexAppServerHostPool {
   private readonly entries = new Set<HostEntry>();
   private readonly sessionOwners = new Map<string, HostEntry>();
@@ -115,6 +120,7 @@ export class CodexAppServerHostPool {
     });
     const wasWarm = entry.warm;
     entry.lease = lease;
+    leaseEgressBindings.set(lease, bindInvocationProcess(options.invocationId, entry.host.pid));
     if (lease.sessionId) this.sessionOwners.set(lease.sessionId, entry);
     entry.warm = false;
     entry.lastUsedAt = Date.now();
@@ -336,6 +342,7 @@ export class CodexAppServerHostPool {
     const lease = entry.lease;
     if (!lease || (expected && lease !== expected)) return false;
     entry.lease = null;
+    leaseEgressBindings.get(lease)?.();
     lease.dispose();
     notifyHostLeaseReleased(entry);
     if (this.metrics.activeLeaseCount > 0) {

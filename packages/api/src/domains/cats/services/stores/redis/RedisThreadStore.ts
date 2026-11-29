@@ -10,11 +10,19 @@
  * 默认持久化；用户可见状态禁止默认 TTL（LL-048）。
  */
 
-import type { CatId, CliEffortPreset, CodexSpeedValue, ThreadKind, ThreadPhase } from '@cat-cafe/shared';
+import type {
+  CatId,
+  CliEffortPreset,
+  CodexSpeedValue,
+  ThreadKind,
+  ThreadMemberNextEffort,
+  ThreadPhase,
+} from '@cat-cafe/shared';
 import {
   CLI_EFFORT_VALUES,
   CODEX_SPEED_VALUES,
   generateThreadId,
+  parseThreadMemberNextEffort,
   parseWatcherThreadControl,
   type WatcherThreadControl,
   type WatcherThreadControlPatch,
@@ -29,6 +37,7 @@ import type {
   EnsureOnboardingThreadResult,
   ExternalRuntimeAnchorRuntime,
   IThreadStore,
+  MemberNextEffortClaim,
   MentionActionabilityMode,
   Thread,
   ThreadGoalStateV1,
@@ -76,6 +85,18 @@ function parseCliEffortValue(raw: string | null | undefined): CliEffortPreset | 
   return raw && CLI_EFFORT_VALUE_SET.has(raw) ? (raw as CliEffortPreset) : undefined;
 }
 
+const NEXT_EFFORT_FIELD_PREFIX = 'memberNextEffort:';
+/** Per-cat modification revision of the pending slot (see the scripts below). Deliberately not a prefix extension of the slot field. */
+const NEXT_EFFORT_REV_FIELD_PREFIX = 'memberNextRev:';
+
+function parseStoredNextEffort(raw: string): ThreadMemberNextEffort | undefined {
+  try {
+    return parseThreadMemberNextEffort(JSON.parse(raw));
+  } catch {
+    return undefined; // a corrupt sidecar value is dropped, never used
+  }
+}
+
 function parseCodexSpeedValue(raw: string | null | undefined): CodexSpeedValue | undefined {
   return raw && CODEX_SPEED_VALUE_SET.has(raw) ? (raw as CodexSpeedValue) : undefined;
 }
@@ -85,6 +106,69 @@ function parseCodexSpeedValue(raw: string | null | undefined): CodexSpeedValue |
  * only applies HSET when the thread hash has a canonical `id` field.
  * Prevents late updates from recreating orphan hashes after delete races.
  */
+/**
+ * The pending one-shot slot keeps a modification revision: a counter in a sibling field that EVERY change of the slot
+ * moves on, in the same atomic script as the change itself. A restore after a failed admission compares it, because an
+ * empty slot looks identical whether nobody touched it or a human cleared it / a newer choice was set and used since.
+ * All scripts: KEYS[1] = thread detail hash, ARGV[1] = slot field, ARGV[2] = revision field.
+ */
+
+/** Set (ARGV[3] = JSON) or clear (ARGV[3] = '') the slot. Even clearing an empty slot moves the revision on. 0 = no such thread. */
+const SET_NEXT_EFFORT_LUA = `
+if redis.call('HEXISTS', KEYS[1], 'id') == 0 then return 0 end
+if ARGV[3] == '' then
+  redis.call('HDEL', KEYS[1], ARGV[1])
+else
+  redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+end
+redis.call('HINCRBY', KEYS[1], ARGV[2], 1)
+return 1
+`;
+
+/** Read AND clear the slot; the revision moves on whether or not something was pending. Returns the raw value or false. */
+const TAKE_NEXT_EFFORT_LUA = `
+if redis.call('HEXISTS', KEYS[1], 'id') == 0 then return false end
+local v = redis.call('HGET', KEYS[1], ARGV[1])
+if v then redis.call('HDEL', KEYS[1], ARGV[1]) end
+redis.call('HINCRBY', KEYS[1], ARGV[2], 1)
+return v
+`;
+
+/**
+ * Conditional claim: if the human override (field ARGV[3]) differs from the expected one (ARGV[4], '' = none) touch
+ * nothing and report a conflict; otherwise take the cat's pending one-shot and report the revision it left behind.
+ * Returns {human, next, conflict, revision} (false = absent; revision is 0 unless something was consumed).
+ */
+const CLAIM_NEXT_EFFORT_LUA = `
+local human = redis.call('HGET', KEYS[1], ARGV[3])
+if (human or '') ~= ARGV[4] then
+  return { human or false, false, 1, 0 }
+end
+local nxt = redis.call('HGET', KEYS[1], ARGV[1])
+local rev = 0
+if nxt then
+  redis.call('HDEL', KEYS[1], ARGV[1])
+  rev = redis.call('HINCRBY', KEYS[1], ARGV[2], 1)
+end
+return { human or false, nxt or false, 0, rev }
+`;
+
+/**
+ * Conditional restore: write the pending (ARGV[5]) back only if the thread still exists, the human override (field
+ * ARGV[3]) still equals the expected one (ARGV[4]) and the slot revision is still the claim's (ARGV[6]). The revision
+ * match also proves the slot is still the empty one the claim left. Returns 1 when it wrote.
+ */
+const RESTORE_NEXT_EFFORT_LUA = `
+if redis.call('HEXISTS', KEYS[1], 'id') == 0 then return 0 end
+local human = redis.call('HGET', KEYS[1], ARGV[3])
+if (human or '') ~= ARGV[4] then return 0 end
+local rev = tonumber(redis.call('HGET', KEYS[1], ARGV[2]) or '0')
+if rev ~= tonumber(ARGV[6]) then return 0 end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[5])
+redis.call('HINCRBY', KEYS[1], ARGV[2], 1)
+return 1
+`;
+
 const HSET_IF_HAS_ID_LUA = `
 if redis.call('HEXISTS', KEYS[1], 'id') == 0 then
   return 0
@@ -481,6 +565,89 @@ export class RedisThreadStore implements IThreadStore {
           thread.participants = members as CatId[];
           result.set(id, thread);
         }
+      }
+    }
+    return result;
+  }
+
+  async getMatterAccessThreads(
+    ids: readonly string[],
+    options?: StoreReadOptions,
+  ): Promise<Map<string, Thread | null>> {
+    const result = new Map<string, Thread | null>();
+    const unique = [...new Set(ids)];
+    throwIfStoreReadAborted(options);
+    const chunks: string[][] = [];
+    for (let offset = 0; offset < unique.length; offset += 512) {
+      chunks.push(unique.slice(offset, offset + 512));
+    }
+    const chunkReplies = await awaitStoreRead(
+      Promise.all(
+        chunks.map((batch) => {
+          const pipeline = this.redis.pipeline();
+          for (const id of batch) {
+            pipeline.hmget(ThreadKeys.detail(id), 'id', 'createdBy', 'deletedAt', 'externalRuntimeAnchorState');
+          }
+          return pipeline.exec();
+        }),
+      ),
+      options,
+    );
+    throwIfStoreReadAborted(options);
+    for (const [chunkIndex, batch] of chunks.entries()) {
+      const replies = chunkReplies[chunkIndex];
+      if (!replies || replies.length !== batch.length) {
+        throw new Error('Incomplete Redis pipeline reply for matter access threads');
+      }
+      for (const [index, id] of batch.entries()) {
+        throwIfStoreReadAborted(options);
+        const reply = replies[index];
+        if (!reply) throw new Error('Missing Redis pipeline reply for matter access thread');
+        const [error, values] = reply;
+        if (error) throw error;
+        if (!Array.isArray(values) || values.length !== 4) {
+          throw new Error('Malformed Redis HMGET reply for matter access thread');
+        }
+        const [rawId, rawCreatedBy, rawDeletedAt, rawAnchor] = values as Array<string | null>;
+        if (!rawId) {
+          result.set(id, await this.get(id, options));
+          continue;
+        }
+        const deletedAt = parseInt(rawDeletedAt ?? '0', 10);
+        const thread: Thread = {
+          id: rawId,
+          projectPath: 'default',
+          title: null,
+          titleSource: 'temporary',
+          createdBy: rawCreatedBy ?? 'unknown',
+          participants: [],
+          lastActiveAt: 0,
+          createdAt: 0,
+          pinned: false,
+          pinnedAt: null,
+          favorited: false,
+          favoritedAt: null,
+          thinkingMode: 'play',
+          ...(deletedAt > 0 ? { deletedAt } : {}),
+        };
+        if (rawAnchor) {
+          try {
+            const parsed = JSON.parse(rawAnchor);
+            if (
+              parsed &&
+              typeof parsed === 'object' &&
+              parsed.v === 1 &&
+              parsed.runtime === 'antigravity-desktop' &&
+              typeof parsed.userId === 'string' &&
+              typeof parsed.createdAt === 'number'
+            ) {
+              thread.externalRuntimeAnchorState = parsed;
+            }
+          } catch {
+            /* ignore malformed external runtime anchor */
+          }
+        }
+        result.set(id, thread);
       }
     }
     return result;
@@ -1964,6 +2131,91 @@ export class RedisThreadStore implements IThreadStore {
       efforts[catId] = effort;
     }
     return efforts;
+  }
+
+  async setMemberNextEffort(threadId: string, catId: CatId, next: ThreadMemberNextEffort | null): Promise<void> {
+    const key = ThreadKeys.detail(threadId);
+    const wrote = (await this.redis.eval(
+      SET_NEXT_EFFORT_LUA,
+      1,
+      key,
+      `${NEXT_EFFORT_FIELD_PREFIX}${catId}`,
+      `${NEXT_EFFORT_REV_FIELD_PREFIX}${catId}`,
+      next === null ? '' : JSON.stringify(next),
+    )) as number;
+    if (wrote === 1) await this.applyKeyRetention([key]);
+  }
+
+  async takeMemberNextEffort(threadId: string, catId: CatId): Promise<ThreadMemberNextEffort | undefined> {
+    const key = ThreadKeys.detail(threadId);
+    const raw = (await this.redis.eval(
+      TAKE_NEXT_EFFORT_LUA,
+      1,
+      key,
+      `${NEXT_EFFORT_FIELD_PREFIX}${catId}`,
+      `${NEXT_EFFORT_REV_FIELD_PREFIX}${catId}`,
+    )) as string | false | null;
+    if (typeof raw !== 'string') return undefined;
+    await this.applyKeyRetention([key]);
+    return parseStoredNextEffort(raw);
+  }
+
+  async claimMemberNextEffort(
+    threadId: string,
+    catId: CatId,
+    expectedHumanOverride: CliEffortPreset | undefined,
+  ): Promise<MemberNextEffortClaim> {
+    const key = ThreadKeys.detail(threadId);
+    const [human, raw, conflict, revision] = (await this.redis.eval(
+      CLAIM_NEXT_EFFORT_LUA,
+      1,
+      key,
+      `${NEXT_EFFORT_FIELD_PREFIX}${catId}`,
+      `${NEXT_EFFORT_REV_FIELD_PREFIX}${catId}`,
+      `memberEffort:${catId}`,
+      expectedHumanOverride ?? '',
+    )) as [string | false | null, string | false | null, number, number];
+    if (typeof raw === 'string') await this.applyKeyRetention([key]);
+    const humanOverride = parseCliEffortValue(typeof human === 'string' ? human : undefined);
+    const seen = humanOverride ? { humanOverride } : {};
+    if (conflict === 1) return { ...seen, conflict: true };
+    // A corrupt stored value was still consumed (and dropped); only a readable one is handed back, with its revision.
+    const next = typeof raw === 'string' ? parseStoredNextEffort(raw) : undefined;
+    return next ? { ...seen, next, revision } : seen;
+  }
+
+  async restoreMemberNextEffort(
+    threadId: string,
+    catId: CatId,
+    next: ThreadMemberNextEffort,
+    expectedHumanOverride: CliEffortPreset | undefined,
+    claimRevision: number,
+  ): Promise<boolean> {
+    const key = ThreadKeys.detail(threadId);
+    const wrote = (await this.redis.eval(
+      RESTORE_NEXT_EFFORT_LUA,
+      1,
+      key,
+      `${NEXT_EFFORT_FIELD_PREFIX}${catId}`,
+      `${NEXT_EFFORT_REV_FIELD_PREFIX}${catId}`,
+      `memberEffort:${catId}`,
+      expectedHumanOverride ?? '',
+      JSON.stringify(next),
+      String(claimRevision),
+    )) as number;
+    if (wrote === 1) await this.applyKeyRetention([key]);
+    return wrote === 1;
+  }
+
+  async getMemberNextEfforts(threadId: string): Promise<Partial<Record<CatId, ThreadMemberNextEffort>>> {
+    const fields = await this.redis.hgetall(ThreadKeys.detail(threadId));
+    const pending: Partial<Record<CatId, ThreadMemberNextEffort>> = {};
+    for (const [field, raw] of Object.entries(fields)) {
+      if (!field.startsWith(NEXT_EFFORT_FIELD_PREFIX)) continue;
+      const next = parseStoredNextEffort(raw);
+      if (next) pending[field.slice(NEXT_EFFORT_FIELD_PREFIX.length) as CatId] = next;
+    }
+    return pending;
   }
 
   async updateMemberSpeed(threadId: string, catId: CatId, speed: CodexSpeedValue | null): Promise<void> {

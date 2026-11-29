@@ -4,12 +4,15 @@ import {
   type RoutingExecutionBindingProof,
   readAccountRoutingCapacity,
 } from '../../../config/account-routing-capacity.js';
+import type { AgyQuotaOwnerOptions } from '../../../config/agy-quota-identity.js';
 import { resolveOwnerGate } from '../../../utils/owner-gate.js';
 import type { RoutingCandidateCatalogSnapshot, RoutingCandidateCatalogSource } from '../RoutingContextReadService.js';
 
 export interface RuntimeRoutingCandidateCatalogSourceOptions {
   getConfigs: () => Record<string, CatConfig>;
   projectRoot?: string;
+  accountReadBudgetMs?: number;
+  agyOwnerOptions?: AgyQuotaOwnerOptions;
 }
 
 function catalogDigest(value: unknown): string {
@@ -40,6 +43,10 @@ export class RuntimeRoutingCandidateCatalogSource implements RoutingCandidateCat
           configs,
           observedAt: input.observedAt ?? Date.now(),
           ...(input.executionBindings ? { executionBindings: input.executionBindings } : {}),
+          ...(this.options.accountReadBudgetMs !== undefined
+            ? { accountReadBudgetMs: this.options.accountReadBudgetMs }
+            : {}),
+          ...(this.options.agyOwnerOptions ? { agyOwnerOptions: this.options.agyOwnerOptions } : {}),
         });
       } catch {
         capacity = new Map(
@@ -70,7 +77,9 @@ export class RuntimeRoutingCandidateCatalogSource implements RoutingCandidateCat
       catalogRevision: catalogDigest(
         allCandidates.map((candidate) => ({
           ...candidate,
-          modelId: configs[candidate.catId]?.defaultModel,
+          modelId:
+            input.executionBindings?.find((proof) => proof.catId === candidate.catId)?.model ??
+            (configs[candidate.catId]?.agyProfile?.model?.trim() || configs[candidate.catId]?.defaultModel),
         })),
       ),
       candidates: input.targetCatIds

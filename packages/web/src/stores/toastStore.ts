@@ -4,10 +4,14 @@ import { create } from 'zustand';
 
 export interface ToastItem {
   id: string;
-  type: 'success' | 'error' | 'info';
+  type: 'success' | 'error' | 'info' | 'mention';
   title: string;
+  /** Optional short source context shown above the toast body (e.g. background thread title). */
+  contextLabel?: string;
   message: string;
   threadId?: string;
+  /** A member's finished reply in a conversation that is not open: the console shows it above the composer. */
+  reply?: { catId: string; messageId: string };
   /** Optional exact navigation affordance rendered below the toast body. */
   action?: { label: string; threadId: string; messageId?: string };
   /** Auto-dismiss after ms (0 = no auto-dismiss) */

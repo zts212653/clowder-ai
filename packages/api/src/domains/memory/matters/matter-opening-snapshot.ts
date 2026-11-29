@@ -3,6 +3,7 @@ import type { MatterMemoryService } from './MatterMemoryService.js';
 import { matterCatalogCursor } from './matter-catalog-cursor.js';
 import type { MatterDiscoveryRow } from './matter-discovery-index.js';
 import type { AdmittedMatterCandidate } from './matter-discovery-source.js';
+import type { MatterCatalogReadStats } from './matter-projection-session.js';
 import type { MatterActor } from './matter-source.js';
 
 export type OpeningDirectoryService = Pick<MatterMemoryService, 'catalog'> &
@@ -51,27 +52,33 @@ export async function restoreOpeningSnapshot(
   actor: MatterActor,
   threadId: string | undefined,
   signal: AbortSignal,
-): Promise<{ catalog: MatterCatalog; savedAt: number; discardedCount: number } | undefined> {
+): Promise<
+  | {
+      catalog: MatterCatalog;
+      savedAt: number;
+      discardedCount: number;
+      readStats?: MatterCatalogReadStats;
+    }
+  | undefined
+> {
   const snapshot = snapshots.get(service)?.get(scope(actor, threadId));
   if (!snapshot || !service.discoverySource) return;
   // A new binding cannot reuse the previous invocation's page/permission handoff.
   const source = service.discoverySource(actor, { threadId, signal });
   const revalidate = source.revalidate;
   if (!revalidate) return;
-  const admitted: AdmittedMatterCandidate[] = [];
-  for (const candidate of snapshot.rows) {
-    signal.throwIfAborted();
-    const item = await source.project({ ...candidate, progressAfter: { related: false, offset: 0 } });
-    if (item) admitted.push(item);
-  }
-  const items: MatterCatalogItem[] = [];
-  // Preserve the catalog's final fresh revalidation, including revocation during later reads.
-  for (const candidate of admitted) {
-    signal.throwIfAborted();
-    const fresh = await revalidate(candidate);
-    if (fresh && !('unavailable' in fresh.item)) items.push(fresh.item);
-  }
   signal.throwIfAborted();
+  const projected = await Promise.all(
+    snapshot.rows.map((candidate) => source.project({ ...candidate, progressAfter: { related: false, offset: 0 } })),
+  );
+  signal.throwIfAborted();
+  const admitted = projected.filter((item): item is AdmittedMatterCandidate => item !== null);
+  // Preserve the catalog's final fresh revalidation, including revocation during later reads.
+  const revalidated = source.revalidateWave
+    ? await source.revalidateWave(admitted)
+    : await Promise.all(admitted.map((candidate) => revalidate(candidate)));
+  signal.throwIfAborted();
+  const items = revalidated.flatMap((fresh) => (fresh && !('unavailable' in fresh.item) ? [fresh.item] : []));
   if (snapshot.rows.length > 0 && items.length === 0) return;
   const last = items.at(-1);
   const nextCursor =
@@ -86,6 +93,7 @@ export async function restoreOpeningSnapshot(
           },
         )
       : snapshot.nextCursor;
+  const readStats = source.readStats?.(items.map((item) => item.matterId));
   return {
     catalog: {
       items,
@@ -93,5 +101,6 @@ export async function restoreOpeningSnapshot(
     },
     savedAt: snapshot.savedAt,
     discardedCount: snapshot.rows.length - items.length,
+    ...(readStats ? { readStats } : {}),
   };
 }

@@ -21,6 +21,7 @@ import { recordRedisCompanionAcceptance } from './redis-companion-acceptance.js'
 import { artifactMessageHash, MESSAGE_ARTIFACT_FIELDS } from './redis-message-artifact-fields.js';
 import { readArtifactBeforeRange, readArtifactMessagePage } from './redis-message-artifact-page.js';
 import { evidenceMessageHash, MESSAGE_EVIDENCE_FIELDS } from './redis-message-evidence-fields.js';
+import { hydrateMatterSourceMessage, MATTER_SOURCE_MESSAGE_FIELDS } from './redis-message-matter-fields.js';
 import { MESSAGE_RECIPIENT_FIELDS, recipientMessageHash } from './redis-message-recipient-fields.js';
 import {
   HANDLE_USER_MENTIONS_LUA,
@@ -87,6 +88,7 @@ import {
   messageSearchAnswerBlock,
 } from '../message-search-answer-binding.js';
 import { notifyMessageTimelineChange } from '../notify-message-timeline-change.js';
+import { withPluginMessageRich } from '../plugin-message-rich.js';
 import type {
   AdvanceLifecycleInputDispatchResult,
   AppendMessageInput,
@@ -975,6 +977,8 @@ function splitMessageExtra(extra: StoredMessage['extra'] | undefined): {
   custodyOfferV1: CustodyOfferV1 | undefined;
 } {
   const { pluginMessage, custodyOfferV1, ...hostExtra } = extra ?? {};
+  // A plugin message's `rich` is read from its elements (withPluginMessageRich), never stored.
+  if (pluginMessage) delete hostExtra.rich;
   return { hostExtra, pluginMessage, custodyOfferV1 };
 }
 
@@ -1094,7 +1098,7 @@ function hydrateExtra(
             ...(legacyPluginMessage ? { pluginMessage: legacyPluginMessage } : {}),
             ...(custodyOfferV1 ? { custodyOfferV1 } : {}),
           };
-    return { extra, custodyOfferParseFailure };
+    return { extra: withPluginMessageRich(extra), custodyOfferParseFailure };
   }
   // F288 path: independent field exists. Preserve it even when invalid so
   // projectEnvelope enters the plugin branch and fail-closes (codex P1 fix).
@@ -1104,7 +1108,11 @@ function hydrateExtra(
   // will detect the malformed payload via readPluginMessageExtra and return null.
   const pluginValue = pluginMessage ?? ({} as StoredPluginMessage);
   return {
-    extra: { ...hostExtra, pluginMessage: pluginValue, ...(custodyOfferV1 ? { custodyOfferV1 } : {}) },
+    extra: withPluginMessageRich({
+      ...hostExtra,
+      pluginMessage: pluginValue,
+      ...(custodyOfferV1 ? { custodyOfferV1 } : {}),
+    }),
     custodyOfferParseFailure,
   };
 }
@@ -1800,6 +1808,7 @@ export class RedisMessageStore {
       ...payload,
       id,
       threadId,
+      ...(payload.extra ? { extra: withPluginMessageRich(payload.extra) } : {}),
     };
     const score = msg.timestamp;
     const hashKey = MessageKeys.detail(id);
@@ -2007,6 +2016,38 @@ export class RedisMessageStore {
   async getArtifactById(id: string): Promise<StoredMessage | null> {
     const messages = await this.hydrateMessages([id], { artifactOnly: true, strict: true, includeDeleted: true });
     return messages[0] ?? null;
+  }
+
+  /** F332 Matter source projection: pipelined narrow HMGET without toolEvents/thinking/metadata. */
+  async getMatterSourceMessages(ids: readonly string[]): Promise<Map<string, StoredMessage | null>> {
+    const result = new Map<string, StoredMessage | null>();
+    const unique = [...new Set(ids)];
+    const chunks: string[][] = [];
+    for (let offset = 0; offset < unique.length; offset += 512) {
+      chunks.push(unique.slice(offset, offset + 512));
+    }
+    const chunkReplies = await Promise.all(
+      chunks.map((batch) => {
+        const pipeline = this.redis.pipeline();
+        for (const id of batch) pipeline.hmget(MessageKeys.detail(id), ...MATTER_SOURCE_MESSAGE_FIELDS);
+        return pipeline.exec();
+      }),
+    );
+    for (const [chunkIndex, batch] of chunks.entries()) {
+      const replies = chunkReplies[chunkIndex];
+      if (!replies || replies.length !== batch.length) {
+        throw new Error('Incomplete Redis pipeline reply for matter source messages');
+      }
+      for (const [index, id] of batch.entries()) {
+        const reply = replies[index];
+        if (!reply) throw new Error('Missing Redis pipeline reply for matter source message');
+        const [error, values] = reply;
+        if (error) throw error;
+        if (!Array.isArray(values)) throw new Error('Malformed Redis HMGET reply for matter source message');
+        result.set(id, hydrateMatterSourceMessage(values as ReadonlyArray<string | null>));
+      }
+    }
+    return result;
   }
 
   /** Read F278 marker sources in bounded, narrow Redis batches. */
@@ -2631,7 +2672,7 @@ export class RedisMessageStore {
     limit: number,
     beforeId: string | undefined,
     scanLimit: number,
-    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages'>,
+    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): Promise<BoundedOwnerMessagePage> {
     const pageLimit = Math.min(Math.max(0, Math.floor(limit)), Math.max(0, Math.floor(scanLimit)));
     if (pageLimit === 0) {
@@ -2671,7 +2712,13 @@ export class RedisMessageStore {
     const { ids, oldestTimestamp } = parseRedisScoredIds(raw);
     const scannedCount = ids.length;
     const isVisible = options?.includeQueuedCatMessages ? isTimelinePublished : isDelivered;
-    const messages = ids.length > 0 ? await this.hydrateMessages(ids) : [];
+    const messages =
+      ids.length > 0
+        ? await this.hydrateMessages(
+            ids,
+            options?.artifactProjection ? { artifactOnly: true, strict: true } : undefined,
+          )
+        : [];
     if (ids.length > 0) storageRoundTrips += 1;
     const visibleMessages = messages.filter((message) => message.userId === ownerUserId && isVisible(message));
     const oldestId = ids.at(-1);
@@ -3735,6 +3782,8 @@ return 1`,
       evolutionPreparationSubmissionV1: _stripPreparation,
       dotAsk: _stripDotAsk,
       deliveryBoundary: _stripBoundary,
+      taskReviewReturn: _stripTaskReviewReturn,
+      taskReviewRefusal: _stripTaskReviewRefusal,
       collectiveOwnerAdmissionV1: _stripCollectiveAdmission,
       collectiveAuthorizationInvalid: _stripCollectiveInvalid,
       collectiveWorkInvocationV1: _stripCollectiveInvocation,
@@ -3746,8 +3795,8 @@ return 1`,
       const snapshot = await this.redis.hgetall(key);
       const msg = this.hydrateHash(snapshot);
       if (!msg) return null;
-      const { hostExtra: current, pluginMessage } = splitMessageExtra(msg.extra);
-      const merged = { ...current, ...hostPatch };
+      const { pluginMessage } = splitMessageExtra(msg.extra);
+      const merged = splitMessageExtra({ ...msg.extra, ...hostPatch }).hostExtra;
       const updated = Number(
         await this.redis.eval(
           UPDATE_EXTRA_IF_NOT_RECALLED_LUA,
@@ -3764,7 +3813,7 @@ return 1`,
       if (
         result &&
         hostPatch.rich !== undefined &&
-        JSON.stringify(current?.rich) !== JSON.stringify(result.extra?.rich)
+        JSON.stringify(msg.extra?.rich) !== JSON.stringify(result.extra?.rich)
       )
         notifyMessageTimelineChange(this, result);
       return result;

@@ -1725,13 +1725,13 @@
     {
       "id": "F293",
       "name": "— Live Routing Context",
-      "status": "Phases A–C baseline merged / Phase O notification delivery merged + scoped Alpha verified (production dormant) / Team UX M1 merged (AC-UX1–3; AC-UX6 evidence complete except Alpha) / #6776 blank-restriction dossier routing fallback restored (`main=landed`, `live=dormant` at merge) / profile feedback M2 (AC-UX4/5, AC-D4/D5) open / Phases D–E and expanded continuity remain open | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1",
+      "status": "Phases A–C baseline merged / Phase O notification delivery merged + scoped Alpha verified (production dormant) / Team UX M1 merged (AC-UX1–3; AC-UX6 evidence complete except Alpha) / #6776 blank-restriction dossier routing fallback restored (`main=landed`, `live=dormant` at merge) / #7401 AGY dual-pool & Kimi managed quota wired into routing capacity facts (`main=landed:de08ee5c13`, `live=activated:boot106@4c09f72b16`; Devin quota pending) / profile feedback M2 (AC-UX4/5, AC-D4/D5) open / Phases D–E and expanded continuity remain open | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1",
       "file": "F293-live-routing-context.md"
     },
     {
       "id": "F294",
       "name": "Selective Message Bundles — 消息多选、选择性导出与跨 Thread 富文本转发",
-      "status": "in-progress / Phase A/B complete and operator Alpha UAT accepted; only Phase C remains, waiting for F290's Collective public-projection implementation | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1",
+      "status": "in-progress / Phase A/B complete and operator Alpha UAT accepted; only Phase C remains, waiting for F290's Collective public-projection implementation | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1 | **现状（11-27）**：PR #7502 修复转发给猫只剩标签的问题（回合中途追加、get_message / get_thread_context / get_pending_mentions、历史增量），已合入 main `9836e61c`，11-28 00:35 UTC 随 boot 111（`5b02b8a7`）加载并在正式环境核过；PDL 外壳的划选与多选转发入口由 #7506（`b7195cc1`）恢复，同随 boot 111 加载。**11-27 16:46 PST You 把正式实例退回无 PDL 的 `04099914`，两项修复目前在正式环境都未生效**，等前滚（复核 Task `private-source-id`）",
       "file": "F294-selective-message-bundles.md"
     },
     {
@@ -1971,7 +1971,7 @@
     {
       "id": "F337",
       "name": "停止原因感知 — 合盖接续、派活前看见怎么停的",
-      "status": "in-progress | **Owner**: Ragdoll (@opus55) | **Priority**: P1",
+      "status": "done | **Completed**: 2026-11-22 | **Owner**: Ragdoll (@opus55) | **Priority**: P1",
       "file": "F337-stop-reason-awareness.md"
     },
     {

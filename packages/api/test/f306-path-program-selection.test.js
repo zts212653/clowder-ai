@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { decideNativeHookPayload } from '../../../scripts/native-effect-target-guard.mjs';
 import { copyManagedGhCohort } from './helpers/managed-gh-cohort.js';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'f306-program-selection-')));
 const main = join(root, 'cat-cafe');
@@ -112,11 +112,17 @@ test('PATH retains wrapper selection and script interpreter identity', () => {
   parity(`PATH=${protectedBin}:${ordinaryBin} script-tool --flag`, 'unproved');
 });
 
-test('canonical repository gh wrapper needs exact code and ordinary node/delegate selection', () => {
+test('canonical repository gh wrapper needs exact code and ordinary node/delegate selection', (t) => {
   copyManagedGhCohort(join(root, 'cat-cafe-runtime'));
   const wrapper = readFileSync(new URL('../../../scripts/guarded-bin/gh', import.meta.url));
   const gh = join(protectedBin, 'gh');
   const realGh = join(ordinaryBin, 'gh');
+  const previousDelegate = process.env.CAT_CAFE_REAL_GH_PATH;
+  process.env.CAT_CAFE_REAL_GH_PATH = realGh;
+  t.after(() => {
+    if (previousDelegate === undefined) delete process.env.CAT_CAFE_REAL_GH_PATH;
+    else process.env.CAT_CAFE_REAL_GH_PATH = previousDelegate;
+  });
   writeFileSync(realGh, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   writeFileSync(gh, wrapper, { mode: 0o700 });
   const command = `env CAT_CAFE_REAL_GH_PATH=${realGh} PATH=${protectedBin}:${nodeBin}:${ordinaryBin}:/usr/bin:/bin gh pr status`;

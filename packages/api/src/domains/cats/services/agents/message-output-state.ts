@@ -38,6 +38,7 @@ export interface MessageOutputState {
 export interface MessageOutputTextInput {
   content: string;
   textSource?: OutputTextRun['textSource'];
+  summaryPrefixLength?: 2;
   textMode?: unknown;
   outputMessage?: unknown;
   hostOutput?: unknown;

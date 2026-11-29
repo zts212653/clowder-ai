@@ -14,7 +14,7 @@ import { resolveEnvReferences } from '../../../../../../utils/env-references.js'
  * This module merges callbackEnv into genuine installed first-party and admitted native-action servers before newSession().
  */
 
-import type { AcpMcpServer } from './types.js';
+import type { AcpMcpServer, AcpUserProjectMcpNativeConfig } from './types.js';
 
 /** Resolve ordinary references before lease waits. Materialization below only binds turn authority. */
 export function captureSessionMcpServers(servers: readonly AcpMcpServer[]): AcpMcpServer[] {
@@ -24,9 +24,34 @@ export function captureSessionMcpServers(servers: readonly AcpMcpServer[]): AcpM
     );
   return servers.map((source) => {
     const server = structuredClone(source);
-    return 'command' in server
-      ? { ...server, env: capture(server.env) }
-      : { ...server, headers: capture(server.headers) };
+    if ('command' in server) {
+      const env = capture(server.env);
+      const userProjectNative = server.userProjectNative
+        ? {
+            cwdBase: server.userProjectNative.cwdBase,
+            ...(server.userProjectNative.scope ? { scope: server.userProjectNative.scope } : {}),
+            raw: {
+              ...server.userProjectNative.raw,
+              ...(env.length > 0 ? { env: Object.fromEntries(env.map(({ name, value }) => [name, value])) } : {}),
+            },
+          }
+        : undefined;
+      return { ...server, env, ...(userProjectNative ? { userProjectNative } : {}) };
+    }
+    const headers = capture(server.headers);
+    const userProjectNative = server.userProjectNative
+      ? {
+          cwdBase: server.userProjectNative.cwdBase,
+          ...(server.userProjectNative.scope ? { scope: server.userProjectNative.scope } : {}),
+          raw: {
+            ...server.userProjectNative.raw,
+            ...(headers.length > 0
+              ? { headers: Object.fromEntries(headers.map(({ name, value }) => [name, value])) }
+              : {}),
+          },
+        }
+      : undefined;
+    return { ...server, headers, ...(userProjectNative ? { userProjectNative } : {}) };
   });
 }
 
@@ -50,11 +75,11 @@ const _CALLBACK_ENV_KEYS = [
  *
  * @returns New array (never mutates input)
  */
-export function materializeSessionMcpServers(
+export async function materializeSessionMcpServers(
   baseServers: AcpMcpServer[],
   callbackEnv?: Record<string, string>,
   _credentialFileOnly = false,
-): AcpMcpServer[] {
+): Promise<AcpMcpServer[]> {
   const resolved = baseServers.map((server) => {
     if (!('command' in server)) return server;
     const registered = Object.fromEntries((server.env ?? []).map((e) => [e.name, e.value]));
@@ -88,13 +113,29 @@ export function materializeSessionMcpServers(
               headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])),
               transport: server.type,
             };
-      return [server.name, bindManagedMcpStdioConfig(record, callbackEnv)];
+      return [
+        server.name,
+        callbackEnv?.CAT_CAFE_MCP_TRANSPORT === 'shared' ? record : bindManagedMcpStdioConfig(record, callbackEnv),
+      ];
     }),
   );
-  const native = materializeNativeMcpHttp(records, callbackEnv ?? {});
+  const cwdByName = new Map<string, string>();
+  const userProjectNativeByName = new Map<string, AcpUserProjectMcpNativeConfig>();
+  for (const server of baseServers) {
+    if ('command' in server && typeof server.cwd === 'string' && server.cwd.length > 0) {
+      cwdByName.set(server.name, server.cwd);
+    }
+    if (server.userProjectNative) {
+      userProjectNativeByName.set(server.name, server.userProjectNative);
+    }
+  }
+  const native = await materializeNativeMcpHttp(records, callbackEnv ?? {});
   return Object.entries(native).map(([name, record]): AcpMcpServer => {
+    const userProjectNative = userProjectNativeByName.get(name);
+    const nativeFields = userProjectNative ? { userProjectNative } : {};
     if (typeof record.command !== 'string')
       return {
+        ...nativeFields,
         type: record.transport === 'sse' ? 'sse' : 'http',
         name,
         url: String(record.url),
@@ -103,11 +144,14 @@ export function materializeSessionMcpServers(
           value,
         })),
       };
+    const cwd = cwdByName.get(name);
     return {
+      ...nativeFields,
       name,
       command: record.command,
       args: (record.args ?? []) as string[],
       env: Object.entries((record.env ?? {}) as Record<string, string>).map(([name, value]) => ({ name, value })),
+      ...(cwd ? { cwd } : {}),
     };
   });
 }
@@ -193,4 +237,72 @@ export function materializeIcodeSessionMcpServers(
       : [];
 
   return { servers: [...externals, ...overlay], gatewayRouted: catCafeBuiltins, droppedStdio };
+}
+
+/**
+ * Project compatible ACP MCP servers onto the standard ACP JSON-RPC wire shape:
+ * - Always strips Clowder AI internal fields (`cwd`, `hostSource`, `userProjectNative`)
+ *   so non-Kimi / HTTP-stream providers receive strictly standard ACP entries.
+ * - For preload-adapted Kimi Code CLI (`isKimi: true`), project `.mcp.json` entries
+ *   (`userProjectNative`) are carried ONLY via `_meta.catCafeProjectMcp` (never in
+ *   standard `mcpServers`) so they can never bypass Kimi's native workspace trust gate
+ *   even if an upstream bundle shape change skips the preload adaptation.
+ */
+export function projectWireAcpMcpServers(
+  compatible: readonly AcpMcpServer[],
+  options: {
+    readonly isKimi: boolean;
+    readonly dropExtendedUserProject?: boolean;
+    readonly meta?: Record<string, unknown>;
+  },
+): {
+  wireServers: AcpMcpServer[];
+  wireMeta: Record<string, unknown> | undefined;
+} {
+  const mcpCwdMap: Record<string, string> = {};
+  const projectMcpMap: Record<string, { readonly cwdBase: string; readonly raw: Record<string, unknown> }> = {};
+  const wireServers: AcpMcpServer[] = [];
+  for (const server of compatible) {
+    if (options.dropExtendedUserProject && server.userProjectNative?.scope === 'extended') {
+      continue;
+    }
+    if (server.userProjectNative) {
+      projectMcpMap[server.name] = {
+        cwdBase: server.userProjectNative.cwdBase,
+        raw: server.userProjectNative.raw,
+      };
+      if (options.isKimi) {
+        continue;
+      }
+    }
+    if (!('command' in server)) {
+      wireServers.push({
+        type: server.type,
+        name: server.name,
+        url: server.url,
+        headers: server.headers,
+      });
+      continue;
+    }
+    if (typeof server.cwd === 'string' && server.cwd.length > 0) {
+      mcpCwdMap[server.name] = server.cwd;
+    }
+    wireServers.push({
+      name: server.name,
+      command: server.command,
+      args: server.args,
+      env: server.env,
+    });
+  }
+  const hasCwd = Object.keys(mcpCwdMap).length > 0;
+  const hasProjectMcp = Object.keys(projectMcpMap).length > 0;
+  const wireMeta =
+    options.isKimi && (hasCwd || hasProjectMcp)
+      ? {
+          ...(options.meta ?? {}),
+          ...(hasCwd ? { catCafeMcpCwd: mcpCwdMap } : {}),
+          ...(hasProjectMcp ? { catCafeProjectMcp: projectMcpMap } : {}),
+        }
+      : options.meta;
+  return { wireServers, wireMeta };
 }

@@ -1425,3 +1425,59 @@ test('address discovery and editing use existing owner auth, hide action methods
     await app.close();
   }
 });
+
+for (const type of ['svg', 'png']) {
+  test(`address avatar distinguishes owner selection from a ${type} package fallback`, async () => {
+    const packageIcon = { type, src: '/api/plugin-manager/plugins/official.dot/icon' };
+    const target = {
+      kind: 'plugin',
+      id: 'pi_dot',
+      pluginId: 'official.dot',
+      alias: 'dot',
+      displayName: 'Dot',
+      lifecycleRevision: 7,
+      addressRevision: 1,
+      installed: true,
+      enabled: true,
+    };
+    const { app } = await harness({
+      overrides: {
+        list: async () => ({
+          ...listed,
+          plugins: [{ ...listed.plugins[0], pluginId: target.pluginId, icon: packageIcon }],
+        }),
+      },
+      addressedTargets: { list: async () => (target.installed ? [target] : []), known: async () => [target] },
+    });
+    const discover = async () => {
+      const response = await app.inject({ url: '/api/plugin-manager/addressed-targets', headers: readHeaders });
+      assert.equal(response.statusCode, 200);
+      return response.json();
+    };
+    try {
+      const before = await discover();
+      for (const view of [before.targets[0], before.knownTargets[0]]) {
+        assert.deepEqual(view.icon, packageIcon);
+        assert.equal(view.addressIcon, undefined);
+      }
+      target.icon = '/uploads/chosen-dot.png';
+      target.addressRevision = 2;
+      const selected = await discover();
+      for (const view of [selected.targets[0], selected.knownTargets[0]]) {
+        assert.equal(view.addressIcon, target.icon);
+        assert.deepEqual(view.icon, { type: 'png', src: target.icon });
+      }
+      // Clearing the selection and later retiring never promotes the package image to an owner choice.
+      delete target.icon;
+      target.addressRevision = 3;
+      target.installed = false;
+      target.enabled = false;
+      const restored = await discover();
+      assert.deepEqual(restored.targets, []);
+      assert.deepEqual(restored.knownTargets[0].icon, packageIcon);
+      assert.equal(restored.knownTargets[0].addressIcon, undefined);
+    } finally {
+      await app.close();
+    }
+  });
+}

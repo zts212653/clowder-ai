@@ -7,7 +7,7 @@ import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
 import { handleTakeOverContentModification } from '../../mcp-server/src/tools/content-modification-tools.js';
 import { ArtifactReviewService } from '../src/domains/collaborative-content/artifact-review/service.js';
-import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/store.js';
+import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { createContentModificationIntegration } from '../src/domains/collaborative-content/modification/composition.js';
 import { mediaMessageFixture } from './helpers/media-message-fixture.js';
 
@@ -83,11 +83,17 @@ test('the real MCP takeover handler uses invocation auth against the live API an
   const f = await mediaMessageFixture(t);
   const message = f.send();
   const url = await f.app.listen({ port: 0, host: '127.0.0.1' });
-  const keys = ['CAT_CAFE_API_URL', 'CAT_CAFE_INVOCATION_ID', 'CAT_CAFE_CALLBACK_TOKEN'] as const;
+  const keys = [
+    'CAT_CAFE_API_URL',
+    'CAT_CAFE_INVOCATION_ID',
+    'CAT_CAFE_CALLBACK_TOKEN',
+    'CAT_CAFE_CREDENTIAL_FILE',
+  ] as const;
   const prior = keys.map((key) => process.env[key]);
   process.env.CAT_CAFE_API_URL = url;
   process.env.CAT_CAFE_INVOCATION_ID = f.actor.invocationId;
   process.env.CAT_CAFE_CALLBACK_TOKEN = f.actor.callbackToken;
+  delete process.env.CAT_CAFE_CREDENTIAL_FILE;
   try {
     const result = await handleTakeOverContentModification({ sourceMessageId: message.id, operationId: randomUUID() });
     assert.equal(result.isError, undefined, JSON.stringify(result));

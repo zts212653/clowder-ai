@@ -36,6 +36,7 @@ import {
 } from './MessageBundleProjectionDigest.js';
 import {
   type BubbleGroupResolver,
+  type CanonicalSourceResolvers,
   createCanonicalSourceResolvers,
   type SourceRecordResolver,
 } from './MessageBundleSourceGroup.js';
@@ -334,8 +335,13 @@ export class MessageSelectionResolver {
     };
   }
 
-  async resolveCarrier(input: unknown, auth: MessageSelectionAuth): Promise<MessageSelectionReadResult> {
-    const { resolveSourceRecords, resolveBubbleGroup } = createCanonicalSourceResolvers(this.deps.messageStore);
+  /** `sourceResolvers` lets one read share a source snapshot across several carriers. */
+  async resolveCarrier(
+    input: unknown,
+    auth: MessageSelectionAuth,
+    sourceResolvers: CanonicalSourceResolvers = createCanonicalSourceResolvers(this.deps.messageStore),
+  ): Promise<MessageSelectionReadResult> {
+    const { resolveSourceRecords, resolveBubbleGroup } = sourceResolvers;
     return resolveMessageBundleCarrier({
       input,
       auth,

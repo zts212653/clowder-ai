@@ -19,6 +19,61 @@ import { watcherWorld } from './helpers/watcher-world.js';
 const MEMBERS = ['gpt52', 'spark', 'codex-sol'];
 const OWNER = 'watcher-owner';
 
+async function stoppedSource(f, terminalReason) {
+  const now = Date.now();
+  const message = await f.messages.append({
+    from: { kind: 'agent', catId: 'codex' },
+    userId: OWNER,
+    threadId: f.thread.id,
+    content: '',
+    mentions: [],
+    timestamp: now,
+  });
+  const invocationId = `stopped-${terminalReason}`;
+  await f.executions.createRunning({
+    invocationId,
+    parentInvocationId: `parent-${invocationId}`,
+    threadId: f.thread.id,
+    userId: OWNER,
+    catId: 'codex',
+    executionKind: 'ordinary',
+    startedAt: now,
+  });
+  await f.executions.transitionTerminal(invocationId, { status: 'canceled', endedAt: now + 1, terminalReason });
+  await f.executions.markResponseSettled(invocationId, { kind: 'message', messageId: message.id, settledAt: now + 1 });
+  return f.executions.get(invocationId);
+}
+
+test('a user Stop never opens a watcher round, reads guidance, invokes a member or wakes the stopped worker', async () => {
+  let guidanceReads = 0;
+  const f = await panelWorld({
+    loadGuidance: () => {
+      guidanceReads++;
+      return { text: 'guidance', digest: 'sha256:test' };
+    },
+    runMember: () => ({ sentence: 'This must never wake the stopped worker' }),
+  });
+  const source = await stoppedSource(f, 'user_cancel');
+  f.runner.offer(source, 0);
+  await f.runner.idle();
+  assert.equal(guidanceReads, 0);
+  assert.equal(f.calls.length, 0);
+  assert.equal(await f.ledger.get(watcherPanelRoundId(source.invocationId)), null);
+  assert.equal(f.published.length, 0);
+  assert.equal(f.queue.list(f.thread.id, OWNER).length, 0);
+});
+
+for (const reason of ['provider_stopped', 'process_restart']) {
+  test(`${reason} is not a user Stop and remains eligible for observation`, async () => {
+    const f = await panelWorld();
+    const source = await stoppedSource(f, reason);
+    f.runner.offer(source, 0);
+    await f.runner.idle();
+    assert.ok(f.calls.length > 0);
+    assert.equal((await f.ledger.get(watcherPanelRoundId(source.invocationId))).status, 'completed');
+  });
+}
+
 test('changing the per-family rule fences an in-flight old choice before it can deliver', async () => {
   const started = Promise.withResolvers(),
     release = Promise.withResolvers();
@@ -210,8 +265,10 @@ test('round preparation errors are logged and still reach the existing error rep
 
 test('every member judges the same cutoff and the spoken sentences arrive once, anonymously', async () => {
   const f = await panelWorld({
-    runMember: (input) =>
-      input.catId === 'gpt52' ? undefined : { sentence: `${input.catId === 'spark' ? '第一句' : '第二句'}` },
+    runMember: (input) => {
+      const label = input.round.members.find((member) => member.catId === input.catId).label;
+      return label === '甲' ? undefined : { sentence: label === '乙' ? '第一句' : '第二句' };
+    },
   });
   const [source] = await f.work('改完了');
   f.runner.offer(source, 0);
@@ -234,10 +291,23 @@ test('every member judges the same cutoff and the spoken sentences arrive once, 
   for (const catId of MEMBERS) assert.equal(JSON.stringify(delivered.source).includes(catId), false);
   assert.match(delivered.content, /第一句/);
   assert.match(delivered.content, /第二句/);
+  assert.match(
+    delivered.content,
+    /守望回看（对应守望消息ID或链接）：决定性（没它会错或漏）／有帮助但自己也会发现／多余／带偏/u,
+  );
+  assert.match(delivered.content, /每句选一档并写对应理由，多句按实际显示的标签逐句标明/u);
+  assert.doesNotMatch(delivered.content, /多句时标明甲、乙/u);
+  assert.match(delivered.content, /拿不到坐标或暂时判不了可略过，不为这行另开回合/u);
+  assert.equal(delivered.content.match(/守望回看/gu)?.length, 1, 'one optional review line for the delivered message');
   assert.equal(getMessageDisplayName(delivered), '守望猫');
   assert.equal(getMessageSpeakerName(delivered), '守望猫', 'the history read tool names no member either');
   assert.equal(isDisplayOnlySystemMessage(delivered), false, 'the worker reads it as ordinary history');
   const spokeLabels = round.members.filter((member) => member.status === 'spoke').map((member) => member.label);
+  assert.deepEqual(
+    [...delivered.content.matchAll(/\*\*([甲乙丙丁戊])\*\*：/gu)].map(([, label]) => label),
+    ['乙', '丙'],
+  );
+  assert.doesNotMatch(delivered.content, /\*\*甲\*\*/u);
   for (const label of spokeLabels) assert.match(delivered.content, new RegExp(`\\*\\*${label}\\*\\*`));
 
   const entries = f.queue.list(f.thread.id, OWNER);
@@ -248,6 +318,36 @@ test('every member judges the same cutoff and the spoken sentences arrive once, 
   f.runner.offer(source, 0);
   await f.runner.idle();
   assert.equal(f.calls.length, 3, 'the same settled turn never opens a second round');
+});
+
+test('separate deliveries with the same label ask for their message coordinate in recipient feedback', async () => {
+  const f = await panelWorld({
+    runMember: (input) =>
+      input.round.members.find((member) => member.catId === input.catId).label === '甲'
+        ? { sentence: '这条需要回看' }
+        : undefined,
+  });
+  const deliveries = [];
+  for (const text of ['第一轮完成', '第二轮完成']) {
+    const [source] = await f.work(text);
+    f.runner.offer(source, 0);
+    await f.runner.idle();
+    const round = await f.ledger.get(watcherPanelRoundId(source.invocationId));
+    deliveries.push(await f.messages.getById(round.delivery.messageId));
+  }
+  assert.notEqual(deliveries[0].id, deliveries[1].id);
+  for (const delivered of deliveries) {
+    assert.deepEqual(
+      [...delivered.content.matchAll(/\*\*([甲乙丙丁戊])\*\*：/gu)].map(([, label]) => label),
+      ['甲'],
+    );
+    assert.match(delivered.content, /守望回看（对应守望消息ID或链接）/u);
+    assert.match(delivered.content, /可直接引用已有输入坐标；拿不到坐标或暂时判不了可略过/u);
+    assert.equal(delivered.content.match(/守望回看/gu)?.length, 1);
+    for (const catId of MEMBERS) assert.equal(delivered.content.includes(catId), false);
+  }
+  assert.equal(f.published.length, 2);
+  assert.equal(f.queue.list(f.thread.id, OWNER).length, 2, 'one wake for each distinct delivery');
 });
 
 test('a turn woken by the panel skips member runs and cannot cause another delivery', async () => {

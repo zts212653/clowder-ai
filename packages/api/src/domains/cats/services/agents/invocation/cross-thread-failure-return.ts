@@ -30,6 +30,7 @@ export function crossThreadFailureReturnInput(
     userId: source.userId,
     sourceId,
     sourceCategory: 'a2a_failure',
+    persistentSourceCoords: { sourceThreadId: source.threadId, sourceMessageId: source.id, failureMessageId },
     targetCats: [source.from.catId],
     ownerAuthProvenance,
     content: [

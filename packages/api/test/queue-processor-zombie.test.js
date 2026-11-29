@@ -8,6 +8,9 @@ import { describe, it, mock } from 'node:test';
 import { adaptInvocationQueue } from './helpers/message-from-fixtures.js';
 
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
+const { DEFAULT_PRESTART_RESERVATION_TTL_MS } = await import(
+  '../dist/domains/cats/services/agents/invocation/InvocationTracker.js'
+);
 const { QueueProcessor } = await import('../dist/domains/cats/services/agents/invocation/QueueProcessor.js');
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
 const SHORT_TTL = 1000;
@@ -98,10 +101,12 @@ describe('QueueProcessor explicit stale-owner recovery (F118)', () => {
   it('explicitly reaps and requeues the exact stale pre-provider reservation', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: T0 });
     const deps = stubDeps();
-    const processor = new QueueProcessor(deps, { processingSlotTtlMs: SHORT_TTL });
+    const processor = new QueueProcessor(deps);
     const entry = await enqueueClaimed(deps);
     /** @type {any} */ (processor).processingSlots.set(slotKey('t1', 'opus'), reservation(T0, entry.id));
-    t.mock.timers.tick(SHORT_TTL + 1);
+    t.mock.timers.tick(DEFAULT_PRESTART_RESERVATION_TTL_MS);
+    assert.equal(await processor.reapStalePrestartReservations(), 0);
+    t.mock.timers.tick(1);
 
     assert.equal(await processor.reapStalePrestartReservations(), 1);
     assert.equal(/** @type {any} */ (processor).processingSlots.has(slotKey('t1', 'opus')), false);

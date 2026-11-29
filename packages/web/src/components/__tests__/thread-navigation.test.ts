@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   assignDocumentRoute,
   CHAT_THREAD_ROUTE_EVENT,
+  getReadingThreadHref,
   getThreadHref,
   getThreadIdFromPathname,
+  pushReadingThreadRouteWithHistory,
   pushThreadRouteWithHistory,
   type ThreadNavigationWindow,
 } from '../ThreadSidebar/thread-navigation';
@@ -30,6 +32,35 @@ describe('thread navigation history bridge', () => {
   it('builds the expected href for default and regular threads', () => {
     expect(getThreadHref('default')).toBe('/');
     expect(getThreadHref('thread-123')).toBe('/thread/thread-123');
+  });
+
+  it.each([
+    ['default', '/thread/default'],
+    ['thread/one #', '/thread/thread%2Fone%20%23'],
+  ])('preserves the reading identity %s in its explicit route', (threadId, href) => {
+    expect(getReadingThreadHref(threadId)).toBe(href);
+    const current = createFakeWindow('/thread/thread-a');
+    expect(pushReadingThreadRouteWithHistory(threadId, current)).toBe(href);
+    expect(current.location.pathname).toBe(href);
+    expect(current.dispatched).toEqual([CHAT_THREAD_ROUTE_EVENT]);
+  });
+
+  it('keeps ordinary home entry and the explicit lobby reading destination separate', () => {
+    const home = createFakeWindow('/thread/thread-a');
+    pushThreadRouteWithHistory('default', home);
+    expect(home.location.pathname).toBe('/');
+    const reading = createFakeWindow('/');
+    pushReadingThreadRouteWithHistory('default', reading);
+    expect(reading.location.pathname).toBe('/thread/default');
+  });
+
+  it('uses document navigation for reading returns outside the chat route group', () => {
+    const assigned: string[] = [];
+    const current = createFakeWindow('/settings');
+    current.location.assign = (url) => assigned.push(url);
+    pushReadingThreadRouteWithHistory('default', current);
+    expect(assigned).toEqual(['/thread/default']);
+    expect(current.dispatched).toEqual([]);
   });
 
   it('derives the active thread id from the pathname', () => {

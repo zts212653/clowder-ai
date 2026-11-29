@@ -88,6 +88,8 @@ export interface ProfileUpdateProposal {
   sourceThreadId: string;
   sourceInvocationId: string;
   sourceCatId: CatId; // proposing/routing cat; the repository derives the stable relationship persona
+  /** Server-attested presentation role; canonical cat identity remains unchanged. */
+  sourceRole?: 'watcher';
 
   // Target
   targetLayer: ProfileUpdateTargetLayer;

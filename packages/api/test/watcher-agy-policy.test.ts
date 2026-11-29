@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +12,22 @@ test('AGY watcher launch exposes only named MCP readers and keeps native session
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'watcher-agy-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
+  mkdirSync(join(workspace, '.cat-cafe'), { recursive: true });
+  // Explicitly declare workspace MCP capabilities so ambient checkout config cannot disable
+  // them, while also confirming unlisted servers (e.g. cat-cafe-limb) stay filtered out.
+  writeFileSync(
+    join(workspace, '.cat-cafe/capabilities.json'),
+    JSON.stringify({
+      version: 2,
+      capabilities: ['cat-cafe-collab', 'cat-cafe-memory', 'cat-cafe-limb'].map((id) => ({
+        id,
+        type: 'mcp',
+        source: 'cat-cafe',
+        enabled: true,
+        mcpServer: { command: 'node', args: [] },
+      })),
+    }),
+  );
   const profile = {
     enabled: true,
     autoApprove: true,

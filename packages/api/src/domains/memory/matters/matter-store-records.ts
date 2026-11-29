@@ -17,6 +17,7 @@ export interface StoredMatterEntry {
   source: MatterSourceReference;
   summary?: string;
   summaryAuthor?: MessageFrom;
+  summaryAuthorRole?: 'watcher';
   recordedAt?: number;
   status: 'active' | 'superseded' | 'retired';
   supersededBy?: string;
@@ -27,6 +28,7 @@ export interface MatterRow {
   title: string;
   description: string;
   description_author_json: string | null;
+  description_author_role?: 'watcher' | null;
   description_entry_id: string | null;
   access_guards_json: string | null;
   revision: number;
@@ -41,6 +43,7 @@ export interface EntryRow {
   superseded_by: string | null;
   summary: string | null;
   summary_author_json: string | null;
+  summary_author_role?: 'watcher' | null;
   created_at: number;
 }
 export interface RequestRow {
@@ -62,6 +65,7 @@ export function fromRow(row: MatterRow): StoredMatter {
     ...(row.description_author_json
       ? { descriptionAuthor: JSON.parse(row.description_author_json) as MessageFrom }
       : {}),
+    ...(row.description_author_role === 'watcher' ? { descriptionAuthorRole: 'watcher' as const } : {}),
     revision: row.revision,
     status: row.status,
     createdAt: row.created_at,

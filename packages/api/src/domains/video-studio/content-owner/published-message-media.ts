@@ -7,9 +7,47 @@ import {
 } from '@cat-cafe/shared';
 import { aggregateThreadArtifacts } from '../../cats/services/agents/routing/thread-artifacts-aggregator.js';
 import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
-import { isDurableOwnerReadEvidence, resolveVisibleReplyParent } from '../../cats/services/stores/visibility.js';
+import {
+  canViewMessage,
+  isDurableOwnerReadEvidence,
+  isEligibleReplyParent,
+} from '../../cats/services/stores/visibility.js';
 import { MediaOwnerError } from './media-errors.js';
 import type { MediaReviewPrincipal } from './published-media-access.js';
+
+/** Media admission is an owner read; recovered images remain forbidden as reply parents. */
+export async function resolveVisiblePublishedMediaMessage(
+  messages: Pick<IMessageStore, 'getById'>,
+  source: Pick<MessageMediaPublicationSource, 'messageId' | 'threadId'>,
+  principal: MediaReviewPrincipal,
+): Promise<StoredMessage | null> {
+  const message = await messages.getById(source.messageId);
+  const viewer =
+    principal.actor.kind === 'human'
+      ? ({ type: 'user' } as const)
+      : ({ type: 'cat', catId: createCatId(principal.actor.actorId) } as const);
+  if (
+    !message ||
+    message.threadId !== source.threadId ||
+    message.userId !== principal.userId ||
+    message.deletedAt ||
+    message.recall ||
+    message._tombstone ||
+    message.origin === 'briefing' ||
+    message.deliveryStatus === 'queued' ||
+    !isDurableOwnerReadEvidence(message) ||
+    !canViewMessage(message, viewer)
+  )
+    return null;
+  const recoveredImage =
+    !message.sourceParseFailure &&
+    message.from?.kind === 'system' &&
+    message.from.service === 'media-publication' &&
+    message.catId === null &&
+    message.source?.connector === 'content-review' &&
+    message.source.meta?.kind === 'generated_media_publication';
+  return recoveredImage || isEligibleReplyParent(message, { threadId: source.threadId, viewer }) ? message : null;
+}
 
 function messageItemUrl(message: StoredMessage, source: MessageMediaPublicationSource): string | undefined {
   const selector = source.item;
@@ -31,26 +69,12 @@ export async function readPublishedMessageItem(
   source: MessageMediaPublicationSource,
   principal: MediaReviewPrincipal,
 ) {
-  const message = await resolveVisibleReplyParent(
+  const message = await resolveVisiblePublishedMediaMessage(
     { getById: (id) => (messages.getArtifactById ? messages.getArtifactById(id) : messages.getById(id)) },
-    source.messageId,
-    {
-      threadId: source.threadId,
-      viewer:
-        principal.actor.kind === 'human'
-          ? { type: 'user' }
-          : { type: 'cat', catId: createCatId(principal.actor.actorId) },
-    },
+    source,
+    principal,
   );
-  if (
-    !message ||
-    message.userId !== principal.userId ||
-    message.recall ||
-    message._tombstone ||
-    message.deliveryStatus === 'queued' ||
-    !isDurableOwnerReadEvidence(message)
-  )
-    throw new MediaOwnerError('access_denied');
+  if (!message) throw new MediaOwnerError('access_denied');
   const url = messageItemUrl(message, source);
   if (!url || url !== source.expectedUrl || String(message.timestamp) !== source.messageRevision)
     throw new MediaOwnerError('publication_changed');

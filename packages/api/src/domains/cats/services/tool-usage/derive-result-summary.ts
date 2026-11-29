@@ -252,7 +252,72 @@ function compactCoverageSourcePathReader(text: string): (block: string, anchor: 
   };
 }
 
+/** The Codex transformer prefixes an MCP result's text with `mcp:server/tool (completed)`. */
+const CODEX_MCP_RESULT_LABEL = /^mcp:\S+ \(completed\)\n/;
+
+type JsonResultItem = { threadId?: unknown; messageId?: unknown; anchor?: unknown };
+
+/** What a search result must name to be read later: a message (thread + id) or a document anchor. */
+function jsonResultTarget(item: unknown, index: number) {
+  if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+  const { threadId, messageId, anchor } = item as JsonResultItem;
+  const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+  if (text(threadId) && text(messageId)) {
+    return { anchor: `message:${threadId}:${messageId}`, rank: index, threadId, messageId, docKind: 'message' };
+  }
+  return text(anchor) ? { anchor, rank: index } : null;
+}
+
+/**
+ * `search_evidence` can answer with a bare `{ results: [...] }` JSON body: resultUnit=message
+ * (MessageSearchResponse) and the older callback shape. The MCP contract keeps the message wire
+ * parseable JSON, so it carries no `<recall-meta>`; read the count from the body itself.
+ *
+ * Every result must name what a later read would open — a message, or an anchored document —
+ * and becomes one read target at its original rank: a coarser target (the whole thread) would
+ * credit reads that never touched the hit, and a result with no target would count as searched
+ * but unreadable. A list with any unreadable result is not counted by guess.
+ */
+function deriveJsonResultsBody(text: string): ResultSummary | null {
+  const json = text.replace(CODEX_MCP_RESULT_LABEL, '').trimStart();
+  if (!json.startsWith('{')) return null;
+  type Degradation = { degraded?: unknown; degradeReason?: unknown };
+  let body: Degradation & { results?: unknown; meta?: Degradation };
+  try {
+    body = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  const results = body.results;
+  if (!Array.isArray(results)) return null;
+  const targets = results.map(jsonResultTarget);
+  if (targets.some((target) => target === null)) return null;
+
+  const summary: ResultSummary = {
+    resultStatus: results.length > 0 ? 'counted' : 'no_results',
+    resultCount: results.length,
+  };
+  // MessageSearchResponse reports degradation under `meta`; the older callback shape at the top level.
+  const degradation = body.meta?.degraded === true ? body.meta : body;
+  if (degradation.degraded === true) {
+    summary.degraded = true;
+    if (typeof degradation.degradeReason === 'string' && degradation.degradeReason) {
+      summary.degradeReason = degradation.degradeReason;
+    }
+  }
+  const seen = new Set<string>();
+  const unique = (targets as NonNullable<(typeof targets)[number]>[]).filter(({ anchor }) => {
+    if (seen.has(anchor)) return false;
+    seen.add(anchor);
+    return true;
+  });
+  if (unique.length > 0) summary._f200Candidates = unique;
+  return summary;
+}
+
 function deriveSearchEvidence(text: string): ResultSummary {
+  const jsonResults = deriveJsonResultsBody(text);
+  if (jsonResults) return jsonResults;
   const meta = parseRecallMetaFromText(text);
   const summary: ResultSummary = meta ? { ...meta } : {};
   const hasStructuredResultCount = hasOwnResultCount(meta);

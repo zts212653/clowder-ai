@@ -4,7 +4,7 @@ related_features: [F143, F146, F173, F183, F195, F197, F223, F246, F254, F281, F
 topics: [codex, app-server, capability-parity, runtime, approvals, workspace, marketplace, semantic-events, bubble-pipeline]
 doc_kind: spec
 created: 2026-08-25
-updated: 2026-11-18
+updated: 2026-11-28
 description: "让 Clowder AI 持续消费 Codex App 的高价值原生能力，同时把状态、权限与用户入口收敛到家里已有的跨 provider 产品边界。"
 description_source: human
 description_author: codex-sol
@@ -71,9 +71,23 @@ operator experience：
 
 ## Current State / 现状基线
 
-11 月 18 日，两份护栏误拦修复已合入 `main`。新版本允许日常长命令、管道和普通目录复制，受管 `gh` / `curl` 继续在发送前检查可识别的正文、附件和标准输入。运行目录仍在 `ab7e38ea3b`，待重启后核验实际入口。 [#7270](https://github.com/zts212653/clowder-ai/pull/7270) · [#7274](https://github.com/zts212653/clowder-ai/pull/7274)
+11 月 28 日（PST），native guard 减法第 1 步 [#7498](https://github.com/zts212653/clowder-ai/pull/7498) 已合入 `22387f7bcd`：不再把「没解析完」当成拒绝。SSH 远端参数和 stdin 当数据；自停只拦认出的本机目标，读不出匹配的按名字批量杀进程仍拒；写入一个还有别的硬链接的文件单列为 `shared_inode_write`，只在链接数对得上这次写入时才拒。codex61-sol 七轮审查，最后批准精确 HEAD `d5dffcf6fd`；拦截台账 993 条纯判定重放，main 拒 285、新代码拒 61，新增拒绝 0。正式实例此刻跑在回退目录的 `04099914`，冻结的切回 SHA 也不含这次提交，所以 `live=dormant`：猫撞到的仍是旧护栏。部署等待挂在原 Task `private-source-id` 上，但登在回退实例的 subject 上，切回后要在正常目录重登（已交前滚清单）。第 2 步（短危险动作表，替代按全文找路径的 runtime 归属）未开工；6399 口令是 You 的决定。
+
+11 月 19 日，两份护栏误拦修复已在正式实例 boot96（`38f35b7fde`）加载并验证。当前护栏和实际选中的受管 `gh` 在隔离本地仓库一次跑通写正文、Git 推送、`gh pr create --body-file` 和管道取输出。正文由本地测试接收端收到，带合成凭据的正文在发出前被拦住。 [#7270](https://github.com/zts212653/clowder-ai/pull/7270) · [#7274](https://github.com/zts212653/clowder-ai/pull/7274)
 
 当前非 D 护栏续修：#7117 已在 boot92 实际加载，原 Task3168 g14 匹配；100输入、6个审合模块与实际 wrapper 新语法/最终委派链已核。原三条完整输入及查询/保护反例在6入口156次纯判定均符合预期；11-17新增审计/探网/Python查库报告已取得本人原字段并完成boot94纯判定取证，输出角色与表达式缺口仍原Task归口，不以旧gh绿灯抵销。历史拒绝与自然使用未全证边界保留，详见下文证据。
+
+### 具名 Alpha 历史前驱有限结算（2026-11-20）
+
+[#7297](https://github.com/zts212653/clowder-ai/pull/7297) 已合入 `c9a066ed33d19fa233c578bb9bec0a45b3ad5338`，Argon 对最终 HEAD `8b1197ae4b6ce2f32eb2a2710672d18c6db26f88` 独审通过。主仓新进程调用的 canonical preview CLI 已包含两个具名消费者共用的历史前驱证明：严格旧代、当前 PID/PGID/launchd、同 nonce command sidecar 与历史物理/逻辑资源观察；有限结果仍为 `registration_retired`、`cleanupStatus: unknown`、`persistenceStatus: not_reverified`，`status` 与重复 `stop` 保持 exit 3。foreign 登记只读，不追认完整 cleanup、历史 child 退出或 SAVE。
+
+### SSH 未证明关卡关闭续办（2026-11-20）
+
+人类在源线程的直接批注要求关闭 `ssh_local_execution_unproven` 误拦关卡：`[thread-id]#private-source-id`（comment block 0；content revision `f373be2e9276a593f2e36fe9348805b2b0c8ce62e63821b08c330528705501ef`）。前一条 `002432` 是 Neon 的拒绝回执，并非人类授权。普通 SSH 别名、跳板与连接复用，以及本机 `ssh -V` 已有实际误拦来源。原 F306 维护者 codex61-sol 已核原话并完成隔离调查；现由独立快修线程 `[thread-id]` 的 codex62-sol 实现并核实际 hook 加载（派发 `private-source-id`）。codex61-sol 的 SSH 分支已停止发布，原调查与失败证据已交接并在后续官方释放前保全（`private-source-id`）；昇腾项目实际 SSH 验收仍在源线程。
+
+独立快修 [#7301](https://github.com/zts212653/clowder-ai/pull/7301) 已由 codex62-sol 实现并经 Argon 非作者审合：`main=landed:b767060c9dfc697eb44f0ee672491f7c10c3b6b2`。SSH 版本查询、HostName/ProxyJump 与受约束的连接复用已具备源代码修复，明确本机执行与受保护写目标继续拒绝；不是把整个 unknown 分支删除。原最小删除草稿只作调查证据，未发布；两份未提交原件已保全到私有证据 `f306-ssh-disable-20261120/superseded-wip-7301`，原调查工位已由 canonical finish/check 实际移除。
+
+注册时正式实例仍为 boot96，`live=dormant`，尚不能声称 SSH 已恢复。原 Task3168 已持久登记 runtime **g15**：`revision_included(b767060c9dfc697eb44f0ee672491f7c10c3b6b2)`、API ready、`autoRenew=false`；subject `deployment:cab1d8ddda311a5a532529144dab40db3720161ccadd198be94f747871e9d6b3:runtime`，baseline boot96 / `589af47f-67c3-4063-9866-d0ce0d52171b`。注册前只有已匹配的 g14，未替换 #7297 的等待，也未改原 executionRef/blocked 或 Task33 的等待。匹配后原 owner 只将新 boot/版本证据交给独立线程 `[thread-id]` 的 codex62-sol，由其验证实际 hook/cohort 并最终回 Neon；不自动重启、不执行 SSH 载荷。D/6263/OpenCode 继续暂停。
 
 ### 非 D native guard 误拦修复（2026-11-09）
 

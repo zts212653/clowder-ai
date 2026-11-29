@@ -113,6 +113,9 @@ test('Native reads B only in its next internal turn and completes B only at its 
       steer: false,
       inputReadReceipt: true,
       inputCompletionReceipt: true,
+      // The host mailbox is installed for this run; an offer this child never claims
+      // still falls back to its own internal turn after the result, as asserted below.
+      currentTurnInput: true,
     });
     yield input(0);
     assert.equal(typeof (await s.dispatcher.initialInputRead), 'number');
@@ -164,6 +167,8 @@ test('Native reads B only in its next internal turn and completes B only at its 
   assert.equal(state.releases, 1);
 });
 
+const unclaimedCompletion = process.platform === 'win32' ? false : 'not_accepted';
+
 for (const mode of ['cancel-A', 'cancel-after-A', 'error-B', 'exit-before-B']) {
   test(`Native preserves unfinished B when ${mode}`, async () => {
     const abort = new AbortController();
@@ -188,7 +193,7 @@ for (const mode of ['cancel-A', 'cancel-after-A', 'error-B', 'exit-before-B']) {
       },
       { signal: abort.signal },
     );
-    assert.deepEqual(completed, [false]);
+    assert.deepEqual(completed, [mode === 'cancel-A' ? unclaimedCompletion : false]);
     assert.ok(state.messages.at(-1).errorCode, 'a completed A must not hide unfinished B');
     if (mode.startsWith('cancel')) assert.equal(state.messages.at(-1).errorCode, 'AGY_CANCELLED');
     assert.equal(state.closed(), true);
@@ -248,7 +253,7 @@ test('Native preserves the interrupted provider reason when queued supplements l
     failure.result.error = reason;
     yield failure;
   });
-  assert.deepEqual(completed, [false], 'A cannot sign a completion receipt for B');
+  assert.deepEqual(completed, [unclaimedCompletion], 'A cannot sign a completion receipt for B');
   assert.equal(state.messages.at(-1).errorCode, 'AGY_NATIVE_FAILED');
   assert.match(state.messages.find((message) => message.type === 'error').error, /stream was interrupted/);
   assert.equal(

@@ -26,6 +26,12 @@ import { modernCompanionInstallFixture as fixture, livingBodyHtml } from './help
 const require = createRequire(import.meta.url);
 const kernel = require('../../../desktop/plugin-window/companion-contracts.cjs');
 const LIVING = '0.3.3-candidate.3';
+const CONSOLE = '0.4.0-candidate.0';
+const ALPHA41 = {
+  pluginId: 'official.companion',
+  version: '0.1.0-alpha.41',
+  packageDigest: 'sha512-yOJJy8lotrZr4HZioxJSMHGo4oNwrhhH/hhyPR8b/nVuigRf3BTZJZCOqNhl5lYjJEGcaIgNSSZhChWwzaNIxw==',
+};
 const ALPHA38 = {
   pluginId: 'official.companion',
   version: '0.1.0-alpha.38',
@@ -70,7 +76,11 @@ test('the kernel and the Host admit the same lines; livingBody starts at 0.3.3-c
   assert.deepEqual([...kernel.COMPANION_CONTRACT_LINES], [...COMPANION_CONTRACT_LINES]);
   assert.deepEqual({ ...kernel.COMPANION_CAPABILITY_SINCE }, { ...COMPANION_CAPABILITY_SINCE });
   for (const contract of [...COMPANION_CONTRACT_LINES, '0.3.3-candidate.1', '0.3.3-candidate.2', undefined])
-    assert.equal(kernel.companionContractHas(contract, 'livingBody'), contract === LIVING, String(contract));
+    assert.equal(
+      kernel.companionContractHas(contract, 'livingBody'),
+      contract === LIVING || contract === CONSOLE,
+      String(contract),
+    );
   assert.equal(companionContractHas(LIVING, 'desk'), true, 'the living line keeps the desk');
   assert.equal(companionContractHas(LIVING, 'appAssist'), true);
 });
@@ -104,6 +114,19 @@ test('bridge 1.8.0 and its body entry are admitted only for the shipped alpha.38
     assert.equal(validateHostPluginManifest(refused).valid, false, JSON.stringify(refused.version));
 });
 
+test('alpha.41 keeps the living body and desk on the published console contract', () => {
+  assert.equal(resolveCompanionArchiveContract(ALPHA41), CONSOLE);
+  assert.equal(resolveCompanionArchiveContract({ ...ALPHA41, packageDigest: ALPHA38.packageDigest }), undefined);
+  assert.equal(companionContractHas(CONSOLE, 'desk'), true);
+  assert.equal(companionContractHas(CONSOLE, 'livingBody'), true);
+  const result = validateHostPluginManifest({
+    ...ALPHA38_MANIFEST,
+    version: ALPHA41.version,
+    configuration: [{ key: 'dutyCatProfileId', label: '回复的成员', kind: 'member', required: false }],
+  });
+  assert.equal(result.valid, true, JSON.stringify(result.errors));
+});
+
 test('old Host + new package is refused: no archive row, no line, and the older reader rejects bridge 1.8.0', () => {
   const oldTable = COMPANION_ARCHIVE_CONTRACTS.filter((row) => row.contract !== LIVING);
   assert.equal(resolveCompanionArchiveContract(ALPHA38, oldTable), undefined, 'the runtime then refuses to start');
@@ -123,6 +146,7 @@ test('body and scene commands and the living skin exist only on the livingBody l
   ];
   for (const command of commands) {
     assert.equal(companionCommandValidator(LIVING)(command), true, command.kind);
+    assert.equal(companionCommandValidator(CONSOLE)(command), true, command.kind);
     assert.equal(companionCommandValidator('0.3.3-candidate.0')(command), false, command.kind);
   }
 });

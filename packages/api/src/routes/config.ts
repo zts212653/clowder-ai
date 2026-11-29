@@ -8,6 +8,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -50,6 +51,7 @@ import { resolveHeaderUserId, resolveStrictUserId } from '../utils/request-ident
 import { getDefaultUploadDir } from '../utils/upload-paths.js';
 import { configCatOrderRoutes } from './config-cat-order.js';
 import { configChatBackgroundRoutes } from './config-chat-background.js';
+import { configConsoleThemeRoutes } from './config-console-themes.js';
 import { configConversationViewRoutes } from './config-conversation-view.js';
 import { configIgnoredItemRoutes } from './config-ignored-items.js';
 import { configLiveProjectRoutes } from './config-live-projects.js';
@@ -58,6 +60,7 @@ import { configOnboardingRoutes } from './config-onboarding.js';
 import { configProcessTalkRoutes } from './config-process-talk.js';
 import { configQuotaPinRoutes } from './config-quota-pin.js';
 import { configThreadAttentionRoutes } from './config-thread-attention.js';
+import { consoleThemePackageRoutes } from './console-theme-packages.js';
 
 const patchSchema = z.object({
   key: z.string().min(1),
@@ -143,6 +146,8 @@ interface ConfigRoutesOptions {
   };
   envFilePath?: string;
   projectRoot?: string;
+  /** Built-in console theme packages (shipped with the web console). */
+  builtinThemesRoot?: string;
   threadStore?: Pick<IThreadStore, 'get' | 'list' | 'getThreadMetadata' | 'atomicMergeThreadMetadata'>;
 }
 
@@ -218,6 +223,11 @@ export async function configRoutes(app: FastifyInstance, opts: ConfigRoutesOptio
   await app.register(configConversationViewRoutes, { projectRoot, threadStore: opts.threadStore });
   await app.register(configChatBackgroundRoutes, { projectRoot, threadStore: opts.threadStore });
   await app.register(configIgnoredItemRoutes, { projectRoot });
+  await app.register(configConsoleThemeRoutes, { projectRoot });
+  await app.register(consoleThemePackageRoutes, {
+    projectRoot,
+    builtinRoot: opts.builtinThemesRoot ?? fileURLToPath(new URL('../../../web/public/pdl/themes/', import.meta.url)),
+  });
   await app.register(configProcessTalkRoutes, { projectRoot });
   await app.register(configMessageDispositionRoutes, { projectRoot });
   await app.register(configOnboardingRoutes, { projectRoot });

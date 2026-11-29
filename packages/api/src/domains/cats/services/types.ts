@@ -36,6 +36,11 @@ import type { TurnExecutionMessageProjection } from './stores/ports/TurnExecutio
  *  so that the field has the same semantics regardless of provider.
  *  cacheReadTokens = subset of inputTokens served from cache. */
 export interface TokenUsage {
+  /** Numeric values are observed lower bounds when the native invocation total was not proven. */
+  partialFields?: ('inputTokens' | 'outputTokens' | 'cacheReadTokens')[];
+  cacheRatioEligible?: boolean;
+  quotaSnapshots?: import('@cat-cafe/shared').WatcherUsage['quotaSnapshots'];
+  codexHomeRef?: string;
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
   inputTokens?: number; // Total input (normalised across providers) — AGGREGATED across turns
   outputTokens?: number;
@@ -151,6 +156,8 @@ export interface MessageMetadata {
    */
   resumeSessionId?: string;
   usage?: TokenUsage;
+  /** F325: bytes this turn's processes sent out, observed by the host. Absent = not observed. */
+  egress?: import('@cat-cafe/shared').InvocationEgress;
   /** Host-derived operational ceiling, scoped to this verified native launch. */
   contextWindowObservation?: ObservedContextWindow;
   /** F306: bounded provider-neutral child lifecycle for live/F5 Agent Run parity. */
@@ -313,6 +320,8 @@ export type AgentMessageType =
  * A message yielded from an agent during invocation
  */
 export interface AgentMessage {
+  /** Observed native usage delta, not an inferred request or a terminal event. */
+  usageObservation?: { observationId: string; observedAt: number; usage: TokenUsage };
   /** Negative teardown fact: Host completion cannot attest that this provider stopped. */
   providerTeardown?: 'unconfirmed';
   /** The type of this message */
@@ -343,6 +352,8 @@ export interface AgentMessage {
   content?: string;
   /** Provider-written summary of prose, readable but not an authored command. */
   textSource?: 'provider_summary';
+  /** Exact display-only prefix inserted by the provider adapter, outside narration's own bytes. */
+  summaryPrefixLength?: 2;
   /** Durable content blocks projected with an explicit callback message. */
   contentBlocks?: readonly MessageContent[];
   /** Machine-readable A2A target cat for 'a2a_handoff' events. */
@@ -427,6 +438,7 @@ export interface AgentMessage {
   messageTimestamp?: number;
   /** F52: Cross-thread origin metadata (set for cross-thread callback messages) */
   extra?: {
+    providerSummary?: import('@cat-cafe/shared').ProviderSummary;
     cloudBridgeReturn?: import('@cat-cafe/shared').CloudBridgeReturnV1;
     startupRecovery?: import('@cat-cafe/shared').CodexStartupRecovery;
     outputLayout?: import('@cat-cafe/shared').MessageOutputLayoutV1;
@@ -958,10 +970,15 @@ export interface AgentClientDispatchInput {
   readonly messageIds: readonly string[];
   /** Correlates the first handoff and read-only reconciliation; not a provider dedup guarantee. */
   readonly deliveryId?: string;
+  /**
+   * The receiver can also read this input in full on its own. Hand it only to the turn already
+   * open; refuse it otherwise, and report `not_accepted` if that turn ends without taking it.
+   */
+  readonly currentTurnOnly?: boolean;
   /** Exact adapter evidence; delivery and Stop never wait for this callback. */
   readonly onInputRead?: () => Promise<void>;
-  /** Queued internal turns retain Queue custody until their own terminal result. */
-  readonly onInputCompleted?: (completed: boolean) => Promise<void>;
+  /** Own terminal result, or 'not_accepted' when the live adapter proves no provider handoff. */
+  readonly onInputCompleted?: (completed: boolean | 'not_accepted') => Promise<void>;
 }
 
 export interface AgentClientDispatchOptions {
@@ -996,6 +1013,8 @@ export interface AgentClientActiveRunDispatcher {
     readonly steer: boolean;
     readonly inputReadReceipt?: boolean;
     readonly inputCompletionReceipt?: boolean;
+    /** Can hand input to the turn already open and honours `currentTurnOnly` on each dispatch. */
+    readonly currentTurnInput?: boolean;
   };
   readonly handle: AgentClientActiveRunHandle;
   /** Exact native consumption of this run’s first input; never awaited by delivery or Stop. */

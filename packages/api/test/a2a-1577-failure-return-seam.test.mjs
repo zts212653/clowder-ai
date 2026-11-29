@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { InvocationQueue } from '../src/domains/cats/services/agents/invocation/InvocationQueue.ts';
 import { InMemoryQueueLedgerStore } from '../src/domains/cats/services/agents/invocation/queue-ledger/InMemoryQueueLedgerStore.ts';
+import { queueEntryId } from '../src/domains/cats/services/agents/invocation/queue-ledger/QueueLedger.ts';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.ts';
 import { commitFailedResponseAndEnqueueA2ACaller } from '../src/routes/callback-a2a-trigger.ts';
 
@@ -19,6 +20,15 @@ function fixture({ rejected = false } = {}) {
   const business = [];
   const receipts = [];
   const checks = [];
+  const original = messages.append({
+    userId: 'failure-owner',
+    threadId: 'failure-thread',
+    from: { kind: 'agent', catId: 'codex' },
+    content: 'Original predecessor request',
+    mentions: ['opus'],
+    timestamp: 90,
+    lifecycle: { kind: 'input', orderKey: 'original-input-order' },
+  });
   const source = messages.append({
     userId: 'failure-owner',
     threadId: 'failure-thread',
@@ -26,17 +36,29 @@ function fixture({ rejected = false } = {}) {
     content: '',
     mentions: [],
     timestamp: 100,
+    replyTo: original.id,
     lifecycle: {
       kind: 'response',
       orderKey: 'failed-response-order',
       invocationId: 'failed-child',
       targetId: 'opus',
-      inputEntryIds: [],
-      inputMessageIds: [],
+      inputEntryIds: [queueEntryId(original.id)],
+      inputMessageIds: [original.id],
       status: 'processing',
       startedAt: 100,
     },
   });
+  assert.equal(
+    messages.advanceLifecycleInputDispatch(original.id, {
+      kind: 'input',
+      orderKey: original.lifecycle.orderKey,
+      targetId: 'opus',
+      phase: 'dispatched',
+      statusMessageId: source.id,
+      dispatchedAt: 100,
+    }).kind,
+    'applied',
+  );
   const deps = {
     messageStore: messages,
     invocationQueue: queue,
@@ -75,6 +97,7 @@ function fixture({ rejected = false } = {}) {
       content: 'isolated failed provider result',
       mentions: [],
       timestamp: 100,
+      replyTo: original.id,
     },
     userId: source.userId,
     threadId: source.threadId,
@@ -83,7 +106,7 @@ function fixture({ rejected = false } = {}) {
     predecessorCatId: 'codex',
     parentInvocationId: 'failed-parent',
   };
-  return { ledger, queue, messages, source, opts, deps, drains, business, receipts, checks };
+  return { ledger, queue, messages, original, source, opts, deps, drains, business, receipts, checks };
 }
 
 test('failed response and exact predecessor queue reference commit together, without a new reporter business edge', async () => {
@@ -91,10 +114,11 @@ test('failed response and exact predecessor queue reference commit together, wit
   const result = await commitFailedResponseAndEnqueueA2ACaller(f.deps, f.opts);
   assert.equal(result.id, f.source.id);
   assert.equal(result.lifecycle.status, 'failed');
-  assert.equal(f.messages.getByThread(f.source.threadId).length, 1);
+  assert.equal(f.messages.getByThread(f.source.threadId).length, 2);
   const [row] = await f.queue.listAllDurable(f.source.threadId);
   assert.equal(row.sourceCategory, 'a2a_failure');
   assert.deepEqual(row.targets, ['codex']);
+  assert.deepEqual(row.execution.failureReturnSourceMessageIdsByCat, { codex: [f.original.id] });
   assert.equal(row.payload.messageId, f.source.id);
   assert.equal(row.payload.sourceRecordId, f.source.id);
   assert.equal(row.execution.a2aParentInvocationId, 'failed-parent');
@@ -108,6 +132,7 @@ test('replaying the same failed result is idempotent; altered result cannot muta
   const f = fixture();
   await commitFailedResponseAndEnqueueA2ACaller(f.deps, f.opts);
   const before = await f.queue.listAllDurable(f.source.threadId);
+  assert.equal(before.length, 1, 'replay checks a real admitted wake, not two empty snapshots');
   await commitFailedResponseAndEnqueueA2ACaller(f.deps, f.opts);
   assert.deepEqual(await f.queue.listAllDurable(f.source.threadId), before);
   await assert.rejects(
@@ -198,5 +223,5 @@ test('restart restores pending failure classification; consumed exact History pr
   await again.hydrateFromLedger(f.messages);
   await commitFailedResponseAndEnqueueA2ACaller({ ...f.deps, invocationQueue: again }, f.opts);
   assert.deepEqual(await again.listAllDurable(f.source.threadId), []);
-  assert.equal(f.messages.getByThread(f.source.threadId).length, 2);
+  assert.equal(f.messages.getByThread(f.source.threadId).length, 3);
 });

@@ -256,9 +256,37 @@ export class DynamicTaskStore {
 
   getByTemplateId(templateId: string): DynamicTaskDef[] {
     const rows = this.db
-      .prepare('SELECT * FROM dynamic_task_defs WHERE template_id = ? ORDER BY created_at DESC')
+      .prepare("SELECT * FROM dynamic_task_defs WHERE (template_id || '') = ? ORDER BY created_at DESC")
       .all(templateId) as RawRow[];
     return rows.map(todef);
+  }
+
+  getIntervalActivationAt(id: string): number | null {
+    // An explicit pause/resume starts a fresh interval. Repeated enable requests
+    // after the first resume leave the existing timer in place. For an approved
+    // create, the effect commit activates the task, not the draft's creation.
+    const row = this.db
+      .prepare(
+        `SELECT task.created_at, COALESCE((
+           SELECT resume.created_at FROM schedule_mutation_audit resume
+           WHERE resume.task_id = task.id AND resume.action = 'resume' AND resume.rowid > (
+             SELECT MAX(pause.rowid) FROM schedule_mutation_audit pause
+             WHERE pause.task_id = task.id AND pause.action = 'pause'
+           )
+           ORDER BY resume.rowid LIMIT 1
+         ), (
+           SELECT json_extract(effect_checkpoint_json, '$.appliedAt')
+           FROM schedule_mutation_proposals
+           WHERE mutation_kind = 'create'
+             AND status IN ('applying', 'approved')
+             AND json_extract(effect_checkpoint_json, '$.taskId') = task.id
+           ORDER BY rowid DESC LIMIT 1
+         )) AS activated_at FROM dynamic_task_defs task WHERE task.id = ?`,
+      )
+      .get(id) as { created_at: string; activated_at: number | null } | undefined;
+    if (!row) return null;
+    const activatedAt = row.activated_at ?? Date.parse(row.created_at);
+    return Number.isFinite(activatedAt) ? activatedAt : null;
   }
 
   findByDeliveryThread(threadId: string): DynamicTaskDef[] {
@@ -302,7 +330,7 @@ export class DynamicTaskStore {
     return managedCommandWaitsForSource(this.db, messageId);
   }
 
-  /** Armed hold-ball carriers for the "在等" projection; served by the schedule-list partial index. */
+  /** Armed hold-ball carriers for the "在等" projection; served by the dedicated hold-wait partial index. */
   listHoldWaitCandidates(): DynamicTaskDef[] {
     const rows = this.db
       .prepare(`SELECT * FROM dynamic_task_defs WHERE ${HOLD_WAIT_CANDIDATE_FILTER} ORDER BY created_at DESC`)
@@ -478,7 +506,7 @@ export class DynamicTaskStore {
 
   findPrivateExecutionReturns(executionThreadId: string): DevelopmentReturnRegistrationV1[] {
     const rows = this.db
-      .prepare(`SELECT id FROM dynamic_task_defs WHERE template_id = ?
+      .prepare(`SELECT id FROM dynamic_task_defs WHERE (template_id || '') = ?
       AND (json_extract(COALESCE(parent_bound_development_return_json, successor_development_return_json,
           reviewed_development_return_json, development_return_json), '$.executionThreadId') = ?
         OR json_extract(COALESCE(parent_bound_development_return_json, successor_development_return_json,

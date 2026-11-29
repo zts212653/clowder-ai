@@ -82,6 +82,8 @@ export interface CancelResult {
   catIds: string[];
   /** Exact runner(s) aborted by this action; safe witness for holder preservation. */
   executionIds?: string[];
+  /** Exact cat -> runner ownership when known; never fabricated for lock-only recovery. */
+  executionIdByCatId?: Readonly<Record<string, string>>;
 }
 
 export interface ExactCancelResult extends CancelResult {
@@ -345,12 +347,26 @@ export class InvocationTracker {
    * pending state on this read path — stuck tombstones surface via listStaleSlots()
    * and the explicit liveness reaper.
    */
-  private hasPendingTeardown(threadId: string, catId: string): boolean {
+  hasPendingTeardown(threadId: string, catId: string): boolean {
     const key = this.slotKey(threadId, catId);
     const inv = this.active.get(key);
     if (!inv) return false;
     if (inv.state !== 'canceled') return false;
     return !inv.teardownComplete;
+  }
+
+  /** Whether an exact ActiveRun is still active or in canceled-but-unfinished provider teardown (#1313). */
+  hasUnsettledActiveRun(
+    threadId: string,
+    expected: { targetId: string; invocationId: string; responseMessageId?: string },
+  ): boolean {
+    const inv = this.active.get(this.slotKey(threadId, expected.targetId));
+    if (!inv) return false;
+    if (inv.state === 'canceled' && inv.teardownComplete) return false;
+    const run = inv.activeRun;
+    if (!run || run.invocationId !== expected.invocationId) return false;
+    if (expected.responseMessageId !== undefined && run.responseMessageId !== expected.responseMessageId) return false;
+    return true;
   }
 
   /**
@@ -397,7 +413,12 @@ export class InvocationTracker {
     // getController() still returns the aborted controller for a cat cancelled BEFORE the route
     // layer grabbed its own signal (pre-invoke cancel must not be lost / fall back to the batch
     // gate). Purged at the next start-family or complete-family call for this slot.
-    return { cancelled: true, catIds, executionIds: inv.executionId ? [inv.executionId] : [] };
+    return {
+      cancelled: true,
+      catIds,
+      executionIds: inv.executionId ? [inv.executionId] : [],
+      ...(inv.executionId ? { executionIdByCatId: { [catId]: inv.executionId } } : {}),
+    };
   }
 
   /**
@@ -429,6 +450,7 @@ export class InvocationTracker {
         cancelled: true,
         catIds: inv.catIds,
         executionIds: [executionId],
+        executionIdByCatId: { [catId]: executionId },
       };
     }
 
@@ -450,6 +472,7 @@ export class InvocationTracker {
       cancelled: true,
       catIds: inv.catIds,
       executionIds: [executionId],
+      executionIdByCatId: { [catId]: executionId },
     };
   }
 

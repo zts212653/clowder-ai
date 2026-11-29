@@ -9,7 +9,10 @@ import { ThreadStore } from '../../dist/domains/cats/services/stores/ports/Threa
 import { messagesRoutes } from '../../dist/routes/messages.js';
 import { routingPreviewRoutes } from '../../dist/routes/routing-preview.js';
 
-export async function queueHttpFixture(t, { messageStore, threadStore, threadId, ledgerStore } = {}) {
+export async function queueHttpFixture(
+  t,
+  { messageStore, threadStore, threadId, ledgerStore, registry: registryOverride, turnExecutionStore } = {},
+) {
   const agents = new AgentRegistry();
   for (const catId of ['opus', 'codex', 'gemini']) {
     agents.register(catId, {
@@ -21,8 +24,14 @@ export async function queueHttpFixture(t, { messageStore, threadStore, threadId,
   const messages = messageStore ?? new MessageStore();
   const threads = threadStore ?? new ThreadStore();
   const thread = threadId ? await threads.get(threadId) : await threads.create('owner', 'real preview and admission');
-  const registry = new InvocationRegistry();
-  const router = new AgentRouter({ agentRegistry: agents, registry, messageStore: messages, threadStore: threads });
+  const registry = registryOverride ?? new InvocationRegistry();
+  const router = new AgentRouter({
+    agentRegistry: agents,
+    registry,
+    messageStore: messages,
+    threadStore: threads,
+    turnExecutionStore,
+  });
   const queue = new InvocationQueue(ledgerStore, {
     resolveTargets: (targets, threadId, content, exact) => router.resolveSendTargets(targets, threadId, content, exact),
   });

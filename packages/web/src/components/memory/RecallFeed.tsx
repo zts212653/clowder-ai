@@ -2,7 +2,15 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLinkIcon } from '@/components/HubConfigIcons';
-import { groupRecallEvents, type RecallGroup, recallKind, recallReadCount } from '@/hooks/recall-feed-model';
+import {
+  countRecallEvents,
+  countUnrecordedRecalls,
+  groupRecallEvents,
+  isRecallSearch,
+  type RecallGroup,
+  recallKind,
+  recallReadCount,
+} from '@/hooks/recall-feed-model';
 import { useThreadRecall } from '@/hooks/useRecallEvents';
 import { useChatStore } from '@/stores/chatStore';
 import { kickTeleportResolve, planTeleport } from '@/utils/teleport';
@@ -86,8 +94,10 @@ export function RecallFeed() {
     messages,
   );
   const groups = target ? allGroups : filteredGroups;
-  const retrievals = events.filter((event) => recallKind(event) !== 'delivery');
-  const deliveryCount = events.length - retrievals.length;
+  // Searches, deliveries and the cat's own reads are counted separately: none is derived from another.
+  const retrievals = events.filter(isRecallSearch);
+  const { delivery: deliveryCount, read: ownReadCount = 0 } = countRecallEvents(events);
+  const unrecordedCount = countUnrecordedRecalls(events);
   const partial = historyStatus === 'error' && events.length > 0;
   const loading = historyStatus === 'loading' || cuesLoading;
   const targetGroup = findTargetGroup(allGroups, target);
@@ -128,11 +138,18 @@ export function RecallFeed() {
           <p className="text-compact text-cafe-secondary">
             {historyCount === 100 && '最近 100 次召回里：'}
             <span className="whitespace-nowrap">猫检索 {retrievals.length} 次</span>，其中{' '}
+            {unrecordedCount > 0 && <span className="whitespace-nowrap">{unrecordedCount} 次搜了但结果没记下来，</span>}
             <span className="whitespace-nowrap">
               {retrievals.filter((event) => recallReadCount(event) > 0).length} 次之后读了结果
             </span>
             {' · '}
             <span className="whitespace-nowrap">系统递送 {deliveryCount} 条</span>
+            {ownReadCount > 0 && (
+              <>
+                {' · '}
+                <span className="whitespace-nowrap">主动读取 {ownReadCount} 次</span>
+              </>
+            )}
           </p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">

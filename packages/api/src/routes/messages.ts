@@ -1,3 +1,4 @@
+import { readResponseDraftOutput } from '../domains/cats/services/agents/invocation/response-draft-output.js';
 /**
  * Messages API Routes
  * POST /api/messages - 发送消息 (JSON or multipart with images)
@@ -320,7 +321,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     let threadId: string | undefined;
     let contentBlocks: MessageContent[] | undefined;
     let idempotencyKey: string | undefined;
-    let composerDraftRevision: number | undefined;
+    let composerDraftRevision: number | 'current' | undefined;
     // F35: Whisper fields
     let whisperVisibility: 'whisper' | undefined;
     let whisperRecipients: readonly CatId[] | undefined;
@@ -1225,6 +1226,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
         ...(m.extra?.watcher ||
         m.extra?.cloudBridgeReturn ||
         m.extra?.outputLayout ||
+        m.extra?.providerSummary ||
         m.extra?.runtimeInteractionCard ||
         m.extra?.pluginAddressedReceipt ||
         m.extra?.targetResponse ||
@@ -1257,6 +1259,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
                 ...(m.extra?.watcher ? { watcher: m.extra.watcher } : {}),
                 ...(m.extra?.cloudBridgeReturn ? { cloudBridgeReturn: m.extra.cloudBridgeReturn } : {}),
                 ...(m.extra?.outputLayout ? { outputLayout: m.extra.outputLayout } : {}),
+                ...(m.extra?.providerSummary ? { providerSummary: m.extra.providerSummary } : {}),
                 ...(m.extra?.runtimeInteractionCard ? { runtimeInteractionCard: m.extra.runtimeInteractionCard } : {}),
                 ...(m.extra?.pluginAddressedReceipt ? { pluginAddressedReceipt: m.extra.pluginAddressedReceipt } : {}),
                 ...(m.extra?.targetResponse ? { targetResponse: m.extra.targetResponse } : {}),
@@ -1362,15 +1365,21 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
         for (const d of drafts) {
           const index = processingResponseIndexByInvocationId.get(d.invocationId);
           if (index === undefined) continue;
+          const output = readResponseDraftOutput(d, {
+            threadId: resolvedThreadId,
+            catId: d.catId,
+            turnInvocationId: d.invocationId,
+          });
           chatItems[index] = {
             ...chatItems[index],
-            content: d.content,
+            content: output.content,
             isDraft: true,
-            ...(d.extra?.outputLayout
+            ...(d.extra?.outputLayout || output.providerSummary
               ? {
                   extra: {
                     ...((chatItems[index].extra ?? {}) as Record<string, unknown>),
-                    outputLayout: d.extra.outputLayout,
+                    ...(d.extra?.outputLayout ? { outputLayout: d.extra.outputLayout } : {}),
+                    ...(output.providerSummary ? { providerSummary: output.providerSummary } : {}),
                   },
                 }
               : {}),

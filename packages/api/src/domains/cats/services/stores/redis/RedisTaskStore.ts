@@ -78,7 +78,11 @@ import {
 } from './deployment-wait-index.js';
 import { mutateOrdinaryRedisTask } from './RedisOrdinaryTaskMutation.js';
 import { hydrateTask, hydrateWaitRegistration, serializeTask } from './RedisTaskCodec.js';
-import { fetchRedisTasksByIds, readRedisTaskThreadPage } from './RedisTaskCollectionReader.js';
+import {
+  fetchRedisTasksByIds,
+  readRedisTaskRegistrationPage,
+  readRedisTaskThreadPage,
+} from './RedisTaskCollectionReader.js';
 import { RedisTaskDataControllerStore } from './RedisTaskDataControllerStore.js';
 import { RedisTaskDevelopmentWorkStore } from './RedisTaskDevelopmentWorkStore.js';
 import { RedisTaskEntrustedWorkMutationStore } from './RedisTaskEntrustedWorkMutationStore.js';
@@ -338,6 +342,15 @@ export class RedisTaskStore implements ITaskStore {
     const ids = await this.redis.zrange(TaskKeys.kind(kind), 0, -1);
     if (ids.length === 0) return [];
     return fetchRedisTasksByIds(this.redis, ids, { cleanupKey: TaskKeys.kind(kind) });
+  }
+
+  listByRegistrationBefore(
+    kind: TaskKind,
+    startedAt: number,
+    limit: number,
+    after?: { timestamp: number; id: string },
+  ) {
+    return readRedisTaskRegistrationPage(this.redis, kind, startedAt, limit, after);
   }
 
   async patchAutomationState(taskId: string, patch: Partial<AutomationState>): Promise<TaskItem | null> {

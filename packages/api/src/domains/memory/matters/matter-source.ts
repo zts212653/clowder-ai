@@ -1,62 +1,95 @@
 import { createHash } from 'node:crypto';
 import type { MatterSourceCoordinate, MatterSourceInput, MessageFrom, QuoteContextAttachment } from '@cat-cafe/shared';
 import { resolveThreadAccess } from '../../cats/services/session/thread-access-policy.js';
+import { isAdmittedSystemSource } from '../../cats/services/stores/admitted-system-source.js';
 import { messageFrom } from '../../cats/services/stores/message-from.js';
 import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
-import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
-import { canQuoteInPublicReply, isEligibleReplyParent, type Viewer } from '../../cats/services/stores/visibility.js';
+import type { IThreadStore, Thread } from '../../cats/services/stores/ports/ThreadStore.js';
+import {
+  canQuoteInPublicReply,
+  canViewMessage,
+  isTimelinePublished,
+  type Viewer,
+} from '../../cats/services/stores/visibility.js';
 
 export interface MatterActor {
   userId: string;
   viewer: Viewer;
+  sourceRole?: 'watcher';
   publicReply?: boolean;
   signal?: AbortSignal;
   /** Bound by authenticated callback state, never accepted in the model's payload. */
   invocation?: { threadId: string; triggerMessageId?: string };
 }
 export interface MatterSourceReaders {
-  messageStore: Pick<IMessageStore, 'getById'>;
-  threadStore: Pick<IThreadStore, 'get' | 'list'>;
+  messageStore: Pick<IMessageStore, 'getById' | 'getMatterSourceMessages'>;
+  threadStore: Pick<IThreadStore, 'get' | 'list' | 'getMatterAccessThreads'>;
 }
 export class MatterMemoryError extends Error {
   constructor(
-    readonly code: 'not_available' | 'invalid_source' | 'stale_revision' | 'request_conflict' | 'invalid_cursor',
-    readonly detail?: { reason: string; hint: string },
+    readonly code:
+      | 'not_available'
+      | 'invalid_source'
+      | 'stale_revision'
+      | 'request_conflict'
+      | 'invalid_cursor'
+      | 'entry_superseded'
+      | 'entry_retired',
+    readonly detail?: { reason: string; hint: string; currentEntryId?: string },
   ) {
     super(code);
   }
 }
 
-export async function canReadMatterThread(
+async function readableMatterThread(
   readers: MatterSourceReaders,
   actor: MatterActor,
   threadId: string,
-): Promise<boolean> {
+): Promise<Thread | null> {
   actor.signal?.throwIfAborted();
   const thread = await readers.threadStore.get(threadId);
-  if (!thread || thread.deletedAt) return false;
+  if (!thread || thread.deletedAt) return null;
   const access = await resolveThreadAccess({
     threadStore: readers.threadStore,
     thread,
     userId: actor.userId,
     request: { resource: 'transcript', action: 'read' },
   });
-  return access.status === 200;
+  return access.status === 200 ? thread : null;
 }
+export async function canReadMatterThread(
+  readers: MatterSourceReaders,
+  actor: MatterActor,
+  threadId: string,
+): Promise<boolean> {
+  return (await readableMatterThread(readers, actor, threadId)) !== null;
+}
+
+type MatterSourceThread = Pick<Thread, 'id' | 'createdBy' | 'deletedAt'>;
+
+/**
+ * Source admission is the exact-read rule (callback get-message), not public reply-parent
+ * eligibility: an admitted system message such as a watcher delivery may be a source.
+ * A watcher delivery admits only the cat it addresses; its owner reads every delivery in the thread.
+ */
+function isAdmittedMatterSource(message: StoredMessage, actor: MatterActor, thread: MatterSourceThread): boolean {
+  if (!isTimelinePublished(message) || !canViewMessage(message, actor.viewer)) return false;
+  const admitted = (catId?: string) =>
+    isAdmittedSystemSource(message, { userId: actor.userId, thread, catId, purpose: 'read' });
+  if (actor.viewer.type === 'cat') return admitted(actor.viewer.catId);
+  return admitted() || (message.extra?.targetCats ?? []).some((catId) => admitted(catId));
+}
+
 export function matterDigest(value: unknown): string {
   return `sha256:${createHash('sha256').update(JSON.stringify(value)).digest('hex')}`;
 }
 
-/** Exact-source admission intentionally does not consult index.current or search. */
-export async function readMatterMessage(
-  readers: MatterSourceReaders,
+export function validateLoadedMatterMessage(
+  message: StoredMessage | null | undefined,
   actor: MatterActor,
   coordinate: { threadId: string; messageId: string },
-): Promise<StoredMessage | null> {
-  actor.signal?.throwIfAborted();
-  if (!(await canReadMatterThread(readers, actor, coordinate.threadId))) return null;
-  const message = await readers.messageStore.getById(coordinate.messageId);
-  actor.signal?.throwIfAborted();
+  thread: MatterSourceThread,
+): StoredMessage | null {
   if (
     !message ||
     message.id !== coordinate.messageId ||
@@ -67,9 +100,23 @@ export async function readMatterMessage(
     message.deletedAt
   )
     return null;
-  if (!isEligibleReplyParent(message, { threadId: coordinate.threadId, viewer: actor.viewer })) return null;
+  if (!isAdmittedMatterSource(message, actor, thread)) return null;
   if (actor.publicReply && !canQuoteInPublicReply(message)) return null;
   return message;
+}
+
+/** Exact-source admission intentionally does not consult index.current or search. */
+export async function readMatterMessage(
+  readers: MatterSourceReaders,
+  actor: MatterActor,
+  coordinate: { threadId: string; messageId: string },
+): Promise<StoredMessage | null> {
+  actor.signal?.throwIfAborted();
+  const thread = await readableMatterThread(readers, actor, coordinate.threadId);
+  if (!thread) return null;
+  const message = await readers.messageStore.getById(coordinate.messageId);
+  actor.signal?.throwIfAborted();
+  return validateLoadedMatterMessage(message, actor, coordinate, thread);
 }
 
 interface RawSegment {
@@ -174,13 +221,37 @@ export function matchesMatterSourceSelection(
   return Boolean(segment && coordinateFor(message, source, segment).sourceRevision === expectedRevision);
 }
 
+/**
+ * Writer-supplied coordinates only. Cross-thread deliveries are stored in the recipient thread:
+ * name that thread when this actor could cite the message there; anything else stays opaque.
+ */
+export async function unavailableMatterSourceError(
+  readers: MatterSourceReaders,
+  actor: MatterActor,
+  cited: { threadId: string; messageId: string },
+): Promise<MatterMemoryError> {
+  const stored = await readers.messageStore.getById(cited.messageId);
+  actor.signal?.throwIfAborted();
+  if (
+    stored &&
+    stored.threadId !== cited.threadId &&
+    stored.userId === actor.userId &&
+    (await readMatterMessage(readers, actor, { threadId: stored.threadId, messageId: cited.messageId }))
+  )
+    return new MatterMemoryError('invalid_source', {
+      reason: 'thread_mismatch',
+      hint: `This message is stored in thread ${stored.threadId}, not ${cited.threadId}. Cross-thread deliveries are stored in the recipient thread; retry with threadId ${stored.threadId} and the same messageId.`,
+    });
+  return new MatterMemoryError('not_available');
+}
+
 export async function captureMatterSource(
   readers: MatterSourceReaders,
   actor: MatterActor,
   input: MatterSourceInput,
 ): Promise<MatterSourceCoordinate> {
   const message = await readMatterMessage(readers, actor, input);
-  if (!message) throw new MatterMemoryError('not_available');
+  if (!message) throw await unavailableMatterSourceError(readers, actor, input);
   const segment = rawSegment(message, input, true)!;
   if (input.end > segment.text.length || input.start >= input.end || input.start < 0)
     throw new MatterMemoryError('invalid_source', {
@@ -202,7 +273,7 @@ export async function findMatterSourceSelection(
   input: { threadId: string; messageId: string; quote: string },
 ): Promise<MatterSourceInput> {
   const message = await readMatterMessage(readers, actor, input);
-  if (!message) throw new MatterMemoryError('not_available');
+  if (!message) throw await unavailableMatterSourceError(readers, actor, input);
   const candidates: Array<{
     segment: MatterSourceInput['segment'];
     contentBlockIndex?: number;
@@ -235,6 +306,64 @@ export async function findMatterSourceSelection(
   return matches[0]!;
 }
 
+export function extractMatterQuoteAttachmentTarget(
+  message: StoredMessage,
+  source: MatterSourceCoordinate,
+): { threadId: string; messageId: string } | null {
+  if (source.segment !== 'quote_text') return null;
+  const segment = rawSegment(message, source);
+  if (!segment || coordinateFor(message, source, segment).sourceRevision !== source.sourceRevision) return null;
+  const attachment = segment.attachment;
+  if (
+    attachment?.source.kind === 'message' &&
+    !attachment.source.artifactFile &&
+    attachment.selectionStart !== undefined &&
+    attachment.selectionEnd !== undefined
+  ) {
+    return { threadId: attachment.source.threadId, messageId: attachment.source.messageId };
+  }
+  return null;
+}
+
+export function projectLoadedMatterSource(
+  message: StoredMessage,
+  source: MatterSourceCoordinate,
+  quotedMessage: StoredMessage | null,
+): {
+  sourceStatus: 'current' | 'changed';
+  quote?: string;
+  verifiedQuotedAuthor?: MessageFrom;
+} {
+  const segment = rawSegment(message, source);
+  if (!segment || coordinateFor(message, source, segment).sourceRevision !== source.sourceRevision) {
+    return { sourceStatus: 'changed' };
+  }
+  const result: { sourceStatus: 'current'; quote: string; verifiedQuotedAuthor?: MessageFrom } = {
+    sourceStatus: 'current',
+    quote: segment.text.slice(source.start, source.end),
+  };
+  const attachment = segment.attachment;
+  if (
+    quotedMessage &&
+    source.segment === 'quote_text' &&
+    attachment?.source.kind === 'message' &&
+    !attachment.source.artifactFile &&
+    attachment.selectionStart !== undefined &&
+    attachment.selectionEnd !== undefined
+  ) {
+    const body = rawSegment(quotedMessage, {
+      ...source,
+      segment: 'body',
+      contentBlockIndex: undefined,
+      attachmentId: undefined,
+    });
+    if (body && body.text.slice(attachment.selectionStart, attachment.selectionEnd) === attachment.text) {
+      result.verifiedQuotedAuthor = messageFrom(quotedMessage);
+    }
+  }
+  return result;
+}
+
 export async function projectMatterSource(
   readers: MatterSourceReaders,
   actor: MatterActor,
@@ -246,33 +375,7 @@ export async function projectMatterSource(
 } | null> {
   const message = await readMatterMessage(readers, actor, source);
   if (!message) return null;
-  const segment = rawSegment(message, source);
-  if (!segment || coordinateFor(message, source, segment).sourceRevision !== source.sourceRevision)
-    return { sourceStatus: 'changed' };
-  const result: { sourceStatus: 'current'; quote: string; verifiedQuotedAuthor?: MessageFrom } = {
-    sourceStatus: 'current',
-    quote: segment.text.slice(source.start, source.end),
-  };
-  const attachment = segment.attachment;
-  if (
-    source.segment === 'quote_text' &&
-    attachment?.source.kind === 'message' &&
-    !attachment.source.artifactFile &&
-    attachment.selectionStart !== undefined &&
-    attachment.selectionEnd !== undefined
-  ) {
-    const quoted = await readMatterMessage(readers, actor, attachment.source);
-    if (quoted) {
-      const body = rawSegment(quoted, {
-        ...source,
-        segment: 'body',
-        contentBlockIndex: undefined,
-        attachmentId: undefined,
-      });
-      if (body && body.text.slice(attachment.selectionStart, attachment.selectionEnd) === attachment.text) {
-        result.verifiedQuotedAuthor = messageFrom(quoted);
-      }
-    }
-  }
-  return result;
+  const target = extractMatterQuoteAttachmentTarget(message, source);
+  const quoted = target ? await readMatterMessage(readers, actor, target) : null;
+  return projectLoadedMatterSource(message, source, quoted);
 }

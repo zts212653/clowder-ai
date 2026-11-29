@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { restrictWatcherLaunch } from '../../src/infrastructure/harness-eval/watcher-offline/launch.js';
+import {
+  restrictWatcherLaunch,
+  watcherNativeStateRoot,
+} from '../../src/infrastructure/harness-eval/watcher-offline/launch.js';
+
+test('native journal root comes only from the actual recorded Codex launch environment', () => {
+  const launch = { command: 'codex', args: [], env: { CODEX_HOME: '/actual/account' } };
+  assert.equal(watcherNativeStateRoot('openai', true, launch), '/actual/account');
+  assert.equal(watcherNativeStateRoot('openai', false, launch), undefined);
+  assert.equal(watcherNativeStateRoot('anthropic', true, launch), undefined);
+  assert.equal(watcherNativeStateRoot('openai', true, { ...launch, env: { CODEX_HOME: null } }), undefined);
+});
 
 test('Codex read-only cannot inherit project knowledge or execute native tools during a replay', () => {
   const original = {

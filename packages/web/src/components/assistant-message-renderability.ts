@@ -1,6 +1,7 @@
 import { isCrossThreadProvenance } from '@cat-cafe/shared';
 import type { ChatMessage } from '@/stores/chat-types';
 import { hasCliEvents } from './cli-output/toCliEvents';
+import { messageProviderSummary } from './reply-layers/provider-summary';
 
 /**
  * Single visual handoff contract for assistant messages.
@@ -26,7 +27,14 @@ export interface EmptyResponseLifecycleNotice {
 export function hasAssistantBody(message: ChatMessage, context: AssistantMessageRenderContext = {}): boolean {
   const hasTextContent = message.content.trim().length > 0;
   const hasBlocks = Boolean(message.contentBlocks?.length);
-  if (hasTextContent || hasBlocks || message.extra?.rich?.blocks?.length || message.thinking) return true;
+  if (
+    hasTextContent ||
+    hasBlocks ||
+    message.extra?.rich?.blocks?.length ||
+    message.thinking ||
+    messageProviderSummary(message, context.currentThreadId)
+  )
+    return true;
   const isStreamOrigin = message.origin === 'stream';
   const mergedCliStdout = message.extra?.stream?.cliStdout;
   const mergedSpeechContent = message.extra?.stream?.speechContent;

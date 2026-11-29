@@ -9,28 +9,35 @@ import type { CompileL0Options } from '../../../domains/cats/services/agents/pro
 import type { AgentServiceOptions } from '../../../domains/cats/services/types.js';
 import { spawnCli } from '../../../utils/cli-spawn.js';
 import type { WatcherCandidate } from './candidate.js';
+import { type FrozenWatcherImage, frozenWatcherImageOptions, verifyWatcherImageLaunch } from './frozen-images.js';
 import { WATCHER_INSTRUCTIONS } from './instructions.js';
-import { restrictWatcherLaunch } from './launch.js';
+import { restrictWatcherLaunch, watcherNativeStateRoot } from './launch.js';
 import { NativeWatcherObservation } from './native-observation.js';
 import { textDigest } from './protocol.js';
+import { watcherDeveloperInstructionsDigest, watcherRenderedRoleDigest } from './role-proof.js';
 import type { WatcherAdapter, WatcherCall } from './run-case.js';
 import { WATCHER_WIRE_SCHEMA } from './wire-schema.js';
 
+export function offlineWatcherInstructions(catId: string, model: string, role = WATCHER_INSTRUCTIONS): string {
+  return `Identity: @${catId}; model=${model}. Role: isolated offline watcher.\n${role}`;
+}
+
 export function nativeWatcherAdapter(
   candidate: WatcherCandidate,
-  input: { workingDirectory: string; effort: CliEffortPreset; timeoutMs: number },
+  input: {
+    workingDirectory: string;
+    effort: CliEffortPreset;
+    timeoutMs: number;
+    roleInstructions?: string;
+    recordNativeSession?: boolean;
+    frozenImages?: readonly FrozenWatcherImage[];
+  },
 ): WatcherAdapter {
   mkdirSync(input.workingDirectory, { recursive: true, mode: 0o700 });
   const schema = JSON.stringify(WATCHER_WIRE_SCHEMA);
   const schemaPath = join(input.workingDirectory, 'response-schema.json');
   writeFileSync(schemaPath, schema, { mode: 0o600, flag: 'wx' });
-  const instructions =
-    'Identity: @' +
-    candidate.catId +
-    '; model=' +
-    candidate.model +
-    '. Role: isolated offline watcher.\n' +
-    WATCHER_INSTRUCTIONS;
+  const instructions = offlineWatcherInstructions(candidate.catId, candidate.model, input.roleInstructions);
   // The evaluator owns these frozen role instructions. Ordinary member L0 is unchanged.
   // The hash below covers this role, not the CLI's built-in system prompt.
   const frozenL0Input = freezeL0Input({
@@ -46,6 +53,7 @@ export function nativeWatcherAdapter(
     if (catId !== candidate.catId || frozenInput?.inputDigest !== frozenL0Input.inputDigest)
       throw new Error('watcher_identity_mismatch');
     const body = renderFrozenL0Input(frozenInput);
+    watcherRenderedRoleDigest(instructions, body);
     if (outPath) writeFileSync(outPath, body, { mode: 0o600 });
     return body;
   };
@@ -70,19 +78,47 @@ export function nativeWatcherAdapter(
           ? new CodexAgentService({ ...identity, carrierMode: 'exec_json' })
           : new ClaudeAgentService(identity);
       let launches = 0;
-      const launchEvidence: Pick<WatcherCall, 'nativeCommand' | 'nativeEffort' | 'launchDigest'> = {};
+      const offlineInvocationId = `watcher-offline-${randomUUID()}`;
+      const launchEvidence: Pick<
+        WatcherCall,
+        | 'nativeCommand'
+        | 'nativeEffort'
+        | 'launchDigest'
+        | 'nativeImageDigests'
+        | 'nativeStateRoot'
+        | 'renderedInstructionDigest'
+        | 'nativeDeveloperInstructionsDigest'
+      > = {};
       const options: AgentServiceOptions = {
         ...candidate.options,
+        ...(input.frozenImages ? frozenWatcherImageOptions(input.frozenImages) : {}),
         frozenL0Input,
         sessionId: undefined,
-        invocationId: 'watcher-offline-' + randomUUID(),
+        invocationId: offlineInvocationId,
         workingDirectory: input.workingDirectory,
         reasoningEffortOverride: input.effort,
         toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
         signal,
         spawnCliOverride: async function* (original) {
           if (++launches !== 1) throw new Error('watcher_implicit_retry_rejected');
-          const restricted = restrictWatcherLaunch(candidate.provider, original, schemaPath, schema);
+          const restricted = restrictWatcherLaunch(candidate.provider, original, schemaPath, schema, {
+            recordNativeSession: input.recordNativeSession,
+          });
+          const rendered = renderFrozenL0Input(frozenL0Input);
+          launchEvidence.renderedInstructionDigest = watcherRenderedRoleDigest(instructions, rendered);
+          if (candidate.provider === 'openai')
+            launchEvidence.nativeDeveloperInstructionsDigest = watcherDeveloperInstructionsDigest(
+              restricted.args,
+              rendered,
+            );
+          launchEvidence.nativeStateRoot = watcherNativeStateRoot(
+            candidate.provider,
+            input.recordNativeSession,
+            restricted,
+          );
+          if (input.frozenImages) {
+            launchEvidence.nativeImageDigests = verifyWatcherImageLaunch(restricted.args, input.frozenImages);
+          }
           launchEvidence.nativeCommand = restricted.command;
           launchEvidence.launchDigest = textDigest(JSON.stringify(restricted.args));
           const effortIndex = restricted.args.indexOf('--effort');
@@ -105,6 +141,7 @@ export function nativeWatcherAdapter(
       return {
         ...observation.finish(Date.now() - started, signal.aborted),
         ...launchEvidence,
+        offlineInvocationId,
         instructionDigest: textDigest(instructions),
       };
     },

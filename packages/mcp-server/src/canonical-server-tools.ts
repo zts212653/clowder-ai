@@ -50,6 +50,7 @@ import { pageActionTools } from './tools/page-action-tools.js';
 import { readMemoryTools } from './tools/read-memory-tools.js';
 import { rememberTools } from './tools/remember-tool.js';
 import { watcherTools } from './tools/watcher-tools.js';
+import { worktreeRetirementTools } from './tools/worktree-retirement-tools.js';
 
 export const CANONICAL_TOOL_SOURCES = {
   collab: [
@@ -65,6 +66,7 @@ export const CANONICAL_TOOL_SOURCES = {
     ...artifactReviewTools,
     ...contentModificationTools,
     ...workTools,
+    ...worktreeRetirementTools,
     ...externalRuntimeSessionCallbackTools,
     ...hubActionTools,
     ...pageActionTools,

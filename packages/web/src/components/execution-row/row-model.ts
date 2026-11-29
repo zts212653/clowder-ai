@@ -16,7 +16,7 @@ import type {
   ActiveHoldWaitProjection,
 } from '@cat-cafe/shared';
 import { activeExecutionKey } from '@/stores/activeExecutionStore';
-import type { QueueEntry } from '@/stores/chat-types';
+import type { LivenessWarningSnapshot, QueueEntry } from '@/stores/chat-types';
 import { type ExecutionRowWords, executionRowCopy } from './execution-row.shell-copy';
 import type { QueueWaitInfo } from './queue-view';
 
@@ -41,6 +41,11 @@ export type StopSlot =
   | { kind: 'blocked'; reason: ActiveExecutionNonCancelableReason }
   | { kind: 'none' };
 
+export interface QuietExecution {
+  since: number | null;
+  nativeWarning?: Pick<LivenessWarningSnapshot, 'level' | 'lastNativeStep'>;
+}
+
 export interface ExecutionRowInput {
   /** Injected clock: the model is deterministic. */
   now: number;
@@ -52,7 +57,7 @@ export interface ExecutionRowInput {
    * activeExecutionKey()s of live turns that went quiet (isStreamingTipSuppressed). `since` is the last
    * activity time when the lifecycle knows it, null when only the status says so (do not invent minutes).
    */
-  silent: Readonly<Record<string, { since: number | null }>>;
+  silent: Readonly<Record<string, QuietExecution>>;
   /** The canonical projection failed its last refresh for this thread. */
   hydrationStale: boolean;
   /** An initial read is still inside its bounded confirmation window. */
@@ -87,6 +92,7 @@ export interface ExecutionRowModel {
   silentCount: number;
   /** How long the single quiet turn has been quiet; null when unknown. */
   silentForMs: number | null;
+  nativeWarning?: QuietExecution['nativeWarning'];
   stop: StopSlot;
   /** Non-empty ⇒ the row floats a 强制重置. */
   forceReset: readonly ForceResetReason[];
@@ -122,6 +128,7 @@ function stopSlotFor(single: ActiveExecutionProjection | null, pendingKeys: Read
 interface Counts {
   running: number;
   silent: number;
+  canResetSilentTurn: boolean;
   unverified: boolean;
   confirming: boolean;
   queued: number;
@@ -144,7 +151,7 @@ function statusFor(counts: Counts, stop: StopSlot): RowStatus {
 /** Execution recovery reasons, in a fixed order. */
 function forceResetReasons(counts: Counts): ForceResetReason[] {
   const reasons: ForceResetReason[] = [];
-  if (counts.silent > 0) reasons.push('silent_turn');
+  if (counts.canResetSilentTurn) reasons.push('silent_turn');
   if (counts.unverified) reasons.push('unverified_legacy');
   return reasons;
 }
@@ -158,11 +165,19 @@ export function deriveExecutionRow(input: ExecutionRowInput): ExecutionRowModel 
   const executions = [...input.executions].sort(ORDER);
   const { queue } = input;
   const single = executions.length === 1 ? executions[0] : null;
+  const quiet = single ? input.silent[activeExecutionKey(single)] : undefined;
   const visibleQueueCount = queue.entries.length;
   const holds = [...(input.waits ?? [])].sort((left, right) => left.wakeAt - right.wakeAt);
   const counts: Counts = {
     running: executions.length,
     silent: executions.filter((execution) => input.silent[activeExecutionKey(execution)] !== undefined).length,
+    canResetSilentTurn: executions.some((execution) => {
+      const silence = input.silent[activeExecutionKey(execution)];
+      return (
+        silence &&
+        (silence.nativeWarning?.level !== 'alive_but_silent' || execution.cancelability.state !== 'cancelable')
+      );
+    }),
     unverified: executions.length === 0 && input.hasUnverifiedLegacyExecution && !input.hydrationLoading,
     confirming: executions.length === 0 && input.hasUnverifiedLegacyExecution && Boolean(input.hydrationLoading),
     queued: visibleQueueCount,
@@ -184,6 +199,7 @@ export function deriveExecutionRow(input: ExecutionRowInput): ExecutionRowModel 
     elapsedMs: single ? Math.max(0, input.now - single.startedAt) : null,
     silentCount: counts.silent,
     silentForMs: silenceOf(single, input),
+    ...(quiet?.nativeWarning ? { nativeWarning: quiet.nativeWarning } : {}),
     stop,
     forceReset,
     resume,
@@ -227,8 +243,28 @@ function queueTailOf(model: ExecutionRowModel, copy: ExecutionRowWords): string 
   return model.queuedCount > 0 ? copy.status.queueTail(model.queuedCount) : '';
 }
 
-function silentText(model: ExecutionRowModel, clock: string, tail: string, copy: ExecutionRowWords): string {
+export function nativeSilenceText(
+  warning: NonNullable<QuietExecution['nativeWarning']>,
+  silenceMs: number | null,
+  copy: ExecutionRowWords,
+): string {
+  const step = warning.lastNativeStep;
+  const time = silenceMs !== null ? copy.status.quietClock(formatClock(silenceMs)) : copy.status.quietUnknown;
+  const status = warning.level === 'suspected_stall' ? `${copy.native.suspected} · ${time}` : time;
+  if (!step?.toolName) return status;
+  const state = copy.native.state[step.state as keyof typeof copy.native.state] ?? copy.native.state.UNKNOWN;
+  return `${step.toolName} ${state} · ${status}`;
+}
+
+function silentText(
+  model: ExecutionRowModel,
+  who: string,
+  clock: string,
+  tail: string,
+  copy: ExecutionRowWords,
+): string {
   if (!model.single) return copy.status.silentMany(model.silentCount, tail);
+  if (model.nativeWarning) return `${who} · ${nativeSilenceText(model.nativeWarning, model.silentForMs, copy)}${tail}`;
   const quiet =
     model.silentForMs !== null
       ? copy.status.quietMinutes(Math.max(1, Math.floor(model.silentForMs / 60_000)))
@@ -272,7 +308,7 @@ export function rowStatusText(
     case 'blocked':
       return blockedText(model, who, clock, copy);
     case 'silent':
-      return silentText(model, clock, tail, copy);
+      return silentText(model, who, clock, tail, copy);
     case 'unverified':
       return copy.status.unverified;
     case 'confirming':

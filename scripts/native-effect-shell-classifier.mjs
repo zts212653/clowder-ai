@@ -63,7 +63,7 @@ export function classifyShellSegment(raw, { builtinContext = true } = {}) {
     return 'repository_rewrite';
   if (invocations.some(({ name }) => DELETE_PROGRAMS.has(name))) return 'delete';
   if (isDeleteOperation(command)) return 'delete';
-  if (isUnconstrainedSqliteOperation(command)) return 'write';
+  if (isUnconstrainedSqliteOperation(command, invocations)) return 'write';
   if (invocations.some(({ name }) => ['touch', 'mkdir', 'cp', 'mv', 'tee', 'install'].includes(name))) return 'write';
   if (isWriteOperation(command)) return 'write';
   if (invocations.some(({ name, operands }) => name === 'find' && findExecutedCommands(operands).length))

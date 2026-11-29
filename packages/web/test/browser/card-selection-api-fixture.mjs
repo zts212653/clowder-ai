@@ -7,6 +7,8 @@ const Fastify = requireApi('fastify');
 const apiRoot = new URL('../../../api/', import.meta.url);
 const source = (relative) => import(new URL(`src/${relative}`, apiRoot));
 
+export const WIDGET_PAINT_HEIGHT = 80;
+
 /** Actual stores, Queue admission, Bundle hydration and exports; only provider execution is absent. */
 export async function createCardSelectionApiFixture() {
   const [
@@ -54,8 +56,33 @@ export async function createCardSelectionApiFixture() {
       rich: {
         v: 1,
         blocks: [
-          { id: 'result-card', kind: 'card', v: 1, title: '审批卡统一结果行', bodyMarkdown: '#5963 · 已合入' },
-          { id: 'quota-card', kind: 'card', v: 1, title: '额度表 · 本周', bodyMarkdown: '3 个号' },
+          { id: 'quota-card', kind: 'html_widget', v: 1, title: '额度表 · 本周', html: '<p>3 个号</p>' },
+          {
+            id: 'result-card',
+            kind: 'html_widget',
+            v: 1,
+            title: '审批卡统一结果行',
+            html: `<main style="font-family: system-ui; padding: 16px">
+              <h2>审批数据单</h2>
+              <p>示例项目 #5963 · 已合入</p>
+              <table style="width: 100%; table-layout: fixed; text-align: left; margin-bottom: 16px">
+                <thead><tr>
+                  <th>批次</th><th>请求数</th><th>并发上限</th><th>在途并发口径</th>
+                  <th>用时</th><th>通过率</th><th>结果</th>
+                </tr></thead>
+                <tbody><tr>
+                  <td>样例一</td><td>120</td><td>8</td><td>同一时间未完成的请求</td>
+                  <td>15 秒</td><td>100%</td><td>通过</td>
+                </tr></tbody>
+              </table>
+              <div id="widget-paint" style="width: 100%; height: ${WIDGET_PAINT_HEIGHT}px; background: #ff00ff"></div>
+            </main>
+            <script>
+              if ('__catCafeImageExportItems' in window) {
+                document.getElementById('widget-paint').style.background = 'black';
+              }
+            </script>`,
+          },
         ],
       },
     },

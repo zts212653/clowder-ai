@@ -18,7 +18,10 @@ import {
   resolveByAccountRef,
   validateRuntimeProviderBinding,
 } from '../../../../../config/account-resolver.js';
+import type { RoutingExecutionBindingProof } from '../../../../../config/account-routing-capacity.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
+import { resolveAgyQuotaExecutionOwner } from '../../../../../config/agy-quota-identity.js';
+import { classifyAgyModelPool, isAgyRoutingCat } from '../../../../../config/agy-routing-capacity.js';
 import { resolveBoundAccountRefForCat } from '../../../../../config/cat-account-binding.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
@@ -29,6 +32,8 @@ import {
 } from '../../../../../config/codex-account-launch.js';
 import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
+import { resolveKimiQuotaExecutionOwner } from '../../../../../config/kimi-quota-identity.js';
+import { isKimiManagedQuotaSourceProven, pickKimiLaunchPathEnv } from '../../../../../config/kimi-routing-capacity.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import {
@@ -84,6 +89,8 @@ export interface FrozenExecutionBinding {
   readonly resolvedAccount: RuntimeProviderProfile | null;
   readonly codexAccountLaunch?: CodexAccountLaunchDescriptor;
   readonly executionAccount?: ExecutionAccountSnapshot;
+  /** Model pinned inside a live AgyNativeAgentService instance, independent of later catalog edits. */
+  readonly agyExecutionModel?: string;
 }
 
 function memberPersonaDigest(profile: RoleProfile): string {
@@ -131,6 +138,7 @@ export async function freezeExecutionAccountBinding(input: {
   catId: string;
   catConfig?: CatConfig;
   model?: string;
+  agyExecutionModel?: string;
   workspace: FrozenExecutionWorkspace;
   accountSelection?: ExecutionAccountSelection;
   providerOptions?: FrozenExecutionBinding['providerOptions'];
@@ -216,14 +224,56 @@ export async function freezeExecutionAccountBinding(input: {
     provider === 'openai' && resolvedAccount
       ? resolveCodexAccountLaunch(resolvedAccount, { cwd: input.workspace.workingProjectRoot })
       : undefined;
+  const agyQuotaOwner =
+    provider === 'google' &&
+    catConfig &&
+    isAgyRoutingCat(input.catId, catConfig) &&
+    resolvedAccount?.authType === 'oauth' &&
+    !resolvedAccount.baseUrl
+      ? await resolveAgyQuotaExecutionOwner(projectRoot, resolvedAccount.id)
+      : null;
+  const kimiQuotaOwner =
+    provider === 'kimi' &&
+    !input.nativeAccount &&
+    !resolvedAccount?.nativeSourceRevision &&
+    resolvedAccount?.authType === 'oauth' &&
+    !resolvedAccount.baseUrl
+      ? resolveKimiQuotaExecutionOwner(projectRoot, resolvedAccount.id)
+      : null;
   let executionAccount =
     resolvedAccount && codexAccountLaunch
       ? codexExecutionAccountSnapshot(resolvedAccount, codexAccountLaunch)
       : provider === 'anthropic' && resolvedAccount
         ? await claudeExecutionAccountSnapshot(resolvedAccount)
-        : resolvedAccount
-          ? providerProfileAccountSnapshot(provider!, resolvedAccount)
-          : undefined;
+        : agyQuotaOwner
+          ? agyQuotaOwner.snapshot
+          : kimiQuotaOwner
+            ? kimiQuotaOwner.snapshot
+            : resolvedAccount
+              ? providerProfileAccountSnapshot(provider!, resolvedAccount)
+              : undefined;
+  if (
+    provider === 'kimi' &&
+    kimiQuotaOwner &&
+    executionAccount &&
+    !isKimiManagedQuotaSourceProven({
+      sampledShareDir: kimiQuotaOwner.shareDir,
+      sampledCredentialVersion: kimiQuotaOwner.snapshot.credentialVersion,
+      catId: input.catId,
+      carrier: catConfig?.carrier,
+      defaultModel: catConfig?.defaultModel,
+      model: input.model,
+      cliConfigArgs: catConfig?.cliConfigArgs,
+      memberEnv: catConfig?.env,
+      accountEnv: kimiQuotaOwner.accountEnv,
+      resolvedLaunchEnv: accountEnv,
+      frozenKimiShareDir: input.providerOptions?.frozenKimiMcpConfig?.nativeDirectory,
+      launchBaseDir: input.workspace.workingDirectory,
+      configurationSource: catConfig?.configurationSource,
+    })
+  ) {
+    executionAccount = Object.freeze({ ...executionAccount, credentialVersion: undefined });
+  }
   if (
     provider === 'anthropic' &&
     !resolvedAccount?.claude &&
@@ -238,6 +288,7 @@ export async function freezeExecutionAccountBinding(input: {
   if (selection?.expectedRevision !== undefined && selection.expectedRevision !== executionAccount?.accountRevision)
     throw new Error('selected execution account revision changed');
   const projectedProfiles = catConfig ? deepFreeze(projectMemberProfiles(catConfig)) : undefined;
+  const agyExecutionModel = input.agyExecutionModel?.trim() || undefined;
   return Object.freeze({
     catConfig,
     ...(input.providerOptions ? { providerOptions: deepFreeze(input.providerOptions) } : {}),
@@ -255,5 +306,51 @@ export async function freezeExecutionAccountBinding(input: {
     ...(Object.keys(accountEnv).length > 0 ? { accountEnv: deepFreeze(accountEnv) } : {}),
     ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
     ...(executionAccount ? { executionAccount } : {}),
+    ...(agyExecutionModel ? { agyExecutionModel } : {}),
   });
+}
+
+/** Project the frozen execution carrier into F293 C-preflight proof without reading mutable catalog state. */
+export function buildRoutingExecutionBindingProof(
+  catId: string,
+  binding?: FrozenExecutionBinding,
+): RoutingExecutionBindingProof {
+  const config = binding?.catConfig;
+  const providerId = config?.provider?.trim() || config?.clientId;
+  const isAgy = Boolean(config && isAgyRoutingCat(catId, config));
+  const agyModel = isAgy
+    ? binding?.agyExecutionModel?.trim() ||
+      config?.agyProfile?.model?.trim() ||
+      config?.defaultModel?.trim() ||
+      undefined
+    : undefined;
+  const agyPool = isAgy ? classifyAgyModelPool(agyModel) : undefined;
+  const model = isAgy
+    ? agyModel
+    : binding?.executionPreferences?.model?.trim() || config?.defaultModel?.trim() || undefined;
+  const kimiLaunchEnv = providerId === 'kimi' ? pickKimiLaunchPathEnv(binding?.accountEnv) : undefined;
+  const frozenKimiShareDir =
+    providerId === 'kimi' ? binding?.providerOptions?.frozenKimiMcpConfig?.nativeDirectory : undefined;
+  const kimiLaunchBaseDir = providerId === 'kimi' ? binding?.workspace.workingDirectory : undefined;
+  return {
+    catId,
+    ...(providerId ? { providerId } : {}),
+    ...(binding?.executionAccount
+      ? {
+          accountRevision: binding.executionAccount.accountRevision,
+          ...(binding.executionAccount.credentialVersion
+            ? { credentialVersion: binding.executionAccount.credentialVersion }
+            : {}),
+        }
+      : {}),
+    ...(model ? { model } : {}),
+    ...(agyPool ? { agyPool } : {}),
+    ...(config?.carrier ? { carrier: config.carrier } : {}),
+    ...(config?.cliConfigArgs?.length ? { cliConfigArgs: config.cliConfigArgs } : {}),
+    ...(config?.env ? { memberEnv: config.env } : {}),
+    ...(kimiLaunchEnv ? { kimiLaunchEnv } : {}),
+    ...(frozenKimiShareDir ? { frozenKimiShareDir } : {}),
+    ...(kimiLaunchBaseDir ? { kimiLaunchBaseDir } : {}),
+    ...(config?.configurationSource ? { configurationSource: config.configurationSource } : {}),
+  };
 }

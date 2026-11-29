@@ -312,6 +312,7 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_propose_thread',
       'cat_cafe_continue_approved_task',
       'cat_cafe_propose_session_handoff',
+      'cat_cafe_set_next_effort',
       'cat_cafe_propose_eval_repair',
       'cat_cafe_update_bootcamp_state',
       'cat_cafe_bootcamp_env_check',

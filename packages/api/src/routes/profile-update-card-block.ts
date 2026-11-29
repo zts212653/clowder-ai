@@ -14,6 +14,10 @@ import {
 } from '@cat-cafe/shared';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import { getCoCreatorDisplay } from '../config/co-creator-display.js';
+import {
+  WATCHER_PRIMER_CARD_TITLE,
+  WATCHER_PRIMER_TARGET_LABEL,
+} from '../domains/approval-hub/watcher-profile-card-redaction.js';
 
 function signalKindLabel(kind: ProfileUpdateProposal['signalProvenance']['kind']): string {
   const nickname = getCoCreatorDisplay().nickname;
@@ -57,11 +61,19 @@ export function buildProfileUpdateCardBlock(proposal: ProfileUpdateProposal): Ri
         ? '提议更新开场简介'
         : proposal.targetLayer === 'corpus'
           ? '提议更新共享事实档案（corpus）'
-          : `提议更新 ${proposal.sourceCatId} 的关系档案（primer）`,
+          : proposal.sourceRole === 'watcher'
+            ? WATCHER_PRIMER_CARD_TITLE
+            : `提议更新 ${proposal.sourceCatId} 的关系档案（primer）`,
     bodyMarkdown: renderDiff(proposal),
     tone: 'info',
     fields: [
-      { label: '目标', value: proposal.targetPath },
+      {
+        label: '目标',
+        value:
+          proposal.sourceRole === 'watcher' && proposal.targetLayer === 'primer'
+            ? WATCHER_PRIMER_TARGET_LABEL
+            : proposal.targetPath,
+      },
       { label: '来源', value: signalKindLabel(proposal.signalProvenance.kind) },
     ],
     actions: [

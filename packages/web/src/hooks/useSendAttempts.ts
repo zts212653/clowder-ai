@@ -12,7 +12,14 @@ import { useToastStore } from '@/stores/toastStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { loadSendAttempts } from '@/utils/send-attempt-db';
 
-export function useSendAttempts(threadId: string, messages: readonly ChatMessage[], queue: readonly QueueEntry[]) {
+const EMPTY_QUEUE: readonly QueueEntry[] = [];
+
+export function useSendAttempts(
+  threadId: string,
+  messages: readonly ChatMessage[],
+  queue: readonly QueueEntry[] = EMPTY_QUEUE,
+  enabled = true,
+) {
   const retirementChecks = useRef(new Set<string>());
   const identity = useSyncExternalStore(
     apiSessionIdentity.subscribe,
@@ -26,7 +33,7 @@ export function useSendAttempts(threadId: string, messages: readonly ChatMessage
     [all, identity.ownerUserId, threadId],
   );
   useEffect(() => {
-    if (!identity.ownerUserId) return;
+    if (!enabled || !identity.ownerUserId) return;
     let stale = false;
     void loadSendAttempts(identity.ownerUserId, threadId)
       .then((loaded) => {
@@ -52,11 +59,12 @@ export function useSendAttempts(threadId: string, messages: readonly ChatMessage
       stale = true;
       window.removeEventListener('online', recover);
     };
-  }, [identity.ownerUserId, threadId]);
+  }, [enabled, identity.ownerUserId, threadId]);
   useEffect(() => {
-    observeQueuedSendAttempts(threadId, queue);
-  }, [threadId, queue]);
+    if (enabled) observeQueuedSendAttempts(threadId, queue);
+  }, [enabled, threadId, queue]);
   useEffect(() => {
+    if (!enabled) return;
     const retire = (retry = false) =>
       attempts.forEach((attempt) => {
         const canonical = messages.find(
@@ -79,6 +87,6 @@ export function useSendAttempts(threadId: string, messages: readonly ChatMessage
     const online = () => retire(true);
     window.addEventListener('online', online);
     return () => window.removeEventListener('online', online);
-  }, [messages, attempts, threadId]);
+  }, [enabled, messages, attempts, threadId]);
   return attempts;
 }

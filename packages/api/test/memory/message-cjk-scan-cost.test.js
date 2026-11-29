@@ -1,9 +1,28 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MessageSearchService } from '../../dist/domains/memory/MessageSearchService.js';
 import { lexicalMessagePassages } from '../../dist/domains/memory/message-passage-lexical.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
+import { preparationBodySchema } from '../../dist/routes/callback-work-preparation.js';
 
 const natural = '请完整保留这段合成问题中的全部文字并寻找原始依据，同时保留排序来源权限和停止边界以便复核实际结果';
+
+test('Han-only membership and ranking do not lowercase message bodies, including text after NUL', async (t) => {
+  const { db, put } = await fixture(t, 0);
+  put.run('msg-one', 'ABC😀\0Z柚子酸甜', '2026-01-01');
+  put.run('msg-two', 'ABC柚子', '2026-01-01');
+  let lowered = 0;
+  db.function('lower', { deterministic: true }, (text) => {
+    lowered++;
+    return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  });
+  const visible = new Set(['thread-visible']);
+  const ids = (q) => lexicalMessagePassages(db, q, { sort: 'relevance' }, visible, 3).map((r) => r.passageId);
+  assert.deepEqual(ids('柚子 酸甜'), ['msg-one', 'msg-two']);
+  assert.equal(lowered, 0, 'ASCII case cannot affect either of these query terms');
+  assert.ok(ids('z柚子').includes('msg-one'), 'a mixed term still matches upper-case Z after NUL');
+  assert.ok(lowered > 0);
+});
 
 async function fixture(t, count = 8192) {
   const store = new SqliteEvidenceStore(':memory:');
@@ -24,8 +43,36 @@ async function fixture(t, count = 8192) {
     put.run('msg-late', `壬${natural}癸`, '2026-01-01');
     put.run('msg-prefix-only', `${natural.slice(0, 24)}替换其余问题`, '2026-01-01');
   })();
-  return { db, put };
+  return { store, db, put };
 }
+
+test('work preparation keeps the original candidate order for unpaired UTF-16 input', async (t) => {
+  const { store, db, put } = await fixture(t, 0);
+  for (const [i, suffix] of ['abc', 'def', '123', '!', '', '你好', '\uFFFD'].entries()) {
+    put.run(`msg-${'abcdefg'[i]}`, `html 猫 ${suffix}`, '2026-01-01');
+  }
+  const thread = { id: 'visible', createdBy: 'owner', title: 'Visible thread' };
+  const service = new MessageSearchService({
+    evidenceStore: store,
+    threadStore: { get: () => thread, list: () => [thread] },
+    messageStore: { getById: () => null },
+  });
+  for (const codeUnit of [0xd800, 0xdc00]) {
+    const body = preparationBodySchema.parse({ activity: 'html', query: `猫 ${String.fromCharCode(codeUnit)}` });
+    const query = `${body.activity} ${body.query}`;
+    const source = service.discoverySource({ query, mode: 'hybrid' }, { userId: 'owner', viewer: { type: 'user' } });
+    const result = await source.read({ query, limit: 1, deadlineAt: Date.now() + 1300 });
+    assert.deepEqual(
+      result.candidates.map((row) => row.messageId),
+      ['d'],
+    );
+    const ordered = lexicalMessagePassages(db, query, { sort: 'relevance' }, new Set(['thread-visible']), 1);
+    assert.deepEqual(
+      ordered.map((row) => row.passageId),
+      ['msg-d', 'msg-g'],
+    );
+  }
+});
 
 for (const sort of ['time', 'relevance']) {
   test(`a long natural CJK ${sort} read avoids moving every nonmatching body into JavaScript`, async (t) => {

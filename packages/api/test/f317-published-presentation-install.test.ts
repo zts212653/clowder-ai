@@ -6,7 +6,7 @@ import { validateCompanionReply } from '@clowder-ai/plugin-contract-beta27';
 import { createCompanionClient } from '@clowder-ai/plugin-sdk-beta23/companion';
 import { LivePresentationObservations } from '../src/domains/concierge/live/live-presentation-observations.js';
 import { PUBLISHED_COMPANION_PRESENTATION } from '../src/domains/plugin/desktop-window-runtime/published-companion-v2.js';
-import { FilePluginInventoryStore } from '../src/domains/plugin/host-inventory/stores.js';
+import { SqlitePluginInventoryStore } from '../src/domains/plugin/state-worker/stores.js';
 import { modernCompanionInstallFixture } from './helpers/f317-companion-install-fixture.js';
 
 test('installed alpha.24 archive carries one beta.27 ABI from package admission through Broker and the public SDK receipt', async (t) => {
@@ -74,7 +74,8 @@ test('installed alpha.24 archive carries one beta.27 ABI from package admission 
   };
   assert.deepEqual(await client.observePresentation(observation), { kind: 'ok' });
   assert.deepEqual(facts, ['item']);
-  const reopened = await new FilePluginInventoryStore(f.runtime.paths.inventorySnapshotPath).snapshot();
+  const reader = new SqlitePluginInventoryStore(f.runtime.paths.inventorySnapshotPath);
+  const reopened = await reader.snapshot().finally(() => reader.close());
   const restored = reopened.packages.find((p) => p.pluginId === 'official.companion' && p.version === '0.1.0-alpha.24');
   assert.ok(restored, 'a fresh production inventory reader must preserve the newly admitted archive');
   if (f.actualArchive) {

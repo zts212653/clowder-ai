@@ -55,7 +55,7 @@ async function serviceRun(events, { internal = false, signal, beforeResult } = {
             conversation_id: session,
             init: {
               cwd: launch.cwd,
-              agent: launch.args[launch.args.indexOf('--agent') + 1],
+              agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
               model,
               permission_mode: 'always-proceed',
               tools: ['view_file'],
@@ -239,7 +239,12 @@ for (const [label, mutate] of [
     mutate(events);
     const { messages } = project(events);
     assert.ok(messages.at(-1).errorCode);
-    assert.equal(isConfirmedNativeAuthFailure(messages.find((m) => m.type === 'error')), false);
+    // PR #7416: a verified terminal 401 with confirmed tool results and no conflicting
+    // exit diagnostics qualifies for exact-session auth continuation; other failures do not.
+    assert.equal(
+      isConfirmedNativeAuthFailure(messages.find((m) => m.type === 'error')),
+      label === 'current authentication failure',
+    );
   });
 }
 
@@ -276,7 +281,13 @@ for (const [label, cause, pattern] of [
     const error = messages.find((m) => m.type === 'error');
     assert.equal(messages.at(-1).errorCode, 'AGY_NATIVE_FAILED');
     assert.match(error.error, pattern);
-    assert.equal(isConfirmedNativeAuthFailure(error), false, 'stdout alone cannot authorize 401 recovery');
+    assert.equal(
+      isConfirmedNativeAuthFailure(error),
+      label === 'authentication',
+      label === 'authentication'
+        ? 'multi-turn verified 401 with confirmed tool results authorizes single continuation (#7416)'
+        : 'non-authentication failures never authorize 401 recovery',
+    );
     if (label === 'policy') {
       assert.equal(error.metadata.cliDiagnostics.reasonCode, 'upstream_policy_reject');
       assert.equal(error.metadata.cliDiagnostics.debugRef.invocationId, 'split-response-fixture');

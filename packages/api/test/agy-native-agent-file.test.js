@@ -81,6 +81,9 @@ describe('F325 native L0 agent and live always_on rules artifact', () => {
       assert.match(firstAgentContent, /mainAgent: true\nsubagent: false\n/);
       assert.match(firstAgentContent, /commandExecutionPolicy: off\n/);
       assert.match(firstAgentContent, /inheritMcp: true\n/);
+      assert.match(firstAgentContent, /inheritCustomizations: false\n/);
+      assert.match(firstAgentContent, /rules: \["\.\.\/\.\.\/rules"\]\n/);
+      assert.match(firstAgentContent, /hooks: \["\.\.\/\.\.\/hooks\.json"\]\n/);
       assert.match(firstAgentContent, /tools:\n {2}- view_file\n/);
       assert.ok(!firstAgentContent.includes('烁烁'), 'Turn-1 agent.md must not freeze mutable nickname');
       assert.ok(!firstAgentContent.includes('禁止写代码'), 'Turn-1 agent.md must not freeze mutable restrictions');
@@ -165,6 +168,46 @@ describe('F325 native L0 agent and live always_on rules artifact', () => {
     assert.match(combined, /comment line 1:/);
     assert.match(combined, /comment line 120:/);
     assert.match(combined, /FINAL-SENTINEL$/);
+  });
+
+  test('scopedMember isolates workspace rules while keeping explicit host hooks and omitting L0 rules dir', () => {
+    const f = fixture();
+    try {
+      const scoped = materializeAgyNativeAgentFile({
+        profileHome: f.base,
+        catId: 'gemini38',
+        scopedMember: true,
+        systemPrompt: 'Scoped member contract body.\n',
+      });
+      assert.equal(scoped.rulePaths.length, 0);
+      const content = readFileSync(scoped.filePath, 'utf8');
+      assert.match(content, /inheritCustomizations: false\n/);
+      assert.match(content, /hooks: \["\.\.\/\.\.\/hooks\.json"\]\n/);
+      assert.doesNotMatch(content, /^rules:/m);
+
+      const wsHooks = join(realpathSync(f.base), 'workspace', '.agents', 'hooks.json');
+      const wsPluginsDir = join(realpathSync(f.base), 'workspace', '.agents', 'plugins');
+      const wsPluginsJson = join(realpathSync(f.base), 'workspace', '.agents', 'plugins.json');
+      const withExtraHooks = materializeAgyNativeAgentFile({
+        profileHome: f.base,
+        catId: 'gemini38',
+        systemPrompt: '## 1. 身份\nHost identity.\n',
+        extraHookFiles: [wsHooks],
+        extraPluginEntries: [wsPluginsDir, wsPluginsJson],
+      });
+      const extraContent = readFileSync(withExtraHooks.filePath, 'utf8');
+      assert.match(
+        extraContent,
+        /hooks: \["\.\.\/\.\.\/hooks\.json","\.\.\/\.\.\/\.\.\/\.\.\/workspace\/\.agents\/hooks\.json"\]\n/,
+      );
+      assert.match(
+        extraContent,
+        /plugins: \["\.\.\/\.\.\/\.\.\/\.\.\/workspace\/\.agents\/plugins","\.\.\/\.\.\/\.\.\/\.\.\/workspace\/\.agents\/plugins\.json"\]\n/,
+      );
+      assert.doesNotMatch(content, /^plugins:/m);
+    } finally {
+      f.cleanup();
+    }
   });
 
   test('scopedMember still refuses a code-fence hash line inside agent.md that AGY CLI would treat as a title', () => {

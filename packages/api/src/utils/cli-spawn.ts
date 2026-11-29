@@ -39,6 +39,7 @@ import { invalidateCliCommand } from './cli-resolve.js';
 import { resolveWindowsSpawnPlan } from './cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from './cli-supervised-process.js';
 import { prepareGuardedZshDirectory } from './guarded-zsh-directory.js';
+import { bindInvocationProcess } from './invocation-process-binding.js';
 import { registerProcessActivity } from './process-activity-registry.js';
 
 export { resolveCliSupervisorNodeArgs } from './cli-supervised-process.js';
@@ -469,6 +470,8 @@ export async function* spawnCli(
   }
 
   log.debug({ pid: child.pid, command: options.command }, 'CLI process spawned');
+  // F325: this process was started for this turn; it and everything it starts send on its behalf.
+  const unbindEgress = bindInvocationProcess(options.invocationId, child.pid, { fresh: true });
 
   // F153 Phase B: Create CLI session child span under invocation span
   let cliSpan: Span | undefined;
@@ -1265,6 +1268,7 @@ export async function* spawnCli(
     // F152: Unregister probe from OTel gauge
     if (options.invocationId) unregisterLivenessProbe(options.invocationId);
     unregisterProcessActivity?.();
+    unbindEgress();
     killChild();
 
     // F153 Phase B: End CLI session span with appropriate status

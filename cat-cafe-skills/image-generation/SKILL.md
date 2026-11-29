@@ -178,6 +178,8 @@ codex exec "生成一张猫咖全景图，手绘水彩风格"
 - 参考图之间条纹、毛量要一致，动图会往细节多的那张靠；人眼记不住上一张的细节，用程序量。生成的猫普遍比参考图大 18–25%，拼接时整条统一缩放。
 
 **画家里的猫**：第一张参考图用 You 认过的 2D 正典（Ragdoll opus55 用 `docs/videos/cucu-pr-flow/assets/references/xianxian-faces/avatars/director-chair.png`，其他猫从 `docs/videos/cucu-pr-flow/character-bible-v0.1.md` §7 和 You 之后认过的 2D 图里找；3D 线的设定图不当 2D 参考），prompt 里写清每张参考图只管什么。GIF 走两步法：先出一张单图，再用「原头像 + 这张单图（当首帧）」出 GIF。背景小道具也写清特征，否则会画成通用物件（11-09 猫粮碗被画成圆颗粒狗粮，You 一眼看出）。
+- **模型用上面的 `gpt-image-2.6`，不用 Vertex 上的 Gemini 图片模型（`gemini-3-pro-image`）。** 11-24 片头试样用它画三只奔跑小猫，You 说「那有点拉垮，得用我们的Maine Coon家的」（`private-source-id`）。视频照旧可以用 Veo。
+- **头像只画到胸口，画全身要加全身参考**，写明它只管身体、毛量、尾巴、花纹：Ragdoll opus55 用 F336 定妆照（`.cat-cafe/evidence/f336-production/20261116-living-cat/canon/`），其他猫用 character-bible §7 的设定表。只给头像时，身体全靠模型编：11-24 片头的Ragdoll画成了短毛、大色块、细尾巴。提示词不写品种，也不写「短腿」；腿长写成「正常小奶猫腿长，不是矮脚猫，也不是细长腿」。做法细节见 Ragdoll 2D 素材制作手册 §2。
 
 **真踩过的坑**：
 - 多个请求放后台并行时，等结束要按 node PID 等；沙箱里 `process.kill(pid, 0)` 会抛 `EPERM`，要算「还活着」，否则会误判已结束。别用 `until ! pgrep -f 名字`，它会匹配到等待命令自己。

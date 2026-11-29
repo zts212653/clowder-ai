@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { readRecentStops } from '../dist/domains/cats/services/agents/invocation/thread-execution-situation.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { RedisTurnExecutionStore } from '../dist/domains/cats/services/stores/redis/RedisTurnExecutionStore.js';
+import { initializeMemberLastEndings } from '../dist/domains/cats/services/stores/redis/turn-execution-member-last-ended.js';
 import {
   CREATE_TURN_EXECUTION_LUA,
   TERMINALIZE_TURN_EXECUTION_LUA,
@@ -85,11 +87,12 @@ for (const status of ['running', 'succeeded', 'failed']) {
     if (status !== 'running') {
       await client.eval(
         TERMINALIZE_TURN_EXECUTION_LUA,
-        4,
+        5,
         'turnexec:record:old',
         'turnexec:running',
         'turnexec:response-pending',
         'turnexec:sleep-continuation-owed',
+        `turnexec:member-last-ended:${old.userId}:${old.threadId}`,
         status,
         '20',
         terminalReason,
@@ -97,6 +100,7 @@ for (const status of ['running', 'succeeded', 'failed']) {
         '',
         'host_sleep',
         'restart_shutdown',
+        old.catId,
       );
     }
     const before = await client.hgetall('turnexec:record:old');
@@ -232,3 +236,30 @@ test('private execution lookup requires exact scope, audience and unambiguous ca
   assert.deepEqual(messages.getById(source.id), before);
   assert.deepEqual(source.lifecycle.dispatchRefs, []);
 });
+
+// Review R2 addendum (codex61-sol, PR #7312): the boot fold scans under the client's keyPrefix, which
+// is literal text. A legal prefix with glob characters must still find the start index.
+for (const keyPrefix of ['plain-prefix:', 'source-query:[*]:']) {
+  test(`boot fold finds an ending the index never saw under keyPrefix ${keyPrefix}`, async () => {
+    const client = redis.client(`${keyPrefix}${randomUUID()}:`);
+    const store = new RedisTurnExecutionStore(client);
+    await store.createRunning(input('canceled-before-upgrade', { startedAt: 1_000 }));
+    await store.transitionTerminal('canceled-before-upgrade', {
+      status: 'canceled',
+      endedAt: 2_000,
+      terminalReason: 'user_cancel',
+    });
+    // An ending the previous release wrote: the member index never recorded it.
+    await client.del(`turnexec:member-last-ended:${query.userId}:${query.threadId}`);
+    const scope = { userId: query.userId, threadId: query.threadId };
+    assert.deepEqual(await readRecentStops(store, scope, 3_000), []);
+
+    const census = await initializeMemberLastEndings(client);
+    assert.equal(census.endedTurns, 1);
+    assert.deepEqual(
+      (await readRecentStops(store, scope, 3_000)).map((stop) => [stop.catId, stop.terminalReason]),
+      [[query.catId, 'user_cancel']],
+    );
+    client.disconnect();
+  });
+}

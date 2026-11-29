@@ -8,8 +8,10 @@ import { dirname, join } from 'node:path';
 import { mock, type TestContext, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { resolveManagedMcpEntrypoint } from '../src/config/capabilities/managed-mcp-config.js';
 import { KimiAgentService } from '../src/domains/cats/services/agents/providers/KimiAgentService.js';
 import { prepareKimiMcpConfig } from '../src/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import type { AgentMessage } from '../src/domains/cats/services/types.js';
 import { buildChildEnv } from '../src/utils/cli-spawn.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
 
@@ -54,7 +56,7 @@ async function fixture(t: TestContext) {
   });
   const file = join(workspace, '.kimi-code/mcp.json');
   const invoke = async (inspect: (options: { env?: Record<string, string | null> }) => Promise<void>) => {
-    const messages = [];
+    const messages: AgentMessage[] = [];
     for await (const message of service.invoke('hello', {
       workingDirectory: workspace,
       callbackEnv: {
@@ -128,11 +130,14 @@ await server.connect(new StdioServerTransport());`,
     assert.equal(launch.env?.KIMI_CODE_HOME, join(root, 'native'), 'native login/history root stays unchanged');
     assert.equal(launch.env?.KIMI_CODE_TRUST_WORKSPACE, '1');
     const relay = config.mcpServers['cat-cafe-collab'];
+    // A managed entry launches the installed package, not the path in the capability file.
+    // Probe the auth scope with the fixture server, using the written command and environment.
+    assert.deepEqual(relay.args, [resolveManagedMcpEntrypoint('collab.js')]);
     const client = new Client({ name: 'kimi-auth-consumer', version: '1' });
     const env = buildChildEnv(launch.env, { workingDirectory: workspace });
     const transport = new StdioClientTransport({
       command: relay.command,
-      args: relay.args,
+      args: [join(root, 'binary/packages/mcp-server/dist/collab.js')],
       env: { ...(env as Record<string, string>), ...relay.env },
       stderr: 'pipe',
     });
@@ -207,7 +212,9 @@ test('Kimi removes its private credentials when MCP installation fails and resto
     syncBuiltinESMExports();
   }
   assert.ok(
-    messages.some((message) => message.type === 'error' && /injected MCP installation failure/.test(message.error)),
+    messages.some(
+      (message) => message.type === 'error' && /injected MCP installation failure/.test(message.error ?? ''),
+    ),
   );
   assert.equal(await readFile(file, 'utf8'), original);
   await assert.rejects(readFile(credentialFile), { code: 'ENOENT' });

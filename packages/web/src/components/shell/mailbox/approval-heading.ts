@@ -1,6 +1,8 @@
 import type { UnifiedAttentionVisibleApproval } from '@cat-cafe/shared';
 import { useCatNameResolver } from '@/hooks/useCatNameResolver';
-import { approvalDisplayTitle } from '@/lib/approval-presentation';
+import { useCatShortNameResolver } from '@/hooks/useCatShortNameResolver';
+import { approvalDisplayTitle, approvalRequesterLabel } from '@/lib/approval-presentation';
+import { useShellLanguage } from '../shell-language';
 
 /**
  * The proposing cat leads the line, once. Some titles already start with that cat's name (a session handoff is "<cat> → …"):
@@ -13,5 +15,10 @@ export function leadAndTitle(name: string, title: string): { lead: string; title
 /** How an approval is named in the panel: "who proposed what". One rule for its row and for a result that outlives the row. */
 export function useApprovalHeading(approval: UnifiedAttentionVisibleApproval): { lead: string; title: string } {
   const resolveCatName = useCatNameResolver();
-  return leadAndTitle(resolveCatName(approval.requesterCatId), approvalDisplayTitle(approval, { resolveCatName }));
+  const resolveShortName = useCatShortNameResolver();
+  const language = useShellLanguage();
+  return leadAndTitle(
+    approvalRequesterLabel(approval, resolveCatName, language, resolveShortName),
+    approvalDisplayTitle(approval, { resolveCatName }),
+  );
 }

@@ -14,6 +14,7 @@ import type {
   VerificationEvent,
   VerificationVerdict,
 } from './f263-lifecycle-types.js';
+import { RESULT_RECORDED_SQL } from './recall-unrecorded.js';
 
 // ── Insert input (traceId and createdAt auto-generated) ─────────────
 
@@ -209,7 +210,8 @@ export class LifecycleTraceStore {
    *
    * Axis 1: Harmful consumption count (stale-pointer + identity-misbinding)
    * Axis 2: Unmet demand lower-bound (true_zero count)
-   * Axis 3: Attention cost (total presented - used from recall_events)
+   * Axis 3: Attention cost (total presented - used from recall_events; searches whose result was
+   *         never recorded are neither presented-and-ignored nor in the total)
    *
    * Each axis carries a maturity label:
    * - measured: real observation with evidence
@@ -275,7 +277,7 @@ export class LifecycleTraceStore {
            COALESCE(SUM(CASE WHEN outcome = 'ignored' THEN 1 ELSE 0 END), 0) AS ignored,
            COUNT(*) AS total
          FROM recall_events
-         WHERE timestamp >= ? AND timestamp < ? ${recallThreadFilter}`,
+         WHERE ${RESULT_RECORDED_SQL} AND timestamp >= ? AND timestamp < ? ${recallThreadFilter}`,
       )
       .get(from, now, ...threadParams) as { ignored: number; total: number };
 

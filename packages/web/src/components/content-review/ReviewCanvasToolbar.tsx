@@ -1,5 +1,6 @@
 'use client';
 import type { ReactNode } from 'react';
+import { DismissibleDetails } from '@/components/DismissibleDetails';
 import { ReviewToolbarIcon } from './ReviewToolbarIcon';
 import { ReviewColorMenu, ReviewShapeMenu } from './ReviewToolOptions';
 import type { MARKUP_COLORS, MARKUP_STROKE_WIDTHS, ReviewMarkupTool } from './review-markup-draft';
@@ -160,7 +161,7 @@ export function ReviewCanvasToolbar({
           >
             <ReviewToolbarIcon name="redo" />
           </button>
-          <details className={styles.toolMenu}>
+          <DismissibleDetails closeOnSelect className={styles.toolMenu}>
             <summary className={styles.iconButton} aria-label="标注更多操作" title="更多">
               <ReviewToolbarIcon name="more" />
             </summary>
@@ -174,7 +175,7 @@ export function ReviewCanvasToolbar({
                 清空草稿
               </button>
             </div>
-          </details>
+          </DismissibleDetails>
           <button
             type="button"
             className={styles.iconButton}

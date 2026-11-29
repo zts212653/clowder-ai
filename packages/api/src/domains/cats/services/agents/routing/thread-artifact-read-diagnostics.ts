@@ -4,9 +4,19 @@ import type {
   WorkCatalogueReadObserver,
   WorkCatalogueReadTiming,
 } from '../../../../collaborative-content/works/catalogue-read-timing.js';
+import type {
+  ArtifactWorkLineageObserver,
+  ArtifactWorkLineagePhase,
+} from '../../../../video-studio/content-owner/global-artifact-work-lineage.js';
 
 type Stage =
+  | 'threads'
   | 'messages'
+  | 'system'
+  | 'scheduler'
+  | 'trackedTasks'
+  | 'workTasks'
+  | 'legacySources'
   | 'tasks'
   | 'memory'
   | 'liveFiles'
@@ -15,17 +25,34 @@ type Stage =
   | 'independentWorks'
   | 'lineage';
 
-/** Stage wall time is not CPU time. Retain no messages, source coordinates or error payloads. */
-export async function observeThreadArtifactRead<T>(
+export type ArtifactReadMeasure = <R>(stage: Stage, operation: () => R | Promise<R>) => Promise<R>;
+type ObservedRead<T> = (
+  measure: ArtifactReadMeasure,
+  recordWorkRead: WorkCatalogueReadObserver,
+  recordLineageRead: ArtifactWorkLineageObserver,
+) => Promise<T>;
+
+/** Await wall times overlap across concurrent/nested stages; they are not CPU time or additive totals.
+ * Retain no messages, source coordinates or error payloads.
+ */
+export function observeThreadArtifactRead<T>(logger: Pick<FastifyBaseLogger, 'info'>, read: ObservedRead<T>) {
+  return observeArtifactRead(logger, read, true);
+}
+
+/** Global reads reuse fixed-size phase records without arming another CPU observer. */
+export function observeGlobalArtifactRead<T>(logger: Pick<FastifyBaseLogger, 'info'>, read: ObservedRead<T>) {
+  return observeArtifactRead(logger, read, false);
+}
+
+async function observeArtifactRead<T>(
   logger: Pick<FastifyBaseLogger, 'info'>,
-  read: (
-    measure: <R>(stage: Stage, operation: () => R | Promise<R>) => Promise<R>,
-    recordWorkRead: WorkCatalogueReadObserver,
-  ) => Promise<T>,
+  read: ObservedRead<T>,
+  threadRead: boolean,
 ): Promise<T> {
   const started = performance.now();
-  const finishCpuObservation = observeSlowReadCpu(logger);
+  const finishCpuObservation = threadRead ? observeSlowReadCpu(logger) : () => {};
   const stages: Partial<Record<Stage, number>> = {};
+  const lineagePhases: Partial<Record<ArtifactWorkLineagePhase, number>> = {};
   let independentWorkRead: WorkCatalogueReadTiming | undefined;
   let status = 'failed';
   try {
@@ -41,6 +68,14 @@ export async function observeThreadArtifactRead<T>(
       (report) => {
         independentWorkRead = copyWorkTiming(report);
       },
+      (phase, elapsedMs) => {
+        if (
+          (phase === 'identity' || phase === 'candidates' || phase === 'landing') &&
+          Number.isFinite(elapsedMs) &&
+          elapsedMs >= 0
+        )
+          lineagePhases[phase] = (lineagePhases[phase] ?? 0) + elapsedMs;
+      },
     );
     status = 'success';
     return result;
@@ -50,8 +85,14 @@ export async function observeThreadArtifactRead<T>(
     if (handlerElapsedMs >= 1000) {
       try {
         logger.info(
-          { handlerElapsedMs, stages, status, ...(independentWorkRead ? { independentWorkRead } : {}) },
-          '[Task229] thread artifact read diagnostic',
+          {
+            handlerElapsedMs,
+            stages,
+            status,
+            ...(independentWorkRead ? { independentWorkRead } : {}),
+            ...(Object.keys(lineagePhases).length ? { lineagePhases } : {}),
+          },
+          threadRead ? '[Task229] thread artifact read diagnostic' : '[F309] global artifact read diagnostic',
         );
       } catch {
         /* Diagnostics must not replace the read result or failure. */

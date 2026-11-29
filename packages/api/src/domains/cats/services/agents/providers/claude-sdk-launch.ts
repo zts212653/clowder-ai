@@ -25,6 +25,7 @@ import {
   captureClaudeMemberOptions,
   claudeMemberToolPattern,
 } from './claude-scoped-native.js';
+import { withClaudeContinuityMarkerHook } from './claude-sdk-continuity.js';
 import { type ClaudeSdkRuntime, captureClaudeSdkRuntime, claudeSdkRuntimeOptions } from './claude-sdk-runtime.js';
 import { withClaudeSecretHooks } from './claude-secret-hook-settings.js';
 import { appendLocalImagePathHints, collectImageAccessDirectories } from './image-cli-bridge.js';
@@ -99,7 +100,15 @@ export async function prepareClaudeSdkLaunch(input: {
   abortController: AbortController;
   runtime?: ClaudeSdkRuntime;
   options?: AgentServiceOptions;
-}): Promise<{ prompt: string; model: string; sdkOptions: Options }> {
+  /** F296 continuity seam: register the SessionStart startup|resume marker hook. */
+  continuityMarker?: boolean;
+}): Promise<{
+  prompt: string;
+  model: string;
+  request: PreparedProviderRequestV1;
+  imagePaths: readonly string[];
+  sdkOptions: Options;
+}> {
   const { catId } = input;
   const member = captureClaudeMemberOptions(input.options);
   const observer = captureWatcherOptions(input.options);
@@ -191,7 +200,14 @@ export async function prepareClaudeSdkLaunch(input: {
       : readOnly
         ? composedSettings
         : withClaudeSecretHooks(composedSettings, options?.workingDirectory);
-  const settings = retentionReplay ? withClaudeCacheRetentionToolDenial(ordinarySettings ?? '{}') : ordinarySettings;
+  const retainedSettings = retentionReplay
+    ? withClaudeCacheRetentionToolDenial(ordinarySettings ?? '{}')
+    : ordinarySettings;
+  // F296: only the continuity seam needs the provider to announce its session
+  // before stdin is read; ordinary launches keep their exact settings.
+  const settings = input.continuityMarker
+    ? withClaudeContinuityMarkerHook(retainedSettings, options?.workingDirectory)
+    : retainedSettings;
   const overrides = {
     ...buildClaudeEnvOverrides(options?.callbackEnv, {
       contextNativeWindowTokens: options?.contextNativeWindowTokens,
@@ -237,11 +253,15 @@ export async function prepareClaudeSdkLaunch(input: {
     }),
     providerNativeVisibility: 'unknown',
   });
-  await options?.beforeProviderLaunch?.(request);
+  // The continuity seam records its exact bytes after `settle`; recording the
+  // pre-verdict placeholder here would describe a request that never ships.
+  if (!input.continuityMarker) await options?.beforeProviderLaunch?.(request);
   await launch?.assertCurrent();
   return {
     prompt,
     model: effectiveModel,
+    request,
+    imagePaths,
     sdkOptions: {
       ...(await claudeSdkRuntimeOptions(runtime, env, options?.signal)),
       abortController: input.abortController,

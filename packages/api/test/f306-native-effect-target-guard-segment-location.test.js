@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync as removeFixture, symlinkS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 import { assertGuardedOrUnproved } from './helpers/native-effect-policy-assertions.js';
 
-const { decideNativeHookPayload } = await import('../../../scripts/native-effect-target-guard.mjs');
 const { segmentLocations } = await import('../../../scripts/native-effect-segment-locations.mjs');
 const { splitShellExecutionSegmentsWithSeparators } = await import(
   '../../../scripts/native-effect-shell-classifier.mjs'

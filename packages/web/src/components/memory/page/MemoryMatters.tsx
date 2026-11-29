@@ -2,13 +2,20 @@
 import type { MatterCatalog } from '@cat-cafe/shared';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { MATTER_MEMORY_CHANGED } from '@/hooks/matter-memory-events';
+import {
+  MATTER_MEMORY_CHANGED,
+  shouldRefreshMatterCatalog,
+  shouldRefreshMatterCatalogFromStorage,
+} from '@/hooks/matter-memory-events';
+import { useCatData } from '@/hooks/useCatData';
+import { MemoryWatcherAuthor } from './MemoryAuthorBadge';
 import { MemoryMatterActions } from './MemoryMatterActions';
 import { MemoryReadState } from './MemoryReadState';
 import { useMemoryPageTail } from './use-memory-page-tail';
 import { useMemoryRead } from './use-memory-read';
 
 export function MemoryMatters() {
+  const { getCatById } = useCatData();
   const [query, setQuery] = useState('');
   const path = `/api/memory/matters?limit=12${query ? `&query=${encodeURIComponent(query)}` : ''}`;
   const list = useMemoryRead<MatterCatalog>(path);
@@ -23,8 +30,18 @@ export function MemoryMatters() {
     items: [...(previous?.items ?? []), ...page.items],
   }));
   useEffect(() => {
-    window.addEventListener(MATTER_MEMORY_CHANGED, list.retry);
-    return () => window.removeEventListener(MATTER_MEMORY_CHANGED, list.retry);
+    const onMatterChanged = (event: Event) => {
+      if (shouldRefreshMatterCatalog(event)) list.retry();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (shouldRefreshMatterCatalogFromStorage(event)) list.retry();
+    };
+    window.addEventListener(MATTER_MEMORY_CHANGED, onMatterChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(MATTER_MEMORY_CHANGED, onMatterChanged);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [list.retry]);
   const entries = [...(list.data?.items ?? []), ...(more?.items ?? [])];
   return (
@@ -62,9 +79,25 @@ export function MemoryMatters() {
                 {item.title} ›
               </Link>
               {item.description && <p className="whitespace-pre-wrap text-sm text-cafe-muted">{item.description}</p>}
-              <p className="text-xs text-cafe-muted">
-                {item.entryCount} 条原话{item.status === 'retired' ? ' · 已不再使用' : ''}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-cafe-muted">
+                <span>
+                  {item.entryCount} 条原话{item.status === 'retired' ? ' · 已不再使用' : ''}
+                </span>
+                {item.descriptionAuthor?.kind === 'agent' && item.descriptionAuthorRole === 'watcher' ? (
+                  <>
+                    <span>·</span>
+                    <MemoryWatcherAuthor
+                      catId={item.descriptionAuthor.catId}
+                      catName={
+                        getCatById(item.descriptionAuthor.catId)?.nickname ||
+                        getCatById(item.descriptionAuthor.catId)?.displayName ||
+                        item.descriptionAuthor.catId
+                      }
+                      size={16}
+                    />
+                  </>
+                ) : null}
+              </div>
             </>
           )}
           <MemoryMatterActions matter={item} onChanged={list.retry} />

@@ -25,6 +25,7 @@
 // search ended. A record without `attempt` is still the final state of its
 // search. The id is random; it is not derived from the query or from any error.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { channel, subscribe, unsubscribe } from 'node:diagnostics_channel';
 
 export type VectorSearchDegradeStage =
@@ -48,9 +49,17 @@ export interface VectorSearchDegradeRecord {
   /** A listed code, `other` for an unlisted one, or null when the error has none. */
   errorCode: string | null;
   errorCategory: string;
+  /** The passage read worker's own projection check rejected the result after its KNN returned. */
+  postKnnSnapshotExpired?: true;
   /** Present only on an attempt of a search that a source write retired. */
   operationId?: string;
   attempt?: 1 | 2;
+}
+
+export class PostKnnSnapshotExpiredError extends Error {
+  constructor() {
+    super('Vector projection is not ready');
+  }
 }
 
 /** Final search outcome after its one permitted repeat, including an enclosing budget's lexical read. */
@@ -76,6 +85,8 @@ export interface VectorReadRepeatRecord {
   operationId: string;
   outcome: VectorReadRepeatOutcome;
   firstAttemptMs: number;
+  /** The repeat reused only the completed model encoding of this request's exact prepared input. */
+  queryEncodingReused?: true;
   /** Null when no repeat was started. */
   repeatMs: number | null;
 }
@@ -173,7 +184,13 @@ export function describeVectorSearchFailure(
   if (!(error instanceof Error)) return { stage, errorName: 'non_error', errorCode: null, errorCategory: 'other' };
   const errorName = listedName(error.name);
   const errorCode = listedCode((error as { code?: unknown }).code);
-  return { stage, errorName, errorCode, errorCategory: categorize(errorName, errorCode, String(error.message)) };
+  return {
+    stage,
+    errorName,
+    errorCode,
+    errorCategory: categorize(errorName, errorCode, String(error.message)),
+    ...(error instanceof PostKnnSnapshotExpiredError ? { postKnnSnapshotExpired: true } : {}),
+  };
 }
 
 const CHANNEL = 'cat-cafe.memory-vector-search-degrade';
@@ -207,17 +224,30 @@ export function onVectorReadRepeat(listener: (record: VectorReadRepeatRecord) =>
   };
 }
 
+/** The parent HTTP handler owns this correlation even when pooled workers report their observations over IPC. */
+const requestId = new AsyncLocalStorage<string | undefined>();
+
+export function withVectorSearchRequestId<T>(id: string | undefined, run: () => T): T {
+  return requestId.run(id, run);
+}
+
 /** The API's one subscription: a warning per degraded search, per lost attempt, and per repeat outcome. */
 export function logVectorSearchDegradesTo(log: { warn(fields: object, message: string): void }): () => void {
+  const warn = (record: VectorSearchDegradeRecord | VectorReadRepeatRecord, message: string) => {
+    try {
+      const reqId = requestId.getStore();
+      log.warn({ module: 'memory-vector-search', ...record, ...(reqId ? { reqId } : {}) }, message);
+    } catch {
+      // diagnostics_channel rethrows subscriber failures on the next tick.
+    }
+  };
   const stopDegrades = onVectorSearchDegrade((record) =>
-    log.warn(
-      { module: 'memory-vector-search', ...record },
+    warn(
+      record,
       record.attempt ? 'Vector search attempt lost its vectors to a source write' : 'Vector search degraded to lexical',
     ),
   );
-  const stopRepeats = onVectorReadRepeat((record) =>
-    log.warn({ module: 'memory-vector-search', ...record }, 'Vector search was read again after a source write'),
-  );
+  const stopRepeats = onVectorReadRepeat((record) => warn(record, 'Vector search was read again after a source write'));
   return () => {
     stopDegrades();
     stopRepeats();

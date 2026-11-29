@@ -11,6 +11,14 @@ export function resolveCatDisplayName(catId: string, getCatById: GetCatDisplayNa
   return cat ? formatCatDisplayName(cat) : catId;
 }
 
+/** Resolve a registered catId to its short familiar name (nickname preferred, then displayName), or undefined when missing. */
+export function resolveCatShortName(catId: string, getCatById: GetCatDisplayNameData): string | undefined {
+  const cat = getCatById(catId);
+  if (!cat) return undefined;
+  const name = cat.nickname?.trim() || cat.displayName.trim();
+  return name || undefined;
+}
+
 /** Read the configured nameplate nickname and model from the same runtime member. */
 export function resolveCatNameplateName(catId: string, getCatById: GetCatDisplayNameData): string {
   const cat = getCatById(catId);

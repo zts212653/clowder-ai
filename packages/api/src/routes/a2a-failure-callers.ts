@@ -6,12 +6,34 @@ import {
 } from '../domains/cats/services/owner-auth-provenance.js';
 import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 
+function isEligibleFailureCallerSource(
+  source: StoredMessage,
+  callerCatId: string,
+  targetId: string,
+  isFailureReport: boolean,
+): boolean {
+  return !(
+    isFailureReport ||
+    (!isCrossThreadSource(source) && callerCatId === targetId) ||
+    source.visibility === 'whisper' ||
+    source.deliveryStatus === 'canceled' ||
+    source.recall ||
+    source._tombstone ||
+    source.deletedAt
+  );
+}
+
 /** Resolve the recipients and their shared authority from the same exact durable source receipts. */
 export async function resolveFailedResponseReturn(
   store: IMessageStore,
   response: StoredMessage,
   legacy?: { callerCatId?: CatId; ownerAuthProvenance: OwnerAuthProvenance },
-): Promise<{ targetCats: CatId[]; crossThreadSources: StoredMessage[]; ownerAuthProvenance: OwnerAuthProvenance }> {
+): Promise<{
+  targetCats: CatId[];
+  localSourceMessageIdsByCat: Record<string, string[]>;
+  crossThreadSources: StoredMessage[];
+  ownerAuthProvenance: OwnerAuthProvenance;
+}> {
   const lifecycle = response.lifecycle;
   if (lifecycle?.kind !== 'response') throw new Error('failed response lifecycle identity missing');
   const receipts = [
@@ -20,13 +42,26 @@ export async function resolveFailedResponseReturn(
   ];
   if (!receipts.length) {
     if (!legacy) throw new Error('failed response requires durable admission provenance');
+    const originals = await Promise.all(lifecycle.inputMessageIds.map((id) => store.getById(id)));
+    const ids = originals.flatMap((source) =>
+      source?.from?.kind === 'agent' &&
+      source.from.catId === legacy.callerCatId &&
+      source.userId === response.userId &&
+      source.threadId === response.threadId &&
+      !isCrossThreadSource(source) &&
+      isEligibleFailureCallerSource(source, source.from.catId, lifecycle.targetId, false)
+        ? [source.id]
+        : [],
+    );
+    const localSources: [CatId, string[]][] = legacy.callerCatId && ids.length ? [[legacy.callerCatId, ids]] : [];
     return {
-      targetCats: legacy.callerCatId ? [legacy.callerCatId] : [],
+      targetCats: localSources.map(([catId]) => catId),
+      localSourceMessageIdsByCat: Object.fromEntries(localSources),
       crossThreadSources: [],
       ownerAuthProvenance: normalizeOwnerAuthProvenance(legacy.ownerAuthProvenance),
     };
   }
-  const callers = new Set<CatId>();
+  const localSources = new Map<CatId, string[]>();
   const crossThreadSources = new Map<string, StoredMessage>();
   for (const receipt of receipts) {
     const source = await store.getById(receipt.triggerMessageId);
@@ -42,18 +77,15 @@ export async function resolveFailedResponseReturn(
       )
     )
       throw new Error('failed response covered caller identity mismatch');
-    if (
-      receipt.isFailureReport ||
-      (!isCrossThreadSource(source) && receipt.callerCatId === lifecycle.targetId) ||
-      source.visibility === 'whisper' ||
-      source.deliveryStatus === 'canceled' ||
-      source.recall ||
-      source._tombstone ||
-      source.deletedAt
-    )
+    if (!isEligibleFailureCallerSource(source, receipt.callerCatId, lifecycle.targetId, receipt.isFailureReport))
       continue;
     if (isCrossThreadSource(source)) crossThreadSources.set(source.id, source);
-    else callers.add(receipt.callerCatId as CatId);
+    else {
+      const catId = receipt.callerCatId as CatId;
+      const ids = localSources.get(catId) ?? [];
+      if (!ids.includes(source.id)) ids.push(source.id);
+      localSources.set(catId, ids);
+    }
   }
   const provenances = receipts.map((receipt) => normalizeOwnerAuthProvenance(receipt.ownerAuthProvenance));
   const ownerAuthProvenance = provenances.includes('unknown')
@@ -61,5 +93,10 @@ export async function resolveFailedResponseReturn(
     : provenances.includes('compatibility_fallback')
       ? 'compatibility_fallback'
       : 'strict';
-  return { targetCats: [...callers], crossThreadSources: [...crossThreadSources.values()], ownerAuthProvenance };
+  return {
+    targetCats: [...localSources.keys()],
+    localSourceMessageIdsByCat: Object.fromEntries(localSources),
+    crossThreadSources: [...crossThreadSources.values()],
+    ownerAuthProvenance,
+  };
 }

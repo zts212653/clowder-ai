@@ -5,7 +5,11 @@ import Database from 'better-sqlite3';
 import { z } from 'zod';
 import type { CodexUsageItem } from '../routes/quota.js';
 import { resolveAccountWriteRoot } from './account-store-topology.js';
-import { type AgyKeychainIdentityInspector, resolveAgyQuotaExecutionOwner } from './agy-quota-identity.js';
+import {
+  type AgyKeychainIdentityInspector,
+  type AgyQuotaUnavailableReason,
+  resolveAgyQuotaExecutionOwner,
+} from './agy-quota-identity.js';
 import { assertSafeTestConfigRoot } from './test-config-write-guard.js';
 
 const agyQuotaItemSchema = z
@@ -64,14 +68,25 @@ export async function readAgyQuotaView(
   root: string,
   accountRef: string,
   options?: { keychainIdentityInspector?: AgyKeychainIdentityInspector },
-): Promise<{ agyQuotaReady: boolean; agyQuota?: AgyAccountQuotaObservationView }> {
+): Promise<{
+  agyQuotaReady: boolean;
+  agyQuotaCredentialVersion?: string;
+  agyQuotaReason?: AgyQuotaUnavailableReason;
+  agyQuota?: AgyAccountQuotaObservationView;
+}> {
   try {
     const owner = await resolveAgyQuotaExecutionOwner(root, accountRef, options);
     const credentialVersion = owner?.snapshot.credentialVersion;
-    if (!credentialVersion) return { agyQuotaReady: false };
+    if (!credentialVersion) {
+      return {
+        agyQuotaReady: false,
+        ...(owner?.unavailableReason ? { agyQuotaReason: owner.unavailableReason } : {}),
+      };
+    }
     const agyQuota = readAgyQuota(root, accountRef, credentialVersion);
     return {
       agyQuotaReady: true,
+      agyQuotaCredentialVersion: credentialVersion,
       ...(agyQuota ? { agyQuota } : {}),
     };
   } catch {

@@ -14,6 +14,7 @@ import { useShellCopy } from '@/components/shell/shell-copy';
 import { useShellLanguage } from '@/components/shell/shell-language';
 import { UNIFIED_ATTENTION_INVALIDATION_EVENTS } from '@/components/shell/use-unified-attention';
 import { pushThreadRouteWithHistory } from '@/components/ThreadSidebar/thread-navigation';
+import { isWatcherMemoryApproval } from '@/lib/approval-presentation';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { type ChatMessage, useChatStore } from '@/stores/chatStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
@@ -237,7 +238,7 @@ function VerifiedReceipt({
           <>
             <span>{accepted ? (responseOnly ? t.responded : t.approved) : t.rejected}</span>
             {language === 'en' ? <span>{receipt.producerId === 'F128' ? t.thread : t.proposed}</span> : null}
-            <ApprovalMember catId={receipt.requesterCatId} />
+            <ApprovalMember catId={receipt.requesterCatId} anonymousWatcher={isWatcherMemoryApproval(source.item)} />
             <span>
               {language === 'zh' ? (receipt.producerId === 'F128' ? t.thread : t.proposed) : null}
               <button

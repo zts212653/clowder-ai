@@ -5,7 +5,7 @@ import {
   findOwnedUnixProcesses,
   quarantineInvalidCliProcessOwnerManifests,
   readCliProcessOwnerRecords,
-  readUnixProcessSnapshotSync,
+  readUnixProcessSnapshot,
   sameUnixProcess,
   signalOwnedUnixProcesses,
   type UnixProcessSnapshotEntry,
@@ -129,7 +129,7 @@ export async function reapStaleCliProcessOwners(
   }
   if (records.length === 0) return result;
 
-  const identitySnapshot = readUnixProcessSnapshotSync();
+  const identitySnapshot = await readUnixProcessSnapshot();
   if (!identitySnapshot) {
     result.retainedOwners = records.length;
     options.log.warn('[cli-owner-reaper] process identity scan failed; retained all manifests');
@@ -141,7 +141,7 @@ export async function reapStaleCliProcessOwners(
   if (stale.length === 0) return result;
 
   const environmentMarkers = stale.map(({ manifest }) => `${CLI_PROCESS_OWNER_ENV}=${manifest.ownerId}`);
-  let ownershipSnapshot = readUnixProcessSnapshotSync({ includeEnvironment: true, environmentMarkers });
+  let ownershipSnapshot = await readUnixProcessSnapshot({ includeEnvironment: true, environmentMarkers });
   if (!ownershipSnapshot) {
     return retainAfterScanFailure(result, stale.length, options.log, 'ownership');
   }
@@ -149,7 +149,7 @@ export async function reapStaleCliProcessOwners(
   result.termSignals = term.signals;
 
   if (term.hasTargets) await delay(Math.max(1, options.killGraceMs ?? 3_000));
-  ownershipSnapshot = readUnixProcessSnapshotSync({ includeEnvironment: true, environmentMarkers });
+  ownershipSnapshot = await readUnixProcessSnapshot({ includeEnvironment: true, environmentMarkers });
   if (!ownershipSnapshot) {
     return retainAfterScanFailure(result, stale.length, options.log, 'post-TERM');
   }
@@ -157,7 +157,7 @@ export async function reapStaleCliProcessOwners(
   result.killSignals = kill.signals;
 
   if (kill.hasTargets) await delay(50);
-  const finalSnapshot = readUnixProcessSnapshotSync({ includeEnvironment: true, environmentMarkers });
+  const finalSnapshot = await readUnixProcessSnapshot({ includeEnvironment: true, environmentMarkers });
   if (!finalSnapshot) {
     return retainAfterScanFailure(result, stale.length, options.log, 'final ownership');
   }

@@ -106,8 +106,8 @@ Issue 明确写道：**“#1459（桌面一键安装加固）：安装产物正�
 证据链：
 
 1. [client-auth.ts](../../packages/api/src/domains/cats/services/first-run-quest/client-auth.ts) 第 32、60 行起把该形态返回为 `authenticated=true, hasApiKey=false`。
-2. [FirstRunQuestWizard.tsx](../../packages/web/src/components/FirstRunQuestWizard.tsx) 第 304 行把此组合当成 `detectedOAuth`。
-3. [native-profile.ts](../../packages/web/src/components/first-run-quest/native-profile.ts) 第 24 行起生成 `codex` builtin、`authType=oauth`、`mode=subscription`。
+2. FirstRunQuestWizard.tsx 第 304 行把此组合当成 `detectedOAuth`。
+3. native-profile.ts 第 24 行起生成 `codex` builtin、`authType=oauth`、`mode=subscription`。
 4. [account-resolver.ts](../../packages/api/src/config/account-resolver.ts) 第 147 行起将空账号库的 builtin ref 解析为 OAuth，没有自定义 baseUrl。
 5. [invoke-single-cat.ts](../../packages/api/src/domains/cats/services/agents/invocation/invoke-single-cat.ts) 第 2946 行起设置 `CODEX_AUTH_MODE=oauth`。
 6. [CodexAgentService.ts](../../packages/api/src/domains/cats/services/agents/providers/CodexAgentService.ts) 第 1595、1623 行起，在没有注入 customBaseUrl 时加入 `--config model_provider="openai"`；HTTPS 回退也选择 OpenAI provider。
@@ -137,13 +137,13 @@ Error https://u:FAKE_REVIEW_SECRET@review.invalid/?key=FAKE_REVIEW_TOKEN
 
 ### R3 — P2：环境 key 用户在空账号库中仍被配置页卡住
 
-`detectClientAuth` 对环境 key 返回 `hasApiKey=true, authenticated=true`，列表可进入 ready；但 Wizard 第 304 行排除了 `hasApiKey`，因此不会投影 native profile。空 `/api/accounts` 的 [ConfigStep.tsx](../../packages/web/src/components/first-run-quest/ConfigStep.tsx) 没有可选账号，用户仍需新建账号认证。
+`detectClientAuth` 对环境 key 返回 `hasApiKey=true, authenticated=true`，列表可进入 ready；但 Wizard 第 304 行排除了 `hasApiKey`，因此不会投影 native profile。空 `/api/accounts` 的 ConfigStep.tsx 没有可选账号，用户仍需新建账号认证。
 
 这不符合已认证客户端最短路径。不能只把这类用户也伪装成 OAuth：Codex OAuth 运行路径会主动剥离继承的 API key，需要明确环境认证的账号语义和运行注入策略。
 
 ### R4 — P2：创建成功但响应丢失后，恢复不能对账
 
-[FirstRunQuestWizard.tsx](../../packages/web/src/components/FirstRunQuestWizard.tsx)：
+FirstRunQuestWizard.tsx：
 
 - 第 59、85、109 行附近会重置内存中的 `createdCatsRef`；
 - 第 133 行使用 `Date.now()` 生成成员 ID；
@@ -155,7 +155,7 @@ Error https://u:FAKE_REVIEW_SECRET@review.invalid/?key=FAKE_REVIEW_TOKEN
 
 ### R5 — P2：F155 提示缺少持久恢复与线程归属约束
 
-[ChatContainer.tsx](../../packages/web/src/components/ChatContainer.tsx) 第 196 行将 `showOnboardingHint` 存在内存；第 524 行起用当前 `threadId` 启动 flow；第 802 行在导航后置 true，未从保存的 onboarding thread 推导启动资格。
+ChatContainer.tsx 第 196 行将 `showOnboardingHint` 存在内存；第 524 行起用当前 `threadId` 启动 flow；第 802 行在导航后置 true，未从保存的 onboarding thread 推导启动资格。
 
 刷新后提示可能消失；若组件保持挂载并换到其他线程，提示可能在错误线程启动。具体 UI 生命周期仍需浏览器验证。
 
@@ -171,10 +171,10 @@ Error https://u:FAKE_REVIEW_SECRET@review.invalid/?key=FAKE_REVIEW_TOKEN
 
 | 验收项 | 当前实现与判断 |
 | --- | --- |
-| 三猫出场/闲置、自动输入、钻入气泡、互相 @ | [DemoStep.tsx](../../packages/web/src/components/first-run-quest/DemoStep.tsx) 是静态爪印/名字卡和文本；手动“下一幕”，没有真实消息组件动作。**未完成** |
+| 三猫出场/闲置、自动输入、钻入气泡、互相 @ | DemoStep.tsx 是静态爪印/名字卡和文本；手动“下一幕”，没有真实消息组件动作。**未完成** |
 | 初稿 → 同伴反馈 → 改稿 | 脚本内容已有；动态展现和真实组件验收仍缺 |
 | 演示暂停、继续、刷新恢复 | 场景状态可恢复；目前暂停只是阻止手动推进，不是动作时间线暂停验收 |
-| 0 个客户端 | 有未安装提示和重新检测；[ClientStep.tsx](../../packages/web/src/components/first-run-quest/ClientStep.tsx) 第 123 行附近无官方安装入口 |
+| 0 个客户端 | 有未安装提示和重新检测；ClientStep.tsx 第 123 行附近无官方安装入口 |
 | 未登录客户端 | 第 102 行 startLogin 仅设 pending；第 180 行附近要求用户手动运行终端。重新探测出口有进展，**尚未拉起 CLI 原生登录** |
 | 1 个/多个已认证客户端 | OAuth synthetic profile、多配置恢复、唯一别名已有；R1/R3/R4 未闭环 |
 | 不把示范成员当真 | 已明确“演示结束后创建真实团队”；单客户端能力诚实说明仍需实际界面验收 |

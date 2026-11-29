@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { assertNamedAlphaInput } from '../../utils/named-alpha-path-policy.js';
 import { matchGlob } from './CatCafeScanner.js';
 import type { SecretFinding } from './SecretScanner.js';
 import { SecretScanner } from './SecretScanner.js';
@@ -36,6 +37,7 @@ export interface DryRunReport {
 
 export class BindingDryRun {
   static run(root: string, options?: { exclude?: unknown; authorityCeiling?: string }): DryRunReport {
+    assertNamedAlphaInput(root);
     const rawExclude = options?.exclude;
     if (rawExclude !== undefined) {
       if (!Array.isArray(rawExclude) || !rawExclude.every((e) => typeof e === 'string')) {

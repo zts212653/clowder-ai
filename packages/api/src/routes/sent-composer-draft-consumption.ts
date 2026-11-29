@@ -11,6 +11,7 @@ interface CapturedDraft {
   userId: string;
   threadId: string;
   draft: OwnerComposerDraft;
+  requiresContentMatch: boolean;
 }
 
 export interface SentComposerDraftConsumptionReceipt {
@@ -19,6 +20,17 @@ export interface SentComposerDraftConsumptionReceipt {
 
 function matchesStoredSend(capture: CapturedDraft, message: StoredMessage): boolean {
   const { draft, userId, threadId } = capture;
+  if (capture.requiresContentMatch) {
+    // Without a browser-observed revision, this may be another tab's unsent draft.
+    // Retire it only when the accepted message actually contains all of that content.
+    const sentBlocks = new Set((message.contentBlocks ?? []).map((block) => JSON.stringify(block)));
+    if (
+      !message.content.trim().startsWith(draft.text.trim()) ||
+      (draft.replyTo && message.replyTo !== draft.replyTo) ||
+      !(draft.contentBlocks ?? []).every((block) => sentBlocks.has(JSON.stringify(block)))
+    )
+      return false;
+  }
   return (
     message.userId === userId &&
     message.threadId === threadId &&
@@ -29,12 +41,12 @@ function matchesStoredSend(capture: CapturedDraft, message: StoredMessage): bool
   );
 }
 
-/** Capture the authenticated mounted revision; consume only the Human newly appended by this admission. */
+/** Capture the authenticated owner's draft at admission; consume only for the Human newly appended here. */
 export async function captureSentComposerDraftConsumption(
   store: IMessageStore,
   userId: string,
   threadId: string,
-  expectedRevision?: number,
+  expectedRevision?: number | 'current',
 ) {
   let draft: OwnerComposerDraft | null = null;
   if (expectedRevision !== undefined) {
@@ -44,7 +56,10 @@ export async function captureSentComposerDraftConsumption(
       log.warn({ threadId, expectedRevision }, 'Composer draft capture failed; sending continues');
     }
   }
-  const capture = draft && draft.revision === expectedRevision ? { userId, threadId, draft } : null;
+  const capture =
+    draft && (expectedRevision === 'current' || draft.revision === expectedRevision)
+      ? { userId, threadId, draft, requiresContentMatch: expectedRevision === 'current' }
+      : null;
   return async (message: StoredMessage | null): Promise<SentComposerDraftConsumptionReceipt> => {
     if (!capture || !message || !matchesStoredSend(capture, message)) return {};
     try {

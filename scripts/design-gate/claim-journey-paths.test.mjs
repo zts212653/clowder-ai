@@ -82,4 +82,15 @@ describe('gate route: design-gate claims and their bound journeys force the full
     });
     assert.equal(result.route, 'targeted');
   });
+
+  it('a Home Works component-only change must execute its registered browser journey', () => {
+    if (!existsSync(resolve(repoRoot, 'docs/design-gate-claims/f322-home-works-scroll.json'))) return;
+    const result = classifyGateRoute({
+      ...evidence,
+      journeyEvidencePaths: listDefaultEntryJourneyPaths(repoRoot),
+      prPaths: ['packages/web/src/components/new-conversation/RecentWorks.tsx'],
+    });
+    assert.equal(result.route, 'full');
+    assert.match(result.reasons.join('\n'), /default-entry browser journeys/u);
+  });
 });

@@ -55,6 +55,13 @@ The seed carries the native Task handoff. The Queue and provider boundary rechec
 current assignment and source, then bind the actual provider invocation. An occupied assignment
 still needs positive predecessor teardown. Previously published cards retain their manual entry.
 
+An approved child can also resume its author from a typed verdict by an approved reviewer. The
+verdict must respond to the exact review request sent by the latest bound author turn and cite the
+approved origin or the native handoff. The server rechecks both messages and the approval. After
+positive provider teardown, it binds the new author invocation by comparing the original Task
+assignment and the prior author turn in one Task write. Consuming a verdict retires that author
+turn as a source of further review returns. The original handoff remains the result delivery key.
+
 At completion the executor publishes its result in the child and supplies that Message ID to
 `update_task`. The Task records the exact result and handoff before A2A publishes to home.
 The Task and handoff determine the retry key. An ordinary final report can therefore resume

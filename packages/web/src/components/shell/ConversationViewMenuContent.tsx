@@ -1,6 +1,7 @@
 import type { ConversationViewPreference } from '@cat-cafe/shared';
 import type { RefObject } from 'react';
 import type { ConversationViewPreferenceController } from '@/hooks/useConversationViewPreference';
+import { AppTooltip } from '../AppTooltip';
 import { conversationViewCopy } from './conversation-view.shell-copy';
 import { ShellCatAvatar } from './ShellCatAvatar';
 import { ShellGlyph } from './ShellIcons';
@@ -28,35 +29,41 @@ export function ConversationViewTrigger({
   words: ConversationViewWords;
 }) {
   const avatarIds = visibleView.mode === 'cat' ? [visibleView.catId] : participants.slice(0, SHOWN_AVATARS);
+  const label = `${words.currentView}：${visibleName}`;
   return (
-    <button
-      ref={triggerRef}
-      type="button"
-      aria-haspopup="menu"
-      aria-expanded={open}
-      aria-label={`${words.currentView}：${visibleName}`}
-      data-testid="conversation-view-menu-toggle"
-      onClick={onToggle}
-      className="shell-rail-item shell-focusable inline-flex h-8 max-w-[12rem] items-center gap-1.5 rounded-lg px-2 text-xs"
-      style={{ color: 'var(--shell-body)' }}
-    >
-      <span className="hidden flex-none items-center sm:flex" aria-hidden="true">
-        {avatarIds.map((catId, index) => (
-          <span
-            key={catId}
-            className="relative inline-flex rounded-full"
-            style={{ marginLeft: index === 0 ? 0 : -5, boxShadow: '0 0 0 2px var(--shell-work)' }}
-          >
-            <ShellCatAvatar catId={catId} size={20} />
-            {runningCatIds.has(catId) ? <RunningDot overlay /> : null}
-          </span>
-        ))}
-      </span>
-      <span className="min-w-0 truncate font-medium" data-conversation-view-current={visibleView.mode}>
-        {visibleName}
-      </span>
-      <ShellGlyph name="chevronDown" className="h-3 w-3 flex-none" />
-    </button>
+    <AppTooltip label={label} side="bottom" disabled={open}>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={label}
+        data-testid="conversation-view-menu-toggle"
+        onClick={onToggle}
+        className="shell-rail-item shell-focusable inline-flex h-8 max-w-[12rem] items-center gap-1.5 rounded-lg px-2 text-xs"
+        style={{ color: 'var(--shell-body)' }}
+      >
+        <span className="shell-conversation-view-avatars flex flex-none items-center" aria-hidden="true">
+          {avatarIds.map((catId, index) => (
+            <span
+              key={catId}
+              className="shell-conversation-view-avatar relative inline-flex rounded-full"
+              style={{ marginLeft: index === 0 ? 0 : -5, boxShadow: '0 0 0 2px var(--shell-work)' }}
+            >
+              <ShellCatAvatar catId={catId} size={20} />
+              {runningCatIds.has(catId) ? <RunningDot overlay /> : null}
+            </span>
+          ))}
+        </span>
+        <span
+          className="shell-conversation-view-label min-w-0 truncate font-medium"
+          data-conversation-view-current={visibleView.mode}
+        >
+          {visibleName}
+        </span>
+        <ShellGlyph name="chevronDown" className="h-3 w-3 flex-none" />
+      </button>
+    </AppTooltip>
   );
 }
 

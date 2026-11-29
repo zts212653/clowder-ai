@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +84,51 @@ describe('finish with native Git fsmonitor', { skip: process.platform !== 'darwi
     assert.equal(run().storageDisposition, 'removed');
     assert.equal(run('--check').state, 'released');
   });
+
+  for (const observation of ['native', 'placeholder', 'foreign', 'failed'])
+    it(`reobserves a native argv placeholder and preserves identity proof: ${observation}`, (t) => {
+      git(path, 'fsmonitor--daemon', 'start');
+      const realExec = childProcess.execFileSync;
+      let reobserved = 0;
+      t.mock.method(childProcess, 'execFileSync', (command, args, options) => {
+        if (command !== 'ps') return realExec(command, args, options);
+        if (args[0] === '-axww') {
+          return realExec(command, args, options).replace(
+            /^(\s*\d+\s+\d+\s+).+ fsmonitor--daemon run(?: .*)?$/gm,
+            '$1(git)',
+          );
+        }
+        if (args[0] !== '-ww') return realExec(command, args, options);
+        assert.deepEqual(args, ['-ww', '-p', args[2], '-o', 'command=']);
+        reobserved++;
+        switch (observation) {
+          case 'placeholder':
+            return '(git)\n';
+          case 'foreign':
+            return '/opt/homebrew/bin/git status\n';
+          case 'failed':
+            throw new Error('process argv unavailable');
+          default:
+            return realExec(command, args, options);
+        }
+      });
+      syncBuiltinESMExports();
+      t.after(() => {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      });
+      if (observation === 'native') {
+        assert.equal(fx.finish(path, { cwdProbe: undefined }).storageDisposition, 'removed');
+        assert.equal(existsSync(path), false);
+        assert.equal(fx.finish(path, { mode: 'check' }).state, 'released');
+      } else {
+        assert.throws(() => fx.finish(path, { cwdProbe: undefined }), /IPC held by an unproven process/);
+        assert.equal(existsSync(path), true);
+        assert.equal(monitorStatus(), 0);
+        assert.equal(lstatSync(socketPath()).isSocket(), true);
+      }
+      assert.ok(reobserved > 0, 'the placeholder must trigger a targeted process observation');
+    });
 
   for (const [reason, change] of [
     ['owner mismatch', () => ({ owner: 'another-cat' })],

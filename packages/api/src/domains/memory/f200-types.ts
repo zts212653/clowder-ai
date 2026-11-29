@@ -33,7 +33,9 @@ export type TargetRef =
   | { kind: 'thread'; threadId: string }
   | { kind: 'session'; sessionId: string }
   | { kind: 'invocation'; sessionId: string; invocationId: string }
-  | { kind: 'passage'; passageId: string; threadId?: string; sessionId?: string };
+  | { kind: 'passage'; passageId: string; threadId?: string; sessionId?: string }
+  /** One message-search hit. A read only counts when it opens this exact message. */
+  | { kind: 'message'; messageId: string; threadId?: string };
 
 export type ConsumedMethod =
   | 'Read'
@@ -43,6 +45,8 @@ export type ConsumedMethod =
   | 'read_session_digest'
   | 'read_invocation_detail'
   | 'get_thread_context'
+  // A message-search hit opened by its own readRef.
+  | 'read_memory'
   // F200 HW-4 根因②a: Codex shell-read (`/bin/zsh -lc "sed ... FILE"`)
   | 'command_execution';
 

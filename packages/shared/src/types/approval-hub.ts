@@ -112,6 +112,13 @@ export interface ApprovalHubItem
   expiresAt?: number;
 }
 
+/** The approved presentation role is independent of the canonical requester. */
+export function isWatcherMemoryApproval(
+  item: Pick<ApprovalItem, 'sourceFeatureId'> & Partial<Pick<ApprovalItem, 'detail'>>,
+): boolean {
+  return (item.sourceFeatureId === 'F231' || item.sourceFeatureId === 'F221') && item.detail?.sourceRole === 'watcher';
+}
+
 /** Legacy adapter vocabulary; canonical renderers consume SettledApprovalHubItem. */
 export type SettledStatus =
   | 'approved'

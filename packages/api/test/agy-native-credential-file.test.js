@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { prepareAgyNativeCredentialFile } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-credential-file.js';
 
-test('native MCP receives a one-turn owner-only credential file, with no ambient token', () => {
+test('native MCP receives a one-turn owner-only credential file, with no ambient token', async () => {
   const home = mkdtempSync(join(tmpdir(), 'f325-credential-'));
   mkdirSync(join(home, '.gemini', 'config'), { recursive: true });
   try {
-    const binding = prepareAgyNativeCredentialFile(home, {
+    const binding = await prepareAgyNativeCredentialFile(home, {
       CAT_CAFE_API_URL: 'http://127.0.0.1:3012',
       CAT_CAFE_INVOCATION_ID: 'inv-1',
       CAT_CAFE_CALLBACK_TOKEN: 'secret-1',
@@ -28,7 +28,7 @@ test('native MCP receives a one-turn owner-only credential file, with no ambient
   }
 });
 
-test('native MCP credential file refuses incomplete or remote callback authority', () => {
+test('native MCP credential file refuses incomplete or remote callback authority', async () => {
   const home = mkdtempSync(join(tmpdir(), 'f325-credential-'));
   mkdirSync(join(home, '.gemini', 'config'), { recursive: true });
   try {
@@ -36,7 +36,7 @@ test('native MCP credential file refuses incomplete or remote callback authority
       { CAT_CAFE_API_URL: 'http://127.0.0.1:3012', CAT_CAFE_INVOCATION_ID: 'inv-1' },
       { CAT_CAFE_API_URL: 'https://example.com', CAT_CAFE_INVOCATION_ID: 'inv-1', CAT_CAFE_CALLBACK_TOKEN: 's' },
     ]) {
-      assert.throws(() => prepareAgyNativeCredentialFile(home, env), /credential|callback/i);
+      await assert.rejects(() => prepareAgyNativeCredentialFile(home, env), /credential|callback/i);
     }
   } finally {
     rmSync(home, { recursive: true, force: true });

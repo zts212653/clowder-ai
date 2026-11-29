@@ -1297,7 +1297,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           });
         } else {
           // F247 KD-17: cloud-only providers (Remote MCP) skip local CLI dispatch.
-          const agyProfile = resolveAgyNativeMemberPatch({
+          const agyProfile = await resolveAgyNativeMemberPatch({
             projectRoot,
             requested: body.agyProfile,
             clientId: body.clientId,
@@ -1734,7 +1734,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
 
       const managedIdsBefore = getManagedCatalogIds(projectRoot);
       try {
-        const agyProfilePatch = resolveAgyNativeMemberPatch({
+        const agyProfilePatch = await resolveAgyNativeMemberPatch({
           projectRoot,
           requested: body.agyProfile,
           current: currentCat.agyProfile,

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ProviderReviewSemanticEvent } from '@cat-cafe/shared';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +39,27 @@ function transcript(total: number) {
     timestamp: 1000 + index,
   }));
 }
-type ServerMessage = ReturnType<typeof transcript>[number];
+type ServerMessage = ReturnType<typeof transcript>[number] & { extra?: { semanticEvent: ProviderReviewSemanticEvent } };
+function hiddenReviewTranscript(): ServerMessage[] {
+  return transcript(81).map<ServerMessage>((message, index) =>
+    index < 31
+      ? {
+          ...message,
+          extra: {
+            semanticEvent: {
+              v: 1,
+              id: `review-event-${message.id}`,
+              kind: 'review',
+              occurredAt: message.timestamp,
+              reviewId: `review-${message.id}`,
+              stage: 'started',
+              summary: 'Native review started',
+            },
+          },
+        }
+      : message,
+  );
+}
 const cursorOf = (message: ServerMessage) => `${message.timestamp}:${message.id}`;
 function at(messages: readonly ServerMessage[], index: number): ServerMessage {
   const found = messages.at(index);
@@ -54,18 +75,27 @@ describe('history page cursor after a recovery read unloads older pages', () => 
   let nextFrame = 0;
 
   /** The history API: `before` pages end just under that cursor; no `before` is the latest page. */
-  function serveHistory(limit = 50) {
+  function serveHistory(limit = 50, recovered: readonly ServerMessage[] = []) {
     vi.mocked(apiFetch).mockImplementation(async (path: string) => {
       if (!path.startsWith('/api/messages')) {
         return { ok: true, json: async () => ({ tasks: [], queue: [] }) } as Response;
       }
       const before = new URL(path, 'http://localhost').searchParams.get('before');
-      const older = before ? server.filter((message) => cursorOf(message) < before) : server;
+      const older = before
+        ? server.filter((message) => {
+            const separator = before.indexOf(':');
+            const timestamp = Number(before.slice(0, separator));
+            const id = before.slice(separator + 1);
+            return (
+              message.timestamp < timestamp || (message.timestamp === timestamp && message.id.localeCompare(id) < 0)
+            );
+          })
+        : server;
       const page = older.slice(-limit);
       return {
         ok: true,
         json: async () => ({
-          messages: page,
+          messages: before ? page : [...page, ...recovered],
           hasMore: older.length > page.length,
           historyPageCursor: page[0] ? cursorOf(page[0]) : null,
         }),
@@ -187,14 +217,16 @@ describe('history page cursor after a recovery read unloads older pages', () => 
 
   it('keeps the deeper boundary when the replace read leaves the older loaded pages in place', async () => {
     const T = 'stale-cursor-retained';
-    server = transcript(5);
+    server = transcript(150);
     serveHistory();
     await openThread(T);
-    const first = at(server, 0);
+    scrollToTop();
+    await settle();
+    const first = at(server, 50);
+    expect(hook.hasMore).toBe(true);
 
-    // Same growth, but no recovery round: nothing marks the cached older pages as undecided,
-    // so the replace read merges the latest page into them and m000..m004 stay loaded.
-    server = transcript(67);
+    // A genuinely unfinished older boundary survives a refresh of the latest page.
+    server = transcript(167);
     await leaveAndReturn(T, { roomRecovery: false });
     const loaded = useChatStore
       .getState()
@@ -206,11 +238,261 @@ describe('history page cursor after a recovery read unloads older pages', () => 
     await settle();
 
     // The boundary of what is loaded is still the first message; the replace read must not move it.
-    expect(beforeCursorsRequested()).toEqual([cursorOf(first)]);
+    expect(beforeCursorsRequested()).toEqual([cursorOf(at(server, 100)), cursorOf(first)]);
   });
 
-  it('lets a teleport to an unloaded older message page up from the loaded page, not from the unloaded first message', async () => {
-    const T = 'stale-cursor-teleport';
+  it.each([
+    false,
+    true,
+  ])('pages the missing range when retained old rows do not connect to the new window; sparse recovered=%s', async (sparseRecovered) => {
+    const T = `disjoint-cache-range-${sparseRecovered}`;
+    server = transcript(5);
+    serveHistory();
+    await openThread(T);
+    expect(hook.hasMore).toBe(false);
+    server = transcript(67);
+    // A sparse API recovery below its own page cursor does not join the two ranges.
+    serveHistory(50, sparseRecovered ? [at(server, 0)] : []);
+    await leaveAndReturn(T, { roomRecovery: false });
+    const retained = useChatStore.getState().getThreadState(T);
+    expect(retained.messages.some((message) => message.id === at(server, 0).id)).toBe(true);
+    expect(retained.messages.some((message) => message.id === at(server, 10).id)).toBe(false);
+    expect(retained.hasMore).toBe(true);
+    scrollToTop();
+    await settle();
+    expect(beforeCursorsRequested()).toEqual([cursorOf(at(server, 17))]);
+    expect(
+      useChatStore
+        .getState()
+        .getThreadState(T)
+        .messages.map((message) => message.id)
+        .sort(),
+    ).toEqual(server.map((message) => message.id));
+    expect(hook.hasMore).toBe(false);
+  });
+
+  it('keeps exhausted history exhausted when a fresh latest page retains the already loaded oldest page', async () => {
+    const T = 'retained-exhausted-history';
+    server = transcript(81);
+    serveHistory();
+    await openThread(T);
+    scrollToTop();
+    await settle();
+    const before = useChatStore.getState().getThreadState(T);
+    expect(before.messages.map((message) => message.id).sort()).toEqual(server.map((message) => message.id));
+    expect(before.hasMore).toBe(false);
+    const olderReads = beforeCursorsRequested().length;
+
+    // The refresh is only the latest page; the same, fully loaded older page survives the merge.
+    await leaveAndReturn(T, { roomRecovery: false });
+    const returned = useChatStore.getState().getThreadState(T);
+    expect(returned.messages.map((message) => message.id).sort()).toEqual(server.map((message) => message.id));
+    expect(returned.hasMore).toBe(false);
+    expect(hook.hasMore).toBe(false);
+
+    scrollToTop();
+    await settle();
+    expect(beforeCursorsRequested()).toHaveLength(olderReads);
+  });
+
+  it.each([
+    'before',
+    'during',
+  ] as const)('does not let a realtime row delivered %s GET bridge an unread history gap', async (arrival) => {
+    const T = `history-gap-realtime-${arrival}`;
+    server = transcript(5);
+    serveHistory();
+    await openThread(T);
+    expect(hook.hasMore).toBe(false);
+    server = transcript(67);
+    const live = at(server, 66);
+    const serve = vi.mocked(apiFetch).getMockImplementation();
+    if (!serve) throw new Error('Missing history implementation');
+    let releaseLatest: (() => void) | undefined;
+    const latest = new Promise<void>((resolve) => {
+      releaseLatest = resolve;
+    });
+    let latestIssued = false;
+    vi.mocked(apiFetch).mockImplementation(async (...args) => {
+      const response = await serve(...args);
+      if (String(args[0]).startsWith('/api/messages') && !latestIssued) {
+        latestIssued = true;
+        await latest;
+      }
+      return response;
+    });
+    await leaveAndReturn(T, {
+      roomRecovery: false,
+      beforeReturn: () => {
+        if (arrival === 'before') useChatStore.getState().addMessageToThread(T, live);
+      },
+    });
+    expect(latestIssued).toBe(true);
+    if (arrival === 'during') act(() => useChatStore.getState().addMessageToThread(T, live));
+    if (!releaseLatest) throw new Error('Missing held latest read');
+    releaseLatest();
+    await settle();
+    const returned = useChatStore.getState().getThreadState(T);
+    expect(returned.messages.map((message) => message.id).sort()).toEqual(
+      [...server.slice(0, 5), ...server.slice(-50)].map((message) => message.id),
+    );
+    expect(returned.messages.some((message) => message.id === 'm010')).toBe(false);
+    expect(returned.hasMore).toBe(true);
+    scrollToTop();
+    await settle();
+    expect(beforeCursorsRequested()).toEqual([cursorOf(at(server, 17))]);
+    expect(
+      useChatStore
+        .getState()
+        .getThreadState(T)
+        .messages.map((message) => message.id)
+        .sort(),
+    ).toEqual(server.map((message) => message.id));
+    expect(hook.hasMore).toBe(false);
+  });
+
+  it('keeps exhaustion after reading an oldest page made entirely of suppressed review events', async () => {
+    const T = 'exhausted-suppressed-oldest-page';
+    server = hiddenReviewTranscript();
+    serveHistory();
+    await openThread(T);
+    const visibleIds = server.slice(-50).map((message) => message.id);
+    scrollToTop();
+    await settle();
+    expect(beforeCursorsRequested()).toEqual([cursorOf(at(server, 31))]);
+    const exhausted = useChatStore.getState().getThreadState(T);
+    expect(exhausted.messages.map((message) => message.id)).toEqual(visibleIds);
+    expect(hook.hasMore).toBe(false);
+
+    await leaveAndReturn(T, { roomRecovery: false });
+    const returned = useChatStore.getState().getThreadState(T);
+    expect(returned.messages.map((message) => message.id)).toEqual(visibleIds);
+    expect(returned.hasMore).toBe(false);
+    scrollToTop();
+    await settle();
+    expect(beforeCursorsRequested()).toEqual([cursorOf(at(server, 31))]);
+  });
+
+  it.each([
+    'inside',
+    'before',
+  ] as const)('reopens the history boundary when recovery unloads a sparse row %s the exhausted range', async (placement) => {
+    const T = `suppressed-range-sparse-body-recovery-${placement}`;
+    server = hiddenReviewTranscript();
+    serveHistory();
+    await openThread(T);
+    scrollToTop();
+    await settle();
+    expect(hook.hasMore).toBe(false);
+    const boundary = cursorOf(at(server, 31));
+    const restored: ServerMessage =
+      placement === 'inside'
+        ? at(transcript(81), 12)
+        : {
+            id: 'archive-import-before-old-boundary',
+            type: 'assistant',
+            catId: 'opus',
+            content: 'Archived body imported with its original transcript timestamp',
+            timestamp: 900,
+          };
+    if (placement === 'inside') server[12] = restored;
+    else server.unshift(restored);
+    // afterVisibility can recover a newly visible row below its normal page boundary.
+    serveHistory(50, [restored]);
+    await leaveAndReturn(T, { roomRecovery: false });
+    expect(
+      useChatStore
+        .getState()
+        .getThreadState(T)
+        .messages.map((message) => message.id)
+        .sort(),
+    ).toEqual([restored, ...server.slice(-50)].map((message) => message.id));
+    expect(hook.hasMore).toBe(false);
+    serveHistory();
+    await leaveAndReturn(T, { roomRecovery: true });
+    const returned = useChatStore.getState().getThreadState(T);
+    expect(returned.messages.map((message) => message.id)).toEqual(server.slice(-50).map((message) => message.id));
+    expect(returned.hasMore).toBe(true);
+    scrollToTop();
+    await settle();
+    expect(beforeCursorsRequested()).toEqual([boundary, boundary]);
+    expect(
+      useChatStore
+        .getState()
+        .getThreadState(T)
+        .messages.map((message) => message.id)
+        .sort(),
+    ).toEqual([restored, ...server.slice(-50)].map((message) => message.id));
+    expect(hook.hasMore).toBe(false);
+  });
+
+  it('uses the fresh boundary when recovery preserves only an older body written after GET', async () => {
+    const T = 'recovery-late-old-body';
+    server = transcript(81);
+    serveHistory();
+    await openThread(T);
+    scrollToTop();
+    await settle();
+    expect(hook.hasMore).toBe(false);
+    expect(useChatStore.getState().getThreadState(T).messages).toHaveLength(81);
+    vi.mocked(apiFetch).mockClear();
+
+    const serve = vi.mocked(apiFetch).getMockImplementation();
+    if (!serve) throw new Error('Missing history implementation');
+    let releaseLatest: (() => void) | undefined;
+    let releaseOlder: (() => void) | undefined;
+    const latest = new Promise<void>((resolve) => {
+      releaseLatest = resolve;
+    });
+    const older = new Promise<void>((resolve) => {
+      releaseOlder = resolve;
+    });
+    let latestIssued = false;
+    vi.mocked(apiFetch).mockImplementation(async (...args) => {
+      const response = await serve(...args);
+      if (!String(args[0]).startsWith('/api/messages')) return response;
+      const before = new URL(String(args[0]), 'http://localhost').searchParams.get('before');
+      if (before) await older;
+      else if (!latestIssued) {
+        latestIssued = true;
+        await latest;
+      }
+      return response;
+    });
+    await leaveAndReturn(T, { roomRecovery: true });
+    expect(latestIssued).toBe(true);
+    const changed = { ...at(server, 12), content: 'old body updated after this latest-page GET' };
+    server[12] = changed;
+    act(() => useChatStore.getState().patchThreadMessage(T, changed.id, { content: changed.content }));
+    if (!releaseLatest || !releaseOlder) throw new Error('Missing held history reads');
+    releaseLatest();
+    await settle();
+    const retained = useChatStore.getState().getThreadState(T);
+    expect(retained.messages.map((message) => message.id).sort()).toEqual(
+      [changed, ...server.slice(-50)].map((message) => message.id).sort(),
+    );
+    expect(retained.messages.find((message) => message.id === changed.id)?.content).toBe(changed.content);
+    expect(retained.hasMore).toBe(true);
+    scrollToTop();
+    await settle();
+    expect(beforeCursorsRequested()).toEqual([cursorOf(at(server, 31))]);
+    releaseOlder();
+    await settle();
+    expect(
+      useChatStore
+        .getState()
+        .getThreadState(T)
+        .messages.map((message) => message.id)
+        .sort(),
+    ).toEqual(server.map((message) => message.id));
+    expect(hook.hasMore).toBe(false);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('pages from the connected window for an unloaded teleport; recovery=%s', async (roomRecovery) => {
+    const T = `stale-cursor-teleport-${roomRecovery}`;
     server = transcript(5);
     serveHistory();
     await openThread(T);
@@ -218,7 +500,7 @@ describe('history page cursor after a recovery read unloads older pages', () => 
     server = transcript(67);
     const target = at(server, 10);
     await leaveAndReturn(T, {
-      roomRecovery: true,
+      roomRecovery,
       beforeReturn: () => setPendingTeleport({ threadId: T, messageId: target.id }),
     });
     await settle();
@@ -233,8 +515,11 @@ describe('history page cursor after a recovery read unloads older pages', () => 
     expect(peekPendingTeleport(T)).toBeNull();
   });
 
-  it('recovers a reading anchor in the unloaded older range by paging up from the loaded page', async () => {
-    const T = 'stale-cursor-reading-anchor';
+  it.each([
+    false,
+    true,
+  ])('recovers an unloaded reading anchor from the connected window; recovery=%s', async (roomRecovery) => {
+    const T = `stale-cursor-reading-anchor-${roomRecovery}`;
     server = transcript(5);
     serveHistory();
     await openThread(T);
@@ -242,7 +527,7 @@ describe('history page cursor after a recovery read unloads older pages', () => 
     server = transcript(67);
     const anchor = at(server, 10);
     await leaveAndReturn(T, {
-      roomRecovery: true,
+      roomRecovery,
       beforeReturn: () =>
         saveChatScrollState(T, {
           top: 400,

@@ -6,17 +6,23 @@ import type {
   MessageSearchResult,
   SelectedMessageSource,
 } from '@cat-cafe/shared';
-import { isSelectableManagedHoldConnectorSource } from '@cat-cafe/shared';
+import { sanitizeWatcherProfileCardMessage } from '../approval-hub/watcher-profile-card-redaction.js';
+import { type InvocationSourceReference } from '../cats/services/agents/invocation/invocation-trigger-source.js';
+import {
+  InvocationSourceError,
+  type PrivateAdmissionReader,
+  requireFailureSourceCoords,
+  requirePrivateControlSource,
+} from '../cats/services/agents/invocation/private-control-source.js';
 import { resolveThreadAccess } from '../cats/services/session/thread-access-policy.js';
+import { isAdmittedSystemSource } from '../cats/services/stores/admitted-system-source.js';
 import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
-import { isReadableSchedulerWork } from '../cats/services/stores/readable-scheduler-work.js';
 import {
   canQuoteInPublicReply,
   canViewMessage,
   isAgentReadableManagedHoldMessage,
   isEligibleReplyParent,
-  isInternalNonQuotableParent,
   isSystemUserMessage,
   passesManagedHoldViewerBoundary,
   type Viewer,
@@ -52,12 +58,13 @@ export interface MessageSearchPrincipal {
   userId: string;
   viewer: Viewer;
   /** Bound by authenticated invocation/ingress; never copied from model arguments. */
-  source?: { threadId: string; messageId: string };
+  source?: InvocationSourceReference;
   /** Shared public reply/prefetch contexts cannot publish unrevealed whispers. */
   publicReply?: boolean;
 }
 
 interface MessageSearchServiceDeps {
+  privateAdmissions?: PrivateAdmissionReader;
   evidenceStore: Pick<IEvidenceStore, 'searchMessagePassages' | 'readMessagePassageState'>;
   messageStore: Pick<IMessageStore, 'getById'> & Partial<Pick<IMessageStore, 'getByThreadAfter' | 'getByIds'>>;
   threadStore: Pick<IThreadStore, 'get' | 'list' | 'getMany'>;
@@ -184,28 +191,61 @@ export class MessageSearchService {
     }
     // The authenticated question may still be in flight. Source admission only
     // validates its identity/owner; it does not grant publication of queued bodies.
+    if (sourceRef.kind === 'private_control') {
+      if (principal.viewer.type !== 'cat') throw new MessageSearchAccessError('Control source requires its recipient');
+      try {
+        await requirePrivateControlSource(
+          sourceRef,
+          {
+            userId: principal.userId,
+            catId: principal.viewer.catId,
+            threadId: sourceRef.threadId,
+          },
+          this.deps.messageStore,
+          this.deps.privateAdmissions,
+        );
+      } catch (error) {
+        if (error instanceof InvocationSourceError)
+          throw new MessageSearchAccessError('Invocation source is not accessible');
+        throw error;
+      }
+      checkSearchExecution(execution);
+      return;
+    }
     const read = () => this.deps.messageStore.getById(sourceRef.messageId);
     const source = await (observation ? observation.run('source-message', read) : read());
     checkSearchExecution(execution);
+    if (sourceRef.kind === 'message' && sourceRef.persistentSourceCoords) {
+      if (principal.viewer.type !== 'cat') throw new MessageSearchAccessError('Failure source requires its recipient');
+      try {
+        for (const coords of sourceRef.persistentSourceCoords)
+          await requireFailureSourceCoords(
+            coords,
+            {
+              userId: principal.userId,
+              catId: principal.viewer.catId,
+              threadId: sourceRef.threadId,
+            },
+            this.deps.messageStore,
+          );
+      } catch (error) {
+        if (error instanceof InvocationSourceError)
+          throw new MessageSearchAccessError('Invocation source is not accessible');
+        throw error;
+      }
+    }
     if (
       !source ||
       source.id !== sourceRef.messageId ||
       source.threadId !== sourceRef.threadId ||
       source.deletedAt ||
       source._tombstone ||
-      source.deliveryStatus === 'canceled' ||
-      (isInternalNonQuotableParent(source) &&
-        !(
-          source.origin !== 'briefing' &&
-          isAgentReadableManagedHoldMessage(source) &&
-          isSelectableManagedHoldConnectorSource(source.source)
-        ) &&
-        !isReadableSchedulerWork(
-          source,
-          principal.userId,
-          sourceThread,
-          principal.viewer.type === 'cat' ? principal.viewer.catId : undefined,
-        )) ||
+      !isAdmittedSystemSource(source, {
+        userId: principal.userId,
+        thread: sourceThread,
+        catId: principal.viewer.type === 'cat' ? principal.viewer.catId : undefined,
+        purpose: 'invocation_source',
+      }) ||
       !canViewMessage(source, principal.viewer) ||
       (source.userId !== principal.userId && !isSystemUserMessage(source)) ||
       !passesManagedHoldViewerBoundary(source, principal.userId)
@@ -231,14 +271,20 @@ export class MessageSearchService {
     await this.requireSource({ query: 'navigation' }, principal);
     // Returning to the original thread still works if its original message was deleted.
     if (!ref.messageId) return { status: 'available', target: { threadId: ref.threadId }, updated: false };
-    if (principal.source?.threadId === ref.threadId && principal.source.messageId === ref.messageId) return null;
+    if (
+      principal.source?.kind !== 'private_control' &&
+      principal.source?.threadId === ref.threadId &&
+      principal.source.messageId === ref.messageId
+    )
+      return null;
     const exactRef = { threadId: ref.threadId, messageId: ref.messageId };
     const message = await this.readableMessage(exactRef, principal);
     if (!message) return null;
+    const sanitized = sanitizeWatcherProfileCardMessage(message);
     const content = buildSearchableMessageContent({
-      content: message.content,
+      content: sanitized.content,
       contentBlocks: message.contentBlocks,
-      richBlocks: message.extra?.rich?.blocks,
+      richBlocks: sanitized.richBlocks,
     });
     const projected = await this.project(
       {

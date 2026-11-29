@@ -58,6 +58,33 @@ export interface NavigationFormatOptions {
   nowMs?: number;
 }
 
+/**
+ * M071 harness (错题本): You names command threads with a 「指挥」 title tag
+ * and has corrected "no construction in a command thread" four times. The rule
+ * lived only in the mistake book and Claude-private memory, so every family
+ * gets it at the top of each turn's [导航] block instead. The fifth correction
+ * (11-27) was about following one PR through to merge and intake inside a
+ * command thread, so that class is named too. It goes back to the non-command
+ * execution thread that already carries that PR (You 11-17: 别人thread建立的…
+ * 退回去就好; a PR opened in a command thread, like #7232, still moves out),
+ * otherwise to a new execution sub-thread (You 11-27: 新建thread). It never
+ * takes the executor-home-thread option: that home can itself be a command
+ * thread, so the option stays with code work only.
+ */
+export const COMMAND_THREAD_NAV_REMINDER =
+  '这是指挥线程：这里不开工位、不写代码，也不叫本线程的猫写代码、审代码，代码活开子线程（cat_cafe_propose_thread 带 subjectTaskId）或投到执行猫的家线程；单个 PR 或 issue 的跟踪、审查、合入、intake 回流也不在这里做，这一单已有非指挥的执行线程就回原处续办，否则新开执行子线程。这里只留派单链接和结果。';
+
+/**
+ * 「指挥」 counts as a title tag at the start, or after a space, another 「…」
+ * tag or a number such as F309 / #1291. Right after a Han character it is a
+ * quote inside a sentence (「标题带「指挥」的线程」), not the tag.
+ */
+const COMMAND_THREAD_TITLE_TAG = /(?<!\p{Script=Han})「指挥」/u;
+
+export function isCommandThreadTitle(title: string | null | undefined): boolean {
+  return typeof title === 'string' && COMMAND_THREAD_TITLE_TAG.test(title);
+}
+
 function situationSourceLabel(from: import('@cat-cafe/shared').MessageFrom): string {
   switch (from.kind) {
     case 'user':
@@ -79,6 +106,7 @@ function situationSourceLabel(from: import('@cat-cafe/shared').MessageFrom): str
  */
 function buildNavigationInner(ctx: NavigationContext, options?: NavigationFormatOptions): string {
   const lines: string[] = [];
+  if (isCommandThreadTitle(ctx.threadTitle)) lines.push(COMMAND_THREAD_NAV_REMINDER);
   const coCreatorTimeZone = getCoCreatorConfig().timeZone;
   const nowMs = options?.nowMs;
   if (typeof nowMs === 'number') {
@@ -157,14 +185,9 @@ function buildNavigationInner(ctx: NavigationContext, options?: NavigationFormat
 
 function recentStopLines(ctx: NavigationContext, timeZone: string | undefined): string[] {
   const recentStops = (ctx.executionSituation?.recentStops ?? []).filter((stop) => stop.catId !== ctx.currentCatId);
-  const coverageGap =
-    ctx.executionSituation?.recentStopsComplete === false
-      ? ['  （本线程最近结束的轮次很多，只核对了最新的一页，更早的停止可能没列出）']
-      : [];
-  if (recentStops.length === 0) return coverageGap.length > 0 ? ['最近停下的成员:', ...coverageGap] : [];
+  if (recentStops.length === 0) return [];
   return [
     '最近停下的成员（本线程 30 分钟内，最近一次）:',
-    ...coverageGap,
     ...recentStops.map(
       (stop) =>
         `  - ${getSenderName(stop.catId)} (${stop.catId}) · ${formatPromptTime(stop.endedAt, { timeZone })} · ${describeRecentStop(stop)}`,

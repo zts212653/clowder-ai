@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_VOICE_INPUT_SHORTCUT } from '@/config/voice-input-shortcut';
 import { useVoiceSettingsStore } from '../voiceSettingsStore';
 
 const mockStorage: Record<string, string> = {};
@@ -26,7 +27,13 @@ beforeEach(() => {
   mockLocalStorage.clear();
   vi.clearAllMocks();
   useVoiceSettingsStore.setState({
-    settings: { customTerms: [], customPrompt: null, language: 'zh', microphoneDeviceId: null },
+    settings: {
+      customTerms: [],
+      customPrompt: null,
+      language: 'zh',
+      microphoneDeviceId: null,
+      shortcut: DEFAULT_VOICE_INPUT_SHORTCUT,
+    },
   });
 });
 
@@ -37,6 +44,7 @@ describe('voiceSettingsStore', () => {
     expect(settings.customPrompt).toBeNull();
     expect(settings.language).toBe('zh');
     expect(settings.microphoneDeviceId).toBeNull();
+    expect(settings.shortcut).toBe(DEFAULT_VOICE_INPUT_SHORTCUT);
   });
 
   it('round-trips the chosen microphone and loads older voice settings with the browser default', () => {
@@ -54,6 +62,24 @@ describe('voiceSettingsStore', () => {
     store.setMicrophoneDeviceId(null);
     store.loadSettings();
     expect(useVoiceSettingsStore.getState().settings.microphoneDeviceId).toBeNull();
+  });
+
+  it('keeps a valid shortcut on reload and rejects reserved shortcuts without disturbing existing settings', () => {
+    const store = useVoiceSettingsStore.getState();
+    mockStorage['cat-cafe-voice-settings'] = JSON.stringify({ language: 'en', microphoneDeviceId: 'test-mic' });
+    store.loadSettings();
+    expect(useVoiceSettingsStore.getState().settings.shortcut).toBe(DEFAULT_VOICE_INPUT_SHORTCUT);
+    store.setShortcut('Alt+Shift+KeyY');
+    store.setShortcut('Control+KeyR');
+    store.loadSettings();
+    expect(useVoiceSettingsStore.getState().settings).toMatchObject({
+      language: 'en',
+      microphoneDeviceId: 'test-mic',
+      shortcut: 'Alt+Shift+KeyY',
+    });
+    store.setShortcut(DEFAULT_VOICE_INPUT_SHORTCUT);
+    store.loadSettings();
+    expect(useVoiceSettingsStore.getState().settings.shortcut).toBe(DEFAULT_VOICE_INPUT_SHORTCUT);
   });
 
   it('adds a custom term and persists to localStorage', () => {

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
 import { test } from 'node:test';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { OfficialPluginPackageInstaller } from '../src/domains/plugin/official-package-installer.js';
 import { createDormantPluginRuntimeComposition } from '../src/domains/plugin/runtime-composition.js';
+import { PluginStateClient } from '../src/domains/plugin/state-worker/client.js';
 import { desktopWindowFixture } from './f317-window.fixture.js';
 
 for (const scenario of ['competing-read', 'presence-reads', 'necessary-write']) {
@@ -17,7 +16,6 @@ for (const scenario of ['competing-read', 'presence-reads', 'necessary-write']) 
     let closes = 0;
     const failures = [];
     let runtime;
-    const originalWrite = fs.writeFile;
     t.after(async () => {
       t.diagnostic(
         JSON.stringify({
@@ -30,18 +28,21 @@ for (const scenario of ['competing-read', 'presence-reads', 'necessary-write']) 
       );
       inject = false;
       await runtime?.shutdown();
-      fs.writeFile = originalWrite;
-      syncBuiltinESMExports();
       await f.cleanup();
     });
-    fs.writeFile = async (...args) => {
-      if (inject && String(args[0]).startsWith(`${runtime.brokerStore.path}.tmp-`)) {
+    // Host authority lives in the SQLite state worker: a broker transaction that wrote
+    // anything pays its persistence latency when it commits; read-only ones never do.
+    const written = new Set();
+    const request = PluginStateClient.prototype.request;
+    t.mock.method(PluginStateClient.prototype, 'request', function (operation) {
+      if (operation.domain === 'broker' && (operation.op === 'put' || operation.op === 'putFeatures'))
+        written.add(operation.transaction);
+      if (operation.op === 'commit' && written.delete(operation.transaction) && inject) {
         writes++;
         now += scenario === 'necessary-write' ? 16_000 : 8_000;
       }
-      return originalWrite(...args);
-    };
-    syncBuiltinESMExports();
+      return request.call(this, operation);
+    });
     runtime = createDormantPluginRuntimeComposition({
       projectRoot: f.root,
       messageStore: new MessageStore(),

@@ -4,6 +4,9 @@ export const proposalCardCopy = defineShellCopy({
   zh: {
     assigned: '派给',
     first: '先开口',
+    implementer: '实施者',
+    eligibleReviewer: '可独审',
+    unspecifiedReviewer: '未指定独审猫',
     group: '放进 Group',
     noGroup: '不放进组',
     report: '回报',
@@ -78,6 +81,9 @@ export const proposalCardCopy = defineShellCopy({
   en: {
     assigned: 'Assigned to',
     first: 'Starts first',
+    implementer: 'Implementer',
+    eligibleReviewer: 'Eligible reviewer',
+    unspecifiedReviewer: 'No independent reviewer selected',
     group: 'Group',
     noGroup: 'No group',
     report: 'Reporting',

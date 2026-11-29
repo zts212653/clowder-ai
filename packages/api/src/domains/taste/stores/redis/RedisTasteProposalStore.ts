@@ -161,6 +161,7 @@ export class RedisTasteProposalStore implements ITasteProposalStore, ApprovalPub
       id,
       userId: input.userId,
       catId: input.catId,
+      ...(input.sourceRole ? { sourceRole: input.sourceRole } : {}),
       threadId: input.threadId,
       sourceMessageId: input.sourceMessageId,
       scene: input.scene,
@@ -545,6 +546,7 @@ function serializeProposal(p: TasteProposal): string[] {
     'createdAt',
     String(p.createdAt),
   ];
+  if (p.sourceRole) fields.push('sourceRole', p.sourceRole);
   if (p.sourceMessageId) fields.push('sourceMessageId', p.sourceMessageId);
   if (p.takeaway) fields.push('takeaway', p.takeaway);
   if (p.resolvedQuotes) fields.push('resolvedQuotes', JSON.stringify(p.resolvedQuotes));
@@ -579,6 +581,7 @@ function hydrateProposal(raw: Record<string, string>): TasteProposal {
     privacy: raw.privacy as 'public' | 'sensitive',
     status: raw.status as TasteProposalStatus,
     createdAt: Number(raw.createdAt),
+    ...(raw.sourceRole === 'watcher' ? { sourceRole: 'watcher' as const } : {}),
     ...(raw.sourceMessageId ? { sourceMessageId: raw.sourceMessageId } : {}),
     ...(raw.clientRequestId ? { clientRequestId: raw.clientRequestId } : {}),
     ...(raw.approvalOriginRef ? { approvalOriginRef: JSON.parse(raw.approvalOriginRef) } : {}),

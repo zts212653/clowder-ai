@@ -13,7 +13,7 @@ import { tasteSourceAnchor } from '../domains/memory/taste/taste-memory-identity
 import type { TasteRepository } from '../domains/taste/services/TasteRepository.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../utils/request-identity.js';
 import { authorizeOwnerBrowserAction, ownerMemoryActionHttpStatus } from './owner-memory-browser-auth.js';
-import { projectTasteContext, readTasteApproval } from './taste-browse-context.js';
+import { projectTasteContext, readTasteApprovalWithRole } from './taste-browse-context.js';
 import { projectTasteMemory, projectTasteRecall, tasteMemoryId, visibleTasteMemories } from './taste-browse-model.js';
 import { readTasteMemoryById } from './taste-browse-reader.js';
 import { readTasteSource, type TasteSourceReaders } from './taste-browse-source.js';
@@ -57,13 +57,15 @@ export const tasteBrowseRoutes: FastifyPluginAsync<TasteBrowseOptions> = async (
         entries: await Promise.all(
           memories.map(async (memory) => {
             const corrections = await readTasteCorrections(memory.sourcePath, opts.ownerUserId, opts);
+            const { approval, sourceRole } = await readTasteApprovalWithRole(memory, opts.ownerUserId, opts);
             return {
               ...projectTasteMemory(memory, null, {
                 takeawayCandidate:
                   opts.lifecycleStore?.candidateFor(opts.ownerUserId, memory.sourcePath, memory.revision) ?? null,
                 pendingCorrectionCount: corrections.length,
+                sourceRole,
               }),
-              approval: await readTasteApproval(memory, opts.ownerUserId, opts),
+              approval,
               recall: await projectTasteContext(
                 projectTasteRecall(byPath.get(memory.sourcePath)),
                 opts.ownerUserId,
@@ -101,14 +103,16 @@ async function serveBoundTasteMemory(
     if (!memory) return;
     if (source) return await readTasteSource(memory, opts.ownerUserId, opts);
     const corrections = await readTasteCorrections(memory.sourcePath, opts.ownerUserId, opts);
+    const { approval, sourceRole } = await readTasteApprovalWithRole(memory, opts.ownerUserId, opts);
     return {
       ...projectTasteMemory(memory, null, {
         takeawayCandidate:
           opts.lifecycleStore?.candidateFor(opts.ownerUserId, memory.sourcePath, memory.revision) ?? null,
         pendingCorrectionCount: corrections.length,
         correctionProposals: corrections,
+        sourceRole,
       }),
-      approval: await readTasteApproval(memory, opts.ownerUserId, opts),
+      approval,
       recall: await boundTasteRecall(memory, opts, request),
     };
   } catch {
@@ -238,6 +242,7 @@ function toCorrectionView(proposal: TasteProposal): TasteMemoryCorrectionProposa
     reason: target.reason,
     suggestedPatch: structuredClone(target.suggestedPatch),
     sourceCatId: proposal.catId,
+    ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
     sourceThreadId: proposal.threadId,
     createdAt: proposal.createdAt,
     ...(proposal.rejectionReason ? { rejectionReason: proposal.rejectionReason } : {}),

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { watcherSealingDecisionSchema, watcherSealingResetSchema } from './watcher-sealing.js';
 
 /**
  * F335 watcher panel ledger. One round = one settled ordinary turn seen by every panel member.
@@ -23,6 +24,10 @@ export const watcherPanelMemberEntrySchema = z
     alsoWorksHere: z.enum(['worker', 'participant']).optional(),
     invocationId: id.optional(),
     sessionId: id.optional(),
+    sealingReset: watcherSealingResetSchema.optional(),
+    /** Latest attempt fullness, privately bound to this member/session; null is explicitly unknown. */
+    contextInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+    contextInputError: z.string().max(500).optional(),
     accountRef: id.optional(),
     /** The one sentence the member handed in with cat_cafe_watcher_nudge; held until the round delivers. */
     sentence: z.string().max(1200).optional(),
@@ -82,13 +87,25 @@ export const watcherPanelRoundSchema = z
         z.object({ messageId: id, targetCatId: id, deliveredAt: z.number().int().nonnegative() }).strict(),
         z
           .object({
-            skipped: z.enum(['nobody_spoke', 'quiet', 'control_changed', 'target_unavailable', 'delivery_failed']),
+            skipped: z.enum([
+              'nobody_spoke',
+              'quiet',
+              'control_changed',
+              'target_unavailable',
+              'delivery_failed',
+              'shadow_held',
+            ]),
           })
           .strict(),
       ])
       .optional(),
     /** A newer turn in the same thread was judged instead of this one. */
     coalescedInto: id.optional(),
+    /** Private experiment reference; a planned hold is neither model failure nor healthy silence. */
+    shadowCaseId: id.optional(),
+    /** Owner-only trial identity; excluded from the evaluator's blind projection. */
+    sealing: watcherSealingDecisionSchema.optional(),
+    sealingError: z.string().max(500).optional(),
   })
   .strict();
 

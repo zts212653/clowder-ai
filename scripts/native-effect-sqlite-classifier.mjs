@@ -1,20 +1,44 @@
+import { executedInvocations } from './lib/shell-invocation.mjs';
 import { commandName, tokenizeSimpleShellCommand } from './native-effect-shell-tokenizer.mjs';
+
+const DISPLAY_FLAGS = new Set([
+  '-batch',
+  '-noheader',
+  '-header',
+  '-json',
+  '-csv',
+  '-list',
+  '-line',
+  '-ascii',
+  '-box',
+  '-column',
+  '-html',
+  '-markdown',
+  '-quote',
+  '-table',
+  '-tabs',
+]);
 
 /** The CLI's readonly DB mode does not constrain extension functions or dot-command outputs. */
 export function isConstrainedSqliteRead(raw) {
   const tokens = tokenizeSimpleShellCommand(raw);
   if (!tokens || commandName(tokens[0]) !== 'sqlite3') return false;
-  let index = 1;
+  return constrainedSqliteArguments(tokens.slice(1));
+}
+
+function constrainedSqliteArguments(args) {
+  let index = 0;
   let readonly = false;
-  while (index < tokens.length && tokens[index].startsWith('-')) {
-    const option = tokens[index];
+  while (index < args.length && args[index].startsWith('-')) {
+    // SQLite accepts either one or two leading dashes for the same option.
+    const option = args[index].replace(/^--/, '-');
     if (option === '-readonly') readonly = true;
-    else if (!['-batch', '-noheader', '-header', '-json', '-csv', '-list', '-line'].includes(option)) return false;
+    else if (!DISPLAY_FLAGS.has(option)) return false;
     index += 1;
   }
-  if (index + 2 > tokens.length || !tokens[index] || tokens[index].startsWith('-')) return false;
-  if (!readonly && !readonlyUri(tokens[index])) return false;
-  return tokens.slice(index + 1).every(readonlyQuery);
+  if (index + 2 > args.length || !args[index] || args[index].startsWith('-')) return false;
+  if (!readonly && !readonlyUri(args[index])) return false;
+  return args.slice(index + 1).every(readonlyQuery);
 }
 
 function readonlyQuery(query) {
@@ -93,7 +117,13 @@ function sqlSyntax(query) {
   return syntax;
 }
 
-export function isUnconstrainedSqliteOperation(raw) {
-  const tokens = tokenizeSimpleShellCommand(raw);
-  return Boolean(tokens && commandName(tokens[0]) === 'sqlite3' && !isConstrainedSqliteRead(raw));
+export function isUnconstrainedSqliteOperation(
+  raw,
+  invocations = executedInvocations(raw, { builtinContext: true }).pipelines.flat(),
+) {
+  // Inspect actual argv, including resolved launchers; queried names and quoted
+  // command text are not executable children. A child read never certifies a wrapper.
+  return invocations.some(
+    (call) => call.name === 'sqlite3' && (!call.argvComplete || !constrainedSqliteArguments(call.operands)),
+  );
 }

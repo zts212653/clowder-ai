@@ -1,6 +1,7 @@
 import { builtinAccountIdForClient, type ClientId } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
-import type { AccountMember, AccountSelection, ProfileItem } from '../hub-accounts.types';
+import { AccountRequestError } from '../codex-accounts/account-request';
+import type { AccountMember, AccountSelection, AgyQuotaUnavailableReason, ProfileItem } from '../hub-accounts.types';
 import { builtinClientLabel, googleCloudLabel } from '../hub-accounts.view';
 import { accountMessage } from './account-message';
 import { accountsCopy } from './accounts.shell-copy';
@@ -28,7 +29,7 @@ export function canSwitchAccount(account: ProfileItem): boolean {
 }
 
 export function accountProvider(account: ProfileItem, t = accountsCopy.zh): string {
-  if (account.agy) return 'Google · AGY';
+  if (account.agy) return builtinClientLabel('google');
   if (account.authType === 'oauth') return googleCloudLabel(account) ?? builtinClientLabel(account.clientId);
   if (!account.baseUrl)
     return account.clientId ? builtinClientLabel(account.clientId, account.authType) : t.customProvider;
@@ -81,6 +82,16 @@ export function accountIsSelected(account: ProfileItem, cats: CatData[], selecti
     local.every((cat) => (cat.accountRef ?? builtinAccountIdForClient(cat.clientId as ClientId)) === account.id)
   );
 }
+/**
+ * Actually in use: the confirmed choice while an active member runs on it. The choice itself
+ * (accountIsSelected) stays what writers consume and what removal protects.
+ */
+export function accountIsInUse(account: ProfileItem, cats: CatData[], selection?: AccountSelection): boolean {
+  if (!accountIsSelected(account, cats, selection)) return false;
+  if (!selection || !['openai', 'anthropic', 'google'].includes(account.clientId ?? '')) return true;
+  const active = selection.members.filter((member) => member.available);
+  return !active.length || active.some((member) => member.accountRef === account.id);
+}
 export function accountLoginReady(account: ProfileItem) {
   if (account.agy) {
     if (account.agyQuotaReady === false) return false;
@@ -95,7 +106,11 @@ export function accountLoginReady(account: ProfileItem) {
 export function accountStatus(account: ProfileItem, t = accountsCopy.zh, language: 'zh' | 'en' = 'zh') {
   if (account.agy) {
     const ready = accountLoginReady(account);
-    const unreadable = account.agyLoginStatus === 'unreadable' || (!ready && account.agyQuotaReady === false);
+    const notLoggedIn =
+      account.agyLoginStatus === 'not_logged_in' ||
+      (account.agyQuotaReady === false && account.agyQuotaReason === 'not_logged_in');
+    const unreadable =
+      account.agyLoginStatus === 'unreadable' || (!ready && !notLoggedIn && account.agyQuotaReady === false);
     return {
       label: ready
         ? language === 'zh'
@@ -127,8 +142,18 @@ export function accountStatus(account: ProfileItem, t = accountsCopy.zh, languag
   if (account.googleCloud) return { label: t.cliManaged, detail: '', ready: false };
   if (isAgyOAuthAccount(account)) {
     const ready = account.agyQuotaReady === true;
-    const label = ready ? t.loggedIn : account.agyQuotaReady === false ? t.unreadable : t.cliManaged;
-    const detail = account.agyQuotaReady === false ? claudeQuotaCopy[language].ownerUnknown : '';
+    const notLoggedIn = account.agyQuotaReady === false && account.agyQuotaReason === 'not_logged_in';
+    const label = ready
+      ? t.loggedIn
+      : notLoggedIn
+        ? t.notLoggedIn
+        : account.agyQuotaReady === false
+          ? t.unreadable
+          : t.cliManaged;
+    const detail =
+      account.agyQuotaReady === false && !notLoggedIn
+        ? agyQuotaUnavailableReasonText(account, claudeQuotaCopy[language]) || claudeQuotaCopy[language].ownerUnknown
+        : '';
     return { label, detail, ready };
   }
   if (isKimiOAuthAccount(account)) {
@@ -161,4 +186,70 @@ export function accountDisplayName(account: ProfileItem, t = accountsCopy.zh): s
   if (account.displayName === 'Codex App 登录（本机默认）') return t.codexAppName;
   if (account.displayName === '本机默认登录') return t.nativeName;
   return account.displayName;
+}
+
+export function agyQuotaUnavailableReasonText(
+  account: Pick<ProfileItem, 'agyQuotaReason' | 'agyLoginStatus'>,
+  ct: (typeof claudeQuotaCopy)['zh'],
+): string {
+  const reason: AgyQuotaUnavailableReason | undefined =
+    account.agyQuotaReason ??
+    (account.agyLoginStatus === 'not_logged_in'
+      ? 'not_logged_in'
+      : account.agyLoginStatus === 'unreadable'
+        ? 'login_unreadable'
+        : undefined);
+  switch (reason) {
+    case 'not_logged_in':
+      return ct.agyReasonNotLoggedIn;
+    case 'login_unreadable':
+      return ct.agyReasonLoginUnreadable;
+    case 'keychain_unavailable':
+      return ct.agyReasonKeychainUnavailable;
+    case 'identity_conflict':
+      return ct.agyReasonIdentityConflict;
+    case 'profile_missing':
+      return ct.agyReasonProfileMissing;
+    case 'unsupported_platform':
+      return ct.agyReasonUnsupportedPlatform;
+    default:
+      return '';
+  }
+}
+
+export function extractCliQuotaErrorCode(error: unknown): string {
+  if (error instanceof AccountRequestError && error.status === 409) return 'agy_quota_credential_changed';
+  const msg = error instanceof Error ? error.message : '';
+  return msg || 'agy_quota_reading_unavailable';
+}
+
+export function classifyCliQuotaErrorCode(code: string, ct: (typeof claudeQuotaCopy)['zh']): string {
+  switch (code) {
+    case 'agy_quota_credential_changed':
+    case 'kimi_quota_credential_changed':
+      return ct.changed;
+    case 'agy_quota_owner_unknown':
+    case 'kimi_quota_owner_unknown':
+      return ct.ownerUnknown;
+    case 'agy_quota_cli_missing':
+      return ct.agyCliMissing;
+    case 'agy_quota_auth_required':
+      return ct.agyAuthRequired;
+    case 'agy_quota_timeout':
+      return ct.agyTimeout;
+    case 'agy_quota_network_failed':
+      return ct.agyNetworkFailed;
+    case 'agy_quota_cli_failed':
+      return ct.agyCliFailed;
+    case 'agy_quota_empty_usage':
+      return ct.agyEmptyUsage;
+    case 'agy_quota_cwd_unsafe':
+      return ct.agyCwdUnsafe;
+    default:
+      return ct.unavailable;
+  }
+}
+
+export function classifyCliQuotaError(error: unknown, ct: (typeof claudeQuotaCopy)['zh']): string {
+  return classifyCliQuotaErrorCode(extractCliQuotaErrorCode(error), ct);
 }

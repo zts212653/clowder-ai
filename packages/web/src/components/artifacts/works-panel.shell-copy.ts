@@ -4,6 +4,17 @@ export const worksPanelCopy = defineShellCopy(
   {
     zh: {
       title: '作品',
+      itemCount: (count: number) => `${count} 件`,
+      material: {
+        title: '资料',
+        search: '搜索资料名称…',
+        type: '资料类型',
+        empty: '没有符合条件的资料',
+        loaded: (count: number) => `已加载 ${count} 件资料`,
+        loadedMatches: (count: number) => `已读资料中匹配 ${count} 件`,
+        noneLoaded: '已读范围内还没找到符合条件的资料，可以继续读取。',
+        incomplete: '资料来源尚未读全，数量暂未确认',
+      },
       untitledImage: '图片',
       imageUnavailable: '无法读取图片',
       close: '关闭作品',
@@ -19,6 +30,7 @@ export const worksPanelCopy = defineShellCopy(
       updates: '目录可能有更新',
       loaded: (count: number) => `已加载 ${count} 件`,
       loadedMatches: (count: number) => `已读结果中匹配 ${count} 件`,
+      noneLoaded: '已读范围内还没找到符合条件的作品，可以继续读取。',
       latest: '最新在前',
       empty: '没有符合条件的作品',
       retry: '重试',
@@ -47,6 +59,17 @@ export const worksPanelCopy = defineShellCopy(
     },
     en: {
       title: 'Works',
+      itemCount: (count: number) => String(count),
+      material: {
+        title: 'Materials',
+        search: 'Search material names…',
+        type: 'Material type',
+        empty: 'No materials match these filters',
+        loaded: (count: number) => `${count} materials loaded`,
+        loadedMatches: (count: number) => `${count} matches in loaded materials`,
+        noneLoaded: 'No matching materials in the pages read so far. You can keep reading.',
+        incomplete: 'Material sources are incomplete; the count is not confirmed yet',
+      },
       untitledImage: 'Image',
       imageUnavailable: 'Image unavailable',
       close: 'Close works',
@@ -62,6 +85,7 @@ export const worksPanelCopy = defineShellCopy(
       updates: 'The catalogue may have updates',
       loaded: (count: number) => `${count} works loaded`,
       loadedMatches: (count: number) => `${count} matches in loaded works`,
+      noneLoaded: 'No matching works in the pages read so far. You can keep reading.',
       latest: 'Newest first',
       empty: 'No works match these filters',
       retry: 'Retry',
@@ -91,6 +115,9 @@ export const worksPanelCopy = defineShellCopy(
   },
   {
     samples: {
+      itemCount: [[0], [24]],
+      'material.loaded': [[0], [24]],
+      'material.loadedMatches': [[0], [24]],
       total: [[0], [761]],
       loaded: [[0], [24]],
       loadedMatches: [[0], [24]],

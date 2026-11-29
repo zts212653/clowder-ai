@@ -42,6 +42,10 @@ import {
   validateVectorGenerationTables,
   vectorGenerationTables,
 } from '../domains/memory/vector-generation-tables.js';
+import {
+  reconcileThreadEvidenceForRead,
+  type ThreadEvidenceMessageReader,
+} from '../domains/memory/watcher-evidence-reconcile.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromEvidenceResult } from './cross-thread-affordance.js';
 import {
@@ -145,6 +149,7 @@ export interface EvidenceRoutesOptions {
   publishedDocuments?: PublishedDocumentIndex;
   publishedOwnerUserId?: string;
   messageSearchService?: MessageSearchService;
+  messageStore?: ThreadEvidenceMessageReader;
   docsRoot?: string;
   /** F256 Phase C: repo root for L0 convention graph adapter (reads compiler file) */
   repoRoot?: string;
@@ -420,7 +425,18 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       const effectiveBoostSource: BoostSource[] =
         f163Flags.retrievalRerank === 'on' ? [...boostSource, 'retrieval_rerank'] : boostSource;
 
-      const results: EvidenceResult[] = reranked.items.map((item, index) => {
+      const reconcileUserId = resolveDirectLocalAuthorizationUserId(request) ?? undefined;
+      const reconciledItems = await Promise.all(
+        reranked.items.map((rawItem) =>
+          reconcileThreadEvidenceForRead(rawItem, {
+            evidenceStore: opts.evidenceStore,
+            messageStore: opts.messageStore,
+            userId: reconcileUserId,
+          }),
+        ),
+      );
+
+      const results: EvidenceResult[] = reconciledItems.map((item, index) => {
         const drillDown = sanitizeEvidenceDrillDown(item.drillDown);
         const suggestedAction = buildThreadCrossPostSuggestion(
           extractThreadIdFromEvidenceResult({

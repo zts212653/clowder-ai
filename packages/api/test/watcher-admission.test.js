@@ -30,7 +30,7 @@ async function actualOnAdmitted(context) {
     ts.transpileModule(`const handler=${callback}; handler;`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText,
-    { watcherPrimaryCatId, ...context },
+    { watcherPrimaryCatId, cacheRetentionCoordinator: undefined, ...context },
   );
 }
 

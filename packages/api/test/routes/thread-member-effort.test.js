@@ -8,6 +8,9 @@ const HEADERS = { 'x-cat-cafe-user': 'test-user', 'content-type': 'application/j
 const THREAD_ID = 'thread-effort-001';
 const GOOGLE_EFFORT_SUPPORTED = 'test-google-effort-supported';
 const GOOGLE_EFFORT_UNSUPPORTED = 'test-google-effort-unsupported';
+const GOOGLE_NEON_XHIGH = 'test-google-neon-xhigh';
+const CLAUDE_WITH_XHIGH = 'test-claude-with-xhigh';
+const CLAUDE_PRE_XHIGH = 'test-claude-pre-xhigh';
 
 if (!catRegistry.has('codex-sol')) {
   const base = catRegistry.getOrThrow('codex').config;
@@ -23,11 +26,29 @@ if (!catRegistry.has('codex-sol')) {
 for (const [catId, model] of [
   [GOOGLE_EFFORT_SUPPORTED, 'gemini-4-carbon-high'],
   [GOOGLE_EFFORT_UNSUPPORTED, 'gemini-2.5-pro'],
+  [GOOGLE_NEON_XHIGH, 'gemini-4-neon-xhigh'],
 ]) {
   catRegistry.register(catId, {
     ...catRegistry.getOrThrow('gemini').config,
     id: createCatId(catId),
     clientId: 'google',
+    displayName: catId,
+    defaultModel: model,
+    ...(catId === GOOGLE_NEON_XHIGH
+      ? { agyProfile: { enabled: true, carrier: 'native', profileId: catId, model, autoApprove: true } }
+      : {}),
+  });
+}
+
+// xhigh exists from Opus 4.7 / Sonnet 5 on; Opus 4.6 stops at max.
+for (const [catId, model] of [
+  [CLAUDE_WITH_XHIGH, 'claude-sonnet-5-5'],
+  [CLAUDE_PRE_XHIGH, 'claude-opus-4-6'],
+]) {
+  catRegistry.register(catId, {
+    ...catRegistry.getOrThrow('opus').config,
+    id: createCatId(catId),
+    clientId: 'anthropic',
     displayName: catId,
     defaultModel: model,
   });
@@ -36,6 +57,7 @@ for (const [catId, model] of [
 function createMockThreadStore() {
   const threads = new Map();
   const efforts = new Map();
+  const nexts = new Map();
   let bulkReads = 0;
 
   return {
@@ -58,6 +80,30 @@ function createMockThreadStore() {
           .map(([key, value]) => [key.slice(threadId.length + 1), value]),
       );
     },
+    setMemberNextEffort(threadId, catId, next) {
+      const key = `${threadId}:${catId}`;
+      if (next === null) nexts.delete(key);
+      else nexts.set(key, next);
+    },
+    getMemberNextEfforts(threadId) {
+      return Object.fromEntries(
+        [...nexts.entries()]
+          .filter(([key]) => key.startsWith(`${threadId}:`))
+          .map(([key, value]) => [key.slice(threadId.length + 1), value]),
+      );
+    },
+    takeMemberNextEffort(threadId, catId) {
+      const key = `${threadId}:${catId}`;
+      const next = nexts.get(key);
+      nexts.delete(key);
+      return next;
+    },
+    _setNext(threadId, catId, next) {
+      nexts.set(`${threadId}:${catId}`, next);
+    },
+    _next(threadId, catId) {
+      return nexts.get(`${threadId}:${catId}`);
+    },
     _addThread(id, createdBy = 'test-user', participants = []) {
       threads.set(id, { id, createdBy, participants });
     },
@@ -70,9 +116,9 @@ function createMockThreadStore() {
   };
 }
 
-function buildApp(threadStore) {
+function buildApp(threadStore, log) {
   const app = Fastify();
-  app.register(threadMemberEffortRoutes, { threadStore });
+  app.register(threadMemberEffortRoutes, { threadStore, ...(log ? { log } : {}) });
   return app;
 }
 
@@ -122,6 +168,11 @@ describe('F262 thread member effort routes', () => {
     const google = body.members.find((row) => row.catId === GOOGLE_EFFORT_SUPPORTED);
     assert.ok(google);
     assert.deepEqual(google.options, ['low', 'medium', 'high']);
+    const neon = body.members.find((row) => row.catId === GOOGLE_NEON_XHIGH);
+    assert.ok(neon);
+    assert.deepEqual(neon.options, ['low', 'medium', 'high', 'xhigh']);
+    assert.equal(neon.inherited, 'xhigh');
+    assert.equal(neon.effective, 'xhigh');
     const firstNonParticipant = body.members.findIndex((row) => !row.isParticipant);
     assert.ok(firstNonParticipant >= 0);
     assert.ok(body.members.slice(0, firstNonParticipant).every((row) => row.isParticipant));
@@ -130,6 +181,8 @@ describe('F262 thread member effort routes', () => {
   for (const [catId, effort] of [
     ['codex-sol', 'ultra'],
     [GOOGLE_EFFORT_SUPPORTED, 'high'],
+    [GOOGLE_NEON_XHIGH, 'xhigh'],
+    [GOOGLE_NEON_XHIGH, 'low'],
   ]) {
     it(`PATCH ${catId} writes a valid override and null clears back to inheritance`, async () => {
       const setRes = await app.inject({
@@ -155,6 +208,42 @@ describe('F262 thread member effort routes', () => {
       assert.equal(cleared.compatibility, 'compatible');
     });
   }
+
+  it('offers xhigh to Claude models that have it and keeps it away from Opus 4.6', async () => {
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/api/threads/${THREAD_ID}/members/effort`,
+      headers: HEADERS,
+    });
+    const members = JSON.parse(listRes.payload).members;
+    assert.deepEqual(members.find((row) => row.catId === CLAUDE_WITH_XHIGH).options, [
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+    assert.deepEqual(members.find((row) => row.catId === CLAUDE_PRE_XHIGH).options, ['low', 'medium', 'high', 'max']);
+
+    const accepted = await app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${THREAD_ID}/members/${CLAUDE_WITH_XHIGH}/effort`,
+      headers: HEADERS,
+      payload: { effort: 'xhigh' },
+    });
+    assert.equal(accepted.statusCode, 200);
+    const row = JSON.parse(accepted.payload);
+    assert.equal(row.effective, 'xhigh');
+    assert.equal(row.source, 'thread_override');
+
+    const rejected = await app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${THREAD_ID}/members/${CLAUDE_PRE_XHIGH}/effort`,
+      headers: HEADERS,
+      payload: { effort: 'xhigh' },
+    });
+    assert.equal(rejected.statusCode, 400);
+  });
 
   it('offers and accepts GPT-6 model effort tiers through the thread API', async () => {
     const previousSolModel = process.env.CAT_CODEX_SOL_MODEL;
@@ -272,5 +361,99 @@ describe('F262 thread member effort routes', () => {
 
     const unauth = await app.inject({ method: 'GET', url: `/api/threads/${THREAD_ID}/members/effort` });
     assert.equal(unauth.statusCode, 401);
+  });
+  it('F262 Phase C: GET shows a cat-set one-shot on that cat only, and omits the field elsewhere', async () => {
+    threadStore._setNext(THREAD_ID, CLAUDE_WITH_XHIGH, { effort: 'xhigh', setAt: 99, why: 'hard bug' });
+
+    const res = await app.inject({ method: 'GET', url: `/api/threads/${THREAD_ID}/members/effort`, headers: HEADERS });
+    const body = JSON.parse(res.payload);
+    const claude = body.members.find((row) => row.catId === CLAUDE_WITH_XHIGH);
+    assert.deepEqual(claude.nextEffort, { effort: 'xhigh', setAt: 99, why: 'hard bug' });
+    assert.equal(claude.override, null, 'the one-shot is not a human override');
+    const sol = body.members.find((row) => row.catId === 'codex-sol');
+    assert.equal('nextEffort' in sol, false);
+  });
+
+  it('F262 Phase C: a human PATCH on that cat clears its pending one-shot, for a value and for inherit', async () => {
+    for (const effort of ['low', null]) {
+      threadStore._setNext(THREAD_ID, CLAUDE_WITH_XHIGH, { effort: 'xhigh', setAt: 1 });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/api/threads/${THREAD_ID}/members/${CLAUDE_WITH_XHIGH}/effort`,
+        headers: HEADERS,
+        payload: JSON.stringify({ effort }),
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal(
+        'nextEffort' in JSON.parse(res.payload),
+        false,
+        `response row carries no stale one-shot (${effort})`,
+      );
+      assert.equal(threadStore._next(THREAD_ID, CLAUDE_WITH_XHIGH), undefined, `cleared by PATCH ${effort}`);
+    }
+  });
+
+  it('F262 Phase C: a human PATCH that drops a pending one-shot records it with the reason; nothing pending, nothing logged', async () => {
+    const logged = [];
+    const loggedApp = buildApp(threadStore, { info: (o, m) => logged.push({ ...o, m }) });
+    const patch = (catId, effort) =>
+      loggedApp.inject({
+        method: 'PATCH',
+        url: `/api/threads/${THREAD_ID}/members/${catId}/effort`,
+        headers: HEADERS,
+        payload: JSON.stringify({ effort }),
+      });
+
+    threadStore._setNext(THREAD_ID, CLAUDE_WITH_XHIGH, { effort: 'xhigh', setAt: 77 });
+    assert.equal((await patch(CLAUDE_WITH_XHIGH, 'low')).statusCode, 200);
+    threadStore._setNext(THREAD_ID, CLAUDE_WITH_XHIGH, { effort: 'high', setAt: 78 });
+    assert.equal((await patch(CLAUDE_WITH_XHIGH, null)).statusCode, 200, 'the inherit/clear path records it too');
+    assert.equal((await patch(CLAUDE_WITH_XHIGH, 'medium')).statusCode, 200, 'nothing pending any more');
+
+    assert.equal(logged.length, 2);
+    assert.deepEqual(
+      logged.map((l) => ({
+        evt: l.evt,
+        outcome: l.outcome,
+        dropped: l.dropped,
+        requested: l.requested,
+        setAt: l.setAt,
+        humanEffort: l.humanEffort,
+        via: l.via,
+      })),
+      [
+        {
+          evt: 'self_effort_resolved',
+          outcome: 'dropped',
+          dropped: 'human_override',
+          requested: 'xhigh',
+          setAt: 77,
+          humanEffort: 'low',
+          via: 'thread_panel',
+        },
+        {
+          evt: 'self_effort_resolved',
+          outcome: 'dropped',
+          dropped: 'human_override',
+          requested: 'high',
+          setAt: 78,
+          humanEffort: null,
+          via: 'thread_panel',
+        },
+      ],
+    );
+    await loggedApp.close();
+  });
+
+  it("F262 Phase C: a human PATCH on one cat leaves another cat's pending one-shot alone", async () => {
+    threadStore._setNext(THREAD_ID, CLAUDE_WITH_XHIGH, { effort: 'high', setAt: 5 });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${THREAD_ID}/members/codex-sol/effort`,
+      headers: HEADERS,
+      payload: JSON.stringify({ effort: 'low' }),
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(threadStore._next(THREAD_ID, CLAUDE_WITH_XHIGH), { effort: 'high', setAt: 5 });
   });
 });

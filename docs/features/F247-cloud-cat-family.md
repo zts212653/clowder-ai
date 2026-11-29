@@ -4,8 +4,8 @@ related_features: [F178, F061, F174, F236, F237, F172, F202, F309, F310, F317, F
 topics: [cloud-cat, chatgpt-pro, mcp, multi-provider, custom-instructions, github-connector, chrome-extension, native-messaging]
 doc_kind: spec
 description: Productized cloud-cat platform for connecting ChatGPT Pro and future cloud LLM providers into Clowder AI as first-class collaborators.
-updated: 2026-11-17
-tips_exempt: "Renewed 2026-11-17: daily doc guard records PR #6725 (cloud delivery wait collapse and V2 Pro/dot citation rendering), PR #6728 (Personal Chrome 0.1.0-alpha.10 setup archive pin), PR #6730 (post-merge isolation evidence) and PR #6768 (formal boot76 runtime read-only acceptance); existing plugin setup and lifecycle tips remain the entry with no new configuration step."
+updated: 2026-11-28
+tips_exempt: "Renewed 2026-11-28: daily doc guard records the 11-28 cross-checkout tunnel disconnect incident on rollback boot2 (90c6174f / 04099914bb), manual tunnel rebind + independent public protocol verification (private-source-id), and PR #7516 (2f73e539f2, dormant on rollback boot2, Task 2085 queued on roll-forward checklist #9) while keeping production auto-recovery, M122, mobile final ping, and 2 legacy mobile write receipts explicitly open; onboarding guide was updated by #7516 with no new Hub UI or command surface."
 description_source: model
 description_author: codex
 description_updated_at: 2026-07-06T11:45:00Z

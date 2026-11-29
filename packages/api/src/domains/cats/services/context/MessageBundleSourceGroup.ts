@@ -145,10 +145,14 @@ export type BubbleGroupResolver = (
 ) => Promise<SourceRecordResolution>;
 
 /** One browser-equivalent timeline snapshot per source Thread and resolver operation. */
-export function createCanonicalSourceResolvers(messageStore: Pick<IMessageStore, 'getByThreadAfter'>): {
+export interface CanonicalSourceResolvers {
   resolveSourceRecords: SourceRecordResolver;
   resolveBubbleGroup: BubbleGroupResolver;
-} {
+}
+
+export function createCanonicalSourceResolvers(
+  messageStore: Pick<IMessageStore, 'getByThreadAfter'>,
+): CanonicalSourceResolvers {
   const timelineByOwnerAndThread = new Map<string, Promise<StoredMessage[]>>();
   const timelineFor = async (sourceThreadId: string, userId: string) => {
     const cacheKey = `${userId}\0${sourceThreadId}`;

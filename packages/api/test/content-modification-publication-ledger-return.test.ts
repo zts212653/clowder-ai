@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { messageMediaPublicationSourceSchema } from '@cat-cafe/shared';
-import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/store.js';
+import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { ArtifactVersionResponseService } from '../src/domains/collaborative-content/artifact-review/version-response-service.js';
 import { mediaPublicationFixture } from './helpers/media-publication-fixture.js';
 
@@ -96,7 +96,7 @@ test('a native publication with a linked ledger returns a candidate and replays 
   assert.equal(f.carriers().length, 1);
 });
 
-test('a ledger-backed accepted native selector survives durable reservation and recovery through a reopened store', async (t) => {
+test('a ledger-backed accepted native selector survives durable reservation and resumes only through an authenticated respond on a reopened store', async (t) => {
   const { f, childId } = await ledgerContinuation(t);
   const input = inputFor(f, childId);
   const publish = f.media.publishVersion.bind(f.media);
@@ -119,8 +119,23 @@ test('a ledger-backed accepted native selector survives durable reservation and 
     });
     const acceptedReview = reopened.get(input.payload.reviewId);
     assert.ok(acceptedReview);
-    const recovered = await recovery.recover(acceptedReview, f.human);
-    assert.ok(recovered);
+    assert.equal(
+      await recovery.recover(acceptedReview, f.human),
+      null,
+      'uncommitted reservations must not publish during read/recover without an owner receipt',
+    );
+    assert.deepEqual(reopened.pendingVersion(input.payload.reviewId), pending);
+    assert.equal(pending.input.actor.kind, 'cat');
+    const recovered = await recovery.respond(
+      input.payload,
+      {
+        userId: acceptedReview.task.ownerUserId,
+        threadId: acceptedReview.task.threadId,
+        contentTaskId: acceptedReview.task.taskId,
+        actor: pending.input.actor,
+      },
+      acceptedReview,
+    );
     assert.equal(reopened.pendingVersion(input.payload.reviewId), null);
     assert.equal(reopened.get(input.payload.reviewId)?.rounds.at(-1)?.asset.ownerRevision, 2);
     const replay = await f.app.inject(input);

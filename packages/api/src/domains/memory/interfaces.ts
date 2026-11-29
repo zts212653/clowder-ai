@@ -428,6 +428,8 @@ export interface ThreadIndexRefreshOptions {
 }
 
 export interface IIndexBuilder {
+  /** Optional admission preflight before callers persist an operation's status. */
+  validateSources?(): void;
   rebuild(options?: {
     force?: boolean;
     deferThreadIndexing?: boolean;
@@ -457,7 +459,7 @@ export interface IMarkerQueue {
 
 export interface MaterializeOptions {
   targetRoot?: string;
-  indexBuilder?: Pick<IIndexBuilder, 'incrementalUpdate'> | null;
+  indexBuilder?: Pick<IIndexBuilder, 'incrementalUpdate' | 'validateSources'> | null;
   /**
    * Opt-in: git-commit the materialized .md (default off). Auto-committing onto
    * the current branch (e.g. runtime/main-sync) silently diverges it and breaks
@@ -471,6 +473,8 @@ export interface IMaterializationService {
   canMaterialize(markerId: string): Promise<boolean>;
   /** Parent-root targets retain this service's canonical indexer. Legacy embedders may omit this query. */
   isDefaultTargetRoot?(targetRoot: string): boolean;
+  /** Named previews preflight their actual output before approval; owner authorization is checked separately. */
+  canWriteTarget?(marker: Marker, targetRoot?: string): boolean;
 }
 
 export interface IReflectionService {

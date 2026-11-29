@@ -9,7 +9,7 @@ import {
 } from '../../dist/config/agy-native-member-settings.js';
 import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
 
-test('official AGY ACP settings persist the isolated profile and require matching carrier', () => {
+test('official AGY ACP settings persist the isolated profile and require matching carrier', async () => {
   const profile = {
     carrier: 'acp',
     enabled: true,
@@ -29,8 +29,11 @@ test('official AGY ACP settings persist the isolated profile and require matchin
       carrier: 'acp',
       model: profile.model,
     };
-    assert.deepEqual(resolveAgyNativeMemberPatch(input), profile);
-    assert.throws(() => resolveAgyNativeMemberPatch({ ...input, acp: undefined, carrier: 'cli' }), /ACP|carrier/);
+    assert.deepEqual(await resolveAgyNativeMemberPatch(input), profile);
+    await assert.rejects(
+      () => resolveAgyNativeMemberPatch({ ...input, acp: undefined, carrier: 'cli' }),
+      /ACP|carrier/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -3,12 +3,12 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
 import { TranscriptWriter } from '../dist/domains/cats/services/session/TranscriptWriter.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { wireFixture } from './helpers/f317-live-wire-fixture.mjs';
 import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
+import { invokeKnownHostSession } from './helpers/known-host-session-fixture.js';
 
 ensureFakeCliOnPath('codex');
 
@@ -71,7 +71,7 @@ for (const [phase, disposition] of [
       invokePreflight(prompt, { ...options, agentCarrierSessionFactory: async () => fixture.wire });
     const drain = (async () => {
       const messages = [];
-      for await (const message of invokeSingleCat(
+      for await (const message of invokeKnownHostSession(
         {
           registry: {
             create: async () => ({ invocationId: 'startup-ledger', callbackToken: 'synthetic-only' }),
@@ -133,9 +133,12 @@ for (const [phase, disposition] of [
             configure: async () => ({ mcp_servers: {} }),
             ready: async () => {
               readyCalls++;
-              finished.resolve();
             },
-            observe: async () => {},
+            // The call may finish only after its native turn has: finishing over an active turn is an
+            // error by design, so ending it from `ready` raced the wire's turn/completed under load.
+            observe: async (message) => {
+              if (message.method === 'turn/completed') finished.resolve();
+            },
           },
         },
       ))

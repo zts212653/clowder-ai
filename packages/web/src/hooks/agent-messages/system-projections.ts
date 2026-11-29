@@ -190,8 +190,29 @@ function nullableField<T>(value: unknown, isType: (candidate: unknown) => candid
 const isNumber = (value: unknown): value is number => typeof value === 'number';
 const isString = (value: unknown): value is string => typeof value === 'string';
 
+function parseLastNativeStep(value: unknown): LivenessWarningSnapshot['lastNativeStep'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const { stepIndex, stepType, toolName, state, firstObservedAt } = value as Record<string, unknown>;
+  if (
+    typeof stepIndex !== 'number' ||
+    !Number.isSafeInteger(stepIndex) ||
+    stepIndex < 0 ||
+    typeof stepType !== 'string' ||
+    (toolName !== null && typeof toolName !== 'string') ||
+    typeof state !== 'string' ||
+    typeof firstObservedAt !== 'number' ||
+    !Number.isFinite(firstObservedAt)
+  )
+    return undefined;
+  return { stepIndex, stepType, toolName, state, firstObservedAt };
+}
+
 /** F118 Phase C: liveness warning snapshot for the cat's invocation panel. */
-export function parseLivenessWarning(parsed: Record<string, unknown>): LivenessWarningSnapshot {
+export function parseLivenessWarning(
+  parsed: Record<string, unknown>,
+  owner: Pick<AgentEventFields, 'invocationId' | 'turnInvocationId'>,
+): LivenessWarningSnapshot {
+  const lastNativeStep = parseLastNativeStep(parsed.lastNativeStep);
   return {
     level: parsed.level as LivenessWarningSnapshot['level'],
     state: parsed.state as LivenessWarningSnapshot['state'],
@@ -201,6 +222,9 @@ export function parseLivenessWarning(parsed: Record<string, unknown>): LivenessW
     firstEventAt: nullableField(parsed.firstEventAt, isNumber),
     lastEventAt: nullableField(parsed.lastEventAt, isNumber),
     lastEventType: nullableField(parsed.lastEventType, isString),
+    ...(owner.invocationId ? { invocationId: owner.invocationId } : {}),
+    ...(owner.turnInvocationId ? { turnInvocationId: owner.turnInvocationId } : {}),
+    ...(lastNativeStep ? { lastNativeStep } : {}),
     receivedAt: Date.now(),
   };
 }

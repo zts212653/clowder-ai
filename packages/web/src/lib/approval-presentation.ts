@@ -1,10 +1,36 @@
-import type { ApprovalLifecycleProjection, ApprovalProducerId } from '@cat-cafe/shared';
+import { type ApprovalLifecycleProjection, type ApprovalProducerId, isWatcherMemoryApproval } from '@cat-cafe/shared';
+export { isWatcherMemoryApproval };
 
 type ApprovalPresentationItem = {
   sourceFeatureId: ApprovalProducerId;
   summary: string;
   detail?: Record<string, unknown>;
 };
+
+function resolveFriendlyWatcherName(
+  catId: string,
+  resolveCatName: (catId: string) => string,
+  resolveWatcherCatName?: (catId: string) => string | undefined,
+): string {
+  if (!catId) return '';
+  if (resolveWatcherCatName) return resolveWatcherCatName(catId)?.trim() ?? '';
+  const candidate = resolveCatName(catId).trim();
+  return candidate && candidate !== catId ? candidate : '';
+}
+
+export function approvalRequesterLabel(
+  item: ApprovalPresentationItem & { requesterCatId: string },
+  resolveCatName: (catId: string) => string,
+  language: 'zh' | 'en' = 'zh',
+  resolveWatcherCatName?: (catId: string) => string | undefined,
+): string {
+  if (isWatcherMemoryApproval(item)) {
+    const catName = resolveFriendlyWatcherName(item.requesterCatId, resolveCatName, resolveWatcherCatName);
+    if (catName) return language === 'en' ? `Watcher (${catName})` : `守望猫（${catName}）`;
+    return language === 'en' ? 'Watcher' : '守望猫';
+  }
+  return resolveCatName(item.requesterCatId);
+}
 
 const SUMMARY_PREFIXES: Partial<Record<ApprovalProducerId, RegExp>> = {
   F128: /^New thread:\s*/iu,

@@ -1,19 +1,17 @@
 'use client';
 
-import { useEffect } from 'react';
-import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { voiceInputShortcutLabel } from '@/config/voice-input-shortcut';
+import { useVoiceSettingsStore } from '@/stores/voiceSettingsStore';
 import { ChatComposerActions } from './ChatComposerActions';
 import { ComposerMicrophonePicker } from './ComposerMicrophonePicker';
-import { ExpandableProse } from './content-overflow';
 import { LoadingIcon } from './icons/LoadingIcon';
 import { MicIcon } from './icons/MicIcon';
 import { SendIcon } from './icons/SendIcon';
 import { StopRecordingIcon } from './icons/StopRecordingIcon';
-import { microphoneCopy } from './microphone.shell-copy';
-import { useShellCopy } from './shell/shell-copy';
+import type { VoiceInputTargetControls } from './VoiceInputProvider';
 
 interface ChatInputActionButtonProps {
-  onTranscript: (text: string) => void;
+  voice: VoiceInputTargetControls;
   onSend: () => void;
   /** F39: Queue-mode send (content will be queued behind running invocation) */
   onQueueSend?: () => void;
@@ -28,49 +26,15 @@ interface ChatInputActionButtonProps {
   presentation?: 'classic' | 'v2';
 }
 
-function VoiceInputError({
-  error,
-  microphoneIssue,
-}: Pick<ReturnType<typeof useVoiceInput>, 'error' | 'microphoneIssue'>) {
-  const t = useShellCopy(microphoneCopy);
-  const messages = {
-    'no-signal': t.noSignal,
-    'no-transcript': t.noTranscript,
-    'permission-denied': t.permissionDenied,
-    'device-unavailable': t.unavailable,
-    unsupported: t.unsupported,
-  };
-  const message = microphoneIssue ? messages[microphoneIssue.kind] : error;
-  if (!message) return null;
-
-  return (
-    <div
-      role="alert"
-      className="absolute bottom-full left-4 z-10 mb-1 w-fit max-w-[calc(100%-2rem)] rounded-lg bg-conn-red-bg px-3 py-1.5 text-xs leading-5 text-conn-red-text [overflow-wrap:anywhere]"
-    >
-      <strong className="font-medium">{message}</strong>
-      {microphoneIssue && 'deviceLabel' in microphoneIssue && (
-        <span className="block">
-          {microphoneIssue.deviceLabel ? `${t.inputDevice} · ${microphoneIssue.deviceLabel}` : t.unnamedInput}{' '}
-          {t.switchInput}
-        </span>
-      )}
-    </div>
-  );
-}
-
 /** Renders the action button states:
  *  1. Stop generation (disabled + active invocation)
  *  2. Stop recording
  *  3. Transcribing
  *  4. Queue send (F39: active invocation + has text)
  *  5. Normal send (has text)
- *  6. Mic (default)
- *
- *  Plus voice recording status overlays (REC badge, error).
- *  Keyboard shortcut: Option+V toggles recording. */
+ *  6. Mic (default) */
 export function ChatInputActionButton({
-  onTranscript,
+  voice,
   onSend,
   onQueueSend,
   onStop,
@@ -81,7 +45,8 @@ export function ChatInputActionButton({
   hasText,
   presentation = 'classic',
 }: ChatInputActionButtonProps) {
-  const voice = useVoiceInput();
+  const shortcut = voiceInputShortcutLabel(useVoiceSettingsStore((s) => s.settings.shortcut));
+  const voiceBusy = voice.state !== 'idle' || voice.recordingElsewhere;
 
   const isSendDisabled = Boolean(disabled || sendDisabled);
   const resolvedStopState = stopState ?? (onStop ? 'available' : 'hidden');
@@ -93,27 +58,6 @@ export function ChatInputActionButton({
       : resolvedStopState === 'unavailable'
         ? '正在确认可停止的运行状态'
         : '停止当前对话全部回复';
-
-  useEffect(() => {
-    if (voice.transcript) onTranscript(voice.transcript);
-  }, [voice.transcript, onTranscript]);
-
-  // Global keyboard shortcut: Option+V (Alt+V) toggles voice recording
-  const { state: voiceState, startRecording, stopRecording } = voice;
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.altKey && e.code === 'KeyV') {
-        e.preventDefault();
-        if (voiceState === 'recording') {
-          stopRecording();
-        } else if (voiceState === 'idle' && !disabled) {
-          startRecording();
-        }
-      }
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [voiceState, startRecording, stopRecording, disabled]);
 
   // F39: Whether we're in queue mode (cat running + user has typed)
   const isQueueMode = Boolean(hasActiveInvocation && hasText && !disabled);
@@ -141,27 +85,9 @@ export function ChatInputActionButton({
 
   return (
     <>
-      {/* Voice recording status (absolute, attaches to ancestor .relative) */}
-      {voice.state === 'recording' && (
-        <div className="absolute top-0 right-4 -mt-6 flex items-center gap-2">
-          {voice.partialTranscript && (
-            <ExpandableProse
-              text={voice.partialTranscript}
-              lines={2}
-              className="max-w-[240px] rounded-lg bg-cafe-surface-sunken px-2 py-0.5 opacity-80"
-              contentClassName="text-xs leading-4 text-cafe"
-            />
-          )}
-          <div className="px-2 py-0.5 bg-conn-red-text text-[var(--cafe-accent-foreground)] text-xs rounded-full animate-pulse whitespace-nowrap">
-            REC {Math.floor(voice.duration / 60)}:{String(voice.duration % 60).padStart(2, '0')}
-          </div>
-        </div>
-      )}
-      <VoiceInputError error={voice.error} microphoneIssue={voice.microphoneIssue} />
-
       {!isV2 && sideStop}
       {!isV2 && !disabled && (hasText || hasActiveInvocation) && (
-        <ComposerMicrophonePicker presentation="classic" standalone disabled={voice.state !== 'idle'} />
+        <ComposerMicrophonePicker presentation="classic" standalone disabled={voiceBusy} />
       )}
 
       {/* Primary action button priority chain */}
@@ -176,7 +102,7 @@ export function ChatInputActionButton({
           onStop={onStop}
           onSend={onSend}
         />
-      ) : disabled && showStop ? (
+      ) : disabled && showStop && voice.state === 'idle' ? (
         /* Backward compat: when explicitly disabled during active invocation, Stop is the only primary action */
         <button
           type="button"
@@ -190,11 +116,11 @@ export function ChatInputActionButton({
             <rect x="4" y="4" width="12" height="12" rx="2" />
           </svg>
         </button>
-      ) : voice.state === 'recording' ? (
+      ) : voice.state === 'opening' || voice.state === 'recording' ? (
         <button
           onClick={voice.stopRecording}
           className="p-3 rounded-xl bg-conn-red-text text-[var(--cafe-surface)] hover:bg-conn-red-hover transition-colors animate-pulse"
-          title="停止录音"
+          title={`停止录音 (${shortcut})`}
           aria-label="Stop recording"
         >
           <StopRecordingIcon className="w-5 h-5" />
@@ -235,14 +161,14 @@ export function ChatInputActionButton({
           <button
             type="button"
             onClick={voice.startRecording}
-            disabled={disabled}
+            disabled={disabled || voiceBusy}
             className="p-3 rounded-xl text-cafe-muted hover:text-cafe-accent hover:bg-cafe-surface disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            aria-label="Start voice input (⌥V)"
-            title="语音输入 (⌥V)"
+            aria-label={`Start voice input (${shortcut})`}
+            title={`语音输入 (${shortcut})`}
           >
             <MicIcon className="w-5 h-5" />
           </button>
-          <ComposerMicrophonePicker disabled={disabled} presentation="classic" />
+          <ComposerMicrophonePicker disabled={disabled || voiceBusy} presentation="classic" />
         </div>
       )}
     </>

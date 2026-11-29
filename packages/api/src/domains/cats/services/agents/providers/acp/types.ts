@@ -214,9 +214,20 @@ export interface AcpSessionUpdate {
 
 export type AcpMcpServer = AcpMcpServerStdio | AcpMcpServerHttp | AcpMcpServerSse;
 
+export interface AcpUserProjectMcpNativeConfig {
+  readonly cwdBase: string;
+  readonly raw: Record<string, unknown>;
+  /** `'direct'` = legacy `userProjectRoot !== projectRoot` direct `.mcp.json`; `'extended'` = same-root or Git-root subdir takeover for Kimi preload. */
+  readonly scope?: 'direct' | 'extended';
+}
+
 export interface AcpMcpServerStdio {
-  /** Host provenance; removed by materialization before the native RPC. */
+  /** Host provenance; removed by materialization/wire prep before native RPC. */
   hostSource?: 'plugin';
+  /** Optional working directory for user `.mcp.json` stdio entries; stripped from wire `mcpServers` and forwarded via ACP `_meta` when supported. */
+  cwd?: string;
+  /** Frozen native `.mcp.json` entry; stripped from wire `mcpServers` and forwarded via ACP `_meta` for Kimi Code CLI. */
+  userProjectNative?: AcpUserProjectMcpNativeConfig;
   name: string;
   command: string;
   args: string[];
@@ -224,6 +235,7 @@ export interface AcpMcpServerStdio {
 }
 
 export interface AcpMcpServerHttp {
+  userProjectNative?: AcpUserProjectMcpNativeConfig;
   type: 'http';
   name: string;
   url: string;
@@ -231,6 +243,7 @@ export interface AcpMcpServerHttp {
 }
 
 export interface AcpMcpServerSse {
+  userProjectNative?: AcpUserProjectMcpNativeConfig;
   type: 'sse';
   name: string;
   url: string;

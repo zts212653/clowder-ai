@@ -72,9 +72,17 @@ export async function readOwnerCueInvocation(
             ...(read.page.entries.some((entry) => entry.summary)
               ? { summaryCount: read.page.entries.filter((entry) => entry.summary).length }
               : {}),
+            ...(read.latestRevision !== undefined && read.latestRevision > read.page.matter.revision
+              ? { pageUpdated: true }
+              : {}),
           }
         : read?.status === 'changed'
-          ? { status: 'changed', matterId: cue.readDetails.matterId }
+          ? {
+              status: 'changed',
+              matterId: cue.readDetails.matterId,
+              ...(read.title !== undefined ? { title: read.title } : {}),
+              ...(read.matterStatus === 'retired' ? { matterStatus: 'retired' } : {}),
+            }
           : { status: 'not_available' };
     const { readDetails: _details, ...projection } = cue;
     cues.push({ ...projection, ...(matterRead.status === 'not_available' ? { sourceAnchor: '' } : {}), matterRead });

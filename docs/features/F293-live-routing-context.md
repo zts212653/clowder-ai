@@ -5,7 +5,7 @@ topics: [routing, availability, quota, provider-health, capability-profile, cust
 tips_exempt: "Renewed 2026-09-18 for the typed preflight reason/context split; this is harness-internal routing evidence with no distinct user-invoked discovery action. Existing Team guidance remains the user surface; AC-E4 remains open."
 doc_kind: spec
 created: 2026-08-08
-updated: 2026-11-07
+updated: 2026-11-24
 description: "把能力、偏好与新鲜供给接入发送边界，并贯通可验证接责、失败回弹、用户取消与精确多方确认，使传球不再停在消息已发。"
 description_source: human
 description_author: codex-sol
@@ -14,7 +14,7 @@ description_updated_at: 2026-09-02T05:08:22Z
 
 # F293 — Live Routing Context
 
-> **Status**: Phases A–C baseline merged / Phase O notification delivery merged + scoped Alpha verified (production dormant) / Team UX M1 merged (AC-UX1–3; AC-UX6 evidence complete except Alpha) / #6776 blank-restriction dossier routing fallback restored (`main=landed`, `live=dormant` at merge) / profile feedback M2 (AC-UX4/5, AC-D4/D5) open / Phases D–E and expanded continuity remain open | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1
+> **Status**: Phases A–C baseline merged / Phase O notification delivery merged + scoped Alpha verified (production dormant) / Team UX M1 merged (AC-UX1–3; AC-UX6 evidence complete except Alpha) / #6776 blank-restriction dossier routing fallback restored (`main=landed`, `live=dormant` at merge) / #7401 AGY dual-pool & Kimi managed quota wired into routing capacity facts (`main=landed:de08ee5c13`, `live=activated:boot106@4c09f72b16`; Devin quota pending) / profile feedback M2 (AC-UX4/5, AC-D4/D5) open / Phases D–E and expanded continuity remain open | **Owner**: 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | **Priority**: P1
 
 > **Kickoff reviewer**: Ragdoll (@fable5)，一次 consolidated verdict
 
@@ -37,6 +37,7 @@ operator明确要求：
 
 ## Current State
 
+- **2026-11-24 动态猫粮第一步（AGY 双池 + Kimi 托管余量）已实机激活并验通**：[PR #7401](https://github.com/zts212653/clowder-ai/pull/7401)（合入 `de08ee5c13`，`gemini-neon` 实现、`codex62-sol` R4 APPROVE at `17992ada72`，标准隔离入口 196/196 通过）已于正式 runtime boot 106（`4c09f72b16`，`live=activated`）上线。通过正式 `cat_cafe_get_thread_cats(forRole="implementation")` 派活事实条与首页侧栏实机逐项对表全部一致：AGY-Gemini（`as01086314931` 7d `81.14%`/5h `88.8%`，备用 `Gemini (OAuth)` `100%` 隔离在 `需切号才能用`）、AGY-ClaudeGPT（`agy-opus55` 7d `96.96%`/5h `100%`，备用 `0%` 双池严格隔离）、Kimi（`kimi31-pro` 5h `100%`/7d `5%`），Devin 保持 `unknown(provider_unverified)`，布偶 79%/缅因 48% 无回归。验收 Task `private-source-id` 已结案，开发工位归零（`unresolved=0`）。
 - [F051](F051-real-quota-dashboard.md) 已定义真实额度池与独立 pool 不合并，但它主要是展示面，不在每次传球的必经决策路径上。
 - [F208](F208-capability-profile-routing.md) 提供较慢变化的能力知识，并坚持“给数据，不替猫做判断”；当前 dossier 里的部分价格/模型信息已经会随时间过期。
 - Team 已是日常 routing 判断面，Settings 保留成员结构配置、只读账本与 F208 来源 workflow。F208 已有 observation → distillation proposal → approve/apply 路径；F293 已读取 applied dossier revision 进入 snapshot/preflight。尚缺的是完整待更新投影与实际回流验收：`RoutingContextRuntime` 未注入 `pendingProposalReader`，其默认 `0` 不能证明没有待处理提案。

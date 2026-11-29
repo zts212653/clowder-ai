@@ -4,6 +4,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { ApprovalIngress } from '../domains/approval-hub/ApprovalIngress.js';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import { beforeWatcherShadowEffect } from '../domains/concierge/watcher/shadow/watcher-shadow-effect.js';
 import type { TasteMemoryLifecycleStore } from '../domains/memory/taste/TasteMemoryLifecycleStore.js';
 import type { TasteRepository } from '../domains/taste/services/TasteRepository.js';
 import { eligibleTasteOrigin, readTasteProposalOrigin } from '../domains/taste/services/taste-proposal-source.js';
@@ -16,6 +17,7 @@ import {
   tasteProposalInputSchema,
   tasteProposalRetryMatches,
 } from './taste-proposal-input.js';
+import { isWatcherMemoryInvocation } from './watcher-memory-source.js';
 import { publishTasteProposal } from './wave2-proposal-publication.js';
 
 type CallbackRecord = NonNullable<ReturnType<typeof requireCallbackAuth>>;
@@ -61,6 +63,7 @@ async function submitTasteProposal(
   const resolved = await resolveTasteProposalInput(input, record.userId, originMessageId, opts);
   if ('statusCode' in resolved) return reply.status(resolved.statusCode).send(resolved.body);
 
+  await beforeWatcherShadowEffect();
   const proposalId = generateProposalId();
   const winningId = await opts.tasteProposalStore.reserveDedup(record.userId, resolved.clientRequestId, proposalId);
   if (winningId !== proposalId) return recoverTasteProposal(record, winningId, input, opts, reply, true);
@@ -72,6 +75,7 @@ async function submitTasteProposal(
       proposalId,
       userId: record.userId,
       catId: record.catId,
+      ...(isWatcherMemoryInvocation(record) ? { sourceRole: 'watcher' as const } : {}),
       threadId: record.threadId,
       approvalOriginRef: originRef,
     });
@@ -85,7 +89,11 @@ async function submitTasteProposal(
     throw error;
   }
   await publishTasteProposal(opts.approvalIngress, opts.tasteProposalStore, proposal, originRef);
-  return { proposalId: proposal.id, status: proposal.status };
+  return {
+    proposalId: proposal.id,
+    status: proposal.status,
+    ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
+  };
 }
 
 async function recoverTasteProposal(
@@ -126,9 +134,15 @@ async function recoverTasteProposal(
       .send({ error: 'Proposal publication is in flight; retry the same request', status: 'retryable' });
   }
   if (proposal.publication?.state === 'staged' || proposal.publication?.state === 'anchored') {
+    if (proposal.publication?.state === 'staged') await beforeWatcherShadowEffect();
     await publishTasteProposal(opts.approvalIngress, opts.tasteProposalStore, proposal, originRef);
   }
-  return { proposalId: proposal.id, status: proposal.status, ...(recovered ? { recovered: true } : { deduped: true }) };
+  return {
+    proposalId: proposal.id,
+    status: proposal.status,
+    ...(proposal.sourceRole ? { sourceRole: proposal.sourceRole } : {}),
+    ...(recovered ? { recovered: true } : { deduped: true }),
+  };
 }
 
 async function resolveInvocationOrigin(

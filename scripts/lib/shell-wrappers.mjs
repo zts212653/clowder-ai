@@ -75,7 +75,8 @@ export const WRAPPERS = new Map([
     },
   ],
   ['parallel', { flags: new Set(['--']), valued: new Set(['-j', '--jobs']), stdinCommands: true }],
-  ['ssh', { flags: new Set(['--']), valued: new Set(['-p', '-i', '-l', '-o']), leadingOperands: 1 }],
+  // ssh is not listed: its command runs on the remote host, so its argv is data here
+  // (F306 subtraction, You 2026-11-27). Shell syntax outside its quotes stays local.
   [
     'script',
     {

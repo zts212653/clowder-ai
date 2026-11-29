@@ -105,7 +105,7 @@ describe('HTTP/callback common message search contract', () => {
     assert.deepEqual(calls[1].principal, {
       userId: 'owner',
       viewer: { type: 'cat', catId: 'codex61-sol' },
-      source: { threadId: 'foreground', messageId: 'exact-question' },
+      source: { kind: 'message', threadId: 'foreground', messageId: 'exact-question' },
     });
   });
 

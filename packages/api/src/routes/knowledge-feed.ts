@@ -19,6 +19,7 @@ import type {
 import type { LibraryCatalog } from '../domains/memory/LibraryCatalog.js';
 import type { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
 import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js';
+import { NamedAlphaPathRefusal } from '../utils/named-alpha-path-policy.js';
 import { knowledgeWriteOwner } from './memory-write-owner.js';
 
 interface KnowledgeFeedDeps {
@@ -96,10 +97,10 @@ export async function knowledgeFeedRoutes(app: FastifyInstance, deps: KnowledgeF
     try {
       const { markerId, targetCollectionId, confirmVisibilityWidening } = req.body;
       if (!markerId) return reply.status(400).send({ error: 'markerId required' });
+      const candidate = (await markerQueue.list()).find((row) => row.id === markerId);
 
       if (!targetCollectionId) {
-        const markers = await markerQueue.list();
-        const marker = markers.find((m) => m.id === markerId);
+        const marker = candidate;
         const srcId = marker?.sourceCollectionId;
         const srcSens = marker?.sourceSensitivity ?? (srcId && catalog ? catalog.get(srcId)?.sensitivity : undefined);
         if (srcSens === 'private' || srcSens === 'restricted') {
@@ -120,8 +121,7 @@ export async function knowledgeFeedRoutes(app: FastifyInstance, deps: KnowledgeF
         if ((target.status ?? 'active') === 'archived') {
           return reply.status(409).send({ error: `Target collection is archived: ${targetCollectionId}` });
         }
-        const markers = await markerQueue.list();
-        const marker = markers.find((m) => m.id === markerId);
+        const marker = candidate;
         const sourceId = marker?.sourceCollectionId;
         const source = sourceId ? catalog.get(sourceId) : undefined;
         const sourceSensitivity = marker?.sourceSensitivity ?? source?.sensitivity;
@@ -146,26 +146,33 @@ export async function knowledgeFeedRoutes(app: FastifyInstance, deps: KnowledgeF
         }
       }
 
+      const targetRoot = targetCollectionId && catalog ? catalog.get(targetCollectionId)?.root : undefined;
+      if (candidate && materializationService?.canWriteTarget?.(candidate, targetRoot) === false) {
+        return reply.status(409).send({ error: 'Target collection is read-only' });
+      }
+
+      const opts: MaterializeOptions = {};
+      if (materializationService) {
+        if (targetCollectionId && catalog) {
+          const manifest = catalog.get(targetCollectionId);
+          // Explicitly selecting the existing parent must preserve its anchor/kind/authority contract.
+          if (manifest && !materializationService.isDefaultTargetRoot?.(manifest.root)) {
+            opts.targetRoot = manifest.root;
+            const targetStore = deps.collectionStores?.get(targetCollectionId);
+            if (targetStore) {
+              const scanner = resolveCollectionScanner(manifest);
+              opts.indexBuilder = new CollectionIndexBuilder(targetStore as SqliteEvidenceStore, manifest, scanner);
+            } else {
+              opts.indexBuilder = null;
+            }
+          }
+        }
+      }
       await markerQueue.transition(markerId, 'approved', targetCollectionId ? { targetCollectionId } : undefined);
 
       let materialized: MaterializeResult | undefined;
       if (materializationService) {
         try {
-          const opts: MaterializeOptions = {};
-          if (targetCollectionId && catalog) {
-            const manifest = catalog.get(targetCollectionId);
-            // Explicitly selecting the existing parent must preserve its anchor/kind/authority contract.
-            if (manifest && !materializationService.isDefaultTargetRoot?.(manifest.root)) {
-              opts.targetRoot = manifest.root;
-              const targetStore = deps.collectionStores?.get(targetCollectionId);
-              if (targetStore) {
-                const scanner = resolveCollectionScanner(manifest);
-                opts.indexBuilder = new CollectionIndexBuilder(targetStore as SqliteEvidenceStore, manifest, scanner);
-              } else {
-                opts.indexBuilder = null;
-              }
-            }
-          }
           materialized = await materializationService.materialize(markerId, opts);
         } catch {
           // Materialize failure is non-fatal — marker stays approved
@@ -174,6 +181,7 @@ export async function knowledgeFeedRoutes(app: FastifyInstance, deps: KnowledgeF
 
       return { status: 'approved', markerId, materialized, targetCollectionId };
     } catch (err) {
+      if (err instanceof NamedAlphaPathRefusal) return reply.status(409).send({ error: err.message });
       reply.status(500).send({ error: 'Failed to approve candidate' });
     }
   });

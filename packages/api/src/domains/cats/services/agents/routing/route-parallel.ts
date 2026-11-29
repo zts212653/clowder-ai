@@ -90,6 +90,9 @@ import {
 } from '../../types.js';
 import { buildCapsuleFromRouteState } from '../invocation/CollaborationContinuityCapsule.js';
 import { resolveInvocationOrigin } from '../invocation/context-continuity.js';
+import { withInvocationEgress, withSettledTurnEgress } from '../invocation/egress/egress-metadata.js';
+import type { TurnEgressSlot } from '../invocation/egress/turn-egress-stream.js';
+import { buildRoutingExecutionBindingProof } from '../invocation/execution-account-binding.js';
 import {
   applyActiveSessionCapacityPin,
   resolveInvocationCapacitySnapshot,
@@ -338,18 +341,9 @@ async function* routeParallelPrepared(
           model: binding?.executionPreferences?.model ?? binding?.catConfig?.defaultModel ?? '',
         };
       }),
-      executionBindings: requestedTargetCats.map((catId) => {
-        const binding = executionBindings.get(catId);
-        const accountRevision = binding?.executionAccount?.accountRevision;
-        return {
-          catId,
-          providerId: binding?.catConfig?.provider?.trim() || binding?.catConfig?.clientId,
-          ...(accountRevision ? { accountRevision } : {}),
-          ...(binding?.executionAccount?.credentialVersion
-            ? { credentialVersion: binding.executionAccount.credentialVersion }
-            : {}),
-        };
-      }),
+      executionBindings: requestedTargetCats.map((catId) =>
+        buildRoutingExecutionBindingProof(catId, executionBindings.get(catId)),
+      ),
       ...(isRoutingOwnerAttempt(options, targetCats.length === 1 ? targetCats[0] : undefined)
         ? { ownerRequestedAttempt: true }
         : {}),
@@ -466,7 +460,7 @@ async function* routeParallelPrepared(
   });
 
   // F229: Concierge interceptor — load duty-cat 岗位 context for concierge threads
-  const conciergeCtx = await prepareConciergeContext(routeThread, userId, deps.invocationDeps.conciergeConfigStore);
+  const conciergeCtx = await prepareConciergeContext(routeThread, userId, deps.invocationDeps.companionSettings);
 
   // F229 KD-23: Pre-fetch search context → per-invocation handle table + prompt context
   let conciergeSearchContextString = '';
@@ -597,6 +591,7 @@ async function* routeParallelPrepared(
   // F117 KD-22: kept per cat when its output timeout fires, before the cat is stopped.
   const catMemberTimeout = new Map<string, MemberTimeoutEvent>();
   const catRemoteCancellation = new Map<string, ReturnType<typeof createRemoteCancellationObserver>>();
+  const catEgressSlots = new Map<string, TurnEgressSlot>();
   const onMemberTimeoutFor = (catId: CatId) =>
     options.stopMember
       ? (timeout: MemberTimeoutEvent): void => {
@@ -1123,7 +1118,14 @@ async function* routeParallelPrepared(
       const onMemberTimeout = onMemberTimeoutFor(catId);
       const remoteCancellation = createRemoteCancellationObserver();
       catRemoteCancellation.set(catId, remoteCancellation);
+      // F325: settled here or at the cat's (possibly abort-synthesized) done, before its reply persists.
+      const egressSlot: TurnEgressSlot = {};
+      catEgressSlots.set(catId, egressSlot);
       const invocationStream = invokeSingleCat(deps.invocationDeps, {
+        egressSlot,
+        ...(options.invocationTriggerSources?.[catId]
+          ? { triggerSource: options.invocationTriggerSources?.[catId] }
+          : {}),
         toolEventLog: deps.toolEventLog,
         executionBinding: executionBindings.get(catId),
         ...(options.routingAdmission ? { routingAdmission: options.routingAdmission } : {}),
@@ -1434,7 +1436,11 @@ async function* routeParallelPrepared(
             routeTotalTokens += (parsed.usage.inputTokens ?? 0) + (parsed.usage.outputTokens ?? 0);
           }
           // F118 AC-C3 / F117: timeout diagnostics persist with the response they explain.
-          const catMetadata = withTimeoutDiagnostics(catMeta.get(effectiveMsg.catId), parsed);
+          // F325: what the turn sent out persists with the reply it belongs to, cancelled ones included.
+          const catMetadata = withInvocationEgress(
+            withTimeoutDiagnostics(catMeta.get(effectiveMsg.catId), parsed),
+            parsed,
+          );
           if (catMetadata) catMeta.set(effectiveMsg.catId, catMetadata);
         } catch {
           /* ignore parse errors */
@@ -1658,6 +1664,7 @@ async function* routeParallelPrepared(
         const neverFlushedCat = lastLen === 0 && lastToolLen === 0;
         if (
           effectiveMsg.semanticEvent?.kind === 'subexecution' ||
+          effectiveMsg.textSource === 'provider_summary' ||
           (effectiveMsg.type === 'text' &&
             charDelta !== 0 &&
             (neverFlushedCat || isReplaceText || now - lastFlush >= FLUSH_INTERVAL_MS || charDelta >= FLUSH_CHAR_DELTA))
@@ -1717,7 +1724,7 @@ async function* routeParallelPrepared(
       // response bubble. Keep accumulating it for terminal persistence, but do
       // not project a second live-only system error surface.
       if (effectiveMsg.type === 'error' && effectiveMsg.catId && catLifecycleResponse.has(effectiveMsg.catId)) continue;
-      if (effectiveMsg.type === 'text' && !effectiveMsg.content) continue;
+      if (effectiveMsg.type === 'text' && !effectiveMsg.content && !effectiveMsg.extra?.providerSummary) continue;
       // F194 Phase Z9 砚砚 R1 P1-1: stamp ownInvocationId on yielded events
       // (same as route-serial.ts). CLI text/done/tool events don't carry
       // invocationId; only system_info=invocation_created does. Without explicit
@@ -1831,6 +1838,12 @@ async function* routeParallelPrepared(
           cancellationDiagnostics,
         });
       }
+      // F325: what the turn sent out joins its reply, also when a Stop closed its stream before a done.
+      const catEgressSlot = catEgressSlots.get(msg.catId);
+      if (catEgressSlot) {
+        const withEgress = await withSettledTurnEgress(catMeta.get(msg.catId), catEgressSlot);
+        if (withEgress) catMeta.set(msg.catId, withEgress);
+      }
       const { status: lifecycleTerminalStatus, reason: lifecycleTerminalReason } = resolveResponseTerminal({
         aborted: completedSignal?.aborted === true,
         abortReason: completedSignal?.reason,
@@ -1926,11 +1939,11 @@ async function* routeParallelPrepared(
           // F117 KD-21: R is terminal and its output was rejected, so its draft has no reader left.
           deps.draftStore?.delete(userId, threadId, ownInvId)?.catch?.(noop);
         }
-      } else if (text) {
+      } else if (text || catOutputProjections.get(msg.catId)?.hasProviderSummary()) {
         catProducedOutput = true;
         const meta = catMeta.get(msg.catId);
         const preparedText = prepareResponseText(
-          text,
+          text ?? '',
           catOutputProjections.get(msg.catId),
           Boolean(
             'conciergeConfig' in conciergeCtx &&

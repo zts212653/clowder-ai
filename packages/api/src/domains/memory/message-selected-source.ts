@@ -1,4 +1,5 @@
 import type { MessageSearchResult } from '@cat-cafe/shared';
+import { sanitizeWatcherProfileCardMessage } from '../approval-hub/watcher-profile-card-redaction.js';
 import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
 import type { MessageSearchPrincipal } from './MessageSearchService.js';
@@ -111,7 +112,22 @@ export async function withSelectedSourceSnapshot<T>(
     row,
     ...(row.selection?.quotation?.origin ? [row.selection.quotation.origin] : []),
   ]);
-  if (principal.source) coordinates.push(principal.source);
+  if (principal.source?.kind === 'private_control') {
+    const coords = principal.source.persistentSourceCoords;
+    if (coords)
+      coordinates.push(
+        { threadId: coords.sourceThreadId, messageId: coords.sourceMessageId },
+        { threadId: coords.sourceThreadId, messageId: coords.failureMessageId },
+      );
+  } else if (principal.source) {
+    coordinates.push(principal.source);
+    if (principal.source.kind === 'message')
+      for (const coords of principal.source.persistentSourceCoords ?? [])
+        coordinates.push(
+          { threadId: coords.sourceThreadId, messageId: coords.sourceMessageId },
+          { threadId: coords.sourceThreadId, messageId: coords.failureMessageId },
+        );
+  }
   coordinates.push(...additionalReferences);
   const refs = [
     ...new Map(
@@ -156,22 +172,28 @@ export function createSelectedSourceReader(
   snapshot?: SelectedSourceSnapshot,
 ): SelectedSourceReader {
   return async (ref) => {
-    if (principal.source?.threadId === ref.threadId && principal.source.messageId === ref.messageId) return null;
+    if (
+      principal.source?.kind !== 'private_control' &&
+      principal.source?.threadId === ref.threadId &&
+      principal.source.messageId === ref.messageId
+    )
+      return null;
     const live = await ops.readable(ref, snapshot?.wave.messages);
     if (!live) return null;
     const message = structuredClone(live);
     const liveThread = snapshot ? snapshot.wave.threads.get(ref.threadId) : await ops.thread(ref.threadId);
     if (!liveThread) return null;
     const thread = structuredClone(liveThread);
+    const sanitized = sanitizeWatcherProfileCardMessage(message);
     const candidate: MessagePassageCandidate = {
       ...ref,
       docAnchor: `thread-${ref.threadId}`,
       passageId: `msg-${ref.messageId}`,
       match: 'lexical',
       content: buildSearchableMessageContent({
-        content: message.content,
+        content: sanitized.content,
         contentBlocks: message.contentBlocks,
-        richBlocks: message.extra?.rich?.blocks,
+        richBlocks: sanitized.richBlocks,
       }),
     };
     const projected = await ops.project(

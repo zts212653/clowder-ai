@@ -942,4 +942,297 @@ describe('RedisSessionChainStore', { skip: redisIsolationSkipReason(REDIS_URL) }
     assert.equal(reread.latestResumeSessionId, uuid);
     assert.equal((await store.getByChainKey('bg:thread-1:opus')).latestResumeSessionId, uuid);
   });
+
+  it('GET /api/threads/:threadId/sessions stays read-only and never overwrites a concurrent restoreActiveSession', async () => {
+    const Fastify = (await import('fastify')).default;
+    const { sessionChainRoutes } = await import('../dist/routes/session-chain.js');
+    const threadId = 'thread-readonly-restore-race';
+    const ownerKey = `session-active:opus:${threadId}:owner:user-1`;
+
+    // Scenario A: missing owner pointer with two legacy active home records -> GET must not writeback or fabricate canonical.
+    const olderSealed = await store.create({
+      cliSessionId: 'cli-older-sealed',
+      threadId,
+      catId: 'opus',
+      userId: 'user-1',
+    });
+    await store.update(olderSealed.id, { status: 'sealed', sealedAt: Date.now() - 1000, sealReason: 'manual' });
+    const legacyA = await store.create({
+      cliSessionId: 'cli-legacy-a',
+      threadId,
+      catId: 'opus',
+      userId: 'user-1',
+    });
+    const legacyB = await store.create({
+      cliSessionId: 'cli-legacy-b',
+      threadId,
+      catId: 'opus',
+      userId: 'user-1',
+    });
+    await redis.del(ownerKey);
+
+    const app = Fastify({ logger: false });
+    const threadStore = {
+      get: async (id) => (id === threadId ? { id, createdBy: 'user-1' } : null),
+      list: async () => [],
+    };
+    await app.register(sessionChainRoutes, { sessionChainStore: store, threadStore });
+    await app.ready();
+
+    try {
+      const readOnlyRes = await app.inject({
+        method: 'GET',
+        url: `/api/threads/${threadId}/sessions`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(readOnlyRes.statusCode, 200);
+      assert.equal(await redis.get(ownerKey), null, 'GET must never repair or write a missing owner pointer');
+      const byId = new Map(JSON.parse(readOnlyRes.payload).sessions.map((s) => [s.id, s]));
+      assert.equal('isCanonicalActive' in (byId.get(legacyA.id) ?? {}), false);
+      assert.equal('isCanonicalActive' in (byId.get(legacyB.id) ?? {}), false);
+
+      // Scenario B: freeze GET on the old snapshot, restore olderSealed as current, then release GET.
+      let releaseGet;
+      let getFrozen;
+      const frozenGate = new Promise((resolve) => {
+        getFrozen = resolve;
+      });
+      const releaseGate = new Promise((resolve) => {
+        releaseGet = resolve;
+      });
+      const originalGetChainByThread = store.getChainByThread.bind(store);
+      store.getChainByThread = async (...args) => {
+        const snapshot = await originalGetChainByThread(...args);
+        getFrozen();
+        await releaseGate;
+        return snapshot;
+      };
+
+      try {
+        const pendingGet = app.inject({
+          method: 'GET',
+          url: `/api/threads/${threadId}/sessions`,
+          headers: { 'x-cat-cafe-user': 'user-1' },
+        });
+        await frozenGate;
+
+        const restored = await store.restoreActiveSession({
+          targetSessionId: olderSealed.id,
+          expectedActiveSessionId: null,
+          displacedSealReason: 'manual_session_switch',
+        });
+        assert.equal(restored.status, 'restored');
+        assert.equal(await redis.get(ownerKey), olderSealed.id);
+
+        releaseGet();
+        const racedRes = await pendingGet;
+        assert.equal(racedRes.statusCode, 200);
+      } finally {
+        store.getChainByThread = originalGetChainByThread;
+      }
+
+      assert.equal(
+        await redis.get(ownerKey),
+        olderSealed.id,
+        'concurrent GET must not overwrite the restored owner pointer',
+      );
+      const nextActive = await store.getOrCreateActive({
+        threadId,
+        catId: 'opus',
+        userId: 'user-1',
+      });
+      assert.equal(nextActive.id, olderSealed.id, 'next getOrCreateActive must keep the restored session');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('real Redis: GET hides foreign user, collapses legacy scheduler behind viewer active, and sealing scheduler preserves viewer continuity', async () => {
+    const Fastify = (await import('fastify')).default;
+    const { sessionChainRoutes } = await import('../dist/routes/session-chain.js');
+    const threadId = `t-legacy-scheduler-${Date.now()}`;
+
+    const viewerSession = await store.create({
+      cliSessionId: `cli-viewer-${Date.now()}`,
+      threadId,
+      catId: 'opus',
+      userId: 'user-1',
+    });
+    const schedulerSession = await store.create({
+      cliSessionId: `cli-scheduler-${Date.now()}`,
+      threadId,
+      catId: 'opus',
+      userId: 'scheduler',
+    });
+    const foreignSession = await store.create({
+      cliSessionId: `cli-foreign-${Date.now()}`,
+      threadId,
+      catId: 'opus',
+      userId: 'other-user',
+    });
+
+    const app = Fastify({ logger: false });
+    const threadStore = {
+      get: async (id) => (id === threadId ? { id, createdBy: 'user-1' } : null),
+      list: async () => [],
+    };
+    const realSealer = {
+      requestSeal: async ({ sessionId, reason }) => {
+        const transitioned = await store.transitionToSealing(sessionId, reason);
+        return transitioned ? { accepted: true, status: 'sealing', sessionId } : { accepted: false, status: 'sealed' };
+      },
+      finalize: async ({ sessionId }) => {
+        await store.update(sessionId, { status: 'sealed', sealedAt: Date.now() });
+        return { sealed: true, clean: true };
+      },
+      reconcileStuck: async () => 0,
+      reconcileAllStuck: async () => 0,
+    };
+    await app.register(sessionChainRoutes, {
+      sessionChainStore: store,
+      threadStore,
+      sessionSealer: realSealer,
+      resolveSessionSealLiveness: async () => ({ catIds: [], complete: true }),
+    });
+    await app.ready();
+
+    try {
+      // Original owner audit route retains the full thread chain including foreign records.
+      const auditRes = await app.inject({
+        method: 'GET',
+        url: `/api/threads/${threadId}/sessions`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(auditRes.statusCode, 200);
+      const auditById = new Map(JSON.parse(auditRes.payload).sessions.map((s) => [s.id, s]));
+      assert.equal(auditById.has(foreignSession.id), true, 'owner audit list must retain complete chain');
+
+      // Dedicated panel route isolates foreign users server-side, marks canonical active, and declares allowedActions.
+      const listRes = await app.inject({
+        method: 'GET',
+        url: `/api/threads/${threadId}/sessions?view=panel`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(listRes.statusCode, 200);
+      const byId = new Map(JSON.parse(listRes.payload).sessions.map((s) => [s.id, s]));
+      assert.equal(byId.has(foreignSession.id), false, 'panel view must never expose foreign human user sessions');
+      assert.equal(byId.get(viewerSession.id)?.isCanonicalActive, true);
+      assert.equal(byId.get(viewerSession.id)?.ownerScope, 'viewer');
+      assert.deepEqual(byId.get(viewerSession.id)?.allowedActions, {
+        seal: true,
+        compact: true,
+        restore: false,
+        bind: true,
+      });
+      assert.equal(byId.get(schedulerSession.id)?.isCanonicalActive, false);
+      assert.equal(byId.get(schedulerSession.id)?.ownerScope, 'legacy_system');
+      assert.deepEqual(byId.get(schedulerSession.id)?.allowedActions, {
+        seal: true,
+        compact: false,
+        restore: false,
+        bind: false,
+      });
+
+      const sealRes = await app.inject({
+        method: 'POST',
+        url: `/api/sessions/${schedulerSession.id}/seal`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(sealRes.statusCode, 200);
+      assert.equal(JSON.parse(sealRes.payload).session.status, 'sealed');
+
+      // Sealing the legacy scheduler session must leave viewer's active owner pointer intact.
+      const viewerOwnerKey = `session-active:opus:${threadId}:owner:user-1`;
+      assert.equal(await redis.get(viewerOwnerKey), viewerSession.id);
+      const nextActive = await store.getOrCreateActive({
+        threadId,
+        catId: 'opus',
+        userId: 'user-1',
+      });
+      assert.equal(nextActive.id, viewerSession.id);
+
+      // After archiving, panel view declares restore: false on the sealed legacy scheduler record.
+      const afterSealRes = await app.inject({
+        method: 'GET',
+        url: `/api/threads/${threadId}/sessions?view=panel`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(afterSealRes.statusCode, 200);
+      const afterById = new Map(JSON.parse(afterSealRes.payload).sessions.map((s) => [s.id, s]));
+      assert.deepEqual(afterById.get(schedulerSession.id)?.allowedActions, {
+        seal: false,
+        compact: false,
+        restore: false,
+        bind: false,
+      });
+
+      // Restoring the sealed legacy scheduler session must also be rejected server-side.
+      const unsealRes = await app.inject({
+        method: 'POST',
+        url: `/api/sessions/${schedulerSession.id}/unseal`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(unsealRes.statusCode, 409);
+      assert.equal(JSON.parse(unsealRes.payload).code, 'SESSION_OWNER_MISMATCH');
+
+      // Round-trip: viewer + legacy scheduler pair -> seal viewer -> scheduler stays non-canonical -> restore viewer with null succeeds.
+      const pairThreadId = `t-viewer-restore-past-scheduler-${Date.now()}`;
+      const pairViewer = await store.create({
+        cliSessionId: `cli-pair-viewer-${Date.now()}`,
+        threadId: pairThreadId,
+        catId: 'opus',
+        userId: 'user-1',
+      });
+      const pairScheduler = await store.create({
+        cliSessionId: `cli-pair-scheduler-${Date.now()}`,
+        threadId: pairThreadId,
+        catId: 'opus',
+        userId: 'scheduler',
+      });
+      const pairApp = Fastify({ logger: false });
+      await pairApp.register(sessionChainRoutes, {
+        sessionChainStore: store,
+        threadStore: {
+          get: async (id) => (id === pairThreadId ? { id, createdBy: 'user-1' } : null),
+          list: async () => [],
+        },
+        sessionSealer: realSealer,
+        resolveSessionSealLiveness: async () => ({ catIds: [], complete: true }),
+      });
+      await pairApp.ready();
+      try {
+        const sealPairViewer = await pairApp.inject({
+          method: 'POST',
+          url: `/api/sessions/${pairViewer.id}/seal`,
+          headers: { 'x-cat-cafe-user': 'user-1' },
+        });
+        assert.equal(sealPairViewer.statusCode, 200);
+
+        const afterPairSeal = await pairApp.inject({
+          method: 'GET',
+          url: `/api/threads/${pairThreadId}/sessions?view=panel`,
+          headers: { 'x-cat-cafe-user': 'user-1' },
+        });
+        assert.equal(afterPairSeal.statusCode, 200);
+        const pairById = new Map(JSON.parse(afterPairSeal.payload).sessions.map((s) => [s.id, s]));
+        assert.equal(pairById.get(pairScheduler.id)?.isCanonicalActive, false);
+        assert.equal(pairById.get(pairViewer.id)?.allowedActions?.restore, true);
+
+        const restorePairViewer = await pairApp.inject({
+          method: 'POST',
+          url: `/api/sessions/${pairViewer.id}/unseal`,
+          headers: { 'x-cat-cafe-user': 'user-1' },
+          payload: { expectedActiveSessionId: null },
+        });
+        assert.equal(restorePairViewer.statusCode, 200);
+        assert.equal(JSON.parse(restorePairViewer.payload).mode, 'restored');
+        const restoredOwnerKey = `session-active:opus:${pairThreadId}:owner:user-1`;
+        assert.equal(await redis.get(restoredOwnerKey), pairViewer.id);
+      } finally {
+        await pairApp.close();
+      }
+    } finally {
+      await app.close();
+    }
+  });
 });

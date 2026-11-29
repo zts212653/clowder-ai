@@ -47,6 +47,8 @@ interface MessageViewportBoundaryProps {
   backgroundMountDelayMs?: number;
   /** Readonly message-owner signal; independent of whether the body is mounted. */
   navigationError?: boolean;
+  /** Other messages this row draws (memory receipts folded into it): a jump to one of them mounts this row. */
+  aliasMessageIds?: readonly string[];
 }
 
 export function MessageViewportBoundary({
@@ -55,6 +57,7 @@ export function MessageViewportBoundary({
   eager = false,
   backgroundMountDelayMs,
   navigationError,
+  aliasMessageIds,
 }: MessageViewportBoundaryProps) {
   const boundaryRef = useRef<HTMLDivElement>(null);
   const shellPresentation = useShellPresentation();
@@ -123,6 +126,9 @@ export function MessageViewportBoundary({
           : `${CLASSIC_CONTENT_VISIBILITY_CLASS} ${STABLE_MESSAGE_FLOW_CLASS}`
       }
       {...(!mounted && messageId ? { 'data-deferred-message-id': messageId } : {})}
+      {...(!mounted && messageId && aliasMessageIds?.length
+        ? { 'data-deferred-message-aliases': aliasMessageIds.join(' ') }
+        : {})}
       style={mounted ? OFFSCREEN_MESSAGE_STYLE : { ...OFFSCREEN_MESSAGE_STYLE, minHeight: '240px' }}
     >
       {mounted ? children : null}

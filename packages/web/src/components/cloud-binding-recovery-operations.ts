@@ -13,6 +13,7 @@ export type RecoveryLoadState =
       kind: 'ready';
       candidates: AuthorizedConversationCandidate[];
       boundConversationId: string | null;
+      provider?: string;
       hydratedAttemptId?: string;
       retryStateError?: string;
       retryState?: 'ready' | 'pending' | 'unavailable';
@@ -34,6 +35,7 @@ export interface RecoveryIdentity {
 
 interface CloudBindingsResponse {
   bindings?: Record<string, unknown>;
+  providers?: Record<string, string>;
   error?: string;
   code?: string;
 }
@@ -72,9 +74,11 @@ export async function readRecoveryState(
   const { candidates } = authorized;
   const rawBinding = bindingBody.bindings?.[identity.targetCatId];
   const binding = rawBinding === undefined ? null : parseChatGptConversationUrl(rawBinding);
+  const provider = bindingBody.providers?.[identity.targetCatId];
   return {
     kind: 'ready',
     candidates,
+    ...(provider ? { provider } : {}),
     boundConversationId:
       binding && candidates.some((candidate) => candidate.conversationId === binding.conversationId)
         ? binding.conversationId

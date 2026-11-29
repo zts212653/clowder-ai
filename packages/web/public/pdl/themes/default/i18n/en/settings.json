@@ -1,0 +1,67 @@
+{
+  "accounts": {
+    "googleCloud": "Google Cloud (Vertex AI · {0})",
+    "form": {
+      "codexLoginHelp": "Creating the account runs official codex login and opens the browser. Complete authorization yourself; if the browser did not open, use Open login terminal on the account row."
+    },
+    "awaitBrowser": "Waiting for browser authorization. If it did not open, choose Open login terminal.",
+    "preparingLogin": "Preparing official login",
+    "reviewLogin": "Confirm the identity from this login",
+    "openLoginTerminal": "Open login terminal",
+    "quotaIdentityChanged": "The login identity changed. Accounts were reloaded; check quota again.",
+    "agy": {
+      "switchError": {
+        "not_logged_in": "{0} has no AGY login in the member profile. Check the login in Add account → AGY · Google OAuth first.",
+        "login_unreadable": "The AGY login for {0} could not be read. Check the login in the member profile.",
+        "keychain_unavailable": "The local keychain for {0} could not be read. Check the login in the member profile.",
+        "identity_conflict": "The member profiles for {0} use different Google accounts. Sign in with the same account first.",
+        "profile_missing": "{0} has no member profile yet, so the built-in account cannot be checked.",
+        "unsupported_platform": "This platform cannot verify the built-in Google account for {0}."
+      },
+      "title": "AGY · Google OAuth",
+      "ready": "Login file ready",
+      "notReady": "Login file not ready",
+      "unreadable": "Login file unreadable",
+      "command": "Official login command",
+      "noCommand": "Install the official agy CLI first",
+      "refresh": "Refresh login status",
+      "unavailable": "Requires AGY Native and a ready login file"
+    },
+    "quotaFailure": {
+      "owner_unknown": "Sign-in unverified",
+      "stale": "Last reading"
+    },
+    "quotaItem": "{0} {1}% left",
+    "quotaWindow": {
+      "five_hour": "5 hours",
+      "seven_day": "Week (all models)",
+      "fable": "Week (Fable)"
+    },
+    "quotaResets": "Resets {0}", "quotaRefreshAll": "Refresh all usage"
+  },
+  "memberForm": {
+    "runtime": {
+      "source": {
+        "model_inferred": "Inferred from model"
+      },
+      "referenceCatalog": "Using the static reference model list (unverified); availability remains unverified at invocation, and you can also specify a model manually."
+    }
+  },
+  "pluginFrameClose": {
+    "title": "Close plugin panel",
+    "saving": "Saving draft…",
+    "failed": "Draft was not saved",
+    "stillClose": "Close anyway",
+    "discardTitle": "Discard unsaved changes?",
+    "discardText": "The plugin has not finished saving. The latest unsaved changes in this window may be lost when it closes.",
+    "discard": "Discard and close",
+    "wait": "Keep waiting"
+  },
+  "settingsUi": {
+    "account": {
+      "normal": {
+        "cliManaged": "CLI-managed sign-in"
+      }
+    }
+  }
+}

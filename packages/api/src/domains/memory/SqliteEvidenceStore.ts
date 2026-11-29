@@ -5,6 +5,11 @@ import { basename, isAbsolute, relative, resolve } from 'node:path';
 import type { EntityConflictContext, EntityConflictResolutionRequest } from '@cat-cafe/shared';
 import { type ReadRef, readRefFromDrillDown } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
+import { assertNamedAlphaDatabase } from '../../utils/named-alpha-path-policy.js';
+import {
+  sanitizeWatcherPrimerEvidenceSummary,
+  sanitizeWatcherPrimerPassageText,
+} from '../approval-hub/watcher-profile-card-redaction.js';
 import { computeConsumptionPrior } from './consumption-prior.js';
 import { type EntityMentionPassageHit, EntityRegistryStore, normalizeEntityAlias } from './EntityRegistry.js';
 import { EvidenceWriteQueue } from './evidence-write-queue.js';
@@ -36,6 +41,7 @@ import type { EmbeddingSnapshot, MemoryProcessJob } from './memory-process-proto
 import { searchMessagePassages } from './message-passage-search.js';
 import type { MessagePassageSearchExecution, MessagePassageSearchOptions } from './message-passage-search-types.js';
 import { readMessagePassageState } from './message-passage-state.js';
+import { MessageQueryEncodingReplay } from './message-query-encoding-replay.js';
 import { normalizeMessageSearchDates } from './message-search-dates.js';
 import { readWithMessageVectorBudget } from './message-vector-budget.js';
 import { applyMMR } from './mmr.js';
@@ -52,6 +58,7 @@ import { vectorIdentityMatches } from './vector-generation-identity.js';
 import {
   generationInvalidationCurrent,
   generationInvalidationState,
+  prepareQueuedSourceRefresh,
   quarantineRecoveredSince,
 } from './vector-generation-invalidation.js';
 import {
@@ -62,6 +69,7 @@ import {
 import { createVectorInvalidator } from './vector-invalidation.js';
 import {
   describeVectorSearchFailure,
+  PostKnnSnapshotExpiredError,
   publishVectorReadRepeat,
   publishVectorSearchDegrade,
   type VectorReadRepeatOutcome,
@@ -117,6 +125,7 @@ const readPoolSettled = () => new Promise<void>((resolve) => setImmediate(resolv
 
 interface SearchProjectionLease {
   embedding: SearchEmbeddingCapability;
+  prepareQueuedRefresh(): (() => boolean) | undefined;
   /** The snapshot still describes the bound projection. Unlike the capability's own checks, asking leaves no trace. */
   current(): boolean;
   /**
@@ -305,7 +314,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     if (!deps) return undefined;
     const projection = this.vectorProjection;
     const tables = deps.vectorStore.tables ?? vectorGenerationTables();
-    const captured = generationInvalidationState(this.getDb(), tables);
+    let captured = generationInvalidationState(this.getDb(), tables);
     // A queued no-op preparation keeps this publication alive. The provider can still
     // change while it waits: local searches need the same identity check as read workers.
     const model = deps.embedding.getModelInfo();
@@ -326,6 +335,16 @@ export class SqliteEvidenceStore implements IEvidenceStore {
         return ok;
       }),
       current,
+      prepareQueuedRefresh: () =>
+        prepareQueuedSourceRefresh(
+          this.getDb(),
+          tables,
+          captured,
+          () => bound() && deps.embedding.isReady() && vectorIdentityMatches(this.getDb(), model),
+          (next) => {
+            captured = next;
+          },
+        ),
       rejectedByFence: () => rejected,
       sourceMoved: () => {
         try {
@@ -378,6 +397,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
   }
 
   private async initializeDatabase(signal: AbortSignal): Promise<void> {
+    assertNamedAlphaDatabase(this.dbPath);
     const isolated = this.usesIsolatedProcesses();
     if (isolated) await runMemorySchemaInitialization(this.dbPath, signal);
     signal.throwIfAborted();
@@ -549,7 +569,9 @@ export class SqliteEvidenceStore implements IEvidenceStore {
   /**
    * The parent owns projection lifetime through final worker publication, not just RPC.
    *
-   * One snapshot fences the whole read: any source write before publication retires it, because a
+   * One snapshot fences the worker read from dispatch through publication. A message job that
+   * waited in the parent queue may advance past healthy writes before any candidate is read.
+   * A source write after dispatch retires the snapshot, because a
    * worker result may pair old geometry with newly hydrated bodies, or hold a hit that was just
    * withdrawn. That fence is unchanged. What changed is what follows a retirement caused by a
    * source write alone: the search is read once more under a new snapshot. The repeat may take
@@ -600,17 +622,27 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     const publicationRecord = () =>
       describeVectorSearchFailure('projection_publication', new Error('Vector projection is not ready'));
 
-    const first = await this.attemptProjectionRead<T>(job, options, executionOf, onVectorStart);
+    const encoding = job.kind === 'message-search' && mode !== 'lexical' ? new MessageQueryEncodingReplay() : undefined;
+    const first = await this.attemptProjectionRead<T>(
+      job,
+      options,
+      executionOf,
+      onVectorStart,
+      encoding && ((capability, model) => encoding.capture(capability, model)),
+    );
     if ('error' in first) {
       report(first);
       throw first.error;
     }
     // Lost to a source write means the fence took the vectors away, and nothing but a write moved
-    // it. The fence took them when it refused a call during the read, or refuses the result now.
+    // it. Either process may have rejected the snapshot: the worker can discover the epoch change
+    // after a successful KNN, without making another RPC to the parent's embedding capability.
+    const workerRejectedAfterKnn =
+      job.kind === 'message-search' && first.degrades.some((d) => d.postKnnSnapshotExpired);
     const lostToSourceWrite =
       mode !== 'lexical' &&
       Boolean(first.lease?.retiredBySourceWrite()) &&
-      (retiredAtPublication(first) || (first.fellBack && first.lease!.rejectedByFence()));
+      (retiredAtPublication(first) || (first.fellBack && (first.lease!.rejectedByFence() || workerRejectedAfterKnn)));
     if (!lostToSourceWrite) {
       report(first);
       throwIfSearchCancelled(options);
@@ -630,7 +662,13 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     report(first, { operationId, attempt: 1 });
     if (!first.fellBack) this.onVectorSearchDegrade({ ...publicationRecord(), operationId, attempt: 1 });
     const finish = (outcome: VectorReadRepeatOutcome, repeatMs: number | null = null) =>
-      reportRepeat({ operationId, outcome, firstAttemptMs: first.elapsedMs, repeatMs });
+      reportRepeat({
+        operationId,
+        outcome,
+        firstAttemptMs: first.elapsedMs,
+        repeatMs,
+        ...(encoding?.reused && { queryEncodingReused: true }),
+      });
     const finishWithLexicalRead = async (outcome: VectorReadRepeatOutcome, repeatMs: number | null = null) => {
       try {
         const value = await lexicalRead();
@@ -668,6 +706,9 @@ export class SqliteEvidenceStore implements IEvidenceStore {
       { ...options, deadlineAt: softDeadline },
       executionOf,
       onVectorStart,
+      encoding && workerRejectedAfterKnn && first.lease
+        ? (capability, model) => encoding.forRepeat(capability, model, first.lease!.retiredBySourceWrite)
+        : undefined,
     );
     report(second, { operationId, attempt: 2 });
     const stoppedByCaller = options.signal?.aborted || (options.deadlineAt != null && Date.now() >= options.deadlineAt);
@@ -693,6 +734,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     options: ProjectionReadOptions,
     executionOf: (value: T) => { meta: SearchExecutionMeta },
     onVectorStart?: () => void,
+    embeddingForRead?: (capability: SearchEmbeddingCapability, model: EmbeddingSnapshot['model']) => IEmbeddingService,
   ): Promise<ProjectionReadAttempt<T>> {
     const snapshot = this.processEmbeddingSnapshot();
     const lease = snapshot ? this.searchProjection() : undefined;
@@ -701,7 +743,19 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     try {
       const value = await runMemoryRead<T>(
         { ...job, embedding: snapshot },
-        { ...options, embedding: lease?.embedding, onVectorStart, onVectorDegrade: (record) => degrades.push(record) },
+        {
+          ...options,
+          embedding:
+            lease && snapshot && embeddingForRead
+              ? embeddingForRead(lease.embedding, snapshot.model)
+              : lease?.embedding,
+          onVectorStart,
+          onVectorDegrade: (record) => degrades.push(record),
+          prepareQueuedRefresh:
+            job.kind === 'message-search' && job.options.mode !== 'lexical' && snapshot?.ready
+              ? lease?.prepareQueuedRefresh
+              : undefined,
+        },
       );
       return {
         value,
@@ -1547,7 +1601,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     const nnResults = deps.passageVectorStore!.search(queryVec[0], limit);
     audit?.nativeFinished(nnResults.length);
     await coverageSearchCheckpoint(options);
-    embedding.assertCurrent();
+    if (!embedding.isCurrent()) throw new PostKnnSnapshotExpiredError();
     return this.hydratePassageVectorHits(nnResults, options, audit);
   }
 
@@ -1757,7 +1811,10 @@ export class SqliteEvidenceStore implements IEvidenceStore {
             if (excludeSessionAndThread && (parentDoc.kind === 'session' || parentDoc.kind === 'thread')) continue;
           }
           item = rowToItem(parentDoc);
-          item.summary = `[passage match] ${pList[0].speaker ? `${pList[0].speaker}: ` : ''}${pList[0].content.slice(0, 200)}`;
+          const leadPassageContent = anchor.startsWith('thread-')
+            ? sanitizeWatcherPrimerPassageText(pList[0].content, pList[0].speaker)
+            : pList[0].content;
+          item.summary = `[passage match] ${pList[0].speaker ? `${pList[0].speaker}: ` : ''}${leadPassageContent.slice(0, 200)}`;
           results.push(item);
         }
       }
@@ -1808,10 +1865,11 @@ export class SqliteEvidenceStore implements IEvidenceStore {
   private toEvidencePassage(passage: PassageResult): NonNullable<EvidenceItem['passages']>[number] {
     const threadId = passage.docAnchor.startsWith('thread-') ? passage.docAnchor.slice('thread-'.length) : undefined;
     const messageId = passage.passageId.startsWith('msg-') ? passage.passageId.slice('msg-'.length) : undefined;
+    const content = threadId ? sanitizeWatcherPrimerPassageText(passage.content, passage.speaker) : passage.content;
     return {
       docAnchor: passage.docAnchor,
       passageId: passage.passageId,
-      content: passage.content,
+      content,
       speaker: passage.speaker,
       createdAt: passage.createdAt,
       threadId,
@@ -1821,10 +1879,11 @@ export class SqliteEvidenceStore implements IEvidenceStore {
             context: passage.context.map((c) => {
               const ctxThreadId = c.docAnchor.startsWith('thread-') ? c.docAnchor.slice('thread-'.length) : undefined;
               const ctxMessageId = c.passageId.startsWith('msg-') ? c.passageId.slice('msg-'.length) : undefined;
+              const ctxContent = ctxThreadId ? sanitizeWatcherPrimerPassageText(c.content, c.speaker) : c.content;
               return {
                 docAnchor: c.docAnchor,
                 passageId: c.passageId,
-                content: c.content,
+                content: ctxContent,
                 speaker: c.speaker,
                 createdAt: c.createdAt,
                 threadId: ctxThreadId,
@@ -2421,7 +2480,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
    */
   queryAlwaysOn(): Array<{ anchor: string; title: string; summary: string }> {
     this.ensureOpen();
-    return (
+    const rows =
       (this.db
         ?.prepare(
           `SELECT anchor, title, summary
@@ -2430,7 +2489,9 @@ export class SqliteEvidenceStore implements IEvidenceStore {
            AND authority = 'constitutional'
            AND status = 'active'`,
         )
-        .all() as Array<{ anchor: string; title: string; summary: string }>) ?? []
+        .all() as Array<{ anchor: string; title: string; summary: string }>) ?? [];
+    return rows.map((row) =>
+      row.anchor.startsWith('thread-') ? { ...row, summary: sanitizeWatcherPrimerEvidenceSummary(row.summary) } : row,
     );
   }
 
@@ -2759,7 +2820,9 @@ function rowToItem(row: RowShape): EvidenceItem {
     title: row.title,
     updatedAt: row.updated_at,
   };
-  if (row.summary != null) item.summary = row.summary;
+  if (row.summary != null) {
+    item.summary = row.kind === 'thread' ? sanitizeWatcherPrimerEvidenceSummary(row.summary) : row.summary;
+  }
   if (row.keywords != null) item.keywords = JSON.parse(row.keywords);
   if (row.source_path != null) item.sourcePath = row.source_path;
   if (row.source_hash != null) item.sourceHash = row.source_hash;

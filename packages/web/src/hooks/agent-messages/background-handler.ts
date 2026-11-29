@@ -19,6 +19,7 @@ import {
   streamTextWrite,
   touchStreamActivity,
 } from './named-target';
+import { resumedStream } from './stream-liveness';
 import { applySemanticEvent, consumeSystemInfo } from './system-info';
 import type { SystemInfoPort } from './system-info-port';
 import {
@@ -44,7 +45,7 @@ const BACKGROUND_STATUS_MAP: Record<string, CatStatusType> = {
 
 type Options = HandleBackgroundMessageOptions;
 
-function catName(options: Options, catId: string): string {
+function catName(options: Pick<Options, 'resolveCatName'>, catId: string): string {
   return options.resolveCatName?.(catId) ?? catId;
 }
 
@@ -122,7 +123,7 @@ export function handleBackgroundAgentMessage(msg: BackgroundAgentMessage, option
 }
 
 function handleText(msg: BackgroundAgentMessage, options: Options): void {
-  if (!msg.content) return;
+  if (!msg.content && !msg.extra?.providerSummary) return;
   const { store } = options;
   if (msg.origin === 'callback') {
     // A post_message is its own persisted message beside the response; a replay adds nothing.
@@ -134,6 +135,7 @@ function handleText(msg: BackgroundAgentMessage, options: Options): void {
     }
     if (msg.isFinal) store.updateThreadCatStatus(msg.threadId, msg.catId, 'done');
   } else {
+    recordActivity(msg, options);
     markThreadInvocationActive(msg, options);
     const target = namedTarget(msg, msg.threadId);
     if (target) {
@@ -235,6 +237,7 @@ function handleStatus(msg: BackgroundAgentMessage, options: Options): void {
 }
 
 function handleTool(msg: BackgroundAgentMessage, options: Options): void {
+  recordActivity(msg, options);
   markThreadInvocationActive(msg, options);
   const kind = msg.type === 'tool_use' ? 'use' : 'result';
   const id = msg.toolEventId ?? `bg-tool-${kind}-${msg.timestamp}-${options.nextBgSeq()}`;
@@ -255,6 +258,7 @@ function handleTool(msg: BackgroundAgentMessage, options: Options): void {
           toolUseId: msg.toolUseId,
           catId: msg.catId,
           content: msg.content,
+          toolResultStatus: msg.toolResultStatus,
           toolInput: msg.toolInput,
           timestamp: msg.timestamp,
         });
@@ -266,6 +270,11 @@ function handleTool(msg: BackgroundAgentMessage, options: Options): void {
     dropUnnamedBodyWrite(msg.type, msg, msg.threadId);
   }
   options.store.updateThreadCatStatus(msg.threadId, msg.catId, 'streaming');
+}
+
+function recordActivity(msg: BackgroundAgentMessage, { store }: Options): void {
+  const patch = resumedStream(msg, store.getThreadState(msg.threadId).catInvocations?.[msg.catId]);
+  if (patch) store.setThreadCatInvocation(msg.threadId, msg.catId, patch);
 }
 
 function handleSystemInfo(msg: BackgroundAgentMessage, options: Options): void {

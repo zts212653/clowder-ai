@@ -31,6 +31,21 @@ export type ActiveExecutionCancelability =
   | { readonly state: 'cancelable'; readonly target: ActiveExecutionCancelTarget }
   | { readonly state: 'not_cancelable'; readonly reason: ActiveExecutionNonCancelableReason };
 
+export interface NativeExecutionStepObservation {
+  readonly stepIndex: number;
+  readonly stepType: string;
+  readonly toolName: string | null;
+  readonly state: string;
+  readonly firstObservedAt: number;
+}
+
+export interface NativeExecutionSilence {
+  readonly level: 'alive_but_silent' | 'suspected_stall';
+  readonly since: number;
+  readonly observedAt: number;
+  readonly lastNativeStep: NativeExecutionStepObservation;
+}
+
 export interface ActiveExecutionProjection {
   readonly executionId: string;
   /** Canonical per-cat child for trajectory navigation; never substitute the parent/control identity. */
@@ -49,6 +64,8 @@ export interface ActiveExecutionProjection {
   readonly cancelability: ActiveExecutionCancelability;
   /** Exact live input affordances projected by the server; absence fails closed. */
   readonly inputCapabilities?: LifecycleInputCapabilities;
+  /** Process-owned observation for this exact active turn, also available on refresh. */
+  readonly nativeSilence?: NativeExecutionSilence;
 }
 
 /**

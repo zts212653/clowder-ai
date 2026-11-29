@@ -153,6 +153,7 @@ test('three automatic final-probe refusals leave no duplicate originals archives
 
 test('SIGTERM during real original copying is reconciled without another archive attempt', async () => {
   const f = fixture();
+  git(f.repo, 'config', 'remote.origin.url', 'https://github.com/fixture/repo.git');
   let child;
   try {
     const path = f.make('copy-interrupted');

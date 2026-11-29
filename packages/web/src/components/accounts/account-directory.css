@@ -258,11 +258,16 @@
   padding: 4px;
 }
 .account-menu > div {
-  position: absolute;
-  right: 0;
-  top: 100%;
-  z-index: 10;
+  /* Top-layer popover placed by useAnchoredMenu; inset/margin reset the UA popover centering. */
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  visibility: hidden;
   width: 220px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: inherit;
   padding: 12px;
   border: 1px solid var(--shell-hairline, var(--console-border-soft));
   border-radius: 8px;

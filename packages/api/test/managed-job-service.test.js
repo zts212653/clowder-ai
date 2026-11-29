@@ -13,8 +13,8 @@ import {
 } from '../dist/domains/managed-job/durable-managed-gate-job-store.js';
 import { ManagedJobService } from '../dist/domains/managed-job/ManagedJobService.js';
 import { applyMigrations } from '../dist/domains/memory/schema.js';
+import { buildManagedRunnerEnvironment } from '../dist/infrastructure/managed-runner/managed-runner-environment.js';
 import { ManagedRunner } from '../dist/infrastructure/managed-runner.js';
-import { buildManagedRunnerEnvironment } from '../dist/infrastructure/managed-runner-environment.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { isCancelableHoldBallTask } from '../dist/routes/hold-ball-cancel.js';
 import { tryAutoCancelPendingHolds } from '../dist/routes/messages.js';
@@ -318,9 +318,9 @@ for (const exitCode of [0, 7]) {
         JOB_TEST_INPUT: JSON.stringify({ job }),
         JOB_STORE_MODULE: module('domains/managed-job/durable-managed-gate-job-store'),
         JOB_PROCESS_MODULE: module('utils/cli-process-ownership'),
-        JOB_WORKER_MODULE: module('infrastructure/managed-runner-command-worker'),
-        JOB_CHILD_MODULE: module('infrastructure/managed-runner-durable-child'),
-        JOB_LOG_MODULE: module('infrastructure/managed-runner-durable-log'),
+        JOB_WORKER_MODULE: module('infrastructure/managed-runner/managed-runner-command-worker'),
+        JOB_CHILD_MODULE: module('infrastructure/managed-runner/managed-runner-durable-child'),
+        JOB_LOG_MODULE: module('infrastructure/managed-runner/managed-runner-durable-log'),
       },
       stdio: ['ignore', 'ignore', 'pipe'],
     });

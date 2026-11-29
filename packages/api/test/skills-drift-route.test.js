@@ -205,9 +205,10 @@ describe('Skills Drift Route (F228)', () => {
   it('POST /api/skills/drift-resolve accepts local owner sync requests', async () => {
     const prevOwner = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = OWNER_ID;
+    const mainRoot = await realpath(await mkdtemp(join(tmpdir(), 'skills-drift-route-local-origin-main-')));
     const projectDir = await mkdtemp(join(tmpdir(), 'skills-drift-route-local-origin-'));
 
-    const app = await buildSkillsDriftApp();
+    const app = await buildSkillsDriftApp({ mainProjectRoot: mainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -221,6 +222,7 @@ describe('Skills Drift Route (F228)', () => {
       if (prevOwner === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
       else process.env.DEFAULT_OWNER_USER_ID = prevOwner;
       await app.close();
+      await rm(mainRoot, { recursive: true, force: true });
       await rm(projectDir, { recursive: true, force: true });
     }
   });
@@ -228,9 +230,10 @@ describe('Skills Drift Route (F228)', () => {
   it('POST /api/skills/drift-resolve accepts local single-user sync requests when no owner is configured', async () => {
     const prevOwner = process.env.DEFAULT_OWNER_USER_ID;
     delete process.env.DEFAULT_OWNER_USER_ID;
+    const mainRoot = await realpath(await mkdtemp(join(tmpdir(), 'skills-drift-route-single-user-main-')));
     const projectDir = await mkdtemp(join(tmpdir(), 'skills-drift-route-single-user-'));
 
-    const app = await buildSkillsDriftApp();
+    const app = await buildSkillsDriftApp({ mainProjectRoot: mainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -248,6 +251,7 @@ describe('Skills Drift Route (F228)', () => {
       if (prevOwner === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
       else process.env.DEFAULT_OWNER_USER_ID = prevOwner;
       await app.close();
+      await rm(mainRoot, { recursive: true, force: true });
       await rm(projectDir, { recursive: true, force: true });
     }
   });
@@ -255,9 +259,10 @@ describe('Skills Drift Route (F228)', () => {
   it('POST /api/skills/drift-resolve rejects owner writes from non-local browser origins', async () => {
     const prevOwner = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = OWNER_ID;
+    const mainRoot = await realpath(await mkdtemp(join(tmpdir(), 'skills-drift-route-remote-origin-main-')));
     const projectDir = await mkdtemp(join(tmpdir(), 'skills-drift-route-remote-origin-'));
 
-    const app = await buildSkillsDriftApp();
+    const app = await buildSkillsDriftApp({ mainProjectRoot: mainRoot });
     try {
       const res = await app.inject({
         method: 'POST',
@@ -275,6 +280,7 @@ describe('Skills Drift Route (F228)', () => {
       if (prevOwner === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
       else process.env.DEFAULT_OWNER_USER_ID = prevOwner;
       await app.close();
+      await rm(mainRoot, { recursive: true, force: true });
       await rm(projectDir, { recursive: true, force: true });
     }
   });

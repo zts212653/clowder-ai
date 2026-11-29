@@ -1,4 +1,5 @@
 import type { ThreadProposal } from '@cat-cafe/shared';
+import { approvedTaskReviewers, autoStartsApprovedTask } from '@cat-cafe/shared/proposal-message';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { useShellCopy } from '@/components/shell/shell-copy';
 import { useThreadDisplayInfo } from '@/hooks/useThreadDisplayInfo';
@@ -15,7 +16,9 @@ export type ProposalDetails = Pick<
   | 'subjectTaskTitle'
   | 'subjectTaskId'
   | 'approvedDevelopmentScope'
->;
+  | 'taskStartOwnerRevision'
+> &
+  Partial<Pick<ThreadProposal, 'sourceThreadId'>>;
 
 /** The original proposal's human-readable fields, shared by pending cards and expanded receipts. */
 export function ProposalCardDetails({
@@ -29,6 +32,9 @@ export function ProposalCardDetails({
 }) {
   const t = useShellCopy(proposalCardCopy);
   const { currentThread } = useThreadDisplayInfo(proposal.parentThreadId);
+  const startsTask = autoStartsApprovedTask({ ...proposal, declaredWorkMode: workMode, reportingMode });
+  const reviewers = startsTask ? approvedTaskReviewers(proposal.preferredCats) : [];
+  const memberIds = startsTask ? [...proposal.preferredCats.slice(0, 1), ...reviewers] : proposal.preferredCats;
   const project =
     proposal.projectPath === 'default' ? t.unclassified : proposal.projectPath.split('/').filter(Boolean).at(-1);
   return (
@@ -55,9 +61,21 @@ export function ProposalCardDetails({
         <div>
           <dt className="inline text-[var(--shell-muted)]">{t.executor}: </dt>
           <dd className="inline-flex flex-wrap items-center gap-2">
-            {proposal.preferredCats.length
-              ? proposal.preferredCats.map((catId) => <ApprovalMember key={catId} catId={catId} />)
+            {memberIds.length
+              ? memberIds.map((catId, index) => (
+                  <span key={catId} className="inline-flex items-center gap-1">
+                    <ApprovalMember catId={catId} />
+                    {startsTask ? (
+                      <span className="text-[var(--shell-muted)]">
+                        {index === 0 ? t.implementer : t.eligibleReviewer}
+                      </span>
+                    ) : null}
+                  </span>
+                ))
               : t.unspecified}
+            {startsTask && reviewers.length === 0 ? (
+              <span className="text-[var(--shell-muted)]">{t.unspecifiedReviewer}</span>
+            ) : null}
           </dd>
         </div>
         <div>

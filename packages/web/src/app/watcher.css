@@ -3,6 +3,8 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   height: 24px;
   padding: 0 10px 0 4px;
@@ -12,6 +14,18 @@
   font-size: var(--console-font-xs);
   color: var(--shell-ink, #3d3d3a);
 }
+.w-chip-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+}
+.w-chip-label,
+.w-chip-suffix {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .w-dot {
   position: relative;
   display: inline-block;
@@ -20,14 +34,27 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #4d7fa3;
+  background: var(--semantic-info, #4d7fa3);
+}
+.w-dot.is-watching {
+  display: none;
+  background: var(--semantic-success, #3f8552);
+}
+.w-dot.is-paused {
+  background: var(--semantic-warning, #a8721c);
+}
+.w-dot.is-muted {
+  background: var(--shell-muted, #5f5d57);
+}
+.w-dot.is-reviewing {
+  margin-inline: 3px;
 }
 .w-dot.is-reviewing::after {
   content: "";
   position: absolute;
   inset: -4px;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px rgba(77, 127, 163, 0.28);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--semantic-info, #4d7fa3) 28%, transparent);
 }
 .w-line {
   border: 1px dashed var(--shell-hairline-strong, #d8d1c6);

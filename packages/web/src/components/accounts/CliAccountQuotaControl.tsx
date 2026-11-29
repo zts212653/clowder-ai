@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { AppTooltip } from '../AppTooltip';
-import { AccountRequestError, accountRequest } from '../codex-accounts/account-request';
+import { accountRequest } from '../codex-accounts/account-request';
 import { quotaQueryTime } from '../codex-accounts/QuotaQueryFeedback';
 import { quotaCopy } from '../codex-accounts/quota.shell-copy';
 import type { AgyAccountQuotaView, KimiAccountQuotaView, ProfileItem } from '../hub-accounts.types';
@@ -13,11 +13,36 @@ import {
 } from '../shell/quota-pin/quota-pin-model';
 import { useShellCopy } from '../shell/shell-copy';
 import { useShellLanguage } from '../shell/shell-language';
+import { classifyCliQuotaErrorCode, extractCliQuotaErrorCode } from './account-directory-view';
 import { claudeQuotaCopy } from './claude-quota.shell-copy';
 import '../codex-accounts/codex-quota.css';
 import './claude-quota.css';
 
 type CliQuotaView = AgyAccountQuotaView | KimiAccountQuotaView;
+
+type AgyAutoAttemptRecord =
+  | { readonly key: string; readonly status: 'pending'; readonly ticket?: symbol }
+  | { readonly key: string; readonly status: 'settled'; readonly quota: AgyAccountQuotaView }
+  | { readonly key: string; readonly status: 'failed'; readonly errorCode: string };
+
+// Persist dedup + safe error code per account across ordinary unmounts/remounts (search filter,
+// tab navigation) so failed reads keep their diagnostic reason without retry loops, while clearing
+// when sign-in becomes unready, credentials rotate, explicit modal refresh fires, or a verified reading arrives.
+const autoAttemptedAgyState = new Map<string, AgyAutoAttemptRecord>();
+const autoAttemptedAgyListeners = new Set<() => void>();
+
+function notifyAgyAutoStateChange(): void {
+  for (const listener of autoAttemptedAgyListeners) listener();
+}
+
+export function clearCliQuotaAutoState(accountId: string): void {
+  if (autoAttemptedAgyState.delete(accountId)) notifyAgyAutoStateChange();
+}
+
+export function resetCliQuotaAutoAttemptsForTest(): void {
+  autoAttemptedAgyState.clear();
+  autoAttemptedAgyListeners.clear();
+}
 
 const KNOWN_AGY_POOLS = ['agy-gemini', 'agy-claude-gpt'] as const;
 
@@ -64,13 +89,15 @@ function suppliedQuotaForKind(kind: 'agy' | 'kimi', account: ProfileItem): CliQu
   return kind === 'agy' ? account.agyQuota : account.kimiQuota;
 }
 
-function buildPropSignature(kind: 'agy' | 'kimi', account: ProfileItem): string {
+function buildPropSignature(kind: 'agy' | 'kimi', account: ProfileItem, autoProbeNonce = 0): string {
   const ready = kind === 'agy' ? agyAccountQuotaReady(account) : account.kimiLoginReady === true;
   const supplied = suppliedQuotaForKind(kind, account);
   const ownerPart = supplied
     ? `${supplied.owner.accountRef}:${supplied.owner.credentialVersion}:${supplied.observedAt}`
-    : 'none';
-  return `${kind}|${account.id}|${ready}|${ownerPart}`;
+    : kind === 'agy' && account.agyQuotaCredentialVersion
+      ? `ready:${account.agyQuotaCredentialVersion}`
+      : 'none';
+  return `${kind}|${account.id}|${ready}|${ownerPart}|${kind === 'agy' ? autoProbeNonce : 0}`;
 }
 
 function resolveEffectiveQuota(
@@ -111,13 +138,6 @@ function canApplyReturnedQuota(
     latestSupplied.owner.credentialVersion === returned.owner.credentialVersion &&
     returned.observedAt >= latestSupplied.observedAt
   );
-}
-
-function classifyQuotaError(error: unknown, ct: (typeof claudeQuotaCopy)['zh']): string {
-  if (error instanceof AccountRequestError && error.status === 409) return ct.changed;
-  const msg = error instanceof Error ? error.message : '';
-  if (msg === 'agy_quota_owner_unknown' || msg === 'kimi_quota_owner_unknown') return ct.ownerUnknown;
-  return ct.unavailable;
 }
 
 async function safeReloadAndNotify(reload: () => Promise<void>): Promise<void> {
@@ -186,17 +206,19 @@ export function CliAccountQuotaControl({
   kind,
   account,
   reload,
+  autoProbeNonce = 0,
 }: {
   kind: 'agy' | 'kimi';
   account: ProfileItem;
   reload: () => Promise<void>;
+  autoProbeNonce?: number;
 }) {
   const ct = useShellCopy(claudeQuotaCopy);
   const qt = useShellCopy(quotaCopy);
   const language = useShellLanguage();
   const locale = language === 'zh' ? 'zh-CN' : 'en-US';
 
-  const signature = buildPropSignature(kind, account);
+  const signature = buildPropSignature(kind, account, autoProbeNonce);
   const generationRef = useRef(0);
   const lastSignatureRef = useRef(signature);
   if (lastSignatureRef.current !== signature) {
@@ -219,11 +241,38 @@ export function CliAccountQuotaControl({
 
   const [localOverride, setLocalOverride] = useState<{ generation: number; quota: CliQuotaView } | null>(null);
   const [pendingGen, setPendingGen] = useState<number | null>(null);
-  const [errorState, setErrorState] = useState<{ generation: number; message: string } | null>(null);
+  const [errorState, setErrorState] = useState<{ generation: number; code: string } | null>(null);
+  const [, setAutoStateVersion] = useState(0);
   const [now, setNow] = useState(Date.now);
 
+  useEffect(() => {
+    if (kind !== 'agy') return;
+    const listener = () => setAutoStateVersion((v) => v + 1);
+    autoAttemptedAgyListeners.add(listener);
+    return () => {
+      autoAttemptedAgyListeners.delete(listener);
+    };
+  }, [kind]);
+
+  const autoKey =
+    kind === 'agy' ? `${account.id}:${account.agyQuotaCredentialVersion ?? account.agyLoginStatus ?? 'native'}` : '';
+  const rememberedAgy = kind === 'agy' ? autoAttemptedAgyState.get(account.id) : undefined;
   const supplied = suppliedQuotaForKind(kind, account);
-  const effectiveQuota = resolveEffectiveQuota(account.id, supplied, localOverride, currentGen);
+  const rememberedQuota =
+    kind === 'agy' &&
+    rememberedAgy?.key === autoKey &&
+    rememberedAgy.status === 'settled' &&
+    (!account.agyQuotaCredentialVersion ||
+      rememberedAgy.quota.owner.credentialVersion === account.agyQuotaCredentialVersion) &&
+    canApplyReturnedQuota(account.id, supplied, rememberedAgy.quota)
+      ? rememberedAgy.quota
+      : undefined;
+  const effectiveQuota = resolveEffectiveQuota(
+    account.id,
+    supplied,
+    localOverride ?? (rememberedQuota ? { generation: currentGen, quota: rememberedQuota } : null),
+    currentGen,
+  );
   const effectiveAccount: ProfileItem =
     kind === 'agy'
       ? { ...account, agyQuota: effectiveQuota as AgyAccountQuotaView | undefined }
@@ -260,36 +309,108 @@ export function CliAccountQuotaControl({
     requestedAccountId: string,
     requestedGen: number,
     result: { agyQuota?: AgyAccountQuotaView; kimiQuota?: KimiAccountQuotaView },
-  ) {
+  ): boolean {
     const returned = kind === 'agy' ? result.agyQuota : result.kimiQuota;
     const latestSupplied = suppliedQuotaForKind(kind, latestRef.current.account);
     if (canApplyReturnedQuota(requestedAccountId, latestSupplied, returned)) {
       setLocalOverride({ generation: requestedGen, quota: returned });
+      setNow(Date.now());
+      return true;
     }
     setNow(Date.now());
+    return false;
   }
 
   async function query() {
     if (inFlightRef.current?.generation === currentGen) return;
     const requestedGen = currentGen;
     const requestedAccountId = account.id;
+    const requestedAutoKey = autoKey;
     const ticket = Symbol();
     inFlightRef.current = { ticket, generation: requestedGen };
     setPendingGen(requestedGen);
     setErrorState(null);
+    if (kind === 'agy' && requestedAutoKey) {
+      autoAttemptedAgyState.set(requestedAccountId, { key: requestedAutoKey, status: 'pending', ticket });
+      notifyAgyAutoStateChange();
+    }
     try {
       const result = await accountRequest<{ agyQuota?: AgyAccountQuotaView; kimiQuota?: KimiAccountQuotaView }>(
         `/api/accounts/${encodeURIComponent(requestedAccountId)}/${kind}/quota`,
         {},
       );
-      if (!mountedRef.current || generationRef.current !== requestedGen) return;
-      applyQueryResult(requestedAccountId, requestedGen, result);
+      if (generationRef.current !== requestedGen) return;
+      if (!mountedRef.current) {
+        if (kind === 'agy') {
+          const currentEntry = autoAttemptedAgyState.get(requestedAccountId);
+          if (currentEntry?.key === requestedAutoKey) {
+            const returned = result.agyQuota;
+            if (
+              returned?.items?.length &&
+              returned.owner.accountRef === requestedAccountId &&
+              Boolean(returned.owner.credentialVersion)
+            ) {
+              // Preserve the validated reading for any remounted row until the refreshed directory
+              // delivers supplied quota, avoiding both unknown flash and duplicate POSTs.
+              autoAttemptedAgyState.set(requestedAccountId, {
+                key: requestedAutoKey,
+                status: 'settled',
+                quota: returned,
+              });
+            } else {
+              autoAttemptedAgyState.set(requestedAccountId, {
+                key: requestedAutoKey,
+                status: 'failed',
+                errorCode: 'agy_quota_empty_usage',
+              });
+            }
+            notifyAgyAutoStateChange();
+          }
+        }
+        await safeReloadAndNotify(latestRef.current.reload);
+        return;
+      }
+      const applied = applyQueryResult(requestedAccountId, requestedGen, result);
+      if (applied) {
+        if (kind === 'agy' && autoAttemptedAgyState.delete(requestedAccountId)) notifyAgyAutoStateChange();
+      } else if (kind === 'agy') {
+        autoAttemptedAgyState.set(requestedAccountId, {
+          key: requestedAutoKey,
+          status: 'failed',
+          errorCode: 'agy_quota_empty_usage',
+        });
+        notifyAgyAutoStateChange();
+        setErrorState({ generation: requestedGen, code: 'agy_quota_empty_usage' });
+      }
       await safeReloadAndNotify(latestRef.current.reload);
     } catch (e) {
-      if (!mountedRef.current || generationRef.current !== requestedGen) return;
-      setErrorState({ generation: requestedGen, message: classifyQuotaError(e, ct) });
+      if (generationRef.current !== requestedGen) return;
+      const errorCode = extractCliQuotaErrorCode(e);
+      if (kind === 'agy' && requestedAutoKey) {
+        const currentEntry = autoAttemptedAgyState.get(requestedAccountId);
+        if (!currentEntry || currentEntry.key === requestedAutoKey) {
+          autoAttemptedAgyState.set(requestedAccountId, {
+            key: requestedAutoKey,
+            status: 'failed',
+            errorCode,
+          });
+          notifyAgyAutoStateChange();
+        }
+      }
+      if (!mountedRef.current) {
+        await safeReloadAndNotify(latestRef.current.reload);
+        return;
+      }
+      setErrorState({ generation: requestedGen, code: errorCode });
       await safeReloadAndNotify(latestRef.current.reload);
     } finally {
+      if (kind === 'agy') {
+        const currentEntry = autoAttemptedAgyState.get(requestedAccountId);
+        if (currentEntry?.status === 'pending' && currentEntry.ticket === ticket) {
+          autoAttemptedAgyState.delete(requestedAccountId);
+          notifyAgyAutoStateChange();
+        }
+      }
       if (mountedRef.current && inFlightRef.current?.ticket === ticket) {
         inFlightRef.current = null;
         setPendingGen((prev) => (prev === requestedGen ? null : prev));
@@ -297,8 +418,31 @@ export function CliAccountQuotaControl({
     }
   }
 
-  const busy = pendingGen === currentGen;
-  const error = errorState?.generation === currentGen ? errorState.message : '';
+  const sharedPending = windows.length === 0 && rememberedAgy?.key === autoKey && rememberedAgy.status === 'pending';
+  const busy = pendingGen === currentGen || sharedPending;
+  const rememberedErrorCode =
+    windows.length === 0 && rememberedAgy && rememberedAgy.key === autoKey && rememberedAgy.status === 'failed'
+      ? rememberedAgy.errorCode
+      : '';
+  const errorCode = errorState?.generation === currentGen ? errorState.code : rememberedErrorCode;
+  const error = errorCode ? classifyCliQuotaErrorCode(errorCode, ct) : '';
+  const shouldAutoQueryAgy =
+    kind === 'agy' && agyAccountQuotaReady(account) && windows.length === 0 && !busy && !errorCode;
+
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  useEffect(() => {
+    if (!autoKey) return;
+    if (supplied && windows.length > 0) {
+      if (autoAttemptedAgyState.delete(account.id)) notifyAgyAutoStateChange();
+      return;
+    }
+    const existing = autoAttemptedAgyState.get(account.id);
+    if (!shouldAutoQueryAgy || (existing && existing.key === autoKey)) return;
+    autoAttemptedAgyState.set(account.id, { key: autoKey, status: 'pending' });
+    void queryRef.current();
+  }, [account.id, shouldAutoQueryAgy, autoKey, supplied, windows.length]);
+
   const tightestIds = computeTightestWindowIds(windows, kind);
   const observedAt = windows[0]?.observedAt;
   const anyStale = windows.some((w) => w.stale);
@@ -351,26 +495,36 @@ export function CliAccountQuotaControl({
               {ct.observed(formatDate(observedAt))}
             </small>
           )}
+          {error && (
+            <small role="alert" className="account-quota-error">
+              {error}
+            </small>
+          )}
         </>
       ) : (
         <div className="claude-quota">
           <div className="account-quota-windows">
-            <small>{ct.unknown}</small>
+            {busy ? (
+              <small role="status">{ct.readingAuto}</small>
+            ) : error ? (
+              <small role="alert" className="account-quota-error">
+                {error}
+              </small>
+            ) : (
+              <small>{ct.unknown}</small>
+            )}
           </div>
-          <button
-            type="button"
-            className="account-button account-quota-query"
-            disabled={busy}
-            onClick={() => void query()}
-          >
-            {busy ? qt.querying : qt.check}
-          </button>
+          {!busy && (
+            <button
+              type="button"
+              className="account-button account-quota-query"
+              disabled={busy}
+              onClick={() => void query()}
+            >
+              {error ? qt.retry : qt.check}
+            </button>
+          )}
         </div>
-      )}
-      {error && (
-        <small role="alert" className="account-quota-error">
-          {error}
-        </small>
       )}
     </div>
   );

@@ -60,7 +60,7 @@ export async function resolveClaudeMcpConfig(input: {
       provider: 'claude',
     }));
   const selected = policy?.mode === 'watcher_panel' ? watcherNativeMcpPlan(plan, policy.allowedToolNames ?? []) : plan;
-  const resolved = materializeProviderMcpConfig(selected, { callbackEnv });
+  const resolved = await materializeProviderMcpConfig(selected, { callbackEnv });
   // Claude inherits the CLI environment into stdio children. Empty inherited Host
   // identity only; each server's explicit environment (including managed binding)
   // wins, while CLI hooks retain their original environment and credential file.

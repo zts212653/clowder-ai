@@ -94,14 +94,20 @@ export function ThinkingContent({
       window.dispatchEvent(new Event('catcafe:chat-layout-changed'));
     }
   }, [expanded]);
-  const previewLength = 60;
-  const preview = content.length > previewLength ? `${content.slice(0, previewLength)}…` : content;
+  const normalized = content.replace(/\s+/g, ' ').trim();
+  const preview = normalized.length > 80 ? `${normalized.slice(0, 80)}…` : normalized;
 
   return (
-    <div className="mt-2 mb-1 overflow-hidden" style={{ backgroundColor: 'var(--cat-msg-inset)', borderRadius: 10 }}>
+    <div
+      data-testid="thinking-content"
+      className="mt-2 mb-1 overflow-hidden"
+      style={{ backgroundColor: 'var(--cat-msg-inset)', borderRadius: 10 }}
+    >
       <button
         type="button"
+        data-testid="thinking-content-toggle"
         data-reading-disclosure
+        aria-expanded={expanded}
         onClick={() => {
           userInteracted.current = true;
           setExpanded((v) => !v);
@@ -113,11 +119,11 @@ export function ThinkingContent({
           <ThinkingChevron expanded={expanded} color={breedColor} />
         </span>
         <BrainIcon />
-        <span className="font-medium" style={{ color: 'var(--cat-msg-inset-text)' }}>
+        <span className="flex-none font-medium" style={{ color: 'var(--cat-msg-inset-text)' }}>
           {label}
         </span>
         {!expanded && (
-          <span className="truncate max-w-[240px]" style={{ color: 'var(--cat-msg-inset-text)' }}>
+          <span className="min-w-0 flex-1 truncate text-left" style={{ color: 'var(--cat-msg-inset-text)' }}>
             {preview}
           </span>
         )}
@@ -126,6 +132,7 @@ export function ThinkingContent({
         <div style={{ backgroundColor: 'var(--cat-msg-inset)' }}>
           <div style={{ height: 1, backgroundColor: DIVIDER }} />
           <div
+            data-testid="thinking-content-body"
             style={{ padding: '8px 12px 10px 12px', color: 'var(--cat-msg-inset-text)' }}
             className="text-xs leading-relaxed cli-output-md"
           >

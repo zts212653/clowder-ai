@@ -29,7 +29,12 @@ const mounted = new Set(
   ),
 );
 const canonicalShortNames = CANONICAL_TOOL_REGISTRY.map((tool) => tool.name.replace(/^cat_cafe_/, ''));
-const namedTools = (text: string) => canonicalShortNames.filter((name) => new RegExp(`\\b${name}\\b`).test(text));
+// Underscored names are unmistakably tools. Single-word ones (remember, teleport, work) are also ordinary
+// prose ("entrusted work"), so they only count as named when written as code.
+const namedTools = (text: string) =>
+  canonicalShortNames.filter((name) =>
+    new RegExp(name.includes('_') ? `\\b${name}\\b` : `\`${name}\`|\\b${name}\\(`).test(text),
+  );
 
 const dutyText = (householdToolsEnabled: boolean) =>
   buildConversationDutyPromptLines({

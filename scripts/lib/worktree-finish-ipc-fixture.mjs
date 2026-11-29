@@ -9,6 +9,24 @@ import { fixture, git, SOURCE } from './worktree-finish-fixture.mjs';
 import { requireNativeIdentity, requireSocketScope } from './worktree-fsmonitor-identity.mjs';
 import { processRefs } from './worktree-reaper-probes.mjs';
 
+/** Wait with a bounded deadline for Darwin `ps -ww` to expose the full argv of a fixture-owned PID. */
+export async function waitForProcessCommand(pid, match, fields = 'ppid=,command=') {
+  const deadline = Date.now() + 5000;
+  let last = '';
+  for (;;) {
+    const result = spawnSync('ps', ['-ww', '-p', String(pid), '-o', fields], {
+      encoding: 'utf8',
+      timeout: 2000,
+    });
+    if (result.status === 0) {
+      last = result.stdout;
+      if (match(last)) return last;
+    }
+    assert.ok(Date.now() < deadline, `timed out waiting for ps(${pid}) [${fields}]: ${JSON.stringify(last)}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 /** A fresh real finish process; only its explicitly supplied environment differs. */
 export function finishInEnvironment(f, environment) {
   const module = fileURLToPath(new URL('../worktree-finish.mjs', import.meta.url));

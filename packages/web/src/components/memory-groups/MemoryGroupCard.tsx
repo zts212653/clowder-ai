@@ -2,6 +2,7 @@
 import type { RememberGroupRow, RichCardBlock } from '@cat-cafe/shared';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { PublishedMessageCoordinate } from '@/components/content-review/usePublishedContent';
+import { memoryRowWritten } from '@/lib/memory-receipt-fold';
 import { useShellCopy } from '../shell/shell-copy';
 import { MemoryGroupMatter } from './MemoryGroupMatter';
 import { MemoryGroupMatterWrite } from './MemoryGroupMatterWrite';
@@ -100,7 +101,7 @@ function MemoryGroupRow({
   threadId?: string;
 }) {
   const t = useShellCopy(memoryGroupCopy);
-  if (row.target === 'matter' && row.statusCode < 400 && !row.error && row.resultRef && row.matterWriteRef)
+  if (row.target === 'matter' && memoryRowWritten(row) && row.resultRef && row.matterWriteRef)
     return (
       <MemoryGroupMatterWrite
         key={`${row.resultRef}:${row.matterWriteRef.actorKey}:${row.matterWriteRef.requestId}`}
@@ -109,9 +110,9 @@ function MemoryGroupRow({
         threadId={threadId}
       />
     );
-  if (row.target === 'matter' && row.statusCode < 400 && !row.error && row.resultRef)
+  if (row.target === 'matter' && memoryRowWritten(row) && row.resultRef)
     return <MemoryGroupMatter key={row.resultRef} matterId={row.resultRef} threadId={threadId} />;
-  if (row.target === 'person_revision' && row.statusCode < 400 && !row.error && row.resultRef && row.personId)
+  if (row.target === 'person_revision' && memoryRowWritten(row) && row.resultRef && row.personId)
     return (
       <MemoryGroupPersonRevision
         key={`${row.personId}:${row.resultRef}`}
@@ -143,6 +144,7 @@ function MemoryGroupRow({
     joined: t.joined,
     deduped: t.joined,
     unavailable: t.unavailable,
+    not_available: t.unavailable,
     refused: t.refused,
     stale_ignored: t.refused,
   };
@@ -151,7 +153,8 @@ function MemoryGroupRow({
       ? t.refused
       : row.target === 'person_abstain' || row.status === 'abstained'
         ? t.abstained
-        : (statuses[row.status ?? ''] ?? t.completed);
+        : // An HTTP 200 is not a write: only the shared written outcomes count, as the folded line counts them.
+          (statuses[row.status ?? ''] ?? (memoryRowWritten(row) ? t.completed : t.notWritten));
   return (
     <div className="space-y-1 text-sm">
       <h4 className="text-xs text-cafe-muted">{t.kinds[row.target]}</h4>

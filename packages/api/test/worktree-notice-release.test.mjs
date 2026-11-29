@@ -12,6 +12,7 @@ import { WorktreeNoticeStartGuard } from '../src/infrastructure/worktrees/Worktr
 import { createPersistedQueueFixture } from './helpers/persisted-queue-fixture.ts';
 
 function subject(f) {
+  git(f.repo, 'config', 'remote.origin.url', 'https://github.com/fixture/repo.git');
   const path = f.make();
   const head = git(path, 'rev-parse', 'HEAD').trim();
   const sourceRef = 'pr:fixture/repo#42';
@@ -45,7 +46,7 @@ function subject(f) {
   const gh = join(bin, 'gh');
   writeFileSync(
     gh,
-    `#!/usr/bin/env node\nconst h=${JSON.stringify(head)};const a=process.argv.slice(2);if(a[0]==='repo')console.log('fixture/repo');else if(a.includes('--paginate'))console.log(h);else console.log(JSON.stringify({base:{repo:{full_name:'fixture/repo'}},state:'closed',merged:true,head:{sha:h},merge_commit_sha:h,commits:1,html_url:'https://github.com/fixture/repo/pull/42'}));`,
+    `#!/usr/bin/env node\nconst h=${JSON.stringify(head)};const a=process.argv.slice(2);if(a[0]==='repo')console.log('fixture/repo');else if(a.includes('--paginate'))console.log(h);else console.log(JSON.stringify({base:{ref:'main',repo:{full_name:'fixture/repo'}},state:'closed',merged:true,head:{sha:h},merge_commit_sha:h,commits:1,html_url:'https://github.com/fixture/repo/pull/42'}));`,
   );
   chmodSync(gh, 0o700);
   const env = { PATH: `${bin}:${process.env.PATH}`, CAT_CAFE_DATA_DIR: join(f.root, 'data') };
@@ -53,7 +54,7 @@ function subject(f) {
     f.finish(path, {
       sourceRef: 'task:original',
       mergedPr: sourceRef,
-      readPr: () => ({ sourceRef, state: 'MERGED', mergedAt: head, commits: [head] }),
+      readPr: () => ({ sourceRef, state: 'MERGED', mergedAt: head, baseRef: 'main', commits: [head] }),
     });
   return { notice, env, release };
 }

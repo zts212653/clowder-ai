@@ -3,7 +3,7 @@ import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef } fr
 /** Keep related menus in their DOM focus scope while escaping scroll clipping in the browser top layer. */
 export function useAnchoredMenu(
   open: boolean,
-  anchor: RefObject<HTMLButtonElement>,
+  anchor: RefObject<HTMLElement>,
   menu: RefObject<HTMLDivElement>,
   onClose: () => void,
   submenu = false,

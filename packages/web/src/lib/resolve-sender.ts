@@ -43,13 +43,33 @@ export interface SenderMeta {
   initial?: string;
   icon?: ConnectorIconSpec;
   fallbackIcon?: string;
+  /** Current display lookup uses the canonical plugin instance, never its mutable alias. */
+  pluginInstanceId?: string;
   /** Owner-only avatar lookup by immutable round, never by today's watcher configuration. */
   watcherRoundId?: string;
+  /** Owner-only underlying cat for watcher memory submissions; never persisted on thread messages. */
+  watcherCatId?: string;
+  /** Optional already-resolved cat visual fields to reuse with WatcherAuthorAvatar. */
+  watcherCat?: { avatar?: string; color?: { primary?: string } };
 }
 
 export interface MessageSenderIdentity {
   from?: MessageFrom;
   source?: ConnectorSource;
+}
+
+function resolveRegisteredConnectorIcon(
+  connectorId: string | undefined,
+  source: ConnectorSource | undefined,
+  definitionIcon: ConnectorIconSpec | undefined,
+): ConnectorIconSpec | undefined {
+  if (
+    connectorId === 'restart-recovery' &&
+    (source?.label === '睡眠接续' || source?.icon === 'moon' || source?.icon === '💤')
+  ) {
+    return { type: 'svg', iconId: 'moon' };
+  }
+  return definitionIcon;
 }
 
 /** Display projection only. Source labels describe transport, never grant actor identity or authority. */
@@ -68,6 +88,7 @@ export function resolveMessageSender(
     from && (from.kind !== 'external' || message.source?.connector === from.connectorId) ? message.source : undefined;
   const connectorId = from?.kind === 'external' ? from.connectorId : source?.connector;
   const definition = connectorId ? getConnectorDefinition(connectorId) : undefined;
+  const resolvedDefinitionIcon = resolveRegisteredConnectorIcon(connectorId, source, definition?.icon);
   const sourceName = source?.label || definition?.displayName || connectorId;
   const externalActorName =
     from?.kind === 'external' && !isStaticConnectorId(from.connectorId)
@@ -91,11 +112,12 @@ export function resolveMessageSender(
     color,
     textColor: color,
     isCoCreator: false,
+    ...(from?.kind === 'plugin' ? { pluginInstanceId: from.instanceId } : {}),
     ...(externalActorName ? { initial: externalActorName.charAt(0) } : {}),
     icon:
       externalActorName || (from?.kind === 'plugin' && source?.icon)
         ? undefined
-        : (definition?.icon ?? (source?.icon ? undefined : { type: 'svg', iconId: 'robot' })),
+        : (resolvedDefinitionIcon ?? (source?.icon ? undefined : { type: 'svg', iconId: 'robot' })),
     ...(!externalActorName && source?.icon ? { fallbackIcon: source.icon } : {}),
     ...(from?.kind === 'system' &&
     from.service === 'watcher-panel' &&

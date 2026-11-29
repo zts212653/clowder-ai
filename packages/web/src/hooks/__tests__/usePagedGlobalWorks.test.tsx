@@ -9,6 +9,7 @@ vi.mock('@/utils/api-client', () => ({ apiFetch: fetch }));
 import { useGlobalArtifacts } from '../useGlobalArtifacts';
 
 const artifact = (name: string): GlobalArtifactDTO => ({
+  shelf: 'work',
   type: 'image',
   name,
   catId: 'codex61-sol',

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { deploymentDefaults } from '@cat-cafe/shared';
 import type { FrozenL0Input } from '@cat-cafe/shared/l0-input';
 import { stringify } from 'yaml';
@@ -18,7 +18,12 @@ export interface AgyNativeAgentFileInput {
   readonly readOnly?: boolean;
   readonly scopedMember?: boolean;
   readonly watcher?: boolean;
+  readonly defaultAgent?: boolean;
+  readonly workspaceRoot?: string;
   readonly tools?: readonly string[];
+  readonly extraHookFiles?: readonly string[];
+  readonly extraPluginEntries?: readonly string[];
+  readonly extraAgentEntries?: readonly string[];
 }
 
 export function canonicalAgyNativeBindingBody(systemPrompt: string, _frozenL0Input?: FrozenL0Input): string {
@@ -86,11 +91,12 @@ function writeAgentFile(filePath: string, agentName: string, markdown: string): 
   }
 }
 
-function buildHostSourceContractBody(catId: string): string {
+function buildHostSourceContractBody(catId: string, workspaceRoot?: string): string {
   return [
     `# ${deploymentDefaults.brand.displayName} Native Host Contract (${catId})`,
     '',
     `This conversation belongs to ${deploymentDefaults.brand.displayName} member \`${catId}\`.`,
+    ...(workspaceRoot ? [`Primary workspace root: \`${workspaceRoot}\`.`] : []),
     'Live member identity, nickname, persona, role boundaries, house governance, owner capsule, teammate roster, and capability guidance are compiled and refreshed on every turn via the host-owned `cat-cafe-l0-*` rules in `<user_rules>` and supersede any mutable text from earlier turns.',
     'Tool, workspace, secret, and sanctuary boundaries are enforced per turn by the host runtime.',
   ].join('\n');
@@ -121,6 +127,24 @@ export function materializeAgyNativeAgentFile(input: AgyNativeAgentFileInput): {
   if (!canonicalBody) throw new Error('AGY native L0 must not be empty');
 
   const l0Hash = createHash('sha256').update(canonicalBody).digest('hex');
+  if (input.defaultAgent && !input.scopedMember && !input.watcher && !input.readOnly) {
+    const agentName = hostAgyNativeAgentName(input.catId, 'default');
+    const hostHeader = buildHostSourceContractBody(input.catId, input.workspaceRoot);
+    const rules = materializeAgyNativeL0Rules({
+      profileHome: home,
+      catId: input.catId,
+      systemPrompt: `${hostHeader}\n\n${canonicalBody}`,
+      readOnly: false,
+    });
+    return {
+      agentName,
+      filePath: '',
+      rulePaths: rules.rulePaths,
+      nativeInstructionBody: rules.renderedRules,
+      l0Hash,
+      volatileL0Context: '',
+    };
+  }
   const autoApprove = input.autoApprove === true;
   const defaultTools = autoApprove ? AGY_NATIVE_TOOLS : AGY_NATIVE_READ_TOOLS;
   const tools = deduplicateAgyNativeFileTools(input.tools ?? defaultTools);
@@ -153,6 +177,12 @@ export function materializeAgyNativeAgentFile(input: AgyNativeAgentFileInput): {
     renderedRules = rules.renderedRules;
   }
 
+  const hookEntries = [
+    '../../hooks.json',
+    ...(input.extraHookFiles ?? []).map((hookFile) => relative(dir, resolve(hookFile))),
+  ];
+  const pluginEntries = (input.extraPluginEntries ?? []).map((entry) => relative(dir, resolve(entry)));
+  const agentEntries = (input.extraAgentEntries ?? []).map((entry) => relative(dir, resolve(entry)));
   const markdown = [
     '---',
     `name: ${agentName}`,
@@ -161,6 +191,11 @@ export function materializeAgyNativeAgentFile(input: AgyNativeAgentFileInput): {
     'subagent: false',
     ...(autoApprove || tools.includes('run_command') ? [] : ['commandExecutionPolicy: off']),
     'inheritMcp: true',
+    'inheritCustomizations: false',
+    ...(input.scopedMember ? [] : ['rules: ["../../rules"]']),
+    `hooks: ${JSON.stringify(hookEntries)}`,
+    ...(pluginEntries.length > 0 ? [`plugins: ${JSON.stringify(pluginEntries)}`] : []),
+    ...(agentEntries.length > 0 ? [`agents: ${JSON.stringify(agentEntries)}`] : []),
     ...(tools.length === 0 ? ['tools: []'] : ['tools:', ...tools.map((tool) => `  - ${tool}`)]),
     '---',
     agentBody,

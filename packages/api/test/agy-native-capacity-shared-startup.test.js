@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -33,6 +33,7 @@ if (first) {
     join(dir, 'antigravity-oauth-token'),
     JSON.stringify({
       auth_method: 'consumer',
+      id_token_email: 'shared@example.invalid',
       token: {
         access_token: 'synthetic-shared-access',
         refresh_token: 'synthetic-shared-grant',
@@ -73,12 +74,17 @@ async function invoke(f, service, id, signal, observe = () => {}) {
     agyAccount: { storage: 'cli_file', credentialHome: f.credentialHome },
     livenessProbe: { sampleIntervalMs: 20, softWarningMs: 60, stallWarningMs: 120, stallAutoKill: false },
     spawnCliOverride: async function* (launch) {
+      // Like the official CLI, record the authenticated account before init.
+      appendFileSync(
+        launch.args[launch.args.indexOf('--log-file') + 1],
+        'I1125 server_oauth.go:226] OAuth: authenticated successfully as shared@example.invalid\n',
+      );
       yield {
         event: 'init',
         conversation_id: id,
         init: {
           cwd: launch.cwd,
-          agent: launch.args[launch.args.indexOf('--agent') + 1],
+          agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
           model: f.model,
           permission_mode: 'always-proceed',
           tools: [],

@@ -5,7 +5,7 @@ import { AccountRowMenu } from './AccountRowMenu';
 export function AccountRowActions({
   account,
   busy,
-  used,
+  chosen,
   memberCount,
   label,
   open,
@@ -20,7 +20,7 @@ export function AccountRowActions({
 }: {
   account: ProfileItem;
   busy: boolean;
-  used: boolean;
+  chosen: boolean;
   memberCount: number;
   label: string;
   open: boolean;
@@ -43,7 +43,7 @@ export function AccountRowActions({
       <AccountRowMenu
         account={account}
         busy={busy}
-        used={used}
+        chosen={chosen}
         memberCount={memberCount}
         canRelogin={canRelogin}
         onRename={onRename}

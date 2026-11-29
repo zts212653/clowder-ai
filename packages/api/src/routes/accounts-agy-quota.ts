@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { agyFileTokenStorageEnv } from '../config/agy-account.js';
 import {
   type AgyKeychainIdentityInspector,
   type AgyQuotaSampleTarget,
@@ -46,9 +47,53 @@ export function buildAgyUsageProcessEnv(target: AgyQuotaSampleTarget): NodeJS.Pr
     delete env.SSH_CLIENT;
     delete env.SSH_CONNECTION;
   } else if (target.kind === 'cli_file') {
-    env.SSH_TTY = 'cat-cafe-file-auth';
+    Object.assign(env, agyFileTokenStorageEnv());
   }
   return env;
+}
+
+/** --app_data_dir is resolved relative to --gemini_dir ($HOME/.gemini), matching agy-native-run-profile. */
+export function buildAgyUsageCommandArgs(): string[] {
+  return ['--app_data_dir=antigravity-cli', '--output-format', 'json', '-p', '/usage'];
+}
+
+/** Map CLI exec failures into safe diagnostic error codes without ever forwarding raw stderr or OAuth URLs. */
+export function classifyAgyUsageExecError(error: unknown): string {
+  const err = error as {
+    code?: unknown;
+    killed?: unknown;
+    signal?: unknown;
+    message?: unknown;
+    stderr?: unknown;
+    stdout?: unknown;
+  } | null;
+  if (err?.code === 'ENOENT') return 'agy_quota_cli_missing';
+  const diagnosticText = [err?.message, err?.stderr, err?.stdout]
+    .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    .join('\n');
+  if (
+    err?.killed === true ||
+    err?.code === 'ETIMEDOUT' ||
+    err?.signal === 'SIGTERM' ||
+    /timed?\s*out/i.test(diagnosticText)
+  ) {
+    return 'agy_quota_timeout';
+  }
+  if (
+    /authentication required|not logged in|please visit the url to log in|invalid_grant|unauthorized|unauthenticated/i.test(
+      diagnosticText,
+    )
+  ) {
+    return 'agy_quota_auth_required';
+  }
+  if (
+    /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|socket hang up|fetch failed|connection refused|network|tls|ssl|proxy/i.test(
+      diagnosticText,
+    )
+  ) {
+    return 'agy_quota_network_failed';
+  }
+  return 'agy_quota_cli_failed';
 }
 
 const defaultAgyAccountQuotaSampler: AgyAccountQuotaSampler = async (target) => {
@@ -59,17 +104,19 @@ const defaultAgyAccountQuotaSampler: AgyAccountQuotaSampler = async (target) => 
   }
   const cwd = ensureSafeSpawnCwd(target.homePath);
   const env = buildAgyUsageProcessEnv(target);
-  const { stdout } = await execFileAsync(
-    agyCommand,
-    ['--app_data_dir=.gemini/antigravity-cli', '--output-format', 'json', '-p', '/usage'],
-    {
+  let stdout: string;
+  try {
+    const result = await execFileAsync(agyCommand, buildAgyUsageCommandArgs(), {
       cwd,
       env,
       encoding: 'utf8',
       timeout: 20_000,
       maxBuffer: 512 * 1024,
-    },
-  );
+    });
+    stdout = result.stdout;
+  } catch (error) {
+    throw new Error(classifyAgyUsageExecError(error));
+  }
   const observedAt = Date.now();
   const items = parseAgyCliUsageOutput(stdout);
   return { observedAt, items };
@@ -85,7 +132,7 @@ export async function queryAgyAccountQuota(
   if (!owner) throw new Error('agy_quota_account_required');
   if (!owner.snapshot.credentialVersion) throw new Error('agy_quota_owner_unknown');
   const { observedAt, items } = await sample(owner.target);
-  if (!items.length) throw new Error('agy_quota_reading_unavailable');
+  if (!items.length) throw new Error('agy_quota_empty_usage');
   const outcome = await recordAgyQuota({ root, account: owner.snapshot, items, observedAt, keychainIdentityInspector });
   if (outcome === 'credential_changed') {
     throw new Error('agy_quota_credential_changed');

@@ -8,6 +8,7 @@ import { projectInvocationCues } from '../../dist/domains/memory/cue/project-inv
 import { IndexBuilder } from '../../dist/domains/memory/IndexBuilder.js';
 import { MatterMemoryService } from '../../dist/domains/memory/matters/MatterMemoryService.js';
 import { matterOpeningDirectory } from '../../dist/domains/memory/matters/matter-opening-directory.js';
+import { matterDigest } from '../../dist/domains/memory/matters/matter-source.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 
 const astra = { userId: 'owner-a', viewer: { type: 'cat', catId: 'codex-astra' } };
@@ -148,11 +149,13 @@ describe('F332 canonical matters: privacy, lossless sources and immutable read e
     // Recreate the deployed pre-summary columns, not a rewritten legacy page.
     db.exec(`UPDATE memory_matter_requests SET result_json = json_remove(result_json, '$.writeRef', '$.snapshot');
       ALTER TABLE memory_matters DROP COLUMN description_author_json;
+      ALTER TABLE memory_matters DROP COLUMN description_author_role;
       ALTER TABLE memory_matters DROP COLUMN description_entry_id;
       ALTER TABLE memory_matters DROP COLUMN access_guards_json;
       ALTER TABLE memory_matter_entries DROP COLUMN summary;
       ALTER TABLE memory_matter_entries DROP COLUMN summary_author_json;
-      DELETE FROM schema_version WHERE version = 84;`);
+      ALTER TABLE memory_matter_entries DROP COLUMN summary_author_role;
+      DELETE FROM schema_version WHERE version >= 84;`);
     await evidence.close();
     await reopen();
     const old = await service.read(sol, legacy.matter.matterId);
@@ -354,7 +357,10 @@ describe('F332 canonical matters: privacy, lossless sources and immutable read e
       title: 'Changed title',
       description: 'Changed interpretation',
     });
-    assert.deepEqual(await service.readReceipt('owner-a', 'codex61-sol', cues[0].readDetails), { status: 'changed' });
+    assert.deepEqual(await service.readReceipt('owner-a', 'codex61-sol', cues[0].readDetails), {
+      status: 'changed',
+      title: 'Changed title',
+    });
     await service.readForInvocation(scope, 'codex61-sol', id);
     assert.equal(projectInvocationCues(ledger.listByInvocation('owner-a', 'b', 'read-b')).length, 2);
     messages.get('first').visibility = 'whisper';
@@ -388,5 +394,118 @@ describe('F332 canonical matters: privacy, lossless sources and immutable read e
     });
     assert.equal(updated.matter.revision, 2);
     assert.match(await matterOpeningDirectory(service, 'owner-a', 'codex61-sol'), /New directory title/);
+  });
+
+  it('orders matter entries newest-first, paginates older entries with totalEntries, and rejects invalid cursors', async () => {
+    const created = await service.write(astra, {
+      operation: 'create',
+      requestId: 'order-1',
+      title: 'Long commander ledger',
+      description: 'Top summary',
+      summary: 'Entry 1',
+      sources: [{ threadId: 'a' }],
+    });
+    const id = created.matter.matterId;
+    for (let i = 2; i <= 7; i++) {
+      await service.write(astra, {
+        operation: 'append',
+        requestId: `order-${i}`,
+        matterId: id,
+        expectedRevision: i - 1,
+        summary: `Entry ${i}`,
+        sources: [{ threadId: 'a' }],
+      });
+    }
+    const beforeRetire = await service.read(owner, id, { limit: 30 });
+    const retiredTarget = beforeRetire.entries.find((entry) => entry.summary === 'Entry 2');
+    await service.write(owner, {
+      operation: 'retire_entry',
+      requestId: 'retire-entry-2',
+      matterId: id,
+      expectedRevision: 7,
+      entryId: retiredTarget.entryId,
+    });
+
+    const page1 = await service.read(owner, id, { limit: 5 });
+    assert.equal(page1.totalEntries, 6);
+    assert.deepEqual(
+      page1.entries.map((entry) => entry.summary),
+      ['Entry 7', 'Entry 6', 'Entry 5', 'Entry 4', 'Entry 3'],
+    );
+    assert.ok(page1.nextCursor);
+
+    const page2 = await service.read(owner, id, { limit: 5, cursor: page1.nextCursor });
+    assert.equal(page2.totalEntries, 6);
+    assert.deepEqual(
+      page2.entries.map((entry) => entry.summary),
+      ['Entry 1'],
+    );
+    assert.equal(page2.nextCursor, undefined);
+
+    const withHistory = await service.read(owner, id, { history: true, limit: 5 });
+    assert.equal(withHistory.totalEntries, 7);
+    assert.equal(withHistory.entries[0].summary, 'Entry 7');
+
+    const badCursor = Buffer.from(JSON.stringify({ scope: 'wrong', after: 'entry_missing' })).toString('base64url');
+    await assert.rejects(service.read(owner, id, { cursor: badCursor }), /invalid_cursor/);
+  });
+
+  it('rejects pre-upgrade UUID-order cursors with invalid_cursor while continuing cleanly with new newest-first cursors', async () => {
+    const created = await service.write(astra, {
+      operation: 'create',
+      requestId: 'legacy-cur-1',
+      title: 'Upgrade cursor boundary',
+      summary: 'a',
+      sources: [{ threadId: 'a' }],
+    });
+    const id = created.matter.matterId;
+    for (const [idx, label] of ['c', 'b', 'd'].entries()) {
+      await service.write(astra, {
+        operation: 'append',
+        requestId: `legacy-cur-${idx + 2}`,
+        matterId: id,
+        expectedRevision: idx + 1,
+        summary: label,
+        sources: [{ threadId: 'a' }],
+      });
+    }
+    const db = evidence.getDb();
+    // Force deterministic entry_id vs created_at so UUID order [a,b,c,d] differs from newest-first [d,b,c,a]
+    const rows = db.prepare('SELECT entry_id, summary FROM memory_matter_entries WHERE matter_id = ?').all(id);
+    const byLabel = new Map(rows.map((r) => [r.summary, r.entry_id]));
+    db.prepare('UPDATE memory_matter_entries SET created_at = ? WHERE entry_id = ?').run(100, byLabel.get('a'));
+    db.prepare('UPDATE memory_matter_entries SET created_at = ? WHERE entry_id = ?').run(200, byLabel.get('c'));
+    db.prepare('UPDATE memory_matter_entries SET created_at = ? WHERE entry_id = ?').run(300, byLabel.get('b'));
+    db.prepare('UPDATE memory_matter_entries SET created_at = ? WHERE entry_id = ?').run(400, byLabel.get('d'));
+
+    // Pre-upgrade scope did not bind sort-order version: [userId, actorKey, publicReply, matterId, revision, history]
+    const legacyOwnerScope = matterDigest(['owner-a', 'owner', false, id, 4, false]);
+    const legacyOwnerCursor = Buffer.from(
+      JSON.stringify({ scope: legacyOwnerScope, after: byLabel.get('b') }),
+    ).toString('base64url');
+    await assert.rejects(service.read(owner, id, { limit: 2, cursor: legacyOwnerCursor }), /invalid_cursor/);
+
+    const legacyCatScope = matterDigest(['owner-a', 'cat:codex61-sol', false, id, 4, false]);
+    const legacyCatCursor = Buffer.from(JSON.stringify({ scope: legacyCatScope, after: byLabel.get('b') })).toString(
+      'base64url',
+    );
+    await assert.rejects(
+      service.readForInvocation(scope, 'codex61-sol', id, { limit: 2, cursor: legacyCatCursor }),
+      /invalid_cursor/,
+    );
+
+    // Newly issued newest-first cursors paginate [d, b] -> [c, a] with zero skipped or duplicated entries
+    const firstPage = await service.read(owner, id, { limit: 2 });
+    assert.deepEqual(
+      firstPage.entries.map((e) => e.summary),
+      ['d', 'b'],
+    );
+    assert.ok(firstPage.nextCursor);
+    const secondPage = await service.read(owner, id, { limit: 2, cursor: firstPage.nextCursor });
+    assert.deepEqual(
+      secondPage.entries.map((e) => e.summary),
+      ['c', 'a'],
+    );
+    assert.equal(secondPage.nextCursor, undefined);
   });
 });

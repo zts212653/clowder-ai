@@ -1,7 +1,7 @@
 ---
 doc_kind: guide
 created: 2026-11-08
-updated: 2026-11-10
+updated: 2026-11-25
 owner: codex61-sol
 feature_ids: [F317]
 topics: [platform-api, credentials, file-transfer]
@@ -100,7 +100,16 @@ for r in json.load(sys.stdin)["providers"]:
 - 带项目前缀的长任务查询 `GET projects/{项目}/locations/{位置}/[publishers/google/models/{model}/]operations/{id}`；
 - Lyria 配乐的 `POST projects/{项目}/locations/{位置}/interactions` 与 `GET .../interactions/{id}`。
 
-只在某个区域提供的模型：Google Cloud 登录账号在路径里写那个位置即可；Vertex API key 账号要在账号里登记该区域的地址。Google 请求只收 JSON `body`，不收 multipart；输入图片用官方的内联数据（base64）写进 `body`。自建 endpoint、微调、数据集、缓存、batch 作业和权限管理不在此入口。收据的 `model` 对模型方法取自路径，对 `interactions` 取自 `body` 的 `model`；`usage` 取供应商返回的 `usageMetadata`；Google 不回请求编号头，`requestId` 通常为 `null`。**本机代理会掐断大响应**：这台机器的请求默认经代理 `127.0.0.1:7897`。11-10 实测几 MB 的生图结果连续在约 12 秒时被代理从中途断开：收据为 `unconfirmed`、HTTP 200、没有 `responseFile`，Google 可能已经计费。遇到这种情况，在同一条命令前加 `env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u ALL_PROXY -u all_proxy` 直连重发一次（会再生成一次）。文本、模型清单和 30 秒 Lyria 经代理正常。
+只在某个区域提供的模型：Google Cloud 登录账号在路径里写那个位置即可；Vertex API key 账号要在账号里登记该区域的地址。Google 请求只收 JSON `body`，不收 multipart；输入图片用官方的内联数据（base64）写进 `body`。**Veo 的输入图是一个例外（11-25 主人批准）**：POST 到 `veo-*:predictLongRunning`、写在 `instances[n].image.bytesBase64Encoded`、且是严格 base64、解码器会收的完整 PNG（容器、调色板和压缩的像素数据都成立，块数不超过 65,536，整次请求里所有图的解码量合计不超过 128 MiB）时，宿主改查解码后的图片字节，不再对那串 base64 文字猜 key 样式，原图可以直接发，发出去的请求体与你写的 JSON 逐字节相同。`prompt`、`mimeType`、其余字段和解码后的图片字节照常检查；`lastFrame`、参考图、别的字段，以及 JPEG、视频等其他 base64 仍按文字扫描。几 MB 以上的媒体别这样写：发出前的泄密扫描会把随机 base64 误认成 Google API key，11-25 实测 17MB 的片子约 35% 被拦下、发不出去。视频、音频、大图和 PDF 可将原始字节传到下面的媒体桶，再按 `gs://` 地址交给模型。自建 endpoint、微调、数据集、缓存、batch 作业和权限管理不在此入口。收据的 `model` 对模型方法取自路径，对 `interactions` 取自 `body` 的 `model`；`usage` 取供应商返回的 `usageMetadata`；Google 不回请求编号头，`requestId` 通常为 `null`。**本机代理会掐断大响应**：这台机器的请求默认经代理 `127.0.0.1:7897`。11-10 实测几 MB 的生图结果连续在约 12 秒时被代理从中途断开：收据为 `unconfirmed`、HTTP 200、没有 `responseFile`，Google 可能已经计费。遇到这种情况，在同一条命令前加 `env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u ALL_PROXY -u all_proxy` 直连重发一次（会再生成一次）。文本、模型清单和 30 秒 Lyria 经代理正常。
+
+### Cloud Storage：只限看片用的媒体桶
+
+Google Cloud 登录账号还能访问一个 Cloud Storage 桶，名字由项目推导出来：`<项目ID>-cat-cafe-media`。媒体对象按内容命名，请求发往 `https://storage.googleapis.com`。开放四个动作，其余一律在发出前拒绝：列目录、改 ACL/IAM、删除、访问别的桶，以及别的对象名都不行。Vertex API key 账号没有项目，不能访问 Cloud Storage。
+
+- `POST /storage/v1/b?project={项目}`：建这个桶。`body` 必须与 `googleCloudMediaBucketPolicy` 给出的批准设置完全相同（私有、7 天删除、无软删除；多一个 ACL 或别的字段都拒绝）。
+- `GET /storage/v1/b/{桶}`：读桶的设置。不带查询参数。
+- `GET /storage/v1/b/{桶}/o/media-<sha256>.<扩展名>`：查某个内容的文件在不在。
+- `POST /upload/storage/v1/b/{桶}/o?uploadType=media&name=media-<sha256>.<扩展名>[&ifGenerationMatch=0]`：上传原始字节。请求里写 `"bodyFile": {"path": "相对 --file-root 的路径", "contentType": "video/mp4"}`，不写 `body`，类型只能是视频、音频、图片或 PDF。文件同样只能来自 `--file-root` 下面，按字节做泄密扫描；单个文件最大 64MiB（泄密扫描的上限 `SECRET_PAYLOAD_MAX_BYTES`），一次请求的输入合计最大 128MiB。
 
 配乐插件另有自己受管的 Google Cloud 授权（见音乐插件指南），这个入口不读取插件保存的授权。
 
@@ -139,7 +148,7 @@ stdout 是一行 JSON 收据，含 `callId`、账号/接口/模型、HTTP 状态
 
 `usage` 只取供应商返回值；未提供就是 `null`。`cost` 是未知金额，不能把 token 数换算成伪精确账单，也不能写成免费。开始/结束事件进入既有 EventAuditLog，不保存提示词、输入文件内容或认证头。
 
-退出码：0=完整 2xx 响应；2=完整非 2xx 响应（原错误正文在文件）；3=发送后结果未确认；1=未取得收据。错误中的 `status=not_sent` 表示账号/输入/存储准入阶段已失败，没有发送请求，账号问题会给出 `platform_account_unavailable`；不会指向不存在的扣费审计。`status=unconfirmed` 会携原 callId/收据引用，应先查看收据/审计，不能自动重试。服务没有自动重试或付费请求重放。
+退出码：0=完整 2xx 响应；2=完整非 2xx 响应（原错误正文在文件）；3=发送后结果未确认；1=未取得收据。错误中的 `status=not_sent` 表示账号/输入/存储准入阶段已失败，没有发送请求，账号问题会给出 `platform_account_unavailable`；不会指向不存在的扣费审计。被泄密检查拒绝时 stderr 给出 `code=secret_content_detected`、命中的 `ruleId` 和请求里的字段位置 `field`（例如 `request.body.instances[0].prompt`；命中在 PNG 解码后的字节里时 `source=decoded_png`），不带命中的内容也不带请求正文；本次调用账号已有的凭据出现在请求里则给 `platform_credential_in_request`。`status=unconfirmed` 会携原 callId/收据引用，应先查看收据/审计，不能自动重试。服务没有自动重试或付费请求重放。
 
 默认超时300秒，可显式调到最多900秒，覆盖发送与读取。单输入文件沿用64MiB共享载荷上限，全部输入合计128MiB；默认响应128MiB，可显式设 `maxResponseBytes`，最高512MiB。超限/取消会清理本轮未完成文件，不能把截断响应当作成功。进程被强杀时，只有开始事件或 `.partial` 表示未确认；不自动恢复付费调用。
 

@@ -12,6 +12,7 @@ import type {
   CodexSpeedValue,
   DeclaredWorkMode,
   ThreadKind,
+  ThreadMemberNextEffort,
   ThreadPhase,
 } from '@cat-cafe/shared';
 import {
@@ -335,6 +336,10 @@ export interface Thread {
   memberSessionStrategy?: Record<string, 'resume' | 'reborn'>;
   /** F262: In-memory raw thread × cat effort overrides. Redis keeps these as sidecar hash fields. */
   memberEffortOverrides?: Partial<Record<CatId, CliEffortPreset>>;
+  /** F262 Phase C: In-memory cat-set one-shot next efforts. Redis keeps these as sidecar hash fields. */
+  memberNextEfforts?: Partial<Record<CatId, ThreadMemberNextEffort>>;
+  /** F262 Phase C: In-memory per-cat modification revision of the slot above (Redis: `memberNextRev:<cat>`). */
+  memberNextEffortRevs?: Partial<Record<CatId, number>>;
   /** F291: In-memory raw thread × cat speed overrides. Redis keeps these as persistent sidecar hash fields. */
   memberSpeedOverrides?: Partial<Record<CatId, CodexSpeedValue>>;
   /** F247 AC-B1c-1 (KD-20 + KD-21): Local-only operational sidecar — per-cloud-cat
@@ -758,6 +763,31 @@ export interface ILabelStore {
 /**
  * Common interface for thread stores (in-memory and future Redis).
  */
+/** F262 Phase C: what the admission commit point sees, atomically. */
+export type MemberNextEffortClaim = {
+  /** The human's raw override as seen at the claim instant. */
+  humanOverride?: CliEffortPreset;
+} & (
+  | {
+      /** True when the human override differed from the expected one; nothing was consumed. */
+      conflict: true;
+      next?: undefined;
+      revision?: undefined;
+    }
+  | {
+      conflict?: undefined;
+      /** The pending one-shot, present only when the claim matched and consumed it. */
+      next: ThreadMemberNextEffort;
+      /**
+       * The slot's modification revision right after this claim consumed it. Every later change of the slot (a cat
+       * set/clear, a human clear or supersede, another claim's consumption, a restore) moves the revision on, and
+       * `restoreMemberNextEffort` only writes while the revision is still this one.
+       */
+      revision: number;
+    }
+  | { conflict?: undefined; next?: undefined; revision?: undefined }
+);
+
 export interface IThreadStore {
   ensureOwnedThread(seed: OwnedThreadSeed): Thread | Promise<Thread>;
   create(
@@ -776,6 +806,15 @@ export interface IThreadStore {
     ids: readonly string[],
     options?: StoreReadOptions & { recoverMissing?: false },
   ): Promise<Map<string, Thread | null>>;
+  /**
+   * F332 Matter thread access read path: batches narrow thread fields needed by
+   * resolveThreadAccess (id, createdBy, deletedAt, externalRuntimeAnchorState)
+   * without loading participants SMEMBERS or heavy metadata JSON.
+   */
+  getMatterAccessThreads?(
+    ids: readonly string[],
+    options?: StoreReadOptions,
+  ): Map<string, Thread | null> | Promise<Map<string, Thread | null>>;
   list(userId: string, options?: StoreReadOptions): Thread[] | Promise<Thread[]>;
   listByProject(userId: string, projectPath: string): Thread[] | Promise<Thread[]>;
   /** Read only candidate threads admitted by the durable user visibility index. */
@@ -929,6 +968,52 @@ export interface IThreadStore {
     threadId: string,
     userId: string,
   ): Partial<Record<CatId, CliEffortPreset>> | Promise<Partial<Record<CatId, CliEffortPreset>>>;
+  /**
+   * F262 Phase C: Set or clear the one-shot effort a cat chose for its own next start in this thread.
+   * Never touches the human override above; null clears. Callers enforce who may write (cat callback / human clear).
+   * Every call moves the slot's modification revision on, even when it clears an already-empty slot (a human clearing
+   * "nothing" still invalidates a claim taken a moment earlier). A thread that does not exist is left untouched.
+   */
+  setMemberNextEffort(threadId: string, catId: CatId, next: ThreadMemberNextEffort | null): void | Promise<void>;
+  /**
+   * F262 Phase C: Read AND clear the pending one-shot atomically. At most one concurrent caller receives it;
+   * a corrupt stored value is dropped (cleared, returns undefined). Like `setMemberNextEffort` it always moves the slot
+   * revision on, found or not: this is the human-side "I changed my mind about this cat" fence for restores.
+   */
+  takeMemberNextEffort(
+    threadId: string,
+    catId: CatId,
+  ): ThreadMemberNextEffort | undefined | Promise<ThreadMemberNextEffort | undefined>;
+  /**
+   * F262 Phase C: the consuming step of execution admission, one atomic conditional operation. If the human's raw
+   * override for this cat is not exactly `expectedHumanOverride` (what admission read and validated), nothing is
+   * touched and `conflict` is returned: a rejected attempt must not spend, or destroy, a newer choice. Otherwise the
+   * cat's pending one-shot is taken (read + clear) and returned. "Next turn" means exactly one start.
+   */
+  claimMemberNextEffort(
+    threadId: string,
+    catId: CatId,
+    expectedHumanOverride: CliEffortPreset | undefined,
+  ): MemberNextEffortClaim | Promise<MemberNextEffortClaim>;
+  /**
+   * F262 Phase C: undo a claim when admission fails AFTER it consumed the pending (so a retry still gets it). Writes
+   * only while the thread exists, the human override still equals `expectedHumanOverride` AND the slot's revision is
+   * still `claimRevision` (the one the claim returned). Comparing the current value is not enough: an empty slot looks
+   * the same whether nobody touched it or the human cleared it / a newer choice came and was used in the meantime. Any
+   * such change moved the revision on, so a stale restore, even one that arrives after a timeout, is a no-op instead of
+   * resurrecting what the human cleared. Returns whether it wrote.
+   */
+  restoreMemberNextEffort(
+    threadId: string,
+    catId: CatId,
+    next: ThreadMemberNextEffort,
+    expectedHumanOverride: CliEffortPreset | undefined,
+    claimRevision: number,
+  ): boolean | Promise<boolean>;
+  /** F262 Phase C: Bulk read the pending one-shots for one thread (display only; does not consume). */
+  getMemberNextEfforts(
+    threadId: string,
+  ): Partial<Record<CatId, ThreadMemberNextEffort>> | Promise<Partial<Record<CatId, ThreadMemberNextEffort>>>;
   /** F291: Set or clear one raw thread × cat requested speed override. */
   updateMemberSpeed(threadId: string, catId: CatId, speed: CodexSpeedValue | null): void | Promise<void>;
   /** F291: Read one raw speed override. Authorization is enforced by the caller. */
@@ -1688,6 +1773,67 @@ export class ThreadStore implements IThreadStore {
 
   getMemberEfforts(threadId: string, _userId: string): Partial<Record<CatId, CliEffortPreset>> {
     return { ...(this.get(threadId)?.memberEffortOverrides ?? {}) };
+  }
+
+  private bumpNextEffortRevision(thread: Thread, catId: CatId): number {
+    if (!thread.memberNextEffortRevs) thread.memberNextEffortRevs = {};
+    const revision = (thread.memberNextEffortRevs[catId] ?? 0) + 1;
+    thread.memberNextEffortRevs[catId] = revision;
+    return revision;
+  }
+
+  setMemberNextEffort(threadId: string, catId: CatId, next: ThreadMemberNextEffort | null): void {
+    const thread = this.get(threadId);
+    if (!thread) return;
+    this.bumpNextEffortRevision(thread, catId);
+    if (next === null) {
+      if (!thread.memberNextEfforts) return;
+      delete thread.memberNextEfforts[catId];
+      if (Object.keys(thread.memberNextEfforts).length === 0) delete thread.memberNextEfforts;
+      return;
+    }
+    if (!thread.memberNextEfforts) thread.memberNextEfforts = {};
+    thread.memberNextEfforts[catId] = { ...next };
+  }
+
+  takeMemberNextEffort(threadId: string, catId: CatId): ThreadMemberNextEffort | undefined {
+    const next = this.get(threadId)?.memberNextEfforts?.[catId];
+    this.setMemberNextEffort(threadId, catId, null);
+    return next;
+  }
+
+  getMemberNextEfforts(threadId: string): Partial<Record<CatId, ThreadMemberNextEffort>> {
+    return { ...(this.get(threadId)?.memberNextEfforts ?? {}) };
+  }
+
+  claimMemberNextEffort(
+    threadId: string,
+    catId: CatId,
+    expectedHumanOverride: CliEffortPreset | undefined,
+  ): MemberNextEffortClaim {
+    const thread = this.get(threadId);
+    const humanOverride = thread?.memberEffortOverrides?.[catId];
+    const seen = humanOverride ? { humanOverride } : {};
+    if (humanOverride !== expectedHumanOverride) return { ...seen, conflict: true };
+    const next = thread?.memberNextEfforts?.[catId];
+    if (!thread || !next) return seen;
+    this.setMemberNextEffort(threadId, catId, null);
+    return { ...seen, next, revision: thread.memberNextEffortRevs?.[catId] ?? 0 };
+  }
+
+  restoreMemberNextEffort(
+    threadId: string,
+    catId: CatId,
+    next: ThreadMemberNextEffort,
+    expectedHumanOverride: CliEffortPreset | undefined,
+    claimRevision: number,
+  ): boolean {
+    const thread = this.get(threadId);
+    if (!thread) return false;
+    if (thread.memberEffortOverrides?.[catId] !== expectedHumanOverride) return false;
+    if ((thread.memberNextEffortRevs?.[catId] ?? 0) !== claimRevision) return false;
+    this.setMemberNextEffort(threadId, catId, next);
+    return true;
   }
 
   updateMemberSpeed(threadId: string, catId: CatId, speed: CodexSpeedValue | null): void {

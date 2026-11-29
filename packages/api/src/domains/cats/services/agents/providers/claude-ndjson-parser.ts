@@ -9,6 +9,12 @@ import { claudeRateLimitMessage } from '../../../../../config/claude-quota-event
 import type { AgentMessage, TokenUsage } from '../../types.js';
 import { extractClaudeMcpStatusSnapshot } from './claude-mcp-status.js';
 import { type ClaudeTextBoundaryState, withClaudeMessageBoundary } from './claude-text-boundaries.js';
+import {
+  type ClaudeToolResultState,
+  rememberClaudeToolUse,
+  transformClaudeToolResults,
+} from './claude-tool-results.js';
+import { sumVerifiedInputTokens } from './context-input-tokens.js';
 
 /**
  * Transform a raw Claude CLI NDJSON event into AgentMessage(s).
@@ -25,7 +31,7 @@ export function transformClaudeEvent(
     /** F045: Accumulate thinking_delta chunks until content_block_stop */
     thinkingBuffer: string;
     textBoundaryState?: ClaudeTextBoundaryState;
-  },
+  } & ClaudeToolResultState,
 ): AgentMessage | AgentMessage[] | null {
   if (typeof event !== 'object' || event === null) return null;
   const e = event as Record<string, unknown>;
@@ -50,37 +56,32 @@ export function transformClaudeEvent(
       // Total context fill = input_tokens + cache_read + cache_creation
       const msgUsage = message?.usage as Record<string, unknown> | undefined;
       if (msgUsage) {
-        const raw = typeof msgUsage.input_tokens === 'number' ? msgUsage.input_tokens : 0;
-        const cacheRead = typeof msgUsage.cache_read_input_tokens === 'number' ? msgUsage.cache_read_input_tokens : 0;
-        const cacheCreate =
-          typeof msgUsage.cache_creation_input_tokens === 'number' ? msgUsage.cache_creation_input_tokens : 0;
-        const total = raw + cacheRead + cacheCreate;
-        if (total > 0) {
-          streamState.lastTurnInputTokens = total;
-        }
+        streamState.lastTurnInputTokens = sumVerifiedInputTokens([
+          msgUsage.input_tokens,
+          msgUsage.cache_read_input_tokens,
+          msgUsage.cache_creation_input_tokens,
+        ]);
       }
       return null;
     }
 
-    // Fallback: some gateways report input_tokens:0 in message_start but
-    // include the real value in message_delta.usage. If lastTurnInputTokens
-    // is still unset, pick it up from the delta event.
+    // Input-bearing deltas replace the measurement, including explicit unknown.
+    // Output-only deltas describe this same request and do not invalidate its input.
     if (s.type === 'message_delta') {
-      if (streamState.lastTurnInputTokens == null) {
-        const deltaUsage = (s.usage ?? (s.delta as Record<string, unknown> | undefined)?.usage) as
-          | Record<string, unknown>
-          | undefined;
-        if (deltaUsage) {
-          const raw = typeof deltaUsage.input_tokens === 'number' ? deltaUsage.input_tokens : 0;
-          const cacheRead =
-            typeof deltaUsage.cache_read_input_tokens === 'number' ? deltaUsage.cache_read_input_tokens : 0;
-          const cacheCreate =
-            typeof deltaUsage.cache_creation_input_tokens === 'number' ? deltaUsage.cache_creation_input_tokens : 0;
-          const total = raw + cacheRead + cacheCreate;
-          if (total > 0) {
-            streamState.lastTurnInputTokens = total;
-          }
-        }
+      const usage = (s.usage ?? (s.delta as Record<string, unknown> | undefined)?.usage) as
+        | Record<string, unknown>
+        | undefined;
+      if (
+        usage &&
+        ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].some((key) =>
+          Object.hasOwn(usage, key),
+        )
+      ) {
+        streamState.lastTurnInputTokens = sumVerifiedInputTokens([
+          usage.input_tokens,
+          usage.cache_read_input_tokens,
+          usage.cache_creation_input_tokens,
+        ]);
       }
       return null;
     }
@@ -262,14 +263,21 @@ export function transformClaudeEvent(
         // Ordinary text deltas do not cover a separate narration block.
         if (b.type === 'text' && skipFinalText) continue;
         streamState.textBoundaryState ??= {};
+        const content = withClaudeMessageBoundary(text, messageId, streamState.textBoundaryState);
         messages.push({
           type: 'text',
           catId,
-          content: withClaudeMessageBoundary(text, messageId, streamState.textBoundaryState),
-          ...(b.type === 'thinking' ? { textSource: 'provider_summary' as const } : {}),
+          content,
+          ...(b.type === 'thinking'
+            ? {
+                textSource: 'provider_summary' as const,
+                ...(content.length - text.length === 2 ? { summaryPrefixLength: 2 as const } : {}),
+              }
+            : {}),
           timestamp: Date.now(),
         });
       } else if (b.type === 'tool_use' && typeof b.name === 'string') {
+        rememberClaudeToolUse(streamState, b);
         const msg: AgentMessage = {
           type: 'tool_use',
           catId,
@@ -309,6 +317,9 @@ export function transformClaudeEvent(
     }
     return messages.length > 0 ? messages : null;
   }
+
+  // user → tool results (CLI and SDK share this parser). Only recall lookups surface; see claude-tool-results.ts.
+  if (e.type === 'user') return transformClaudeToolResults(e, catId, streamState);
 
   // Official CLI and SDK share this complete, model-scoped quota observation.
   if (e.type === 'rate_limit_event') {

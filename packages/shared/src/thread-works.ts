@@ -1,5 +1,17 @@
 import { messageMediaItemKey } from './types/media-publication-source.js';
-import type { ThreadArtifactDTO } from './types/thread-artifact.js';
+import type { ThreadArtifactDTO, ThreadArtifactType } from './types/thread-artifact.js';
+
+export const WORK_TYPE_FILTERS = ['all', 'image', 'file', 'codepr', 'audio', 'video', 'widget'] as const;
+export type WorkTypeFilter = (typeof WORK_TYPE_FILTERS)[number];
+
+export function artifactCatalogueTime(artifact: ThreadArtifactDTO): number {
+  return artifact.catalogueTime ?? artifact.createdAt;
+}
+
+export function matchesWorkType(artifact: { type: ThreadArtifactType }, type: WorkTypeFilter): boolean {
+  if (type === 'codepr') return artifact.type === 'code' || artifact.type === 'pr';
+  return type === 'all' || artifact.type === type;
+}
 
 /** Select displayed versions only from owner-proven families. All input DTOs remain available for exact returns. */
 export function projectThreadWorks<T extends ThreadArtifactDTO>(
@@ -9,6 +21,7 @@ export function projectThreadWorks<T extends ThreadArtifactDTO>(
   const families = new Map<string, T>();
   const ungrouped: T[] = [];
   for (const artifact of artifacts) {
+    if (artifact.shelf !== 'work') continue;
     const work = lineageResolved ? artifact.work : undefined;
     const key =
       work && Number.isSafeInteger(work.ownerRevision) && work.ownerRevision > 0
@@ -30,5 +43,7 @@ export function projectThreadWorks<T extends ThreadArtifactDTO>(
     )
       families.set(key, artifact);
   }
-  return [...families.values(), ...ungrouped].sort((left, right) => right.createdAt - left.createdAt);
+  return [...families.values(), ...ungrouped].sort(
+    (left, right) => artifactCatalogueTime(right) - artifactCatalogueTime(left),
+  );
 }

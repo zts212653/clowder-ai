@@ -2,7 +2,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { kernelPath, unfoldedJoin } from './lib/shell-directory.mjs';
 import { withoutInterpreterSource } from './native-effect-interpreter-source.mjs';
 import { invocationTargetView, observedReadProgram } from './native-effect-invocation-targets.mjs';
-import { physicalWriteTarget } from './native-effect-media-classifier.mjs';
+import { physicalWriteTarget, sharedInodeTarget } from './native-effect-media-classifier.mjs';
 import { classifyShellSegment } from './native-effect-shell-classifier.mjs';
 import { commandName, isFileOutputRedirection, shellInvocation, shellWords } from './native-effect-shell-tokenizer.mjs';
 import { fileProgramAnalysis } from './native-effect-write-effects.mjs';
@@ -58,6 +58,7 @@ export function segmentView(segment, location, roleSource = segment, namespaceSt
       (commandName(program?.value) === 'diff' || (commandName(program?.value) === 'gh' && program.value.includes('/'))),
     targetText:
       redirectedRead?.text ?? withObservedWriteAliases(withoutGhMessageData(roleContext.command), roleContext.location),
+    sharedInodeWrite: redirectedRead?.sharedInode,
   };
 }
 
@@ -82,7 +83,11 @@ function readOutputTargets(roles, command) {
   });
   const targets = paths.map((path) => (path ? physicalWriteTarget(path) : null));
   if (targets.some((path) => !path)) return null;
-  return { text: [...paths, ...targets].map((path) => JSON.stringify(path)).join(' '), effect };
+  return {
+    text: [...paths, ...targets].map((path) => JSON.stringify(path)).join(' '),
+    effect,
+    sharedInode: paths.find((path) => sharedInodeTarget(path)),
+  };
 }
 
 function withObservedWriteAliases(command, location) {

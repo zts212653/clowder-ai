@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync as removeFixture } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 import { assertGuardedOrUnproved } from './helpers/native-effect-policy-assertions.js';
 
-const { decideNativeHookPayload } = await import('../../../scripts/native-effect-target-guard.mjs');
 const { hereDocumentView } = await import('../../../scripts/native-effect-heredoc.mjs');
 
 // 2026-09-27 (thread_muj3x2kabkbmx42l, slice 2): after #4817, the remaining real denials

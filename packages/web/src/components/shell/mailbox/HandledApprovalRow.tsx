@@ -5,7 +5,13 @@ import { ApprovalMember } from '@/components/rich/ApprovalMember';
 import { ApprovalResultRow } from '@/components/rich/ApprovalResultRow';
 import { ApprovalResultHistory, HistoryTechnicalDetails } from '@/components/rich/approval-result-history';
 import { useCatNameResolver } from '@/hooks/useCatNameResolver';
-import { approvalDisplayTitle, formatApprovalRelativeTime } from '@/lib/approval-presentation';
+import { useCatShortNameResolver } from '@/hooks/useCatShortNameResolver';
+import {
+  approvalDisplayTitle,
+  approvalRequesterLabel,
+  formatApprovalRelativeTime,
+  isWatcherMemoryApproval,
+} from '@/lib/approval-presentation';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalResult } from '@/lib/use-approval-result';
 import { useShellCopy } from '../shell-copy';
@@ -45,6 +51,7 @@ export function HandledApprovalRow({
   const t = useShellCopy(handledHistoryCopy);
   const forgetCopy = useShellCopy(personProposalForgetCopy);
   const resolveName = useCatNameResolver();
+  const resolveShortName = useCatShortNameResolver();
   const kind = producerKind(item.sourceFeatureId, language);
   const refresh = () => {
     approvalResultRead.invalidate({ producer: item.sourceFeatureId, proposalId: item.proposalId });
@@ -86,7 +93,7 @@ export function HandledApprovalRow({
             item.sourceFeatureId === 'F276'
               ? approvalDisplayTitle(item, { resolveCatName: resolveName, language }).replace('人物提案', '人物提议')
               : approvalDisplayTitle(item, { resolveCatName: resolveName, language }),
-          proposer: resolveName(item.requesterCatId),
+          proposer: approvalRequesterLabel(item, resolveName, language, resolveShortName),
           kind,
           time: formatApprovalRelativeTime(item.decidedAt, Date.now(), language),
           retry: refresh,
@@ -112,7 +119,7 @@ export function HandledApprovalRow({
           details: (
             <div className="space-y-2 text-compact">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <ApprovalMember catId={item.requesterCatId} />
+                <ApprovalMember catId={item.requesterCatId} anonymousWatcher={isWatcherMemoryApproval(item)} />
                 <span
                   className="text-xs text-[var(--shell-muted)]"
                   title={new Date(item.decidedAt).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN')}

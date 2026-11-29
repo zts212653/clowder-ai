@@ -141,7 +141,7 @@ function getProfileUpdateProposalId(block: RichCardBlock): string {
   return stampedProposalId(block);
 }
 
-async function postProfileUpdateDecision(
+export async function postProfileUpdateDecision(
   proposalId: string,
   decision: ProfileUpdateDecision,
   reportEvidence?: (evidence: { outcome: 'settled' | 'http-error'; status: number }) => void,
@@ -187,7 +187,12 @@ function collapseProfileUpdateCard({
 }): void {
   if (!messageId) return;
   const tone = approved ? 'success' : 'info';
-  const bodyMarkdown = approved ? '✓ 已批准并写入 primer' : '已驳回该提议';
+  const targetLayer = block.fields?.some((field) => field.label === '目标' && field.value === 'capsule.md')
+    ? 'capsule'
+    : block.title.includes('（corpus）')
+      ? 'corpus'
+      : 'primer';
+  const bodyMarkdown = approved ? `✓ 已批准并写入 ${targetLayer}` : '已驳回该提议';
   if (!block.actions?.length && block.tone === tone && block.bodyMarkdown === bodyMarkdown) return;
   useChatStore.getState().updateRichBlock(messageId, block.id, {
     ...block,

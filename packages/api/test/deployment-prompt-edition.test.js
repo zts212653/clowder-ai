@@ -94,7 +94,6 @@ for (const edition of Object.keys(configured.profiles)) {
       ['S8 owner', segments.s8, policy.coCreatorRole],
       ['S8 decision', segments.s8, policy.decisionRole],
       ['handoff', segments.handoff, policy.coCreatorRole],
-      ['workflows', segments.workflows, policy.coCreatorRole],
       ['native brand', actual.native, `Fixture product ${edition}`],
       ['native storage', actual.native, policy.runtimeSafetyRule],
       ['native acceptance', actual.native, policy.acceptanceRule],

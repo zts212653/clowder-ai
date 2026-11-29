@@ -3,9 +3,11 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pluginReplyFor } from '@/components/plugin-reply-state';
-import { QueuePanel } from '@/components/QueuePanel';
+import { subscribeTargetStoppingEvent } from '@/lib/target-stop-event';
+import { activeExecutionKey, useActiveExecutionStore } from '@/stores/activeExecutionStore';
 import type { QueueEntry } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
+import { MATTER_MEMORY_CHANGED, MATTER_MEMORY_CHANGED_STORAGE_KEY } from '../matter-memory-events';
 import { MEMORY_CHANGED, MEMORY_CHANGED_STORAGE_KEY } from '../memory-changed';
 import { reconcileThreadWithServer, type SocketCallbacks, useSocket } from '../useSocket';
 
@@ -55,7 +57,7 @@ const QUEUED_SEEN_ENTRY: QueueEntry = {
 function Host() {
   const callbacks: SocketCallbacks = { onMessage: vi.fn() };
   useSocket(callbacks, THREAD_ID);
-  return <QueuePanel threadId={THREAD_ID} />;
+  return null;
 }
 
 function emitServerEvent(event: string, ...args: unknown[]) {
@@ -124,6 +126,7 @@ describe('dispatch receipt Queue publication', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    useActiveExecutionStore.getState().reset();
     vi.useRealTimers();
   });
 
@@ -208,14 +211,11 @@ describe('dispatch receipt Queue publication', () => {
       });
     });
     const live = useChatStore.getState().getThreadState(THREAD_ID).queue;
-    if (mode === 'consumed') expect(container.querySelector(`[data-testid="steer-${initial.id}"]`)).toBeNull();
     if (mode === 'sibling') {
       expect(live[0]?.messageId).toBe('sibling');
-      expect(container.textContent).not.toContain('（已读）');
     }
     if (mode === 'multi-target') {
       expect(live[0]?.targetCats).toEqual(['opus']);
-      expect(container.textContent).toContain('（已投递）');
     }
     apiFetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ queue: remaining, paused: false, activeInvocations: [] })),
@@ -370,22 +370,257 @@ describe('dispatch receipt Queue publication', () => {
     );
     expect(useChatStore.getState().messages[0]?.extra?.targetResponse?.status).toBe('completed');
   });
+
+  it('refreshes active executions immediately on completed queue_updated and input appendFailures snapshots, and marks WS stop status', async () => {
+    serverQueue = [];
+    let serverExecutions = [
+      {
+        executionId: 'exec-stop-1',
+        turnInvocationId: 'turn-stop-1',
+        threadId: THREAD_ID,
+        threadTitle: 'Stop Sync',
+        catId: 'codex-sol',
+        kind: 'live_invocation' as const,
+        startedAt: 1000,
+        cancelability: {
+          state: 'cancelable' as const,
+          target: {
+            kind: 'live_invocation' as const,
+            threadId: THREAD_ID,
+            catId: 'codex-sol',
+            executionId: 'exec-stop-1',
+          },
+        },
+      },
+    ];
+    apiFetchMock.mockImplementation((url: string) => {
+      if (url === '/api/executions/active?scope=all') {
+        return Promise.resolve(
+          new Response(JSON.stringify({ projectPath: '/project/cafe', scope: 'all', executions: serverExecutions }), {
+            status: 200,
+          }),
+        );
+      }
+      if (url === `/api/threads/${THREAD_ID}/queue`) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ queue: serverQueue, activeInvocations: [] }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    const store = useActiveExecutionStore.getState();
+    store.applySnapshot(THREAD_ID, store.beginHydration(THREAD_ID, '/project/cafe'), {
+      scope: 'all',
+      executions: serverExecutions,
+    });
+    const key = activeExecutionKey(serverExecutions[0]!);
+    expect(useActiveExecutionStore.getState().cancelPendingByKey[key]).toBeUndefined();
+
+    await act(async () => root.render(<Host />));
+
+    // Unattributed or stale cancel status must NEVER guess and mark a newer execution stopping
+    await act(async () => {
+      emitServerEvent('agent_message', {
+        type: 'status',
+        catId: 'codex-sol',
+        threadId: THREAD_ID,
+        content: '正在停止，等待执行状态确认',
+        timestamp: 500,
+      });
+    });
+    expect(useActiveExecutionStore.getState().cancelPendingByKey[key]).toBeUndefined();
+
+    await act(async () => {
+      emitServerEvent('agent_message', {
+        type: 'status',
+        catId: 'codex-sol',
+        threadId: THREAD_ID,
+        invocationId: 'exec-stale-0',
+        content: '正在停止，等待执行状态确认',
+        timestamp: 1001,
+      });
+    });
+    expect(useActiveExecutionStore.getState().cancelPendingByKey[key]).toBeUndefined();
+
+    // Exact-attributed WS cancel status marks only the matching live execution stopping
+    await act(async () => {
+      emitServerEvent('agent_message', {
+        type: 'status',
+        catId: 'codex-sol',
+        threadId: THREAD_ID,
+        invocationId: 'exec-stop-1',
+        content: '正在停止，等待执行状态确认',
+        timestamp: 1002,
+      });
+    });
+    expect(useActiveExecutionStore.getState().cancelPendingByKey[key]).toBe(true);
+
+    // Backend finishes finally -> queue_updated(completed) clears activeExecutionStore immediately without waiting 4s
+    serverExecutions = [];
+    await act(async () => {
+      emitServerEvent('queue_updated', { threadId: THREAD_ID, queue: [], action: 'completed' });
+    });
+    expect(useActiveExecutionStore.getState().executionsByKey).toEqual({});
+    expect(useActiveExecutionStore.getState().cancelPendingByKey).toEqual({});
+
+    // Re-seed stopping execution and verify input appendFailures snapshot also triggers immediate refresh
+    serverExecutions = [
+      {
+        executionId: 'exec-stop-2',
+        turnInvocationId: 'turn-stop-2',
+        threadId: THREAD_ID,
+        threadTitle: 'Stop Sync 2',
+        catId: 'codex-sol',
+        kind: 'live_invocation',
+        startedAt: 2000,
+        cancelability: {
+          state: 'cancelable',
+          target: { kind: 'live_invocation', threadId: THREAD_ID, catId: 'codex-sol', executionId: 'exec-stop-2' },
+        },
+      },
+    ];
+    store.applySnapshot(THREAD_ID, store.beginHydration(THREAD_ID, '/project/cafe'), {
+      scope: 'all',
+      executions: serverExecutions,
+    });
+    store.beginCancellation(serverExecutions[0]!);
+    serverExecutions = [];
+    await act(async () => {
+      emitServerEvent('message_lifecycle_updated', {
+        threadId: THREAD_ID,
+        message: {
+          id: 'input-stop-2',
+          from: { kind: 'user', userId: 'test-user' },
+          type: 'user',
+          content: '插话',
+          timestamp: 2001,
+          lifecycle: {
+            kind: 'input',
+            orderKey: '2001:input-stop-2',
+            dispatchRefs: [
+              {
+                targetId: 'codex-sol',
+                statusMessageId: 'resp-stop-2',
+                phase: 'settled',
+                dispatchedAt: 2001,
+                appendAcceptance: 'written',
+                appendDelivery: { dispatchStarted: true, requiresCompletion: true },
+                inputRead: { status: 'read', at: 2002 },
+              },
+            ],
+            appendFailures: [
+              {
+                targetId: 'codex-sol',
+                invocationId: 'turn-stop-2',
+                responseMessageId: 'resp-stop-2',
+                acceptance: 'incomplete',
+                reason: 'exception',
+                at: 2003,
+              },
+            ],
+          },
+        },
+      });
+    });
+    expect(useActiveExecutionStore.getState().executionsByKey).toEqual({});
+    expect(useActiveExecutionStore.getState().cancelPendingByKey).toEqual({});
+  });
+
+  it('notifies target-stopping subscribers on both tracker cancel status and process_owner cancelled done with thread+cat isolation', async () => {
+    serverQueue = [];
+    await act(async () => root.render(<Host />));
+    const opusHits = vi.fn();
+    const sonnetHits = vi.fn();
+    const unsubOpus = subscribeTargetStoppingEvent(THREAD_ID, 'opus', opusHits);
+    const unsubSonnet = subscribeTargetStoppingEvent(THREAD_ID, 'sonnet', sonnetHits);
+    try {
+      await act(async () => {
+        emitServerEvent('agent_message', {
+          type: 'done',
+          threadId: THREAD_ID,
+          catId: 'opus',
+          invocationId: 'exec-normal',
+          isFinal: true,
+          timestamp: 3000,
+        });
+        emitServerEvent('agent_message', {
+          type: 'done',
+          threadId: 'other-thread',
+          catId: 'opus',
+          invocationId: 'exec-other-thread',
+          errorCode: 'cancelled',
+          isFinal: true,
+          timestamp: 3001,
+        });
+      });
+      expect(opusHits).toHaveBeenCalledTimes(0);
+      expect(sonnetHits).toHaveBeenCalledTimes(0);
+
+      await act(async () => {
+        emitServerEvent('agent_message', {
+          type: 'status',
+          threadId: THREAD_ID,
+          catId: 'opus',
+          invocationId: 'exec-tracker-cancel',
+          content: '正在停止，等待执行状态确认',
+          timestamp: 3002,
+        });
+      });
+      expect(opusHits).toHaveBeenCalledTimes(1);
+      expect(sonnetHits).toHaveBeenCalledTimes(0);
+
+      await act(async () => {
+        emitServerEvent('agent_message', {
+          type: 'done',
+          threadId: THREAD_ID,
+          catId: 'opus',
+          invocationId: 'exec-process-owner-cancel',
+          turnInvocationId: 'turn-process-owner-cancel',
+          errorCode: 'cancelled',
+          isFinal: true,
+          timestamp: 3003,
+        });
+      });
+      expect(opusHits).toHaveBeenCalledTimes(2);
+      expect(sonnetHits).toHaveBeenCalledTimes(0);
+    } finally {
+      unsubOpus();
+      unsubSonnet();
+    }
+  });
 });
 
 describe('memory socket refresh carrier', () => {
-  it('dispatches the shared event from the real callback without rebroadcasting to storage', async () => {
+  it('dispatches scoped matter event only when matterId is present and never rebroadcasts to storage', async () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     mockSocket.removeAllListeners();
     const changed = vi.fn();
+    const matterDetails: unknown[] = [];
+    const onMatterChanged = (event: Event) => {
+      matterDetails.push(event instanceof CustomEvent ? event.detail : null);
+    };
     const storage = vi.spyOn(Storage.prototype, 'setItem');
     window.addEventListener(MEMORY_CHANGED, changed);
+    window.addEventListener(MATTER_MEMORY_CHANGED, onMatterChanged);
     await act(async () => root.render(<Host />));
+
     await act(async () => emitServerEvent('memory_matter_changed'));
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(storage.mock.calls.some(([key]) => key === MEMORY_CHANGED_STORAGE_KEY)).toBe(false);
+    expect(matterDetails).toEqual([]);
+
+    await act(async () => emitServerEvent('memory_matter_changed', { matterId: 'matter-socket-1' }));
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(matterDetails).toEqual([{ scope: 'matter', matterId: 'matter-socket-1' }]);
+
+    expect(
+      storage.mock.calls.some(
+        ([key]) => key === MEMORY_CHANGED_STORAGE_KEY || key === MATTER_MEMORY_CHANGED_STORAGE_KEY,
+      ),
+    ).toBe(false);
     await act(async () => root.unmount());
     window.removeEventListener(MEMORY_CHANGED, changed);
+    window.removeEventListener(MATTER_MEMORY_CHANGED, onMatterChanged);
     storage.mockRestore();
   });
 });

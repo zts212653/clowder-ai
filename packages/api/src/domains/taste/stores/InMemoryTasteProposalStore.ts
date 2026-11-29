@@ -63,6 +63,7 @@ export class InMemoryTasteProposalStore implements ITasteProposalStore, Approval
       id: input.proposalId ?? generateProposalId(),
       userId: input.userId,
       catId: input.catId,
+      ...(input.sourceRole ? { sourceRole: input.sourceRole } : {}),
       threadId: input.threadId,
       sourceMessageId: input.sourceMessageId,
       scene: input.scene,

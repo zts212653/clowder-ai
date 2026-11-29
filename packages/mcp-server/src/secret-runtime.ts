@@ -22,6 +22,12 @@ export const readSecretPayload = payload.readSecretPayload as (
   cwd?: string,
   credentialSources?: CredentialSources,
 ) => Buffer;
+export const SECRET_PAYLOAD_MAX_BYTES = payload.SECRET_PAYLOAD_MAX_BYTES as number;
+export const readBoundedPayload = payload.readBoundedPayload as (
+  path: string,
+  cwd?: string,
+  credentialSources?: CredentialSources,
+) => Buffer;
 export const assertSecretFree = payload.assertSecretFree as (content: string | Uint8Array) => void;
 export const credentialSourcesFromEnvironment = sources.credentialSourcesFromEnvironment as (
   environment: Record<string, string | undefined>,

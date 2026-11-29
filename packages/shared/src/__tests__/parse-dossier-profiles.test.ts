@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import {
+  formatDossierFamilyBaselineLines,
+  parseDossierFamilyBaselines,
+  parseDossierFamilyBaselinesWithDiagnostics,
+} from '../dossier/family-baselines.js';
 import { parseDossierProfiles } from '../dossier/parse-dossier-profiles.js';
 
 const SAMPLE_DOSSIER = `---
@@ -191,5 +196,111 @@ l0RosterSummary: "架构设计"
     const profiles = parseDossierProfiles(md);
     expect(profiles.has('opus-47')).toBe(true);
     expect(profiles.get('opus-47')?.entityId).toBe('cat:opus-47');
+  });
+});
+
+describe('parseDossierFamilyBaselines & formatDossierFamilyBaselineLines', () => {
+  it('extracts non-empty family baselines in declared order and omits blank ones', () => {
+    const md = `
+\`\`\`yaml
+# structured-family-baselines
+families:
+  - id: "ragdoll"
+    label: "布偶猫"
+    baseline: "占位：布偶猫家族底色"
+  - id: "maine-coon"
+    label: "缅因猫"
+    baseline: ""
+  - id: "siamese"
+    label: "暹罗猫"
+    baseline: "   "
+  - id: "kimi"
+    label: "梵花猫"
+    baseline: "占位：梵花猫家族底色"
+\`\`\`
+`;
+    const result = parseDossierFamilyBaselinesWithDiagnostics(md);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.familyBaselines).toEqual([
+      { id: 'ragdoll', label: '布偶猫', baseline: '占位：布偶猫家族底色' },
+      { id: 'kimi', label: '梵花猫', baseline: '占位：梵花猫家族底色' },
+    ]);
+    expect(parseDossierFamilyBaselines(md)).toEqual(result.familyBaselines);
+    expect(parseDossierProfiles(md).size).toBe(0);
+  });
+
+  it('matches teammates by breedId or displayName prefix and hides absent families', () => {
+    const baselines = [
+      { id: 'ragdoll', label: '布偶猫', baseline: '布偶底色' },
+      { id: 'maine-coon', label: '缅因猫', baseline: '缅因底色' },
+      { id: 'siamese', label: '暹罗猫', baseline: '暹罗底色' },
+    ];
+    const lines = formatDossierFamilyBaselineLines(
+      [
+        { breedId: 'ragdoll', displayName: 'Devin 小狐狸' },
+        { breedId: 'codex62-sol', displayName: '缅因猫 Sol' },
+      ],
+      baselines,
+    );
+    expect(lines).toEqual(['- 布偶猫：布偶底色', '- 缅因猫：缅因底色']);
+  });
+
+  it('shows the household line for any roster, in declared order, even when no teammate is listed', () => {
+    const baselines = [
+      { id: '*', label: '家里的猫', baseline: '都是公猫，第三人称一律用「他」' },
+      { id: 'ragdoll', label: '布偶猫', baseline: '布偶底色' },
+    ];
+    expect(formatDossierFamilyBaselineLines([{ breedId: 'kimi', displayName: '梵花猫' }], baselines)).toEqual([
+      '- 家里的猫：都是公猫，第三人称一律用「他」',
+    ]);
+    expect(formatDossierFamilyBaselineLines([{ breedId: 'ragdoll', displayName: '布偶猫' }], baselines)).toEqual([
+      '- 家里的猫：都是公猫，第三人称一律用「他」',
+      '- 布偶猫：布偶底色',
+    ]);
+    // A lone cat still refers to itself and absent teammates; family lines need a listed member.
+    expect(formatDossierFamilyBaselineLines([], baselines)).toEqual(['- 家里的猫：都是公猫，第三人称一律用「他」']);
+  });
+
+  it('folds multiline YAML block scalars and embedded newlines into a single roster line', () => {
+    const md = `
+\`\`\`yaml
+# structured-family-baselines
+families:
+  - id: "siamese"
+    label: "暹罗猫"
+    baseline: |
+      猫言猫语翻译官
+      多模态强
+\`\`\`
+`;
+    const parsed = parseDossierFamilyBaselinesWithDiagnostics(md);
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.familyBaselines).toEqual([{ id: 'siamese', label: '暹罗猫', baseline: '猫言猫语翻译官 多模态强' }]);
+
+    const lines = formatDossierFamilyBaselineLines(
+      [{ breedId: 'siamese', displayName: '暹罗猫/奶盖·烁烁' }],
+      [{ id: 'siamese', label: '暹罗猫\n', baseline: '猫言猫语翻译官\r\n  多模态强' }],
+    );
+    expect(lines).toEqual(['- 暹罗猫：猫言猫语翻译官 多模态强']);
+    expect(lines.every((line) => !/[\r\n]/.test(line))).toBe(true);
+  });
+
+  it('reports diagnostics for malformed or duplicate family baseline blocks', () => {
+    const md = `
+\`\`\`yaml
+# structured-family-baselines
+families: [unclosed
+\`\`\`
+
+\`\`\`yaml
+# structured-family-baselines
+families:
+  - id: "ragdoll"
+    label: "布偶猫"
+    baseline: "二次声明"
+\`\`\`
+`;
+    const result = parseDossierFamilyBaselinesWithDiagnostics(md);
+    expect(result.diagnostics.map((d) => d.reason)).toEqual(['invalid_yaml', 'duplicate_profile']);
   });
 });

@@ -8,19 +8,14 @@ import type { PassageResult } from './SqliteEvidenceStore.js';
 
 interface PassageRow extends PassageResult {
   rank: number;
+  literalCoverage?: number;
+  literalSpecificity?: number;
 }
 
-function compareRows(
-  a: PassageRow,
-  b: PassageRow,
-  sort: MessagePassageSearchOptions['sort'],
-  literal: ReturnType<typeof messageLiteralRelevance>,
-): number {
-  const relevance = sort === 'relevance';
-  const primary = relevance
-    ? (literal?.compareLexical(a, b) ?? 0) || a.rank - b.rank
-    : (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
-  return primary || a.docAnchor.localeCompare(b.docAnchor) || a.passageId.localeCompare(b.passageId);
+function compareProjectedScores(a: PassageRow, b: PassageRow): number {
+  return (
+    (b.literalCoverage ?? 0) - (a.literalCoverage ?? 0) || (b.literalSpecificity ?? 0) - (a.literalSpecificity ?? 0)
+  );
 }
 
 function messageFilters(options: MessagePassageSearchOptions, anchors: Set<string>) {
@@ -98,32 +93,47 @@ export function lexicalMessagePassages(
     // One extra bind, like MATCH in the preceding FTS query. Separate needle
     // binds would reject formerly legal grant sets near SQLite's variable cap.
     const needleParam = rankedParams.length + filter.params.length + 1;
-    const needleValues = literal.chinesePrefilter.length ? [JSON.stringify(literal.chinesePrefilter)] : [];
+    const source = messageCjkPassageSource(db, needleParam, literal, filter);
+    const needleValues = source.binding === undefined ? [] : [source.binding];
     const bindings = Object.fromEntries(
       [...filter.params, ...needleValues].map((value, index) => [String(rankedParams.length + index + 1), value]),
     );
-    const necessary = literal.chinesePrefilter
-      .map((_value, index) => `instr(p.content, json_extract(?${needleParam}, '$[${index}]')) > 0`)
-      .join(' OR ');
-    const match = 'message_cjk_match(LOWER(p.content))';
+    // Only presence is used. instr on BLOBs need not count Unicode characters
+    // to return a text offset. The full matcher still verifies every hit.
+    const necessary =
+      source.candidateSource === 'bigram'
+        ? ''
+        : literal.chinesePrefilter
+            .map(
+              (_value, index) =>
+                `instr(CAST(p.content AS BLOB), CAST(json_extract(?${needleParam}, '$[${index}]') AS BLOB)) > 0`,
+            )
+            .join(' OR ');
+    const match = `message_cjk_match(${literal.chineseBody})`;
     // CASE is lazy even when SQLite reorders other WHERE terms. Run the full
     // matcher/observer only after this lossless native rejection; ordering and
     // LIMIT still see every full match, including those late in the corpus.
     const predicate = necessary ? `CASE WHEN ${necessary} THEN ${match} ELSE 0 END` : match;
-    const from = messageCjkPassageSource(db, needleParam, literal.chinesePrefilter.length, filter);
     const readExtra = () =>
       db
         .prepare(`SELECT ${columns}, ${literalColumns} 0 AS rank
-      FROM ${from}
+      FROM ${source.from}
       WHERE ${admitted} AND CASE WHEN ${admitted}
         THEN ${predicate} ELSE 0 END ORDER BY ${order} LIMIT ?`)
         .all(bindings, ...rankedParams, pool + 1) as PassageRow[];
-    const extra = cjk ? cjk.read(readExtra) : readExtra();
+    const extra = cjk ? cjk.read(readExtra, source.candidateSource) : readExtra();
     // FTS wins duplicate identities, retaining BM25 as the final score tie-breaker.
     rows = [
       ...new Map([...extra, ...rows].map((row) => [JSON.stringify([row.docAnchor, row.passageId]), row])).values(),
     ];
   }
-  rows.sort((a, b) => compareRows(a, b, options.sort, literal));
+  const compareLiteral = ranked?.compareOriginalQuery ?? compareProjectedScores;
+  rows.sort((a, b) => {
+    const primary =
+      options.sort === 'relevance'
+        ? compareLiteral(a, b) || a.rank - b.rank
+        : (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+    return primary || a.docAnchor.localeCompare(b.docAnchor) || a.passageId.localeCompare(b.passageId);
+  });
   return rows.slice(0, pool + 1);
 }

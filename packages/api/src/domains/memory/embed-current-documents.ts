@@ -1,3 +1,4 @@
+import { observeIndexCommit } from './index-yield-workload.js';
 import type { IEmbeddingService } from './interfaces.js';
 import type { PassageVectorStore } from './PassageVectorStore.js';
 import { prepareDocumentVectors } from './prepare-document-vectors.js';
@@ -55,20 +56,27 @@ export async function embedCurrentDocuments(
       return source ? [source] : [];
     });
     if (!sources.length) continue;
-    const vectors = await embedding.embed(sources.map((source) => source.text));
-    if (vectors.length !== sources.length) throw new Error('Incomplete document encoder batch');
-    committed += await store.runExclusive(() => {
-      if (!isCurrent()) return 0;
-      return store.getDb().transaction(() => {
-        let n = 0;
-        for (let i = 0; i < sources.length; i++)
-          if (commitVectorSource(store.getDb(), vectorStore, sources[i], vectors[i], model)) {
-            pendingAnchors.delete(sources[i].key);
-            n++;
-          }
-        return n;
-      })();
-    });
+    const count = await observeIndexCommit(
+      sources.length,
+      async () => {
+        const vectors = await embedding.embed(sources.map((source) => source.text));
+        if (vectors.length !== sources.length) throw new Error('Incomplete document encoder batch');
+        return store.runExclusive(() => {
+          if (!isCurrent()) return 0;
+          return store.getDb().transaction(() => {
+            let n = 0;
+            for (let i = 0; i < sources.length; i++)
+              if (commitVectorSource(store.getDb(), vectorStore, sources[i], vectors[i], model)) {
+                pendingAnchors.delete(sources[i].key);
+                n++;
+              }
+            return n;
+          })();
+        });
+      },
+      () => ({ model: signature, sources }),
+    );
+    committed += count ?? 0;
   }
   if (model.generationId === 'g1')
     await store.runExclusive(() => {

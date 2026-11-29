@@ -12,12 +12,13 @@ import type {
   RichBlockBase,
   RoutingPreflightDecisionV1,
 } from '@cat-cafe/shared';
-import { catRegistry, isCrossThreadProvenance } from '@cat-cafe/shared';
+import { catRegistry, extractAppendedRecallMetaBlock, isCrossThreadProvenance } from '@cat-cafe/shared';
 import { resolveUnboundHistoryContextTokenCeiling } from '../../../../../config/context-capacity.js';
 import { DEFAULT_HIERARCHICAL_CONTEXT } from '../../../../../config/hierarchical-context-config.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import type { CallerTraceContext } from '../../../../../infrastructure/telemetry/genai-semconv.js';
 import { visibilityCursorDeferredBoundaryRejected } from '../../../../../infrastructure/telemetry/instruments.js';
+import { sanitizeWatcherProfileCardMessage } from '../../../../approval-hub/watcher-profile-card-redaction.js';
 import { SessionCacheReadService } from '../../session/cache/SessionCacheReadService.js';
 import { isHomeSession } from '../../session/session-scope.js';
 import {
@@ -274,6 +275,9 @@ export function mergePersistedPromptMessages(
 
 /** Common options for both strategies */
 export interface RouteOptions {
+  invocationTriggerSources?: Readonly<
+    Record<string, import('../invocation/invocation-trigger-source.js').InvocationTriggerSource>
+  >;
   /** Trusted Queue provenance for comparing B with C; never an execution grant. */
   routingAdmission?: import('@cat-cafe/shared').RoutingAdmissionProvenanceV1;
   /** Server-owned ingress only; never copied from an HTTP/MCP request body. */
@@ -399,6 +403,8 @@ export interface RouteOptions {
     | undefined;
   /** Failure-control carriers never recursively wake the caller that reported them. */
   a2aFailureReport?: boolean | undefined;
+  /** System owner-ask-check correction wakes never trigger another owner-ask check. */
+  ownerAskCorrectionTurn?: boolean | undefined;
   /** ADR-008 S3: When provided, cursor boundaries are collected here instead of acking immediately.
    *  Caller acks after invocation succeeds. If absent, legacy immediate ack behavior. */
   cursorBoundaries?: Map<string, string>;
@@ -1021,11 +1027,13 @@ export function toStoredToolEvent(
   if (msg.type === 'tool_result') {
     const raw = (msg.content ?? '').trimEnd();
     const detail = raw.length > 0 ? truncateDetail(raw, 1500) : '(no output)';
+    const resultMeta = msg.content === undefined ? undefined : extractAppendedRecallMetaBlock(msg.content);
     return {
       ...instance,
       type: 'tool_result',
       label: `${msg.catId as string} ← result`,
       detail,
+      ...(resultMeta ? { resultMeta } : {}),
       ...(inputDetail !== undefined ? { inputDetail } : {}),
       timestamp: msg.timestamp,
       ...(msg.toolUseId ? { toolUseId: msg.toolUseId } : {}),
@@ -1329,16 +1337,30 @@ function digestRichBlock(b: RichBlock): string {
   }
 }
 
+/**
+ * A Message Bundle persists only its summary label; the forwarded content is
+ * resolved per read under the forwarder's authority. History cannot resolve it,
+ * so it points to the read that does and never counts as the delivered body.
+ */
+function digestMessageBundle(msg: StoredMessage): string {
+  return `[转发包正文未在历史展开；读取: ${formatMessageContextDrill(msg.threadId, msg.id)}]`;
+}
+
 export function digestRichBlocks(msg: StoredMessage): string {
-  const contextAwareContent = appendContextAttachmentsToPrompt(msg.content, msg.contentBlocks);
-  if (!msg.extra?.rich?.blocks?.length) return contextAwareContent;
-  const digests = msg.extra.rich.blocks.map(digestRichBlock);
+  const sanitized = sanitizeWatcherProfileCardMessage(msg);
+  const contextAwareContent = appendContextAttachmentsToPrompt(sanitized.content, msg.contentBlocks);
+  const digests = [
+    ...(sanitized.richBlocks ?? []).map(digestRichBlock),
+    ...(msg.extra?.messageBundle ? [digestMessageBundle(msg)] : []),
+  ];
+  if (digests.length === 0) return contextAwareContent;
   return `${contextAwareContent}\n${digests.join(' ')}`;
 }
 
 function exactBodyMessageIds(messages: readonly StoredMessage[], truncateLimit: number): string[] {
   return messages
     .filter((message) => {
+      if (message.extra?.messageBundle) return false;
       const persistedBody = digestRichBlocks(message);
       const injectedBody = sanitizeInjectedContent(persistedBody);
       return injectedBody === persistedBody && injectedBody.length <= truncateLimit;
@@ -1371,7 +1393,7 @@ function exactAnchorBodyMessageIds(
   return retainedAnchors
     .filter(({ message }) => {
       const original = originalById.get(message.id);
-      if (!original) return false;
+      if (!original || original.extra?.messageBundle) return false;
       const persistedBody = digestRichBlocks(original);
       const injectedBody = sanitizeInjectedContent(persistedBody);
       return message.content === injectedBody && injectedBody === persistedBody && injectedBody.length <= truncateLimit;
@@ -2047,6 +2069,7 @@ async function assembleIncrementalContextInternal(
   });
   const navigationContext: NavigationContext = {
     threadId,
+    ...(options?.threadTitle ? { threadTitle: options.threadTitle } : {}),
     currentCatId: catId,
     ...(roadmap ? { roadmapPointer: formatRoadmapPointer(roadmap) } : {}),
     sources,

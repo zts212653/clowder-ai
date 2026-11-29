@@ -1,8 +1,10 @@
+import { WORK_TYPE_FILTERS } from '@cat-cafe/shared';
 import { z } from 'zod';
 
 export const artifactListViewSchema = z.object({
   scope: z.enum(['thread', 'global']),
-  filter: z.enum(['all', 'image', 'file', 'codepr', 'audio', 'video', 'widget']),
+  shelf: z.enum(['work', 'material']).optional(),
+  filter: z.enum(WORK_TYPE_FILTERS),
   query: z.string().max(4096),
   findSessionId: z.string().uuid().optional(),
   grouping: z.enum(['none', 'time', 'thread', 'cat']),

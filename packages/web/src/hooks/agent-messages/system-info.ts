@@ -1,3 +1,4 @@
+import type { InvocationEgress } from '@cat-cafe/shared';
 import {
   writeCliDiagnostics,
   writeMessageMetadata,
@@ -122,6 +123,14 @@ const writeInvocationUsage: BodyProjector = (parsed, msg, port) => {
   port.setCatInvocation(msg.catId, { usage });
 };
 
+/** F325: what the turn sent out joins the usage line of the reply it names (never creates metadata). */
+const writeInvocationEgress: BodyProjector = (parsed, msg, port) => {
+  const egress = parsed.egress as InvocationEgress | undefined;
+  const target = namedTarget(msg, port.threadId);
+  if (!egress || !target) return;
+  writeMessageMetadata(target, { egress }, port.store);
+};
+
 /** F045: a web search is a tool call row (privacy: the count only, never the query). */
 const writeWebSearch: BodyProjector = (parsed, msg, port) => {
   if (isLateForCommittedResponse(msg, port.threadId, port.store())) return;
@@ -173,6 +182,7 @@ const writeRichBlockEvent: BodyProjector = (parsed, msg, port) => {
 
 const BODY_PROJECTORS = new Map<string, BodyProjector>([
   ['invocation_usage', writeInvocationUsage],
+  ['invocation_egress', writeInvocationEgress],
   ['web_search', writeWebSearch],
   ['thinking', writeThinkingChunk],
   ['rich_block', writeRichBlockEvent],

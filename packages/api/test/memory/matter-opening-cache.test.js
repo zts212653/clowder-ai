@@ -23,14 +23,27 @@ test('a failed refresh serves the last successful directory with its original ag
   assert.match(stale, /缓存.*65\s*秒/);
   assert.equal(warnings[0].err, error);
   assert.equal(warnings[0].invocationId, 'cache-fallback');
+  assert.equal(typeof hits[0].elapsedMs, 'number');
   assert.deepEqual(hits[0], {
     invocationId: 'cache-fallback',
     threadId: 'here',
     catId: 'codex61-sol',
     ageSeconds: 65,
+    elapsedMs: hits[0].elapsedMs,
     retainedCount: 1,
     discardedCount: 0,
     renderedCount: 1,
+    activeEntryCount: 1,
+    totalEntryCount: 1,
+    storageReads: {
+      pagesProjected: 2,
+      entriesQueries: 2,
+      threadReads: 2,
+      threadBatches: 2,
+      threadListReads: 0,
+      messageReads: 2,
+      messageBatches: 2,
+    },
   });
   now += 60000;
   assert.match(await read(f.service), /缓存.*125\s*秒/, 'fallback must not launder the snapshot age');

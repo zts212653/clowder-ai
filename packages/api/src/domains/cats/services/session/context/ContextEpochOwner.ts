@@ -479,6 +479,41 @@ export class ContextEpochOwner {
   }
 
   /**
+   * Retire the current generation without minting a compaction.
+   *
+   * For a provider boundary the Host saw but could not attest (e.g. the
+   * PreCompact observation failed to record). The runtime's memory may have
+   * been rewritten, so the next projection must be cold; but no authoritative
+   * compaction event, consumed id or pending edge is written, because nothing
+   * proved one. The binding is kept: the runtime itself did not change.
+   */
+  async retireUnattestedGeneration(input: {
+    readonly userId: string;
+    readonly catId: CatId | string;
+    readonly threadId: string;
+    readonly evidenceRef: string;
+  }): Promise<void> {
+    const scopeKey = contextEpochScopeKey(input);
+    for (let attempt = 0; attempt < this.maxCasAttempts; attempt++) {
+      const stored = await Promise.resolve(this.store.get(scopeKey));
+      if (!stored) return;
+      const record: ContextEpochRecord = {
+        scopeKey: stored.scopeKey,
+        contextEpoch: stored.contextEpoch + 1,
+        contextMode: 'cold',
+        ...(stored.boundRuntimeSessionId ? { boundRuntimeSessionId: stored.boundRuntimeSessionId } : {}),
+        lastTransitionRef: input.evidenceRef,
+        consumedCompactionEventIds: stored.consumedCompactionEventIds ?? [],
+        ...(stored.coldConsumedAtEpoch !== undefined ? { coldConsumedAtEpoch: stored.coldConsumedAtEpoch } : {}),
+        version: stored.version + 1,
+        updatedAt: Date.now(),
+      };
+      if (await Promise.resolve(this.store.compareAndPut(record, stored.version))) return;
+    }
+    throw new Error(`context_epoch_cas_exhausted:${scopeKey}`);
+  }
+
+  /**
    * Commit a provider-authored compaction without manufacturing a `resumed`
    * handshake. The hook/stream may both report one event; replay is a read-only
    * result that keeps the already-cold epoch intact.

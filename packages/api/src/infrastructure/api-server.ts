@@ -36,6 +36,7 @@ import Fastify, {
   type FastifyServerOptions,
   type RouteHandlerMethod,
 } from 'fastify';
+import { installHttpCompression } from './http-compression.js';
 
 const LIFECYCLE_HOOKS = new Set(['onRequest', 'preParsing', 'preValidation', 'preHandler']);
 const started = new WeakSet<FastifyRequest>();
@@ -132,5 +133,6 @@ export function createApiServer(options: FastifyServerOptions = {}): FastifyInst
   // when the GIF poster's :filename route exists, so match the existing basename contract.
   const app = Fastify({ ...options, maxParamLength: options.maxParamLength ?? MAX_CONTENT_FILE_BASENAME_LENGTH });
   installReplyOwnership(app);
+  installHttpCompression(app);
   return app;
 }

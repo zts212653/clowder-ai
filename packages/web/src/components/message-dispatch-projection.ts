@@ -5,6 +5,7 @@ import {
   type LifecycleDispatchRef,
   type LifecycleStoredMessageMetadata,
 } from '@cat-cafe/shared';
+import { dispatchReceiptDisplay } from '@/lib/dispatch-receipt-display';
 import type { ChatMessage } from '@/stores/chat-types';
 
 export interface MessageDispatchAvatarProjection {
@@ -169,6 +170,43 @@ export function isLinkedDeliveryFailureCarrier(
   );
 }
 
+export function hasExplicitAppendEvidence(ref: LifecycleDispatchRef | undefined): boolean {
+  if (!ref) return false;
+  return ref.appendDelivery !== undefined || ref.appendAcceptance !== undefined;
+}
+
+export function isAppendedInputForRun(
+  message: Pick<ChatMessage, 'id' | 'timestamp'>,
+  inputMessageIds: readonly string[],
+  startedAt: number,
+  exactRef: LifecycleDispatchRef | undefined,
+): boolean {
+  const index = inputMessageIds.indexOf(message.id);
+  if (index < 0) return false;
+  if (hasExplicitAppendEvidence(exactRef)) return true;
+  return index > 0 && message.timestamp > startedAt;
+}
+
+export function resolveExactUnloadedActiveRun(input: {
+  message: Pick<ChatMessage, 'id'>;
+  targetId: string;
+  ref: LifecycleDispatchRef | undefined;
+  linkedMessage: ChatMessage | undefined;
+  activeRuns: readonly LifecycleActiveRun[];
+  disqualified: boolean;
+}): LifecycleActiveRun | undefined {
+  const { message, targetId, ref, linkedMessage, activeRuns, disqualified } = input;
+  const statusId = ref?.statusMessageId;
+  const matchingRuns =
+    !linkedMessage && !disqualified && ref?.phase === 'dispatched' && statusId
+      ? activeRuns.filter(
+          (run) =>
+            run.targetId === targetId && run.responseMessageId === statusId && run.inputMessageIds.includes(message.id),
+        )
+      : [];
+  return matchingRuns.length === 1 ? matchingRuns[0] : undefined;
+}
+
 export function resolveUnloadedDispatchReply(input: {
   message: ChatMessage;
   targetId: string;
@@ -181,24 +219,19 @@ export function resolveUnloadedDispatchReply(input: {
   const { message, targetId, ref, linkedMessage, timelineMessages, activeRuns, disqualified } = input;
   const selfIndex = timelineMessages.findIndex((candidate) => candidate.id === message.id);
   const statusId = ref?.statusMessageId;
-  const matchingRuns =
-    !linkedMessage && !disqualified && ref?.phase === 'dispatched' && statusId
-      ? activeRuns.filter(
-          (run) =>
-            run.targetId === targetId && run.responseMessageId === statusId && run.inputMessageIds.includes(message.id),
-        )
-      : [];
-  const exactActiveRun = matchingRuns.length === 1 ? matchingRuns[0] : undefined;
+  const exactActiveRun = resolveExactUnloadedActiveRun({
+    message,
+    targetId,
+    ref,
+    linkedMessage,
+    activeRuns,
+    disqualified,
+  });
   const unloadedActiveAppended =
     exactActiveRun !== undefined &&
-    exactActiveRun.inputMessageIds.indexOf(message.id) > 0 &&
-    message.timestamp > exactActiveRun.startedAt;
+    isAppendedInputForRun(message, exactActiveRun.inputMessageIds, exactActiveRun.startedAt, ref);
   const unloadedSettledAppended =
-    !linkedMessage &&
-    !disqualified &&
-    ref?.phase === 'settled' &&
-    Boolean(statusId) &&
-    Boolean(ref.appendDelivery || ref.appendAcceptance);
+    !linkedMessage && !disqualified && ref?.phase === 'settled' && Boolean(statusId) && hasExplicitAppendEvidence(ref);
   return {
     selfIndex,
     exactActiveRun,
@@ -225,4 +258,49 @@ export function resolveDispatchReplyArrow(input: {
   )
     ? '↑'
     : '↓';
+}
+
+function exactResponseDispatchRef(source: ChatMessage, response: ChatMessage): LifecycleDispatchRef | undefined {
+  const lifecycle = response.lifecycle;
+  if (lifecycle?.kind !== 'response') return undefined;
+  const refs =
+    source.lifecycle?.dispatchRefs?.filter(
+      (ref) => ref.targetId === lifecycle.targetId && ref.statusMessageId === response.id,
+    ) ?? [];
+  return refs.length === 1 ? refs[0] : undefined;
+}
+
+export function projectAppendedInputReceipts(
+  response: ChatMessage,
+  timelineMessages: readonly ChatMessage[],
+): readonly ChatMessage[] {
+  if (
+    response.lifecycle?.kind !== 'response' ||
+    response.lifecycle.inputEntryIds.length < 2 ||
+    response.lifecycle.inputMessageIds.length === 0
+  ) {
+    return [];
+  }
+  const { inputMessageIds, startedAt } = response.lifecycle;
+  const byId = new Map(timelineMessages.map((message) => [message.id, message]));
+  return inputMessageIds.flatMap((messageId) => {
+    const source = byId.get(messageId);
+    if (!source) return [];
+    return isAppendedInputForRun(source, inputMessageIds, startedAt, exactResponseDispatchRef(source, response))
+      ? [source]
+      : [];
+  });
+}
+
+/** Only the exact delivered source × response can supply a read observation. */
+export function appendedInputReadDisplay(source: ChatMessage, response: ChatMessage, responseStopping = false) {
+  const lifecycle = response.lifecycle;
+  const ref = exactResponseDispatchRef(source, response);
+  const effectiveStatus =
+    lifecycle?.kind === 'response'
+      ? lifecycle.status === 'processing' && responseStopping
+        ? 'canceled'
+        : lifecycle.status
+      : undefined;
+  return dispatchReceiptDisplay(ref, effectiveStatus === 'processing', source.lifecycle, effectiveStatus);
 }

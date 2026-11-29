@@ -6,6 +6,7 @@ import { pluginMcpEnvironment } from '../../../../../../../config/capabilities/p
 import type { KimiNativeAccount } from '../../../../../../../config/native-accounts/kimi-account.js';
 import type { KimiNativeLaunch } from '../../../../../../../config/native-accounts/kimi-installation.js';
 import type { AgentServiceOptions } from '../../../../types.js';
+import { prepareKimiAcpMcpLaunch } from './kimi-acp-launch.js';
 
 const TEMPLATE_VARIABLE =
   /\$\{(?:base_prompt|agents_md|cwd|cwd_listing|skills|skills_section|plugin_sections|additional_dirs_info|additional_dirs_section|os|shell|windows_notes|reply_style_guide|product_name|role_additional|notify_user_guidance|todo_list_guidance)\}/;
@@ -59,9 +60,14 @@ export async function prepareKimiMemberLaunch(input: {
       }),
       { mode: 0o600, flag: 'wx' },
     );
-    return {
+    const launch = prepareKimiAcpMcpLaunch({
       command: input.native.command,
       args: [...input.native.args],
+      projectRoot: input.native.projectRoot,
+    });
+    return {
+      command: launch.command,
+      args: launch.args,
       cwd: workspace,
       // Public process-local trust applies only to this owned ACP process and its single private workspace.
       // Native's persistent workspace trust store and outside sessions are not changed.

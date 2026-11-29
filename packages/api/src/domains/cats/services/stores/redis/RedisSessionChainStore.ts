@@ -461,6 +461,11 @@ export class RedisSessionChainStore implements ISessionChainStore {
     assertScopedSessionCreation(input);
     const { randomUUID } = await import('node:crypto');
     const cliKey = SessionChainKeys.byCli(input.cliSessionId ?? '__unbound__');
+    // Watchers use their own chain pointer; never repair the household active index for them.
+    const reuseActiveKey =
+      input.sessionPurpose === 'watcher'
+        ? SessionChainKeys.byChainKey(input.chainKey!)
+        : SessionChainKeys.activeOwner(input.userId, input.catId, input.threadId);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const id = randomUUID();
@@ -483,9 +488,7 @@ export class RedisSessionChainStore implements ISessionChainStore {
         cliKey,
         chainKeyIndexKey,
         threadIndexKey,
-        input.sessionPurpose === 'watcher'
-          ? chainKeyIndexKey
-          : SessionChainKeys.activeOwner(input.userId, input.catId, input.threadId),
+        reuseActiveKey,
         id,
         input.cliSessionId ?? '',
         input.threadId,
@@ -519,16 +522,13 @@ export class RedisSessionChainStore implements ISessionChainStore {
             !existing.scopedInvocation &&
             existing.userId === input.userId &&
             existing.catId === input.catId &&
-            existing.threadId === input.threadId
+            existing.threadId === input.threadId &&
+            existing.sessionPurpose === input.sessionPurpose &&
+            (input.sessionPurpose !== 'watcher' || existing.chainKey === input.chainKey)
           ) {
             return existing;
           }
-          await this.redis.eval(
-            COMPARE_DELETE_LUA,
-            1,
-            SessionChainKeys.activeOwner(input.userId, input.catId, input.threadId),
-            recordId,
-          );
+          await this.redis.eval(COMPARE_DELETE_LUA, 1, reuseActiveKey, recordId);
         }
         continue;
       }

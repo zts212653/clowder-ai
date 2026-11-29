@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import {
@@ -8,26 +8,38 @@ import {
   type UnixProcessIdentity,
   type UnixProcessSnapshotEntry,
 } from '../../../../../../../utils/cli-process-ownership.js';
+import { isClowderJobName } from '../../../../../../../utils/windows-job-native.js';
 import { AGY_NATIVE_CREDENTIAL_DIR } from '../agy-native-credential-file.js';
-import { AGY_NATIVE_RUNS } from '../agy-native-run-profile.js';
+import { AGY_NATIVE_RUN_ID_FILE, AGY_NATIVE_RUNS } from '../agy-native-run-profile.js';
+
+export interface ProfileTurnWindowsJob {
+  readonly jobName: string;
+  readonly sessionId: number;
+}
 
 export interface ProfileTurnOwner {
   readonly identity: UnixProcessIdentity;
   readonly dataRoot: string;
   readonly invocationId?: string;
   readonly runHome?: string;
+  readonly runId?: string;
   readonly preparation?: boolean;
+  /** Conversation lease held before a run directory/child CLI has been bound or spawned. */
+  readonly preBind?: boolean;
+  readonly windowsJob?: ProfileTurnWindowsJob;
 }
 
 export interface AgyNativeTurnScope {
   readonly conversationId?: string;
   readonly runHome?: string;
+  readonly runId?: string;
   readonly preparation?: boolean;
 }
 
 export class AgyNativeProfileBusyError extends Error {}
 
 export function nativeTurnEnvironmentMarkers(owner: ProfileTurnOwner, home: string): string[] {
+  if (owner.preBind) return [];
   // CLI owner markers remain in every row, including manifests that appear
   // during the scan. Only the profile's command/environment text is scoped.
   return [owner.runHome ? `--gemini_dir=${join(owner.runHome, '.gemini')}` : `HOME=${home}`];
@@ -51,6 +63,7 @@ export function isNativeTurnRetiredFromSnapshot(
     )
   )
     return false;
+  if (owner.preBind) return true;
   const marker = owner.runHome ? `--gemini_dir=${join(owner.runHome, '.gemini')}` : `HOME=${home}`;
   return ![...snapshot.values()].some((entry) => {
     const environment = entry.commandAndEnvironment ?? '';
@@ -70,7 +83,16 @@ export function isNativeTurnRetiredFromSnapshot(
   });
 }
 
-export function retireOrphanCredentials(home: string, accountHome: string): void {
+function runIdentityMatches(home: string, runId: string | undefined): boolean {
+  const path = join(home, AGY_NATIVE_RUN_ID_FILE);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return runId === undefined;
+  if (runId === undefined || !stat.isFile() || stat.isSymbolicLink() || stat.size !== Buffer.byteLength(runId))
+    return false;
+  return readFileSync(path, 'utf8') === runId;
+}
+
+export function retireOrphanCredentials(home: string, accountHome: string, runId?: string): void {
   // Validate ancestors too: a run-home symlink must never redirect orphan cleanup
   // into another live invocation's configuration.
   for (const path of [
@@ -82,6 +104,8 @@ export function retireOrphanCredentials(home: string, accountHome: string): void
     if (!stat) return;
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Native orphan credential ancestor is unsafe');
   }
+  // A stable slot can be reclaimed by a newer run after the stale owner removed it.
+  if (home !== accountHome && !runIdentityMatches(home, runId)) return;
   const directory = join(home, '.gemini/config', AGY_NATIVE_CREDENTIAL_DIR);
   let files: string[];
   try {
@@ -110,6 +134,17 @@ export function parseNativeTurnOwner(raw: string, home: string): ProfileTurnOwne
     (dirname(owner.runHome) !== join(home, AGY_NATIVE_RUNS) || !/^run-[A-Za-z0-9]+$/.test(basename(owner.runHome)))
   )
     throw new Error('Native conversation lease has an invalid run directory');
+  if (
+    owner.windowsJob !== undefined &&
+    (typeof owner.windowsJob !== 'object' ||
+      owner.windowsJob === null ||
+      typeof owner.windowsJob.jobName !== 'string' ||
+      !isClowderJobName(owner.windowsJob.jobName) ||
+      typeof owner.windowsJob.sessionId !== 'number' ||
+      !Number.isSafeInteger(owner.windowsJob.sessionId) ||
+      owner.windowsJob.sessionId < 0)
+  )
+    throw new Error('Native profile lease has invalid Windows job ownership evidence');
   return owner;
 }
 

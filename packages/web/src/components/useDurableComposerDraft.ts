@@ -1,10 +1,20 @@
 'use client';
 
 import type { ContextAttachment, MessageContent } from '@cat-cafe/shared';
-import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { OwnerComposerDraft } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
+import { inApiSession } from '@/utils/in-api-session';
 import { loadOwnerComposerDraft } from '@/utils/true-recall';
 import {
   type ComposerAdmissionReply,
@@ -29,6 +39,7 @@ import {
 } from './durable-composer-draft-helpers';
 import { mergeContextAttachments } from './durable-composer-draft-merge';
 import { enqueueComposerDraftSave, waitForComposerDraftSaves } from './durable-composer-draft-save-queue';
+import type { readVerifiedLegacyThreadDraft } from './thread-drafts';
 import { useComposerDraftAutosave } from './use-composer-draft-autosave';
 import { useComposerDraftObservation } from './use-composer-draft-observation';
 import { useDurableComposerDraftImageState } from './use-durable-composer-draft-images';
@@ -37,6 +48,7 @@ import { type PendingComposerSelection, usePendingComposerSelection } from './us
 import { useThreadDraftSelection } from './use-thread-draft-selection';
 
 interface UseDurableComposerDraftOptions {
+  holdWrites?: boolean;
   isDraftHandedOff?: (threadId: string, draft: OwnerComposerDraft, revision: number) => Promise<boolean>;
   threadId?: string;
   input: string;
@@ -51,6 +63,7 @@ interface UseDurableComposerDraftOptions {
 }
 
 export function useDurableComposerDraft({
+  holdWrites = false,
   isDraftHandedOff,
   threadId,
   input,
@@ -63,8 +76,15 @@ export function useDurableComposerDraft({
   textareaRef,
   setIsPreparingImages,
 }: UseDurableComposerDraftOptions) {
+  const session = useSyncExternalStore(
+    apiSessionIdentity.subscribe,
+    apiSessionIdentity.getSnapshot,
+    apiSessionIdentity.getSnapshot,
+  );
   const setReplyTo = useChatStore((state) => state.setReplyTo);
   const inputRef = useRef(input);
+  const holdWritesRef = useRef(holdWrites);
+  holdWritesRef.current = holdWrites;
   const revisionRef = useRef(0);
   const hydratedRef = useRef(false);
   const hydrationSettledRef = useRef<Promise<void>>(Promise.resolve());
@@ -132,7 +152,7 @@ export function useDurableComposerDraft({
   }, [contextAttachments, input, replyToMessage?.id]);
 
   useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !session.ownerUserId) return;
     const generation = ++hydrationGenerationRef.current;
     ++ownerIdRef.current; // P1 R7: Increment owner ID on thread switch only
     hydratedRef.current = false;
@@ -144,8 +164,10 @@ export function useDurableComposerDraft({
     lastSavedSignatureRef.current = ''; // Reset signature for new owner
     resetImageRecovery();
     const hydration = waitForComposerDraftSaves(threadId)
-      .then(() => loadOwnerComposerDraft(threadId))
-      .then(async ({ draft: storedDraft, revision }) => {
+      .then(() => inApiSession(session, (signal) => loadOwnerComposerDraft(threadId, signal)))
+      .then(async (saved) => {
+        if (!saved) return;
+        const { draft: storedDraft, revision } = saved;
         if (hydrationGenerationRef.current !== generation) return;
         const transferred =
           storedDraft && isDraftHandedOff ? await isDraftHandedOff(threadId, storedDraft, revision) : false;
@@ -208,6 +230,7 @@ export function useDurableComposerDraft({
       if (hydrationGenerationRef.current === generation) hydrationGenerationRef.current += 1;
     };
   }, [
+    session,
     imageUrlsRef,
     isDraftHandedOff,
     resetImageRecovery,
@@ -356,7 +379,13 @@ export function useDurableComposerDraft({
       const capturedOwnerId = boundOwnerId ?? ownerIdRef.current;
       const capturedThreadId = boundThreadId ?? threadId;
 
-      if (!capturedThreadId || (admissionsPendingRef.current > 0 && !allowPendingAdmission)) return false;
+      if (
+        holdWritesRef.current ||
+        apiSessionIdentity.getSnapshot() !== session ||
+        !capturedThreadId ||
+        (admissionsPendingRef.current > 0 && !allowPendingAdmission)
+      )
+        return false;
 
       // P1 R7: Validate owner identity at execution time
       if (boundOwnerId !== undefined) {
@@ -395,7 +424,10 @@ export function useDurableComposerDraft({
         !snapshot.replyTo;
 
       // P1 R7: Read current revision dynamically, not frozen at enqueue time
-      const result = await writeOwnerComposerDraft(capturedThreadId, revisionRef.current, snapshot);
+      const result = await inApiSession(session, (signal) =>
+        writeOwnerComposerDraft(capturedThreadId, revisionRef.current, snapshot, signal),
+      );
+      if (!result) return false;
 
       // P1 R7: Always validate owner after async write
       if (capturedOwnerId !== ownerIdRef.current || capturedThreadId !== threadId) {
@@ -416,7 +448,7 @@ export function useDurableComposerDraft({
       clearFallbackRef.current = null;
       return true;
     },
-    [reconcileConflict, restoreAdmissionFallback, threadId],
+    [session, reconcileConflict, restoreAdmissionFallback, threadId],
   );
 
   const persistCurrentDraft = useCallback(() => {
@@ -445,6 +477,7 @@ export function useDurableComposerDraft({
     : async () => false;
 
   const { persistSettledDraft } = useComposerDraftAutosave({
+    holdWrites,
     threadId,
     hydratedRef,
     hydrationGenerationRef,
@@ -559,7 +592,33 @@ export function useDurableComposerDraft({
     contextAttachmentsRef.current = [];
     replyToIdRef.current = undefined;
   }, [imageUrlsRef]);
+  const restoreLegacyDraft = useCallback(
+    (legacy: NonNullable<Awaited<ReturnType<typeof readVerifiedLegacyThreadDraft>>>) => {
+      const canonical = canonicalDraftRef.current;
+      if (
+        apiSessionIdentity.getSnapshot() !== session ||
+        !session.ownerUserId ||
+        admissionsPendingRef.current > 0 ||
+        inputRef.current.trim() ||
+        imageUrlsRef.current.length ||
+        contextAttachmentsRef.current.length ||
+        replyToIdRef.current ||
+        (canonical &&
+          (canonical.text.trim() ||
+            canonical.imageUrls.length ||
+            canonical.contextAttachments.length ||
+            canonical.replyTo))
+      )
+        return false;
+      setInput(legacy.text);
+      setContextAttachments(legacy.contexts);
+      if (legacy.reply) setReplyTo(legacy.reply);
+      return true;
+    },
+    [session, imageUrlsRef, setInput, setContextAttachments, setReplyTo],
+  );
   return {
+    restoreLegacyDraft,
     beginAdmission,
     discardUnrestoredImages,
     markOptimisticallyCleared,

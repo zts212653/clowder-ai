@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { commitLifecycleResponseFromAppendInput } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { appendRecoveryFixture, recoveryProcessor } from './helpers/append-recovery-fixture.js';
 
 for (const completed of [true, false]) {
@@ -154,3 +155,51 @@ for (const pauseWriteReceipt of [false, true]) {
     }
   });
 }
+
+test('a canceled run still in teardown does not prematurely mark a read native Append incomplete until teardown settles', async () => {
+  let input;
+  const f = await appendRecoveryFixture(
+    async (value) => {
+      input = value;
+      return { accepted: true, handle: { provider: 'other', carrier: 'other', threadId: 'native', turnId: 'first' } };
+    },
+    { inputCompletionReceipt: true },
+  );
+  await f.append();
+  await input.onInputRead();
+
+  assert.equal(f.invocationTracker.cancel('thread', 'opus', 'owner', 'user_cancel').cancelled, true);
+  await f.processor.reconcileAppendDeliveries('thread');
+  assert.equal(
+    (await f.messageStore.getById(f.admission.message.id)).lifecycle.appendFailures,
+    undefined,
+    'canceled tombstone with unfinished provider teardown must not publish incomplete early',
+  );
+
+  f.invocationTracker.completeSlot('thread', 'opus');
+  await f.processor.reconcileAppendDeliveries('thread');
+  assert.equal(
+    (await f.messageStore.getById(f.admission.message.id)).lifecycle.appendFailures,
+    undefined,
+    'per-cat stream error before route finally still keeps teardown pending',
+  );
+
+  await commitLifecycleResponseFromAppendInput(
+    f.messageStore,
+    f.response.id,
+    'turn',
+    { status: 'canceled', completedAt: Date.now(), reason: 'user_stop' },
+    {
+      from: { kind: 'agent', catId: 'opus' },
+      userId: 'owner',
+      threadId: 'thread',
+      content: '',
+      mentions: [],
+      timestamp: Date.now(),
+    },
+  );
+  f.invocationTracker.complete('thread', 'opus');
+  await f.processor.reconcileAppendDeliveries('thread');
+  const settled = await f.messageStore.getById(f.admission.message.id);
+  assert.equal(settled.lifecycle.appendFailures?.[0]?.acceptance, 'incomplete');
+});

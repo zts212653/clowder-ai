@@ -1,5 +1,8 @@
+import type { MessageCjkCandidateSource } from './message-cjk-index-candidates.js';
+
 /** Counts only bodies already admitted to the existing SQLite matcher. No body is retained. */
 export interface CjkReadSnapshot {
+  candidateSource?: MessageCjkCandidateSource;
   bodyVisits: number;
   bodyUtf16: number;
   checkpoints: number;
@@ -20,12 +23,14 @@ export function observeCjkRead(sink: (snapshot: CjkReadSnapshot) => void) {
   let checkpoints = 0;
   let nextCheckpoint = 256;
   let started = 0;
+  let candidateSource: MessageCjkCandidateSource | undefined;
   let resourcesBefore: NativeReadResources | null = null;
   const report = (outcome: CjkReadSnapshot['outcome'], returnedRows: number | null) => {
     try {
       // Only the existing terminal event samples the closing process counters.
       const resourcesAfter = outcome === 'running' ? null : captureNativeReadResources();
       sink({
+        ...(candidateSource ? { candidateSource } : {}),
         bodyVisits,
         bodyUtf16,
         checkpoints,
@@ -55,7 +60,8 @@ export function observeCjkRead(sink: (snapshot: CjkReadSnapshot) => void) {
         return match(content);
       };
     },
-    read<T extends readonly unknown[]>(run: () => T): T {
+    read<T extends readonly unknown[]>(run: () => T, source?: MessageCjkCandidateSource): T {
+      candidateSource = source;
       started = performance.now();
       resourcesBefore = captureNativeReadResources();
       try {

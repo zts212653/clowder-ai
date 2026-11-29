@@ -25,6 +25,8 @@ function originalPresentation(attachment: ContextAttachment): { title: string; d
   switch (attachment.kind) {
     case 'asset':
       return { title: attachment.name, detail: `素材 · 第 ${attachment.work.reference.ownerRevision} 版` };
+    case 'work':
+      return { title: attachment.title, detail: `第 ${attachment.version} 版` };
     case 'thread':
       return { title: attachment.title, detail: attachment.threadId };
     case 'project-screening':
@@ -52,6 +54,7 @@ function originalPresentation(attachment: ContextAttachment): { title: string; d
 
 const KIND_LABELS: Record<ContextAttachment['kind'], string> = {
   asset: '素材',
+  work: '作品',
   thread: 'THREAD',
   workspace_file: 'FILE',
   quote: 'QUOTE',

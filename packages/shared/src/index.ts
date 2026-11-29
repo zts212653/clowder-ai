@@ -12,6 +12,7 @@ export * from './a2a-mention-grammar.js';
 export * from './acp-pool-defaults.js';
 // F246 Phase I: shared Approval Hub producer metadata (API + Web single source).
 export * from './approval-producer-catalog.js';
+export * from './artifact-shelf.js';
 // Export avatar size limits (shared between API route bodyLimit and frontend size gate)
 export * from './avatar-limits.js';
 // Export capability tips telemetry pipeline schemas (F268)
@@ -92,6 +93,7 @@ export * from './native-tool-identities.js';
 export * from './pcm16-wav.js';
 export * from './plugin-archive-replacement.js';
 export * from './plugin-configuration-required.js';
+export * from './plugin-pdl.js';
 // Browser Preview Gateway request identity shared by API and Web.
 export * from './preview-gateway.js';
 export * from './preview-visible-page-admission.js';
@@ -194,6 +196,7 @@ export * from './types/message-output-layout.js';
 export * from './types/message-publication-landing.js';
 export * from './types/message-stickers.js';
 export * from './types/output-message.js';
+export { type ProviderSummary, readProviderSummary } from './types/provider-summary.js';
 export type { CardAction, OptionAction } from './types/rich.js';
 export * from './types/video-project.js';
 export * from './types/video-project-review.js';
@@ -208,3 +211,4 @@ export * from './utils/subject-key.js';
 export * from './voice-selection-sequence.js';
 export * from './watcher-daily.js';
 export * from './worktree-notice.js';
+export * from './worktree-owner-retirement.js';

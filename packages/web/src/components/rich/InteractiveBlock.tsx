@@ -628,7 +628,7 @@ export function InteractiveBlock({
           block.title,
           ct || undefined,
         );
-        const sent = await dispatchInteractiveSend(text, sendContext);
+        const sent = await dispatchInteractiveSend(text, sendContext, messageId);
         if (!sent) {
           setLocalDisabled(false);
           setLocalSelectedIds([]);

@@ -8,6 +8,7 @@ import { AccountsQuotaPinBar } from './accounts/AccountsQuotaPinBar';
 import { AgyAccountModal } from './accounts/AgyAccountModal';
 import {
   accountDisplayName,
+  accountIsInUse,
   accountIsSelected,
   accountMembers,
   accountProvider,
@@ -15,6 +16,7 @@ import {
 import { accountMessage } from './accounts/account-message';
 import { accountsCopy } from './accounts/accounts.shell-copy';
 import { ClaudeTokenModal } from './accounts/ClaudeTokenModal';
+import { clearCliQuotaAutoState } from './accounts/CliAccountQuotaControl';
 import { useAccountDirectory } from './accounts/useAccountDirectory';
 import { quotaCopy } from './codex-accounts/quota.shell-copy';
 import type { BuiltinAccountClient, ProfileAuthType, ProfileItem } from './hub-accounts.types';
@@ -38,6 +40,7 @@ export function HubAccountsTab({
   const { cats } = useCatData();
   const [claudeModal, setClaudeModal] = useState<{ account?: ProfileItem }>();
   const [agyModal, setAgyModal] = useState<{ account?: ProfileItem }>();
+  const [agyReprobeNonces, setAgyReprobeNonces] = useState<Record<string, number>>({});
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -47,28 +50,21 @@ export function HubAccountsTab({
   const [actionError, setActionError] = useState<{ ref: string; message: string }>();
   const [brokenOpen, setBrokenOpen] = useState(false);
   const profiles = useMemo(() => normalizeBuiltinClientIds(directory.data?.providers ?? []), [directory.data]);
-  const rows = profiles.map((account) => ({
-    account,
-    provider: accountProvider(account, t),
-    members: accountMembers(
-      account,
-      cats,
+  const rows = profiles.map((account) => {
+    const selection =
       account.clientId === 'anthropic'
         ? directory.claudeSelection
         : account.clientId === 'google'
           ? directory.agySelection
-          : directory.selection,
-    ),
-    used: accountIsSelected(
+          : directory.selection;
+    return {
       account,
-      cats,
-      account.clientId === 'anthropic'
-        ? directory.claudeSelection
-        : account.clientId === 'google'
-          ? directory.agySelection
-          : directory.selection,
-    ),
-  }));
+      provider: accountProvider(account, t),
+      members: accountMembers(account, cats, selection),
+      used: accountIsInUse(account, cats, selection),
+      chosen: accountIsSelected(account, cats, selection),
+    };
+  });
   const counts = {
     all: rows.length,
     oauth: rows.filter((r) => r.account.authType === 'oauth').length,
@@ -186,20 +182,38 @@ export function HubAccountsTab({
           {t.retryRead}
         </button>
       )}
-      {directory.selection?.state === 'mixed' && (
-        <p className="account-notice">
-          {t.mixed(
-            new Set(directory.selection.members.filter((m) => m.available).map((m) => m.accountRef)).size,
-            profiles
-              .filter((p) => directory.selection?.members.some((m) => m.available && m.accountRef === p.id))
-              .map(
-                (p) =>
-                  `${accountDisplayName(p, t)}${t.memberCount(directory.selection?.members.filter((m) => m.available && m.accountRef === p.id).length ?? 0)}`,
-              )
-              .join(language === 'zh' ? '，' : ', '),
-          )}
-        </p>
-      )}
+      {(
+        [
+          ['Codex', directory.selection],
+          ['Claude', directory.claudeSelection],
+          ['Gemini', directory.agySelection],
+        ] as const
+      ).map(([tool, selection]) => {
+        if (!selection) return null;
+        const users = (ref: string) => selection.members.filter((m) => m.available && m.accountRef === ref).length;
+        const inUse = profiles
+          .filter((p) => users(p.id) > 0)
+          .map((p) => `${accountDisplayName(p, t)}${t.memberCount(users(p.id))}`)
+          .join(language === 'zh' ? '，' : ', ');
+        const chosen = profiles.find((p) => p.id === selection.accountRef);
+        if (selection.state === 'mixed')
+          return (
+            <p key={tool} className="account-notice">
+              {t.mixed(
+                tool,
+                new Set(selection.members.filter((m) => m.available).map((m) => m.accountRef)).size,
+                inUse,
+              )}
+            </p>
+          );
+        if (chosen && inUse && !users(chosen.id))
+          return (
+            <p key={tool} className="account-notice">
+              {t.unusedChoice(tool, accountDisplayName(chosen, t), inUse)}
+            </p>
+          );
+        return null;
+      })}
       <div role="group" aria-label={t.list} data-guide-id="accounts.account-list">
         {(['oauth', 'api_key'] as const).map((type) => {
           const section = visible.filter((r) => r.account.authType === type);
@@ -232,6 +246,7 @@ export function HubAccountsTab({
                           update={update}
                           onSwitch={setSwitchTarget}
                           onEdit={edit}
+                          agyReprobeNonce={agyReprobeNonces[row.account.id] ?? 0}
                           actionError={
                             actionError?.ref === row.account.id && !row.account.codex?.attempt
                               ? t.loginUnconfirmed(accountMessage(actionError.message, language))
@@ -289,7 +304,11 @@ export function HubAccountsTab({
         <AgyAccountModal
           account={agyModal.account}
           onClose={() => setAgyModal(undefined)}
-          onSaved={(profile) => {
+          onSaved={(profile, options) => {
+            if (options?.loginRefreshed) {
+              clearCliQuotaAutoState(profile.id);
+              setAgyReprobeNonces((prev) => ({ ...prev, [profile.id]: (prev[profile.id] ?? 0) + 1 }));
+            }
             update([profile]);
             void directory.refresh();
           }}

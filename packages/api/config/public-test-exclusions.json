@@ -443,6 +443,23 @@
         "matchedFileCount": 4,
         "matchedFilesHash": "da1ba0352fdb1c07470f3f1d55f977d9f8455d42e8a1ee531873a0f39ac0882b"
       }
+    },
+    {
+      "id": "home-look-at-media-helper",
+      "match": "^test/look-at-media(?:-audio-timeline|-bucket|-wiring)?\\.test\\.js$",
+      "category": "source_only",
+      "reason": "These exact four suites exercise the home-only look:media CLI and its scripts/lib/look-at-media.mjs helper omitted from public export. The wiring suite checks the packaged guard naming and invoking that private CLI; all four remain in the home API test entry with fake Cloud Storage/Vertex, synthetic account stores and local ffmpeg fixtures. The public AGY media-budget runtime and its test remain selected and exported.",
+      "owner": "@codex61-sol",
+      "introducedBy": "Task1362 successor runtime closure at 3ad55d6df9",
+      "expiresOn": "2026-12-31",
+      "audit": {
+        "reviewedOn": "2026-11-27",
+        "sourceHead": "3ad55d6df934fa116500552d23915b5b6b1dba38",
+        "publicHead": "60bd0aadb8e24a455c6b12f33f07b755518c5200",
+        "status": "source_dependency_failure",
+        "matchedFileCount": 4,
+        "matchedFilesHash": "833af3f13f539eda977ee38929611b285dafeecc461489eb34a02813d49b7fce"
+      }
     }
   ]
 }

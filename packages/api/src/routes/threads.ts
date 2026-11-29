@@ -1,5 +1,9 @@
 import { type CloudBindingRefusal, catRegistry } from '@cat-cafe/shared';
-import { resolveCloudConversationCat } from '../domains/cats/services/cloud-bridge/cloud-conversation-identity.js';
+import {
+  type CloudConversationProvider,
+  cloudConversationProviderOf,
+  resolveCloudConversationCat,
+} from '../domains/cats/services/cloud-bridge/cloud-conversation-identity.js';
 import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
 /**
  * Thread API Routes
@@ -11,19 +15,23 @@ import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
  */
 
 import type { CatId, GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
-import { catIdSchema, projectThreadWorks } from '@cat-cafe/shared';
+import { catIdSchema, matchesWorkType, projectThreadWorks, WORK_TYPE_FILTERS } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 import type { InvocationTracker } from '../domains/cats/services/agents/invocation/InvocationTracker.js';
 import type { QueueProcessor } from '../domains/cats/services/agents/invocation/QueueProcessor.js';
 import type { TaskProgressStore } from '../domains/cats/services/agents/invocation/TaskProgressStore.js';
+import { ORDERED_WORKS_PREFIX } from '../domains/cats/services/agents/routing/global-works-order.js';
 import { readGlobalWorksPage, WorksPageError } from '../domains/cats/services/agents/routing/global-works-page.js';
 import {
   type PrTitleReader,
   readArtifactPrTitles,
 } from '../domains/cats/services/agents/routing/thread-artifact-pr-titles.js';
-import { observeThreadArtifactRead } from '../domains/cats/services/agents/routing/thread-artifact-read-diagnostics.js';
+import {
+  observeGlobalArtifactRead,
+  observeThreadArtifactRead,
+} from '../domains/cats/services/agents/routing/thread-artifact-read-diagnostics.js';
 import {
   aggregateProjectedThreadArtifacts,
   collectThreadMessageArtifacts,
@@ -39,7 +47,7 @@ import type { IBacklogStore } from '../domains/cats/services/stores/ports/Backlo
 import type { DeliveryCursorStore } from '../domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import type { IDraftStore } from '../domains/cats/services/stores/ports/DraftStore.js';
 import type { IMemoryStore } from '../domains/cats/services/stores/ports/MemoryStore.js';
-import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { ITaskStore } from '../domains/cats/services/stores/ports/TaskStore.js';
 import type {
@@ -70,7 +78,10 @@ import {
   withIndependentWorksRead,
 } from '../domains/collaborative-content/works/catalogue.js';
 import { projectThreadRelations } from '../domains/thread-navigation/thread-relation-projection.js';
-import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/video-studio/content-owner/global-artifact-work-lineage.js';
+import type {
+  ArtifactWorkLineageObserver,
+  GlobalArtifactWorkLineageResolverHolder,
+} from '../domains/video-studio/content-owner/global-artifact-work-lineage.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
@@ -78,12 +89,22 @@ import { CHATGPT_CHAT_URL_REGEX } from '../utils/chatgpt-chat-url.js';
 import { migrateStoredProjectPath, validateNewProjectPath } from '../utils/persistent-project-path.js';
 import { resolveStrictUserId, resolveUserId } from '../utils/request-identity.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
+import { readOrderedWorksView } from './ordered-works-view.js';
 import { readRecentWorksView } from './recent-works-view.js';
 import {
   composeSidebarPresence,
   type SidebarPresence,
   type SidebarPresenceSource,
 } from './sidebar-presence-projection.js';
+import {
+  collectDistinctProjectPaths,
+  DEFAULT_SIDEBAR_SEARCH_LIMIT,
+  MAX_SIDEBAR_IDS,
+  MAX_SIDEBAR_PAGE_LIMIT,
+  matchesSidebarSearchQuery,
+  projectSidebarThreadRow,
+  selectSidebarWindow,
+} from './sidebar-projection.js';
 import { createSidebarCompositionTimer, sendCanonicalSidebarSnapshot } from './sidebar-snapshot-http.js';
 import { createThreadProjectPathResolver, mapThreadList } from './thread-list-project-migration.js';
 
@@ -92,6 +113,7 @@ const WRITE_OPS = new Set(['edit', 'create', 'delete']);
 const recentWorksQuerySchema = z
   .object({
     view: z.literal('recent-works'),
+    projectId: z.string().min(1).max(4096).optional(),
     limit: z.coerce.number().int().min(1).max(12).default(3),
   })
   .strict();
@@ -101,8 +123,12 @@ const pagedWorksQuerySchema = z
     view: z.literal('works'),
     read: z.literal('pages'),
     cursor: z.string().min(1).max(4096).optional(),
+    refresh: z.string().min(1).max(4096).optional(),
+    type: z.enum(WORK_TYPE_FILTERS).optional(),
+    surface: z.literal('home').optional(),
   })
-  .strict();
+  .strict()
+  .refine((query) => !query.refresh || (query.surface === 'home' && !query.cursor));
 
 type StoredReadCoordinateAssessment =
   | { kind: 'valid'; primary: NonNullable<ReturnType<typeof parseCursor>> }
@@ -539,6 +565,7 @@ async function projectGlobalArtifactWorkLineage(
   holder: GlobalArtifactWorkLineageResolverHolder | undefined,
   ownerUserId: string,
   artifacts: GlobalArtifactDTO[],
+  observer?: ArtifactWorkLineageObserver,
 ): Promise<{
   artifacts: GlobalArtifactDTO[];
   total: number;
@@ -548,7 +575,7 @@ async function projectGlobalArtifactWorkLineage(
   if (!resolver)
     return { artifacts: withoutWorkLineage(artifacts), total: artifacts.length, workLineage: 'unavailable' };
   try {
-    const works = await resolver.resolve({ ownerUserId, artifacts });
+    const works = await resolver.resolve({ ownerUserId, artifacts }, observer);
     if (works.length !== artifacts.length) throw new Error('Artifact work lineage result length mismatch');
     const projected = artifacts.map((artifact, index) => {
       const work = works[index];
@@ -693,6 +720,13 @@ const listThreadsSchema = z.object({
   view: z.enum(['sidebar']).optional(),
   projectPath: z.string().min(1).max(500).optional(),
   q: z.string().trim().min(1).max(200).optional(),
+  /** Sidebar pagination & targeted hydration options. */
+  scope: z.enum(['initial', 'all']).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_SIDEBAR_PAGE_LIMIT).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+  includeThreadId: z.string().trim().min(1).max(200).optional(),
+  includeThreadIds: z.string().trim().min(1).max(8000).optional(),
+  ids: z.string().trim().min(1).max(16000).optional(),
   backlogItemIds: z.string().trim().min(1).max(4000).optional(),
   hasBacklogItemId: z.union([z.boolean(), z.string().trim().min(1).max(8)]).optional(),
   /** F058 Phase G: comma-separated feature IDs to match against thread titles (e.g. "f058,f042") */
@@ -766,14 +800,9 @@ export function sanitizeThreadForResponse(thread: Thread, _userId: string): Thre
   return sanitized as Thread;
 }
 
-function projectThreadForListView(
-  thread: Thread,
-  view: 'sidebar' | undefined,
-  presence?: SidebarPresence,
-): Thread | (Omit<Thread, 'threadMemory'> & { presence: SidebarPresence }) {
+function projectThreadForListView(thread: Thread, view: 'sidebar' | undefined, presence?: SidebarPresence) {
   if (view !== 'sidebar') return thread;
-  const { threadMemory: _threadMemory, ...summary } = thread;
-  return { ...summary, presence: presence ?? { status: 'idle' } };
+  return projectSidebarThreadRow(thread, presence);
 }
 
 async function migrateRuntimeProjectPath(
@@ -1031,6 +1060,12 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       view,
       projectPath,
       q,
+      scope,
+      limit,
+      offset,
+      includeThreadId,
+      includeThreadIds,
+      ids: idsRaw,
       backlogItemIds,
       hasBacklogItemId: hasBacklogItemIdRaw,
       featureIds,
@@ -1040,15 +1075,30 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     const hasBacklogItemId = parseOptionalBooleanQuery(hasBacklogItemIdRaw);
     const showDeleted = parseOptionalBooleanQuery(deletedRaw);
     const includeConcierge = parseOptionalBooleanQuery(includeConciergeRaw);
-    const isCanonicalSidebarSnapshot =
+    const requestedSidebarIds =
+      idsRaw !== undefined
+        ? new Set(
+            idsRaw
+              .split(',')
+              .map((id) => id.trim())
+              .filter((id) => id.length > 0),
+          )
+        : null;
+    if (requestedSidebarIds && requestedSidebarIds.size > MAX_SIDEBAR_IDS) {
+      reply.status(400);
+      return { error: `Too many ids (max ${MAX_SIDEBAR_IDS})` };
+    }
+    const isUnfilteredSidebarView =
       view === 'sidebar' &&
       projectPath === undefined &&
       q === undefined &&
+      requestedSidebarIds === null &&
       backlogItemIds === undefined &&
       hasBacklogItemIdRaw === undefined &&
       featureIds === undefined &&
       deletedRaw === undefined &&
       includeConciergeRaw === undefined;
+    const isCanonicalSidebarSnapshot = isUnfilteredSidebarView && (offset === undefined || offset === 0);
     const sidebarCompositionStartedAt = isCanonicalSidebarSnapshot ? performance.now() : null;
     const sidebarTiming = isCanonicalSidebarSnapshot ? createSidebarCompositionTimer() : undefined;
     const userId = resolveUserId(request, { defaultUserId: 'default-user' });
@@ -1083,11 +1133,19 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             [...new Set([projectPath, migratedProjectPath])].map((path) => threadStore.listByProject(userId, path)),
           )
         : null;
+    const sidebarLookupIds =
+      view === 'sidebar' && !projectPath && !featureIds && requestedSidebarIds?.size ? [...requestedSidebarIds] : null;
     let threads = projectPathMatches
       ? [...new Map(projectPathMatches.flat().map((thread) => [thread.id, thread] as const)).values()]
-      : await threadStore.list(userId);
+      : sidebarLookupIds && threadStore.listCandidates
+        ? await threadStore.listCandidates(userId, sidebarLookupIds)
+        : await threadStore.list(userId);
     sidebarTiming?.mark('listMs');
-    if (canonicalConciergeId && !threads.some((thread) => thread.id === canonicalConciergeId)) {
+    if (
+      canonicalConciergeId &&
+      (!sidebarLookupIds || requestedSidebarIds?.has(canonicalConciergeId)) &&
+      !threads.some((thread) => thread.id === canonicalConciergeId)
+    ) {
       const canonical = await threadStore.get(canonicalConciergeId);
       if (
         canonical &&
@@ -1179,14 +1237,12 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       threads = threads.filter((thread) => !!thread.backlogItemId);
     }
 
+    if (requestedSidebarIds && requestedSidebarIds.size > 0) {
+      threads = threads.filter((thread) => requestedSidebarIds.has(thread.id));
+    }
+
     if (q) {
-      const needle = q.toLowerCase();
-      threads = threads.filter((thread) => {
-        const title = (thread.title ?? '').toLowerCase();
-        const fallback = (thread.id === 'default' ? '大厅' : '未命名对话').toLowerCase();
-        const project = (thread.projectPath ?? '').toLowerCase();
-        return title.includes(needle) || fallback.includes(needle) || project.includes(needle) || thread.id === q;
-      });
+      threads = threads.filter((thread) => matchesSidebarSearchQuery(thread, q));
     }
 
     // F069: Hydrate unread summaries from read state store
@@ -1214,14 +1270,61 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         : undefined;
     sidebarTiming?.mark('presenceMs');
 
-    const response = {
-      threads: threads.map((thread) => projectThreadForListView(thread, view, presenceByThread?.get(thread.id))),
-    };
-    sidebarTiming?.mark('dtoProjectMs');
-    if (sidebarCompositionStartedAt !== null) {
-      return sendCanonicalSidebarSnapshot(request, reply, response, sidebarCompositionStartedAt, sidebarTiming?.phases);
+    if (isUnfilteredSidebarView) {
+      const windowed = selectSidebarWindow(threads, presenceByThread, {
+        scope,
+        limit,
+        offset,
+        includeThreadId,
+        includeIds: includeThreadIds === undefined ? undefined : new Set(includeThreadIds.split(',')),
+      });
+      sidebarTiming?.mark('dtoProjectMs');
+      if (sidebarCompositionStartedAt !== null) {
+        return sendCanonicalSidebarSnapshot(
+          request,
+          reply,
+          windowed,
+          sidebarCompositionStartedAt,
+          sidebarTiming?.phases,
+        );
+      }
+      return windowed;
     }
+
+    let projectedThreads = threads.map((thread) =>
+      projectThreadForListView(thread, view, presenceByThread?.get(thread.id)),
+    );
+    if (view === 'sidebar' && q) {
+      const searchLimit = limit ?? DEFAULT_SIDEBAR_SEARCH_LIMIT;
+      projectedThreads = projectedThreads
+        .sort((a, b) => {
+          const pinDiff = Number(b.pinned === true) - Number(a.pinned === true);
+          if (pinDiff !== 0) return pinDiff;
+          return (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0) || a.id.localeCompare(b.id);
+        })
+        .slice(0, searchLimit);
+    }
+    const response = { threads: projectedThreads };
+    sidebarTiming?.mark('dtoProjectMs');
     return response;
+  });
+
+  // Lightweight project-path discovery for Settings / Governance without transferring full threads.
+  // Keep this route before `/:id` so "projects" cannot be captured as a thread id.
+  app.get('/api/threads/projects', async (request, reply) => {
+    const userId = resolveUserId(request, { defaultUserId: 'default-user' });
+    if (!userId) {
+      reply.status(401);
+      return { error: 'Identity required (session cookie or X-Cat-Cafe-User header)' };
+    }
+    const resolveListProjectPath = createThreadProjectPathResolver();
+    const canonicalConciergeId = await opts.conciergeThreadService?.findThreadId(userId);
+    let threads = await threadStore.list(userId);
+    threads = await mapThreadList(threads, async (thread) =>
+      migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath),
+    );
+    threads = threads.filter((thread) => !isConciergeThread(thread) || thread.id === canonicalConciergeId);
+    return { projectPaths: collectDistinctProjectPaths(threads) };
   });
 
   // GET /api/threads/:id - 获取对话详情
@@ -1320,9 +1423,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       await threadStore.updateTitle(id, title);
       try {
         opts.indexBuilder?.markThreadDirty(id);
-        await opts.indexBuilder?.flushDirtyThreads?.();
       } catch (err) {
-        log.warn({ err, threadId: id }, 'failed to refresh thread evidence index after title update');
+        log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
       }
     }
     if (pinned !== undefined) await threadStore.updatePin(id, pinned);
@@ -1446,7 +1548,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     // F202 h3c-2: which cat's binding is the thread's ChatGPT conversation is the Host's answer, not
     // a fixed id — the panel lists the binding of the configured cloud cat, and none when the
     // provider has no cat or several.
-    return { bindings, cloudCat: resolveCloudConversationCat(catRegistry, 'chatgpt') };
+    // The contract provider each cloud cat converses through: a client draws a cat's conversation
+    // choice by provider, without knowing the Host's cat → provider table.
+    const providers: Record<string, CloudConversationProvider> = {};
+    for (const catId of Object.keys(catRegistry.getAllConfigs())) {
+      const provider = cloudConversationProviderOf(catRegistry, catId);
+      if (provider) providers[catId] = provider;
+    }
+    return { bindings, cloudCat: resolveCloudConversationCat(catRegistry, 'chatgpt'), providers };
   });
 
   // PATCH /api/threads/:id/cloud-bindings — STRICT user-owned only.
@@ -1818,6 +1927,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       return readRecentWorksView({
         userId,
         limit: parsed.data.limit,
+        projectId: parsed.data.projectId,
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,
@@ -1832,54 +1942,121 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       });
     }
 
-    return withIndependentWorksRead(opts.artifactWorkLineage?.independent, userId, async (independentWorks) => {
-      if (rawQuery.view === 'works' && rawQuery.read === 'pages') {
-        const query = pagedWorksQuerySchema.safeParse(rawQuery);
-        if (!query.success) return reply.code(400).send({ error: 'Invalid paged works query' });
+    if (rawQuery.view === 'works' && rawQuery.read === 'pages') {
+      const parsed = pagedWorksQuerySchema.safeParse(rawQuery);
+      if (!parsed.success) return reply.code(400).send({ error: 'Invalid paged works query' });
+      return observeGlobalArtifactRead(request.log, async (measure, recordWorkRead, recordLineageRead) => {
+        const { cursor, refresh, type = 'all', surface } = parsed.data;
+        const home = surface === 'home';
         const started = performance.now();
+        const independent = opts.artifactWorkLineage?.independent;
+        const threads = await measure('threads', () => threadStore.list(userId));
+        const owned = threads.filter((thread) => thread.createdBy === userId || thread.createdBy === 'system');
+        const accepted = async (threadId: string, messages: readonly StoredMessage[]) => {
+          const result = await measure('acceptedFiles', () =>
+            readAcceptedWorkspaceArtifacts(
+              opts.acceptedWorkspaceArtifacts,
+              userId,
+              threadId,
+              projectAppliedWorkspaceReceipts(messages),
+            ),
+          );
+          if (!result.complete) throw new WorksPageError('Accepted work source unavailable', 503);
+          return result.artifacts;
+        };
+        const project = async (artifacts: GlobalArtifactDTO[]) => {
+          const titled = await measure('prTitles', () => readArtifactPrTitles(artifacts, opts.prTitleReader));
+          return measure('lineage', () =>
+            projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, titled, recordLineageRead),
+          );
+        };
         try {
-          const page = await readGlobalWorksPage({
-            userId,
-            cursor: query.data.cursor,
-            threads: await threadStore.list(userId),
-            messages: messageStore,
-            tasks: taskStore,
-            accepted: async (threadId, messages) => {
-              const result = await readAcceptedWorkspaceArtifacts(
-                opts.acceptedWorkspaceArtifacts,
-                userId,
-                threadId,
-                projectAppliedWorkspaceReceipts(messages),
-              );
-              if (!result.complete) throw new WorksPageError('Accepted work source unavailable', 503);
-              return result.artifacts;
-            },
-            ...(independentWorks
-              ? {
-                  ownedWorks: (threadId: string, after?: string, snapshot?: string) =>
-                    independentWorks.readThread({ ownerUserId: userId, threadId, after, snapshot }),
-                }
-              : {}),
-          });
-          const artifacts = await readArtifactPrTitles(page.artifacts, opts.prTitleReader);
-          const projected = await projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, artifacts);
+          const ordered =
+            cursor?.startsWith(ORDERED_WORKS_PREFIX) ||
+            (!cursor &&
+              typeof messageStore?.getOwnerBeforeBounded === 'function' &&
+              typeof taskStore?.listByRegistrationBefore === 'function' &&
+              (!independent || typeof independent.readRecent === 'function'));
+          if (refresh && !ordered) return reply.code(400).send({ error: 'Works refresh unavailable' });
+          const page =
+            ordered && messageStore && taskStore
+              ? await readOrderedWorksView({
+                  userId,
+                  cursor,
+                  refresh,
+                  filter: type,
+                  home,
+                  store: messageStore,
+                  tasks: taskStore,
+                  independent,
+                  measure,
+                  recordWorkRead,
+                  accepted,
+                  project,
+                  threads: new Map(owned.map((thread) => [thread.id, thread.title ?? thread.id])),
+                  ownedThreads: new Set(
+                    owned.filter((thread) => thread.createdBy === userId).map((thread) => thread.id),
+                  ),
+                })
+              : await withIndependentWorksRead(
+                  independent,
+                  userId,
+                  async (reader) => {
+                    const page = await measure('legacySources', () =>
+                      readGlobalWorksPage({
+                        userId,
+                        cursor,
+                        threads: owned,
+                        messages: messageStore,
+                        tasks: taskStore,
+                        accepted,
+                        ...(reader
+                          ? {
+                              ownedWorks: (threadId: string, after?: string, snapshot?: string) =>
+                                measure('independentWorks', () =>
+                                  reader.readThread({ ownerUserId: userId, threadId, after, snapshot }),
+                                ),
+                            }
+                          : {}),
+                      }),
+                    );
+                    const matching = page.artifacts.filter(
+                      (item) =>
+                        item.shelf !== undefined && matchesWorkType(item, type) && (!home || item.shelf === 'work'),
+                    );
+                    return { ...page, ...(await project(matching)) };
+                  },
+                  recordWorkRead,
+                );
           request.log.info(
-            { worksPage: { ...page.cost, durationMs: performance.now() - started, complete: page.complete } },
+            {
+              worksPage: {
+                durationMs: performance.now() - started,
+                complete: page.complete,
+                rows: page.artifacts.length,
+              },
+            },
             'Bounded global works page',
           );
           return {
-            artifacts: projected.artifacts,
-            workLineage: projected.workLineage,
-            pageTotal: projected.artifacts.length,
+            artifacts: page.artifacts,
+            workLineage: page.workLineage,
+            pageTotal: page.artifacts.length,
             view: 'works',
             complete: page.complete,
             ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+            ...('refreshCursor' in page && typeof page.refreshCursor === 'string'
+              ? { refreshCursor: page.refreshCursor }
+              : {}),
+            ...('incompleteSources' in page && page.incompleteSources ? { incompleteSources: true } : {}),
           };
         } catch (error) {
           if (error instanceof WorksPageError) return reply.code(error.statusCode).send({ error: error.message });
           throw error;
         }
-      }
+      });
+    }
+    return withIndependentWorksRead(opts.artifactWorkLineage?.independent, userId, async (independentWorks) => {
       const worksView = rawQuery.view === 'works';
       if (worksView && !worksQuerySchema.safeParse(rawQuery).success)
         return reply.code(400).send({ error: 'Invalid works view query' });

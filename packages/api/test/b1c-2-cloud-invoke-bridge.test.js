@@ -459,6 +459,43 @@ describe('F247 AC-B1c-4: fallback message content', () => {
     assert.equal(parsed.outboundReceipt.idempotency.disposition, 'replayed');
   });
 
+  it('distinguishes a rejected composer insert from a submission without a receipt', () => {
+    for (const [errorCode, phase, status] of [
+      ['COMPOSER_NATIVE_INSERT_UNAVAILABLE', 'failed_before_submit', 'failed'],
+      ['COMPOSER_DOM_UNSUPPORTED', 'empty_check', 'failed'],
+      ['HOST_MESSAGE_NOT_OBSERVED', 'submitted_waiting_receipt', 'unknown'],
+    ]) {
+      const failureDiagnostic = {
+        v: 1,
+        errorCode,
+        nextAction: 'inspect_bound_tab',
+        fingerprint: { v: 1, phase, adapterRevision: 'test', artifactRevision: 'test', nodes: [], truncated: false },
+      };
+      const { outboundReceipt, message } = JSON.parse(
+        buildCloudBridgeStatusContent({
+          catId: 'gpt-pro',
+          outcome: {
+            kind: 'error',
+            reason: 'host-append-failed',
+            message: errorCode,
+            failureDiagnostic,
+            idempotentReplay: false,
+          },
+          audit: {
+            sourceMessageId: 'source-insert-failure',
+            sourceSender: { kind: 'user', id: 'alice' },
+            dispatchInvocationId: 'inv-insert-failure',
+          },
+        }),
+      );
+      assert.equal(outboundReceipt.status, status, errorCode);
+      assert.equal(outboundReceipt.transport, 'host');
+      assert.equal(outboundReceipt.idempotency.disposition, 'fresh');
+      assert.deepEqual(outboundReceipt.failure, failureDiagnostic);
+      if (errorCode === 'COMPOSER_NATIVE_INSERT_UNAVAILABLE') assert.match(message, /输入框/);
+    }
+  });
+
   it('survives undefined detail', () => {
     const out = buildFallbackMessageContent({ reason: 'no-adapter', catId: 'gpt-pro' });
     const parsed = JSON.parse(out);

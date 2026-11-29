@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { WATCHER_CONFIG_DEFAULTS } from '@cat-cafe/shared';
 import { chromium } from 'playwright';
 import { build } from 'vite';
 
@@ -156,6 +157,17 @@ async function open(
       return handler.fulfill({ contentType: 'application/json', body: JSON.stringify({ userId: 'owner-1' }) });
     if (url.pathname === '/api/config/cat-order')
       return handler.fulfill({ contentType: 'application/json', body: JSON.stringify({ catOrder: [] }) });
+    if (url.pathname === `/api/threads/${THREAD}/watcher`) {
+      return handler.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          config: WATCHER_CONFIG_DEFAULTS,
+          capability: { supported: false },
+          enabled: false,
+          rolloutEnabled: false,
+        }),
+      });
+    }
     if (url.pathname === '/api/config/env') return handler.fulfill({ contentType: 'application/json', body: '{}' });
     if (url.pathname.startsWith('/api/')) {
       const raw = request.postData();
@@ -174,7 +186,13 @@ async function open(
     });
   });
   await page.goto(`${origin}/?s=${scene}${mount ? '&mount=1' : ''}`, { waitUntil: 'networkidle' });
-  await page.waitForSelector(ready);
+  try {
+    await page.waitForSelector(ready);
+  } catch (error) {
+    const rendered = await page.locator('body').innerText();
+    await page.close();
+    throw new Error(`${scene}: ${errors.join(' | ')}; rendered ${rendered.slice(0, 300)}`, { cause: error });
+  }
   // Avatars are real files; wait for them so the shots and the boxes are final.
   await page.evaluate(() =>
     Promise.all(Array.from(document.images).map((img) => (img.complete ? null : img.decode().catch(() => null)))),
@@ -288,6 +306,30 @@ test('■ stops the run through the same cancel request, then re-reads the execu
   assert.deepEqual(session.calls[0].body, { catId: 'opus' });
   finish(session);
   await session.page.close();
+});
+
+test('the mounted v2 footer rehydrates an AGY tool and stops its exact execution', async () => {
+  for (const width of [800, 390]) {
+    const session = await open('agy-silent', { mount: true, width });
+    const { page } = session;
+    try {
+      const label = page.getByText(/run_command 运行中 · 静默 2:\d{2}/).filter({ visible: true });
+      await label.waitFor();
+      assert.equal((await rowBox(page)).h, 36);
+      await shot(page, `agy-silence-${width}`);
+      await page.getByTestId('execution-row-stop').getByRole('button').click();
+      await waitForCall(
+        session,
+        (call) => call.key === `POST /api/threads/${THREAD}/executions/live/exec-gemini/cancel`,
+      );
+      const cancel = session.calls.filter((call) => call.key.endsWith('/cancel'));
+      assert.equal(cancel.length, 1);
+      assert.deepEqual(cancel[0].body, { catId: 'gemini' });
+      finish(session);
+    } finally {
+      await page.close();
+    }
+  }
 });
 
 test('the panel floats over the chat: nothing moves, Esc and an outside press close it', async () => {

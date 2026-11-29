@@ -40,6 +40,13 @@ function revision(root, ref) {
   return git(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]).trim();
 }
 
+function ciBaseline(environment) {
+  const sha = environment.CAT_CAFE_GATE_BASE_SHA;
+  if (sha === undefined) return undefined;
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(sha)) throw new Error('Invalid CI baseline SHA');
+  return sha;
+}
+
 function selectedInputs(root, { staged, base }) {
   const head = revision(root, 'HEAD');
   if (staged)
@@ -84,8 +91,12 @@ function main() {
   try {
     const args = process.argv.slice(2);
     const staged = args.length === 1 && args[0] === '--staged';
-    const base = args.length === 2 && args[0] === '--base' ? args[1] : undefined;
-    if (args.length && !staged && !base) throw new Error('Usage: check-api-sync-calls [--staged | --base <revision>]');
+    const explicitBase = args.length === 2 && args[0] === '--base' ? args[1] : undefined;
+    if (args.length && !staged && !explicitBase)
+      throw new Error('Usage: check-api-sync-calls [--staged | --base <revision>]');
+    // Use the existing frozen baseline shared by local gates and public CI;
+    // stable main can lag the integration branch by many releases.
+    const base = explicitBase ?? (staged ? undefined : ciBaseline(process.env));
     const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
     const result = checkApiSyncCalls(root, { staged, base });
     for (const finding of result.findings)

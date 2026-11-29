@@ -1,7 +1,14 @@
+import type { PluginIconSpec, PluginMentionTarget } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import { formatCatDisplayName } from '@/lib/cat-display-name';
 import { catColorVar } from '@/lib/cat-slug';
 import { GROUP_MENTION_COLOR } from '@/lib/color-defaults';
+import {
+  buildMentionPickerView,
+  extractPinyinTokens,
+  type MentionCatSource,
+  type MentionPickerView,
+} from '@/lib/mention-picker-model';
 
 export interface CatOption {
   id: string;
@@ -26,17 +33,22 @@ export interface CatOption {
   searchTerms?: readonly string[];
 }
 
-/** Menu entries whose label, insert, id or other names contain the typed fragment. */
+/** Menu entries whose label, insert, id, pinyin or other names contain the typed fragment. */
 export function filterMentionOptions(options: readonly CatOption[], filter: string): CatOption[] {
   if (!filter) return [...options];
   const lower = filter.toLowerCase();
-  return options.filter(
-    (opt) =>
+  return options.filter((opt) => {
+    if (
       opt.label.toLowerCase().includes(lower) ||
       opt.insert.toLowerCase().includes(lower) ||
       (opt.isPlugin ? opt.desc.toLowerCase().includes(lower) : opt.id.toLowerCase().includes(lower)) ||
-      (opt.searchTerms ?? []).some((term) => term.toLowerCase().includes(lower)),
-  );
+      (opt.searchTerms ?? []).some((term) => term.toLowerCase().includes(lower))
+    ) {
+      return true;
+    }
+    const py = extractPinyinTokens([opt.label, ...(opt.searchTerms ?? [])].join(' '));
+    return py.initials.some((token) => token.includes(lower)) || py.fulls.some((token) => token.startsWith(lower));
+  });
 }
 
 /** Static group mention shortcuts — shown at top of autocomplete.
@@ -167,6 +179,56 @@ export function buildWhisperOptions(cats: CatData[]): CatOption[] {
   }));
 }
 
+export function toMentionCatSources(cats: readonly CatData[]): MentionCatSource[] {
+  return cats.map((cat) => {
+    const providerLabel = detectCloudProvider(cat);
+    return {
+      id: cat.id,
+      displayName: cat.displayName,
+      nickname: cat.nickname,
+      variantLabel: cat.variantLabel,
+      breedId: cat.breedId,
+      breedDisplayName: cat.breedDisplayName,
+      mentionPatterns: cat.mentionPatterns,
+      searchAliases: cat.name ? [cat.name] : undefined,
+      defaultModel: cat.defaultModel,
+      avatar: cat.avatar,
+      color: cat.color,
+      cssColor: catColorVar(cat.id, 'primary'),
+      formattedLabel: formatCatLabel(cat),
+      roleDescription: cat.roleDescription,
+      isLead: cat.roster?.lead === true,
+      available: isAvailable(cat),
+      ...(providerLabel ? { isCloud: true, providerLabel } : {}),
+    };
+  });
+}
+
+export function buildMentionPickerViewFromCats(
+  cats: readonly CatData[],
+  plugins: readonly PluginMentionTarget[],
+  query: string,
+  options?: {
+    readonly inThreadCatIds?: readonly string[];
+    readonly preferredCatIds?: readonly string[];
+    readonly includePlugins?: boolean;
+  },
+): MentionPickerView {
+  return buildMentionPickerView({
+    cats: toMentionCatSources(cats),
+    plugins: plugins.map((plugin) => ({
+      id: plugin.id,
+      alias: plugin.alias,
+      displayName: plugin.displayName,
+      icon: plugin.icon ?? 'blocks',
+    })),
+    query,
+    inThreadCatIds: options?.inThreadCatIds,
+    preferredCatIds: options?.preferredCatIds,
+    includePlugins: options?.includePlugins,
+  });
+}
+
 /** Pure detection — returns menu trigger type from current input, or null. */
 export function detectMenuTrigger(
   val: string,
@@ -183,5 +245,3 @@ export function detectMenuTrigger(
   }
   return null;
 }
-
-import type { PluginIconSpec, PluginMentionTarget } from '@cat-cafe/shared';

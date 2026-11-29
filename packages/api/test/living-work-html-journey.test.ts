@@ -51,3 +51,25 @@ test('Works fixed-version HTTP reads and a cat resume/edit share the same owner 
   assert.equal(forbidden.json().html, undefined);
   assert.equal((await f.owner.listOutbox(first.contentRef)).length, 2, 'preview reads never save a version');
 });
+
+test('KD-10 a human-created Work is returned by the real homepage catalogue without cat attribution', async (t) => {
+  const f = await htmlFixture(t);
+  const created = await f.app.inject({
+    method: 'POST',
+    url: '/api/works/command',
+    headers: { 'x-fixture-user': 'operator' },
+    payload: { threadId: 'thread-cover', command: { ...htmlCreate, operationId: 'human-manuscript' } },
+  });
+  assert.equal(created.statusCode, 200, created.body);
+  const source = created.json().reference;
+  const recent = await new WorkCatalogue(f.service).readRecent({
+    ownerUserId: 'operator',
+    threadTitles: new Map([['thread-cover', 'Human manuscript']]),
+    limit: 12,
+  });
+  const item = recent.artifacts.find((artifact) => artifact.work?.contentRef === source.contentRef);
+  assert.ok(item, 'human-authored retained owner head must pass catalogue admission');
+  assert.equal(item.catId, null);
+  assert.equal(item.shelf, 'work');
+  assert.equal(projectRecentWorks(recent.artifacts, 'resolved', 12).length, 1);
+});

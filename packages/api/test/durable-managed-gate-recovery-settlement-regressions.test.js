@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import { initializeDurableManagedGateJob } from '../dist/domains/ball-custody/durable-managed-gate-job.js';
 import { readDurableGateRecovery } from '../dist/domains/ball-custody/durable-managed-gate-recovery.js';
+import { durableManagedGateOutcomeApartFromCleanup } from '../dist/infrastructure/managed-runner/managed-runner-durable-child.js';
 import { ManagedRunner } from '../dist/infrastructure/managed-runner.js';
-import { durableManagedGateOutcomeApartFromCleanup } from '../dist/infrastructure/managed-runner-durable-child.js';
 
 const FROZEN_IDENTITY = {
   headSha: '1'.repeat(40),

@@ -70,11 +70,13 @@ test('concurrent unchanged polls preserve the seal while a damaged durable epoch
   const f = await integrityPollFixture(t);
   const replies = await Promise.all(Array.from({ length: 8 }, () => f.request({ kind: 'state' })));
   assert.ok(replies.every((reply) => reply.kind === 'state'));
-  await f.runtime.brokerStore.transaction((tx) => {
-    const ledger = tx.staticFeatures.get();
+  await f.runtime.brokerStore.transaction(async (tx) => {
+    const ledger = await tx.staticFeatures.get(f.installed.pluginInstanceId);
     const epoch = ledger.epochs.at(-1);
     assert.ok(epoch);
-    tx.staticFeatures.put(containStaticFeatureEpoch(ledger, f.installed.pluginInstanceId, epoch.integrityEpoch, 2000));
+    await tx.staticFeatures.update(
+      containStaticFeatureEpoch(ledger, f.installed.pluginInstanceId, epoch.integrityEpoch, 2000),
+    );
   });
   assert.equal((await f.request({ kind: 'state' })).kind, 'error');
 });
@@ -95,9 +97,13 @@ test('owner disable during a successful owner HTTP read fences the reply after t
   });
   const pending = f.request({ kind: 'state' });
   await entered;
-  await f.runtime.inventoryStore.transaction((tx) => {
-    const instance = tx.instances.get(f.installed.pluginInstanceId)!;
-    tx.instances.put({ ...instance, activationState: 'disabled', lifecycleRevision: instance.lifecycleRevision + 1 });
+  await f.runtime.inventoryStore.transaction(async (tx) => {
+    const instance = (await tx.instances.get(f.installed.pluginInstanceId))!;
+    await tx.instances.put({
+      ...instance,
+      activationState: 'disabled',
+      lifecycleRevision: instance.lifecycleRevision + 1,
+    });
   });
   release();
   assert.equal((await pending).kind, 'error');

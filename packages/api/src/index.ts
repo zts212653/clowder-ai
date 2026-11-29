@@ -1,3 +1,5 @@
+// Must stay the first import: it marks this thread as the API loop before any other module can read a process snapshot.
+import './utils/api-main-thread-mark.js';
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
 import { AgentServiceUnavailableError } from './domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
@@ -187,7 +189,6 @@ import {
   createThreadExecutionSituationSource,
   readRecentStops,
 } from './domains/cats/services/agents/invocation/thread-execution-situation.js';
-
 import {
   findWindowsLiveOwner,
   stopWithWindowsJobProof,
@@ -269,6 +270,7 @@ import { RedisContextEpochStore } from './domains/cats/services/stores/redis/Red
 import { RedisInvocationRecordStore } from './domains/cats/services/stores/redis/RedisInvocationRecordStore.js';
 import { RedisMessageStore } from './domains/cats/services/stores/redis/RedisMessageStore.js';
 import { RedisPresentationLedgerStore } from './domains/cats/services/stores/redis/RedisPresentationLedgerStore.js';
+import { initializeMemberLastEndings } from './domains/cats/services/stores/redis/turn-execution-member-last-ended.js';
 import { userMentionEvent } from './domains/cats/services/stores/user-mention-index.js';
 import { SkillConsumptionReceiptService } from './domains/cats/services/tool-usage/SkillConsumptionReceiptService.js';
 import { DocumentListenRepository } from './domains/cats/services/tts/DocumentListenRepository.js';
@@ -355,6 +357,7 @@ import { readRuntimeServiceReadiness } from './domains/runtime-deployment/Runtim
 import { MessageQueueRuntimeConversationReturnGateway } from './domains/runtime-interaction/MessageQueueRuntimeConversationReturnGateway.js';
 import { createRuntimeInteractionRuntime } from './domains/runtime-interaction/runtime-interaction-composition.js';
 import { appendServiceLog } from './domains/services/service-lifecycle.js';
+import { isSidecarIsolatedWorktree } from './domains/services/service-manifest.js';
 import { FileTasteRepository } from './domains/taste/services/TasteRepository.js';
 import { createVignetteWriter } from './domains/taste/services/writeVignette.js';
 import { createTasteProposalStore } from './domains/taste/stores/factories/TasteProposalStoreFactory.js';
@@ -628,6 +631,7 @@ import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
+import { resolveApiDatabasePaths, resolveTranscriptDataDir } from './utils/memory-paths.js';
 import { resolveMemoryRepoPaths } from './utils/memory-root.js';
 import { findMonorepoRoot } from './utils/monorepo-root.js';
 import { emitQueueUpdated } from './utils/queue-enrichment.js';
@@ -707,10 +711,16 @@ async function initializeApi(
   reportAcpHostPolicy(app.log, acpHostPolicy);
   const messageReadDiagnostics = registerMessageReadDiagnostics(app);
   const privateUserId = (process.env.CAT_CAFE_USER_ID ?? 'default-user').trim();
+  const { registerWatcherShadowBoundary } = await import('./routes/watcher-shadow-boundary.js');
+  registerWatcherShadowBoundary(app, {
+    capture: (auth, channel, route, payload) => watcherPanel.captureExternalIntent(auth, channel, route, payload),
+    stop: (invocationId) => watcherPanel.stopSealedInvocation(invocationId),
+  });
   let approvalDecisionReceipts: ApprovalDecisionReceiptService;
   installApprovalDecisionReceiptHooks(app, () => approvalDecisionReceipts);
   const declaredRuntimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT;
   const declaredDeploymentId = process.env.CAT_CAFE_DEPLOYMENT_ID;
+  const isolatedServiceWorktree = isSidecarIsolatedWorktree(process.env);
   const runtimeEntrypointRoot = findMonorepoRoot(dirname(fileURLToPath(import.meta.url)));
   let runtimeDeploymentRevision = resolveInitialBuildRevision({
     entrypointRoot: runtimeEntrypointRoot,
@@ -896,6 +906,19 @@ async function initializeApi(
     './domains/cats/services/session/cache/CacheRetentionStateStore.js'
   );
   const cacheRetentionSettingsStore = redis ? new CacheRetentionSettingsStore(redis) : undefined;
+  // F262 Phase C: the owner's per-member switch for cat-set next-turn effort. Without Redis the switch cannot
+  // be read, so the feature stays off rather than guessing the owner's choice.
+  const { SelfEffortSettingsStore } = await import('./domains/cats/services/self-effort/SelfEffortSettingsStore.js');
+  const { SelfEffortSettingsService } = await import(
+    './domains/cats/services/self-effort/SelfEffortSettingsService.js'
+  );
+  const { getSelfEffortSupport } = await import('./domains/cats/services/self-effort/self-effort-support.js');
+  const selfEffortSettings = redis
+    ? new SelfEffortSettingsService({
+        store: new SelfEffortSettingsStore(redis),
+        isSupported: (catId) => getSelfEffortSupport(catId) !== null,
+      })
+    : undefined;
   const cacheRetentionStateStore = redis ? new CacheRetentionStateStore(redis) : undefined;
   let cacheRetentionCoordinator:
     | import('./domains/cats/services/session/cache/CacheRetentionCoordinator.js').CacheRetentionCoordinator
@@ -1032,6 +1055,9 @@ async function initializeApi(
     throw new Error('CAT_CAFE_AUTH_TOMBSTONE_GC_TTL_MS must be a positive safe integer');
   }
   const canonicalTurnExecutionStore = createTurnExecutionStore(redis);
+  // F337: fold endings a release without the index wrote into each member's last ending, before anything reads it.
+  if (redis)
+    app.log.info({ memberLastEndings: await initializeMemberLastEndings(redis) }, '[F337] member last endings folded');
   const onCallbackAuthLifecycleSignal = (signal: CallbackAuthLifecycleSignal): void => {
     app.log.warn({ callbackAuthLifecycle: signal }, '[api] Callback auth lifecycle divergence detected');
   };
@@ -1346,7 +1372,11 @@ async function initializeApi(
       import('./domains/ball-custody/TaskActionSuccessorOrphanRecovery.js'),
     ]);
     actionSuccessorLeaseStore = new actionStoreMod.RedisActionSuccessorLeaseStore(redis);
-    taskApprovedDelegateProvider = proposalDelegateMod.createTaskApprovedDelegateProvider(proposalStore, threadStore);
+    taskApprovedDelegateProvider = proposalDelegateMod.createTaskApprovedDelegateProvider(
+      proposalStore,
+      threadStore,
+      messageStore,
+    );
     actionSubjectTruthResolver = new actionTruthMod.ActionSubjectTruthResolver(
       actionSuccessorLeaseStore,
       {
@@ -1500,7 +1530,7 @@ async function initializeApi(
   const runtimeSessionStore = createRuntimeSessionStore(redis);
   // F24: Transcript Writer/Reader for session chain
   // E7 fix: resolve relative to monorepo root, not CWD (same fix as docsRoot in PR #524)
-  const transcriptDataDir = process.env.TRANSCRIPT_DATA_DIR ?? `${findMonorepoRoot(process.cwd())}/data/transcripts`;
+  const transcriptDataDir = resolveTranscriptDataDir(findMonorepoRoot(process.cwd()));
   const transcriptWriter = new TranscriptWriter({ dataDir: transcriptDataDir });
   const transcriptReader = new TranscriptReader({ dataDir: transcriptDataDir });
   const sessionSealer = new SessionSealer(
@@ -1539,7 +1569,8 @@ async function initializeApi(
   // Every store's degraded vector search, in this process or reported by a read worker.
   const { logVectorSearchDegradesTo } = await import('./domains/memory/vector-search-degrade-report.js');
   logVectorSearchDegradesTo(app.log);
-  // Resolve embed mode. Priority:
+  // Alpha and offset worktrees disable embedding even if they inherit an enabled
+  // service from the host. For other deployments, priority:
   //   1. If the user enabled the Embedding service in console (service.enabled=true),
   //      force the in-process mode to 'on' (or honor an explicit 'shadow' / 'on' env
   //      override). UI toggle is the most direct expression of user intent — letting
@@ -1551,6 +1582,7 @@ async function initializeApi(
   const { getServiceConfig: getEmbedSvcCfg } = await import('./domains/services/service-config.js');
   const embedSvcEnabled = getEmbedSvcCfg('embedding-model')?.enabled ?? false;
   const resolvedEmbedMode: 'off' | 'shadow' | 'on' = (() => {
+    if (isolatedServiceWorktree) return 'off';
     const envMode = process.env.EMBED_MODE;
     if (embedSvcEnabled) {
       return envMode === 'shadow' || envMode === 'on' ? envMode : 'on';
@@ -1561,10 +1593,18 @@ async function initializeApi(
   app.log.info(
     `[api] F102: embed mode = ${resolvedEmbedMode} (EMBED_MODE=${process.env.EMBED_MODE ?? '(unset)'}, service.enabled=${embedSvcEnabled})`,
   );
+  const { setupIndexYield } = await import('./index-yield-setup.js');
+  const { withIndexProducer } = await import('./domains/memory/index-yield-workload.js');
+  await setupIndexYield(
+    app,
+    dirname(resolveApiDatabasePaths(repoRoot).evidence),
+    privateUserId,
+    runtimeDeploymentContext?.bootId ?? null,
+  );
   const memoryServices = await createMemoryServices({
     type: 'sqlite',
     readDiagnostics,
-    sqlitePath: process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite'),
+    sqlitePath: resolveApiDatabasePaths(repoRoot).evidence,
     publishedProjectRoot: !process.env.DOCS_ROOT && existsSync(join(knowledgeRoot, '.git')) ? knowledgeRoot : undefined,
     docsRoot,
     markersDir,
@@ -1598,6 +1638,8 @@ async function initializeApi(
       return excluded;
     },
   });
+  const { startMessageHanMaintenance } = await import('./domains/memory/message-han-maintenance.js');
+  app.addHook('onClose', startMessageHanMaintenance(memoryServices.store, app.log));
   const { MessageSearchService } = await import('./domains/memory/MessageSearchService.js');
   const { MessageSearchAnswerPublicationStore } = await import(
     './domains/memory/MessageSearchAnswerPublicationStore.js'
@@ -1606,6 +1648,7 @@ async function initializeApi(
     './domains/memory/MessageSearchAnswerPublicationService.js'
   );
   const messageSearchService = new MessageSearchService({
+    privateAdmissions: invocationQueue,
     evidenceStore: memoryServices.evidenceStore,
     threadStore,
     messageStore,
@@ -1704,7 +1747,7 @@ async function initializeApi(
     messageStore,
     threadStore,
     runWrite: (operation) => memoryServices.store.runExclusive(operation),
-    onChanged: (ownerUserId) => socketManager?.emitToUser(ownerUserId, 'memory_matter_changed', {}),
+    onChanged: (ownerUserId, matterId) => socketManager?.emitToUser(ownerUserId, 'memory_matter_changed', { matterId }),
   });
   const { WorkPreparationOpportunityStore } = await import(
     './domains/memory/cue/preparation/WorkPreparationOpportunityStore.js'
@@ -1776,6 +1819,10 @@ async function initializeApi(
         memoryServices.dataDir!,
         ownerUserId,
         () => memoryServices.embeddingLifecycle.getService(),
+        () => {
+          const mode = memoryServices.embeddingLifecycle.getMode();
+          return mode === 'off' ? undefined : mode;
+        },
       );
     },
     getFingerprint,
@@ -2648,19 +2695,22 @@ async function initializeApi(
   const { WorldRuntimeCoordinator } = await import('./domains/world/WorldRuntimeCoordinator.js');
   const { WorldContextProvider } = await import('./domains/world/WorldContextProvider.js');
   const { WorldKnowledgeAdapter } = await import('./domains/world/WorldKnowledgeAdapter.js');
-  const worldDbPath = process.env.WORLD_DB ?? resolve(repoRoot, 'world.sqlite');
+  const worldDbPath = resolveApiDatabasePaths(repoRoot).world;
   const worldStore = new SqliteWorldStore(worldDbPath);
   await worldStore.initialize();
   const worldCoordinator = new WorldRuntimeCoordinator(worldStore);
   const worldKnowledgeAdapter = new WorldKnowledgeAdapter(memoryServices.evidenceStore);
   const worldContextProvider = new WorldContextProvider(worldStore, worldKnowledgeAdapter);
 
-  // F229: Concierge config store — created before AgentRouter so it can be passed into
-  // invocationDeps for routing-layer 岗位 prompt injection (ConciergeRoutingInterceptor).
+  // F229: Concierge runtime state store — created before AgentRouter.
   const { RedisConciergeConfigStore: _RCCSEarly, MemoryConciergeConfigStore: _MCCSEarly } = await import(
     './domains/concierge/ConciergeConfigStore.js'
   );
   const conciergeConfigStoreShared = redis ? new _RCCSEarly(redis) : new _MCCSEarly();
+  // 猫猫球's settings are official.companion's plugin configuration (read when used, after plugins compose).
+  const { readCompanionSettings } = await import('./domains/concierge/companion-settings.js');
+  const companionSettings = async (userId = privateUserId) =>
+    readCompanionSettings(pluginManagerRuntime.configuration, await conciergeConfigStoreShared.get(userId));
 
   // F229 Phase B: TriagePlan store (needed by AgentRouter for reply validator)
   const { RedisConciergeTriagePlanStore: _RTPSEarly, MemoryConciergeTriagePlanStore: _MTPSEarly } = await import(
@@ -2778,6 +2828,7 @@ async function initializeApi(
   });
   const { LiveCompanionSessions } = await import('./domains/concierge/live/LiveCompanionSessions.js');
   const { createLiveConfigChange } = await import('./domains/concierge/live/live-config-transition.js');
+  const { pluginNamesDutyMember } = await import('./domains/concierge/companion-settings.js');
   const { createF317MeetingSource } = await import('./domains/concierge/meeting/f317-meeting-source.js');
   const { createRealtimeCompanionAudioSource: createF317AudioWakeSource } = await import(
     './routes/realtime-companion-audio-source.js'
@@ -2902,7 +2953,7 @@ async function initializeApi(
     messageStore,
     listActiveRuns: (threadId) =>
       invocationTracker.getActiveSlots(threadId).flatMap((slot) => (slot.activeRun ? [slot.activeRun] : [])),
-    // F337: this thread's newest settled turns; a full page is reported as incomplete coverage.
+    // F337: each member's last-ended turn in this thread, recorded when it ended.
     listRecentStops: ({ threadId, userId }) => readRecentStops(turnExecutionStore, { threadId, userId }, Date.now()),
   });
   // F117 K2: the Claude Agent SDK carrier runs PreCompact and SessionStart(compact) in-process. They
@@ -3027,8 +3078,19 @@ async function initializeApi(
     settleOwed: (invocationIds) => turnExecutionStore.settleOwedContinuations(invocationIds),
     log: app.log,
   });
+  // F325: bytes each cat turn sends out — usage line + one thread notice when it is far too much.
+  const { createInvocationEgressMeter } = await import(
+    './domains/cats/services/agents/invocation/egress/create-invocation-egress-meter.js'
+  );
+  const egressMeter = createInvocationEgressMeter({
+    apiPort: PORT,
+    ...(redis ? { redis } : {}),
+    messageStore,
+    ...(socketManager ? { socketManager } : {}),
+  });
   router = new AgentRouter({
     ...(rootMemberSessions ? { scopedMemberRouting: rootMemberSessions.routing } : {}),
+    ...(egressMeter ? { egressMeter } : {}),
     ownerAskCorrectionDeliver: schedulerDeliver,
     hostSleep: {
       readEvidence: hostSleepEvidence,
@@ -3053,6 +3115,7 @@ async function initializeApi(
     ...(threadStore ? { threadStore } : {}),
     sessionChainStore,
     contextEpochOwner,
+    ...(selfEffortSettings ? { selfEffortSettings } : {}),
     hookAuthenticationReady: sessionHookAuthenticationReady,
     sessionCacheObservationListener: async (record) => cacheRetentionCoordinator?.observeSource(record),
     claudeCompactionHooks,
@@ -3082,7 +3145,7 @@ async function initializeApi(
     ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
     turnCustodyProjectionService,
     frustrationIssueStore,
-    conciergeConfigStore: conciergeConfigStoreShared,
+    companionSettings,
     conciergeTriagePlanStore,
     cloudInvokeBridge,
     cloudReturnGrantStore,
@@ -3503,8 +3566,7 @@ async function initializeApi(
     invocationRecordStore,
     turnExecutionStore,
     getProviderLifecycle: getCodexAppServerLifecycle,
-    listStaleProcessingLeases: (now) => queueProcessor.listStaleProcessingLeases(now),
-    reapStalePrestartReservations: (now) => queueProcessor.reapStalePrestartReservations(now),
+    queueProcessor,
     listRunningRecords: () => invocationRecordStore.listRunningForRecovery(),
     reconcileZombie: (zombie) =>
       reconcileZombies([zombie], {
@@ -4079,7 +4141,7 @@ async function initializeApi(
   // verdictGenerators map because the F245 friction provider's CancelAdapter reads
   // it (listSignalsInWindow) — construction-ordering, F245 PR1b Decision 4.
   const { TaskOutcomeEpisodeStore } = await import('./infrastructure/harness-eval/task-outcome/task-outcome-store.js');
-  const taskOutcomeDbPath = process.env.TASK_OUTCOME_DB ?? resolve(repoRoot, 'task-outcome-episodes.sqlite');
+  const taskOutcomeDbPath = resolveApiDatabasePaths(repoRoot).taskOutcome;
   const taskOutcomeStore = new TaskOutcomeEpisodeStore(taskOutcomeDbPath);
 
   // F192 Phase H 收尾 PR-2 (砚砚 R1 P1 + Q5): capability-wakeup generator wires a real
@@ -4691,7 +4753,7 @@ async function initializeApi(
   const conciergeThreadServiceShared = new ConciergeThreadService({
     threadStore,
     redis: redis ?? undefined,
-    conciergeConfigStore: conciergeConfigStoreShared,
+    companionSettings,
   });
   // F229 PR-A3b: relay + confirmation stores
   const { RedisConciergeRelayStore, MemoryConciergeRelayStore } = await import(
@@ -4707,6 +4769,7 @@ async function initializeApi(
   // F229 Phase B: triage plan store — already created above for AgentRouter, reuse here
   await app.register(conciergeRoutes, {
     conciergeConfigStore: conciergeConfigStoreShared,
+    companionSettings,
     conciergeThreadService: conciergeThreadServiceShared,
     conciergeRelayStore,
     conciergeConfirmationStore,
@@ -4718,6 +4781,7 @@ async function initializeApi(
       store: conciergeConfigStoreShared,
       sessions: liveCompanionSessions,
       ownerUserId: privateUserId,
+      pluginNamesDuty: async () => pluginNamesDutyMember(pluginManagerRuntime.configuration),
       revokeMedia: async () => {
         await pluginRuntime.desktopWindows?.revokeMedia();
       },
@@ -4806,8 +4870,24 @@ async function initializeApi(
     './domains/concierge/watcher/panel/watcher-panel-ledger.js'
   );
   const watcherPanelLedger = redis ? new RedisWatcherPanelLedger(redis) : new InMemoryWatcherPanelLedger();
+  const { MemoryWatcherShadowStore, RedisWatcherShadowStore } = await import(
+    './domains/concierge/watcher/shadow/watcher-shadow-store.js'
+  );
+  const { WatcherShadowStudy } = await import('./domains/concierge/watcher/shadow/watcher-shadow-study.js');
+  const watcherShadow = new WatcherShadowStudy(
+    redis ? new RedisWatcherShadowStore(redis) : new MemoryWatcherShadowStore(),
+  );
+  const { MemoryWatcherSealingStore, RedisWatcherSealingStore } = await import(
+    './domains/concierge/watcher/sealing/watcher-sealing-store.js'
+  );
+  const { WatcherSealingStudy } = await import('./domains/concierge/watcher/sealing/watcher-sealing-study.js');
+  const watcherSealing = new WatcherSealingStudy(
+    redis ? new RedisWatcherSealingStore(redis) : new MemoryWatcherSealingStore(),
+  );
   const { WatcherPanelRunner } = await import('./domains/concierge/watcher/panel/watcher-panel-runner.js');
   const watcherPanel = new WatcherPanelRunner({
+    shadow: watcherShadow,
+    sealing: watcherSealing,
     userId: privateUserId,
     configs: conciergeConfigStoreShared,
     labels: labelStore,
@@ -4840,6 +4920,42 @@ async function initializeApi(
     ledger: watcherPanelLedger,
     turnExecutionStore,
   });
+  await app.register((await import('./routes/watcher-shadow.js')).watcherShadowRoutes, {
+    study: watcherShadow,
+    persistent: Boolean(redis),
+    threads: threadStore,
+    messages: messageStore,
+    executions: turnExecutionStore,
+  });
+  await app.register((await import('./routes/watcher-sealing.js')).watcherSealingRoutes, {
+    study: watcherSealing,
+    configs: conciergeConfigStoreShared,
+    persistent: Boolean(redis),
+  });
+  try {
+    const { backfillWatcherMatterAuthorRoles } = await import(
+      './domains/memory/matters/backfill/backfill-watcher-matter-roles.js'
+    );
+    const manifestPath =
+      process.env.CAT_CAFE_WATCHER_BACKFILL_MANIFEST_PATH ??
+      join(dirname(transcriptDataDir), 'watcher-matter-role-backfill-manifest.json');
+    await backfillWatcherMatterAuthorRoles({
+      db: memoryServices.store.getDb(),
+      runWrite: (operation) => memoryServices.store.runExclusive(operation),
+      ownerUserId: privateUserId,
+      transcriptDataDir,
+      manifestPath,
+      sessions: sessionChainStore,
+      executions: turnExecutionStore,
+      watcherPanelLedger,
+      logger: app.log,
+    });
+  } catch (error) {
+    app.log.warn(
+      { err: error },
+      '[matter-backfill] Watcher matter author role backfill failed; will retry on next startup',
+    );
+  }
   // Always on: the settings switch (default: only threads the owner picks) decides what is watched.
   const { WatcherSupervisor } = await import('./domains/concierge/watcher/WatcherSupervisor.js');
   watcherSupervisor = new WatcherSupervisor({
@@ -4987,7 +5103,7 @@ async function initializeApi(
     }
     const { conciergeLiveRoutes } = await import('./routes/concierge-live.js');
     await app.register(conciergeLiveRoutes, {
-      configStore: conciergeConfigStoreShared,
+      companionSettings,
       ownerUserId: privateUserId,
       sessions: liveCompanionSessions,
       pageActionOwner,
@@ -5173,6 +5289,8 @@ async function initializeApi(
   }
 
   const callbackOpts = {
+    ...(selfEffortSettings ? { selfEffortSettings } : {}),
+    worktreeRetirement: { projectRoot: resolveActiveProjectRoot(), scriptRoot: runtimeEntrypointRoot },
     ordinaryTaskHandoffs,
     taskRecovery: taskRecoveryReadModel,
     ...(routingContextRuntime ? { routingSelection: routingContextRuntime.selectionService } : {}),
@@ -5224,7 +5342,7 @@ async function initializeApi(
     ownedWaitStatusReader,
     backlogStore,
     threadStore,
-    conciergeConfigStore: conciergeConfigStoreShared,
+    companionSettings,
     sessionChainStore,
     runtimeSessionStore,
     proposalStore,
@@ -5296,6 +5414,7 @@ async function initializeApi(
     redis, // F254 Phase B: raw Redis for freshness notice event log + state store
     holdBallDeps: {
       registry,
+      ordinaryTaskHandoffs,
       ownerUserId: privateUserId,
       taskRunner: taskRunnerV2,
       templateRegistry,
@@ -5894,6 +6013,8 @@ async function initializeApi(
     './domains/plugin/manager/package-assets/builtin-package-materializer.js'
   );
   const pluginManagerRuntime = createPluginManagerRuntimeComposition({
+    pluginOperationChanged: (pluginId) =>
+      socketManager?.emitToUser(privateUserId, 'plugin_operation_changed', { pluginId }),
     runtime: pluginRuntime,
     catalogProvider: pluginManagerCatalog,
     marketplaces: { sources: marketplaceSources, repository: marketplaceRepository },
@@ -5902,6 +6023,7 @@ async function initializeApi(
       await companionDesktopComponent.prepare();
     },
     catalogManifests: OFFICIAL_BUNDLED_MANIFESTS,
+    threads: threadStore,
   });
   router.addressedPlugins = pluginManagerRuntime.addressedTargets;
   const { AddressedPluginQueueDelivery } = await import(
@@ -6045,6 +6167,7 @@ async function initializeApi(
   );
   const { registerCollaborativeContentRoutes } = await import('./routes/collaborative-content-routes.js');
   const { registerWorkspaceContentEditorRoutes } = await import('./routes/workspace-content-editor-routes.js');
+  const { registerWorkspaceContentPreviewRoutes } = await import('./routes/workspace-content-preview-routes.js');
   let projectCatGrants:
     | import('./domains/collaborative-content/workspace-review/project-message/cat-grants.js').ProjectMessageCatGrants
     | undefined;
@@ -6088,6 +6211,10 @@ async function initializeApi(
   namedCatContentHolder.current = collaborativeContent.namedCats;
   registerCollaborativeContentRoutes(app, { ...collaborativeContent, ownerUserId: privateUserId });
   registerWorkspaceContentEditorRoutes(app, { workspace: collaborativeContent.workspace, ownerUserId: privateUserId });
+  registerWorkspaceContentPreviewRoutes(app, {
+    workspace: collaborativeContent.workspacePreview,
+    ownerUserId: privateUserId,
+  });
   const { createWorkspaceContentReviewComposition } = await import(
     './domains/collaborative-content/workspace-review/composition.js'
   );
@@ -6127,12 +6254,7 @@ async function initializeApi(
     mediaDir: getDefaultConnectorMediaDir(process.env.CONNECTOR_MEDIA_DIR),
   });
   const { pluginWebhookForwardingRoutes } = await import('./routes/plugin/plugin-webhook-forwarding-routes.js');
-  await app.register(pluginWebhookForwardingRoutes, {
-    webhooks: pluginRuntime.supervisor,
-    ui: pluginRuntime.supervisor.ui,
-  });
-  const { pluginUiRoutes } = await import('./routes/plugin/plugin-ui-routes.js');
-  await app.register(pluginUiRoutes, { ui: pluginRuntime.supervisor.ui });
+  await app.register(pluginWebhookForwardingRoutes, { webhooks: pluginRuntime.supervisor });
 
   // F246/F313: one registry and one renderer projection. The F266 writer stays
   // fenced until an owner-backed resolver/dispatcher and a v1_active epoch are
@@ -7279,7 +7401,10 @@ async function initializeApi(
   });
   await app.register(exportRoutes, { messageStore, threadStore });
   await app.register(debugInvocationExportRoutes, { projectRoot: findMonorepoRoot(process.cwd()) });
-  await app.register(configRoutes, { threadStore });
+  await app.register(configRoutes, {
+    threadStore,
+    builtinThemesRoot: join(runtimeEntrypointRoot, 'packages/web/public/pdl/themes'),
+  });
   await app.register(configSecretsRoutes);
   await app.register(rulesRoutes);
   await app.register(promptInjectionRoutes);
@@ -7627,6 +7752,10 @@ async function initializeApi(
     settings: retentionSettings,
   });
   app.addHook('preClose', async () => cacheRetentionProbe.close());
+  if (selfEffortSettings) {
+    const { selfEffortSettingsRoutes } = await import('./routes/self-effort-settings.js');
+    await app.register(selfEffortSettingsRoutes, selfEffortSettings);
+  }
   await app.register(nativeSessionControlRoutes, {
     enabled: process.env.CAT_CAFE_DEPLOYMENT_ID === 'alpha',
     sessionChainStore,
@@ -7766,6 +7895,7 @@ async function initializeApi(
     publishedOwnerUserId: privateUserId,
     evidenceStore: memoryServices.evidenceStore,
     messageSearchService,
+    messageStore,
     getEmbeddingService: () => memoryServices.embeddingLifecycle.getService(),
     getEmbeddingGenerationStatus: () => memoryServices.embeddingLifecycle.getGenerationStatus(),
     indexBuilder: memoryServices.indexBuilder,
@@ -8244,7 +8374,7 @@ async function initializeApi(
   }
   app.log.info(`[api] Server running on ${address}`);
   app.log.info(`[ws] WebSocket server ready`);
-  memoryServices.indexBuilder?.startPassageEmbeddingWarmup();
+  withIndexProducer('passages', () => memoryServices.indexBuilder?.startPassageEmbeddingWarmup());
 
   // F156: Friendly hint for private network access
   if (HOST === '0.0.0.0' && process.env.CORS_ALLOW_PRIVATE_NETWORK !== 'true') {

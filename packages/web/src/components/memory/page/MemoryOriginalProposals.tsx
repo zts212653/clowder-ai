@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useCatData } from '@/hooks/useCatData';
 import { handleTeleportEvent } from '@/hooks/useTeleport';
 import { scrollToMessage } from '@/utils/scrollToMessage';
+import { MemoryWatcherAuthor } from './MemoryAuthorBadge';
 
 type Proposal = ProfileMemoryProposalView | EntityMemoryProposalView | PersonMemoryProposalView;
 const statuses: Record<Proposal['status'], string> = {
@@ -28,12 +29,15 @@ const pending = new Set<Proposal['status']>([
 export function ProposalCard({ proposal, children }: { proposal: Proposal; children: ReactNode }) {
   const { getCatById } = useCatData();
   const cat = getCatById(proposal.sourceCatId);
+  const catName = cat?.nickname || cat?.displayName || '猫';
+  const isWatcher = 'sourceRole' in proposal && proposal.sourceRole === 'watcher';
   const router = useRouter();
   const ref = proposal.approvalState === 'anchored' ? proposal.approvalCardRef : undefined;
   return (
     <article className="space-y-3 rounded-lg bg-cafe-surface-sunken p-4">
       <p className="text-compact font-medium">
-        {cat?.nickname || cat?.displayName || '猫'}的提案 · {statuses[proposal.status]}
+        {isWatcher ? <MemoryWatcherAuthor catId={proposal.sourceCatId} catName={catName} size={18} /> : catName}
+        的提案 · {statuses[proposal.status]}
       </p>
       {children}
       {'rejectionReason' in proposal && proposal.rejectionReason && (

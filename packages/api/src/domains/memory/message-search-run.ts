@@ -5,6 +5,7 @@ import {
   type MessageSearchResponse,
   type MessageSearchResult,
 } from '@cat-cafe/shared';
+import { invocationSourceMessageCoordinate } from '../cats/services/agents/invocation/invocation-trigger-source.js';
 import type { Thread } from '../cats/services/stores/ports/ThreadStore.js';
 import { KnowledgeResolver } from './KnowledgeResolver.js';
 import type { MessageSearchPrincipal } from './MessageSearchService.js';
@@ -101,7 +102,7 @@ export async function runMessageSearch(
                   sort: input.sort,
                   mode: input.mode ?? 'hybrid',
                   candidateOrder: 'relevance',
-                  excludeSource: principal.source,
+                  excludeSource: invocationSourceMessageCoordinate(principal.source),
                   dateFrom: input.dateFrom,
                   dateTo: input.dateTo,
                 }),
@@ -109,7 +110,7 @@ export async function runMessageSearch(
               return { candidates: execution.passages };
             },
             threadIds: new Set(threads.keys()),
-            source: principal.source,
+            source: invocationSourceMessageCoordinate(principal.source),
             project: async (candidate) => {
               const row = await ops.project(candidate, diagnostics);
               diagnostics.candidateEvidence?.projection(candidate, row);

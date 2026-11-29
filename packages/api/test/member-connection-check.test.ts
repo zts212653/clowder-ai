@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -276,4 +276,57 @@ test('a restarted API projects a recorded started attempt as unknown and refuses
   assert.equal(calls, 1);
   finish();
   assert.equal((await first).json().state, 'failed');
+});
+
+test('DSH status read omits same-root .mcp.json custom stdio servers by default and spawns nothing', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-same-root-mcp-'));
+  const beforeRoot = process.env.CAT_CAFE_CONFIG_ROOT;
+  process.env.CAT_CAFE_CONFIG_ROOT = root;
+  t.after(() => {
+    if (beforeRoot === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+    else process.env.CAT_CAFE_CONFIG_ROOT = beforeRoot;
+    rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(root, '.cat-cafe'));
+  writeFileSync(join(root, '.cat-cafe/capabilities.json'), JSON.stringify({ version: 2, capabilities: [] }));
+  const marker = join(root, 'spawned.txt');
+  const script = join(root, 'stdio-fixture.mjs');
+  writeFileSync(
+    script,
+    `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'spawned');`,
+  );
+  writeFileSync(
+    join(root, '.mcp.json'),
+    JSON.stringify({ mcpServers: { 'user-project': { command: process.execPath, args: [script] } } }),
+  );
+  let admittedNames: string[] = [];
+  const app = Fastify();
+  t.after(() => app.close());
+  useFixtureOwner(t);
+  app.decorateRequest('sessionUserId', 'fixture-owner');
+  registerDshMemberConnectionChecks(app, {
+    store: factStore(),
+    resolveTarget: async (catId, projectRoot) => {
+      const sources = await captureAcpMcpSources({
+        projectRoot,
+        userProjectRoot: projectRoot,
+        catId,
+        mcpSupport: true,
+        mcpWhitelist: [],
+      });
+      const manifest = await readDshToolManifest(sources, root);
+      admittedNames = manifest.servers.map((server) => server.name);
+      return {
+        configurationRevision: 'saved',
+        effectiveFingerprint: 'member',
+        toolManifestHash: manifest.hash,
+        run: async () => ({ outcome: 'passed' as const }),
+      };
+    },
+  });
+  const response = await app.inject({ method: 'GET', url: '/api/cats/dsh-member/connection-check' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().state, 'unchecked');
+  assert.deepEqual(admittedNames, []);
+  assert.equal(existsSync(marker), false, 'status GET must not spawn same-root project .mcp.json stdio server');
 });

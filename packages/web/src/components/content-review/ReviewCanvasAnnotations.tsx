@@ -12,6 +12,7 @@ export function ReviewCanvasAnnotations({
   seconds,
   interactive = true,
   onActive,
+  screenScale,
 }: {
   annotations: readonly CanvasAnnotation[];
   media: ImmutableMedia;
@@ -19,6 +20,7 @@ export function ReviewCanvasAnnotations({
   seconds: number;
   interactive?: boolean;
   onActive: (annotationId: string) => void;
+  screenScale?: number;
 }) {
   return (
     <>
@@ -32,6 +34,7 @@ export function ReviewCanvasAnnotations({
           seconds={seconds}
           interactive={interactive}
           onActive={onActive}
+          screenScale={screenScale}
         />
       ))}
     </>
@@ -46,6 +49,7 @@ function AnnotationMark({
   seconds,
   interactive,
   onActive,
+  screenScale,
 }: {
   annotation: CanvasAnnotation;
   index: number;
@@ -54,10 +58,19 @@ function AnnotationMark({
   seconds: number;
   interactive: boolean;
   onActive: (annotationId: string) => void;
+  screenScale?: number;
 }) {
   const projection = projectAnnotation(annotation.anchor, media, seconds);
   if (!projection) return null;
-  const graphic = <AnnotationGraphic {...projection} active={activeId === annotation.id} index={index} media={media} />;
+  const graphic = (
+    <AnnotationGraphic
+      {...projection}
+      active={activeId === annotation.id}
+      index={index}
+      media={media}
+      screenScale={screenScale}
+    />
+  );
   const attributes = {
     'data-testid': 'review-canvas-annotation-mark',
     'data-annotation-id': annotation.id,
@@ -91,12 +104,14 @@ function AnnotationGraphic({
   active,
   index,
   media,
+  screenScale,
 }: {
   box: NonNullable<ReturnType<typeof anchorBounds>>;
   isPoint: boolean;
   active: boolean;
   index: number;
   media: ImmutableMedia;
+  screenScale?: number;
 }) {
   return (
     <>
@@ -104,7 +119,7 @@ function AnnotationGraphic({
         <circle
           cx={box.x}
           cy={box.y}
-          r={Math.max(8, media.width / 65)}
+          r={screenScale ? 10 / screenScale : Math.max(8, media.width / 65)}
           fill="var(--cafe-accent)"
           stroke="var(--cafe-surface)"
           strokeWidth={2}
@@ -124,12 +139,12 @@ function AnnotationGraphic({
         />
       )}
       <text
-        x={isPoint ? box.x : box.x + 4}
-        y={isPoint ? box.y : box.y + 17}
+        x={isPoint ? box.x : box.x + 4 / (screenScale ?? 1)}
+        y={isPoint ? box.y : box.y + 17 / (screenScale ?? 1)}
         textAnchor={isPoint ? 'middle' : undefined}
         dominantBaseline={isPoint ? 'central' : undefined}
         fill={isPoint ? 'var(--cafe-surface)' : 'var(--cafe-accent)'}
-        fontSize={Math.max(12, media.width / 65)}
+        fontSize={screenScale ? 12 / screenScale : Math.max(12, media.width / 65)}
       >
         {index + 1}
       </text>

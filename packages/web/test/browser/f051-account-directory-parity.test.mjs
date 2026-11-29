@@ -24,8 +24,43 @@ before(async () => {
     withAgy: true,
     ownerUserId: 'fixture',
     agyKeychainIdentityInspector: keychainIdentityInspector,
-    agyQuotaSampler: async () => {
+    agyQuotaSampler: async (target) => {
       const sampledAt = Date.now();
+      if (target?.kind === 'cli_file') {
+        return {
+          observedAt: sampledAt,
+          items: [
+            {
+              label: 'Gemini · 每周使用限额',
+              usedPercent: 100,
+              percentKind: 'remaining',
+              poolId: 'agy-gemini',
+              resetsAt: new Date(sampledAt + 7 * 86_400_000).toISOString(),
+            },
+            {
+              label: 'Gemini · 5小时使用限额',
+              usedPercent: 99,
+              percentKind: 'remaining',
+              poolId: 'agy-gemini',
+              resetsAt: new Date(sampledAt + 5 * 3_600_000).toISOString(),
+            },
+            {
+              label: 'Claude / GPT · 每周使用限额',
+              usedPercent: 99,
+              percentKind: 'remaining',
+              poolId: 'agy-claude-gpt',
+              resetsAt: new Date(sampledAt + 7 * 86_400_000).toISOString(),
+            },
+            {
+              label: 'Claude / GPT · 5小时使用限额',
+              usedPercent: 99,
+              percentKind: 'remaining',
+              poolId: 'agy-claude-gpt',
+              resetsAt: new Date(sampledAt + 5 * 3_600_000).toISOString(),
+            },
+          ],
+        };
+      }
       return {
         observedAt: sampledAt,
         items: [
@@ -505,6 +540,113 @@ test(
       writeFileSync(join(evidenceDir, 'account-directory-green-proof.json'), `${JSON.stringify(proof, null, 2)}\n`);
     }
 
+    await context.close();
+  },
+);
+
+test(
+  'F320: groups builtin Gemini OAuth and managed AGY file account under Gemini and auto-fetches 5h/weekly quota without manual click',
+  { timeout: 120_000 },
+  async () => {
+    const evidenceDir = process.env.F051_EVIDENCE_DIR;
+    if (evidenceDir) mkdirSync(evidenceDir, { recursive: true });
+
+    // Create a managed AGY file account with a ready login file and NO prior quota observation
+    const createRes = await fetch(`${preview.apiUrl}/api/accounts`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-cat-cafe-user': 'fixture',
+      },
+      body: JSON.stringify({
+        projectPath: preview.root,
+        displayName: 'as01086314931',
+        authType: 'oauth',
+        clientId: 'google',
+        agyOAuth: true,
+      }),
+    });
+    const createBody = await createRes.text();
+    assert.equal(createRes.status, 200, createBody);
+    const { profile: created } = JSON.parse(createBody);
+    assert.ok(created?.id && created?.agy?.credentialHome);
+
+    writeFileSync(
+      join(created.agy.credentialHome, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+      JSON.stringify({
+        auth_method: 'consumer',
+        id_token_email: 'as01086314931@example.test',
+        token: {
+          access_token: 'fixture',
+          refresh_token: 'fixture-refresh',
+          expiry: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+        },
+      }),
+      { mode: 0o600 },
+    );
+
+    const pageErrors = [];
+    const quotaPosts = [];
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 960 },
+      deviceScaleFactor: 2,
+    });
+    await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-language', 'zh'));
+    const page = await context.newPage();
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().includes('/quota')) {
+        quotaPosts.push(new URL(req.url()).pathname);
+      }
+    });
+
+    await page.goto(`${preview.url}/settings?s=accounts&shell=v2`, { waitUntil: 'domcontentloaded' });
+
+    const secondAgyRow = page.locator(`[data-account-id="${created.id}"]`);
+    await secondAgyRow.waitFor({ state: 'visible', timeout: 45_000 });
+    // Wait for automatic quota fetch to populate 5h and weekly meters WITHOUT manual click
+    await secondAgyRow.locator('[role="meter"]').first().waitFor({ state: 'visible', timeout: 30_000 });
+
+    const rowOrder = await page.locator('tbody tr[data-account-id]').evaluateAll((rows) =>
+      rows.map((tr) => ({
+        id: tr.getAttribute('data-account-id'),
+        provider: tr.querySelector('td.account-provider')?.textContent?.trim() ?? '',
+      })),
+    );
+    const geminiIdx = rowOrder.findIndex((r) => r.id === 'gemini');
+    const secondAgyIdx = rowOrder.findIndex((r) => r.id === created.id);
+    const vertexIdx = rowOrder.findIndex((r) => r.id?.startsWith('google-cloud-'));
+    assert.ok(geminiIdx >= 0, JSON.stringify(rowOrder));
+    assert.equal(
+      secondAgyIdx,
+      geminiIdx + 1,
+      `AGY file account must sit directly under gemini: ${JSON.stringify(rowOrder)}`,
+    );
+    assert.equal(rowOrder[geminiIdx].provider, 'Gemini');
+    assert.equal(rowOrder[secondAgyIdx].provider, '');
+    assert.ok(vertexIdx > secondAgyIdx, `Google Cloud must stay separate: ${JSON.stringify(rowOrder)}`);
+    assert.ok(rowOrder[vertexIdx].provider.startsWith('Google Cloud'));
+
+    // Auto-query fired ONLY for the new AGY account without a reading (not redundantly for gemini)
+    assert.deepEqual(quotaPosts, [`/api/accounts/${created.id}/agy/quota`]);
+
+    const secondMeters = await secondAgyRow
+      .locator('[role="meter"]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('aria-valuenow')));
+    assert.deepEqual(secondMeters, ['100', '99', '99', '99']);
+    const secondText = (await secondAgyRow.textContent()) ?? '';
+    assert.ok(secondText.includes('AGY 文件账号'), secondText);
+    assert.ok(secondText.includes('Gemini · 本周'), secondText);
+    assert.ok(secondText.includes('Gemini · 5 小时'), secondText);
+
+    if (evidenceDir) {
+      await page.screenshot({
+        path: join(evidenceDir, '05-desktop-f320-gemini-grouped-auto-quota.png'),
+        fullPage: true,
+      });
+    }
+
+    assert.deepEqual(pageErrors, []);
     await context.close();
   },
 );

@@ -46,6 +46,28 @@ export function assertPreviewProcessQuiescence(
     if (groupRunning(pgid) !== false) throw new Error('preview process group is live or unproven');
 }
 
+export function isNonRestartingPreviewPlist(plist, label) {
+  const allowed = new Set([
+    'Label',
+    'ProgramArguments',
+    'WorkingDirectory',
+    'ProcessType',
+    'RunAtLoad',
+    'KeepAlive',
+    'EnvironmentVariables',
+    'StandardOutPath',
+    'StandardErrorPath',
+  ]);
+  return (
+    plist !== null &&
+    typeof plist === 'object' &&
+    !Array.isArray(plist) &&
+    Object.keys(plist).every((key) => allowed.has(key)) &&
+    plist.KeepAlive === false &&
+    plist.Label === label
+  );
+}
+
 export function assertRecoveryLaunchd(config, record, read = execFileSync) {
   if (record.origin !== 'launchd') return;
   if (
@@ -62,21 +84,8 @@ export function assertRecoveryLaunchd(config, record, read = execFileSync) {
       stdio: ['ignore', 'pipe', 'pipe'],
     }),
   );
-  const allowed = new Set([
-    'Label',
-    'ProgramArguments',
-    'WorkingDirectory',
-    'ProcessType',
-    'RunAtLoad',
-    'KeepAlive',
-    'EnvironmentVariables',
-    'StandardOutPath',
-    'StandardErrorPath',
-  ]);
   if (
-    Object.keys(plist).some((key) => !allowed.has(key)) ||
-    plist.KeepAlive !== false ||
-    plist.Label !== config.launchdLabel ||
+    !isNonRestartingPreviewPlist(plist, config.launchdLabel) ||
     plist.WorkingDirectory !== record.cwd ||
     !Array.isArray(plist.ProgramArguments) ||
     plist.ProgramArguments.join(' ') !== record.processCommand ||

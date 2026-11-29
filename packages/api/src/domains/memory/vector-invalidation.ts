@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import { notePassageVectorWrite } from './passage-vector-write-epoch.js';
 import { quarantineGenerationInvalidations } from './vector-generation-invalidation.js';
 import { vectorGenerationTables } from './vector-generation-tables.js';
 
@@ -61,5 +62,6 @@ export function createVectorInvalidator(
   }
   return (key) => {
     for (const remove of removers) remove(key);
+    if (table === 'passage_vectors') notePassageVectorWrite(db);
   };
 }

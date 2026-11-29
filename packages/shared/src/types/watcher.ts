@@ -243,6 +243,19 @@ export const watcherSurfaceRetirementSchema = z
   .strict();
 export type WatcherSurfaceRetirement = z.infer<typeof watcherSurfaceRetirementSchema>;
 export type WatcherCheckpoint = z.infer<typeof watcherCheckpointSchema>;
+const watcherQuotaSnapshotSchema = z
+  .object({
+    observedAt: z.number().int().nonnegative(),
+    primaryUsedPercent: z.number().finite().optional(),
+    secondaryUsedPercent: z.number().finite().optional(),
+    primaryWindowMinutes: z.number().finite().optional(),
+    secondaryWindowMinutes: z.number().finite().optional(),
+    primaryResetsAt: z.number().finite().optional(),
+    secondaryResetsAt: z.number().finite().optional(),
+    weeklyUsedPercent: z.number().finite().optional(),
+    creditsBalance: z.string().max(100).optional(),
+  })
+  .strict();
 export const watcherUsageSchema = z
   .object({
     reportedAt: z.number().int().nonnegative(),
@@ -254,6 +267,27 @@ export const watcherUsageSchema = z
     rewrittenTokens: z.number().int().nonnegative().optional(),
     // Request budget upper bound (estimated input + reserved output), not measured context usage.
     workingContextTokens: z.number().int().nonnegative().optional(),
+    basis: z.enum(['native_usage', 'provider_attempt']).optional(),
+    partialFields: z.array(z.enum(['inputTokens', 'outputTokens', 'cacheReadTokens'])).optional(),
+    cacheRatioEligible: z.boolean().optional(),
+    provider: z.string().max(100).optional(),
+    model: z.string().max(200).optional(),
+    accountRef: z.string().max(300).optional(),
+    accountRevision: z.string().max(300).optional(),
+    codexHomeRef: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    authType: z.enum(['oauth', 'api_key']).optional(),
+    costUsd: z.number().finite().nonnegative().optional(),
+    costEstimated: z.boolean().optional(),
+    quotaSnapshots: z
+      .object({
+        first: watcherQuotaSnapshotSchema,
+        last: watcherQuotaSnapshotSchema,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type WatcherUsage = z.infer<typeof watcherUsageSchema>;

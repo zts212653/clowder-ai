@@ -7,6 +7,7 @@ import { fixture, git } from './lib/worktree-finish-fixture.mjs';
 const sourceRef = 'pr:fixture/repo#42';
 test('owner can close an obsolete intermediate PR snapshot after squash without forging content containment', () => {
   const f = fixture();
+  git(f.repo, 'config', 'remote.origin.url', 'https://github.com/fixture/repo.git');
   try {
     const p = f.make();
     writeFileSync(join(p, 'README.md'), 'intermediate\n');
@@ -41,6 +42,7 @@ test('owner can close an obsolete intermediate PR snapshot after squash without 
 });
 test('PR state, exact member commit and source identity are mandatory; dirty source stays protected', () => {
   const f = fixture();
+  git(f.repo, 'config', 'remote.origin.url', 'https://github.com/fixture/repo.git');
   try {
     const p = f.make();
     const head = git(p, 'rev-parse', 'HEAD').trim();

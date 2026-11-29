@@ -3,8 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-
-const guardModule = import('../../../scripts/native-effect-target-guard.mjs');
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'f306-workdir-coordinate-'));
@@ -36,7 +35,6 @@ function assertUnbounded(decision, command) {
 
 describe('F306 managed preview package coordinate', () => {
   test('uses an exact physical outer package coordinate when the hook only exposes the turn cwd', async (t) => {
-    const { decideNativeHookPayload } = await guardModule;
     const { root, repoRoot, worktreeRoot, ordinaryRoot } = fixture(t);
     const decide = (command, cwd = repoRoot) =>
       decideNativeHookPayload(
@@ -111,7 +109,6 @@ describe('F306 managed preview package coordinate', () => {
   });
 
   test('defers unsupported ordinary package coordinates while retaining real protected coordinates', async (t) => {
-    const { decideNativeHookPayload } = await guardModule;
     const { root, repoRoot, worktreeRoot, otherWorktreeRoot, runtimeRoot } = fixture(t);
     const decide = (command) =>
       decideNativeHookPayload(
@@ -170,7 +167,6 @@ describe('F306 managed preview package coordinate', () => {
   });
 
   test('selects status and stop grammar by target identity after an ordinary custom-child start', async (t) => {
-    const { decideNativeHookPayload } = await guardModule;
     const { repoRoot, worktreeRoot } = fixture(t);
     const decide = (command) =>
       decideNativeHookPayload(
@@ -203,7 +199,6 @@ describe('F306 managed preview package coordinate', () => {
   });
 
   test('rejects shell metacharacters before resolving managed preview coordinates', async (t) => {
-    const { decideNativeHookPayload } = await guardModule;
     const { root, repoRoot, runtimeRoot } = fixture(t);
     const sinkRoot = join(root, 'sink');
     mkdirSync(sinkRoot, { recursive: true });
@@ -230,7 +225,6 @@ describe('F306 managed preview package coordinate', () => {
   });
 
   test('composes canonical preview observations and retains protected mutation denials', async (t) => {
-    const { decideNativeHookPayload } = await guardModule;
     const { repoRoot, worktreeRoot } = fixture(t);
     const canonical = `pnpm --dir ${worktreeRoot} preview:process status --port 5188 --cwd ${worktreeRoot} --json`;
     const decide = (command, cwd = repoRoot) =>

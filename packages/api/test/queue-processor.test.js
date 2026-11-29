@@ -4,7 +4,11 @@ import { recoveryGuarded, withinRecoveryDeadline } from '../dist/infrastructure/
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/message-from-fixtures.js';
 
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
+const { InvocationOwnerReaper } = await import(
+  '../dist/domains/cats/services/agents/invocation/InvocationOwnerReaper.js'
+);
 const { QueueProcessor } = await import('../dist/domains/cats/services/agents/invocation/QueueProcessor.js');
+const { reconcileZombies } = await import('../dist/domains/cats/services/agents/invocation/reconcileZombies.js');
 const { CallerDispatchObservationRegistry } = await import(
   '../dist/domains/cats/services/agents/invocation/CallerDispatchObservationRegistry.js'
 );
@@ -87,6 +91,7 @@ function createHarness({
   autoDrain = false,
   ledgerStore,
   liveCompanionSessions,
+  sessionContinuationCoordinator,
   invocationRecordStore: suppliedInvocationRecordStore,
 } = {}) {
   let processor;
@@ -148,6 +153,7 @@ function createHarness({
     ...(deploymentWaitStartGuard ? { deploymentWaitStartGuard } : {}),
     ...(worktreeNoticeStartGuard ? { worktreeNoticeStartGuard } : {}),
     ...(liveCompanionSessions ? { liveCompanionSessions } : {}),
+    ...(sessionContinuationCoordinator ? { sessionContinuationCoordinator } : {}),
   };
   processor = new QueueProcessor(deps, processorOptions);
   return { ...deps, processor, routeCalls };
@@ -349,6 +355,179 @@ function bindActiveRun(
   );
   return { invocationId, response, startedAt };
 }
+
+describe('QueueProcessor preparation during owner recovery', () => {
+  async function pauseLastTarget(t, targets = ['opus']) {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const leftRoute = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    const invocationTracker = new InvocationTracker();
+    const invocationRecordStore = new InvocationRecordStore();
+    const turnExecutionStore = new InMemoryTurnExecutionStore();
+    const harness = createHarness({
+      tracker: invocationTracker,
+      invocationRecordStore,
+      turnExecutionStore,
+      routeExecution: async function* (userId, _content, threadId, _sourceId, targetCats, _mode, options) {
+        try {
+          for (const catId of targetCats) {
+            const isFinal = catId === targets.at(-1);
+            if (isFinal) {
+              entered.resolve(options.parentInvocationId);
+              await resume.promise;
+            }
+            const child = {
+              invocationId: `turn-preparation-${catId}`,
+              parentInvocationId: options.parentInvocationId,
+              threadId,
+              userId,
+              catId,
+              startedAt: Date.now(),
+            };
+            await turnExecutionStore.createRunning({ ...child, executionKind: 'ordinary' });
+            let admissionError;
+            try {
+              await options.onLifecycleInvocationStarted(child);
+            } catch (error) {
+              admissionError = error;
+            }
+            await turnExecutionStore.transitionTerminal(child.invocationId, {
+              endedAt: Date.now(),
+              ...(admissionError
+                ? { status: 'failed', terminalReason: 'invocation_exception' }
+                : { status: 'succeeded' }),
+            });
+            if (admissionError) {
+              yield { type: 'error', catId, error: admissionError.message, timestamp: Date.now() };
+            } else {
+              invocationTracker.completeSlot(threadId, catId);
+            }
+            yield { type: 'done', catId, isFinal, timestamp: Date.now() };
+          }
+        } finally {
+          leftRoute.resolve();
+        }
+      },
+    });
+    const { entry } = await admitMessage(harness, { targetCats: targets });
+    const { processor, queue, messageStore, log } = harness;
+    await processor.requestDrain(entry.threadId);
+    const parentId = await entered.promise;
+    const sweep = (elapsedMs) =>
+      new InvocationOwnerReaper({
+        invocationTracker,
+        invocationRecordStore,
+        turnExecutionStore,
+        now: () => Date.now() + elapsedMs,
+        getProviderLifecycle: () => undefined,
+        queueProcessor: processor,
+        listRunningRecords: () => invocationRecordStore.listRunningForRecovery(),
+        reconcileZombie: (zombie) => reconcileZombies([zombie], { invocationRecordStore, invocationQueue: queue, log }),
+        releaseExactOwner: (...args) => processor.releaseExactTerminalExecutionOwner(...args),
+        log,
+      }).runOnce();
+    async function finish() {
+      resume.resolve();
+      await leftRoute.promise;
+      await waitFor(() => !processor.hasProcessingSlotReservation(entry.threadId, targets[0], parentId));
+    }
+    return {
+      entry,
+      parentId,
+      invocationTracker,
+      invocationRecordStore,
+      queue,
+      sweep,
+      finish,
+      responses: () =>
+        messageStore
+          .getByThread(entry.threadId, 20, 'user-1')
+          .filter((message) => message.lifecycle?.kind === 'response'),
+    };
+  }
+
+  it('keeps the exact queued invocation during a 34-second route preparation', async (t) => {
+    const h = await pauseLastTarget(t);
+    assert.equal((await h.sweep(34_000)).reaped, 0, 'a route still preparing must survive a reaper sweep');
+    assert.equal((await h.invocationRecordStore.get(h.parentId))?.status, 'running');
+    assert.equal(h.invocationTracker.getExecutionId(h.entry.threadId, 'opus'), h.parentId);
+    assert.equal(h.queue.getEntrySnapshot(h.entry.threadId, 'user-1', h.entry.id)?.status, 'claimed');
+
+    await h.finish();
+    assert.equal((await h.invocationRecordStore.get(h.parentId))?.status, 'succeeded');
+    assert.equal(h.responses().length, 1);
+  });
+
+  it('keeps preparing siblings after the primary child has finished', async (t) => {
+    const h = await pauseLastTarget(t, ['opus', 'codex']);
+    assert.equal(h.responses().length, 1);
+    assert.equal(h.invocationTracker.getExecutionId(h.entry.threadId, 'opus'), undefined);
+    assert.equal(h.invocationTracker.getExecutionId(h.entry.threadId, 'codex'), h.parentId);
+    assert.equal((await h.sweep(34_000)).releasedTerminal, 0);
+    assert.equal((await h.invocationRecordStore.get(h.parentId))?.status, 'running');
+
+    await h.finish();
+    assert.equal((await h.invocationRecordStore.get(h.parentId))?.status, 'succeeded');
+    assert.equal(h.responses().length, 2);
+  });
+
+  it('settles a stopped preparing member without leaving it queued for another dispatch', async (t) => {
+    const h = await pauseLastTarget(t, ['opus', 'codex']);
+    assert.equal(h.responses().length, 1, 'the first member has already admitted its reply');
+    assert.equal(h.invocationTracker.cancel(h.entry.threadId, 'codex', 'user-1', 'user_cancel').cancelled, true);
+
+    await h.finish();
+    assert.equal(await h.queue.getDurableEntry(h.entry.threadId, h.entry.id), null);
+    const stoppedResponse = h.responses().find((message) => message.lifecycle.targetId === 'codex');
+    assert.equal(stoppedResponse?.lifecycle.status, 'interrupted');
+  });
+
+  it('reaps preparation still stuck after five minutes and fences a late response', async (t) => {
+    const h = await pauseLastTarget(t);
+    assert.equal((await h.sweep(299_000)).reaped, 0);
+    assert.equal((await h.sweep(301_000)).reaped, 1);
+    assert.equal((await h.invocationRecordStore.get(h.parentId))?.status, 'failed');
+    assert.equal(h.queue.getEntrySnapshot(h.entry.threadId, 'user-1', h.entry.id), null);
+
+    await h.finish();
+    assert.deepEqual(h.responses(), []);
+  });
+
+  it('refuses late response admission when preparation expires before the next sweep', async (t) => {
+    const h = await pauseLastTarget(t);
+    const now = Date.now;
+    t.mock.method(Date, 'now', () => now() + 301_000);
+    await h.finish();
+    assert.deepEqual(h.responses(), []);
+    assert.equal((await h.invocationRecordStore.get(h.parentId))?.status, 'failed');
+  });
+
+  it('reaps a preparation that lost its tracker while preserving the replacement owner', async (t) => {
+    const h = await pauseLastTarget(t);
+    const { threadId } = h.entry;
+    h.invocationTracker.completeByExecutionId(threadId, 'opus', h.parentId);
+    const replacement = h.invocationTracker.start(threadId, 'opus', 'user-1', ['opus'], 'replacement');
+    assert.equal((await h.sweep(34_000)).reaped, 1);
+    assert.equal((await h.invocationRecordStore.get(h.parentId))?.status, 'failed');
+
+    await h.finish();
+    assert.deepEqual(h.responses(), []);
+    assert.equal(h.invocationTracker.getExecutionId(threadId, 'opus'), 'replacement');
+    assert.equal(replacement.signal.aborted, false);
+  });
+
+  it('fences a late response after the tracker is replaced before any sweep', async (t) => {
+    const h = await pauseLastTarget(t);
+    const { threadId } = h.entry;
+    h.invocationTracker.completeByExecutionId(threadId, 'opus', h.parentId);
+    h.invocationTracker.start(threadId, 'opus', 'user-1', ['opus'], 'replacement');
+
+    await h.finish();
+    assert.deepEqual(h.responses(), []);
+    assert.equal(h.invocationTracker.getExecutionId(threadId, 'opus'), 'replacement');
+  });
+});
 
 describe('QueueProcessor over the source-row pending Queue', () => {
   it('reconciles a stale Queue target that already has a durable response without reentering the provider', async () => {
@@ -1826,61 +2005,392 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     assert.equal(await harness.queue.getDurableEntry('thread-1', admitted.entry.id), null);
   });
 
-  it('does not enqueue a runtime-replacement continuation after the recovered turn completes', async () => {
-    const capsule = {
-      v: 1,
-      threadId: 'thread-1',
-      catId: 'opus',
-      invocationId: 'turn-recovered',
-      mode: 'independent',
-      a2aEnabled: true,
-      ballState: 'in_progress',
-      continuationReason: 'runtime_replacement',
-      createdAt: 2_000,
-      seal: { sessionId: 'session-old', sessionSeq: 2, reason: 'cli_session_replaced' },
-      replacement: {
-        cause: 'active_writer_reborn',
-        previousNativeThreadId: 'native-old',
-        detectedAt: 1_900,
-        attempt: 1,
-        diagnostics: {
-          observedAt: 1_900,
-          classification: 'native_active_turn_without_local_lease',
-          confidence: 'medium',
-          localHostLease: { state: 'not_observed', source: 'carrier_affinity' },
-          nativeThread: {
-            readOutcome: 'succeeded',
-            threadId: 'native-old',
-            status: 'active',
-            activeTurn: { turnId: 'turn-old', startedAt: 1_800 },
+  for (const continuationReason of ['runtime_replacement', 'threshold_seal']) {
+    it(`does not restart or retain ${continuationReason} after the turn completes`, async () => {
+      const capsule = {
+        v: 1,
+        threadId: 'thread-1',
+        catId: 'opus',
+        invocationId: 'turn-recovered',
+        mode: 'independent',
+        a2aEnabled: true,
+        ballState: 'in_progress',
+        continuationReason,
+        createdAt: 2_000,
+        seal: { sessionId: 'session-old', sessionSeq: 2, reason: 'cli_session_replaced' },
+        replacement: {
+          cause: 'active_writer_reborn',
+          previousNativeThreadId: 'native-old',
+          detectedAt: 1_900,
+          attempt: 1,
+          diagnostics: {
+            observedAt: 1_900,
+            classification: 'native_active_turn_without_local_lease',
+            confidence: 'medium',
+            localHostLease: { state: 'not_observed', source: 'carrier_affinity' },
+            nativeThread: {
+              readOutcome: 'succeeded',
+              threadId: 'native-old',
+              status: 'active',
+              activeTurn: { turnId: 'turn-old', startedAt: 1_800 },
+            },
+            writerClientIdentity: 'unavailable',
           },
-          writerClientIdentity: 'unavailable',
         },
-      },
-    };
-    let routeInvocations = 0;
-    const harness = createHarness({
-      routeExecution: async function* (...args) {
-        routeInvocations++;
-        await startLifecycle(args, `turn-runtime-replacement-${routeInvocations}`);
-        if (routeInvocations === 1) {
+      };
+      if (continuationReason === 'threshold_seal') {
+        delete capsule.replacement;
+        capsule.seal.reason = 'threshold';
+      }
+      const { SessionContinuationCoordinator } = await import(
+        '../dist/domains/cats/services/agents/invocation/SessionContinuationCoordinator.js'
+      );
+      let pending = null;
+      const coordinator = new SessionContinuationCoordinator({
+        threadStore: {
+          getMemberSessionStrategy: () => 'resume',
+          consumePendingContinuation: () => {
+            const consumed = pending;
+            pending = null;
+            return consumed;
+          },
+          setPendingContinuation: (_threadId, _catId, _userId, value) => {
+            pending = value;
+          },
+        },
+      });
+      let routeInvocations = 0;
+      const harness = createHarness({
+        sessionContinuationCoordinator: coordinator,
+        routeExecution: async function* (...args) {
+          routeInvocations++;
+          await startLifecycle(args, `turn-runtime-replacement-${routeInvocations}`);
+          if (routeInvocations === 1) {
+            yield {
+              type: 'system_info',
+              catId: 'opus',
+              content: JSON.stringify({ type: 'session_seal_requested', continuityCapsule: capsule }),
+              timestamp: 2_000,
+            };
+          }
+          yield { type: 'done', catId: 'opus', isFinal: true, timestamp: 2_001 };
+        },
+      });
+      const admitted = await admitMessage(harness);
+      const completed = new Promise((resolve) =>
+        harness.processor.registerEntryCompleteHook(admitted.entry.id, resolve),
+      );
+
+      assert.equal((await harness.processor.processNext('thread-1', 'user-1')).started, true);
+      await completed;
+
+      assert.deepEqual(harness.queue.list('thread-1', 'user-1'), []);
+      assert.equal(routeInvocations, 1, 'a completed recovery attempt must not create a second provider turn');
+      const next = await coordinator.prepareInvocationContext({
+        threadId: 'thread-1',
+        catId: 'opus',
+        userId: 'user-1',
+        content: 'a genuinely new question',
+      });
+      assert.equal(
+        next.content,
+        'a genuinely new question',
+        'the next user input must not inherit a false unfinished task',
+      );
+      assert.equal(next.consumedContinuation, undefined);
+    });
+  }
+
+  for (const failureKind of ['provider', 'persistence']) {
+    it(`retires a completed cat while retaining a peer with ${failureKind} failure at the same threshold boundary`, async () => {
+      const { SessionContinuationCoordinator } = await import(
+        '../dist/domains/cats/services/agents/invocation/SessionContinuationCoordinator.js'
+      );
+      const pending = new Map();
+      const coordinator = new SessionContinuationCoordinator({
+        threadStore: {
+          getMemberSessionStrategy: () => 'resume',
+          consumePendingContinuation: () => null,
+          setPendingContinuation: (_thread, cat, _user, capsule) => pending.set(cat, capsule),
+        },
+      });
+      const harness = createHarness({
+        sessionContinuationCoordinator: coordinator,
+        routeExecution: async function* (...args) {
+          const [userId, , threadId, , targetCats, , options] = args;
+          for (const catId of targetCats) {
+            await options.onLifecycleInvocationStarted({
+              threadId,
+              userId,
+              catId,
+              invocationId: `turn-${catId}`,
+              parentInvocationId: options.parentInvocationId,
+              startedAt: Date.now(),
+            });
+            yield {
+              type: 'system_info',
+              catId,
+              timestamp: Date.now(),
+              content: JSON.stringify({
+                type: 'session_seal_requested',
+                continuityCapsule: {
+                  v: 1,
+                  threadId,
+                  catId,
+                  mode: 'parallel',
+                  a2aEnabled: false,
+                  ballState: 'in_progress',
+                  continuationReason: 'threshold_seal',
+                  createdAt: Date.now(),
+                  seal: { sessionId: `session-${catId}`, sessionSeq: 1, reason: 'threshold' },
+                },
+              }),
+            };
+            if (catId === 'codex') {
+              if (failureKind === 'persistence') {
+                options.persistenceContext.failed = true;
+                options.persistenceContext.errors.push({ catId, error: 'response could not be saved' });
+              } else yield { type: 'error', catId, error: 'provider failed', timestamp: Date.now() };
+            }
+            yield { type: 'done', catId, isFinal: catId === 'codex', timestamp: Date.now() };
+          }
+        },
+      });
+      // Keep the failed peer queued so this test observes the boundary, not a retry.
+      harness.processor.suppressAutoResume('thread-1', 'codex');
+      const admitted = await admitMessage(harness, { targetCats: ['opus', 'codex'] });
+      const completed = new Promise((resolve) =>
+        harness.processor.registerEntryCompleteHook(admitted.entry.id, resolve),
+      );
+      assert.equal((await harness.processor.processNext('thread-1', 'user-1')).started, true);
+      await completed;
+      assert.deepEqual(
+        harness.queue.list('thread-1', 'user-1').map((entry) => entry.targets),
+        [['codex']],
+      );
+      assert.deepEqual([...pending.keys()], ['codex']);
+    });
+  }
+
+  for (const producesNewCapsule of [false, true]) {
+    it(`preserves consumed work when done precedes persistence failure (new capsule: ${producesNewCapsule})`, async () => {
+      const { SessionContinuationCoordinator } = await import(
+        '../dist/domains/cats/services/agents/invocation/SessionContinuationCoordinator.js'
+      );
+      const previous = {
+        v: 1,
+        threadId: 'thread-1',
+        catId: 'opus',
+        invocationId: 'previous',
+        mode: 'independent',
+        a2aEnabled: true,
+        ballState: 'in_progress',
+        continuationReason: 'threshold_seal',
+        createdAt: 2000,
+        seal: { sessionId: 'old', sessionSeq: 1, reason: 'threshold' },
+      };
+      const fresh = {
+        ...previous,
+        invocationId: 'turn-persistence-failure',
+        seal: { sessionId: 'new', sessionSeq: 2, reason: 'threshold' },
+      };
+      let pending = previous;
+      const coordinator = new SessionContinuationCoordinator({
+        threadStore: {
+          getMemberSessionStrategy: () => 'resume',
+          consumePendingContinuation: () => {
+            const value = pending;
+            pending = null;
+            return value;
+          },
+          setPendingContinuation: (_thread, _cat, _user, capsule) => {
+            pending = capsule;
+          },
+        },
+      });
+      const harness = createHarness({
+        sessionContinuationCoordinator: coordinator,
+        routeExecution: async function* (...args) {
+          await startLifecycle(args, 'turn-persistence-failure');
+          if (producesNewCapsule)
+            yield {
+              type: 'system_info',
+              catId: 'opus',
+              timestamp: Date.now(),
+              content: JSON.stringify({ type: 'session_seal_requested', continuityCapsule: fresh }),
+            };
+          args[6].persistenceContext.failed = true;
+          args[6].persistenceContext.errors.push({ catId: 'opus', error: 'response could not be saved' });
+          yield { type: 'done', catId: 'opus', isFinal: true, timestamp: Date.now() };
+        },
+      });
+      const admitted = await admitMessage(harness);
+      const completed = new Promise((resolve) =>
+        harness.processor.registerEntryCompleteHook(admitted.entry.id, resolve),
+      );
+      assert.equal((await harness.processor.processNext('thread-1', 'user-1')).started, true);
+      await completed;
+      assert.equal([...harness.invocationRecordStore.records.values()][0].status, 'failed');
+      assert.deepEqual(pending, producesNewCapsule ? fresh : previous);
+      assert.equal(harness.queue.list('thread-1', 'user-1').length, producesNewCapsule ? 1 : 0);
+    });
+  }
+
+  for (const rejection of ['output_preflight', 'missing_output_validation']) {
+    it(`preserves prior handoff and suppresses new continuation after ${rejection}`, async () => {
+      const { SessionContinuationCoordinator } = await import(
+        '../dist/domains/cats/services/agents/invocation/SessionContinuationCoordinator.js'
+      );
+      const previous = {
+        v: 1,
+        threadId: 'thread-1',
+        catId: 'opus',
+        invocationId: 'independent-prior',
+        mode: 'independent',
+        a2aEnabled: true,
+        ballState: 'needs_handoff',
+        continuationReason: 'threshold_seal',
+        createdAt: 2000,
+        seal: { sessionId: 'old', sessionSeq: 1, reason: 'threshold' },
+      };
+      const rejected = {
+        ...previous,
+        invocationId: 'rejected-action',
+        seal: { sessionId: 'rejected', sessionSeq: 2, reason: 'threshold' },
+      };
+      let pending = previous;
+      const coordinator = new SessionContinuationCoordinator({
+        threadStore: {
+          getMemberSessionStrategy: () => 'resume',
+          consumePendingContinuation: () => {
+            const value = pending;
+            pending = null;
+            return value;
+          },
+          setPendingContinuation: (_thread, _cat, _user, capsule) => {
+            pending = capsule;
+          },
+        },
+      });
+      const harness = createHarness({
+        sessionContinuationCoordinator: coordinator,
+        actionSuccessorLeaseStore: {
+          preflight: async () => ({ ok: true, reason: 'active' }),
+          preflightOutput: async () => ({ ok: false, reason: 'stale_generation' }),
+          commitOutcome: async () => ({ outcome: 'stale_generation' }),
+        },
+        routeExecution: async function* (...args) {
+          await startLifecycle(args, 'rejected-action');
+          const options = args[6];
+          if (rejection === 'output_preflight') {
+            assert.equal(await options.beforeOutputCommit('opus'), false);
+            options.persistenceContext.actionOutputCommitRejected = true;
+          }
           yield {
             type: 'system_info',
             catId: 'opus',
-            content: JSON.stringify({ type: 'session_seal_requested', continuityCapsule: capsule }),
-            timestamp: 2_000,
+            timestamp: Date.now(),
+            content: JSON.stringify({ type: 'session_seal_requested', continuityCapsule: rejected }),
           };
-        }
-        yield { type: 'done', catId: 'opus', isFinal: true, timestamp: 2_001 };
+          yield { type: 'done', catId: 'opus', isFinal: true, timestamp: Date.now() };
+        },
+      });
+      harness.processor.suppressAutoResume('thread-1', 'opus');
+      const admitted = await admitMessage(harness, {
+        actionSuccessorFence: {
+          leaseId: 'lease-1',
+          generation: 1,
+          dispatchId: 'multi-mention:req-1',
+          terminalPredicateDigest: 'predicate-1',
+        },
+      });
+      const completed = new Promise((resolve) =>
+        harness.processor.registerEntryCompleteHook(admitted.entry.id, (_id, status) => resolve(status)),
+      );
+      assert.equal((await harness.processor.processNext('thread-1', 'user-1')).started, true);
+      assert.equal(await completed, 'canceled');
+      assert.deepEqual(pending, previous, 'a rejected action cannot consume or supersede independent prior work');
+      assert.deepEqual(harness.queue.list('thread-1', 'user-1'), [], 'no fence-free replay of rejected work');
+    });
+  }
+
+  it('settles the action outcome before admitting any produced continuation', async () => {
+    const { SessionContinuationCoordinator } = await import(
+      '../dist/domains/cats/services/agents/invocation/SessionContinuationCoordinator.js'
+    );
+    const pending = new Map();
+    let outcomeCommitted = false;
+    const coordinator = new SessionContinuationCoordinator({
+      threadStore: {
+        getMemberSessionStrategy: () => 'resume',
+        consumePendingContinuation: () => null,
+        setPendingContinuation: (_thread, cat, _user, capsule) => pending.set(cat, capsule),
       },
     });
-    const admitted = await admitMessage(harness);
-
+    const harness = createHarness({
+      sessionContinuationCoordinator: coordinator,
+      actionSuccessorLeaseStore: {
+        preflight: async () => ({ ok: true, reason: 'active' }),
+        preflightOutput: async () => ({ ok: true, reason: 'active' }),
+        commitOutcome: async () => {
+          outcomeCommitted = true;
+          return { outcome: 'stale_generation' };
+        },
+      },
+      routeExecution: async function* (...args) {
+        const [userId, , threadId, , targets, , options] = args;
+        for (const catId of targets) {
+          await options.onLifecycleInvocationStarted({
+            threadId,
+            userId,
+            catId,
+            invocationId: `turn-${catId}`,
+            parentInvocationId: options.parentInvocationId,
+            startedAt: Date.now(),
+          });
+          yield {
+            type: 'system_info',
+            catId,
+            timestamp: Date.now(),
+            content: JSON.stringify({
+              type: 'session_seal_requested',
+              continuityCapsule: {
+                v: 1,
+                threadId,
+                catId,
+                mode: 'parallel',
+                a2aEnabled: false,
+                ballState: 'in_progress',
+                continuationReason: 'threshold_seal',
+                createdAt: 2000,
+                seal: { sessionId: catId, sessionSeq: 1, reason: 'threshold' },
+              },
+            }),
+          };
+          if (catId === 'opus') assert.equal(await options.beforeOutputCommit(catId), true);
+          else yield { type: 'error', catId, error: 'provider failed', timestamp: Date.now() };
+          yield { type: 'done', catId, isFinal: catId === 'codex', timestamp: Date.now() };
+        }
+      },
+    });
+    harness.processor.suppressAutoResume('thread-1', 'codex');
+    const admitted = await admitMessage(harness, {
+      targetCats: ['opus', 'codex'],
+      actionSuccessorFence: {
+        leaseId: 'lease-1',
+        generation: 1,
+        dispatchId: 'multi-mention:req-1',
+        terminalPredicateDigest: 'predicate-1',
+      },
+    });
+    const completed = new Promise((resolve) =>
+      harness.processor.registerEntryCompleteHook(admitted.entry.id, (_id, status) => resolve(status)),
+    );
     assert.equal((await harness.processor.processNext('thread-1', 'user-1')).started, true);
-    await waitFor(() => harness.queue.getEntrySnapshot('thread-1', 'user-1', admitted.entry.id) === null);
-
+    assert.equal(await completed, 'canceled');
+    assert.equal(outcomeCommitted, true);
+    assert.deepEqual([...pending.values()], []);
     assert.deepEqual(harness.queue.list('thread-1', 'user-1'), []);
-    assert.equal(routeInvocations, 1, 'a completed recovery attempt must not create a second provider turn');
   });
 
   it('keeps a canceled admitted attempt out of Queue instead of rolling it back behind later work', async () => {
@@ -2645,6 +3155,38 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
         for (const entry of harness.queue.list('thread-1', 'user-1'))
           await harness.queue.terminalizeEntryDurable('thread-1', 'user-1', entry.id, 'withdrawn');
       });
+      // A failure wake is bound to the persisted failed response that carries it and to the caller input the producer
+      // committed with it for each woken caller (invocation-trigger-source.ts). In that category the source/response
+      // dimension is what the caller's own input is; the wake source itself is always the failed response.
+      const failureWake = sourceCategory === 'a2a_failure';
+      const responseLifecycle = (invocationId, orderKey, extra = {}) => ({
+        kind: 'response',
+        orderKey,
+        invocationId,
+        targetId: 'codex',
+        inputEntryIds: [],
+        inputMessageIds: [],
+        status: 'completed',
+        startedAt: 1,
+        completedAt: 2,
+        ...extra,
+      });
+      const callerInput = failureWake
+        ? harness.messageStore.append({
+            from: { kind: 'agent', catId: 'opus' },
+            userId: 'user-1',
+            threadId: 'thread-1',
+            content: 'the caller input the failed work was started from',
+            mentions: ['codex'],
+            origin: 'stream',
+            timestamp: Date.now(),
+            lifecycle:
+              sourceKind === 'response'
+                ? responseLifecycle('caller-response', '0:caller-response', { targetId: 'opus' })
+                : { kind: 'input', orderKey: '0:caller-input' },
+          })
+        : undefined;
+      const wakeKind = failureWake ? 'response' : sourceKind;
       const source = harness.messageStore.append({
         from: { kind: 'agent', catId: 'codex' },
         userId: 'user-1',
@@ -2653,23 +3195,26 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
         mentions: ['gemini', 'opus'],
         origin: 'stream',
         timestamp: Date.now(),
-        lifecycle: {
-          kind: sourceKind,
-          orderKey: `1:source-${sourceKind}`,
-          ...(sourceKind === 'response'
-            ? {
-                invocationId: 'source-response',
-                targetId: 'codex',
-                inputEntryIds: [],
-                inputMessageIds: [],
-                status: 'completed',
-                startedAt: 1,
-                completedAt: 2,
-              }
-            : {}),
-        },
+        lifecycle:
+          wakeKind === 'response'
+            ? responseLifecycle(
+                'source-response',
+                `1:source-${wakeKind}`,
+                failureWake ? { status: 'failed', inputMessageIds: [callerInput.id] } : {},
+              )
+            : { kind: 'input', orderKey: `1:source-${wakeKind}` },
       });
       assert.equal(source.deliveryStatus, undefined, 'this is an already-published source, not a queued bubble');
+      if (failureWake) {
+        // The wake the fixture declares is exactly what the producer derives from this failed response.
+        const { resolveFailedResponseReturn } = await import('../dist/routes/a2a-failure-callers.js');
+        const produced = await resolveFailedResponseReturn(harness.messageStore, source, {
+          callerCatId: 'opus',
+          ownerAuthProvenance: 'strict',
+        });
+        assert.deepEqual(produced.targetCats, ['opus']);
+        assert.deepEqual(produced.localSourceMessageIdsByCat, { opus: [callerInput.id] });
+      }
       const sibling = harness.messageStore.append({
         from: { kind: 'agent', catId: 'gemini' },
         userId: source.userId,
@@ -2721,6 +3266,7 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
         messageId: source.id,
         sourceId: source.id,
         sourceCategory,
+        ...(failureWake ? { failureReturnSourceMessageIdsByCat: { opus: [callerInput.id] } } : {}),
         targetCats: ['opus'],
         ownerAuthProvenance: 'strict',
         intent: 'execute',

@@ -1,4 +1,9 @@
-import { type CloudBridgeOutboundReceiptV1, isCloudBridgeOutboundReceiptV1 } from '@cat-cafe/shared';
+import {
+  type CloudBridgeOutboundReceiptV1,
+  cloudBridgePreSubmitReason,
+  isCloudBridgeFailureBeforeSubmit,
+  isCloudBridgeOutboundReceiptV1,
+} from '@cat-cafe/shared';
 import type { ChatMessage } from '@/stores/chat-types';
 import { hasAssistantBody } from './assistant-message-renderability';
 import type { CloudReplyIdentity } from './cloud-reply-state';
@@ -29,12 +34,24 @@ export interface CloudDispatchReceipt {
   receipt?: CloudBridgeOutboundReceiptV1;
 }
 
+export function unsentCloudDeliveryReason(dispatch: CloudDispatchReceipt): string | undefined {
+  const { receipt } = dispatch;
+  if (receipt?.transport !== 'host' || receipt.status === 'sent' || receipt.hostMessageId !== undefined)
+    return undefined;
+  const failure = receipt.failure;
+  return failure && isCloudBridgeFailureBeforeSubmit(failure)
+    ? cloudBridgePreSubmitReason(failure.errorCode)
+    : undefined;
+}
+
 /** The native source already owns these facts, even before a cloud answer arrives. */
 export function hasNativeCloudDeliveryReceipt(dispatch: CloudDispatchReceipt): boolean {
   const receipt = dispatch.receipt;
   return Boolean(
     receipt &&
-      (receipt.status === 'unknown' || receipt.status === 'sent') &&
+      (receipt.status === 'unknown' ||
+        receipt.status === 'sent' ||
+        unsentCloudDeliveryReason(dispatch) !== undefined) &&
       (receipt.transport === 'host' || receipt.transport === 'events'),
   );
 }
@@ -42,6 +59,7 @@ export function hasNativeCloudDeliveryReceipt(dispatch: CloudDispatchReceipt): b
 export function pendingCloudDeliveryLabel(dispatch: CloudDispatchReceipt): string | undefined {
   const receipt = dispatch.receipt;
   if (receipt?.status === 'sent') return '已送达，等待回复';
+  if (unsentCloudDeliveryReason(dispatch)) return '没送出去';
   if (receipt?.status !== 'unknown') return undefined;
   return receipt.failure?.fingerprint.phase === 'submitted_waiting_receipt' ? '已尝试提交，回执待确认' : '投递待确认';
 }
@@ -108,8 +126,10 @@ export function cloudCarrierDispatch(
 
 export function cloudDispatchAudit(dispatch: CloudDispatchReceipt, historical: boolean): string {
   const { receipt, identity } = dispatch;
+  const unsentReason = unsentCloudDeliveryReason(dispatch);
   return [
     ...(historical ? ['这条消息已有回信；当前发送批次仍待核对。'] : []),
+    ...(unsentReason ? [unsentReason] : []),
     ...(receipt
       ? [
           `原始投递：${{ sent: '已确认投递', failed: '确认未投递', unknown: '投递结果未知' }[receipt.status]}`,

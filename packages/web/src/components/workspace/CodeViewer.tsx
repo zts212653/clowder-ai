@@ -8,6 +8,7 @@ import { EditorState } from '@codemirror/state';
 import { basicSetup, EditorView } from 'codemirror';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWorkspaceSurfaceVisibility } from '@/components/workbench/WorkspaceSurfaceVisibility';
+import { registerVoiceInputEditor } from '@/hooks/voice-input-editor';
 import { useChatStore } from '@/stores/chatStore';
 import { createQuoteContextAttachment } from '../chat-context-reference';
 import { SelectionAnnotationAction } from '../SelectionAnnotationAction';
@@ -114,6 +115,7 @@ export function CodeViewer({
       const next = selectionActionForView(targetView, shellRef.current);
       setSelectionAction(next && { ...next, version: baseSha256 ?? null });
     };
+    let voiceCaret: { position: number } | null = null;
 
     const state = EditorState.create({
       doc: text,
@@ -126,6 +128,7 @@ export function CodeViewer({
         EditorView.updateListener.of((update) => {
           if (update.selectionSet || update.geometryChanged) syncSelectionAction(update.view);
           if (update.docChanged && canEdit) {
+            if (voiceCaret) voiceCaret.position = update.changes.mapPos(voiceCaret.position, 1);
             const current = update.state.doc.toString();
             draftAccess.current.update(current);
             const dirty = current !== baseContentRef.current;
@@ -138,6 +141,27 @@ export function CodeViewer({
 
     const view = new EditorView({ state, parent: editorContainerRef.current });
     viewRef.current = view;
+    const unregisterVoiceInput = registerVoiceInputEditor(view.contentDOM, () => {
+      const caret = { position: view.state.selection.main.to };
+      voiceCaret = caret;
+      return {
+        insert(text) {
+          const current = view.state;
+          if (voiceCaret !== caret || current.readOnly || view.composing) return false;
+          const { position } = caret;
+          view.dispatch({
+            changes: { from: position, insert: text },
+            selection: { anchor: position + text.length },
+            scrollIntoView: view.hasFocus,
+            userEvent: 'input.dictation',
+          });
+          return view.state.doc !== current.doc;
+        },
+        release() {
+          if (voiceCaret === caret) voiceCaret = null;
+        },
+      };
+    });
 
     if (scrollToLine && scrollToLine > 0) {
       const line = Math.min(scrollToLine, view.state.doc.lines);
@@ -158,6 +182,7 @@ export function CodeViewer({
     scroller.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
+      unregisterVoiceInput();
       scroller.removeEventListener('scroll', handleScroll);
       if (rafId) {
         cancelAnimationFrame(rafId);

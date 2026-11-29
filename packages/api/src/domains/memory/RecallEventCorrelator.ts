@@ -18,6 +18,7 @@ const CONSUMED_METHODS = new Set([
   'read_session_digest',
   'read_invocation_detail',
   'get_thread_context',
+  'read_memory',
   // F200 HW-4 根因②a: Codex reads docs via shell (`/bin/zsh -lc "sed ... FILE"`)
   // logged as command_execution; targetMatch parses safe read-only shell.
   'command_execution',
@@ -210,6 +211,8 @@ export class RecallEventCorrelator {
    * mirroring findConsumed so bundle boundaries match consumption. */
   private isConsumingEvent(ev: RawEvent): boolean {
     if (!CONSUMED_METHODS.has(ev.toolName)) return false;
+    // read_memory opens many things; only opening a message-search hit consumes (and closes a bundle).
+    if (ev.toolName === 'read_memory') return (ev.summary?.ref as { kind?: unknown } | undefined)?.kind === 'message';
     if (ev.toolName === 'command_execution') {
       const cmd = typeof ev.summary?.command === 'string' ? (ev.summary.command as string) : '';
       return parseShellReadPaths(cmd).length > 0;
@@ -258,7 +261,14 @@ export class RecallEventCorrelator {
 
   private extractCandidates(event: RawEvent): RecallCandidate[] {
     const raw = event.summary._f200Candidates as
-      | Array<{ anchor: string; rank: number; sourcePath?: string; docKind?: string }>
+      | Array<{
+          anchor: string;
+          rank: number;
+          sourcePath?: string;
+          docKind?: string;
+          threadId?: string;
+          messageId?: string;
+        }>
       | undefined;
     if (!raw || !Array.isArray(raw)) return [];
 
@@ -274,10 +284,13 @@ export class RecallEventCorrelator {
     anchor: string;
     sourcePath?: string;
     threadId?: string;
+    messageId?: string;
     sessionId?: string;
     invocationId?: string;
     passageId?: string;
   }): TargetRef {
+    if (c.messageId)
+      return { kind: 'message', messageId: c.messageId, ...(c.threadId ? { threadId: c.threadId } : {}) };
     if (c.passageId) {
       return { kind: 'passage', passageId: c.passageId, threadId: c.threadId, sessionId: c.sessionId };
     }
@@ -319,7 +332,8 @@ export class RecallEventCorrelator {
       const toolInput = wEvent.summary as Record<string, unknown>;
       for (const cand of candidates) {
         if (matched.has(cand.anchor)) continue;
-        if (!matcher(wEvent.toolName, toolInput, cand.targetRef)) continue;
+        if (!matcher(wEvent.toolName, toolInput, cand.targetRef, { currentThreadId: wEvent.threadId || undefined }))
+          continue;
 
         const dwellProxy = this.computeDwell(wEvent, window);
         consumed.push({

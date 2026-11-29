@@ -35,6 +35,7 @@ import type { CatId } from '@cat-cafe/shared';
 import type { AgentMessage, TokenUsage } from '../../types.js';
 import { extractClaudeUsage, transformClaudeEvent } from './claude-ndjson-parser.js';
 import type { ClaudeTextBoundaryState } from './claude-text-boundaries.js';
+import { sumVerifiedInputTokens } from './context-input-tokens.js';
 
 export interface TranscriptEntriesToAgentMessagesOptions {
   catId: CatId;
@@ -150,11 +151,7 @@ export function createUsageAccumulator(): UsageAccumulator {
 
 function resolveLastTurnInputTokens(usage: Record<string, unknown> | undefined): number | undefined {
   if (!usage) return undefined;
-  const raw = typeof usage.input_tokens === 'number' ? usage.input_tokens : 0;
-  const cacheRead = typeof usage.cache_read_input_tokens === 'number' ? usage.cache_read_input_tokens : 0;
-  const cacheCreation = typeof usage.cache_creation_input_tokens === 'number' ? usage.cache_creation_input_tokens : 0;
-  const total = raw + cacheRead + cacheCreation;
-  return total > 0 ? total : undefined;
+  return sumVerifiedInputTokens([usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens]);
 }
 
 /**

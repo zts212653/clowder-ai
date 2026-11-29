@@ -165,6 +165,18 @@ describe('F117 named-message writes', () => {
       expect(assistantIds(threadId)).toEqual([R]);
     });
 
+    it('records resumed activity on the server clock for silence projection reconciliation', () => {
+      publishResponse(threadId);
+      useChatStore.getState().setThreadCatInvocation(threadId, CAT, { livenessWarning: silentWarning });
+      const activityAt = Date.now() + 75_000;
+
+      send(event(threadId, { type: 'tool_use', messageId: R, toolName: 'Read', timestamp: activityAt }));
+
+      const invocation = useChatStore.getState().getThreadState(threadId).catInvocations?.[CAT];
+      expect(invocation?.livenessWarning).toBeUndefined();
+      expect(invocation?.lastStreamActivity).toMatchObject({ invocationId: INV, occurredAt: activityAt });
+    });
+
     it('writes tool_use, tool_result, web_search, thinking and rich_block into R', () => {
       publishResponse(threadId);
       send(event(threadId, { type: 'tool_use', messageId: R, toolName: 'Read', toolInput: { path: 'a.ts' } }));

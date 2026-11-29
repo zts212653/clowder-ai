@@ -261,6 +261,7 @@ export function useCatData({ fetch: shouldFetch = true }: UseCatDataOptions = {}
   useEffect(() => {
     const listener = (nextCats: CatData[]) => {
       setCats(nextCats);
+      if (_cached !== null) setHasFetched(true);
       setIsLoading(false);
     };
     _listeners.add(listener);
@@ -274,11 +275,13 @@ export function useCatData({ fetch: shouldFetch = true }: UseCatDataOptions = {}
   useEffect(() => {
     if (!shouldFetch) {
       setCats(_cached ?? []);
+      if (_cached !== null) setHasFetched(true);
       setIsLoading(false);
       return;
     }
     if (_cached) {
       setCats(_cached);
+      setHasFetched(true);
       setIsLoading(false);
       return;
     }

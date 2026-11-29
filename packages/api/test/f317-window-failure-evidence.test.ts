@@ -81,12 +81,16 @@ async function failedObservation(t: TestContext, fault: Fault) {
       return work(tx);
     });
   const snapshot = runtime.brokerStore.snapshot.bind(runtime.brokerStore);
-  runtime.brokerStore.snapshot = async () => {
+  // The authority's feature-snapshot stage reads its candidate lease through the keyed
+  // Host read port (the SQLite worker owns the state), so that is where the IO fault lands.
+  const features = runtime.brokerStore.read.staticFeatures;
+  const getLease = features.getLease.bind(features);
+  features.getLease = async (executionLease) => {
     if (failSnapshot) {
       failSnapshot = false;
       throw Object.assign(new Error('owner-content nonce=TEST_SECRET_TOKEN /private/owner/source'), { code: 'EIO' });
     }
-    return snapshot();
+    return getLease(executionLease);
   };
   const renew = runtime.broker.renewRuntimeLease.bind(runtime.broker);
   runtime.broker.renewRuntimeLease = async (connectionId) => {

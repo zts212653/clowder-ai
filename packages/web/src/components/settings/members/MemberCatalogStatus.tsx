@@ -87,6 +87,15 @@ export function MemberCatalogStatus({
     );
   if (catalog?.message === 'account_catalog')
     return <p>{t('使用此连接保存的模型清单。', 'Using the model list saved with this connection.')}</p>;
+  if (catalog?.message === 'reference_catalog')
+    return (
+      <p>
+        {t(
+          '使用静态参考模型清单（未验证）；实际可用性与调用仍待验证，也可手动指定模型。',
+          'Using the static reference model list (unverified); availability remains unverified at invocation, and you can also specify a model manually.',
+        )}
+      </p>
+    );
   if (catalog?.message === 'custom_startup')
     return (
       <p>

@@ -5,6 +5,11 @@ import { isOrdinaryImplementTask } from './TaskStoreContract.js';
 
 type ExecutionRef = NonNullable<TaskItem['executionRef']>;
 
+export type OrdinaryTaskSuccessorOrigin = {
+  readonly kind: 'review' | 'managed_command';
+  readonly invocationId: string;
+};
+
 /** Server-authenticated coordinates, never copied from a tool's actor payload. */
 export interface TaskMutationActor {
   readonly userId: string;
@@ -48,7 +53,14 @@ export type OrdinaryTaskMutation = {
       readonly messageRef: string;
     }
   | { readonly kind: 'adopt_legacy_execution'; readonly execution: ExecutionRef }
-  | { readonly kind: 'bind_execution'; readonly execution: ExecutionRef }
+  | { readonly kind: 'bind_execution'; readonly execution: ExecutionRef; readonly trackSuccessors?: boolean }
+  | {
+      readonly kind: 'bind_successor_execution';
+      readonly execution: ExecutionRef;
+      readonly handoffMessageId: string;
+      readonly predecessor: ExecutionRef;
+      readonly origin: OrdinaryTaskSuccessorOrigin;
+    }
   | { readonly kind: 'bind_deployment_execution'; readonly execution: ExecutionRef }
   | { readonly kind: 'release_execution'; readonly execution: ExecutionRef }
 );
@@ -82,6 +94,27 @@ export function sameTaskExecution(a: TaskItem['executionRef'], b: TaskItem['exec
     a.threadId === b.threadId &&
     a.sourceMessageId === b.sourceMessageId
   );
+}
+
+export function ordinaryResultExecutionMatches(task: TaskItem, handoffMessageId: string): boolean {
+  const execution = task.executionRef;
+  const review = task.ordinaryReviewExecution;
+  return Boolean(
+    execution &&
+      (execution.sourceMessageId === handoffMessageId ||
+        (review?.handoffMessageId === handoffMessageId && sameTaskExecution(execution, review.execution))),
+  );
+}
+
+/** Only a direct sibling that is still owed may follow the current writer. */
+export function ordinaryTaskSuccessorOriginMatches(
+  cursor: NonNullable<TaskItem['ordinaryReviewExecution']>,
+  origin: OrdinaryTaskSuccessorOrigin,
+): boolean {
+  if (origin.invocationId === cursor.execution.invocationId) return true;
+  return origin.kind === 'review'
+    ? (cursor.reviewRequestOrigins?.includes(origin.invocationId) ?? false)
+    : cursor.managedCommandOrigin === origin.invocationId;
 }
 
 /** Single decision shared by Memory and Redis, run only at the aggregate write boundary. */
@@ -203,6 +236,8 @@ function applyOpenMutation(
     case 'bind_execution':
     case 'bind_deployment_execution':
       return bindExecution(task, command, now);
+    case 'bind_successor_execution':
+      return bindSuccessorExecution(task, command, now);
     case 'handoff':
       return applyHandoff(task, command, now);
   }
@@ -217,7 +252,7 @@ function updateAsCallback(
     command.finalReport &&
     (command.input.status !== 'done' ||
       task.lastAppliedHandoffMessageRef !== `message:${command.finalReport.handoffMessageId}` ||
-      task.executionRef?.sourceMessageId !== command.finalReport.handoffMessageId ||
+      !ordinaryResultExecutionMatches(task, command.finalReport.handoffMessageId) ||
       task.deploymentWait?.await ||
       task.deploymentWait?.waitOutcome?.delivery === 'pending' ||
       task.pluginWait?.await)
@@ -248,7 +283,14 @@ function updateAsCallback(
       ? { ownerCatId: command.actor.catId as CatId, ownerRevision: (task.ownerRevision ?? 0) + 1, ownerChangedAt: now }
       : {}),
     ...(command.finalReport ? { ordinaryFinalReport: command.finalReport } : {}),
-    ...(execution && command.input.status === 'doing' ? { executionRef: execution } : {}),
+    ...(execution && command.input.status === 'doing'
+      ? {
+          executionRef: execution,
+          ...(task.ordinaryReviewExecution && !sameTaskExecution(task.executionRef, execution)
+            ? { ordinaryReviewExecution: null }
+            : {}),
+        }
+      : {}),
     updatedAt: now,
   });
 }
@@ -280,7 +322,67 @@ function bindExecution(
       return refused(task, 'actor_mismatch');
   } else if (task.lastAppliedHandoffMessageRef !== `message:${command.execution.sourceMessageId}`)
     return refused(task, 'assignment_changed');
-  return updated({ ...task, executionRef: command.execution, updatedAt: now });
+  const handoffId =
+    command.kind === 'bind_execution' && command.trackSuccessors ? command.execution.sourceMessageId : null;
+  const review = task.ordinaryReviewExecution;
+  if (handoffId && review?.handoffMessageId === handoffId && review.execution.sourceMessageId !== handoffId)
+    return refused(task, 'execution_changed');
+  return updated({
+    ...task,
+    executionRef: command.execution,
+    ...(handoffId
+      ? { ordinaryReviewExecution: { handoffMessageId: handoffId, execution: command.execution } }
+      : review
+        ? { ordinaryReviewExecution: null }
+        : {}),
+    updatedAt: now,
+  });
+}
+
+function bindSuccessorExecution(
+  task: TaskItem,
+  command: Extract<OrdinaryTaskMutation, { kind: 'bind_successor_execution' }>,
+  now: number,
+): OrdinaryTaskMutationResult {
+  const { execution, handoffMessageId, predecessor, origin } = command;
+  const current = task.ordinaryReviewExecution;
+  if (
+    task.lastAppliedHandoffMessageRef !== `message:${handoffMessageId}` ||
+    current?.handoffMessageId !== handoffMessageId
+  )
+    return refused(task, 'assignment_changed');
+  if (
+    task.executionRef ||
+    !sameTaskExecution(current.execution, predecessor) ||
+    !ordinaryTaskSuccessorOriginMatches(current, origin) ||
+    current.execution.sourceMessageId === execution.sourceMessageId
+  )
+    return refused(task, 'execution_changed');
+  if (
+    execution.catId !== predecessor.catId ||
+    execution.threadId !== predecessor.threadId ||
+    !execution.sourceMessageId ||
+    execution.sourceMessageId === handoffMessageId ||
+    execution.invocationId === predecessor.invocationId
+  )
+    return refused(task, 'actor_mismatch');
+  const predecessorOrigins = [...(current.reviewRequestOrigins ?? []), predecessor.invocationId];
+  // A verdict consumes its own and older review rounds. A command may have already sent a newer request.
+  const reviewRequestOrigins =
+    origin.kind === 'review'
+      ? predecessorOrigins.slice(predecessorOrigins.indexOf(origin.invocationId) + 1)
+      : predecessorOrigins;
+  return updated({
+    ...task,
+    executionRef: execution,
+    ordinaryReviewExecution: {
+      handoffMessageId,
+      execution,
+      ...(reviewRequestOrigins.length ? { reviewRequestOrigins } : {}),
+      ...(origin.kind === 'review' ? { managedCommandOrigin: predecessor.invocationId } : {}),
+    },
+    updatedAt: now,
+  });
 }
 
 function applyHandoff(
@@ -298,6 +400,7 @@ function applyHandoff(
     ownerRevision: command.expected.ownerRevision + Number(changes),
     ...(changes ? { ownerChangedAt: now } : {}),
     lastAppliedHandoffMessageRef: command.messageRef,
+    ...(task.ordinaryReviewExecution ? { ordinaryReviewExecution: null } : {}),
     updatedAt: now,
   });
 }
@@ -326,5 +429,6 @@ export function advanceOrdinaryTaskAssignment(before: TaskItem, after: TaskItem)
       ? { ownerRevision: (before.ownerRevision ?? 0) + Number(changed) }
       : {}),
     ...(changed ? { ownerChangedAt: after.updatedAt } : {}),
+    ...(changed && before.ordinaryReviewExecution ? { ordinaryReviewExecution: null } : {}),
   };
 }

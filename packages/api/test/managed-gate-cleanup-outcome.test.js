@@ -10,7 +10,7 @@ import {
   writeDurableGateRecord,
 } from '../dist/domains/managed-job/durable-managed-gate-job-store.js';
 import { ManagedJobService } from '../dist/domains/managed-job/ManagedJobService.js';
-import { finalOutcomeAfterCleanup } from '../dist/infrastructure/managed-runner-durable-recovery-outcome.js';
+import { finalOutcomeAfterCleanup } from '../dist/infrastructure/managed-runner/managed-runner-durable-recovery-outcome.js';
 
 for (const [storage, rawCode, expected] of [
   ['sqlite_v1', 1, 1],

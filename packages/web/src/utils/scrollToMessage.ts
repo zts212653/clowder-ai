@@ -1,6 +1,8 @@
 import { revealFoldedSourceAnchor } from './folded-source-navigation';
 
 export const MOUNT_DEFERRED_MESSAGE_EVENT = 'cat-cafe:mount-deferred-message';
+/** A jump opened this fold: its owner draws what it holds now (synchronously), before the jump measures or scrolls. */
+export const OPEN_FOLD_FOR_NAVIGATION_EVENT = 'cat-cafe:open-fold-for-navigation';
 export const MESSAGE_VIEWPORT_MOUNTED_EVENT = 'cat-cafe:message-viewport-mounted';
 const MESSAGE_JUMP_FOCUS_DURATION_MS = 3200;
 const messageJumpFocusTimers = new WeakMap<HTMLElement, number>();
@@ -132,9 +134,12 @@ export function captureMessageScrollAnchorForMessage(
   const target = resolveMessageElements([messageId], container)[0];
   if (!target) return undefined;
   const boundary = target.closest<HTMLElement>('[data-message-viewport-id]') ?? target;
+  // A message drawn inside another's row (a receipt folded into a reply) keeps its own place: what loads above it in
+  // that row (the cards before it filling in) must not carry it away after a jump.
+  const own = boundary.dataset.messageViewportId === messageId ? boundary : target;
   return {
     messageId,
-    viewportOffsetPx: boundary.getBoundingClientRect().top - container.getBoundingClientRect().top,
+    viewportOffsetPx: own.getBoundingClientRect().top - container.getBoundingClientRect().top,
   };
 }
 
@@ -152,8 +157,12 @@ export function resolveMessageElements(messageIds: Iterable<string>, root: Paren
   const deferredIds = new Set([...targetIds].filter((messageId) => !mountedIds.has(messageId)));
   if (deferredIds.size > 0) {
     for (const placeholder of root.querySelectorAll<HTMLElement>('[data-deferred-message-id]')) {
-      const messageId = placeholder.dataset.deferredMessageId;
-      if (messageId && deferredIds.has(messageId)) {
+      // A row also stands for the messages folded into it (memory receipts), listed as aliases.
+      const ids = [
+        placeholder.dataset.deferredMessageId,
+        ...(placeholder.dataset.deferredMessageAliases?.split(' ') ?? []),
+      ];
+      if (ids.some((messageId) => messageId && deferredIds.has(messageId))) {
         placeholder.dispatchEvent(new Event(MOUNT_DEFERRED_MESSAGE_EVENT));
       }
     }
@@ -174,19 +183,56 @@ export function matchesMessageScrollAnchor(container: HTMLElement, anchor: Messa
   );
 }
 
-/** Both restoration and its receipt must measure the same surviving paragraph or message boundary. */
+/**
+ * A card by its block id, looked up in the whole row that draws the message: receipts folded in place draw several
+ * messages in one row, and a card position names the row (captureMessageScrollAnchorForRichBlock), not the receipt.
+ */
+export function cardInRow(message: HTMLElement, blockId: string): HTMLElement | undefined {
+  const row = message.closest<HTMLElement>('[data-message-viewport-id]') ?? message;
+  return [...row.querySelectorAll<HTMLElement>('[data-rich-block-id]')].find(
+    (candidate) => candidate.dataset.richBlockId === blockId,
+  );
+}
+
+/**
+ * A message, card or paragraph folded into a reply (memory receipts) can sit inside closed <details>, one inside
+ * another (a receipt's own "before the correction" section): open every one around it before anything is measured or
+ * scrolled, so the target has a size to land on.
+ */
+export function openEnclosingFold(node: Element): void {
+  for (const fold of foldsHiding(node)) {
+    fold.open = true;
+    fold.dispatchEvent(new Event(OPEN_FOLD_FOR_NAVIGATION_EVENT));
+  }
+}
+
+/** The closed <details> around a node that hide it (a node in a fold's own <summary> shows while it is closed). */
+function foldsHiding(node: Element): HTMLDetailsElement[] {
+  const hiding: HTMLDetailsElement[] = [];
+  for (let fold = node.parentElement?.closest('details'); fold; fold = fold.parentElement?.closest('details'))
+    if (!fold.open && !fold.querySelector(':scope > summary')?.contains(node)) hiding.push(fold);
+  return hiding;
+}
+
+/**
+ * Both restoration and its receipt must measure the same surviving paragraph or message boundary. Restoring never
+ * opens or closes a fold: whether a fold is open is the owner's (explicit jumps open it). A card or paragraph a closed
+ * fold hides has no size to measure, so a card does not resolve and a paragraph gives way to its message boundary.
+ */
 function resolveReadingAnchor(container: HTMLElement, anchor: MessageScrollAnchor) {
   const target = resolveMessageElements([anchor.messageId], container)[0];
   if (!target) return;
   if (anchor.richBlockId !== undefined) {
-    const node = [...target.querySelectorAll<HTMLElement>('[data-rich-block-id]')].find(
-      (candidate) => candidate.dataset.richBlockId === anchor.richBlockId,
-    );
+    const node = cardInRow(target, anchor.richBlockId);
     if (!node || node.getBoundingClientRect().height <= 0 || anchor.richBlockViewportOffsetPx === undefined) return;
     return { node, offset: anchor.richBlockViewportOffsetPx };
   }
   const boundary = target.closest<HTMLElement>('[data-message-viewport-id]') ?? target;
-  const block = resolveReadingBlock(boundary, anchor);
+  // Saved at its own place (captureMessageScrollAnchorForMessage); while a closed fold hides it there is no place.
+  if (boundary !== target && boundary.dataset.messageViewportId !== anchor.messageId && anchor.blockIndex === undefined)
+    return foldsHiding(target).length > 0 ? undefined : { node: target, offset: anchor.viewportOffsetPx };
+  const found = resolveReadingBlock(boundary, anchor);
+  const block = found && foldsHiding(found).length === 0 ? found : undefined;
   return {
     node: block ?? boundary,
     offset: block ? (anchor.blockViewportOffsetPx ?? anchor.viewportOffsetPx) : anchor.viewportOffsetPx,
@@ -259,8 +305,7 @@ export function scrollToMessage(
   if (!el) return false;
 
   revealFoldedSourceAnchor(el);
-  const enclosingDetails = el.closest('details');
-  if (enclosingDetails) enclosingDetails.open = true;
+  openEnclosingFold(el);
   // The owner passes its reading viewport. Default-document callers use the
   // nearest scrolling ancestor, so a tall reply never hides its author header.
   let viewport = root instanceof HTMLElement ? root : el.parentElement;

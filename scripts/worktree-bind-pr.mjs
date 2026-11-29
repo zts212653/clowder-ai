@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /** Link a declared checkout to an exact PR without rewriting its original birth provenance. */
-import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateOrigin } from './lib/worktree-origin.mjs';
 import { parsePrSource, readPrTruth } from './lib/worktree-pr.mjs';
 import { writePrBinding } from './lib/worktree-pr-config.mjs';
+import { prRepositoryRemote } from './lib/worktree-pr-remote.mjs';
 import { safeRealpath } from './lib/worktree-reaper-probes.mjs';
 import { retentionStatus } from './lib/worktree-retention.mjs';
 import { ownedWorktreeFacts } from './worktree-finish.mjs';
@@ -13,13 +13,10 @@ import { mainRepoFrom } from './worktree-reaper.mjs';
 
 const sha = (value) => /^[0-9a-f]{40}$/.test(value ?? '');
 const text = (value) => typeof value === 'string' && value.trim() && value.length <= 2000 && !/[\r\n\0]/.test(value);
-const readRepositoryTruth = (repo) =>
-  execFileSync('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], {
-    cwd: repo,
-    encoding: 'utf8',
-    timeout: 10000,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+const readRepositoryTruth = (repo, repository) => {
+  prRepositoryRemote(repo, repository);
+  return repository;
+};
 
 function requireTruth(truth, sourceRef, states) {
   if (
@@ -69,7 +66,7 @@ function checkedCorrection(entry, { sourceRef, replacePr, expectedHead, reason }
   if (!sha(expectedHead) || entry.head !== expectedHead) throw new Error('exact current expected HEAD required');
   if (replacePr !== entry.lifecycle.prSource || replacePr === sourceRef)
     throw new Error('expected previous PR binding mismatch');
-  if (parsePrSource(replacePr).repository !== repository || readRepository(repo) !== repository)
+  if (parsePrSource(replacePr).repository !== repository || readRepository(repo, repository) !== repository)
     throw new Error('PR does not belong to the checkout repository');
   validateOrigin(entry.lifecycle.origin);
   if (retentionStatus(entry.lifecycle) === 'retention-invalid') throw new Error('invalid retained source');
@@ -113,6 +110,8 @@ export function bindWorktreePr({
     const current = ownedWorktreeFacts(opts);
     if (current.head !== entry.head || JSON.stringify(current.lifecycle) !== JSON.stringify(entry.lifecycle))
       throw new Error('worktree HEAD or lifecycle changed before PR binding');
+    if (replacing)
+      checkedCorrection(current, { sourceRef, replacePr, expectedHead, reason }, opts.repo, readRepository);
   });
   return {
     path: entry.path,

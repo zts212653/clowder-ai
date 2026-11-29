@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { MessageSearchResult } from '@cat-cafe/shared';
+import { sanitizeWatcherProfileCardMessage } from '../approval-hub/watcher-profile-card-redaction.js';
 import { storedMessageSource } from '../cats/services/stores/message-source.js';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import type { Thread } from '../cats/services/stores/ports/ThreadStore.js';
@@ -54,21 +55,22 @@ export function projectCanonicalSearchMessage(
   candidate: MessagePassageCandidate,
   query: string,
 ): CanonicalSearchCandidate | null {
+  const sanitized = sanitizeWatcherProfileCardMessage(message);
   const canonical = buildSearchableMessageContent({
-    content: message.content,
+    content: sanitized.content,
     contentBlocks: message.contentBlocks,
-    richBlocks: message.extra?.rich?.blocks,
+    richBlocks: sanitized.richBlocks,
   });
   if (candidate.content !== canonical) return null;
-  const visible = messageSourceText(message.content, message.contentBlocks);
+  const visible = messageSourceText(sanitized.content, message.contentBlocks);
   const bodyMatches = query.trim() && visible.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   const attachmentMatches =
     !bodyMatches && query.trim() && canonical.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   const useBody = visible.trim() && !attachmentMatches;
   const excerpt = useBody
-    ? projectMessageSearchSnippet(visible, visible === message.content ? 'body' : 'attachment-text', query)
+    ? projectMessageSearchSnippet(visible, visible === sanitized.content ? 'body' : 'attachment-text', query)
     : projectMessageSearchSnippet(canonical, 'attachment-text', query);
-  if (visible !== message.content) excerpt.source = 'attachment-text';
+  if (visible !== sanitized.content) excerpt.source = 'attachment-text';
   return {
     threadId: thread.id,
     messageId: message.id,

@@ -55,6 +55,10 @@ export class RedisQueueLedgerStore implements QueueLedgerStore {
     return sameRecoveryRedisClient(this.admissionIdentity, redis);
   }
 
+  async readPrivateAdmissionFingerprint(threadId: string, entryId: string): Promise<string | null> {
+    return this.redis.hget(QueueLedgerKeys.privateAdmissions(threadId), entryId);
+  }
+
   async replayPrivateAdmission(entry: QueueLedgerEntry): Promise<QueueLedgerEnqueueResult | null> {
     await this.ensureThreadMigrated(entry.threadId);
     return replayRedisPrivateAdmission(this.redis, entry);

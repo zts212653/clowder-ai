@@ -324,6 +324,7 @@ describe('AcpProcessPool', () => {
       pool = new AcpProcessPool(defaultPoolConfig, nonMultiplexedVariantConfig, createMockClient);
 
       const lease1 = await pool.acquire(key1);
+      assert.equal(lease1.reusedSessionHost, false);
       const firstClient = lease1.client;
       const lease2 = await pool.acquire(key1);
       const secondClient = lease2.client;
@@ -333,6 +334,7 @@ describe('AcpProcessPool', () => {
       lease2.release();
 
       const resumeLease = await pool.acquire(key1, { sessionId: 'sess-on-second-client' });
+      assert.equal(resumeLease.reusedSessionHost, true, 'only the tracked requested-session owner proves host reuse');
       assert.strictEqual(
         resumeLease.client,
         secondClient,
@@ -568,6 +570,7 @@ describe('AcpProcessPool', () => {
       assert.ok(lease2.client.isAlive);
       assert.notStrictEqual(lease2.client, deadClient);
       assert.strictEqual(pool.getMetrics().coldStartCount, 2);
+      assert.equal(lease2.reusedSessionHost, false, 'retired-owner recovery must not inherit host identity');
       lease2.release();
     });
   });
@@ -621,6 +624,7 @@ describe('AcpProcessPool', () => {
       assert.notStrictEqual(lease2.client, staleClient, 'must not resume on a cwd-less owner');
       assert.ok(staleClient._isClosed(), 'retired owner must be closed');
       assert.strictEqual(pool.getMetrics().coldStartCount, 2);
+      assert.equal(lease2.reusedSessionHost, false, 'a cold restore must not inherit the retired session owner');
       lease2.release();
     });
 

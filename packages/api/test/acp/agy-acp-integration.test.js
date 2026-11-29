@@ -1,116 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { cleanupAgyAcpFixtures, createAgyAcpFixture as fixture } from '../helpers/agy-acp-fixture.js';
 import { directMcpContract } from '../helpers/direct-mcp-contract.js';
 
-const roots = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
-function fixture({
-  resumeFails = false,
-  replacement = false,
-  empty = false,
-  capability = true,
-  stopReason = 'end_turn',
-  providerError = false,
-  wrongModel = false,
-  mcpServers = [],
-  onResume = () => {},
-  allowWorkspaceExecutableConfig = false,
-} = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'agy-acp-integration-'));
-  roots.push(root);
-  const workspace = join(root, 'work');
-  const home = join(root, 'profile');
-  mkdirSync(workspace);
-  mkdirSync(home);
-  const calls = [];
-  const configOptions = [
-    {
-      id: 'model',
-      currentValue: wrongModel ? 'other-model' : 'model',
-      options: [{ value: wrongModel ? 'other-model' : 'model' }],
-    },
-  ];
-  const client = {
-    agentCapabilities: {
-      loadSession: true,
-      sessionCapabilities: { resume: {} },
-      _meta: { antigravity: { systemPrompt: { append: capability } } },
-    },
-    promptCapabilities: {},
-    newSession: async (...args) => {
-      calls.push(['new', ...args]);
-      return { sessionId: 'acp-original', configOptions };
-    },
-    loadSession: async (...args) => {
-      calls.push(['load', ...args]);
-      if (resumeFails) throw new Error('trajectory missing');
-      return { sessionId: replacement ? 'replacement' : args[0], configOptions };
-    },
-    resumeSession: async (...args) => {
-      calls.push(['resume', ...args]);
-      onResume(args);
-      if (resumeFails) throw new Error('trajectory missing');
-      return { sessionId: replacement ? 'replacement' : args[0], configOptions };
-    },
-    setSessionConfigOption: async (...args) => calls.push(['model', ...args]),
-    setSessionPermissionHandler: (...args) => calls.push(['permission', ...args]),
-    cancelSession: (...args) => calls.push(['cancel', ...args]),
-    onCapacity() {},
-    offCapacity() {},
-    clearRecentCapacitySignal() {},
-    recentCapacitySignal: null,
-    async *promptStream(id, input) {
-      calls.push(['prompt', id, input]);
-      if (!empty)
-        yield {
-          sessionId: id,
-          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } },
-        };
-      if (providerError) throw new Error('AGY ACP provider execution failed (session-scoped stderr diagnostic)');
-      return stopReason;
-    },
-  };
-  const pool = {
-    acquire: async () => ({ client, release: () => calls.push(['release']), canResumeRequestedSession: true }),
-    rememberSession() {},
-    release: () => calls.push(['release']),
-  };
-  const service = new AcpAgentService({
-    catId: 'gemini-argon',
-    pool,
-    poolKey: { projectPath: workspace, providerProfile: 'argon' },
-    projectRoot: workspace,
-    providerName: 'google',
-    modelName: 'model',
-    sessionModel: 'model',
-    mcpServers,
-    antigravity: {
-      profile: {
-        carrier: 'acp',
-        enabled: true,
-        profileId: 'argon',
-        model: 'model',
-        autoApprove: true,
-        allowWorkspaceExecutableConfig,
-      },
-      profileHome: home,
-      l0CompilerFn: async () => 'CANONICAL-L0-NONCE',
-    },
-  });
-  const options = {
-    workingDirectory: workspace,
-    auditContext: { userId: 'owner', threadId: 'thread', invocationId: 'invocation', catId: 'gemini-argon' },
-  };
-  return { service, calls, options, workspace, home };
-}
+afterEach(cleanupAgyAcpFixtures);
 
 test('AGY ACP sends canonical L0 in native metadata and keeps the user body clean', async () => {
   const f = fixture();
@@ -272,8 +168,10 @@ for (const mode of [{ stopReason: 'cancelled' }, { stopReason: 'refusal' }, { pr
   });
 
 for (const nativePlugin of [false, true]) {
-  test(`AGY ACP refreshes credentials before resume and uses only their file for ${nativePlugin ? 'native-plugin' : 'host'} MCP`, async () => {
+  test(`AGY ACP refreshes its confirmed carrier before prompt and uses only their file for ${nativePlugin ? 'native-plugin' : 'host'} MCP`, async () => {
     const resumes = [];
+    const promptCredentials = [];
+    let originalPath;
     const registration = {
       name: nativePlugin ? 'plugin-fixture' : 'cat-cafe-memory',
       ...(nativePlugin ? { hostSource: 'plugin' } : {}),
@@ -295,6 +193,9 @@ for (const nativePlugin of [false, true]) {
           seen: JSON.parse(readFileSync(contract.launchEnv.CAT_CAFE_CREDENTIAL_FILE, 'utf8')),
         });
       },
+      onPrompt: () => {
+        if (originalPath) promptCredentials.push(JSON.parse(readFileSync(originalPath, 'utf8')));
+      },
     });
     const previous = process.env.CAT_CAFE_MCP_CREDS_DIR;
     process.env.CAT_CAFE_MCP_CREDS_DIR = f.home;
@@ -309,6 +210,7 @@ for (const nativePlugin of [false, true]) {
       const events = await Array.fromAsync(f.service.invoke('first', { ...f.options, callbackEnv }));
       const setup = f.calls.find(([name]) => name === 'new');
       const initial = directMcpContract(setup[2][0]);
+      originalPath = initial.launchEnv.CAT_CAFE_CREDENTIAL_FILE;
       const binding = events.find((event) => event.nativeSessionBinding).nativeSessionBinding;
       for (const turn of ['second', 'third']) {
         await Array.fromAsync(
@@ -324,8 +226,15 @@ for (const nativePlugin of [false, true]) {
           }),
         );
         const { seen } = resumes.at(-1);
-        assert.equal(seen.invocationId, turn);
-        assert.equal(seen.callbackToken, `synthetic-${turn}`);
+        const previousTurn = turn === 'second' ? 'first' : 'second';
+        assert.equal(seen.invocationId, previousTurn, 'resume must not grant authority before it succeeds');
+        assert.equal(seen.callbackToken, `synthetic-${previousTurn}`);
+        assert.equal(
+          promptCredentials.at(-1).invocationId,
+          turn,
+          'the surviving original MCP sees current authority at use',
+        );
+        assert.equal(promptCredentials.at(-1).callbackToken, `synthetic-${turn}`);
       }
       assert.equal(resumes.length, 2, 'both turns must use native resume');
       for (const { launchEnv, upstream } of [initial, ...resumes]) {

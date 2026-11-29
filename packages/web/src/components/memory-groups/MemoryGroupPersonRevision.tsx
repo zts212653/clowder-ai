@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { useRereadOnMemoryChange } from '@/hooks/use-memory-change-reread';
 import { MemoryPersonClaimText } from '../memory/page/MemoryPersonClaimText';
 import { MemoryPersonSource } from '../memory/page/MemoryPersonSource';
 import { isPersonDetail, type PersonDetail } from '../memory/page/people-types';
@@ -18,6 +19,7 @@ export function MemoryGroupPersonRevision({
 }) {
   const t = useShellCopy(memoryGroupCopy);
   const read = useMemoryRead<PersonDetail>(`/api/memory/people/${encodeURIComponent(personId)}`, isPersonDetail);
+  useRereadOnMemoryChange({ personId }, read.retry);
   const person = read.data;
   const href = `/memory?family=person&memoryId=${encodeURIComponent(personId)}${threadId ? `&from=${encodeURIComponent(threadId)}` : ''}`;
   if (read.loading) return <p role="status">{t.readingRecord}</p>;

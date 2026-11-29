@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
+import { assertNamedAlphaInput, NamedAlphaPathRefusal } from '../../utils/named-alpha-path-policy.js';
 import type { IndexStateManager } from './IndexStateManager.js';
 
 export interface ProjectSummary {
@@ -58,6 +59,7 @@ export class ExpeditionBootstrapService {
   async bootstrap(projectPath: string, options: BootstrapOptions = {}): Promise<BootstrapResult> {
     const ownerUserId = options.ownerUserId?.trim();
     if (!ownerUserId) throw new Error('project_bootstrap_identity_required');
+    assertNamedAlphaInput(projectPath);
     const startTime = Date.now();
     const elapsed = () => Date.now() - startTime;
     const fp = this.deps.getFingerprint(projectPath);
@@ -206,6 +208,7 @@ function walkDocs(
 }
 
 export function buildStructuralSummary(projectPath: string, options: { maxFiles?: number } = {}): ProjectSummary {
+  assertNamedAlphaInput(projectPath);
   const projectName = basename(projectPath);
 
   const techStack: string[] = [];
@@ -239,6 +242,7 @@ export function buildStructuralSummary(projectPath: string, options: { maxFiles?
         for (const pattern of wsPatterns) {
           const wsDir = pattern.replace(/\/\*$/, '');
           const wsPath = join(projectPath, wsDir);
+          assertNamedAlphaInput(wsPath);
           if (existsSync(wsPath)) {
             try {
               coreModules = readdirSync(wsPath).filter((e) => {
@@ -255,7 +259,8 @@ export function buildStructuralSummary(projectPath: string, options: { maxFiles?
         }
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof NamedAlphaPathRefusal) throw error;
     // ignore parse errors
   }
 

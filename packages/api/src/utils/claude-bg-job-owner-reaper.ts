@@ -5,7 +5,7 @@ import {
   completeClaudeBgJobOwner,
   readClaudeBgJobOwnerRecords,
 } from './claude-bg-job-ownership.js';
-import { readUnixProcessSnapshotSync, sameUnixProcess } from './cli-process-ownership.js';
+import { readUnixProcessSnapshot, sameUnixProcess } from './cli-process-ownership.js';
 import { resolveCliCommandOrBare } from './cli-resolve.js';
 
 interface ReaperLog {
@@ -90,7 +90,7 @@ export async function reapStaleClaudeBgJobOwners(
   for (const path of invalidPaths) options.log.warn(`[claude-bg-owner-reaper] retained invalid manifest: ${path}`);
   if (records.length === 0) return result;
 
-  const identitySnapshot = readUnixProcessSnapshotSync();
+  const identitySnapshot = await readUnixProcessSnapshot();
   if (!identitySnapshot) {
     result.retainedOwners = records.length;
     options.log.warn('[claude-bg-owner-reaper] process identity scan failed; retained all manifests');

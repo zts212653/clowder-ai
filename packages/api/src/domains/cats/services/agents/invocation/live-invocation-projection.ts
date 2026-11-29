@@ -54,6 +54,11 @@ export interface InvocationTrackerLike {
   getExecutionId?(threadId: string, catId: string): string | undefined;
   /** Canceled tombstones remain observable while provider teardown commits its durable terminal. */
   getSlotState(threadId: string, catId: string): 'active' | 'canceled' | 'absent';
+  hasPendingTeardown?(threadId: string, catId: string): boolean;
+  hasUnsettledActiveRun?(
+    threadId: string,
+    expected: { targetId: string; invocationId: string; responseMessageId?: string },
+  ): boolean;
   /** Optional exact identity for a canceled tombstone; absence must fail closed to repair. */
   getCanceledSlotIdentity?(threadId: string, catId: string): { executionId: string; userId: string } | undefined;
   cancel(

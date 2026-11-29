@@ -83,7 +83,8 @@ export function useMailboxPersonalPreferences(view: UnifiedAttentionView) {
         (current) =>
           current.preferenceCoordinate && ignoredItemKey(current.preferenceCoordinate) === ignoredItemKey(coordinate),
       );
-    if (matches?.length !== 1 || sourceOf(matches[0]) !== sourceOf(item)) return 'changed';
+    if (matches.length !== 1 || sourceOf(matches[0]) !== sourceOf(item)) return 'changed';
+    if (matches[0].originalApprovalCardUnverified) return 'unverifiedOriginal';
     if (personal?.mode === 'ignored' && !containsPreferences([coordinate])) return 'changed';
     return null;
   };

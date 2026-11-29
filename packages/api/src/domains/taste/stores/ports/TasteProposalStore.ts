@@ -23,6 +23,7 @@ export interface CreateTasteProposalInput {
   proposalId?: string;
   userId: string;
   catId: string;
+  sourceRole?: 'watcher';
   threadId: string;
   sourceMessageId?: string;
   scene: string;

@@ -2705,7 +2705,13 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     // over the owner-filtered set keeps force-reset aligned with the orphan/normal cancel paths and
     // covers the stale case cancelAll missed without touching a foreign live slot.
     if (terminalCatIds.length > 0) {
-      for (const m of buildCancelMessages({ cancelled: true, catIds: terminalCatIds })) {
+      const executionIdByCatId = Object.fromEntries(
+        terminalCatIds.flatMap((cid) => {
+          const ids = canceledExecutionIdsByCatId.get(cid);
+          return ids && ids.size === 1 ? [[cid, [...ids][0]!]] : [];
+        }),
+      );
+      for (const m of buildCancelMessages({ cancelled: true, catIds: terminalCatIds, executionIdByCatId })) {
         socketManager.broadcastAgentMessage(m, threadId);
       }
     }

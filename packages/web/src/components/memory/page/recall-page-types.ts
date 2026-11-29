@@ -15,7 +15,15 @@ export interface RecallLedger {
   days: number;
   from: number;
   to: number;
-  rows: Array<{ source: 'pull' | 'push'; surface: string; presented: number; inspected: number; used: number }>;
+  rows: Array<{
+    source: 'pull' | 'push';
+    surface: string;
+    presented: number;
+    inspected: number;
+    used: number;
+    /** Of `presented`, searches whose result was never recorded; absent from older servers. */
+    unrecorded?: number;
+  }>;
 }
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -104,7 +112,8 @@ export function isRecallLedger(value: unknown): value is RecallLedger {
         record(row) &&
         (row.source === 'push' || row.source === 'pull') &&
         typeof row.surface === 'string' &&
-        ['presented', 'inspected', 'used'].every((key) => count(row[key])),
+        ['presented', 'inspected', 'used'].every((key) => count(row[key])) &&
+        (row.unrecorded === undefined || count(row.unrecorded)),
     )
   );
 }

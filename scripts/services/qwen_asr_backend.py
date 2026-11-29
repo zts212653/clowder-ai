@@ -35,7 +35,7 @@ def _convert_to_wav(src_path: str) -> str:
         raise
 
 
-def transcribe(model, tmp_path: str, initial_prompt: str | None) -> str:
+def transcribe(model, tmp_path: str, initial_prompt: str | None, *, language: str | None = None) -> str:
     from mlx_audio.stt.generate import generate_transcription
 
     wav_path = tmp_path
@@ -48,6 +48,8 @@ def transcribe(model, tmp_path: str, initial_prompt: str | None) -> str:
         kwargs = dict(model=model, audio=wav_path, output_path=output_file, verbose=False)
         if initial_prompt:
             kwargs["system_prompt"] = initial_prompt
+        if language:
+            kwargs["language"] = {"zh": "Chinese", "en": "English"}.get(language.lower(), language)
         result = generate_transcription(**kwargs)
         return result.text.strip() if hasattr(result, "text") else str(result).strip()
     finally:

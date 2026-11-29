@@ -56,6 +56,7 @@ interface TestMessage {
   isStreaming?: boolean;
   timestamp: number;
   lifecycle?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 const storeState = {
@@ -197,6 +198,46 @@ describe('F230 footer-parity: invocation_usage → metadata on the named respons
     const metaOrder = mockSetThreadMessageMetadata.mock.invocationCallOrder[0];
     const usageOrder = mockSetThreadMessageUsage.mock.invocationCallOrder[0];
     expect(metaOrder).toBeLessThan(usageOrder);
+  });
+
+  it('F325: invocation_egress joins the usage line of the response it names', () => {
+    seedResponse('resp-egress', 'opus55', 'inv-egress');
+    storeState.messages[0].metadata = { model: 'claude-opus-5-5', provider: 'anthropic' };
+    act(() => {
+      root.render(React.createElement(Harness));
+    });
+    const egress = { txBytes: 12_400_000, rxBytes: 3_100_000, typicalTxBytes: 10_000_000 };
+    act(() => {
+      captured?.handleAgentMessage({
+        type: 'system_info',
+        catId: 'opus55',
+        messageId: 'resp-egress',
+        content: JSON.stringify({ type: 'invocation_egress', catId: 'opus55', egress }),
+      });
+    });
+    expect(storeState.patchThreadMessage).toHaveBeenCalledWith('thread-1', 'resp-egress', {
+      metadata: expect.objectContaining({ model: 'claude-opus-5-5', provider: 'anthropic', egress }),
+    });
+    expect(mockAddMessage).not.toHaveBeenCalled();
+    expect(mockAddMessageToThread).not.toHaveBeenCalled();
+  });
+
+  it('F325: invocation_egress never invents a usage line for a response without metadata', () => {
+    seedResponse('resp-egress-bare', 'opus55', 'inv-egress-bare');
+    act(() => {
+      root.render(React.createElement(Harness));
+    });
+    act(() => {
+      captured?.handleAgentMessage({
+        type: 'system_info',
+        catId: 'opus55',
+        messageId: 'resp-egress-bare',
+        content: JSON.stringify({ type: 'invocation_egress', catId: 'opus55', egress: { txBytes: 1, rxBytes: 1 } }),
+      });
+    });
+    expect(storeState.patchThreadMessage).not.toHaveBeenCalled();
+    expect(mockSetThreadMessageMetadata).not.toHaveBeenCalled();
+    expect(mockAddMessageToThread).not.toHaveBeenCalled();
   });
 
   it('invocation_usage WITHOUT model/provider → metadata NOT written (backward compat)', () => {

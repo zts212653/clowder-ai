@@ -122,8 +122,12 @@ describe('F203 Phase I — golden-chinchilla workflow triggers', () => {
     const { compileL0 } = await import('../../../scripts/compile-system-prompt-l0.mjs');
     const l0 = await compileL0({ catId: 'opencode' });
 
-    assert.ok(l0.includes('金渐层家族治理'), 'must contain golden-chinchilla governance section');
-    assert.ok(l0.includes('OMOC Sisyphus'), 'must mention OMOC orchestration boundary');
+    assert.ok(l0.includes('工作流'), 'must contain golden-chinchilla workflow triggers');
+    assert.ok(l0.includes('执行纪律'), 'must contain golden-chinchilla execution discipline');
+    assert.ok(
+      !l0.includes('OMOC Sisyphus'),
+      'OpenCode OMOC harness rule belongs in bundled harness asset, not breed L0',
+    );
     assert.ok(!l0.includes('（无 per-breed 触发点配置）'), 'must NOT fall back to empty triggers');
   });
 
@@ -181,12 +185,41 @@ describe('F203 Phase I — OpenCode runtime invariants (AC-I6)', () => {
     assert.strictEqual(config.compaction.auto, true, 'compaction.auto must remain true');
   });
 
-  test('OPENCODE.md still exists and contains interaction channel rules', projectRuntimeInvariantOptions, () => {
-    const content = readFileSync(projectOpenCodeInstructionsPath, 'utf8');
+  test('bundled assets/prompt-templates/opencode-harness.md carries OMOC boundary and interaction channel rules', () => {
+    const harnessAssetPath = join(projectRoot, 'assets', 'prompt-templates', 'opencode-harness.md');
+    const content = readFileSync(harnessAssetPath, 'utf8');
 
-    assert.ok(content.includes('question'), 'OPENCODE.md must document question tool deny');
-    assert.ok(content.includes('cat_cafe_create_rich_block'), 'OPENCODE.md must document rich block alternative');
+    assert.ok(content.includes('OMOC Sisyphus'), 'bundled OpenCode harness asset must document OMOC boundary');
+    assert.ok(content.includes('question'), 'bundled OpenCode harness asset must document question tool deny');
+    assert.ok(
+      content.includes('cat_cafe_create_rich_block'),
+      'bundled OpenCode harness asset must document rich block alternative',
+    );
+    assert.doesNotMatch(
+      content,
+      /@opencode|claude-opus-4-6|Opus-46|身份\/性格部分以本文件为准/,
+      'bundled OpenCode harness asset must stay member-neutral',
+    );
   });
+
+  test(
+    'OPENCODE.md retains project workspace binding without duplicating OMOC rules or hardcoded stock identity',
+    projectRuntimeInvariantOptions,
+    () => {
+      const content = readFileSync(projectOpenCodeInstructionsPath, 'utf8');
+
+      assert.ok(content.includes('projectPath'), 'OPENCODE.md must retain project workspace binding documentation');
+      assert.ok(
+        !content.includes('OMOC Sisyphus'),
+        'OPENCODE.md must not duplicate OMOC Sisyphus prose already loaded from bundled opencode-harness.md',
+      );
+      assert.doesNotMatch(
+        content,
+        /@opencode|claude-opus-4-6|Opus-46|身份\/性格部分以本文件为准/,
+        'OPENCODE.md must not hardcode stock @opencode / Opus 4.6 identity that overrides custom members',
+      );
+    },
+  );
 });
 
 // ── AC-I7 ③④⑤: explicit route/invoke/fail-closed guards (砚砚 P1-1 re-review) ──

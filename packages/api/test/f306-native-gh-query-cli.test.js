@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { copyManagedGhCohort, isolateManagedGhProgramFixture } from './helpers/managed-gh-cohort.js';
+import { decideNativeHookFixture } from './helpers/native-effect-fixture.js';
 import { nativeHookPrograms, nativeHookTestEnv } from './helpers/native-hook-programs.js';
 
 isolateManagedGhProgramFixture();
@@ -27,18 +28,18 @@ const cases = [
   ['managed-help', `${wrapper} pr merge --help | cat`, 'allow'],
   ['managed-rerun-help', `${wrapper} run rerun --help | cat`, 'allow'],
   ['managed-label', `${wrapper} label list --search hotfix --json name --limit 50`, 'allow'],
-  ['help-as-value', 'gh pr merge --subject --help --squash 123 | cat', 'deny'],
-  ['job-as-value', 'gh run rerun --job --help | cat', 'deny'],
-  ['help-disabled', 'gh run rerun --help -h=false | cat', 'deny'],
-  ['help-disabled-alias', 'gh run rerun --help=true -h=0 | cat', 'deny'],
-  ['help-terminator', 'gh pr merge -- --help | cat', 'deny'],
+  ['help-as-value', 'gh pr merge --subject --help --squash 123 | cat', 'unproved'],
+  ['job-as-value', 'gh run rerun --job --help | cat', 'unproved'],
+  ['help-disabled', 'gh run rerun --help -h=false | cat', 'unproved'],
+  ['help-disabled-alias', 'gh run rerun --help=true -h=0 | cat', 'unproved'],
+  ['help-terminator', 'gh pr merge -- --help | cat', 'unproved'],
   ['unmanaged-help', '/opt/unmanaged/gh pr merge --help | cat', 'deny'],
-  ['real-rerun', 'gh run rerun 123 --failed | cat', 'deny'],
-  ['label-write', 'gh label create bug --color ff0000 | cat', 'deny'],
+  ['real-rerun', 'gh run rerun 123 --failed | cat', 'unproved'],
+  ['label-write', 'gh label create bug --color ff0000 | cat', 'unproved'],
   ['loader', `NODE_OPTIONS=--import=/tmp/unproved ${wrapper} pr merge --help | cat`, 'deny'],
-  ['external-carrier', 'env gh pr merge --help | cat', 'deny'],
-  ['namespace', 'source /tmp/unproved; gh pr merge --help | cat', 'deny'],
-  ['nested-namespace', 'printf "%s" "$(source /tmp/unproved; gh pr merge --help)" | cat', 'deny'],
+  ['external-carrier', 'env gh pr merge --help | cat', 'unproved'],
+  ['namespace', 'source /tmp/unproved; gh pr merge --help | cat', 'unproved'],
+  ['nested-namespace', 'printf "%s" "$(source /tmp/unproved; gh pr merge --help)" | cat', 'unproved'],
   ['target', `gh pr merge --help | cat > ${runtime}/protected-file`, 'deny'],
   ['pipeline-sender', 'gh pr merge --help | /opt/unmanaged/gh pr comment 1 --body unsafe', 'deny'],
 ];
@@ -60,7 +61,16 @@ test('natural gh queries and controls agree through source, stage, private hook 
     },
   ];
   for (const entry of entries) {
-    for (const [id, command, expected] of cases) {
+    for (const [id, command, qualification] of cases) {
+      const expected = qualification === 'unproved' ? 'allow' : qualification;
+      if (qualification === 'unproved') {
+        const modeled = decideNativeHookFixture(
+          { tool_name: 'exec_command', cwd, tool_input: { command } },
+          { selfHost: () => ({ confidence: 'none' }) },
+        );
+        assert.equal(modeled.effect, 'unknown', id);
+        assert.equal(modeled.reasonCode, 'ordinary_policy_deferred', id);
+      }
       const payload = entry.agy
         ? { toolCall: { name: 'run_command', args: { CommandLine: command, Cwd: cwd } }, workspacePaths: [cwd] }
         : { tool_name: entry.tool, cwd, tool_input: { command, cmd: command } };

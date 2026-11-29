@@ -34,12 +34,18 @@ export interface WatcherCall {
   usage: readonly OfflineUsage[];
   nativeText?: string;
   instructionDigest?: string;
+  renderedInstructionDigest?: string;
+  nativeDeveloperInstructionsDigest?: string;
   nativeToolSurface?: 'empty' | 'output_only' | 'restricted_launch' | 'unexpected';
   nativeTools?: string[];
   nativeMcpServers?: string[];
   nativeCommand?: string;
   nativeEffort?: string | null;
   launchDigest?: string;
+  nativeSessionId?: string;
+  nativeStateRoot?: string;
+  offlineInvocationId?: string;
+  nativeImageDigests?: readonly string[];
   diagnostics?: ({ code?: string } & Partial<Pick<CliDiagnostics, 'publicSummary' | 'safeExcerpt' | 'debugRef'>>)[];
   error?: string;
 }

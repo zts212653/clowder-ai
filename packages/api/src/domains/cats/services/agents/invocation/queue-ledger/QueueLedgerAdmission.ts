@@ -33,6 +33,8 @@ export interface QueueLedgerAdmissionInput {
   suggestedSkill?: string;
   callerTraceContext?: CallerTraceContext;
   a2aTriggerMessageId?: string;
+  persistentSourceCoords?: QueueLedgerEntry['execution']['persistentSourceCoords'];
+  failureReturnSourceMessageIdsByCat?: QueueLedgerEntry['execution']['failureReturnSourceMessageIdsByCat'];
   cloudDispatchProvenance?: CloudDispatchProvenance;
   requiresExactCloudDispatchProvenance?: boolean;
   enqueuedAt: number;
@@ -64,6 +66,12 @@ export function createQueueLedgerAdmission(input: QueueLedgerAdmissionInput): Qu
         ...(input.routingWarnings?.length ? { routingWarnings: structuredClone(input.routingWarnings) } : {}),
       },
       execution: {
+        ...(input.failureReturnSourceMessageIdsByCat
+          ? { failureReturnSourceMessageIdsByCat: structuredClone(input.failureReturnSourceMessageIdsByCat) }
+          : {}),
+        ...(input.persistentSourceCoords
+          ? { persistentSourceCoords: structuredClone(input.persistentSourceCoords) }
+          : {}),
         intent: input.intent,
         ownerAuthProvenance: input.ownerAuthProvenance,
         ...(input.executionScope !== undefined ? { executionScope: input.executionScope } : {}),

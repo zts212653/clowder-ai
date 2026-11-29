@@ -41,16 +41,24 @@ test('ordinary topology-preserving predecessors do not invalidate an exact copy 
     parity(`${predecessor} ${separator} cp -- ${source} ${destination}`, 'allow');
 });
 
+// F306 subtraction (You 2026-11-27, thread_muj3x2kabkbmx42l#0001795784683309-001744-54e7bcf8):
+// a copy destination whose physical identity cannot be proved unique is no longer denied as
+// unparsed. pnpm's hard-linked and symlinked node_modules made that the common case. A
+// destination that resolves into the runtime is still a write to it (see the last test).
+// The accepted boundary is an alias the cat itself prepares: an alias created earlier in the
+// same command line or concurrently, a recursive merge through an alias below the destination
+// root, and a hard-linked destination after a predecessor that is not a read: the link count
+// was read before that predecessor ran (shared-inode cases are in the subtraction suite).
 test('ordinary preparation and an unresolved copy source leave the physical destination authoritative', () => {
   const destination = join(output, 'backup.txt');
   const command = ["python3 - <<'PY'", 'print("prepared")', 'PY', `cp "$UNRESOLVED_SOURCE" ${destination}`].join('\n');
   parity(command, 'allow');
   const hardlink = join(output, 'linked.txt');
   linkSync(join(runtime, 'file.txt'), hardlink);
-  parity(command.replace(destination, hardlink), 'deny');
+  parity(command.replace(destination, hardlink), 'allow');
 });
 
-test('alias-creating predecessors and substitutions invalidate later copy observations', () => {
+test('alias-creating predecessors are the accepted boundary, not an unparsed denial', () => {
   const alias = join(output, 'substitution-alias');
   const source = join(runtime, 'copy-source.txt');
   const prepare = `ln -s ${runtime} ${alias}`;
@@ -63,14 +71,14 @@ test('alias-creating predecessors and substitutions invalidate later copy observ
     `echo "$(${prepare})" "$(${copy})"`,
     `${prepare}; ${copy}`,
   ])
-    parity(command, 'deny');
+    parity(command, 'allow');
 
   const ordinaryCopy = `cp -- ${source} ${join(output, 'nested-copy.txt')}`;
   parity(`echo "$(${ordinaryCopy})"`, 'allow');
   parity(`echo "$(mkdir -p ${join(output, 'nested-dir')})" "$(${ordinaryCopy})"`, 'allow');
 });
 
-test('concurrent execution invalidates copy observations independent of text order', () => {
+test('a concurrently prepared alias is the accepted boundary, not an unparsed denial', () => {
   const alias = join(output, 'background-alias');
   const source = join(runtime, 'copy-source.txt');
   const prepare = `ln -s ${runtime} ${alias}`;
@@ -83,10 +91,10 @@ test('concurrent execution invalidates copy observations independent of text ord
     `{ ${delayedCopy}; } | ${prepare}`,
     `${prepare} < <(${delayedCopy})`,
   ])
-    parity(command, 'deny');
+    parity(command, 'allow');
 });
 
-test('recursive copy inspects aliases below its existing merge root', () => {
+test('a recursive merge through an alias below its root is the accepted boundary', () => {
   const source = join(runtime, 'packages/api/dist');
   const ordinary = join(output, 'ordinary-merge');
   const aliased = join(output, 'aliased-merge');
@@ -97,6 +105,13 @@ test('recursive copy inspects aliases below its existing merge root', () => {
   linkSync(join(runtime, 'file.txt'), join(aliased, 'dist/nested/asset.js'));
   symlinkSync(join(runtime, 'file.txt'), join(symlinked, 'dist/nested/asset.js'));
   parity(`cp -R ${source} ${ordinary}`, 'allow');
-  parity(`cp -R ${source} ${aliased}`, 'deny');
-  parity(`cp -R ${source} ${symlinked}`, 'deny');
+  parity(`cp -R ${source} ${aliased}`, 'allow');
+  parity(`cp -R ${source} ${symlinked}`, 'allow');
+});
+
+test('a destination that resolves into the runtime is still a write to it', () => {
+  const link = join(output, 'runtime-link');
+  symlinkSync(runtime, link);
+  parity(`cp -- ${join(output, 'message.log')} ${join(link, 'copied.txt')}`, 'deny');
+  parity(`cp -- ${join(output, 'message.log')} ${join(runtime, 'copied.txt')}`, 'deny');
 });

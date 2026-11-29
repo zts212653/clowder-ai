@@ -1,5 +1,8 @@
 import { type ApprovalHubItem, evalRepairDecisionExplanationV1Schema } from '@cat-cafe/shared';
+import { ApprovalMember } from '@/components/rich/ApprovalMember';
 import { useCatNameResolver } from '@/hooks/useCatNameResolver';
+import { approvalRequesterLabel, isWatcherMemoryApproval } from '@/lib/approval-presentation';
+import { useShellLanguage } from '../shell-language';
 
 const EFFECT: Partial<Record<ApprovalHubItem['sourceFeatureId'], string>> = {
   F128: '按提议创建对话。',
@@ -85,6 +88,7 @@ function F266DecisionExplanation({ item }: { item: ApprovalHubItem }) {
 /** Only producer-supplied words identify the reason and executor. Absence is displayed, never filled with an invented claim. */
 export function MailboxApprovalExplanation({ item }: { item: ApprovalHubItem }) {
   const name = useCatNameResolver();
+  const language = useShellLanguage();
   if (item.sourceFeatureId === 'F266') return <F266DecisionExplanation item={item} />;
   const reason = ['reason', 'rationale', 'content', 'takeaway', 'description']
     .map((key) => item.detail[key])
@@ -94,7 +98,14 @@ export function MailboxApprovalExplanation({ item }: { item: ApprovalHubItem }) 
     Array.isArray(cats) && cats.every((cat) => typeof cat === 'string') ? cats.map(name).join('、') : '';
   return (
     <div className="space-y-2 text-sm" data-testid="mailbox-proposal-explanation">
-      <p className="m-0">提议者：{name(item.requesterCatId)}</p>
+      <p className="m-0 flex flex-wrap items-center gap-1.5">
+        <span>提议者：</span>
+        {isWatcherMemoryApproval(item) ? (
+          <ApprovalMember catId={item.requesterCatId} anonymousWatcher showModel={false} />
+        ) : (
+          approvalRequesterLabel(item, name, language)
+        )}
+      </p>
       <div>
         <p className="m-0 font-medium">为什么</p>
         <p className="m-0 whitespace-pre-wrap break-words">

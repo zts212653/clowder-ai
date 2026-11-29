@@ -15,7 +15,6 @@ export function writeDossierFixture(root) {
 entityId: "cat:fable-5"
 identity:
   pronouns: "戊/fixture-pronoun"
-  l0PronounReminder: true
 l0RosterSummary: "fixture-roster-canary"
 l0RoutingNote: "fixture-route-canary"
 l0SelfDescription: "fixture-self-canary"

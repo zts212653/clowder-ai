@@ -1,6 +1,6 @@
 ---
 name: worktree
-tips_exempt: "Renewed 2026-11-17: this cut documents APFS clone-backed full checkouts and the existing non-APFS/lazy-assets fallback. The same worktree:new/assets/finish commands and ownership boundaries remain; there is no additional user-facing operation or separate Hub action."
+tips_exempt: "Renewed 2026-11-20: owner-only canceled-checkout retirement is an internal lifecycle operation documented below; no Hub/user configuration flow is added."
 description: "Use when: 创建代码/脚本/API工位或收尾。Not for: docs直推、代清其他owner。Output: 隔离worktree（Redis6398）、实际移除工位的released回执或具名retained回执。"
 triggers:
   - "开始开发"
@@ -278,6 +278,29 @@ pnpm worktree:finish ../cat-cafe-{feature-name} --source-ref {同一ref} --check
 这是 owner 显式收尾，不再等 7 天闲置或 14 天隔离窗：工具先验证归档独有 ignored 原件、工位私有 Git metadata，并保住 HEAD reflog 对象，然后用无 force 的 Git 命令移除工位。分支与源码留在共享 Git；依赖、构建与浏览器测试缓存直接回收，不复制进归档。未知 ignored 内容默认保留，真实 tracked/untracked 源文件仍阻塞释放。
 新回执为 `storageDisposition: removed`，包含归档位置、恢复命令和删除前后可用空间读数。归档里的用户原件持久保留，不自动过期。恢复时重建依赖和构建缓存；不要把全部目录移动到隔离区当作磁盘清理。
 旧隔离回执的 `storageDisposition: quarantined` 只证明离开活跃库存，目录仍占磁盘；不用于声明空间已回收。
+
+### 已取消、未合入的旧版本
+
+原 owner 确认这版已经停止、没有剩余消费者时，在**原出生线程**调用 `cat_cafe_retire_worktree`。
+传绝对 `path`、当前 `sourceRef`、精确40位 `expectedHead`、非空 `reason`、`confirmUnused: true`，以及一种取消依据：
+
+- `cancellation: { kind: "pr-closed-unmerged", prSource: "pr:owner/repo#123" }`：必须是工位私有 `prSource` 或出生来源绑定的那个已关闭、未合入 PR；续留来源里的 PR 不算。
+- `cancellation: { kind: "human-stop-message", messageId: "原消息ID", quote: "原话精确片段", relatedPr: "pr:owner/repo#123" }`：先亲读人类停止决定，确认剩余取材用途已经结束；跨线程由原 Task 与原话提到的 PR 核对范围。PR 可以仍 OPEN。Host 验证实际发言人、原件、范围和 PR；不靠关键词猜停止意图，是否停止这版由原 owner 明确负责。
+
+两条路径都会由 Host 分页查询 GitHub `commits/{HEAD}/pulls`，与本地绑定、出生 PR 和显式提示合并，
+再逐一核完整提交成员。任何包含当前精确 HEAD 的 PR 已 MERGED 就拒绝取消；关闭 PR 路径也拒绝同 HEAD 仍有 OPEN PR。
+`relatedPr` 只是提示，漏填不能缩小核验范围。引用中的历史已合入 PR 若不包含当前 HEAD，不冒充本工位的合入证据。
+人类消息的 `quote` 无论同线程或跨线程，都必须点明出生 Task（id / Task N）或某个已核、包含精确 HEAD 的 PR。
+只有 invocation 出生源、没有 Task 或可关联 PR 时，不能借一句无关原话放行；保持原件并拒绝这条消息依据。
+
+这不是批量清理入口，不替其他 owner 操作，不改出生 `policy/createdAt/origin`，不关闭 PR，不重开原 Task。
+独立 Git CLI 的 `--owner` 标签不能代替鉴权，因而没有脱机 `--abandon` 捷径。新工具需 API/MCP 到版才能使用。
+它复用原生 dirty/busy/持久消费者/index/归档守卫；成功才返回 `released/removed` 和 `disposition: abandoned`，不会写成已合入。
+原源码分支、reflog 对象、独有 ignored 文件和私有 metadata 留有核验过的恢复入口，依赖和构建缓存不归档。
+随后仍从主仓用同一 `sourceRef` 运行上面的 `worktree:finish --check` 并把实际回执写回原现场。
+调用等候较久或连接中断不代表失败：先 `--check`，未确认前不另开重复收尾。失败返回的恢复材料要保留。
+归档后的失败可能留下 pending 材料；权限恢复后显式重试会生成新归档，旧 pending 当前没有原生丢弃入口。
+它们保持为恢复副本，不自动重试或丢弃；将旧 pending 材料保留给原 owner 核验。
 
 仍需预览、验收或接续时，写一条 worktree-local 的 owner/source/原因/截止事实，再核验：
 

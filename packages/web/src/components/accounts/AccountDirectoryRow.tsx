@@ -1,6 +1,6 @@
 'use client';
 import type { AccountQuotaObservation } from '@cat-cafe/shared';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { AvatarImageWithFallback } from '../AvatarImageWithFallback';
 import { accountRequest } from '../codex-accounts/account-request';
 import { CodexQuotaControl } from '../codex-accounts/CodexQuotaControl';
@@ -17,6 +17,7 @@ import { AccountRowActions } from './AccountRowActions';
 import {
   accountDisplayName,
   accountStatus,
+  agyQuotaUnavailableReasonText,
   canSwitchAccount,
   isAgyOAuthAccount,
   isKimiOAuthAccount,
@@ -24,33 +25,40 @@ import {
 import { accountMessage } from './account-message';
 import { accountsCopy } from './accounts.shell-copy';
 import { ClaudeQuotaControl } from './ClaudeQuotaControl';
-import { CliAccountQuotaControl } from './CliAccountQuotaControl';
+import { CliAccountQuotaControl, clearCliQuotaAutoState } from './CliAccountQuotaControl';
+import { claudeQuotaCopy } from './claude-quota.shell-copy';
 
 export function AccountDirectoryRow({
   account,
   accounts,
   members,
   used,
+  chosen,
   provider,
   refresh,
   update,
   onSwitch,
   onEdit,
   actionError,
+  agyReprobeNonce,
 }: {
   account: ProfileItem;
   accounts: ProfileItem[];
   members: AccountMember[];
   used: boolean;
+  /** Still the stored choice even when no active member runs on it; removal stays blocked. */
+  chosen: boolean;
   provider: string;
   refresh: () => Promise<void>;
   update: (profiles: ProfileItem[], removed?: string[]) => void;
   onSwitch: (profile: ProfileItem) => void;
   onEdit: (profile: ProfileItem) => void;
   actionError?: string;
+  agyReprobeNonce?: number;
 }) {
   const t = useShellCopy(accountsCopy);
   const quota = useShellCopy(quotaCopy);
+  const ct = useShellCopy(claudeQuotaCopy);
   const language = useShellLanguage();
   const displayName = accountDisplayName(account, t);
   const native = account.builtin && account.authType === 'oauth';
@@ -58,7 +66,14 @@ export function AccountDirectoryRow({
     ? account.nativeLogin?.officialDefault === false
       ? account.nativeLogin.home
       : t.nativeManaged
-    : (account.codex?.identity?.email ?? account.baseUrl ?? '');
+    : account.agy
+      ? t.agyFileAccount
+      : (account.codex?.identity?.email ?? account.baseUrl ?? '');
+  const isUnreadyAgy = isAgyOAuthAccount(account) && !agyAccountQuotaReady(account);
+  const agyUnavailableReason = isUnreadyAgy ? agyQuotaUnavailableReasonText(account, ct) : '';
+  useEffect(() => {
+    if (isUnreadyAgy) clearCliQuotaAutoState(account.id);
+  }, [account.id, isUnreadyAgy]);
   const confirm = useConfirm();
   const [latestQuery, setLatestQuery] = useState<AccountQuotaObservation | undefined>(account.quota);
   const [open, setOpen] = useState(false);
@@ -146,7 +161,9 @@ export function AccountDirectoryRow({
       : account.codex && (failed || !status.ready)
         ? 'retry'
         : canSwitchAccount(account) &&
-            (status.ready || (native && account.clientId === 'anthropic')) &&
+            // Native Claude and AGY logins are not one file this card can check: the switch preview
+            // checks each member's own login and says which member to fix; the commit still refuses.
+            (status.ready || (native && (account.clientId === 'anthropic' || account.clientId === 'google'))) &&
             (!used || !!suggestion)
           ? 'switch'
           : '';
@@ -215,9 +232,9 @@ export function AccountDirectoryRow({
             <ClaudeQuotaControl account={account} reload={refresh} />
           ) : isAgyOAuthAccount(account) ? (
             agyAccountQuotaReady(account) ? (
-              <CliAccountQuotaControl kind="agy" account={account} reload={refresh} />
+              <CliAccountQuotaControl kind="agy" account={account} reload={refresh} autoProbeNonce={agyReprobeNonce} />
             ) : (
-              <small>{t.noQuota}</small>
+              <small>{agyUnavailableReason ? `${t.noQuota} ${agyUnavailableReason}` : t.noQuota}</small>
             )
           ) : isKimiOAuthAccount(account) ? (
             account.kimiLoginReady === true ? (
@@ -252,7 +269,7 @@ export function AccountDirectoryRow({
           <AccountRowActions
             account={account}
             busy={busy}
-            used={used}
+            chosen={chosen}
             memberCount={members.length}
             label={
               action === 'switch' && suggestion

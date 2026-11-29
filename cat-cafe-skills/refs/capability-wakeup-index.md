@@ -297,12 +297,12 @@ opus-47 原把 `workspace-navigator` / `rich-messaging` / `browser-preview` 一�
 | 一个个 @ 召集猫开会 | `cat_cafe_multi_mention` | 一次性 @ 多猫进同 thread（L0 §7 quick index 有，但 trigger 易忘） |
 | 讨论纪要 / review 报告只发聊天 | `cat_cafe_generate_document` | 生成正式 DOCX/PDF 文档（凭证不过期、可存档、可对外） |
 | 想重开一条已知调查路线 | `cat_cafe_run_perspective` | git-backed Perspective live query 计划重放（advanced/niche，返回 route hints + anchors，仍需 typed reader 取证据） |
-| 想记住operator本人、个人近况、称谓或这只 persona 与operator之间特有的沟通边界 | `cat_cafe_remember`（target `profile`） | 提议更新 relationship primer（F231）；回答”operator是谁 / 咱们怎样相处”，不是通用质量判断；owner-wide 共享事实加 `targetLayer:'corpus'`；各 target 的 payload 字段写在 `remember` 的 schema 里；工具在 deferred list 需先 `tool_search` |
+| 想记住operator本人、个人近况、称谓或这只 persona 与operator之间特有的沟通边界 | `cat_cafe_remember`（target `profile`） | 提议更新 relationship primer（F231）；回答”operator是谁 / 咱们怎样相处”，不是通用质量判断；owner-wide 共享事实加 `targetLayer:'corpus'`；各 target 的 payload 字段写在 `remember` 的 schema 里；工具未直接暴露时按本轮客户端发现入口查找 |
 | operator表达可复用的审美/品味/质量/设计或工程判断（正向“这就对了”或负向“太客服了”） | `cat_cafe_remember`（target `taste`） | 提议 taste vignette（F221）；回答“什么样的输出/系统才算好”，不是个人事实或重复流程规则；误投 profile 时有 `routing_advisory` |
-| 当轮确认了稳定人名↔workspace handle/别名，或人物私域事实/关系/互动，却当成一次性上下文放过 | `cat_cafe_remember`（target `entity` / `person`） | 已查证、带 provenance 的 workspace 定位别名走 entity；owner-private 人物事实/关系/互动走 person；两类同时成立就放进同一次 `remember` 的两条，各自审批。禁止裸名字猜身份或静默写入；工具在 deferred list 需先 `tool_search` |
+| 当轮确认了稳定人名↔workspace handle/别名，或人物私域事实/关系/互动，却当成一次性上下文放过 | `cat_cafe_remember`（target `entity` / `person`） | 已查证、带 provenance 的 workspace 定位别名走 entity；owner-private 人物事实/关系/互动走 person；两类同时成立就放进同一次 `remember` 的两条，各自审批。禁止裸名字猜身份或静默写入；工具未直接暴露时按本轮客户端发现入口查找 |
 | 一看到纠正、表扬或 Magic Word 就默认改关系档案 | 按语义选择 Profile / Taste / `code-as-harness` | 事件形式不决定存储：关于人/关系 → Profile；关于好坏标准 → Taste；重复工具/流程规则 → Harness |
 
-> **MCP 完整速查**：L0 §7 是 quick index（记忆 / 协作 / 任务 / Rich block / Drill-down 5 类）；本表补"能力类但易忘"的。完整工具集 `tool_search` 精确搜或读 `packages/mcp-server/src/tools/`。
+> **MCP 完整速查**：L0 §7 是 quick index（记忆 / 协作 / 任务 / Rich block / Drill-down 5 类）；本表补"能力类但易忘"的。完整工具集按本轮客户端发现入口查找或读 `packages/mcp-server/src/tools/`。
 
 ---
 

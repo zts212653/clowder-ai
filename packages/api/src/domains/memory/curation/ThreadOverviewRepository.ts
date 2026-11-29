@@ -1,5 +1,9 @@
 import type { CatId } from '@cat-cafe/shared';
 import type Database from 'better-sqlite3';
+import {
+  sanitizeWatcherPrimerEvidenceSummary,
+  sanitizeWatcherProfileCardMessage,
+} from '../../approval-hub/watcher-profile-card-redaction.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import { canViewMessage } from '../../cats/services/stores/visibility.js';
@@ -142,7 +146,12 @@ export class ThreadOverviewRepository {
         canViewMessage(m, { type: 'cat', catId: consumerCatId as CatId }),
     );
     if (!readable.length) return null;
-    const summary = readable.map((m) => `${buildSearchableMessageContent(m)} （来源：${threadId}#${m.id}）`).join('\n');
+    const summary = readable
+      .map((m) => {
+        const sanitized = sanitizeWatcherProfileCardMessage(m);
+        return `${buildSearchableMessageContent({ content: sanitized.content, contentBlocks: m.contentBlocks })} （来源：${threadId}#${m.id}）`;
+      })
+      .join('\n');
     return {
       threadId,
       title: thread.title || row?.title || thread.id,
@@ -158,8 +167,14 @@ export class ThreadOverviewRepository {
     if (!summary) return '';
     const messages = await this.deps.messageStore.getByThread(threadId, 100, this.deps.ownerUserId);
     if (messages.some((m) => !isCurationMessageReadable(m, this.deps.ownerUserId, threadId))) return '';
-    const original = messages.map((m) => `[${m.catId ?? 'user'}] ${buildSearchableMessageContent(m)}`).join('\n');
-    const prefix = summary.endsWith('...') ? summary.slice(0, -3) : summary;
+    const original = messages
+      .map((m) => {
+        const sanitized = sanitizeWatcherProfileCardMessage(m);
+        return `[${m.catId ?? 'user'}] ${buildSearchableMessageContent({ content: sanitized.content, contentBlocks: m.contentBlocks })}`;
+      })
+      .join('\n');
+    const safeSummary = sanitizeWatcherPrimerEvidenceSummary(summary);
+    const prefix = safeSummary.endsWith('...') ? safeSummary.slice(0, -3) : safeSummary;
     // Only reuse a legacy concatenation whose exact source material still exists publicly.
     if (!original.startsWith(prefix)) return '';
     return prefix.replace(/\s+/g, ' ').slice(0, 80);

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import {
+  compareUnixProcess,
   readUnixProcessSnapshotSync,
-  sameUnixProcess,
   type UnixProcessIdentity,
 } from '../../utils/cli-process-ownership.js';
 import type { DurableManagedGateJob } from './durable-managed-gate-job.js';
@@ -46,14 +46,18 @@ function previousSupervisorIsProvenDead(current: {
   if (current.supervisor_pid <= 0 || !current.supervisor_started_at) return true;
   const snapshot = readUnixProcessSnapshotSync({ pids: [current.supervisor_pid] });
   if (snapshot === null) return false;
-  return !sameUnixProcess(
-    {
-      pid: current.supervisor_pid,
-      ppid: current.supervisor_ppid,
-      pgid: current.supervisor_pgid,
-      startedAt: current.supervisor_started_at,
-    },
-    snapshot.get(current.supervisor_pid),
+  // Only a proven difference shows the previous supervisor dead. A legacy-shaped record compared on the API
+  // loop (no blocking legacy reread there) is unverifiable and counts as still alive: the lease just waits.
+  return (
+    compareUnixProcess(
+      {
+        pid: current.supervisor_pid,
+        ppid: current.supervisor_ppid,
+        pgid: current.supervisor_pgid,
+        startedAt: current.supervisor_started_at,
+      },
+      snapshot.get(current.supervisor_pid),
+    ) === 'different'
   );
 }
 
@@ -124,10 +128,32 @@ export function claimDurableGateSupervisor(
   }
 }
 
+/** The state of the record this write would replace, read in the same transaction as the write. */
+function persistedRecordState(database: ReturnType<typeof openSupervisorStore>, job: DurableManagedGateJob) {
+  if (job.recordStorage === 'sqlite_v1') {
+    const row = database.prepare('SELECT state FROM managed_jobs WHERE job_id = ?').get(job.jobId) as
+      | { state: string }
+      | undefined;
+    return row?.state ?? null;
+  }
+  try {
+    const value: unknown = JSON.parse(readFileSync(job.recordPath, 'utf8'));
+    const state = value && typeof value === 'object' ? (value as { state?: unknown }).state : undefined;
+    return typeof state === 'string' ? state : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `expectedState` makes the write a compare-and-set on the persisted state: the epoch and lease say who may
+ * write, not whether what the writer read is still current. Two worker threads under one epoch can both read
+ * `running`; only the one whose write still finds `running` wins the transition (and may signal on it).
+ */
 export function writeDurableGateRecordFenced(
   job: DurableManagedGateJob,
   value: object,
-  options: { now?: number; leaseMs?: number; exclusive?: boolean } = {},
+  options: { now?: number; leaseMs?: number; exclusive?: boolean; expectedState?: string } = {},
 ): boolean {
   const now = options.now ?? Date.now();
   const leaseMs = options.leaseMs ?? DURABLE_GATE_SUPERVISOR_LEASE_MS;
@@ -138,6 +164,8 @@ export function writeDurableGateRecordFenced(
         | { supervisor_epoch: string; fencing_token: number; lease_until: number }
         | undefined;
       if (!lease || lease.supervisor_epoch !== job.supervisorEpoch || lease.lease_until < now) return false;
+      if (options.expectedState !== undefined && persistedRecordState(database, job) !== options.expectedState)
+        return false;
       if (job.recordStorage === 'sqlite_v1') {
         const row = database.prepare('SELECT record_json FROM managed_jobs WHERE job_id = ?').get(job.jobId) as
           | { record_json: string }
@@ -146,7 +174,8 @@ export function writeDurableGateRecordFenced(
         const owner = current?.ownerIdentity;
         if (owner && owner.pid !== process.pid) {
           const snapshot = readUnixProcessSnapshotSync({ pids: [owner.pid] });
-          if (snapshot === null || sameUnixProcess(owner, snapshot.get(owner.pid))) return false;
+          // Anything but a proven difference leaves the live (or unverifiable legacy) owner's fence in place.
+          if (snapshot === null || compareUnixProcess(owner, snapshot.get(owner.pid)) !== 'different') return false;
         }
       }
       const leaseUntil = now + leaseMs;

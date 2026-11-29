@@ -15,6 +15,7 @@ export interface ApprovedDelegate {
   readonly catId: string;
   readonly threadId: string;
   readonly evidenceRef: string;
+  readonly returnsOrdinaryResult?: true;
 }
 
 /**

@@ -8,6 +8,7 @@ import type {
   SessionHandoffProposal,
 } from '@cat-cafe/shared';
 import Fastify from 'fastify';
+import { approvalCardOrigin } from '../../src/domains/approval-hub/approval-card-presentation.js';
 import { buildApprovalCardBlock } from '../../src/domains/approval-hub/buildApprovalCardBlock.js';
 import { buildHandoffProposalCardBlock } from '../../src/domains/cats/services/session/sessionHandoffPropose.js';
 import { MessageStore } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
@@ -51,6 +52,17 @@ test('F221 correction verifies the correction branch and exact suggested patch',
   assert.deepEqual(result.items[0]?.originalApprovalCard?.block, fixture.block);
 });
 
+test('Watcher taste approvals verify the anonymous original without revealing its requester on the card', async (t) => {
+  const fixture = await informationalOriginalFixture('F221', true, { tasteInput: { sourceRole: 'watcher' } });
+  t.after(fixture.close);
+  const result = await fixture.project();
+  assert.equal(fixture.stored.catId, null);
+  assert.equal(result.items[0]?.approval?.detail?.sourceRole, 'watcher');
+  assert.deepEqual(result.items[0]?.originalApprovalCard?.block, fixture.block);
+  assert.equal(fixture.block.fields?.find((field) => field.label === '捕捉猫')?.value, '守望猫');
+  assert.equal(result.totalCount, 1);
+});
+
 const informationMutations: Array<[string, (block: RichCardBlock) => RichCardBlock[]]> = [
   ['duplicate id', (block) => [block, { ...block, meta: undefined }]],
   ['duplicate stamp', (block) => [block, { ...block, id: 'another-card' }]],
@@ -90,7 +102,7 @@ const informationMutations: Array<[string, (block: RichCardBlock) => RichCardBlo
 ];
 
 for (const feature of ['F193', 'F221', 'F260'] as const) {
-  test(`${feature} rejects altered informational publication and suppresses all exact counts`, async (t) => {
+  test(`${feature} refuses altered informational cards while counting the canonical approvals`, async (t) => {
     const fixture = await informationalOriginalFixture(feature);
     t.after(fixture.close);
     const mutations = [
@@ -126,18 +138,12 @@ for (const feature of ['F193', 'F221', 'F260'] as const) {
       await t.test(name, async () => {
         const result = await fixture.project(mutate);
         assert.equal(result.items[0]?.originalApprovalCard, undefined);
-        assert.equal(result.consistency.state, 'uncertain');
-        assert.ok(result.consistency.reasons.includes('original_approval_card_unverified'));
-        for (const field of [
-          'totalCount',
-          'attentionCount',
-          'approvalCount',
-          'needsMeCount',
-          'otherNeedsMeCount',
-        ] as const)
-          assert.equal(result[field], undefined, field);
-        assert.equal(result.personalView?.originalTotalCount, undefined);
-        assert.equal(result.personalView?.groupCounts, undefined);
+        assert.equal(result.items[0]?.originalApprovalCardUnverified, true);
+        assert.equal(result.consistency.state, 'verified');
+        assert.equal(result.totalCount, 1);
+        assert.equal(result.approvalCount, 1);
+        assert.equal(result.personalView?.originalTotalCount, 1);
+        assert.deepEqual(result.personalView?.groupCounts?.visible, { decisions: 1, userMentions: 0, other: 0 });
       });
     }
   });
@@ -231,13 +237,16 @@ async function projectOriginalCard(input: {
   messageRequester?: string;
   rowThreadId?: string;
   deleteMessage?: boolean;
+  watcherProposal?: boolean;
+  watcherAuthor?: boolean;
+  includeHealthyApproval?: boolean;
 }) {
   const producerId = input.producerId ?? 'F225';
   const proposalId = input.proposalId ?? 'proposal-one';
   const messages = new MessageStore();
   const stored = await messages.append({
     userId: input.messageOwner ?? ownerUserId,
-    from: { kind: 'agent', catId: (input.messageRequester ?? requesterCatId) as never },
+    ...approvalCardOrigin((input.messageRequester ?? requesterCatId) as never, input.watcherAuthor),
     threadId: cardThreadId,
     content: 'canonical original approval card',
     mentions: [],
@@ -248,6 +257,7 @@ async function projectOriginalCard(input: {
   const row: ApprovalHubItem = {
     ...approval(proposalId, producerId),
     requesterCatId,
+    detail: input.watcherProposal ? { sourceRole: 'watcher' } : {},
     navigation: {
       state: 'anchored',
       originRef: { kind: 'message', threadId: input.rowThreadId ?? cardThreadId, messageId: 'origin-message' },
@@ -255,7 +265,10 @@ async function projectOriginalCard(input: {
     },
   };
   const app = Fastify();
-  app.get('/api/approval-hub/pending', async () => ({ items: [row], coverage: { state: 'complete' } }));
+  app.get('/api/approval-hub/pending', async () => ({
+    items: input.includeHealthyApproval ? [row, approval('healthy-proposal', 'F128')] : [row],
+    coverage: { state: 'complete' },
+  }));
   app.get('/api/entrusted-work/needs-me', async () => ({ ownerReads: [], coverage: { state: 'complete' } }));
   const result = await readCompanionDecisionProjection(
     app,
@@ -271,6 +284,43 @@ async function projectOriginalCard(input: {
   await app.close();
   return { result, stored, row };
 }
+
+test('Watcher profile approvals verify their original system message and keep the exact count', async () => {
+  const { result, stored } = await projectOriginalCard({
+    producerId: 'F231',
+    watcherProposal: true,
+    watcherAuthor: true,
+    blocks: [
+      buildApprovalCardBlock(
+        { producerId: 'F231', canonicalProposalId: 'proposal-one' },
+        buildProfileUpdateCardBlock({ ...profileProposal('proposal-one'), sourceRole: 'watcher' }),
+      ) as RichCardBlock,
+    ],
+  });
+  assert.equal(stored.catId, null);
+  assert.equal(result.items[0]?.originalApprovalCard?.cardRef.messageId, stored.id);
+  assert.equal(result.consistency.state, 'verified');
+  assert.equal(result.totalCount, 1);
+});
+
+test('a Watcher-author mismatch withholds proof for that item and keeps both owner approvals counted', async () => {
+  const cases = [
+    { watcherProposal: true, watcherAuthor: false },
+    { watcherProposal: false, watcherAuthor: true },
+  ];
+  for (const authorship of cases) {
+    const { result } = await projectOriginalCard({ producerId: 'F231', includeHealthyApproval: true, ...authorship });
+    const damaged = result.items.find((item) => item.approval?.proposalId === 'proposal-one');
+    assert.equal(damaged?.originalApprovalCard, undefined);
+    assert.equal(damaged?.originalApprovalCardUnverified, true);
+    assert.equal(
+      result.items.find((item) => item.approval?.proposalId === 'healthy-proposal')?.approval?.resolution,
+      'open',
+    );
+    assert.equal(result.consistency.state, 'verified');
+    assert.equal(result.totalCount, 2);
+  }
+});
 
 for (const producerId of ['F225', 'F231'] as const satisfies readonly ApprovalProducerId[]) {
   test(`${producerId} exposes the verified original approval card without changing inline authority`, async () => {
@@ -323,13 +373,12 @@ for (const [name, mutate] of [
     },
   ],
 ] as const) {
-  test(`${name} withholds write-capable original-card proof and every exact count`, async () => {
+  test(`${name} withholds the original-card proof while keeping the owner approval counted`, async () => {
     const { result } = await projectOriginalCard(mutate());
-    const item = result.items[0] as (typeof result.items)[number] & { originalApprovalCard?: unknown };
+    const item = result.items[0];
     assert.equal(item.originalApprovalCard, undefined);
-    assert.equal(result.consistency.state, 'uncertain');
-    assert.ok(result.consistency.reasons.includes('original_approval_card_unverified'));
-    assert.equal(result.totalCount, undefined);
-    assert.equal(result.attentionCount, undefined);
+    assert.equal(item.originalApprovalCardUnverified, true);
+    assert.equal(result.consistency.state, 'verified');
+    assert.equal(result.totalCount, 1);
   });
 }

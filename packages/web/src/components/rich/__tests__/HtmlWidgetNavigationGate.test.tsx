@@ -1,6 +1,10 @@
 import React, { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkspaceChatRevealProvider } from '@/components/workbench/WorkspaceChatReveal';
+import { useChatStore } from '@/stores/chatStore';
+import { __resetMessageSourceForTest } from '@/utils/entrusted-message-source';
+import { __resetPendingTeleportForTest, peekPendingTeleport } from '@/utils/teleport';
 import { HtmlWidgetBlock } from '../HtmlWidgetBlock';
 import { HtmlWidgetNavigationGate, resolveWidgetNavigation } from '../HtmlWidgetNavigationGate';
 
@@ -43,6 +47,11 @@ describe('opaque widget navigation requests', () => {
   let root: Root;
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    __resetMessageSourceForTest();
+    __resetPendingTeleportForTest();
+    sessionStorage.clear();
+    useChatStore.getState().setCurrentThread('thread_current');
+    window.history.replaceState(null, '', '/thread/thread_current');
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -50,6 +59,10 @@ describe('opaque widget navigation requests', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    __resetMessageSourceForTest();
+    __resetPendingTeleportForTest();
+    sessionStorage.clear();
+    window.history.replaceState(null, '', '/');
   });
 
   it('requires the current opaque frame and a separate native user action', () => {
@@ -78,8 +91,7 @@ describe('opaque widget navigation requests', () => {
     send(source);
     const link = container.querySelector<HTMLAnchorElement>('[data-widget-navigation] a');
     expect(link?.getAttribute('href')).toBe(`${window.location.origin}/thread/thread_test?message=msg-1`);
-    expect(link?.target).toBe('_blank');
-    expect(link?.rel).toBe('noopener noreferrer');
+    expect(link?.target).toBe('');
     expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
     act(() => container.querySelector<HTMLButtonElement>('[data-widget-navigation] button')?.click());
     expect(container.querySelector('[data-widget-navigation]')).toBeNull();
@@ -88,7 +100,54 @@ describe('opaque widget navigation requests', () => {
     expect(container.querySelector('[data-widget-navigation]')).toBeNull();
   });
 
-  it.each(['chat', 'workspace'] as const)('connects the actual %s renderer to the host control', (presentation) => {
+  it.each([
+    ['chat', 'thread_current', 'message'],
+    ['chat', 'thread_other', 'messageId'],
+    ['workspace', 'thread_current', 'messageId'],
+    ['workspace', 'thread_other', 'message'],
+  ] as const)('opens a source in place from %s to %s after host confirmation', (presentation, threadId, parameter) => {
+    const revealChat = vi.fn();
+    act(() =>
+      root.render(
+        <WorkspaceChatRevealProvider threadId="thread_current" onReveal={revealChat}>
+          <HtmlWidgetBlock
+            presentation={presentation}
+            block={{ id: 'source-fixture', kind: 'html_widget', v: 1, html: '<p>Reference</p>' }}
+          />
+        </WorkspaceChatRevealProvider>,
+      ),
+    );
+    const frame = container.querySelector('iframe');
+    expect(frame?.contentWindow).toBeTruthy();
+    act(() =>
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: frame?.contentWindow ?? null,
+          origin: 'null',
+          data: { type: 'cat-cafe:html-widget-navigation', v: 1, href: `/thread/${threadId}?${parameter}=msg-1` },
+        }),
+      ),
+    );
+    expect(window.location.pathname).toBe('/thread/thread_current');
+    expect(peekPendingTeleport(threadId)).toBeNull();
+    expect(revealChat).not.toHaveBeenCalled();
+    const link = container.querySelector<HTMLAnchorElement>('[data-widget-navigation] a');
+    expect(link?.textContent).toContain('打开原消息');
+    expect(link?.target).toBe('');
+    act(() => link?.click());
+    expect(window.location.pathname).toBe(`/thread/${threadId}`);
+    expect(peekPendingTeleport(threadId)).toMatchObject({ threadId, messageId: 'msg-1' });
+    expect(revealChat).toHaveBeenCalledTimes(threadId === 'thread_current' ? 1 : 0);
+    expect(container.querySelector('[data-widget-navigation]')).toBeNull();
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
+  });
+
+  it.each([
+    ['chat', 'https://www.openstreetmap.org/way/123', '打开地图'],
+    ['workspace', 'https://www.openstreetmap.org/way/123', '打开地图'],
+    ['chat', 'http://127.0.0.1:5176/', '打开本机页面'],
+    ['workspace', 'http://127.0.0.1:5176/', '打开本机页面'],
+  ] as const)('keeps %s %s opening in a separate page', (presentation, href, label) => {
     act(() =>
       root.render(
         <HtmlWidgetBlock
@@ -109,11 +168,16 @@ describe('opaque widget navigation requests', () => {
         new MessageEvent('message', {
           source: frame?.contentWindow ?? null,
           origin: 'null',
-          data: { type: 'cat-cafe:html-widget-navigation', v: 1, href: 'https://www.openstreetmap.org/way/123' },
+          data: { type: 'cat-cafe:html-widget-navigation', v: 1, href },
         }),
       ),
     );
-    expect(container.querySelector('[data-widget-navigation] a')?.textContent).toContain('打开地图');
+    const link = container.querySelector<HTMLAnchorElement>('[data-widget-navigation] a');
+    expect(link?.textContent).toContain(label);
+    expect(link?.href).toBe(href);
+    expect(link?.target).toBe('_blank');
+    expect(link?.rel).toBe('noopener noreferrer');
+    expect(peekPendingTeleport('thread_current')).toBeNull();
     expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
   });
 });

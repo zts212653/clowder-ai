@@ -62,7 +62,7 @@ export function assertUnclaimedAlphaIdle(config, record, evidence, deps = {}) {
   for (const port of Object.values(coordinates.ports))
     if ((deps.readListeners ?? recoveryListeners)(port).length) throw new Error('Alpha port is occupied');
   if (portLeases(coordinates, deps).length) throw new Error('Alpha same-port producer lease still exists');
-  assertNoOtherAlphaGeneration(config, coordinates);
+  assertNoOtherAlphaGeneration(config, coordinates, record, deps);
   assertNamedAlphaNotServing(coordinates, { readCwds: deps.readCwds });
 }
 

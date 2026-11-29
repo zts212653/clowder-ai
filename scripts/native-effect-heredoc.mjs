@@ -236,6 +236,8 @@ function consumesInputAsData(tokens, command) {
   if (program === 'git') return takesMessageFromInput(tokens, ['-F', '--file'], GIT_MESSAGE_COMMANDS);
   if (program === 'gh') return takesMessageFromInput(tokens, ['-F', '--body-file'], GH_MESSAGE_COMMANDS);
   if (program === 'tee') return !namesInputAsFile(tokens);
+  // ssh forwards its stdin to the remote command (F306 subtraction, You 2026-11-27).
+  if (program === 'ssh') return true;
   if (INPUT_RUNNING_READERS.has(program)) return false;
   return classifyShellSegment(command) === 'read' && !namesInputAsFile(tokens);
 }

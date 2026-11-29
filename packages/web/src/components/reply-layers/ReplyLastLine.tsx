@@ -1,6 +1,8 @@
 'use client';
 
+import type { InvocationEgress } from '@cat-cafe/shared';
 import type { CSSProperties } from 'react';
+import { EGRESS_WARNING_TEXT, EgressWarningDot, egressLabel, egressTitle } from '../EgressUsage';
 import { useShellCopy } from '../shell/shell-copy';
 import { ReplyRecallButton } from './ReplyRecallButton';
 import { ReplyRecordSummary } from './ReplyRecordSummary';
@@ -76,6 +78,8 @@ export interface ReplyLastLineProps {
   activityEvent?: ReplyActivityEvent;
   /** F319: the upstream answered with another model; stays on the line while the record is closed. */
   rerouted: boolean;
+  /** F325: the turn sent far too much out; stays on the line while the record is closed. */
+  egressAlert?: InvocationEgress | null;
   /** There is a record to open (tool calls, thinking, or the model/cost line). */
   hasRecord: boolean;
   open: boolean;
@@ -115,6 +119,24 @@ function ReroutePart({ leading, label }: { leading: boolean; label: string }) {
       >
         <span aria-hidden="true" className="inline-block h-2 w-2 flex-none rounded-full" style={DOT_STYLE.warning} />
         {label}
+      </span>
+    </>
+  );
+}
+
+function EgressPart({ leading, egress }: { leading: boolean; egress: InvocationEgress }) {
+  return (
+    <>
+      {leading ? <Separator /> : null}
+      <span
+        data-testid="reply-egress"
+        data-tone="warning"
+        title={egressTitle(egress)}
+        className="inline-flex flex-none items-center gap-1.5 tabular-nums"
+        style={{ color: EGRESS_WARNING_TEXT }}
+      >
+        <EgressWarningDot />
+        {egressLabel(egress)}
       </span>
     </>
   );
@@ -166,7 +188,7 @@ function lastLineSummary(
     hasRecord: props.hasRecord && !childrenSummary,
   });
   const recordSummary = summary || childrenSummary;
-  const activity = Boolean(props.status || props.rerouted || props.recallCount);
+  const activity = Boolean(props.status || props.rerouted || props.egressAlert || props.recallCount);
   return { childrenSummary, summary, recordSummary, activity };
 }
 
@@ -220,9 +242,10 @@ export function ReplyLastLine(props: ReplyLastLineProps) {
         </>
       ) : null}
       {rerouted ? <ReroutePart leading={Boolean(status)} label={t.status.rerouted} /> : null}
+      {props.egressAlert ? <EgressPart leading={Boolean(status || rerouted)} egress={props.egressAlert} /> : null}
       {recallCount > 0 && onOpenRecall ? (
         <ReplyRecallButton
-          leading={Boolean(status || rerouted)}
+          leading={Boolean(status || rerouted || props.egressAlert)}
           label={t.record.recall(recallCount)}
           onOpen={onOpenRecall}
         />

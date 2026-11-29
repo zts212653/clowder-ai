@@ -264,6 +264,26 @@ export class TaskStore implements ITaskStore {
     return result;
   }
 
+  listByRegistrationBefore(
+    kind: TaskKind,
+    startedAt: number,
+    limit: number,
+    after?: { timestamp: number; id: string },
+  ) {
+    const tasks = this.listByKind(kind)
+      .filter((task) => {
+        if (!after) return task.createdAt <= startedAt;
+        return task.createdAt < after.timestamp || (task.createdAt === after.timestamp && task.id < after.id);
+      })
+      .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+    const page = tasks.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      tasks: page,
+      ...(last && tasks.length > page.length ? { nextCursor: { id: last.id, timestamp: last.createdAt } } : {}),
+    };
+  }
+
   patchAutomationState(taskId: string, patch: Partial<AutomationState>): TaskItem | null {
     const existing = this.tasks.get(taskId);
     if (!existing) return null;

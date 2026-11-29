@@ -2,28 +2,11 @@
 
 import { useState } from 'react';
 import type { ChatMessageMetadata } from '@/stores/chatStore';
-import { formatCost, formatTokenCount } from './status-helpers';
+import { EgressUsageValue } from './EgressUsage';
+import { cachePercent, formatCost, formatTokenCount, turnStateFact } from './status-helpers';
 
 interface MetadataBadgeProps {
   metadata: ChatMessageMetadata;
-}
-
-function cachePercent(input?: number, cacheRead?: number): number | null {
-  if (!cacheRead || !input) return null;
-  return Math.round((cacheRead / input) * 100);
-}
-
-/**
- * F319 Phase E: three raw facts per observed turn, none of them a verdict.
- * ① the upstream's self-declared model (`response.model`) — consistent → light ✓, different → `A → B`;
- * ② the turn-state token length, shown even when missing ("未观测" is its own state, never folded away);
- * ③ the wording says "self-declared", never "verified" — nothing here checks the weights.
- * Messages without `servedModel` were not observed at all and render exactly as before F319.
- */
-function turnStateFact(length: number | undefined): { text: string; attr: string } {
-  if (typeof length === 'number' && Number.isFinite(length))
-    return { text: `turn-state ${length}`, attr: String(length) };
-  return { text: 'turn-state 未观测', attr: 'unobserved' };
 }
 
 /** Warning triangle sized for the micro badge text; decorative (the pill text carries the meaning). */
@@ -47,6 +30,7 @@ function RerouteWarningIcon() {
   );
 }
 
+/** F319: display what the upstream said in response.model. This does not verify the weights. */
 function ModelLabel({ metadata }: MetadataBadgeProps) {
   const requested = metadata.model || 'unknown';
   const provider = metadata.provider || 'unknown';
@@ -126,6 +110,8 @@ export function MetadataBadge({ metadata }: MetadataBadgeProps) {
 
   const hasTokens = usage && (usage.inputTokens != null || usage.outputTokens != null || usage.totalTokens != null);
   const cachePct = usage ? cachePercent(usage.inputTokens, usage.cacheReadTokens) : null;
+  // F325: what the turn sent out ends the line; absent = not observed (never shown as 0).
+  const egress = metadata.egress ? <EgressUsageValue egress={metadata.egress} /> : null;
 
   const badge = (
     <button
@@ -185,6 +171,18 @@ export function MetadataBadge({ metadata }: MetadataBadgeProps) {
               </span>
             </>
           )}
+          {egress && (
+            <>
+              <span className="text-cafe-muted"> · </span>
+              {egress}
+            </>
+          )}
+        </span>
+      )}
+      {!hasTokens && egress && (
+        <span className="ml-1">
+          <span className="text-cafe-muted">· </span>
+          {egress}
         </span>
       )}
 

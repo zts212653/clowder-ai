@@ -4,11 +4,13 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { assertContainedPath } from '../../utils/contained-path.js';
 import type {
   EvidenceKind,
   IIndexBuilder,
   IMarkerQueue,
   IMaterializationService,
+  Marker,
   MaterializeOptions,
   MaterializeResult,
 } from './interfaces.js';
@@ -41,8 +43,21 @@ export class MaterializationService implements IMaterializationService {
   constructor(
     private readonly markerQueue: IMarkerQueue,
     private readonly docsRoot: string,
-    private readonly indexBuilder?: Pick<IIndexBuilder, 'incrementalUpdate'>,
+    private readonly indexBuilder?: Pick<IIndexBuilder, 'incrementalUpdate' | 'validateSources'>,
+    private readonly writableRoots?: readonly string[],
   ) {}
+
+  /** Preflight the same final path used by materialize, before an approval is persisted. */
+  canWriteTarget(marker: Marker, targetRoot = this.docsRoot): boolean {
+    if (!this.writableRoots) return true;
+    try {
+      this.prepareOutput(marker, targetRoot);
+      if (targetRoot === this.docsRoot) this.indexBuilder?.validateSources?.();
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   isDefaultTargetRoot(targetRoot: string): boolean {
     try {
@@ -66,21 +81,8 @@ export class MaterializationService implements IMaterializationService {
       throw new Error(`Marker ${markerId} not approved (status: ${marker.status})`);
     }
 
-    // Validate and determine output path based on targetKind
-    const kind = resolveMaterializationKind(marker.targetKind ?? 'lesson');
-    const anchor = `${kind}-${markerId}`;
-    const subDir = KIND_TO_DIR[kind];
-    const root = options?.targetRoot ?? this.docsRoot;
-    const dir = join(root, subDir);
+    const { kind, anchor, dir, outputPath } = this.prepareOutput(marker, options?.targetRoot ?? this.docsRoot);
     mkdirSync(dir, { recursive: true });
-
-    // Conflict handling: append -N suffix if file already exists
-    let outputPath = join(dir, `${anchor}.md`);
-    if (existsSync(outputPath)) {
-      let n = 2;
-      while (existsSync(join(dir, `${anchor}-${n}.md`))) n++;
-      outputPath = join(dir, `${anchor}-${n}.md`);
-    }
 
     // Write .md file with frontmatter
     const frontmatter = [
@@ -117,6 +119,28 @@ export class MaterializationService implements IMaterializationService {
     await this.markerQueue.transition(markerId, 'materialized');
 
     return { markerId, outputPath, anchor, committed, reindexed };
+  }
+
+  private prepareOutput(marker: Marker, root: string) {
+    const kind = resolveMaterializationKind(marker.targetKind ?? 'lesson');
+    const anchor = `${kind}-${marker.id}`;
+    const dir = join(root, KIND_TO_DIR[kind]);
+    if (this.writableRoots) {
+      try {
+        assertContainedPath(root, this.writableRoots);
+      } catch {
+        throw new Error('Materialization target is read-only in this instance');
+      }
+      assertContainedPath(dir, this.writableRoots);
+    }
+    let outputPath = join(dir, `${anchor}.md`);
+    if (existsSync(outputPath)) {
+      let n = 2;
+      while (existsSync(join(dir, `${anchor}-${n}.md`))) n++;
+      outputPath = join(dir, `${anchor}-${n}.md`);
+    }
+    if (this.writableRoots) assertContainedPath(outputPath, this.writableRoots);
+    return { kind, anchor, dir, outputPath };
   }
 
   /** Git-commit a materialized file (opt-in). Returns false if not in a repo or the commit fails. */

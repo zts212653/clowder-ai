@@ -101,7 +101,7 @@ async function canBindLoopback() {
   });
 }
 
-test('API binds to 127.0.0.1 by default', async (t) => {
+async function withTestApi(t, verify, configure = () => ({})) {
   if (!(await canBindLoopback())) {
     t.skip('Environment blocks 127.0.0.1 bind (sandbox EPERM/EACCES). Run this test outside sandbox.');
     return;
@@ -109,6 +109,7 @@ test('API binds to 127.0.0.1 by default', async (t) => {
 
   const apiDir = path.resolve(process.cwd());
   const tempRoot = mkdtempSync(path.join(tmpdir(), 'security-boundary-'));
+  t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
   // F171: provide a seeded catalog so the spawned API server can resolve cat models.
   // The template lives 3 levels up from this test file (packages/api/test → repo root).
   const repoTemplatePath = path.resolve(__dirname, '..', '..', '..', 'cat-template.json');
@@ -125,6 +126,10 @@ test('API binds to 127.0.0.1 by default', async (t) => {
     ...process.env,
     CAT_TEMPLATE_PATH: templateForServer,
     CAT_CAFE_GLOBAL_CONFIG_ROOT: tempRoot,
+    CAT_CAFE_DATA_DIR: path.join(tempRoot, '.cat-cafe'),
+    CAT_CAFE_SERVICES_CONFIG: path.join(tempRoot, 'services.json'),
+    CAT_CAFE_SIDECAR_LIFECYCLE_DISABLED: '1',
+    EMBED_MODE: 'off',
     API_SERVER_PORT: '0',
     MEMORY_STORE: '1',
     CAT_CAFE_INVOCATION_REGISTRY: 'memory',
@@ -132,8 +137,10 @@ test('API binds to 127.0.0.1 by default', async (t) => {
     PREVIEW_GATEWAY_PORT: '0',
     DOCS_ROOT: tempRoot,
     EVIDENCE_DB: path.join(tempRoot, 'evidence.sqlite'),
+    ...(await configure(tempRoot)),
   };
   delete childEnv.API_SERVER_HOST;
+  delete childEnv.CAT_CAFE_ALPHA_COORDINATES;
   delete childEnv.REDIS_URL;
   delete childEnv.CAT_CAFE_REDIS_TEST_ISOLATED;
 
@@ -148,10 +155,24 @@ test('API binds to 127.0.0.1 by default', async (t) => {
   });
 
   try {
-    const { match } = await waitForMatch(child, /Server (?:listening at|running on) http:\/\/([^:]+):(\d+)/, {
+    const ready = await waitForMatch(child, /Server (?:listening at|running on) http:\/\/([^:]+):(\d+)/, {
       timeoutMs: API_STARTUP_TIMEOUT_MS,
     });
+    await verify(ready);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit').then(() => true);
+      child.kill('SIGTERM');
+      if (!(await Promise.race([exited, delay(2000, false, { ref: false })]))) {
+        child.kill('SIGKILL');
+        await exited;
+      }
+    }
+  }
+}
 
+test('API binds to 127.0.0.1 by default', (t) =>
+  withTestApi(t, async ({ match }) => {
     const host = match[1];
     const port = Number(match[2]);
 
@@ -164,9 +185,41 @@ test('API binds to 127.0.0.1 by default', async (t) => {
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.status, 'ok');
-  } finally {
-    child.kill('SIGTERM');
-    await Promise.race([once(child, 'exit'), delay(2000)]);
-    rmSync(tempRoot, { recursive: true, force: true });
-  }
-});
+  }));
+
+for (const [name, identity] of [
+  ['Alpha', { CAT_CAFE_DEPLOYMENT_ID: 'alpha', WORKTREE_PORT_OFFSET: '0' }],
+  ['Offset worktree', { CAT_CAFE_DEPLOYMENT_ID: '', WORKTREE_PORT_OFFSET: '-40' }],
+]) {
+  test(`${name} starts with embedding off even when the shared service is enabled`, (t) => {
+    let connections = 0;
+    return withTestApi(
+      t,
+      ({ output }) => {
+        assert.match(output, /embed mode = off \(EMBED_MODE=off, service\.enabled=true\)/);
+        assert.equal(connections, 0);
+      },
+      async (tempRoot) => {
+        const endpoint = net.createServer((socket) => {
+          connections++;
+          socket.destroy();
+        });
+        await new Promise((resolve, reject) => {
+          endpoint.once('error', reject);
+          endpoint.listen(0, '127.0.0.1', resolve);
+        });
+        t.after(() => new Promise((resolve) => endpoint.close(resolve)));
+        const { port } = endpoint.address();
+        writeFileSync(
+          path.join(tempRoot, 'services.json'),
+          JSON.stringify({ 'embedding-model': { enabled: true, port } }),
+        );
+        return {
+          ...identity,
+          EMBED_URL: `http://127.0.0.1:${port}`,
+          EMBED_G0_URL: '',
+        };
+      },
+    );
+  });
+}

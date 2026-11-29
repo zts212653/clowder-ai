@@ -105,7 +105,7 @@ describe('F332 shared matter memory through the authenticated callback', () => {
       url: `${receiptUrl}?catId=codex61-sol`,
       headers: { 'x-test-owner-session': 'owner-a' },
     });
-    assert.deepEqual(oldReceipt.json(), { status: 'changed' });
+    assert.deepEqual(oldReceipt.json(), { status: 'changed', title: 'Settings entry' });
     const currentCues = await app.inject({
       url: `/api/threads/${threadB.id}/invocations/call-b/memory-cues`,
       headers: { 'x-test-owner-session': 'owner-a' },

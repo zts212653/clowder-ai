@@ -119,6 +119,8 @@ export interface MemoryMatter {
   description: string;
   /** Absent on historical records; never infer it from an original message's speaker. */
   descriptionAuthor?: MessageFrom;
+  /** Present when descriptionAuthor wrote while acting as the watcher cat. */
+  descriptionAuthorRole?: 'watcher';
   revision: number;
   status: 'active' | 'retired';
   createdAt: number;
@@ -133,6 +135,8 @@ export interface MatterEntryView {
   sourceStatus: 'current' | 'changed' | 'thread_only';
   summary?: string;
   summaryAuthor?: MessageFrom;
+  /** Present when summaryAuthor wrote while acting as the watcher cat. */
+  summaryAuthorRole?: 'watcher';
   recordedAt?: number;
   /** The entry as received; separate from any original-message revision. */
   entryRevision?: string;
@@ -144,6 +148,8 @@ export interface MatterEntryView {
 export interface MatterPage {
   matter: MemoryMatter;
   entries: MatterEntryView[];
+  /** Total readable entries matching the current filter (`history` vs active-only) at this revision. */
+  totalEntries?: number;
   /** An active original changed; the stored interpretation has not been reverified. */
   summaryStatus?: 'sources_changed';
   nextCursor?: string;
@@ -169,6 +175,12 @@ export interface MatterMutationReceipt {
   outcome: 'applied' | 'forgotten';
   matter: { matterId: string; revision: number; status: 'active' | 'retired' };
   writeRef?: MatterWriteRef;
+  /**
+   * The active entries this create, append or correct wrote to, in source order; an identical active entry already on
+   * the page is reused rather than duplicated. A correction replaces the entry, so its old entryId becomes history:
+   * the next change to that entry uses the id given here. Absent on other operations and on older receipts.
+   */
+  entryIds?: string[];
 }
 
 /** Content-free address of the original durable write receipt, never a live page preview. */
@@ -186,8 +198,9 @@ export interface MatterWriteSnapshot {
   matter: Pick<MemoryMatter, 'matterId' | 'title' | 'revision'>;
   recordedAt: number;
   writer?: MessageFrom;
+  writerRole?: 'watcher';
   titleChange?: { before: string; after: string };
-  descriptionChange?: { before: string; after: string; author?: MessageFrom };
+  descriptionChange?: { before: string; after: string; author?: MessageFrom; authorRole?: 'watcher' };
   entries: MatterEntryView[];
   previousEntries?: MatterEntryView[];
   /** Current validity warning only; fixed write content is never replaced with today's page. */
@@ -212,6 +225,18 @@ export const matterReadDetailsSchema = z
   .strict();
 export type MatterReadDetails = z.infer<typeof matterReadDetailsSchema>;
 export type MatterReadSummary =
-  | { status: 'current'; matterId: string; title: string; messageCount: number; summaryCount?: number }
-  | { status: 'changed'; matterId: string }
+  | {
+      status: 'current';
+      matterId: string;
+      title: string;
+      messageCount: number;
+      summaryCount?: number;
+      pageUpdated?: boolean;
+    }
+  | { status: 'changed'; matterId: string; title?: string; matterStatus?: 'active' | 'retired' }
+  | { status: 'not_available' };
+
+export type MatterReadReceipt =
+  | { status: 'current'; page: MatterPage; latestRevision?: number }
+  | { status: 'changed'; title?: string; matterStatus?: 'active' | 'retired' }
   | { status: 'not_available' };

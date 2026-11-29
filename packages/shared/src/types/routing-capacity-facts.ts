@@ -10,7 +10,17 @@ import { sessionCacheWarmthSchema } from './session-cache.js';
 export const routingCapacityWindowV1Schema = z
   .object({
     poolId: routingIdentifierSchema,
-    poolKind: z.enum(['codex-main', 'codex-spark', 'codex-review', 'codex-overflow', 'claude-subscription', 'unknown']),
+    poolKind: z.enum([
+      'codex-main',
+      'codex-spark',
+      'codex-review',
+      'codex-overflow',
+      'claude-subscription',
+      'agy-gemini',
+      'agy-claude-gpt',
+      'kimi-subscription',
+      'unknown',
+    ]),
     /** Provider's original window key, including future model-specific constraints. */
     windowKey: z.string().optional(),
     observedModel: z.string().min(1).max(200).optional(),

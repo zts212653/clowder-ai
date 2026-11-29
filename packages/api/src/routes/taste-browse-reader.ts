@@ -1,8 +1,8 @@
 import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { TasteMemoryLifecycleStore } from '../domains/memory/taste/TasteMemoryLifecycleStore.js';
 import { TasteMemoryReader } from '../domains/memory/taste/TasteMemoryReader.js';
 import { tasteMemoryId } from '../domains/memory/taste/taste-memory-identity.js';
+import { admittedTasteSourcePath } from '../domains/memory/taste/taste-source-paths.js';
 import { resolveCanonicalTasteRoot, type TasteRepository } from '../domains/taste/services/TasteRepository.js';
 
 /** Pin publication and canonical root per operation, preserving private-file and lifecycle checks. */
@@ -27,7 +27,9 @@ async function browseReader(
       continue;
     }
     try {
-      paths.push(...(await readdir(join(root, directory))).sort().map((name) => `${directory}/${name}`));
+      const path = admittedTasteSourcePath(root, directory);
+      if (!path) continue;
+      paths.push(...(await readdir(path)).sort().map((name) => `${directory}/${name}`));
     } catch (error) {
       if (directory !== 'private/taste' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }

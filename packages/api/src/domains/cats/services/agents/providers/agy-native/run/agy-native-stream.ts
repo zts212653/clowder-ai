@@ -35,9 +35,14 @@ export type AgyNativeStreamObservation =
   | { readonly kind: 'complete'; readonly observed: AgyNativeObservedTurn };
 
 const MAX_AGY_NATIVE_STREAM_CHARS = 8 * 1024 * 1024;
-function verifiedNativeTerminal(lines: readonly string[], sessionId: string, resultCount: number): AgyStreamJsonTurn {
+function verifiedNativeTerminal(
+  lines: readonly string[],
+  sessionId: string,
+  resultCount: number,
+  isVerifiedSupplement?: (stepIndex: number) => boolean,
+): AgyStreamJsonTurn {
   if (resultCount > 1) throw new Error('AGY native one-turn process emitted multiple terminal results');
-  const turn = summarizeAgyStreamJsonTurn(lines);
+  const turn = summarizeAgyStreamJsonTurn(lines, isVerifiedSupplement);
   if (turn.conversationId && turn.conversationId !== sessionId) {
     throw new Error('AGY native terminal conversation ID disagrees with init');
   }
@@ -50,6 +55,7 @@ export async function* observeAgyNativeTurn(
   expected: ExpectedNativeInit,
   signal?: AbortSignal,
   multiTurn = false,
+  isVerifiedSupplement?: (stepIndex: number) => boolean,
 ): AsyncGenerator<AgyNativeStreamObservation> {
   const lines: string[] = [];
   let sessionId: string | null = null;
@@ -103,7 +109,7 @@ export async function* observeAgyNativeTurn(
         kind: 'turn_complete',
         observed: {
           sessionId,
-          turn: verifiedNativeTerminal(lines, sessionId, resultCount),
+          turn: verifiedNativeTerminal(lines, sessionId, resultCount, isVerifiedSupplement),
           transportError,
           ...(unrecognizedAdvertisedTools.length ? { unrecognizedAdvertisedTools } : {}),
           ...(cliDiagnostics ? { cliDiagnostics } : {}),
@@ -131,7 +137,7 @@ export async function* observeAgyNativeTurn(
       yield { kind: 'step', event };
     }
     if (record.event === 'result' && sessionId) {
-      const turn = verifiedNativeTerminal(lines, sessionId, resultCount);
+      const turn = verifiedNativeTerminal(lines, sessionId, resultCount, isVerifiedSupplement);
       // An internal consumer can stop on this result, before process teardown.
       // Preserve stdout policy diagnostics without inventing exit/auth evidence.
       const resultDiagnostics = agyNativePolicyDiagnostics(turn, cliDiagnostics, debugRef());
@@ -149,7 +155,7 @@ export async function* observeAgyNativeTurn(
     }
   }
   if (!sessionId) throw missingAgyNativeInitError(lines, transportError, cliDiagnostics, debugRef());
-  const turn = verifiedNativeTerminal(lines, sessionId, resultCount);
+  const turn = verifiedNativeTerminal(lines, sessionId, resultCount, isVerifiedSupplement);
   cliDiagnostics = agyNativePolicyDiagnostics(turn, cliDiagnostics, debugRef());
   yield {
     kind: 'complete',

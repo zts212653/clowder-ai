@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { MessageOutputLayoutV1 } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
+import { readResponseDraftOutput } from '../src/domains/cats/services/agents/invocation/response-draft-output.js';
 import { projectAuthoredTextParts } from '../src/domains/cats/services/agents/message-output-authored-text.js';
 import { prepareResponseText } from '../src/domains/cats/services/agents/routing/response-text.js';
 import { type DraftRecord, DraftStore } from '../src/domains/cats/services/stores/ports/DraftStore.js';
@@ -150,7 +151,12 @@ test('a malformed, foreign or stale Redis source map cannot turn summary syntax 
       { projectAuthoredText: (transform) => projectAuthoredTextParts(parts, transform) },
       false,
     );
-    assert.equal(prepared.content, body, `${label}: keep the complete literal body`);
+    assert.equal(prepared.content, '', `${label}: unproven text stays out of the authored body`);
+    assert.equal(
+      readResponseDraftOutput(restored, outputLayout.owner).providerSummary?.content,
+      body,
+      `${label}: retain the complete literal summary`,
+    );
     assert.deepEqual(prepared.blocks, [], `${label}: a lost source proof does not create a card`);
   }
 });

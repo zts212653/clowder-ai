@@ -117,8 +117,8 @@ for (const backend of ['memory', 'redis'] as const)
           (await store.getByThread('home', 256, 'owner', { includeQueuedUserMessages: true })).some(
             (row) => row.id === queued.id,
           ),
-          backend === 'memory',
-          'Redis uses the backdated raw timeline',
+          false,
+          'both stores read the backdated raw timeline, so the 256-row window leaves it out',
         );
         assert.deepEqual(
           (await store.getByThread('home', 1, 'owner', options)).map((row) => row.id),

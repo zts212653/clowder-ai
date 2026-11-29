@@ -11,6 +11,25 @@ export const ENV_DEFINITIONS_8: readonly EnvDefinition[] = [
     runtimeEditable: false,
   },
   {
+    name: 'CAT_CAFE_PROJECT_ALLOWED_ROOTS',
+    defaultValue: '(未设置)',
+    description:
+      '按 path.delimiter 分隔的允许项目根目录白名单；ACP 解析项目 .mcp.json 向上查找 Git worktree 根时不得越过此边界。',
+    category: 'cli',
+    sensitive: false,
+    hubVisible: false,
+    runtimeEditable: false,
+  },
+  {
+    name: 'CAT_CAFE_WATCHER_BACKFILL_MANIFEST_PATH',
+    defaultValue: '{dirname(transcriptDataDir)}/watcher-matter-role-backfill-manifest.json',
+    description: '覆盖启动时 watcher matter 作者角色回填的 manifest JSON 路径。',
+    category: 'evidence',
+    sensitive: false,
+    hubVisible: false,
+    runtimeEditable: false,
+  },
+  {
     name: 'CAT_CAFE_CPU_CAPTURE_ONCE',
     defaultValue: '0',
     description:

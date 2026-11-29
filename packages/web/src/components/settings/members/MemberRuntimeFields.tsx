@@ -173,6 +173,8 @@ export function MemberRuntimeFields({
     catalog?.models.find((item) => item.value === model) ??
     catalog?.models.find((item) => item.value === capabilityModel || item.resolvedModel === capabilityModel);
   const usesSelectedEffort = catalog?.selectedEffort !== undefined && catalog.selectedModel === model;
+  const activeEffortSource = usesSelectedEffort ? catalog?.selectedEffortSource : catalog?.defaultEffortSource;
+  const inferredAgyEffort = agy && usesSelectedEffort && activeEffortSource === undefined;
   const defaultEffort = usesSelectedEffort
     ? catalog.selectedEffort
     : !form.defaultModel || form.defaultModel === defaultModel
@@ -324,10 +326,15 @@ export function MemberRuntimeFields({
           inheritLabel={follow}
           inheritDetail={
             defaultEffort !== undefined
-              ? t(
-                  `配置：${defaultEffortLabel || '客户端默认'}`,
-                  `Configured: ${defaultEffortLabel || 'Client default'}`,
-                )
+              ? inferredAgyEffort
+                ? t(
+                    `模型推算：${defaultEffortLabel || '客户端默认'}`,
+                    `Inferred: ${defaultEffortLabel || 'Client default'}`,
+                  )
+                : t(
+                    `配置：${defaultEffortLabel || '客户端默认'}`,
+                    `Configured: ${defaultEffortLabel || 'Client default'}`,
+                  )
               : undefined
           }
           english={t('zh', 'en') === 'en'}
@@ -353,10 +360,11 @@ export function MemberRuntimeFields({
             effortSource={
               form.cliEffort
                 ? t('成员设置', 'Member preference')
-                : (usesSelectedEffort ? catalog?.selectedEffortSource : catalog?.defaultEffortSource) ===
-                    'client_report'
+                : activeEffortSource === 'client_report'
                   ? t('客户端回报', 'Client report')
-                  : t('本地配置', 'Local configuration')
+                  : inferredAgyEffort
+                    ? t('模型默认推算', 'Inferred from model')
+                    : t('本地配置', 'Local configuration')
             }
             unavailable={catalog?.status === 'unavailable'}
             notImplemented={catalogNotImplemented}

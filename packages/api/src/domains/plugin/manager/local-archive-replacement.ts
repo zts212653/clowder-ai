@@ -26,7 +26,7 @@ function stale(): never {
   );
 }
 
-/** Bind explicit legacy or same-package catalog replacement to the exact installation and archive. */
+/** Confirm legacy archives and matching catalog packages against the exact installation and archive. */
 export function confirmArchiveReplacement(
   sourceKind: string,
   snapshot: PluginInventorySnapshot,
@@ -38,7 +38,9 @@ export function confirmArchiveReplacement(
     (instance) => instance.pluginId === candidate.packagePluginId && instance.lifecycleState === 'installed',
   );
   const previous = snapshot.packages.find((record) => record.packageDigest === current?.packageDigest);
-  const legacy = previous?.provenance === undefined;
+  const legacy =
+    previous?.provenance === undefined ||
+    (previous.provenance.kind === 'local-archive' && previous.provenance.packageName === undefined);
   const sameCatalogPackage =
     previous?.provenance?.kind === 'catalog' &&
     candidate.provenance?.kind === 'local-archive' &&

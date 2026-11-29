@@ -1,4 +1,10 @@
-import { type CatId, type CloudBridgeOutboundReceiptV1, isCloudBridgeFailureDiagnosticV1 } from '@cat-cafe/shared';
+import {
+  type CatId,
+  type CloudBridgeOutboundReceiptV1,
+  cloudBridgePreSubmitReason,
+  isCloudBridgeFailureBeforeSubmit,
+  isCloudBridgeFailureDiagnosticV1,
+} from '@cat-cafe/shared';
 import type { BridgeDispatchOutcome, BridgeFallbackReason } from './types.js';
 
 const messageByReason: Record<BridgeFallbackReason, (catId: string) => string> = {
@@ -29,16 +35,7 @@ export interface CloudBridgeAuditContext {
 function preSubmitFailureCode(outcome: BridgeDispatchOutcome): string | undefined {
   if (outcome.kind !== 'error' || outcome.reason !== 'host-append-failed') return undefined;
   const failure = outcome.failureDiagnostic;
-  if (!isCloudBridgeFailureDiagnosticV1(failure) || failure.fingerprint.phase !== 'failed_before_submit') {
-    return undefined;
-  }
-  return [
-    'SEND_BUTTON_NOT_FOUND',
-    'SEND_BUTTON_DISABLED',
-    'SEND_BUTTON_INVALID',
-    'SEND_BUTTON_AMBIGUOUS',
-    'CHATGPT_GENERATING',
-  ].includes(failure.errorCode)
+  return isCloudBridgeFailureDiagnosticV1(failure) && isCloudBridgeFailureBeforeSubmit(failure)
     ? failure.errorCode
     : undefined;
 }
@@ -118,10 +115,7 @@ export function buildCloudBridgeStatusContent(args: {
     ) as Record<string, unknown>;
     const noSubmit = preSubmitFailureCode(args.outcome);
     if (noSubmit) {
-      fallback.message =
-        noSubmit === 'CHATGPT_GENERATING'
-          ? `未发送给 @${args.catId}：ChatGPT 正在回复。请等当前回复结束后，重新 @${args.catId} 发一条新消息。`
-          : `未发送给 @${args.catId}：ChatGPT 的发送控件暂不可用，尚未点击发送。请检查绑定会话的页面与扩展状态后，重新 @${args.catId} 发一条新消息。`;
+      fallback.message = `未发送给 @${args.catId}：${cloudBridgePreSubmitReason(noSubmit)}`;
     }
     return JSON.stringify({ ...fallback, ...(outboundReceipt ? { outboundReceipt } : {}) });
   }

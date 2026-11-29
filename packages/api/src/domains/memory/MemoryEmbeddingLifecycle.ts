@@ -14,6 +14,7 @@ import {
   VectorBackendUnavailableError,
 } from './embedding-lifecycle-backend.js';
 import { IndexBuilder } from './IndexBuilder.js';
+import { withIndexProducer } from './index-yield-workload.js';
 import type { EmbedConfig, IEmbeddingService } from './interfaces.js';
 import type { VectorBackend } from './open-vector-generation.js';
 import { PassageVectorStore } from './PassageVectorStore.js';
@@ -22,7 +23,8 @@ import { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 import { type ShadowGenerationResult, startShadowGenerationWork } from './shadow-generation-work.js';
 import { VectorStore } from './VectorStore.js';
 import { generationInvalidationState } from './vector-generation-invalidation.js';
-import { hasVectorGeneration } from './vector-generation-readiness.js';
+import { hasCohortVectorGeneration } from './vector-generation-readiness.js';
+import type { VectorGenerationId } from './vector-generation-tables.js';
 
 export type EmbeddingRuntimeMode = EmbedConfig['embedMode'];
 export type ActiveEmbeddingRuntimeMode = Exclude<EmbeddingRuntimeMode, 'off'>;
@@ -212,9 +214,9 @@ export class MemoryEmbeddingLifecycle {
       return Promise.reject(new Error('Cannot shadow-build the active generation'));
     const config = generationEmbedConfig(this.config, deployment, target);
     config.embedUrl = requireLoopbackEmbeddingEndpoint(options.embedUrl);
-    const stores = this.enabledStores();
+    const stores = this.enabledStores(target);
     const cohortIsCurrent = () => {
-      const current = this.enabledStores();
+      const current = this.enabledStores(target);
       return current.length === stores.length && current.every((store) => stores.includes(store));
     };
     const scope = startShadowGenerationWork(stores, this.createEmbeddingService(config), options, cohortIsCurrent);
@@ -268,14 +270,15 @@ export class MemoryEmbeddingLifecycle {
         this.scheduleRecovery(generation);
         return { docsEmbedded: 0, durationMs: 0 };
       }
-      return await this.indexBuilder.embedMissingDocumentVectors();
+      return await withIndexProducer('documents', () => this.indexBuilder.embedMissingDocumentVectors());
     } catch (error) {
       this.scheduleRecovery(generation);
       throw error;
     } finally {
       // A document timeout cannot suppress this independent accelerator. The
       // builder already coalesces passage work; retired generations start none.
-      if (this.generation === generation) this.indexBuilder.startPassageEmbeddingWarmup();
+      if (this.generation === generation)
+        withIndexProducer('passages', () => this.indexBuilder.startPassageEmbeddingWarmup());
     }
   }
 
@@ -294,9 +297,11 @@ export class MemoryEmbeddingLifecycle {
     this.recoveryTimer.unref();
   }
 
-  private enabledStores(): SqliteEvidenceStore[] {
+  private enabledStores(generationId: VectorGenerationId): SqliteEvidenceStore[] {
     return [...new Set([this.store, ...this.getDependentStores()])].filter(
-      (store) => store === this.store || (typeof store.getDb === 'function' && hasVectorGeneration(store.getDb())),
+      (store) =>
+        store === this.store ||
+        (typeof store.getDb === 'function' && hasCohortVectorGeneration(store.getDb(), generationId)),
     );
   }
 
@@ -354,7 +359,7 @@ export class MemoryEmbeddingLifecycle {
         (config.representationFingerprint && model.representationFingerprint !== config.representationFingerprint)
       )
         return fail('generation_not_ready');
-      const stores = this.enabledStores();
+      const stores = this.enabledStores(id);
       const coverageRequired = requiresCohortCoverage(stores, model);
       checkingCohort = true;
       const lifetime = { signal };
@@ -374,7 +379,7 @@ export class MemoryEmbeddingLifecycle {
         this.status = 'degraded';
         if (id === 'g0' && rebuildLegacy) await resetLegacyCohort(stores, model, () => this.isCurrent(generation));
         const currentCohort = () => {
-          const current = this.enabledStores();
+          const current = this.enabledStores(id);
           return (
             this.isCurrent(generation) &&
             current.length === stores.length &&
@@ -412,7 +417,7 @@ export class MemoryEmbeddingLifecycle {
         model,
         this.initializeVectorBackend,
         () => this.isCurrent(generation),
-        () => this.enabledStores(),
+        () => this.enabledStores(id),
         coverageRequired,
         lifetime,
       );

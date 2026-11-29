@@ -18,7 +18,7 @@ function hold(id: string, enabled: boolean, status: string) {
   };
 }
 
-test('the 4-second execution poll decodes only armed holds and rides the schedule-list index', (t) => {
+test('the 4-second execution poll decodes only armed holds and rides the dedicated hold-wait partial index', (t) => {
   const db = new Database(':memory:');
   t.after(() => db.close());
   applyMigrations(db);
@@ -42,7 +42,7 @@ test('the 4-second execution poll decodes only armed holds and rides the schedul
     .prepare(`EXPLAIN QUERY PLAN SELECT * FROM dynamic_task_defs WHERE ${HOLD_WAIT_CANDIDATE_FILTER}`)
     .all() as { detail: string }[];
   assert(
-    plan.some((row) => row.detail.includes('idx_dynamic_schedule_list')),
+    plan.some((row) => row.detail.includes('idx_dynamic_hold_wait_candidates')),
     JSON.stringify(plan),
   );
 });

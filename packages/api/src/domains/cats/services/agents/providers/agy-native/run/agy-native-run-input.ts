@@ -5,12 +5,14 @@ import { createModuleLogger } from '../../../../../../../infrastructure/logger.j
 import type { AgentClientActiveRunHandle, AgentClientDispatchInput, AgentServiceOptions } from '../../../../types.js';
 import type { AgyStreamJsonEvent } from '../../agy-stream-json-parser.js';
 import { encodeAgyStreamJsonUserMessage } from '../../agy-stream-json-parser.js';
+import { AgyNativeSteerMailbox } from './agy-native-steer-mailbox.js';
 
 const log = createModuleLogger('agy-native-input');
 
 interface Supplement {
   readonly input: AgentClientDispatchInput;
   readonly signature: string;
+  readonly text: string;
   read: boolean;
   completed: boolean;
 }
@@ -31,7 +33,15 @@ export class AgyNativeRunInput {
   private inputIndex: number | undefined;
   private readIndex: number | undefined;
   private firstTurn = true;
-  private resultSeen = false;
+  /** Mid-turn delivery: offered in the mailbox -> claimed by the hook -> read as an injected user_input. */
+  private readonly mailbox: AgyNativeSteerMailbox | undefined;
+  private offered: Supplement[] = [];
+  private readonly claimed: Supplement[][] = [];
+  private readonly reclaimed: Supplement[] = [];
+  private readonly declined: Supplement[] = [];
+  private injected: Supplement[] = [];
+  private readonly injectedSteps = new Map<number, readonly Supplement[]>();
+  private turnState: 'open' | 'verifying_result' | 'between_turns' = 'open';
   private initialRead = false;
   private resolveInitialRead!: (at: number) => void;
   readonly initialInputRead = new Promise<number>((resolveInit) => {
@@ -44,7 +54,9 @@ export class AgyNativeRunInput {
     private readonly workspaceRoot?: string,
     private readonly onSupplementalInput?: (text: string) => void,
     private readonly grantedUploadRoot?: string,
+    steerMailboxDir?: string,
   ) {
+    this.mailbox = steerMailboxDir ? new AgyNativeSteerMailbox(steerMailboxDir) : undefined;
     options.signal?.addEventListener('abort', this.abort, { once: true });
   }
 
@@ -123,7 +135,14 @@ export class AgyNativeRunInput {
     this.accepting = true;
     this.release = registration.register({
       invocationId: registration.invocationId,
-      capabilities: { append: true, steer: false, inputReadReceipt: true, inputCompletionReceipt: true },
+      capabilities: {
+        append: true,
+        steer: false,
+        inputReadReceipt: true,
+        inputCompletionReceipt: true,
+        // The hook mailbox hands an offer to the open turn at its next model call.
+        ...(this.mailbox ? { currentTurnInput: true } : {}),
+      },
       initialInputRead: this.initialInputRead,
       handle,
       dispatch: async (input, control) => {
@@ -133,7 +152,12 @@ export class AgyNativeRunInput {
           return { accepted: false, reason: 'active_run_closed', acceptance: 'not_accepted' };
         if (control.force) return { accepted: false, reason: 'provider_rejected', acceptance: 'not_accepted' };
         const attachments = await this.resolveSupplementalAttachments(input.imagePaths);
-        if (!this.accepting || this.options.signal?.aborted || !this.writer)
+        if (
+          !this.accepting ||
+          this.options.signal?.aborted ||
+          !this.writer ||
+          (this.mailbox && this.turnState === 'verifying_result')
+        )
           return { accepted: false, reason: 'active_run_closed', acceptance: 'not_accepted' };
         if (!attachments.ok) return { accepted: false, reason: attachments.reason, acceptance: 'not_accepted' };
         if (!input.text.trim() && attachments.paths.length === 0)
@@ -144,16 +168,19 @@ export class AgyNativeRunInput {
           return previous.signature === signature
             ? { accepted: true, handle }
             : { accepted: false, reason: 'invalid_input', acceptance: 'not_accepted' };
-        const supplement: Supplement = { input, signature, read: false, completed: false };
-        this.pending.push(supplement);
-        if (input.deliveryId) this.deliveries.set(input.deliveryId, supplement);
-        const formattedText = attachments.paths.length
+        const text = attachments.paths.length
           ? `${input.text ? `${input.text}\n\n` : ''}[User attachments — read their contents before answering]\n${attachments.paths
               .map((path) => `image file for read_file (view_file on older CLI): ${JSON.stringify(path)}`)
               .join('\n')}`
           : input.text;
+        // Outside an open turn this input would wait in stdin behind a turn that can read it in full.
+        if (input.currentTurnOnly && !(this.mailbox && this.turnState === 'open'))
+          return { accepted: false, reason: 'active_run_closed', acceptance: 'not_accepted' };
+        const supplement: Supplement = { input, signature, text, read: false, completed: false };
+        if (input.deliveryId) this.deliveries.set(input.deliveryId, supplement);
         try {
-          this.writer(`${encodeAgyStreamJsonUserMessage(formattedText)}\n`);
+          if (this.mailbox && this.turnState === 'open') this.offer(supplement);
+          else this.writeToStdin(supplement);
           return { accepted: true, handle };
         } catch {
           // A failed write cannot establish whether the child received bytes.
@@ -164,10 +191,63 @@ export class AgyNativeRunInput {
     });
   }
 
+  private writeToStdin(supplement: Supplement): void {
+    this.pending.push(supplement);
+    this.writer?.(`${encodeAgyStreamJsonUserMessage(supplement.text)}\n`);
+  }
+
+  /** Take back only offers the hook has not acquired, retaining each separate claim. */
+  private reclaimOffer(): Supplement[] {
+    if (!this.mailbox || !this.offered.length) return [];
+    const offer = this.offered;
+    const reclaimed = this.mailbox.reclaim();
+    this.offered = [];
+    if (reclaimed) return offer;
+    this.claimed.push(offer);
+    return [];
+  }
+
+  private offer(supplement: Supplement): void {
+    this.offered = [...this.reclaimOffer(), supplement];
+    this.mailbox?.publish(this.offered.map((offered) => offered.text).join('\n\n'));
+  }
+
+  private injectedInput(event: Extract<AgyStreamJsonEvent, { kind: 'step' }>): void {
+    let batch = this.injectedSteps.get(event.stepIndex);
+    if (!batch) {
+      if (!this.mailbox) throw new Error('AGY native emitted multiple user inputs before a terminal result');
+      batch = this.claimed.shift();
+      if (!batch && this.offered.length && !this.mailbox.offerPending()) {
+        batch = this.offered;
+        this.offered = [];
+      }
+      if (!batch) throw new Error('AGY native read an injected input not offered by this run');
+      this.injectedSteps.set(event.stepIndex, batch);
+      this.injected.push(...batch);
+      this.onSupplementalInput?.(batch.map((supplement) => supplement.input.text).join('\n\n'));
+    }
+    if (event.state !== 'DONE') return;
+    for (const supplement of batch) this.markRead(supplement);
+  }
+
+  private markRead(supplement: Supplement): void {
+    if (supplement.read) return;
+    supplement.read = true;
+    // This observer is best effort. Exact-ref/CAS fences keep a late write
+    // from restoring a compensated binding; delivery and Stop never await it.
+    try {
+      void supplement.input
+        .onInputRead?.()
+        .catch((error: unknown) => log.warn({ error }, 'Native read receipt failed'));
+    } catch (error) {
+      log.warn({ error }, 'Native read receipt failed');
+    }
+  }
+
   async step(event: Extract<AgyStreamJsonEvent, { kind: 'step' }>): Promise<void> {
     if (event.stepType !== 'user_input') return;
-    if (this.inputIndex !== undefined && event.stepIndex !== this.inputIndex)
-      throw new Error('AGY native emitted multiple user inputs before a terminal result');
+    if (this.inputIndex !== undefined && event.stepIndex !== this.inputIndex) return this.injectedInput(event);
+    if (this.inputIndex === undefined) this.turnState = 'open';
     this.inputIndex = event.stepIndex;
     if (!this.firstTurn && !this.current) {
       this.current = this.pending[0];
@@ -183,44 +263,73 @@ export class AgyNativeRunInput {
     }
     this.current ??= this.pending[0];
     if (!this.current) throw new Error('AGY native read an input not accepted by this run');
-    if (!this.current.read) {
-      this.current.read = true;
-      // This observer is best effort. Exact-ref/CAS fences keep a late write
-      // from restoring a compensated binding; delivery and Stop never await it.
-      try {
-        void this.current.input
-          .onInputRead?.()
-          .catch((error: unknown) => log.warn({ error }, 'Native read receipt failed'));
-      } catch (error) {
-        log.warn({ error }, 'Native read receipt failed');
-      }
-    }
+    this.markRead(this.current);
   }
 
-  /** Called synchronously on the raw result, before archive writes or other awaits. */
+  /** Fence the hook at raw result ingress. Only observeResult may send the reclaimed input. */
   resultBoundary(): void {
+    this.turnState = 'verifying_result';
+    // An unclaimed offer bound to this turn was never handed over; it does not become a later turn.
+    for (const supplement of this.reclaimOffer())
+      (supplement.input.currentTurnOnly ? this.declined : this.reclaimed).push(supplement);
     const waiting = this.pending.length - (this.current ? 1 : 0);
-    if (waiting === 0) this.stop();
+    if (waiting === 0 && this.reclaimed.length === 0) this.stop();
   }
 
   observeResult(successful: boolean): void {
-    this.resultSeen = true;
-    if (!successful) this.stop();
+    this.turnState = 'between_turns';
+    if (!successful || this.options.signal?.aborted) this.stop();
+    while (this.accepting) {
+      const supplement = this.reclaimed.shift();
+      if (!supplement) break;
+      try {
+        this.writeToStdin(supplement);
+      } catch {
+        this.stop();
+      }
+    }
   }
 
   /** Only a verified successor input or the final host verdict closes this turn. */
   async completeTurn(successful: boolean): Promise<void> {
     this.firstTurn = false;
-    this.resultSeen = false;
     this.inputIndex = undefined;
+    this.injectedSteps.clear();
+    const completed = [...this.injected.splice(0), ...this.claimed.splice(0).flat()];
     if (this.current) {
-      const current = this.current;
-      current.completed = true;
+      completed.push(this.current);
       this.pending.shift();
       this.current = undefined;
-      await current.input.onInputCompleted?.(successful && current.read);
     }
     if (!successful) this.stop();
+    await this.settle(completed, successful, this.declined.splice(0));
+  }
+
+  private async settle(
+    supplements: readonly Supplement[],
+    successful: boolean,
+    unaccepted: readonly Supplement[] = [],
+  ): Promise<void> {
+    let failure: unknown;
+    for (const [group, status] of [
+      [supplements, successful],
+      [unaccepted, 'not_accepted'],
+    ] as const) {
+      for (const supplement of group) {
+        if (supplement.completed) continue;
+        supplement.completed = true;
+        try {
+          await supplement.input.onInputCompleted?.(status === true ? supplement.read : status);
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+    }
+    if (failure) throw failure;
+  }
+
+  isVerifiedSupplement(stepIndex: number): boolean {
+    return this.injectedSteps.get(stepIndex)?.every((supplement) => supplement.read) === true;
   }
 
   get hasUnconfirmedInput(): boolean {
@@ -228,7 +337,7 @@ export class AgyNativeRunInput {
   }
 
   get hasUnfinishedInput(): boolean {
-    return this.pending.length > (this.current && this.resultSeen ? 1 : 0);
+    return this.pending.length > (this.current && this.turnState === 'between_turns' ? 1 : 0);
   }
 
   stop(): void {
@@ -241,18 +350,27 @@ export class AgyNativeRunInput {
 
   async dispose(): Promise<void> {
     this.stop();
+    const unaccepted = [...this.reclaimed.splice(0), ...this.declined.splice(0)];
     let failure: unknown;
-    for (const supplement of this.pending) {
-      try {
-        if (!supplement.completed) {
-          supplement.completed = true;
-          await supplement.input.onInputCompleted?.(false);
-        }
-      } catch (error) {
-        failure ??= error;
-      }
+    try {
+      unaccepted.push(...this.reclaimOffer());
+    } catch (error) {
+      failure = error;
     }
-    this.pending.length = 0;
+    try {
+      await this.settle(
+        [
+          ...this.pending.splice(0),
+          ...this.offered.splice(0),
+          ...this.claimed.splice(0).flat(),
+          ...this.injected.splice(0),
+        ],
+        false,
+        unaccepted,
+      );
+    } catch (error) {
+      failure ??= error;
+    }
     if (failure) throw failure;
   }
 }

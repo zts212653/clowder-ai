@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { assertNamedAlphaDatabase, assertNamedAlphaWritablePath } from '../../utils/named-alpha-path-policy.js';
 import { resolveCollectionStorePath } from '../memory/external-collections.js';
 import type { IEvidenceStore } from '../memory/interfaces.js';
 import type { LibraryCatalog } from '../memory/LibraryCatalog.js';
@@ -50,9 +51,12 @@ export async function createAutoDreamServices(options: CreateAutoDreamServicesOp
   }
 
   const root = join(options.dataDir, 'auto-dream');
+  assertNamedAlphaWritablePath(root);
   mkdirSync(root, { recursive: true });
   const productDbPath = options.productDbPath ?? join(root, 'auto-dream.sqlite');
   const evidenceDbPath = options.evidenceDbPath ?? resolveCollectionStorePath(options.dataDir, DIARY_COLLECTION_ID);
+  assertNamedAlphaDatabase(productDbPath);
+  assertNamedAlphaDatabase(evidenceDbPath);
   if (productDbPath !== ':memory:') mkdirSync(dirname(productDbPath), { recursive: true });
   if (evidenceDbPath !== ':memory:') mkdirSync(dirname(evidenceDbPath), { recursive: true });
 

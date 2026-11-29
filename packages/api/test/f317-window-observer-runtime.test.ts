@@ -78,7 +78,10 @@ test('a stalled steady-state poll reports its deadline, pending request and firs
   assert.ok(observation);
   assert.equal(observation.phase, 'poll');
   assert.equal(observation.pending, true);
-  assert.equal(observation.deadlineAtMs - observation.startedAtMs, 5_000);
+  // The poll sets its 5s deadline from its own clock read, a few synchronous statements after the attempt's
+  // start, so the two real-clock stamps can straddle a millisecond (or a GC pause).
+  const pollBudgetMs = observation.deadlineAtMs - observation.startedAtMs;
+  assert.ok(pollBudgetMs >= 5_000 && pollBudgetMs < 5_100, `poll budget ${pollBudgetMs}ms`);
   assert.ok(observation.elapsedMs >= 4_500);
   assert.ok(observation.lastPollAnswerAgeMs !== null && observation.lastPollAnswerAgeMs >= 5_000);
   assert.equal(await shown, 'failed', 'show must not reuse a fresh reply while the earlier poll is hung');

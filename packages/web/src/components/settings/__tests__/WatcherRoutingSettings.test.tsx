@@ -76,10 +76,11 @@ async function choose(label: string, value: string) {
   });
 }
 
-it('has one off switch and two global choices, without the old bounded or comparison entry', async () => {
+it('has a household off switch and separate study switch plus two global choices', async () => {
   await render();
-  expect(container.querySelectorAll('[role="switch"]')).toHaveLength(1);
-  expect(container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+  expect(container.querySelectorAll('[role="switch"]')).toHaveLength(2);
+  expect(container.querySelector('[aria-label="守望猫总开关"]')?.getAttribute('aria-checked')).toBe('false');
+  expect(container.querySelector('[aria-label="收网实验"]')?.getAttribute('aria-checked')).toBe('false');
   expect(container.querySelector('[aria-label="主守望猫"]')).not.toBeNull();
   expect(container.querySelector('[aria-label="同家时由谁看"]')).not.toBeNull();
   expect(container.textContent).not.toContain('多只守望');

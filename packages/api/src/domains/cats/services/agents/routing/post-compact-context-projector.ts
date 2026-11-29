@@ -27,6 +27,15 @@ export type PostCompactContextProjector = (input: {
  */
 export function createPostCompactContextProjector(deps: RouteStrategyDeps): PostCompactContextProjector {
   return async ({ record, decision }) => {
+    // Routing hands the title in; this recovery path reads it so a command
+    // thread keeps its M071 reminder after compaction. A failed read only
+    // drops that line, never the recovery packet.
+    const threadStore = deps.invocationDeps.threadStore;
+    const thread = threadStore
+      ? await Promise.resolve()
+          .then(() => threadStore.get(record.threadId))
+          .catch(() => null)
+      : null;
     const result = await assembleIncrementalContext(
       deps,
       record.userId,
@@ -35,6 +44,7 @@ export function createPostCompactContextProjector(deps: RouteStrategyDeps): Post
       undefined,
       'play',
       {
+        ...(thread?.title ? { threadTitle: thread.title } : {}),
         contextProjection: {
           coordinate: {
             providerCarrier: { provider: 'claude', carrier: 'print_sdk' },

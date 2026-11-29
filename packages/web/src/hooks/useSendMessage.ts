@@ -38,10 +38,15 @@ export interface SendMessageAdmissionOptions {
   idempotencyKey?: string;
   /** Set by the ChatInput admission adapter; domain/interactive sends preserve the mounted draft. */
   consumeComposerDraft?: boolean;
+  /** A composer with its own mounted state can supply its observed revision directly. */
+  composerDraft?: { revision: number | 'current'; consumed: (receipt: ComposerDraftConsumption) => void };
   messageDisposition?: MessageWorkDisposition;
   /** Ordinary conversation composer only; other admission owners retain their existing recovery. */
   localAttempt?: boolean;
   onPrepared?: (localDurableAttempt: boolean) => void | boolean;
+  composerDraftRevision?: number | 'current';
+  composerDraftConsumed?: (revision: number) => void;
+  signal?: AbortSignal;
 }
 
 interface MessageAdmissionResponse {
@@ -58,12 +63,16 @@ const storedReceiptSchema = z.object({
   contentBlocks: z.array(z.union([TextContentSchema, ImageContentSchema, FileContentSchema])).optional(),
 });
 
+export type RoutingConfirmation = (
+  request: ReturnType<typeof routingConfirmationRequiredSchema.parse>,
+) => Promise<boolean>;
+
 /**
  * Submit one durable Queue input. History and active-invocation UI are projected
  * exclusively from lifecycle events after server admission; this hook never creates
  * an optimistic History bubble or a client-owned invocation.
  */
-export function useSendMessage(activeThreadId?: string) {
+export function useSendMessage(activeThreadId?: string, confirmRouting?: RoutingConfirmation) {
   const confirm = useOptionalConfirm();
   const addMessageToThread = useChatStore((state) => state.addMessageToThread);
   const { processCommand } = useChatCommands();
@@ -128,12 +137,16 @@ export function useSendMessage(activeThreadId?: string) {
       }
       const composerDraftRevision =
         existing?.composerDraftRevision ??
+        admissionOptions?.composerDraft?.revision ??
+        admissionOptions?.composerDraftRevision ??
         (admissionOptions?.consumeComposerDraft ? observeComposerDraft(threadId)?.revision : undefined);
       const heldComposerText =
         existing?.composerDraftText ??
         (admissionOptions?.onPrepared ? (observeComposerDraft(threadId)?.text ?? content) : undefined);
       const messageDisposition = existing?.messageDisposition ?? admissionOptions?.messageDisposition;
       const hasImages = Boolean(images?.length);
+      const { signal } = admissionOptions ?? {};
+      if (signal?.aborted) return false;
       setUploadError(null);
       setUploadStatus(hasImages ? 'uploading' : 'idle');
 
@@ -159,7 +172,7 @@ export function useSendMessage(activeThreadId?: string) {
             explicitTargetCats,
             whisper,
             messageDisposition,
-            composerDraftRevision,
+            composerDraftRevision: typeof composerDraftRevision === 'number' ? composerDraftRevision : undefined,
             previewUrls: existing?.previewUrls ?? (images ?? []).map((file) => URL.createObjectURL(file)),
             error: undefined,
           }
@@ -222,10 +235,11 @@ export function useSendMessage(activeThreadId?: string) {
               formData.append('contextAttachments', JSON.stringify(contextAttachments));
             }
             for (const image of images ?? []) formData.append('images', image);
-            return apiFetch('/api/messages', { method: 'POST', body: formData });
+            return apiFetch('/api/messages', { method: 'POST', body: formData, ...(signal ? { signal } : {}) });
           } else {
             return apiFetch('/api/messages', {
               method: 'POST',
+              ...(signal ? { signal } : {}),
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 content,
@@ -253,18 +267,20 @@ export function useSendMessage(activeThreadId?: string) {
           const redirect = routingConfirmationRequiredSchema.safeParse(payload);
           if (redirect.success) {
             rejected = true;
-            if (!confirm) {
+            if (!confirmRouting && !confirm) {
               retryable = false;
               throw new Error('需要在聊天页面确认实际接收者后才能改发。');
             }
             const unavailable = redirect.data.unavailable.map((member) => member.displayName).join('、');
             const targets = redirect.data.targets.map((member) => member.displayName).join('、');
-            const accepted = await confirm({
-              title: '确认改发角色',
-              message: `${unavailable}当前不可用。是否将这条消息改发给${targets}？`,
-              confirmLabel: `改发给${targets}`,
-              cancelLabel: '取消发送',
-            });
+            const accepted = confirmRouting
+              ? await confirmRouting(redirect.data)
+              : await confirm?.({
+                  title: '确认改发角色',
+                  message: `${unavailable}当前不可用。是否将这条消息改发给${targets}？`,
+                  confirmLabel: `改发给${targets}`,
+                  cancelLabel: '取消发送',
+                });
             if (!accepted) {
               setUploadStatus('idle');
               if (attempt)
@@ -293,7 +309,12 @@ export function useSendMessage(activeThreadId?: string) {
         if (admission?.status !== 'game_started' && admission?.status !== 'queued') {
           throw new Error('Server did not return a canonical Queue admission');
         }
-        acknowledgeSendComposerDraftConsumption(threadId, admission);
+        if (signal?.aborted) return false;
+        const draftReceipt = acknowledgeSendComposerDraftConsumption(threadId, admission);
+        if (draftReceipt) {
+          admissionOptions?.composerDraft?.consumed(draftReceipt);
+          admissionOptions?.composerDraftConsumed?.(draftReceipt.revision);
+        }
         if (attempt && apiSessionIdentity.getSnapshot().ownerUserId === attempt.ownerUserId) {
           const receipt = storedReceiptSchema.safeParse(admission.userMessage);
           const serverMessageId = receipt.success ? receipt.data.id : admission.userMessageId;
@@ -312,6 +333,10 @@ export function useSendMessage(activeThreadId?: string) {
         window.dispatchEvent(new CustomEvent('guide:confirm', { detail: { target: 'chat.input' } }));
         return true;
       } catch (error) {
+        if (signal?.aborted) {
+          setUploadStatus('idle');
+          return false;
+        }
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
         if (attempt) {
           const abandoned = submitted && apiSessionIdentity.getSnapshot().ownerUserId !== attempt.ownerUserId;
@@ -343,7 +368,7 @@ export function useSendMessage(activeThreadId?: string) {
         return false;
       }
     },
-    [activeThreadId, confirm, createClientId, processCommand, publishError],
+    [activeThreadId, confirm, confirmRouting, createClientId, processCommand, publishError],
   );
 
   return { handleSend, uploadStatus, uploadError };

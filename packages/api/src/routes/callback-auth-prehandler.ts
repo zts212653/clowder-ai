@@ -15,7 +15,7 @@ import type { CallbackAuthSystemMessageNotifier } from './callback-auth-system-m
 import { recordCallbackAuthFailure, recordLegacyFallbackHit } from './callback-auth-telemetry.js';
 import { makeCallbackAuthError } from './callback-errors.js';
 import { derivePrincipal } from './callback-scope-helpers.js';
-import { claimWatcherRememberForward } from './watcher-remember-forward.js';
+import { claimWatcherRememberForward, forwardedWatcherRememberAuth } from './watcher-remember-forward.js';
 
 /**
  * F174 Phase D1: derive a concise tool name from the request URL for
@@ -385,7 +385,7 @@ export function requireCallbackPrincipal(request: FastifyRequest, reply: Fastify
 
 /** Require callbackAuth on the request — returns record or sends 401. */
 export function requireCallbackAuth(request: FastifyRequest, reply: FastifyReply): InvocationRecord | null {
-  if (request.callbackAuth) return request.callbackAuth;
+  if (request.callbackAuth) return forwardedWatcherRememberAuth(request, request.callbackAuth);
   reply.status(401);
   // unknown_invocation: preHandler didn't decorate the request, which means
   // either creds were missing entirely (handled above) or the route was hit

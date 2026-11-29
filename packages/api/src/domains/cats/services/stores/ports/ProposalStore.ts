@@ -89,6 +89,7 @@ export class InMemoryProposalStore implements IProposalStore {
             .implementations(input.taskId, continuationUserId(input))
             .find((lease) => implementationUsedProposal(lease, proposal)) ?? null)
         : null,
+      proposal?.sourceMessageId ? authority.source?.(proposal.sourceMessageId) : undefined,
     );
     if (result.outcome === 'continued' && proposal) proposal.taskContractContinuation = structuredClone(result.receipt);
     return result;

@@ -1000,6 +1000,7 @@ export interface ChatState {
   armUnreadSuppression: (threadId: string) => void;
   /** F069: Initialize unread state from API (page load recovery) */
   initThreadUnread: (threadId: string, unreadCount: number, hasUserMention: boolean) => void;
+  markThreadUserMention: (threadId: string) => void;
   updateThreadCatStatus: (threadId: string, catId: string, status: CatStatusType, detail?: string) => void;
   /** F173 PR-C Task 10: clear targetCats / catStatuses + mark stale catInvocations completed
    *  for a specific thread. Mirrors flat when active. Replaces the flat-only clearCatStatuses
@@ -3431,6 +3432,25 @@ export const chatStoreCreator: StateCreator<ChatState> = (set, get) => ({
         threadStates: {
           ...state.threadStates,
           [threadId]: { ...existing, unreadCount, hasUserMention },
+        },
+      };
+    }),
+
+  markThreadUserMention: (threadId) =>
+    set((state) => {
+      if (threadId === state.currentThreadId) return state;
+      const existing = state.threadStates[threadId] ?? { ...DEFAULT_THREAD_STATE };
+      const unreadCount = Math.max(existing.unreadCount, 1);
+      if (existing.hasUserMention && existing.unreadCount === unreadCount) return state;
+      return {
+        threadStates: {
+          ...state.threadStates,
+          [threadId]: {
+            ...existing,
+            unreadCount,
+            hasUserMention: true,
+            lastActivity: Date.now(),
+          },
         },
       };
     }),

@@ -17,15 +17,22 @@ export const NATIVE_AUTH_CONTINUATION_PROMPT = [
 /** A generic auth label or synthetic error tool_result cannot prove this boundary. */
 export function isConfirmedNativeAuthFailure(message: AgentMessage): boolean {
   const diagnostics = message.metadata?.cliDiagnostics;
+  // Multi-turn Native closes a failed verified result before process-exit diagnostics
+  // arrive. The owned terminal result is auth evidence; an absent exit is not a
+  // contradictory exit. Keep rejecting any transport evidence that does contradict it.
+  if (
+    diagnostics &&
+    (diagnostics.reasonCode !== 'auth_failed' ||
+      diagnostics.debugRef.signal !== null ||
+      (diagnostics.debugRef.exitCode !== undefined && diagnostics.debugRef.exitCode !== 3))
+  )
+    return false;
   const native = message.metadata?.diagnostics?.agyNative;
   if (!native || typeof native !== 'object' || Array.isArray(native)) return false;
   const observed = native as Record<string, unknown>;
   return (
     message.type === 'error' &&
     message.errorCode === 'AGY_NATIVE_FAILED' &&
-    diagnostics?.reasonCode === 'auth_failed' &&
-    diagnostics.debugRef.exitCode === 3 &&
-    diagnostics.debugRef.signal === null &&
     observed.upstreamStatus === 'ERROR' &&
     observed.outcome === 'error' &&
     observed.toolResultsConfirmed === true &&

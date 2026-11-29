@@ -12,6 +12,12 @@ import { fileURLToPath } from 'node:url';
 
 const { resolveAcpMcpServers, resolveDisabledServerIds, resolveUserProjectMcpServers, summarizeAcpMcpServers } =
   await import('../../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js');
+const { captureAcpMcpSources } = await import(
+  '../../dist/domains/cats/services/agents/providers/acp/configuration/acp-mcp-source.js'
+);
+const { projectWireAcpMcpServers } = await import(
+  '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js'
+);
 
 function toCapabilities(serverMap) {
   return {
@@ -682,6 +688,172 @@ describe('resolveUserProjectMcpServers — per-invoke helper (F145 Phase E)', ()
     assert.equal(result[0].name, 'my-tool');
   });
 
+  it('excludes legacy "cat-cafe" monolith and omitted managed split servers when any split server is excluded (F333)', () => {
+    const userRoot = makeTempRoot({
+      mcpServers: {
+        'cat-cafe': { command: 'node', args: ['/other/checkout/packages/mcp-server/dist/index.js'] },
+        'cat-cafe-audio': { command: 'node', args: ['/other/checkout/packages/mcp-server/dist/audio.js'] },
+        'my-tool': { command: 'node', args: ['tool.js'] },
+      },
+    });
+
+    const result = resolveUserProjectMcpServers(userRoot, new Set(['cat-cafe-collab']));
+    assert.deepStrictEqual(
+      result.map((s) => s.name),
+      ['my-tool'],
+    );
+  });
+
+  it('captureAcpMcpSources excludes legacy "cat-cafe" and disabled servers on second-pass userProjectRoot merge', async () => {
+    const projectRoot = makeTempRoot();
+    mkdirSync(join(projectRoot, '.cat-cafe'), { recursive: true });
+    writeFileSync(
+      join(projectRoot, '.cat-cafe', 'capabilities.json'),
+      JSON.stringify({
+        version: 2,
+        capabilities: [
+          { id: 'cat-cafe-collab', type: 'mcp', enabled: true, globalEnabled: true, source: 'cat-cafe' },
+          { id: 'cat-cafe-memory', type: 'mcp', enabled: true, globalEnabled: true, source: 'cat-cafe' },
+          { id: 'cat-cafe-audio', type: 'mcp', enabled: false, globalEnabled: false, source: 'cat-cafe' },
+          {
+            id: 'disabled-ext',
+            type: 'mcp',
+            enabled: false,
+            globalEnabled: false,
+            source: 'external',
+            mcpServer: { command: 'node', args: ['ext.js'] },
+          },
+        ],
+      }),
+    );
+    const userRoot = makeTempRoot({
+      mcpServers: {
+        'cat-cafe': { command: 'node', args: ['/other/checkout/packages/mcp-server/dist/index.js'] },
+        'cat-cafe-audio': { command: 'node', args: ['/other/checkout/packages/mcp-server/dist/audio.js'] },
+        'disabled-ext': { command: 'node', args: ['ext.js'] },
+        'user-custom': { command: 'node', args: ['custom.js'] },
+      },
+    });
+
+    const captured = await captureAcpMcpSources({
+      projectRoot,
+      catId: 'kimi31-pro',
+      mcpSupport: true,
+      mcpWhitelist: [],
+      userProjectRoot: userRoot,
+    });
+    const names = captured.map((s) => s.name).sort();
+    assert.deepStrictEqual(names, ['cat-cafe-collab', 'cat-cafe-memory', 'user-custom']);
+  });
+
+  it('captureAcpMcpSources merges enabled user-custom with resolved cwd for same-root and Git-root subdir while honoring Host capabilities authority', async () => {
+    const hostRoot = makeTempRoot();
+    mkdirSync(join(hostRoot, '.cat-cafe'), { recursive: true });
+    writeFileSync(
+      join(hostRoot, '.cat-cafe', 'capabilities.json'),
+      JSON.stringify({
+        version: 2,
+        capabilities: [
+          { id: 'cat-cafe-collab', type: 'mcp', enabled: true, globalEnabled: true, source: 'cat-cafe' },
+          {
+            id: 'disabled-ext',
+            type: 'mcp',
+            enabled: false,
+            globalEnabled: false,
+            source: 'external',
+            mcpServer: { command: 'node', args: ['ext.js'] },
+          },
+        ],
+      }),
+    );
+    // 1. same-root (host === project): keeps enabled user-custom + resolved cwd, drops cat-cafe & disabled-ext
+    writeFileSync(
+      join(hostRoot, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          'cat-cafe': { command: 'node', args: ['legacy.js'] },
+          'disabled-ext': { command: 'node', args: ['ext.js'] },
+          'user-custom': { command: 'node', args: ['custom.js'], cwd: 'tools' },
+        },
+      }),
+    );
+    const sameRoot = await captureAcpMcpSources({
+      projectRoot: hostRoot,
+      catId: 'kimi31-pro',
+      mcpSupport: true,
+      mcpWhitelist: [],
+      userProjectRoot: hostRoot,
+      includeExtendedProjectMcp: true,
+    });
+    assert.deepStrictEqual(sameRoot.map((s) => s.name).sort(), ['cat-cafe-collab', 'user-custom']);
+    assert.equal(sameRoot.find((s) => s.name === 'user-custom')?.cwd, join(hostRoot, 'tools'));
+
+    // 2. subdir under Git root with an unrelated Git-root capabilities.json:
+    // Host reads global hostRoot capabilities (not project/.cat-cafe/capabilities.json),
+    // excludes disabled-ext, and finds project/.mcp.json with cwd resolved relative to Git root.
+    const projectRoot = makeTempRoot({
+      mcpServers: {
+        'cat-cafe': { command: 'node', args: ['legacy.js'] },
+        'disabled-ext': { command: 'node', args: ['ext.js'] },
+        'user-custom': { command: 'node', args: ['custom.js'], cwd: 'tools' },
+      },
+    });
+    mkdirSync(join(projectRoot, '.git'));
+    mkdirSync(join(projectRoot, '.cat-cafe'));
+    writeFileSync(
+      join(projectRoot, '.cat-cafe', 'capabilities.json'),
+      JSON.stringify({
+        version: 2,
+        capabilities: [{ id: 'unrelated-config-entry', type: 'mcp', enabled: true, globalEnabled: true }],
+      }),
+    );
+    const subdir = join(projectRoot, 'src');
+    mkdirSync(subdir);
+    const subCaptured = await captureAcpMcpSources({
+      projectRoot: hostRoot,
+      catId: 'kimi31-pro',
+      mcpSupport: true,
+      mcpWhitelist: [],
+      userProjectRoot: subdir,
+      includeExtendedProjectMcp: true,
+    });
+    assert.deepStrictEqual(subCaptured.map((s) => s.name).sort(), ['cat-cafe-collab', 'user-custom']);
+    assert.equal(subCaptured.find((s) => s.name === 'user-custom')?.cwd, join(projectRoot, 'tools'));
+
+    // 3. Default (omitted) and non-adapted launches retain original behavior:
+    // skip same-root and do not walk up to Git root from subdir.
+    const defaultSameRoot = await captureAcpMcpSources({
+      projectRoot: hostRoot,
+      catId: 'kimi31-pro',
+      mcpSupport: true,
+      mcpWhitelist: [],
+      userProjectRoot: hostRoot,
+    });
+    assert.deepStrictEqual(defaultSameRoot.map((s) => s.name).sort(), ['cat-cafe-collab']);
+    const defaultSubdir = await captureAcpMcpSources({
+      projectRoot: hostRoot,
+      catId: 'kimi31-pro',
+      mcpSupport: true,
+      mcpWhitelist: [],
+      userProjectRoot: subdir,
+    });
+    assert.deepStrictEqual(defaultSubdir.map((s) => s.name).sort(), ['cat-cafe-collab']);
+
+    // Kimi wire projection carries userProjectNative entries ONLY in _meta.catCafeProjectMcp
+    // (never in standard mcpServers), so an unpatched/altered Kimi bundle can never bypass trust.
+    const kimiWire = projectWireAcpMcpServers(sameRoot, { isKimi: true });
+    assert.deepStrictEqual(kimiWire.wireServers.map((s) => s.name).sort(), ['cat-cafe-collab']);
+    assert.ok(kimiWire.wireMeta?.catCafeProjectMcp?.['user-custom']);
+
+    // And wire projection for an unwrapped Kimi client drops extended entries and omits Kimi _meta.
+    const unwrappedKimiWire = projectWireAcpMcpServers(sameRoot, {
+      isKimi: false,
+      dropExtendedUserProject: true,
+    });
+    assert.deepStrictEqual(unwrappedKimiWire.wireServers.map((s) => s.name).sort(), ['cat-cafe-collab']);
+    assert.equal(unwrappedKimiWire.wireMeta, undefined);
+  });
+
   it('returns [] when .mcp.json missing', () => {
     const userRoot = makeTempRoot(); // no .mcp.json
     const result = resolveUserProjectMcpServers(userRoot, new Set());
@@ -742,6 +914,45 @@ describe('resolveUserProjectMcpServers — per-invoke helper (F145 Phase E)', ()
     const result = resolveUserProjectMcpServers(userRoot, new Set());
     assert.equal(result[0].type, 'sse');
     assert.equal(result[0].url, 'http://localhost:8080/sse');
+  });
+
+  it('skips entries with enabled:false and resolves Kimi transport:http / transport:sse entries with native provenance', () => {
+    const userRoot = makeTempRoot({
+      mcpServers: {
+        'project-off': { transport: 'stdio', enabled: false, command: 'node', args: ['off.js'] },
+        'project-http': { transport: 'http', url: 'http://127.0.0.1:9999/mcp', enabledTools: ['ping'] },
+        'project-sse': { transport: 'sse', url: 'http://127.0.0.1:9999/sse' },
+        'project-transport-wins': { type: 'stdio', transport: 'sse', url: 'http://127.0.0.1:9999/sse2' },
+        'project-bare-url': { url: 'http://127.0.0.1:9999/bare' },
+      },
+    });
+
+    const result = resolveUserProjectMcpServers(userRoot, new Set());
+    assert.deepStrictEqual(result.map((s) => s.name).sort(), [
+      'project-bare-url',
+      'project-http',
+      'project-sse',
+      'project-transport-wins',
+    ]);
+    const httpServer = result.find((s) => s.name === 'project-http');
+    assert.equal(httpServer?.type, 'http');
+    assert.equal(httpServer?.url, 'http://127.0.0.1:9999/mcp');
+    assert.deepStrictEqual(httpServer?.userProjectNative?.raw.enabledTools, ['ping']);
+    assert.equal(result.find((s) => s.name === 'project-sse')?.type, 'sse');
+    assert.equal(result.find((s) => s.name === 'project-transport-wins')?.type, 'sse');
+    assert.equal(result.find((s) => s.name === 'project-bare-url')?.type, 'http');
+
+    // Non-Kimi / HTTP-stream wire projection strips internal cwd/userProjectNative and adds no Kimi _meta
+    const nonKimiWire = projectWireAcpMcpServers(result, { isKimi: false });
+    assert.equal(nonKimiWire.wireMeta, undefined);
+    for (const server of nonKimiWire.wireServers) {
+      assert.equal('userProjectNative' in server, false);
+      assert.equal('cwd' in server, false);
+      assert.equal('hostSource' in server, false);
+    }
+    const kimiWire = projectWireAcpMcpServers(result, { isKimi: true });
+    assert.ok(kimiWire.wireMeta?.catCafeProjectMcp);
+    assert.deepStrictEqual(kimiWire.wireServers, []);
   });
 
   it('skips entries with no command and no url (invalid transport)', () => {

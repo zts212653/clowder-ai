@@ -36,6 +36,7 @@ const releaseSchema = z.object({
   mergedPr: z.string(),
   archivePath: z.string(),
   restore: z.string(),
+  completionState: z.literal('reconciled-removed').optional(),
 });
 interface Deps {
   repoRoot: string;
@@ -170,7 +171,13 @@ export class WorktreeNoticeService {
     const display = worktreeNoticeSchema.parse({
       ...notice,
       version: 1,
-      ...(release ? { kind: 'merged-removed', archivePath: release.archivePath, restore: release.restore } : {}),
+      ...(release
+        ? {
+            kind: release.completionState === 'reconciled-removed' ? 'merged-removal-interrupted' : 'merged-removed',
+            archivePath: release.archivePath,
+            restore: release.restore,
+          }
+        : {}),
       ...(outcome && 'reason' in outcome ? { reason: outcome.reason } : {}),
       ownerAction,
     });

@@ -3,18 +3,18 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { assertAgyCredentialHome } from '../config/agy-account.js';
+import { agyFileTokenStorageEnv, assertAgyCredentialHome } from '../config/agy-account.js';
 import { isolatedOAuthEnv } from '../domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-env.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
 
 /** Same OAuth environment as Native: preserve host proxies, remove alternate billing/auth. */
-export function prepareAgyAccountLogin(home: string, command = resolveCliCommand('agy')) {
-  assertAgyCredentialHome(home);
+export async function prepareAgyAccountLogin(home: string, command = resolveCliCommand('agy')) {
+  await assertAgyCredentialHome(home);
   if (!command) throw new Error('Install the official agy CLI first');
   const env = Object.fromEntries(
     Object.entries(isolatedOAuthEnv(home)).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
   );
-  env.SSH_TTY = 'cat-cafe-file-auth';
+  Object.assign(env, agyFileTokenStorageEnv());
   return { command, cwd: home, env };
 }
 
@@ -32,7 +32,7 @@ export async function loginAgyAccount(argv: string[]): Promise<number> {
     return 0;
   }
   if (!values.home) throw new Error('Supply the account directory shown in Accounts');
-  const { command, ...options } = prepareAgyAccountLogin(values.home);
+  const { command, ...options } = await prepareAgyAccountLogin(values.home);
   const child = spawn(command, [], { ...options, stdio: 'inherit' });
   const [code] = await once(child, 'close');
   return typeof code === 'number' ? code : 1;

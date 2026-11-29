@@ -28,6 +28,7 @@ export function isProfileProposal(value: unknown): value is ProfileMemoryProposa
   return (
     record(value) &&
     hasProposalLocator(value, '/api/profile-updates') &&
+    (value.sourceRole === undefined || value.sourceRole === 'watcher') &&
     ['pending', 'approving', 'approved', 'rejected'].includes(String(value.status)) &&
     memoryOwnerRevisionSchema.safeParse(value.expectedRevision).success &&
     text(value.suggestedContent) &&

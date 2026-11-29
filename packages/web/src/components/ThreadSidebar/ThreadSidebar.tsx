@@ -15,8 +15,13 @@ import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
 import { executeSidebarFieldCommand } from '@/utils/sidebar-commands';
 import {
   bootstrapSidebarThreadSnapshot,
+  ensureAllSidebarThreadsLoaded,
+  ensureSidebarThreadIdsLoaded,
   invalidateSidebarProjection,
+  loadMoreSidebarThreads,
   refreshSidebarThreadSnapshot,
+  searchSidebarThreads,
+  setSidebarGroupThreadIds,
 } from '@/utils/sidebar-thread-snapshot';
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
 import { BootcampListModal } from '../BootcampListModal';
@@ -174,15 +179,20 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
   // current page, but then the user is not in it: it is not highlighted, clicking it navigates, and deleting or
   // archiving it must not move the user off the page they are on.
   const currentConversationId = activeDestination === null ? currentThreadId : null;
-  const { rows, pendingThreadCommands, refreshing } = useSidebarProjectionStore(
+  const { rows, sidebarMeta, pendingThreadCommands, refreshing, loadingMore } = useSidebarProjectionStore(
     useShallow((state) => ({
       rows: state.rows,
+      sidebarMeta: state.sidebarMeta,
       pendingThreadCommands: state.pendingThreadCommands,
       refreshing: state.refreshing,
+      loadingMore: state.loadingMore,
     })),
   );
   const threads = useMemo(() => projectSidebarRows({ rows, pendingThreadCommands }), [pendingThreadCommands, rows]);
+  const hasMoreSidebarThreads = sidebarMeta?.hasMore === true;
   const isLoadingThreads = refreshing;
+  const [remoteSearchRows, setRemoteSearchRows] = useState<SidebarSnapshotRow[]>([]);
+  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
   const [creationPhase, setCreationPhase] = useState<'idle' | 'submitting' | 'reconciling'>('idle');
   const isCreating = creationPhase !== 'idle';
   const [showPicker, setShowPicker] = useState(false);
@@ -529,8 +539,12 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
 
   const handleArchiveThreads = useCallback(
     async (path: string) => {
+      if (useSidebarProjectionStore.getState().sidebarMeta?.hasMore) {
+        await ensureAllSidebarThreadsLoaded();
+      }
+      const allThreads = projectSidebarRows(useSidebarProjectionStore.getState());
       // P1-1: Exclude system threads — they have separate delete protection.
-      const targets = threads.filter(
+      const targets = allThreads.filter(
         (t) => t.projectPath === path && t.id !== 'default' && !t.isHubThread && !t.systemKind,
       );
       await Promise.allSettled(targets.map((t) => apiFetch(`/api/threads/${t.id}`, { method: 'DELETE' })));
@@ -542,7 +556,7 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
       await loadThreads();
       if (showTrash) void loadTrash();
     },
-    [threads, loadThreads, currentConversationId, navigateToThread, showTrash, loadTrash],
+    [loadThreads, currentConversationId, navigateToThread, showTrash, loadTrash],
   );
 
   const handleQuickCreate = useCallback(
@@ -554,6 +568,42 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const liveThreads = threads;
+
+  // Server-side search when only the first-screen slice is loaded so older threads stay discoverable.
+  useEffect(() => {
+    if (!normalizedQuery || !hasMoreSidebarThreads) {
+      setRemoteSearchRows([]);
+      setIsSearchingRemote(false);
+      return;
+    }
+    const controller = new AbortController();
+    setIsSearchingRemote(true);
+    const timer = window.setTimeout(() => {
+      void searchSidebarThreads(normalizedQuery, controller.signal)
+        .then((matches) => {
+          if (!controller.signal.aborted) {
+            setRemoteSearchRows(matches);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setRemoteSearchRows([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setIsSearchingRemote(false);
+        });
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [normalizedQuery, hasMoreSidebarThreads]);
+
+  const searchableThreads = useMemo(() => {
+    if (!normalizedQuery || remoteSearchRows.length === 0) return liveThreads;
+    const seen = new Set(liveThreads.map((t) => t.id));
+    const extras = remoteSearchRows.filter((row) => !seen.has(row.id));
+    return extras.length > 0 ? [...liveThreads, ...extras] : liveThreads;
+  }, [liveThreads, normalizedQuery, remoteSearchRows]);
   const {
     clusters: attentionClusters,
     isOpen: isAttentionClusterOpen,
@@ -618,9 +668,11 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
   const searchGroupMatches = useMemo(
     () =>
       normalizedQuery
-        ? liveThreads.filter((thread) => isGroupableThread(thread) && matchesThreadSearch(thread, normalizedQuery))
+        ? searchableThreads.filter(
+            (thread) => isGroupableThread(thread) && matchesThreadSearch(thread, normalizedQuery),
+          )
         : [],
-    [liveThreads, normalizedQuery],
+    [searchableThreads, normalizedQuery],
   );
   const [draggedAttentionThreadId, setDraggedAttentionThreadId] = useState<string | null>(null);
   const draggedAttentionThreadIdRef = useRef<string | null>(null);
@@ -721,8 +773,8 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
     [attentionClusterByThreadId, mutateAttentionGroup, arrangeSession.apply],
   );
   const filteredThreads = useMemo(
-    () => liveThreads.filter((thread) => matchesThreadSearch(thread, normalizedQuery)),
-    [liveThreads, normalizedQuery],
+    () => searchableThreads.filter((thread) => matchesThreadSearch(thread, normalizedQuery)),
+    [searchableThreads, normalizedQuery],
   );
 
   const { labels } = useLabelStore();
@@ -738,11 +790,39 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
   const labelAssignableThreads = useMemo(() => liveThreads.filter((t) => t.id !== 'default'), [liveThreads]);
 
   const uncategorizedCount = useMemo(
-    () => labelAssignableThreads.filter((t) => !t.labels || t.labels.length === 0).length,
-    [labelAssignableThreads],
+    () =>
+      hasMoreSidebarThreads && sidebarMeta
+        ? sidebarMeta.uncategorizedCount
+        : labelAssignableThreads.filter((t) => !t.labels || t.labels.length === 0).length,
+    [hasMoreSidebarThreads, sidebarMeta, labelAssignableThreads],
   );
 
   const [showOrganizer, setShowOrganizer] = useState(false);
+
+  // Full-list sidebar modes (Project grouping, label filters, batch organizer, search-group organizer)
+  // expand the first-screen slice on demand.
+  useEffect(() => {
+    if (!hasMoreSidebarThreads) return;
+    if (activeTab === 'project' || labelFilter !== null || showOrganizer || searchGroupRequest !== null) {
+      void ensureAllSidebarThreadsLoaded();
+    }
+  }, [hasMoreSidebarThreads, activeTab, labelFilter, showOrganizer, searchGroupRequest]);
+
+  const savedGroupMemberIds = useMemo(
+    () => attentionSavedGroups.flatMap((group) => group.threadIds),
+    [attentionSavedGroups],
+  );
+  useEffect(() => setSidebarGroupThreadIds(savedGroupMemberIds), [savedGroupMemberIds]);
+
+  // Hydrate members that are missing from the current snapshot.
+  useEffect(() => {
+    if (!hasMoreSidebarThreads || savedGroupMemberIds.length === 0) return;
+    const loadedIds = new Set(rows.map((row) => row.id));
+    const missingMemberIds = savedGroupMemberIds.filter((id) => id && !loadedIds.has(id));
+    if (missingMemberIds.length > 0) {
+      void ensureSidebarThreadIdsLoaded(missingMemberIds);
+    }
+  }, [hasMoreSidebarThreads, savedGroupMemberIds, rows]);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<Map<string, string[]> | undefined>();
   const pendingNewLabelsRef = useRef<{ name: string; color: string }[]>([]);
@@ -1018,12 +1098,22 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
     }
   }, [threads]);
 
-  // V9 sidebar tabs: keep grouping derived from filtered thread data.
+  // V9 sidebar tabs: keep grouping derived from filtered thread data, using authoritative full
+  // counts from sidebarMeta while unfiltered and deferred pages remain unloaded.
   const { pinnedProjects, toggleProjectPin } = useProjectPins();
-  const tabs = useMemo(
-    () => buildSidebarTabs(labelFilteredThreads, pinnedProjects, unreadIds),
-    [labelFilteredThreads, pinnedProjects, unreadIds],
-  );
+  const tabs = useMemo(() => {
+    const derived = buildSidebarTabs(labelFilteredThreads, pinnedProjects, unreadIds);
+    if (normalizedQuery || labelFilter || !hasMoreSidebarThreads || !sidebarMeta) return derived;
+    return derived.map((tab) => ({ ...tab, count: sidebarMeta.tabCounts[tab.id] ?? tab.count }));
+  }, [
+    labelFilteredThreads,
+    pinnedProjects,
+    unreadIds,
+    normalizedQuery,
+    labelFilter,
+    hasMoreSidebarThreads,
+    sidebarMeta,
+  ]);
   const activeTabContent = useMemo(
     () => buildSidebarTabContent(activeTab, labelFilteredThreads, pinnedProjects, unreadIds),
     [activeTab, labelFilteredThreads, pinnedProjects, unreadIds],
@@ -1352,7 +1442,19 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
     };
   }, [updateTabScrollState]);
 
-  const existingProjects = useMemo(() => getProjectPaths(liveThreads), [liveThreads]);
+  const existingProjects = useMemo(() => {
+    const localPaths = getProjectPaths(liveThreads);
+    if (!hasMoreSidebarThreads || !sidebarMeta?.projectPaths.length) return localPaths;
+    const merged = [...sidebarMeta.projectPaths];
+    const seen = new Set(merged);
+    for (const path of localPaths) {
+      if (!seen.has(path)) {
+        seen.add(path);
+        merged.push(path);
+      }
+    }
+    return merged;
+  }, [liveThreads, hasMoreSidebarThreads, sidebarMeta]);
   const hasLabelFilters = labels.length > 0 || uncategorizedCount > 0;
   const showTabRow = tabs.length > 0 || hasLabelFilters;
   const activeTabIsEmpty =
@@ -1393,6 +1495,19 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
       : null,
     onSelectedThreadMissing: revealMissingVirtualThread,
   });
+
+  const canLoadMoreRecent = activeTab === 'recent' && !normalizedQuery && !labelFilter && hasMoreSidebarThreads;
+
+  const handleSidebarScroll = useCallback(() => {
+    handleScrollAnchor();
+    if (!canLoadMoreRecent || loadingMore) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceToBottom < 240) {
+      void loadMoreSidebarThreads();
+    }
+  }, [handleScrollAnchor, canLoadMoreRecent, loadingMore]);
 
   const sidebarWidthClass = className === undefined ? 'w-60' : className;
 
@@ -2019,7 +2134,7 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
         <div
           ref={scrollContainerRef}
           data-testid="sidebar-thread-list"
-          onScroll={handleScrollAnchor}
+          onScroll={handleSidebarScroll}
           className="flex-1 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--cafe-text-muted)_72%,transparent)_transparent] [&::-webkit-scrollbar]:w-2.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-[3px] [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-clip-content [&::-webkit-scrollbar-thumb]:[background-color:color-mix(in_srgb,var(--cafe-text-muted)_72%,transparent)]"
         >
           {isLoadingThreads && threads.length === 0 && (
@@ -2172,11 +2287,15 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
                       data-testid="flat-toolbar"
                     >
                       <span>
-                        {isV2
-                          ? (normalizedQuery ? sidebarCopy.matchCount : sidebarCopy.conversationCount)(
-                              activeTabContent.threads.length,
-                            )
-                          : `${activeTabContent.threads.length} ${normalizedQuery ? '条匹配' : '个对话'}`}
+                        {(() => {
+                          const displayCount =
+                            canLoadMoreRecent && sidebarMeta
+                              ? sidebarMeta.tabCounts.recent
+                              : activeTabContent.threads.length;
+                          return isV2
+                            ? (normalizedQuery ? sidebarCopy.matchCount : sidebarCopy.conversationCount)(displayCount)
+                            : `${displayCount} ${normalizedQuery ? '条匹配' : '个对话'}`;
+                        })()}
                       </span>
                       {searchGroupAction}
                       <button
@@ -2222,6 +2341,25 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
                       flatAttentionRows.map((row) => renderAttentionRow(row))
                     ) : (
                       activeTabContent.threads.map((thread) => renderThreadItem(thread))
+                    )}
+                    {canLoadMoreRecent && sidebarMeta && (
+                      <div className="px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => void loadMoreSidebarThreads()}
+                          disabled={loadingMore}
+                          data-testid="sidebar-load-more-btn"
+                          className="w-full rounded-lg bg-[var(--console-card-soft-bg)] px-2.5 py-1.5 text-center text-micro text-cafe-muted transition-colors hover:bg-[var(--console-hover-bg)] hover:text-cafe-secondary disabled:opacity-50"
+                        >
+                          {loadingMore
+                            ? isV2
+                              ? sidebarCopy.loadingMore
+                              : '正在加载更多…'
+                            : isV2
+                              ? sidebarCopy.loadMore(activeTabContent.threads.length, sidebarMeta.tabCounts.recent)
+                              : `加载更多（已显示 ${activeTabContent.threads.length}/${sidebarMeta.tabCounts.recent}）`}
+                        </button>
+                      </div>
                     )}
                   </>
                 )}
@@ -2297,7 +2435,13 @@ export function ThreadSidebar({ onClose, className, routeThreadId, activeDestina
 
                 {(normalizedQuery.length > 0 || labelFilter) && activeTabIsEmpty && (
                   <div className="px-3 py-4 text-xs text-cafe-muted">
-                    {isV2 ? sidebarCopy.noMatches : '没有匹配的对话'}
+                    {isSearchingRemote
+                      ? isV2
+                        ? sidebarCopy.searching
+                        : '搜索中…'
+                      : isV2
+                        ? sidebarCopy.noMatches
+                        : '没有匹配的对话'}
                   </div>
                 )}
               </>

@@ -63,7 +63,7 @@ describe('chat context references', () => {
   });
 
   it('recognizes generated thread links as same-app navigation targets', () => {
-    expect(resolveChatThreadHref('/thread/thread_abc123')).toBe('thread_abc123');
+    expect(resolveChatThreadHref('/thread/thread_abc123')).toEqual({ threadId: 'thread_abc123' });
     expect(resolveChatThreadHref('https://example.com/thread/thread_abc123')).toBeNull();
   });
 });

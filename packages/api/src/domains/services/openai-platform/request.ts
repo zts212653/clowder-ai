@@ -36,6 +36,7 @@ export async function executePlatformRequest(
     projectRoot: options.projectRoot,
     fileRoot: options.fileRoot,
     credentials,
+    provider,
   });
   signal.throwIfAborted();
   const callId = randomUUID();

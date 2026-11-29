@@ -2,8 +2,10 @@
 import type { MatterPage } from '@cat-cafe/shared';
 import Link from 'next/link';
 import { useState } from 'react';
-import { MatterEntryContent, MatterSummaryAuthor } from '../memory/page/MatterEntryContent';
+import { useRereadOnMemoryChange } from '@/hooks/use-memory-change-reread';
+import { CollapsibleMatterText, MatterEntryGroupContent, MatterSummaryAuthor } from '../memory/page/MatterEntryContent';
 import { MemoryMatterActions } from '../memory/page/MemoryMatterActions';
+import { DEFAULT_RECENT_MATTER_ENTRIES, groupMatterEntries } from '../memory/page/matter-entry-groups';
 import { useMemoryRead } from '../memory/page/use-memory-read';
 import { useShellCopy } from '../shell/shell-copy';
 import { memoryGroupCopy } from './memory-group.shell-copy';
@@ -11,7 +13,10 @@ import { memoryGroupCopy } from './memory-group.shell-copy';
 /** Historical cards have no per-write receipt. Label their live owner-page preview honestly. */
 export function MemoryGroupMatter({ matterId, threadId }: { matterId: string; threadId?: string }) {
   const t = useShellCopy(memoryGroupCopy);
-  const read = useMemoryRead<MatterPage>(`/api/memory/matters/${encodeURIComponent(matterId)}?limit=3`);
+  const read = useMemoryRead<MatterPage>(
+    `/api/memory/matters/${encodeURIComponent(matterId)}?limit=${DEFAULT_RECENT_MATTER_ENTRIES}`,
+  );
+  useRereadOnMemoryChange({ matterId }, read.retry);
   const [removed, setRemoved] = useState(false);
   const matter = read.data?.matter;
   const href = `/memory?matter=${encodeURIComponent(matterId)}${threadId ? `&from=${encodeURIComponent(threadId)}` : ''}`;
@@ -29,6 +34,7 @@ export function MemoryGroupMatter({ matterId, threadId }: { matterId: string; th
         </Link>
       </div>
     );
+  const entryGroups = groupMatterEntries(read.data?.entries ?? []);
   return (
     <article className="space-y-3 break-words text-sm">
       <p className="text-xs text-cafe-muted">{t.legacyMatterReceipt}</p>
@@ -43,17 +49,24 @@ export function MemoryGroupMatter({ matterId, threadId }: { matterId: string; th
       {matter.description && (
         <div className="space-y-1">
           <p className="text-xs text-cafe-muted">
-            {t.catDescription} · <MatterSummaryAuthor author={matter.descriptionAuthor} />
+            {t.catDescription} ·{' '}
+            <MatterSummaryAuthor author={matter.descriptionAuthor} sourceRole={matter.descriptionAuthorRole} />
           </p>
-          <p className="whitespace-pre-wrap leading-relaxed">{matter.description}</p>
+          <CollapsibleMatterText
+            text={matter.description}
+            maxChars={260}
+            maxLines={6}
+            expandLabel={t.expandDescription}
+            collapseLabel={t.collapseDescription}
+          />
         </div>
       )}
       {read.data?.summaryStatus === 'sources_changed' && <p role="status">{t.sourceChanged}</p>}
       <details className="space-y-2 text-xs text-cafe-muted">
         <summary className="shell-focusable cursor-pointer">{t.sources}</summary>
-        {read.data?.entries.map((entry) => (
-          <div key={entry.entryId} className="space-y-1">
-            <MatterEntryContent entry={entry} />
+        {entryGroups.map((group) => (
+          <div key={group.key} className="space-y-1 pt-1 text-cafe-primary">
+            <MatterEntryGroupContent group={group} />
           </div>
         ))}
       </details>

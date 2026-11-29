@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ContextAttachment } from '@cat-cafe/shared';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import {
   getContextAttachmentDraft,
   parseContextAttachmentDrafts,
@@ -8,8 +9,10 @@ import {
   threadContextAttachmentDrafts,
 } from '../thread-drafts';
 
+beforeEach(() => observeApiSessionOwner('context-retention-owner'));
+
 const thread = 'comment-retention';
-const key = 'cat-cafe:thread-context-attachment-drafts';
+const key = 'cat-cafe:thread-context-attachment-drafts:context-retention-owner';
 function comments(count: number, text = 'quoted text'): ContextAttachment[] {
   return Array.from({ length: count }, (_, index) => ({
     v: 1,

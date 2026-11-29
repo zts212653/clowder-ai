@@ -17,11 +17,21 @@
 import { getCoCreatorConfig } from '../../../../../config/cat-config-loader.js';
 import type { DeliverOpts } from '../../../../../infrastructure/scheduler/types.js';
 import { messageFrom } from '../../stores/message-from.js';
-import type { IMessageStore } from '../../stores/ports/MessageStore.js';
+import type { IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
 
 export const OWNER_ASK_CHECK_CONNECTOR = 'owner-ask-check';
 const OWNER_PRESENT_WINDOW_MS = 10 * 60 * 1000;
 const RECENT_MESSAGES = 30;
+
+export function isOwnerAskCorrectionMessage(
+  message: Pick<StoredMessage, 'source' | 'from'> | null | undefined,
+): boolean {
+  if (!message) return false;
+  return (
+    message.source?.connector === OWNER_ASK_CHECK_CONNECTOR ||
+    (message.from?.kind === 'system' && message.from.service === OWNER_ASK_CHECK_CONNECTOR)
+  );
+}
 
 function ownerHandle(): string {
   return getCoCreatorConfig().mentionPatterns[0] ?? '@co-creator';
@@ -55,6 +65,8 @@ export interface OwnerAskCorrectionInput {
   readonly answeredAt: number;
   /** The message that started this turn: never a sign of presence, and a correction never asks for another. */
   readonly triggerMessageId?: string;
+  /** True when this turn was woken by an owner-ask-check private_input carrier without a public triggerMessageId. */
+  readonly isCorrectionTurn?: boolean;
   /** The final paragraph that waited for the owner. */
   readonly excerpt: string;
 }
@@ -66,7 +78,7 @@ export type OwnerAskCorrectionResult =
 async function isCorrectionTurn(deps: OwnerAskCorrectionDeps, triggerMessageId?: string): Promise<boolean> {
   if (!triggerMessageId) return false;
   const trigger = await deps.messages.getById(triggerMessageId);
-  return trigger?.source?.connector === OWNER_ASK_CHECK_CONNECTOR;
+  return isOwnerAskCorrectionMessage(trigger);
 }
 
 async function ownerSpokeRecently(deps: OwnerAskCorrectionDeps, input: OwnerAskCorrectionInput): Promise<boolean> {
@@ -90,7 +102,9 @@ export async function requestOwnerAskCorrection(
   deps: OwnerAskCorrectionDeps,
   input: OwnerAskCorrectionInput,
 ): Promise<OwnerAskCorrectionResult> {
-  if (await isCorrectionTurn(deps, input.triggerMessageId)) return { outcome: 'correction_turn' };
+  if (input.isCorrectionTurn || (await isCorrectionTurn(deps, input.triggerMessageId))) {
+    return { outcome: 'correction_turn' };
+  }
   if (await ownerSpokeRecently(deps, input)) return { outcome: 'owner_present' };
   const handle = ownerHandle();
   const messageId = await deps.deliver({

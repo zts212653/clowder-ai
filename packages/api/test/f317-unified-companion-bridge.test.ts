@@ -160,6 +160,130 @@ test('partial retains valid rows, source status and unknown total instead of leg
   }
 });
 
+test('one unavailable producer folded into Needs Me reads as unknown coverage, not a failed page', async () => {
+  // 11-23 F336 acceptance: Needs Me itself was available but partial while the F290 collective source was
+  // unavailable. Folding took the status from one producer and the coverage from another, the reply contract
+  // rejected unavailable + partial, and the desktop 待办 panel showed 「待办暂不可读」 over a pending approval.
+  const f = await fixture();
+  try {
+    const value = read();
+    f.setRead({
+      ...value,
+      status: 'partial',
+      totalCount: undefined,
+      sources: {
+        ...value.sources,
+        needsMe: { ...source('available', 'partial'), coverage: 'current_linked_F310_five_producers' },
+        collectiveAccountabilityRequests: {
+          ...source('unavailable', 'unknown'),
+          coverage: 'pending_f290_collective_accountability_requests',
+        },
+      },
+    });
+    const reply = await f.bridge.request(command);
+    assert.equal(reply.kind, 'decisions');
+    assert.equal('status' in reply && reply.status, 'partial');
+    assert.deepEqual('sources' in reply && reply.sources.needsMe, { status: 'unavailable', coverage: 'unknown' });
+    assert.equal('items' in reply && reply.items.length, 1);
+  } finally {
+    await f.app.close();
+  }
+});
+
+test('an F290 read that failed after a partial walk (boot38 shape) folds to unknown, not a failed page', async () => {
+  // docs/evidence/2026-10-19-f322-runtime-boot38-root: a bound Collective whose remote reads all failed reports
+  // unavailable + partial. Only an unread source that claims complete coverage is a contradictory page.
+  const f = await fixture();
+  try {
+    const value = read();
+    f.setRead({
+      ...value,
+      status: 'partial',
+      totalCount: undefined,
+      sources: {
+        ...value.sources,
+        collectiveAccountabilityRequests: {
+          ...source('unavailable', 'partial'),
+          coverage: 'pending_f290_collective_accountability_requests',
+        },
+      },
+    });
+    const reply = await f.bridge.request(command);
+    assert.equal(reply.kind, 'decisions');
+    assert.equal('status' in reply && reply.status, 'partial');
+    assert.deepEqual('sources' in reply && reply.sources.needsMe, { status: 'unavailable', coverage: 'unknown' });
+    assert.equal('items' in reply && reply.items.length, 1);
+  } finally {
+    await f.app.close();
+  }
+});
+
+function needsMeRow() {
+  const r = receipt('choice');
+  return {
+    decisionRef: 'f306.runtime_interaction:choice',
+    kind: 'judgment',
+    summary: r.recommendation,
+    linkedNeedsMe: [{ ownerRead: work([r]), receipt: r }],
+  };
+}
+
+test('with approvals unread, a partly read Needs Me keeps its rows as the one available slot', async () => {
+  const f = await fixture();
+  try {
+    const value = read([needsMeRow()]);
+    f.setRead({
+      ...value,
+      status: 'partial',
+      totalCount: undefined,
+      sources: {
+        ...value.sources,
+        approvals: source('unavailable', 'partial'),
+        collectiveAccountabilityRequests: {
+          ...source('unavailable', 'unknown'),
+          coverage: 'pending_f290_collective_accountability_requests',
+        },
+      },
+    });
+    const reply = await f.bridge.request(command);
+    assert.equal(reply.kind, 'decisions');
+    assert.equal('status' in reply && reply.status, 'partial');
+    assert.deepEqual('sources' in reply && reply.sources, {
+      approvals: { status: 'unavailable', coverage: 'unknown' },
+      needsMe: { status: 'available', coverage: 'partial' },
+    });
+    assert.equal('items' in reply && reply.items.length, 1);
+  } finally {
+    await f.app.close();
+  }
+});
+
+test('every business source signed out beside readable preferences reads as signed out, not a failed page', async () => {
+  const f = await fixture();
+  try {
+    const value = read([]);
+    f.setRead({
+      ...value,
+      status: 'partial',
+      totalCount: undefined,
+      sources: {
+        ...value.sources,
+        approvals: source('unauthenticated', 'unknown'),
+        needsMe: { ...source('unauthenticated', 'unknown'), coverage: 'current_linked_F310_five_producers' },
+      },
+    });
+    const reply = await f.bridge.request(command);
+    assert.equal(reply.kind, 'decisions');
+    assert.equal('status' in reply && reply.status, 'unavailable');
+    assert.deepEqual('sources' in reply && reply.sources, {
+      approvals: { status: 'unauthenticated', coverage: 'unknown' },
+      needsMe: { status: 'unauthenticated', coverage: 'unknown' },
+    });
+  } finally {
+    await f.app.close();
+  }
+});
+
 test('concrete variants sharing a private logical id receive distinct stable opaque references', async () => {
   const f = await fixture();
   try {

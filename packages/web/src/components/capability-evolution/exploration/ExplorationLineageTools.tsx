@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { DismissibleDetails } from '@/components/DismissibleDetails';
 import { ExplorationIcon } from './ExplorationIcon';
 
 interface ExplorationLineageToolsProps {
@@ -42,14 +43,14 @@ export function ExplorationLineageTools(props: ExplorationLineageToolsProps) {
             <button type="button" onClick={props.fit}>
               看全图
             </button>
-            <details className="exploration-more-tools">
+            <DismissibleDetails className="exploration-more-tools">
               <summary>更多</summary>
               <div className="exploration-more-tools-panel">
                 {zoomTools}
                 {locate}
                 {props.toolbarEnd}
               </div>
-            </details>
+            </DismissibleDetails>
           </>
         ) : (
           <>

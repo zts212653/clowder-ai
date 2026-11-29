@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InMemoryQueueLedgerStore } from '../dist/domains/cats/services/agents/invocation/queue-ledger/InMemoryQueueLedgerStore.js';
+import { queueEntryId } from '../dist/domains/cats/services/agents/invocation/queue-ledger/QueueLedger.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { commitFailedResponseAndEnqueueA2ACaller } from '../dist/routes/callback-a2a-trigger.js';
 
@@ -66,6 +67,15 @@ describe('provider failure returns through the durable response transaction', ()
     test(`${name}: each failed provider response persists and enqueues only its exact predecessor`, async () => {
       const { [exported]: route } = await import(`../dist/domains/cats/services/agents/routing/${file}.js`);
       const messageStore = new MessageStore();
+      const original = messageStore.append({
+        from: { kind: 'agent', catId: 'fable' },
+        userId: 'owner-1',
+        threadId: 'thread-a2a-parallel-failure',
+        content: 'Please handle this predecessor request',
+        mentions: ['bengal', 'lihua'],
+        timestamp: Date.now() - 100,
+        lifecycle: { kind: 'input', orderKey: 'original-predecessor-order' },
+      });
       const invocationQueue = new InvocationQueue(new InMemoryQueueLedgerStore());
       let availabilityChecks = 0;
       const triggerDeps = {
@@ -87,15 +97,17 @@ describe('provider failure returns through the durable response transaction', ()
         lihua: failingService('lihua'),
       };
 
+      const routeDeps = depsFor(services);
+      routeDeps.messageStore = messageStore;
       for await (const _event of route(
-        depsFor(services),
+        routeDeps,
         ['bengal', 'lihua'],
         'ideate from Fable',
         'owner-1',
         'thread-a2a-parallel-failure',
         {
           ownerAuthProvenance: 'strict',
-          a2aTriggerMessageId: 'source-from-fable',
+          a2aTriggerMessageId: original.id,
           a2aCallerCatId: 'fable',
           parentInvocationId: 'parent-invocation',
           onLifecycleInvocationStarted: async ({ catId, invocationId, startedAt }) => {
@@ -106,17 +118,29 @@ describe('provider failure returns through the durable response transaction', ()
               content: '',
               mentions: [],
               timestamp: startedAt,
+              replyTo: original.id,
               lifecycle: {
                 kind: 'response',
                 orderKey: `${startedAt}:${catId}`,
                 targetId: catId,
                 invocationId,
-                inputEntryIds: [],
-                inputMessageIds: ['source-from-fable'],
+                inputEntryIds: [queueEntryId(original.id)],
+                inputMessageIds: [original.id],
                 status: 'processing',
                 startedAt,
               },
             });
+            assert.equal(
+              messageStore.advanceLifecycleInputDispatch(original.id, {
+                kind: 'input',
+                orderKey: original.lifecycle.orderKey,
+                targetId: catId,
+                phase: 'dispatched',
+                statusMessageId: response.id,
+                dispatchedAt: startedAt,
+              }).kind,
+              'applied',
+            );
             return {
               responseMessageId: response.id,
               priorFrontierMessageId: null,
@@ -125,8 +149,8 @@ describe('provider failure returns through the durable response transaction', ()
                 targetId: catId,
                 invocationId,
                 responseMessageId: response.id,
-                inputEntryIds: [],
-                inputMessageIds: ['source-from-fable'],
+                inputEntryIds: [queueEntryId(original.id)],
+                inputMessageIds: [original.id],
                 privateInputEntryIds: [],
                 startedAt,
               },
@@ -160,6 +184,7 @@ describe('provider failure returns through the durable response transaction', ()
       assert.equal(rows.length, 2);
       for (const row of rows) {
         assert.deepEqual(row.targets, ['fable']);
+        assert.deepEqual(row.execution.failureReturnSourceMessageIdsByCat, { fable: [original.id] });
         assert.equal(row.sourceCategory, 'a2a_failure');
         assert.equal(row.execution.a2aParentInvocationId, 'parent-invocation');
         assert.ok(reports.some((report) => report.responseMessageId === row.payload.messageId));

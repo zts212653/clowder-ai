@@ -5,6 +5,7 @@ import {
   ACTION_TERMINAL_PREDICATE_KINDS,
   type ApprovalHubItem,
   ENTITY_STANCES,
+  isWatcherMemoryApproval,
   type RichCardBlock,
   tasteMemoryCorrectionTargetSchema,
 } from '@cat-cafe/shared';
@@ -26,6 +27,7 @@ const dispatchDetail = z.object({
   terminalPredicate: z.object({ kind: z.enum(ACTION_TERMINAL_PREDICATE_KINDS) }).optional(),
 });
 const tasteDetail = z.object({
+  sourceRole: z.literal('watcher').optional(),
   scene: z.string(),
   quote: z.string(),
   quotes: z.array(z.string()).optional(),
@@ -58,7 +60,8 @@ export function isExactInformationalApprovalCard(block: RichCardBlock, item: App
   const candidates = [expectedDomainCard(item)];
   // Old immutable cards establish provenance, not consent to their truncated preview.
   // Chat/Inbox render fresh canonical detail and submit its digest before the original writer runs.
-  if (item.sourceFeatureId === 'F221') candidates.push(expectedTasteCard(item, reconstructLegacyTasteProposalCard));
+  if (item.sourceFeatureId === 'F221' && !isWatcherMemoryApproval(item))
+    candidates.push(expectedTasteCard(item, reconstructLegacyTasteProposalCard));
   return candidates.some(
     (expected) =>
       expected !== null &&

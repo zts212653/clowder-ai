@@ -13,6 +13,7 @@ import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHost
 import type { CompanionContract } from '../src/domains/plugin/desktop-window-runtime/published-companion-v2.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
+import { registerUndeclaredCompanionPlugin } from './helpers/companion-configuration-fixture.js';
 
 // F336 Phase C U8, Host side: the living cat's skin is saved like any other, read as itself only on the
 // livingBody line, and projected to the cat an older line already draws; the saved choice is never rewritten.
@@ -47,6 +48,7 @@ async function fixture() {
   await app.register(cookie);
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute, { ownerUserId: OWNER });
+  registerUndeclaredCompanionPlugin(app);
   await app.register(conciergeRoutes, {
     conciergeConfigStore: store,
     conciergeThreadService: new ConciergeThreadService({ conciergeConfigStore: store, threadStore: new ThreadStore() }),

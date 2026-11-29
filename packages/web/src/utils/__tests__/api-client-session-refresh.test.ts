@@ -15,6 +15,75 @@ describe('HTTP authority before a physical Socket handshake', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('retries a session-bound send after a 401 when the refreshed account is the same', async () => {
+    let attempts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/api/session')) return Response.json({ userId: 'owner-a', csrfToken: 'fixture-only' });
+        if (url.endsWith('/api/messages') && ++attempts === 1) return new Response('{}', { status: 401 });
+        return Response.json({ status: 'queued' }, { status: 202 });
+      }),
+    );
+    const { apiFetch } = await import('../api-client');
+    const { inApiSession } = await import('../in-api-session');
+    const { apiSessionIdentity } = await import('../api-session-identity');
+    await apiFetch('/api/first');
+    const owner = apiSessionIdentity.getSnapshot();
+    const result = await inApiSession(owner, (signal) =>
+      apiFetch('/api/messages', { method: 'POST', body: '{"content":"keep me"}', signal }),
+    );
+    expect(result?.status).toBe(202);
+    expect(attempts).toBe(2);
+    expect(apiSessionIdentity.getSnapshot()).toBe(owner);
+  });
+
+  it('keeps the last confirmed account through a failed reconnect without authorizing that failure', async () => {
+    let sessionCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/api/session'))
+          return ++sessionCalls === 1 ? Response.json({ userId: 'owner-a' }) : new Response('{}', { status: 503 });
+        return Response.json({});
+      }),
+    );
+    const { apiFetch, refreshApiSession } = await import('../api-client');
+    const { apiSessionIdentity } = await import('../api-session-identity');
+    await apiFetch('/api/first');
+    const owner = apiSessionIdentity.getSnapshot();
+    await expect(refreshApiSession()).rejects.toThrow('503');
+    expect(apiSessionIdentity.getSnapshot()).toBe(owner);
+  });
+
+  it('cancels the old account body before retrying if refresh confirms another account', async () => {
+    let sessionCalls = 0;
+    let attempts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/api/session'))
+          return Response.json({ userId: ++sessionCalls === 1 ? 'owner-a' : 'owner-b' });
+        if (url.endsWith('/api/messages')) {
+          attempts++;
+          return new Response('{}', { status: 401 });
+        }
+        return Response.json({});
+      }),
+    );
+    const { apiFetch } = await import('../api-client');
+    const { inApiSession } = await import('../in-api-session');
+    const { apiSessionIdentity } = await import('../api-session-identity');
+    await apiFetch('/api/first');
+    await expect(
+      inApiSession(apiSessionIdentity.getSnapshot(), (signal) =>
+        apiFetch('/api/messages', { method: 'POST', body: '{"content":"account a only"}', signal }),
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(attempts).toBe(1);
+    expect(apiSessionIdentity.getSnapshot().ownerUserId).toBe('owner-b');
+  });
+
   it('coalesces concurrent reconnects and holds API reads behind the fresh cookie', async () => {
     const fresh = deferred<Response>();
     let sessionCalls = 0;

@@ -82,35 +82,6 @@ export function ImageArtworkControls({
     <>
       {!unifiedActions ? (
         <div className={styles.viewOptions}>
-          <details className={styles.menu} data-chat-background-layer="opaque">
-            <summary aria-label={t.viewport}>
-              <span role="status" aria-label={t.scale}>
-                {Math.round(viewport.renderedScale * 100)}%
-              </span>
-              <span aria-hidden>⌄</span>
-            </summary>
-            <div className={styles.menuBody}>
-              <button type="button" onClick={viewport.fit}>
-                {t.fit}
-              </button>
-              <button type="button" onClick={viewport.actual}>
-                100%
-              </button>
-              <button type="button" aria-label={t.zoomOutLabel} onClick={viewport.zoomOut}>
-                {t.zoomOut}
-              </button>
-              <button type="button" aria-label={t.zoomInLabel} onClick={viewport.zoomIn}>
-                {t.zoomIn}
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewport.panMode}
-                onClick={() => viewport.setPanMode(!viewport.panMode)}
-              >
-                {t.pan}
-              </button>
-            </div>
-          </details>
           {wholeWorkAction}
           <button type="button" aria-label={t.discussionLabel} onClick={onOpenDiscussion}>
             {t.discussion}

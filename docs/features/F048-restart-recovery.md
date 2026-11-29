@@ -93,7 +93,7 @@ Phase A 只做了后台清理（用户不可见），Phase A+ 补上用户可见
 
 - [x] AC-B1: 重启后：队列不丢（queued 条目可恢复）——F117 Phase D：`RedisQueueLedgerStore` 入队即持久化，`StartupReconciler` 启动时 `resumeQueue`（ADR-043「按 thread 建持久队列」）
 - [x] AC-B2: 不出现”双执行”（at-least-once + 去重）——ADR-043：enqueue/claim/commit/restore 为 Lua/CAS 原子转换，已实际 dispatch 的 target 按 History `dispatchRef` 幂等收敛、不再唤起
-- [x] AC-B3: 前端清晰可见：哪些因重启被中断、哪些仍在队列——源消息回执显示「收到，回复中断」、回复保留正文并标「已停止」、下方是「🔁 重启接续」；排队在 QueuePanel「排队等待中」（F117 AC-B5）。Siamese 11-13 在真实 Hub `[thread-id]` 看过
+- [x] AC-B3: 前端清晰可见：哪些因重启被中断、哪些仍在队列——源消息回执显示「收到，回复中断」、回复保留正文并标「已停止」、下方是「🔁 重启接续」；排队在 QueuePanel「排队等待中」（F117 AC-B5）。Siamese 11-13 在真实 Hub `[thread-id]` 看过（11-21 起图标改为 SVG，见 Timeline 末行）
 
 ## Acceptance Criteria — Phase C（重启后自动叫回被打断的猫）
 

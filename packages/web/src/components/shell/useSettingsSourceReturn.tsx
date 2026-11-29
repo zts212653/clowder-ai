@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { useToastStore } from '@/stores/toastStore';
 import type { ChatReadingPort } from '../thread-chat/useThreadChatReadingPort';
+import { threadIndicatorCopy } from '../thread-indicator.shell-copy';
 import { isSettingsRoute, SettingsReadingBridge, type SettingsReadingView } from './settings-reading-bridge';
 import { claimSettingsReadingScope } from './settings-reading-scope';
 import { settingsReadingSessionKey } from './settings-reading-session';
@@ -133,10 +134,23 @@ export function useSettingsReadingEntry(): () => void {
 
 /** Title hydration is metadata; it cannot retire a mounted reader that is restoring. */
 export function useSettingsReadingPort(label: string | null): (port: ChatReadingPort) => () => void {
-  const bridge = useContext(Context)?.bridge;
-  const labelRef = useRef(label);
+  const context = useContext(Context);
+  const bridge = context?.bridge;
+  const lobbyLabel = useShellCopy(threadIndicatorCopy).lobby;
+  // Re-offer a stable reader when the shell publishes its route; title hydration stays read-only.
+  const route = context?.enabled ? context.pathname : null;
+  const labelRef = useRef({ label, lobbyLabel });
   useLayoutEffect(() => {
-    labelRef.current = label;
-  }, [label]);
-  return useCallback((port) => bridge?.registerReadingPort(port, () => labelRef.current) ?? (() => {}), [bridge]);
+    labelRef.current = { label, lobbyLabel };
+  }, [label, lobbyLabel]);
+  return useCallback(
+    (port) =>
+      route === null
+        ? () => {}
+        : (bridge?.registerReadingPort(
+            port,
+            () => labelRef.current.label ?? (port.threadId === 'default' ? labelRef.current.lobbyLabel : null),
+          ) ?? (() => {})),
+    [bridge, route],
+  );
 }

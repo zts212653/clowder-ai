@@ -45,6 +45,45 @@ describe('dossier read snapshots', () => {
     rmSync(path);
     expect(loadDossierSnapshot(root).state).toBe('absent');
   });
+
+  test('keeps personal profiles and routing notes loaded when family-baselines YAML throws during toJS', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dossier-snapshot-family-alias-'));
+    roots.push(root);
+    const path = join(root, 'docs/team/cat-dossier.md');
+    mkdirSync(join(root, 'docs/team'), { recursive: true });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    writeFileSync(
+      path,
+      [
+        '```yaml',
+        '# structured-profile: cat:fixture',
+        'entityId: "cat:fixture"',
+        'oneLiner: "valid"',
+        'l0RoutingNote: "路由短句保持完整"',
+        '```',
+        '',
+        '```yaml',
+        '# structured-family-baselines',
+        'families: *missing',
+        '```',
+        '',
+      ].join('\n'),
+    );
+
+    const snapshot = loadDossierSnapshot(root);
+    expect(snapshot.state).toBe('loaded');
+    expect(snapshot.profiles.get('fixture')).toMatchObject({
+      entityId: 'cat:fixture',
+      oneLiner: 'valid',
+      l0RoutingNote: '路由短句保持完整',
+    });
+    expect(snapshot.familyBaselines).toEqual([]);
+    if (snapshot.state === 'loaded') {
+      expect(snapshot.diagnostics).toEqual([{ catId: 'family-baselines', reason: 'invalid_yaml', line: 9 }]);
+    }
+    expect(loadDossierProfiles(root).get('fixture')?.l0RoutingNote).toBe('路由短句保持完整');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('family-baselines'));
+  });
 });
 
 describe('canonical parser diagnostic projection', () => {

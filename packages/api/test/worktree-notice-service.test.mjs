@@ -118,12 +118,13 @@ test('queued retention uses fresh Git truth; renewal cancels old work and a late
 });
 
 function queryEnv(f, head = null) {
+  git(f.repo, 'config', 'remote.origin.url', 'https://github.com/fixture/repo.git');
   const bin = join(f.root, 'bin');
   mkdirSync(bin);
   const executable = join(bin, 'gh');
   writeFileSync(
     executable,
-    `#!/usr/bin/env node\nconst args=process.argv.slice(2);\nconst h=${JSON.stringify(head)};\nif(args[0]==='repo')console.log('fixture/repo');else if(args.some(x=>x.endsWith('/pulls')))console.log('[]');else if(args.includes('--paginate'))console.log(h);else console.log(JSON.stringify({base:{repo:{full_name:'fixture/repo'}},state:'closed',merged:true,head:{sha:h},merge_commit_sha:h,commits:1,html_url:'https://github.com/fixture/repo/pull/42'}));`,
+    `#!/usr/bin/env node\nconst args=process.argv.slice(2);\nconst h=${JSON.stringify(head)};\nif(args[0]==='repo')console.log('fixture/repo');else if(args.some(x=>x.endsWith('/pulls')))console.log('[]');else if(args.includes('--paginate'))console.log(h);else console.log(JSON.stringify({base:{ref:'main',repo:{full_name:'fixture/repo'}},state:'closed',merged:true,head:{sha:h},merge_commit_sha:h,commits:1,html_url:'https://github.com/fixture/repo/pull/42'}));`,
   );
   chmodSync(executable, 0o700);
   return { PATH: `${bin}:${process.env.PATH}`, CAT_CAFE_DATA_DIR: join(f.root, 'data') };

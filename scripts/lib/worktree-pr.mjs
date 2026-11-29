@@ -1,6 +1,7 @@
 /** Exact PR truth through the repository's canonical gh transport. No branch-name inference. */
 import { execFileSync } from 'node:child_process';
 import { validateOrigin } from './worktree-origin.mjs';
+import { prRepositoryRemote } from './worktree-pr-remote.mjs';
 import { git } from './worktree-reaper-probes.mjs';
 import { retentionStatus } from './worktree-retention.mjs';
 
@@ -14,7 +15,8 @@ export function parsePrSource(sourceRef) {
 export function prBaseTrackingRef(repo, truth) {
   if (typeof truth.baseRef !== 'string' || !git(repo, ['check-ref-format', `refs/heads/${truth.baseRef}`]).ok)
     throw new Error('PR base ref unavailable or invalid');
-  return `refs/remotes/origin/${truth.baseRef}`;
+  const { repository } = parsePrSource(truth.sourceRef);
+  return `refs/remotes/${prRepositoryRemote(repo, repository)}/${truth.baseRef}`;
 }
 
 /** PR membership is content evidence. Only worktree-local intent establishes responsibility. */
@@ -59,7 +61,14 @@ export function readPrTruth(
   const raw = JSON.parse(run(['api', `repos/${repository}/pulls/${number}`]));
   if (raw.base?.repo?.full_name !== repository) throw new Error('PR repository identity changed');
   const pr = {
-    state: raw.merged ? 'MERGED' : raw.state === 'open' ? 'OPEN' : raw.state === 'closed' ? 'CLOSED' : null,
+    state:
+      raw.merged === true
+        ? 'MERGED'
+        : raw.merged === false && raw.state === 'open'
+          ? 'OPEN'
+          : raw.merged === false && raw.state === 'closed'
+            ? 'CLOSED'
+            : null,
     headRefOid: raw.head?.sha,
     mergeCommit: { oid: raw.merge_commit_sha },
     url: raw.html_url,

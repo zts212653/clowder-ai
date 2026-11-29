@@ -65,14 +65,22 @@ function validateRoomJoin(roomInput: unknown, userId: string): RoomJoinAck {
 export function buildCancelMessages(result: CancelResult): AgentMessage[] {
   if (!result.cancelled) return [];
   const now = Date.now();
+  const singleTargetExecutionId =
+    !result.executionIdByCatId && result.catIds.length === 1 && result.executionIds?.length === 1
+      ? result.executionIds[0]
+      : undefined;
   // Only the execution/lifecycle owner may publish done. An empty target set
   // cannot be attributed to an invented default member.
-  return result.catIds.map((catId) => ({
-    type: 'status' as const,
-    catId: createCatId(catId),
-    content: '正在停止，等待执行状态确认',
-    timestamp: now,
-  }));
+  return result.catIds.map((catId) => {
+    const executionId = result.executionIdByCatId?.[catId] ?? singleTargetExecutionId;
+    return {
+      type: 'status' as const,
+      catId: createCatId(catId),
+      ...(executionId ? { invocationId: executionId } : {}),
+      content: '正在停止，等待执行状态确认',
+      timestamp: now,
+    };
+  });
 }
 
 export class SocketManager {
@@ -146,6 +154,8 @@ export class SocketManager {
     });
     const corsOrigins = resolveFrontendCorsOrigins(process.env, console);
     this.io = new Server(httpServer, {
+      perMessageDeflate: { threshold: 1024 },
+      httpCompression: { threshold: 1024 },
       cors: {
         origin: corsOrigins,
         credentials: true,
@@ -376,7 +386,11 @@ export class SocketManager {
             );
             const terminalCatIds = [...new Set([...cancelledCatIds, ...recoveredCatIds])];
             if (terminalCatIds.length > 0) {
-              for (const msg of buildCancelMessages({ cancelled: true, catIds: terminalCatIds })) {
+              for (const msg of buildCancelMessages({
+                cancelled: true,
+                catIds: terminalCatIds,
+                executionIdByCatId: cancelAllResult.executionIdByCatId,
+              })) {
                 this.broadcastAgentMessage(msg, data.threadId);
               }
               for (const catId of terminalCatIds) {

@@ -36,7 +36,7 @@ export function useWorksSourceRefresh(
           .flatMap((message) => {
             const blocks = message.extra?.rich?.blocks?.filter(
               (block) =>
-                ['media_gallery', 'file', 'diff', 'audio', 'html_widget'].includes(block.kind) ||
+                ['media_gallery', 'file', 'diff', 'audio', 'html_widget', 'interactive'].includes(block.kind) ||
                 (block.kind === 'card' && block.meta?.kind === 'work_reference'),
             );
             const content = message.contentBlocks?.filter((block) => block.type === 'image' || block.type === 'file');
@@ -72,7 +72,7 @@ export function useWorksSourceRefresh(
   }, [enabled, threadId, refetch, scopeToThread]);
 }
 
-export function useThreadArtifacts(threadId: string | undefined, view?: 'works', active = true) {
+export function useThreadArtifacts(threadId: string | undefined, view?: 'works', active: boolean | number = true) {
   const scopeThreadId = view === 'works' && threadId === 'default' ? undefined : threadId;
   const identity = useSyncExternalStore(
     apiSessionIdentity.subscribe,
@@ -81,11 +81,11 @@ export function useThreadArtifacts(threadId: string | undefined, view?: 'works',
   );
   const key = JSON.stringify([identity.ownerUserId, identity.generation, scopeThreadId, view]);
   const entry = useMemo(() => threadArtifactsEntry(key, scopeThreadId, view), [key, scopeThreadId, view]);
-  const subscribe = useCallback((listener: () => void) => entry.subscribe(listener, active), [entry, active]);
+  const subscribe = useCallback((listener: () => void) => entry.subscribe(listener, Boolean(active)), [entry, active]);
   const snapshot = useSyncExternalStore(subscribe, entry.getSnapshot, entry.getSnapshot);
   const refetch = useCallback(() => {
     if (active) entry.refetch();
   }, [active, entry]);
-  useWorksSourceRefresh(scopeThreadId, active && view === 'works', refetch);
-  return { ...snapshot, loading: active && snapshot.loading, refetch };
+  useWorksSourceRefresh(scopeThreadId, Boolean(active) && view === 'works', refetch);
+  return { ...snapshot, loading: Boolean(active) && snapshot.loading, refetch };
 }

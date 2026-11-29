@@ -34,6 +34,14 @@ function source(f, commands, env = environment(f)) {
   );
 }
 
+test('named API admission is mandatory even if optional preload variables are erased after dotenv', (t) => {
+  const f = namedAlphaFixture(t);
+  const result = source(f, 'unset CAT_CAFE_ALPHA_COORDINATES NODE_OPTIONS npm_config_node_options\napi_launch_command');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /node dist\/bootstrap\/named-alpha\.js$/);
+  assert.doesNotMatch(result.stdout, /pnpm run start/, 'the final API must not depend on pnpm forwarding a preload');
+});
+
 test('the real start-dev consumer reasserts the loaded tuple after stale dotenv and binds web loopback', (t) => {
   const f = namedAlphaFixture(t);
   writeFileSync(

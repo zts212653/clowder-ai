@@ -8,13 +8,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
-import { CURRENT_SCHEMA_VERSION } from '../../dist/domains/memory/schema.js';
+import { applyMigrations, CURRENT_SCHEMA_VERSION } from '../../dist/domains/memory/schema.js';
 
-test('file initialization yields while a real SQLite writer holds the migration lock', async () => {
+async function assertInitializationYields({ initialized = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'sqlite-init-liveness-'));
   const dbPath = join(root, 'evidence.sqlite');
   const seed = new Database(dbPath);
   seed.pragma('journal_mode = WAL');
+  if (initialized) applyMigrations(seed);
   seed.exec("CREATE TABLE initialization_witness (value TEXT); INSERT INTO initialization_witness VALUES ('kept')");
   seed.close();
   const holder = fork(new URL('../helpers/sqlite-initialization-lock.mjs', import.meta.url), [dbPath], {
@@ -54,7 +55,13 @@ test('file initialization yields while a real SQLite writer holds the migration 
     await closed;
     await rm(root, { recursive: true, force: true });
   }
-});
+}
+
+test('file initialization yields while a real SQLite writer holds the migration lock', () =>
+  assertInitializationYields());
+
+test('an initialized file yields and reinstalls its fences after a real writer releases the lock', () =>
+  assertInitializationYields({ initialized: true }));
 
 test('a file initialized off the caller supports durable writes and a read-only child connection', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sqlite-init-state-'));

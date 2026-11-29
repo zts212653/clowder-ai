@@ -51,7 +51,7 @@ function assertExpiredAlphaIdle(config, record, evidence, deps, leaseRemoved, co
   const expected = leaseRemoved ? [] : [basename(evidence.sources.lease.path)];
   if (JSON.stringify(names) !== JSON.stringify(expected))
     throw new Error('expired producer lease set changed or conflicts');
-  assertNoOtherAlphaGeneration(config, coordinates);
+  assertNoOtherAlphaGeneration(config, coordinates, record, deps);
   assertNamedAlphaNotServing(coordinates, { readCwds: deps.readCwds });
 }
 

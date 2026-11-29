@@ -22,6 +22,7 @@ export const executionRowCopy = defineShellCopy(
         queueTail: (count: number): string => ` · 排队 ${count}`,
         queuePausedTail: ' · 排队已暂停',
         quietMinutes: (minutes: number): string => `${minutes} 分钟没有动静`,
+        quietClock: (time: string): string => `静默 ${time}`,
         quietUnknown: '没有动静',
         holdingOne: (who: string, time: string): string => `${who} 在等 · ${time} 醒`,
         holdingMany: (count: number, time: string): string => `${count} 只猫在等 · 最早 ${time} 醒`,
@@ -38,6 +39,10 @@ export const executionRowCopy = defineShellCopy(
         paused: '已暂停',
         waiting: (count: number): string => `排队 ${count}`,
         holding: '在等',
+      },
+      native: {
+        suspected: '可能卡住',
+        state: { ACTIVE: '运行中', PENDING: '等待中', DONE: '已完成', ERROR: '失败', UNKNOWN: '状态待确认' },
       },
       activity: {
         full_gate: '全量门禁',
@@ -106,6 +111,7 @@ export const executionRowCopy = defineShellCopy(
         queueTail: (count: number): string => ` · ${count} queued`,
         queuePausedTail: ' · queue paused',
         quietMinutes: (minutes: number): string => `No activity for ${minutes} min`,
+        quietClock: (time: string): string => `Quiet for ${time}`,
         quietUnknown: 'No activity',
         holdingOne: (who: string, time: string): string => `${who} waiting · wakes ${time}`,
         holdingMany: (count: number, time: string): string => `${count} cats waiting · first wakes ${time}`,
@@ -122,6 +128,10 @@ export const executionRowCopy = defineShellCopy(
         paused: 'Paused',
         waiting: (count: number): string => `${count} queued`,
         holding: 'Waiting',
+      },
+      native: {
+        suspected: 'Possible stall',
+        state: { ACTIVE: 'running', PENDING: 'pending', DONE: 'finished', ERROR: 'failed', UNKNOWN: 'unverified' },
       },
       activity: {
         full_gate: 'Full gate',
@@ -213,6 +223,7 @@ export const executionRowCopy = defineShellCopy(
       'status.waiting': [[1], [12]],
       'status.queueTail': [[1], [12]],
       'status.quietMinutes': [[1], [12]],
+      'status.quietClock': [['2:04'], ['12:30']],
       'panel.running': [[1], [12]],
       'panel.queue': [[1], [12]],
       'panel.waitActive': [

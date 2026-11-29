@@ -33,6 +33,9 @@ import type { TaskProbeSource } from './TaskProbeSource.js';
 
 export const ENTRUSTED_WORK_TERMINAL_ACTION_REQUIRED = 'ENTRUSTED_WORK_TERMINAL_ACTION_REQUIRED' as const;
 export const ENTRUSTED_WORK_ADMISSION_CONFLICT = 'ENTRUSTED_WORK_ADMISSION_CONFLICT' as const;
+
+export type TaskRegistrationPosition = { timestamp: number; id: string };
+export type TaskRegistrationPage = { tasks: TaskItem[]; nextCursor?: TaskRegistrationPosition };
 export const TASK_SUBJECT_ALREADY_EXISTS = 'TASK_SUBJECT_ALREADY_EXISTS' as const;
 export const TASK_SUBJECT_NAMESPACE_RESERVED = 'TASK_SUBJECT_NAMESPACE_RESERVED' as const;
 export const TASK_SUBJECT_SNAPSHOT_CONFLICT = 'TASK_SUBJECT_SNAPSHOT_CONFLICT' as const;
@@ -263,6 +266,12 @@ export interface ITaskStore {
     binding: ManagedWorkBinding,
   ): TaskItem | Promise<TaskItem>;
   listByKind(kind: TaskKind): TaskItem[] | Promise<TaskItem[]>;
+  listByRegistrationBefore?(
+    kind: TaskKind,
+    startedAt: number,
+    limit: number,
+    after?: TaskRegistrationPosition,
+  ): TaskRegistrationPage | Promise<TaskRegistrationPage>;
   listDueDeploymentWaitRecovery(limit?: number, now?: number): TaskItem[] | Promise<TaskItem[]>;
   listDeploymentWaitProjectionCandidates(): TaskItem[] | Promise<TaskItem[]>;
   listDeploymentWaitAuditCandidates(

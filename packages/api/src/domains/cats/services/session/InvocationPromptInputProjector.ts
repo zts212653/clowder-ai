@@ -1,4 +1,5 @@
 import type { InvocationPromptInputProjection } from '@cat-cafe/shared';
+import { sanitizeWatcherProfileCardMessage } from '../../../approval-hub/watcher-profile-card-redaction.js';
 import type { IMessageStore, StoredMessage } from '../stores/ports/MessageStore.js';
 import type { ITurnExecutionStore } from '../stores/ports/TurnExecutionStore.js';
 
@@ -63,7 +64,7 @@ export async function projectInvocationPromptInput(
         messageId,
         status: 'available' as const,
         author: messageAuthor(message),
-        excerpt: excerpt(message.content),
+        excerpt: excerpt(sanitizeWatcherProfileCardMessage(message).content),
       };
     }),
   );

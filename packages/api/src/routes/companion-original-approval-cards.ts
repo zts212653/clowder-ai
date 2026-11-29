@@ -1,4 +1,6 @@
 import type { ApprovalHubItem, RichBlock, RichCardBlock, UnifiedAttentionOriginalApprovalCard } from '@cat-cafe/shared';
+import { isWatcherMemoryApproval } from '@cat-cafe/shared';
+import { sanitizeWatcherProfileCardBlock } from '../domains/approval-hub/watcher-profile-card-redaction.js';
 import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import { isExactInformationalApprovalCard } from './companion-informational-approval-card.js';
 
@@ -25,10 +27,7 @@ const ORIGINAL_CARD_VALIDATORS = {
   F260: { family: 'informational', blockId: (proposalId) => `entity-proposal-${proposalId}` },
 } as const satisfies Record<OriginalCardProducerId, OriginalCardValidator>;
 
-export interface OriginalApprovalCardRead {
-  proofs: ReadonlyMap<string, UnifiedAttentionOriginalApprovalCard>;
-  reasons: readonly string[];
-}
+export type OriginalApprovalCardRead = ReadonlyMap<string, UnifiedAttentionOriginalApprovalCard | null>;
 
 export type OriginalApprovalCardMessageStore = Pick<IMessageStore, 'getById'>;
 
@@ -45,30 +44,18 @@ export async function readOriginalApprovalCards(
   items: ApprovalHubItem[],
   ownerUserId: string,
   messageStore?: OriginalApprovalCardMessageStore,
+  options?: { redactWatcherProfileTarget?: boolean },
 ): Promise<OriginalApprovalCardRead> {
   const candidates = items.filter(isOriginalCardProducer);
-  if (candidates.length === 0) return { proofs: new Map(), reasons: [] };
-  if (!messageStore) {
-    return { proofs: new Map(), reasons: ['original_approval_card_unverified'] };
-  }
-
-  const proofs = new Map<string, UnifiedAttentionOriginalApprovalCard>();
-  let incomplete = false;
-  await Promise.all(
+  const cards = await Promise.all(
     candidates.map(async (item) => {
-      try {
-        const proof = await readOneOriginalApprovalCard(item, ownerUserId, messageStore);
-        if (proof) proofs.set(originalApprovalCardKey(item), proof);
-        else incomplete = true;
-      } catch {
-        incomplete = true;
-      }
+      const proof = messageStore
+        ? await readOneOriginalApprovalCard(item, ownerUserId, messageStore, options).catch(() => null)
+        : null;
+      return [originalApprovalCardKey(item), proof] as const;
     }),
   );
-  return {
-    proofs,
-    reasons: incomplete ? ['original_approval_card_unverified'] : [],
-  };
+  return new Map(cards);
 }
 
 function isOriginalCardProducer(item: ApprovalHubItem): item is ApprovalHubItem & {
@@ -81,6 +68,7 @@ async function readOneOriginalApprovalCard(
   item: ApprovalHubItem & { sourceFeatureId: OriginalCardProducerId },
   ownerUserId: string,
   messageStore: OriginalApprovalCardMessageStore,
+  options?: { redactWatcherProfileTarget?: boolean },
 ): Promise<UnifiedAttentionOriginalApprovalCard | null> {
   if (item.navigation.state !== 'anchored') return null;
   const { approvalCardRef } = item.navigation;
@@ -96,13 +84,18 @@ async function readOneOriginalApprovalCard(
   if (stamped.length !== 1) return null;
   const block = stamped[0];
   if (!isExactProducerCard(block, item, validator)) return null;
+  const cloned = structuredClone(block);
+  const projectedBlock =
+    options?.redactWatcherProfileTarget && isWatcherMemoryApproval(item)
+      ? sanitizeWatcherProfileCardBlock(cloned)
+      : cloned;
   return {
     cardRef: {
       threadId: approvalCardRef.threadId,
       messageId: approvalCardRef.messageId,
       blockId: block.id,
     },
-    block: structuredClone(block),
+    block: projectedBlock.kind === 'card' ? projectedBlock : cloned,
   };
 }
 
@@ -118,7 +111,17 @@ function liveMessageMatches(
       !message._tombstone &&
       message.userId === ownerUserId &&
       message.threadId === cardThreadId &&
-      message.catId === item.requesterCatId,
+      matchesAuthor(message, item),
+  );
+}
+
+function matchesAuthor(message: StoredMessage, item: ApprovalHubItem): boolean {
+  if (!isWatcherMemoryApproval(item)) return message.catId === item.requesterCatId;
+  return (
+    message.catId === null &&
+    message.from?.kind === 'system' &&
+    message.from.service === 'watcher-panel' &&
+    message.source?.connector === 'watcher-panel'
   );
 }
 

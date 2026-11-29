@@ -1,4 +1,9 @@
-import type { ThreadArtifactDTO, WorkVideoContext } from '@cat-cafe/shared';
+import {
+  artifactShelf,
+  type ThreadArtifactDTO,
+  type ThreadArtifactType,
+  type WorkVideoContext,
+} from '@cat-cafe/shared';
 import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
 import type { WorkReadResult } from './types.js';
 
@@ -7,14 +12,8 @@ export function workCardArtifact(item: WorkReadResult, production?: WorkVideoCon
   const createdAt = Date.parse(item.revision.committedAt);
   if (!Number.isFinite(createdAt)) throw new MediaOwnerError('media_unavailable');
   return {
-    type:
-      item.description.mediaType === 'text/html'
-        ? 'widget'
-        : item.description.mediaType === 'video/mp4'
-          ? 'video'
-          : item.description.mediaType.startsWith('image/')
-            ? 'image'
-            : 'file',
+    shelf: artifactShelf({ kind: 'saved-work' }),
+    type: workArtifactType(item.description.mediaType),
     name: item.version.title,
     mime: item.description.mediaType,
     catId: item.revision.committedBy.kind === 'cat' ? item.revision.committedBy.actorId : null,
@@ -34,4 +33,9 @@ export function workCardArtifact(item: WorkReadResult, production?: WorkVideoCon
         : {}),
     },
   };
+}
+export function workArtifactType(mediaType: string): ThreadArtifactType {
+  if (mediaType === 'text/html') return 'widget';
+  if (mediaType === 'video/mp4') return 'video';
+  return mediaType.startsWith('image/') ? 'image' : 'file';
 }

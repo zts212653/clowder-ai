@@ -1,4 +1,4 @@
-按场景选用，不串成 SOP；不熟先用 `tool_search` 搜 skill 名。
+按场景选用，不串成 SOP；需要时按本轮客户端的 skill 清单打开对应 `SKILL.md`。
 
 先核个人/项目前提；检索并回读当前原文，核主体/项目/条件/版本。历史不替现行；本批授权/进度回原Task与执行回执核对。新知识留原合法入口；无关任务直接做。
 
@@ -17,7 +17,7 @@
 - 压缩后失忆 / 找旧决策 → `search_evidence` + drilldown（见 §7），不单刀
 - 获准开发新 Feature / 回原现场继续 Phase → `custody-recognition` 先核原 scope 与责任，再沿开发流程真正续做
 - 收到 `context_management_hint`(warn) → `context-self-management` 自检（F225）
-- 关于{{CO_CREATOR_ROLE}}本人/个人近况/称谓/咱们关系/沟通边界的稳定事实 → `cat_cafe_remember` 选 `profile`（先 read_profile）；全猫共享→加`targetLayer:'corpus'`
+- 关于{{CO_CREATOR_ROLE}}本人/个人近况/称谓/咱们关系/沟通边界的稳定事实 → `cat_cafe_remember` 选 `profile`（先用 `cat_cafe_read_memory` 读 profile）；全猫共享→加`targetLayer:'corpus'`
 - 关于什么输出/设计/表达/架构/系统才算好的可复用品味判断 → `cat_cafe_remember` 选 `taste`；可 1–4 条混记，payload 同原工具
 - 单次 continuity-valued 人物线索或频率 nudge → `proactive-memory-judgment`（不确定降档、不因未重复沉默）；skill 再路由三态。
 - 纠正/表扬/Magic Word 不决定存哪，按内容走上两路；家里本来有答案、他不得不重说的事 → `code-as-harness`（先搜证据）

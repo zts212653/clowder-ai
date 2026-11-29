@@ -66,20 +66,23 @@ for (const failure of ['before-commit', 'after-commit']) {
     assert.equal(f.store.getById(f.response.id).lifecycle.status, 'processing');
     f.store.commitLifecycleAppendAdmission = commit;
     if (failure === 'before-commit') {
-      assert.equal(
-        (await f.processor.processNext('home', 'owner')).started,
-        false,
+      // The Live source waits for its own retry, but its independent ordinary sibling keeps draining
+      // (Queue admission backoff wakes independent targets): only that member is claimed, so the
+      // still-busy Live target is neither claimed nor replaced.
+      const sibling = await f.processor.processNext('home', 'owner');
+      assert.equal(sibling.started, true, 'a Live admission retry must not block its ordinary sibling');
+      assert.deepEqual(
+        sibling.entry.claimedTargetIds,
+        ['kimi'],
         'the ordinary multi-target batch cannot replace its still-busy Live target',
       );
-      assert.deepEqual(starts, []);
-      assert.equal(
-        (await f.read()).statusCode,
-        200,
-        'retry resumes the original exact Live response before the sibling becomes eligible',
-      );
+    } else {
+      assert.equal((await f.processor.processNext('home', 'owner')).started, true);
     }
-    assert.equal((await f.processor.processNext('home', 'owner')).started, true);
     await finished;
+    // The Live source's own retry resumes its original exact response and delivers it once.
+    if (failure === 'before-commit')
+      assert.equal((await f.read()).statusCode, 200, 'retry resumes the original exact Live response');
     assert.deepEqual(starts, [['kimi']], 'the busy Live child must not be replaced');
     assert.equal(f.store.getById(f.response.id).lifecycle.invocationId, f.auth.invocationId);
     const input = f.store.getById(f.message.id);

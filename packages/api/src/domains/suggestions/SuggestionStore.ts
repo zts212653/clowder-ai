@@ -72,6 +72,7 @@ export interface ISuggestionStore {
     fence?: import('../concierge/watcher/watcher-output-fence.js').WatcherOutputFence,
   ): Promise<CreateSuggestionResult>;
   get(id: string): Promise<SuggestionRecord | null>;
+  getForMessage(messageId: string): Promise<SuggestionRecord | null>;
   /**
    * Replace the record iff its stored revision is `expectedRevision`; `next.revision` must be `expectedRevision + 1`.
    * The per-kind counts and the open set move in the same atomic step.

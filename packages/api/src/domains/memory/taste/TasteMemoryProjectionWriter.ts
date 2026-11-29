@@ -12,6 +12,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import type { TasteMemoryOwnerAction } from '@cat-cafe/shared';
 import { parseDocument } from 'yaml';
+import { assertNamedAlphaInput, assertNamedAlphaWritablePath } from '../../../utils/named-alpha-path-policy.js';
 import {
   type GitTastePublicationInput,
   type GitTastePublicationOptions,
@@ -23,6 +24,7 @@ import { projectTasteIndex } from '../../taste/services/taste-index-projection.j
 import { parseTasteVignette, type TasteDecisionPayload, type TasteMemoryVisibility } from './TasteMemoryReader.js';
 import { serializeTasteFrontmatter } from './taste-frontmatter-serialization.js';
 import { validTasteSourcePath } from './taste-memory-identity.js';
+import { admittedTasteSourcePath, canReadPublishedTasteSource } from './taste-source-paths.js';
 
 export class TasteMemoryMutationError extends Error {
   constructor(readonly code: 'not_available' | 'stale_revision' | 'source_unavailable') {
@@ -60,6 +62,7 @@ export class TasteMemoryProjectionWriter {
     if (sourcePath.startsWith('docs/') && this.repository.publishedSnapshot) {
       const snapshot = await this.repository.publishedSnapshot();
       if (snapshot) {
+        if (!(await canReadPublishedTasteSource(this.repository, sourcePath))) return null;
         const content = await snapshot.read(sourcePath);
         const parsed = content === null ? null : parseForSource(content, sourcePath, true);
         return parsed && content !== null
@@ -67,7 +70,9 @@ export class TasteMemoryProjectionWriter {
           : null;
       }
     }
-    const root = realpathSync(await resolveCanonicalTasteRoot(this.repository));
+    const repositoryRoot = await resolveCanonicalTasteRoot(this.repository);
+    if (!admittedTasteSourcePath(repositoryRoot, sourcePath)) return null;
+    const root = realpathSync(repositoryRoot);
     const content = readCanonicalFile(resolve(root, sourcePath));
     if (content === null) return null;
     const parsed = parseForSource(content, sourcePath, true);
@@ -92,6 +97,8 @@ export class TasteMemoryProjectionWriter {
     knownTargetRevision?: string;
     recordTargetRevision: (revision: string | null) => void;
   }): Promise<TasteMemoryProjectionResult> {
+    const sourceRoot = this.repository.gitCheckoutRoot();
+    assertNamedAlphaWritablePath(sourceRoot);
     let projected: TasteMemoryProjectionResult | null = null;
     const tombstonePath = tasteTombstonePath(input.sourcePath);
     const files =
@@ -99,7 +106,7 @@ export class TasteMemoryProjectionWriter {
         ? [input.sourcePath, 'docs/taste/index.md', tombstonePath]
         : [input.sourcePath, 'docs/taste/index.md'];
     const publicationInput: GitTastePublicationInput = {
-      sourceRoot: this.repository.gitCheckoutRoot(),
+      sourceRoot,
       branchSuffix: input.command.requestId,
       commitMessage: `taste(F321): ${input.command.action} ${basename(input.sourcePath)}\n\nWhy: apply an owner-approved, revision-bound Taste lifecycle action without rewriting source conversation history.`,
       filesToCommit: files,
@@ -139,6 +146,7 @@ function projectInRoot(
     recordTargetRevision: (revision: string | null) => void;
   },
 ): { changed: boolean; projection: TasteMemoryProjectionResult } {
+  validateProjectionOutputs(root, input.sourcePath, input.command);
   const canonicalRoot = realpathSync(root);
   const target = resolve(canonicalRoot, input.sourcePath);
   const tombstonePath = resolve(canonicalRoot, tasteTombstonePath(input.sourcePath));
@@ -262,6 +270,7 @@ function applyTasteCorrectionPatch(
 function projectIndexFile(root: string, sourcePath: string, payload: TasteDecisionPayload | null): boolean {
   if (!sourcePath.startsWith('docs/taste/vignettes/')) return false;
   const indexPath = join(root, 'docs/taste/index.md');
+  assertNamedAlphaWritablePath(indexPath);
   const current = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null;
   const next = projectTasteIndex(current, sourcePath, payload);
   if (current === next) return false;
@@ -275,6 +284,7 @@ function parseForSource(content: string, sourcePath: string, includeRetired: boo
 }
 
 function readCanonicalFile(path: string): string | null {
+  assertNamedAlphaInput(path);
   if (!existsSync(path)) return null;
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.isSymbolicLink() || realpathSync(path) !== path) {
@@ -284,14 +294,22 @@ function readCanonicalFile(path: string): string | null {
 }
 
 function atomicWrite(path: string, content: string): void {
+  assertNamedAlphaWritablePath(path);
   mkdirSync(dirname(path), { recursive: true });
   const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  assertNamedAlphaWritablePath(temporary);
   try {
     writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx' });
     renameSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });
   }
+}
+
+function validateProjectionOutputs(root: string, sourcePath: string, command: TasteMemoryOwnerAction): void {
+  assertNamedAlphaWritablePath(resolve(root, sourcePath));
+  if (sourcePath.startsWith('docs/')) assertNamedAlphaWritablePath(join(root, 'docs/taste/index.md'));
+  if (command.action === 'hard_forget') assertNamedAlphaWritablePath(resolve(root, tasteTombstonePath(sourcePath)));
 }
 
 function revisionOf(content: string): string {

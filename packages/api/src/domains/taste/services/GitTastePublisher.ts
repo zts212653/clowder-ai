@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deploymentDefaults } from '@cat-cafe/shared';
+import { NamedAlphaPathRefusal } from '../../../utils/named-alpha-path-policy.js';
 import { retainPublishedTasteSnapshot } from './PublishedTasteSnapshot.js';
 import { prepareTastePublicationToolchain } from './TastePublicationToolchain.js';
 
@@ -202,6 +203,10 @@ export async function publishTasteProjection(
   input: GitTastePublicationInput,
   options: GitTastePublicationOptions = {},
 ): Promise<GitTastePublicationResult> {
+  // Named instances consume shared Taste as read-only knowledge. Publication belongs to the ordinary owner runtime.
+  if (process.env.CAT_CAFE_ALPHA_COORDINATES !== undefined) {
+    throw new NamedAlphaPathRefusal('Named Alpha shared Taste publication is read-only');
+  }
   const branchName = `taste/publish-${sanitizeBranchSuffix(input.branchSuffix)}`;
 
   for (let attempt = 1; attempt <= PUBLICATION_ATTEMPTS; attempt++) {

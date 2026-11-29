@@ -1,7 +1,22 @@
 import type { TaskItem, UpdateTaskInput } from '@cat-cafe/shared';
+import { handoffUsesOrdinaryTaskResult } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
 import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
 import { hasOutstandingDeploymentWait } from '../domains/ball-custody/ordinary-task-deployment-wait.js';
+import { isOrdinaryManagedCommandWake } from '../domains/ball-custody/task-handoff-source.js';
+import {
+  AuthInvocationKeys,
+  authInvocationPurpose,
+} from '../domains/cats/services/agents/invocation/auth-invocation-keys.js';
 import type { InvocationRecord } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { readInvocationTriggerSource } from '../domains/cats/services/agents/invocation/invocation-trigger-source.js';
+import {
+  InvocationSourceError,
+  type PrivateAdmissionReader,
+  privateControlSourceWatchKeys,
+  requireFailureSourceCoords,
+  requirePrivateControlSource,
+} from '../domains/cats/services/agents/invocation/private-control-source.js';
+import { isWithdrawnMessageSource } from '../domains/cats/services/stores/admitted-system-source.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import {
   type OrdinaryTaskMutationResult,
@@ -21,17 +36,37 @@ export async function updateOrdinaryTaskFromCallback(input: {
   messages: Pick<IMessageStore, 'getById'>;
   fence: TaskMutationWriteFence;
   handoffs?: OrdinaryTaskHandoffService;
+  privateAdmissions?: PrivateAdmissionReader;
 }): Promise<OrdinaryTaskMutationResult | { kind: 'refused'; reason: string; task: TaskItem }> {
   const { record, task } = input;
   if (input.data.status === 'done' && record.threadId !== task.threadId && hasOutstandingDeploymentWait(task))
     return { kind: 'refused', reason: 'task_wait_active', task };
   const exactExecution = task.executionRef?.invocationId === record.invocationId;
-  const sourceId = record.originTriggerMessageId ?? record.a2aTriggerMessageId;
+  const trigger = readInvocationTriggerSource(record);
+  const control = trigger?.kind === 'private_control' ? trigger : undefined;
+  if (control) {
+    await requirePrivateControlSource(control, record, input.messages, input.privateAdmissions);
+    if (task.ownerCatId !== record.catId || task.threadId !== record.threadId || task.userId !== record.userId)
+      return { kind: 'refused', reason: 'task_control_source_invalid', task };
+  }
+  const sourceId = trigger?.kind === 'message' ? trigger.messageId : undefined;
+  if (trigger?.threadId !== undefined && trigger.threadId !== record.threadId)
+    return { kind: 'refused', reason: 'task_source_withdrawn', task };
   const source = sourceId ? await input.messages.getById(sourceId) : null;
+  const failureSources = trigger?.kind === 'message' ? (trigger.persistentSourceCoords ?? []) : [];
+  for (const coords of failureSources) await requireFailureSourceCoords(coords, record, input.messages);
+  if (source && (source.threadId !== record.threadId || source.userId !== record.userId))
+    return { kind: 'refused', reason: 'task_source_withdrawn', task };
   const handoff = source?.extra?.taskHandoff;
-  if (input.data.status === 'done' && handoff && 'approval' in handoff.issuer && !input.finalReport)
+  if (
+    input.data.status === 'done' &&
+    ((handoff && handoffUsesOrdinaryTaskResult(handoff)) ||
+      source?.extra?.taskReviewReturn ||
+      isOrdinaryManagedCommandWake(source)) &&
+    !input.finalReport
+  )
     return { kind: 'refused', reason: 'task_result_message_required', task };
-  if (source?.extra?.taskHandoffInvalid || source?.deletedAt || source?.recall || source?._tombstone)
+  if ((sourceId && !source) || source?.extra?.taskHandoffInvalid || (source && isWithdrawnMessageSource(source)))
     return { kind: 'refused' as const, reason: 'task_source_withdrawn', task };
   const sourceRevision = handoff
     ? handoff.expected.ownerRevision + Number(handoff.expected.ownerCatId !== handoff.ownerCatId)
@@ -72,6 +107,77 @@ export async function updateOrdinaryTaskFromCallback(input: {
     return { kind: 'refused' as const, reason: 'task_assignment_changed', task };
   if (!handoff && !exactExecution && task.ownerChangedAt !== undefined && record.createdAt <= task.ownerChangedAt)
     return { kind: 'refused' as const, reason: 'task_assignment_changed', task };
+  let executionSourceId = sourceId;
+  if (control && input.data.status === 'doing') {
+    executionSourceId =
+      assignment?.threadId === task.threadId
+        ? assignment.id
+        : control.persistentSourceCoords?.sourceThreadId === task.threadId
+          ? control.persistentSourceCoords.sourceMessageId
+          : (task.sourceMessageId ?? undefined);
+    const homeSource = executionSourceId ? await input.messages.getById(executionSourceId) : null;
+    if (
+      !homeSource ||
+      homeSource.threadId !== task.threadId ||
+      homeSource.userId !== record.userId ||
+      isWithdrawnMessageSource(homeSource) ||
+      homeSource.lifecycle?.kind === 'delivery_failure'
+    )
+      return { kind: 'refused', reason: 'task_source_withdrawn', task };
+  }
+  const writeFence: TaskMutationWriteFence = {
+    watchKeys: [
+      ...(input.fence.watchKeys ?? []),
+      ...(control ? privateControlSourceWatchKeys(control) : []),
+      ...(control && task.sourceMessageId ? [`msg:${task.sourceMessageId}`] : []),
+      ...failureSources.flatMap((coords) => [`msg:${coords.sourceMessageId}`, `msg:${coords.failureMessageId}`]),
+      AuthInvocationKeys.record(record.invocationId),
+      AuthInvocationKeys.latest(record.threadId, record.catId, authInvocationPurpose(record)),
+      ...(sourceId ? [`msg:${sourceId}`] : []),
+      ...(assignmentId ? [`msg:${assignmentId}`] : []),
+    ],
+    assertCurrent: async () => {
+      await input.fence.assertCurrent();
+      for (const coords of failureSources) await requireFailureSourceCoords(coords, record, input.messages);
+      if (control) {
+        await requirePrivateControlSource(control, record, input.messages, input.privateAdmissions);
+        if (task.sourceMessageId) {
+          const accepted = await input.messages.getById(task.sourceMessageId);
+          if (
+            !accepted ||
+            isWithdrawnMessageSource(accepted) ||
+            accepted.threadId !== task.threadId ||
+            accepted.userId !== record.userId
+          )
+            throw new InvocationSourceError('task_source_withdrawn');
+        }
+      }
+      if (assignmentId && !handoff) {
+        const current = await input.messages.getById(assignmentId);
+        if (
+          !current ||
+          current.deletedAt ||
+          current.recall ||
+          current._tombstone ||
+          current.timestamp !== assignment?.timestamp ||
+          (issuerMetadataOnly &&
+            JSON.stringify(current.extra?.taskHandoff) !== JSON.stringify(assignment?.extra?.taskHandoff))
+        )
+          throw new InvocationSourceError('task_assignment_source_changed');
+      }
+      if (sourceId) {
+        const current = await input.messages.getById(sourceId);
+        if (
+          !current ||
+          isWithdrawnMessageSource(current) ||
+          current.threadId !== record.threadId ||
+          current.userId !== record.userId ||
+          JSON.stringify(current.extra?.taskHandoff) !== JSON.stringify(handoff)
+        )
+          throw new InvocationSourceError('task_source_withdrawn');
+      }
+    },
+  };
   // Check source/assignment before housekeeping: an old callback must not clear a newer binding.
   if (
     task.executionRef &&
@@ -81,7 +187,7 @@ export async function updateOrdinaryTaskFromCallback(input: {
     task.threadId === record.threadId &&
     task.userId === record.userId
   ) {
-    if (!(await input.handoffs?.releaseStoppedExecution(task)))
+    if (!(await input.handoffs?.releaseStoppedExecution(task, writeFence)))
       return { kind: 'refused', reason: 'task_execution_stop_unproven', task };
     const current = await input.tasks.get(task.id);
     if (!current) return { kind: 'not_found' };
@@ -109,45 +215,11 @@ export async function updateOrdinaryTaskFromCallback(input: {
               parentInvocationId: record.parentInvocationId ?? record.invocationId,
               catId: record.catId,
               threadId: record.threadId,
-              sourceMessageId: sourceId ?? null,
+              sourceMessageId: executionSourceId ?? null,
             },
           }
         : {}),
     },
-    {
-      watchKeys: [
-        ...(input.fence.watchKeys ?? []),
-        `invoc:${record.invocationId}`,
-        ...(sourceId ? [`msg:${sourceId}`] : []),
-        ...(assignmentId ? [`msg:${assignmentId}`] : []),
-      ],
-      assertCurrent: async () => {
-        await input.fence.assertCurrent();
-        if (assignmentId && !handoff) {
-          const current = await input.messages.getById(assignmentId);
-          if (
-            !current ||
-            current.deletedAt ||
-            current.recall ||
-            current._tombstone ||
-            current.timestamp !== assignment?.timestamp ||
-            (issuerMetadataOnly &&
-              JSON.stringify(current.extra?.taskHandoff) !== JSON.stringify(assignment?.extra?.taskHandoff))
-          )
-            throw new Error('task_assignment_source_changed');
-        }
-        if (sourceId) {
-          const current = await input.messages.getById(sourceId);
-          if (
-            !current ||
-            current.deletedAt ||
-            current.recall ||
-            current._tombstone ||
-            JSON.stringify(current.extra?.taskHandoff) !== JSON.stringify(handoff)
-          )
-            throw new Error('task_source_withdrawn');
-        }
-      },
-    },
+    writeFence,
   );
 }

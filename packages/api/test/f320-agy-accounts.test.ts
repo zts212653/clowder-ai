@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -110,7 +119,7 @@ test('AGY account creation rejects alternate credentials and caller-owned login 
   }
 });
 
-test('changing account changes only the credential link; session files and in-flight views remain stable', () => {
+test('changing account changes only the credential link; session files and in-flight views remain stable', async () => {
   const profile = join(root, 'profile');
   const shared = join(profile, '.gemini/antigravity-cli');
   mkdirSync(shared, { recursive: true });
@@ -122,8 +131,8 @@ test('changing account changes only the credential link; session files and in-fl
     writeFileSync(join(dir, 'antigravity-oauth-token'), id, { mode: 0o600 });
     return home;
   });
-  const a = createAgyNativeRunProfile(profile, credentials[0]);
-  const b = createAgyNativeRunProfile(profile, credentials[1]);
+  const a = await createAgyNativeRunProfile(profile, credentials[0]);
+  const b = await createAgyNativeRunProfile(profile, credentials[1]);
   try {
     const dataA = resolve(a.geminiDir, a.appDataDir);
     const dataB = resolve(b.geminiDir, b.appDataDir);
@@ -272,13 +281,20 @@ test('Native account switch resumes the same conversation and uses the new froze
       join(dir, 'antigravity-oauth-token'),
       JSON.stringify({
         auth_method: 'consumer',
+        id_token_email: `${id}@example.invalid`,
         token: { access_token: id, refresh_token: 'fake-refresh', expiry: '2099-01-01T00:00:00Z' },
       }),
       { mode: 0o600 },
     );
     return home;
   });
-  const launches: Array<{ token: string; home: string; session?: string; ssh?: string | null }> = [];
+  const launches: Array<{
+    token: string;
+    home: string;
+    session?: string;
+    ssh?: string | null;
+    fileStore?: string | null;
+  }> = [];
   const service = new AgyNativeAgentService({
     catId: 'gemini38',
     command: '/usr/bin/true',
@@ -310,7 +326,19 @@ test('Native account switch resumes the same conversation and uses the new froze
         const token = JSON.parse(readFileSync(join(data, 'antigravity-oauth-token'), 'utf8')).token.access_token;
         const i = launch.args.indexOf('--conversation'),
           id = i < 0 ? 'fixture-conversation' : launch.args[i + 1];
-        launches.push({ token, home: launch.env!.HOME!, session: i < 0 ? undefined : id, ssh: launch.env!.SSH_TTY });
+        // Like the official CLI, record the account it authenticated before init.
+        const logFile = launch.args[launch.args.indexOf('--log-file') + 1];
+        appendFileSync(
+          logFile,
+          `I1125 server_oauth.go:226] OAuth: authenticated successfully as ${token}@example.invalid\n`,
+        );
+        launches.push({
+          token,
+          home: launch.env!.HOME!,
+          session: i < 0 ? undefined : id,
+          ssh: launch.env!.SSH_TTY,
+          fileStore: launch.env!.AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+        });
         yield {
           event: 'init',
           conversation_id: id,
@@ -346,4 +374,5 @@ test('Native account switch resumes the same conversation and uses the new froze
   assert.equal(launches[0].home, launches[1].home);
   assert.equal(launches[1].session, init.sessionId);
   assert.equal(launches[1].ssh, 'cat-cafe-file-auth');
+  assert.equal(launches[1].fileStore, '1');
 });

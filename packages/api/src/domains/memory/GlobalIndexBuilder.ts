@@ -12,6 +12,7 @@ import {
   readFrontmatterPairs,
   readMarkdownFrontmatter,
 } from '@cat-cafe/shared/markdown-frontmatter';
+import { assertNamedAlphaPrivateInput } from '../../utils/named-alpha-path-policy.js';
 import type { EvidenceItem, EvidenceKind, RebuildResult } from './interfaces.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 
@@ -69,6 +70,9 @@ export class GlobalIndexBuilder {
   }
 
   private async rebuildOnce(): Promise<GlobalRebuildResult> {
+    for (const path of [this.skillsRoot, this.memoryRoot, this.distilledRoot]) {
+      if (path) assertNamedAlphaPrivateInput(path);
+    }
     const start = Date.now();
     const memories = await this.discoverMemories();
     const distilled = await this.discoverDistilledTruths();

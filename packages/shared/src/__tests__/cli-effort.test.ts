@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   getCliEffortOptionsForProvider,
   getDefaultCliEffortForProvider,
+  getSelfEffortOptionsForProvider,
+  inferGoogleModelEffort,
   isValidCliEffortForProvider,
   normalizeCliEffortForProvider,
   normalizeModelSlug,
   resolveCliEffortOverride,
+  SELF_EFFORT_CHOICES,
 } from '../cli-effort.js';
 
 describe('CLI effort capabilities', () => {
@@ -108,8 +111,90 @@ describe('CLI effort capabilities', () => {
     expect(normalizeModelSlug(' OpenAI/GPT-5.6-SOL ')).toBe('gpt-5.6-sol');
   });
 
-  it('keeps Anthropic effort options unchanged', () => {
-    expect(getCliEffortOptionsForProvider('anthropic', 'claude-opus-4-6')).toEqual(['low', 'medium', 'high', 'max']);
+  it('keeps the pre-xhigh Anthropic effort options for Claude 4.6 and earlier', () => {
+    const preXhigh = ['low', 'medium', 'high', 'max'];
+    for (const model of [
+      'claude-opus-4-6',
+      'claude-sonnet-4-6',
+      'claude-opus-4-5-20251101',
+      'claude-sonnet-4-20250514',
+      'claude-haiku-4-5',
+    ]) {
+      expect(getCliEffortOptionsForProvider('anthropic', model), model).toEqual(preXhigh);
+    }
+  });
+
+  it('offers xhigh for the Claude models that have it (Opus 4.7+, Sonnet/Haiku 5+, Fable, Mythos)', () => {
+    const withXhigh = ['low', 'medium', 'high', 'xhigh', 'max'];
+    for (const model of [
+      'claude-opus-4-7',
+      'claude-opus-4-8',
+      'claude-opus-4-8[1m]',
+      'claude-opus-5',
+      'claude-opus-5-5',
+      'claude-sonnet-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+      'claude-fable-5',
+      'claude-fable-5-2',
+      'claude-mythos-5-2',
+      'anthropic/claude-opus-5-5',
+      ' Claude-Sonnet-5-5 ',
+    ]) {
+      expect(getCliEffortOptionsForProvider('anthropic', model), model).toEqual(withXhigh);
+    }
+  });
+
+  it('offers xhigh when the Anthropic model is unknown or an alias', () => {
+    // Claude Code downgrades a level the selected model lacks, so an unrecognised id must not hide xhigh.
+    const withXhigh = ['low', 'medium', 'high', 'xhigh', 'max'];
+    expect(getCliEffortOptionsForProvider('anthropic')).toEqual(withXhigh);
+    expect(getCliEffortOptionsForProvider('anthropic', null)).toEqual(withXhigh);
+    expect(getCliEffortOptionsForProvider('anthropic', 'opus')).toEqual(withXhigh);
+    expect(getCliEffortOptionsForProvider('anthropic', 'sonnet[1m]')).toEqual(withXhigh);
+  });
+
+  it('accepts an xhigh thread override on a model that has it and rejects it on Opus 4.6', () => {
+    expect(isValidCliEffortForProvider('anthropic', 'xhigh', 'claude-sonnet-5-5')).toBe(true);
+    expect(isValidCliEffortForProvider('anthropic', 'xhigh', 'claude-opus-4-6')).toBe(false);
+    expect(resolveCliEffortOverride('anthropic', 'claude-opus-5-5', 'max', 'xhigh')).toEqual({
+      effective: 'xhigh',
+      source: 'thread_override',
+      compatibility: 'compatible',
+    });
+    expect(resolveCliEffortOverride('anthropic', 'claude-opus-4-6', 'high', 'xhigh')).toEqual({
+      effective: 'high',
+      source: 'inherited',
+      compatibility: 'incompatible',
+    });
+  });
+
+  it('exposes xhigh effort options and suffix inference for Gemini 4 Neon and Hydrogen', () => {
+    for (const model of [
+      'gemini-4-neon',
+      'gemini-4-neon-low',
+      'gemini-4-neon-medium',
+      'gemini-4-neon-high',
+      'gemini-4-neon-xhigh',
+      'Gemini 4 Neon (XHigh)',
+      'Gemini 4 Neon (High)',
+      'gemini-4-hydrogen-xhigh',
+    ]) {
+      expect(getCliEffortOptionsForProvider('google', model)).toEqual(['low', 'medium', 'high', 'xhigh']);
+      expect(isValidCliEffortForProvider('google', 'xhigh', model)).toBe(true);
+      expect(isValidCliEffortForProvider('google', 'max', model)).toBe(false);
+    }
+    expect(normalizeCliEffortForProvider('google', 'xhigh', 'gemini-4-neon-high')).toBe('xhigh');
+    expect(inferGoogleModelEffort('gemini-4-neon-xhigh')).toBe('xhigh');
+    expect(inferGoogleModelEffort('Gemini 4 Neon (XHigh)')).toBe('xhigh');
+    expect(inferGoogleModelEffort('gemini-4-argon-high')).toBe('high');
+    expect(inferGoogleModelEffort('gemini-4-neon')).toBeNull();
+    expect(inferGoogleModelEffort('gemini-4-argon-xhigh')).toBeNull();
+    expect(resolveCliEffortOverride('google', 'gemini-4-neon-high', 'high', 'xhigh')).toEqual({
+      effective: 'xhigh',
+      source: 'thread_override',
+      compatibility: 'compatible',
+    });
   });
 
   it('resolves a compatible thread override above the inherited effort', () => {
@@ -151,5 +236,48 @@ describe('CLI effort capabilities', () => {
       source: 'inherited',
       compatibility: 'incompatible',
     });
+  });
+});
+
+describe('F262 Phase C: cat-set next-turn effort capability', () => {
+  it('lets the cat choose at most xhigh, never max', () => {
+    expect(SELF_EFFORT_CHOICES).toEqual(['low', 'medium', 'high', 'xhigh']);
+  });
+
+  it.each([
+    ['claude-sonnet-5-5'],
+    ['claude-opus-5-5'],
+    ['anthropic/claude-opus-5-5'],
+    ['claude-opus-5-5[1m]'],
+    ['CLAUDE-SONNET-5-5'],
+  ])('offers the cat choices on a measured cache-safe trial model: %s', (model) => {
+    expect(getSelfEffortOptionsForProvider('anthropic', model)).toEqual(['low', 'medium', 'high', 'xhigh']);
+  });
+
+  it.each([
+    // Measured in the F262 spike: effort changes rewrite the whole prompt cache on these.
+    ['claude-opus-5'],
+    ['claude-opus-4-8'],
+    ['claude-opus-4-7'],
+    ['claude-opus-4-6'],
+    ['claude-sonnet-5'],
+    ['claude-sonnet-4-6'],
+    // Cache-safe in the spike but not part of the trial.
+    ['claude-fable-5-2'],
+    ['claude-haiku-5-5'],
+    // Aliases and unknowns fail closed.
+    ['opus'],
+    ['claude-opus-5-5-preview'],
+    [''],
+    [null],
+    [undefined],
+  ])('refuses models outside the trial list: %s', (model) => {
+    expect(getSelfEffortOptionsForProvider('anthropic', model as string | null | undefined)).toBeNull();
+  });
+
+  it('refuses every other provider even for look-alike model ids', () => {
+    expect(getSelfEffortOptionsForProvider('openai', 'claude-opus-5-5')).toBeNull();
+    expect(getSelfEffortOptionsForProvider('google', 'claude-sonnet-5-5')).toBeNull();
+    expect(getSelfEffortOptionsForProvider('kimi', 'claude-sonnet-5-5')).toBeNull();
   });
 });

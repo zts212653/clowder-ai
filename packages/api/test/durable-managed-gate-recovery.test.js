@@ -13,8 +13,8 @@ import {
   readDurableGateRecovery,
   synchronizeDurableGateFrozenIdentity,
 } from '../dist/domains/ball-custody/durable-managed-gate-recovery.js';
+import { createDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner/managed-runner-durable-attempt.js';
 import { ManagedRunner } from '../dist/infrastructure/managed-runner.js';
-import { createDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner-durable-attempt.js';
 import { parseNativePowerLog } from './helpers/native-power-evidence.js';
 
 const OWNER = { pid: 41, ppid: 1, pgid: 41, startedAt: 'birth-41' };

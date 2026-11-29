@@ -90,4 +90,63 @@ describe('post_message: an owner ask without a mention is sent back', () => {
     assert.equal((await post('thread-e', '@codex\n等co-creator点头之后，请把三样接进样机。')).status, 200);
     assert.deepEqual(messageStore.listUserMentionRequests('user-1'), []);
   });
+
+  it('skips standalone paw-feel lines when checking post_message replies', async () => {
+    const ok = await post(
+      'thread-f',
+      '这条不用你做什么，掉球检查报错了。\n\n[爪感差: 掉球检查把说明当成在等co-creator]\n\n[宪宪/Opus 5.5🐾]',
+    );
+    assert.equal(ok.status, 200);
+
+    const refused = await post(
+      'thread-g',
+      '样片已经导出。\n\n等你确认清晰度后我再批量处理。\n\n[爪感差: 导出日志偏慢]\n\n[宪宪/Opus 5.5🐾]',
+    );
+    assert.equal(refused.status, 422);
+    assert.equal(refused.body.ownerAsk, 'wait');
+    assert.deepEqual(refused.stored, []);
+
+    const fencedReport = await post(
+      'thread-h',
+      '这条不用你做什么。\n\n[爪感差: 工具日志如下\n```\nfoo\n]\n需要你重启\n```\n]\n\n[宪宪/Opus 5.5🐾]',
+    );
+    assert.equal(fencedReport.status, 200);
+    assert.equal(fencedReport.stored.length, 1);
+
+    const ordinaryTildeFence = await post(
+      'thread-i',
+      '~~~text\n````\n```\n~~~\n\n等你确认清晰度后我再批量处理。\n\n```log\nbar\n```',
+    );
+    assert.equal(ordinaryTildeFence.status, 422);
+    assert.equal(ordinaryTildeFence.body.ownerAsk, 'wait');
+    assert.deepEqual(ordinaryTildeFence.stored, []);
+
+    const tildeFenceWithPawFeel = await post(
+      'thread-i2',
+      '~~~text\n````\n```\n~~~\n\n等你确认清晰度后我再批量处理。\n\n```log\nbar\n```\n\n[爪感差: 工具超时]\n\n[宪宪/Opus 5.5🐾]',
+    );
+    assert.equal(tildeFenceWithPawFeel.status, 422);
+    assert.equal(tildeFenceWithPawFeel.body.ownerAsk, 'wait');
+    assert.deepEqual(tildeFenceWithPawFeel.stored, []);
+
+    const inlineCodeWithPawFeel = await post('thread-j', '旧讨论：等你确认一下。\n\n```log``` [爪感差: 日志输出偏慢]');
+    assert.equal(inlineCodeWithPawFeel.status, 200);
+    assert.equal(inlineCodeWithPawFeel.stored.length, 1);
+
+    const inlineOpenedFenceAsk = await post(
+      'thread-k',
+      '前面一段日志 ```\nfoo\n```\n\n等你确认清晰度后我再批量处理。\n\n```log\nbar\n```\n\n[爪感差: 工具输出慢]',
+    );
+    assert.equal(inlineOpenedFenceAsk.status, 422);
+    assert.equal(inlineOpenedFenceAsk.body.ownerAsk, 'wait');
+    assert.deepEqual(inlineOpenedFenceAsk.stored, []);
+
+    const inlineOpenedBareFenceAsk = await post(
+      'thread-l',
+      '前面一段日志 ```\nfoo\n```\n\n等你确认清晰度后我再批量处理。\n\n```\nbar\n```\n\n[爪感差: 工具输出慢]',
+    );
+    assert.equal(inlineOpenedBareFenceAsk.status, 422);
+    assert.equal(inlineOpenedBareFenceAsk.body.ownerAsk, 'wait');
+    assert.deepEqual(inlineOpenedBareFenceAsk.stored, []);
+  });
 });

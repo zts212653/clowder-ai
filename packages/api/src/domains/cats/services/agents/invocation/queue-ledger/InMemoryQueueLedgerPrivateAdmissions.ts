@@ -44,6 +44,10 @@ export class InMemoryQueueLedgerPrivateAdmissions {
     if (receipts.size === 0) this.byThread.delete(threadId);
   }
 
+  read(threadId: string, entryId: string): string | null {
+    return this.byThread.get(threadId)?.get(entryId) ?? null;
+  }
+
   verdict(threadId: string, entry: QueueLedgerEntry): PrivateAdmissionVerdict {
     if (entry.kind !== 'private_input') return 'unseen';
     const receipt = this.byThread.get(threadId)?.get(entry.id);

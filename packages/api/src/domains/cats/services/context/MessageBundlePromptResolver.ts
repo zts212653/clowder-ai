@@ -1,6 +1,7 @@
 import type { MessageBundleCarrierV1 } from '@cat-cafe/shared';
 import type { IMessageStore } from '../stores/ports/MessageStore.js';
 import type { IThreadStore } from '../stores/ports/ThreadStore.js';
+import { type CanonicalSourceResolvers, createCanonicalSourceResolvers } from './MessageBundleSourceGroup.js';
 import {
   type MessageSelectionProjectedItem,
   MessageSelectionResolver,
@@ -36,6 +37,8 @@ interface ResolveMessageBundlePromptInput {
   carrier: MessageBundleCarrierV1;
   messageStore: Pick<IMessageStore, 'getById' | 'getByThreadAfter'>;
   threadStore: Pick<IThreadStore, 'get'>;
+  /** Share one source snapshot across the bundles of a single read. */
+  sourceResolvers?: CanonicalSourceResolvers;
 }
 
 function formatAuthor(item: ResolvedMessageSelectionItem): string {
@@ -93,7 +96,11 @@ export async function resolveMessageBundlePrompt(
     messageStore: input.messageStore,
     threadStore: input.threadStore,
   });
-  const resolved = await resolver.resolveCarrier(input.carrier, { userId: input.forwarderUserId });
+  const resolved = await resolver.resolveCarrier(
+    input.carrier,
+    { userId: input.forwarderUserId },
+    input.sourceResolvers,
+  );
   if (resolved.status === 'invalid') {
     return { status: 'unavailable', reason: 'invalid_carrier', items: [] };
   }
@@ -119,4 +126,66 @@ export async function resolveMessageBundlePrompt(
     return { status: 'unavailable', reason: 'prompt_too_large', items: resolved.items };
   }
   return { status: 'ready', content, items: resolved.items };
+}
+
+interface MessageBundleCatReaderScope {
+  /** The owner the reading cat acts for; only the forwarder may resolve, as in /api/message-bundles. */
+  userId: string;
+  messageStore: Pick<IMessageStore, 'getById' | 'getByThreadAfter'>;
+  threadStore?: Pick<IThreadStore, 'get'> | undefined;
+}
+
+/**
+ * `ready` is the forwarded body itself. `unavailable` keeps its notice visible but
+ * is not the body: no read surface may count it as delivery of the forward.
+ */
+export type MessageBundleCatRead =
+  | { status: 'ready'; content: string }
+  | { status: 'unavailable'; reason: string; content: string };
+
+export type MessageBundleCatReader = (message: {
+  id: string;
+  userId: string;
+  extra?: { messageBundle?: MessageBundleCarrierV1 } | undefined;
+}) => Promise<MessageBundleCatRead | undefined>;
+
+function unavailableBundle(bundleMessageId: string, reason: string): MessageBundleCatRead {
+  return { status: 'unavailable', reason, content: unavailableBundleBlock(bundleMessageId, reason) };
+}
+
+function unavailableBundleBlock(bundleMessageId: string, reason: string): string {
+  return [
+    '[Message Bundle unavailable]',
+    `Bundle ID: ${bundleMessageId}`,
+    `Reason: ${reason}`,
+    '[/Message Bundle]',
+  ].join('\n');
+}
+
+/**
+ * Cat-facing reads of persisted messages, created once per request. A bundle's
+ * stored body is only its summary label, so a cat reading it gets the projection
+ * that would follow that label; `undefined` means the message carries no bundle.
+ * Bundles from the same owner and source thread share one source snapshot for
+ * this request only; the next request re-checks authority and source state.
+ */
+export function createMessageBundleCatReader(scope: MessageBundleCatReaderScope): MessageBundleCatReader {
+  const sourceResolvers = createCanonicalSourceResolvers(scope.messageStore);
+  return async (message) => {
+    const carrier = message.extra?.messageBundle;
+    if (!carrier) return undefined;
+    if (message.userId !== scope.userId) return unavailableBundle(message.id, 'not_authorized');
+    if (!scope.threadStore) return unavailableBundle(message.id, 'thread_store_unavailable');
+    const prompt = await resolveMessageBundlePrompt({
+      bundleMessageId: message.id,
+      forwarderUserId: message.userId,
+      carrier,
+      messageStore: scope.messageStore,
+      threadStore: scope.threadStore,
+      sourceResolvers,
+    });
+    return prompt.status === 'ready'
+      ? { status: 'ready', content: prompt.content }
+      : unavailableBundle(message.id, prompt.reason);
+  };
 }

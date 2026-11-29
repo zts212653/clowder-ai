@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { TaskStore } from '../dist/domains/cats/services/stores/ports/TaskStore.js';
 import { WorkCatalogue } from '../dist/domains/collaborative-content/works/catalogue.js';
 import { MediaOwnerError } from '../dist/domains/video-studio/content-owner/media-errors.js';
 import { threadsRoutes } from '../dist/routes/threads.js';
@@ -29,7 +30,7 @@ async function realApp(
       getThreadMemory: async () => null,
     },
     messageStore: messages,
-    taskStore: { listByThread: async () => [] },
+    taskStore: new TaskStore(),
     artifactWorkLineage: {
       independent: new WorkCatalogue(f.service),
       current: { resolve: resolver },
@@ -97,6 +98,15 @@ test('real silent saves and a new version survive the 512 raw-message window wit
   assert.equal(updated?.sourceMessageId, null);
   assert.ok(counter.stats().stateReads <= 2 * 23 + 3 * 3, JSON.stringify(counter.stats()));
   t.diagnostic(JSON.stringify({ recentLimit: 3, ...counter.stats() }));
+
+  for (const query of ['&surface=home', '&surface=home&type=video', '&type=video']) {
+    const page = await app.inject({ url: `/api/artifacts?view=works&read=pages${query}`, headers });
+    assert.equal(page.statusCode, 200, page.body);
+    const work = page.json().artifacts.find((item) => item.ref === revised.reference.contentRef);
+    assert.equal(work?.sourceMessageId, null);
+    assert.equal(work?.work.ownerRevision, 2);
+    assert.ok(page.json().nextCursor, 'current native works do not complete the historical sources');
+  }
 });
 
 test('recent owner discovery skips denied scopes and does not reinterpret unavailable manifests as complete', async (t) => {
@@ -332,4 +342,175 @@ test('an older message alias cannot displace a higher independent owner revision
   assert.equal(response.json().artifacts.length, 1);
   assert.equal(response.json().artifacts[0].work.ownerRevision, revised.reference.ownerRevision);
   assert.equal(response.json().artifacts[0].name, 'Film current-revision');
+});
+
+const globalWorks = '/api/artifacts?view=works&read=pages';
+const ownerHeaders = { 'x-cat-cafe-user': 'owner' };
+function chatVideos(messages, files, timestamp) {
+  messages.append({
+    userId: 'owner',
+    threadId: 'other',
+    from: { kind: 'agent', catId: 'codex61-sol' },
+    mentions: [],
+    content: 'Chat delivery',
+    timestamp,
+    extra: {
+      rich: {
+        v: 1,
+        blocks: files.map((fileName) => ({
+          kind: 'file',
+          v: 1,
+          id: fileName,
+          fileName,
+          url: `/uploads/${fileName}`,
+          mimeType: 'video/mp4',
+        })),
+      },
+    },
+  });
+}
+async function readPage(app, query, cursor) {
+  const response = await app.inject({
+    url: `${globalWorks}${query}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    headers: ownerHeaders,
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  return response.json();
+}
+
+test('Home reads the twelve newest works across sources before filling the next page with older silent saves', async (t) => {
+  const f = await workCatalogueFixture(t);
+  for (let i = 0; i < 12; i++) await f.service.commit(f.command(`saved-${i}`), caller());
+  const at = Date.now();
+  const messages = new MessageStore();
+  for (let i = 1; i <= 11; i++) chatVideos(messages, [`chat-${i}.mp4`], at + i);
+  for (let i = 0; i < 127; i++)
+    messages.append({
+      userId: 'owner',
+      threadId: 'owned',
+      from: { kind: 'agent', catId: 'codex61-sol' },
+      mentions: [],
+      content: 'plain',
+      timestamp: at + 12 + i,
+    });
+  chatVideos(messages, ['chat-12.mp4'], at + 139);
+  const app = await realApp(t, f, messages);
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 140 - Date.now())));
+  const query = '&surface=home&type=video';
+  const first = await readPage(app, query);
+  assert.deepEqual(
+    first.artifacts.map((item) => item.name),
+    Array.from({ length: 12 }, (_, i) => `chat-${12 - i}.mp4`),
+  );
+  assert.ok(first.nextCursor);
+  const second = await readPage(app, query, first.nextCursor);
+  assert.equal(second.artifacts.length, 12);
+  assert.ok(second.artifacts.every((item) => item.sourceMessageId === null && item.name.startsWith('Film saved-')));
+});
+
+test('a split 30-file Work message keeps its unread coordinates ahead of older independent videos', async (t) => {
+  const f = await workCatalogueFixture(t);
+  for (let i = 0; i < 25; i++) await f.service.commit(f.command(`saved-${i}`), caller());
+  const messages = new MessageStore();
+  const files = Array.from({ length: 30 }, (_, i) => `same-message-${i}.mp4`);
+  chatVideos(messages, files, Date.now() + 1);
+  const app = await realApp(t, f, messages);
+  const query = '&type=video';
+  const first = await readPage(app, query);
+  const second = await readPage(app, query, first.nextCursor);
+  const third = await readPage(app, query, second.nextCursor);
+  assert.deepEqual(
+    first.artifacts.map((item) => item.name),
+    files.slice(0, 24),
+  );
+  assert.deepEqual(
+    second.artifacts.slice(0, 6).map((item) => item.name),
+    files.slice(24),
+  );
+  assert.equal(second.artifacts.length, 24);
+  assert.equal(third.artifacts.length, 7);
+  const all = [...first.artifacts, ...second.artifacts, ...third.artifacts];
+  assert.equal(new Set(all.map((item) => item.name)).size, 55);
+  assert.ok(all.slice(30).every((item) => item.sourceMessageId === null));
+});
+
+test('a failed final manifest validation removes native rows while keeping verified chat works visible', async (t) => {
+  const f = await workCatalogueFixture(t);
+  await f.service.commit(f.command('native-before-final-check'), caller());
+  const messages = new MessageStore();
+  chatVideos(messages, ['verified-chat.mp4'], Date.now());
+  const original = f.owner.retainedMediaHeads.bind(f.owner);
+  let walks = 0;
+  f.owner.retainedMediaHeads = async function* (...args) {
+    if (++walks === 2) throw new Error('cannot verify native manifest');
+    yield* original(...args);
+  };
+  const app = await realApp(t, f, messages);
+  const page = await readPage(app, '&surface=home');
+  assert.equal(walks, 2, 'the failed read is the final validation');
+  assert.deepEqual(
+    page.artifacts.map((item) => item.name),
+    ['verified-chat.mp4'],
+  );
+  assert.equal(page.incompleteSources, true);
+});
+
+test('Home refresh leaves unseen saved works for the historical cursor even after scanning old plain text', async (t) => {
+  const f = await workCatalogueFixture(t);
+  const messages = new MessageStore();
+  messages.append({
+    userId: 'owner',
+    threadId: 'owned',
+    from: { kind: 'agent', catId: 'codex61-sol' },
+    mentions: [],
+    content: 'Already read, but no work',
+    timestamp: 1,
+  });
+  for (let i = 0; i < 24; i++) await f.service.commit(f.command(`saved-${i}`), caller('other'));
+  const app = await realApp(t, f, messages);
+  const query = '&surface=home';
+  const original = await readPage(app, query);
+  assert.equal(original.artifacts.length, 12);
+  assert.ok(original.nextCursor && original.refreshCursor);
+  await f.service.commit(f.command('new-save'), caller('other'));
+
+  const refresh = await readPage(app, `${query}&refresh=${encodeURIComponent(original.refreshCursor)}`);
+  const remainder = await readPage(app, query, refresh.nextCursor);
+  assert.equal(remainder.complete, true);
+  assert.deepEqual(
+    [...refresh.artifacts, ...remainder.artifacts].map((item) => item.name),
+    ['Film new-save', ...original.artifacts.map((item) => item.name)],
+  );
+  const unchangedHistory = await readPage(app, query, original.nextCursor);
+  assert.equal(unchangedHistory.artifacts.length, 12);
+  assert.ok(unchangedHistory.artifacts.every((item) => !original.artifacts.some((before) => before.ref === item.ref)));
+});
+
+test('a refresh of a partially read chat publication does not expose its unchanged unread suffix', async (t) => {
+  const f = await workCatalogueFixture(t);
+  const messages = new MessageStore();
+  const files = Array.from({ length: 30 }, (_, i) => `same-message-${i}.mp4`);
+  chatVideos(messages, files, 10);
+  const app = await realApp(t, f, messages);
+  const query = '&surface=home&type=video';
+  const original = await readPage(app, query);
+  assert.deepEqual(
+    original.artifacts.map((item) => item.name),
+    files.slice(0, 12),
+  );
+  chatVideos(messages, ['new-chat.mp4'], Date.now() + 1);
+  await new Promise((resolve) => setTimeout(resolve, 3));
+
+  const refresh = await readPage(app, `${query}&refresh=${encodeURIComponent(original.refreshCursor)}`);
+  const remainder = await readPage(app, query, refresh.nextCursor);
+  assert.equal(remainder.complete, true);
+  assert.deepEqual(
+    [...refresh.artifacts, ...remainder.artifacts].map((item) => item.name),
+    ['new-chat.mp4', ...files.slice(0, 12)],
+  );
+  const historical = await readPage(app, query, original.nextCursor);
+  assert.deepEqual(
+    historical.artifacts.map((item) => item.name),
+    files.slice(12, 24),
+  );
 });

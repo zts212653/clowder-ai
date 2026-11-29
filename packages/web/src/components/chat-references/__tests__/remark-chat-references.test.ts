@@ -26,6 +26,19 @@ it('recognizes Markdown reference links through their actual definition, retaini
   const tree = references('[Report][notes]\n\n[notes]: docs/report.md#L8');
   expect(tree).toContain('"data-chat-reference":"docs/report.md:8"');
 });
+it.each([
+  '[原话](/thread/thread_source?message=message_1)',
+  '[原话][source]\n\n[source]: /thread/thread_source?message=message_1',
+  '原话 /thread/thread_source?message=message_1 。',
+  '`/thread/thread_source?message=message_1`',
+  '[对话](/thread/thread_source)',
+  '[原话](/thread/default?message=message_1)',
+])('leaves app navigation outside file-reference resolution: %s', (body) => {
+  const tree = references(body);
+  expect(tree).toContain('"type":"link"');
+  expect(tree).toContain('"url":"/thread/');
+  expect(tree).not.toContain('data-chat-reference');
+});
 it('recognizes a trailing-slash directory in code, prose and a standalone Markdown link', () => {
   const tree = references('Open `docs/` here. Or docs/ here.\n\n[Directory](docs/)');
   expect(tree.match(/"data-chat-reference":"docs\/"/g)).toHaveLength(3);

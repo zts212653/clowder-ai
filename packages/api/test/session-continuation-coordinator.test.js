@@ -128,10 +128,10 @@ describe('SessionContinuationCoordinator', () => {
       };
     }
 
-    it('succeeded + produced capsule → stores pending for next invocation', async () => {
+    it('succeeded + explicit handoff → stores pending for next invocation', async () => {
       const { calls, threadStore } = captureStore();
       const coord = new SessionContinuationCoordinator({ threadStore });
-      const capsule = makeCapsule();
+      const capsule = makeCapsule({ ballState: 'needs_handoff' });
       await coord.commitInvocationOutcome({
         finalStatus: 'succeeded',
         threadId: 't1',
@@ -241,7 +241,10 @@ describe('SessionContinuationCoordinator', () => {
         threadId: 't1',
         catId: 'opus',
         userId: 'u1',
-        producedCapsules: [makeCapsule({ catId: 'opus' }), makeCapsule({ catId: 'codex' })],
+        producedCapsules: [
+          makeCapsule({ catId: 'opus', ballState: 'needs_handoff' }),
+          makeCapsule({ catId: 'codex', ballState: 'needs_handoff' }),
+        ],
       });
       assert.equal(calls.length, 1);
       assert.equal(calls[0].catId, 'opus', 'only opus(resume) stored; codex(reborn) capsule skipped per-cat');
@@ -255,7 +258,7 @@ describe('SessionContinuationCoordinator', () => {
         threadId: 't1',
         catId: 'opus',
         userId: 'u1',
-        producedCapsules: [makeCapsule({ catId: 'codex' })],
+        producedCapsules: [makeCapsule({ catId: 'codex', ballState: 'needs_handoff' })],
       });
       assert.equal(calls.length, 1);
       assert.equal(calls[0].catId, 'codex', 'codex(resume) stored even though commit input cat opus is reborn');
@@ -278,8 +281,8 @@ describe('SessionContinuationCoordinator', () => {
     it('produced multiple capsules → each stored under its OWN catId (砚砚 P1#2)', async () => {
       const { calls, threadStore } = captureStore();
       const coord = new SessionContinuationCoordinator({ threadStore });
-      const opusCap = makeCapsule({ catId: 'opus' });
-      const codexCap = makeCapsule({ catId: 'codex' });
+      const opusCap = makeCapsule({ catId: 'opus', ballState: 'needs_handoff' });
+      const codexCap = makeCapsule({ catId: 'codex', ballState: 'needs_handoff' });
       await coord.commitInvocationOutcome({
         finalStatus: 'succeeded',
         threadId: 't1',
@@ -368,5 +371,63 @@ describe('SessionContinuationCoordinator', () => {
       assert.equal(calls.length, 1);
       assert.equal(calls[0].catId, 'codex', 'restore under token identity (codex), not commit input (opus)');
     });
+  });
+});
+
+describe('completed turns do not become pending work', () => {
+  for (const finalStatus of ['succeeded', 'failed', 'canceled', 'canceled_by_user']) {
+    it(`retires only the successful cat's automatic capsule when aggregate status is ${finalStatus}`, async () => {
+      const stored = new Map();
+      const coord = new SessionContinuationCoordinator({
+        threadStore: {
+          getMemberSessionStrategy: () => 'resume',
+          setPendingContinuation: (_thread, cat, _user, capsule) => stored.set(cat, capsule),
+        },
+      });
+      const succeeded = makeCapsule({ catId: 'opus' });
+      const unfinished = makeCapsule({ catId: 'codex' });
+      const explicitOwner = makeCapsule({ catId: 'gemini', ballState: 'needs_owner' });
+      await coord.commitInvocationOutcome({
+        finalStatus,
+        threadId: 't1',
+        catId: 'opus',
+        userId: 'u1',
+        successfulCatIds: new Set(['opus', 'gemini']),
+        producedCapsules: [succeeded, unfinished, explicitOwner],
+        consumedContinuation: { capsule: succeeded, threadId: 't1', catId: 'opus', userId: 'u1' },
+      });
+      assert.deepEqual([...stored.keys()], ['codex', 'gemini']);
+      assert.equal(stored.get('codex'), unfinished);
+      assert.equal(stored.get('gemini'), explicitOwner);
+    });
+  }
+
+  it('consumes a completed legacy record without injecting or restoring unfinished work', async () => {
+    const completed = makeCapsule({ ballState: 'completed' });
+    const stored = [];
+    const coord = new SessionContinuationCoordinator({
+      threadStore: {
+        getMemberSessionStrategy: () => 'resume',
+        consumePendingContinuation: () => completed,
+        setPendingContinuation: (...args) => stored.push(args),
+      },
+    });
+    const prepared = await coord.prepareInvocationContext({
+      threadId: 't1',
+      catId: 'opus',
+      userId: 'u1',
+      content: 'new question',
+    });
+    assert.equal(prepared.content, 'new question');
+    assert.equal(prepared.consumedContinuation, undefined);
+    await coord.commitInvocationOutcome({
+      threadId: 't1',
+      catId: 'opus',
+      userId: 'u1',
+      finalStatus: 'failed',
+      producedCapsules: [completed],
+      consumedContinuation: { capsule: makeCapsule(), threadId: 't1', catId: 'opus', userId: 'u1' },
+    });
+    assert.deepEqual(stored, []);
   });
 });

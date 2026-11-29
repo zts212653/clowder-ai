@@ -39,6 +39,7 @@ export function serializeProfileUpdateProposal(proposal: ProfileUpdateProposal):
     'createdAt',
     String(proposal.createdAt),
   ];
+  if (proposal.sourceRole) fields.push('sourceRole', proposal.sourceRole);
   if (proposal.cardMessageId) fields.push('cardMessageId', proposal.cardMessageId);
   if (proposal.clientRequestId) fields.push('clientRequestId', proposal.clientRequestId);
   if (proposal.publication) fields.push('publication', serializeApprovalPublication(proposal.publication));
@@ -63,6 +64,7 @@ export function hydrateProfileUpdateProposal(data: Record<string, string>): Prof
     createdAt: parseInt(requiredField(data, 'createdAt'), 10),
     ...approvalPublicationField(data.publication),
   };
+  if (data.sourceRole === 'watcher') proposal.sourceRole = 'watcher';
   if (data.cardMessageId) proposal.cardMessageId = data.cardMessageId;
   if (data.clientRequestId) proposal.clientRequestId = data.clientRequestId;
   if (data.approvedBy) proposal.approvedBy = data.approvedBy;

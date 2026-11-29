@@ -65,6 +65,8 @@ import { MessageBundleCard } from './MessageBundleCard';
 import { MessageDispatchAvatars } from './MessageDispatchAvatars';
 import { MetadataBadge } from './MetadataBadge';
 import { ProviderCitationContext } from './markdown-provider-citations';
+import { MemoryReceiptFoldView } from './memory-groups/MemoryReceiptFoldView';
+import { useMemoryReceiptFold } from './memory-groups/memory-receipt-folds';
 import { buildMessageDisclosureKey, buildRichHtmlDisclosureKey } from './message-disclosure-state';
 import { isLinkedDeliveryFailureCarrier, pluginDeliveryReceipt } from './message-dispatch-projection';
 import { isConnectorSystemNotice } from './message-render-visibility';
@@ -73,7 +75,8 @@ import { isLastOfOwnRun } from './own-message-run';
 import { PawFeelDispositionDock } from './paw-feel/PawFeelDispositionDock';
 import { ReplyPill } from './ReplyPill';
 import { FailedHandoffNotice, RoutingWarningNotice } from './RoutingWarningNotice';
-import { MatterRecallLine } from './reply-layers/MatterRecallLine';
+import { groupMatterRecallEvents, MatterRecallLine } from './reply-layers/MatterRecallLine';
+import { messageProviderSummary, resolveReplyThinking } from './reply-layers/provider-summary';
 import { ReplyLayers } from './reply-layers/ReplyLayers';
 import { ReplyOutputBody } from './reply-layers/ReplyOutputBody';
 import { useReplyRecallProjection } from './reply-layers/ReplyRecallContext';
@@ -171,6 +174,8 @@ function exactReplyPreview(
 interface ChatMessageProps {
   message: ChatMessageType;
   compact?: boolean;
+  /** Give exported HTML widgets the reading column as their layout width. */
+  imageExport?: boolean;
   threadId?: string;
   timelineMessages?: readonly ChatMessageType[];
   activeRuns?: readonly LifecycleActiveRun[];
@@ -210,7 +215,7 @@ function needsTimelineProjection(message: ChatMessageType): boolean {
       message.lifecycle?.dispatchRefs?.length ||
       (message.lifecycle?.kind === 'response' &&
         message.lifecycle.inputEntryIds.length > 1 &&
-        message.lifecycle.inputMessageIds.length > 1) ||
+        message.lifecycle.inputMessageIds.length > 0) ||
       message.lifecycle?.kind === 'delivery_failure' ||
       message.replyTo ||
       (message.source?.connector === 'hold-ball' && typeof message.source.meta?.taskId === 'string') ||
@@ -221,6 +226,7 @@ function needsTimelineProjection(message: ChatMessageType): boolean {
 function ChatMessageContent({
   message,
   compact = false,
+  imageExport = false,
   threadId,
   timelineMessages,
   activeRuns,
@@ -242,9 +248,12 @@ function ChatMessageContent({
   const displayedContent =
     shellPresentation === 'v2' ? projectRuntimeInteractionHeading(message, headingCopy) : message.content;
   const replyRecall = useReplyRecallProjection(message.id);
+  const hostedMemory = useMemoryReceiptFold(message.id);
   const coCreator = useCoCreatorConfig();
   const currentThreadId = useChatStore((s) => s.currentThreadId);
   const renderThreadId = threadId ?? currentThreadId;
+  const providerSummary = messageProviderSummary(message, renderThreadId);
+  const mergedThinking = resolveReplyThinking(message.thinking, providerSummary?.content);
   const replyLayersPresentation = { shellPresentation, compact, currentThreadId: renderThreadId };
   const nativeReplyOutput = useReplyOutput(
     message,
@@ -268,10 +277,9 @@ function ChatMessageContent({
   const bodyDisclosureKey = buildMessageDisclosureKey(disclosureThreadId, message, 'body');
   const thinkingDisclosureKey = buildMessageDisclosureKey(disclosureThreadId, message, 'thinking');
   const cliDisclosureKey = buildMessageDisclosureKey(disclosureThreadId, message, 'cli');
+  const htmlWidgets = (message.extra?.rich?.blocks ?? []).filter((block) => block.kind === 'html_widget');
   const richHtmlDisclosureKeys = Object.fromEntries(
-    (message.extra?.rich?.blocks ?? [])
-      .filter((block) => block.kind === 'html_widget')
-      .map((block) => [block.id, buildRichHtmlDisclosureKey(disclosureThreadId, message, block)]),
+    htmlWidgets.map((block) => [block.id, buildRichHtmlDisclosureKey(disclosureThreadId, message, block)]),
   );
   const isLoadingThreads = useChatStore((s) => s.isLoadingThreads);
   const crossThreadSourceName = useChatStore((s) => {
@@ -480,6 +488,7 @@ function ChatMessageContent({
   const cliStdoutContent =
     cachedR21SpeechStdout ?? projectedCliStdout ?? (isStreamOrigin ? message.content : undefined);
   const cliEvents = toCliEvents(message.toolEvents, cliStdoutContent);
+  const hasVisibleCliTools = cliEvents.some((event) => event.kind === 'tool_use' || event.kind === 'tool_result');
   const hasCliBlock = cliEvents.length > 0;
   const emptyResponseNotice = projectEmptyResponseLifecycleNotice(message, { hasCliBlock });
   const assistantPresentationTime =
@@ -901,7 +910,17 @@ function ChatMessageContent({
    * Compact replies and live companions keep their own presentation. A missing catalog profile uses the existing author
    * header fallback without switching the body to CLI output. User, connector and system branches returned above. */
   const isLayeredReply = canRenderLayeredReply(message, replyLayersPresentation);
+  const hasLegacyStreamSplit = typeof mergedCliStdout === 'string' || typeof mergedSpeechContent === 'string';
+  const classicInlineStreamThinking =
+    !isLayeredReply && isStreamOrigin && !hasVisibleCliTools && Boolean(mergedThinking) && !hasLegacyStreamSplit;
+  const renderClassicCliBlock = !isLayeredReply && hasCliBlock && !classicInlineStreamThinking;
+  const classicBodyInCli = renderClassicCliBlock && isStreamOrigin;
+  const renderClassicInlineBody = !isStreamOrigin || classicInlineStreamThinking;
+  const classicBodyText = mergedSpeechContent ?? displayedContent;
+  const hasClassicBodyText = classicBodyText.trim().length > 0;
   const isCrossThreadLetter = shellPresentation === 'v2' && Boolean(crossThreadSourceThreadId);
+  const fillReadingColumn =
+    isCrossThreadLetter || (shellPresentation === 'v2' && cloudBindingCard) || (imageExport && htmlWidgets.length > 0);
 
   /* ── Cat (assistant) header ── */
   const catHeader =
@@ -1106,25 +1125,25 @@ function ChatMessageContent({
   const assistantBody = isLayeredReply ? (
     <>
       {renderThreadId &&
-        replyRecall?.events
-          .filter((event) => event.resolverFamily === 'matter')
-          .map((event) => <MatterRecallLine key={event.id} event={event} threadId={renderThreadId} />)}
+        replyRecall &&
+        groupMatterRecallEvents(replyRecall.events).map((group) => {
+          const first = group[0];
+          return first ? (
+            <MatterRecallLine key={first.id} event={first} events={group} threadId={renderThreadId} />
+          ) : null;
+        })}
       {replyBody}
     </>
-  ) : hasCliBlock && isStreamOrigin ? null : !isStreamOrigin && hasBlocks ? (
+  ) : classicBodyInCli ? null : renderClassicInlineBody && hasBlocks ? (
     <ContentBlocks
       blocks={message.contentBlocks!}
       publication={publication}
       messageSource={messageSource}
-      fallbackText={mergedSpeechContent ?? displayedContent}
+      fallbackText={classicBodyText}
     />
-  ) : !isStreamOrigin && hasTextContent ? (
-    <CollapsibleMarkdown
-      content={mergedSpeechContent ?? displayedContent}
-      className={catStyle?.font}
-      disclosureKey={bodyDisclosureKey}
-    />
-  ) : message.isStreaming ? (
+  ) : renderClassicInlineBody && hasClassicBodyText ? (
+    <CollapsibleMarkdown content={classicBodyText} className={catStyle?.font} disclosureKey={bodyDisclosureKey} />
+  ) : message.isStreaming && !mergedThinking ? (
     <span className="text-xs text-cafe-secondary">Thinking...</span>
   ) : null;
 
@@ -1146,13 +1165,7 @@ function ChatMessageContent({
         ) : null
       }
       header={catHeader}
-      maxWidth={
-        isCrossThreadLetter || (shellPresentation === 'v2' && cloudBindingCard)
-          ? 'w-full max-w-full'
-          : compact
-            ? 'max-w-[86%]'
-            : undefined
-      }
+      maxWidth={fillReadingColumn ? 'w-full max-w-full' : compact ? 'max-w-[86%]' : undefined}
       /* F056: always add cat-persona-derived so nested ThinkingContent/CliOutputBlock
        * have valid --cat-msg-{inset,inset-text,...} tokens even when catData is
        * undefined (e.g. stream messages without resolved catId). */
@@ -1193,7 +1206,12 @@ function ChatMessageContent({
           {!isLayeredReply && !message.isStreaming && message.metadata ? (
             <MetadataBadge metadata={message.metadata} />
           ) : null}
-          <AppendedInputReceipts response={message} timelineMessages={threadMessages} getCatById={getCatById} />
+          <AppendedInputReceipts
+            response={message}
+            threadId={renderThreadId}
+            timelineMessages={threadMessages}
+            getCatById={getCatById}
+          />
           <GenerationMessagesNotice response={message} threadId={renderThreadId} timelineMessages={threadMessages} />
           {dispatchLine}
           <RoutingWarningNotice warnings={message.extra?.routingWarnings} replyV2={shellPresentation === 'v2'} />
@@ -1240,9 +1258,9 @@ function ChatMessageContent({
           })}
         </div>
       ) : null}
-      {!isLayeredReply && message.thinking && (
+      {!isLayeredReply && mergedThinking && (
         <ThinkingContent
-          content={message.thinking}
+          content={mergedThinking}
           className={catStyle?.font}
           label="Thinking"
           defaultExpanded={
@@ -1255,7 +1273,7 @@ function ChatMessageContent({
           disclosureKey={thinkingDisclosureKey}
         />
       )}
-      {!isLayeredReply && hasCliBlock && (
+      {renderClassicCliBlock && (
         <CliOutputBlock
           events={cliEvents}
           status={cliStatus}
@@ -1297,9 +1315,13 @@ function ChatMessageContent({
       {message.extra?.evolutionUseSourceV1 ? (
         <EvolutionUseSourceDock source={message.extra.evolutionUseSourceV1} />
       ) : null}
+      {/* You 11-27 option A: the memory this turn wrote, one folded line under the reply, above its execution record. */}
+      {hostedMemory && !hostedMemory.inPlace ? (
+        <MemoryReceiptFoldView receipts={hostedMemory.receipts} threadId={renderThreadId ?? undefined} />
+      ) : null}
       {!isLayeredReply ? <SubexecutionActivity events={subexecutionEvents} /> : null}
       {showPawFeelDisposition ? <PawFeelDispositionDock messageId={message.id} /> : null}
-      {message.isStreaming && !isStreamOrigin && (
+      {message.isStreaming && renderClassicInlineBody && (
         <span className="inline-block w-1.5 h-4 bg-current animate-pulse ml-0.5 rounded-full opacity-50" />
       )}
       {/* F335 交付二：回话下面那一排，紧挨「召回 · 工具调用 · 轨迹」那一层之前（北极星稿同一位置）。 */}
@@ -1315,6 +1337,7 @@ function ChatMessageContent({
           workingText={!isStreamOrigin && mergedCliStdout?.trim() ? mergedCliStdout : undefined}
           recall={replyRecall}
           nativeOutput={nativeReplyOutput}
+          providerSummary={providerSummary?.content}
         />
       ) : null}
       {shellPresentation === 'v2' && message.extra?.routingWarnings && (

@@ -86,6 +86,13 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
     description: '部署条件满足后接回原任务',
   },
   {
+    id: 'restart-recovery',
+    displayName: '重启接续',
+    icon: { type: 'svg', iconId: 'refresh-cw' },
+    themeColor: '#475569',
+    description: '运行时重启或电脑睡眠后自动接续中断回合',
+  },
+  {
     id: 'worktree-lifecycle',
     displayName: '工位通知',
     icon: { type: 'svg', iconId: 'settings' },

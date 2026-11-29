@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import type { Thread } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { getProjectPaths } from '../ThreadSidebar/thread-utils';
@@ -10,7 +9,7 @@ import { getProjectPaths } from '../ThreadSidebar/thread-utils';
  * Shared hook: assembles the known-project list from three sources.
  *
  * 1. chatStore threads (populated when ThreadSidebar is mounted)
- * 2. /api/threads fetch (fallback — Settings page doesn't mount ThreadSidebar)
+ * 2. /api/threads/projects fetch (lightweight fallback — Settings page doesn't mount ThreadSidebar)
  * 3. Server-reported paths (caller passes via `serverPaths`)
  *
  * Returns a deduplicated, normalized array.
@@ -21,15 +20,18 @@ export function useKnownProjects(serverPaths: string[]): string[] {
   const storeProjects = useMemo(() => getProjectPaths(storeThreads), [storeThreads]);
 
   // Settings page doesn't mount ThreadSidebar, so useChatStore may return [].
-  // Fetch /api/threads directly on mount to get thread-derived project paths.
+  // Fetch lightweight /api/threads/projects on mount instead of full /api/threads.
   useEffect(() => {
     let cancelled = false;
-    void apiFetch('/api/threads')
+    void apiFetch('/api/threads/projects')
       .then(async (res) => {
         if (cancelled || !res.ok) return;
-        const data = (await res.json()) as { threads: Thread[] };
+        const data = (await res.json()) as { projectPaths?: unknown };
         if (cancelled) return;
-        setThreadProjectPaths(getProjectPaths(data.threads));
+        const paths = Array.isArray(data.projectPaths)
+          ? data.projectPaths.filter((p): p is string => typeof p === 'string' && p.length > 0 && p !== 'default')
+          : [];
+        setThreadProjectPaths(paths);
       })
       .catch(() => {
         /* non-critical: project dropdown degrades to fewer entries */

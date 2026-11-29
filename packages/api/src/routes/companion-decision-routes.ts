@@ -5,6 +5,7 @@ import type { IMessageStore } from '../domains/cats/services/stores/ports/Messag
 import type { RuntimeInteractionPendingReadSource } from '../domains/runtime-interaction/ports/RuntimeInteractionStore.js';
 import type { CollectiveAccountabilitySource } from './companion-collective-accountability-source.js';
 import { companionDecisionWireResponse, readCompanionDecisionProjection } from './companion-decision-read-service.js';
+import { isOwnerBrowserSessionRead } from './owner-memory-browser-auth.js';
 import { requirePluginOwnerLocalAccess } from './plugin-access-guards.js';
 import { registerUserMentionHandlingRoutes, type UserMentionInboxStore } from './user-mention-handling-routes.js';
 import type { MentionReadOptions } from './user-mention-todo-projection.js';
@@ -45,6 +46,13 @@ export const companionDecisionRoutes: FastifyPluginAsync<{
     const { offset, limit, view, includeUserMentions, mentionPeriod, personalView } = page.data;
     if (personalView && view !== 'unified')
       return reply.code(400).send({ error: 'Personal view requires unified read' });
+    const ownerApprovalHeaders =
+      isOwnerBrowserSessionRead(request, access.operator) && typeof request.headers.cookie === 'string'
+        ? {
+            cookie: request.headers.cookie,
+            ...(typeof request.headers.origin === 'string' ? { origin: request.headers.origin } : {}),
+          }
+        : undefined;
     const result = await readCompanionDecisionProjection(
       app,
       access.operator,
@@ -55,6 +63,7 @@ export const companionDecisionRoutes: FastifyPluginAsync<{
       personalView ? { mode: personalView, read: options.readIgnoredItemPreferences } : undefined,
       options.messageStore,
       options.collectiveAccountability,
+      ownerApprovalHeaders,
     );
     const response = companionDecisionWireResponse(result, view);
     return reply.code(response.statusCode).send(response.body);

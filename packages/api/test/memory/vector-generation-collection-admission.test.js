@@ -195,8 +195,9 @@ test('optional embedding failure keeps canonical reads but cannot publish a part
 test('project bootstrap also admits secrets and canonical sources before creating a generation', async (t) => {
   const f = await fixture(t);
   const projectRoot = join(f.path, '..');
+  const collectionId = deriveProjectCollectionId(projectRoot);
   writeFileSync(f.path, `# Secret\n\nOPENAI_API_KEY=sk-${'x'.repeat(48)}\n`);
-  const bootstrap = () =>
+  const bootstrap = (resolveMode = () => 'on') =>
     ensureProjectCollection(
       projectRoot,
       f.service.catalog,
@@ -204,16 +205,54 @@ test('project bootstrap also admits secrets and canonical sources before creatin
       f.service.dataDir,
       'fixture-owner',
       () => f.encoder,
+      resolveMode,
     );
   await assert.rejects(bootstrap(), /blocked/);
-  const store = f.service.collectionStores.get(deriveProjectCollectionId(projectRoot));
-  assert.equal(store.getDb().prepare("SELECT 1 FROM sqlite_master WHERE name='evidence_vectors_g1'").get(), undefined);
-  assert.equal(f.service.catalog.get(deriveProjectCollectionId(projectRoot)).status, 'blocked');
+  const blockedStore = f.service.collectionStores.get(collectionId);
+  assert.equal(
+    blockedStore.getDb().prepare("SELECT 1 FROM sqlite_master WHERE name='evidence_vectors_g1'").get(),
+    undefined,
+  );
+  assert.equal(f.service.catalog.get(collectionId).status, 'blocked');
   assert.equal((await f.service.embeddingLifecycle.activate('on')).ok, true);
   writeFileSync(f.path, '# Restored\n\nOrdinary source.');
   await bootstrap();
-  assert.equal(f.service.catalog.get(deriveProjectCollectionId(projectRoot)).status, 'active');
-  assert.equal(store.searchEmbedding().getModelInfo().generationId, 'g1');
+  assert.equal(f.service.catalog.get(collectionId).status, 'active');
+  const activeStore = f.service.collectionStores.get(collectionId);
+  assert.equal(activeStore.searchEmbedding().getModelInfo().generationId, 'g1');
+
+  const hybridLexical = await activeStore.searchWithMeta('Ordinary source', { mode: 'hybrid' });
+  assert.equal(hybridLexical.meta.degraded, false, 'bootstrapped project collection in on mode must not degrade');
+  assert.equal(hybridLexical.items.length, 1);
+
+  const hybridSemanticOnly = await activeStore.searchWithMeta('paraphrased query sharing zero words', {
+    mode: 'hybrid',
+  });
+  assert.equal(hybridSemanticOnly.meta.degraded, false, 'zero-lexical-overlap query must not degrade in on mode');
+  assert.equal(
+    hybridSemanticOnly.items.length,
+    1,
+    'zero-lexical-overlap query must hit via vector similarity rather than empty-vector pass',
+  );
+
+  // Re-running bootstrap on an already-on collection must keep mode='on' and not downgrade to 'shadow'.
+  await bootstrap();
+  assert.equal(f.service.catalog.get(collectionId).status, 'active');
+  const afterRebootstrap = await f.service.collectionStores
+    .get(collectionId)
+    .searchWithMeta('paraphrased query sharing zero words', { mode: 'hybrid' });
+  assert.equal(afterRebootstrap.meta.degraded, false, 're-running bootstrap must not downgrade active collection');
+  assert.equal(afterRebootstrap.items.length, 1);
+
+  // Control: mode='off' (resolveMode returns undefined) must leave hybrid search degraded while keeping catalog active.
+  await bootstrap(() => undefined);
+  assert.equal(f.service.catalog.get(collectionId).status, 'active');
+  const offResult = await f.service.collectionStores
+    .get(collectionId)
+    .searchWithMeta('paraphrased query sharing zero words', { mode: 'hybrid' });
+  assert.equal(offResult.meta.degraded, true);
+  assert.equal(offResult.meta.degradeReason, 'passage_embedding_unavailable');
+  assert.equal(offResult.items.length, 0);
 });
 
 test('an explicit library rebuild can repair an old G0 collection after the active same-dimensional provider changes', async (t) => {

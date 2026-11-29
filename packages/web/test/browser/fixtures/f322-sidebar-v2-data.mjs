@@ -6,8 +6,14 @@ export function measureSidebarGroupHierarchy(sidebar) {
   // Favorite/Hub marks are existing title-side facts; the text follows them.
   const titleX = (row) => {
     const pin = row.querySelector('[data-sidebar-pin-slot]');
-    const parts = [...pin.parentElement.children]
-      .filter((part) => part !== pin)
+    // The real pin can sit inside a badge wrapper. Measure the title row,
+    // keeping Favorite/Hub facts in its title column and excluding the whole
+    // pin owner; the wrapper's empty sibling list is not a title position.
+    let titleRow = pin.parentElement;
+    while (titleRow !== row && !titleRow.querySelector('[role="link"]')) titleRow = titleRow.parentElement;
+    const pinOwner = [...titleRow.children].find((part) => part === pin || part.contains(pin));
+    const parts = [...titleRow.children]
+      .filter((part) => part !== pinOwner)
       .flatMap((part) =>
         part.getBoundingClientRect().width > 0 ? [part] : [...part.querySelectorAll('[role="link"]')],
       );

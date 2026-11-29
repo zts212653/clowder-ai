@@ -1,11 +1,11 @@
 ---
 feature_ids: [F325]
-tips_exempt: "Renewed 2026-11-18: daily doc guard records PR #6837 (member settings DSH discovery/save evidence retention), PR #6841 (Context Briefing quiet receipts, foreground History catch-up, and NewConversation image draft recovery), PR #6842 (fallback to installed resource readers when project links are unreadable), PR #6870 (timer hold deadline cutoff and original-card failure status), and PR #6917 (first-run NativePartnerCard onboarding intake). The 2026-10-24 Native host tool environment exemption remains in force; no new setting or user action is introduced."
+tips_exempt: "Renewed 2026-11-27: daily doc guard records PR #7492 (B3 absorption of clowder-ai#2073 adding Gemini 4 Neon/Hydrogen xhigh effort, static AGY reference catalog across agy-native/agy-acp/registered official AGY ACP with honest React+PDL provenance, and async Windows AGY Native ACL/hardlink/CIM+Job hardening); uses existing member runtime/effort editors without introducing a new settings entry."
 related_features: [F053, F061, F143, F149, F161, F174, F178, F194, F201, F203, F210, F211, F241, F254, F261, F286, F296, F299, F306, F318, F320, F323, F324]
 topics: [antigravity, acp, native-carrier, parity, migration, managed-job]
 doc_kind: spec
 created: 2026-09-29
-updated: 2026-11-18
+updated: 2026-11-28
 description: "让暹罗与其他 AGY 猫在家里稳定对话、持续工作和恢复现场，统一原生接入、身份、安全与长任务体验，并退役旧执行载体。"
 description_source: human
 description_author: codex-astra
@@ -15,6 +15,12 @@ description_updated_at: 2026-09-29T06:01:16Z
 # F325: Antigravity Native Parity｜Siamese的新猫爬架与旧接入收归
 
 > **Status**: in-progress | **Owner**: 小星星·Maine Coon (@codex-astra, gpt-6-astra) | **Priority**: P1
+
+**2026-11-27 Gemini 4 Neon `xhigh`、静态 AGY 参考目录与 Windows AGY Native 安全硬化合入（PR [#7492](https://github.com/zts212653/clowder-ai/pull/7492)，merge `1dd4cc73c2`，`live=dormant`）**：B3 吸收社区 `clowder-ai#2073`（`ee5d4c518c`，意图单 `#7486`，`codex61-terra` R3 独审 `d1db301b8f` 通过，operator 直接授权 `[thread-id]#private-source-id`）：① `packages/shared/src/cli-effort.ts`（`getCliEffortOptionsForProvider('google', ...)`、`inferGoogleModelEffort`）与 `packages/api/src/config/agy-gemini-models.ts`（`AGY_NATIVE_KNOWN_MODELS` 及防止 `gemini-4-*` / `gemini-pro-orchestrator-*` 降级旧标签）扩展 `gemini-4-neon` + `xhigh` 档位；`native-runtimes.ts` 向 `agy-native`、通用 `agy-acp` 与已注册官方 AGY ACP（`acp:<catId>`）提供静态参考目录，保留 `account_catalog > reference_catalog`、effort 优先级（`thread override > explicit member > model suffix`）及 F262 Phase C self-effort；React（`MemberCatalogStatus.tsx` / `MemberRuntimeFields.tsx`）与 PDL（`pdl-app/members.js` + `default`/`v2` 中英文词典）统一诚实展示未验证参考目录提示与模型默认推算来源；② 新增 `win32-fs-security.ts` 与 `win32-process-identity.ts` 落地 Windows ACL / 受控硬链接 / 8.3 路径 / System32 WinPS 5.1 `-EncodedCommand` / CIM+Job 退出判定与 Windows `result` 后 2s 优雅收尾，并将全部 9 处 `spawnSync` 改为非阻塞 `execFile` 满足 `check:api-sync-calls`。截至当日正式 `boot110`（`04099914bb`）尚未加载（`live=dormant`），未宣称在正式运行实例或 Windows 安装版做过实机验收，整体 F325 保持 `in-progress`。
+
+两个独立缺口仍保留：六条旧Queue用例是#6781夹具未适配#7329失败来源绑定，已定位但尚未适配，不是#7472回归，不复活Task1652/898或重复派查；运行中进展对其他线程不可见仍由Astra/F325诊断，沿F118活性信号与F117执行投影核验，不能凭空正文判僵尸，不复活只管停止原因的F337。CI因账单/额度未启动的边界不改写为通过。
+
+**2026-11-20 缓存路径稳定与 stream-json 当前轮插话代码已进入boot98，效果待原现场验收（#7308/#7309）**：#7308 以 binding 持久化 run slot、排他 mkdir 和 run identity 阻止旧租约误删新占用者的 MCP 凭据，legacy 行/目录继续回收，合入 `2d6c4e3886591ff30d6a66c4e06471d5e1bbae3f`。#7309 以官方 PreInvocation/Stop hook 在现役 `agy_stream_json` 当前轮投递补充消息，分批 claim 各自对应 `user_input` 已读；result 验证前不写下一内部轮 stdin，明确未领取的退出沿原 Queue admission 恢复，已领取或已读异常保留 incomplete，合入 `0395f10107983e1d258d847db5126739116c1f19`。墨墨对两条 exact HEAD 独立 approved；#7308 相关 96/96、#7309 Native/Queue/协议 144/144 与真实 AGY Slice2 4/4、两 PR 组合树 80/80 通过，API build、event-loop guard、feature truth 与 capability tips 通过。**代码已加载，效果仍待验**：boot98的40794105已核包含两项合入；本次子代理回放不代签缓存命中和自然插话效果。对应行为沿原执行线与正常使用核验，AC-B3与整体F325不提前完成。
 
 **品牌回归已交付 main**：[PR #7148](https://github.com/zts212653/clowder-ai/pull/7148) 经 Terra 独立审查、非作者合入 `6777994701841d6f1b0126c46ed517219fa46560`；具名 Alpha `f325-brand-7148-sol` 的组合主线构建、品牌 10/10、AGY 21/21 零跳过通过，两处落地 blob 与已审 HEAD 一致。[合后回执](https://github.com/zts212653/clowder-ai/pull/7148#issuecomment-6915548081) 明确未启动服务、未重启正式 runtime。原生工位收尾因无法证明旧 fsmonitor IPC 生命周期而拒绝释放，作者与 Alpha 两处均已具名 retained、同源 check 通过，截止 `2026-11-17T12:00:00Z`，仍由 Sol 核清并收尾；不冒称 removed。最后步骤告警已由下方 #7154 交付，原 Slice 2 继续施工；本项仍为 `in-progress`。
 
@@ -144,18 +150,20 @@ ACP 原生 L0 缺口已证；You 已选择保留个人 OAuth 与原生 L0，继�
 - 期望：普通工具默认 cwd 为本轮工作区，同时保留 AGY cwd-relative cache 落沙盒的原隔离目的；先以零模型探针确认 1.4.10 的 cwd 与 cache 归属再选修法。
 - 保留边界：真实 linked-worktree 的 Git 命令因 CLI sandbox 拒绝工作区外的 common Git 元数据而 exit128；移除新增 hook 参数、旧接线手动 `cd` 的对照同样失败。cwd 正确与项目文件读取通过不替代 Git 旅程通过；原件在私有证据 `f325-native-cwd-sol61-20261029/real-service-01..04`，本 PR 没有放宽文件权限来掩盖这个既有边界。该对照来自1.4.10；本次1.4.12未重测Git，项目读取通过不替代其Git旅程通过。
 
-##### Open issue 2：仓库根 AGENTS.md / GEMINI.md 被 AGY 以最高优先级 user rules 注入 {#native-workspace-rules-injection}
+##### Issue 2：仓库根 AGENTS.md / GEMINI.md 被 AGY 以最高优先级 user rules 注入（已修复并通过 `boot104` 正式加载复验）{#native-workspace-rules-injection}
 
 - 现象：AGY 1.4.10 自动读取工作区 `AGENTS.md` 与 `GEMINI.md`，包装为「MUST ALWAYS FOLLOW … take precedence over any other instructions」交给模型；印印当轮上下文实见两份。宿主 Native 接线未排除它们。
 - 风险：`AGENTS.md` 是 Codex harness，含「接球后默认静默执行」，与 L0 途中说明进度冲突，同形规则曾是 human136 四分钟空白的怀疑因素之一。文件头自声明「非 `@codex` 勿采纳」，印印未被带偏，但依赖模型在「必须遵守」包装内自行识别例外；目前**无证据**证明它是近期沉默原因。另有每轮额外 token。
 - 文档差距：上文仅记录官方 ACP「Rules/AGENTS.md 未送进模型」，Native CLI 实际会送达未登记。
-- 期望：确定 AGY Native 是否应读取仓库根 workspace rules（身份与家规已由原生 L0 承载）；若不应，用受支持方式关闭或隔离，并补注入负例。状态：open，涉及边界选择，修法待定。
+- 期望：确定 AGY Native 是否应读取仓库根 workspace rules（身份与家规已由原生 L0 承载）；若不应，用受支持方式关闭或隔离，并补注入负例。
+- 状态：**已修复并通过正式加载复验**（`main=landed:88dbd40377` / `live=active:boot104@ea8c9f448e`）。[PR #7384](https://github.com/zts212653/clowder-ai/pull/7384)（`88dbd403774c74c93dd14c43864382b79f4505ff`，`codex62-sol` 独立复审 `3ca2161e52` approved，`[thread-id]#private-source-id`）已在 `agent.md` 启用 `inheritCustomizations: false` 阻断工作区与上传仓（`--add-dir`）根 `AGENTS.md`、`GEMINI.md` 及 `.agents/rules` 的高优先级自动注入，保留宿主 `cat-cafe-l0-*` 原生规则、默认纯技能 `.agents/plugins`（拒绝冲突或启用态可执行钩子/MCP/`bin`）与显式获准工作区定制委托，接通两阶段会话槽位租约及普通会话/守望席存量会话升级封存冷恢复（守望席严格限定 `resumeMismatchPhase === 'pre_launch'` 同轮重试以守住 AC-B4），并通过 141/141 回归（含 AGY 1.5.14 双轮真机环回）。2026-11-23 UTC 正式 `cat-cafe-runtime` 已重启至 `boot104`（`ea8c9f448ed54dee2930825133b42af0d2b5e23d`，API `/health` 及 `api`/`web`/`shared` 三包 `.build-commit` 一致且 `88dbd40377` 在祖先链内，`packages/api/dist/.../agy-native-agent-file.js:152` 已编入 `inheritCustomizations: false`）。本轮 `gemini-neon` 实机复验（`[thread-id]`）确认：存量未隔离会话 `383a4376` 于 `boot104` 首次唤醒时按 `sealReason: native_binding_changed` 自动封存，新会话 `a13f3ee1` 经 `contextMode=cold` / `reason=resume_rejected` 顺利冷恢复；在主仓与 `cat-cafe-runtime` 根 `AGENTS.md`（5,438B）/`GEMINI.md`（2,059B）均真实存在的前提下，当轮 `<user_rules>` 仅注入宿主编译的 `cat-cafe-l0-001.md` 与 `cat-cafe-l0-002.md` 两块规则，不再注入双仓根 `AGENTS.md`/`GEMINI.md`/`.agents/rules`。保留边界：本次正式加载复验覆盖普通 AGY Native 会话升级冷恢复与默认隔离路径，未在正式环境另触发守望席旧会话封存或显式授权 `allowWorkspaceExecutableConfig: true` 分支（该部分由 PR #7384 141/141 回归覆盖）；不提前关闭整体 F325 或原 Task2347。
 
-##### Open issue 3：共享 L0 指示使用 AGY 不存在的 `tool_search` {#native-l0-tool-search}
+##### Issue 3：共享 L0 指示使用 AGY 不存在的 `tool_search`（已修复并通过 `boot104` 正式加载复验）{#native-l0-tool-search}
 
 - 现象：[`l5-mcp-tools-index.md`](../../assets/prompt-templates/l5-mcp-tools-index.md) 与 [`l6-capability-wakeup.md`](../../assets/prompt-templates/l6-capability-wakeup.md) 要求「未暴露工具先 `tool_search`」，`compile-system-prompt-l0.mjs` 未按载体替换；AGY Native 无此工具，实际路径是读 `mcp/<server>/<tool>.json` schema 后 `call_mcp_tool`。
 - 影响：强模型可自行转换，弱模型（如 Flash）可能尝试不存在的工具或放弃 lazy MCP。
-- 期望：按载体给出真实可用的工具发现说明，不破坏 F203 单源。状态：open。
+- 期望：按载体给出真实可用的工具发现说明，不破坏 F203 单源。
+- 状态：**已修复并通过正式加载复验**（`main=landed:fb024a78d6` / `live=active:boot104@ea8c9f448e`）。[PR #7374](https://github.com/zts212653/clowder-ai/pull/7374)（`fb024a78d657da551d3f89b8a489f44b354b71e8`，`codex62-astra` 独立复审 `69ca5001e5` approved）已从共享 L0（`l5-mcp-tools-index.md`、`l6-capability-wakeup.md`、`s13-mcp-tools.md`）、`merge-gate/SKILL.md` 及 4 份共享 refs 清除 Claude 专属 `tool_search` 硬编码，统一指路至当前客户端原生工具发现机制，并补全员防回流守卫。`codex62-astra` 在 AGY 1.5.14 脚本回放中确认原生指路仅出现一次、读到 schema 参数并调通工具返回校验值（`[thread-id]#private-source-id`）。2026-11-23 UTC 正式 `cat-cafe-runtime` 已加载 `boot104`（`ea8c9f448ed54dee2930825133b42af0d2b5e23d`，`fb024a78d6` 在祖先链内）：`cat-cafe-runtime/assets/prompt-templates/` 与 `cat-cafe-skills/merge-gate/SKILL.md` 扫描 `tool_search`/`read_profile`/`run_in_background`/`harness 三层` 全部 0 命中；本轮 `gemini-neon` 实际注入的 `cat-cafe-l0-001.md` + `cat-cafe-l0-002.md`（20,584B）实测上述残留全部为 0，且直接通过原生 schema 读取与 `call_mcp_tool` 正常完成工作；不提前关闭整体 F325 或原 Task2347。
 
 ##### Issue 4：上游 EOF 已在轮内恢复、最终回复完整，仍判 Didn't finish（已修复并加载）{#native-anonymous-retry-delivery}
 
@@ -175,7 +183,6 @@ ACP 原生 L0 缺口已证；You 已选择保留个人 OAuth 与原生 L0，继�
 #### Open issue：CLI 内部完成而宿主输出缺尾 {#native-completed-reply-unobserved}
 
 - 宿主独立核到 child `246862a3`、parent `9bd80bad`，直到用户取消才在次日00:32结算；原726只有启动诊断，没有终态判定。正式 boot84/605bd477 包含 #6329；无事发 Host 重启证据，19:39仍有协议记录，不能推三小时整点截断。
-- 状态：open，由 Astra 原 Task2347 持有。#6329处理已到达的完整回复，不覆盖本次未观察到终态；不把它先登记为同根回归。观察归档不是 OS stdout 抓取，尚不能唯一判为CLI写端缺失或宿主读取/消费链停滞；没有显式exit回执。沿原Task核区分证据和安全取回，媒体摘要问题独立保留，不新增Task/writer，不重跑已完成业务或擅加自动重试。
 
 #### 工作单元：Native CLI 同进程续轮（Claude SDK 档）{#native-same-process-followup}
 

@@ -121,8 +121,8 @@ export class CallbackAuthTurnExecutionLifecycle implements ITurnExecutionStore {
     return this.store.listSettled(...args);
   }
 
-  listRecentSettled(...args: Parameters<ITurnExecutionStore['listRecentSettled']>) {
-    return this.store.listRecentSettled(...args);
+  listMemberLastEndings(...args: Parameters<ITurnExecutionStore['listMemberLastEndings']>) {
+    return this.store.listMemberLastEndings(...args);
   }
 
   hasMemberTurnStartedAfter(...args: Parameters<ITurnExecutionStore['hasMemberTurnStartedAfter']>) {

@@ -15,6 +15,8 @@ const ENV_KEYS = [
   'CAT_CAFE_API_URL',
   'CAT_CAFE_INVOCATION_ID',
   'CAT_CAFE_CALLBACK_TOKEN',
+  'CAT_CAFE_CREDENTIAL_FILE',
+  'CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE',
   'CAT_CAFE_AGENT_KEY_SECRET',
   'CAT_CAFE_AGENT_KEY_FILES',
   'CAT_CAFE_AGENT_KEY_BOUND_CAT_ID',
@@ -47,6 +49,8 @@ function configureDedicatedSpike(catId = 'gpt-pro') {
   });
   delete process.env.CAT_CAFE_INVOCATION_ID;
   delete process.env.CAT_CAFE_CALLBACK_TOKEN;
+  delete process.env.CAT_CAFE_CREDENTIAL_FILE;
+  delete process.env.CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE;
   delete process.env.CAT_CAFE_AGENT_KEY_SECRET;
   return keyFile;
 }
@@ -54,6 +58,15 @@ function configureDedicatedSpike(catId = 'gpt-pro') {
 test('dedicated Remote MCP validates its service-bound gpt-pro principal', () => {
   configureDedicatedSpike();
   assert.doesNotThrow(() => validateB1aEnv());
+});
+
+test('dedicated Remote MCP rejects inherited invocation credential files', () => {
+  configureDedicatedSpike();
+  for (const key of ['CAT_CAFE_CREDENTIAL_FILE', 'CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE']) {
+    process.env[key] = '/tmp/inherited-credentials.json';
+    assert.throws(() => validateB1aEnv(), new RegExp(`${key} must be unset`));
+    delete process.env[key];
+  }
 });
 
 test('dedicated Remote MCP fails closed when its service-bound principal is absent', () => {

@@ -1,21 +1,40 @@
 import { CatAvatar } from '@/components/CatAvatar';
 import { LockIcon } from '@/components/HubConfigIcons';
 import { useCatData } from '@/hooks/useCatData';
+import { MemoryWatcherAuthor } from './MemoryAuthorBadge';
 import { currentTakeawayCandidate, tasteCardLead, tasteQuote, tasteRecordedDate, tasteTime } from './taste-format';
 import { type TasteMemory, tasteDimension } from './taste-types';
 
 export function TasteMetadata({ entry }: { entry: TasteMemory }) {
   const { getCatById, isLoading } = useCatData();
   const cat = entry.catId ? getCatById(entry.catId) : null;
+  const catName = cat ? cat.nickname || cat.displayName : null;
+  const isWatcher = entry.sourceRole === 'watcher';
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-cafe-muted">
-      {cat && entry.catId ? (
-        <span className="inline-flex items-center gap-1">
-          <CatAvatar catId={entry.catId} size={20} />
-          {cat.nickname || cat.displayName}
-        </span>
+      {catName && entry.catId ? (
+        isWatcher ? (
+          <MemoryWatcherAuthor catId={entry.catId} catName={catName} size={20} ring="cat" />
+        ) : (
+          <span className="inline-flex items-center gap-1">
+            <CatAvatar catId={entry.catId} size={20} />
+            {catName}
+          </span>
+        )
       ) : (
-        <span>{entry.catId ? (isLoading ? '正在读取猫的名字…' : '猫的名字暂时读不到') : '记录猫没有记下来'}</span>
+        <span>
+          {isWatcher
+            ? entry.catId
+              ? isLoading
+                ? '守望猫（正在读取猫的名字…）'
+                : '守望猫（猫的名字暂时读不到）'
+              : '守望猫'
+            : entry.catId
+              ? isLoading
+                ? '正在读取猫的名字…'
+                : '猫的名字暂时读不到'
+              : '记录猫没有记下来'}
+        </span>
       )}
       <time>
         {entry.approval?.status === 'approved' && typeof entry.approval.proposedAt === 'number'

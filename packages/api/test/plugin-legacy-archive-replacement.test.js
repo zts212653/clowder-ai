@@ -193,13 +193,17 @@ for (const recordKind of ['instances']) {
   });
 }
 
-for (const kind of ['local-directory', 'git']) {
-  test(`legacy confirmation does not allow switching the known ${kind} source`, async (t) => {
+for (const [kind, packageName] of [
+  ['local-directory', '@clowder-ai/official-test-source'],
+  ['git', '@clowder-ai/official-test-source'],
+  ['local-directory', undefined],
+  ['git', undefined],
+]) {
+  test(`legacy confirmation refuses ${kind} source with packageName=${packageName}`, async (t) => {
     const h = await fixture(t, {
       provenance: {
         kind,
-        packageName: '@clowder-ai/official-test-source',
-        ...(kind === 'catalog' ? { catalogId: 'test' } : {}),
+        ...(packageName === undefined ? {} : { packageName }),
         ...(kind === 'git' ? { url: 'https://example.test/plugin.git' } : {}),
       },
     });
@@ -250,15 +254,72 @@ for (const enabled of [false, true]) {
   });
 }
 
-test('catalog replacement refuses a different recorded npm identity', async (t) => {
-  const h = await fixture(t, {
-    provenance: { kind: 'catalog', catalogId: 'test', packageName: '@clowder-ai/unrelated-package' },
+for (const kind of ['catalog', 'local-archive']) {
+  test(`${kind} replacement refuses a different recorded npm identity`, async (t) => {
+    const h = await fixture(t, {
+      provenance: {
+        kind,
+        ...(kind === 'catalog' ? { catalogId: 'test' } : {}),
+        packageName: '@clowder-ai/unrelated-package',
+      },
+    });
+    const before = await h.store.snapshot();
+    await assert.rejects(h.admission.install(h.source), { code: 'INVENTORY_REJECTED' });
+    assert.deepEqual(await h.store.snapshot(), before);
+    assert.deepEqual(h.lifecycleCalls, []);
   });
-  const before = await h.store.snapshot();
-  await assert.rejects(h.admission.install(h.source), { code: 'INVENTORY_REJECTED' });
-  assert.deepEqual(await h.store.snapshot(), before);
-  assert.deepEqual(h.lifecycleCalls, []);
-});
+}
+
+for (const enabled of [false, true]) {
+  test(`an archive without recorded npm name requires exact confirmation and preserves intent (enabled=${enabled})`, async (t) => {
+    const h = await fixture(t, { provenance: { kind: 'local-archive' } });
+    if (enabled)
+      await h.store.transaction((tx) =>
+        tx.instances.put({
+          ...tx.instances.get('pi_original'),
+          activationState: 'enabled',
+          runtimeState: 'healthy',
+          configReadiness: 'ready',
+        }),
+      );
+    const before = await h.store.snapshot();
+    const replacement = await h.offer();
+    assert.deepEqual(await h.store.snapshot(), before, 'offering replacement cannot mutate the old installation');
+    assert.deepEqual(h.lifecycleCalls, []);
+    assert.deepEqual(replacement, {
+      pluginId: before.instances[0].pluginId,
+      pluginInstanceId: 'pi_original',
+      currentPackageDigest: h.oldArchive.integrity,
+      candidatePackageDigest: h.nextArchive.integrity,
+      expectedLifecycleRevision: before.instances[0].lifecycleRevision,
+    });
+    await h.admission.install(h.source, { replacement });
+    const after = await h.store.snapshot();
+    assert.equal(after.instances.length, 1);
+    assert.equal(after.instances[0].pluginInstanceId, 'pi_original');
+    assert.equal(after.instances[0].installedAt, before.instances[0].installedAt);
+    assert.equal(after.instances[0].activationState, enabled ? 'enabled' : 'disabled');
+    assert.equal(after.instances[0].packageDigest, h.nextArchive.integrity);
+    assert.deepEqual(after.packages.find((record) => record.packageDigest === h.oldArchive.integrity).provenance, {
+      kind: 'local-archive',
+    });
+    assert.deepEqual(after.packages.find((record) => record.packageDigest === h.nextArchive.integrity).provenance, {
+      kind: 'local-archive',
+      packageName: '@clowder-ai/official-test-source',
+    });
+    assert.deepEqual(
+      h.lifecycleCalls,
+      enabled
+        ? [
+            ['stop', 'pi_original'],
+            ['start', 'pi_original'],
+          ]
+        : [],
+    );
+    await assert.rejects(h.admission.install(h.source, { replacement }), { code: 'STALE_ARCHIVE_REPLACEMENT' });
+    assert.deepEqual(await h.store.snapshot(), after);
+  });
+}
 
 test('configuration failure restores the legacy package and preserves instance history', async (t) => {
   const h = await fixture(t, {

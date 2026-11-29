@@ -45,6 +45,8 @@ export interface AcpLease {
   readonly poolKey: PoolKey;
   /** False when the requested persisted session was sealed and must be replaced with session/new. */
   readonly canResumeRequestedSession?: boolean;
+  /** True only when this lease uses the tracked live owner of the requested session. */
+  readonly reusedSessionHost?: boolean;
   /** End only this turn's MCP instances; retire an exclusive carrier without session/close. */
   closeTurn(sessionId: string): Promise<void>;
   /**
@@ -63,6 +65,8 @@ export interface AcpAcquireOptions {
 /** Minimal AcpClient interface needed by the pool. */
 export interface AcpPoolClient {
   readonly isAlive: boolean;
+  /** Local child process, when there is one (F325 egress: charged to the turn holding the lease). */
+  readonly pid?: number;
   /** True only after the child emitted a real exit; closed/killed/error alone is not proof. */
   readonly hasExited?: boolean;
   /**
@@ -233,7 +237,7 @@ export class AcpProcessPool {
             entries = this.entries.get(key) ?? [];
           } else {
             if (this.supportsMultiplexing || owner.leaseCount === 0) {
-              return this.leaseReadyEntry(owner, poolKey, canResumeRequestedSession);
+              return this.leaseReadyEntry(owner, poolKey, canResumeRequestedSession, true);
             }
             // #992: Stale lease recovery — the previous lease holder is a zombie (e.g. Windows
             // console disconnect where the async generator finally block never ran). Since the
@@ -250,7 +254,7 @@ export class AcpProcessPool {
             // Bump generation so any late-arriving release() from the old lease becomes a
             // no-op (the old closure captured the previous generation value).
             owner.leaseGeneration++;
-            return this.leaseReadyEntry(owner, poolKey, canResumeRequestedSession);
+            return this.leaseReadyEntry(owner, poolKey, canResumeRequestedSession, true);
           }
         }
         if (owner) this.sessionOwners.delete(sessionKey);
@@ -461,7 +465,12 @@ export class AcpProcessPool {
 
   // ── Internal ────────────────────────────────────────────────
 
-  private leaseReadyEntry(entry: PoolEntry, poolKey: PoolKey, canResumeRequestedSession = true): AcpLease {
+  private leaseReadyEntry(
+    entry: PoolEntry,
+    poolKey: PoolKey,
+    canResumeRequestedSession = true,
+    reusedSessionHost = false,
+  ): AcpLease {
     if (entry.leaseCount === 0) {
       this._metrics.idleProcessCount--;
     }
@@ -470,10 +479,15 @@ export class AcpProcessPool {
     entry.lastUsedAt = Date.now();
     this._metrics.activeLeaseCount++;
     this._metrics.warmHitCount++;
-    return this.createLease(entry, poolKey, canResumeRequestedSession);
+    return this.createLease(entry, poolKey, canResumeRequestedSession, reusedSessionHost);
   }
 
-  private createLease(entry: PoolEntry, poolKey: PoolKey, canResumeRequestedSession = true): AcpLease {
+  private createLease(
+    entry: PoolEntry,
+    poolKey: PoolKey,
+    canResumeRequestedSession = true,
+    reusedSessionHost = false,
+  ): AcpLease {
     let released = false;
     // Capture the generation at lease creation time. If a stale-lease force-release
     // bumps the generation before this closure runs, the release becomes a no-op —
@@ -483,6 +497,7 @@ export class AcpProcessPool {
       client: entry.client,
       poolKey,
       canResumeRequestedSession,
+      reusedSessionHost,
       closeTurn: async (sessionId: string) => {
         try {
           if (entry.client.agentCapabilities?.sessionCapabilities?.close && entry.client.closeSession) {

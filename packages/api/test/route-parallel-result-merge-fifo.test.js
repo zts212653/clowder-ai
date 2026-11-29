@@ -1,18 +1,22 @@
 /**
  * F200 HW-4 根因① — route-parallel per-cat pending FIFO for result-merge.
  *
- * Audit Round 1 (砚砚): Claude/Opus parallel tool_result often carries no
- * result-side toolName / toolUseId / mcp: label. route-parallel.ts:693
- * `if (toolNameCandidate)` then skips deriveResultSummary+updateSummary
- * entirely → _f200Candidates/resultCount never merged → recall_events
- * candidates_json=[] (59.2% in audit). route-serial.ts:197-227 has a pure
- * FIFO fallback; parallel has none.
+ * SYNTHETIC: these scenarios hand the route a tool_result with no result-side
+ * toolName / toolUseId / mcp label and check the per-cat FIFO fallback that
+ * pairs it with its tool_use (route-serial has the same fallback).
  *
- * Scenario A (core, AC-HW4-5): nameless tool_result must still merge via
- *   per-cat pending FIFO.
+ * They do NOT describe the Claude channel. The original audit assumed Claude
+ * results arrive nameless; in fact the Claude parser dropped every result
+ * (no `user` branch), so the ledger saw none, and these hand-made nameless
+ * results stayed green while all real Claude searches were `result_unmerged`.
+ * Claude is now covered by the real raw stream in
+ * claude-recall-real-stream.test.js / f318-claude-sdk-recall-tool-result.test.ts.
+ *
+ * Scenario A (AC-HW4-5): a nameless tool_result still merges via per-cat FIFO.
  * Scenario B (queue drift, 砚砚 review): an exact-match (toolName-bearing)
  *   result must SPLICE its name out of the FIFO, not just shift the head,
  *   else a later nameless result mis-pairs.
+ * Scenario C: same-name repeat splices by toolUseId, not first same-name.
  */
 
 import assert from 'node:assert/strict';
@@ -89,7 +93,7 @@ const SEARCH_RESULT_TEXT = [
   '  type: feature',
 ].join('\n');
 
-describe('F200 HW-4 根因①: route-parallel per-cat pending FIFO', () => {
+describe('F200 HW-4 根因①: route-parallel per-cat pending FIFO (synthetic nameless results)', () => {
   it('Scenario A: nameless tool_result still merges _f200Candidates via per-cat FIFO', async () => {
     const { routeParallel } = await import('../dist/domains/cats/services/agents/routing/route-parallel.js');
     const updateSummaryCalls = [];
@@ -102,7 +106,7 @@ describe('F200 HW-4 根因①: route-parallel per-cat pending FIFO', () => {
     const services = {
       opus: createMockService('opus', [
         { type: 'tool_use', toolName: 'search_evidence', toolInput: { query: 'harness eval' }, toolUseId: 'tu-A1' },
-        // result-side carries NO toolName / toolUseId / mcp label (Claude/Opus parallel reality)
+        // result-side carries NO toolName / toolUseId / mcp label (synthetic; no real channel sends this)
         { type: 'tool_result', content: SEARCH_RESULT_TEXT },
       ]),
     };

@@ -14,6 +14,7 @@ export interface ProfileMemoryProposalView {
   suggestedContent: string;
   rationale: string;
   sourceCatId: string;
+  sourceRole?: 'watcher';
   sourceThreadId: string;
   createdAt: number;
   decisionEndpointBase: '/api/profile-updates';
@@ -65,6 +66,7 @@ export interface TasteMemoryCorrectionProposalView {
   reason: MemoryCorrectionReason;
   suggestedPatch: TasteMemoryCorrectionPatch;
   sourceCatId: string;
+  sourceRole?: 'watcher';
   sourceThreadId: string;
   createdAt: number;
   rejectionReason?: string;

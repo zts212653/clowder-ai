@@ -20,7 +20,7 @@ function readRememberedCafeTarget(): string | null {
   if (typeof window === 'undefined') return null;
   try {
     const value = window.sessionStorage.getItem(CAFE_RETURN_STORAGE_KEY);
-    if (value === '/') return value;
+    if (value === '/' || value === '/thread/default') return value;
     const threadId = value ? getThreadIdFromPathname(value) : 'default';
     return threadId === 'default' ? null : getThreadHref(threadId);
   } catch {
@@ -31,7 +31,12 @@ function readRememberedCafeTarget(): string | null {
 export function rememberCafeReturnTarget(pathname: string): void {
   if (typeof window === 'undefined') return;
   const threadId = getThreadIdFromPathname(pathname);
-  const target = pathname === '/' ? '/' : threadId !== 'default' ? getThreadHref(threadId) : null;
+  const target =
+    pathname === '/' || pathname === '/thread/default'
+      ? pathname
+      : threadId !== 'default'
+        ? getThreadHref(threadId)
+        : null;
   const from = readFromParam();
   const next = target ?? (from ? getThreadHref(from) : null);
   if (!next) return;

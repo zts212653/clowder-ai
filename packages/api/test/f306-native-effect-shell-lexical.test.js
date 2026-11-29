@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { gateBackgroundDecision } from '../../../scripts/gate-background-decision.mjs';
 import { assessSideEffect } from '../../../scripts/lib/self-host-guard.mjs';
 import { executedInvocations } from '../../../scripts/lib/shell-invocation.mjs';
-import { decideNativeHookPayload } from '../../../scripts/native-effect-target-guard.mjs';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 import { gateHookProgram, nativeHookPrograms, nativeHookTestEnv } from './helpers/native-hook-programs.js';
 
 // Sources: 0001790992047730-001180-9579c288, 0001790992632671-001208-8b43ecfb.
@@ -44,6 +44,23 @@ test('comment apostrophes never hide known sanctuary mutations in either provide
         assert.equal(decision.decision, 'deny', `${provider}: ${command}`);
       }
     }
+  }
+});
+
+test('a simulated command retains untrusted loaders and restores the test host environment', () => {
+  const inherited = process.env.NODE_OPTIONS;
+  try {
+    process.env.NODE_OPTIONS = `${inherited ?? ''} --import=/tmp/untrusted-policy-fixture.mjs`.trim();
+    const fixtureOptions = process.env.NODE_OPTIONS;
+    const verdict = decideNativeHookPayload(payload('gh pr comment 1 --body inert'), {
+      selfHost: () => ({ confidence: 'none' }),
+    });
+    assert.equal(verdict.decision, 'deny');
+    assert.equal(verdict.reasonCode, 'secret_send_requires_managed_command');
+    assert.equal(process.env.NODE_OPTIONS, fixtureOptions);
+  } finally {
+    if (inherited === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = inherited;
   }
 });
 

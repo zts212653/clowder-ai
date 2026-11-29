@@ -4,11 +4,15 @@ related_features: [F102, F152, F093, F169]
 topics: [memory, library, federation, collection, architecture]
 doc_kind: spec
 created: 2026-05-03
+updated: 2026-11-27
+tips_exempt: "2026-11-27: daily doc guard records PR #7480 (B3 absorption of clowder-ai#2104 stale vector recovery, P2-1 shadow isolation, and generation-aware cohort admission via hasCohortVectorGeneration) and updates #7456 runtime load status on boot110; no new user-facing UI or command surface."
 ---
 
 # F186: 图书馆记忆架构（多域知识联邦）
 
 > **Status**: done | **Completed**: 2026-05-06 | **Owner**: Ragdoll | **Priority**: P1
+>
+> **2026-11-25～11-27 增量补充（PR [#7456](https://github.com/zts212653/clowder-ai/pull/7456) `22ffa3567b` · PR [#7480](https://github.com/zts212653/clowder-ai/pull/7480) `e7cd9fb003`）**：`#7456`（吸收 `clowder-ai#2080` `5e0bef0b90`）为 `POST /api/library/register` 新增可选参数 `indexPolicy?: { autoRebuild?: boolean }`（严格按 `=== true` 归一化，默认 `false`），在启动加载外部集合（`private-collection-bindings.ts`）时按需顺序执行词法 `builder.rebuild()` 并按 canonical 激活世代（`options.activeGenerationId ?? readEmbeddingDeployment().activeId`）核验 SQLite 向量覆盖度确定 `'blocked' | 'stale' | 'active'`，手工 `/rebuild` 补齐向量后恢复 `'active'`；既有 home-only 守卫、`#6742` owner 绑定及默认 `autoRebuild: false` 兼容不变。`#7480`（吸收 `clowder-ai#2104` `ca3f5bbd1e`，意图单 `#7478`，含 R1 P1 根修与 R2 复审通过）进一步加固：① `private-collection-bindings.ts` 在 `inspectExternalVectorState` / `isGenerationCoverageStale` 中采用统一只读延迟 SQLite 事务校验 5 张必选表、`quarantined` 状态、`g1` `embedding_representation_fingerprint` 匹配与 `g0` 非 `ready` 状态，落地 `P2-1` 物理向量词法变更隔离及零改动重启 `'stale'` 保留，并在 `load -> registration` 离线根分支尝试修复 `collections.json`；② `vector-generation-readiness.ts` 新增 `hasCohortVectorGeneration(db, generationId)` 并由 `MemoryEmbeddingLifecycle.ts` `enabledStores(generationId)` 透传：`g1` 下沿用 `hasVectorGeneration(db)`，`g0` 下仅放行含物理 `g0` 表或 `vector_generations` 记录 `id='g1'` 且 `state='ready'`（回滚）的从属库，避免未就绪 `g1` shadow 被拉入 `g0` 队列导致误建外部向量或降级主库 `g0`。**运行状态**：截至 `2026-11-27`，`#7456`（`22ffa3567b`）已随正式 `cat-cafe-runtime` `boot110`（运行修订 `04099914bb`）加载；`#7480`（`e7cd9fb003`）已合入 `main`，`boot110` 尚未加载（`live=dormant`），待下次正常启动生效。
 
 ## Why
 

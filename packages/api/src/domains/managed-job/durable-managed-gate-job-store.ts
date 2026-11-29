@@ -61,7 +61,7 @@ interface DurableTerminalReceipt {
 export function writeDurableGateRecord(
   job: DurableManagedGateJob,
   value: object,
-  options: { now?: number; exclusive?: boolean } = {},
+  options: { now?: number; exclusive?: boolean; expectedState?: string } = {},
 ): boolean {
   if (!claimDurableGateSupervisor(job, { now: options.now })) return false;
   return writeDurableGateRecordFenced(job, value, options);

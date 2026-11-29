@@ -1,16 +1,10 @@
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
-import {
-  createCatId,
-  type MediaPublicationSource,
-  mediaPublicationSourceSchema,
-  type ReviewedMediaType,
-} from '@cat-cafe/shared';
+import { type MediaPublicationSource, mediaPublicationSourceSchema, type ReviewedMediaType } from '@cat-cafe/shared';
 import { detectImageMime } from '../../../utils/image-mime.js';
 import { aggregateThreadArtifacts } from '../../cats/services/agents/routing/thread-artifacts-aggregator.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
-import { isDurableOwnerReadEvidence, resolveVisibleReplyParent } from '../../cats/services/stores/visibility.js';
 import type { EvolutionMediaReadPort } from '../../collaborative-content/workspace-review/evolution-review-source.js';
 import type { PreparedArtifactReader } from '../../growing/EntrustedWorkOwnerReadService.js';
 import { LocalMediaFileDigest } from './local-media-file-digest.js';
@@ -23,7 +17,11 @@ import {
 } from './published-evolution-media.js';
 import type { MediaReviewPrincipal, PublishedMediaAccess } from './published-media-access.js';
 import { mediaFileExtensionMatches } from './published-media-file-exports.js';
-import { publishedUploadMediaType, readPublishedMessageItem } from './published-message-media.js';
+import {
+  publishedUploadMediaType,
+  readPublishedMessageItem,
+  resolveVisiblePublishedMediaMessage,
+} from './published-message-media.js';
 import {
   assertWorkspaceSnapshotVisible,
   resolveWorkspaceSnapshot,
@@ -220,22 +218,12 @@ export class PublishedMediaSource {
   ): Promise<void> {
     const prefix = `message:${threadId}:`;
     if (!publication.sourceRef.startsWith(prefix)) throw new MediaOwnerError('access_denied');
-    const message = await resolveVisibleReplyParent(this.deps.messages, publication.sourceRef.slice(prefix.length), {
-      threadId,
-      viewer:
-        principal.actor.kind === 'human'
-          ? { type: 'user' }
-          : { type: 'cat', catId: createCatId(principal.actor.actorId) },
-    });
-    if (
-      !message ||
-      message.userId !== principal.userId ||
-      message.recall ||
-      message._tombstone ||
-      message.deliveryStatus === 'queued' ||
-      !isDurableOwnerReadEvidence(message)
-    )
-      throw new MediaOwnerError('access_denied');
+    const message = await resolveVisiblePublishedMediaMessage(
+      this.deps.messages,
+      { messageId: publication.sourceRef.slice(prefix.length), threadId },
+      principal,
+    );
+    if (!message) throw new MediaOwnerError('access_denied');
     const matches = aggregateThreadArtifacts({ messages: [message], prTasks: [], fileLedger: [] }).filter(
       (artifact) => artifact.url === publication.artifactRef && String(artifact.createdAt) === publication.revision,
     );

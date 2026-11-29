@@ -3,9 +3,15 @@ import path from 'node:path';
 import { collapseV2Workspace } from './f307-workspace-open.mjs';
 import { nativeArtworkAction } from './f309-artwork-native-opening.mjs';
 
+export const ARTWORK_USAGE_CONTRACT =
+  '原话（You，2026-10-15）：浮窗 → 作品模式 → 整窗（中间不经过右边窄栏）是ok的。' +
+  '出处：/thread/thread_mulzdwvps2dh01b3?message=0001792092282776-000591-ee8aaeea。' +
+  '本轮防回归要求（2026-11-23，Task414/694）：保留同一输入框、选区和返回；改用法先交You判断。' +
+  '来源：/thread/thread_musexwixc8dkh0au?message=0001795439655371-000694-a32519eb。';
+
 async function readDraft(page, threadId) {
   return page.evaluate((id) => {
-    const drafts = JSON.parse(sessionStorage.getItem('cat-cafe:thread-context-attachment-drafts') ?? '[]');
+    const drafts = JSON.parse(localStorage.getItem('cat-cafe:thread-context-attachment-drafts') ?? '[]');
     return new Map(drafts).get(id) ?? [];
   }, threadId);
 }
@@ -18,8 +24,19 @@ async function readOriginalMessage(page, source) {
   // Visit the original message with the same trusted reading gesture as a person scrolling back.
   await page.mouse.move(bounds.x + 8, bounds.y + 24);
   await page.mouse.wheel(0, -(await viewport.evaluate((element) => element.scrollHeight)));
-  await page.waitForFunction((element) => element.scrollTop <= 1, await viewport.elementHandle());
   await source.scrollIntoViewIfNeeded();
+  // Reading the original does not require absolute scrollTop=0 (headers may resize on reload).
+  // Resolve the current nodes after hydration and wait for the actual entry to be in the viewport.
+  const messageId = await source.getAttribute('data-message-id');
+  assert.ok(messageId);
+  await page.waitForFunction((id) => {
+    const container = document.querySelector('[data-chat-container]');
+    const original = document.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!container || !original) return false;
+    const clip = container.getBoundingClientRect();
+    const bounds = original.getBoundingClientRect();
+    return bounds.bottom > clip.top && bounds.top < clip.bottom;
+  }, messageId);
 }
 
 async function selectOriginalWords(page, messageId, start, end, comment) {

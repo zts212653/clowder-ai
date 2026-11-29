@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, rmdirSync, statfsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { OWNER_CANCELLATION_FIELDS, ownerCancellationFields } from './worktree-owner-cancellation.mjs';
 import { git } from './worktree-reaper-probes.mjs';
 import {
   createReleaseArchive,
@@ -49,6 +50,7 @@ export function removeFinishedWorktree({
     ...(entry.lifecycle.origin ? { origin: entry.lifecycle.origin } : {}),
     ...(entry.mergedAt ? { mergedAt: entry.mergedAt } : {}),
     ...(entry.mergedPr ? { mergedPr: entry.mergedPr } : {}),
+    ...ownerCancellationFields(entry),
     restore,
     ...(automatic
       ? { processPid: process.pid, sourceIdentity: { dev: st.dev, ino: st.ino }, lifecycle: entry.lifecycle }
@@ -105,7 +107,7 @@ export function removeFinishedWorktree({
   return done;
 }
 
-/** The latest matched pending/done pair; later attempts or quarantine invalidate an older release. */
+/** The latest matched pending/completion pair; later attempts or quarantine invalidate an older release. */
 export function completedDirectRelease({ repo, root, path }) {
   let lines;
   try {
@@ -130,7 +132,7 @@ export function completedDirectRelease({ repo, root, path }) {
     const previous = records.get(r.from);
     if (r.state === 'pending') records.set(r.from, { pending: r, done: null });
     else if (
-      r.state === 'done' &&
+      (r.state === 'done' || (r.state === 'reconciled-removed' && r.performedBy === 'worktree-lifecycle')) &&
       previous?.pending.txn === r.txn &&
       previous.done === null &&
       [
@@ -144,6 +146,7 @@ export function completedDirectRelease({ repo, root, path }) {
         'restore',
         'mergedAt',
         'mergedPr',
+        ...OWNER_CANCELLATION_FIELDS,
       ].every((key) => previous.pending[key] === r[key]) &&
       JSON.stringify(previous.pending.origin) === JSON.stringify(r.origin) &&
       Number.isFinite(Date.parse(r.at)) &&
@@ -182,7 +185,9 @@ export function directReleaseReceipt({ repo, root, path, owner, sourceRef }) {
     manifest.owner !== owner ||
     manifest.sourceRef !== sourceRef ||
     manifest.mergedAt !== r.mergedAt ||
-    manifest.mergedPr !== r.mergedPr
+    manifest.mergedPr !== r.mergedPr ||
+    OWNER_CANCELLATION_FIELDS.some((key) => manifest[key] !== r[key]) ||
+    (r.disposition === 'abandoned' && JSON.stringify(manifest.origin) !== JSON.stringify(r.origin))
   )
     throw new Error('release archive receipt mismatch');
   return {
@@ -192,8 +197,11 @@ export function directReleaseReceipt({ repo, root, path, owner, sourceRef }) {
     owner,
     sourceRef,
     head: r.head,
+    ...(r.state === 'reconciled-removed' ? { completionState: r.state } : {}),
     ...(r.mergedAt ? { mergedAt: r.mergedAt } : {}),
     ...(r.mergedPr ? { mergedPr: r.mergedPr } : {}),
+    ...ownerCancellationFields(r),
+    ...(r.disposition === 'abandoned' ? { origin: r.origin } : {}),
     archivePath: r.archivePath,
     restore: r.restore,
     diskFreeBytesBefore: r.diskFreeBytesBefore,
