@@ -312,7 +312,7 @@ function pdlClone(o) { return JSON.parse(JSON.stringify(o)); }
 /* when 可以是多个条件，全部满足才出现 */
 /* 条件（一个或一组，都成立才算）：能力条件的名字（WHEN，应用登记），或者对这一处上下文 sc 的条件——'@字段' / '!@字段'（pvOk，比如消息操作的“这条是成员发的”）。
    引擎不认条件和字段的名字，它们来自声明 */
-function pdlWhen(w, sc) { if (!w) return true; return (Array.isArray(w) ? w : [w]).every(function (x) { if (/^!?@/.test(x)) return pvOk(x, sc || {}, sc || {}); return WHEN[x] ? !!WHEN[x]() : false; }); }
+function pdlWhen(w, sc) { if (!w) return true; return (Array.isArray(w) ? w : [w]).every(function (x) { if (/^!?@/.test(x)) return pvOk(x, sc || {}, sc || {}); return WHEN[x] ? !!WHEN[x]() : x.startsWith('plugin.') && plugOn(x.slice(7)); }); }
 S.pdlSkin = 'default';   /* 由当前主题决定（pdl-doc.js 的 pdlThemeSync） */
 /* ═════════════ 界面树：区域 → 容器 → 操作组 → 项（同一棵树服务三件事：用户编辑、插件定位、显示 / 隐藏） ═════════════
    由 PDL 本身生成（布局里的区域、外壳插槽、页面描述里带 key 的块、页面插槽），不是手写的清单。 */

@@ -1,4 +1,10 @@
 {
+  "pcf": {
+    "memberUnavailable": "{0} (unavailable)",
+    "memberPaused": "This member is disabled.",
+    "memberRemoved": "The saved member was removed from the roster.",
+    "memberReselect": "{0} Select an available member."
+  },
   "accounts": {
     "googleCloud": "Google Cloud (Vertex AI · {0})",
     "form": {

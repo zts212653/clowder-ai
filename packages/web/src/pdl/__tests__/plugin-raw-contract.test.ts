@@ -115,17 +115,26 @@ it('projects package descriptions, documentation and provided capabilities witho
   owner.plugins.plugins = [companion];
   owner.pluginDetails[companion.pluginId] = companion;
   context.navArg = () => 'companion';
-  context.chatRead = () => ({ cats: [{ id: 'codex', nickname: 'Owner member', roster: { available: true } }] });
   context.pcfModel = (id: string, form: { installed: boolean; fields: unknown[] }) => ({
     p: id,
     installed: form.installed,
     rows: form.fields,
   });
   const concierge = runInContext('VM.ext()', context);
-  expect(concierge.sel.key).toBe('official.companion');
-  expect(concierge.companion).toMatchObject({
+  expect(concierge.pluginConfig).toMatchObject({
     p: 'official.companion',
     installed: true,
-    partners: [{ id: 'codex', name: 'Owner member', on: true }],
+    rows: plugin.configFields,
   });
+  companion.intent = 'disabled';
+  context.projectionNeeded.clear();
+  expect(runInContext('VM.ext()', context).pluginConfig).toBeNull();
+  expect(context.projectionNeeded.has('pluginDetail:official.companion')).toBe(false);
+  owner.plugins.plugins = [plugin];
+  context.projectionNeeded.clear();
+  expect(runInContext('VM.ext()', context).pluginConfig).toBeNull();
+  expect(context.projectionNeeded.size).toBe(0);
+  companion.intent = 'enabled';
+  owner.plugins.plugins = [companion];
+  expect(runInContext('VM.ext()', context).pluginConfig.p).toBe(companion.pluginId);
 });

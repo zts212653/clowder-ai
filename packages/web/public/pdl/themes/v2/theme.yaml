@@ -11534,6 +11534,7 @@ pdl:
           anchor: nav.settings
           at: inside
           node:
+            when: plugin.official.companion
             title: t:v2c.c1
             icon: settings
             open:

@@ -563,6 +563,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       model: cat.defaultModel,
       role: cat.roleDescription,
       breed: cat.breedDisplayName ?? '',
+      ...(cat.roster && { roster: cat.roster }),
     }));
   const members = () => {
     const rows = [...memberCatalog()];

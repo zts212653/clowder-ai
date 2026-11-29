@@ -42,7 +42,7 @@ function selMulti(id, ps, val, o) {
 A.selOpen = function (d, el) {
   const m = SEL[d.for] && SEL[d.for].multi;
   if (m) {   /* 多选：每次画菜单都按当前的值（就地开关后打勾跟着变） */
-    S.menu = { sel: d.for, get items() { const x = (SEL[d.for] && SEL[d.for].multi) || m, lead = SEL[d.for] && SEL[d.for].lead; return x.ps.map(function (p) { return { lead: lead ? lead(p[0]) || '' : '', label: p[1], act: 'selToggle', data: { for: d.for, v: p[0] }, cur: x.on.indexOf(p[0]) >= 0, stay: true }; }); } }; menuAnchor(el);
+    S.menu = { sel: d.for, get items() { const x = (SEL[d.for] && SEL[d.for].multi) || m, lead = SEL[d.for] && SEL[d.for].lead; return x.ps.map(function (p) { return { lead: lead ? lead(p[0]) || '' : '', label: p[1], act: 'selToggle', data: { for: d.for, v: p[0] }, cur: x.on.indexOf(p[0]) >= 0, why: x.on.indexOf(p[0]) < 0 ? p[2] : '', stay: true }; }); } }; menuAnchor(el);
     render(true); return;
   }
   const s = document.getElementById(d.for); if (!s) return;
@@ -82,7 +82,7 @@ A.selPick = function (d) {
 function memberLead(id) { return id ? whoAva(id, { size: 's', tip: false }) : ''; }   /* 空值是“不选”那一项：没有前导 */
 function memberLabel(id) { const m = WHO_DATA.member(id); return m.name + ' ' + m.handle; }
 function memberPick(o) {
-  const ps = (o.none != null && !o.multi ? [['', o.none]] : []).concat(o.pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name }; }));
+  const ps = (o.none != null && !o.multi ? [['', o.none]] : []).concat(o.options || o.pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name }; }));
   return sel(o.id, ps, o.multi ? o.value || [] : o.value || '', { lead: memberLead, change: o.change, data: o.data, label: o.label, multi: !!o.multi, act: o.act, args: o.args, key: 'id', none: o.none });   /* 单选、多选都是下拉本身（multi 模式），前导是头像 */
 }
 /* 取色（组件库唯一一个，不用系统取色器）：值的载体是隐藏的原生颜色输入（input 事件、未保存检测照旧）；看得见的是一个色块按钮，

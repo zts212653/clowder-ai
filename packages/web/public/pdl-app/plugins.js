@@ -277,8 +277,13 @@ function bindPluginSpaces() {
     };
   };
   VM.ext = function () {
-    if (navArg('pluginId')) S.extSel = ownerPluginId(navArg('pluginId'));
+    const requested = ownerPluginId(navArg('pluginId'));
+    if (requested) S.extSel = requested;
     if (!loaded) return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', browserGroups: [] };
+    if (requested) {
+      const plugin = pluginRows().find((item) => item.pluginId === requested && item.intent === 'enabled');
+      return { load, pluginConfig: (plugin && config(plugin)?.form) || null };
+    }
     const query = S.extQuery || '';
     const matches = pluginRows().filter(function (plugin) {
       return (plugin.displayName + ' ' + plugin.pluginId).toLowerCase().indexOf(query.toLowerCase()) >= 0;
@@ -293,20 +298,7 @@ function bindPluginSpaces() {
       { kind: 'installed', items: rows.filter((p) => p.installed && !p.attentionReason && !p.hasUpdate) },
       { kind: 'available', items: rows.filter((p) => p.artifact === 'absent') },
     ];
-    const companionPlugin =
-      ownerPluginId(navArg('pluginId')) === 'official.companion'
-        ? pluginRows().find((p) => p.pluginId === 'official.companion')
-        : null;
-    const companionConfig = companionPlugin && config(companionPlugin);
-    const companionForm = companionConfig && companionConfig.form;
-    if (companionForm)
-      companionForm.partners = chatRead('memberSettings').cats.map((m) => ({
-        id: m.id,
-        name: m.nickname || m.displayName,
-        on: !m.roster || m.roster.available,
-      }));
     return {
-      companion: companionForm,
       load: load,
       scope: scope,
       counts: {

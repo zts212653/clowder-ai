@@ -711,21 +711,29 @@ function pcfModel(inst, src) {
         return Object.assign(row, { value: value, options: f.options || [] });
       }
       if (f.kind === 'boolean') return Object.assign(row, { value: pcfEffective(f, d) === 'true' });
-      if (f.kind === 'member' || f.kind === 'thread')
-        return Object.assign(row, {
-          multiple: !!f.multiple,
-          value: f.multiple ? pcfList(pcfEffective(f, d)) || [] : pcfEffective(f, d),
-          options:
-            f.kind === 'member'
-              ? pdlReads('who')
-                  .members()
-                  .map(function (m) {
-                    return m.id;
-                  })
-              : sidebarData().threads.map(function (t) {
-                  return { value: t.id, label: t.title };
-                }),
-        }); /* 成员 / 对话：选项是主机的成员 / 对话列表，multiple 可多选 */
+      if (f.kind === 'member' || f.kind === 'thread') {
+        const value = f.multiple ? pcfList(pcfEffective(f, d)) || [] : pcfEffective(f, d);
+        if (f.kind === 'thread')
+          return Object.assign(row, {
+            multiple: !!f.multiple,
+            value,
+            options: sidebarData().threads.map((t) => ({ value: t.id, label: t.title })),
+          });
+        const options = pdlReads('who')
+          .members()
+          .map((m) => ({
+            value: m.id,
+            label: [m.name, m.handle].filter(Boolean).join(' '),
+            short: m.name,
+            available: m.roster?.available !== false,
+            reason: m.roster?.available === false ? tc('pcf.memberPaused') : '',
+          }));
+        for (const id of [].concat(value || [])) {
+          if (id && !options.some((option) => option.value === id))
+            options.push({ value: id, label: id, short: id, available: false, reason: tc('pcf.memberRemoved') });
+        }
+        return Object.assign(row, { multiple: !!f.multiple, value, options });
+      }
       if (f.kind === 'list')
         return Object.assign(row, {
           items: pcfList(d[f.key] !== undefined ? d[f.key] : f.currentValue || pcfDefault(f) || '[]') || [],

@@ -7,6 +7,7 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { readPluginConfig } from '../dist/domains/plugin/plugin-config-store.js';
 import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
 
 // Register gemini35 for tests so the default member can be found
@@ -191,15 +192,24 @@ describe('ConciergeThreadService', () => {
     assert.strictEqual(found, threadId);
   });
 
-  it('getOrCreate syncs preferredCats to [dutyCatProfileId] from the companion configuration', async () => {
+  it('keeps the stored member through fallback and skin changes, then routes the same thread to an explicit choice', async () => {
     const { service, threadStore, companion } = makeService();
-    companion.set({ dutyCatProfileId: 'gemini25' });
-
+    companion.set({ dutyCatProfileId: 'removed-member' });
+    const stored = () => readPluginConfig(companion.projectRoot, 'official.companion');
     const threadId = await service.getOrCreate('user-6');
-    const thread = await threadStore.get(threadId);
+    const fallback = (await companion.read()).dutyCatProfileId;
+    assert.notEqual(fallback, 'removed-member');
+    assert.deepEqual((await threadStore.get(threadId)).preferredCats, [fallback]);
+    companion.set({ skin: 'yanyan-codex' });
+    assert.equal((await companion.read()).dutyCatProfileId, fallback);
+    assert.equal(stored().dutyCatProfileId, 'removed-member');
 
-    assert.ok(thread, 'thread should exist');
-    assert.deepStrictEqual(thread.preferredCats, ['gemini25'], 'preferredCats should contain dutyCatProfileId');
+    const selected = Object.keys(catRegistry.getAllConfigs()).find((id) => id !== fallback);
+    assert.ok(selected);
+    companion.set({ dutyCatProfileId: selected });
+    assert.equal(stored().dutyCatProfileId, selected);
+    assert.equal(await service.getOrCreate('user-6'), threadId);
+    assert.deepEqual((await threadStore.get(threadId)).preferredCats, [selected]);
   });
 
   it('companion settings come from the plugin manifest defaults for an unconfigured owner', async () => {

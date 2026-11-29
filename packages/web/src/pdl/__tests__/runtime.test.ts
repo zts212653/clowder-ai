@@ -3076,16 +3076,105 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('renders a member configuration field as a choice among the Host members', async () => {
-    const { dom, w, errors } = await boot();
+  it.each([
+    ['sys:1', 'removed-member'],
+    ['sys:1', 'paused-member'],
+    ['pkg:v2', 'removed-member'],
+    ['pkg:v2', 'paused-member'],
+  ])('keeps the saved member in %s for %s until an explicit selection', async (theme, previous) => {
+    const plugin = {
+      pluginId: 'official.companion',
+      displayName: 'Companion',
+      artifact: 'installed',
+      intent: 'enabled',
+      lifecycleRevision: 1,
+      source: { kind: 'local-archive' },
+      actions: { setEnabled: true, uninstall: true },
+      contributions: [],
+      configFields: [
+        { key: 'dutyCatProfileId', kind: 'member', label: 'Member', currentValue: previous },
+        {
+          key: 'skin',
+          kind: 'select',
+          label: 'Skin',
+          currentValue: 'xianxian-codex',
+          options: [
+            { value: 'xianxian-codex', label: 'Light' },
+            { value: 'yanyan-codex', label: 'Dark' },
+          ],
+        },
+        { key: 'behaviorEnabled', kind: 'boolean', label: 'Activity', currentValue: 'true' },
+        { key: 'personaTone', kind: 'string', label: 'Tone', currentValue: '' },
+        { key: 'proactivePolicy', kind: 'string', label: 'Policy', currentValue: 'ambient' },
+        { key: 'ballSize', kind: 'number', label: 'Size', currentValue: '72' },
+      ],
+    };
+    const writes: unknown[] = [];
+    const { dom, w, errors } = await boot(
+      undefined,
+      (data) => {
+        data.cats.push({
+          ...data.cats[0],
+          id: 'paused-member',
+          displayName: 'Paused',
+          roster: { family: 'test', roles: [], lead: false, available: false, evaluation: '' },
+        });
+      },
+      undefined,
+      {},
+      (port) => {
+        const original = port.get;
+        port.get = async (path) => {
+          if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+          if (path === '/api/plugin-manager/plugins') return { plugins: [structuredClone(plugin)] };
+          if (path === '/api/plugin-manager/plugins/official.companion') return { plugin: structuredClone(plugin) };
+          return original(path);
+        };
+        port.post = async (_path, _params, body) => {
+          const { updates } = body as { updates: { key: string; value: string }[] };
+          writes.push(updates);
+          for (const update of updates) {
+            const field = plugin.configFields.find((item) => item.key === update.key)!;
+            field.currentValue = update.value;
+          }
+          plugin.lifecycleRevision++;
+          return { ok: true };
+        };
+      },
+    );
     try {
-      const row = w.eval(
-        "WHO_DATA.members=function(){return [{id:'opus',name:'Opus'},{id:'codex',name:'Codex'}]};pcfModel('member-pick',{plugin:'official.companion',installed:true,fields:[{key:'dutyCatProfileId',kind:'member',label:'Member',required:false,currentValue:'codex'}]}).rows[0]",
-      );
-      expect(row.kind).toBe('member');
-      expect(row.multiple).toBe(false);
-      expect(row.value).toBe('codex');
-      expect(row.options).toEqual(['opus', 'codex']);
+      const reopen = async () => {
+        w.eval("go('ext')");
+        w.eval(theme === 'pkg:v2' ? "pdlOpenSpec({ref:'v2.concierge'},null)" : "go('extItem', 'official.companion')");
+        await w.__settled();
+      };
+      const field = (key: string) => w.document.getElementById('pcf-official-companion-' + key);
+      const choose = async (key: string, value: string) => {
+        const input =
+          theme === 'pkg:v2' && key === 'skin'
+            ? w.document.querySelector('input[data-k="skin"][value="' + value + '"]')
+            : field(key);
+        input.value = value;
+        input.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      };
+      await reopen();
+      expect(field('dutyCatProfileId').value).toBe(previous);
+      expect(field('dutyCatProfileId').selectedOptions[0].disabled).toBe(true);
+      expect(field('dutyCatProfileId').selectedOptions[0].textContent).toContain('不可用');
+      expect(field('dutyCatProfileId').querySelector('[value="paused-member"]').disabled).toBe(true);
+      expect(w.document.body.textContent).toContain('请重新选择可用成员');
+      expect(writes).toHaveLength(0);
+      await choose('skin', 'yanyan-codex');
+      await reopen();
+      expect(field('dutyCatProfileId').value).toBe(previous);
+      expect(writes).toEqual([[{ key: 'skin', value: 'yanyan-codex' }]]);
+      await choose('dutyCatProfileId', 'codex');
+      await reopen();
+      expect(field('dutyCatProfileId').value).toBe('codex');
+      expect(writes[1]).toEqual([{ key: 'dutyCatProfileId', value: 'codex' }]);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
