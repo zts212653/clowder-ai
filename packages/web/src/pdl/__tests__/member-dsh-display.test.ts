@@ -40,6 +40,23 @@ const CLAUDE_MEMBER = {
   mentionPatterns: ['@sonnet'],
 };
 
+const PLUGIN_DSH_ID = 'dsh-plugin-acceptance-1129';
+/** The official DSH plugin hosts the Desktop adapter; the member keeps the real dsh launch. */
+const PLUGIN_DSH_MEMBER = {
+  id: PLUGIN_DSH_ID,
+  nickname: 'DSH 插件验收',
+  name: 'DSH 插件验收',
+  clientId: 'acp',
+  carrier: 'acp',
+  configurationSource: 'native_tool',
+  agentProvider: 'plugin:official.agent-dsh/dsh',
+  configurationRevision: 'plugin-1',
+  defaultModel: DSH_STORED,
+  cliEffort: '',
+  mentionPatterns: ['@dsh-plugin-acceptance-1129'],
+  acp: { command: DSH_COMMAND, startupArgs: DSH_ARGS, transport: 'stdio' },
+};
+
 const CODE_MEMBER = {
   acp: undefined as { command: string; startupArgs: string[]; transport: string } | undefined,
   id: 'codex',
@@ -109,6 +126,7 @@ function boot({ catalog, route = 'members', param = '', fast = '', effort = '', 
     cliEffort: string;
     mentionPatterns: string[];
     acp?: { command: string; startupArgs: string[]; transport: string };
+    agentProvider?: string | null;
     configurationRevision?: string;
     accountRef?: string;
   };
@@ -117,7 +135,7 @@ function boot({ catalog, route = 'members', param = '', fast = '', effort = '', 
     acpCommand: cat.acp?.command ?? '',
     acpStartupArgs: cat.acp ? cat.acp.startupArgs.join(' ') : '',
     acpTransport: cat.acp?.transport ?? 'stdio',
-    acpAgentProvider: null,
+    acpAgentProvider: cat.agentProvider ?? null,
     cliConfigArgs: [],
     codexSpeed: cat.id === DSH_ID || cat.id === 'codex' ? fast : '',
     cliEffort: cat.id === DSH_ID ? effort : '',
@@ -136,7 +154,10 @@ function boot({ catalog, route = 'members', param = '', fast = '', effort = '', 
           }
         : cat;
   const settings = {
-    cats: [DSH_MEMBER, CODE_MEMBER, CLAUDE_MEMBER].map((cat) => ({ ...opened(cat), form: memberForm(opened(cat)) })),
+    cats: [DSH_MEMBER, CODE_MEMBER, CLAUDE_MEMBER, PLUGIN_DSH_MEMBER].map((cat) => ({
+      ...opened(cat),
+      form: memberForm(opened(cat)),
+    })),
     runtimes: [
       {
         id: 'dsh',
@@ -158,12 +179,14 @@ function boot({ catalog, route = 'members', param = '', fast = '', effort = '', 
         },
       },
     ],
-    dshMembers: [DSH_MEMBER.id],
+    dshMembers: [DSH_MEMBER.id, PLUGIN_DSH_ID],
     accounts: [
       { id: 'codex-oauth', displayName: 'Codex OAuth', authType: 'oauth', builtin: true },
       { id: 'codex-api-key', displayName: 'Codex key', authType: 'api_key', builtin: true },
     ],
     clients: [],
+    // The Host ships the plugin client libraries; the plugin-bound member reads them on the detail form.
+    libraries: [],
     strategies: [],
     codex: {},
     owner: { name: 'co-creator', mentionPatterns: ['@co-creator'], color: {} },
@@ -533,4 +556,46 @@ it('member edits use the event choice for picks and honor ordinary input with a 
     context,
   );
   expect(draftModel()).toBe('');
+});
+
+it('list row names a plugin-hosted DSH member route instead of the raw tuple', async () => {
+  const { context, settle } = boot({ catalog: LIVE_DSH_CATALOG });
+  await settle();
+  await settle();
+  const rows = runInContext('VM.members().rows', context) as { id: string; model: string; savedModel: string }[];
+  const plugin = rows.find((row) => row.id === PLUGIN_DSH_ID);
+  // The official DSH plugin member keeps the same stored route as the native one; the card must decode it.
+  expect(plugin?.model).toBe('deepseek-flash · deepseek-official');
+  expect(plugin?.model).not.toContain('["');
+  expect(plugin?.savedModel).toBe(DSH_STORED);
+});
+
+it('detail page reads a plugin-hosted DSH member through the DSH catalog and truth', async () => {
+  const { context, settle, requested } = boot({
+    catalog: LIVE_DSH_CATALOG,
+    route: 'member',
+    param: PLUGIN_DSH_ID,
+  });
+  await settle();
+  await settle();
+  // The member's own DSH launch (not the plugin bridge) is what the catalog is read for.
+  expect(requested.some((body) => JSON.parse(body).dshDesktop === true)).toBe(true);
+  const detail = runInContext('VM.member()', context) as {
+    form: {
+      modelDisplay: string;
+      d: { model: string };
+      speedOn: boolean;
+      speedUnreported: boolean;
+      preferences: { modelSource?: string; effortUnset?: boolean; effortLabel?: string };
+    };
+  };
+  expect(detail.form.modelDisplay).toBe('DeepSeek-V4.1-Flash · deepseek-official');
+  expect(detail.form.d.model).toBe(DSH_STORED);
+  expect(detail.form.preferences.modelSource).toBe('member');
+  // A tool-wide effort is not the member's; with no member effort it reads 未设置 like the native member.
+  expect(detail.form.preferences.effortUnset).toBe(true);
+  expect(detail.form.preferences.effortLabel).toBeUndefined();
+  // DSH reports no Fast tier: 未报告, and no editable toggle.
+  expect(detail.form.speedOn).toBe(false);
+  expect(detail.form.speedUnreported).toBe(true);
 });

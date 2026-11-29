@@ -338,7 +338,6 @@ function bindMembers() {
       meta.dshMembers?.includes(state.id) &&
       f.clientId === 'acp' &&
       f.carrier === 'acp' &&
-      !f.acpAgentProvider &&
       f.acpCommand === original.acpCommand &&
       f.acpStartupArgs === original.acpStartupArgs &&
       f.acpTransport === original.acpTransport
@@ -427,8 +426,7 @@ function bindMembers() {
       !!meta.dshMembers &&
       meta.dshMembers.indexOf(id) !== -1 &&
       f.clientId === 'acp' &&
-      f.carrier === 'acp' &&
-      !f.acpAgentProvider
+      f.carrier === 'acp'
     );
   }
   function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {

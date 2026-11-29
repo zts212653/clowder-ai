@@ -6832,7 +6832,10 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
   }
 });
 
-it('saves a non-default DSH model chosen in the member detail and reads it back after reopening', async () => {
+it.each([
+  ['native DSH', undefined],
+  ['official DSH plugin', 'plugin:official.agent-dsh/dsh'],
+])('saves a non-default DSH model chosen in the member detail and reads it back after reopening (%s)', async (_kind, agentProvider) => {
   const { readMemberRuntimeModels, saveMember } = await import('../member-actions');
   const meta = { ...advancedMemberMetadata(), dshMembers: ['codex'] };
   const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
@@ -6867,6 +6870,7 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
     (data) => {
       Object.assign(data.cats[0], {
         ...binding,
+        ...(agentProvider ? { agentProvider } : {}),
         defaultModel: stored,
         env,
         cli,
