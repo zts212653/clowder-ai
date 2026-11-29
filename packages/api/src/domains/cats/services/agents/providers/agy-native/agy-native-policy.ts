@@ -110,25 +110,67 @@ function isSafeWorkspaceSkillsJson(root: string, filePath: string): boolean {
   }
 }
 
+function appendNestedPluginManifestPaths(
+  pluginDir: string,
+  children: readonly string[],
+  nestedDirName: string,
+  paths: string[],
+): boolean {
+  for (const matchDir of children.filter((c) => c.toLowerCase() === nestedDirName)) {
+    const dirPath = join(pluginDir, matchDir);
+    const dirStat = lstatSync(dirPath, { throwIfNoEntry: false });
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+    for (const nestedManifest of readdirSync(dirPath).filter((c) => c.toLowerCase() === 'plugin.json')) {
+      paths.push(join(dirPath, nestedManifest));
+    }
+  }
+  return true;
+}
+
+function collectOrderedPluginManifestPaths(pluginDir: string, children: readonly string[]): string[] | null {
+  const paths: string[] = [];
+  for (const nestedDirName of ['.antigravity-plugin', '.gemini-plugin']) {
+    if (!appendNestedPluginManifestPaths(pluginDir, children, nestedDirName, paths)) return null;
+  }
+  for (const rootManifest of children.filter((c) => c.toLowerCase() === 'plugin.json')) {
+    paths.push(join(pluginDir, rootManifest));
+  }
+  return paths;
+}
+
+function readPluginManifestDisabled(pluginDir: string, children: readonly string[]): boolean | 'conflict' | null {
+  const candidatePaths = collectOrderedPluginManifestPaths(pluginDir, children);
+  if (!candidatePaths) return null;
+  const disabledFlags: boolean[] = [];
+  for (const manifestPath of candidatePaths) {
+    const mStat = lstatSync(manifestPath, { throwIfNoEntry: false });
+    if (!mStat || mStat.isSymbolicLink() || !mStat.isFile() || mStat.size > 256 * 1024) return null;
+    const parsed = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    disabledFlags.push((parsed as Record<string, unknown>).disabled === true);
+  }
+  if (disabledFlags.length === 0) return false;
+  if (disabledFlags.some(Boolean) !== disabledFlags.every(Boolean)) return 'conflict';
+  return disabledFlags[0] === true;
+}
+
 function isSafeWorkspacePluginDir(pluginDir: string, allowExecutable: boolean): boolean {
   try {
     const stat = lstatSync(pluginDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
     const children = readdirSync(pluginDir);
-    let disabled = false;
-    const manifestName = children.find((c) => c.toLowerCase() === 'plugin.json');
-    if (manifestName) {
-      const manifestPath = join(pluginDir, manifestName);
-      const mStat = lstatSync(manifestPath);
-      if (mStat.isSymbolicLink() || !mStat.isFile()) return false;
-      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-      disabled = manifest?.disabled === true;
-    }
+    const manifestState = readPluginManifestDisabled(pluginDir, children);
+    if (manifestState === null) return false;
+    const disabled = manifestState === true;
     for (const child of children) {
       const cPath = join(pluginDir, child);
       if (lstatSync(cPath).isSymbolicLink()) return false;
       const cLower = child.toLowerCase();
-      if ((cLower === 'hooks.json' || cLower === 'mcp_config.json') && !disabled && !allowExecutable) {
+      if (
+        (cLower === 'hooks.json' || cLower === 'mcp_config.json' || cLower === 'bin') &&
+        !disabled &&
+        !allowExecutable
+      ) {
         return false;
       }
     }
@@ -228,14 +270,7 @@ function isNonEmptyWorkspaceSkillsJson(filePath: string): boolean {
 
 function isDisabledPluginDir(pluginDir: string): boolean {
   try {
-    const children = readdirSync(pluginDir);
-    const manifestName = children.find((c) => c.toLowerCase() === 'plugin.json');
-    if (!manifestName) return false;
-    const manifestPath = join(pluginDir, manifestName);
-    const mStat = lstatSync(manifestPath);
-    if (mStat.isSymbolicLink() || !mStat.isFile()) return false;
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-    return manifest?.disabled === true;
+    return readPluginManifestDisabled(pluginDir, readdirSync(pluginDir)) === true;
   } catch {
     return false;
   }

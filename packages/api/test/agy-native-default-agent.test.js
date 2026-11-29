@@ -10,6 +10,9 @@ import { describe, test } from 'node:test';
 const { AgyNativeAgentService } = await import(
   '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'
 );
+const { discoverAdmittedWorkspaceCustomizations, preflightAgyNativeWorkspace } = await import(
+  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-policy.js'
+);
 const { invokeSingleCat: invokeSingleCatRaw, prepareInvocationExecutionBinding } = await import(
   '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
 );
@@ -1301,6 +1304,182 @@ describe('AGY native default-agent launch (agentScript=false avoidance of 1.5.17
       assert.equal(observedArgs['safe-plugin-4'].includes('--add-dir'), true);
       const pluginReq = captured.find((r) => r.phase === 'safe-plugin-4');
       assert.match(pluginReq?.systemText ?? '', /SAFE-PLUGIN-SKILL-VISIBLE/);
+
+      // 4b) Multi-manifest agreement shared between preflight and discovery:
+      // - unanimously disabled (root + nested all disabled:true) stays on default-agent path and allows dormant hooks.json
+      // - root disabled:true + nested enabled (or reverse conflict: root enabled + nested disabled:true) is NOT disabled:
+      //   pure-skill stays visible via --agent + --add-dir, while hooks.json / mcp_config.json / bin stay refused pre-spawn
+      //   even when another admitted customization (.agents/skills.json) is present
+      const demoPluginDir = join(pluginWorkspace, '.agents', 'plugins', 'demo-plugin');
+      writeFileSync(
+        join(demoPluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0', disabled: true }),
+        'utf8',
+      );
+      mkdirSync(join(demoPluginDir, '.antigravity-plugin'), { recursive: true });
+      writeFileSync(
+        join(demoPluginDir, '.antigravity-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0', disabled: true }),
+        'utf8',
+      );
+      writeFileSync(join(demoPluginDir, 'hooks.json'), '{}', 'utf8');
+      assert.deepEqual(
+        preflightAgyNativeWorkspace(pluginWorkspace, {
+          hostAgentName: 'cat-cafe-host-gemini-neon',
+          allowWorkspaceExecutableConfig: false,
+        }),
+        { ok: true },
+        'unanimously disabled plugin across root and nested manifests should pass preflight',
+      );
+      assert.deepEqual(
+        discoverAdmittedWorkspaceCustomizations(pluginWorkspace, { allowWorkspaceExecutableConfig: false })
+          .customizationEntries,
+        [],
+        'unanimously disabled plugin should stay on default-agent path',
+      );
+      rmSync(join(demoPluginDir, 'hooks.json'), { force: true });
+      rmSync(join(demoPluginDir, '.antigravity-plugin'), { recursive: true, force: true });
+
+      // Reverse conflict: root enabled + nested .antigravity-plugin disabled:true -> treated as active/conflict (not disabled)
+      writeFileSync(
+        join(demoPluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0', disabled: false }),
+        'utf8',
+      );
+      mkdirSync(join(demoPluginDir, '.antigravity-plugin'), { recursive: true });
+      writeFileSync(
+        join(demoPluginDir, '.antigravity-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0', disabled: true }),
+        'utf8',
+      );
+      assert.equal(
+        discoverAdmittedWorkspaceCustomizations(pluginWorkspace, { allowWorkspaceExecutableConfig: false })
+          .customizationEntries.length,
+        1,
+        'reverse manifest conflict (root enabled, nested disabled) must remain admitted for skill-only plugins',
+      );
+      for (const execEntry of ['hooks.json', 'mcp_config.json', 'bin']) {
+        const execPath = join(demoPluginDir, execEntry);
+        if (execEntry === 'bin') mkdirSync(execPath, { recursive: true });
+        else writeFileSync(execPath, '{}', 'utf8');
+        const reversePreflight = preflightAgyNativeWorkspace(pluginWorkspace, {
+          hostAgentName: 'cat-cafe-host-gemini-neon',
+          allowWorkspaceExecutableConfig: false,
+        });
+        assert.equal(
+          reversePreflight.ok,
+          false,
+          `reverse manifest conflict with ${execEntry} must be refused without opt-in`,
+        );
+        rmSync(execPath, { recursive: true, force: true });
+      }
+      rmSync(join(demoPluginDir, '.antigravity-plugin'), { recursive: true, force: true });
+
+      // Forward conflict: root disabled:true + nested .gemini-plugin enabled -> admitted for skill-only, refused with executable config
+      writeFileSync(
+        join(demoPluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0', disabled: true }),
+        'utf8',
+      );
+      mkdirSync(join(demoPluginDir, '.gemini-plugin'), { recursive: true });
+      writeFileSync(
+        join(demoPluginDir, '.gemini-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0' }),
+        'utf8',
+      );
+      assert.equal(
+        discoverAdmittedWorkspaceCustomizations(pluginWorkspace, { allowWorkspaceExecutableConfig: false })
+          .customizationEntries.length,
+        1,
+        'enabled .gemini-plugin/plugin.json must override root disabled:true',
+      );
+      rmSync(join(demoPluginDir, '.gemini-plugin'), { recursive: true, force: true });
+
+      // Forward conflict with .antigravity-plugin enabled: real AGY wire keeps pure-skill visible,
+      // and adding hooks.json (even alongside a valid .agents/skills.json) is refused pre-spawn without opt-in
+      mkdirSync(join(demoPluginDir, '.antigravity-plugin'), { recursive: true });
+      writeFileSync(
+        join(demoPluginDir, '.antigravity-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'demo-plugin', version: '1.0.0' }),
+        'utf8',
+      );
+      activePhase = 'nested-enabled-plugin-4b';
+      phaseCall = 0;
+      const nestedPluginEvents = await collect(
+        pluginService.invoke('Check nested enabled skill-only plugin', {
+          workingDirectory: pluginWorkspace,
+          invocationId: 'inv-nested-plugin-4b',
+          spawnCliOverride: async function* (launch) {
+            observedArgs['nested-enabled-plugin-4b'] = [...launch.args];
+            const settingsFile = launch.args[launch.args.indexOf('--settings') + 1];
+            const original = readFileSync(settingsFile, 'utf8');
+            writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(original), modelProvider: 'gemini' }), 'utf8');
+            try {
+              yield* spawnCli({
+                ...launch,
+                timeoutMs: 30_000,
+                env: {
+                  ...launch.env,
+                  AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+                  GEMINI_API_KEY: 'fake-ws-nested-plugin',
+                  GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`,
+                  HTTP_PROXY: 'http://127.0.0.1:9',
+                  HTTPS_PROXY: 'http://127.0.0.1:9',
+                  ALL_PROXY: 'http://127.0.0.1:9',
+                  NO_PROXY: '127.0.0.1,localhost',
+                },
+              });
+            } finally {
+              writeFileSync(settingsFile, original, 'utf8');
+            }
+          },
+        }),
+      );
+      assert.equal(nestedPluginEvents.at(-1)?.errorCode, undefined, JSON.stringify(nestedPluginEvents));
+      assert.equal(
+        observedArgs['nested-enabled-plugin-4b'].includes('--agent'),
+        true,
+        'enabled nested .antigravity-plugin/plugin.json with root disabled:true must retain --agent',
+      );
+      assert.equal(observedArgs['nested-enabled-plugin-4b'].includes('--add-dir'), true);
+      const nestedPluginReq = captured.find((r) => r.phase === 'nested-enabled-plugin-4b');
+      assert.match(nestedPluginReq?.systemText ?? '', /SAFE-PLUGIN-SKILL-VISIBLE/);
+
+      // Adding another valid customization (.agents/skills.json) alongside conflicting plugin + hooks.json/mcp_config.json/bin must NEVER bypass preflight
+      mkdirSync(join(pluginWorkspace, 'extra-skills', 'coexisting'), { recursive: true });
+      writeFileSync(
+        join(pluginWorkspace, 'extra-skills', 'coexisting', 'SKILL.md'),
+        '---\nname: coexisting-skill\ndescription: COEXISTING\n---\n# Coexisting\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(pluginWorkspace, '.agents', 'skills.json'),
+        JSON.stringify({ entries: [{ path: 'extra-skills/coexisting' }] }),
+        'utf8',
+      );
+      for (const execEntry of ['hooks.json', 'mcp_config.json', 'bin']) {
+        const execPath = join(demoPluginDir, execEntry);
+        if (execEntry === 'bin') mkdirSync(execPath, { recursive: true });
+        else writeFileSync(execPath, '{}', 'utf8');
+        let spawned = false;
+        const refusedEvents = await collect(
+          pluginService.invoke(`Refuse conflicting plugin ${execEntry}`, {
+            workingDirectory: pluginWorkspace,
+            invocationId: `inv-refuse-conflict-${execEntry}`,
+            spawnCliOverride: async function* () {
+              spawned = true;
+            },
+          }),
+        );
+        assert.equal(spawned, false, `conflicting plugin with ${execEntry} must be refused before spawn`);
+        assert.equal(
+          refusedEvents.at(-1)?.errorCode,
+          'AGY_WORKSPACE_CUSTOMIZATION',
+          `conflicting plugin with ${execEntry} + coexisting skills.json must fail preflight`,
+        );
+        rmSync(execPath, { recursive: true, force: true });
+      }
+      rmSync(join(pluginWorkspace, '.agents', 'skills.json'), { force: true });
 
       // 5) Safe non-empty .agents/skills.json (allowWorkspaceExecutableConfig=false) retains --agent + manifest skill visibility
       const manifestWorkspace = join(root, 'manifest-workspace');
