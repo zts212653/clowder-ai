@@ -135,3 +135,73 @@ it('a find submitted while a manual read holds the slot defers, then resumes in 
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(result.artifacts.map((item) => item.name)).toEqual(['a', 'b', 'needle-x']);
 });
+
+it('a find deferred behind the initial read continues from its cursor instead of restarting page one', async () => {
+  let resolveFirst: (response: Response) => void = () => {};
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolveFirst = done;
+      }),
+  );
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findWorks?.('needle'));
+  expect(result.find?.running).toBe(true);
+  // First batch ends with a continuation; the deferred find must resume AT that cursor.
+  fetch.mockResolvedValueOnce(page([artifact('b')]));
+  await act(async () => resolveFirst(page([artifact('a')], 'c2')));
+  await act(async () => Promise.resolve());
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1][0]).toContain('cursor=c2');
+  expect(result.find).toEqual({ term: 'needle', pages: 2, hit: false, done: true, running: false });
+});
+
+it('a failed first batch leaves the deferred find paused instead of silently rescanning', async () => {
+  let rejectFirst: (error: unknown) => void = () => {};
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        rejectFirst = fail;
+      }),
+  );
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findWorks?.('needle'));
+  // No continuation cursor and a failure: the find pauses explicitly; nothing rescans on its own.
+  await act(async () => rejectFirst(new TypeError('fetch failed')));
+  await act(async () => Promise.resolve());
+  expect(result.find?.running).toBe(false);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  // The pause is continuable: an explicit continue restarts the bounded scan.
+  fetch.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  await act(async () => result.findContinue?.());
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(result.find?.running).toBe(true);
+});
+
+it('an already-hit term does not shrink the ordinary loadMore batch allowance', async () => {
+  fetch.mockResolvedValueOnce(page([artifact('component-inventory.html')], 'c2'));
+  await act(async () => root.render(<Probe />));
+  // The term matches a card already loaded: the find settles without a read.
+  await act(async () => result.findWorks?.('component'));
+  expect(result.find?.hit).toBe(true);
+  fetch
+    .mockResolvedValueOnce(page([artifact('b')], 'c3'))
+    .mockResolvedValueOnce(page([artifact('c')], 'c4'))
+    .mockResolvedValueOnce(page([artifact('d')], 'c5'))
+    .mockResolvedValueOnce(page([artifact('e')], 'c6'));
+  await act(async () => result.loadMore?.());
+  expect(fetch).toHaveBeenCalledTimes(5);
+  // Ordinary paging walks each continuation cursor once, not just the first.
+  expect(fetch.mock.calls[1][0]).toContain('cursor=c2');
+  expect(fetch.mock.calls[2][0]).toContain('cursor=c3');
+  expect(fetch.mock.calls[3][0]).toContain('cursor=c4');
+  expect(fetch.mock.calls[4][0]).toContain('cursor=c5');
+  // Merged pages sort by threadId descending, so newer artifact ids land first.
+  expect(result.artifacts.map((item) => item.name)).toEqual([
+    'b',
+    'c',
+    'component-inventory.html',
+    'd',
+    'e',
+  ]);
+});

@@ -91,7 +91,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
     setSnapshot(current.current);
   }, []);
   const read = useCallback(
-    async (restart: boolean) => {
+    async (restart: boolean, forFind = false) => {
       if (!admitted.current || (request.current && (!restart || refreshing.current))) return;
       if (!restart && !cursor.current) return;
       request.current?.abort();
@@ -143,7 +143,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
           setSnapshot(next);
           if (
             !token ||
-            find?.hit ||
+            forFind && find?.hit ||
             projectThreadWorks(next.artifacts, workLineage === 'resolved').length - before >= 24
           )
             break;
@@ -169,8 +169,9 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
              unless the holder's pages already settled it (hit or catalogue end). */
           if (find?.deferred) {
             find.deferred = false;
-            if (!find.hit && !find.done && (cursor.current || !current.current.complete)) {
-              void read(Boolean(cursor.current));
+            if (!find.hit && !find.done && !current.current.error && (cursor.current || !current.current.complete)) {
+              /* Continue at the holder's cursor when present; restart only when nothing was committed. */
+              void read(cursor.current ? false : true, true);
             } else {
               find.done = find.done || (!find.hit && current.current.complete);
               find.running = false;
@@ -200,7 +201,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
       if (request.current) {
         /* Another read holds the slot; its finally resumes the find. */
         find.deferred = true;
-      } else void read(false);
+      } else void read(false, true);
       current.current = { ...current.current, find: findProject(find) };
       setSnapshot(current.current);
       return;
@@ -210,7 +211,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
       find.pages = 0;
       find.running = true;
       if (request.current) find.deferred = true;
-      else void read(true);
+      else void read(true, true);
       current.current = { ...current.current, find: findProject(find) };
       setSnapshot(current.current);
       return;
@@ -265,11 +266,11 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
           return;
         }
         if (request.current) findRef.current.deferred = true;
-        else void read(true);
+        else void read(true, true);
         return;
       }
       if (request.current) findRef.current.deferred = true;
-      else void read(false);
+      else void read(false, true);
     },
     [read, findContinue],
   );
