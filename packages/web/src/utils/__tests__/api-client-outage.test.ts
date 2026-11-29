@@ -12,6 +12,26 @@ describe('API outage notification lifecycle (#1881)', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    { request: '/api/plugin-manager/pdl', expires: '/api/plugin-manager/pdl', toastCount: 0 },
+    { request: '/api/health', expires: '/api/health', toastCount: 1 },
+    { request: '/api/plugin-manager/pdl', expires: '/api/session', toastCount: 1 },
+  ])('scopes the $expires deadline notice when reading $request', async ({ request, expires, toastCount }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (url) => {
+        if (new URL(String(url)).pathname === expires) return new Promise(() => {});
+        return Response.json({ userId: 'default-user' });
+      }),
+    );
+    const { apiFetch } = await import('../api-client');
+    const { useToastStore } = await import('../../stores/toastStore');
+    const rejected = expect(apiFetch(request)).rejects.toMatchObject({ name: 'TimeoutError' });
+    await vi.advanceTimersByTimeAsync(expires === '/api/session' ? 10_000 : 30_000);
+    await rejected;
+    expect(useToastStore.getState().toasts.filter((toast) => toast.title === '后端连接异常')).toHaveLength(toastCount);
+  });
+
   it('keeps one notice for a prolonged outage, including after the reader holds it open', async () => {
     vi.stubGlobal(
       'fetch',

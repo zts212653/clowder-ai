@@ -1,4 +1,9 @@
 {
+ "pluginEntries": {
+  "loading": "Loading plugin entries…",
+  "error": "Plugin entries are temporarily unavailable",
+  "retry": "Retry"
+ },
  "fold": {
   "viewMore": "View more",
   "moreHtml": "{0} more"
