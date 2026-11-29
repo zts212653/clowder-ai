@@ -16,6 +16,7 @@ function mainWindowFixture({
   url,
   navigate,
   entryTiming,
+  pendingUpdate = false,
   loadEntryObserver = () => {
     throw new Error('unexpected QA observer load');
   },
@@ -120,7 +121,13 @@ function mainWindowFixture({
     dbg() {},
     appLifecycle,
     lifecycle: (name, details) => events.push({ name, details }),
-    updatePrompt: { markRendererUnavailable: () => invalidations++, presentPending: () => false },
+    updatePrompt: {
+      markRendererUnavailable: () => invalidations++,
+      presentPending() {
+        if (pendingUpdate) window.show();
+        return pendingUpdate;
+      },
+    },
     startupTimeline,
     showVisibleRenderer: useVisibleRenderer ? showVisibleRenderer : async () => {},
     createVersionedRendererUrl: (url) => url,
@@ -143,14 +150,25 @@ function mainWindowFixture({
 }
 
 test('only an explicit QA startup samples the owned main renderer on the existing timeline', async () => {
-  for (const entryTiming of [undefined, '0', '1']) {
+  for (const [entryTiming, pendingUpdate] of [
+    [undefined, false],
+    ['0', false],
+    ['1', false],
+    ['1', true],
+  ]) {
     const calls = [];
     const fixture = mainWindowFixture({
       useVisibleRenderer: true,
       entryTiming,
+      pendingUpdate,
       loadEntryObserver(id) {
         assert.equal(id, './startup-plugin-entries');
-        return { startOnce: (window, origin, timeline) => calls.push({ window, origin, timeline }) };
+        return {
+          startOnce: (window, origin, timeline) => {
+            assert.ok(fixture.events.some(({ name }) => name === 'show'));
+            calls.push({ window, origin, timeline });
+          },
+        };
       },
     });
     const starting = fixture.start();
@@ -161,7 +179,6 @@ test('only an explicit QA startup samples the owned main renderer on the existin
     assert.equal(calls.length, entryTiming === '1' ? 1 : 0);
     if (calls.length) {
       assert.equal(calls[0].window, fixture.publishedWindow());
-      assert.ok(fixture.events.some(({ name }) => name === 'show'));
       assert.equal(calls[0].origin, 'http://localhost:5200');
       assert.equal(calls[0].timeline, fixture.startupTimeline);
     }
