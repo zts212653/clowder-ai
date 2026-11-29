@@ -8,6 +8,7 @@ export const officialDshClient = {
   command: 'dsh',
 } as const;
 export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
+export const agyAdapterRef = 'plugin:official.agent-agy/agy';
 // This one reviewed archive can use the local Owner installation path before its catalog release.
 const approvedDshDesktopArchiveDigest =
   'sha512-RCizrilKZxGxU4nQX4SvhlJ4//7wphwHZ0QZznYRs7Zbhzhr6ua6Qf6UMnf7EING6d6/xn8SPiS6v/RHn94bGQ==';

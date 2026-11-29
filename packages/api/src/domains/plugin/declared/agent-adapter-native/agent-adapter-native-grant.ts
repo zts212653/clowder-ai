@@ -7,6 +7,7 @@ import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentSource, officialNativeClients } from '../agent-adapter-official-clients.js';
+import { grantAgentAdapterAgy } from './agent-adapter-agy-native-grant.js';
 import { grantAgentAdapterClaudePrint } from './agent-adapter-claude-native-grant.js';
 import { grantAgentAdapterCodexExec } from './agent-adapter-codex-native-grant.js';
 import { grantAgentAdapterDshDesktop } from './agent-adapter-dsh-native-grant.js';
@@ -22,6 +23,8 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   if (!grant) return;
   if (grant.command === 'dsh') return grantAgentAdapterDshDesktop(request);
 
+  if (grant.command === 'agy' && ['openSession', 'startTurn', 'release'].includes(request.action))
+    return grantAgentAdapterAgy(request);
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
   if (grant.command === 'claude' && ['openSession', 'startTurn', 'release'].includes(request.action))

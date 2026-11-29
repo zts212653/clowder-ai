@@ -113,6 +113,7 @@ import {
   setRuntimeOverride,
 } from '../config/session-strategy-overrides.js';
 import type { InvocationCapacitySnapshot } from '../domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
+import { agyAdapterRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { saveSpan } from '../utils/member-save-diagnostics.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
@@ -712,8 +713,13 @@ async function validateAccountBindingOrThrow(
   accountRef?: string | null,
   defaultModel?: string | null,
   providerName?: string | null,
-  options?: { legacyCompat?: boolean; nativeTool?: boolean },
+  options?: { legacyCompat?: boolean; nativeTool?: boolean; agentProvider?: string | null },
 ): Promise<void> {
+  const agyAdapter = client === 'acp' && options?.agentProvider === agyAdapterRef;
+  if (agyAdapter) {
+    client = 'google';
+    if (!accountRef?.trim()) throw new Error('请为 AGY 插件成员选择受管 AGY OAuth 账号。');
+  }
   if (options?.nativeTool) {
     if (!catClientSupportsNativeTool(client))
       throw new Error('此客户端暂不支持本机工具模式，请使用指定服务账号或受支持的 ACP 适配器');
@@ -732,6 +738,8 @@ async function validateAccountBindingOrThrow(
   if (!runtimeProfile) {
     throw new Error(`provider "${trimmedAccountRef}" not found`);
   }
+  if (agyAdapter && (runtimeProfile.client !== 'google' || runtimeProfile.authType !== 'oauth' || !runtimeProfile.agy))
+    throw new Error('请为 AGY 插件成员选择受管 AGY OAuth 账号。');
   if (
     options?.nativeTool &&
     runtimeProfile.authType === 'oauth' &&
@@ -1214,7 +1222,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           accountRef,
           body.defaultModel,
           providerNameForValidation,
-          { nativeTool: body.configurationSource === 'native_tool' },
+          { nativeTool: body.configurationSource === 'native_tool', agentProvider: body.agentProvider },
         );
         validateServiceTierMutationOrThrow(
           projectRoot,
@@ -1648,7 +1656,11 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             effectiveAccountRef,
             effectiveDefaultModel,
             effectiveProviderName,
-            { legacyCompat, nativeTool },
+            {
+              legacyCompat,
+              nativeTool,
+              agentProvider: body.agentProvider === undefined ? currentCat.agentProvider : body.agentProvider,
+            },
           );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);

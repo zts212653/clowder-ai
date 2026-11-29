@@ -19,6 +19,7 @@ import {
   validateRuntimeProviderBinding,
 } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
+import { resolveAgyFileAccountOwner } from '../../../../../config/agy-quota-identity.js';
 import { resolveBoundAccountRefForCat } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
@@ -31,6 +32,7 @@ import {
 import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
+import { agyAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import {
   captureMemberExecutionPreferences,
@@ -159,6 +161,7 @@ export function freezeExecutionAccountBinding(input: {
     : undefined;
   const provider = catConfig?.clientId;
   const client = provider ? resolveBuiltinClientForProvider(provider) : null;
+  const agyAdapter = provider === 'acp' && catConfig?.carrier === 'acp' && catConfig.agentProvider === agyAdapterRef;
   const projectRoot = resolveActiveProjectRoot(process.cwd());
   const effectiveAccountRef = resolveBoundAccountRefForCat(projectRoot, input.catId, catConfig);
   let account: RuntimeProviderProfile | null = null;
@@ -211,7 +214,16 @@ export function freezeExecutionAccountBinding(input: {
       `account "${account.id}" is configured as api_key but has no API key set — add the key in Hub > account settings`,
     );
   const resolvedAccount = account ? deepFreeze(structuredClone(account)) : null;
-  if (resolvedAccount?.agy && (catConfig?.agyProfile?.carrier !== 'native' || catConfig.carrier === 'acp'))
+  if (
+    agyAdapter &&
+    (!resolvedAccount?.agy || resolvedAccount.client !== 'google' || resolvedAccount.authType !== 'oauth')
+  )
+    throw new Error('AGY 插件需要受管 AGY OAuth 账号。');
+  if (
+    !agyAdapter &&
+    resolvedAccount?.agy &&
+    (catConfig?.agyProfile?.carrier !== 'native' || catConfig.carrier === 'acp')
+  )
     throw new Error('F320 AGY 文件登录目前用于 Native；ACP 请继续使用其独立官方登录');
   const accountEnv = captureExecutionEnvironment(catConfig, resolvedAccount, input.model);
   const codexAccountLaunch =
@@ -226,6 +238,11 @@ export function freezeExecutionAccountBinding(input: {
         : resolvedAccount
           ? providerProfileAccountSnapshot(provider!, resolvedAccount)
           : undefined;
+  if (agyAdapter && resolvedAccount?.agy && executionAccount) {
+    const owner = resolveAgyFileAccountOwner(resolvedAccount, resolvedAccount.agy.credentialHome);
+    if (!owner?.snapshot.credentialVersion) throw new Error('受管 AGY OAuth 账号未登录。');
+    executionAccount = owner.snapshot;
+  }
   if (
     provider === 'anthropic' &&
     !resolvedAccount?.claude &&
