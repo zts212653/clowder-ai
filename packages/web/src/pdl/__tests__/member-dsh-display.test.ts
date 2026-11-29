@@ -140,6 +140,8 @@ type BootOptions = {
   client?: 'dsh' | 'codex-oauth' | 'codex-api-key' | 'claude';
   /** Runtime choices the PDL reads; defaults to the discovered native DSH Desktop. */
   runtimes?: unknown[];
+  /** Extra member fixtures (e.g. a non-DSH declarative plugin client). */
+  cats?: unknown[];
 };
 
 function boot({
@@ -150,6 +152,7 @@ function boot({
   effort = '',
   client = 'dsh',
   runtimes,
+  cats,
 }: BootOptions) {
   const requested: string[] = [];
   const heldKeys = new Set<string>();
@@ -201,7 +204,13 @@ function boot({
           }
         : cat;
   const settings = {
-    cats: [DSH_MEMBER, CODE_MEMBER, CLAUDE_MEMBER, PLUGIN_DSH_MEMBER].map((cat) => ({
+    cats: [
+      DSH_MEMBER,
+      CODE_MEMBER,
+      CLAUDE_MEMBER,
+      PLUGIN_DSH_MEMBER,
+      ...((cats as FixtureMember[] | undefined) ?? []),
+    ].map((cat) => ({
       ...opened(cat),
       form: memberForm(opened(cat)),
     })),
@@ -655,4 +664,50 @@ it('plugin-hosted DSH member keeps its stored label when the bound adapter is no
   expect(detail.form.modelDisplay).toBe('deepseek-flash · deepseek-official');
   expect(detail.form.d.model).toBe(DSH_STORED);
   expect(detail.form.preferences.catalog).toBeNull();
+});
+
+it.each([
+  'plugin:official.agent-codex/codex',
+  'plugin:official.agent-claude-code/claude-code',
+  'plugin:official.agent-kimi/kimi',
+  'plugin:official.agent-agy/agy',
+])('keeps a non-DSH declarative plugin catalog on its ref (%s)', async (ref) => {
+  const member = {
+    id: 'plugin-client-1',
+    nickname: 'Plugin Client',
+    name: 'Plugin Client',
+    clientId: 'acp',
+    carrier: 'acp',
+    configurationSource: 'native_tool',
+    agentProvider: ref,
+    defaultModel: 'plugin-model',
+    cliEffort: '',
+    mentionPatterns: ['@plugin-client-1'],
+    acp: { command: 'plugin-agent', startupArgs: [] as string[], transport: 'stdio' },
+  };
+  const runtime = {
+    ...NATIVE_DSH_RUNTIME,
+    id: ref,
+    dshDesktop: false,
+    acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] as string[] },
+    form: {
+      ...NATIVE_DSH_RUNTIME.form,
+      acpAgentProvider: ref,
+      acpCommand: 'plugin-agent',
+      acpStartupArgs: '',
+    },
+  };
+  const { context, settle, requested } = boot({
+    catalog: null,
+    route: 'member',
+    param: 'plugin-client-1',
+    runtimes: [NATIVE_DSH_RUNTIME, runtime],
+    cats: [member],
+  });
+  await settle();
+  await settle();
+  // A declarative plugin that is not the official DSH adapter keeps its own ref catalog.
+  expect(requested.some((body) => JSON.parse(body).ref === ref)).toBe(true);
+  const detail = runInContext('VM.member()', context) as { form: { d: { model: string } } };
+  expect(detail.form.d.model).toBe('plugin-model');
 });
