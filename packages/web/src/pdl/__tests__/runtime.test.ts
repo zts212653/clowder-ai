@@ -223,9 +223,11 @@ async function boot(
   setupApi?: (port: FixtureApi) => void,
   local: Record<string, unknown> = {},
   projectSource: Record<string, unknown> = {},
+  address = '',
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
-    url: exportMids === undefined ? 'https://pdl.test/' : 'https://pdl.test/?messageId=reply-1#export-pdl-test',
+    url:
+      exportMids === undefined ? 'https://pdl.test/' + address : 'https://pdl.test/?messageId=reply-1#export-pdl-test',
     runScripts: 'outside-only',
     pretendToBeVisual: true,
   });
@@ -404,25 +406,27 @@ async function boot(
                               ? { plugins: [] }
                               : path === '/api/plugin-manager/pdl'
                                 ? { fragments: {} }
-                                : path.startsWith('/api/plugin-manager/pdl/')
-                                  ? {}
-                                  : path === '/api/push/status'
-                                    ? {
-                                        capability: {
-                                          enabled: false,
-                                          vapidPublicKeyConfigured: false,
-                                          pushServiceConfigured: false,
-                                        },
-                                        subscription: { count: 0, targets: [] },
-                                        delivery: {
-                                          lastResult: 'not_attempted',
-                                          lastAttemptAt: null,
-                                          lastHttpStatus: null,
-                                          lastError: null,
-                                        },
-                                        errorHints: [],
-                                      }
-                                    : undefined,
+                                : path.startsWith('/api/plugin-manager/pdl/') && path.endsWith('/index')
+                                  ? { fragment: null }
+                                  : path.startsWith('/api/plugin-manager/pdl/')
+                                    ? {}
+                                    : path === '/api/push/status'
+                                      ? {
+                                          capability: {
+                                            enabled: false,
+                                            vapidPublicKeyConfigured: false,
+                                            pushServiceConfigured: false,
+                                          },
+                                          subscription: { count: 0, targets: [] },
+                                          delivery: {
+                                            lastResult: 'not_attempted',
+                                            lastAttemptAt: null,
+                                            lastHttpStatus: null,
+                                            lastError: null,
+                                          },
+                                          errorHints: [],
+                                        }
+                                      : undefined,
     ),
     post: vi.fn(async () => undefined),
     file: (s: string) => (s ? new URL(s, 'https://api.test').href : ''),
@@ -458,12 +462,11 @@ async function boot(
         return true;
       }
       if (args[0] === 'settingsPluginsRead') {
-        const plugins = await port.get('/api/plugin-manager/plugins'),
-          pdl = (await port.get('/api/plugin-manager/pdl')) as { fragments: object };
+        const plugins = await port.get('/api/plugin-manager/plugins');
         const project = port.data.project as Record<string, object>;
         port.data = {
           ...port.data,
-          project: { ...project, settings: { ...project.settings, plugins, pluginFragments: pdl.fragments } },
+          project: { ...project, settings: { ...project.settings, plugins } },
         };
         return true;
       }
@@ -3825,8 +3828,8 @@ describe('unmodified runtime and project chat bindings', () => {
       port.get = async (path, params) =>
         path === '/api/plugin-manager/plugins'
           ? { plugins: [plugin] }
-          : path === '/api/plugin-manager/pdl'
-            ? { fragments: { [plugin.pluginId]: fragment } }
+          : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+            ? { fragment }
             : original(path, params);
     });
     try {
@@ -3836,6 +3839,176 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.document.querySelector('iframe[src="https://tool.test/client/"]')).not.toBeNull();
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      dom.window.close();
+    }
+  });
+  it('opens a later healthy plugin before reads 4 and 14 finish and retries only the failed entry', async () => {
+    const fourth = Promise.withResolvers<void>();
+    const fourteenth = Promise.withResolvers<void>();
+    const prefix = '/api/plugin-manager/pdl/';
+    const plugins = Array.from({ length: 22 }, (_, index) => ({
+      pluginId: 'dev.pdl-slot-' + String(index + 1).padStart(2, '0'),
+      displayName: 'Synthetic plugin ' + (index + 1),
+      packageDigest: 'fixture-' + index,
+      artifact: 'installed',
+      intent: 'enabled',
+      config: 'ready',
+      actions: {},
+      source: { kind: 'local-archive' },
+    }));
+    const ids = plugins.map(({ pluginId }) => pluginId);
+    const fourthId = ids[3]!;
+    const fourteenthId = ids[13]!;
+    const lastId = ids[21]!;
+    const withPdl = new Set([ids[0], ids[1], fourthId, fourteenthId, ids[18], lastId]);
+    const reads: string[] = [];
+    const subtrees: string[] = [];
+    let active = 0;
+    let peak = 0;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/plugin-manager/plugins') return { plugins };
+        if (path.startsWith(prefix) && path.endsWith('/index')) {
+          const id = path.slice(prefix.length, -'/index'.length);
+          reads.push(id);
+          peak = Math.max(peak, ++active);
+          try {
+            if (id === fourthId && reads.filter((read) => read === id).length === 1) await fourth.promise;
+            if (id === fourteenthId) await fourteenth.promise;
+            if (!withPdl.has(id)) return { fragment: null };
+            return {
+              fragment: {
+                id,
+                inserts: [
+                  {
+                    id: 'entry',
+                    anchor: 'rail.top',
+                    at: 'inside',
+                    node: {
+                      title: id,
+                      icon: 'box',
+                      open: { node: id + '.view' },
+                    },
+                  },
+                ],
+                views: { [id + '.view']: { type: 'frame', route: id, src: 'https://plugin.test/' + id } },
+              },
+            };
+          } finally {
+            active--;
+          }
+        }
+        if (path.startsWith(prefix)) {
+          subtrees.push(path.slice(prefix.length));
+          return {};
+        }
+        if (path.startsWith('/api/plugin-manager/plugins/')) {
+          return { plugin: { ...plugins[3], configFields: [], capabilities: [] } };
+        }
+        return original(path, params);
+      };
+    });
+    const entry = (id: string) => w.document.querySelector('[data-entry="plugin:' + id + '/entry"]');
+    try {
+      await vi.waitFor(() => expect(entry(lastId)).not.toBeNull());
+      expect(reads).toHaveLength(22);
+      expect(peak).toBe(3);
+      expect(active).toBe(2);
+      expect(entry(fourthId)).toBeNull();
+      expect(entry(fourteenthId)).toBeNull();
+      (entry(lastId) as HTMLElement).click();
+      await vi.waitFor(() =>
+        expect(w.document.querySelector('iframe[src="https://plugin.test/' + lastId + '"]')).not.toBeNull(),
+      );
+      expect(subtrees).toContain(lastId);
+      expect(active).toBe(2);
+
+      fourth.reject(new Error('synthetic archive failure'));
+      w.eval("go('extItem-" + fourthId + "')");
+      await vi.waitFor(() => {
+        expect(w.document.querySelector('[data-act="pluginPdlRetry"]')).not.toBeNull();
+      });
+      const retry = w.document.querySelector('[data-act="pluginPdlRetry"]') as HTMLElement;
+      retry.click();
+      await vi.waitFor(() => expect(entry(fourthId)).not.toBeNull());
+      expect(reads.slice(22)).toEqual([fourthId]);
+      expect(entry(lastId)).not.toBeNull();
+      expect(entry(fourteenthId)).toBeNull();
+
+      fourteenth.resolve();
+      await vi.waitFor(() => expect(entry(fourteenthId)).not.toBeNull());
+      expect(w.eval('PDL_PLUGINS.slice()')).toEqual(ids.filter((id) => withPdl.has(id)));
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      fourth.resolve();
+      fourteenth.resolve();
+      dom.window.close();
+    }
+  });
+  it.each([
+    false,
+    true,
+  ])('handles a deferred plugin deep link after an independent index (user moved: %s)', async (moved) => {
+    const index = Promise.withResolvers<void>();
+    const plugin = {
+      pluginId: 'dev.pdl-late',
+      displayName: 'Late plugin',
+      packageDigest: 'fixture-deep-link',
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'local-archive' },
+    };
+    const { dom, w, errors } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
+        const original = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/plugin-manager/plugins') return { plugins: [plugin] };
+          if (path === '/api/plugin-manager/pdl/dev.pdl-late/index') {
+            await index.promise;
+            return {
+              fragment: {
+                id: 'late-plugin',
+                inserts: [
+                  {
+                    id: 'late-entry',
+                    anchor: 'rail.top',
+                    at: 'inside',
+                    node: { title: 'Late plugin', icon: 'box', open: { node: 'late.frame' } },
+                  },
+                ],
+                views: { 'late.frame': { type: 'frame', route: 'plug-dev.pdl-late', src: 'https://plugin.test/late' } },
+              },
+            };
+          }
+          return original(path, params);
+        };
+      },
+      {},
+      {},
+      '#plug-dev.pdl-late',
+    );
+    try {
+      expect(w.document.querySelector('iframe[src="https://plugin.test/late"]')).toBeNull();
+      if (moved) w.eval("go('ext')");
+      index.resolve();
+      await vi.waitFor(() => expect(w.eval("PDL_PLUGINS.includes('dev.pdl-late')")).toBe(true));
+      await w.__settled();
+      if (moved) {
+        expect(w.location.hash).toBe('#ext');
+        expect(w.document.querySelector('iframe[src="https://plugin.test/late"]')).toBeNull();
+      } else {
+        expect(w.location.hash).toBe('#plug-dev.pdl-late');
+        expect(w.document.querySelector('iframe[src="https://plugin.test/late"]')).not.toBeNull();
+      }
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      index.resolve();
       dom.window.close();
     }
   });
@@ -3861,14 +4034,15 @@ describe('unmodified runtime and project chat bindings', () => {
       ],
       views: { 'test.toolFrame': { type: 'frame', src: 'https://tool.test/client/' } },
     });
+    let revision = 'first-digest';
     let installed: Record<string, object> = { [plugin.pluginId]: declared('Source tool') };
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
       port.get = async (path, params) =>
         path === '/api/plugin-manager/plugins'
-          ? { plugins: Object.keys(installed).length ? [plugin] : [] }
-          : path === '/api/plugin-manager/pdl'
-            ? { fragments: installed }
+          ? { plugins: Object.keys(installed).length ? [{ ...plugin, packageDigest: revision }] : [] }
+          : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+            ? { fragment: installed[plugin.pluginId] ?? null }
             : original(path, params);
     });
     const reread = async () => {
@@ -3877,6 +4051,7 @@ describe('unmodified runtime and project chat bindings', () => {
     };
     try {
       expect(w.eval("pdlEntry('plugin:dev.pdl-tool/srcTool').title")).toBe('Source tool');
+      revision = 'second-digest';
       installed = { [plugin.pluginId]: declared('Renamed tool') };
       await reread();
       expect(w.eval("pdlEntry('plugin:dev.pdl-tool/srcTool').title")).toBe('Renamed tool');
@@ -3916,8 +4091,8 @@ describe('unmodified runtime and project chat bindings', () => {
       port.get = async (path, params) =>
         path === '/api/plugin-manager/plugins'
           ? { plugins: [plugin] }
-          : path === '/api/plugin-manager/pdl'
-            ? { fragments: { [plugin.pluginId]: fragment } }
+          : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+            ? { fragment }
             : original(path, params);
     });
     try {
@@ -4155,13 +4330,14 @@ describe('unmodified runtime and project chat bindings', () => {
       },
     };
     const writes: unknown[] = [];
+    let digest = 'original-fixture';
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
       port.get = async (path) =>
         path === '/api/plugin-manager/plugins'
-          ? { plugins: [structuredClone(plugin)] }
-          : path === '/api/plugin-manager/pdl'
-            ? { fragments: structuredClone(fragments) }
+          ? { plugins: [{ ...structuredClone(plugin), packageDigest: digest }] }
+          : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+            ? { fragment: structuredClone(fragments[plugin.pluginId]) }
             : path === '/api/plugin-manager/plugins/' + plugin.pluginId
               ? { plugin: { ...structuredClone(plugin), configFields: [], capabilities: [] } }
               : original(path);
@@ -4187,6 +4363,7 @@ describe('unmodified runtime and project chat bindings', () => {
         path: '/api/plugin-manager/plugins/dev.clowder.spaces/set-enabled',
         body: { enabled: false, expectedRevision: 4 },
       });
+      digest = 'updated-fixture';
       fragments[plugin.pluginId]!.views['spaces.client'].src = 'https://new-client.test/';
       await w.eval("A.togglePlugin({k:'dev.clowder.spaces'})");
       w.eval("A.open({ref:'plugin:dev.clowder.spaces/view'})");
@@ -7911,8 +8088,8 @@ it('shows desktop companion loss only from the declared plugin space and accepts
     port.get = async (path, params) =>
       path === '/api/plugin-manager/plugins'
         ? { plugins: [plugin] }
-        : path === '/api/plugin-manager/pdl'
-          ? { fragments: { [plugin.pluginId]: fragment } }
+        : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+          ? { fragment }
           : path === '/api/concierge/desktop'
             ? { presence: null, desktopLost: true, lossId: 'actual-loss' }
             : original(path, params);

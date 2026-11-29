@@ -21,7 +21,9 @@ function samplePluginEntries() {
         owner: insert.anchor,
         block,
         selector,
-        skipped: typeof PDL_INSERT_SKIPS !== 'undefined' && (PDL_INSERT_SKIPS[plugin] ?? []).some((item) => item.id === insert.id),
+        skipped:
+          typeof PDL_INSERT_SKIPS !== 'undefined' &&
+          (PDL_INSERT_SKIPS[plugin] ?? []).some((item) => item.id === insert.id),
       });
     }
   }

@@ -1,10 +1,13 @@
 /* Project-owned package declarations. Rendering stays in the existing PDL tables and page.plug. */
 'use strict';
 function bindPluginSpaces() {
-  let fragments = {},
-    loaded = false,
+  const fragments = {};
+  const indexes = new Map();
+  const inflightIndexes = new Set();
+  let loaded = false,
     load = 'loading',
-    started = false;
+    started = false,
+    deferredOpen;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
   let companion = { load: 'loading' };
@@ -165,23 +168,76 @@ function bindPluginSpaces() {
       S.plugins[plugin.pluginId] = { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' };
     });
   }
+  function readIndexes() {
+    // Two slow packages can occupy slots while the third keeps serving the rest of the list.
+    for (const [id, entry] of indexes) {
+      if (inflightIndexes.size >= 3) break;
+      if (entry.state !== 'queued' || inflightIndexes.has(id)) continue;
+      inflightIndexes.add(id);
+      entry.state = 'loading';
+      void api
+        .get('/api/plugin-manager/pdl/' + encodeURIComponent(id) + '/index')
+        .then(
+          function (result) {
+            if (indexes.get(id) !== entry) return;
+            if (result.fragment) fragments[id] = result.fragment;
+            entry.state = 'ready';
+          },
+          function () {
+            if (indexes.get(id) === entry) entry.state = 'error';
+          },
+        )
+        .finally(function () {
+          inflightIndexes.delete(id);
+          if (started && indexes.get(id) === entry) {
+            if (register() && deferredOpen?.()) deferredOpen = undefined;
+            void chatDataRender();
+          }
+          readIndexes();
+        });
+    }
+  }
+  A.pluginPdlRetry = function (args) {
+    const entry = indexes.get(args.id);
+    if (!entry || entry.state !== 'error') return;
+    entry.state = 'queued';
+    readIndexes();
+    void chatDataRender();
+  };
   async function read() {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
     try {
       await chatPort.action('settingsPluginsRead', {});
-      receivePlugins(placementData().plugins.plugins);
-      fragments = placementData().pluginFragments;
-      loaded = true;
-      load = '';
-      if (started && register()) render();
     } catch {
-      fragments = {};
-      S.plugins = {};
-      loaded = false;
-      load = 'error';
+      if (!loaded) load = 'error';
+      return;
+    }
+    const rows = pluginRows();
+    receivePlugins(rows);
+    const installed = new Map(
+      rows.filter((plugin) => plugin.artifact === 'installed').map((plugin) => [plugin.pluginId, plugin]),
+    );
+    for (const [id, entry] of indexes) {
+      const plugin = installed.get(id);
+      if (plugin && plugin.packageDigest === entry.digest) continue;
+      indexes.delete(id);
+      delete fragments[id];
+    }
+    for (const [id, plugin] of installed) {
+      if (!indexes.has(id)) indexes.set(id, { digest: plugin.packageDigest, state: 'queued' });
+    }
+    loaded = true;
+    load = '';
+    readIndexes();
+    if (started) {
+      register();
+      void chatDataRender();
     }
   }
-  onStart('data', read);
+  onStart('data', function () {
+    // Optional plugin contributions may arrive after the conversation shell.
+    settleHold(read());
+  });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
   function skipLines(id) {
     const lines = (PDL_SLOT_REJECTS[id] || [])
@@ -213,6 +269,13 @@ function bindPluginSpaces() {
       frames(id);
       changed = true;
     });
+    if (changed) {
+      const order = new Map(pluginRows().map((plugin, i) => [plugin.pluginId, i]));
+      const rank = (id) => order.get(id) ?? -1;
+      PDL_PLUGINS.sort((a, b) => rank(a) - rank(b));
+      Object.values(PDL_REPLACES).forEach((items) => items.sort((a, b) => rank(a.pk) - rank(b.pk)));
+      Object.values(PDL_SLOT_ITEMS).forEach((items) => items.sort((a, b) => rank(a.plugin) - rank(b.plugin)));
+    }
     return changed;
   }
   onStart('pdl', function () {
@@ -231,7 +294,7 @@ function bindPluginSpaces() {
   function frames(id) {
     Object.keys(fragments[id].views || {}).forEach(function (key) {
       const frame = PDL_VIEWS[key];
-      if (frame.type !== 'frame') return;
+      if (frame?.type !== 'frame') return;
       // Whether it opens as a tab is decided by the entry that opens it (pdlOpenOf); this only gives the content
       PANELS[key] = function () {
         return pdlView('page.plug');
@@ -345,6 +408,7 @@ function bindPluginSpaces() {
                 : detailFailed[chosen.pluginId]
                   ? 'error'
                   : 'loading',
+            pdlLoad: indexes.get(chosen.pluginId)?.state ?? '',
             name: chosen.displayName,
             icon: chosen.icon,
             publisher: chosen.publisher,
@@ -947,6 +1011,9 @@ function bindPluginSpaces() {
           }),
       );
     },
+  };
+  return function (open) {
+    if (!open()) deferredOpen = open;
   };
 }
 /*

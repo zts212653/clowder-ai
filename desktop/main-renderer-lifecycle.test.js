@@ -147,7 +147,8 @@ test('only an explicit QA startup samples the owned main renderer on the existin
   for (const entryTiming of [undefined, '0', '1']) {
     const calls = [];
     const fixture = mainWindowFixture({
-      useVisibleRenderer: true, entryTiming,
+      useVisibleRenderer: true,
+      entryTiming,
       loadEntryObserver(id) {
         assert.equal(id, './startup-plugin-entries');
         return async (window, origin, timeline) => calls.push({ window, origin, timeline });
