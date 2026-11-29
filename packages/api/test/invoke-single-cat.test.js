@@ -5183,7 +5183,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
               event: 'init',
               conversation_id: 'new-native-session',
               init: {
-                agent: launch.args[launch.args.indexOf('--agent') + 1],
+                agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
                 cwd: launch.cwd,
                 model: 'gemini-3.8-flash-high',
                 permission_mode: 'request-review',
@@ -11794,7 +11794,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
             event: 'init',
             conversation_id: nativeSessionId,
             init: {
-              agent: launch.args[launch.args.indexOf('--agent') + 1],
+              agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
               cwd: launch.cwd,
               model: 'gemini-3.8-flash-high',
               permission_mode: 'request-review',

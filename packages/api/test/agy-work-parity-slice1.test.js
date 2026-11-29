@@ -50,14 +50,14 @@ async function collect(iterable) {
 function fakeNativeSpawn(launches, conversationId = 'conv-parity-1') {
   return async function* (launch) {
     launches.push(launch);
-    const agent = launch.args[launch.args.indexOf('--agent') + 1];
+    const agent = launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined;
     const model = launch.args[launch.args.indexOf('--model') + 1];
     const permissionMode = launch.args.includes('--dangerously-skip-permissions') ? 'always-proceed' : 'request-review';
     yield {
       event: 'init',
       conversation_id: conversationId,
       init: {
-        agent,
+        ...(agent !== undefined ? { agent } : {}),
         cwd: launch.cwd,
         model,
         permission_mode: permissionMode,
@@ -117,7 +117,7 @@ describe('F325 AGY Work Parity Slice 1', () => {
       assert.equal(t1.at(-1)?.errorCode, undefined, JSON.stringify(t1));
       let binding = t1.find((e) => e.type === 'session_init').nativeSessionBinding;
 
-      // Simulate legacy pre-upgrade hashed binding (e.g. Argon/Carbon active session before Slice 1)
+      // Simulate legacy pre-upgrade hashed --agent binding (agentScript=true)
       const legacyHash = createHash('sha256').update(currentL0).digest('hex');
       const legacyBinding = {
         ...binding,
@@ -125,13 +125,25 @@ describe('F325 AGY Work Parity Slice 1', () => {
         agentName: `cat-cafe-gemini-carbon-${legacyHash.slice(0, 16)}-auto`,
       };
 
-      // 1) Nickname + restriction unlocked + governance updated on legacy binding -> MUST resume without sealing!
+      // Legacy --agent binding seals out of default-agent autoApprove mode to avoid 4x quota trajectories,
+      // while sandbox (!autoApprove) still migrates it without sealing.
+      const legacyOnDefault = await collect(
+        serviceV1.invoke('Legacy --agent binding must seal on default autoApprove', {
+          workingDirectory: mainRepo,
+          sessionId: 'conv-live-1',
+          nativeSessionBinding: legacyBinding,
+          spawnCliOverride: fakeNativeSpawn(launches, 'must-not-run'),
+        }),
+      );
+      assert.equal(legacyOnDefault.at(-1)?.errorCode, 'AGY_NATIVE_RESUME_MISMATCH');
+
+      // 1) Nickname + restriction unlocked + governance updated on default binding -> MUST resume without sealing!
       currentL0 = '## 1. 身份\n你是 暹罗猫/碳碳·烁烁。\n## 3. 家规\nRule v2 (updated).\n';
       const t2 = await collect(
         serviceV1.invoke('Turn 2 after nickname and restriction edit', {
           workingDirectory: mainRepo,
           sessionId: 'conv-live-1',
-          nativeSessionBinding: legacyBinding,
+          nativeSessionBinding: binding,
           spawnCliOverride: fakeNativeSpawn(launches, 'conv-live-1'),
         }),
       );
@@ -139,10 +151,10 @@ describe('F325 AGY Work Parity Slice 1', () => {
       assert.deepEqual(launches.at(-1).args.slice(-2), ['--conversation', 'conv-live-1']);
       binding = t2.find((e) => e.type === 'session_init').nativeSessionBinding;
 
-      // 2) Model switch + autoApprove false switch + related git worktree switch -> MUST resume without sealing!
-      const serviceV2 = makeService('gemini-4-carbon-high', false);
+      // 2) Model switch + related git worktree switch within default mode -> MUST resume without sealing!
+      const serviceV2Default = makeService('gemini-4-carbon-high', true);
       const t3 = await collect(
-        serviceV2.invoke('Turn 3 in worktree with new model and request-review', {
+        serviceV2Default.invoke('Turn 3 in worktree with new model', {
           workingDirectory: siblingWorktree,
           sessionId: 'conv-live-1',
           nativeSessionBinding: binding,
@@ -153,32 +165,52 @@ describe('F325 AGY Work Parity Slice 1', () => {
       assert.deepEqual(launches.at(-1).args.slice(-2), ['--conversation', 'conv-live-1']);
       binding = t3.find((e) => e.type === 'session_init').nativeSessionBinding;
 
-      // 3) Per-turn read_only restriction followed by normal read-write -> MUST resume both turns!
-      const serviceV3 = makeService('gemini-4-carbon-high', true);
-      const t4ReadOnly = await collect(
-        serviceV3.invoke('Turn 4 read-only', {
+      // 3) Switching default-born -> !autoApprove or read_only MUST rotate pre-launch (AGY ignores new agent inheritCustomizations on resume)
+      const serviceV2Sandbox = makeService('gemini-4-carbon-high', false);
+      const defaultToSandbox = await collect(
+        serviceV2Sandbox.invoke('Turn switching autoApprove off', {
+          workingDirectory: siblingWorktree,
+          sessionId: 'conv-live-1',
+          nativeSessionBinding: binding,
+          spawnCliOverride: fakeNativeSpawn(launches, 'must-not-run'),
+        }),
+      );
+      assert.equal(defaultToSandbox.at(-1)?.errorCode, 'AGY_NATIVE_RESUME_MISMATCH');
+
+      const defaultToReadOnly = await collect(
+        serviceV2Default.invoke('Turn switching to read_only', {
           workingDirectory: siblingWorktree,
           sessionId: 'conv-live-1',
           nativeSessionBinding: binding,
           toolExecutionPolicy: { mode: 'read_only' },
-          spawnCliOverride: fakeNativeSpawn(launches, 'conv-live-1'),
+          spawnCliOverride: fakeNativeSpawn(launches, 'must-not-run'),
         }),
       );
-      assert.equal(t4ReadOnly.at(-1)?.errorCode, undefined);
-      binding = t4ReadOnly.find((e) => e.type === 'session_init').nativeSessionBinding;
+      assert.equal(defaultToReadOnly.at(-1)?.errorCode, 'AGY_NATIVE_RESUME_MISMATCH');
 
-      const t5BackToNormal = await collect(
-        serviceV3.invoke('Turn 5 normal again', {
+      // Custom-agent (!autoApprove) full-tool session still resumes across read_only <-> request-review without sealing
+      const customFresh = await collect(
+        serviceV2Sandbox.invoke('Custom fresh', {
           workingDirectory: mainRepo,
-          sessionId: 'conv-live-1',
-          nativeSessionBinding: binding,
-          spawnCliOverride: fakeNativeSpawn(launches, 'conv-live-1'),
+          spawnCliOverride: fakeNativeSpawn(launches, 'conv-custom-1'),
         }),
       );
-      assert.equal(t5BackToNormal.at(-1)?.errorCode, undefined);
-      binding = t5BackToNormal.find((e) => e.type === 'session_init').nativeSessionBinding;
+      assert.equal(customFresh.at(-1)?.errorCode, undefined);
+      const customBinding = customFresh.find((e) => e.type === 'session_init').nativeSessionBinding;
+      const customReadOnly = await collect(
+        serviceV2Sandbox.invoke('Custom read-only', {
+          workingDirectory: siblingWorktree,
+          sessionId: 'conv-custom-1',
+          nativeSessionBinding: customBinding,
+          toolExecutionPolicy: { mode: 'read_only' },
+          spawnCliOverride: fakeNativeSpawn(launches, 'conv-custom-1'),
+        }),
+      );
+      assert.equal(customReadOnly.at(-1)?.errorCode, undefined);
+      assert.deepEqual(launches.at(-1).args.slice(-2), ['--conversation', 'conv-custom-1']);
 
       // 4) Unrelated repository switch MUST rotate session (AGY retains prior workspace in conversation)
+      const serviceV3 = serviceV2Default;
       const countBeforeRejects = launches.length;
       const unrelated = await collect(
         serviceV3.invoke('Unrelated repo', {
@@ -824,7 +856,7 @@ describe('F325 AGY Work Parity Slice 1', () => {
           catId: 'gemini-carbon',
           model: 'gemini-4-carbon-high',
           workspace,
-          profileConfig,
+          profileConfig: { ...profileConfig, autoApprove: false },
           prompt: 'LEGACY-PROMPT-1',
           body: legacyFrozenBody,
           command: agyBinary,
@@ -867,22 +899,28 @@ describe('F325 AGY Work Parity Slice 1', () => {
         assert.ok(req1);
         assert.ok(req1.systemText.includes('OLD-LEGACY-FROZEN-IDENTITY'));
 
-        // Turn 2 (migrated-v2): Resume that genuine legacy conversation via AgyNativeAgentService
-        // with >30KB L0 V2 (new nickname, restriction lifted) + loopback tool execution.
+        // Turn 2 (migrated-v2): Resume that genuine legacy conversation under sandbox (!autoApprove)
+        // with >30KB L0 V2 (new nickname, restriction lifted).
         let currentBody = buildRealL0('碳碳·烁烁', [], 'V2');
         assert.ok(Buffer.byteLength(currentBody, 'utf8') > 30_000, 'test L0 must exceed 24KB single-rule file limit');
 
-        const service = new AgyNativeAgentService({
+        const legacyResumeService = new AgyNativeAgentService({
+          catId: 'gemini-carbon',
+          command: agyBinary,
+          profile: { ...profileConfig, autoApprove: false },
+          l0CompilerFn: async () => currentBody,
+        });
+        const autoApproveService = new AgyNativeAgentService({
           catId: 'gemini-carbon',
           command: agyBinary,
           profile: profileConfig,
           l0CompilerFn: async () => currentBody,
         });
 
-        const runTurn = async (turnLabel, userPrompt, binding) => {
+        const runTurn = async (targetService, turnLabel, userPrompt, binding) => {
           phase = turnLabel;
           const events = await collect(
-            service.invoke(userPrompt, {
+            targetService.invoke(userPrompt, {
               workingDirectory: workspace,
               invocationId: `inv-${turnLabel}`,
               ...(binding ? { sessionId: binding.cliSessionId, nativeSessionBinding: binding } : {}),
@@ -893,9 +931,9 @@ describe('F325 AGY Work Parity Slice 1', () => {
           return events.find((e) => e.type === 'session_init')?.nativeSessionBinding;
         };
 
-        triggerLoopbackProbe = true;
+        triggerLoopbackProbe = false;
         callOnce = false;
-        const b2 = await runTurn('migrated-v2', 'USER-PROMPT-2', legacyBinding);
+        const b2 = await runTurn(legacyResumeService, 'migrated-v2', 'USER-PROMPT-2', legacyBinding);
         assert.equal(b2.cliSessionId, legacyBinding.cliSessionId, 'must resume same conversationId without sealing');
         assert.equal(b2.agentName, 'cat-cafe-host-gemini-carbon', 'must upgrade durable binding to stable host agent');
         const req2 = wireRequests.filter((r) => r.phase === 'migrated-v2' && r.main).at(-1);
@@ -912,12 +950,11 @@ describe('F325 AGY Work Parity Slice 1', () => {
         assert.ok(req2.systemText.includes('碳碳·烁烁'));
         assert.ok(req2.systemText.includes('TAIL-MARKER-V2'), 'tail of >30KB L0 V2 must arrive in systemInstruction');
         assert.ok(!req2.contentsText.includes('TAIL-MARKER-V2'), 'user contents must stay clean');
-        assert.equal(loopbackHit, true, 'autoApprove=true run_command must connect to 127.0.0.1 without BypassSandbox');
 
         // Turn 3 (refreshed-v3): Update L0 from V2 -> V3 on the same conversation; verify old V2 live rules disappear!
         triggerLoopbackProbe = false;
         currentBody = buildRealL0('碳碳·烁烁·V3', ['仅用于验证V3规则送达'], 'V3');
-        const b3 = await runTurn('refreshed-v3', 'USER-PROMPT-3', b2);
+        const b3 = await runTurn(legacyResumeService, 'refreshed-v3', 'USER-PROMPT-3', b2);
         assert.equal(b3.cliSessionId, legacyBinding.cliSessionId, 'must stay on same conversationId across V2->V3');
         const req3 = wireRequests.filter((r) => r.phase === 'refreshed-v3' && r.main).at(-1);
         assert.ok(req3);
@@ -930,6 +967,13 @@ describe('F325 AGY Work Parity Slice 1', () => {
           'prior V2 live always_on rules must disappear on Turn 3',
         );
         assert.ok(!req3.contentsText.includes('TAIL-MARKER-V3'), 'user contents must stay clean on Turn 3');
+
+        // Turn 4 (autoApprove=true default-agent): verify fresh autoApprove run reaches 127.0.0.1 loopback without BypassSandbox
+        triggerLoopbackProbe = true;
+        callOnce = false;
+        const b4 = await runTurn(autoApproveService, 'autoapprove-loopback', 'USER-PROMPT-4', undefined);
+        assert.equal(b4.agentName, 'cat-cafe-host-gemini-carbon-default');
+        assert.equal(loopbackHit, true, 'autoApprove=true run_command must connect to 127.0.0.1 without BypassSandbox');
       } finally {
         fakeGeminiServer.closeAllConnections?.();
         probeTargetServer.closeAllConnections?.();

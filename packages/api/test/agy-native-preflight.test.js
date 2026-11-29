@@ -34,7 +34,7 @@ function fixture(t) {
         conversation_id: observedId,
         init: {
           cwd: options.cwd,
-          agent: options.args[options.args.indexOf('--agent') + 1],
+          agent: options.args.includes('--agent') ? options.args[options.args.indexOf('--agent') + 1] : undefined,
           model: 'gemini-3.8-flash-high',
           permission_mode: 'always-proceed',
         },
