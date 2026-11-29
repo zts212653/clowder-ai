@@ -7061,6 +7061,8 @@ async function initializeApi(
   await app.register(tasksRoutes, {
     ordinaryTaskHandoffs,
     messageStore,
+    invocationQueue,
+    queueProcessor,
     taskStore,
     threadStore,
     socketManager,

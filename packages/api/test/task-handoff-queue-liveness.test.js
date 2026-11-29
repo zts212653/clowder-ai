@@ -318,6 +318,12 @@ test(
     assert.equal((await remove('opus')).statusCode, 404);
     assert.equal(f.readHead(), null);
     assert.equal(f.messages.getById(source.id).content, source.content);
+    const withdrawn = f.messages.getById(source.id)?.extra?.taskHandoffWithdrawn;
+    assert.equal(withdrawn?.sourceMessageId, source.id);
+    assert.equal(withdrawn?.taskId, f.task.id);
+    assert.equal(withdrawn?.targetCatId, 'opus');
+    assert.equal(withdrawn?.operatorUserId, userId);
+    assert.deepEqual(await f.handoffs.apply(source.id), { kind: 'refused', reason: 'task_handoff_withdrawn' });
     assert.deepEqual(f.tasks.get(f.task.id), oldTask);
     assert.deepEqual(f.turns.get(f.old.invocationId), oldTurn);
     await f.processor.requestDrain(f.threadId);

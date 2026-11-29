@@ -123,6 +123,7 @@ export function assertTaskHandoffSource(message: StoredMessage, request: Ordinar
     message._tombstone ||
     message.deliveryStatus === 'canceled' ||
     message.extra?.taskHandoffInvalid ||
+    message.extra?.taskHandoffWithdrawn ||
     message.userId !== request.issuer.userId ||
     message.threadId !== request.targetThreadId ||
     message.from?.kind !== 'agent' ||

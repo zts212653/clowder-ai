@@ -1525,6 +1525,19 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
               throw new Error('Scoped Queue withdrawal could not release its claim');
             return reply.code(409).send({ error: '该消息还对应其他目标，尚未撤回', code: 'ENTRY_SCOPE_CHANGED' });
           }
+          if (source.extra?.taskHandoff && !source.extra.taskHandoffWithdrawn) {
+            await messageStore?.updateExtra(source.id, {
+              taskHandoffWithdrawn: {
+                v: 1,
+                sourceMessageId: source.id,
+                taskId: source.extra.taskHandoff.taskId,
+                targetCatId: expected.data.catId,
+                operatorUserId: guard.userId,
+                reason: 'user_withdrew',
+                at: Date.now(),
+              },
+            });
+          }
         }
         const messageIds = queueEntryMessageIds(claimed);
         const remaining = invocationQueue.list(threadId, guard.userId).filter((candidate) => candidate.id !== entryId);

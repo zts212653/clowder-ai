@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { type TestContext, test } from 'node:test';
 import Redis from 'ioredis';
+import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { RedisAuthInvocationBackend } from '../dist/domains/cats/services/agents/invocation/RedisAuthInvocationBackend.js';
 import { ordinaryTaskExpectation } from '../src/domains/cats/services/stores/ports/OrdinaryTaskMutation.js';
 import { RedisMessageStore } from '../src/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { RedisTaskStore } from '../src/domains/cats/services/stores/redis/RedisTaskStore.js';
@@ -88,6 +90,78 @@ test('real WATCH boundary rejects an old authenticated callback when assignment 
   assert.equal((await callback).kind, 'refused');
   assert.equal((await f.store.get(f.task.id))?.status, 'todo');
   assert.equal((await f.store.get(f.task.id))?.ownerCatId, 'sonnet');
+});
+
+test('an authenticated late Task callback cannot commit after its authority or Turn retires', async (t) => {
+  for (const retirement of ['callback', 'turn'] as const) {
+    await t.test(retirement, { timeout: 10_000 }, async (t) => {
+      const { redis } = await fixture(t);
+      const f = await taskNativeCallbackFixture(t, redis);
+      const backend = new RedisAuthInvocationBackend(redis);
+      const registry = new InvocationRegistry({ backend, turnExecutionStore: f.turns });
+      const auth = await registry.create('native-user', 'codex', f.home.id);
+      await f.turns.createRunning({
+        invocationId: auth.invocationId,
+        parentInvocationId: auth.invocationId,
+        userId: 'native-user',
+        threadId: f.home.id,
+        catId: 'codex',
+        executionKind: 'ordinary',
+        providerLifecycleTracked: true,
+        startedAt: Date.now(),
+      });
+      f.registry.verify = registry.verify.bind(registry);
+      const post = (status: 'doing' | 'done') =>
+        f.app.inject({
+          method: 'POST',
+          url: '/api/callbacks/update-task',
+          headers: { 'x-invocation-id': auth.invocationId, 'x-callback-token': auth.callbackToken },
+          payload: { taskId: f.task.id, status },
+        });
+      const bound = await post('doing');
+      assert.equal(bound.statusCode, 200, bound.body);
+      const before = await f.tasks.get(f.task.id);
+
+      const checked = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const verify = registry.verify.bind(registry);
+      let verifications = 0;
+      f.registry.verify = async (id, token) => {
+        const result = await verify(id, token);
+        if (++verifications === 2) {
+          // The HTTP guard and Redis transaction have both accepted the live principal.
+          checked.resolve();
+          await resume.promise;
+        }
+        return result;
+      };
+      const pending = post('done');
+      try {
+        await Promise.race([
+          checked.promise,
+          pending.then((response) => assert.fail(`Task write settled before its fence: ${response.body}`)),
+        ]);
+        const endedAt = Date.now();
+        if (retirement === 'callback') {
+          await registry.commitTerminal({ invocationId: auth.invocationId, disposition: 'revoked', endedAt });
+        } else {
+          await f.turns.transitionTerminal(auth.invocationId, {
+            status: 'interrupted',
+            endedAt,
+            terminalReason: 'process_restart',
+          });
+          assert.equal((await backend.getRecord(auth.invocationId))?.state, 'active');
+        }
+      } finally {
+        resume.resolve();
+      }
+      const response = await pending;
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(response.json().reason, 'TASK_CALLBACK_AUTHORITY_RETIRED');
+      assert.deepEqual(await f.tasks.get(f.task.id), before);
+      assert.equal((await f.turns.get(auth.invocationId))?.providerTeardownAt, undefined);
+    });
+  }
 });
 
 test('Redis hydrates exact immutable handoff and provider teardown; malformed source cannot become ordinary speech', async (t) => {
