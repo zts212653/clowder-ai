@@ -161,27 +161,39 @@ function bindPluginSpaces() {
   }
   S.plugins = {};
   function receivePlugins(rows) {
-    S.plugins = {};
-    rows.forEach(function (plugin) {
-      S.plugins[plugin.pluginId] = { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' };
-    });
+    const previous = S.plugins;
+    const next = Object.fromEntries(
+      rows.map(function (plugin) {
+        return [plugin.pluginId, { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' }];
+      }),
+    );
+    if (
+      Object.keys(previous).length === Object.keys(next).length &&
+      Object.entries(next).every(function ([id, plugin]) {
+        return previous[id]?.installed === plugin.installed && previous[id]?.on === plugin.on;
+      })
+    )
+      return false;
+    S.plugins = next;
+    return true;
   }
   async function read() {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
+    let changed;
     try {
       await chatPort.action('settingsPluginsRead', {});
-      receivePlugins(placementData().plugins.plugins);
+      changed = receivePlugins(placementData().plugins.plugins) || load !== '';
       fragments = placementData().pluginFragments;
       loaded = true;
       load = '';
-      if (started) register();
+      if (started) changed = register() || changed;
     } catch {
+      changed = receivePlugins([]) || load !== 'error';
       fragments = {};
-      S.plugins = {};
       loaded = false;
       load = 'error';
     }
-    if (started) render();
+    if (started && changed) render();
   }
   onStart('data', function () {
     // Optional plugin contributions must not delay the ordinary conversation shell.
@@ -201,10 +213,12 @@ function bindPluginSpaces() {
     return lines.length ? lines : null;
   }
   function register() {
+    let changed = false;
     Object.keys(registered).forEach(function (id) {
       if (registered[id] === JSON.stringify(fragments[id])) return;
       pdlUnregister(id);
       delete registered[id];
+      changed = true;
     });
     Object.keys(fragments).forEach(function (id) {
       const plugin = pluginRows().find(function (item) {
@@ -214,7 +228,9 @@ function bindPluginSpaces() {
       registered[id] = JSON.stringify(fragments[id]);
       pdlRegister(JSON.parse(registered[id]), id, plugin); // registration tags what it reads: keep the read fragment as read
       frames(id);
+      changed = true;
     });
+    return changed;
   }
   onStart('pdl', function () {
     started = true;

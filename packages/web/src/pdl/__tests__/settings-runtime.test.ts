@@ -35,6 +35,7 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
+  readPluginManifest = () => ({ fragments: {} }),
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -82,7 +83,7 @@ async function boot(
     if (name === '/api/config/chat-background') return { threads: {} };
     if (name === '/api/config/chat-background/images') return { images: [] };
     if (name === '/api/plugin-manager/plugins') return { plugins };
-    if (name === '/api/plugin-manager/pdl') return { fragments: {} };
+    if (name === '/api/plugin-manager/pdl') return readPluginManifest();
     if (name === '/api/dossier') return { meta: { dossierCoverage: 0, totalCats: 0, totalModels: 0 }, modelGroups: [] };
     if (name === '/api/capabilities') return { skills: [], mcps: [] };
     if (name === '/api/skills') return { skills: [] };
@@ -411,6 +412,161 @@ it('publishes plugin receipts into the held snapshot during startup before the f
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('updates visible plugin metadata through the held settings push without a full inventory redraw', async () => {
+  const plugin = {
+    pluginId: 'fixture.metadata',
+    displayName: 'Initial plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'disabled',
+    live: 'stopped',
+    config: 'ready',
+    auth: 'not-required',
+    installedVersion: '1.0.0',
+    availableVersion: '1.2.0',
+    actions: { install: true, setEnabled: true, uninstall: true, blockingReasons: [] },
+    configFields: [],
+    contributions: [],
+  };
+  const { dom, w, get } = await boot([plugin]);
+  const read = get.getMockImplementation()!;
+  let receipt = { ...plugin, operation: '', diagnostic: { message: '' } };
+  get.mockImplementation((name, params) => {
+    if (name === '/api/plugin-manager/plugins') return Promise.resolve({ plugins: [receipt] });
+    if (name === '/api/plugin-manager/plugins/' + plugin.pluginId) return Promise.resolve({ plugin });
+    return read(name, params);
+  });
+  try {
+    w.eval("go('extItem-fixture.metadata')");
+    await w.__settled();
+    const page = () => w.document.querySelector('[data-view="page.ext"]');
+    const update = () => page().querySelector('[data-act="capUpdate"]');
+    expect(page().textContent).toContain('Initial plugin');
+    expect(page().textContent).toContain('1.0.0');
+    expect(update().getAttribute('aria-busy')).not.toBe('true');
+    const render = vi.spyOn(w, 'render');
+    receipt = {
+      ...receipt,
+      displayName: 'Updated plugin',
+      installedVersion: '1.1.0',
+      operation: 'update',
+      diagnostic: { message: 'Retained diagnostic' },
+    };
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+    expect(page().textContent).toContain('Updated plugin');
+    expect(page().textContent).toContain('1.1.0');
+    expect(page().textContent).toContain('Retained diagnostic');
+    expect(update().getAttribute('aria-busy')).toBe('true');
+    expect(render.mock.calls.filter(([keep]) => !keep)).toHaveLength(0);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('skips three identical inventory redraws and redraws when a theme entry changes', async () => {
+  const plugin = { pluginId: 'dev.inventory', displayName: 'Inventory test', artifact: 'installed', intent: 'enabled' };
+  const plugins = [plugin];
+  let title = 'Initial entry';
+  const { dom, w, get, errors } = await boot(plugins, undefined, () => ({
+    fragments: plugins.length
+      ? {
+          [plugin.pluginId]: {
+            id: 'inventory-test',
+            inserts: [
+              {
+                id: 'inventory',
+                anchor: 'panel.tools',
+                at: 'inside',
+                node: { title, open: { node: 'test.inventory' } },
+              },
+            ],
+            views: { 'test.inventory': { type: 'frame', src: 'https://tool.test/inventory/' } },
+          },
+        }
+      : {},
+  }));
+  const render = vi.spyOn(w, 'render');
+  const redraws = () => render.mock.calls.filter(([keep]) => !keep).length;
+  const entry = () => w.eval("pdlEntry('plugin:dev.inventory/inventory')");
+  const refresh = async () => {
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+  };
+  try {
+    expect(entry()?.title).toBe(title);
+    get.mockClear();
+    await refresh();
+    await refresh();
+    await refresh();
+    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/pdl')).toHaveLength(3);
+    expect(redraws()).toBe(0);
+
+    title = 'Updated entry';
+    await refresh();
+    expect(entry()?.title).toBe(title);
+    expect(redraws()).toBe(1);
+
+    plugins.pop();
+    await refresh();
+    expect(entry()).toBeNull();
+    expect(redraws()).toBe(2);
+
+    plugins.push(plugin);
+    await refresh();
+    expect(entry()?.title).toBe(title);
+    expect(redraws()).toBe(3);
+
+    plugins[0] = { ...plugin, intent: 'disabled' };
+    await refresh();
+    expect(w.eval("plugOn('dev.inventory')")).toBe(false);
+    expect(redraws()).toBe(4);
+    plugins[0] = { ...plugin, intent: 'enabled' };
+    await refresh();
+    expect(w.eval("plugOn('dev.inventory')")).toBe(true);
+    expect(redraws()).toBe(5);
+
+    plugins[0] = { ...plugin, artifact: 'absent' };
+    await refresh();
+    expect(w.eval("S.plugins['dev.inventory'].installed")).toBe(false);
+    expect(redraws()).toBe(6);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('redraws failed and recovered inventory while keeping repeated failures quiet', async () => {
+  let failed = true;
+  const { dom, w } = await boot([], undefined, () => {
+    if (failed) throw new Error('manifest unavailable');
+    return { fragments: {} };
+  });
+  w.eval("go('ext')");
+  await w.__settled();
+  const render = vi.spyOn(w, 'render');
+  const redraws = () => render.mock.calls.filter(([keep]) => !keep).length;
+  const refresh = async () => {
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+  };
+  try {
+    expect(w.eval('VM.ext().load')).toBe('error');
+    await refresh();
+    expect(redraws()).toBe(0);
+    failed = false;
+    await refresh();
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(redraws()).toBe(1);
+    failed = true;
+    await refresh();
+    expect(w.eval('VM.ext().load')).toBe('error');
+    expect(redraws()).toBe(2);
+  } finally {
     dom.window.close();
   }
 });
