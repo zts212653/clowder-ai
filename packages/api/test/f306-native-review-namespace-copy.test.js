@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -74,7 +74,10 @@ test('ordinary preparation does not invalidate an explicitly selected verified w
 });
 
 test('Git hook paths selected from the command environment are checked against the checkout', () => {
-  const checkout = fileURLToPath(new URL('../../../', import.meta.url));
+  const checkout = join(root, 'checkout');
+  mkdirSync(join(checkout, '.git'), { recursive: true });
+  mkdirSync(join(checkout, '.githooks'));
+  writeFileSync(join(checkout, '.githooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const push = 'git --config-env=core.hooksPath=F306_HOOK_ROOT push origin HEAD';
   assert.equal(secretShellDenial(`F306_HOOK_ROOT=.githooks ${push}`, checkout), null);
   assert.equal(secretShellDenial(`F306_HOOK_ROOT=/dev/null ${push}`, checkout), 'secret_git_hook_bypass_blocked');

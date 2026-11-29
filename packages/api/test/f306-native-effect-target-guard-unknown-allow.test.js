@@ -52,7 +52,9 @@ function decideBoth(command, cwd = mainRoot) {
 
 describe('F306 AC-C7: an unrecognised command is not a dangerous one', () => {
   test('a single shell call can prepare a PR, push with repository hooks, and pipe the publication result', () => {
-    const checkout = fileURLToPath(new URL('../../../', import.meta.url));
+    mkdirSync(join(mainRoot, '.git'));
+    mkdirSync(join(mainRoot, '.githooks'));
+    writeFileSync(join(mainRoot, '.githooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const command = [
       "cat > /tmp/f306-pr-body.md <<'BODY'",
       'Prepared release note.',
@@ -60,7 +62,7 @@ describe('F306 AC-C7: an unrecognised command is not a dangerous one', () => {
       'git -c core.hooksPath=.githooks push origin HEAD &&',
       "GIT_CONFIG_COUNT=0 gh pr create --title 'Guard fixture' --body-file /tmp/f306-pr-body.md | tail -1",
     ].join('\n');
-    const verdict = decideBoth(command, checkout);
+    const verdict = decideBoth(command, mainRoot);
     assert.equal(verdict.decision, 'allow', verdict.reasonCode);
   });
 

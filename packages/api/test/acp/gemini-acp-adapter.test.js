@@ -291,6 +291,7 @@ describe('GeminiAcpAdapter', () => {
         CAT_CAFE_INVOCATION_ID: 'new-invocation',
         CAT_CAFE_CALLBACK_TOKEN: 'new-token',
         CAT_CAFE_THREAD_ID: 'thread-new',
+        CAT_CAFE_CAT_ID: 'gemini',
       },
     })) {
       /* drain */
@@ -310,9 +311,10 @@ describe('GeminiAcpAdapter', () => {
       CAT_CAFE_CALLBACK_TOKEN: 'new-token',
       CAT_CAFE_API_URL: 'http://127.0.0.1:3004',
       CAT_CAFE_THREAD_ID: 'thread-new',
+      CAT_CAFE_CAT_ID: 'gemini',
     };
-    assert.deepEqual(launchEnv, expected);
-    assert.deepEqual(upstream.env, expected, 'resumed builtin must receive this turn, not the previous credentials');
+    assertCurrentCallback(launchEnv, expected);
+    assertCurrentCallback(upstream.env, expected);
     assert.deepEqual(upstream.args, [
       nativeEntrypointPath(new URL('../../../mcp-server/dist/collab.js', import.meta.url)),
     ]);
@@ -3151,6 +3153,7 @@ describe('GeminiAcpAdapter callbackEnv passthrough', () => {
       CAT_CAFE_API_URL: 'http://127.0.0.1:3004',
       CAT_CAFE_INVOCATION_ID: 'inv-acp-123',
       CAT_CAFE_CALLBACK_TOKEN: 'token-acp-123',
+      CAT_CAFE_THREAD_ID: 'thread-acp-123',
       CAT_CAFE_USER_ID: 'default-user',
       CAT_CAFE_CAT_ID: 'gemini',
       CAT_CAFE_SIGNAL_USER: 'gemini',
@@ -3167,9 +3170,7 @@ describe('GeminiAcpAdapter callbackEnv passthrough', () => {
     const catCafe = sentServers.find((s) => s.name === 'cat-cafe');
     assert.ok(catCafe, 'cat-cafe should be present');
     const catCafeEnv = directMcpContract(catCafe).upstream.env;
-    assert.equal(catCafeEnv.CAT_CAFE_API_URL, 'http://127.0.0.1:3004');
-    assert.equal(catCafeEnv.CAT_CAFE_CALLBACK_TOKEN, 'token-acp-123');
-    assert.equal(catCafeEnv.CAT_CAFE_THREAD_ID, callbackEnv.CAT_CAFE_THREAD_ID);
+    assertCurrentCallback(catCafeEnv, callbackEnv);
 
     const pencil = sentServers.find((s) => s.name === 'pencil');
     assert.ok(pencil, 'pencil should be present');

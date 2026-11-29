@@ -170,6 +170,7 @@ test('recent HTTP includes an independent saved Work without a rich message', as
             {
               type: 'video',
               name: 'Saved without a message',
+              shelf: 'work',
               catId: 'codex61-sol',
               createdAt: 1792652262392,
               sourceMessageId: null,

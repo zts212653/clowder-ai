@@ -15,9 +15,12 @@
 //   * a failed delivery leaves the body owed for the next turn.
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { after, describe, mock, test } from 'node:test';
 import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { decideStandingSurfaces } from '../dist/domains/cats/services/agents/invocation/standing-surface-presentation.js';
+import { _resetStagingCache } from '../dist/domains/cats/services/context/StagingContent.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { PresentationLedger } from '../dist/domains/cats/services/session/context/PresentationLedger.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
@@ -25,6 +28,33 @@ import { InMemoryPresentationLedgerStore } from '../dist/domains/cats/services/s
 import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 
 const RUNTIME = 'runtime-claude-sdk';
+
+// Exercise delivery semantics with an in-memory document, independent of the home's private staging text.
+const stagingFixture = `---
+staging_version: 1
+hard_cap_tokens: 2000
+items:
+  - id: standing-fixture
+    family: shared
+    estimated_tokens: 20
+---
+**Standing surface fixture**: Synthetic staging body.
+
+**全家共用的记事本**：Synthetic notebook entry point.
+`;
+const originalReadFileSync = fs.readFileSync;
+const stagingRead = mock.method(fs, 'readFileSync', (path, ...args) =>
+  String(path).replaceAll('\\', '/').endsWith('/cat-cafe-skills/refs/l0-staging-content.md')
+    ? stagingFixture
+    : originalReadFileSync(path, ...args),
+);
+syncBuiltinESMExports();
+_resetStagingCache();
+after(() => {
+  stagingRead.mock.restore();
+  syncBuiltinESMExports();
+  _resetStagingCache();
+});
 
 /** One ordinary presentation per turn, so the original delivery path has a reservation of its own. */
 function memoryCue(serverScope) {
@@ -250,7 +280,7 @@ const listedIds = (prompt) =>
   (directoryJson(prompt)?.groups ?? []).flatMap((group) =>
     group.items.map((item) => `${item.matterId}@${item.revision}`),
   );
-const STAGING_BODY = /摩擦上报/;
+const STAGING_BODY = /Standing surface fixture/;
 const NOTEBOOK = /全家共用的记事本/;
 
 describe('F296 standing surfaces: unchanged content is not repeated within one epoch', () => {

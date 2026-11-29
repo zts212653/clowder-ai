@@ -554,6 +554,8 @@ test("R1: a pooled Codex host, with the environment the pool really keeps, count
   );
   const { sessionOptions } = await import('./helpers/codex-host-pool-harness.js');
   const home = await mkdtemp(join(tmpdir(), 'f325-pool-env-'));
+  const homeApiUrl = 'http://127.0.0.1:3004';
+  const homeApi = new URL(homeApiUrl);
   const launchEnv = async (endpoint) =>
     (
       await prepareCodexHostLaunch(
@@ -561,7 +563,7 @@ test("R1: a pooled Codex host, with the environment the pool really keeps, count
           env: {
             HOME: home,
             CODEX_HOME: home,
-            CAT_CAFE_API_URL: 'http://127.0.0.1:3004',
+            CAT_CAFE_API_URL: homeApiUrl,
             CAT_CAFE_INVOCATION_ID: 'starter',
             CAT_CAFE_MODEL_ENDPOINT: endpoint,
           },
@@ -578,17 +580,17 @@ test("R1: a pooled Codex host, with the environment the pool really keeps, count
   for (const [endpoint, env] of [
     ['a local gateway', gatewayEnv],
     // A process told that Clowder AI's API is its model endpoint still never makes its callbacks outbound.
-    ['Clowder AI itself', await launchEnv('http://127.0.0.1:3004/v1')],
+    ['Clowder AI itself', await launchEnv(`${homeApiUrl}/v1`)],
   ]) {
-    const h = host({ homePorts: new Set([3002]) });
+    const h = host({ homePorts: new Set([Number(homeApi.port)]) });
     h.add(42, HOST, asText(env), Date.parse('2026-11-25T00:00:00Z'));
     const a = h.begin('A');
     const unbind = h.bindings.bind('A', 42);
     h.send(42, 'gateway', '127.0.0.1:3425', 0);
-    h.send(42, 'callbacks', '127.0.0.1:3004', 0);
+    h.send(42, 'callbacks', homeApi.host, 0);
     await a.snapshot();
     h.send(42, 'gateway', '127.0.0.1:3425', 3_000_000);
-    h.send(42, 'callbacks', '127.0.0.1:3004', 900_000);
+    h.send(42, 'callbacks', homeApi.host, 900_000);
     const expected = endpoint === 'a local gateway' ? 3_000_000 : 0;
     assert.equal((await a.snapshot()).txBytes, expected, endpoint);
     unbind();
