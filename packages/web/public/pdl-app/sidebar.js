@@ -437,6 +437,7 @@ function bindSidebar() {
     const tag = labels().find(function (x) {
       return x.id === CS.tag;
     });
+    const unread = owner()?.unread ?? 0;
     return {
       findOpen: !!CS.navFind,
       tagName: tag ? tag.name : '',
@@ -478,7 +479,10 @@ function bindSidebar() {
           on: CS.tag === t.id,
         };
       }),
-      unread: owner() ? owner().unread : 0,
+      unread,
+      markAllRead: sidebarData().hasOlderThreads
+        ? tc('sidebarHistory.markAllRead')
+        : unread ? tc('chat.sidebar.menu.markAllRead', unread) : '',
       unclassified: sidebarData().threads.filter(function (t) {
         return !t.deletedAt && !t.systemKind && !(t.labels || []).length;
       }).length,

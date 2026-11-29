@@ -21709,12 +21709,9 @@ pdl:
                       args:
                         v: classify
                       when: $.unclassified
-                    - label:
-                        t: chat.sidebar.menu.markAllRead
-                        args:
-                          - $.unread
+                    - label: $.markAllRead
                       act: cafeReadAll
-                      when: $.unread
+                      when: $.markAllRead
                     - label: t:chat.sidebar.menu.collapseSidebar
                       act: toggle
                       args:

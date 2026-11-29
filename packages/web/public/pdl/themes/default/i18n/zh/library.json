@@ -175,6 +175,7 @@
   }
  },
  "sidebarHistory": {
+  "markAllRead": "全部标为已读",
   "earlier": "查看更早会话"
  },
  "pluginEntries": {
