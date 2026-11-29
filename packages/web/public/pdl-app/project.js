@@ -2117,10 +2117,12 @@ function bindProject() {
       if (!owner)
         return chatAction('fileOpenPath', { p: data.p }).then(function (result) {
           if (!result || !result.w) {
-            if (result?.code === 'directory_inventory_unavailable') {
+            const inventoryUnavailable = result?.code === 'directory_inventory_unavailable';
+            if (inventoryUnavailable || result?.code === 'connection_failed') {
               dialog({
-                title: tc('work.sourceInventory'),
-                text: tc('workbench.file.inventoryRetry'),
+                title: tc(inventoryUnavailable ? 'work.sourceInventory' : 'workbench.file.connectionFailed'),
+                text: tc(inventoryUnavailable ? 'workbench.file.inventoryRetry' : 'workbench.file.connectionRetry'),
+                doc: result.root ? { id: 'workspace-connection-directory', text: result.root } : undefined,
                 ok: tc('common.retry'),
                 on: function () {
                   return A.wsFile(d).then(function () {
@@ -2128,23 +2130,8 @@ function bindProject() {
                   });
                 },
               });
-              return false;
-            }
-            const needsConnection = result?.code === 'connection_required';
-            if (needsConnection && result.root) {
-              dialog({
-                title: tc('workbench.file.needsConnection'),
-                text: tc('workbench.file.newProjectFolderSteps'),
-                doc: {
-                  id: 'workspace-connection-directory',
-                  text: result.root,
-                  acts: [{ label: tc('composerPop.copyPath'), act: 'copy', args: { v: result.root } }],
-                },
-                ok: tc('common.close'),
-                ack: true,
-              });
-            } else {
-              toast(tc(needsConnection ? 'workbench.file.needsConnection' : 'workbench.file.unreadable'));
+            } else if (result?.code !== 'connection_cancelled') {
+              toast(tc('workbench.file.unreadable'));
             }
             return false;
           }

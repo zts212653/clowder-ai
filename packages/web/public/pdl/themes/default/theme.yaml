@@ -26932,6 +26932,18 @@ pdl:
         links:
           - label: t:voice.installation.offlineGuide
             act: openUrl
+    dlg.fileDirectoryConnection:
+      title: t:workbench.file.needsConnection
+      text: t:workbench.file.confirmDirectoryConnection
+      doc:
+        id: workspace-connection-directory
+        text: $.root
+        acts:
+          - label: t:composerPop.copyPath
+            act: copy
+            args:
+              v: $.root
+      ok: t:workbench.file.connectAndOpen
     dlg.fileOverwrite:
       title: t:settingsUi.confirm.fileOverwrite.title
       text:
