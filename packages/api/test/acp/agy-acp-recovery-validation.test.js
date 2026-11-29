@@ -61,6 +61,14 @@ function field(number, value) {
   return Buffer.concat([varint(number * 8 + 2), varint(bytes.length), bytes]);
 }
 
+function multiWorkspaceMetadata(projects, workspaces = projects) {
+  return Buffer.concat([
+    ...projects.map((uri) => field(1, Buffer.concat([field(1, uri), field(3, '')]))),
+    field(6, originalId),
+    ...workspaces.map((uri) => field(7, uri)),
+  ]);
+}
+
 function fixture(t) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'agy-recovery-gate-'));
   const paths = ['workspace with spaces', 'other-workspace', 'profile'].map((part) => {
@@ -109,6 +117,45 @@ function fixture(t) {
 test('AGY ACP permits recovery when the saved Host and database identities agree', (t) => {
   const { input } = fixture(t);
   assert.doesNotThrow(() => validateAgyAcpRecoverySnapshot(input));
+});
+
+test('AGY ACP accepts the legacy ordered workspace pairs with the saved workspace first', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  const primary = pathToFileURL(input.workspaceRoot).href;
+  const secondary =
+    process.platform === 'win32' ? 'file:///Z:/synthetic%20historic%20workspace' : pathToFileURL(otherWorkspace).href;
+  setMetadata(multiWorkspaceMetadata([primary, secondary]));
+  assert.doesNotThrow(() => validateAgyAcpRecoverySnapshot(input));
+});
+
+test('AGY ACP rejects a saved workspace that occurs only as a secondary entry', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  setMetadata(multiWorkspaceMetadata([pathToFileURL(otherWorkspace).href, pathToFileURL(input.workspaceRoot).href]));
+  assert.throws(() => validateAgyAcpRecoverySnapshot(input), /database workspace/);
+});
+
+test('AGY ACP rejects unmatched or malformed auxiliary workspace entries', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  const primary = pathToFileURL(input.workspaceRoot).href;
+  const secondary = pathToFileURL(otherWorkspace).href;
+  const projects = [primary, secondary];
+  for (const data of [
+    multiWorkspaceMetadata(projects, [primary]),
+    multiWorkspaceMetadata(projects, [primary, primary]),
+    multiWorkspaceMetadata([primary, `${secondary}#fragment`]),
+    multiWorkspaceMetadata([primary, `${secondary}%00`]),
+    multiWorkspaceMetadata([primary, 'file://remote/share']),
+    multiWorkspaceMetadata([primary, Buffer.from([0xff])]),
+    Buffer.concat([multiWorkspaceMetadata(projects), Buffer.from([0x08, 0])]),
+    Buffer.concat([
+      multiWorkspaceMetadata(projects),
+      field(1, Buffer.concat([field(1, primary), field(1, primary)])),
+      field(7, primary),
+    ]),
+  ]) {
+    setMetadata(data);
+    assert.throws(() => validateAgyAcpRecoverySnapshot(input), /trajectory metadata/);
+  }
 });
 
 test('AGY ACP rejects a renamed database and conflicting stored IDs', (t) => {
@@ -193,6 +240,7 @@ test('AGY ACP derives its legacy root only from matching managed Desktop paths',
 
 for (const [outcome, expectedError, { target = 'missing', legacy = 'valid', workspace } = {}] of [
   ['resumed', null],
+  ['legacy ordered workspace pairs', null, { legacy: 'multi-workspace' }],
   ['legacy source in a trusted child workspace', null, { workspace: 'child' }],
   [
     'legacy source in a trusted unrelated workspace',
@@ -243,12 +291,18 @@ for (const [outcome, expectedError, { target = 'missing', legacy = 'valid', work
         [source, legacy],
         [destination, target],
       ]) {
-        if (kind !== 'valid' && kind !== 'wrong-id') continue;
+        if (kind !== 'valid' && kind !== 'wrong-id' && kind !== 'multi-workspace') continue;
         const db = new Database(file, { fileMustExist: true });
         try {
           db.exec('CREATE TABLE synthetic_history (text TEXT)');
           db.prepare('INSERT INTO synthetic_history VALUES (?)').run(marker);
           if (kind === 'wrong-id') db.prepare('UPDATE trajectory_meta SET cascade_id = ?').run(otherId);
+          if (kind === 'multi-workspace') {
+            const roots = [pathToFileURL(request.workspaceRoot).href, pathToFileURL(otherWorkspace).href];
+            db.prepare("UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'").run(
+              multiWorkspaceMetadata(roots),
+            );
+          }
         } finally {
           db.close();
         }
