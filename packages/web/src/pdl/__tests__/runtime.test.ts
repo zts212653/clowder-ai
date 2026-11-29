@@ -3949,7 +3949,9 @@ describe('unmodified runtime and project chat bindings', () => {
   it.each([
     false,
     true,
-  ])('handles a deferred plugin deep link after an independent index (user moved: %s)', async (moved) => {
+  ])('handles a deferred plugin deep link after the inventory and its independent index (user moved: %s)', async (moved) => {
+    const inventory = Promise.withResolvers<void>();
+    const indexRequested = vi.fn();
     const index = Promise.withResolvers<void>();
     const plugin = {
       pluginId: 'dev.pdl-late',
@@ -3963,13 +3965,17 @@ describe('unmodified runtime and project chat bindings', () => {
     const { dom, w, errors } = await boot(
       undefined,
       undefined,
-      undefined,
+      async () => '',
       {},
       (port) => {
         const original = port.get;
         port.get = async (path, params) => {
-          if (path === '/api/plugin-manager/plugins') return { plugins: [plugin] };
+          if (path === '/api/plugin-manager/plugins') {
+            await inventory.promise;
+            return { plugins: [plugin] };
+          }
           if (path === '/api/plugin-manager/pdl/dev.pdl-late/index') {
+            indexRequested();
             await index.promise;
             return {
               fragment: {
@@ -3995,7 +4001,11 @@ describe('unmodified runtime and project chat bindings', () => {
     );
     try {
       expect(w.document.querySelector('iframe[src="https://plugin.test/late"]')).toBeNull();
+      expect(w.document.querySelector('[data-view="page.chat"]')).not.toBeNull();
       if (moved) w.eval("go('ext')");
+      inventory.resolve();
+      await vi.waitFor(() => expect(indexRequested).toHaveBeenCalledOnce(), { timeout: 10_000 });
+      expect(w.document.querySelector('iframe[src="https://plugin.test/late"]')).toBeNull();
       index.resolve();
       await vi.waitFor(() => expect(w.eval("PDL_PLUGINS.includes('dev.pdl-late')")).toBe(true));
       await w.__settled();
@@ -4008,6 +4018,7 @@ describe('unmodified runtime and project chat bindings', () => {
       }
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      inventory.resolve();
       index.resolve();
       dom.window.close();
     }
