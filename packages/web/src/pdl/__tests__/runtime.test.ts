@@ -422,7 +422,11 @@ async function boot(
                                         },
                                         errorHints: [],
                                       }
-                                    : undefined,
+                                    : path === '/api/accounts'
+                                      ? { providers: [] }
+                                      : path.startsWith('/api/accounts/')
+                                        ? { selection: { members: [] } }
+                                        : undefined,
     ),
     post: vi.fn(async () => undefined),
     file: (s: string) => (s ? new URL(s, 'https://api.test').href : ''),
@@ -3126,8 +3130,6 @@ describe('unmodified runtime and project chat bindings', () => {
         const original = port.get;
         port.get = async (path) => {
           if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
-          if (path === '/api/accounts') return { providers: [] };
-          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
           if (path === '/api/plugin-manager/plugins') return { plugins: [structuredClone(plugin)] };
           if (path === '/api/plugin-manager/plugins/official.companion') return { plugin: structuredClone(plugin) };
           return original(path);
@@ -3176,6 +3178,41 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(field('dutyCatProfileId').value).toBe('codex');
       expect(writes[1]).toEqual([{ key: 'dutyCatProfileId', value: 'codex' }]);
       expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('withdraws the classic settings tab when Companion is absent', async () => {
+    const reads: string[] = [];
+    const installed = {
+      pluginId: 'inactive-plugin',
+      displayName: 'Other plugin',
+      intent: 'enabled',
+      artifact: 'installed',
+      source: { kind: 'local-archive' },
+      actions: {},
+      contributions: [],
+      configFields: [],
+    };
+    const { w, dom } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path) => {
+        reads.push(path);
+        if (path === '/api/plugin-manager/plugins') return { plugins: [installed] };
+        if (path === '/api/plugin-manager/plugins/inactive-plugin') return { plugin: installed };
+        if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+        return get(path);
+      };
+    });
+    try {
+      w.eval("go('extItem','inactive-plugin')");
+      await w.__settled();
+      w.eval("pdlOpenSpec({ref:'v2.concierge'},null)");
+      await w.__settled();
+      expect(w.document.getElementById('settings-tab-members')).toBeTruthy();
+      expect(Boolean(w.document.getElementById('settings-tab-v2.concierge'))).toBe(false);
+      expect(w.document.querySelector('.v2-concierge')).toBeNull();
+      expect(reads).not.toContain('/api/plugin-manager/plugins/official.companion');
     } finally {
       dom.window.close();
     }
