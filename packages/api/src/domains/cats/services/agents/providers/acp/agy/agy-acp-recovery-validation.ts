@@ -18,9 +18,9 @@ function readVarint(bytes: Uint8Array, offset: number): [value: number, nextOffs
   throw invalidMetadata();
 }
 
-function readMetadataFields(bytes: Uint8Array, wanted: readonly number[]): Map<number, Uint8Array> {
+function readMetadataFields(bytes: Uint8Array, wanted: readonly number[], repeated: readonly number[] = []) {
   let offset = 0;
-  const fields = new Map<number, Uint8Array>();
+  const fields = new Map<number, Uint8Array[]>();
   while (offset < bytes.length) {
     const [tag, start] = readVarint(bytes, offset);
     offset = start;
@@ -45,22 +45,26 @@ function readMetadataFields(bytes: Uint8Array, wanted: readonly number[]): Map<n
     }
     if (field === 0 || tag > 0xffffffff || size > bytes.length - offset) throw invalidMetadata();
     if (wanted.includes(field)) {
-      if (wire !== 2 || fields.has(field)) throw invalidMetadata();
-      fields.set(field, bytes.subarray(offset, offset + size));
+      const values = fields.get(field) ?? [];
+      if (wire !== 2 || (values.length > 0 && !repeated.includes(field))) throw invalidMetadata();
+      values.push(bytes.subarray(offset, offset + size));
+      fields.set(field, values);
     }
     offset += size;
   }
   return fields;
 }
 
-function agreesWithWorkspace(uriBytes: Uint8Array, workspaceRoot: string): boolean {
-  const uri = new URL(decoder.decode(uriBytes));
-  return (
-    uri.protocol === 'file:' &&
-    !uri.search &&
-    !uri.hash &&
-    relative(workspaceRoot, realpathSync(fileURLToPath(uri))) === ''
-  );
+function readWorkspacePath(uriBytes: Uint8Array, localOnly = false): string | undefined {
+  try {
+    const uri = new URL(decoder.decode(uriBytes));
+    if (uri.protocol === 'file:' && !uri.search && !uri.hash && (!localOnly || !uri.hostname)) {
+      const path = fileURLToPath(uri);
+      if (!localOnly || ![...path].some((character) => character.charCodeAt(0) < 32)) return path;
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 type RecoveryBinding = {
@@ -108,15 +112,29 @@ export function validateAgyAcpRecoverySnapshot(input: RecoveryBinding & { databa
   const bytes = metadata[0]?.data;
   if (metadata.length !== 1 || !(bytes instanceof Uint8Array)) throw invalidMetadata();
 
-  // AGY 1.5.19 records the project in field 1.1, the cascade ID in 6, and the cwd in 7.
-  const fields = readMetadataFields(bytes, [1, 6, 7]);
-  const [project, id, cwd] = [fields.get(1), fields.get(6), fields.get(7)];
-  if (!project || !id || !cwd) throw invalidMetadata();
+  // Legacy AGY trajectories can repeat the project messages (1) and workspace URIs (7) in matching order.
+  const fields = readMetadataFields(bytes, [1, 6, 7], [1, 7]);
+  const [projects, id, workspaces] = [fields.get(1), fields.get(6)?.[0], fields.get(7)];
+  if (!projects || !id || !workspaces || projects.length !== workspaces.length) throw invalidMetadata();
   if (decoder.decode(id) !== sessionId) {
     throw new Error('AGY ACP recovery database identity does not match the saved session');
   }
-  const workspace = readMetadataFields(project, [1]).get(1);
-  if (!workspace || !agreesWithWorkspace(workspace, workspaceRoot) || !agreesWithWorkspace(cwd, workspaceRoot)) {
+  const primaryProject = readMetadataFields(projects[0], [1]).get(1)?.[0];
+  const multiWorkspace = projects.length > 1;
+  const projectPath = primaryProject && readWorkspacePath(primaryProject, multiWorkspace);
+  const cwdPath = readWorkspacePath(workspaces[0], multiWorkspace);
+  if (
+    !projectPath ||
+    !cwdPath ||
+    relative(workspaceRoot, realpathSync(projectPath)) !== '' ||
+    relative(workspaceRoot, realpathSync(cwdPath)) !== ''
+  ) {
     throw new Error('AGY ACP recovery database workspace does not match the saved session');
+  }
+  // Only the first pair can prove the Host binding. Check the other pairs without following their paths.
+  for (let index = 1; index < projects.length; index++) {
+    const project = readMetadataFields(projects[index], [1]).get(1)?.[0];
+    const path = project && readWorkspacePath(project, true);
+    if (!path || path !== readWorkspacePath(workspaces[index], true)) throw invalidMetadata();
   }
 }

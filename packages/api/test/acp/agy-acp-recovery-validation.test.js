@@ -111,6 +111,67 @@ test('AGY ACP permits recovery when the saved Host and database identities agree
   assert.doesNotThrow(() => validateAgyAcpRecoverySnapshot(input));
 });
 
+test('AGY ACP accepts the legacy ordered workspace pairs with the saved workspace first', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  const primary = pathToFileURL(input.workspaceRoot).href;
+  const secondary =
+    process.platform === 'win32' ? 'file:///Z:/synthetic%20historic%20workspace' : pathToFileURL(otherWorkspace).href;
+  setMetadata(multiWorkspaceMetadata([primary, secondary]));
+  assert.doesNotThrow(() => validateAgyAcpRecoverySnapshot(input));
+});
+
+test('AGY ACP rejects a saved workspace that occurs only as a secondary entry', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  setMetadata(multiWorkspaceMetadata([pathToFileURL(otherWorkspace).href, pathToFileURL(input.workspaceRoot).href]));
+  assert.throws(() => validateAgyAcpRecoverySnapshot(input), /database workspace/);
+});
+
+test('AGY ACP rejects invalid legacy primary paths before resolving them', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  const primary = pathToFileURL(input.workspaceRoot).href;
+  const secondary = pathToFileURL(otherWorkspace).href;
+  const resolve = fs.realpathSync;
+  t.mock.method(fs, 'realpathSync', (path) => {
+    assert.ok([input.workspaceRoot, input.profileHome].includes(path), 'must not resolve an untrusted metadata path');
+    return resolve(path);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  for (const invalid of ['file://remote/share', `${primary}%00`]) {
+    setMetadata(multiWorkspaceMetadata([invalid, secondary]));
+    assert.throws(() => validateAgyAcpRecoverySnapshot(input), /database workspace/);
+    setMetadata(multiWorkspaceMetadata([primary, secondary], [invalid, secondary]));
+    assert.throws(() => validateAgyAcpRecoverySnapshot(input), /database workspace/);
+  }
+});
+
+test('AGY ACP rejects unmatched or malformed auxiliary workspace entries', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  const primary = pathToFileURL(input.workspaceRoot).href;
+  const secondary = pathToFileURL(otherWorkspace).href;
+  const projects = [primary, secondary];
+  for (const data of [
+    multiWorkspaceMetadata(projects, [primary]),
+    multiWorkspaceMetadata(projects, [primary, primary]),
+    multiWorkspaceMetadata([primary, `${secondary}#fragment`]),
+    multiWorkspaceMetadata([primary, `${secondary}%00`]),
+    multiWorkspaceMetadata([primary, 'file://remote/share']),
+    multiWorkspaceMetadata([primary, Buffer.from([0xff])]),
+    Buffer.concat([multiWorkspaceMetadata(projects), Buffer.from([0x08, 0])]),
+    Buffer.concat([
+      multiWorkspaceMetadata(projects),
+      field(1, Buffer.concat([field(1, primary), field(1, primary)])),
+      field(7, primary),
+    ]),
+  ]) {
+    setMetadata(data);
+    assert.throws(() => validateAgyAcpRecoverySnapshot(input), /trajectory metadata/);
+  }
+});
+
 test('AGY ACP rejects a renamed database and conflicting stored IDs', (t) => {
   const { db, input, metadata, setMetadata } = fixture(t);
   db.prepare('UPDATE trajectory_meta SET cascade_id = ?').run(otherId);
