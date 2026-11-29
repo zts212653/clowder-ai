@@ -165,10 +165,21 @@ function bindPluginSpaces() {
   }
   S.plugins = {};
   function receivePlugins(rows) {
-    S.plugins = {};
-    rows.forEach(function (plugin) {
-      S.plugins[plugin.pluginId] = { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' };
-    });
+    const previous = S.plugins;
+    const next = Object.fromEntries(
+      rows.map(function (plugin) {
+        return [plugin.pluginId, { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' }];
+      }),
+    );
+    if (
+      Object.keys(previous).length === Object.keys(next).length &&
+      Object.entries(next).every(function ([id, plugin]) {
+        return previous[id]?.installed === plugin.installed && previous[id]?.on === plugin.on;
+      })
+    )
+      return false;
+    S.plugins = next;
+    return true;
   }
   function retryDelay(error, attempt) {
     if (
@@ -292,7 +303,7 @@ function bindPluginSpaces() {
       return;
     }
     const rows = pluginRows();
-    receivePlugins(rows);
+    let changed = receivePlugins(rows) || load !== '';
     const installed = new Map(
       rows.filter((plugin) => plugin.artifact === 'installed').map((plugin) => [plugin.pluginId, plugin]),
     );
@@ -301,10 +312,12 @@ function bindPluginSpaces() {
       if (plugin && plugin.packageDigest === entry.digest) continue;
       clearTimeout(entry.retryTimer);
       indexes.delete(id);
+      changed = true;
       delete fragments[id];
     }
     for (const [id, plugin] of installed) {
       if (!indexes.has(id)) {
+        changed = true;
         indexes.set(id, {
           digest: plugin.packageDigest,
           state: 'queued',
@@ -315,10 +328,7 @@ function bindPluginSpaces() {
     loaded = true;
     load = '';
     readIndexes();
-    if (started) {
-      register();
-      void chatDataRender();
-    }
+    if (started && (register() || changed)) void chatDataRender();
   }
   onStart('data', function () {
     // Optional plugin contributions may arrive after the conversation shell.
