@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parentPort, workerData } from 'node:worker_threads';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
@@ -28,7 +28,9 @@ export function quarantinedNotices(repo) {
 
 /** Only this PR-bound checkout may move; Git inspection stays off the API event loop. */
 export async function quarantineMergedNotice({ repo, notice, readOwnerState, readPr = readPrTruth, now, cwdProbe }) {
-  const { path, head, owner, threadId, userId, sourceRef, key } = notice;
+  const { head, owner, threadId, userId, sourceRef, key } = notice;
+  // Git enumerates the long Windows name even when TEMP or the notice used an 8.3 parent.
+  const path = join(safeRealpath(dirname(notice.path)), basename(notice.path));
   const root = quarantineRoot(dirname(safeRealpath(repo)));
   const prior = [...readQuarantineRecords(root, { details: true }).values()].find((r) => {
     const n = r.notice;
@@ -96,7 +98,7 @@ export async function quarantineMergedNotice({ repo, notice, readOwnerState, rea
     truth.baseRef !== target ||
     !truth.commits.includes(head) ||
     isAncestor(repo, truth.mergedAt, official) !== true ||
-    key !== mergedNoticeKey(repo, path, head, owner, sourceRef, truth.mergedAt, entry.lifecycle.createdAt)
+    key !== mergedNoticeKey(repo, notice.path, head, owner, sourceRef, truth.mergedAt, entry.lifecycle.createdAt)
   )
     return { reason: 'merge-unverified' };
   const checked = inspect(true);
@@ -105,7 +107,7 @@ export async function quarantineMergedNotice({ repo, notice, readOwnerState, rea
     return { reason: 'origin-changed' };
   const final = classifyEntry({ ...checked, ownerState: await readOwnerState() }, undefined, now);
   if (final.verdict !== 'quarantine') return { reason: final.reason };
-  const to = moveToQuarantine({ repo, root, entry: { ...checked, notice } });
+  const to = moveToQuarantine({ repo, root, entry: { ...checked, notice: { ...notice, path } } });
   const record = readQuarantineRecords(root, { details: true }).get(to);
   if (!record) throw new Error('quarantine completion record unavailable');
   return { ...notice, kind: 'merged-quarantined', key: quarantineKey(key), archivePath: to, restore: record.restore };
