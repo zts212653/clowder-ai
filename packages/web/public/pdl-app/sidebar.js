@@ -162,10 +162,10 @@ function bindSidebar() {
   const groupPrefs = store.get('sidebar-groups', {});
   const owner = sidebarOwner;
   const groupKeys = ['recent', 'pinned', 'project', 'favorites', 'system'];
-  const savedGroup = store.get('sidebar-group', null);
+  const savedGroup = store.get('sidebar-group-mode', null);
   if (groupKeys.indexOf(savedGroup) >= 0) CS.group = savedGroup;
   SET_AFTER['cs.group'] = function (value) {
-    if (groupKeys.indexOf(value) >= 0) store.set('sidebar-group', value);
+    if (groupKeys.indexOf(value) >= 0) store.set('sidebar-group-mode', value);
   };
   function row(t) {
     const data = sidebarData();

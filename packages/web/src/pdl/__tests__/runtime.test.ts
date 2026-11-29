@@ -2823,13 +2823,13 @@ describe('unmodified runtime and project chat bindings', () => {
       ui.modal = null;
       w.eval("A.set({path:'cs.group',v:'pinned'})");
       w.eval("CS.lastGid='attention_owner';A.cafeOrgView()");
-      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group')!)).toBe('recent');
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(w.document.querySelector('[data-gid="attention_owner"]').hasAttribute('data-collapsed')).toBe(false);
       w.eval("A.set({path:'cs.group',v:'favorites'})");
       ui.tag = 'invisible';
       w.eval('A.locate()');
       expect(ui.group).toBe('recent');
-      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group')!)).toBe('recent');
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(ui.tag).toBeNull();
       expect(w.document.querySelector('[data-tid="pdl-test"]').classList.contains('emph-ring')).toBe(true);
       expect(errors).not.toHaveBeenCalled();
@@ -8829,14 +8829,14 @@ describe('console sidebar group preference', () => {
     let saved: unknown;
     try {
       first.w.eval('A.set({path:"cs.group",v:' + JSON.stringify(group) + '})');
-      saved = JSON.parse(first.w.localStorage.getItem('clowder-proto3:sidebar-group')!);
+      saved = JSON.parse(first.w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!);
       expect(saved).toBe(group);
       expect(first.w.eval('VM.cafeNavShell().group')).toBe(group);
     } finally {
       first.dom.window.close();
     }
     // Importing the active theme reloads the page: a new runtime must restore the stored preference.
-    const next = await boot(undefined, undefined, undefined, {}, undefined, { 'sidebar-group': saved });
+    const next = await boot(undefined, undefined, undefined, {}, undefined, { 'sidebar-group-mode': saved });
     try {
       expect(next.ui.group).toBe(group);
       expect(next.w.eval('VM.cafeNavShell().group')).toBe(group);
@@ -8846,10 +8846,16 @@ describe('console sidebar group preference', () => {
     }
   });
 
-  it('restores the shared preference when enabling another theme', async () => {
+  it.each(['project', 'pinned'])('restores %s with a matching label and list when enabling v2', async (group) => {
     const { dom, w, ui, errors } = await boot(
       undefined,
-      undefined,
+      (data) => {
+        data.threads = ['pdl-test', 'other-1', 'other-2'].map((id, index) => ({
+          ...data.threads[0],
+          id,
+          pinned: index === 0,
+        }));
+      },
       undefined,
       {},
       (port) => {
@@ -8861,12 +8867,18 @@ describe('console sidebar group preference', () => {
           return get(path, params);
         };
       },
-      { 'sidebar-group': 'project' },
+      { 'sidebar-group-mode': group },
     );
     try {
-      expect(ui.group).toBe('project');
-      expect(w.eval('VM.cafeNavShell().byProject')).toBe(true);
+      expect(ui.group).toBe(group);
+      expect(w.eval('VM.cafeNavShell().byProject')).toBe(group === 'project');
       expect(w.eval('PACK_LOADED')).toBe('v2');
+      const labelKey = group === 'pinned' ? 'threadRow.section.pinned' : 'v2a.groupProject';
+      const filter = w.document.querySelector('[data-testid="sidebar-tabs-row"] [data-menu]');
+      expect(filter.textContent).toContain(w.eval('tc(' + JSON.stringify(labelKey) + ')'));
+      expect(
+        Array.from(w.document.querySelectorAll('.v2-sidebar [data-tid]'), (el: Element) => el.getAttribute('data-tid')),
+      ).toEqual(group === 'pinned' ? ['pdl-test'] : ['pdl-test', 'other-1', 'other-2']);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -8888,7 +8900,7 @@ describe('console sidebar group preference', () => {
       undefined,
       {},
       undefined,
-      saved === undefined ? {} : { 'sidebar-group': saved },
+      saved === undefined ? {} : { 'sidebar-group-mode': saved },
     );
     try {
       expect(ui.group).toBe('project');
