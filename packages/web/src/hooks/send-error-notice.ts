@@ -40,10 +40,7 @@ export function settleSendErrorNotice(threadId: string, attemptId: string | null
 }
 
 /** Settle every admitted attempt named by a live projection's attempt keys. */
-export function settleAdmittedSendNotices(
-  threadId: string,
-  attemptIds: Iterable<string | null | undefined>,
-): number {
+export function settleAdmittedSendNotices(threadId: string, attemptIds: Iterable<string | null | undefined>): number {
   let settled = 0;
   for (const attemptId of attemptIds) if (settleSendErrorNotice(threadId, attemptId)) settled += 1;
   return settled;

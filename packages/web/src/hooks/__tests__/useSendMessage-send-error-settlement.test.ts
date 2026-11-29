@@ -97,18 +97,22 @@ describe('a send error notice belongs to the attempt that produced it', () => {
     apiFetch.mockRejectedValueOnce(timeout());
 
     await act(async () => {
-      expect(await send('hello', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
-        idempotencyKey: 'attempt-key',
-      })).toBe(false);
+      expect(
+        await send('hello', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+          idempotencyKey: 'attempt-key',
+        }),
+      ).toBe(false);
     });
     expect(errorRows()).toHaveLength(1);
     expect(errorRows()[0]!.content).toContain('网络请求超时');
 
     apiFetch.mockResolvedValueOnce(queued);
     await act(async () => {
-      expect(await send('hello', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
-        idempotencyKey: 'attempt-key',
-      })).toBe(true);
+      expect(
+        await send('hello', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+          idempotencyKey: 'attempt-key',
+        }),
+      ).toBe(true);
     });
 
     expect(errorRows()).toHaveLength(0);
@@ -145,9 +149,11 @@ describe('a send error notice belongs to the attempt that produced it', () => {
 
     apiFetch.mockResolvedValueOnce(queued);
     await act(async () => {
-      expect(await send('hello again', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
-        idempotencyKey: 'attempt-2',
-      })).toBe(true);
+      expect(
+        await send('hello again', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+          idempotencyKey: 'attempt-2',
+        }),
+      ).toBe(true);
     });
 
     expect(errorRows()).toHaveLength(1);
