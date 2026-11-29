@@ -44,11 +44,12 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 // ── Host readings ────────────────────────────────────────────────────────────────────────────────
 
 test('nettop: sockets are attributed to the process line above them; only internet or proxy peers are outbound', () => {
+  const homeApi = new URL('http://127.0.0.1:3004');
   const text = [
     ',bytes_in,bytes_out,',
     '2.1.331.94007,124285,6553905,',
     'tcp4 127.0.0.1:60042<->127.0.0.1:7897,6046,1459166,',
-    'tcp4 127.0.0.1:62701<->127.0.0.1:3004,184,510,',
+    `tcp4 127.0.0.1:62701<->${homeApi.host},184,510,`,
     'tcp4 127.0.0.1:53627<->*:*,,,',
     'Some, Odd Name.4242,1,2,',
     'tcp6 ::1.54836<->::1.7897,10,20,',
@@ -59,9 +60,9 @@ test('nettop: sockets are attributed to the process line above them; only intern
     { pid: 94007, key: '94007 tcp4 127.0.0.1:60042<->127.0.0.1:7897', outbound: true, txBytes: 1459166, rxBytes: 6046 },
     {
       pid: 94007,
-      key: '94007 tcp4 127.0.0.1:62701<->127.0.0.1:3004',
+      key: `94007 tcp4 127.0.0.1:62701<->${homeApi.host}`,
       outbound: false,
-      loopbackPort: 3002,
+      loopbackPort: Number(homeApi.port),
       txBytes: 510,
       rxBytes: 184,
     },
