@@ -134,6 +134,28 @@ test('AGY ACP rejects a saved workspace that occurs only as a secondary entry', 
   assert.throws(() => validateAgyAcpRecoverySnapshot(input), /database workspace/);
 });
 
+test('AGY ACP rejects invalid legacy primary paths before resolving them', (t) => {
+  const { input, otherWorkspace, setMetadata } = fixture(t);
+  const primary = pathToFileURL(input.workspaceRoot).href;
+  const secondary = pathToFileURL(otherWorkspace).href;
+  const resolve = fs.realpathSync;
+  t.mock.method(fs, 'realpathSync', (path) => {
+    assert.ok([input.workspaceRoot, input.profileHome].includes(path), 'must not resolve an untrusted metadata path');
+    return resolve(path);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  for (const invalid of ['file://remote/share', `${primary}%00`]) {
+    setMetadata(multiWorkspaceMetadata([invalid, secondary]));
+    assert.throws(() => validateAgyAcpRecoverySnapshot(input), /database workspace/);
+    setMetadata(multiWorkspaceMetadata([primary, secondary], [invalid, secondary]));
+    assert.throws(() => validateAgyAcpRecoverySnapshot(input), /database workspace/);
+  }
+});
+
 test('AGY ACP rejects unmatched or malformed auxiliary workspace entries', (t) => {
   const { input, otherWorkspace, setMetadata } = fixture(t);
   const primary = pathToFileURL(input.workspaceRoot).href;

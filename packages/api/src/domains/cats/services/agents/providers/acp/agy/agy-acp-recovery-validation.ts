@@ -120,8 +120,9 @@ export function validateAgyAcpRecoverySnapshot(input: RecoveryBinding & { databa
     throw new Error('AGY ACP recovery database identity does not match the saved session');
   }
   const primaryProject = readMetadataFields(projects[0], [1]).get(1)?.[0];
-  const projectPath = primaryProject && readWorkspacePath(primaryProject);
-  const cwdPath = readWorkspacePath(workspaces[0]);
+  const multiWorkspace = projects.length > 1;
+  const projectPath = primaryProject && readWorkspacePath(primaryProject, multiWorkspace);
+  const cwdPath = readWorkspacePath(workspaces[0], multiWorkspace);
   if (
     !projectPath ||
     !cwdPath ||
