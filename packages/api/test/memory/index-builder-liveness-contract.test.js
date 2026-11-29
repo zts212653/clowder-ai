@@ -9,6 +9,7 @@ import { IndexBuilder } from '../../dist/domains/memory/IndexBuilder.js';
 import { ProjectionCheckpointBackpressureError } from '../../dist/domains/memory/projection-checkpoints.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import { createIndexWriterDiagnostics } from '../helpers/index-writer-diagnostics.js';
 
 async function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'index-contract-'));
@@ -77,7 +78,8 @@ test(
       // Match runtime MessageStore.getByThread: latest N, oldest first.
       (_threadId, limit = 2000) => messages.slice(-limit),
     );
-    const ledger = new RunLedger(store.getDb());
+    const diagnostics = createIndexWriterDiagnostics(store.getDb(), { detailed: true });
+    const ledger = new RunLedger(diagnostics.database);
     const gaps = [];
     const writes = [];
     const passageCounts = new Set();
@@ -96,10 +98,12 @@ test(
       previous = now;
       return gapMs;
     };
+    const reader = new Database(join(root, 'evidence.sqlite'), { readonly: true });
     const timer = setInterval(() => {
       gaps.push(recordGap(performance.now()));
       const count = countPassages.get().n;
       if (count > 0 && count < messages.length) passageCounts.add(count);
+      diagnostics.beforeWrite(count, reader.inTransaction);
       const started = performance.now();
       ledger.record({
         task_id: 'index-fixture',
@@ -110,9 +114,10 @@ test(
         started_at: Date.now(),
         assigned_cat_id: null,
       });
-      writes.push(performance.now() - started);
+      const elapsedMs = performance.now() - started;
+      writes.push(elapsedMs);
+      diagnostics.afterWrite({ startedAt: started, elapsedMs });
     }, 5);
-    const reader = new Database(join(root, 'evidence.sqlite'), { readonly: true });
     let pinNextBatch = true;
     let checkpointRetries = 0;
     try {
@@ -126,6 +131,7 @@ test(
             force: true,
             onProgress: (phase) => {
               phases.push({ phase, atMs: performance.now() - startedAt });
+              diagnostics.phase(phase);
               if (phase === 'thread-passages' && pinNextBatch) {
                 pinNextBatch = false;
                 reader.exec('BEGIN');
@@ -146,6 +152,8 @@ test(
       // A final synchronous stretch can finish before the next timer fires.
       recordGap(performance.now());
       clearInterval(timer);
+      t.diagnostic(JSON.stringify({ writerDiagnostics: diagnostics.summary() }));
+      diagnostics.close();
       // Emit even on rebuild/assertion failure so CI retains phase evidence.
       t.diagnostic(
         JSON.stringify({
