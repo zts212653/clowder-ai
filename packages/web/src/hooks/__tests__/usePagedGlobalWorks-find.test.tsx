@@ -96,9 +96,7 @@ it('reports miss only after the catalogue was read to its end', async () => {
 
 it('discards the old scan when the term changes and restarts from the continuation', async () => {
   // The first term hits on the second page so its scan settles inside the mocked budget.
-  fetch
-    .mockResolvedValueOnce(page([artifact('a')], 'c2'))
-    .mockResolvedValueOnce(page([artifact('first-hit')], 'c3'));
+  fetch.mockResolvedValueOnce(page([artifact('a')], 'c2')).mockResolvedValueOnce(page([artifact('first-hit')], 'c3'));
   await act(async () => root.render(<Probe />));
   await act(async () => result.findWorks?.('first'));
   expect(result.find?.term).toBe('first');
@@ -197,13 +195,7 @@ it('an already-hit term does not shrink the ordinary loadMore batch allowance', 
   expect(fetch.mock.calls[3][0]).toContain('cursor=c4');
   expect(fetch.mock.calls[4][0]).toContain('cursor=c5');
   // Merged pages sort by threadId descending, so newer artifact ids land first.
-  expect(result.artifacts.map((item) => item.name)).toEqual([
-    'b',
-    'c',
-    'component-inventory.html',
-    'd',
-    'e',
-  ]);
+  expect(result.artifacts.map((item) => item.name)).toEqual(['b', 'c', 'component-inventory.html', 'd', 'e']);
 });
 it('a refresh on a settled hit clears the find so the same term scans the fresh snapshot', async () => {
   fetch
@@ -256,7 +248,12 @@ it('cancels the in-flight find without committing its late page and can restart 
   let release: (response: Response) => void = () => {};
   fetch
     .mockResolvedValueOnce(page([artifact('loaded')], 'c2'))
-    .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
     .mockResolvedValueOnce(page([artifact('component-inventory.html')]));
   await act(async () => root.render(<Probe />));
   await act(async () => result.findWorks?.('component-inventory.html'));
@@ -268,7 +265,7 @@ it('cancels the in-flight find without committing its late page and can restart 
   expect(result.find).toBeNull();
   expect(result.loadingMore).toBe(false);
   await act(async () => release(page([artifact('late')], 'c3')));
-  expect(result.artifacts.map(item => item.name)).toEqual(['loaded']);
+  expect(result.artifacts.map((item) => item.name)).toEqual(['loaded']);
 
   await act(async () => result.findWorks?.('component-inventory.html'));
   expect(fetch.mock.calls[2]?.[0]).toContain('cursor=c2');
@@ -277,7 +274,12 @@ it('cancels the in-flight find without committing its late page and can restart 
 
 it('clears a deferred find without interrupting the ordinary catalogue read', async () => {
   let release: (response: Response) => void = () => {};
-  fetch.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
   await act(async () => root.render(<Probe />));
   await act(async () => result.findWorks?.('component-inventory.html'));
   await act(async () => result.findWorks?.(''));
@@ -285,5 +287,5 @@ it('clears a deferred find without interrupting the ordinary catalogue read', as
   await act(async () => release(page([artifact('loaded')], 'c2')));
   expect(result.find).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(result.artifacts.map(item => item.name)).toEqual(['loaded']);
+  expect(result.artifacts.map((item) => item.name)).toEqual(['loaded']);
 });

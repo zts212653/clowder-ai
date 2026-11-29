@@ -426,8 +426,7 @@ function reviewsModels() {
                 : 'partial'
           : '',
       findBusy,
-      findPartial:
-        globalScope && !!(source.find && !source.find.hit && !source.find.done && !source.find.running),
+      findPartial: globalScope && !!(source.find && !source.find.hit && !source.find.done && !source.find.running),
       items,
       scope: globalScope ? 'global' : 'thread',
       q: S.wkQ || '',

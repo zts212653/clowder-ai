@@ -21,7 +21,9 @@ type FindControl = WorksFindState & {
 };
 const findOff = (): FindControl => ({ term: '', pages: 0, hit: false, done: false, running: false, deferred: false });
 const findProject = (find: FindControl | null): WorksFindState | null =>
-  find && find.term ? { term: find.term, pages: find.pages, hit: find.hit, done: find.done, running: find.running } : null;
+  find && find.term
+    ? { term: find.term, pages: find.pages, hit: find.hit, done: find.done, running: find.running }
+    : null;
 const pageHits = (artifacts: GlobalWorksPageResponse['artifacts'], term: string) =>
   artifacts.some((work) => (work.name || '').toLocaleLowerCase().includes(term));
 
@@ -148,7 +150,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
           setSnapshot(next);
           if (
             !token ||
-            forFind && find?.hit ||
+            (forFind && find?.hit) ||
             projectThreadWorks(next.artifacts, workLineage === 'resolved').length - before >= 24
           )
             break;
@@ -244,9 +246,9 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
         return;
       }
       const find = findRef.current;
-      if (find && find.term !== normalized) findRef.current = null;   /* term switch discards the old scan */
+      if (find && find.term !== normalized) findRef.current = null; /* term switch discards the old scan */
       const active = findRef.current;
-      if (active?.running || active?.hit || active?.done) return;   /* same term keeps its result */
+      if (active?.running || active?.hit || active?.done) return; /* same term keeps its result */
       if (active) {
         findContinue();
         return;
