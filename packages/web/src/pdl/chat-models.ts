@@ -1386,6 +1386,15 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
                 index,
                 text: q.content,
                 to: q.targetCats,
+                taskHandoff: q.taskHandoff,
+                taskHandoffWait: q.taskHandoffWait
+                  ? {
+                      ...q.taskHandoffWait,
+                      ownerName:
+                        members().find((m) => m.id === q.taskHandoffWait?.ownerCatId)?.name ??
+                        q.taskHandoffWait.ownerCatId,
+                    }
+                  : undefined,
                 delivery: (() => {
                   const source = data.messages.find((message) => message.id === q.messageId);
                   const lifecycle = source?.lifecycle?.kind === 'input' ? source.lifecycle : null;

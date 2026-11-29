@@ -2,13 +2,15 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import Fastify from 'fastify';
 import { InvocationTracker } from '../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
 import { QueueProcessor } from '../dist/domains/cats/services/agents/invocation/QueueProcessor.js';
+import { queueRoutes } from '../dist/routes/queue.js';
 import { taskNativeCallbackFixture } from './helpers/task-native-callback-fixture.js';
 
 const userId = 'native-user';
 
-async function setup(t) {
+async function setup(t, { live = false } = {}) {
   const f = await taskNativeCallbackFixture(t);
   const threadId = f.home.id;
   const old = {
@@ -41,7 +43,7 @@ async function setup(t) {
   f.turns.createRunning({ ...old, startedAt: 1, executionKind: 'ordinary', providerLifecycleTracked: true });
   await f.handoffs.start(original.id, old, old.parentInvocationId);
   assert.equal(f.turns.markProviderStarted(old.invocationId, 2), true);
-  f.turns.interruptRunningBefore(10, { endedAt: 10, terminalReason: 'process_restart' });
+  if (!live) f.turns.interruptRunningBefore(10, { endedAt: 10, terminalReason: 'process_restart' });
   async function enqueueTask(target) {
     const message = await handoff(target);
     const q = await f.queue.enqueueExistingMessageDurable(f.messages, message.id, {
@@ -94,6 +96,7 @@ async function setup(t) {
   }
   const starts = [];
   const errors = [];
+  const tracker = new InvocationTracker();
   const processor = new QueueProcessor({
     queue: f.queue,
     messageStore: f.messages,
@@ -101,7 +104,7 @@ async function setup(t) {
     taskStore: f.tasks,
     ordinaryTaskHandoffs: f.handoffs,
     invocationRecordStore: f.invocationRecords,
-    invocationTracker: new InvocationTracker(),
+    invocationTracker: tracker,
     router: {
       async resolveExplicitTargets(targets) {
         return [...targets];
@@ -163,7 +166,20 @@ async function setup(t) {
     assert.equal(current.executionRef.invocationId, old.invocationId);
     assert.equal(f.turns.get(old.invocationId).providerTeardownAt, undefined);
   };
-  return { ...f, threadId, old, head, starts, errors, processor, readHead, assertWaiting, enqueueInput, enqueueTask };
+  return {
+    ...f,
+    threadId,
+    old,
+    head,
+    starts,
+    errors,
+    processor,
+    tracker,
+    readHead,
+    assertWaiting,
+    enqueueInput,
+    enqueueTask,
+  };
 }
 
 async function until(test, description) {
@@ -214,3 +230,144 @@ for (const [name, blocked] of [
     assert.deepEqual(f.starts, []);
   });
 }
+
+test(
+  'bounded handoff wait stops automatic provider probes and consumes a later exact receipt once',
+  { timeout: 8000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const f = await setup(t);
+    let probed = 0;
+    f.handoffs.deps.providerIsStopped = async () => {
+      probed++;
+      return false;
+    };
+    await f.processor.requestDrain(f.threadId);
+    assert.equal(probed, 1);
+    t.mock.timers.setTime(f.head.enqueuedAt + 120_001);
+    await f.processor.requestDrain(f.threadId);
+    await f.processor.requestDrain(f.threadId);
+    assert.equal(probed, 1, 'automatic provider probing must end at the original deadline');
+    f.assertWaiting();
+    assert.deepEqual(f.starts, []);
+
+    f.turns.recordProviderTeardown(f.old.invocationId, 20);
+    await f.processor.requestDrain(f.threadId);
+    await until(() => f.starts.length === 1, 'the exact late receipt did not wake the original handoff');
+    await f.processor.requestDrain(f.threadId);
+    assert.deepEqual(f.starts, [{ sourceId: f.head.payload.messageId, catId: 'opus' }]);
+    assert.equal(f.tasks.get(f.task.id).ownerRevision, 1);
+  },
+);
+
+async function queueApi(t, f) {
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(queueRoutes, {
+    threadStore: f.threads,
+    invocationQueue: f.queue,
+    queueProcessor: f.processor,
+    invocationTracker: f.tracker,
+    socketManager: { emitToUser() {}, broadcastAgentMessage() {} },
+    messageStore: f.messages,
+    ordinaryTaskHandoffs: f.handoffs,
+  });
+  return app;
+}
+
+test(
+  'an expired hold reports the current owner and its exact withdrawal preserves the live Task and source',
+  { timeout: 8000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const f = await setup(t);
+    const app = await queueApi(t, f);
+    const url = '/api/threads/' + f.threadId + '/queue';
+    const headers = { 'x-cat-cafe-user': userId };
+    const oldTask = f.tasks.get(f.task.id);
+    const oldTurn = f.turns.get(f.old.invocationId);
+    const source = f.messages.getById(f.head.payload.messageId);
+    const before = await app.inject({ url, headers });
+    assert.equal(before.statusCode, 200, before.body);
+    assert.equal(before.json().queue[0].taskHandoffWait?.phase, 'waiting');
+    t.mock.timers.setTime(f.head.enqueuedAt + 120_001);
+    const after = await app.inject({ url, headers });
+    assert.equal(after.statusCode, 200, after.body);
+    assert.deepEqual(after.json().queue[0].taskHandoffWait, {
+      phase: 'blocked',
+      reason: 'exit_unconfirmed',
+      ownerCatId: 'codex',
+      deadlineAt: f.head.enqueuedAt + 120_000,
+    });
+    const remove = (target, owner = userId) =>
+      app.inject({
+        method: 'DELETE',
+        url:
+          url +
+          '/' +
+          encodeURIComponent(f.head.id) +
+          '?expectedSourceMessageId=' +
+          encodeURIComponent(source.id) +
+          '&expectedTargetCatId=' +
+          target,
+        headers: { 'x-cat-cafe-user': owner },
+      });
+    assert.equal((await remove('codex')).statusCode, 409);
+    assert.equal((await remove('opus', 'another-user')).statusCode, 403);
+    assert.equal((await remove('opus')).statusCode, 200);
+    assert.equal((await remove('opus')).statusCode, 404);
+    assert.equal(f.readHead(), null);
+    assert.equal(f.messages.getById(source.id).content, source.content);
+    assert.deepEqual(f.tasks.get(f.task.id), oldTask);
+    assert.deepEqual(f.turns.get(f.old.invocationId), oldTurn);
+    await f.processor.requestDrain(f.threadId);
+    assert.deepEqual(f.starts, []);
+  },
+);
+
+test(
+  'repeated recovery checks do not start a still-live Task, then one exact proof admits the same source',
+  { timeout: 8000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const f = await setup(t, { live: true });
+    const app = await queueApi(t, f);
+    t.mock.timers.setTime(f.head.enqueuedAt + 120_001);
+    await f.queue.hydrateFromLedger(f.messages);
+    const headers = { 'x-cat-cafe-user': userId };
+    const base = '/api/threads/' + f.threadId + '/queue';
+    const raw = (await app.inject({ url: base, headers })).json().queue[0];
+    assert.equal(raw.taskHandoffWait.reason, 'execution_active');
+    assert.equal(raw.taskHandoffWait.phase, 'blocked');
+    assert.equal(raw.taskHandoffWait.deadlineAt, f.head.enqueuedAt + 120_000);
+    let hasExitProof = false;
+    f.handoffs.deps.providerIsStopped = async (ref, user) => {
+      assert.equal(ref.invocationId, f.old.invocationId);
+      assert.equal(ref.parentInvocationId, f.old.parentInvocationId);
+      assert.equal(user, userId);
+      return hasExitProof;
+    };
+    const check = (targetCatId = 'opus') =>
+      app.inject({
+        method: 'POST',
+        url: base + '/' + encodeURIComponent(f.head.id) + '/continue',
+        headers,
+        payload: { targetCatId },
+      });
+    assert.equal((await check('codex')).json().code, 'ENTRY_SCOPE_CHANGED');
+    assert.equal((await check()).json().code, 'TASK_HANDOFF_EXIT_UNCONFIRMED');
+    assert.equal((await check()).json().code, 'TASK_HANDOFF_EXIT_UNCONFIRMED');
+    assert.equal(f.turns.get(f.old.invocationId).status, 'running');
+    assert.equal(f.turns.get(f.old.invocationId).providerTeardownAt, undefined);
+    assert.equal(f.tasks.get(f.task.id).ownerRevision, 0);
+    assert.deepEqual(f.starts, []);
+
+    hasExitProof = true;
+    assert.equal((await check()).statusCode, 200);
+    await until(() => f.starts.length === 1, 'verified recheck did not drain the original source');
+    await check();
+    await f.processor.requestDrain(f.threadId);
+    assert.deepEqual(f.starts, [{ sourceId: f.head.payload.messageId, catId: 'opus' }]);
+    assert.equal(f.tasks.get(f.task.id).ownerRevision, 1);
+  },
+);

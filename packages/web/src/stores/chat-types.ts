@@ -765,6 +765,13 @@ export interface QueueEntry {
   };
   /** Server-owned executable recovery projection; absent only on legacy cached snapshots. */
   recoveryActions?: QueueRecoveryAction[];
+  taskHandoff?: boolean;
+  taskHandoffWait?: {
+    phase: 'waiting' | 'blocked';
+    reason: 'execution_active' | 'exit_unconfirmed';
+    ownerCatId: string;
+    deadlineAt: number;
+  };
   /** Server-authored explicit lifecycle actions; never inferred from client liveness. */
   lifecycleActions?: {
     append?: LifecycleAppendAction;

@@ -5,7 +5,7 @@ import { ordinaryTaskExpectation, type TaskMutationActor } from '../cats/service
 import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
 import { isOrdinaryImplementTask } from '../cats/services/stores/ports/TaskStoreContract.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
-import type { ITurnExecutionStore } from '../cats/services/stores/ports/TurnExecutionStore.js';
+import type { ITurnExecutionStore, TurnExecutionRecord } from '../cats/services/stores/ports/TurnExecutionStore.js';
 import { MessageKeys } from '../cats/services/stores/redis-keys/message-keys.js';
 import { ProposalKeys } from '../cats/services/stores/redis-keys/proposals/proposal-keys.js';
 import { ThreadKeys } from '../cats/services/stores/redis-keys/thread-keys.js';
@@ -36,6 +36,18 @@ export interface OrdinaryTaskHandoffDeps {
   stopExecution?: (ref: NonNullable<TaskItem['executionRef']>, userId: string) => Promise<void>;
   tracker?: Pick<InvocationTracker, 'cancelExact'>;
   onExecutionReleased?: (threadId: string) => void | Promise<void>;
+}
+
+export const TASK_HANDOFF_AUTO_WAIT_MS = 120_000;
+
+function hasReleaseEvidence(turn: TurnExecutionRecord): boolean {
+  return (
+    turn.status !== 'running' &&
+    (turn.providerTeardownAt !== undefined ||
+      (turn.providerLifecycleTracked === true &&
+        turn.providerStartedAt === undefined &&
+        turn.terminalReason === 'process_restart'))
+  );
 }
 
 /** Orchestrates existing Task/Message/execution owners. It owns no state or recovery loop. */
@@ -93,16 +105,16 @@ export class OrdinaryTaskHandoffService {
       : {};
   }
 
-  async apply(sourceMessageId: string): Promise<OrdinaryTaskHandoffResult> {
+  async apply(sourceMessageId: string, enqueuedAt?: number): Promise<OrdinaryTaskHandoffResult> {
     try {
-      return await this.applyCurrent(sourceMessageId);
+      return await this.applyCurrent(sourceMessageId, enqueuedAt);
     } catch (error) {
       if (error instanceof OrdinaryTaskHandoffError) return { kind: 'refused', reason: error.code };
       throw error;
     }
   }
 
-  private async applyCurrent(sourceMessageId: string): Promise<OrdinaryTaskHandoffResult> {
+  private async applyCurrent(sourceMessageId: string, enqueuedAt?: number): Promise<OrdinaryTaskHandoffResult> {
     const source = await this.deps.messages.getById(sourceMessageId);
     if (source?.extra?.taskHandoffInvalid) throw new OrdinaryTaskHandoffError('task_handoff_source_invalid');
     const request = source?.extra?.taskHandoff;
@@ -132,8 +144,9 @@ export class OrdinaryTaskHandoffService {
     await this.assertCurrentSource(sourceMessageId, request);
     task = await this.adoptLegacyExecution(task);
     if (task.executionRef) {
-      if (!(await this.releaseStoppedExecution(task))) {
-        if (request.stopPrevious)
+      const mayProbe = enqueuedAt === undefined || Date.now() < enqueuedAt + TASK_HANDOFF_AUTO_WAIT_MS;
+      if (!(await this.releaseStoppedExecution(task, mayProbe))) {
+        if (mayProbe && request.stopPrevious)
           this.deps.tracker?.cancelExact(
             task.executionRef.threadId,
             task.executionRef.catId,
@@ -141,9 +154,9 @@ export class OrdinaryTaskHandoffService {
             request.issuer.userId,
             'task_handoff',
           );
-        if (request.stopPrevious) await this.deps.stopExecution?.(task.executionRef, request.issuer.userId);
-        if (request.stopPrevious && (await this.releaseStoppedExecution(task)))
-          return this.applyCurrent(sourceMessageId);
+        if (mayProbe && request.stopPrevious) await this.deps.stopExecution?.(task.executionRef, request.issuer.userId);
+        if (mayProbe && request.stopPrevious && (await this.releaseStoppedExecution(task)))
+          return this.applyCurrent(sourceMessageId, enqueuedAt);
         return { kind: 'waiting', task, executionRef: task.executionRef };
       }
       const released = await this.deps.tasks.get(task.id);
@@ -224,19 +237,67 @@ export class OrdinaryTaskHandoffService {
     return result.task;
   }
 
-  async releaseStoppedExecution(task: TaskItem): Promise<boolean> {
+  private async taskForQueuedHandoff(source: StoredMessage) {
+    const request = source.extra?.taskHandoff;
+    if (!request || source.deliveryStatus === 'canceled') return;
+    const task = await this.deps.tasks.get(request.taskId);
+    if (
+      !task ||
+      !isOrdinaryImplementTask(task) ||
+      task.status === 'done' ||
+      task.userId !== source.userId ||
+      task.ownerCatId !== request.expected.ownerCatId ||
+      (task.ownerRevision ?? 0) !== request.expected.ownerRevision ||
+      task.threadId !== request.expected.threadId ||
+      (task.lastAppliedHandoffMessageRef ?? null) !== request.expected.lastAppliedHandoffMessageRef
+    )
+      return;
+    return { request, task };
+  }
+
+  async describeQueuedWait(source: StoredMessage, enqueuedAt: number) {
+    const handoff = await this.taskForQueuedHandoff(source);
+    if (!handoff?.task.executionRef || !handoff.task.ownerCatId) return;
+    const turn = await this.readExactTurn(handoff.task);
+    if (turn && hasReleaseEvidence(turn)) return;
+    const deadlineAt = enqueuedAt + TASK_HANDOFF_AUTO_WAIT_MS;
+    return {
+      phase: Date.now() < deadlineAt ? ('waiting' as const) : ('blocked' as const),
+      reason: turn?.status === 'running' ? ('execution_active' as const) : ('exit_unconfirmed' as const),
+      ownerCatId: handoff.task.ownerCatId,
+      deadlineAt,
+    };
+  }
+
+  /** Explicit check of the old binding. Only the ordinary Queue claim can start the successor. */
+  async recheckQueuedHandoff(source: StoredMessage): Promise<boolean> {
+    const handoff = await this.taskForQueuedHandoff(source);
+    if (!handoff) return false;
+    await this.assertCurrentSource(source.id, handoff.request);
+    return this.releaseStoppedExecution(handoff.task);
+  }
+
+  private async readExactTurn(task: TaskItem): Promise<TurnExecutionRecord | undefined> {
+    const ref = task.executionRef;
+    if (!ref) return;
+    const turn = await this.deps.turns.get(ref.invocationId);
+    if (
+      turn?.invocationId === ref.invocationId &&
+      turn.userId === task.userId &&
+      turn.threadId === ref.threadId &&
+      turn.catId === ref.catId &&
+      turn.parentInvocationId === ref.parentInvocationId
+    )
+      return turn;
+  }
+
+  async releaseStoppedExecution(task: TaskItem, probeProvider = true): Promise<boolean> {
     const ref = task.executionRef;
     if (!ref) return true;
-    let turn = await this.deps.turns.get(ref.invocationId);
+    let turn = await this.readExactTurn(task);
+    if (!turn) return false;
     if (
-      !turn ||
-      turn.userId !== task.userId ||
-      turn.threadId !== ref.threadId ||
-      turn.catId !== ref.catId ||
-      turn.parentInvocationId !== ref.parentInvocationId
-    )
-      return false;
-    if (
+      probeProvider &&
       (turn.status === 'running' || turn.providerTeardownAt === undefined) &&
       task.userId &&
       (await this.deps.providerIsStopped?.(ref, task.userId))
@@ -249,23 +310,9 @@ export class OrdinaryTaskHandoffService {
           terminalReason: 'provider_stopped',
           providerTeardownAt: Date.now(),
         });
-      turn = await this.deps.turns.get(ref.invocationId);
+      turn = await this.readExactTurn(task);
     }
-    if (
-      !turn ||
-      turn.userId !== task.userId ||
-      turn.threadId !== ref.threadId ||
-      turn.catId !== ref.catId ||
-      turn.parentInvocationId !== ref.parentInvocationId ||
-      turn.status === 'running' ||
-      !(
-        turn.providerTeardownAt !== undefined ||
-        (turn.providerLifecycleTracked &&
-          turn.providerStartedAt === undefined &&
-          turn.terminalReason === 'process_restart')
-      )
-    )
-      return false;
+    if (!turn || !hasReleaseEvidence(turn)) return false;
     const result = await this.deps.tasks.mutateOrdinaryTask({
       kind: 'release_execution',
       taskId: task.id,
