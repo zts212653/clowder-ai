@@ -597,6 +597,7 @@ test('confirmed memory rollback reuses a verified retained release without repla
   const old = await release('0.1.0-candidate.22');
   const newer = await release('0.1.0-candidate.23');
   const first = await old.installer.install('official.memory', old.fence);
+  assert.equal(await admission.retainedRelease('official.memory'), undefined);
   const original = await h.store.snapshot();
   await newer.installer.install('official.memory', newer.fence, (candidate) =>
     admission.admitVerifiedCatalogCandidate(original, candidate),
@@ -616,6 +617,8 @@ test('confirmed memory rollback reuses a verified retained release without repla
     ),
     { code: 'UPDATE_NOT_NEWER' },
   );
+  assert.deepEqual(await admission.retainedRelease('official.memory'), old.fence);
+  assert.equal(await admission.retainedRelease('dev.other'), undefined);
   let offer;
   await assert.rejects(admission.rollbackRetainedMemory(old.fence), (error) => {
     assert.equal(error.code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
@@ -643,6 +646,7 @@ test('confirmed memory rollback reuses a verified retained release without repla
   await writeFile(archivePath, old.bytes);
 
   assert.deepEqual(await admission.rollbackRetainedMemory(old.fence, offer.confirmation), first);
+  assert.equal(await admission.retainedRelease('official.memory'), undefined);
   const after = await h.store.snapshot();
   assert.equal(after.instances.length, 1);
   assert.equal(after.instances[0].packageDigest, old.fence.packageDigest);

@@ -1184,6 +1184,7 @@ export function createPluginManagerRuntimeComposition(
     configuration,
     quarantine: new PluginPackageQuarantineManagerAdapter(quarantines),
     installer: {
+      retainedRelease: (pluginId) => localAdmission.retainedRelease(pluginId),
       install: async ({ request, candidate }) => {
         if ('expectedVersion' in request) {
           if (request.rollback) {

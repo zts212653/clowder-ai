@@ -7735,6 +7735,107 @@ it.each([
   }
 });
 
+it(
+  'reviews a retained catalog release before confirming and can cancel without changing the installed version',
+  { timeout: 30_000 },
+  async () => {
+    const version = '1.1.0';
+    const retained = { version: '1.0.0', packageDigest: 'sha512-' + 'A'.repeat(86) + '==' };
+    const plugin = {
+      pluginId: 'dev.owner.retained',
+      displayName: 'Retained fixture',
+      artifact: 'installed',
+      intent: 'enabled',
+      lifecycleRevision: 7,
+      pluginInstanceId: 'instance-7',
+      installedVersion: version,
+      availableVersion: version,
+      packageDigest: 'sha512-' + 'B'.repeat(85) + 'A==',
+      source: { kind: 'catalog', catalogId: 'dev.owner.retained', trust: 'official' },
+      contributions: [],
+      actions: { install: false, uninstall: true, blockingReasons: [] },
+      configFields: [],
+    };
+    const confirmation = {
+      pluginId: plugin.pluginId,
+      pluginInstanceId: plugin.pluginInstanceId,
+      currentPackageDigest: plugin.packageDigest,
+      candidatePackageDigest: retained.packageDigest,
+      expectedLifecycleRevision: plugin.lifecycleRevision,
+    };
+    const offer = {
+      confirmation,
+      currentVersion: version,
+      candidateVersion: retained.version,
+      displayName: plugin.displayName,
+    };
+    const calls: unknown[] = [];
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) =>
+        path === '/api/plugin-manager/plugins'
+          ? { plugins: [plugin] }
+          : path.endsWith('/dev.owner.retained')
+            ? { plugin: { ...plugin, retainedRollback: plugin.installedVersion === version ? retained : undefined } }
+            : original(path, params);
+      port.post = async (path, _params, body) => {
+        expect(path).toBe('/api/plugin-manager/plugins/install');
+        calls.push(body);
+        if ([1, 2, 4].includes(calls.length))
+          throw Object.assign(new Error('Review retained release'), {
+            status: 409,
+            code: 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED',
+            replacement: offer,
+          });
+        if (calls.length === 3) throw new Error('The installed release changed. Review a new offer.');
+        plugin.installedVersion = retained.version;
+        return { pluginId: plugin.pluginId, pluginInstanceId: plugin.pluginInstanceId };
+      };
+    });
+    try {
+      w.eval("go('extItem','dev.owner.retained')");
+      await w.__settled();
+      const button = () => w.document.querySelector('[data-act="pluginRetainedRollback"]');
+      expect(button()).not.toBeNull();
+      button().click();
+      await w.__settled();
+      expect(w.eval('S.dialog.kind')).toBe('pluginRetainedRollback');
+      expect(w.document.querySelector('[role="dialog"]').textContent).toContain(retained.version);
+      expect(w.document.querySelector('[role="dialog"]').textContent).toContain(version);
+      w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await w.__settled();
+      expect(calls).toHaveLength(1);
+      expect(plugin.installedVersion).toBe(version);
+      button().click();
+      await w.__settled();
+      await w.eval('dialogSubmit()');
+      await w.__settled();
+      expect(plugin.installedVersion).toBe(version);
+      expect(w.document.body.textContent).toContain('The installed release changed. Review a new offer.');
+      button().click();
+      await w.__settled();
+      await w.eval('dialogSubmit()');
+      await w.__settled();
+      const request = {
+        source: { kind: 'catalog', catalogId: plugin.pluginId },
+        expectedVersion: retained.version,
+        expectedDigest: retained.packageDigest,
+      };
+      expect(calls).toEqual([
+        { ...request, rollback: {} },
+        { ...request, rollback: {} },
+        { ...request, rollback: { confirmation } },
+        { ...request, rollback: {} },
+        { ...request, rollback: { confirmation } },
+      ]);
+      expect(plugin.installedVersion).toBe(retained.version);
+      expect(button()).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  },
+);
+
 it('waits for plugin update receipts and keeps offline installation inside the existing file dialog', async () => {
   const plugin = {
     pluginId: 'dev.owner.update',
