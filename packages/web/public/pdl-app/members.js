@@ -338,6 +338,7 @@ function bindMembers() {
       meta.dshMembers?.includes(state.id) &&
       f.clientId === 'acp' &&
       f.carrier === 'acp' &&
+      (f.acpAgentProvider || null) === (original.acpAgentProvider || null) &&
       f.acpCommand === original.acpCommand &&
       f.acpStartupArgs === original.acpStartupArgs &&
       f.acpTransport === original.acpTransport
@@ -432,26 +433,36 @@ function bindMembers() {
   function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {
     const state = id && draft();
     const saved = state && f === state.form && savedDshBinding(state);
+    const pluginBound = !!f.acpAgentProvider;
+    // The catalog source must be the member's own binding: a plugin-bound DSH member may only read the adapter it
+    // is bound to, a native member may read the discovered Desktop. Never borrow a same-command Desktop for a
+    // plugin member — the candidate would not be the source a save uses.
     const desktop =
       !f.accountRef &&
       f.configurationSource === 'native_tool' &&
       (runtime?.dshDesktop
         ? runtime
         : meta.runtimes.find(
-            (row) => row.dshDesktop && (dshTemplate(f) || (saved && row.form.acpCommand === f.acpCommand)),
+            (row) =>
+              row.dshDesktop &&
+              row.installed &&
+              (pluginBound
+                ? ((row.acp && row.acp.agentProvider) || (row.form && row.form.acpAgentProvider) || null) ===
+                  f.acpAgentProvider
+                : !row.acp?.agentProvider && (dshTemplate(f) || (saved && row.form.acpCommand === f.acpCommand))),
           ));
     if (desktop && !desktop.installed) return null;
-    if (!runtime && !f.acpAgentProvider && !desktop && !savedDshMember(f, id)) return null;
+    // The bound adapter is not discovered: keep the stored readable value and offer no foreign candidates.
+    if (pluginBound && !desktop) return null;
+    if (!runtime && !pluginBound && !desktop && !savedDshMember(f, id)) return null;
     // Manual or draft entries are not discovered tools: their models are entered by hand, nothing to read.
-    if (!f.acpAgentProvider && /^(manual|draft):/.test(runtime?.id)) return null;
+    if (!pluginBound && /^(manual|draft):/.test(runtime?.id)) return null;
     if (!catalogModels.has(f)) commitModel(f);
     const memberDsh = !desktop && savedDshMember(f, id);
     const request = desktop
       ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
       : Object.assign(
-          f.acpAgentProvider
-            ? { ref: f.acpAgentProvider }
-            : { runtimeId: memberDsh ? 'acp:' + id : runtime.id, catId: id || undefined },
+          { runtimeId: memberDsh ? 'acp:' + id : runtime.id, catId: id || undefined },
           {
             accountRef: f.accountRef || undefined,
             model: catalogModels.get(f) || undefined,

@@ -57,6 +57,43 @@ const PLUGIN_DSH_MEMBER = {
   acp: { command: DSH_COMMAND, startupArgs: DSH_ARGS, transport: 'stdio' },
 };
 
+const NATIVE_DSH_RUNTIME = {
+  id: 'dsh',
+  label: 'DSH',
+  clientId: 'acp',
+  dshDesktop: true,
+  installed: true,
+  models: [],
+  acp: { command: DSH_COMMAND, startupArgs: ['--profile', 'acp'], transport: 'stdio' },
+  form: {
+    clientId: 'acp',
+    carrier: 'acp',
+    acpCommand: DSH_COMMAND,
+    // The discovered tool row carries the template launch, never a member's --patch arguments.
+    acpStartupArgs: '--profile acp',
+    acpTransport: 'stdio',
+    defaultModel: '',
+    accountRef: '',
+  },
+};
+/** A discovered/undiscovered adapter runtime for the official DSH plugin member. */
+function adapterRuntime(discovered: boolean) {
+  return {
+    ...NATIVE_DSH_RUNTIME,
+    id: 'plugin:official.agent-dsh/dsh',
+    discoveredId: 'plugin:official.agent-dsh/dsh',
+    dshDesktop: discovered,
+    ...(discovered
+      ? {}
+      : { acp: { agentProvider: 'plugin:official.agent-dsh/dsh', command: 'plugin-agent', startupArgs: [] } }),
+    form: {
+      ...NATIVE_DSH_RUNTIME.form,
+      acpAgentProvider: 'plugin:official.agent-dsh/dsh',
+      ...(discovered ? {} : { acpCommand: 'plugin-agent', acpStartupArgs: '' }),
+    },
+  };
+}
+
 const CODE_MEMBER = {
   acp: undefined as { command: string; startupArgs: string[]; transport: string } | undefined,
   id: 'codex',
@@ -101,9 +138,19 @@ type BootOptions = {
   effort?: string;
   /** Which client the detail page opens for the Fast state cases. */
   client?: 'dsh' | 'codex-oauth' | 'codex-api-key' | 'claude';
+  /** Runtime choices the PDL reads; defaults to the discovered native DSH Desktop. */
+  runtimes?: unknown[];
 };
 
-function boot({ catalog, route = 'members', param = '', fast = '', effort = '', client = 'dsh' }: BootOptions) {
+function boot({
+  catalog,
+  route = 'members',
+  param = '',
+  fast = '',
+  effort = '',
+  client = 'dsh',
+  runtimes,
+}: BootOptions) {
   const requested: string[] = [];
   const heldKeys = new Set<string>();
   const projectionNeeded = new Set<string>();
@@ -158,27 +205,7 @@ function boot({ catalog, route = 'members', param = '', fast = '', effort = '', 
       ...opened(cat),
       form: memberForm(opened(cat)),
     })),
-    runtimes: [
-      {
-        id: 'dsh',
-        label: 'DSH',
-        clientId: 'acp',
-        dshDesktop: true,
-        installed: true,
-        models: [],
-        acp: { command: DSH_COMMAND, startupArgs: ['--profile', 'acp'], transport: 'stdio' },
-        form: {
-          clientId: 'acp',
-          carrier: 'acp',
-          acpCommand: DSH_COMMAND,
-          // The discovered tool row carries the template launch, never a member's --patch arguments.
-          acpStartupArgs: '--profile acp',
-          acpTransport: 'stdio',
-          defaultModel: '',
-          accountRef: '',
-        },
-      },
-    ],
+    runtimes: (runtimes as (typeof NATIVE_DSH_RUNTIME)[] | undefined) ?? [NATIVE_DSH_RUNTIME],
     dshMembers: [DSH_MEMBER.id, PLUGIN_DSH_ID],
     accounts: [
       { id: 'codex-oauth', displayName: 'Codex OAuth', authType: 'oauth', builtin: true },
@@ -559,7 +586,10 @@ it('member edits use the event choice for picks and honor ordinary input with a 
 });
 
 it('list row names a plugin-hosted DSH member route instead of the raw tuple', async () => {
-  const { context, settle } = boot({ catalog: LIVE_DSH_CATALOG });
+  const { context, settle } = boot({
+    catalog: LIVE_DSH_CATALOG,
+    runtimes: [NATIVE_DSH_RUNTIME, adapterRuntime(true)],
+  });
   await settle();
   await settle();
   const rows = runInContext('VM.members().rows', context) as { id: string; model: string; savedModel: string }[];
@@ -570,16 +600,23 @@ it('list row names a plugin-hosted DSH member route instead of the raw tuple', a
   expect(plugin?.savedModel).toBe(DSH_STORED);
 });
 
-it('detail page reads a plugin-hosted DSH member through the DSH catalog and truth', async () => {
+it('detail page reads a plugin-hosted DSH member through its bound adapter', async () => {
   const { context, settle, requested } = boot({
     catalog: LIVE_DSH_CATALOG,
     route: 'member',
     param: PLUGIN_DSH_ID,
+    runtimes: [NATIVE_DSH_RUNTIME, adapterRuntime(true)],
   });
   await settle();
   await settle();
-  // The member's own DSH launch (not the plugin bridge) is what the catalog is read for.
-  expect(requested.some((body) => JSON.parse(body).dshDesktop === true)).toBe(true);
+  // The catalog is read for the bound adapter ref, never the same-command native Desktop.
+  expect(
+    requested.some((body) => {
+      const request = JSON.parse(body);
+      return request.dshDesktop === true && request.runtimeId === 'plugin:official.agent-dsh/dsh';
+    }),
+  ).toBe(true);
+  expect(requested.some((body) => JSON.parse(body).runtimeId === 'dsh')).toBe(false);
   const detail = runInContext('VM.member()', context) as {
     form: {
       modelDisplay: string;
@@ -598,4 +635,24 @@ it('detail page reads a plugin-hosted DSH member through the DSH catalog and tru
   // DSH reports no Fast tier: 未报告, and no editable toggle.
   expect(detail.form.speedOn).toBe(false);
   expect(detail.form.speedUnreported).toBe(true);
+});
+
+it('plugin-hosted DSH member keeps its stored label when the bound adapter is not discovered', async () => {
+  const { context, settle, requested } = boot({
+    catalog: LIVE_DSH_CATALOG,
+    route: 'member',
+    param: PLUGIN_DSH_ID,
+    runtimes: [NATIVE_DSH_RUNTIME, adapterRuntime(false)],
+  });
+  await settle();
+  await settle();
+  // Never borrow the same-command native Desktop: no catalog is read for an undiscovered bound adapter.
+  expect(requested.some((body) => JSON.parse(body).dshDesktop === true)).toBe(false);
+  const detail = runInContext('VM.member()', context) as {
+    form: { modelDisplay: string; d: { model: string }; preferences: { catalog: unknown } };
+  };
+  // The stored route stays readable; no foreign candidates are offered.
+  expect(detail.form.modelDisplay).toBe('deepseek-flash · deepseek-official');
+  expect(detail.form.d.model).toBe(DSH_STORED);
+  expect(detail.form.preferences.catalog).toBeNull();
 });
