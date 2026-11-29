@@ -35,6 +35,7 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
+  pluginRead?: (url: string) => Promise<unknown> | undefined,
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -73,6 +74,8 @@ async function boot(
     voiceState = ui.voice;
   Object.assign(data.cats[0], { clientId: 'openai', carrier: 'app_server' });
   const get = vi.fn<(name: string, params?: Record<string, unknown>) => Promise<unknown>>(async (name) => {
+    const override = pluginRead?.(name);
+    if (override) return override;
     if (name === '/api/config/env-summary?surface=system') return systemSummaryFixture();
     if (name === '/api/config/env-summary') return environmentSummaryFixture();
     if (name === '/api/config/console-themes') return { themes: { active: 'sys:1', customs: [] } };
@@ -410,6 +413,146 @@ it('publishes plugin receipts into the held snapshot during startup before the f
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('updates visible plugin metadata through the held settings push without a full inventory redraw', async () => {
+  const plugin = {
+    pluginId: 'fixture.metadata',
+    displayName: 'Initial plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'disabled',
+    live: 'stopped',
+    config: 'ready',
+    auth: 'not-required',
+    installedVersion: '1.0.0',
+    availableVersion: '1.2.0',
+    actions: { install: true, setEnabled: true, uninstall: true, blockingReasons: [] },
+    configFields: [],
+    contributions: [],
+  };
+  const { dom, w, get } = await boot([plugin]);
+  const read = get.getMockImplementation()!;
+  let receipt = { ...plugin, operation: '', diagnostic: { message: '' } };
+  get.mockImplementation((name, params) => {
+    if (name === '/api/plugin-manager/plugins') return Promise.resolve({ plugins: [receipt] });
+    if (name === '/api/plugin-manager/plugins/' + plugin.pluginId) return Promise.resolve({ plugin });
+    return read(name, params);
+  });
+  try {
+    w.eval("go('extItem-fixture.metadata')");
+    await w.__settled();
+    const page = () => w.document.querySelector('[data-view="page.ext"]');
+    const update = () => page().querySelector('[data-act="capUpdate"]');
+    expect(page().textContent).toContain('Initial plugin');
+    expect(page().textContent).toContain('1.0.0');
+    expect(update().getAttribute('aria-busy')).not.toBe('true');
+    const render = vi.spyOn(w, 'render');
+    receipt = {
+      ...receipt,
+      displayName: 'Updated plugin',
+      installedVersion: '1.1.0',
+      operation: 'update',
+      diagnostic: { message: 'Retained diagnostic' },
+    };
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+    expect(page().textContent).toContain('Updated plugin');
+    expect(page().textContent).toContain('1.1.0');
+    expect(page().textContent).toContain('Retained diagnostic');
+    expect(update().getAttribute('aria-busy')).toBe('true');
+    expect(render.mock.calls.filter(([keep]) => !keep)).toHaveLength(0);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('skips unchanged inventory refreshes and projects changes to plugin state and registered entries', async () => {
+  const id = 'fixture.inventory';
+  const initial = {
+    pluginId: id,
+    displayName: 'Inventory',
+    intent: 'enabled',
+    artifact: 'installed',
+    packageDigest: 'v1',
+  };
+  const plugins = [initial];
+  let title = 'Initial entry';
+  const { dom, w, get } = await boot(plugins, undefined, (url) =>
+    url === '/api/plugin-manager/pdl/' + id + '/index'
+      ? Promise.resolve({
+          fragment: {
+            id,
+            inserts: [
+              {
+                id: 'inventory',
+                anchor: 'panel.tools',
+                at: 'inside',
+                node: { title, open: { node: 'fixture.frame' } },
+              },
+            ],
+            views: { 'fixture.frame': { type: 'frame', src: 'https://tool.test/inventory/' } },
+          },
+        })
+      : undefined,
+  );
+  const refresh = async () => {
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+  };
+  const entry = () => w.eval("pdlEntry('plugin:fixture.inventory/inventory')");
+  try {
+    expect(entry()?.title).toBe(title);
+    get.mockClear();
+    const schedule = vi.spyOn(w, 'chatDataRender');
+    await refresh();
+    await refresh();
+    await refresh();
+    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/plugins')).toHaveLength(3);
+    expect(schedule).not.toHaveBeenCalled();
+    title = 'Revised entry';
+    plugins[0] = { ...initial, packageDigest: 'v2' };
+    await refresh();
+    expect(entry()?.title).toBe(title);
+    plugins[0] = { ...plugins[0], intent: 'disabled' };
+    await refresh();
+    expect(w.eval("plugOn('fixture.inventory')")).toBe(false);
+    plugins[0] = { ...plugins[0], intent: 'enabled' };
+    await refresh();
+    expect(w.eval("plugOn('fixture.inventory')")).toBe(true);
+    plugins[0] = { ...plugins[0], artifact: 'absent' };
+    await refresh();
+    expect(entry()).toBeNull();
+    plugins[0] = initial;
+    await refresh();
+    expect(entry()?.title).toBe(title);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('recovers from the first inventory failure and retains a usable inventory across later read failures', async () => {
+  let failed = true;
+  const { dom, w } = await boot([], undefined, (url) =>
+    url === '/api/plugin-manager/plugins' && failed ? Promise.reject(new Error('inventory unavailable')) : undefined,
+  );
+  const refresh = async () => {
+    w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+    await w.__settled();
+  };
+  try {
+    w.eval("go('ext')");
+    await w.__settled();
+    expect(w.eval('VM.ext().load')).toBe('error');
+    failed = false;
+    await refresh();
+    expect(w.eval('VM.ext().load')).toBe('');
+    failed = true;
+    await refresh();
+    expect(w.eval('VM.ext().load')).toBe('');
+  } finally {
     dom.window.close();
   }
 });
