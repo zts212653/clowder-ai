@@ -413,6 +413,20 @@ function reviewsModels() {
       loadingMore: globalScope && !!source.loadingMore,
       stale: globalScope && !!source.stale,
       moreError: globalScope && !!source.error,
+      find: globalScope && source.find ? { term: source.find.term, pages: source.find.pages } : null,
+      findStatus:
+        globalScope && source.find
+          ? source.find.hit
+            ? ''
+            : source.find.done
+              ? 'miss'
+              : source.find.running
+                ? 'progress'
+                : 'partial'
+          : '',
+      findBusy: globalScope && !!(source.find && !source.find.hit && !source.find.done && source.find.running),
+      findPartial:
+        globalScope && !!(source.find && !source.find.hit && !source.find.done && !source.find.running),
       items,
       scope: globalScope ? 'global' : 'thread',
       q: S.wkQ || '',

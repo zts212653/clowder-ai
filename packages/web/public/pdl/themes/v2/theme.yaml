@@ -25567,6 +25567,8 @@ pdl:
               label: t:v2g.works.search
               value: $.q
               input: wkQ
+              on:
+                enter: worksFind
             filter:
               label: t:v2g.works.type
               from: $.chips
@@ -25616,6 +25618,42 @@ pdl:
                 props:
                   text: t:v2g.works.incomplete
                 when: $.stale
+              - type: component
+                use: v2StatusText
+                props:
+                  text:
+                    t: v2g.works.findProgress
+                    args:
+                      - $.find.term
+                      - $.find.pages
+                when: $.findBusy
+              - type: component
+                use: v2StatusText
+                props:
+                  text:
+                    t: v2g.works.findPartial
+                    args:
+                      - $.find.term
+                      - $.find.pages
+                when: $.findPartial
+              - type: component
+                use: v2StatusText
+                props:
+                  text:
+                    t: v2g.works.findMiss
+                    args:
+                      - $.find.term
+                when:
+                  of: $.findStatus
+                  map:
+                    miss: true
+                    _: false
+              - type: component
+                use: v2Action
+                props:
+                  label: t:v2g.works.findContinue
+                  act: worksFindContinue
+                when: $.findPartial
               - type: component
                 use: v2Action
                 props:

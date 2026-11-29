@@ -3,6 +3,28 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { mergeArtifactPages } from '@/lib/merge-artifact-pages';
 import { apiFetch } from '@/utils/api-client';
 
+export type WorksFindState = {
+  /** Normalized term this find is scanning for. */
+  term: string;
+  /** Pages committed since this find started (shared with ordinary paging progress). */
+  pages: number;
+  /** A page carrying the term was merged; the batch stopped. */
+  hit: boolean;
+  /** The catalogue was read to its end for this term. */
+  done: boolean;
+  /** A find batch is fetching, or waiting for an in-flight read to finish. */
+  running: boolean;
+};
+type FindControl = WorksFindState & {
+  /** Submitted while another read holds the request slot; read() picks it up when it frees. */
+  deferred: boolean;
+};
+const findOff = (): FindControl => ({ term: '', pages: 0, hit: false, done: false, running: false, deferred: false });
+const findProject = (find: FindControl | null): WorksFindState | null =>
+  find && find.term ? { term: find.term, pages: find.pages, hit: find.hit, done: find.done, running: find.running } : null;
+const pageHits = (artifacts: GlobalWorksPageResponse['artifacts'], term: string) =>
+  artifacts.some((work) => (work.name || '').toLocaleLowerCase().includes(term));
+
 type Snapshot = {
   artifacts: GlobalWorksPageResponse['artifacts'];
   workLineage: GlobalArtifactsResponse['workLineage'];
@@ -12,6 +34,7 @@ type Snapshot = {
   error: boolean;
   hasMore: boolean;
   stale: boolean;
+  find: WorksFindState | null;
 };
 const empty = (): Snapshot => ({
   artifacts: [],
@@ -22,6 +45,7 @@ const empty = (): Snapshot => ({
   error: false,
   hasMore: false,
   stale: false,
+  find: null,
 });
 const EMPTY_SNAPSHOT = empty();
 class WorksSnapshotInvalid extends Error {}
@@ -55,12 +79,14 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
   const admitted = useRef(false);
   const initialized = useRef(false);
   const changes = useRef(0);
+  const findRef = useRef<FindControl | null>(null);
   const invalidate = useCallback(() => {
     request.current?.abort();
     request.current = null;
     cursor.current = undefined;
     initialized.current = true;
     failedRefresh.current = false;
+    findRef.current = null;
     current.current = { ...empty(), loading: false, error: true };
     setSnapshot(current.current);
   }, []);
@@ -97,14 +123,30 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
             loadingMore: true,
             error: false,
             stale: changes.current !== revision,
+            find: next.find,
           };
           // Commit a whole successful page and its matching continuation together, including on refresh.
           cursor.current = token = body.nextCursor;
           initialized.current = true;
           failedRefresh.current = false;
+          /* Any committed page is a page the active term was checked against; batch ends on hit or end. */
+          const find = findRef.current;
+          if (find?.term && !find.done) {
+            find.pages += 1;
+            if (pageHits(body.artifacts, find.term)) find.hit = true;
+            if (!token) find.done = true;
+            /* A hit or the catalogue end is terminal: no batch remains in flight. */
+            if (find.hit || find.done) find.running = false;
+            next = { ...next, find: findProject(find) };
+          }
           current.current = next;
           setSnapshot(next);
-          if (!token || projectThreadWorks(next.artifacts, workLineage === 'resolved').length - before >= 24) break;
+          if (
+            !token ||
+            find?.hit ||
+            projectThreadWorks(next.artifacts, workLineage === 'resolved').length - before >= 24
+          )
+            break;
         }
       } catch (error) {
         if (!ac.signal.aborted) {
@@ -119,8 +161,23 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
       } finally {
         if (request.current === ac) {
           request.current = null;
-          current.current = { ...current.current, loading: false, loadingMore: false };
+          const find = findRef.current;
+          if (find?.term && !find.done && !find.hit && !find.deferred) find.running = false;
+          current.current = { ...current.current, loading: false, loadingMore: false, find: findProject(find) };
           setSnapshot(current.current);
+          /* A find submitted mid-read resumes here, in its own bounded batch —
+             unless the holder's pages already settled it (hit or catalogue end). */
+          if (find?.deferred) {
+            find.deferred = false;
+            if (!find.hit && !find.done && (cursor.current || !current.current.complete)) {
+              void read(Boolean(cursor.current));
+            } else {
+              find.done = find.done || (!find.hit && current.current.complete);
+              find.running = false;
+              current.current = { ...current.current, find: findProject(find) };
+              setSnapshot(current.current);
+            }
+          }
         }
       }
     },
@@ -135,6 +192,87 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
   const refetch = useCallback(() => {
     void read(failedRefresh.current || !cursor.current);
   }, [read]);
+  const findContinue = useCallback(() => {
+    const find = findRef.current;
+    if (!find?.term || find.running || find.hit || find.done) return;
+    if (cursor.current) {
+      find.running = true;
+      if (request.current) {
+        /* Another read holds the slot; its finally resumes the find. */
+        find.deferred = true;
+      } else void read(false);
+      current.current = { ...current.current, find: findProject(find) };
+      setSnapshot(current.current);
+      return;
+    }
+    if (!current.current.complete) {
+      /* No continuation to resume from; scan again from the first page. */
+      find.pages = 0;
+      find.running = true;
+      if (request.current) find.deferred = true;
+      else void read(true);
+      current.current = { ...current.current, find: findProject(find) };
+      setSnapshot(current.current);
+      return;
+    }
+    /* The catalogue already ended: nothing left to continue into. */
+    find.done = true;
+    current.current = { ...current.current, find: findProject(find) };
+    setSnapshot(current.current);
+  }, [read]);
+  const findWorks = useCallback(
+    (term: string) => {
+      const normalized = term.trim().toLocaleLowerCase();
+      if (!normalized) {
+        findRef.current = null;
+        if (current.current.find) {
+          current.current = { ...current.current, find: null };
+          setSnapshot(current.current);
+        }
+        return;
+      }
+      const find = findRef.current;
+      if (find && find.term !== normalized) findRef.current = null;   /* term switch discards the old scan */
+      const active = findRef.current;
+      if (active?.running || active?.hit || active?.done) return;   /* same term keeps its result */
+      if (active) {
+        findContinue();
+        return;
+      }
+      findRef.current = { ...findOff(), term: normalized, running: true };
+      current.current = { ...current.current, find: findProject(findRef.current) };
+      setSnapshot(current.current);
+      if (pageHits(current.current.artifacts, normalized)) {
+        findRef.current.hit = true;
+        findRef.current.running = false;
+        current.current = { ...current.current, find: findProject(findRef.current) };
+        setSnapshot(current.current);
+        return;
+      }
+      if (!admitted.current) {
+        /* Global works is paused; keep the term so the UI can resume explicitly. */
+        findRef.current.running = false;
+        current.current = { ...current.current, find: findProject(findRef.current) };
+        setSnapshot(current.current);
+        return;
+      }
+      if (!cursor.current) {
+        if (current.current.complete && initialized.current) {
+          findRef.current.done = true;
+          findRef.current.running = false;
+          current.current = { ...current.current, find: findProject(findRef.current) };
+          setSnapshot(current.current);
+          return;
+        }
+        if (request.current) findRef.current.deferred = true;
+        else void read(true);
+        return;
+      }
+      if (request.current) findRef.current.deferred = true;
+      else void read(false);
+    },
+    [read, findContinue],
+  );
   const scheduleRefresh = useCallback(() => {
     changes.current += 1;
     current.current = { ...current.current, stale: true };
@@ -147,6 +285,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
       cursor.current = undefined;
       initialized.current = false;
       failedRefresh.current = false;
+      findRef.current = null;
       setSnapshot(current.current);
     }
     admitted.current = active;
@@ -169,6 +308,8 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
     refetch,
     restart,
     loadMore,
+    findWorks,
+    findContinue,
     scheduleRefresh,
     invalidate,
   };

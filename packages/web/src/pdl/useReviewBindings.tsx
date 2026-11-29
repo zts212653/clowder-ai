@@ -388,6 +388,12 @@ export function useReviewBindings(
       case 'worksRestart':
         global.restart!();
         return true;
+      case 'worksFind':
+        global.findWorks?.(typeof args.v === 'string' ? args.v : '');
+        return true;
+      case 'worksFindContinue':
+        global.findContinue?.();
+        return true;
       case 'worksBrowse':
         browseChanged((n) => n + 1);
         return true;

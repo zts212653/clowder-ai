@@ -537,6 +537,14 @@ function bindProject() {
   A.worksRestart = function () {
     return chatAction('worksRestart');
   };
+  A.worksFind = function () {
+    /* The search box stores its live term on S.wkQ; Enter submits that term.
+       The declared-key handler already prevents the default form-less Enter. */
+    return chatAction('worksFind', { v: S.wkQ || '' });
+  };
+  A.worksFindContinue = function () {
+    return chatAction('worksFindContinue');
+  };
 
   A.wsRefluxDelete = function (d) {
     return chatAction('wsRefluxDelete', d);
