@@ -1262,6 +1262,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
               who: member.id,
               rows: [{ who: member.id, name: member.name, breed: member.breed, handle: member.handle }],
               model: member.model,
+              modelLabel: member.modelLabel,
               role: member.role,
             }
           : null;

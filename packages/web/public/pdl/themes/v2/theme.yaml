@@ -6363,6 +6363,10 @@ pdl:
                                     account_config: t:memberForm.runtime.source.account_config
                                 - $.form.preferences.effortLabel
                             when: $.form.preferences.effortLabel
+                          - text: t:memberForm.runtime.effortUnset
+                            when:
+                              - $.form.preferences.effortUnset
+                              - "!$.form.preferences.effortLabel"
                           - text: t:memberForm.runtime.invalidEffort
                             tone: danger
                             when: $.form.preferences.invalidEffort
@@ -6398,6 +6402,14 @@ pdl:
                                 "false": ""
                                 _: $.form.astra
                         when: $.form.speedOn
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-unreported
+                        control:
+                          - type: text
+                            variant: meta
+                            text: t:memberForm.runtime.fastUnreported
+                        when: $.form.speedUnreported
                       - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
@@ -6703,6 +6715,10 @@ pdl:
                                     account_config: t:memberForm.runtime.source.account_config
                                 - $.form.preferences.effortLabel
                             when: $.form.preferences.effortLabel
+                          - text: t:memberForm.runtime.effortUnset
+                            when:
+                              - $.form.preferences.effortUnset
+                              - "!$.form.preferences.effortLabel"
                           - text: t:memberForm.runtime.invalidEffort
                             tone: danger
                             when: $.form.preferences.invalidEffort
@@ -6738,6 +6754,14 @@ pdl:
                                 "false": ""
                                 _: $.form.astra
                         when: $.form.speedOn
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-unreported
+                        control:
+                          - type: text
+                            variant: meta
+                            text: t:memberForm.runtime.fastUnreported
+                        when: $.form.speedUnreported
                       - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
@@ -12351,7 +12375,7 @@ pdl:
           use: v2Text
           props:
             parts:
-              - text: $.model
+              - text: $.modelLabel
                 variant: meta
           when: $.model
         - type: component
