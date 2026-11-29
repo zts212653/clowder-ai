@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { agyLoginCommand, prepareAgyAccount } from '../src/config/agy-account.js';
+import { prepareAgyAccount } from '../src/config/agy-account.js';
+import { nativeAccountLoginCommand } from '../src/config/native-account-login-command.js';
 import { prepareAgyAccountLogin } from '../src/scripts/agy-account-login.js';
 
 test('official account login uses the selected file store and cannot inherit another billing identity', () => {
@@ -58,7 +59,7 @@ test('installed AGY account login command uses the shipped script from a separat
   writeFileSync(join(bin, win ? 'agy.cmd' : 'agy'), win ? '@exit /b 0\n' : '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   process.env.PATH = bin + delimiter + process.env.PATH;
   process.env.CAT_CAFE_RUNTIME_ROOT = runtime;
-  const command = agyLoginCommand(home);
+  const command = nativeAccountLoginCommand('agy', home);
   assert.ok(command?.includes('agy-account-login.js'));
   assert.ok(command);
   const [shell, ...args] = win

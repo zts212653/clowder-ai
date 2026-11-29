@@ -3447,6 +3447,9 @@
     "add": "添加成员"
   },
   "accounts": {
+    "agy": {"title": "AGY · Google OAuth"},
+    "kimi": {"title": "Kimi Code · OAuth"},
+    "nativeLogin": {"copy": "复制登录命令", "command": "官方登录命令", "help": "Windows 请在 PowerShell 运行此命令，macOS/Linux 请在终端运行。到官方页面完成登录。按 Ctrl+C 可取消，再试时运行同一条命令，完成后回来刷新。", "noCommand": "未找到官方 CLI 或随包登录程序。", "refresh": "刷新登录状态"},
     "editNote": "修改账号备注",
     "detail": {
       "label": "用这个号的猫",

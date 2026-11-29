@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { open, readFile, realpath, stat, unlink } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { z } from 'zod';
 import { resolveCatCafeDataRoot } from '../utils/cli-process-ownership.js';
 import { isPathUnderRoots } from '../utils/project-path.js';
 import type { RuntimeProviderProfile } from './account-resolver.js';
 import { resolveAccountWriteRoot } from './account-store-topology.js';
+import { hardenWin32PrivateDirectoryAcl } from './win32-fs-security.js';
 
 const managedBaseUrl = 'https://api.kimi.com/coding/v1';
 const managedProvider = 'kimi-code';
@@ -51,7 +52,33 @@ export function isKimiManagedOAuthDirectory(home: string): boolean {
   }
 }
 
-export function findKimiManagedOAuthHome(projectRoot: string, profile: RuntimeProviderProfile): string | undefined {
+export function prepareKimiManagedOAuthHome(projectRoot: string, accountRef: string): string {
+  const home = kimiManagedOAuthHome(projectRoot, accountRef);
+  const parent = dirname(home);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  if (realpathSync(parent) !== parent) throw new Error('kimi_managed_oauth_home_required');
+  mkdirSync(home, { mode: 0o700 });
+  hardenWin32PrivateDirectoryAcl(home);
+  return home;
+}
+
+export function assertKimiManagedOAuthHome(home: string): void {
+  if (
+    !isAbsolute(home) ||
+    !/^[a-f0-9]{64}$/.test(basename(home)) ||
+    basename(dirname(home)) !== 'kimi-oauth-accounts' ||
+    !lstatSync(home).isDirectory() ||
+    realpathSync(home) !== home
+  )
+    throw new Error('kimi_managed_oauth_home_required');
+}
+
+type KimiOAuthProfile = Pick<
+  RuntimeProviderProfile,
+  'id' | 'client' | 'authType' | 'syntheticNative' | 'apiKey' | 'baseUrl' | 'envVars'
+>;
+
+export function configuredKimiManagedOAuthHome(projectRoot: string, profile: KimiOAuthProfile): string | undefined {
   const configured = profile.envVars?.KIMI_CODE_HOME;
   const expected = kimiManagedOAuthHome(projectRoot, profile.id);
   if (
@@ -66,8 +93,15 @@ export function findKimiManagedOAuthHome(projectRoot: string, profile: RuntimePr
     Object.keys(profile.envVars ?? {}).some((key) => key !== 'KIMI_CODE_HOME')
   )
     return;
+  return expected;
+}
+
+export function findKimiManagedOAuthHome(projectRoot: string, profile: KimiOAuthProfile): string | undefined {
+  const home = configuredKimiManagedOAuthHome(projectRoot, profile);
+  if (!home) return;
   try {
-    return lstatSync(expected).isDirectory() && realpathSync(expected) === expected ? expected : undefined;
+    assertKimiManagedOAuthHome(home);
+    return home;
   } catch {
     return undefined;
   }

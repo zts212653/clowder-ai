@@ -22,6 +22,7 @@ import { CodexLoginManager } from '../config/codex-login-manager.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../config/codex-managed-layout.js';
 import { configEventBus, createChangeSetId } from '../config/config-event-bus.js';
 import { deleteCredential, hasCredential, writeCredential } from '../config/credentials.js';
+import { configuredKimiManagedOAuthHome, prepareKimiManagedOAuthHome } from '../config/kimi-managed-oauth.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { type AgyAccountQuotaSampler, registerAgyQuotaRoutes } from './accounts-agy-quota.js';
@@ -181,17 +182,19 @@ export const accountsRoutes: FastifyPluginAsync<{
       // Generated IDs never collide with the well-known IDs that native CLI logins resolve by.
       const profileId = managedAgy
         ? `agy-${randomUUID()}`
-        : managedClaude
-          ? `claude-${randomUUID()}`
-          : googleCloud
-            ? `google-cloud-${randomUUID()}`
-            : managed
-              ? `codex-${randomUUID()}`
-              : deriveAccountId(
-                  body.displayName ?? body.name ?? body.provider ?? 'custom',
-                  new Set(readAccountStoreSnapshot(projectRoot).refs),
-                  account.authType === 'api_key',
-                );
+        : body.kimiOAuth
+          ? `kimi-${randomUUID()}`
+          : managedClaude
+            ? `claude-${randomUUID()}`
+            : googleCloud
+              ? `google-cloud-${randomUUID()}`
+              : managed
+                ? `codex-${randomUUID()}`
+                : deriveAccountId(
+                    body.displayName ?? body.name ?? body.provider ?? 'custom',
+                    new Set(readAccountStoreSnapshot(projectRoot).refs),
+                    account.authType === 'api_key',
+                  );
       if (managed)
         account = {
           ...account,
@@ -199,6 +202,9 @@ export const accountsRoutes: FastifyPluginAsync<{
           codex: describeCodexManagedLayout(projectRoot, profileId),
         };
       if (managedAgy) account = { ...account, agy: prepareAgyAccount(projectRoot, profileId) };
+      if (body.kimiOAuth) {
+        account = { ...account, envVars: { KIMI_CODE_HOME: prepareKimiManagedOAuthHome(projectRoot, profileId) } };
+      }
       writeCatalogAccount(projectRoot, profileId, account);
       if (account.codex) {
         account = { ...account, codex: prepareCodexManagedLayout(account.codex, projectRoot) };
@@ -283,6 +289,14 @@ export const accountsRoutes: FastifyPluginAsync<{
           ['apiKey', 'baseUrl', 'envVars', 'claudeToken'].some((key) => key in parsed.data))
       )
         throw new Error('agy_account_fields_owned');
+      if (
+        existing.clientId === 'kimi' &&
+        configuredKimiManagedOAuthHome(projectRoot, { ...existing, id: params.profileId, client: 'kimi' }) &&
+        ((parsed.data.authType && parsed.data.authType !== 'oauth') ||
+          (parsed.data.clientId && parsed.data.clientId !== 'kimi') ||
+          ['apiKey', 'baseUrl', 'envVars'].some((key) => key in parsed.data))
+      )
+        throw new Error('kimi_managed_account_fields_owned');
       // clowder-ai#340: protocol not persisted — derived at runtime from well-known account IDs.
       const account: AccountConfig = {
         ...(existing.claude ? { claude: existing.claude } : {}),

@@ -1,12 +1,14 @@
 import { type AccountConfig, accountQuotaOwnerMatches, builtinAccountFamilyForRef } from '@cat-cafe/shared';
 import { readAccountStoreSnapshot } from '../config/account-store-snapshot.js';
-import { agyLoginCommand, inspectAgyLogin } from '../config/agy-account.js';
+import { inspectAgyLogin } from '../config/agy-account.js';
 import type { AgyKeychainIdentityInspector } from '../config/agy-quota-identity.js';
 import { type AgyAccountQuotaObservationView, readAgyQuotaView } from '../config/agy-quota-store.js';
 import { readClaudeQuotaView } from '../config/claude-quota-store.js';
 import { claudeTokenStatus } from '../config/claude-token-account.js';
 import { codexManagedStatus } from '../config/codex-account-identity.js';
+import { findKimiManagedOAuthHome } from '../config/kimi-managed-oauth.js';
 import { readKimiQuotaView } from '../config/kimi-quota-store.js';
+import { nativeAccountLoginCommand } from '../config/native-account-login-command.js';
 import { readNativeCodexQuota } from '../config/native-codex-quota.js';
 import { nativeCodexAccountView } from './accounts-native-view.js';
 import { projectQuotaRenewal } from './accounts-quota-feedback.js';
@@ -43,6 +45,10 @@ export function accountToView(
       : undefined;
   const kimiView =
     projectRoot && clientId === 'kimi' && account.authType === 'oauth' ? readKimiQuotaView(projectRoot, id) : undefined;
+  const kimiHome =
+    projectRoot && clientId === 'kimi' && !nativeDefault && !apiKeyPresent
+      ? findKimiManagedOAuthHome(projectRoot, { ...account, id, client: 'kimi' })
+      : undefined;
   const agyQuotaView = options?.agyQuotaView;
   const quota =
     (account.codex || nativeDefault) &&
@@ -78,6 +84,7 @@ export function accountToView(
           ...(agyQuotaView.agyQuota ? { agyQuota: agyQuotaView.agyQuota } : {}),
         }
       : {}),
+    ...(kimiHome ? { kimiManagedOAuth: true, kimiLoginCommand: nativeAccountLoginCommand('kimi', kimiHome) } : {}),
     builtin: isBuiltin,
     ...(quota
       ? {
@@ -97,7 +104,7 @@ export function accountToView(
       ? {
           agy: account.agy,
           agyLoginStatus: inspectAgyLogin(account.agy.credentialHome),
-          agyLoginCommand: agyLoginCommand(account.agy.credentialHome),
+          agyLoginCommand: nativeAccountLoginCommand('agy', account.agy.credentialHome),
         }
       : {}),
     ...(account.claude

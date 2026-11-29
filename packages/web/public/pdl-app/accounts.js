@@ -223,12 +223,16 @@ function bindAccounts() {
       selection = selections[tool],
       users = accountUsers(p);
     const attempt = p.codex && p.codex.attempt,
+      nativeLogin = p.agy || p.kimiManagedOAuth,
+      nativeReady = p.agy ? ['ready', 'refreshable'].includes(p.agyLoginStatus) : p.kimiLoginReady,
       state =
         p.authType === 'api_key'
           ? p.hasApiKey
             ? 'key'
             : 'nokey'
-          : p.clientId === 'anthropic' && p.builtin
+          : nativeLogin
+            ? nativeReady ? 'ready' : 'not_logged_in'
+            : p.clientId === 'anthropic' && p.builtin
             ? 'cliManaged'
             : attempt
               ? attempt.state
@@ -250,7 +254,9 @@ function bindAccounts() {
       renaming: S.renaming && S.renaming.entity === 'account' && S.renaming.id === p.id,
       agy: !!p.agy,
       agyState: p.agyLoginStatus,
-      agyCommand: p.agyLoginCommand,
+      kimiManagedOAuth: !!p.kimiManagedOAuth,
+      nativeLogin: !!nativeLogin,
+      nativeLoginCommand: p.agy ? p.agyLoginCommand : p.kimiLoginCommand,
       state:
         {
           ready: 'ok',
@@ -459,13 +465,13 @@ function bindAccounts() {
   CHANGES.accOwnerSet = function (e) {
     S.dialog.args.owner = e.target.value;
   };
-  A.agyOpen = function (d) {
+  function openNativeLogin(d, agent) {
     const p = d.id ? account(d.id) : null;
     dialog({
-      kind: 'agy',
+      kind: agent,
       args: { name: p ? p.displayName : '' },
       on: async function () {
-        const body = { displayName: val('agy-note').trim() };
+        const body = { displayName: val(agent + '-note').trim() };
         if (p) {
           await chatPort.action('accountSave', { id: p.id, value: JSON.stringify(body) });
           st.accOpen[p.id] = true;
@@ -473,15 +479,21 @@ function bindAccounts() {
           const result = await api.post(
             '/api/accounts',
             {},
-            Object.assign(body, { clientId: 'google', authType: 'oauth', agyOAuth: true }),
+            Object.assign(body, { clientId: agent === 'agy' ? 'google' : 'kimi', authType: 'oauth', [agent + 'OAuth']: true }),
           );
           st.accOpen[result.profile.id] = true;
         }
         await read();
       },
     });
+  }
+  A.agyOpen = function (d) {
+    return openNativeLogin(d, 'agy');
   };
-  A.agyRefresh = function () {
+  A.kimiOpen = function (d) {
+    return openNativeLogin(d, 'kimi');
+  };
+  A.nativeLoginRefresh = function () {
     return read();
   };
   A.tokenOpen = function (d) {
