@@ -129,6 +129,10 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
           cursor.current = token = body.nextCursor;
           initialized.current = true;
           failedRefresh.current = false;
+          /* A committed restart replaces the snapshot a settled scan ran against:
+             its hit/exhausted/paused find is dropped, not replayed. A deferred find
+             submitted mid-refresh keeps running and resumes on the new snapshot. */
+          if (restart && !findRef.current?.running) findRef.current = null;
           /* Any committed page is a page the active term was checked against; batch ends on hit or end. */
           const find = findRef.current;
           if (find?.term && !find.done) {
@@ -298,6 +302,15 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
       admitted.current = false;
       request.current?.abort();
       request.current = null;
+      /* The aborted request never reaches its finally: settle a running find
+         to a paused partial so the normal continue entry can resume it. */
+      const pausedFind = findRef.current;
+      if (pausedFind?.term && !pausedFind.done && !pausedFind.hit && pausedFind.running) {
+        pausedFind.running = false;
+        pausedFind.deferred = false;
+        current.current = { ...current.current, find: findProject(pausedFind) };
+        setSnapshot(current.current);
+      }
       current.current = { ...current.current, loadingMore: false, stale: initialized.current };
     };
   }, [active, enabled, ownerKey, restart]);

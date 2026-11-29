@@ -30,8 +30,8 @@ const page = (artifacts: GlobalArtifactDTO[], nextCursor?: string) =>
 let host: HTMLDivElement;
 let root: Root;
 let result: ReturnType<typeof useGlobalArtifacts>;
-const Probe = ({ enabled = true }) => {
-  result = useGlobalArtifacts(enabled, { view: 'works' });
+const Probe = ({ enabled = true, paused = false }: { enabled?: boolean | number; paused?: boolean }) => {
+  result = useGlobalArtifacts(enabled, { view: 'works' }, undefined, { paused });
   return null;
 };
 beforeEach(() => {
@@ -204,4 +204,51 @@ it('an already-hit term does not shrink the ordinary loadMore batch allowance', 
     'd',
     'e',
   ]);
+});
+it('a refresh on a settled hit clears the find so the same term scans the fresh snapshot', async () => {
+  fetch
+    .mockResolvedValueOnce(page([artifact('a')], 'c2'))
+    .mockResolvedValueOnce(page([artifact('component-inventory.html')], 'c3'));
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findWorks?.('component'));
+  expect(result.find?.hit).toBe(true);
+  // The refresh lands a new first page without the target; the terminal find must not survive it.
+  fetch.mockResolvedValueOnce(page([artifact('fresh-a')], 'refresh-c2'));
+  await act(async () => result.restart?.());
+  expect(result.find).toBeNull();
+  // The same term is searchable again on the new snapshot.
+  fetch.mockResolvedValueOnce(page([artifact('fresh-b')]));
+  await act(async () => result.findWorks?.('component'));
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(result.find).toEqual({ term: 'component', pages: 1, hit: false, done: true, running: false });
+});
+
+it('a refresh after an exhausted miss lets the same term scan the fresh snapshot', async () => {
+  fetch.mockResolvedValueOnce(page([artifact('a')]));
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findWorks?.('ghost'));
+  expect(result.find?.done).toBe(true);
+  fetch.mockResolvedValueOnce(page([artifact('fresh-a')], 'refresh-c2'));
+  await act(async () => result.restart?.());
+  expect(result.find).toBeNull();
+  fetch.mockResolvedValueOnce(page([artifact('ghost')]));
+  await act(async () => result.findWorks?.('ghost'));
+  expect(result.find).toEqual({ term: 'ghost', pages: 1, hit: true, done: true, running: false });
+});
+
+it('pausing with a request in flight settles the running find to a resumable partial', async () => {
+  fetch.mockResolvedValueOnce(page([artifact('a')], 'c2'));
+  await act(async () => root.render(<Probe paused />));
+  fetch.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findWorks?.('needle'));
+  expect(result.find?.running).toBe(true);
+  // Pause aborts the in-flight batch; its finally cannot settle the find for it.
+  await act(async () => root.render(<Probe paused />));
+  expect(result.find).toEqual({ term: 'needle', pages: 0, hit: false, done: false, running: false });
+  // Resuming leaves the pause continuable through the normal entry.
+  fetch.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findContinue?.());
+  expect(result.find?.running).toBe(true);
 });
