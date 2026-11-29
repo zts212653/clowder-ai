@@ -353,6 +353,7 @@ import { MessageQueueRuntimeConversationReturnGateway } from './domains/runtime-
 import { createRuntimeInteractionRuntime } from './domains/runtime-interaction/runtime-interaction-composition.js';
 import { appendServiceLog } from './domains/services/service-lifecycle.js';
 import { FileTasteRepository } from './domains/taste/services/TasteRepository.js';
+import { probeGitWorkTree } from './domains/workspace/git-worktree-probe.js';
 import { createVignetteWriter } from './domains/taste/services/writeVignette.js';
 import { createTasteProposalStore } from './domains/taste/stores/factories/TasteProposalStoreFactory.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
@@ -3819,6 +3820,13 @@ async function initializeApi(
   await app.register(tasteBrowseRoutes, {
     ownerUserId: privateUserId,
     browse: tasteBrowse,
+    readPublicationSource: async () => {
+      if (!memoryProvider.isReady()) throw new Error('Memory plugin unavailable');
+      const workTree = await probeGitWorkTree(tasteProjectRoot);
+      if (workTree === 'not-git') return 'no_git';
+      if (workTree !== 'git') throw new Error('Taste Git worktree unavailable');
+      return (await tasteRepository.publishedSnapshot()) ? 'published' : 'not_published';
+    },
     proposalStore: tasteProposalStore,
     lifecycleService: tasteMemoryLifecycleService,
     threadStore,

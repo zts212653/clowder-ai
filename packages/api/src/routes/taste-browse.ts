@@ -20,6 +20,7 @@ import { readTasteSource, type TasteSourceReaders } from './taste-browse-source.
 export interface TasteBrowseOptions extends TasteSourceReaders {
   ownerUserId: string;
   browse: ReturnType<typeof createTasteBrowseProvider>;
+  readPublicationSource?: () => Promise<'no_git' | 'not_published' | 'published'>;
   lifecycleService?: Pick<TasteMemoryLifecycleService, 'executeOwnerAction'>;
   readObservatory: (owner: string, includePrivate: boolean) => Promise<TasteObservatorySnapshot>;
 }
@@ -36,7 +37,20 @@ export const tasteBrowseRoutes: FastifyPluginAsync<TasteBrowseOptions> = async (
   app.get('/api/memory/taste', async (request, reply) => {
     try {
       const privateAccess = resolveDirectLocalAuthorizationUserId(request) === opts.ownerUserId;
-      const memories = await opts.browse.list(opts.ownerUserId, privateAccess);
+      const source = await opts.readPublicationSource?.();
+      if (source === 'no_git') {
+        return {
+          readStatus: 'ready',
+          publicationStatus: 'not_published',
+          entries: [],
+          coverage: null,
+          dimensionHints: null,
+        };
+      }
+      const publicationStatus = source ?? 'published';
+      const memories = (await opts.browse.list(opts.ownerUserId, privateAccess)).filter(
+        (entry) => publicationStatus === 'published' || entry.visibility === 'private',
+      );
       let stats: TasteObservatorySnapshot | null = null;
       try {
         stats = await opts.readObservatory(opts.ownerUserId, privateAccess);
@@ -47,6 +61,7 @@ export const tasteBrowseRoutes: FastifyPluginAsync<TasteBrowseOptions> = async (
       const titles = new Map<string, Promise<{ title: string | null; threadId?: string }>>();
       return {
         readStatus: stats ? 'ready' : 'partial',
+        publicationStatus,
         entries: await Promise.all(
           memories.map(async (memory) => {
             const corrections = await readTasteCorrections(memory.sourcePath, opts.ownerUserId, opts);
@@ -141,12 +156,16 @@ async function resolveBoundTasteMemory(
     reply.code(400).send({ error: 'Revision required' });
     return null;
   }
-  const memory = await opts.browse.get(
-    opts.ownerUserId,
-    request.params.memoryId,
-    resolveDirectLocalAuthorizationUserId(request) === opts.ownerUserId,
-  );
-  if (!memory) {
+  const publicationSource = await opts.readPublicationSource?.();
+  const memory =
+    publicationSource === 'no_git'
+      ? null
+      : await opts.browse.get(
+          opts.ownerUserId,
+          request.params.memoryId,
+          resolveDirectLocalAuthorizationUserId(request) === opts.ownerUserId,
+        );
+  if (!memory || (publicationSource === 'not_published' && memory.visibility === 'public')) {
     reply.code(404).send({ error: 'Unavailable' });
     return null;
   }
@@ -172,12 +191,16 @@ async function serveTasteOwnerAction(
     return reply.code(404).send({ error: 'not_available' });
   }
   try {
+    const publicationSource = await opts.readPublicationSource?.();
+    if (publicationSource === 'no_git') return reply.code(404).send({ error: 'not_available' });
     const sourcePath = await opts.browse.actionSource(
       opts.ownerUserId,
       request.params.memoryId,
       resolveDirectLocalAuthorizationUserId(request) === opts.ownerUserId,
     );
-    if (!sourcePath) return reply.code(404).send({ error: 'not_available' });
+    if (!sourcePath || (publicationSource === 'not_published' && !sourcePath.startsWith('private/taste/'))) {
+      return reply.code(404).send({ error: 'not_available' });
+    }
     const result = await opts.lifecycleService.executeOwnerAction(
       opts.ownerUserId,
       request.params.memoryId,

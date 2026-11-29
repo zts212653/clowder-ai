@@ -91,13 +91,13 @@ function addCounts(target: Counts, source: Counts): void {
 async function listSourcePaths(
   root: string,
   includePrivate: boolean,
-  snapshot: PublishedTasteSnapshot | null,
+  snapshot: PublishedTasteSnapshot | null | undefined,
 ): Promise<string[]> {
   const directories = includePrivate ? ['docs/taste/vignettes', 'private/taste'] : ['docs/taste/vignettes'];
   const paths: string[] = [];
   for (const directory of directories) {
-    if (directory === 'docs/taste/vignettes' && snapshot) {
-      paths.push(...(await snapshot.list()));
+    if (directory === 'docs/taste/vignettes' && snapshot !== undefined) {
+      if (snapshot) paths.push(...(await snapshot.list()));
       continue;
     }
     try {
@@ -173,12 +173,12 @@ export class TasteObservatoryReader {
 
   private async readApprovedEntries(ownerUserId: string, includePrivate: boolean): Promise<TasteEntry[]> {
     const root = await resolveCanonicalTasteRoot(this.tasteRepository);
-    const snapshot = (await this.tasteRepository.publishedSnapshot?.()) ?? null;
+    const snapshot = await this.tasteRepository.publishedSnapshot?.();
     const reader = new TasteMemoryReader(
       {
         canonicalRoot: () => root,
         approvalLockKey: () => this.tasteRepository.approvalLockKey(),
-        publishedSnapshot: async () => snapshot,
+        ...(snapshot !== undefined ? { publishedSnapshot: async () => snapshot } : {}),
       },
       ownerUserId,
       { lifecycle: this.lifecycle },

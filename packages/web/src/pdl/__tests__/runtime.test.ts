@@ -3989,6 +3989,41 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it.each(['sys:1', 'pkg:v2'])('shows the unpublished Taste empty state in %s', async (theme) => {
+    const owners = ownerData();
+    owners.memory.reads.taste = {
+      data: { entries: [], readStatus: 'ready', publicationStatus: 'not_published' },
+      loading: false,
+      error: false,
+    };
+    const { dom, w } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+      },
+      {},
+      owners,
+    );
+    try {
+      w.eval('go("memory")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
+      const page = w.document.querySelector('[data-view="cafe.memory"]') ?? w.document.body;
+      expect(page?.textContent).toContain('还没有已发布的偏好。');
+      expect(page?.querySelector('[data-act="cafeMemRetry"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('keeps a Taste outage distinct from an event read failure', async () => {
     const owners = ownerData();
     owners.memory.reads.taste = { data: null, loading: false, error: true };
