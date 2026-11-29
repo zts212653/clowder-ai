@@ -25,7 +25,7 @@ function init(launch) {
     conversation_id: 'liveness-session',
     init: {
       cwd: launch.cwd,
-      agent: launch.args[launch.args.indexOf('--agent') + 1],
+      agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
       model: 'gemini-3.8-flash-high',
       permission_mode: 'always-proceed',
     },

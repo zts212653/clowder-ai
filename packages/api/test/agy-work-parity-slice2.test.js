@@ -392,9 +392,46 @@ describe('F325 AGY Work Parity Slice 2 — Contracts', () => {
         options: { invocationId: 'inv-img', uploadDir, spawnCliOverride: async function* () {} },
       });
       try {
-        assert.ok(plan.cliOptions.args.includes(uploadDir), 'prepareAgyNativeLaunch must include canonical uploadDir');
+        assert.equal(
+          plan.supplementalUploadDir,
+          uploadDir,
+          'default-agent launch must retain canonical supplementalUploadDir',
+        );
+        assert.equal(
+          plan.cliOptions.args.includes('--add-dir'),
+          false,
+          'default-agent launch must omit --add-dir to avoid rule walking',
+        );
       } finally {
         await plan.disposeCredentials?.();
+      }
+
+      const sandboxPlan = await prepareAgyNativeLaunch({
+        catId: 'gemini-carbon',
+        model: 'gemini-4-carbon-high',
+        workspace,
+        profileConfig: {
+          enabled: true,
+          carrier: 'native',
+          autoApprove: false,
+          model: 'gemini-4-carbon-high',
+          profileId: 'gemini-carbon',
+          homeRoot,
+          trustedWorkspaces: [workspace],
+        },
+        prompt: 'initial',
+        body: '# L0',
+        command: '/usr/bin/true',
+        options: { invocationId: 'inv-img-sandbox', uploadDir, spawnCliOverride: async function* () {} },
+      });
+      try {
+        assert.equal(sandboxPlan.supplementalUploadDir, uploadDir);
+        assert.ok(
+          sandboxPlan.cliOptions.args.includes(uploadDir),
+          'custom-agent sandbox launch must include canonical uploadDir via --add-dir',
+        );
+      } finally {
+        await sandboxPlan.disposeCredentials?.();
       }
 
       let registeredDispatch;

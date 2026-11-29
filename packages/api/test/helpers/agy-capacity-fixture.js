@@ -64,7 +64,7 @@ export function agyCapacityFixture(t) {
           conversation_id: 'capacity-session',
           init: {
             cwd: launch.cwd,
-            agent: launch.args[launch.args.indexOf('--agent') + 1],
+            agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
             model: selectedModel,
             permission_mode: 'always-proceed',
             tools: [],

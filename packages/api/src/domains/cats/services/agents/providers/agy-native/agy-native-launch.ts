@@ -24,12 +24,16 @@ import { AgyNativeResumeMismatchError, AgyNativeStartupError } from './agy-nativ
 import { prepareAgyNativeInput } from './agy-native-input.js';
 import { prepareAgyNativeKeychain } from './agy-native-keychain.js';
 import { validateAgyNativeAccountMcp } from './agy-native-mcp-config.js';
-import { type AgyNativePermissionMode, buildAgyNativePolicy } from './agy-native-policy.js';
+import {
+  type AgyNativePermissionMode,
+  buildAgyNativePolicy,
+  discoverAdmittedWorkspaceCustomizations,
+} from './agy-native-policy.js';
 import { waitForAgyNativeProfileTurn } from './agy-native-profile-turn.js';
 import { createAgyNativeRunProfile } from './agy-native-run-profile.js';
 import { materializeAgyNativeSettings } from './agy-native-settings.js';
 import { materializeAgyNativeSkills, retireAgyNativeLegacySkillAlias } from './agy-native-skills.js';
-import { AGY_NATIVE_MCP_TOOLS } from './agy-native-tools.js';
+import { AGY_NATIVE_DEFAULT_AGENT_TOOLS, AGY_NATIVE_MCP_TOOLS } from './agy-native-tools.js';
 import { executionOwnerEnv, isolatedOAuthEnv } from './launch/agy-native-launch-env.js';
 import { materializeAgyLaunchMcp } from './launch/agy-native-launch-mcp.js';
 import {
@@ -58,7 +62,7 @@ export interface AgyNativeLaunchInput {
 export interface AgyNativeLaunchPlan {
   readonly cliOptions: CliSpawnOptions & { readonly cwd: string };
   readonly preparedRequest: PreparedProviderRequestV1;
-  readonly agentName: string;
+  readonly agentName?: string;
   readonly effectiveModel: string;
   readonly supplementalUploadDir?: string;
   readonly capacityScope?: AgyCapacityScope;
@@ -266,6 +270,32 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       model: effectiveModel,
       policy,
     });
+    const prior = options?.nativeSessionBinding;
+    const priorAgentMatch = prior ? matchesCatAgyAgentName(prior.agentName, input.catId) : null;
+    const allowWorkspaceExecutableConfig =
+      !readOnly && !member && input.profileConfig.allowWorkspaceExecutableConfig === true;
+    const workspaceCustomizations = member
+      ? { hookFiles: [], pluginEntries: [], customizationEntries: [] }
+      : discoverAdmittedWorkspaceCustomizations(policy.workspaceRoot, {
+          allowWorkspaceExecutableConfig,
+        });
+    const wantsDefaultAgent =
+      !readOnly &&
+      !member &&
+      policy.permissionMode === 'always-proceed' &&
+      workspaceCustomizations.customizationEntries.length === 0;
+    // Normal auto-approved turns without workspace hook/plugin/agent delegation launch AGY's
+    // default agent (omitting `--agent` and `--add-dir`) so AGY 1.5.17+ creates `agentScript=false`
+    // trajectories while keeping workspace rules isolated.
+    // Explicit native compaction (`controlOperation: 'compact'`) stays on legacy `--agent` when
+    // compacting an existing `--agent` binding, without ever relaxing restricted modes into default.
+    const useDefaultAgent =
+      input.controlOperation === 'compact' &&
+      Boolean(options?.sessionId) &&
+      priorAgentMatch?.matches === true &&
+      !priorAgentMatch.defaultAgent
+        ? false
+        : wantsDefaultAgent;
     const agent = materializeAgyNativeAgentFile({
       profileHome: configHome,
       catId: input.catId,
@@ -274,6 +304,8 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       autoApprove: policy.permissionMode === 'always-proceed',
       readOnly,
       scopedMember: Boolean(member),
+      defaultAgent: useDefaultAgent,
+      workspaceRoot: policy.workspaceRoot,
       tools: policy.agentTools,
     });
     if (interactiveApproval && options?.runtimeInteractionPort && options?.auditContext) {
@@ -309,8 +341,6 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     );
     if (!profilePreflight.ok) throw new Error(profilePreflight.message);
 
-    const prior = options?.nativeSessionBinding;
-    const priorAgentMatch = prior ? matchesCatAgyAgentName(prior.agentName, input.catId) : null;
     const resume =
       Boolean(options?.sessionId) &&
       prior?.v === 1 &&
@@ -318,6 +348,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       prior.cliSessionId === options?.sessionId &&
       prior.profileHome === home &&
       priorAgentMatch?.matches === true &&
+      Boolean(priorAgentMatch.defaultAgent) === useDefaultAgent &&
       !(priorAgentMatch.bornReadOnly && !readOnly) &&
       canResumeAgyWorkspaceScope({
         priorWorkspaceRoot: prior.workspaceRoot,
@@ -335,9 +366,12 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       throw new AgyNativeResumeMismatchError('Native exact resume requires a session ID');
     }
     const trajectoryBornReadOnly = resume && priorAgentMatch ? priorAgentMatch.bornReadOnly : readOnly;
+    const trajectoryBornDefault = resume && priorAgentMatch ? Boolean(priorAgentMatch.defaultAgent) : useDefaultAgent;
     const durableAgentName = member
       ? agent.agentName
-      : hostAgyNativeAgentName(input.catId, trajectoryBornReadOnly ? 'readonly' : 'normal');
+      : trajectoryBornDefault
+        ? hostAgyNativeAgentName(input.catId, 'default')
+        : hostAgyNativeAgentName(input.catId, trajectoryBornReadOnly ? 'readonly' : 'normal');
 
     const sessionScope = (conversationId: string) => ({ conversationId, runHome: configHome });
     if (resume && options?.sessionId) {
@@ -364,6 +398,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
           workspace: policy.workspaceRoot,
           runtimeRoot: findMonorepoRoot(process.cwd()),
           canonicalOnly: true,
+          ...(useDefaultAgent ? { includeWorkspaceAgentsSkills: true } : {}),
         });
     let canonicalUploadDir: string | undefined;
     if (!member) {
@@ -381,20 +416,22 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     const args = [
       `--gemini_dir=${runProfile.geminiDir}`,
       `--app_data_dir=${runProfile.appDataDir}`,
-      ...(!member ? ['--add-dir', policy.workspaceRoot] : []),
-      ...(!member ? nativeInput.accessDirectories.flatMap((directory) => ['--add-dir', directory]) : []),
-      ...(canonicalUploadDir &&
+      ...(!member && !useDefaultAgent ? ['--add-dir', policy.workspaceRoot] : []),
+      ...(!member && !useDefaultAgent
+        ? nativeInput.accessDirectories.flatMap((directory) => ['--add-dir', directory])
+        : []),
+      ...(!useDefaultAgent &&
+      canonicalUploadDir &&
       canonicalUploadDir !== policy.workspaceRoot &&
       !nativeInput.accessDirectories.includes(canonicalUploadDir)
         ? ['--add-dir', canonicalUploadDir]
         : []),
-      ...skillDirectories.flatMap((directory) => ['--add-dir', directory]),
+      ...(!useDefaultAgent ? skillDirectories.flatMap((directory) => ['--add-dir', directory]) : []),
       ...policy.cliArgs,
       ...(member ? ['--disable-slash-commands', '--new-project'] : []),
       '--settings',
       runSettingsPath,
-      '--agent',
-      agent.agentName,
+      ...(!useDefaultAgent ? ['--agent', agent.agentName] : []),
       '--model',
       effectiveModel,
       ...(effortArg ? ['--effort', effortArg] : []),
@@ -462,7 +499,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     return {
       cliOptions,
       preparedRequest,
-      agentName: agent.agentName,
+      ...(useDefaultAgent ? {} : { agentName: agent.agentName }),
       effectiveModel,
       supplementalUploadDir: canonicalUploadDir,
       capacityScope,
@@ -470,6 +507,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       permissionMode: policy.permissionMode,
       agentTools: [
         ...policy.agentTools,
+        ...(useDefaultAgent ? AGY_NATIVE_DEFAULT_AGENT_TOOLS : []),
         ...(member ? ['call_mcp_tool'] : []),
         ...(!member && !readOnly ? AGY_NATIVE_MCP_TOOLS : []),
       ],
