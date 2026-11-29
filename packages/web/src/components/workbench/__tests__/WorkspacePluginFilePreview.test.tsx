@@ -133,4 +133,61 @@ describe('WorkspacePluginFilePreview', () => {
     expect(postMessage).not.toHaveBeenCalled();
     expect(port1.postMessage).not.toHaveBeenCalled();
   });
+
+  it('stays terse for three seconds, then shows one expectation line until data arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ready } = await open();
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+
+      act(() => vi.advanceTimersByTime(2_999));
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).toContain('预览仍在准备，完成后会自动显示，无需重新打开。');
+      expect(container.textContent).not.toContain('秒');
+      // The PDL sidebar keeps <output> inline and never loads utility CSS:
+      // the expectation must be its own block element, not a styled span.
+      expect(container.querySelector('output > div')?.textContent).toContain('预览仍在准备');
+
+      ready('1.0.0');
+      expect(container.textContent).not.toContain('正在打开预览');
+      expect(container.textContent).not.toContain('预览仍在准备');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a new wait when the open file changes', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(apiFetch).mockImplementation(() => new Promise(() => {}));
+      await renderPreview('docs/first.xlsx');
+      act(() => vi.advanceTimersByTime(3_100));
+      expect(container.textContent).toContain('预览仍在准备');
+
+      await renderPreview('docs/second.xlsx');
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+      act(() => vi.advanceTimersByTime(3_100));
+      expect(container.textContent).toContain('预览仍在准备');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a fast preview clear after the three-second threshold', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ready } = await open();
+      ready('1.0.0');
+      act(() => vi.advanceTimersByTime(3_000));
+      expect(container.querySelector('output')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
