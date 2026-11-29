@@ -70,7 +70,7 @@ test('OAuth print can prepare only the selected native account directory', async
     contributionId: 'kimi',
     pluginInstanceId: 'pi_kimi',
     packageDigest: 'reviewed-fixture',
-    packageProvenance: { kind: 'catalog' as const, catalogId: 'agent-kimi', packageName: '@clowder-ai/agent-kimi' },
+    packageProvenance: { kind: 'catalog' as const, catalogId: 'official.agent-kimi', packageName: '@clowder-ai/agent-kimi' },
     catId: 'kimi-qa',
     action: 'openSession' as const,
     activationSignal: t.signal,

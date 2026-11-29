@@ -34,7 +34,7 @@ const request = {
   contributionId: 'agy',
   pluginInstanceId: 'pi_agy',
   packageDigest: 'catalog-fixture',
-  packageProvenance: { kind: 'catalog', catalogId: 'agent-agy', packageName: '@clowder-ai/agent-agy' },
+  packageProvenance: { kind: 'catalog', catalogId: 'official.agent-agy', packageName: '@clowder-ai/agent-agy' },
   activationSignal: new AbortController().signal,
   catId: 'agy-test',
   hostSession: scope,
@@ -44,6 +44,10 @@ test('only catalog AGY with a selected managed OAuth account receives the sessio
   assert.equal(typeof grant(request)?.prepare, 'function');
   assert.equal(
     grant({ ...request, packageProvenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-agy' } }),
+    undefined,
+  );
+  assert.equal(
+    grant({ ...request, packageProvenance: { ...request.packageProvenance, catalogId: 'agent-agy' } }),
     undefined,
   );
   assert.equal(grant({ ...request, contributionId: 'other' }), undefined);

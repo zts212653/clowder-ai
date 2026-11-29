@@ -132,7 +132,7 @@ test(
     );
     const bytes = await readFile(archive);
     const entry = {
-      catalogId: 'agent-kimi',
+      catalogId: 'official.agent-kimi',
       packageName: '@clowder-ai/agent-kimi',
       version: '0.1.0-alpha.2',
       pluginId: ref.pluginId,

@@ -152,7 +152,7 @@ test(
     });
     const archiveBytes = await readFile(archive);
     const distribution = {
-      catalogId: 'agent-kimi',
+      catalogId: 'official.agent-kimi',
       packageName: '@clowder-ai/agent-kimi',
       pluginId: ref.pluginId,
       archiveUrl: 'https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.1.0-alpha.2.tgz',

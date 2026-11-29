@@ -10,7 +10,7 @@ import { grantAgentAdapterNativeRuntime } from '../dist/domains/plugin/declared/
 test('default detection grants only inspect for a matching catalog identity', () => {
   const source = {
     kind: 'catalog',
-    catalogId: 'agent-kimi',
+    catalogId: 'official.agent-kimi',
     packageName: '@clowder-ai/agent-kimi',
   };
   const request = {
@@ -25,6 +25,7 @@ test('default detection grants only inspect for a matching catalog identity', ()
   for (const mismatch of [
     { pluginId: 'local.agent-kimi' },
     { contributionId: 'codex' },
+    { packageProvenance: { ...source, catalogId: 'agent-kimi' } },
     { packageProvenance: { ...source, catalogId: 'other' } },
     { packageProvenance: { ...source, packageName: '@other/agent-kimi' } },
     { packageProvenance: { kind: 'local-archive', packageName: source.packageName } },
@@ -91,7 +92,7 @@ test('quota authorization requires the selected account generation and fixed ter
     packageDigest: 'verified-host-inventory-digest',
     packageProvenance: {
       kind: 'catalog',
-      catalogId: 'agent-kimi',
+      catalogId: 'official.agent-kimi',
       packageName: '@clowder-ai/agent-kimi',
     },
     action: 'quota',
