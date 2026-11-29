@@ -191,6 +191,7 @@ export function createPluginTaskHost(input: PluginTaskHostDeps): PluginTaskHost 
   };
   const read = async (
     operation: (store: ITaskStore) => readonly TaskItem[] | Promise<readonly TaskItem[]>,
+    detail = false,
   ): Promise<readonly PluginTaskReadItem[]> => {
     const store = requireService();
     if (!readOwnerUserId)
@@ -228,6 +229,7 @@ export function createPluginTaskHost(input: PluginTaskHostDeps): PluginTaskHost 
         input.readThreadStore,
         controllerCurrency,
         input.admission?.messageStore,
+        detail && owner?.operation === 'read',
       );
       await current();
       return result;
@@ -250,7 +252,7 @@ export function createPluginTaskHost(input: PluginTaskHostDeps): PluginTaskHost 
       const tasks = await read(async (store) => {
         const task = await (byId ? store.get(key) : store.getBySubject(key));
         return task ? [task] : [];
-      });
+      }, true);
       return tasks[0] ?? null;
     },
     list: async (filter) => {

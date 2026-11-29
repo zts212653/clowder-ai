@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { safeParseExtra, serializeExtra } from '../dist/domains/cats/services/stores/redis/redis-message-parsers.js';
 import { withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
+import { withPluginOwnerRequest, withPluginOwnerWebhook } from '../dist/domains/plugin/carrier/plugin-owner-request-context.js';
 import { createPluginTaskHost } from '../dist/domains/plugin/host-surface/task/plugin-task-host.js';
 
 const currentSdkEntry = import.meta.resolve('@clowder-ai/plugin-sdk');
@@ -140,6 +141,37 @@ test('all task read slots project owner and minimal entrusted work without autho
     assert.notEqual(item.entrustedWork.artifactRefs, task.entrustedWork.artifactRefs);
     assert.notEqual(item.entrustedWork.admission.sourceRefs, task.entrustedWork.admission.sourceRefs);
   }
+});
+
+test('authenticated owner detail reads expose only recorded progress and the source message', async () => {
+  const progress = {
+    summary: 'Reviewed the report', nextStep: 'Get sign-off', blockerReason: 'Waiting for the owner',
+    sourceRef: 'message:progress', privateField: 'never projected',
+  };
+  const task = {
+    ...minimal,
+    status: 'blocked',
+    userId: 'owner',
+    sourceMessageId: 'original',
+    entrustedWork: {
+      revision: 3, artifactRefs: [], progress, closure: { state: 'open' }, admission: { sourceRefs: ['message:original'] },
+    },
+  };
+  const request = { pluginId: 'neutral', contributionId: 'detail', userId: 'owner', operation: 'read', signal: new AbortController().signal };
+  const fromOwner = (operation) => withPluginOwnerRequest(request, () =>
+    withPluginOwnerWebhook('neutral', 'detail', 'instance', false, () => {}, operation),
+  );
+  const host = fixture(task);
+  assert.equal((await host.get({ id: task.id })).entrustedWork.progress, undefined);
+  assert.equal((await fromOwner(() => host.list({ kind: 'work' })))[0].entrustedWork.progress, undefined);
+  const item = await fromOwner(() => host.get({ id: task.id }));
+  assert.equal(item.sourceMessageId, 'original');
+  assert.deepEqual(item.entrustedWork.progress, {
+    summary: progress.summary, nextStep: progress.nextStep, blockerReason: progress.blockerReason,
+    sourceRef: progress.sourceRef,
+  });
+  assert.ok(Object.isFrozen(item.entrustedWork.progress));
+  assert.equal(await fromOwner(() => fixture({ ...task, userId: 'foreign' }).get({ id: task.id })), null);
 });
 
 test('all task read slots expose only a verified old Host admission coordinate for legacy continuation', async () => {
