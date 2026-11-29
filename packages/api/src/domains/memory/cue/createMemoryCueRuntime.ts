@@ -1,4 +1,3 @@
-import type { CatId } from '@cat-cafe/shared';
 import type { AutoDreamStore } from '../../auto-dream/AutoDreamStore.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { TasteRepository } from '../../taste/services/TasteRepository.js';
@@ -17,7 +16,7 @@ import type { MemoryCueEpisodeStore } from './MemoryCueEpisodeStore.js';
 import { MemoryCueInvocationPromptService } from './MemoryCueInvocationPromptService.js';
 import { MemoryCuePlaneService } from './MemoryCuePlaneService.js';
 import { MemoryCueResolverRegistry } from './MemoryCueResolverRegistry.js';
-import type { MemoryCueSourceReader } from './MemoryCueSourceReader.js';
+import type { MemoryCueSourceReader, ReadMatterDrill } from './MemoryCueSourceReader.js';
 import { OwnerPreparationSources } from './preparation/OwnerPreparationSources.js';
 import type { WorkPreparationAuthority } from './preparation/WorkPreparationAuthority.js';
 import type { WorkPreparationOpportunityStore } from './preparation/WorkPreparationOpportunityStore.js';
@@ -63,7 +62,8 @@ export function createMemoryCueRuntime(input: {
     messages: MessageSearchService;
     logger?: WorkPreparationLogger;
   };
-  matterMemoryService?: MatterMemoryService;
+  matterDiscovery?: Pick<MatterMemoryService, 'discoverySource'>;
+  readMatterDrill?: ReadMatterDrill;
   threadOverviewSource?: ThreadOverviewMemoryCueSource;
   contextProjectDiscovery?: ConstructorParameters<typeof ContextProjectCueSource>[0];
   contextSourceOpportunityStore?: ContextSourceOpportunityStore;
@@ -149,7 +149,8 @@ export function createMemoryCueRuntime(input: {
         sources: new OwnerPreparationSources({
           project: contextProjectSource,
           messages: input.workPreparation.messages,
-          matters: input.matterMemoryService,
+          matters: input.matterDiscovery,
+          readMatterDrill: input.readMatterDrill,
           taste: tasteSource,
         }),
       })
@@ -196,20 +197,8 @@ export function createMemoryCueRuntime(input: {
               entry.sourceAnchor === request.anchor &&
               entry.sourceRevision === request.expectedRevision,
           );
-          if (!cue?.readDetails || !request.consumerCatId || !input.matterMemoryService)
-            return { status: 'not_available' };
-          const read = await input.matterMemoryService.readReceipt(
-            request.scope.ownerUserId,
-            request.consumerCatId as CatId,
-            cue.readDetails,
-            true,
-          );
-          return read.status === 'current'
-            ? { status: 'ok', payload: read.page }
-            : {
-                status: 'not_available',
-                invalidationReason: read.status === 'changed' ? 'source_corrected' : 'scope_revoked',
-              };
+          if (!cue?.readDetails || !request.consumerCatId || !input.readMatterDrill) return { status: 'not_available' };
+          return input.readMatterDrill(request.scope, request.consumerCatId, cue.readDetails);
         }
         if (
           request.anchor.startsWith('project-collection:') ||

@@ -421,6 +421,8 @@ export interface PluginMentionTarget {
 export type PluginManagerOperation = 'install' | 'update' | 'uninstall';
 
 export interface PluginManagerDetail extends PluginManagerListItem {
+  /** Older official release retained by this Host and eligible for a confirmation offer. */
+  retainedRollback?: { version: string; packageDigest: string };
   /** Owner-scoped Host bindings; absent when this projection is unavailable. */
   bindings?: Array<{ key: string; threadId: string; threadTitle: string | null; createdAt: number }>;
   capabilities: PluginManagerCapability[];

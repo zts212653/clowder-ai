@@ -26000,6 +26000,16 @@ pdl:
             - parts: $.name
               mono: true
       ok: t:common.uninstall
+    dlg.pluginRetainedRollback:
+      title: t:retainedRelease.title
+      text:
+        - t: retainedRelease.versions
+          args:
+            - $.displayName
+            - $.currentVersion
+            - $.candidateVersion
+        - t: retainedRelease.retention
+      ok: t:retainedRelease.confirm
     dlg.pluginUninstall:
       title:
         t: settingsUi.plugin.uninstallTitle
@@ -31577,6 +31587,16 @@ pdl:
                         map:
                           update: true
                           _: false
+                    - type: button
+                      label:
+                        t: retainedRelease.action
+                        args:
+                          - $.sel.retainedRollback.version
+                      act: pluginRetainedRollback
+                      args:
+                        k: $.sel.key
+                      busy: $.sel.rollingBack
+                      when: $.sel.retainedRollback
                     - type: button
                       label: t:ext.needAct.error
                       act: capRestart

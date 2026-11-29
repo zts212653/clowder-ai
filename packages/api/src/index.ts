@@ -1689,7 +1689,7 @@ async function initializeApi(
     './routes/memory-matter-provider.js'
   );
   const matterRouteProvider = createMatterRouteProvider(memoryProvider);
-  const { projectMatter, readMatterReceipt } = createMatterCueReadProvider(memoryProvider);
+  const { projectMatter, readMatterReceipt, readMatterDrill } = createMatterCueReadProvider(memoryProvider);
   const matterMemoryService = new MatterMemoryService({
     db: memoryServices.store.getDb(),
     messageStore,
@@ -2850,7 +2850,8 @@ async function initializeApi(
         epochs: contextEpochStore,
       }),
     },
-    matterMemoryService,
+    matterDiscovery: matterMemoryService,
+    readMatterDrill,
     ...(memoryServices.catalog && memoryServices.collectionStores
       ? {
           contextProjectDiscovery: {

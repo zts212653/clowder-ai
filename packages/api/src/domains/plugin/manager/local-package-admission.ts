@@ -473,6 +473,36 @@ export class LocalPluginPackageAdmission {
     }
   }
 
+  async retainedRelease(pluginId: string) {
+    if (pluginId !== MEMORY_PLUGIN_ID) return undefined;
+    const snapshot = await this.options.inventory.store.snapshot({ pluginId, includeRetainedPackages: true });
+    const match = this.retainedMemoryPair(snapshot);
+    return match && { version: match.retained.version, packageDigest: match.retained.packageDigest };
+  }
+
+  private retainedMemoryPair(snapshot: PluginInventorySnapshot, digest?: string) {
+    const current = snapshot.instances.find(
+      (record) => record.pluginId === MEMORY_PLUGIN_ID && record.lifecycleState === 'installed',
+    );
+    const installed = snapshot.packages.find((record) => record.packageDigest === current?.packageDigest);
+    if (
+      !current ||
+      !installed?.manifest ||
+      !isAdmittedMemoryPackage(installed) ||
+      installed.version !== '0.1.0-candidate.23'
+    )
+      return undefined;
+    const retained = snapshot.packages.find(
+      (record) =>
+        record.version === '0.1.0-candidate.22' &&
+        record.packageState === 'installed' &&
+        isAdmittedMemoryPackage(record) &&
+        (!digest || record.packageDigest === digest),
+    );
+    if (!retained?.manifest) return undefined;
+    return { current, installed, retained, manifest: retained.manifest };
+  }
+
   /**
    * Restore the V84-compatible .22 release from the same Host's verified catalog inventory.
    * Reinstall .23 through normal catalog installation when it is offered again.
@@ -485,24 +515,11 @@ export class LocalPluginPackageAdmission {
       pluginId: MEMORY_PLUGIN_ID,
       packageDigests: [release.packageDigest],
     });
-    const current = snapshot.instances.find(
-      (instance) => instance.pluginId === MEMORY_PLUGIN_ID && instance.lifecycleState === 'installed',
-    );
-    const installed = snapshot.packages.find((record) => record.packageDigest === current?.packageDigest);
-    const retained = snapshot.packages.find((record) => record.packageDigest === release.packageDigest);
-    if (
-      !current ||
-      !installed?.manifest ||
-      !retained?.manifest ||
-      !isAdmittedMemoryPackage(installed) ||
-      !isAdmittedMemoryPackage(retained) ||
-      retained.packageState !== 'installed' ||
-      installed.version !== '0.1.0-candidate.23' ||
-      retained.version !== '0.1.0-candidate.22' ||
-      release.version !== retained.version
-    ) {
+    const pair = this.retainedMemoryPair(snapshot, release.packageDigest);
+    if (!pair || release.version !== pair.retained.version) {
       throw new OfficialPluginInstallError('UPDATE_NOT_NEWER', 'No compatible retained memory release is available');
     }
+    const { current, installed, retained, manifest } = pair;
     const expected = {
       pluginId: current.pluginId,
       pluginInstanceId: current.pluginInstanceId,
@@ -543,7 +560,7 @@ export class LocalPluginPackageAdmission {
         'Confirm restoring the retained memory release while keeping this installation and its data.',
         {
           confirmation: expected,
-          displayName: retained.manifest.name,
+          displayName: manifest.name,
           currentVersion: installed.version,
           candidateVersion: retained.version,
         },
@@ -551,7 +568,7 @@ export class LocalPluginPackageAdmission {
     }
     const restore = () =>
       this.admitVerifiedCatalogCandidate(snapshot, {
-        manifest: retained.manifest,
+        manifest,
         computedPackageDigest: retained.packageDigest,
         expectedPackageDigest: release.packageDigest,
         packagePluginId: retained.pluginId,

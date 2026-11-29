@@ -357,6 +357,8 @@ function bindPluginSpaces() {
             version: chosen.installedVersion || chosen.availableVersion,
             pkg: chosen.source.packageName || '',
             desc: description(chosen),
+            retainedRollback: placementData().pluginDetails[chosen.pluginId]?.retainedRollback,
+            rollingBack: opOf(chosen) === 'rollback',
             canRestart: !!chosen.actions.repair,
             need: selected.need,
             blocked: S.extBlocked === chosen.pluginId && chosen.config !== 'ready',
@@ -642,7 +644,10 @@ function bindPluginSpaces() {
           {},
           { expectedVersion: plugin.availableVersion, expectedRevision: plugin.lifecycleRevision },
         )
-        .then(read),
+        .then(async function () {
+          await read();
+          await readDetail(d.k);
+        }),
     );
   };
   A.install = function (d) {
@@ -663,6 +668,42 @@ function bindPluginSpaces() {
       'install',
       chatPort.action('settingsPluginInstall', { value: JSON.stringify(input) }).then(function () {
         receivePlugins(chatDataSnapshot.project.settings.plugins.plugins);
+      }),
+    );
+  };
+  A.pluginRetainedRollback = function (d) {
+    const plugin = placementData().pluginDetails[d.k];
+    if (!plugin?.retainedRollback || plugin.source.kind !== 'catalog') return;
+    const path = '/api/plugin-manager/plugins/install';
+    const request = {
+      source: { kind: 'catalog', catalogId: plugin.source.catalogId },
+      expectedVersion: plugin.retainedRollback.version,
+      expectedDigest: plugin.retainedRollback.packageDigest,
+    };
+    pluginOp(
+      d.k,
+      'rollback',
+      api.post(path, {}, { ...request, rollback: {} }).catch(function (error) {
+        if (error.status !== 409 || error.code !== 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED' || !error.replacement)
+          throw error;
+        if (S.dialog) return;
+        const offer = error.replacement;
+        dialog({
+          kind: 'pluginRetainedRollback',
+          args: offer,
+          on: function () {
+            pluginOp(
+              d.k,
+              'rollback',
+              api
+                .post(path, {}, { ...request, rollback: { confirmation: offer.confirmation } })
+                .then(read)
+                .then(function () {
+                  return readDetail(d.k);
+                }),
+            );
+          },
+        });
       }),
     );
   };
