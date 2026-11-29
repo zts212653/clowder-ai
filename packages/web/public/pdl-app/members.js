@@ -357,7 +357,9 @@ function bindMembers() {
   function isDshDraft(state, runtime = selectedRuntime(state.form)) {
     return runtime?.dshDesktop || savedDshBinding(state) || (!state.id && dshTemplate(state.form));
   }
-  // A stored DSH route is an opaque ACP [provider, model] tuple; only its readable form may reach the page.
+  // A stored DSH route is an opaque ACP [provider, model] tuple. The page reads `模型 · provider` — the order the
+  // settings fixture and every picker use — and the raw tuple never reaches a person. Must stay identical to
+  // packages/web/src/lib/dsh-model-label.ts, which the React surfaces use; this runtime cannot import it.
   function dshRouteLabel(value) {
     if (typeof value !== 'string' || value.charAt(0) !== '[') return value;
     try {
@@ -368,7 +370,7 @@ function bindMembers() {
         route[1] &&
         typeof route[0] === 'string' &&
         typeof route[1] === 'string'
-        ? route[0] + ' / ' + route[1]
+        ? route[1] + ' · ' + route[0]
         : value;
     } catch (error) {
       return value;
@@ -384,9 +386,9 @@ function bindMembers() {
   function memberTuning(preferences, isDsh, f) {
     const memberEffort = preferences.effortSource === 'member';
     const owned = !isDsh || memberEffort;
-    // Fast is a member-recorded request tier (`cli.serviceTier`). A missing value is neither Standard nor Fast,
-    // and a tool-wide default never becomes a member value.
-    const memberFast = !!(f && f.codexSpeed);
+    // Fast is a member-recorded request tier (`cli.serviceTier`). Only Codex OAuth can store one, so elsewhere a
+    // value is legacy state, not an editable member setting. A missing value is neither Standard nor Fast.
+    const memberFast = !!f?.codexSpeed;
     return {
       effortLabel: owned ? preferences.effortLabel : undefined,
       effortSource: owned ? preferences.effortSource : undefined,
@@ -538,8 +540,10 @@ function bindMembers() {
         // Without a catalog the stored route is still readable; the raw tuple stays only in `model`.
         modelLabel: dshRouteLabel(f.defaultModel),
         modelSource: f.defaultModel ? 'member' : undefined,
-        effortLabel: undefined,
-        effortSource: undefined,
+        // The catalog only supplies effort labels and selectable options; a stored value is evidence on its own,
+        // so an explicit cli.effort must still read as the member's own even when no catalog arrived.
+        effortLabel: f.cliEffort || undefined,
+        effortSource: f.cliEffort ? 'member' : undefined,
       };
     const selected = catalog.models.find(function (m) {
       return m.value === f.defaultModel;
@@ -762,8 +766,6 @@ function bindMembers() {
       legacyDsh =
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),
       shared = clientSettingsState();
-    // Fast is a request-speed toggle: only a member that recorded one may show it. DSH reports none at all.
-    const dshFastKnown = !!f.codexSpeed;
     const d = Object.fromEntries(
       Object.keys(memberFields).map(function (key) {
         return [key, f[memberFields[key]]];
@@ -872,6 +874,11 @@ function bindMembers() {
         runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault,
         state.id,
       ),
+      // `d.model` stays the exact value a save writes; this is what the control shows the person.
+      modelDisplay: cloud
+        ? cat && cat.defaultModel
+        : memberPreferences(f, catalogState, runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault)
+            .modelLabel,
       dshSetupError:
         catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
           ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
@@ -911,12 +918,12 @@ function bindMembers() {
       handleLock: cloud ? cat.mentionPatterns[0] : d.aliases.length === 1 ? d.aliases[0] : '',
       ctxDirty: !!state.strategy && JSON.stringify(state.strategy) !== JSON.stringify(state.strategyOriginal),
       hybrid: d.ctxStrat === 'hybrid',
-      // Fast is a request-speed toggle, and only a member that actually recorded a Fast state may show it.
-      // A DSH member reports no Fast at all: the field stays out and the page says 未报告 instead of implying "off".
-      speedOn:
-        dshFastKnown ||
-        (!isDsh && f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp'),
-      speedUnreported: !!isDsh && !dshFastKnown,
+      // The Fast toggle is editable exactly where the save path can write it: Codex OAuth. Anywhere else the
+      // value, if a member recorded one, is shown read-only; an unreported Fast says so instead of implying off.
+      speedOn: !isDsh && f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp',
+      speedReported: !isDsh && !!(f.codexSpeed) && !(f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp'),
+      speedReportedLabel: !isDsh && f.codexSpeed ? f.codexSpeed : '',
+      speedUnreported: !f.codexSpeed,
       astra: /astra/.test(f.defaultModel),
       invalid: {},
       routing: null,

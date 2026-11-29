@@ -6411,6 +6411,16 @@ pdl:
                             text: t:memberForm.runtime.fastUnreported
                         when: $.form.speedUnreported
                       - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-reported
+                        control:
+                          - type: text
+                            variant: value
+                            text: $.form.speedReportedLabel
+                        foot:
+                          - text: t:memberForm.runtime.fastReadOnly
+                        when: $.form.speedReported
+                      - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
                         control:
@@ -6762,6 +6772,16 @@ pdl:
                             variant: meta
                             text: t:memberForm.runtime.fastUnreported
                         when: $.form.speedUnreported
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-reported
+                        control:
+                          - type: text
+                            variant: value
+                            text: $.form.speedReportedLabel
+                        foot:
+                          - text: t:memberForm.runtime.fastReadOnly
+                        when: $.form.speedReported
                       - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
@@ -7885,7 +7905,7 @@ pdl:
             use: v2Input
             props:
               id: f-model
-              value: $.form.d.model
+              value: $.form.modelDisplay
               input: md
               change: md
               args:
@@ -7935,7 +7955,9 @@ pdl:
                     tool_config: t:memberForm.runtime.source.tool_config
                     account_config: t:memberForm.runtime.source.account_config
                 - $.form.preferences.catalog.defaultModelLabel
-            when: $.form.preferences.catalog.defaultModelLabel
+            when:
+              - $.form.preferences.catalog.defaultModelLabel
+              - "!$.form.d.model"
           - text: $.form.dshSetupError
             tone: danger
             when: $.form.dshSetupError

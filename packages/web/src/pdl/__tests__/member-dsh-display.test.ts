@@ -28,6 +28,7 @@ const DSH_MEMBER = {
 };
 
 const CODE_MEMBER = {
+  acp: undefined as { command: string; startupArgs: string[]; transport: string } | undefined,
   id: 'codex',
   nickname: '砚砚 GPT-6.2-Sol · xhigh',
   name: '缅因猫',
@@ -66,9 +67,11 @@ type BootOptions = {
   param?: string;
   /** A member-recorded Fast tier (`cli.serviceTier`); absent means the member reports none. */
   fast?: string;
+  /** A member-recorded effort (`cli.effort`); absent means the member configured none. */
+  effort?: string;
 };
 
-function boot({ catalog, route = 'members', param = '', fast = '' }: BootOptions) {
+function boot({ catalog, route = 'members', param = '', fast = '', effort = '' }: BootOptions) {
   const requested: string[] = [];
   const heldKeys = new Set<string>();
   const projectionNeeded = new Set<string>();
@@ -88,6 +91,7 @@ function boot({ catalog, route = 'members', param = '', fast = '' }: BootOptions
     acpAgentProvider: null,
     cliConfigArgs: [],
     codexSpeed: cat.id === DSH_ID ? fast : '',
+    cliEffort: cat.id === DSH_ID ? effort : '',
   });
   const settings = {
     cats: [DSH_MEMBER, CODE_MEMBER].map((cat) => ({ ...cat, form: memberForm(cat) })),
@@ -211,7 +215,7 @@ it('list row shows a readable route label when the Desktop catalog never resolve
   const rows = runInContext('VM.members().rows', context);
   const dsh = rows.find((row: { id: string }) => row.id === DSH_MEMBER.id);
   // The card prints `model`; for a DSH member that must never be the opaque tuple.
-  expect(dsh.model).toBe('deepseek-official / deepseek-flash');
+  expect(dsh.model).toBe('deepseek-flash · deepseek-official');
   expect(dsh.model).not.toContain('["');
   // The exact stored value stays addressable for save/compare paths.
   expect(dsh.savedModel).toBe(DSH_STORED);
@@ -224,7 +228,7 @@ it('list row never presents the fleet-wide Desktop default as the member model l
   const rows = runInContext('VM.members().rows', context);
   const dsh = rows.find((row: { id: string }) => row.id === DSH_MEMBER.id);
   // The list names the member's own model; the fleet default may only appear as a qualified hint elsewhere.
-  expect(dsh.model).toBe('deepseek-official / deepseek-flash');
+  expect(dsh.model).toBe('deepseek-flash · deepseek-official');
   expect(dsh.model).not.toContain('DeepSeek-V4.1-Flash');
   expect(dsh.model).not.toContain('["');
   expect(dsh.savedModel).toBe(DSH_STORED);
@@ -268,16 +272,50 @@ it('detail page never shows a Fast toggle for a member whose Fast state is unrep
   expect(detail.form.preferences.fastKnown).toBe(false);
 });
 
-it('detail page shows the Fast field once the member itself records a request tier', async () => {
-  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID, fast: 'standard' });
+it('detail page keeps a DSH Fast value read-only instead of offering a toggle that cannot save', async () => {
+  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID, fast: 'fast' });
   await settle();
   runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = 'member'`, context);
   await settle();
   const detail = runInContext('VM.member()', context) as {
-    form: { speedOn: boolean; speedUnreported: boolean; preferences: { fastKnown?: boolean; fastUnset?: boolean } };
+    form: {
+      speedOn: boolean;
+      speedReported: boolean;
+      speedUnreported: boolean;
+      preferences: { fastKnown?: boolean };
+    };
   };
+  // The save path only writes cli.serviceTier for Codex OAuth, so a DSH legacy value must not look editable.
+  expect(detail.form.speedOn).toBe(false);
+  expect(detail.form.speedReported).toBe(false);
   expect(detail.form.preferences.fastKnown).toBe(true);
-  expect(detail.form.preferences.fastUnset).toBe(false);
-  expect(detail.form.speedOn).toBe(true);
   expect(detail.form.speedUnreported).toBe(false);
+});
+
+it('detail page keeps an explicit member effort when no catalog resolved', async () => {
+  const { settle, context } = boot({ catalog: null, route: 'member', param: DSH_ID, effort: 'high' });
+  await settle();
+  runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = 'member'`, context);
+  await settle();
+  const detail = runInContext('VM.member()', context) as {
+    form: { preferences: { effort?: string; effortLabel?: string; effortSource?: string; effortUnset?: boolean } };
+  };
+  // A stored cli.effort is evidence on its own; a missing catalog only means no label list, not "unset".
+  expect(detail.form.preferences.effortLabel).toBe('high');
+  expect(detail.form.preferences.effortSource).toBe('member');
+  expect(detail.form.preferences.effortUnset).toBe(false);
+});
+
+it('detail model control shows the member label while the save value stays the stored route', async () => {
+  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID });
+  await settle();
+  runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = 'member'`, context);
+  await settle();
+  const detail = runInContext('VM.member()', context) as {
+    form: { d: { model: string }; modelDisplay: string };
+  };
+  expect(detail.form.modelDisplay).toBe('DeepSeek-V4.1-Flash · deepseek-official');
+  expect(detail.form.modelDisplay).not.toContain('["');
+  // the exact value a save writes is untouched
+  expect(detail.form.d.model).toBe(DSH_STORED);
 });
