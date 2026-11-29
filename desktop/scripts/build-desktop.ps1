@@ -502,12 +502,12 @@ foreach ($t in $archiveTargets) {
         if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
         if ($t.Name -eq 'deploy-api') {
             $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
-            foreach ($requiredEntry in @('./dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json')) {
+            foreach ($requiredEntry in @('./dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json', './dist/scripts/agy-account-login.js')) {
                 if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
                     throw "deploy-api archive missing required entry: $requiredEntry"
                 }
             }
-            Write-Ok "deploy-api archive contains optimized desktop entry and startup manifest"
+            Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest and AGY login launcher"
         }
         continue
     }

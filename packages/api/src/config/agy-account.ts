@@ -1,9 +1,9 @@
-import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { AccountConfig } from '@cat-cafe/shared';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
-import { findMonorepoRoot } from '../utils/monorepo-root.js';
+import { findMonorepoRootOrNull } from '../utils/monorepo-root.js';
 import { resolveAccountWriteRoot } from './account-store-topology.js';
 import {
   areWin32DirectoriesAclPrivate,
@@ -110,5 +110,16 @@ function shellQuote(value: string): string {
 export function agyLoginCommand(home: string): string | undefined {
   const command = resolveCliCommand('agy');
   if (!command) return undefined;
-  return `pnpm --dir ${shellQuote(findMonorepoRoot())} agy:account:login --home ${shellQuote(home)}`;
+  const runtimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT?.trim();
+  if (runtimeRoot) {
+    const script = join(runtimeRoot, 'packages', 'api', 'dist', 'scripts', 'agy-account-login.js');
+    if (existsSync(script)) {
+      const invoke = process.platform === 'win32' ? '& ' : '';
+      return `${invoke}${shellQuote(process.execPath)} ${shellQuote(script)} --home ${shellQuote(home)}`;
+    }
+  }
+  const checkout = findMonorepoRootOrNull();
+  if (checkout && existsSync(join(checkout, 'package.json'))) {
+    return `pnpm --dir ${shellQuote(checkout)} agy:account:login --home ${shellQuote(home)}`;
+  }
 }

@@ -27,7 +27,7 @@ export async function loginAgyAccount(argv: string[]): Promise<number> {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: pnpm agy:account:login --home <account-directory>\nComplete personal Google OAuth in the official CLI.\n',
+      'Use the official login command shown in Accounts with --home <account-directory>.\nComplete personal Google OAuth in the official CLI.\n',
     );
     return 0;
   }
