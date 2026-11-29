@@ -9,6 +9,7 @@ import { parsePrSource, readPrTruth, worktreePrBinding } from './lib/worktree-pr
 import { moveToQuarantine, quarantineRoot, readQuarantineRecords } from './lib/worktree-quarantine.mjs';
 import { classifyEntry } from './lib/worktree-reaper-core.mjs';
 import { isAncestor, officialMergeRef, safeRealpath } from './lib/worktree-reaper-probes.mjs';
+import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { planReapEntry } from './worktree-reaper.mjs';
 
 const quarantineKey = (key) => 'worktree:' + createHash('sha256').update(`quarantine:${key}`).digest('hex');
@@ -58,8 +59,24 @@ export async function quarantineMergedNotice({ repo, notice, readOwnerState, rea
     repository === 'zts212653/clowder-ai' ? 'next' : repository === 'zts212653/clowder-ai-plugins' ? 'main' : null;
   if (!target || !official?.endsWith(`/${target}`)) return { reason: 'merge-unverified' };
   const state = await readOwnerState();
-  const opts = { repo, automatic: true, readOwnerState: () => state, now, cwdProbe };
-  const entry = planReapEntry(path, opts);
+  const nativeWindows = process.platform === 'win32' && !cwdProbe;
+  const opts = {
+    repo,
+    automatic: true,
+    readOwnerState: () => state,
+    now,
+    cwdProbe: nativeWindows ? () => null : cwdProbe,
+  };
+  const inspect = (checkOccupancy) => {
+    const facts = planReapEntry(path, opts);
+    if (!nativeWindows || !facts || facts.quarantined || !facts.registered) return facts;
+    // Evaluate inexpensive rejection reasons first. This provisional pass never moves an entry.
+    const eligible = classifyEntry({ ...facts, busy: false }, undefined, now);
+    if (!checkOccupancy || eligible.verdict !== 'quarantine') return { ...facts, ...eligible };
+    const observed = { ...facts, busy: windowsWorktreeBusy(path) };
+    return { ...observed, ...classifyEntry(observed, undefined, now) };
+  };
+  const entry = inspect(false);
   if (!entry || entry.quarantined || entry.head !== head || entry.lifecycle?.owner !== owner)
     return { reason: 'origin-changed' };
   const origin = entry.lifecycle.origin;
@@ -82,7 +99,7 @@ export async function quarantineMergedNotice({ repo, notice, readOwnerState, rea
     key !== mergedNoticeKey(repo, path, head, owner, sourceRef, truth.mergedAt, entry.lifecycle.createdAt)
   )
     return { reason: 'merge-unverified' };
-  const checked = planReapEntry(path, opts);
+  const checked = inspect(true);
   if (checked?.verdict !== 'quarantine') return { reason: checked?.reason ?? 'origin-changed' };
   if (checked.head !== head || !isDeepStrictEqual(checked.lifecycle, entry.lifecycle))
     return { reason: 'origin-changed' };

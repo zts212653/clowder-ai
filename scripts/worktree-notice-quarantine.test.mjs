@@ -1,9 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, git, idle, NOW } from './lib/worktree-finish-fixture.mjs';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
+import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { quarantineMergedNotice } from './worktree-notice-quarantine.mjs';
 
 test('a scheduled merged notice holds a new pin and moves only a proven old checkout with a restore receipt', async () => {
@@ -49,7 +52,10 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
       (await quarantineMergedNotice({ ...options, notice: { ...notice, userId: 'other' } })).reason,
       'origin-changed',
     );
-    const done = await quarantineMergedNotice(options);
+    const done = await quarantineMergedNotice({
+      ...options,
+      cwdProbe: process.platform === 'win32' ? undefined : idle,
+    });
     assert.equal(done.kind, 'merged-quarantined');
     assert.equal(existsSync(path), false);
     assert.equal(readFileSync(join(done.archivePath, 'README.md'), 'utf8'), original);
@@ -61,3 +67,42 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
     rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test(
+  'Windows protects a live checkout with a nested cwd, open file or loaded script outside the checkout',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const f = fixture();
+    try {
+      const path = f.make('windows-use');
+      const nested = join(path, 'nested');
+      mkdirSync(nested);
+      const code = `const fs=require('node:fs');let fd;process.on('message',m=>{
+      if(m==='exit'){if(fd)fs.closeSync(fd);process.disconnect();return;}
+      if(m.file)fd=fs.openSync(m.file,'r');process.send('ready');
+    });`;
+      const script = join(path, 'active.cjs');
+      writeFileSync(script, code);
+      assert.equal(windowsWorktreeBusy(path), false);
+      for (const use of ['nested-cwd', 'open-file', 'loaded-script']) {
+        const child = spawn(process.execPath, use === 'loaded-script' ? [script] : ['-e', code], {
+          cwd: use === 'nested-cwd' ? nested : f.root,
+          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        });
+        try {
+          const ready = once(child, 'message');
+          child.send(use === 'open-file' ? { file: join(path, 'README.md') } : {});
+          await ready;
+          assert.equal(windowsWorktreeBusy(path), true, use);
+        } finally {
+          const exited = once(child, 'exit');
+          child.send('exit');
+          await exited;
+        }
+      }
+      assert.equal(windowsWorktreeBusy(path), false, 'same checkout after the fixture processes exit');
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+);
