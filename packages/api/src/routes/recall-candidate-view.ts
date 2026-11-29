@@ -7,14 +7,13 @@ import type { MemoryCueSourceReader } from '../domains/memory/cue/MemoryCueSourc
 import { type RecallCueCoordinate, type RecallSourceView, recallCueViewReader } from './recall-cue-view.js';
 import type { RecallOwnerMessageSources } from './recall-owner-message-view.js';
 
+type OwnerProfileMetadata = Pick<ProfileMemoryOwnerEntry, 'id' | 'revision' | 'title' | 'status'> | null;
+
 export interface RecallSourceReaders extends RecallOwnerMessageSources {
   readDocumentCandidate?: (anchor: string) => Promise<MemoryRecallCandidate | null>;
   cueSourceReader?: MemoryCueSourceReader;
   profileMemoryStore?: {
-    get(
-      ownerUserId: string,
-      memoryId: string,
-    ): Pick<ProfileMemoryOwnerEntry, 'id' | 'revision' | 'title' | 'status'> | null;
+    get(ownerUserId: string, memoryId: string): OwnerProfileMetadata | Promise<OwnerProfileMetadata>;
   };
   threadStore?: {
     get(
