@@ -42,6 +42,22 @@
       ]
     },
     {
+      "id": "f338-cache-retention",
+      "owner": "cache-retention",
+      "state": "indexed",
+      "reason": "Canonical revisioned retention windows publish their bounded due and rotating reconciliation indexes in the same Redis Lua CAS. The existing coordinator drains due windows and reconciles durable receipts through those indexes; it retains the original Queue, Task and session owners.",
+      "storeAudit": [
+        "packages/api/src/domains/cats/services/session/cache/CacheRetentionStateStore.ts",
+        "packages/api/src/domains/cats/services/session/cache/cache-retention-scan.ts",
+        "packages/api/test/f318-claude-sdk-retention-scheduler.test.ts",
+        "packages/api/test/f318-claude-sdk-retention-settlement.test.ts",
+        "packages/api/test/f318-claude-sdk-retention-return-order.test.ts"
+      ],
+      "sites": [
+        "packages/api/src/domains/cats/services/session/cache/cache-retention-task.ts#cacheRetentionTask.trigger:interval"
+      ]
+    },
+    {
       "id": "exempt:config/codex-login-terminal-worker.ts",
       "owner": "packages/api/src/config/codex-login-terminal-worker.ts",
       "state": "exempt",
@@ -109,6 +125,24 @@
       ]
     },
     {
+      "id": "exempt:domains/cats/services/agents/invocation/egress/InvocationEgressMeter.ts",
+      "owner": "packages/api/src/domains/cats/services/agents/invocation/egress/InvocationEgressMeter.ts",
+      "state": "exempt",
+      "reason": "Samples telemetry for the current in-memory turns only; the interval is unref'ed and cleared when the last turn ends. It does not discover or replay durable work.",
+      "sites": [
+        "packages/api/src/domains/cats/services/agents/invocation/egress/InvocationEgressMeter.ts#InvocationEgressMeter.beginTurn.setInterval"
+      ]
+    },
+    {
+      "id": "exempt:domains/cats/services/agents/invocation/egress/alert-notices.ts",
+      "owner": "packages/api/src/domains/cats/services/agents/invocation/egress/alert-notices.ts",
+      "state": "exempt",
+      "reason": "Retries one in-memory egress notice under its existing per-turn idempotency key, including after that turn ends; unref'ed backoff is capped at 30 failed appends. This timer neither enumerates durable waits nor reconstructs pending notices after process restart.",
+      "sites": [
+        "packages/api/src/domains/cats/services/agents/invocation/egress/alert-notices.ts#AlertNotices.send.setTimeout"
+      ]
+    },
+    {
       "id": "exempt:domains/cats/services/agents/providers/acp/AcpClient.ts",
       "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpClient.ts",
       "state": "exempt",
@@ -142,6 +176,15 @@
       "reason": "Polls a single current provider transcript file, not historical sessions.",
       "sites": [
         "packages/api/src/domains/cats/services/agents/providers/pty/pty-utils.ts#watchForTranscriptFile.pollInterval"
+      ]
+    },
+    {
+      "id": "exempt:domains/cats/services/session/cache/CacheRetentionProbeService.ts",
+      "owner": "packages/api/src/domains/cats/services/session/cache/CacheRetentionProbeService.ts",
+      "state": "exempt",
+      "reason": "Monitors one admitted cache probe for a newly busy session and aborts that probe. The unref'ed interval is cleared in the probe's finally block; durable retention discovery belongs to the separately indexed cache-retention task.",
+      "sites": [
+        "packages/api/src/domains/cats/services/session/cache/CacheRetentionProbeService.ts#CacheRetentionProbeService.probe.monitor"
       ]
     },
     {
@@ -216,6 +259,13 @@
       "state": "exempt",
       "reason": "Physical device presence heartbeat/health; no historical recovery ledger.",
       "sites": ["packages/api/src/domains/limb/LimbPresenceManager.ts#LimbPresenceManager.start.timer"]
+    },
+    {
+      "id": "exempt:domains/memory/index-yield-control.ts",
+      "owner": "packages/api/src/domains/memory/index-yield-control.ts",
+      "state": "exempt",
+      "reason": "Advances the finite, owner-controlled index-yield trial at its next block boundary. Closing or replacing the trial clears its timer, and rescheduling requires the same available owner revision; no historical recovery work is selected.",
+      "sites": ["packages/api/src/domains/memory/index-yield-control.ts#IndexYieldControl.scheduleBoundary.timer"]
     },
     {
       "id": "exempt:domains/memory/DailyContextReflectionTaskSpec.ts",
@@ -396,7 +446,8 @@
       "reason": "Mechanical TaskSpec timing/watchdog engine; recovery task owners are separately registered, and generic scheduling must not decide their fate.",
       "sites": [
         "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts#TaskRunnerV2.ensureCronWatchdog.timer",
-        "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts#TaskRunnerV2.scheduleTask.timer",
+        "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts#TaskRunnerV2.scheduleIntervalTask.timer",
+        "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts#TaskRunnerV2.scheduleIntervalTick.timer",
         "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts#TaskRunnerV2.scheduleCronTick.timer",
         "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts#TaskRunnerV2.scheduleOnceTick.timer",
         "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts#TaskRunnerV2.scheduleOnceTick.timer[2]",

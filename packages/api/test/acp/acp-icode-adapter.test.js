@@ -50,6 +50,7 @@ const USER_STDIO_SERVER = { name: 'user-tool', command: 'node', args: ['tool.js'
 /** Per-turn callback env as assembled by invoke-single-cat for one invocation. */
 const GATEWAY_ENV = {
   CAT_CAFE_API_URL: 'http://127.0.0.1:4604',
+  CAT_CAFE_CAT_ID: 'icode',
   CAT_CAFE_INVOCATION_ID: 'inv-turn-1',
   CAT_CAFE_CALLBACK_TOKEN: 'tok-turn-1',
   CAT_CAFE_THREAD_ID: 'th-1',

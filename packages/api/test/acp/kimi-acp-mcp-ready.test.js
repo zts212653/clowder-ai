@@ -789,7 +789,7 @@ console.log(JSON.stringify({ tools: svc.frozenTools, nodeOptions: process.env.NO
       'mcp__cat-cafe__cat_cafe_search_evidence',
       'mcp__cat-cafe__cat_cafe_post_message',
     ]);
-    assert.equal(fixed.nodeOptions, null);
+    assert.equal(fixed.nodeOptions, control.nodeOptions, 'the wrapper must retain the inherited test-host loader');
 
     const rejectedRaw = execFileSync(launch.command, launch.args, {
       encoding: 'utf8',
@@ -797,6 +797,7 @@ console.log(JSON.stringify({ tools: svc.frozenTools, nodeOptions: process.env.NO
     });
     const rejected = JSON.parse(rejectedRaw.trim());
     assert.deepEqual(rejected.tools, ['Read', 'Bash']);
+    assert.equal(rejected.nodeOptions, control.nodeOptions, 'rejection must not leak the wrapper preload either');
   });
 
   it('keeps real 2.3.1 scoped-member admission untouched while still wrapping ordinary 2.7.2 AcpServiceFactory', async (t) => {

@@ -37,7 +37,7 @@ test('read-only exec retains the Apps fence even when member config requests App
   });
   for await (const _event of service.invoke('read-only probe', {
     cliConfigArgs: ['--enable', 'apps'],
-    toolExecutionPolicy: { mode: 'read_only' },
+    toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
   })) {
   }
   const config = codexConfigObjectFromArgs(launch.args);

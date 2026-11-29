@@ -88,7 +88,7 @@ function pluginBytes(version = '0.1.0-alpha.1') {
   ]);
 }
 
-test('archive admission preserves source bytes and rejects duplicate installation without changing configuration', async () => {
+test('archive admission preserves source bytes and requires confirmation without changing configuration', async () => {
   await privateRoot(async (root) => {
     const sourceArchive = join(root, 'source package ; $literal.tgz');
     const store = new MemoryPluginInventoryStore();
@@ -107,10 +107,9 @@ test('archive admission preserves source bytes and rejects duplicate installatio
     );
     const before = await store.snapshot();
     const bytes = await readFile(sourceArchive);
-    await assert.rejects(
-      admission.install({ kind: 'local-archive', path: sourceArchive }),
-      /inventory admission failed/,
-    );
+    await assert.rejects(admission.install({ kind: 'local-archive', path: sourceArchive }), {
+      code: 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED',
+    });
     assert.deepEqual(await readFile(sourceArchive), bytes);
     const snapshot = await store.snapshot();
     assert.equal(snapshot.instances.length, 1);

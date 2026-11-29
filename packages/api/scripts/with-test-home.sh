@@ -117,6 +117,7 @@ unset OPENAI_API_KEY
 unset GOOGLE_API_KEY
 unset GEMINI_API_KEY
 unset MOONSHOT_API_KEY
+unset NODE_PATH
 
 # REDIS_URL is a runtime binding like the variables above, but unsetting it is
 # not enough: an absent URL can select a shared default endpoint. Nor is 6398

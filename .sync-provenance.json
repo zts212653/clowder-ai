@@ -1,5 +1,5 @@
 {
-  "source_commit_sha": "24430f6d7c57544a79ccfc0089dede50d76e167b",
+  "source_commit_sha": "e181f029b9aaa38c5d354cf000b06068275a2bdb",
   "target_head_sha": "b0a6ca06f3b019f40190130cb59b34e95b7d6b7c",
   "release_tag": null,
   "source_snapshot_tag": null,
@@ -8,7 +8,7 @@
   "excluded_file_count": 132,
   "transform_count": 32,
   "secret_scan_result": "clean",
-  "synced_at": "2026-11-29T08:25:54Z",
+  "synced_at": "2026-11-29T10:27:52Z",
   "publicBehaviorReporter": {
     "changeCount": 175,
     "watchlistTouched": true,
@@ -16,13 +16,13 @@
     "allowEmptyNotes": false,
     "allowEmptyNotesReason": null,
     "blockReason": null,
-    "reportBasename": "public-behavior-impact-2026-11-29T08-36-29-534Z.json"
+    "reportBasename": "public-behavior-impact-2026-11-29T10-43-12-813Z.json"
   },
   "publicDeltaGate": {
     "blockCount": 0,
     "overrideCount": 0,
     "cvoApprovalRequired": false,
-    "passCount": 6982,
-    "reportBasename": "sync-public-delta-gate-2026-11-29T083220130Z.json"
+    "passCount": 6989,
+    "reportBasename": "sync-public-delta-gate-2026-11-29T103922339Z.json"
   }
 }

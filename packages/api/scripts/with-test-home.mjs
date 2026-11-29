@@ -16,6 +16,9 @@ const CANCEL_SUBTREE_WAIT_MS = 5000;
 const sleep = (milliseconds) => new Promise((resolveSleep) => setTimeout(resolveSleep, milliseconds));
 
 const CLEARED_ENV_KEYS = [
+  // Package-manager shims may inject their own loader search path. Tests that
+  // exercise untrusted loaders must introduce that evidence inside the sandbox.
+  'NODE_PATH',
   'CAT_CAFE_GLOBAL_CONFIG_ROOT',
   'CAT_CAFE_CONFIG_ROOT',
   'CAT_TEMPLATE_PATH',

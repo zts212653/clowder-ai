@@ -504,6 +504,7 @@ for (const entrypoint of ['with-test-home.mjs', 'with-test-home.sh']) {
     { skip: entrypoint.endsWith('.sh') && process.platform === 'win32' },
     () => {
       const keys = [
+        'NODE_PATH',
         'CAT_CAFE_MANAGED_JOB_ID',
         'CAT_CAFE_MANAGED_GATE_RECOVERY_PROTOCOL',
         'CAT_CAFE_MANAGED_GATE_RESUME_EPOCH',

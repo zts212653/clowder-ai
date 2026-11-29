@@ -8,7 +8,7 @@ import { linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { decideNativeHookPayload } from '../../../scripts/native-effect-target-guard.mjs';
+import { decideNativeHookFixture as decideNativeHookPayload } from './helpers/native-effect-fixture.js';
 import { nativeHookPrograms, nativeHookTestEnv } from './helpers/native-hook-programs.js';
 
 const root = mkdtempSync(join(tmpdir(), 'f306-subtraction-'));
