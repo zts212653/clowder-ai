@@ -4,11 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GroupUndoReceipt } from '@/components/ThreadSidebar/search-group-types';
 import type { ThreadAttentionGroupCommand } from '@/components/ThreadSidebar/use-attention-clusters';
 import type { ThreadLabel } from '@/stores/label-store';
+import { useChatStore } from '@/stores/chatStore';
 import type { SidebarSnapshotRow } from '@/stores/sidebarProjectionStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { extractPendingLabelSuggestions, filterSuggestions, type PendingLabelSpec } from '@/utils/batch-apply-labels';
-import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
+import {
+  invalidateSidebarProjection,
+  readEarlierSidebarThreads,
+  refreshSidebarThreadSnapshot,
+} from '@/utils/sidebar-thread-snapshot';
 import { THREAD_ATTENTION_INVALIDATED } from '@/utils/thread-attention-invalidation';
 import type { ChatData } from './chat-models';
 import { request, write } from './owner-api';
@@ -20,6 +25,7 @@ export interface SidebarOwner {
 
 export interface SidebarSource {
   owner: SidebarOwner | null;
+  hasOlderThreads?: boolean;
   classification: {
     phase: string;
     error: string;
@@ -31,6 +37,7 @@ export interface SidebarSource {
 
 export function useSidebarBindings(data: ChatData, needed: boolean | number = false) {
   const projection = useSidebarProjectionStore((s) => s.rows);
+  const hasOlderThreads = useSidebarProjectionStore((s) => s.hasOlderThreads);
   const sequence = useRef(0);
   const read = useRef<{ owner: SidebarOwner | null; error: unknown }>({ owner: null, error: null });
   const [, changed] = useState(0);
@@ -58,6 +65,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     [projection, data.threadId, data.messages],
   );
   if (source.current.attention !== attention) source.current = { ...source.current, attention };
+  if (source.current.hasOlderThreads !== hasOlderThreads) source.current = { ...source.current, hasOlderThreads };
   const publish = () => {
     source.current = { ...source.current, owner: read.current.owner };
     source.current = { ...source.current, classification: classification.current };
@@ -115,8 +123,21 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
       releaseIdentity();
     };
   }, [needed, load]);
+  useEffect(() => {
+    const sidebar = useSidebarProjectionStore.getState();
+    if (
+      needed &&
+      sidebar.hasOlderThreads &&
+      data.threadId !== 'default' &&
+      !sidebar.rows.some((row) => row.id === data.threadId)
+    ) {
+      void refreshSidebarThreadSnapshot();
+    }
+  }, [needed, data.threadId]);
   const action = async (name: string, args: Record<string, string>) => {
     switch (name) {
+      case 'sidebarLoadEarlier':
+        return readEarlierSidebarThreads();
       case 'clDismiss':
         classification.current = { phase: 'idle', error: '', newLabels: [], suggestions: [] };
         publish();
@@ -127,11 +148,14 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         publish();
         try {
           const labels = read.current.owner!.labels;
-          const unclassified = data.threads.filter(
+          const sidebar = useSidebarProjectionStore.getState();
+          if (sidebar.hasOlderThreads && !(await readEarlierSidebarThreads())) throw new Error('common.dataError');
+          const threads = sidebar.hasCanonicalSnapshot ? useChatStore.getState().threads : data.threads;
+          const unclassified = threads.filter(
             (t) => t.id !== 'default' && !t.systemKind && !t.deletedAt && !t.labels?.length,
           );
           const organizer =
-            data.threads.find((t) => t.title === 'Thread 整理助手') ??
+            threads.find((t) => t.title === 'Thread 整理助手') ??
             (await write<{ id: string }>('/api/threads', { title: 'Thread 整理助手' }));
           const format = labels.length
             ? '<!-- SUGGESTIONS_JSON:{"threadId1":["labelId1"]} -->'
@@ -231,7 +255,10 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         await invalidateSidebarProjection();
         return true;
       case 'sidebarArchive': {
-        const targets = data.threads.filter(
+        const sidebar = useSidebarProjectionStore.getState();
+        if (sidebar.hasOlderThreads && !(await readEarlierSidebarThreads())) return false;
+        const threads = sidebar.hasCanonicalSnapshot ? useChatStore.getState().threads : data.threads;
+        const targets = threads.filter(
           (t) =>
             t.projectPath === args.id && t.id !== 'default' && !t.systemKind && !t.connectorHubState && !t.deletedAt,
         );
@@ -241,7 +268,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         await Promise.all([load(), invalidateSidebarProjection()]);
         const failed = results.find((result) => result.status === 'rejected');
         if (failed?.status === 'rejected') throw failed.reason;
-        return true;
+        return targets.map((thread) => thread.id);
       }
       case 'sidebarRestore':
         try {

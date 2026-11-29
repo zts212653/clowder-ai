@@ -4854,6 +4854,9 @@
     "body": "写下批注",
     "screeningContext": "{0} · {1}"
   },
+  "sidebarHistory": {
+    "earlier": "查看更早会话"
+  },
   "pluginEntries": {
     "loading": "正在加载插件入口…",
     "error": "暂时读不到插件入口",

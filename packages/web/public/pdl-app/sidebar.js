@@ -132,6 +132,7 @@ function sidebarSubmit(m) {
   });
 }
 async function sidebarModalOpen(d) {
+  if (sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
   if (!sidebarOwner() && (await chatAction('sidebarRead')) === false) return;
   const groups = sidebarOwner().preferences.groups;
   CS.modal = {
@@ -487,6 +488,12 @@ function bindSidebar() {
       trash: '',
     };
   };
+  VM.cafeNavEarlier = function () {
+    return sidebarData().hasOlderThreads;
+  };
+  A.sidebarLoadEarlier = async function () {
+    if ((await chatAction('sidebarLoadEarlier')) === false) toast(tc('common.dataError'));
+  };
 
   A.cafeOrgView = function () {
     undoDrop();
@@ -501,7 +508,8 @@ function bindSidebar() {
       locateNode('gid', group.id, { at: 'start', ring: false });
     }
   };
-  A.cafeSearchOrg = function () {
+  A.cafeSearchOrg = async function () {
+    if (sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
     CS.f['org-preset'] = sidebarData()
       .threads.filter(function (t) {
         return !t.deletedAt && !t.systemKind && sidebarMatch(t, CS.navQ);
@@ -562,6 +570,7 @@ function bindSidebar() {
     if (window.innerWidth <= 960) S.navOpen = true;
     if (space() !== 'cafe') go('chat');
     CS.navFind = true;
+    if (sidebarData().hasOlderThreads || sidebarData().load === 'loading') void A.sidebarLoadEarlier();
     if (d && d.stay) {
       render(true);
       popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
@@ -650,16 +659,8 @@ function bindSidebar() {
   };
   ENT.proj.undo = ['false', 'remove'];
   ENT.proj.remove = async function (project) {
-    const ids = sidebarData()
-      .threads.filter(function (t) {
-        return (
-          t.projectPath === project.id && t.id !== 'default' && !t.systemKind && !t.connectorHubState && !t.deletedAt
-        );
-      })
-      .map(function (t) {
-        return t.id;
-      });
-    await chatPort.action('sidebarArchive', { id: project.id });
+    const ids = await chatAction('sidebarArchive', { id: project.id });
+    if (!ids?.length) return;
     if (ids.indexOf(chatPort.threadId) >= 0) await chatPort.action('thread', { id: 'default' });
     return function () {
       return chatPort.action('sidebarRestore', { value: JSON.stringify(ids) });

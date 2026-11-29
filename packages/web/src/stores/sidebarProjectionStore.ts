@@ -52,12 +52,13 @@ export interface SidebarProjectionState {
   rows: readonly SidebarSnapshotRow[];
   appliedGeneration: number;
   hasCanonicalSnapshot: boolean;
+  hasOlderThreads: boolean;
   pendingThreadCommands: Readonly<Record<string, PendingSidebarCommand>>;
   refreshing: boolean;
   applySidebarSnapshot: (
     snapshot: readonly SidebarSnapshotRow[],
     requestGeneration: number,
-    options?: { source?: 'server' | 'cache' },
+    options?: { source?: 'server' | 'cache'; hasOlderThreads?: boolean },
   ) => boolean;
   beginSidebarCommand: <F extends SidebarCommandField>(
     threadId: string,
@@ -131,12 +132,14 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
   rows: [],
   appliedGeneration: 0,
   hasCanonicalSnapshot: false,
+  hasOlderThreads: false,
   pendingThreadCommands: {},
   refreshing: false,
 
   applySidebarSnapshot: (snapshot, requestGeneration, options = {}) => {
     const applyStartedAt = performance.now();
     const source = options.source ?? 'server';
+    const hasOlderThreads = options.hasOlderThreads === true;
     const state = get();
     if (source === 'cache') {
       if (state.hasCanonicalSnapshot) return false;
@@ -147,6 +150,7 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
     const rows = snapshot.map(copySnapshotRow);
     set({
       rows,
+      hasOlderThreads,
       ...(source === 'server' ? { appliedGeneration: requestGeneration, hasCanonicalSnapshot: true } : undefined),
       pendingThreadCommands:
         source === 'server' ? retireObservedCommands(rows, state.pendingThreadCommands) : state.pendingThreadCommands,
@@ -154,7 +158,7 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
 
     if (source === 'server') {
       recordSidebarClientApply(rows.length, Math.round((performance.now() - applyStartedAt) * 1_000) / 1_000);
-      void saveSidebarSnapshot(rows).catch(() => {});
+      if (!hasOlderThreads) void saveSidebarSnapshot(rows).catch(() => {});
     }
     return true;
   },
