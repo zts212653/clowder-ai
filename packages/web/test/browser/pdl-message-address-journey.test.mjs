@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { tsImport } from 'tsx/esm/api';
+import 'tsx';
 import { findFreePort, stopServer, waitForPage } from './_harness.mjs';
 import { BUSY_THREAD, CURRENT_THREAD, createChatProofApi } from './fixtures/f322-chat-real-page-data.mjs';
 import { createNextDevTestEnvironment } from './next-dev-test-environment.mjs';
@@ -22,9 +22,8 @@ test(
   'cross-thread address loads and highlights the exact message at either scroll boundary',
   { timeout: 900_000 },
   async (t) => {
-    const { listPackages, readPackage, themeRoots } = await tsImport(
-      '../../../api/src/domains/console-themes/packages.ts',
-      import.meta.url,
+    const { listPackages, readPackage, themeRoots } = await import(
+      '../../../api/src/domains/console-themes/packages.ts'
     );
     const env = await createNextDevTestEnvironment('pdl-message-address');
     const port = await findFreePort();
@@ -89,7 +88,7 @@ test(
                 return route.fulfill({ headers, json: theme });
               if (url.pathname === '/api/messages' && url.searchParams.get('threadId') === BUSY_THREAD) {
                 const before = url.searchParams.get('before');
-                const until = before ? rows.findIndex((row) => before.endsWith(':' + row.id)) : rows.length;
+                const until = before ? rows.findIndex((row) => before.endsWith(`:${row.id}`)) : rows.length;
                 assert.ok(until > 0, `unexpected history cursor ${before}`);
                 const start = Math.max(0, until - 15);
                 const messages = rows.slice(start, until);
