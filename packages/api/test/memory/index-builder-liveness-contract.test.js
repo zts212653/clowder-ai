@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -11,8 +11,19 @@ import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceSto
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import { createIndexWriterDiagnostics } from '../helpers/index-writer-diagnostics.js';
 
-async function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'index-contract-'));
+const linuxSharedTemp = '/dev/shm';
+
+function livenessTempRoot() {
+  // Measure SQLite execution and lock contention without the runner's disk writeback.
+  // The file-backed checkpoint suite still exercises publication and recovery.
+  if (process.platform !== 'linux' || !existsSync(linuxSharedTemp)) return tmpdir();
+  const { type, bavail, bsize } = statfsSync(linuxSharedTemp);
+  // Reserve space for the corpus, FTS and WAL, including on small container mounts.
+  return type === 0x01021994 && bavail * bsize >= 256 * 1024 * 1024 ? linuxSharedTemp : tmpdir();
+}
+
+async function fixture(t, tempRoot = tmpdir()) {
+  const root = mkdtempSync(join(tempRoot, 'index-contract-'));
   const docs = join(root, 'docs');
   mkdirSync(join(docs, 'features'), { recursive: true });
   const store = new SqliteEvidenceStore(join(root, 'evidence.sqlite'));
@@ -62,7 +73,8 @@ test(
   'online history indexing yields between message batches while same-DB ledger writes proceed',
   { timeout: 30_000 },
   async (t) => {
-    const { root, docs, store } = await fixture(t);
+    const tempRoot = livenessTempRoot();
+    const { root, docs, store } = await fixture(t, tempRoot);
     const messages = Array.from({ length: 2000 }, (_, i) => ({
       id: `m-${i}`,
       threadId: 'fixture',
@@ -158,6 +170,7 @@ test(
       t.diagnostic(
         JSON.stringify({
           messages: 2000,
+          storage: tempRoot === linuxSharedTemp ? 'linux-tmpfs' : 'system-temp',
           turns: gaps.length,
           passageCheckpoints: passageCounts.size,
           checkpointRetries,
