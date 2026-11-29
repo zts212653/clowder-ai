@@ -35,6 +35,7 @@ beforeEach(async () => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, 'Current approved portrait');
   revision = repository.readCapsule('alice').revision;
+  const lifecycle = new ProfileMemoryLifecycleStore({ db, repository });
   registry = new InvocationRegistry();
   app = Fastify();
   await app.register(cookie);
@@ -61,12 +62,16 @@ beforeEach(async () => {
             : { ok: false, reason: 'agent_key_unknown' },
       },
     });
-    const deps = { repository, evidenceDb: db };
+    const deps = {
+      repository,
+      evidenceDb: db,
+      profileMemory: { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) },
+    };
     registerCallbackReadProfileRoutes(scope, deps);
   });
   const options = {
     ownerUserId: 'alice',
-    store: profileOwnerFixture(db, new ProfileMemoryLifecycleStore({ db, repository })),
+    store: profileOwnerFixture(db, lifecycle),
     proposalStore: { listByTarget: async () => [] },
     sourceReaders: {
       threadStore: { get: async () => null, list: async () => [] },

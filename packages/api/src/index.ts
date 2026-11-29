@@ -5248,6 +5248,7 @@ async function initializeApi(
       : {}),
     approvalIngress,
     profileRepository,
+    profileMemory,
     profileReadEvidenceDb: memoryServices.store.getDb(),
     agentRegistry,
     router,

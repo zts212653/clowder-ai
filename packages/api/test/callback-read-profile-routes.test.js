@@ -10,12 +10,13 @@ describe('callback read-profile route', () => {
   let dataDir;
   let registry;
   let repository;
+  let readProfileMemory;
 
-  async function getProfile(userId, catId, layer = 'primer') {
+  async function getProfile(userId, catId, layer = 'primer', expectedRevision) {
     const { invocationId, callbackToken } = await registry.create(userId, catId, 'thread_1');
     return app.inject({
       method: 'GET',
-      url: `/api/callbacks/profile?layer=${layer}`,
+      url: `/api/callbacks/profile?${new URLSearchParams({ layer, ...(expectedRevision ? { expectedRevision } : {}) })}`,
       headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
     });
   }
@@ -36,7 +37,11 @@ describe('callback read-profile route', () => {
     registry = new InvocationRegistry();
     app = Fastify();
     registerCallbackAuthHook(app, registry);
-    registerCallbackReadProfileRoutes(app, { repository });
+    readProfileMemory = async (owner, memoryId) => {
+      const primer = repository.readPrimer({ userId: owner, catId: 'fixture', relationshipKey: memoryId.slice(7) });
+      return primer ? { ...primer, id: memoryId } : null;
+    };
+    registerCallbackReadProfileRoutes(app, { repository, profileMemory: { get: (...args) => readProfileMemory(...args) } });
     await app.ready();
   });
 
@@ -59,6 +64,35 @@ describe('callback read-profile route', () => {
     assert.equal(body.relationshipKey, 'maine-coon');
     assert.equal(body.content, 'MAINE COON RELATIONSHIP');
     assert.ok(body.revision?.startsWith('sha256:'), 'revision included in primer read');
+  });
+
+  it('reads the authenticated Primer from the plugin and fails closed while it is unavailable', async () => {
+    const revision = 'sha256:' + 'a'.repeat(64);
+    const calls = [];
+    readProfileMemory = async (owner, memoryId) => {
+      calls.push([owner, memoryId]);
+      return { id: memoryId, content: 'PLUGIN_PRIMER_FIXTURE', revision };
+    };
+    const read = await getProfile('alice', 'codex-sol');
+    assert.equal(read.statusCode, 200, read.body);
+    assert.deepEqual(calls, [['alice', 'primer:maine-coon']]);
+    assert.equal(read.json().content, 'PLUGIN_PRIMER_FIXTURE');
+    assert.equal(read.json().revision, revision);
+    const stale = await getProfile('alice', 'codex-sol', 'primer', 'sha256:' + 'b'.repeat(64));
+    assert.equal(stale.statusCode, 409);
+    assert.doesNotMatch(stale.body, /PLUGIN_PRIMER_FIXTURE/);
+
+    readProfileMemory = async () => ({ id: 'primer:ragdoll', content: 'WRONG_PERSONA_FIXTURE', revision });
+    const mismatch = await getProfile('alice', 'codex-sol');
+    assert.equal(mismatch.statusCode, 404);
+    assert.doesNotMatch(mismatch.body, /WRONG_PERSONA_FIXTURE/);
+
+    readProfileMemory = async () => {
+      throw new Error('memory_unavailable');
+    };
+    const stopped = await getProfile('alice', 'codex-sol');
+    assert.equal(stopped.statusCode, 503);
+    assert.equal(stopped.json().error, 'primer_target_unavailable');
   });
 
   for (const layer of ['capsule', 'corpus', 'primer']) {

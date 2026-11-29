@@ -39,7 +39,10 @@ test('F321 new agreement: propose → approve → fresh context → original dia
     repository,
     socketManager: { emitToUser() {}, broadcastToRoom() {} },
   });
-  registerCallbackReadProfileRoutes(app, { repository });
+  registerCallbackReadProfileRoutes(app, {
+    repository,
+    profileMemory: { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) },
+  });
   registerCallbackMessageReadRoutes(app, { messageStore });
   const append = (content, catId = null) =>
     messageStore.append(

@@ -13,6 +13,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { FileProfileRepository } from '../domains/cats/services/profile/ProfileRepository.js';
 import { ProfileReadConflict, recordProfileRead } from '../domains/memory/profile/ProfileReadEvidence.js';
+import type { createProfileMemoryProvider } from '../domains/plugin/host-surface/memory/profile-memory-provider.js';
 import { profilePointerMissing, profilePointerResolved } from '../infrastructure/telemetry/instruments.js';
 import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
 
@@ -20,6 +21,7 @@ const READABLE_LAYERS = new Set<string>(PROFILE_UPDATE_TARGET_LAYERS);
 
 export interface CallbackReadProfileDeps {
   repository: FileProfileRepository;
+  profileMemory?: Pick<ReturnType<typeof createProfileMemoryProvider>, 'get'>;
   evidenceDb?: Database.Database;
 }
 
@@ -95,7 +97,7 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
       }
     }
 
-    // Default: primer — existing flow.
+    // The Host binds the caller to the stable relationship key.
     let scope: ReturnType<FileProfileRepository['scope']>;
     try {
       scope = deps.repository.scope(principal.userId, principal.catId as string);
@@ -105,13 +107,21 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
       return { error: 'no_primer', uri: deps.repository.currentRelationshipUri() };
     }
 
-    const primer = deps.repository.readPrimer(scope);
-    if (!primer) {
+    const uri = deps.repository.currentRelationshipUri();
+    const memoryId = `primer:${scope.relationshipKey}`;
+    if (!deps.profileMemory) return reply.status(503).send({ error: 'primer_target_unavailable', uri });
+    let primer: Awaited<ReturnType<typeof deps.profileMemory.get>>;
+    try {
+      primer = await deps.profileMemory.get(principal.userId, memoryId);
+    } catch {
+      return reply.status(503).send({ error: 'primer_target_unavailable', uri });
+    }
+    if (!primer || primer.id !== memoryId) {
       profilePointerMissing.add(1, { 'profile.layer': 'primer' });
       reply.status(404);
       return {
         error: 'no_primer',
-        uri: deps.repository.currentRelationshipUri(),
+        uri,
         emptyRevision: profileRevisionOf(''),
       };
     }
@@ -121,9 +131,9 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
     }
     profilePointerResolved.add(1, { 'profile.layer': 'primer' });
 
-    return finishRead(`primer:${scope.relationshipKey}`, {
+    return finishRead(memoryId, {
       layer: 'primer',
-      uri: deps.repository.currentRelationshipUri(),
+      uri,
       relationshipKey: scope.relationshipKey,
       content: primer.content,
       revision: primer.revision,

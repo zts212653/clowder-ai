@@ -232,7 +232,7 @@ import { registerCallbackProposeSessionHandoffRoutes } from './callback-propose-
 import { registerCallbackProposeThreadRoutes } from './callback-propose-thread-routes.js';
 import { coverPublishedMessageReads } from './callback-published-wake-coverage.js';
 import { registerCallbackQuestRoutes } from './callback-quest-routes.js';
-import { registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
+import { type CallbackReadProfileDeps, registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
 import { registerCallbackRecordProactiveMemoryAbstentionRoutes } from './callback-record-proactive-memory-abstention-routes.js';
 import { registerCallbackRememberRoutes } from './callback-remember-routes.js';
 import {
@@ -913,6 +913,7 @@ export interface CallbackRoutesOptions {
   approvalIngress?: ApprovalIngress;
   /** F231 KD-19: canonical user/persona profile repository. */
   profileReadEvidenceDb?: import('better-sqlite3').Database;
+  profileMemory?: CallbackReadProfileDeps['profileMemory'];
   profileRepository?: import('../domains/cats/services/profile/ProfileRepository.js').FileProfileRepository;
   /** F155 B-4: Independent guide session store */
   guideSessionStore?: import('../domains/guides/GuideSessionRepository.js').IGuideSessionStore;
@@ -6133,6 +6134,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     registerCallbackReadProfileRoutes(app, {
       repository: opts.profileRepository,
       evidenceDb: opts.profileReadEvidenceDb,
+      profileMemory: opts.profileMemory,
     });
   }
 
