@@ -136,6 +136,11 @@ test('cold PDL overlaps two of 22 package loads and keeps the six fragments in i
   assert.equal(fixture.counts.active, 0);
   const sumPackageMs = Math.round(fixture.finishes.reduce((total, row) => total + row.elapsedMs, 0));
   const hash = createHash('sha256').update(reply.body).digest('hex');
+  assert.equal(
+    hash,
+    '59df762a9a1cb953be84b13a988b7e1519a4b68f2d52513dca71c3e3fc5e8ef2',
+    'matches the serial fixture response',
+  );
   context.diagnostic(
     JSON.stringify({
       wallMs,

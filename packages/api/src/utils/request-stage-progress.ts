@@ -22,14 +22,15 @@ type SnapshotPackageLoad = (now: number) => PackageLoadSnapshot | undefined;
  * or plugin content.
  */
 export interface RequestStageSnapshot {
-  /** The stage in the first active read when the diagnostic was emitted. */
+  /** The innermost stage of the first active read in inventory order. Later concurrent reads are omitted. */
   readonly current?: {
     readonly name: string;
     readonly elapsedMs: number;
     /** Present only while a package load is active. Absence alone does not identify a cache hit. */
     readonly packageLoad?: PackageLoadSnapshot;
   };
-  /** Completed stages, consecutive same-name spans merged with their count. Parallel durations can overlap. */
+  /** Completed spans in completion order. Consecutive same-name spans sum their durations and counts.
+   * Parallel spans can overlap, so these sums are not the request's wall-clock duration. */
   readonly completed: readonly { readonly name: string; readonly ms: number; readonly count: number }[];
 }
 
