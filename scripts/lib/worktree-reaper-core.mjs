@@ -176,7 +176,13 @@ export function classifyQuarantined(q, policy = DEFAULT_POLICY, now = Date.now()
   if (q.risk !== '') return review('preserved-git-state');
   const ageDays = (now - q.quarantinedAt) / 86_400_000;
   if (ageDays < policy.quarantineDays) return keep('in-quarantine');
-  return q.automatic ? keep('awaiting-item-confirmation') : { verdict: 'purge', reason: 'quarantine-expired' };
+  if (q.automatic) return keep('awaiting-item-confirmation');
+  if (q.ownerUserId) {
+    if (!q.ownerState || q.ownerState.userId !== q.ownerUserId) return review('owner-state-unknown');
+    if (q.ownerState.owned !== true || q.ownerState.pinned !== false || q.ownerState.working !== false)
+      return keep('owner-protected');
+  }
+  return { verdict: 'purge', reason: 'quarantine-expired' };
 }
 
 /** Parse `git worktree list --porcelain`. */

@@ -8,6 +8,7 @@ import {
   releasedWorktreeNotices,
 } from './lib/worktree-merged-notices.mjs';
 import { readPrTruth } from './lib/worktree-pr.mjs';
+import { quarantinedNotices } from './worktree-notice-quarantine.mjs';
 import { mainRepoFrom } from './worktree-reaper.mjs';
 
 function parseOptions(argv) {
@@ -68,7 +69,7 @@ export function inventoryCommand(argv, readPr = readPrTruth) {
         notices: [
           ...worktrees.flatMap((row) => (row.notice && !mergedPaths.has(row.path) ? [row.notice] : [])),
           ...merged.notices,
-          ...(options.merged ? releasedWorktreeNotices(repo, worktrees) : []),
+          ...(options.merged ? [...releasedWorktreeNotices(repo, worktrees), ...quarantinedNotices(repo)] : []),
         ],
         unknownPrQueries: merged.unknown,
         unroutable: worktrees

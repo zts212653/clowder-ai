@@ -1958,7 +1958,27 @@ async function initializeApi(
   const schedulerDeliver = createDeliverFn({ messageStore, socketManager, persistedQueueDelivery });
   const { WorktreeNoticeService } = await import('./infrastructure/worktrees/WorktreeNoticeService.js');
   const { WorktreeNoticeStartGuard } = await import('./infrastructure/worktrees/WorktreeNoticeStartGuard.js');
+  const { managedWorktreeRepos } = await import('./infrastructure/worktrees/managed-worktree-repos.js');
+  const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
   const worktreeNotices = new WorktreeNoticeService({
+    ownerUserId: privateUserId,
+    repoRoots: worktreeRepos,
+    readOwnerState: async (threadId, userId, repo) => {
+      if (userId !== privateUserId || !(await worktreeRepos()).includes(repo)) return null;
+      const thread = await threadStore.get(threadId);
+      if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
+      const [tasks, queued, runs] = await Promise.all([
+        taskStore.listByThread(threadId),
+        invocationQueue.listAllDurable(threadId),
+        invocationRecordStore.listRunningByThread(threadId, userId),
+      ]);
+      const working =
+        tasks.some((task) => task.status !== 'done') ||
+        queued.length > 0 ||
+        runs.length > 0 ||
+        invocationTracker.getActiveSlots(threadId).length > 0;
+      return { owned: true, pinned: thread.pinned ?? false, working };
+    },
     repoRoot,
     scriptRoot: runtimeEntrypointRoot,
     getThread: async (id) => threadStore.get(id),
@@ -3132,6 +3152,7 @@ async function initializeApi(
       deploymentWaitStartGuard,
       worktreeNoticeStartGuard: new WorktreeNoticeStartGuard({
         repoRoot,
+        repoRoots: worktreeRepos,
         scriptRoot: runtimeEntrypointRoot,
         messageStore,
         getThread: async (id) => threadStore.get(id),

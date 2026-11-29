@@ -8,8 +8,8 @@
  *   pnpm worktree:reap --purge <absolute-quarantine-path>   # confirm one entry past its restore window
  *   pnpm worktree:check                 # report declared and legacy worktrees; never blocks creation
  *
- * Who triggers what: nothing runs on a schedule and creation never moves anything. `--apply` (quarantine)
- * and `--purge` (the only deletion) are explicit commands, run by whoever is authorised to.
+ * The Host periodically checks bound merged checkouts. Standalone `--apply` moves eligible entries;
+ * `--purge` is a separate, individually confirmed action.
  *
  * Only directories whose owner declared a lifecycle at birth (scripts/worktree-new.mjs) are acted on;
  * everything else is reported. Decision rules: scripts/lib/worktree-reaper-core.mjs.
@@ -98,18 +98,20 @@ function describe({ repo, parentDir, sandboxRoots = DEFAULT_SANDBOX_ROOTS }) {
     const kind = ck === 'clone' ? 'clone' : 'orphan';
     descs.push({ path, name: basename(path), kind, isMain: false, registered: false, locked: false, checkout: ck });
   }
-  const ledger = readQuarantineRecords(qroot);
+  const ledger = readQuarantineRecords(qroot, { details: true });
   return { descs: descs.map((d) => ({ ...d, quarantined: inQuarantine(d.path), ledger })), qroot };
 }
 
-/**
- * Quarantine time comes only from a completed ledger record, never from the (renameable) directory.
- * Status + git activity show whether anyone worked in it after the move (then it is no longer purgeable).
- */
-function quarantineFacts(d) {
+/** A matched completion sets the restore window; current occupancy and owner evidence can still veto purge. */
+function quarantineFacts(d, readOwnerState) {
   const isCheckout = d.registered || d.checkout === 'clone';
+  const record = d.ledger.get(d.path);
   return {
-    quarantinedAt: d.ledger.get(d.path) ?? null,
+    quarantinedAt: record ? Date.parse(record.at) : null,
+    ...(record?.notice && {
+      ownerUserId: record.notice.userId,
+      ownerState: readOwnerState?.(d.path, d.head, record.notice),
+    }),
     ...(isCheckout ? statusFacts(d.path) : { trackedChanges: null, untrackedPreserved: null }),
     lastActivityMs: isCheckout ? lastGitActivityMs(d.path) : null,
     risk: isCheckout ? riskNotes(d.path, d.registered) : null,
@@ -122,7 +124,7 @@ function quarantineFacts(d) {
 function probe(d, { refs, now, originRef, configuredRef, repo, automatic, readOwnerState }) {
   const base = { ...d, busy: isBusy(d.path, refs), ...(automatic && { automatic: true }) };
   if (d.isMain) return base;
-  if (d.quarantined) return { ...base, ...quarantineFacts(d) };
+  if (d.quarantined) return { ...base, ...quarantineFacts(d, readOwnerState) };
   if (d.kind === 'orphan') {
     return { ...base, empty: d.checkout === 'plain' ? isHollow(d.path) : d.checkout === 'remnant' ? false : null };
   }
@@ -174,10 +176,10 @@ export function planReap(entries, policy = DEFAULT_POLICY, now = Date.now()) {
 }
 
 /** Re-probe one entry right before acting (the plan may be minutes old). */
-function recheck(entry, opts, policy) {
+export function planReapEntry(path, opts, policy = DEFAULT_POLICY) {
   const now = opts.now ?? Date.now();
   const { descs, qroot } = describe(opts);
-  const d = descs.find((x) => x.path === entry.path);
+  const d = descs.find((x) => x.path === path);
   if (!d) return null;
   const ctx = probeContext(opts);
   return planReap([probe({ ...d, qroot }, ctx)], policy, now)[0];
@@ -186,7 +188,7 @@ function recheck(entry, opts, policy) {
 function runActions(plan, opts, policy, verdict, act) {
   const results = [];
   for (const planned of plan.filter((e) => e.verdict === verdict)) {
-    const e = recheck(planned, planned.automatic ? { ...opts, automatic: true } : opts, policy);
+    const e = planReapEntry(planned.path, planned.automatic ? { ...opts, automatic: true } : opts, policy);
     if (!e || e.verdict !== verdict) {
       results.push({
         name: planned.name,

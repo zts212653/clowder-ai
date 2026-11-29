@@ -128,8 +128,10 @@ export function retireMergedWorktree({ repo, path, head, sourceRef, threadId, us
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv[2] === '--reconcile' && process.argv.length === 4) {
-      console.log(JSON.stringify(reconcileAutomaticReleases(mainRepoFrom(process.argv[3]))));
+    if (process.argv[2] === '--reconcile' && process.argv.length >= 4 && process.argv.length <= 5) {
+      console.log(
+        JSON.stringify(reconcileAutomaticReleases(mainRepoFrom(process.argv[3]), { userId: process.argv[4] })),
+      );
     } else {
       const [repoPath, path, head, sourceRef, threadId, userId, owner, noticeKey, ...extra] = process.argv.slice(2);
       if (!repoPath || !path || extra.length)

@@ -18,7 +18,6 @@ const liveNotice = z.object({
   owner: z.string(),
 });
 const inventory = z.object({ version: z.literal(1), notices: z.array(liveNotice).max(10000) });
-const releaseResult = z.object({ version: z.literal(1), released: z.boolean() });
 
 export type WorktreeNoticeStartDecision =
   | { readonly ok: true }
@@ -41,6 +40,7 @@ export class WorktreeNoticeStartGuard {
   constructor(
     private readonly deps: {
       repoRoot: string;
+      repoRoots?: () => Promise<string[]>;
       scriptRoot: string;
       messageStore: Pick<IMessageStore, 'getByIdempotencyKey'>;
       getThread: (id: string) => Promise<{ createdBy: string; deletedAt?: number | null } | null>;
@@ -74,38 +74,36 @@ export class WorktreeNoticeStartGuard {
       return { ok: false, reason: 'evidence_unavailable' };
     const thread = await this.deps.getThread(entry.threadId);
     if (!thread || thread.deletedAt || thread.createdBy !== userId) return { ok: false, reason: 'notice_stale' };
-    // Genuine interrupted/paused recovery remains actionable. Only a merged busy reminder
-    // with its exact verified completed release can be retired here.
-    const merged = parsed.data.kind === 'merged-unfinished';
-    if (!parsed.data.kind.startsWith('retention-') && !merged) return { ok: true };
-    const query = merged
-      ? [
-          '--released-notice',
-          JSON.stringify({ ...parsed.data, key, threadId: entry.threadId, userId, observedAt: message.timestamp }),
-        ]
-      : ['--notices'];
-    const { stdout } = await execute(
-      process.execPath,
-      [join(this.deps.scriptRoot, 'scripts/worktree-inventory.mjs'), '--repo', this.deps.repoRoot, ...query],
-      {
-        cwd: this.deps.scriptRoot,
-        timeout: 30000,
-        maxBuffer: 2 * 1024 * 1024,
-        env: { ...process.env, ...this.deps.queryEnv, GIT_OPTIONAL_LOCKS: '0' },
-      },
-    );
-    if (merged)
-      return releaseResult.parse(JSON.parse(stdout)).released ? { ok: false, reason: 'notice_stale' } : { ok: true };
-    const current = inventory.parse(JSON.parse(stdout));
-    const present = current.notices.some(
-      (notice) =>
-        notice.key === key &&
-        notice.kind === parsed.data.kind &&
-        notice.path === parsed.data.path &&
-        notice.threadId === entry.threadId &&
-        notice.userId === userId &&
-        notice.owner === targetCatId,
-    );
-    return present ? { ok: true } : { ok: false, reason: 'notice_stale' };
+    // Old queued messages requested owner finish. The new scheduler may quarantine only.
+    if (parsed.data.kind === 'merged-unfinished') return { ok: false, reason: 'notice_stale' };
+    if (!parsed.data.kind.startsWith('retention-')) return { ok: true };
+    const repos = this.deps.repoRoots ? await this.deps.repoRoots() : [this.deps.repoRoot];
+    for (const repo of new Set(repos)) {
+      const { stdout } = await execute(
+        process.execPath,
+        [join(this.deps.scriptRoot, 'scripts/worktree-inventory.mjs'), '--repo', repo, '--notices', '--merged'],
+        {
+          cwd: this.deps.scriptRoot,
+          timeout: 30000,
+          maxBuffer: 2 * 1024 * 1024,
+          env: { ...process.env, ...this.deps.queryEnv, GIT_OPTIONAL_LOCKS: '0' },
+        },
+      );
+      if (
+        inventory
+          .parse(JSON.parse(stdout))
+          .notices.some(
+            (n) =>
+              n.key === key &&
+              n.kind === parsed.data.kind &&
+              n.path === parsed.data.path &&
+              n.threadId === entry.threadId &&
+              n.userId === userId &&
+              n.owner === targetCatId,
+          )
+      )
+        return { ok: true };
+    }
+    return { ok: false, reason: 'notice_stale' };
   }
 }

@@ -15,7 +15,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { git } from './worktree-reaper-probes.mjs';
 
 export const QUARANTINE_DIRNAME = '.reaper-quarantine';
-const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+const shellQuote = (value) => `'${value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''")}'`;
 
 export function quarantineRoot(parent) {
   return join(parent, QUARANTINE_DIRNAME);
@@ -47,14 +47,14 @@ function appendLedger(root, record, now) {
  * Returns destination → epoch ms of its completed move, only for destinations whose latest state is a
  * matched `done`. Unparseable lines are skipped, which can only shrink the purgeable set.
  */
-export function readQuarantineRecords(root) {
+export function readQuarantineRecords(root, { details = false } = {}) {
   let text = '';
   try {
     text = readFileSync(ledgerFile(root), 'utf8');
   } catch {
     return new Map();
   }
-  /** @type {Map<string, {txn: string, doneAt: number|null}|null>} */
+  /** @type {Map<string, {txn: string, doneAt: number|null, record?: object}|null>} */
   const state = new Map();
   for (const line of text.split('\n')) {
     let rec;
@@ -69,13 +69,13 @@ export function readQuarantineRecords(root) {
     if (rec.state === 'pending' && typeof rec.txn === 'string' && rec.txn !== '') {
       state.set(rec.to, { txn: rec.txn, doneAt: null });
     } else if (rec.state === 'done' && open && open.doneAt === null && open.txn === rec.txn && Number.isFinite(at)) {
-      state.set(rec.to, { txn: open.txn, doneAt: at });
+      state.set(rec.to, { txn: open.txn, doneAt: at, record: rec });
     } else {
       state.set(rec.to, null); // aborted, unmatched done, or malformed: nothing authorised for this destination
     }
   }
   const done = new Map();
-  for (const [to, s] of state) if (s?.doneAt != null) done.set(to, s.doneAt);
+  for (const [to, s] of state) if (s?.doneAt != null) done.set(to, details ? s.record : s.doneAt);
   return done;
 }
 
@@ -101,7 +101,9 @@ export function moveToQuarantine({ repo, root, entry, clock = Date.now }) {
   const dest = freshDestination(root, entry.name, startedAt, txn);
   const restore = entry.registered
     ? `git -C ${shellQuote(repo)} worktree move ${shellQuote(dest)} ${shellQuote(entry.path)}`
-    : `mv ${shellQuote(dest)} ${shellQuote(entry.path)}`;
+    : process.platform === 'win32'
+      ? `Move-Item -LiteralPath ${shellQuote(dest)} -Destination ${shellQuote(entry.path)}`
+      : `mv ${shellQuote(dest)} ${shellQuote(entry.path)}`;
   const base = {
     action: 'quarantine',
     txn,
@@ -110,6 +112,7 @@ export function moveToQuarantine({ repo, root, entry, clock = Date.now }) {
     kind: entry.kind,
     reason: entry.reason,
     restore,
+    ...(entry.notice && { notice: entry.notice }),
     ...(entry.finishSourceRef
       ? { owner: entry.lifecycle.owner, head: entry.head, sourceRef: entry.finishSourceRef }
       : {}),

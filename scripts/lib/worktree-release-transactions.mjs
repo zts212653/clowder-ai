@@ -126,8 +126,10 @@ function sameCheckout(r) {
 }
 
 /** Called before inventory by the existing sweep. An interrupted removal is never relabelled a normal finish. */
-export function reconcileAutomaticReleases(repo, { now = Date.now(), cwdProbe } = {}) {
-  const pending = automaticReleaseTransactions(repo).filter((r) => r.state === 'pending');
+export function reconcileAutomaticReleases(repo, { now = Date.now(), cwdProbe, userId } = {}) {
+  const pending = automaticReleaseTransactions(repo).filter(
+    (r) => r.state === 'pending' && (!userId || r.origin?.userId === userId),
+  );
   const offset = pending.length ? (Math.floor(now / 300000) % Math.ceil(pending.length / 4)) * 4 : 0;
   const selected = pending.slice(offset, offset + 4);
   const result = { reconciled: 0, warnings: [] };

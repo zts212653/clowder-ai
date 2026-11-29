@@ -179,6 +179,11 @@ describe('classifyQuarantined — purge only after the restore window', () => {
     assert.deepEqual(cq(q()), { verdict: 'purge', reason: 'quarantine-expired' });
     assert.deepEqual(cq(q({ quarantinedAt: NOW - 14 * DAY })).verdict, 'purge');
     assert.equal(cq(q({ automatic: true })).reason, 'awaiting-item-confirmation');
+    const ownerState = { userId: 'a', owned: true, pinned: false, working: false };
+    assert.equal(cq(q({ ownerUserId: 'a' })).reason, 'owner-state-unknown');
+    assert.equal(cq(q({ ownerUserId: 'b', ownerState })).reason, 'owner-state-unknown');
+    assert.equal(cq(q({ ownerUserId: 'a', ownerState: { ...ownerState, pinned: true } })).reason, 'owner-protected');
+    assert.equal(cq(q({ ownerUserId: 'a', ownerState })).verdict, 'purge');
     assert.deepEqual(cq(q({ quarantinedAt: NOW - 14 * DAY + 1 })), { verdict: 'keep', reason: 'in-quarantine' });
   });
   it('never purges busy, locked, or undated entries', () => {
