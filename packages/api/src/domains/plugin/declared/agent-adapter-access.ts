@@ -16,6 +16,7 @@ import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInstanceRecord, PluginPackageProvenance } from '../host-inventory/types.js';
 
+import { matchesOfficialAgentSource } from './agent-adapter-official-clients.js';
 import {
   type AgentAdapterSessionInvocation,
   type AgentAdapterSessionScope,
@@ -99,9 +100,7 @@ export function createAgentAdapterAccess(
     const provenance = authority?.packageRecord?.provenance;
     if (
       options?.catalog &&
-      (provenance?.kind !== 'catalog' ||
-        provenance.catalogId !== options.catalog.catalogId ||
-        provenance.packageName !== options.catalog.packageName)
+      !matchesOfficialAgentSource(ref, options.catalog, provenance, active.instance.packageDigest)
     ) {
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter is outside the selected catalog');
     }

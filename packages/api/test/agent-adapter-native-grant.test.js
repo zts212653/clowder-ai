@@ -59,6 +59,30 @@ test('trusted DSH detection grants only read-only inspection before a member exi
   assert.equal(grantAgentAdapterNativeRuntime({ ...request, packageProvenance: { kind: 'local-archive' } }), undefined);
 });
 
+test('only the reviewed DSH local archive can obtain the native inspection grant', () => {
+  const request = {
+    pluginId: 'official.agent-dsh',
+    contributionId: 'dsh',
+    pluginInstanceId: 'pi_dsh_local',
+    packageDigest: 'sha512-RCizrilKZxGxU4nQX4SvhlJ4//7wphwHZ0QZznYRs7Zbhzhr6ua6Qf6UMnf7EING6d6/xn8SPiS6v/RHn94bGQ==',
+    packageProvenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-dsh' },
+    activationSignal: new AbortController().signal,
+    action: 'detect',
+  };
+  assert.deepEqual(Object.keys(grantAgentAdapterNativeRuntime(request) ?? {}), ['inspect']);
+  for (const mismatch of [
+    { packageDigest: 'sha512-other' },
+    { pluginId: 'other.agent-dsh' },
+    { contributionId: 'other' },
+    { packageProvenance: { ...request.packageProvenance, packageName: '@other/agent-dsh' } },
+    { packageProvenance: { ...request.packageProvenance, kind: 'local-directory' } },
+    { action: 'openSession' },
+    { action: 'startTurn' },
+  ]) {
+    assert.equal(grantAgentAdapterNativeRuntime({ ...request, ...mismatch }), undefined);
+  }
+});
+
 test('quota authorization requires the selected account generation and fixed terminal input', async (t) => {
   const request = {
     pluginId: 'official.agent-kimi',

@@ -27,6 +27,7 @@ import { findDshAdapterDesktop } from '../domains/plugin/declared/agent-adapter-
 import {
   dshDesktopAdapterRef,
   matchesOfficialAgentCatalog,
+  matchesOfficialAgentSource,
   officialDshClient,
   officialNativeClients,
 } from '../domains/plugin/declared/agent-adapter-official-clients.js';
@@ -164,12 +165,17 @@ export function registerAgentAccessRoutes(
     const authority = await inventory.readCurrentAuthority(officialDshClient.pluginId);
     const { binding } = result;
     if (
-      !matchesOfficialAgentCatalog(officialDshClient, authority?.packageRecord?.provenance) ||
       authority?.instance.activationState !== 'enabled' ||
       authority.instance.runtimeState !== 'healthy' ||
       authority.instance.pluginInstanceId !== binding.pluginInstanceId ||
       authority.instance.packageDigest !== binding.packageDigest ||
-      authority.instance.lifecycleRevision !== binding.lifecycleRevision
+      authority.instance.lifecycleRevision !== binding.lifecycleRevision ||
+      !matchesOfficialAgentSource(
+        officialDshClient,
+        officialDshClient,
+        authority.packageRecord?.provenance,
+        authority.instance.packageDigest,
+      )
     )
       return;
     return {
