@@ -407,6 +407,28 @@ it('reports the exact directory from an unconnected link and keeps the authorize
   expect(writes).toEqual([{ path: '/api/workspace/resolve-file-source', body: { path } }]);
   expect(hook.result.current.data.opened).toBe(before);
 });
+it('passes directory inventory failure to the file prompt and keeps other errors distinct', async () => {
+  const hook = await ready();
+  const fetch = vi.mocked(apiFetch);
+  fetch.mockClear();
+  const resolve = () => hook.result.current.action('fileOpenPath', { p: '/G:/outside/notes.html' });
+  const fail = (status: number, code: string) => fetch.mockResolvedValueOnce(response({ error: { code } }, status));
+  fail(409, 'directory_inventory_unavailable');
+  await act(async () => {
+    await expect(resolve()).resolves.toEqual({ code: 'directory_inventory_unavailable' });
+    for (const [status, code] of [
+      [403, 'access_denied'],
+      [404, 'not_found'],
+      [409, 'identity_changed'],
+    ] as const) {
+      fail(status, code);
+      await expect(resolve()).rejects.toMatchObject({ status, code });
+    }
+  });
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([path]) => path)).toEqual(
+    Array(4).fill('/api/workspace/resolve-file-source'),
+  );
+});
 it('keeps reveal in menuActions and hides denied file operations using the same file-info receipt', async () => {
   fileAccess = { local: true, canOpen: false, canReveal: true };
   const hook = await ready();

@@ -2177,6 +2177,19 @@ function bindProject() {
       if (!owner)
         return chatAction('fileOpenPath', { p: data.p }).then(function (result) {
           if (!result || !result.w) {
+            if (result?.code === 'directory_inventory_unavailable') {
+              dialog({
+                title: tc('work.sourceInventory'),
+                text: tc('workbench.file.inventoryRetry'),
+                ok: tc('common.retry'),
+                on: function () {
+                  return A.wsFile(d).then(function () {
+                    return true;
+                  });
+                },
+              });
+              return false;
+            }
             const needsConnection = result?.code === 'connection_required';
             if (needsConnection && result.root) {
               dialog({

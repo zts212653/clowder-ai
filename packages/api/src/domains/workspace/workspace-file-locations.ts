@@ -1,4 +1,5 @@
 import { basename, resolve, sep } from 'node:path';
+import { probeGitRepository } from './git-worktree-probe.js';
 import { canonicalLinkedRootId, readLinkedRootState } from './roots/workspace-linked-root-store.js';
 import {
   getLinkedRootsAsync,
@@ -18,7 +19,7 @@ interface FileLocation {
 /** Canonical identity deduplicates aliases; failed entries remain visible, never a uniqueness proof. */
 async function projectLocations(entries: readonly WorktreeEntry[]) {
   const locations = new Map<string, FileLocation>();
-  let partial = entries.some((entry) => entry.head === 'nogit');
+  let partial = false;
   for (const entry of entries) {
     let root: string;
     let status: FileLocation['status'] = 'available';
@@ -26,6 +27,8 @@ async function projectLocations(entries: readonly WorktreeEntry[]) {
       const currentRoot = await canonicalWorkspaceIdentityRoot(entry);
       if (!currentRoot) throw new Error('Workspace root is unavailable or changed');
       root = currentRoot;
+      // The exported fallback also covers missing Git. Only a confirmed non-repository completes the inventory.
+      if (entry.head === 'nogit' && (await probeGitRepository(root)) !== 'not-git') partial = true;
     } catch {
       root = resolve(entry.root);
       status = 'unavailable';
