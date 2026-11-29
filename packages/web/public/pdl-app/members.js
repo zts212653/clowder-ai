@@ -325,7 +325,8 @@ function bindMembers() {
         (form.carrier !== 'acp' ||
           (form.acpAgentProvider
             ? row.form.acpAgentProvider === form.acpAgentProvider
-            : row.form.acpCommand === form.acpCommand &&
+            : !row.form.acpAgentProvider &&
+              row.form.acpCommand === form.acpCommand &&
               row.form.acpStartupArgs === form.acpStartupArgs &&
               (row.form.acpTransport || 'stdio') === (form.acpTransport || 'stdio')))
       );
@@ -780,7 +781,8 @@ function bindMembers() {
       // Fast is a Codex/DSH request tier. Only Codex OAuth can store cli.serviceTier (hub-cat-editor.payload.ts);
       // every other applicable binding shows the recorded value read-only, or 未报告 when it recorded none.
       fastApplicable = isDsh || f.clientId === 'openai',
-      fastEditable = !isDsh && f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp',
+      fastEditable =
+        !isDsh && f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp',
       savedLaunch = savedDshBinding(state) ? f : state.dshBinding,
       legacyDsh =
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),

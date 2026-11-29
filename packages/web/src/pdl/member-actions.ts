@@ -187,7 +187,13 @@ export async function readMemberSettings() {
     libraries: libraries.libraries,
     runtimes: memberRuntimeTools(discovered.runtimes, libraries.libraries).map((runtime) => ({
       ...runtime,
-      ...(runtime.dshDesktop ? { discoveredId: discovered.runtimes.find((item) => item.dshDesktop)?.id } : {}),
+      ...(runtime.dshDesktop
+        ? {
+            discoveredId:
+              runtime.acp?.agentProvider ??
+              discovered.runtimes.find((item) => item.dshDesktop && !item.acp?.agentProvider)?.id,
+          }
+        : {}),
       acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),
       form: runtimeDefaults(runtime),
     })),

@@ -137,6 +137,7 @@ it('removes a member through its actual DELETE owner and refreshes cats only aft
 });
 
 it('projects actual strategy capability and native launch choices without turning unknown login into configured', async () => {
+  const adapter = 'plugin:official.agent-dsh/dsh';
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/config/session-strategy')
@@ -155,6 +156,15 @@ it('projects actual strategy capability and native launch choices without turnin
     if (path === '/api/cats/native-runtimes')
       return Response.json({
         runtimes: [
+          {
+            id: adapter,
+            label: 'DSH Desktop (Agent Adapter)',
+            clientId: 'acp',
+            installed: true,
+            models: [],
+            acp: { command: '/tools/dsh', startupArgs: ['--profile', 'acp'], agentProvider: adapter },
+            dshDesktop: true,
+          },
           {
             id: 'dsh',
             label: 'DSH',
@@ -175,12 +185,17 @@ it('projects actual strategy capability and native launch choices without turnin
     form: { strategy: 'hybrid', maxCompressions: '3', revision: 'strategy-4', executionStatus: { status: 'degraded' } },
   });
   expect(value.runtimes.find((runtime) => runtime.id === 'dsh')).toMatchObject({
+    discoveredId: 'dsh',
     readiness: { status: 'unknown' },
     form: {
       configurationSource: 'native_tool',
       acpCommand: '/tools/dsh',
       acpStartupArgs: '--profile "work profile" acp',
     },
+  });
+  expect(value.runtimes.find((runtime) => runtime.id === adapter)).toMatchObject({
+    discoveredId: adapter,
+    form: { acpAgentProvider: adapter, acpCommand: '/tools/dsh' },
   });
 });
 

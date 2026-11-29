@@ -6832,11 +6832,19 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
   }
 });
 
-it('saves a non-default DSH model chosen in the member detail and reads it back after reopening', async () => {
+it.each([
+  'native',
+  'official adapter',
+  'official adapter unavailable',
+])('uses the same DSH source for model choices, save and reopen (%s)', async (source) => {
+  const adapter = 'plugin:official.agent-dsh/dsh';
+  const agentProvider = source === 'native' ? undefined : adapter;
+  const adapterReady = source !== 'official adapter unavailable';
+  const inspectionTargets: string[] = [];
   const { readMemberRuntimeModels, saveMember } = await import('../member-actions');
   const meta = { ...advancedMemberMetadata(), dshMembers: ['codex'] };
   const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
-  const startupArgs = ['--profile', 'acp', '--patch', 'member.patch.yml'];
+  const startupArgs = source === 'native' ? ['--profile', 'acp'] : ['--profile', 'acp', '--patch', 'member.patch.yml'];
   const env = { DSH_HOME: 'C:/isolated/member', OTHER: 'kept' };
   const cli = { effort: 'high' as const, serviceTier: 'standard' as const };
   const fleetDefault = { provider: 'deepseek-official', model: 'deepseek-flash' };
@@ -6844,22 +6852,28 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
   const route = JSON.stringify([alternate.provider, alternate.model]);
   const stored = JSON.stringify(['magpie-devin', 'devin/swe-2']);
   const binding = { clientId: 'acp', carrier: 'acp', configurationSource: 'native_tool', accountRef: '' };
-  meta.runtimes = [
-    {
-      id: 'dsh',
-      dshDesktop: true,
-      installed: true,
-      models: [],
-      form: {
-        ...binding,
-        acpCommand: command,
-        acpStartupArgs: '--profile acp',
-        acpTransport: 'stdio',
-        defaultModel: '',
-      },
+  const native = {
+    id: 'dsh',
+    dshDesktop: true,
+    installed: true,
+    models: [],
+    form: {
+      ...binding,
+      acpCommand: command,
+      acpStartupArgs: '--profile acp',
+      acpTransport: 'stdio',
+      defaultModel: '',
     },
-  ];
-
+  };
+  meta.runtimes = [native];
+  if (adapterReady) {
+    meta.runtimes.unshift({
+      ...native,
+      id: adapter,
+      acp: { agentProvider: adapter, command },
+      form: { ...native.form, acpAgentProvider: adapter },
+    });
+  }
   const prepared = vi.fn();
   const patched = vi.fn();
   const { dom, w, data } = await boot(
@@ -6867,6 +6881,7 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
     (data) => {
       Object.assign(data.cats[0], {
         ...binding,
+        agentProvider,
         defaultModel: stored,
         env,
         cli,
@@ -6891,8 +6906,16 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
     if (path === '/api/accounts') return Response.json({ providers: [], projectPath: 'isolated' });
     if (path === '/api/cats') return Response.json({ cats: data.cats });
     if (path === '/api/cats/native-runtimes')
-      return Response.json({ runtimes: [{ id: 'dsh', dshDesktop: true, installed: true, acp: { command } }] });
-    if (path === '/api/cats/dsh-setup/inspect')
+      return Response.json({
+        runtimes: [
+          { id: 'dsh', dshDesktop: true, installed: true, acp: { command } },
+          ...(adapterReady
+            ? [{ id: adapter, dshDesktop: true, installed: true, acp: { command, agentProvider: adapter } }]
+            : []),
+        ],
+      });
+    if (path === '/api/cats/dsh-setup/inspect') {
+      inspectionTargets.push(JSON.parse(String(init?.body)).runtimeId);
       return Response.json({
         ...fleetDefault,
         revision: 'desktop',
@@ -6901,6 +6924,7 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
           { id: alternate.provider, credential: 'configured', models: [{ id: alternate.model, label: 'Alternate' }] },
         ],
       });
+    }
     if (path === '/api/cats/dsh-setup/prepare') {
       const body = JSON.parse(String(init?.body));
       prepared(body);
@@ -6920,6 +6944,21 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
     expect(model().value).toBe('devin/swe-2 · magpie-devin');
     model().value = route;
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
+    if (source === 'official adapter unavailable') {
+      expect(inspectionTargets).toEqual([]);
+      model().dispatchEvent(new w.Event('change', { bubbles: true }));
+      w.document
+        .getElementById('savebar')
+        .closest('form')
+        .dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+      await w.__settled();
+      expect(w.eval('VM.member().form.save.error')).toBeTruthy();
+      expect(inspectionTargets).toEqual([]);
+      expect(prepared).not.toHaveBeenCalled();
+      expect(patched).not.toHaveBeenCalled();
+      expect(data.cats[0]!.defaultModel).toBe(stored);
+      return;
+    }
     expect(model().value).toBe('Alternate · other-provider');
     model().dispatchEvent(new w.Event('change', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'committing typed input keeps the route').toBe(route);
@@ -6943,9 +6982,13 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
     await vi.waitFor(() => expect(patched).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(w.eval('VM.member().form.save')).toMatchObject({ state: 'idle', error: '', n: 0 }));
     await w.__settled();
-    expect(prepared).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...alternate, memberId: 'codex' }));
+    expect(prepared).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ...alternate, memberId: 'codex', runtimeId: agentProvider ?? 'dsh' }),
+    );
+    expect(inspectionTargets).not.toHaveLength(0);
+    expect(new Set(inspectionTargets)).toEqual(new Set([agentProvider ?? 'dsh']));
     expect(patched).toHaveBeenCalledExactlyOnceWith({ defaultModel: route, expectedRevision: 'before' });
-    expect(data.cats[0]).toMatchObject({ defaultModel: route, env, cli, acp: { command, startupArgs } });
+    expect(data.cats[0]).toMatchObject({ defaultModel: route, agentProvider, env, cli, acp: { command, startupArgs } });
 
     w.eval("go('members')");
     await w.__settled();
@@ -6959,7 +7002,7 @@ it('saves a non-default DSH model chosen in the member detail and reads it back 
     vi.unstubAllGlobals();
     dom.window.close();
   }
-});
+}, 30_000);
 
 it.each(['desktop error', 'CLI only'])('keeps DSH member setup usable with %s', async (scenario) => {
   const meta = advancedMemberMetadata();
