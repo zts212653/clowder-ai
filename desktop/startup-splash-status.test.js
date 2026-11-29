@@ -53,12 +53,15 @@ test('replays the latest service states after the local splash loads', () => {
   status.serviceCallbacks.onStartupService('Redis', 'ready');
   window = createStartupSplash(
     function SplashWindow() {
-      return { webContents: contents, isDestroyed: () => false, loadFile() {}, center() {} };
+      return Object.assign(new EventEmitter(), {
+        webContents: contents, isDestroyed: () => false, async loadFile() {}, center() {}, show() {},
+      });
     },
     'http://localhost:19304',
-    status.getStatus,
+    { getStatus: status.getStatus },
   );
   contents.emit('did-finish-load');
+  window.emit('ready-to-show');
   assert.deepEqual(sent, [['splash-status', status.getStatus()]]);
 });
 

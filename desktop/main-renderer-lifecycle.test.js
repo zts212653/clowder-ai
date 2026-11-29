@@ -6,10 +6,11 @@ const path = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 const { createDesktopTrayResult } = require('./desktop-update-menu');
-const { showVisibleRenderer } = require('./visible-renderer');
+const { createHiddenMainWindow, showVisibleRenderer } = require('./visible-renderer');
 const { createWindowRecoveryController, installMainWindowLifecycle } = require('./window-recovery');
 
 function mainWindowFixture({
+  withSplash = false,
   assertServices = () => {},
   useVisibleRenderer = false,
   url,
@@ -133,6 +134,7 @@ function mainWindowFixture({
       },
     },
     startupTimeline,
+    createHiddenMainWindow,
     showVisibleRenderer: useVisibleRenderer ? showVisibleRenderer : async () => {},
     createVersionedRendererUrl: (url) => url,
     app: { getVersion: () => 'fixture' },
@@ -140,7 +142,10 @@ function mainWindowFixture({
     services: { assertStartupProcessesRunning: assertServices, webStartupId: 'owned-fixture' },
     mainWindow: null,
     mainWindowPresentable: false,
-    splashWindow: null,
+    startupAppearance: { colorMode: () => 'dark', requestSavedMode: () => events.push({ name: 'theme-requested' }) },
+    splashWindow: withSplash
+      ? { isDestroyed: () => false, close: () => events.push({ name: 'splash-closed' }) }
+      : null,
     getWindowRecoveryState: () => ({
       phase: ready ? 'ready' : 'starting',
       isQuitting,
@@ -221,6 +226,16 @@ test('late IPv6 Web response cannot present a window while the verified IPv4 Web
   assert.equal(fixture.publishedWindow(), null);
   assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), 'owned');
   assert.equal(await (await fetch(`http://[::1]:${port}/`)).text(), 'foreign');
+});
+
+test('keeps the startup surface until the owned main window is shown', async () => {
+  const fixture = mainWindowFixture({ useVisibleRenderer: true, withSplash: true });
+  const started = fixture.start();
+  await new Promise(setImmediate);
+  assert.deepEqual(fixture.events.map(({ name }) => name), ['loadURL']);
+  fixture.signalFirstFrame();
+  await started;
+  assert.deepEqual(fixture.events.map(({ name }) => name), ['loadURL', 'show', 'splash-closed', 'theme-requested']);
 });
 
 test('the actual main window invalidates update readiness when its renderer exits', async () => {
@@ -319,7 +334,7 @@ test('second launch and tray cannot show the pending renderer', async () => {
   tray.emit('double-click');
   assert.deepEqual(
     events.map(({ name }) => name),
-    ['loadURL', 'show', 'show', 'show'],
+    ['loadURL', 'show', 'theme-requested', 'show', 'show'],
   );
 });
 

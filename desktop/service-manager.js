@@ -324,11 +324,11 @@ class ServiceManager {
     });
     log(`Redis phase complete. memoryMode=${this.memoryMode}`);
 
+    this.onStartupStage?.('services');
     this.windowsPath = await userPathReady;
     this.startupAbort.signal.throwIfAborted();
     if (IS_WIN && !this.windowsPath) log('Windows PATH recovery unavailable; keeping the inherited PATH');
     await this._startPluginNetworkBridge();
-    this.onStartupStage?.('services');
     this.onStatus('Starting API and Web...');
     await prepareStartupServices({
       controller: this.startupAbort,

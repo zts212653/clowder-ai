@@ -29,7 +29,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 /* ───────────── State ───────────── */
 const store = {
   get: function (k, d) { try { const v = localStorage.getItem('clowder-proto3:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set: function (k, v) { try { localStorage.setItem('clowder-proto3:' + k, JSON.stringify(v)); } catch (e) { /* 存储不可用时忽略 */ } }
+  set: function (k, v) { try { localStorage.setItem('clowder-proto3:' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 };
 /* 读取记录（按数据 / 状态局部更新，见 frame.js 的 ctLeaf）：正在画的容器各有一个集合，画的时候读到的来源记进去。
    界面状态（S、应用的 CS）套一层只记读取的代理：画的时候读到的顶层键记成 ~S.键 / ~CS.键（读出来的仍是原对象，身份不变）；

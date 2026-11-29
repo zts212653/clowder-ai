@@ -94,6 +94,7 @@
       "api-startup-read-ahead.mjs",
       "startup-splash-status.js",
       "startup-failure-handler.js",
+      "startup-appearance.js",
       "startup-error-diagnostics.js",
       "startup-state.js",
       "startup-diagnostic-archive.js",

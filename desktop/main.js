@@ -6,7 +6,7 @@ const { installationIdentity, isInstallationShutdownRequest } = require('./insta
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, createNativeStartupRecovery } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
-const { createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
+const { createHiddenMainWindow, createStartupSplash, showVisibleRenderer, waitForStartupSplash } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
 const { prepareDesktopLaunch, initializeDesktopInstance, createDesktopLogger } = require('./runtime-config');
 const {
@@ -16,6 +16,7 @@ const {
 } = require('./renderer-link-policy');
 const { safeErrorMessage } = require('./update-network-diagnostics');
 const { createStartupFailureHandler } = require('./startup-failure-handler');
+const { installStartupAppearance } = require('./startup-appearance');
 const { createStartupSplashStatus } = require('./startup-splash-status');
 const { createShutdownController } = require('./shutdown-controller');
 const { DESKTOP_APP_ID } = require('./app-identity');
@@ -65,6 +66,7 @@ appLifecycle.logRuntimeIdentity({ dbg, app, projectRoot: PROJECT_ROOT });
 let mainWindow = null;
 let mainWindowPresentable = false;
 let splashWindow = null;
+let startupAppearance;
 let tray = null;
 let services = null;
 let updater = null;
@@ -105,22 +107,7 @@ async function createMainWindow() {
   // the first frame. Use the same owned child handles at both boundaries.
   const activeServices = services;
   activeServices.assertStartupProcessesRunning();
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 900,
-    minHeight: 600,
-    title: 'Clowder AI',
-    icon: path.join(__dirname, 'assets', 'icon.ico'),
-    show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: [`--cat-cafe-api-origin=${API_ORIGIN}`, `--cat-cafe-app-origin=${APP_ORIGIN}`],
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
+  mainWindow = createHiddenMainWindow(BrowserWindow, API_ORIGIN, APP_ORIGIN, startupAppearance?.colorMode());
   mainWindow.setMenu(null);
   installRendererNavigation({
     window: mainWindow,
@@ -155,16 +142,18 @@ async function createMainWindow() {
       signal: startupController.signal,
       onVisible: () => {
         activeServices.assertStartupProcessesRunning();
-        if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
         mainWindowPresentable = true;
         if (!updatePrompt?.presentPending()) mainWindow.show();
+        const splash = splashWindow;
+        splashWindow = null;
+        if (splash && !splash.isDestroyed()) splash.close();
+        startupAppearance?.requestSavedMode();
         if (process.env.CLOWDER_QA_ENTRY_TIMING === '1')
           require('./startup-plugin-entries').startOnce(mainWindow, APP_ORIGIN, startupTimeline);
       },
     }),
   );
 }
-
 const shutdown = createShutdownController({
   app,
   startupController,
@@ -265,8 +254,15 @@ app.on('ready', async () => {
     await requestQuit('installer');
     return;
   }
-
-  splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN, splashStatus.getStatus);
+  startupAppearance = installStartupAppearance(electron, userDataRoot, getPresentableMainWindow, APP_ORIGIN, dbg);
+  splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN, {
+    colorMode: startupAppearance?.colorMode(),
+    getStatus: splashStatus.getStatus,
+    onVisible: (source) => startupTimeline.mark('splash-visible', { source }),
+    onMilestone: startupTimeline.mark,
+    onError: (error) => lifecycle('splash-load-failed', { message: safeErrorMessage(error) }),
+    onFatal: handleStartupFailure,
+  });
   lifecycle('splash-created');
   startupPhase = 'starting';
   initializeDesktopInstance(session, desktopRuntime, PROJECT_ROOT);
@@ -330,8 +326,10 @@ app.on('ready', async () => {
     arch: process.arch,
   }));
   const upgradeResult = await updater.checkPendingUpgrade();
-  if (upgradeResult === 'quitting' || isQuitting) return; // Installer/quit must not start services later.
   try {
+    if (upgradeResult === 'quitting' || isQuitting || startupPhase === 'failed') return;
+    if (process.platform === 'win32') await waitForStartupSplash(splashWindow, startupController.signal);
+    if (isQuitting || startupPhase === 'failed') return;
     dbg('startAll() called');
     reportStartup('starting');
     await services.startAll();
