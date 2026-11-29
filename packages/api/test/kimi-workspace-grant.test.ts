@@ -22,7 +22,10 @@ test('Kimi native grant exposes only a read-only workspace MCP surface', async (
     writeFile(join(outside, 'secret.txt'), 'KIMI_OUTSIDE_SECRET'),
   ]);
 
-  const server = join(process.cwd(), 'dist/domains/plugin/declared/agent-adapter-native/codex-workspace-read-server.js');
+  const server = join(
+    process.cwd(),
+    'dist/domains/plugin/declared/agent-adapter-native/codex-workspace-read-server.js',
+  );
   const config = JSON.parse(kimiWorkspaceMcpConfig(workspace, server)) as {
     mcpServers: Record<string, { command: string; args: string[] }>;
   };
@@ -38,7 +41,10 @@ test('Kimi native grant exposes only a read-only workspace MCP surface', async (
   });
 
   const tools = await client.listTools();
-  assert.deepEqual(tools.tools.map(({ name }) => name), ['read_workspace_file']);
+  assert.deepEqual(
+    tools.tools.map(({ name }) => name),
+    ['read_workspace_file'],
+  );
 
   const marker = await client.callTool({ name: 'read_workspace_file', arguments: { path: 'marker.txt' } });
   assert.equal(marker.isError, undefined);
