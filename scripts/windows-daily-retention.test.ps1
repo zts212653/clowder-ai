@@ -40,8 +40,35 @@ $currentFolder = Split-Path $currentExe
 $ready | ConvertTo-Json | Set-Content -LiteralPath "$currentFolder/coordinator-post-install-data.json"
 $current | Set-Content -LiteralPath "$install/packages/api/dist/.build-commit", "$install/packages/web/.next/.build-commit"
 
-# Synthetic fixture only. The production process gate is checked on the live
-# read-only run and these fixtures never address a real build or installation.
+# The child only simulates a build command line inside this isolated directory.
+$probePath = Join-Path $root 'build-desktop.ps1'
+@'
+$until = [DateTime]::UtcNow.AddSeconds(20)
+while (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'probe.done')) -and [DateTime]::UtcNow -lt $until) {
+    Start-Sleep -Milliseconds 100
+}
+'@ | Set-Content -LiteralPath $probePath
+$child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @(
+    '-NoProfile', '-File', ('"{0}"' -f $probePath)
+) -WindowStyle Hidden -PassThru
+try {
+    $witness = Get-CimInstance Win32_Process -Filter "ProcessId = $($child.Id)"
+    if (!$witness.CommandLine -or !$witness.CommandLine.Contains($probePath)) { throw 'Build process fixture did not start.' }
+    try {
+        & $script @inputArgs -ReceiptPath "$root/active-build.jsonl" -RetireRevision $old -Apply -Confirm:$false
+        throw 'An active build did not block retention.'
+    } catch {
+        if ($_.Exception.Message -notlike 'An installer, build or copy is active*' -or
+            !(Test-Path -LiteralPath $oldExe) -or !(Test-Path -LiteralPath "$(Split-Path $oldExe)/electron-builder-cache/test.bin")) {
+            throw
+        }
+    }
+} finally {
+    'done' | Set-Content -LiteralPath (Join-Path $root 'probe.done')
+    if (!$child.WaitForExit(5000)) { throw 'Build process fixture did not exit.' }
+}
+
+# The remaining cases arrange their own synthetic candidates.
 function Get-CimInstance { param($ClassName, $Property) @() }
 function Read-Status([string]$name) {
     return (Get-Content -LiteralPath "$root/$name.jsonl" |
@@ -95,4 +122,4 @@ try {
 } catch {
     if ($_.Exception.Message -ne 'Insufficient free space for the Windows desktop build.') { throw }
 }
-Write-Output "PASS: stale install blocked, junction blocked, retained, removed, already-absent, hard-link blocked, rollback protected, low-space blocked. Receipts: $root"
+Write-Output "PASS: active build blocked, stale install blocked, junction blocked, retained, removed, already-absent, hard-link blocked, rollback protected, low-space blocked. Receipts: $root"

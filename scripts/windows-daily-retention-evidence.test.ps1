@@ -48,14 +48,23 @@ foreach ($release in @(@{current = $daily; prior = $legacy}, @{current = $next; 
     $revision = $release.current
     $setup = $setups[$revision]
     $rollback = $setups[$release.prior]
-    Write-FixtureReceipt $revision 'candidate-receipt.json' @{
+    $candidate = @{
         revision = $revision; setup = $setup.path; sha256 = $setup.sha256; bytes = $setup.bytes
         retainedRollback = @{ path = $rollback.path; bytes = $rollback.bytes; sha = $rollback.sha256 }
     }
-    Write-FixtureReceipt $revision 'payload-build-manifest.json' @{
+    $manifestPath = Join-Path $folders[$revision] 'payload-build-manifest.json'
+    if ($revision -eq $next) {
+        $payloadFolder = (New-Item -ItemType Directory -Path "$build/next-after-fixture/final" -Force).FullName
+        $manifestPath = Join-Path $payloadFolder 'payload-build-manifest.json'
+        $candidate.payloadManifest = $manifestPath
+        $candidate.retainedRollback.Remove('sha')
+        $candidate.retainedRollback.sha256 = $rollback.sha256
+    }
+    Write-FixtureReceipt $revision 'candidate-receipt.json' $candidate
+    @{
         sourceSha = $revision; diagnosticOnly = $false; version = '1.14.0'
         buildIdentity = @{ api = @{ value = $revision }; web = @{ value = $revision } }
-    }
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
     Write-FixtureReceipt $revision 'e-before-upgrade.json' @{
         at = '2026-11-30T01:00:00+08:00'; mainPid = 42; rdbBytes = 12
         previous = $release.prior.Substring(0, 12); targetRevision = $revision; protected = $protected
@@ -132,11 +141,36 @@ foreach ($revision in @($next, $daily)) {
 $path = Join-Path $folders[$next] 'candidate-receipt.json'
 $original = [IO.File]::ReadAllText($path)
 $wrong = $original | ConvertFrom-Json
-$wrong.retainedRollback.sha = '0' * 64
+$wrong.retainedRollback.sha256 = '0' * 64
 Write-FixtureReceipt $next 'candidate-receipt.json' $wrong
 try {
     Assert-PreviewBlocked 'wrong-rollback' "Invalid unique rollback evidence: $daily"
 } finally {
     [IO.File]::WriteAllText($path, $original)
 }
-Write-Output "PASS: mixed release history, next generation, retired Setup, missing receipt, stamp mismatch, rollback digest mismatch. Receipts: $root"
+$wrong = $original | ConvertFrom-Json
+$wrong.retainedRollback.PSObject.Properties.Remove('sha256')
+Write-FixtureReceipt $next 'candidate-receipt.json' $wrong
+try {
+    Assert-PreviewBlocked 'missing-rollback-digest' "Missing or conflicting rollback digest: $next"
+} finally {
+    [IO.File]::WriteAllText($path, $original)
+}
+$wrong = $original | ConvertFrom-Json
+$manifestPath = $wrong.payloadManifest
+$manifest = [IO.File]::ReadAllText($manifestPath)
+$wrong.payloadManifest = Join-Path $root 'payload-build-manifest.json'
+[IO.File]::WriteAllText($wrong.payloadManifest, $manifest)
+Write-FixtureReceipt $next 'candidate-receipt.json' $wrong
+try {
+    Assert-PreviewBlocked 'outside-manifest' "Invalid recorded payload manifest path: $next"
+} finally {
+    [IO.File]::WriteAllText($path, $original)
+}
+Remove-Item -LiteralPath $manifestPath
+try {
+    Assert-PreviewBlocked 'missing-referenced-manifest' '*payload-build-manifest.json*'
+} finally {
+    [IO.File]::WriteAllText($manifestPath, $manifest)
+}
+Write-Output "PASS: mixed release history, local/referenced manifests, retired Setup, missing receipt, stamp and digest mismatch, outside/missing manifest. Receipts: $root"

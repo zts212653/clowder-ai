@@ -51,9 +51,27 @@ function Read-ReleaseCandidate([string]$Revision) {
     $folder = Get-RevisionFolder $Revision
     $candidate = Read-RetentionJson (Join-Path $folder 'candidate-receipt.json')
     if ($null -ne $candidate.revision) {
-        $manifest = Read-RetentionJson (Join-Path $folder 'payload-build-manifest.json')
+        $manifestPath = Join-Path $folder 'payload-build-manifest.json'
+        if ($candidate.PSObject.Properties['payloadManifest']) {
+            $recordedPath = $candidate.payloadManifest
+            $prefix = $BuildRoot.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            if ($recordedPath -isnot [string] -or !$recordedPath -or
+                [IO.Path]::GetFullPath($recordedPath) -ne $recordedPath -or
+                !$recordedPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($recordedPath) -ne 'payload-build-manifest.json') {
+                throw "Invalid recorded payload manifest path: $Revision"
+            }
+            $manifestPath = $recordedPath
+        }
+        $manifest = Read-RetentionJson $manifestPath
         if ($manifest.sourceSha -ne $Revision -or $manifest.diagnosticOnly -ne $false) {
             throw "Invalid release build manifest: $Revision"
+        }
+        $rollbackSha = $candidate.retainedRollback.sha256
+        $legacySha = $candidate.retainedRollback.sha
+        if ($null -eq $rollbackSha) { $rollbackSha = $legacySha }
+        if ($rollbackSha -notmatch '^[0-9a-f]{64}$' -or ($null -ne $legacySha -and $rollbackSha -ne $legacySha)) {
+            throw "Missing or conflicting rollback digest: $Revision"
         }
         $candidate = [ordered]@{
             sourceRevision = $candidate.revision
@@ -66,7 +84,7 @@ function Read-ReleaseCandidate([string]$Revision) {
             rollback = @{
                 path = $candidate.retainedRollback.path
                 bytes = $candidate.retainedRollback.bytes
-                sha256 = $candidate.retainedRollback.sha
+                sha256 = $rollbackSha
             }
         }
     }
@@ -206,7 +224,7 @@ function Read-Cutover([string]$Revision, [switch]$AllowMissing) {
         $dailyReceipts = @('e-before-upgrade.json', 'e-graceful-exit.json', 'e-install-identity.json', 'e-live-readiness.json')
         $daily = @($dailyReceipts | Where-Object { Test-Path -LiteralPath (Join-Path $folder $_) }).Count -gt 0
         $required = if ($daily) {
-            @('payload-build-manifest.json') + $dailyReceipts
+            $dailyReceipts
         } else {
             @('coordinator-graceful-exit.json', 'coordinator-install-identity.json', 'coordinator-running.json')
         }

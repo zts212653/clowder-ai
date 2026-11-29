@@ -15,6 +15,10 @@ function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const directory of ['desktop/scripts', 'desktop/node_modules/electron', 'dist'])
     fs.mkdirSync(path.join(root, directory), { recursive: true });
+  fs.copyFileSync(
+    path.join(__dirname, 'scripts/desktop-build-storage.ps1'),
+    path.join(root, 'desktop/scripts/desktop-build-storage.ps1'),
+  );
   fs.writeFileSync(path.join(root, 'desktop/package.json'), JSON.stringify({ version: '1.14.0' }));
   fs.writeFileSync(
     path.join(root, 'desktop/package-lock.json'),
