@@ -158,6 +158,23 @@ export function idleDays(dir, now) {
   return (now - Math.max(gitMs, dirMs)) / 86_400_000;
 }
 
+// The Host and Plugin publish to different branches. A contributor's same-named branch is not merge evidence.
+export function officialMergeRef(repo) {
+  const remotes = git(repo, ['remote', '-v']);
+  if (!remotes.ok) return null;
+  const refs = remotes.out.split('\n').flatMap((line) => {
+    const match =
+      /^(\S+)\s+(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)zts212653\/(clowder-ai(?:-plugins)?)(?:\.git)?\/?\s+\(fetch\)$/i.exec(
+        line.trim(),
+      );
+    return match ? [{ repo: match[2].toLowerCase(), remote: match[1] }] : [];
+  });
+  if (!refs.length || refs.some((entry) => entry.repo !== refs[0].repo)) return null;
+  const source =
+    refs.find((entry) => entry.remote === 'upstream') ?? refs.find((entry) => entry.remote === 'origin') ?? refs[0];
+  return `refs/remotes/${source.remote}${source.repo === 'clowder-ai' ? '/next' : '/main'}`;
+}
+
 /** true / false / null for "HEAD is an ancestor of <ref>" in `repo`'s object store. */
 export function isAncestor(repo, head, ref) {
   if (!head) return null;

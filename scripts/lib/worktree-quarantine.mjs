@@ -11,7 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { git } from './worktree-reaper-probes.mjs';
 
 export const QUARANTINE_DIRNAME = '.reaper-quarantine';
@@ -144,7 +144,7 @@ export function moveToQuarantine({ repo, root, entry, clock = Date.now }) {
 /** Permanently delete one quarantined entry. The only deleting path; confined to the quarantine root. */
 export function purgeQuarantined({ repo, root, entry }) {
   const rel = relative(root, entry.path);
-  if (rel === '' || rel.startsWith('..') || rel.split('/').length < 2) {
+  if (rel === '' || isAbsolute(rel) || rel.startsWith('..') || rel.split(sep).length < 2) {
     throw new Error(`refusing to purge outside quarantine: ${entry.path}`);
   }
   if (entry.registered) {
