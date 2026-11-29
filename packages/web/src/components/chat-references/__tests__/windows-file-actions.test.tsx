@@ -266,3 +266,57 @@ it('uses the file owner to choose an app after a default association disappears,
     '/api/workspace/file/actions/open-with?worktreeId=tree&path=docs%2Freport.md',
   );
 });
+
+it.each([
+  'cancel',
+  'fail',
+  'switch',
+] as const)('handles a Windows chooser result after a long wait (%s)', async (result) => {
+  vi.useFakeTimers();
+  try {
+    const { apiFetch } = await vi.importActual<typeof import('@/utils/api-client')>('@/utils/api-client');
+    const info = { local: true, path: windowsPath, canOpen: true, canOpenWith: true, noDefaultApplication: true };
+    let finish!: (response: Response) => void;
+    const shell = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const nativeFetch = vi.fn((url: string) =>
+      url.includes('/api/session') ? Promise.resolve(Response.json({})) : shell,
+    );
+    vi.stubGlobal('fetch', nativeFetch);
+    transport.fetch.mockImplementation((url, init, options) =>
+      init?.method === 'POST' ? apiFetch(url, init, options) : Promise.resolve(Response.json(info)),
+    );
+    const button = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+        (node) => node.textContent === 'Choose an application…',
+      )!;
+    await act(async () => root.render(<FileActions source={source} filename="report.md" appearance="classic" />));
+
+    await act(async () => button().click());
+    expect(button().disabled).toBe(true);
+    await act(async () => {
+      button().click();
+      await vi.advanceTimersByTimeAsync(40_834);
+    });
+    expect(nativeFetch.mock.calls.filter(([url]) => url.includes('/actions/open-with?'))).toHaveLength(1);
+    expect(button().disabled).toBe(true);
+    expect(host.textContent).not.toContain('Action failed.');
+
+    if (result === 'switch') {
+      const other = { ...source, path: 'docs/other.md' };
+      await act(async () => root.render(<FileActions source={other} filename="other.md" appearance="classic" />));
+    }
+    await act(async () =>
+      finish(
+        result === 'cancel'
+          ? Response.json({ ok: true })
+          : Response.json({ error: 'file_action_failed' }, { status: 422 }),
+      ),
+    );
+    expect(button().disabled).toBe(false);
+    expect(host.textContent?.includes('Action failed.')).toBe(result === 'fail');
+  } finally {
+    vi.useRealTimers();
+  }
+});

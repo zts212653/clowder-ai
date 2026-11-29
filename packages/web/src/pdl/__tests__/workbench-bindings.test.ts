@@ -391,6 +391,54 @@ it('opens and downloads the same admitted file and only exposes actions granted 
   hook.result.current.state.fileMode = 'src';
   expect(hook.result.current.project().filePage).toMatchObject({ mode: 'src', markdown: true, hasBody: true });
 });
+it.each([
+  'cancel',
+  'fail',
+  'switch',
+] as const)('settles the PDL Windows chooser without duplicating or retargeting it (%s)', async (result) => {
+  const hook = await ready();
+  await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }));
+  await waitFor(() => expect(hook.result.current.project().filePage?.actions.load).toBe(''));
+  const fetch = vi.mocked(apiFetch);
+  fetch.mockClear();
+  let finish!: (response: Response) => void;
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const chooser = () =>
+    hook.result.current.action('fileAction', { op: 'open-with', worktreeId: 'wt', path: 'note.md' });
+  let pending!: Promise<unknown>;
+  await act(async () => {
+    pending = chooser();
+  });
+  expect(hook.result.current.project().filePage?.actions.busy).toBe(true);
+  await expect(chooser()).resolves.toBe(false);
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([
+    [
+      '/api/workspace/file/actions/open-with?worktreeId=wt&path=note.md',
+      expect.any(Object),
+      { mutationTimeoutMs: null },
+    ],
+  ]);
+
+  if (result === 'switch') {
+    file = { ...file, path: 'other.md', absolutePath: '/project/other.md' };
+    await act(() => hook.result.current.action('fileOpen', { p: 'other.md', w: 'wt' }));
+    await waitFor(() => expect(hook.result.current.project().filePage?.filePath).toBe('other.md'));
+  }
+  await act(async () => {
+    finish(result === 'cancel' ? response({ ok: true }) : response({ error: 'file_action_failed' }, 422));
+    await pending;
+  });
+  const page = hook.result.current.project().filePage;
+  expect(page?.filePath).toBe(result === 'switch' ? 'other.md' : 'note.md');
+  expect(page?.actions.busy).toBe(false);
+  expect(page?.actions.error).toEqual(result === 'fail' ? { t: 'workbench.file.actionFailed' } : undefined);
+});
+
 it('reports the exact directory from an unconnected link and keeps the authorized preview open', async () => {
   const hook = await ready();
   await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }));

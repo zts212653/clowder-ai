@@ -104,7 +104,12 @@ export async function contentFileInfo(source: FileActionSource): Promise<Content
 export async function runContentFileAction(source: FileActionSource, action: LocalFileAction) {
   const url = fileActionUrl(source, action);
   if (!url) throw new Error('local_action_unavailable');
-  const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const response = await apiFetch(
+    url,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+    // Windows returns only after the person chooses an app or dismisses the chooser.
+    action === 'open-with' ? { mutationTimeoutMs: null } : undefined,
+  );
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
     const code =

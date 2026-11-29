@@ -44,7 +44,7 @@ export async function diagnosticFetch(
   apiUrl: string,
   path: string,
   init: RequestInit,
-  timeoutMs: number,
+  timeoutMs: number | null,
 ): Promise<Response> {
   const clientRequestId = connectionDiagnosticId();
   const headers = new Headers(init.headers);
@@ -58,7 +58,7 @@ export async function diagnosticFetch(
     kind: 'http' as const,
     ...coordinate,
     method: (methods.has(method) ? method : 'OTHER') as Http['method'],
-    deadlineMs: timeoutMs,
+    deadlineMs: timeoutMs ?? undefined,
   };
   const started = performance.now();
   const followThrough = (route === 'messages' && method === 'POST') || route === 'navigation_source';
@@ -84,7 +84,7 @@ export async function diagnosticFetch(
       state: 'failed',
       durationMs,
       errorKind,
-      ...(errorKind === 'timeout' ? { timerLagMs: Math.max(0, durationMs - timeoutMs) } : {}),
+      ...(errorKind === 'timeout' && timeoutMs !== null ? { timerLagMs: Math.max(0, durationMs - timeoutMs) } : {}),
     });
     throw error;
   }
