@@ -75,3 +75,12 @@ test('startup samples read-only PDL declarations, stable hit points and context-
   assert.equal(rows.find((r) => r.key === keys('skipped')).last, 'skipped-by-theme');
   assert.ok(!rows.find((r) => r.key === keys('content')));
 });
+
+test('the opt-in observer arms at most once across main-window recreations', async () => {
+  const phases = [];
+  const timeline = { mark: (phase) => phases.push(phase) };
+  const closed = { isDestroyed: () => true };
+  observeEntries.startOnce(closed, 'http://localhost:5200', timeline);
+  observeEntries.startOnce(closed, 'http://localhost:5200', timeline);
+  assert.deepEqual(phases, ['plugin-entry-observer-armed', 'plugin-entry-observer-finished']);
+});

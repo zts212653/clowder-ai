@@ -136,7 +136,6 @@ function mainWindowFixture({
     webContents,
     startupTimeline,
     start: () => vm.runInContext(`${source.slice(start, end)}\ncreateMainWindow();`, context),
-    reopen: () => vm.runInContext('createMainWindow()', context),
     signalFirstFrame: () => window?.emit('ready-to-show'),
     invalidations: () => invalidations,
     publishedWindow: () => vm.runInContext('getPresentableMainWindow()', context),
@@ -151,7 +150,7 @@ test('only an explicit QA startup samples the owned main renderer on the existin
       entryTiming,
       loadEntryObserver(id) {
         assert.equal(id, './startup-plugin-entries');
-        return async (window, origin, timeline) => calls.push({ window, origin, timeline });
+        return { startOnce: (window, origin, timeline) => calls.push({ window, origin, timeline }) };
       },
     });
     const starting = fixture.start();
@@ -165,11 +164,6 @@ test('only an explicit QA startup samples the owned main renderer on the existin
       assert.ok(fixture.events.some(({ name }) => name === 'show'));
       assert.equal(calls[0].origin, 'http://localhost:5200');
       assert.equal(calls[0].timeline, fixture.startupTimeline);
-      const reopened = fixture.reopen();
-      await new Promise(setImmediate);
-      fixture.signalFirstFrame();
-      await reopened;
-      assert.equal(calls.length, 1);
     }
   }
 });

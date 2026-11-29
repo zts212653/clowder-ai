@@ -125,3 +125,10 @@ module.exports = async function observeStartupPluginEntries(window, origin, time
     entries: [...observed.values()],
   });
 };
+
+let observerStarted = false;
+module.exports.startOnce = function (window, origin, timeline) {
+  if (observerStarted) return;
+  observerStarted = true;
+  void module.exports(window, origin, timeline).catch(() => timeline.mark('plugin-entry-observer-failed'));
+};
