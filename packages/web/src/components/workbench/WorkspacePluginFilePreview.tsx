@@ -1,7 +1,7 @@
 'use client';
 
 import { contentFileExtension } from '@cat-cafe/shared';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FileActions } from '@/components/content-review/FileActions';
 import { apiFetch } from '@/utils/api-client';
 
@@ -11,14 +11,15 @@ type Preview = {
   bridgeVersion: '1.0.0';
   fileName: string;
   mediaType: string;
-  bytesBase64: string;
 };
 type PreviewState =
   | 'loading'
   | 'unavailable'
   | 'too-large'
   | 'failed'
-  | { preview: Omit<Preview, 'bytesBase64'>; nonce: string };
+  | { preview: Preview; nonce: string; transfer: PreviewTransfer };
+
+type PreviewTransfer = { bytes: ArrayBuffer | null; deliver: (() => void) | null };
 
 const SYSTEM_APP_OFFICE_FORMATS = new Set(['doc', 'ppt', 'xls', 'xlsx']);
 const PREVIEW_RESPONSE_STATE = { 204: 'unavailable', 413: 'too-large' } as const;
@@ -33,7 +34,7 @@ const SLOW_OPEN_HINT_MS = 3_000;
 function parsePreview(input: unknown): Preview {
   if (!input || typeof input !== 'object') throw new Error('invalid preview response');
   const record = input as Record<string, unknown>;
-  const { rendererOrigin, entrypointPath, bridgeVersion, fileName, mediaType, bytesBase64 } = record;
+  const { rendererOrigin, entrypointPath, bridgeVersion, fileName, mediaType } = record;
   if (
     typeof rendererOrigin !== 'string' ||
     !/^http:\/\/editor-[a-f0-9]{32}\.localhost:[0-9]+$/.test(rendererOrigin) ||
@@ -41,12 +42,11 @@ function parsePreview(input: unknown): Preview {
     !/^\/packages\/[a-f0-9-]+\/assets\/[A-Za-z0-9._~/-]+\.html$/.test(entrypointPath) ||
     bridgeVersion !== '1.0.0' ||
     typeof fileName !== 'string' ||
-    typeof mediaType !== 'string' ||
-    typeof bytesBase64 !== 'string'
+    typeof mediaType !== 'string'
   ) {
     throw new Error('invalid preview response');
   }
-  return { rendererOrigin, entrypointPath, bridgeVersion, fileName, mediaType, bytesBase64 };
+  return { rendererOrigin, entrypointPath, bridgeVersion, fileName, mediaType };
 }
 
 export function WorkspacePluginFilePreview({
@@ -66,7 +66,6 @@ export function WorkspacePluginFilePreview({
   const [waitingForRenderer, setWaitingForRenderer] = useState(true);
   const [slowOpen, setSlowOpen] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
-  const payload = useRef<ArrayBuffer | null>(null);
   const { worktreeId, path } = target;
   useEffect(() => {
     setState('loading');
@@ -91,16 +90,32 @@ export function WorkspacePluginFilePreview({
           return;
         }
         if (!response.ok) throw new Error('preview unavailable');
-        const { bytesBase64, ...preview } = parsePreview(await response.json());
+        const descriptor = response.headers.get('x-clowder-workspace-preview');
+        const earlyPreview = descriptor ? parsePreview(JSON.parse(decodeURIComponent(descriptor))) : null;
+        const transfer: PreviewTransfer = { bytes: null, deliver: null };
+        const nonce =
+          'handshake_' +
+          Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join(
+            '',
+          );
+        // The authorized response can start the renderer while the snapshot body is still arriving.
+        if (earlyPreview) setState({ preview: earlyPreview, nonce, transfer });
+        const body: unknown = await response.json();
         if (controller.signal.aborted) return;
+        const preview = parsePreview(body);
+        const { bytesBase64 } = body as Record<string, unknown>;
+        if (
+          typeof bytesBase64 !== 'string' ||
+          (earlyPreview && JSON.stringify(earlyPreview) !== JSON.stringify(preview))
+        ) {
+          throw new Error('invalid preview snapshot');
+        }
         const decoded = atob(bytesBase64);
         const bytes = new Uint8Array(decoded.length);
         for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
-        payload.current = bytes.buffer;
-        const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) =>
-          value.toString(16).padStart(2, '0'),
-        ).join('');
-        setState({ preview, nonce: `handshake_${nonce}` });
+        transfer.bytes = bytes.buffer;
+        if (earlyPreview) transfer.deliver?.();
+        else setState({ preview, nonce, transfer });
       })
       .catch(() => {
         if (!controller.signal.aborted) setState('failed');
@@ -108,58 +123,64 @@ export function WorkspacePluginFilePreview({
     return () => {
       window.clearTimeout(slowTimer);
       controller.abort();
-      payload.current = null;
     };
   }, [worktreeId, path]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typeof state === 'string') return;
-    const { preview, nonce } = state;
+    const { preview, nonce, transfer } = state;
+    let accepted = false;
+    let port: MessagePort | null = null;
+    const timer = window.setTimeout(() => setState('failed'), 10_000);
     const receiveReady = (event: MessageEvent<unknown>) => {
       const recipient = frame.current?.contentWindow;
-      if (!recipient || event.source !== recipient || event.origin !== preview.rendererOrigin || !payload.current)
-        return;
+      if (accepted || !recipient || event.source !== recipient || event.origin !== preview.rendererOrigin) return;
       const message = event.data;
       if (typeof message !== 'object' || message === null) return;
       const ready = message as Record<string, unknown>;
       if (ready.v !== 1 || ready.kind !== 'cat-cafe-content-preview-ready' || ready.handshakeNonce !== nonce) return;
       if (ready.bridgeVersion !== preview.bridgeVersion) {
-        payload.current = null;
         setState('failed');
         return;
       }
 
-      const bytes = payload.current;
-      payload.current = null;
+      accepted = true;
+      window.clearTimeout(timer);
       const { port1, port2 } = new MessageChannel();
+      port = port1;
       recipient.postMessage(
         { v: 1, kind: 'cat-cafe-content-preview-connect', bridgeVersion: preview.bridgeVersion, handshakeNonce: nonce },
         preview.rendererOrigin,
         [port2],
       );
-      port1.postMessage(
-        {
-          v: 1,
-          kind: 'cat-cafe-content-preview-snapshot',
-          fileName: preview.fileName,
-          mediaType: preview.mediaType,
-          bytes,
-        },
-        [bytes],
-      );
-      port1.close();
-      setWaitingForRenderer(false);
+      transfer.deliver = () => {
+        const bytes = transfer.bytes;
+        if (!bytes || frame.current?.contentWindow !== recipient) return;
+        transfer.bytes = null;
+        transfer.deliver = null;
+        port1.postMessage(
+          {
+            v: 1,
+            kind: 'cat-cafe-content-preview-snapshot',
+            fileName: preview.fileName,
+            mediaType: preview.mediaType,
+            bytes,
+          },
+          [bytes],
+        );
+        port1.close();
+        port = null;
+        setWaitingForRenderer(false);
+      };
+      transfer.deliver();
     };
     window.addEventListener('message', receiveReady);
-    const timer = window.setTimeout(() => {
-      if (payload.current) {
-        payload.current = null;
-        setState('failed');
-      }
-    }, 10_000);
     return () => {
       window.removeEventListener('message', receiveReady);
       window.clearTimeout(timer);
+      transfer.bytes = null;
+      transfer.deliver = null;
+      port?.close();
     };
   }, [state]);
 
