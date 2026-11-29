@@ -246,10 +246,12 @@ function bindPluginSpaces() {
     return lines.length ? lines : null;
   }
   function register() {
+    let changed = false;
     Object.keys(registered).forEach(function (id) {
       if (registered[id] === JSON.stringify(fragments[id])) return;
       pdlUnregister(id);
       delete registered[id];
+      changed = true;
     });
     Object.keys(fragments).forEach(function (id) {
       const plugin = pluginRows().find(function (item) {
@@ -259,7 +261,9 @@ function bindPluginSpaces() {
       registered[id] = JSON.stringify(fragments[id]);
       pdlRegister(JSON.parse(registered[id]), id, plugin); // registration tags what it reads: keep the read fragment as read
       frames(id);
+      changed = true;
     });
+    return changed;
   }
   onStart('pdl', function () {
     started = true;
