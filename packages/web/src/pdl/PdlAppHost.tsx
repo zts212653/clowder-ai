@@ -312,9 +312,8 @@ export function PdlAppHost() {
   // view (?message=…), or nothing at the latest. A refresh reopens there through the same address jump, which puts
   // that message in the middle again, so the record stays put; writing the address is not itself a jump.
   useEffect(() => {
-    const settle = (event: Event) => {
-      const stream = event.target;
-      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+    const updateAddress = (stream: HTMLElement) => {
+      if (!stream.isConnected) return;
       const url = new URL(window.location.href);
       if (!url.pathname.startsWith('/thread/')) return;
       const view = stream.getBoundingClientRect(),
@@ -334,6 +333,18 @@ export function PdlAppHost() {
       if (next === browserLocation()) return;
       addressJump.current = next;
       window.history.replaceState(window.history.state, '', next);
+    };
+    const settle = (event: Event) => {
+      const stream = event.target;
+      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+      if (!window.clowderChat?.messageJumpPending) {
+        updateAddress(stream);
+        return;
+      }
+      // A message jump can still be correcting the browser's first clamped scroll.
+      requestAnimationFrame(() => {
+        if (!window.clowderChat?.messageJumpPending) updateAddress(stream);
+      });
     };
     document.addEventListener('scrollend', settle, true);
     return () => document.removeEventListener('scrollend', settle, true);

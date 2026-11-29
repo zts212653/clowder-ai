@@ -556,6 +556,9 @@ function chatUpdate(port) {
   chatDataRender();
 }
 window.clowderChat = {
+  get messageJumpPending() {
+    return JUMP_WAIT !== null;
+  },
   update: chatUpdate,
   pushSidebar: pushSidebar,
   pushProject: pushProjectData,

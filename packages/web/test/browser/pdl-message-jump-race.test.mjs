@@ -286,3 +286,48 @@ test('native user scrolling owns the viewport throughout history loading and smo
     await browser.close();
   }
 });
+
+test('a far message arrival survives the stream growing immediately after the first scroll', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    await page.setContent(
+      '<style>#stream{height:500px;overflow:auto;display:flex;flex-direction:column-reverse;overflow-anchor:none}' +
+        '[data-stream]{flex:none}[data-mid]{height:120px;scroll-margin:0}</style>' +
+        '<div id="stream"><div data-stream="chat">' +
+        Array.from({ length: 12 }, (_, i) => '<div data-mid="msg-' + i + '">Message ' + i + '</div>').join('') +
+        '</div></div>',
+    );
+    await page.addScriptTag({
+      content:
+        'const ENGINE_PARTS={}, STREAM_OLDER={load:null}; function motionOff(){return false;}' +
+        'const marks=[]; function land(el,mid){marks.push(mid);}\n' +
+        productionJump,
+    });
+    await page.evaluate(() => {
+      const native = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (options) {
+        native.call(this, options);
+        if (this.dataset.mid !== 'msg-3' || document.querySelector('#growth')) return;
+        requestAnimationFrame(() => {
+          const added = document.createElement('div');
+          added.id = 'growth';
+          added.style.height = '677px';
+          document.querySelector('[data-stream]').append(added);
+        });
+      };
+      scrollToMessage('msg-3');
+    });
+    await page.locator('#growth').waitFor();
+    const result = await page.evaluate(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const stream = document.querySelector('#stream').getBoundingClientRect();
+      const card = document.querySelector('[data-mid="msg-3"]').getBoundingClientRect();
+      return { marks, distance: Math.abs((card.top + card.bottom - stream.top - stream.bottom) / 2) };
+    });
+    assert.deepEqual(result.marks, ['msg-3']);
+    assert.ok(result.distance < 2, JSON.stringify(result));
+  } finally {
+    await browser.close();
+  }
+});

@@ -517,7 +517,17 @@ function scrollToMessage(mid, done) {
   JUMP_WAIT = { check: function () { if (!s.isConnected || !el.isConnected) again(); }, drop: function () { live = false; } };
   if (!distance || motionOff() || Math.abs(distance) > s.clientHeight) {
     /* 先让被取消的原生动画交回这一帧，再落位；旧动画的末帧不能覆盖新的位置。 */
-    requestAnimationFrame(function () { if (live) { el.scrollIntoView({ block: 'center', behavior: 'instant' }); fin(); } });
+    requestAnimationFrame(function () {
+      if (!live) return;
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      // The first scroll can materialize more history and expand the scroll bounds.
+      requestAnimationFrame(function () {
+        if (!live) return;
+        if (!s.isConnected || !el.isConnected) { again(); return; }
+        if (away()) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        fin();
+      });
+    });
     return;
   }
   /* 在文档上（捕获）等 scrollend：流被换掉时也收得到 */
