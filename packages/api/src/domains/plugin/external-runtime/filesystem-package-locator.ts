@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import type { PluginManifestValidator } from './package-staging.js';
 import { stageVerifiedPackageArchive } from './package-staging.js';
+import type { PackageLocatePhase } from './package-staging-diagnostics.js';
 import { readVerifiedPackageStaticFile } from './package-static-file.js';
 import {
   type VerifiedPluginPackage,
@@ -35,12 +36,16 @@ export class FilesystemVerifiedPluginPackageLocator implements VerifiedPluginPac
     return resolve(this.packagesRoot, packageDirectoryName(packageDigest));
   }
 
-  resolveInstalledPackage(packageDigest: string): Promise<VerifiedPluginPackage> {
+  resolveInstalledPackage(
+    packageDigest: string,
+    onLocatePhase?: (phase: PackageLocatePhase) => void,
+  ): Promise<VerifiedPluginPackage> {
     return stageVerifiedPackageArchive({
       artifactRoot: this.packageRoot(packageDigest),
       packagesRoot: this.packagesRoot,
       packageDigest,
       tarBin: this.tarBin,
+      ...(onLocatePhase === undefined ? {} : { onLocatePhase }),
       ...(this.validateManifest === undefined ? {} : { validateManifest: this.validateManifest }),
     });
   }

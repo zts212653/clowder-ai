@@ -1,4 +1,5 @@
 import type { FastifyRequest } from 'fastify';
+import type { PackageLocatePhase } from '../domains/plugin/external-runtime/package-staging-diagnostics.js';
 
 export type PackageLoadStage = 'locate' | 'verify' | 'read' | 'release';
 
@@ -6,6 +7,11 @@ interface PackageLoadSnapshot {
   readonly id: number;
   readonly state: 'new' | 'shared';
   readonly current: { readonly name: PackageLoadStage; readonly elapsedMs: number };
+  /** Archive steps observed during locate. Absent before the verified copy starts or after locate ends. */
+  readonly locate?: {
+    readonly current: { readonly name: PackageLocatePhase; readonly elapsedMs: number };
+    readonly completed: readonly { readonly name: PackageLocatePhase; readonly ms: number }[];
+  };
 }
 
 type SnapshotPackageLoad = (now: number) => PackageLoadSnapshot | undefined;

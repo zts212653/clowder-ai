@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { type PluginPdlFragment } from '@cat-cafe/shared';
+import { FilesystemVerifiedPluginPackageLocator } from '../src/domains/plugin/external-runtime/filesystem-package-locator.js';
 import { HostInventoryControlPlane, MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory/index.js';
 import { StaticOfficialPluginCatalog } from '../src/domains/plugin/manager/official-catalog-provider.js';
 import { PluginManagerService } from '../src/domains/plugin/manager/plugin-manager-service.js';
@@ -405,6 +408,139 @@ test(
       failGate.resolve();
       retryGate.resolve();
       await app.close();
+    }
+  },
+);
+
+test(
+  'a shared /pdl locate reports copy and manifest waits for a real small archive',
+  { timeout: 15_000 },
+  async (context) => {
+    const root = await fs.mkdtemp(join(tmpdir(), 'pdl-locate-'));
+    context.after(() => fs.rm(root, { recursive: true, force: true }));
+    const source = join(root, 'package');
+    await fs.mkdir(join(source, 'console'), { recursive: true });
+    await fs.writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
+    await fs.writeFile(join(source, 'console', 'pdl.yaml'), JSON.stringify(pdl));
+    await promisify(execFile)('tar', ['-czf', 'fixture.tgz', 'package'], { cwd: root, windowsHide: true });
+    const bytes = await fs.readFile(join(root, 'fixture.tgz'));
+    const digest = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+    const inventory = new MemoryPluginInventoryStore();
+    await new HostInventoryControlPlane(inventory).installPackage({
+      manifest,
+      packagePluginId: manifest.pluginId,
+      computedPackageDigest: digest,
+      expectedPackageDigest: digest,
+    });
+    const cache = join(root, 'cache');
+    const locator = new FilesystemVerifiedPluginPackageLocator(cache);
+    const artifact = locator.packageRoot(digest);
+    const archive = join(artifact, 'package.tgz');
+    await fs.mkdir(artifact, { recursive: true });
+    await fs.writeFile(archive, bytes);
+    const copy = Promise.withResolvers<void>();
+    const manifestRead = Promise.withResolvers<void>();
+    const reachedManifest = Promise.withResolvers<void>();
+    const open = fs.open;
+    const readFile = fs.readFile;
+    const openMock = context.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+      if (args[0] === archive) await copy.promise;
+      return open(...args);
+    });
+    const readMock = context.mock.method(fs, 'readFile', async (...args: Parameters<typeof readFile>) => {
+      const file = args[0];
+      if (
+        typeof file === 'string' &&
+        file.startsWith(cache) &&
+        basename(dirname(file)) === 'ready' &&
+        basename(file) === 'manifest.json'
+      ) {
+        reachedManifest.resolve();
+        await manifestRead.promise;
+      }
+      return readFile(...args);
+    });
+    syncBuiltinESMExports();
+    const firstId = randomUUID();
+    const retryId = randomUUID();
+    type PackageLoad = NonNullable<NonNullable<RequestStageSnapshot['current']>['packageLoad']>;
+    const firstPending = Promise.withResolvers<PackageLoad>();
+    const retryPending = Promise.withResolvers<PackageLoad>();
+    const { app, records } = await fixture((record) => {
+      if (record.event !== 'connection_diagnostic' || record.state !== 'pending') return;
+      const load = (record.stages as RequestStageSnapshot | undefined)?.current?.packageLoad;
+      if (load?.current.name !== 'locate' || load.current.elapsedMs < 5) return;
+      if (record.clientRequestId === firstId) firstPending.resolve(load);
+      if (record.clientRequestId === retryId) retryPending.resolve(load);
+    });
+    const assets = new PluginManagerPackageAssetService({
+      inventory,
+      packages: locator,
+      packagesRoot: cache,
+      catalog: new StaticOfficialPluginCatalog([]),
+    });
+    registerPluginManagerRoutes(app, {
+      manager: new PluginManagerService({
+        inventory,
+        catalog: { snapshot: async () => ({ candidates: [], status: 'fresh', refreshedAt: 1 }) },
+        consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
+      }),
+    });
+    const requests: PromiseLike<unknown>[] = [];
+    try {
+      const session = await app.inject('/api/session');
+      const cookie = String(session.headers['set-cookie']).split(';')[0] ?? '';
+      const read = (id: string) => {
+        const request = app
+          .inject({ url: '/api/plugin-manager/pdl', headers: { cookie, 'x-clowder-client-request': id } })
+          .then((reply) => reply);
+        requests.push(request);
+        return request;
+      };
+      const first = read(firstId);
+      const copying = await observedWithin(firstPending.promise, 'small archive copy', records);
+      assert.equal(copying.locate?.current.name, 'copy', 'the real archive wait carries the copy phase');
+      assert.deepEqual(copying.locate.completed, []);
+      assert.ok(copying.locate.current.elapsedMs > 0);
+      assert.equal(copying.state, 'new');
+      copy.resolve();
+
+      await observedWithin(reachedManifest.promise, 'real archive manifest read', records);
+      const retry = read(retryId);
+      const readingManifest = await observedWithin(retryPending.promise, 'shared manifest diagnostic', records);
+      assert.equal(readingManifest.id, copying.id);
+      assert.equal(readingManifest.state, 'shared');
+      const locate = readingManifest.locate;
+      assert.ok(locate);
+      assert.equal(locate.current.name, 'manifest');
+      assert.ok(locate.current.elapsedMs > 0);
+      assert.deepEqual(Object.keys(locate).sort(), ['completed', 'current']);
+      assert.deepEqual(Object.keys(locate.current).sort(), ['elapsedMs', 'name']);
+      assert.deepEqual(
+        locate.completed.map(({ name }) => name),
+        ['copy', 'digest', 'preflight', 'list', 'extract', 'tree', 'seal'],
+      );
+      for (const phase of locate.completed) {
+        assert.deepEqual(Object.keys(phase).sort(), ['ms', 'name']);
+        assert.ok(Number.isFinite(phase.ms) && phase.ms >= 0);
+      }
+      context.diagnostic(JSON.stringify({ loadId: copying.id, copy: copying.locate.current, shared: locate }));
+      manifestRead.resolve();
+      const responses = await Promise.all([first, retry]);
+      assert.deepEqual(
+        responses.map(({ statusCode }) => statusCode),
+        [200, 200],
+      );
+      assert.equal(responses[0].body, responses[1].body);
+      assert.equal(responses[1].json().fragments[manifest.pluginId].id, pdl.id);
+    } finally {
+      copy.resolve();
+      manifestRead.resolve();
+      await Promise.allSettled(requests);
+      await app.close();
+      openMock.mock.restore();
+      readMock.mock.restore();
+      syncBuiltinESMExports();
     }
   },
 );

@@ -3,6 +3,7 @@ import { type PackageLoadStage, type RequestStageTracker, trackStage } from '../
 import { fetchOfficialPackageArchive } from '../bundled-package-source.js';
 import { FilesystemVerifiedPluginPackageLocator } from '../external-runtime/filesystem-package-locator.js';
 import type { PluginManifestValidator } from '../external-runtime/package-staging.js';
+import type { PackageLocatePhase } from '../external-runtime/package-staging-diagnostics.js';
 import type { VerifiedPluginPackage, VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginPackageRecord } from '../host-inventory/types.js';
@@ -51,6 +52,13 @@ type PluginConsoleFiles = { pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 
 interface ConsoleLoadProgress {
   readonly id: number;
   active: { name: PackageLoadStage; startedAt: number } | undefined;
+  locate:
+    | {
+        name: PackageLocatePhase;
+        startedAt: number;
+        completed: { name: PackageLocatePhase; ms: number }[];
+      }
+    | undefined;
 }
 
 let consoleLoadSequence = 0;
@@ -178,12 +186,21 @@ export class PluginManagerPackageAssetService
       const progress: ConsoleLoadProgress = {
         id: ++consoleLoadSequence,
         active: { name: 'locate', startedAt: performance.now() },
+        locate: undefined,
       };
       const advance = (name: PackageLoadStage) => {
+        progress.locate = undefined;
         progress.active = { name, startedAt: performance.now() };
       };
+      const advanceLocate = (name: PackageLocatePhase) => {
+        const now = performance.now();
+        const previous = progress.locate;
+        const completed = previous?.completed ?? [];
+        if (previous) completed.push({ name: previous.name, ms: Math.round(now - previous.startedAt) });
+        progress.locate = { name, startedAt: now, completed };
+      };
       const result = (async () => {
-        const located = await this.options.packages.resolveInstalledPackage(packageDigest);
+        const located = await this.options.packages.resolveInstalledPackage(packageDigest, advanceLocate);
         try {
           return await readVerifiedConsole(located, inventoryIdentity(installed), advance);
         } finally {
@@ -197,6 +214,7 @@ export class PluginManagerPackageAssetService
         },
         (error: unknown) => {
           progress.active = undefined;
+          progress.locate = undefined;
           this.consoleCache.delete(packageDigest);
           throw error;
         },
@@ -211,12 +229,20 @@ export class PluginManagerPackageAssetService
       'package_read',
       () => result,
       (now) => {
-        const active = progress.active;
+        const { active, locate } = progress;
         if (!active) return undefined;
         return {
           id: progress.id,
           state,
           current: { name: active.name, elapsedMs: Math.max(0, Math.round(now - active.startedAt)) },
+          ...(locate === undefined
+            ? {}
+            : {
+                locate: {
+                  current: { name: locate.name, elapsedMs: Math.round(now - locate.startedAt) },
+                  completed: [...locate.completed],
+                },
+              }),
         };
       },
     );

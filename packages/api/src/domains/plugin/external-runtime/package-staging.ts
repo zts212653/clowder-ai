@@ -10,7 +10,11 @@ import { parse as parseYaml } from 'yaml';
 import { validateHostPluginManifest as validateManifest } from '../desktop-window-runtime/presentation-manifest.js';
 import type { SealReadDiagnostics } from '../diagnostics/observation-work.js';
 import { PLUGIN_ARCHIVE_BUDGET, preflightPluginArchive } from './archive-preflight.js';
-import { recordPackageStagingPhase } from './package-staging-diagnostics.js';
+import {
+  type PackageLocatePhase,
+  type PackageStagingPhase,
+  recordPackageStagingPhase,
+} from './package-staging-diagnostics.js';
 import { sealStaticPackage } from './static-package-seal.js';
 import type { VerifiedPluginPackage } from './types.js';
 import { ExternalPluginRuntimeError } from './types.js';
@@ -44,6 +48,7 @@ interface StageVerifiedPackageArchiveInput {
   readonly tarBin: string;
   readonly signal?: AbortSignal;
   readonly validateManifest?: PluginManifestValidator;
+  readonly onLocatePhase?: (phase: PackageLocatePhase) => void;
 }
 
 function runtimeError(message: string, cause?: unknown): ExternalPluginRuntimeError {
@@ -216,14 +221,19 @@ export async function stageVerifiedPackageContent(
     released = true;
     await rm(stageParent, { recursive: true, force: true });
   };
-  let phase = 'copy';
+  let phase: PackageStagingPhase = 'copy';
+  const enter = (next: PackageStagingPhase) => {
+    phase = next;
+    input.onLocatePhase?.(next);
+  };
   try {
+    enter('copy');
     await sealArchive(archivePath, sealedArchivePath, input.signal);
-    phase = 'digest';
+    enter('digest');
     await verifyArchiveDigest(sealedArchivePath, input.packageDigest);
-    phase = 'preflight';
+    enter('preflight');
     await preflightPluginArchive(sealedArchivePath, input.signal);
-    phase = 'list';
+    enter('list');
     const archiveEnvironment = { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' };
     const listings = [
       // GNU tar interprets the colon in Windows drive paths as host:file.
@@ -253,7 +263,7 @@ export async function stageVerifiedPackageContent(
     });
     const members = archiveMembers(list.stdout);
     validateArchiveMemberTypes(verboseList.stdout, members.length);
-    phase = 'extract';
+    enter('extract');
     await mkdir(partialRoot);
     await execFileAsync(input.tarBin, ['-xzf', PACKAGE_ARCHIVE_FILENAME, '-C', 'partial', '--strip-components=1'], {
       windowsHide: true,
@@ -263,7 +273,7 @@ export async function stageVerifiedPackageContent(
       timeout: PLUGIN_ARCHIVE_BUDGET.deadlineMs,
       signal: input.signal,
     });
-    phase = 'tree';
+    enter('tree');
     const admittedSnapshot = await snapshotPackageTree(partialRoot);
     await rename(partialRoot, readyRoot);
 
@@ -274,7 +284,7 @@ export async function stageVerifiedPackageContent(
         throw runtimeError('launchable package bytes changed after verified staging');
       }
     };
-    phase = 'seal';
+    enter('seal');
     const verifySeal = await sealStaticPackage(readyRoot, verifyIntegrity);
     const verifyStaticIntegrity = async (diagnostics?: SealReadDiagnostics) => {
       if (released) throw runtimeError('staged package was released');
@@ -283,6 +293,7 @@ export async function stageVerifiedPackageContent(
     };
     return { rootDir: readyRoot, verifyIntegrity, verifyStaticIntegrity, release };
   } catch (error) {
+    input.onLocatePhase?.('cleanup');
     await release().catch(() => undefined);
     const failure =
       error instanceof ExternalPluginRuntimeError
@@ -299,6 +310,7 @@ export async function stageVerifiedPackageArchive(
 ): Promise<VerifiedPluginPackage> {
   const staged = await stageVerifiedPackageContent(input);
   try {
+    input.onLocatePhase?.('manifest');
     const value = await readPackageManifest(staged.rootDir);
     const validation = (input.validateManifest ?? validateManifest)(value);
     if (!validation.valid) throw runtimeError('installed package manifest fails the published contract');
@@ -306,6 +318,7 @@ export async function stageVerifiedPackageArchive(
     // Validation may normalize retired metadata; package execution receives its own original declaration.
     return { ...staged, manifest: structuredClone(value) as PluginManifest };
   } catch (error) {
+    input.onLocatePhase?.('cleanup');
     await staged.release();
     if (error instanceof ExternalPluginRuntimeError) throw error;
     throw runtimeError('installed package manifest could not be verified', error);
