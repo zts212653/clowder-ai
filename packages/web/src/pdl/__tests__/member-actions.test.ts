@@ -577,6 +577,74 @@ it('writes member changes with revision and account-derived service tier, withou
   expect(writes).toEqual([]);
 });
 
+it('selects only managed Google AGY OAuth for the exact adapter and reads the saved Owner binding back', async () => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const managed = {
+    ...profiles[0],
+    id: 'agy-managed',
+    clientId: 'google',
+    builtin: false,
+    agy: { storage: 'cli_file' },
+    agyLoginStatus: 'ready',
+  };
+  const native = { ...managed, id: 'agy-native', syntheticNative: true };
+  const wrongClient = { ...managed, id: 'agy-wrong-client', clientId: 'openai' };
+  const wrongAuth = { ...managed, id: 'agy-key', authType: 'api_key' };
+  const google = { ...profiles[0], id: 'google-native', clientId: 'google' };
+  const original = vi.mocked(apiFetch).getMockImplementation();
+  if (!original) throw new Error('Missing Owner fixture');
+  vi.mocked(apiFetch).mockImplementation((url, init) =>
+    String(url) === '/api/accounts'
+      ? Promise.resolve(
+          Response.json({
+            providers: [...profiles, managed, native, wrongClient, wrongAuth, google],
+            projectPath: '/test/project',
+          }),
+        )
+      : original(url, init),
+  );
+  const meta = await readMemberSettings();
+  const client = meta.clients.find((row) => row.id === 'acp');
+  expect(client).toHaveProperty(['accountsByAgentProvider', ref], [managed.id]);
+  expect(client?.accounts).toContain(google.id);
+  expect(client?.accounts).not.toContain(managed.id);
+  expect(meta.clients.find((row) => row.id === 'google')?.accounts).toContain(managed.id);
+  const form = {
+    ...initialState(cats[0]),
+    catId: 'agy-fixture',
+    clientId: 'acp' as const,
+    carrier: 'acp' as const,
+    configurationSource: 'managed_account' as const,
+    acpAgentProvider: ref,
+    acpCommand: 'plugin-agent',
+    acpStartupArgs: '',
+    accountRef: managed.id,
+  };
+  await expect(
+    saveMember({ ...form, acpAgentProvider: ref + '-other' }, cats[0], cats[0].configurationRevision),
+  ).rejects.toThrow('runtime.readError');
+  await expect(saveMember({ ...form, accountRef: google.id }, cats[0], cats[0].configurationRevision)).rejects.toThrow(
+    'runtime.readError',
+  );
+  expect(writes).toHaveLength(0);
+  const saved = await saveMember(form, null, undefined);
+  expect(writes.at(-1)?.body).toMatchObject({
+    clientId: 'acp',
+    carrier: 'acp',
+    configurationSource: 'managed_account',
+    agentProvider: ref,
+    accountRef: managed.id,
+    acp: { command: 'plugin-agent', startupArgs: [] },
+  });
+  expect(initialState(saved)).toMatchObject({
+    clientId: 'acp',
+    carrier: 'acp',
+    configurationSource: 'managed_account',
+    acpAgentProvider: ref,
+    accountRef: managed.id,
+  });
+});
+
 it('preserves a declared ACP agentProvider in the member write payload', async () => {
   const form = {
     ...initialState(cats[0]),

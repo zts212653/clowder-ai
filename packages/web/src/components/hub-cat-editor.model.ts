@@ -325,7 +325,21 @@ export function builtinAccountIdForClient(client: ClientId): string | null {
   return sharedBuiltinAccountIdForClient(client);
 }
 
-export function filterAccounts(client: ClientId, profiles: ProfileItem[]): ProfileItem[] {
+export const agyAdapterRef = 'plugin:official.agent-agy/agy';
+
+export function filterAccounts(
+  client: ClientId,
+  profiles: ProfileItem[],
+  agentProvider?: string | null,
+): ProfileItem[] {
+  if (client === 'acp' && agentProvider === agyAdapterRef)
+    return profiles.filter(
+      (profile) =>
+        profile.clientId === 'google' &&
+        profile.authType === 'oauth' &&
+        !profile.syntheticNative &&
+        profile.agy?.storage === 'cli_file',
+    );
   // F161: Generic ACP is a transport, not tied to any provider family.
   // Any account (oauth or api_key, any client family) can supply credentials to the ACP carrier.
   if (client === 'acp') return profiles.filter((profile) => !profile.agy);

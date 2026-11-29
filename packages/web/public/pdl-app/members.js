@@ -681,6 +681,7 @@ function bindMembers() {
       client = meta.clients.find(function (c) {
         return c.id === f.clientId;
       }),
+      adapterAccounts = f.carrier === 'acp' && client?.accountsByAgentProvider?.[f.acpAgentProvider],
       account = meta.accounts.find(function (a) {
         return a.id === f.accountRef;
       }),
@@ -812,7 +813,7 @@ function bindMembers() {
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {
-          return client && client.accounts.includes(a.id);
+          return (adapterAccounts || client?.accounts)?.includes(a.id);
         })
         .map(function (a) {
           return {
@@ -821,7 +822,7 @@ function bindMembers() {
             kind: a.builtin ? 'builtin' : a.authType === 'api_key' ? 'key' : a.authType,
             blocked:
               !!a.agy &&
-              (!(f.clientId === 'google' && f.agyNativeEnabled) ||
+              (!(adapterAccounts || (f.clientId === 'google' && f.agyNativeEnabled)) ||
                 !['ready', 'refreshable'].includes(a.agyLoginStatus)),
           };
         }),

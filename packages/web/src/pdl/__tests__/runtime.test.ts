@@ -9414,6 +9414,67 @@ describe('declared plugin ACP runtime picker', () => {
     }
   });
 
+  it('shows the managed AGY account only for the selected official adapter and enables a ready login', async () => {
+    const ref = 'plugin:official.agent-agy/agy';
+    const other = 'plugin:acme/agent';
+    const defaults = advancedMemberMetadata();
+    const meta = {
+      ...defaults,
+      runtimes: [withForm(pluginRuntime(ref)), withForm(pluginRuntime(other))],
+      accounts: [
+        {
+          id: 'agy-ready',
+          displayName: 'Fixture AGY',
+          authType: 'oauth',
+          agy: { storage: 'cli_file' },
+          agyLoginStatus: 'ready',
+        },
+        {
+          id: 'agy-unlogged',
+          displayName: 'Fixture offline',
+          authType: 'oauth',
+          agy: { storage: 'cli_file' },
+          agyLoginStatus: 'not_logged_in',
+        },
+        { id: 'ordinary', displayName: 'Fixture generic', authType: 'oauth' },
+      ],
+      clients: defaults.clients.map((client) =>
+        client.id === 'acp'
+          ? { ...client, accounts: ['ordinary'], accountsByAgentProvider: { [ref]: ['agy-ready', 'agy-unlogged'] } }
+          : client,
+      ),
+    };
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const previous = port.action;
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+    });
+    try {
+      w.eval('go("memberNew")');
+      await w.__settled();
+      const select = async (id: string, value: string) => {
+        const field = w.document.getElementById(id) as HTMLSelectElement | null;
+        if (!field) throw new Error('Missing field ' + id);
+        field.value = value;
+        field.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      };
+      await select('f-runtime', ref);
+      const option = (id: string) =>
+        w.document.querySelector(`#f-acc option[value="${id}"]`) as HTMLOptionElement | null;
+      expect(option('agy-ready')?.disabled).toBe(false);
+      expect(option('agy-unlogged')?.disabled).toBe(true);
+      expect(option('ordinary')).toBeNull();
+      await select('f-acc', 'agy-ready');
+      expect(w.eval('VM.memberNew().form.d.acc')).toBe('agy-ready');
+      expect(w.eval('VM.memberNew().form.configurationSource')).toBe('managed_account');
+      await select('f-runtime', other);
+      expect(option('agy-ready')).toBeNull();
+      expect(option('ordinary')?.disabled).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('does not offer an unavailable declared ACP runtime for a new member', async () => {
     const meta = advancedMemberMetadata();
     meta.runtimes = [withForm(pluginRuntime('plugin:new/agent')), withForm(pluginRuntime('plugin:off/agent', false))];
