@@ -7848,7 +7848,7 @@ it('waits for plugin update receipts and keeps offline installation inside the e
     contributions: [],
     actions: { install: true, setEnabled: true, uninstall: true, blockingReasons: [] },
     configFields: [],
-    source: { kind: 'local-archive' },
+    source: { kind: 'catalog', catalogId: 'dev.owner.update' },
   };
   const calls: { path: string; body: unknown }[] = [];
   const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
@@ -7857,11 +7857,18 @@ it('waits for plugin update receipts and keeps offline installation inside the e
       path === '/api/plugin-manager/plugins'
         ? { plugins: [plugin] }
         : path.endsWith('/dev.owner.update')
-          ? { plugin }
+          ? {
+              plugin: {
+                ...plugin,
+                retainedRollback:
+                  plugin.installedVersion === '2.0.0' ? { version: '1.0.0', packageDigest: 'retained-sri' } : undefined,
+              },
+            }
           : original(path, params);
     port.post = async (path, _params, body) => {
       calls.push({ path, body });
       plugin.lifecycleRevision = 8;
+      plugin.installedVersion = '2.0.0';
       return { plugin };
     };
   });
@@ -7879,6 +7886,7 @@ it('waits for plugin update receipts and keeps offline installation inside the e
         body: { expectedVersion: '2.0.0', expectedRevision: 7 },
       },
     ]);
+    expect(w.document.querySelector('[data-act="pluginRetainedRollback"]')).not.toBeNull();
     w.eval('A.installFile()');
     await w.__settled();
     const input = w.document.getElementById('cap-file');

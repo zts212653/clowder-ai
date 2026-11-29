@@ -644,7 +644,10 @@ function bindPluginSpaces() {
           {},
           { expectedVersion: plugin.availableVersion, expectedRevision: plugin.lifecycleRevision },
         )
-        .then(read),
+        .then(async function () {
+          await read();
+          await readDetail(d.k);
+        }),
     );
   };
   A.install = function (d) {
