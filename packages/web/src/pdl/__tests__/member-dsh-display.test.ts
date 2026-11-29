@@ -1,0 +1,283 @@
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import { expect, it } from 'vitest';
+
+/**
+ * Acceptance contract source: artifacts/agent-per-client-cutover-20261127/dsh-member-display-4a419/
+ * member-tuning-fields.fixture.json — effort reads 未设置, Fast reads 未报告 with the toggle hidden;
+ * a shared Desktop/tool default never becomes a member value; the stored route stays the raw tuple.
+ */
+
+const DSH_ID = 'cat-4nrchd4b';
+const DSH_COMMAND = 'G:\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd';
+const DSH_ARGS = ['--profile', 'acp', '--patch', 'member.patch.yml'];
+const DSH_STORED = '["deepseek-official","deepseek-flash"]';
+
+const DSH_MEMBER = {
+  id: 'cat-4nrchd4b',
+  nickname: '鲸鲸 deepseek-v4.1-flash',
+  name: '小鲸鱼 flash',
+  clientId: 'acp',
+  carrier: 'acp',
+  configurationSource: 'native_tool',
+  configurationRevision: 'a7427471',
+  defaultModel: DSH_STORED,
+  cliEffort: '',
+  mentionPatterns: ['@鲸鲸'],
+  acp: { command: DSH_COMMAND, startupArgs: DSH_ARGS, transport: 'stdio' },
+};
+
+const CODE_MEMBER = {
+  id: 'codex',
+  nickname: '砚砚 GPT-6.2-Sol · xhigh',
+  name: '缅因猫',
+  clientId: 'openai',
+  carrier: 'app_server',
+  configurationSource: 'native_tool',
+  configurationRevision: 'dc3af8c0',
+  defaultModel: 'gpt-6.2-sol',
+  cliEffort: 'xhigh',
+  mentionPatterns: ['@codex'],
+};
+
+/** What the live Desktop reports: a fleet-wide DeepSeek default, not the member's own SWE-2 route. */
+const LIVE_DSH_CATALOG = {
+  status: 'configured',
+  models: [{ value: DSH_STORED, label: 'DeepSeek-V4.1-Flash · deepseek-official' }],
+  defaultModel: DSH_STORED,
+  defaultModelLabel: 'DeepSeek / DeepSeek-V4.1-Flash',
+  defaultModelSource: 'tool_config',
+  defaultModelStatus: 'reported',
+  defaultEffort: 'high',
+  defaultEffortLabel: 'High',
+  defaultEffortSource: 'tool_config',
+  effortOptions: [
+    { value: 'off', label: 'Off' },
+    { value: 'low', label: 'Low' },
+    { value: 'high', label: 'High' },
+    { value: 'max', label: 'Max' },
+  ],
+};
+
+type BootOptions = {
+  /** null models a Desktop whose inspection never resolved, so no catalog ever reaches the page. */
+  catalog: unknown | null;
+  route?: string;
+  param?: string;
+  /** A member-recorded Fast tier (`cli.serviceTier`); absent means the member reports none. */
+  fast?: string;
+};
+
+function boot({ catalog, route = 'members', param = '', fast = '' }: BootOptions) {
+  const requested: string[] = [];
+  const heldKeys = new Set<string>();
+  const projectionNeeded = new Set<string>();
+  // The host fans one demand out to every listener; each app module registers its own.
+  const listeners: ((diff: { added: string[]; removed: string[] }) => void)[] = [];
+  const notify = (diff: { added: string[]; removed: string[] }) => {
+    for (const fn of listeners) fn(diff);
+  };
+  let pending: Promise<unknown> = Promise.resolve();
+  // Mirrors the host projection: `membersRead` ships each cat with `form: initialState(cat)`, whose ACP
+  // command/args come from cat.acp. The list page has no draft, so this form is all it can identify a member by.
+  const memberForm = (cat: typeof DSH_MEMBER | typeof CODE_MEMBER) => ({
+    ...cat,
+    acpCommand: cat.acp?.command ?? '',
+    acpStartupArgs: cat.acp ? cat.acp.startupArgs.join(' ') : '',
+    acpTransport: cat.acp?.transport ?? 'stdio',
+    acpAgentProvider: null,
+    cliConfigArgs: [],
+    codexSpeed: cat.id === DSH_ID ? fast : '',
+  });
+  const settings = {
+    cats: [DSH_MEMBER, CODE_MEMBER].map((cat) => ({ ...cat, form: memberForm(cat) })),
+    runtimes: [
+      {
+        id: 'dsh',
+        label: 'DSH',
+        clientId: 'acp',
+        dshDesktop: true,
+        installed: true,
+        models: [],
+        acp: { command: DSH_COMMAND, startupArgs: ['--profile', 'acp'], transport: 'stdio' },
+        form: {
+          clientId: 'acp',
+          carrier: 'acp',
+          acpCommand: DSH_COMMAND,
+          // The discovered tool row carries the template launch, never a member's --patch arguments.
+          acpStartupArgs: '--profile acp',
+          acpTransport: 'stdio',
+          defaultModel: '',
+          accountRef: '',
+        },
+      },
+    ],
+    dshMembers: [DSH_MEMBER.id],
+    accounts: [],
+    clients: [],
+    strategies: [],
+    codex: {},
+    owner: { name: 'co-creator', mentionPatterns: ['@co-creator'], color: {} },
+    teamPreferences: [],
+  };
+  const context = createContext({
+    S: { route, param, memberFilter: 'on' },
+    CS: { voice: { avPathOpen: false }, f: {}, draft: {}, ss: {}, popOn: {}, modal: null },
+    VM: {},
+    A: {},
+    PAGES: {},
+    INPUTS: {},
+    ENT: {},
+    CHANGES: {},
+    FORMS: {},
+    SET_AFTER: {},
+    render() {},
+    beforeRender() {},
+    formDraft() {},
+    settleHold(p: Promise<unknown>) {
+      pending = p;
+    },
+    setTimeout,
+    clearTimeout,
+    chatDataRender: async () => {},
+    document: { addEventListener() {}, hidden: false },
+    heldNeeded: heldKeys,
+    projectionNeeded,
+    chatRead: (key: string) => (key === 'memberSettings' ? settings : null),
+    chatPort: {
+      action: async (name: string, args?: { value?: string }) => {
+        if (name === 'membersRead') return settings;
+        if (name === 'memberRuntimeModels') {
+          requested.push(args?.value ?? '');
+          return catalog;
+        }
+        return null;
+      },
+    },
+    api: {
+      on(_: string, fn: (diff: { added: string[]; removed: string[] }) => void) {
+        listeners.push(fn);
+      },
+      get: async () => ({}),
+      post: async () => ({}),
+    },
+    go() {},
+    toast() {},
+    dialog() {},
+    val: () => '',
+    picked: () => '',
+    fileOf: () => null,
+    tc: (key: string) => key,
+    tcOr: (key: string) => key,
+    pdlClone: (value: unknown) => JSON.parse(JSON.stringify(value)),
+    pcfModel: (key: string) => key,
+    pcfRaw: () => '',
+    pdlView: () => ({}),
+    projectTeam: () => settings,
+    projectMemberAvailability: () => 'available',
+    placementData: () => ({ hooks: null, hooksError: '', connections: {}, runtimes: settings.runtimes }),
+    memberLoad: () => '',
+  });
+  runInContext(`${readFileSync('public/pdl-app/members.js', 'utf8')}\nbindMembers();`, context);
+
+  // Drive the same source-demand loop the host runs: render, publish what the view asked for, settle, repeat
+  // until a pass asks for nothing new. The catalog only reaches a row on the render after it arrives.
+  const settle = async () => {
+    for (let pass = 0; pass < 4; pass++) {
+      const added = renderAndCollect();
+      if (!added.length) {
+        await pending;
+        return;
+      }
+      notify({ added, removed: [] });
+      await pending;
+    }
+  };
+  const renderAndCollect = () => {
+    pending = Promise.resolve();
+    runInContext(`VM.${route === 'member' || route.startsWith('member-') ? 'member' : 'members'}()`, context);
+    const added = [...projectionNeeded].filter((key) => !heldKeys.has(key));
+    for (const key of added) heldKeys.add(key);
+    return added;
+  };
+  const view = () => runInContext(`S.route === 'member' ? VM.member() : VM.members()`, context);
+  return { context, settle, requested, view };
+}
+
+it('list row shows a readable route label when the Desktop catalog never resolved', async () => {
+  const { context, settle } = boot({ catalog: null });
+  await settle();
+  await settle();
+  const rows = runInContext('VM.members().rows', context);
+  const dsh = rows.find((row: { id: string }) => row.id === DSH_MEMBER.id);
+  // The card prints `model`; for a DSH member that must never be the opaque tuple.
+  expect(dsh.model).toBe('deepseek-official / deepseek-flash');
+  expect(dsh.model).not.toContain('["');
+  // The exact stored value stays addressable for save/compare paths.
+  expect(dsh.savedModel).toBe(DSH_STORED);
+});
+
+it('list row never presents the fleet-wide Desktop default as the member model label', async () => {
+  const { context, settle } = boot({ catalog: LIVE_DSH_CATALOG });
+  await settle();
+  await settle();
+  const rows = runInContext('VM.members().rows', context);
+  const dsh = rows.find((row: { id: string }) => row.id === DSH_MEMBER.id);
+  // The list names the member's own model; the fleet default may only appear as a qualified hint elsewhere.
+  expect(dsh.model).toBe('deepseek-official / deepseek-flash');
+  expect(dsh.model).not.toContain('DeepSeek-V4.1-Flash');
+  expect(dsh.model).not.toContain('["');
+  expect(dsh.savedModel).toBe(DSH_STORED);
+});
+
+it('the list asks the tool for a catalog once for a DSH member with a saved route', async () => {
+  const { settle, requested } = boot({ catalog: LIVE_DSH_CATALOG });
+  await settle();
+  const asked = requested.map((body) => JSON.parse(body) as { runtimeId: string; dshDesktop?: boolean });
+  // The member's own DSH tool is the only valid target; the generic `dsh` template without --patch is not.
+  expect(asked.some((body) => body.runtimeId === 'acp:cat-4nrchd4b')).toBe(true);
+  expect(asked.every((body) => body.dshDesktop !== true)).toBe(true);
+});
+
+it('list row reports DSH effort as unreported rather than borrowing the tool default', async () => {
+  const { context, settle } = boot({ catalog: LIVE_DSH_CATALOG });
+  await settle();
+  const rows = runInContext('VM.members().rows', context);
+  const dsh = rows.find((row: { id: string }) => row.id === DSH_MEMBER.id);
+  // The catalog carries defaultEffort 'high' from the shared Desktop config; the member recorded none.
+  expect(dsh.effortLabel).toBeUndefined();
+  expect(dsh.effortUnset).toBe(true);
+});
+it('detail page reports the member effort as unset when no member value exists', async () => {
+  const { settle, view } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID });
+  await settle();
+  const detail = view() as { form: { preferences: { effortLabel?: string; effortSource?: string } } };
+  expect(detail.form.preferences.effortLabel).toBeUndefined();
+  expect(detail.form.preferences.effortSource).toBeUndefined();
+});
+
+it('detail page never shows a Fast toggle for a member whose Fast state is unreported', async () => {
+  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID });
+  await settle();
+  runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = 'member'`, context);
+  await settle();
+  const detail = runInContext('VM.member()', context) as {
+    form: { speedOn: boolean; end: string; preferences: { fastKnown?: boolean } };
+  };
+  expect(detail.form.speedOn).toBe(false);
+  expect(detail.form.preferences.fastKnown).toBe(false);
+});
+
+it('detail page shows the Fast field once the member itself records a request tier', async () => {
+  const { settle, context } = boot({ catalog: LIVE_DSH_CATALOG, route: 'member', param: DSH_ID, fast: 'standard' });
+  await settle();
+  runInContext(`S.param = ${JSON.stringify(DSH_ID)}; S.route = 'member'`, context);
+  await settle();
+  const detail = runInContext('VM.member()', context) as {
+    form: { speedOn: boolean; speedUnreported: boolean; preferences: { fastKnown?: boolean; fastUnset?: boolean } };
+  };
+  expect(detail.form.preferences.fastKnown).toBe(true);
+  expect(detail.form.preferences.fastUnset).toBe(false);
+  expect(detail.form.speedOn).toBe(true);
+  expect(detail.form.speedUnreported).toBe(false);
+});
