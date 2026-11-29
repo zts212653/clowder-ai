@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 import Fastify from 'fastify';
 import { EventAuditLog } from '../src/domains/cats/services/orchestration/EventAuditLog.js';
 import {
@@ -15,7 +13,7 @@ import {
 import { addLinkedRoot, removeLinkedRoot } from '../src/domains/workspace/roots/workspace-linked-roots.js';
 import { workspaceRoutes } from '../src/routes/workspace.js';
 
-test('an unregistered absolute artifact offers its exact current directory without borrowing a current project', async () => {
+test('an exported project can offer the exact directory of an unregistered absolute artifact', async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'f309-absolute-unconnected-')));
   const cwd = process.cwd();
   const priorData = process.env.CAT_CAFE_DATA_DIR;
@@ -26,7 +24,6 @@ test('an unregistered absolute artifact offers its exact current directory witho
     const host = join(temp, 'host');
     const fileDirectory = join(temp, 'external', 'documents');
     await Promise.all([mkdir(host), mkdir(fileDirectory, { recursive: true })]);
-    await promisify(execFile)('git', ['init', '-q', host]);
     process.chdir(host);
     process.env.CAT_CAFE_DATA_DIR = join(temp, 'state');
     process.env.CAT_CAFE_WORKSPACE_ROOT = host;
