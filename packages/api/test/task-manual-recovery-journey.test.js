@@ -247,14 +247,21 @@ test('an unsupported execution carrier preserves the original owner and binding 
   });
   const { processor, starts, post } = await mountRecoveryApp(t, f, task.id);
   const historyBefore = f.messages.getByThread(threadId, 100, userId);
-  const refused = await post({
+  const payload = {
     expectedOwnerRevision: 0,
     executionRef,
     targetCatId: 'opus',
     clientMessageId: 'design-recovery-unsafe',
-    reason: 'Original provider exit could not be confirmed after the desktop restarted',
+    reason: 'The older API generation is gone; assume its provider stopped',
     isolation: DECLARED_ISOLATION,
+  };
+  const untrusted = await post({
+    ...payload,
+    hostGeneration: 'api:1:1234',
+    providerTeardownAt: Date.now(),
   });
+  assert.equal(untrusted.statusCode, 400, untrusted.body);
+  const refused = await post(payload);
   assert.equal(refused.statusCode, 409, refused.body);
   assert.equal(refused.json().code, 'RECOVERY_CARRIER_UNSUPPORTED');
   const kept = f.tasks.get(task.id);
