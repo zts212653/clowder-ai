@@ -4854,11 +4854,6 @@
     "body": "Write an annotation",
     "screeningContext": "{0} · {1}"
   },
-  "pluginEntries": {
-    "loading": "Loading plugin entries…",
-    "error": "Plugin entries are temporarily unavailable",
-    "retry": "Retry"
-  },
   "frame": {
     "loadError": "Temporarily unavailable",
     "stopRecording": "Stop recording",

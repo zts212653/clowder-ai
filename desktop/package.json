@@ -94,6 +94,7 @@
       "startup-error-diagnostics.js",
       "startup-state.js",
       "startup-timing.js",
+      "startup-plugin-entries.js",
       "startup-services.js",
       "shutdown-controller.js",
       "visible-renderer.js",

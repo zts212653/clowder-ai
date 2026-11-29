@@ -40,8 +40,8 @@ function pluginEntriesStatus() {
   const load = VM.pluginEntriesLoad?.();
   if (!load || S.route === 'ext' || S.route === 'extItem') return '';
   return '<div class="nav-plugin-status" data-plugin-entries-status="' + load + '"><span role="status">' +
-    h(tc('pluginEntries.' + load)) + '</span>' +
-    (load === 'error' ? btn(tc('pluginEntries.retry'), { act: 'pluginsReadRetry', sm: true }) : '') + '</div>';
+    h(tc(load === 'error' ? 'pluginEntries.failed' : 'pluginEntries.loading')) + '</span>' +
+    (load === 'error' ? btn(tc('common.retry'), { act: 'pluginsReadRetry', sm: true }) : '') + '</div>';
 }
 /* o.title 标题（文字）+ o.acts 标题行右边的操作；o.foot 底部的入口（套 nav-foot） */
 function navShell(o) {
