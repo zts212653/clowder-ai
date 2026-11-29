@@ -27702,10 +27702,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
               on:
                 enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -27934,6 +27937,10 @@ pdl:
               - $.find.term
               - $.find.pages
           when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
         - type: notice
           tone: info
           text:
@@ -28005,10 +28012,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
               on:
                 enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -28237,6 +28247,10 @@ pdl:
               - $.find.term
               - $.find.pages
           when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
         - type: notice
           tone: info
           text:

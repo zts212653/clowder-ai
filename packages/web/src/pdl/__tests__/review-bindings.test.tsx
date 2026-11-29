@@ -660,17 +660,20 @@ it('projects the filename find states into worksAll and forwards worksFind/works
 
   globalPage = {
     ...globalPage,
+    loadingMore: true,
     find: { term: 'component-inventory.html', pages: 2, hit: false, done: false, running: true },
   };
   await act(hook.rerender);
   let model = hook.result.current.project().worksAll;
   expect(model.find).toEqual({ term: 'component-inventory.html', pages: 2 });
+  expect(model.load).toBe('');
   expect(model.findStatus).toBe('progress');
   expect(model.findBusy).toBe(true);
   expect(model.findPartial).toBe(false);
 
   globalPage = {
     ...globalPage,
+    loadingMore: false,
     find: { term: 'component-inventory.html', pages: 4, hit: false, done: false, running: false },
   };
   await act(hook.rerender);

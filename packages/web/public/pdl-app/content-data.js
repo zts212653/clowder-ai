@@ -393,9 +393,10 @@ function reviewsModels() {
         items: rows,
       };
     });
+    const findBusy = globalScope && !!(source.find && !source.find.hit && !source.find.done && source.find.running);
     return {
       load: globalScope
-        ? !values.length
+        ? !values.length && !findBusy
           ? source.loading || source.loadingMore
             ? 'loading'
             : source.error
@@ -424,7 +425,7 @@ function reviewsModels() {
                 ? 'progress'
                 : 'partial'
           : '',
-      findBusy: globalScope && !!(source.find && !source.find.hit && !source.find.done && source.find.running),
+      findBusy,
       findPartial:
         globalScope && !!(source.find && !source.find.hit && !source.find.done && !source.find.running),
       items,

@@ -542,6 +542,10 @@ function bindProject() {
        The declared-key handler already prevents the default form-less Enter. */
     return chatAction('worksFind', { v: S.wkQ || '' });
   };
+  FORMS.worksFind = A.worksFind;
+  A.worksFindCancel = function () {
+    return chatAction('worksFind', { v: '' });
+  };
   A.worksFindContinue = function () {
     return chatAction('worksFindContinue');
   };

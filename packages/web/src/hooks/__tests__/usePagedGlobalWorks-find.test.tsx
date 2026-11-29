@@ -252,3 +252,38 @@ it('pausing with a request in flight settles the running find to a resumable par
   await act(async () => result.findContinue?.());
   expect(result.find?.running).toBe(true);
 });
+it('cancels the in-flight find without committing its late page and can restart from the last cursor', async () => {
+  let release: (response: Response) => void = () => {};
+  fetch
+    .mockResolvedValueOnce(page([artifact('loaded')], 'c2'))
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+    .mockResolvedValueOnce(page([artifact('component-inventory.html')]));
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findWorks?.('component-inventory.html'));
+  const signal = fetch.mock.calls[1]?.[1].signal;
+  expect(result.find?.running).toBe(true);
+
+  await act(async () => result.findWorks?.(''));
+  expect(signal?.aborted).toBe(true);
+  expect(result.find).toBeNull();
+  expect(result.loadingMore).toBe(false);
+  await act(async () => release(page([artifact('late')], 'c3')));
+  expect(result.artifacts.map(item => item.name)).toEqual(['loaded']);
+
+  await act(async () => result.findWorks?.('component-inventory.html'));
+  expect(fetch.mock.calls[2]?.[0]).toContain('cursor=c2');
+  expect(result.find?.hit).toBe(true);
+});
+
+it('clears a deferred find without interrupting the ordinary catalogue read', async () => {
+  let release: (response: Response) => void = () => {};
+  fetch.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  await act(async () => root.render(<Probe />));
+  await act(async () => result.findWorks?.('component-inventory.html'));
+  await act(async () => result.findWorks?.(''));
+  expect(fetch.mock.calls[0]?.[1].signal.aborted).toBe(false);
+  await act(async () => release(page([artifact('loaded')], 'c2')));
+  expect(result.find).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(result.artifacts.map(item => item.name)).toEqual(['loaded']);
+});

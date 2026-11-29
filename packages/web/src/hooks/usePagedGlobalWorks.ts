@@ -72,7 +72,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
   const [snapshot, setSnapshot] = useState(empty);
   const current = useRef(snapshot);
   const cursor = useRef<string>();
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<{ controller: AbortController; forFind: boolean } | null>(null);
   const refreshing = useRef(false);
   const failedRefresh = useRef(false);
   const owner = useRef(ownerKey);
@@ -81,7 +81,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
   const changes = useRef(0);
   const findRef = useRef<FindControl | null>(null);
   const invalidate = useCallback(() => {
-    request.current?.abort();
+    request.current?.controller.abort();
     request.current = null;
     cursor.current = undefined;
     initialized.current = true;
@@ -94,9 +94,10 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
     async (restart: boolean, forFind = false) => {
       if (!admitted.current || (request.current && (!restart || refreshing.current))) return;
       if (!restart && !cursor.current) return;
-      request.current?.abort();
+      request.current?.controller.abort();
       const ac = new AbortController();
-      request.current = ac;
+      const ownedRequest = { controller: ac, forFind };
+      request.current = ownedRequest;
       refreshing.current = restart;
       const revision = changes.current;
       let next = restart ? empty() : current.current;
@@ -163,7 +164,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
           }
         }
       } finally {
-        if (request.current === ac) {
+        if (request.current === ownedRequest) {
           request.current = null;
           const find = findRef.current;
           if (find?.term && !find.done && !find.hit && !find.deferred) find.running = false;
@@ -230,7 +231,13 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
       const normalized = term.trim().toLocaleLowerCase();
       if (!normalized) {
         findRef.current = null;
-        if (current.current.find) {
+        const activeRequest = request.current;
+        if (activeRequest?.forFind) {
+          request.current = null;
+          activeRequest.controller.abort();
+          current.current = { ...current.current, loading: false, loadingMore: false };
+        }
+        if (current.current.find || activeRequest?.forFind) {
           current.current = { ...current.current, find: null };
           setSnapshot(current.current);
         }
@@ -300,7 +307,7 @@ export function usePagedGlobalWorks(enabled: boolean | number, ownerKey?: string
     }
     return () => {
       admitted.current = false;
-      request.current?.abort();
+      request.current?.controller.abort();
       request.current = null;
       /* The aborted request never reaches its finally: settle a running find
          to a paused partial so the normal continue entry can resume it. */
