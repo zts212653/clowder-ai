@@ -76,8 +76,8 @@ export class CallbackAuthTurnExecutionLifecycle implements ITurnExecutionStore {
   markProviderStarted(invocationId: string, at: number) {
     return this.store.markProviderStarted(invocationId, at);
   }
-  recordProviderTeardown(invocationId: string, at: number) {
-    return this.store.recordProviderTeardown(invocationId, at);
+  recordProviderTeardown(...args: Parameters<ITurnExecutionStore['recordProviderTeardown']>) {
+    return this.store.recordProviderTeardown(...args);
   }
 
   async transitionTerminal(

@@ -1,4 +1,4 @@
-import { watcherUsageSchema } from '@cat-cafe/shared';
+import { type AcpProviderTeardownEvidence, watcherUsageSchema } from '@cat-cafe/shared';
 import {
   assertResponseSettlement,
   responseSettlementIdentity,
@@ -26,6 +26,7 @@ import {
   type InterruptRunningTurnExecutionsInput,
   type ITurnExecutionStore,
   type MemberTurnStartedAfterQuery,
+  matchesAcpTeardownEvidence,
   matchesTurnExecutionSource,
   RESTART_SHUTDOWN_TERMINAL_REASON,
   type RecentSettledTurnQuery,
@@ -173,10 +174,22 @@ export class InMemoryTurnExecutionStore implements ITurnExecutionStore {
     return true;
   }
 
-  recordProviderTeardown(invocationId: string, at: number): void {
+  recordProviderTeardown(invocationId: string, at: number, evidence?: AcpProviderTeardownEvidence): void {
     const record = this.records.get(invocationId);
-    if (!record || !Number.isFinite(at) || at < record.startedAt) throw new Error('invalid exact provider teardown');
-    record.providerTeardownAt ??= at;
+    if (
+      !record ||
+      !Number.isFinite(at) ||
+      at < record.startedAt ||
+      (evidence && !matchesAcpTeardownEvidence(record, at, evidence))
+    )
+      throw new Error('invalid exact provider teardown');
+    const previous = record.providerTeardownAt;
+    if (evidence && previous !== undefined && previous !== at && record.providerTeardownEvidence === undefined)
+      throw new Error('invalid exact provider teardown');
+    if (previous === undefined) {
+      record.providerTeardownAt = at;
+      if (evidence) record.providerTeardownEvidence = structuredClone(evidence);
+    }
     this.publishPending(record);
   }
 

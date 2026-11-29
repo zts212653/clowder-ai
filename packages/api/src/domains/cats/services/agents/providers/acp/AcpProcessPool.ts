@@ -9,7 +9,7 @@
  */
 
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
-import { AcpRetirementBarrier } from './lifecycle/acp-retirement-barrier.js';
+import { AcpRetirementBarrier, waitForAcpRetirement } from './lifecycle/acp-retirement-barrier.js';
 import type { AcpInitializeResult } from './types.js';
 
 const log = createModuleLogger('acp-pool');
@@ -58,8 +58,10 @@ export interface AcpLease {
 export interface AcpAcquireOptions {
   /** Existing ACP session id that should resume on the client that owns it. */
   sessionId?: string;
-  /** Bounded lifetime for waiting on same-key carrier retirement during invocation admission. */
+  /** Bounded admission wait, also checked before a single-flight carrier launches. */
   retirementSignal?: AbortSignal;
+  /** The invocation and its own deadline, for distinguishing it from the caller's abort signal. */
+  retirementObservation?: { invocationId: string; deadline: AbortSignal };
 }
 
 /** Minimal AcpClient interface needed by the pool. */
@@ -93,7 +95,7 @@ export interface AcpPoolClient {
   isSessionSafeForReuse?(sessionId: string): boolean;
   closeSession?(sessionId: string): Promise<void>;
   readonly agentCapabilities?: AcpInitializeResult['agentCapabilities'];
-  initialize(): Promise<unknown>;
+  initialize(startupSignal?: AbortSignal): Promise<unknown>;
   close(): Promise<void>;
 }
 
@@ -201,7 +203,7 @@ export class AcpProcessPool {
     if (this.retiring) throw new Error('Pool is retired');
 
     const key = serializeKey(poolKey);
-    await this.waitForRetirement(key, options.retirementSignal);
+    await this.waitForRetirement(key, options);
     let entries = this.entries.get(key) ?? [];
     const sessionId = options.sessionId?.trim();
     let canResumeRequestedSession = true;
@@ -216,7 +218,7 @@ export class AcpProcessPool {
         this.retireEntry(entry, poolKey, 'bootstrap cwd missing');
       }
     }
-    await this.waitForRetirement(key, options.retirementSignal);
+    await this.waitForRetirement(key, options);
     entries = this.entries.get(key) ?? [];
 
     if (sessionId) {
@@ -236,7 +238,7 @@ export class AcpProcessPool {
               this.sealSession(poolKey, sessionId);
               canResumeRequestedSession = false;
               this.retireEntry(owner, poolKey, 'cancelled prompt still unquiesced');
-              await this.waitForRetirement(key, options.retirementSignal);
+              await this.waitForRetirement(key, options);
               entries = this.entries.get(key) ?? [];
             } else {
               if (!this.supportsMultiplexing && owner.leaseCount > 0) {
@@ -295,7 +297,10 @@ export class AcpProcessPool {
     // 4. Reserve slot atomically (sync) before async spawn
     this._metrics.liveProcessCount++;
 
-    const spawnPromise = this.doSpawn(poolKey, key, this.supportsMultiplexing ? key : undefined, retirement);
+    const pendingKey = this.supportsMultiplexing ? key : undefined;
+    // A single-flight startup belongs to this caller. A multiplexed startup can have other waiters.
+    const startupSignal = this.supportsMultiplexing ? undefined : options.retirementSignal;
+    const spawnPromise = this.doSpawn(poolKey, key, pendingKey, retirement, startupSignal);
     this.inFlightSpawns.add(spawnPromise);
     const completed = () => {
       this.inFlightSpawns.delete(spawnPromise);
@@ -308,9 +313,37 @@ export class AcpProcessPool {
     return this.createLease(entry, poolKey, canResumeRequestedSession, sessionId);
   }
 
-  private async waitForRetirement(key: string, retirementSignal?: AbortSignal): Promise<void> {
-    await this.previousGeneration;
-    await this.retirements.wait(key, retirementSignal);
+  private async waitForRetirement(
+    key: string,
+    { retirementSignal, retirementObservation }: AcpAcquireOptions,
+  ): Promise<void> {
+    if (this.previousGeneration) await waitForAcpRetirement(this.previousGeneration, retirementSignal);
+    await this.retirements.wait(
+      key,
+      retirementSignal,
+      retirementObservation &&
+        (({ outcome, ...receipt }) => {
+          const { invocationId, deadline } = retirementObservation;
+          const result =
+            outcome === 'aborted'
+              ? deadline.aborted && deadline.reason === retirementSignal?.reason
+                ? 'deadline'
+                : 'canceled'
+              : outcome;
+          log.info(
+            {
+              event: 'acp_retirement_wait',
+              invocationId,
+              apiPid: process.pid,
+              apiProcessStartedAt: performance.timeOrigin,
+              poolKey: key,
+              ...receipt,
+              outcome: result,
+            },
+            'ACP retirement wait finished',
+          );
+        }),
+    );
     retirementSignal?.throwIfAborted();
     if (this.closed) throw new Error('Pool is closed');
     if (this.retiring) throw new Error('Pool is retired');
@@ -361,11 +394,13 @@ export class AcpProcessPool {
     key: string,
     pendingKey?: string,
     retirement?: Promise<void> | null,
+    startupSignal?: AbortSignal,
   ): Promise<PoolEntry> {
     try {
       if (retirement) await retirement;
       if (this.closed) throw new Error('Pool is closed');
-      const entry = await this.spawnEntry(poolKey);
+      startupSignal?.throwIfAborted();
+      const entry = await this.spawnEntry(poolKey, startupSignal);
       if (this.closed) {
         await entry.client.close();
         throw new Error('Pool is closed');
@@ -555,6 +590,10 @@ export class AcpProcessPool {
     return lease;
   }
 
+  private trackRetirement(key: string, client: AcpPoolClient): Promise<void> {
+    return this.retirements.track(key, () => client.close(), client.pid);
+  }
+
   private closeRetiredEntry(entry: PoolEntry, poolKey: PoolKey, idleWasCounted: boolean) {
     const key = serializeKey(poolKey);
     const entries = this.entries.get(key);
@@ -568,7 +607,7 @@ export class AcpProcessPool {
     if (entries.length === 0) this.entries.delete(key);
     this._metrics.liveProcessCount--;
     if (idleWasCounted) this._metrics.idleProcessCount--;
-    const retirement = this.retirements.track(key, () => entry.client.close());
+    const retirement = this.trackRetirement(key, entry.client);
     this.checkRetirementDrained();
     return retirement;
   }
@@ -598,7 +637,7 @@ export class AcpProcessPool {
     if (entries.length === 0) this.entries.delete(key);
     this._metrics.liveProcessCount--;
     this._metrics.evictionCount++;
-    const retirement = this.retirements.track(key, () => entry.client.close());
+    const retirement = this.trackRetirement(key, entry.client);
     this.checkRetirementDrained();
     log.warn({ poolKey, reason }, 'Retired unsafe ACP process');
     return retirement;
@@ -616,7 +655,7 @@ export class AcpProcessPool {
     }
   }
 
-  private async spawnEntry(poolKey: PoolKey): Promise<PoolEntry> {
+  private async spawnEntry(poolKey: PoolKey, startupSignal?: AbortSignal): Promise<PoolEntry> {
     const client = this.clientFactory();
     const entry: PoolEntry = {
       client,
@@ -628,7 +667,7 @@ export class AcpProcessPool {
       idleTimer: null,
     };
     try {
-      await client.initialize();
+      await client.initialize(startupSignal);
     } catch (err) {
       await client.close().catch(() => {});
       throw err;
@@ -659,7 +698,7 @@ export class AcpProcessPool {
     this.clearIdleTimer(oldest.entry);
     this.forgetSessionsForEntry(oldest.entry);
     oldest.entry.state = 'closing';
-    const retirement = this.retirements.track(oldest.key, () => oldest.entry.client.close());
+    const retirement = this.trackRetirement(oldest.key, oldest.entry.client);
     const entries = this.entries.get(oldest.key)!;
     entries.splice(oldest.idx, 1);
     if (entries.length === 0) this.entries.delete(oldest.key);
@@ -682,7 +721,7 @@ export class AcpProcessPool {
 
       entry.state = 'closing';
       this.forgetSessionsForEntry(entry);
-      this.retirements.track(key, () => entry.client.close());
+      this.trackRetirement(key, entry.client);
       entries.splice(idx, 1);
       if (entries.length === 0) this.entries.delete(key);
       this._metrics.liveProcessCount--;
@@ -707,7 +746,7 @@ export class AcpProcessPool {
           if (entry.state === 'closing') continue;
           if (!entry.client.isAlive) {
             this.clearIdleTimer(entry);
-            this.retirements.track(key, () => entry.client.close());
+            this.trackRetirement(key, entry.client);
             this.forgetSessionsForEntry(entry);
             entries.splice(i, 1);
             this._metrics.liveProcessCount--;

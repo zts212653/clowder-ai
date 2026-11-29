@@ -227,6 +227,7 @@ async function exerciseLateExit(t, { bridged = false, running = false, mismatch 
     await childExit;
     await until(() => checked, 'late proof did not reach the identity check');
     assert.equal(get(old.invocationId).providerTeardownAt, undefined);
+    assert.equal(get(old.invocationId).providerTeardownEvidence, undefined);
     assert.equal(f.tasks.get(f.task.id).executionRef.invocationId, old.invocationId);
     assert.equal(f.tasks.get(f.task.id).ownerRevision, 0);
     assert.equal(starts.length, 1);
@@ -235,10 +236,25 @@ async function exerciseLateExit(t, { bridged = false, running = false, mismatch 
   }
 
   signalChild();
-  await childExit;
+  const [code, signal] = await childExit;
   await until(() => starts.length === 2, 'late native exit never released the original Task');
   const ended = f.turns.get(old.invocationId);
   assert.ok(ended.providerTeardownAt);
+  const proof = ended.providerTeardownEvidence;
+  assert.deepEqual(proof.execution, {
+    invocationId: old.invocationId,
+    parentInvocationId: old.parentInvocationId,
+    threadId: f.home.id,
+    userId: 'native-user',
+    catId: 'codex',
+    startedAt: ended.startedAt,
+  });
+  assert.equal(proof.kind, 'acp_child_exit');
+  assert.deepEqual([proof.code, proof.signal], [code, signal]);
+  assert.equal(proof.hostGeneration, `api:${Math.trunc(performance.timeOrigin)}:${process.pid}`);
+  assert.ok(proof.leaseId && proof.carrierGeneration);
+  assert.ok(proof.carrierStartedAt <= proof.exitedAt);
+  assert.equal(proof.exitedAt, ended.providerTeardownAt);
   if (previous) {
     assert.deepEqual(
       [ended.status, ended.terminalReason, ended.endedAt],
@@ -265,7 +281,7 @@ test(
   { timeout: 20000 },
   (t) => exerciseLateExit(t, { bridged: true, running: true }),
 );
-for (const mismatch of ['parentInvocationId', 'invocationId', 'userId']) {
+for (const mismatch of ['parentInvocationId', 'invocationId', 'userId', 'startedAt']) {
   test('real late ACP carrier exit cannot release a different ' + mismatch, { timeout: 20000 }, (t) =>
     exerciseLateExit(t, { mismatch }),
   );

@@ -2,12 +2,18 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { symbols } from 'pino';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { AcpProcessPool } from '../../dist/domains/cats/services/agents/providers/acp/AcpProcessPool.js';
 import {
   AcpChildExitTimeout,
+  AcpProviderJobExitTimeout,
   shutdownAcpChild,
 } from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
+import { AcpRetirementBarrier } from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-retirement-barrier.js';
+
+import { logger } from '../../dist/infrastructure/logger.js';
 
 const gate = () => {
   let resolve;
@@ -17,6 +23,279 @@ const gate = () => {
   return { promise, resolve };
 };
 const tick = () => new Promise((done) => setImmediate(done));
+
+test('cancelling admission to a new pool generation leaves the predecessor fence in place', async () => {
+  const exited = gate();
+  let spawns = 0;
+  const pool = new AcpProcessPool(
+    { maxLiveProcesses: 1 },
+    { supportsMultiplexing: false },
+    () => {
+      spawns++;
+      return { isAlive: true, isCwdIntact: true, async initialize() {}, async close() {} };
+    },
+    'synthetic-successor',
+    exited.promise,
+  );
+  const key = { projectPath: '/handoff', providerProfile: 'agy' };
+  const cancel = new AbortController();
+  const reason = new Error('synthetic admission cancelled');
+  const abandoned = pool.acquire(key, { retirementSignal: cancel.signal });
+  try {
+    await tick();
+    cancel.abort(reason);
+    await assert.rejects(Promise.race([abandoned, delay(500)]), (error) => error === reason);
+    assert.equal(spawns, 0);
+    const successor = pool.acquire(key);
+    await tick();
+    assert.equal(spawns, 0);
+    exited.resolve();
+    assert.equal(await (await successor).release(), false);
+    assert.equal(spawns, 1);
+  } finally {
+    exited.resolve();
+    await abandoned.catch(() => {});
+    await pool.closeAll();
+  }
+});
+
+test('cancelling a same-pool Job retirement wait leaves its late proof available', async () => {
+  const late = gate();
+  const barrier = new AcpRetirementBarrier();
+  const stopError = new AcpProviderJobExitTimeout(late.promise, 43036, 'synthetic_job_pending');
+  await assert.rejects(
+    barrier.track('synthetic-agy', async () => {
+      throw stopError;
+    }),
+    (error) => error === stopError,
+  );
+  const cancelled = new AbortController();
+  const waiting = barrier.wait('synthetic-agy', cancelled.signal);
+  const reason = new Error('synthetic retirement admission cancelled');
+  cancelled.abort(reason);
+  await assert.rejects(waiting, (error) => error === reason);
+
+  let passed = false;
+  const next = barrier.wait('synthetic-agy', new AbortController().signal).then(() => {
+    passed = true;
+  });
+  await tick();
+  assert.equal(passed, false);
+  late.resolve();
+  await next;
+  assert.equal(passed, true);
+});
+
+test('a same-pool Job wait without a signal reports the close timeout and can retry after proof', async () => {
+  const late = gate();
+  const barrier = new AcpRetirementBarrier();
+  const stopError = new AcpProviderJobExitTimeout(late.promise, 43036, 'synthetic_job_pending');
+  await assert.rejects(
+    barrier.track('synthetic-agy', async () => {
+      throw stopError;
+    }),
+    (error) => error === stopError,
+  );
+  await assert.rejects(barrier.wait('synthetic-agy'), (error) => error === stopError);
+  late.resolve();
+  await tick();
+  await barrier.wait('synthetic-agy');
+});
+
+test('cancelling during LRU retirement prevents a cold carrier from starting', async () => {
+  const retiring = gate();
+  const late = gate();
+  const cancel = new AbortController();
+  const reason = new Error('synthetic cancellation during eviction');
+  let spawns = 0;
+  const pool = new AcpProcessPool({ maxLiveProcesses: 1, idleTtlMs: 60_000 }, { supportsMultiplexing: false }, () => {
+    const first = ++spawns === 1;
+    return {
+      isAlive: true,
+      isCwdIntact: true,
+      async initialize() {},
+      async close() {
+        if (!first) return;
+        retiring.resolve();
+        await late.promise;
+      },
+    };
+  });
+  const key = { projectPath: '/handoff', providerProfile: 'agy' };
+  const replacement = { ...key, projectPath: '/cold-replacement' };
+  try {
+    const first = await pool.acquire(key);
+    await first.release();
+    const abandoned = pool.acquire(replacement, { retirementSignal: cancel.signal });
+    void abandoned.catch(() => {});
+    await retiring.promise;
+    cancel.abort(reason);
+    assert.equal(spawns, 1);
+    assert.equal(pool.getMetrics().liveProcessCount, 1, 'retirement keeps the reserved slot');
+    late.resolve();
+    await assert.rejects(abandoned, (error) => error === reason);
+    assert.equal(spawns, 1);
+    const next = await pool.acquire(replacement);
+    assert.equal(spawns, 2);
+    await next.release();
+  } finally {
+    late.resolve();
+    await pool.closeAll();
+  }
+});
+
+test('cancelling one request during shared ACP startup leaves the other request admitted', async () => {
+  const entered = gate();
+  const initialized = gate();
+  const cancel = new AbortController();
+  let spawns = 0;
+  const client = {
+    isAlive: true,
+    isCwdIntact: true,
+    async initialize(startupSignal) {
+      entered.resolve();
+      await initialized.promise;
+      startupSignal?.throwIfAborted();
+    },
+    async close() {},
+  };
+  const pool = new AcpProcessPool({ maxLiveProcesses: 1 }, { supportsMultiplexing: true }, () => {
+    spawns++;
+    return client;
+  });
+  const key = { projectPath: '/handoff', providerProfile: 'shared' };
+  const first = pool.acquire(key, { retirementSignal: cancel.signal });
+  void first.catch(() => {});
+  try {
+    await entered.promise;
+    const second = pool.acquire(key);
+    void second.catch(() => {});
+    await tick();
+    cancel.abort(new Error('synthetic cancellation during shared startup'));
+    initialized.resolve();
+    const lease = await second;
+    assert.equal(lease.client, client);
+    assert.equal(spawns, 1);
+    await lease.release();
+    const abandonedLease = await first.catch(() => undefined);
+    await abandonedLease?.release();
+  } finally {
+    initialized.resolve();
+    await first.catch(() => {});
+    await pool.closeAll();
+  }
+});
+
+function captureWaitReceipts(t, invocationPrefix) {
+  const receipts = [];
+  const stream = logger[symbols.streamSym];
+  const write = stream.write;
+  t.mock.method(stream, 'write', function (line) {
+    if (line.includes(invocationPrefix) && line.includes('acp_retirement_wait')) receipts.push(JSON.parse(line));
+    return write.call(this, line);
+  });
+  return receipts;
+}
+
+test(
+  'admission receipts identify retiring carriers and preserve deadline, cancel and exit decisions',
+  { timeout: 5000 },
+  async (t) => {
+    const carrierPids = [56288, 53132];
+    const closing = carrierPids.map(() => gate());
+    const exits = carrierPids.map(() => gate());
+    let spawned = 0;
+    const pool = new AcpProcessPool({ maxLiveProcesses: 2, idleTtlMs: 1 }, {}, () => {
+      const index = spawned++;
+      return {
+        pid: carrierPids[index],
+        isAlive: true,
+        isCwdIntact: true,
+        async initialize() {},
+        async close() {
+          this.isAlive = false;
+          if (!closing[index]) return;
+          closing[index].resolve();
+          throw new AcpChildExitTimeout(exits[index].promise, this.pid);
+        },
+      };
+    });
+    const key = { projectPath: '/handoff-receipt', providerProfile: 'dsh' };
+    const deadline = new AbortController();
+    const caller = new AbortController();
+    const open = new AbortController();
+    const invocationPrefix = 'handoff-receipt-';
+    const receipts = captureWaitReceipts(t, invocationPrefix);
+    const acquire = (name, clock, callerSignal) =>
+      pool.acquire(key, {
+        retirementSignal: callerSignal ? AbortSignal.any([callerSignal, clock.signal]) : clock.signal,
+        retirementObservation: { invocationId: invocationPrefix + name, deadline: clock.signal },
+      });
+
+    try {
+      const first = await pool.acquire(key);
+      const peer = await pool.acquire(key);
+      await first.release();
+      await peer.release();
+      await Promise.all(closing.map((entry) => entry.promise));
+
+      const timedOut = assert.rejects(acquire('deadline', deadline), { name: 'TimeoutError' });
+      const canceled = assert.rejects(acquire('cancel', open, caller.signal), { name: 'TimeoutError' });
+      let continued = 0;
+      const waiting = acquire('exit', open).then((lease) => {
+        continued++;
+        return lease;
+      });
+      await tick();
+      exits[1].resolve();
+      await tick();
+      assert.equal(continued, 0, 'the peer exit must not clear the original carrier');
+      assert.equal(spawned, 2);
+
+      deadline.abort(new DOMException('test admission deadline', 'TimeoutError'));
+      caller.abort(new DOMException('caller-supplied timeout', 'TimeoutError'));
+      await Promise.all([timedOut, canceled]);
+      assert.equal(spawned, 2);
+
+      exits[0].resolve();
+      const replacement = await waiting;
+      assert.equal(continued, 1);
+      assert.equal(spawned, 3);
+      await replacement.release();
+
+      assert.deepEqual(
+        receipts.map(({ outcome }) => outcome),
+        ['deadline', 'canceled', 'cleared'],
+      );
+      assert.deepEqual(
+        receipts.map(({ invocationId }) => invocationId),
+        ['deadline', 'cancel', 'exit'].map((name) => invocationPrefix + name),
+      );
+      const retirementIds = new Map(
+        receipts[0].retirements.map(({ childPid, retirementId }) => [childPid, retirementId]),
+      );
+      assert.equal(new Set(retirementIds.values()).size, 2);
+      for (const receipt of receipts) {
+        assert.equal(receipt.apiPid, process.pid);
+        assert.equal(receipt.apiProcessStartedAt, performance.timeOrigin);
+        assert.equal(receipt.poolKey, '/handoff-receipt::dsh');
+        assert.ok(receipt.elapsedMs >= 0);
+        assert.deepEqual(
+          receipt.retirements.map(({ childPid }) => childPid),
+          carrierPids,
+        );
+        for (const retirement of receipt.retirements) {
+          assert.equal(retirement.retirementId, retirementIds.get(retirement.childPid));
+          assert.ok(retirement.retirementStartedAt <= receipt.waitStartedAt);
+        }
+      }
+    } finally {
+      for (const exit of exits) exit.resolve();
+      await tick();
+      await pool.closeAll();
+    }
+  },
+);
 
 test('stale and duplicate release do not observe another carrier retirement', { timeout: 5000 }, async () => {
   const closing = gate();

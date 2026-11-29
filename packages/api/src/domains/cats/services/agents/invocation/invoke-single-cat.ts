@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { AcpProviderTeardownEvidence } from '@cat-cafe/shared';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
@@ -665,6 +666,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
   completeCapsuleForRuntimeReplacement,
@@ -2449,7 +2451,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const toolSpanTracker = new ToolSpanTracker(invocationSpan, catId as string);
   let activeServiceIterator: AsyncIterator<AgentMessage> | null = null;
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
-  const lateAcpExits = new WeakMap<AsyncIterator<AgentMessage>, Promise<void>>();
+  const lateAcpExits = new WeakMap<
+    AsyncIterator<AgentMessage>,
+    Promise<Omit<AcpProviderTeardownEvidence, 'execution'>>
+  >();
   let providerTeardownUnconfirmed = false;
   // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
   let windowsHostScope: WindowsProviderHostScope | undefined;
@@ -4254,7 +4259,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
+    const legacyAgyDataRoot =
+      process.platform === 'win32' &&
+      isAgyAcp &&
+      !isScopedMember &&
+      sessionId &&
+      activeSessionRecordForResume?.nativeSessionBinding?.carrier === 'agy_acp'
+        ? resolveAgyAcpLegacyDataRoot()
+        : undefined;
     const baseOptions: AgentServiceOptions = {
+      ...(legacyAgyDataRoot && deps.sessionChainStore
+        ? { agyAcpRecovery: { legacyDataRoot: legacyAgyDataRoot, store: deps.sessionChainStore } }
+        : {}),
       ...frozenExecutionBinding.providerOptions,
       ...(frozenExecutionBinding.codexLaunchPolicy
         ? { codexLaunchPolicy: frozenExecutionBinding.codexLaunchPolicy }
@@ -7080,8 +7096,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         : undefined;
     if (turnStore && ownsTurnExecution && lateAcpExit) {
       void lateAcpExit
-        .then(async () => {
-          const confirmedAt = Date.now();
+        .then(async (exit) => {
+          const confirmedAt = exit.exitedAt;
           const record = await turnStore.get(invocationId);
           if (
             record?.invocationId !== invocationId ||
@@ -7089,11 +7105,25 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             record.threadId !== threadId ||
             record.userId !== userId ||
             record.catId !== catId ||
+            record.startedAt !== executionStartedAt ||
             record.providerStartedAt === undefined
           )
             return;
-          await turnStore.recordProviderTeardown(invocationId, confirmedAt);
-          if (record.status === 'running') {
+          await turnStore.recordProviderTeardown(invocationId, confirmedAt, {
+            ...exit,
+            execution: {
+              invocationId,
+              parentInvocationId: executionParentInvocationId,
+              threadId,
+              userId,
+              catId,
+              startedAt: executionStartedAt,
+            },
+          });
+          const committed = await turnStore.get(invocationId);
+          if (!committed || committed.startedAt !== executionStartedAt || committed.providerTeardownAt === undefined)
+            return;
+          if (committed.status === 'running') {
             const terminal = await turnStore.transitionTerminal(invocationId, {
               status: 'interrupted',
               endedAt: confirmedAt,

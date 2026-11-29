@@ -15,12 +15,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
 import { resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../utils/cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-supervised-process.js';
+import { clearWindowsJobOwner } from '../../../../../../utils/windows-job-owner.js';
+import type { WindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from '../pi/pi-bridge-contract.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
@@ -37,7 +40,11 @@ import {
   parseDshTurnInputState,
   parseDshTurnSteerResult,
 } from './dsh/dsh-turn-protocol.js';
-import { type AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import {
+  type AcpChildExitTimeout,
+  AcpProviderJobExitTimeout,
+  shutdownAcpChild,
+} from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -58,6 +65,7 @@ const log = createModuleLogger('acp-client');
 
 const IS_WINDOWS = process.platform === 'win32';
 const KILL_GRACE_MS = 3_000;
+const PROVIDER_JOB_CLOSE_WAIT_MS = 10_000;
 export const ACP_PROMPT_TIMEOUT_MARGIN_MS = 60_000;
 const MIN_ACP_PROMPT_REQUEST_CEILING_MS = 3_600_000;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -114,6 +122,10 @@ export interface AcpClientConfig {
   inheritParentEnv?: boolean;
   /** Official AGY 1.4 reports some errors as text + end_turn; exact provider stderr supplies failure provenance. */
   antigravityDiagnostics?: boolean;
+  /** Optional profile ownership held from before spawn until the process is known to have stopped. */
+  acquireCarrierLease?: () => Promise<() => Promise<void>>;
+  /** Windows providers whose profile ownership must outlive the direct child. */
+  prepareProviderHost?: () => Promise<WindowsProviderHost>;
   /** Inject spawn function for testing */
   spawnFn?: typeof nodeSpawn;
   /** Custom permission request handler. Missing handlers fail closed. */
@@ -281,6 +293,7 @@ export class AcpClient {
   }
   private readonly liveSessions = new ActiveSessionCache();
   private child: ChildProcess | null = null;
+  private carrier?: { carrierGeneration: string; carrierStartedAt: number; hostGeneration: string };
   /**
    * Exact environment the child received, captured at spawn. Host-side provider
    * evidence readers must resolve the same native home the CLI used — never the
@@ -297,6 +310,11 @@ export class AcpClient {
   private closed = false;
   private closing?: Promise<void>;
   private exited = false;
+  private carrierLease?: Promise<() => Promise<void>>;
+  private releasingCarrierLease?: Promise<void>;
+  private providerHost?: Promise<WindowsProviderHost>;
+  private providerTreeStopped = false;
+  private providerStopPendingReason = 'waiting_for_job';
   /** Sessions whose local prompt ended before provider completion was acknowledged. */
   private readonly unquiescedSessionIds = new Set<string>();
   /** Sessions whose latest prompt received its final RPC response, success or provider error. */
@@ -350,7 +368,8 @@ export class AcpClient {
 
   // ── Lifecycle ────────────────────────────────────────────────
 
-  async initialize(): Promise<AcpInitializeResult> {
+  async initialize(startupSignal?: AbortSignal): Promise<AcpInitializeResult> {
+    startupSignal?.throwIfAborted();
     this.liveSessions.clear();
     const doSpawn = this.config.spawnFn ?? nodeSpawn;
 
@@ -424,9 +443,28 @@ export class AcpClient {
       spawnOpts.env = supervised.env;
     }
 
+    if (this.config.acquireCarrierLease) {
+      this.carrierLease = this.config.acquireCarrierLease();
+      await this.carrierLease;
+      if (this.closed) throw new Error('ACP client closed before spawn');
+      startupSignal?.throwIfAborted();
+    }
+    const host = this.config.prepareProviderHost
+      ? await (this.providerHost = this.config.prepareProviderHost())
+      : undefined;
+    if (host && this.closed) throw new Error('ACP client closed before spawn');
+    startupSignal?.throwIfAborted();
     if (IS_WINDOWS && !this.config.spawnFn) this.config.verifyBootstrapCwd?.(command, args, childEnv);
     this.cwdIdentityTracker.capture();
-    this.child = doSpawn(command, args, spawnOpts) as ChildProcess;
+    startupSignal?.throwIfAborted();
+    this.child = host
+      ? host.launch({ command, args, cwd: this.config.cwd, env: spawnOpts.env, shell: spawnOpts.shell })
+      : (doSpawn(command, args, spawnOpts) as ChildProcess);
+    this.carrier = {
+      carrierGeneration: randomUUID(),
+      carrierStartedAt: Date.now(),
+      hostGeneration: `api:${Math.trunc(performance.timeOrigin)}:${process.pid}`,
+    };
 
     this.child.stderr?.on('data', (chunk: Buffer) => {
       if (this.config.antigravityDiagnostics) {
@@ -460,6 +498,9 @@ export class AcpClient {
       log.info({ childPid: this.child?.pid }, 'ACP process exited: code=%s signal=%s', code, signal);
       this.exited = true;
       this.rejectAllPending(new Error(`ACP process exited: code=${code} signal=${signal}`));
+      this.releaseStoppedCarrier()?.catch((err: unknown) =>
+        log.warn({ err, childPid: this.child?.pid }, 'ACP carrier lease release failed after exit'),
+      );
     });
 
     this.startReading();
@@ -1111,12 +1152,59 @@ export class AcpClient {
 
     this.rl?.close();
     this.rejectAllPending(new Error('ACP client closed'));
-    if (this.child?.pid !== undefined && !this.exited)
-      await shutdownAcpChild(this.child, KILL_GRACE_MS, this.initResult?.agentInfo?.name === PI_BRIDGE_NAME);
+    if (!this.providerHost && this.child?.pid !== undefined && !this.exited)
+      await shutdownAcpChild(
+        this.child,
+        KILL_GRACE_MS,
+        this.initResult?.agentInfo?.name === PI_BRIDGE_NAME,
+        this.carrier,
+      );
+    const stopping = this.releaseStoppedCarrier();
+    if (!this.providerHost || !stopping) return stopping;
+    const timer = new AbortController();
+    try {
+      const stopped = await Promise.race([
+        stopping.then(() => true),
+        delay(PROVIDER_JOB_CLOSE_WAIT_MS, false, { signal: timer.signal }),
+      ]);
+      if (!stopped) throw new AcpProviderJobExitTimeout(stopping, this.pid, this.providerStopPendingReason);
+    } finally {
+      timer.abort();
+    }
+  }
+
+  private releaseStoppedCarrier(): Promise<void> | undefined {
+    if (!this.carrierLease && !this.providerHost) return;
+    this.releasingCarrierLease ??= (async () => {
+      // A failed preparation never launches a provider. Otherwise the Job owns the entire tree.
+      const host = await this.providerHost?.catch(() => undefined);
+      if (host) {
+        let evidence = await host.close().catch(() => undefined);
+        // A pending or inconclusive observation is never proof, including a transient query error.
+        while (evidence?.verdict !== 'absent') {
+          this.providerStopPendingReason = evidence?.reason ?? 'job_query_failed';
+          await delay(300, undefined, { ref: false });
+          evidence = await host.close().catch(() => undefined);
+        }
+      }
+      const release = await this.carrierLease?.catch(() => undefined);
+      await release?.();
+      if (host) {
+        this.providerTreeStopped = true;
+        try {
+          clearWindowsJobOwner(host.job.path);
+        } catch (err) {
+          log.warn({ err, childPid: this.child?.pid }, 'Could not clear retired ACP provider Job record');
+        }
+      }
+    })();
+    return this.releasingCarrierLease;
   }
 
   ownsShutdownTimeout(error: AcpChildExitTimeout): boolean {
-    return error.belongsTo(this.child);
+    return error instanceof AcpProviderJobExitTimeout
+      ? this.releasingCarrierLease !== undefined && error.lateExit === this.releasingCarrierLease
+      : error.belongsTo(this.child);
   }
 
   get pid(): number | undefined {
@@ -1128,11 +1216,11 @@ export class AcpClient {
   }
 
   /**
-   * True only after the child emitted its own exit event. A transport error sets `closed` and makes
-   * `isAlive` false without any native exit, so availability is not stop proof.
+   * True after native exit evidence, including Job retirement for a Windows provider host.
+   * Transport errors can make `isAlive` false before the provider stops.
    */
   get hasExited(): boolean {
-    return this.exited;
+    return this.providerHost ? this.providerTreeStopped : this.exited;
   }
 
   /** True when the latest prompt received a final RPC response, including a provider error. */

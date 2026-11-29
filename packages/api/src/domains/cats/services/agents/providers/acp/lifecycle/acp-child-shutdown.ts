@@ -1,4 +1,11 @@
 import type { ChildProcess } from 'node:child_process';
+import type { AcpProviderTeardownEvidence } from '@cat-cafe/shared';
+
+type AcpCarrierIdentity = Pick<
+  AcpProviderTeardownEvidence,
+  'carrierGeneration' | 'carrierStartedAt' | 'hostGeneration'
+>;
+type AcpCarrierExit = AcpCarrierIdentity & Pick<AcpProviderTeardownEvidence, 'exitedAt' | 'code' | 'signal'>;
 
 export class AcpChildExitTimeout extends Error {
   readonly #child: ChildProcess | undefined;
@@ -7,6 +14,7 @@ export class AcpChildExitTimeout extends Error {
     readonly lateExit: Promise<void>,
     readonly childPid?: number,
     child?: ChildProcess,
+    readonly nativeExit?: Promise<AcpCarrierExit>,
   ) {
     super('ACP process did not exit after forced shutdown');
     this.#child = child;
@@ -27,8 +35,25 @@ export class AcpChildExitTimeout extends Error {
   }
 }
 
+/** The caller stopped waiting, while exact Job exit and profile release can still be confirmed. */
+export class AcpProviderJobExitTimeout extends AcpChildExitTimeout {
+  constructor(
+    lateExit: Promise<void>,
+    childPid: number | undefined,
+    readonly reason: string,
+  ) {
+    super(lateExit, childPid);
+    this.message = `ACP provider Job retirement wait expired: ${reason}`;
+  }
+}
+
 /** Resolve on an exit event, never on ChildProcess.killed or a grace-period timeout. */
-export function shutdownAcpChild(child: ChildProcess, graceMs: number, endStdin: boolean): Promise<void> {
+export function shutdownAcpChild(
+  child: ChildProcess,
+  graceMs: number,
+  endStdin: boolean,
+  carrier?: AcpCarrierIdentity,
+): Promise<void> {
   if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
   return new Promise((resolve, reject) => {
     let forcedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -56,8 +81,17 @@ export function shutdownAcpChild(child: ChildProcess, graceMs: number, endStdin:
           return;
         }
         // A late exit can confirm direct ownership ended. A forcibly killed Pi bridge cannot confirm its native writers.
-        const lateExit = new Promise<void>((confirm) => child.once('exit', () => confirm()));
-        finish(new AcpChildExitTimeout(lateExit, child.pid, child));
+        const exit = new Promise<Pick<AcpCarrierExit, 'exitedAt' | 'code' | 'signal'>>((confirm) =>
+          child.once('exit', (code, signal) => confirm({ exitedAt: Date.now(), code, signal })),
+        );
+        finish(
+          new AcpChildExitTimeout(
+            exit.then(() => undefined),
+            child.pid,
+            child,
+            carrier ? exit.then((event) => ({ ...carrier, ...event })) : undefined,
+          ),
+        );
       }, 1000);
       try {
         child.kill('SIGKILL');
