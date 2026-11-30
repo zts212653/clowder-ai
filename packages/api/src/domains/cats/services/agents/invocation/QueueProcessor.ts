@@ -339,7 +339,10 @@ interface DrainRequestOptions {
   continuationAdmission?: AutomaticAdmission;
 }
 
-type ProcessingSlotReservation = PrestartRetirementReservation & { automaticAdmission?: AutomaticAdmission };
+type ProcessingSlotReservation = PrestartRetirementReservation & {
+  automaticAdmission?: AutomaticAdmission;
+  providerTeardownUnconfirmed?: true;
+};
 
 export type PrestartRetirementOutcome = 'retired' | 'state_changed' | 'terminalization_failed';
 
@@ -2683,6 +2686,14 @@ export class QueueProcessor {
     return invocationId === undefined
       ? this.processingSlots.has(QueueProcessor.slotKey(threadId, catId))
       : this.classifyProcessingSlotByExecutionId(threadId, catId, invocationId) === 'matching';
+  }
+
+  /** The Queue route returned; only its exact reservation remains to protect provider teardown. */
+  hasAbandonedProviderTeardown(executionId: string, userId: string): boolean {
+    return [...this.processingSlots.values()].some(
+      (slot) =>
+        slot.invocationId === executionId && slot.userId === userId && slot.providerTeardownUnconfirmed === true,
+    );
   }
 
   /** #555: Cat-specific busy check — covers processingSlots + queue entries for this cat. */
@@ -7006,6 +7017,7 @@ export class QueueProcessor {
       }
 
       if (unconfirmedProviderCats.size > 0) {
+        if (processingReservation) processingReservation.providerTeardownUnconfirmed = true;
         const result = executionResult('failed');
         result.primarySettlementIncomplete = true;
         result.providerTeardownUnconfirmed = true;

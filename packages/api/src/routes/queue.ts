@@ -51,6 +51,7 @@ import type { QueueProcessor } from '../domains/cats/services/agents/invocation/
 import { queueEntryId } from '../domains/cats/services/agents/invocation/queue-ledger/QueueLedger.js';
 import { settleResponseFromDraft } from '../domains/cats/services/agents/invocation/response-draft-settlement.js';
 import { responseProducers } from '../domains/cats/services/agents/invocation/response-producer-registry.js';
+import { pendingWindowsJobLink } from '../domains/cats/services/agents/invocation/WindowsJobStopRecovery.js';
 import type { IDraftStore } from '../domains/cats/services/stores/ports/DraftStore.js';
 import type {
   IInvocationRecordStore,
@@ -988,6 +989,52 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     );
   };
 
+  /**
+   * A Queue route claims its reply before launching the provider and drops the claim when it
+   * returns. The exact reservation can remain because that provider's Windows Job is still
+   * unverified. Stop can end this abandoned logical turn, leaving the Job and slot protected.
+   */
+  const cancelAbandonedWindowsTurns = async (input: {
+    threadId: string;
+    userId: string;
+    catId: string;
+    executionId: string;
+    invocationId?: string;
+    request: FastifyRequest;
+    reason: string;
+  }): Promise<boolean> => {
+    const turns = opts.turnExecutionStore;
+    if (!turns || !queueProcessor.hasAbandonedProviderTeardown?.(input.executionId, input.userId)) return false;
+    const children = input.invocationId
+      ? [await turns.get(input.invocationId)]
+      : await turns.listByParent(input.executionId);
+    let canceled = false;
+    for (const child of children) {
+      if (
+        !child ||
+        child.status !== 'running' ||
+        child.parentInvocationId !== input.executionId ||
+        child.userId !== input.userId ||
+        child.threadId !== input.threadId ||
+        child.catId !== input.catId ||
+        responseProducers.has(child.invocationId) ||
+        pendingWindowsJobLink(child) !== 'linked'
+      )
+        continue;
+      const ended = await turns.transitionTerminal(child.invocationId, {
+        status: 'canceled',
+        endedAt: Date.now(),
+        terminalReason: input.reason,
+      });
+      if (!ended.record || ended.record.status === 'running')
+        throw new Error('windows_abandoned_turn_stop_not_committed');
+      if (ended.record.status !== 'canceled') continue;
+      await settleStoppedChildResponse(ended.record, { ...input, publishResponse: true });
+      canceled = true;
+    }
+    return canceled;
+  };
+
   const reconcileInactiveLiveInvocation = async (input: {
     threadId: string;
     userId: string;
@@ -1301,6 +1348,30 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         });
       }
       if (candidate.controlSource === 'tracker' && invocationTracker.has(threadId, catId)) {
+        if (candidate.invocationId) {
+          const run = { threadId, userId, catId, executionId, invocationId: candidate.invocationId, request };
+          try {
+            const settled = await cancelAbandonedWindowsTurns({ ...run, reason: STOP_RESPONSE_REASON.userStop });
+            if (settled) {
+              const record = (await opts.invocationRecordStore?.get(executionId)) ?? null;
+              if (record?.threadId === threadId && record.userId === userId)
+                await terminalizeParentUnlessSiblingActive(run, record, { status: 'canceled' });
+            }
+            if (invocationTracker.getExecutionId?.(threadId, catId) !== executionId)
+              return { cancelled: settled, reconciled: settled };
+          } catch (err) {
+            request.log.error(
+              { err, executionId, invocationId: candidate.invocationId },
+              'Windows Stop settlement failed',
+            );
+            return {
+              cancelled: false,
+              controlPlaneUnavailable: true,
+              error: '原执行终态未能写入，请重试',
+              code: 'EXECUTION_RESPONSE_SETTLEMENT_FAILED',
+            };
+          }
+        }
         return cancelTrackedInvocation({ threadId, userId, catId, request });
       }
       const snapshot = await retryProcessOwnerSnapshot(request, opts.cliExecutionOwnerService);
@@ -2523,7 +2594,25 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       : [];
     for (const record of preResetRunningRecords) {
       for (const memberCat of record.targetCats as string[]) {
-        if (invocationTracker.has(threadId, memberCat)) continue;
+        if (invocationTracker.has(threadId, memberCat)) {
+          try {
+            await cancelAbandonedWindowsTurns({
+              threadId,
+              userId: guard.userId,
+              catId: memberCat,
+              executionId: record.id,
+              request,
+              reason: STOP_RESPONSE_REASON.forceReset,
+            });
+          } catch (err) {
+            request.log.error({ err, executionId: record.id }, 'Windows reset settlement failed');
+            return reply.code(503).send({
+              error: '原执行终态未能写入，请重试',
+              code: 'EXECUTION_RESPONSE_SETTLEMENT_FAILED',
+            });
+          }
+          continue;
+        }
         const refusal = await refuseUnconfirmedProviderStop({
           threadId,
           userId: guard.userId,

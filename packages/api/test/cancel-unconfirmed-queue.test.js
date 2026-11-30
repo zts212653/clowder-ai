@@ -70,6 +70,9 @@ for (const batch of [false, true])
       true,
     );
     assert.equal(h.processor.isThreadBusy('thread-1'), true, 'the existing reservation remains fenced');
+    assert.equal(h.processor.hasAbandonedProviderTeardown('inv-1', 'user-1'), true);
+    assert.equal(h.processor.hasAbandonedProviderTeardown('new-invocation', 'user-1'), false);
+    assert.equal(h.processor.hasAbandonedProviderTeardown('inv-1', 'different-user'), false);
     assert.equal(completions.length, 0, 'unknown stop is not a completed task');
     assert.equal(emitted.filter((message) => message.providerTeardown === 'unconfirmed').length, 2);
   });
