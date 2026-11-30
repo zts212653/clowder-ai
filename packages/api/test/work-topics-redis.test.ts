@@ -184,5 +184,20 @@ describe('RedisWorkTopicStore atomic writes', () => {
     });
     assert.equal(missing.ok, false);
     assert.equal(await store.getThreadCreateTicket(userId, 'failed-key'), null);
+
+    // A committed ticket is final: a late request is refused, and its member
+    // write is skipped rather than re-adding a conversation the user moved out.
+    assert.equal(await store.putThreadCreateTicket(userId, 'atomic-key', { ...ticket, state: 'pending' }), false);
+    await store.mutateMember({ userId, topicId, threadId, at: at + 2, mode: 'remove' });
+    const late = await store.mutateMember({
+      userId,
+      topicId,
+      threadId,
+      at: at + 3,
+      mode: 'add',
+      commitTicket: { userId, idempotencyKey: 'atomic-key', ticket },
+    });
+    assert.equal(late.ok && late.ticketAlreadyCommitted, true);
+    assert.deepEqual(await store.listMembers(userId, topicId), []);
   });
 });
