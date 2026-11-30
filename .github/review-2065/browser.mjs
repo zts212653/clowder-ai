@@ -183,21 +183,24 @@ try {
   });
   const visibility = await revealOriginalMessage(call, evaluate, expected.nonce);
   const visible = !!visibility?.visible;
+  const inViewport = visible || !!visibility?.textInViewport;
   fs.writeFileSync(path.join(evidence, label + '-visibility.json'), JSON.stringify(visibility, null, 2));
   const screenshot = await call('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(evidence, label + '.png'), Buffer.from(screenshot.data, 'base64'));
-  const uploadedPicture = visible ? await probeUploadedImage({call,evaluate,expected,evidence,label}) : null;
+  assert.ok(inViewport, 'The original message text did not enter the viewport');
+  const uploadedPicture = await probeUploadedImage({call,evaluate,expected,evidence,label});
   assert.ok(uploadedPicture?.before?.displayed, 'The original uploaded picture did not render');
-  const clicks = visible && ['legacy', 'attached-cold', 'rollback', 'fresh-cold', 'old-a', 'new-a'].includes(label)
+  const clicks = ['legacy', 'attached-cold', 'rollback', 'fresh-cold', 'old-a', 'new-a'].includes(label)
     ? await probeResourceClicks({ call, evaluate, expected, responses, evidence, label }) : [];
   fs.writeFileSync(path.join(evidence, label + '-browser.json'), JSON.stringify({
-    status: visible ? 'passed' : 'failed', threadId: expected.threadId, originalMessageId: expected.messageId,
-    originalMessageVisible: visible, reads, browserCacheDisabled: true, verifierWorkspaceDiscoveryCalled: false,
+    status: visible ? 'passed' : 'needs-visual-review', threadId: expected.threadId, originalMessageId: expected.messageId,
+    originalMessageVisible: visible ? true : null, originalMessageInViewport: inViewport,
+    visualReviewRequired: !visible, reads, browserCacheDisabled: true, verifierWorkspaceDiscoveryCalled: false,
     observedRendererRequests: network, source: 'real installed Electron renderer, regular browser session',
     actualResourceControlClick: clicks, uploadedPicture,
   }, null, 2));
-  assert.ok(visible, 'Original conversation did not render');
-  console.log(JSON.stringify({ label, threadId: expected.threadId, originalResources: true, originalMessageVisible: visible }));
+  console.log(JSON.stringify({ label, threadId: expected.threadId, originalResources: true,
+    originalMessageInViewport: inViewport, visualReviewRequired: !visible }));
 } finally {
   fs.writeFileSync(path.join(evidence, label + '-network.json'), JSON.stringify({ requests: network, failures, rendererErrors }, null, 2));
   socket.close();

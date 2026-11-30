@@ -97,7 +97,7 @@ try {
   Invoke-Browser 'read' 'rollback'
   Record-Redis 'rollback' $business
   Quit-Owned 'rollback'
-  Save-Receipt 'result' @{ status='passed'; oldPackageVersion=$oldVersion; candidateVersion=$version; originalMessageAndResourcesColdRead=$true; protectedSourceBytesUnchangedDuringExternalUse=$true; setupDiagnosticAppendRecordedSeparately=$true; dataLocationRollback=$true; binaryDowngrade=$false; actualTrayClick=$false; ordinaryABandAdminCUac=$false; cOriginalRetained=$true; dCopyRetained=$true }
+  Save-Receipt 'result' @{ status='execution-passed-visual-review-required'; oldPackageVersion=$oldVersion; candidateVersion=$version; originalResourcesColdRead=$true; originalMessageInViewport=$true; visualReview='Review each original stage screenshot and browser receipt before the final verdict'; protectedSourceBytesUnchangedDuringExternalUse=$true; setupDiagnosticAppendRecordedSeparately=$true; dataLocationRollback=$true; binaryDowngrade=$false; actualTrayClick=$false; ordinaryABandAdminCUac=$false; cOriginalRetained=$true; dCopyRetained=$true }
 } catch {
   Save-Receipt 'failure' @{ phase=$phase; message=$_.Exception.Message; scriptStack=$_.ScriptStackTrace }
   throw

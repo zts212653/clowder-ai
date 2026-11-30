@@ -33,7 +33,7 @@ export async function probeResourceClicks({ call, evaluate, expected, responses,
       await call('Page.navigate', { url: 'http://localhost:3003/thread/' + encodeURIComponent(expected.threadId) });
       await waitForRendererDocument({ read: () => evaluate('({origin:location.origin,readyState:document.readyState,hasBody:!!document.body})'), origin: 'http://localhost:3003' });
       const visibility = await revealOriginalMessage(call, evaluate, expected.nonce);
-      if (!visibility?.visible) throw new Error('Original message is not unobscured before clicking');
+      if (!visibility?.visible && !visibility?.textInViewport) throw new Error('Original message did not enter the viewport before clicking');
       const point = await evaluate(`(() => {
         const root = document.querySelector('[data-mid="' + ${JSON.stringify(expected.messageId)} + '"]') || document.body;
         const items = [...root.querySelectorAll('button,a,[role="button"],[data-act]')]

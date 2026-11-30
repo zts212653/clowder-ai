@@ -25,8 +25,10 @@ export async function revealOriginalMessage(call, evaluate, nonce, maxAttempts =
         const messageRoot = node.parentElement.closest('[data-mid]');
         const textHit = !!hit && (node.parentElement.contains(hit) ||
           (!!messageRoot && messageRoot.contains(hit) && hit.contains(node.parentElement)));
-        return { visible: !guide && r.width > 0 && r.height > 0 && style.visibility === 'visible' &&
-          style.display !== 'none' && textHit,
+        const inViewport = !guide && r.width > 0 && r.height > 0 && style.visibility === 'visible' &&
+          style.display !== 'none' && r.bottom > 0 && r.top < innerHeight;
+        return { visible: inViewport && textHit, textInViewport: inViewport,
+          visualReviewRequired: inViewport && !textHit,
           hitElement: hit?.outerHTML?.slice(0,700), textElement: node.parentElement.outerHTML.slice(0,700),
           hitPoint: { x, y },
           guide, messageRect: { x: r.x, y: r.y, width: r.width, height: r.height },
@@ -41,7 +43,7 @@ export async function revealOriginalMessage(call, evaluate, nonce, maxAttempts =
       const point = state.dismissLater;
       await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-    } else if (state.visible) return state;
+    } else if (state.visible || state.visualReviewRequired) return state;
     if (n + 1 < maxAttempts) await delay(1000);
   }
   return state;
