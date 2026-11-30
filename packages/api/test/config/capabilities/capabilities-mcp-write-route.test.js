@@ -1084,4 +1084,84 @@ describe('capabilities MCP write routes', () => {
     assert.deepEqual(launch?.args, ['override.js'], 'the launcher still selects the override');
     assert.equal(launch?.env?.TOKEN, 'override-new', 'the override credential must be the rotated one');
   });
+
+  it('an explicit source and the project override can never be mutated by one request', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'node', args: ['base.js'], env: { TOKEN: 'base-old' } },
+          mcpServerOverride: { command: 'node', args: ['override.js'], env: { TOKEN: 'override-old' } },
+          sourceVariants: [
+            {
+              discoveredFrom: 'codex',
+              enabled: true,
+              mcpServer: { command: 'node', args: ['codex.js'], env: { TOKEN: 'variant-old' } },
+            },
+          ],
+        },
+      ],
+    });
+
+    const sourcePatch = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { source: 'codex', env: { TOKEN: 'variant-new' } },
+    });
+    assert.equal(sourcePatch.statusCode, 200, sourcePatch.payload);
+
+    let config = await readCapabilitiesConfig(projectRoot);
+    let cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.sourceVariants[0].mcpServer.env.TOKEN, 'variant-new');
+    assert.equal(cap.mcpServerOverride.env.TOKEN, 'override-old', 'the override must not be touched');
+    assert.equal(cap.mcpServer.env.TOKEN, 'base-old', 'the base config must not be touched');
+    let launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
+    assert.deepEqual(launch?.args, ['override.js']);
+    assert.equal(launch?.env?.TOKEN, 'override-old');
+
+    // Without a source selector the effective override is the single target.
+    const overridePatch = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { env: { TOKEN: 'override-new' } },
+    });
+    assert.equal(overridePatch.statusCode, 200, overridePatch.payload);
+
+    config = await readCapabilitiesConfig(projectRoot);
+    cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.mcpServerOverride.env.TOKEN, 'override-new');
+    assert.equal(cap.sourceVariants[0].mcpServer.env.TOKEN, 'variant-new', 'the variant must not be touched');
+    launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
+    assert.equal(launch?.env?.TOKEN, 'override-new');
+  });
+
+  it('rejects a non-string source with 400 instead of 500', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'node', args: ['demo.js'], env: { TOKEN: 'old' } },
+        },
+      ],
+    });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { source: 42, env: { TOKEN: 'x' } },
+    });
+    assert.equal(res.statusCode, 400, res.payload);
+  });
 });

@@ -558,9 +558,15 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
       }
 
       const before = structuredClone(cap);
-      const patchSource = body?.source?.trim() || undefined;
+      const rawSource = (body as { source?: unknown } | undefined)?.source;
+      if (rawSource !== undefined && typeof rawSource !== 'string') {
+        reply.status(400);
+        return { error: 'source must be a string' };
+      }
+      const patchSource = rawSource?.trim() || undefined;
       const variants = cap.sourceVariants ?? [];
-      if (patchSource && !variants.some((variant) => variant.discoveredFrom === patchSource)) {
+      const variantIndex = patchSource ? variants.findIndex((variant) => variant.discoveredFrom === patchSource) : -1;
+      if (patchSource && variantIndex === -1 && patchSource !== cap.discoveredFrom) {
         reply.status(400);
         return { error: `Unknown source "${patchSource}" for MCP "${id}"` };
       }
@@ -569,17 +575,23 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
         env: { ...(server.env ?? {}), ...envPatch },
       });
       const after: CapabilityEntry = { ...cap };
-      // The effective launch config is the project override when present; never
-      // leave it stale. Otherwise only the selected/base source is touched so a
-      // same-name server's other origins keep their own credentials.
-      if (cap.mcpServerOverride) {
+      // One request mutates exactly one target. An explicit source selects that
+      // variant (or the base when it has no variant). Without a source, the
+      // project override is the effective target; otherwise the base source.
+      if (patchSource) {
+        if (variantIndex >= 0) {
+          after.sourceVariants = variants.map((variant, index) =>
+            index === variantIndex ? { ...variant, mcpServer: withEnvPatch(variant.mcpServer) } : variant,
+          );
+        } else if (cap.mcpServer) {
+          after.mcpServer = withEnvPatch(cap.mcpServer);
+        }
+      } else if (cap.mcpServerOverride) {
         after.mcpServerOverride = withEnvPatch(cap.mcpServerOverride);
-      } else if (cap.mcpServer && (!patchSource || patchSource === cap.discoveredFrom)) {
-        after.mcpServer = withEnvPatch(cap.mcpServer);
-      }
-      if (variants.length > 0) {
-        const targetLabel = patchSource ?? (cap.mcpServerOverride ? undefined : cap.discoveredFrom);
-        if (targetLabel) {
+      } else {
+        if (cap.mcpServer) after.mcpServer = withEnvPatch(cap.mcpServer);
+        const targetLabel = cap.discoveredFrom;
+        if (targetLabel && variants.length > 0) {
           after.sourceVariants = variants.map((variant) =>
             variant.discoveredFrom === targetLabel
               ? { ...variant, mcpServer: withEnvPatch(variant.mcpServer) }
