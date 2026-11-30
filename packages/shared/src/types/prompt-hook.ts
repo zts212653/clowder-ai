@@ -1,4 +1,5 @@
 import type { CrossThreadCoordination } from './cross-thread-coordination.js';
+import type { WorkTopicAgentContext } from './work-topic.js';
 
 /**
  * Prompt Hook Pipeline Types — F237 Phase 2
@@ -328,6 +329,8 @@ export interface AssemblerInput {
   // --- World / Knowledge ---
   worldContext: WorldContextInput | null;
   alwaysOnDocsBlock: string | null;
+  /** WorkTopic (v1): read-only snapshot of the conversation's owning topic. */
+  workTopicContext?: WorkTopicAgentContext | null;
 
   // --- Pre-loaded template content (for D8/D21 which use file loading) ---
   a2aBallCheckContent: string | null;
