@@ -75,6 +75,11 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > 1. 跨阶段台账快照：进入作品车道的游标携带台账快照（`ledgerToken`，交付 id 集合摘要），阶段切换时一并下发；若翻页期间台账变化（例如把已有会话作品保存为交付），旧游标返回 `409 CURSOR_SCOPE_CHANGED` 要求重取首页，不再出现「作品被新台账过滤、新交付又错过已翻完阶段」的静默丢卡。
 > 2. Host 保存回调补上真实 F309 投影：来源解析先跑 `projectArtifactWorks`（消息来源作品只有投影后才带 `work.contentRef`），再按内容引用匹配出 `sourceThreadId`/`sourceMessageId`/`sourceWorkOwnerRevision` 写入台账；这段逻辑抽成可单测的 `work-topic-source-lookup`。
 >
+>
+> **Round 10（砚砚）**：2 项 P1，已修：
+> 1. 台账快照在**首个交付页**固定并贯穿交付/作品两个阶段：交付页与作品页的游标都携带 `ledgerToken`，任一页发现台账变化即返回 `409 CURSOR_SCOPE_CHANGED`，不再出现「第二页用更新后的台账生成作品页游标、新交付与原作品双双消失」。
+> 2. 来源解析不再受「近期窗口」限制：按 `contentRef` 遍历主题**全部成员会话**（经鉴权的 F309 目录，每个会话最多 5 页），因此历史分页里出现过的早期作品也能解析出原会话/消息坐标与版本。
+>
 > 两项尚未关闭：真实 Host 端到端（AC-1-18）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。
@@ -117,8 +122,8 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 - [x] AC-1-12: 通用 Workspace 文件授权与树遍历只拒绝主题目录 `<workspace>/topics/wtopic_<id>/**`（共享根覆盖、回退到 monorepo 根时同样成立）；普通 `topics/*` 目录保持原有访问
 - [x] AC-1-13: 两笔基于同一原归属的转移只有一笔成功（`transfer_stale`）；旧主题快照保存不会回滚 `membershipVersion`
 - [x] AC-1-14: 成员写入与票据 `committed` 标记同一次提交；`committed` 单调不可回退、迟到请求跳过成员写入；首次请求的绑定 id 与冻结路径随会话持久化，重放/恢复都按该快照比对（同一 bindingId 重连后仍重放冻结路径）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404
-- [x] AC-1-15: 主题作品分页分两车道：交付台账按 keyset 先分页（翻页间新增交付不重列旧卡）；作品车道压制已交付作品（同一作品只出现一次，以台账卡为准），阶段切换携带台账快照，台账变化时旧游标 409 失效而非静默丢卡，`pageTotal` 为当页卡片数
-- [x] AC-1-16: 无票据恢复保留用户的移出决定（不可变 `workTopicOriginId` 识别首次请求，移出后只补票据不写成员）\n- [x] AC-1-19: 只凭 `sourceWorkContentRef` 保存时，台账卡仍带经鉴权的原会话/消息跳转与保存版本（`sourceWorkOwnerRevision`）；来源解析必须经过 F309 投影（消息来源作品投影后才有 `contentRef`）\n- [x] AC-1-17: 主题私有目录的规范化目标必须等于 `<workspace>/topics/<topicId>`（逐字符 realpath 比较，不跨平台忽略大小写），且身份验证在写盘之前完成；符号链接重定向/spec 篡改不会成为授权根\n- [ ] AC-1-18: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
+- [x] AC-1-15: 主题作品分页分两车道：交付台账按 keyset 先分页；作品车道压制已交付作品（同一作品只出现一次，以台账卡为准）；台账快照自首个交付页固定、贯穿两个阶段，台账变化时旧游标 409 失效而非静默丢卡，`pageTotal` 为当页卡片数
+- [x] AC-1-16: 无票据恢复保留用户的移出决定（不可变 `workTopicOriginId` 识别首次请求，移出后只补票据不写成员）\n- [x] AC-1-19: 只凭 `sourceWorkContentRef` 保存时，台账卡仍带经鉴权的原会话/消息跳转与保存版本（`sourceWorkOwnerRevision`）；来源解析遍历主题全部成员会话（不受近期窗口限制），覆盖历史分页里已展示的作品\n- [x] AC-1-17: 主题私有目录的规范化目标必须等于 `<workspace>/topics/<topicId>`（逐字符 realpath 比较，不跨平台忽略大小写），且身份验证在写盘之前完成；符号链接重定向/spec 篡改不会成为授权根\n- [ ] AC-1-18: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
 
 ### Phase 2（默认界面与 PDL）
 - [ ] AC-2-1: 无 DSH 时建题、绑目录、开会话、存作品、续接历史全流程可用
