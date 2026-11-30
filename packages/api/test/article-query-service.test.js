@@ -94,6 +94,25 @@ describe('SignalArticleQueryService', () => {
     assert.deepEqual(readCalls, ['Recent copy', 'Title other']);
   });
 
+  it('keeps the first indexed copy when matching article IDs have equal timestamps', async () => {
+    const first = { ...createRecord('same', '2026-02-23T12:00:00.000Z'), title: 'First indexed copy' };
+    const repeated = { ...first, title: 'Later index entry' };
+    const service = new SignalArticleQueryService({
+      paths: TEST_PATHS,
+      deps: {
+        readInboxRecords: async () => [first, repeated],
+        readArticleDocument: async (record) => createParsedDocument(record),
+      },
+    });
+
+    assert.deepEqual(
+      (await service.listInbox()).map(({ title }) => title),
+      ['First indexed copy'],
+    );
+    assert.equal((await service.getArticleById(first.id)).title, first.title);
+    assert.equal((await service.getArticleByUrl(first.url)).title, first.title);
+  });
+
   it('extends the history scan when repeated index entries fill the probe window', async () => {
     const recentCopies = Array.from({ length: 201 }, () => createRecord('same', '2026-02-23T12:00:00.000Z'));
     const older = createRecord('other', '2026-02-22T12:00:00.000Z');

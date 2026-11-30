@@ -175,11 +175,15 @@ describe('signals routes', () => {
     assert.ok(ids.includes(oldArticle.id));
   });
 
-  it('uses the latest indexed copy of an article on both inbox and search', async () => {
-    const latest = await new ArticleStoreService({ paths }).store({
+  function storeLatestCopy() {
+    return new ArticleStoreService({ paths }).store({
       source: createSource(),
       article: createRawArticle({ url: oldArticle.url, title: 'Old Anthropic post refreshed' }),
     });
+  }
+
+  it('uses the latest indexed copy of an article on both inbox and search', async () => {
+    const latest = await storeLatestCopy();
     assert.equal(latest.id, oldArticle.id);
     const inbox = await app.inject({ url: '/api/signals/inbox?limit=10', headers: AUTH_HEADERS });
     assert.equal(inbox.statusCode, 200);
@@ -205,10 +209,7 @@ describe('signals routes', () => {
   });
 
   it('does not surface an older active copy after deleting the latest copy', async () => {
-    const latest = await new ArticleStoreService({ paths }).store({
-      source: createSource(),
-      article: createRawArticle({ url: oldArticle.url, title: 'Old Anthropic post refreshed' }),
-    });
+    const latest = await storeLatestCopy();
     const update = await app.inject({
       method: 'PATCH',
       url: `/api/signals/articles/${latest.id}`,
@@ -232,6 +233,62 @@ describe('signals routes', () => {
     const stats = await app.inject({ url: '/api/signals/stats', headers: AUTH_HEADERS });
     assert.equal(stats.statusCode, 200);
     assert.equal(stats.json().unreadCount, 2);
+
+    const byId = await app.inject({ url: `/api/signals/articles/${latest.id}`, headers: AUTH_HEADERS });
+    const byUrl = await app.inject({
+      url: `/api/signals/articles/by-url?url=${encodeURIComponent(latest.url)}`,
+      headers: AUTH_HEADERS,
+    });
+    for (const detail of [byId, byUrl]) {
+      assert.equal(detail.statusCode, 200);
+      assert.equal(detail.json().article.filePath, latest.filePath);
+      assert.equal(detail.json().article.deletedAt, latest.fetchedAt);
+    }
+  });
+
+  it('keeps an earlier date view on its own indexed copy', async () => {
+    const latest = await storeLatestCopy();
+    const deletion = await app.inject({
+      method: 'PATCH',
+      url: `/api/signals/articles/${latest.id}`,
+      headers: AUTH_HEADERS,
+      payload: { deletedAt: latest.fetchedAt },
+    });
+    assert.equal(deletion.statusCode, 200);
+
+    const date = toIsoDay(new Date(oldArticle.fetchedAt));
+    const earlierInbox = await app.inject({ url: `/api/signals/inbox?date=${date}`, headers: AUTH_HEADERS });
+    assert.equal(earlierInbox.statusCode, 200);
+    assert.deepEqual(
+      earlierInbox.json().items.map(({ filePath }) => filePath),
+      [oldArticle.filePath],
+    );
+  });
+
+  it('shows the newest archived copy only in the appropriate inbox filter', async () => {
+    const latest = await storeLatestCopy();
+    const archive = await app.inject({
+      method: 'PATCH',
+      url: `/api/signals/articles/${latest.id}`,
+      headers: AUTH_HEADERS,
+      payload: { status: 'archived' },
+    });
+    assert.equal(archive.statusCode, 200);
+    assert.equal(archive.json().article.filePath, latest.filePath);
+
+    const inbox = await app.inject({ url: '/api/signals/inbox', headers: AUTH_HEADERS });
+    assert.equal(inbox.statusCode, 200);
+    assert.equal(
+      inbox.json().items.some(({ id }) => id === latest.id),
+      false,
+    );
+
+    const archived = await app.inject({ url: '/api/signals/inbox?status=archived', headers: AUTH_HEADERS });
+    assert.equal(archived.statusCode, 200);
+    assert.deepEqual(
+      archived.json().items.map(({ filePath }) => filePath),
+      [latest.filePath],
+    );
   });
 
   it('GET /api/signals/articles/:id returns article detail with content', async () => {
