@@ -485,7 +485,10 @@ export class MemoryIndexMaintenance {
   }
 
   /** Shared projection for both full rebuilds and dirty-thread flushes. */
-  private async buildThreadEvidenceItem(thread: ThreadSnapshot, suppressed: Set<string>): Promise<EvidenceItem> {
+  private async buildThreadEvidenceItem(
+    thread: ThreadSnapshot,
+    suppressed = this.suppressedMessageIds(thread.id),
+  ): Promise<EvidenceItem> {
     const title = projectThreadIndexTitle(thread, suppressed.size > 0);
     const keywords = [...thread.participants, ...(thread.featureIds ?? [])];
     let summary = '';
