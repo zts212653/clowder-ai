@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { EditorSessionError } from '../src/domains/collaborative-content/editor-session-types.js';
 import { createCollaborativeContentComposition } from '../src/domains/collaborative-content/runtime-composition.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
-import { createVideoProjectComposition } from '../src/domains/video-studio/project/collaborative-composition.js';
 import { OfficialPluginPackageInstaller } from '../src/domains/plugin/official-package-installer.js';
 import { createDormantPluginRuntimeComposition } from '../src/domains/plugin/runtime-composition.js';
+import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { createVideoProjectComposition } from '../src/domains/video-studio/project/collaborative-composition.js';
 import { staticEditorFixture, staticEditorManifest } from './plugin-static-editor.fixture.js';
 
 const worker = `self.onmessage = ({data}) => self.postMessage({

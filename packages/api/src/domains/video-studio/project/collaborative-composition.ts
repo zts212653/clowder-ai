@@ -5,11 +5,12 @@
  * composition root injects this bundle through the `project-source` port. When
  * `project` moves into a plugin, this module moves with it unchanged.
  */
-import type { ProjectContentOwnerService } from '../content-owner/service.js';
+
 import {
   createWorkspaceContentSource,
   resolveWorkspaceContentRoot,
 } from '../../workspace/workspace-content-source-factory.js';
+import type { ProjectContentOwnerService } from '../content-owner/service.js';
 import type { AuthorizeVideoProjectCat } from './access.js';
 import { VideoProjectAssetIndex } from './asset-index.js';
 import { VideoProjectScreeningService } from './screening-service.js';

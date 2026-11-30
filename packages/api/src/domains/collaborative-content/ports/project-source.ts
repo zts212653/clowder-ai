@@ -8,7 +8,7 @@
  * 共享数据结构复用 `@cat-cafe/shared`；回执类型仍来自 content-owner（T1 迁出前）。
  */
 
-import type { VideoProjectDocumentV1, VideoProjectScreening } from '@cat-cafe/shared';
+import type { VideoProjectDocumentV1, VideoProjectScreening, VideoProjectSelfReview } from '@cat-cafe/shared';
 import type { ContentSettlementReceiptV1 } from '../../video-studio/content-owner/types.js';
 
 export type ProjectSourceActor =
@@ -81,13 +81,20 @@ export interface ProjectSelfReviewInput {
   readonly expectedOwnerRevision: number;
   readonly operationId: string;
   readonly id: string;
-  readonly input: unknown;
+  readonly input: VideoProjectSelfReview['input'];
   readonly segmentIds: readonly string[];
-  readonly conclusion: unknown;
+  readonly conclusion: VideoProjectSelfReview['conclusion'];
+  /** Source evidence the implementation iterates; required so the Host contract cannot under-specify it. */
+  readonly refs: readonly string[];
 }
 
 export interface ProjectSelfReviewPort {
-  attest(input: ProjectSelfReviewInput): Promise<{
+  /**
+   * Declared as a function property (not a method) so production injection is checked
+   * with strict parameter contravariance: the Host contract must satisfy everything the
+   * video implementation reads (砚砚 review, `refs` under-specification).
+   */
+  readonly attest: (input: ProjectSelfReviewInput) => Promise<{
     readonly receipt: ContentSettlementReceiptV1;
     readonly selfReview: unknown;
   }>;
