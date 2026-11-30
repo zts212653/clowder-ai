@@ -309,6 +309,43 @@ export function registerMemoryToolset(server: McpServer, env?: ToolsetEnv): void
   registerTools(server, buildMemoryTools(e), e);
 }
 
+export type SessionToolFamily = 'collab' | 'memory' | 'signals' | 'limb' | 'audio' | 'finance';
+
+const SESSION_FAMILY_BUILDERS: Record<SessionToolFamily, (env?: ToolsetEnv) => readonly ToolDef[]> = {
+  collab: buildCollabTools,
+  memory: buildMemoryTools,
+  signals: buildSignalTools,
+  limb: buildLimbTools,
+  audio: buildAudioTools,
+  finance: buildFinanceTools,
+};
+
+/**
+ * Register one already-authorized family set into a single MCP server.
+ *
+ * When a phase-3 visibility projection is present, tools are emitted in that
+ * projection's exact order (core 11 locked order, then bundles), not the
+ * canonical registry's alphabetical order. This is the delivery boundary that
+ * keeps the tool prefix stable for prompt-cache reuse.
+ */
+export function registerSessionToolset(
+  server: McpServer,
+  families: readonly SessionToolFamily[],
+  env: ToolsetEnv = parseToolsetEnv(),
+): void {
+  const unique = [...new Set(families)];
+  const tools = unique.flatMap((family) => SESSION_FAMILY_BUILDERS[family](env));
+  if (!env.visibleToolNames) {
+    registerTools(server, tools, env);
+    return;
+  }
+  const rank = new Map(env.visibleToolNames.map((name, index) => [name, index]));
+  const ordered = tools
+    .filter((tool) => rank.has(tool.name))
+    .sort((left, right) => (rank.get(left.name) ?? 0) - (rank.get(right.name) ?? 0));
+  registerTools(server, ordered, env);
+}
+
 export function registerSignalToolset(server: McpServer, env?: ToolsetEnv): void {
   const e = env ?? parseToolsetEnv();
   registerTools(server, buildSignalTools(e), e);

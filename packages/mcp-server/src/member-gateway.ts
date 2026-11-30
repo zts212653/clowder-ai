@@ -23,15 +23,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
 import { SERVER_INSTRUCTIONS } from './server-instructions.js';
-import {
-  registerAudioToolset,
-  registerCollabToolset,
-  registerFinanceToolset,
-  registerLimbToolset,
-  registerMemoryToolset,
-  registerSignalToolset,
-  type ToolsetEnv,
-} from './server-toolsets.js';
+import { registerSessionToolset, type ToolsetEnv } from './server-toolsets.js';
 import { parseSharedInvocationContext, type SharedInvocationContext } from './shared-invocation-context.js';
 import { withInvocationCredentials } from './tools/invocation-auth.js';
 
@@ -139,12 +131,12 @@ function sendJson(res: ServerResponse, status: number, payload: Record<string, u
 }
 
 const FAMILY_REGISTRARS: Record<MemberToolFamily, (server: McpServer, env: ToolsetEnv) => void> = {
-  collab: registerCollabToolset,
-  memory: registerMemoryToolset,
-  signals: registerSignalToolset,
-  limb: registerLimbToolset,
-  audio: registerAudioToolset,
-  finance: registerFinanceToolset,
+  collab: (server, env) => registerSessionToolset(server, ['collab'], env),
+  memory: (server, env) => registerSessionToolset(server, ['memory'], env),
+  signals: (server, env) => registerSessionToolset(server, ['signals'], env),
+  limb: (server, env) => registerSessionToolset(server, ['limb'], env),
+  audio: (server, env) => registerSessionToolset(server, ['audio'], env),
+  finance: (server, env) => registerSessionToolset(server, ['finance'], env),
 };
 
 /**
@@ -335,8 +327,14 @@ export function createMemberGatewayHandler(
               : {}),
           },
           async () => {
-            for (const family of new Set(families)) {
-              if (!deps.createMcpServer) FAMILY_REGISTRARS[family]?.(server as McpServer, context.toolsetEnv);
+            if (!deps.createMcpServer) {
+              if (context.toolsetEnv.visibleToolNames) {
+                // One combined registration preserves the projection's global order.
+                registerSessionToolset(server as McpServer, [...new Set(families)], context.toolsetEnv);
+              } else {
+                for (const family of new Set(families))
+                  FAMILY_REGISTRARS[family]?.(server as McpServer, context.toolsetEnv);
+              }
             }
             await server.connect(transport);
             await transport.handleRequest(req, res, parsedBody);

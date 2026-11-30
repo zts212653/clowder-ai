@@ -216,8 +216,8 @@ describe('member-mcp route', () => {
       const headers = { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken };
       const list = await post(app, { headers, body: { jsonrpc: '2.0', id: 10, method: 'tools/list', params: {} } });
       assert.equal(list.statusCode, 200);
-      const names = (JSON.parse(list.body)?.result?.tools ?? []).map((tool) => tool.name).sort();
-      assert.deepEqual(names, [...CORE_11_TOOL_NAMES].sort(), 'the pilot must advertise exactly 11 tools');
+      const names = (JSON.parse(list.body)?.result?.tools ?? []).map((tool) => tool.name);
+      assert.deepEqual(names, [...CORE_11_TOOL_NAMES], 'the pilot must deliver the locked core in its fixed order');
 
       const beforeCall = fetchCalls.length;
       const oldName = await post(app, {
