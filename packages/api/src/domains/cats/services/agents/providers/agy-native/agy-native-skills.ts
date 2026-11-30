@@ -10,6 +10,7 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  type Stats,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -58,6 +59,40 @@ function readPublishedSnapshot(path: string, parents: readonly string[]): void {
   if (readdirSync(target).length !== Object.keys(links).length + 1) throw new Error('Unexpected native skill entry');
 }
 
+function removeUnusedSkillsPointer(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // An unused pointer never owns the published view.
+  }
+}
+
+function publishSkillsPointer(target: string, path: string, previous: Stats | undefined): void {
+  const parent = dirname(path);
+  const replacingLink = previous?.isSymbolicLink();
+  if (replacingLink && resolve(parent, readlinkSync(path)) === target) return;
+
+  const temporary = join(parent, `.cat-cafe-skills-pointer-${randomUUID()}`);
+  const windows = process.platform === 'win32';
+  symlinkSync(target, temporary, windows ? 'junction' : 'dir');
+  let backup: string | undefined;
+  try {
+    if (previous && !replacingLink) rmdirSync(path);
+    if (windows && replacingLink) {
+      // A junction must be moved aside before Windows will install its replacement.
+      const previousPath = `${temporary}-previous`;
+      renameSync(path, previousPath);
+      backup = previousPath;
+    }
+    renameSync(temporary, path);
+  } catch (error) {
+    removeUnusedSkillsPointer(temporary);
+    if (backup) renameSync(backup, path);
+    throw error;
+  }
+  if (backup) removeUnusedSkillsPointer(backup);
+}
+
 /** Project/global mounted skills remain the authority; this is only AGY's profile-local view. */
 export async function materializeAgyNativeSkills(input: {
   profileHome: string;
@@ -95,28 +130,21 @@ export async function materializeAgyNativeSkills(input: {
   const destination = join(parent, 'skills');
   const legacy = join(legacyParent, 'skills');
   const allowedParents = [parent, legacyParent];
-  let emptyBootstrap = false;
-  if (existsSync(destination)) {
-    const entry = lstatSync(destination);
-    if (entry.isSymbolicLink()) readPublishedSnapshot(destination, allowedParents);
-    else if (entry.isDirectory() && readdirSync(destination).length === 0) emptyBootstrap = true;
-    else throw new Error('Native skills conflict with an existing profile entry');
+  const previous = lstatSync(destination, { throwIfNoEntry: false });
+  if (previous) {
+    if (previous.isSymbolicLink()) readPublishedSnapshot(destination, allowedParents);
+    else if (!previous.isDirectory() || readdirSync(destination).length)
+      throw new Error('Native skills conflict with an existing profile entry');
   }
-  let emptyLegacy = false;
-  if (!input.canonicalOnly) {
-    try {
-      const entry = lstatSync(legacy);
-      if (entry.isSymbolicLink()) {
-        if (resolve(legacyParent, readlinkSync(legacy)) !== destination) readPublishedSnapshot(legacy, allowedParents);
-      } else if (entry.isDirectory() && readdirSync(legacy).length === 0) emptyLegacy = true;
-      else throw new Error('Native skills conflict with an existing legacy profile entry');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
+  const previousLegacy = input.canonicalOnly ? undefined : lstatSync(legacy, { throwIfNoEntry: false });
+  if (previousLegacy) {
+    if (previousLegacy.isSymbolicLink()) {
+      if (resolve(legacyParent, readlinkSync(legacy)) !== destination) readPublishedSnapshot(legacy, allowedParents);
+    } else if (!previousLegacy.isDirectory() || readdirSync(legacy).length)
+      throw new Error('Native skills conflict with an existing legacy profile entry');
   }
-  // Build an immutable view and publish one pointer. An API crash before this
-  // rename leaves the old complete view visible; its partial successor can be
-  // finished from the same canonical mounts without trusting an orphan receipt.
+  // Complete the immutable view before publishing it. An interrupted build can
+  // be finished from the same canonical mounts without trusting an orphan receipt.
   const body = JSON.stringify(Object.fromEntries(Object.entries(links).sort(([a], [b]) => a.localeCompare(b))));
   const snapshot = join(parent, `${SNAPSHOT_PREFIX}${hash(body)}`);
   directory(snapshot);
@@ -137,15 +165,8 @@ export async function materializeAgyNativeSkills(input: {
     if (!lstatSync(receiptPath).isFile() || readFileSync(receiptPath, 'utf8') !== body)
       throw new Error('Native skills receipt changed outside the host');
   } else writeFileSync(receiptPath, body, { mode: 0o600, flag: 'wx' });
-  const temporary = join(parent, `.cat-cafe-skills-pointer-${randomUUID()}`);
-  symlinkSync(snapshot, temporary, process.platform === 'win32' ? 'junction' : 'dir');
-  if (emptyBootstrap) rmdirSync(destination);
-  renameSync(temporary, destination);
-  if (input.canonicalOnly) return [...new Set(readableRoots)];
-  const alias = join(legacyParent, `.cat-cafe-skills-pointer-${randomUUID()}`);
-  symlinkSync(destination, alias, process.platform === 'win32' ? 'junction' : 'dir');
-  if (emptyLegacy) rmdirSync(legacy);
-  renameSync(alias, legacy);
+  publishSkillsPointer(snapshot, destination, previous);
+  if (!input.canonicalOnly) publishSkillsPointer(destination, legacy, previousLegacy);
   return [...new Set(readableRoots)];
 }
 

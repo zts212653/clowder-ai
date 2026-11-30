@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -39,12 +43,33 @@ function fixture(t) {
   };
 }
 
+test('reopening a configured profile reuses the published skills pointers', async (t) => {
+  const f = fixture(t);
+  f.skill(f.workspace, 'example', 'available across restarts');
+  await f.materialize();
+  const config = join(f.profileHome, '.gemini/config');
+  const legacy = join(f.profileHome, '.gemini/antigravity-cli');
+  const target = readlinkSync(join(config, 'skills'));
+  const alias = readlinkSync(join(legacy, 'skills'));
+  await f.materialize();
+  assert.equal(readlinkSync(join(config, 'skills')), target);
+  assert.equal(readlinkSync(join(legacy, 'skills')), alias);
+  assert.equal(
+    [...readdirSync(config), ...readdirSync(legacy)].some((name) => name.includes('skills-pointer')),
+    false,
+  );
+  assert.equal(readFileSync(join(f.mounted('example'), 'SKILL.md'), 'utf8'), 'available across restarts');
+});
+
 test('Native sees canonical project and opted-in user skills; project wins and later disable removes its view', async (t) => {
   const f = fixture(t);
   f.skill(f.userHome, 'shared', 'user');
   const project = f.skill(f.workspace, 'shared', 'project');
   f.skill(f.userHome, 'global-only', 'global');
   await f.materialize();
+  const config = join(f.profileHome, '.gemini/config');
+  const pointer = join(config, 'skills');
+  const previous = realpathSync(pointer);
   assert.equal(realpathSync(f.mounted('shared')), realpathSync(project));
   assert.equal(readFileSync(join(f.mounted('global-only'), 'SKILL.md'), 'utf8'), 'global');
   mkdirSync(join(f.workspace, '.cat-cafe'), { recursive: true });
@@ -57,10 +82,78 @@ test('Native sees canonical project and opted-in user skills; project wins and l
     }),
   );
   await f.materialize();
+  assert.notEqual(realpathSync(pointer), previous);
+  assert.equal(readFileSync(join(previous, 'shared', 'SKILL.md'), 'utf8'), 'project');
+  assert.equal(
+    readdirSync(config).some((name) => name.includes('skills-pointer')),
+    false,
+  );
   assert.equal(existsSync(f.mounted('shared')), false);
   assert.equal(existsSync(f.mounted('global-only')), false);
   assert.equal(readFileSync(join(project, 'SKILL.md'), 'utf8'), 'project', 'source is never changed');
 });
+
+test(
+  'Windows restores the previous skill view and removes the unpublished pointer on a failed swap',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const f = fixture(t);
+    f.skill(f.workspace, 'original', 'still readable');
+    await f.materialize();
+    const config = join(f.profileHome, '.gemini/config');
+    const pointer = join(config, 'skills');
+    const previous = readlinkSync(pointer);
+    f.skill(f.workspace, 'added', 'visible on retry');
+    const originalRename = renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (to === pointer && !from.endsWith('-previous')) throw new Error('fixture publish failure');
+      return originalRename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(f.materialize(), /fixture publish failure/);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.equal(readlinkSync(pointer), previous);
+    assert.equal(readFileSync(join(f.mounted('original'), 'SKILL.md'), 'utf8'), 'still readable');
+    assert.equal(
+      readdirSync(config).some((name) => name.includes('skills-pointer')),
+      false,
+    );
+    await f.materialize();
+    assert.equal(readFileSync(join(f.mounted('added'), 'SKILL.md'), 'utf8'), 'visible on retry');
+  },
+);
+
+test(
+  'Windows keeps the new skill view available when an obsolete pointer cannot be removed',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const f = fixture(t);
+    f.skill(f.workspace, 'original', 'original');
+    await f.materialize();
+    f.skill(f.workspace, 'added', 'published');
+    const originalRemove = rmSync;
+    t.mock.method(fs, 'rmSync', (path, options) => {
+      if (path.endsWith('-previous')) throw new Error('fixture cleanup failure');
+      return originalRemove(path, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      await f.materialize();
+      assert.equal(readFileSync(join(f.mounted('added'), 'SKILL.md'), 'utf8'), 'published');
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  },
+);
 
 test('Native refuses modified profile skill links and preserves unrelated user files', async (t) => {
   const f = fixture(t);
