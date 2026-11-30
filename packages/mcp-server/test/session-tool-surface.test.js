@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { CANONICAL_TOOL_REGISTRY } from '../dist/canonical-server-tools.js';
 import { parseToolsetEnv } from '../dist/server-toolsets.js';
 import { CORE_11_TOOL_NAMES, resolveSessionToolSurface } from '../dist/session-tool-surface.js';
 
@@ -36,6 +37,20 @@ test('surface cache key is stable and changes only with visibility inputs', () =
       ...base,
       bundles: [{ id: 'bundle:a', toolNames: ['cat_cafe_cross_post_message'] }],
     }).surfaceCacheKey,
+  );
+});
+
+test('core 11 splits across exactly the collab and memory servers', () => {
+  const families = new Map(CANONICAL_TOOL_REGISTRY.map((tool) => [tool.name, tool.serverFamily]));
+  assert.equal(CORE_11_TOOL_NAMES.length, 11);
+  assert.deepEqual(
+    CORE_11_TOOL_NAMES.filter((name) => families.get(name) === 'memory'),
+    ['cat_cafe_search_evidence', 'cat_cafe_read_memory'],
+    'DSH toolOrder must prefix exactly these two with mcp__cat-cafe-memory__',
+  );
+  assert.deepEqual(
+    CORE_11_TOOL_NAMES.filter((name) => families.get(name) === 'collab'),
+    CORE_11_TOOL_NAMES.filter((name) => name !== 'cat_cafe_search_evidence' && name !== 'cat_cafe_read_memory'),
   );
 });
 
