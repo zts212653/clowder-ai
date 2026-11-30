@@ -185,8 +185,12 @@ describe('F041 Cloud P1-1: bootstrap feeds invocation-owned MCP', () => {
     const signals = geminiServers.find((s) => s.name === 'cat-cafe-signals');
     assert.ok(collab);
     assert.ok(memory);
-    assert.ok(signals);
-    for (const server of [collab, memory, signals]) {
+    assert.equal(
+      signals,
+      undefined,
+      'F286 phase 2: optional module splits stay disabled until the module is enabled',
+    );
+    for (const server of [collab, memory]) {
       const { upstream, launchEnv } = directMcpContract(server);
       const { ALLOWED_WORKSPACE_DIRS } = upstream.env;
       assert.equal(ALLOWED_WORKSPACE_DIRS, process.env.ALLOWED_WORKSPACE_DIRS?.trim() || dir);

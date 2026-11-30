@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import {
   inheritFullyBlockedMcpCapabilitiesForNewCat,
+  OPTIONAL_MODULE_SPLIT_IDS,
   readCapabilitiesConfig,
   resolveServersForCat,
   writeCapabilitiesConfig,
@@ -50,7 +51,15 @@ test('fresh host registry contains collaboration tools before a plugin adds its 
   assert.ok(afterPlugin);
   const servers = resolveServersForCat(afterPlugin, 'codex');
   assert.equal(servers.length, 6);
-  assert.ok(servers.every((server) => server.enabled));
+  for (const server of servers) {
+    // F286 phase 2: core splits start enabled; optional modules stay off
+    // until the owning module is explicitly enabled.
+    assert.equal(
+      server.enabled,
+      !OPTIONAL_MODULE_SPLIT_IDS.includes(server.name),
+      `${server.name} enabled state must follow the core/optional split`,
+    );
+  }
   assert.ok(servers.some((server) => server.name === 'cat-cafe-collab'));
   assert.equal(existsSync(join(project, '.gemini', 'settings.json')), false);
   assert.equal(existsSync(join(project, '.codex', 'config.toml')), false);
