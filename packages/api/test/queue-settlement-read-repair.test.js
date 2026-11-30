@@ -287,6 +287,40 @@ it('requeues a preparation that does not resume and fences its late child from a
   );
 });
 
+it('stops a preparing entry from the Stop route without starting a provider', async (t) => {
+  const h = await settlingQueue(t, { pauseBeforeChild: true, queuePreparationTimeoutMs: 60_000 });
+  const entry = h.queue.list(h.threadId, h.userId)[0];
+
+  const stop = await h.app.inject({
+    method: 'POST',
+    url: '/api/threads/' + h.threadId + '/cancel/' + h.catId,
+    headers: { 'x-cat-cafe-user': h.userId },
+  });
+  assert.equal(stop.statusCode, 200, stop.body);
+  assert.equal(stop.json().cancelled, true);
+  assert.equal(stop.json().phase, 'preparing');
+
+  await until(() => !h.processor.hasProcessingSlotReservation(h.threadId, h.catId));
+  assert.equal((await h.invocationRecordStore.get(h.parentId)).status, 'canceled');
+  assert.equal(h.invocationTracker.has(h.threadId, h.catId), false);
+  assert.ok(
+    h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id) == null,
+    'the stopped Queue row must retire instead of staying claimed',
+  );
+  const source = await h.messageStore.getById(entry.payload.messageId);
+  assert.equal(source.deliveryStatus, 'canceled', 'the undelivered source stays recallable');
+  assert.deepEqual(source.lifecycle.dispatchRefs, []);
+  assert.equal(
+    h.messageStore.getRecent(10, h.userId).some((row) => row.lifecycle?.kind === 'response'),
+    false,
+  );
+
+  // The preparation that resumes after the Stop must never start a provider.
+  h.resumeProducer();
+  assert.match((await h.lateAdmissionRejected).message, /queue_preparation_stopped/);
+  assert.equal(h.invocationTracker.has(h.threadId, h.catId), false);
+});
+
 it('does not publish or retire the source when a reclaimed producer reaches admission late', async (t) => {
   const h = await settlingQueue(t, { pauseBeforeChild: true });
   const entry = h.queue.list(h.threadId, h.userId)[0];

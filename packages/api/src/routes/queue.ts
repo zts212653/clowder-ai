@@ -2397,6 +2397,21 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       const guard = await guardThreadOwnership(request, reply, threadStore, threadId);
       if (!guard) return;
 
+      // A claimed entry that has not produced its first child is "preparing": it may own a
+      // tracker slot but no provider turn yet. Stopping it through the ordinary cancel path
+      // alone leaves its preparation running, so a preparation arriving after the Stop would
+      // start a provider the user already stopped. Abort that exact preparation first.
+      const preparationStop = queueProcessor.requestPreparationStop?.(threadId, catId, guard.userId);
+      if (preparationStop) {
+        if (invocationTracker.has(threadId, catId)) {
+          invocationTracker.cancel(threadId, catId, guard.userId, 'user_cancel');
+        }
+        for (const m of buildCancelMessages({ cancelled: true, catIds: [catId] })) {
+          socketManager.broadcastAgentMessage(m, threadId);
+        }
+        return { ok: true, cancelled: true, phase: 'preparing', entryId: preparationStop.entryId };
+      }
+
       if (!invocationTracker.has(threadId, catId)) {
         const retirePending = snapshotPendingPrivateStop(threadId, guard.userId, [catId]);
         // F-invocation-stale-recovery: 404 short-circuit blocked orphan cleanup (Thread 1 bug).

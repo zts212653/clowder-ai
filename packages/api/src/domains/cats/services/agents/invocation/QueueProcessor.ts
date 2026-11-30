@@ -702,6 +702,14 @@ interface QueueAdmissionAttempt {
   readonly waitingTaskHandoff?: WaitingTaskHandoff;
 }
 
+/** One preparation per (thread, cat, owner); Stop names that exact slot. */
+function preparationStopKey(threadId: string, catId: string, userId: string): string {
+  return `${threadId}\u001f${catId}\u001f${userId}`;
+}
+
+/** Abort reason of a Stop that arrived while the entry was still preparing (no provider yet). */
+const PREPARATION_STOPPED = 'queue_preparation_stopped';
+
 async function* readQueueRouteDuringPreparation<T>(
   route: AsyncIterable<T>,
   signal: AbortSignal,
@@ -760,6 +768,13 @@ export class QueueProcessor {
   private entryCompleteHooks = new Map<string, RegisteredEntryCompleteHook[]>();
   /** Admission barrier only while a user Stop is writing its private-recipient retirement. */
   private readonly pendingPrivateInputStops = new Map<string, Set<symbol>>();
+  /**
+   * A claimed entry that has not produced its first child is still preparing: it has
+   * an invocation record and may already own a tracker slot, but no provider turn. The
+   * ordinary cancel path only stops the slot, so this map lets Stop abort the exact
+   * preparation as well and fence its late child.
+   */
+  private readonly activePreparations = new Map<string, { entryId: string; abort: (reason: string) => void }>();
   /** F118: age threshold for explicit owner-reaper candidacy (default 75min). */
   private processingSlotTtlMs: number;
   private readonly queuePreparationTimeoutMs: number;
@@ -2711,6 +2726,20 @@ export class QueueProcessor {
 
   hasActiveOrQueuedAgentForCat(threadId: string, catId: string): boolean {
     return this.deps.queue.hasActiveOrQueuedAgentForCat(threadId, catId);
+  }
+
+  /**
+   * Stop an entry that is still preparing. It owns a claimed Queue row and a running
+   * invocation record but no provider turn; the ordinary cancel path stops only its
+   * tracker slot, leaving the preparation free to start one later. The abort is
+   * observed by the preparation race and by the first-child admission fence, so a
+   * preparation arriving late can never start a provider.
+   */
+  requestPreparationStop(threadId: string, catId: string, userId: string): { entryId: string } | undefined {
+    const active = this.activePreparations.get(preparationStopKey(threadId, catId, userId));
+    if (!active) return undefined;
+    active.abort(PREPARATION_STOPPED);
+    return { entryId: active.entryId };
   }
 
   hasPendingForCat(threadId: string, userId: string, catId: string): boolean {
@@ -6338,6 +6367,13 @@ export class QueueProcessor {
       routePreparationStartedAt = performance.now();
       const queuePreparation = new AbortController();
       let awaitingFirstChild = true;
+      const abortPreparation = (reason: string) => {
+        const error = new Error(reason);
+        queuePreparation.abort(error);
+        // A Stop keeps its own user-cancel identity downstream; only the preparation
+        // race needs the distinguishable reason.
+        controller?.abort(reason === PREPARATION_STOPPED ? 'user_cancel' : error);
+      };
       if (isPublicQueueEntry(entry)) {
         queuePreparationDeadline = setTimeout(() => {
           const error = new Error('queue_preparation_timeout');
@@ -6345,6 +6381,12 @@ export class QueueProcessor {
           controller?.abort(error);
         }, this.queuePreparationTimeoutMs);
         queuePreparationDeadline.unref();
+        for (const target of targetCats) {
+          this.activePreparations.set(preparationStopKey(threadId, target, userId), {
+            entryId: entry.id,
+            abort: abortPreparation,
+          });
+        }
       }
       const route = router.routeExecution(
         userId,
@@ -6535,6 +6577,9 @@ export class QueueProcessor {
             }
             awaitingFirstChild = false;
             clearTimeout(queuePreparationDeadline);
+            for (const target of targetCats) {
+              this.activePreparations.delete(preparationStopKey(threadId, target, userId));
+            }
             const responseAdmissionStartedAt = performance.now();
             let interruptLifecycleResponse: ((reason: string) => Promise<void>) | undefined;
             let lifecycleResponseInterrupted = false;
@@ -7456,6 +7501,27 @@ export class QueueProcessor {
         log.warn({ err, threadId, entryId: entry.id }, '[QueueProcessor] unstarted admission remains pending');
         return executionResult('canceled');
       }
+      if (err instanceof Error && err.message === PREPARATION_STOPPED) {
+        // The user stopped this entry while it was preparing. No provider was asked
+        // to start, so this attempt ends as the user's cancellation: the exact Queue
+        // row retires as cancelled and its source stays recallable, never as an
+        // unconfirmed provider exit.
+        log.info({ threadId, entryId: entry.id, invocationId }, '[QueueProcessor] preparation stopped by user');
+        if (invocationId) {
+          try {
+            await invocationRecordStore.update(invocationId, { status: 'canceled', expectedStatus: 'running' });
+          } catch (recordErr) {
+            log.warn(
+              { err: recordErr, threadId, entryId: entry.id, invocationId },
+              '[QueueProcessor] preparation stop left its record for the terminal backstop',
+            );
+          }
+        }
+        // The source was never delivered, so the same withdrawal fact a Queue remove
+        // writes keeps it recallable instead of leaving an invisible queued row.
+        await this.cancelMessageIds(queueEntryMessageIds(entry), log, PREPARATION_STOPPED);
+        return executionResult('canceled_by_user');
+      }
       executionError = err;
       finalStatus = 'failed';
       if (invocationId) this.routeChainTracker.fail(invocationId);
@@ -7565,6 +7631,9 @@ export class QueueProcessor {
       await pendingPrivateStop.settle();
       await liveCall?.stop();
       clearTimeout(queuePreparationDeadline);
+      for (const target of targetCats) {
+        this.activePreparations.delete(preparationStopKey(threadId, target, userId));
+      }
       if (heartbeatInterval !== undefined) clearInterval(heartbeatInterval);
       if (!prestartAdmissionDeferred && unconfirmedProviderCats.size === 0) {
         if (!replayClaimLost && invocationId && typeof invocationRecordStore.get === 'function') {
