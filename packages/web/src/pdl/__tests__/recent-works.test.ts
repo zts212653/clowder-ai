@@ -92,3 +92,14 @@ it('shows the works a bounded read found even when it could not reach the end of
   await waitFor(() => expect(hook.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('found.png'));
   expect(hook.result.current.project().recentWorks.rw.load).toBe('');
 });
+
+it('keeps the homepage to one read even if an older server advertises a next cursor', async () => {
+  const data = fixtureData();
+  data.threadId = 'default';
+  vi.mocked(apiFetch).mockResolvedValue(
+    Response.json({ artifacts: [], workLineage: 'resolved', complete: false, nextCursor: 'older' }),
+  );
+  const hook = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(data, true), { data }));
+  await waitFor(() => expect(hook.result.current.project().recentWorks.rw.load).toBe('error'));
+  expect(apiFetch).toHaveBeenCalledTimes(1);
+});

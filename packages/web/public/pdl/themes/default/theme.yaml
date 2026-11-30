@@ -27720,8 +27720,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
+              on:
+                enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -27826,6 +27831,7 @@ pdl:
               next:
                 key: works-panel
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -27850,6 +27856,7 @@ pdl:
                 next:
                   key: works-panel
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -27895,6 +27902,7 @@ pdl:
                   "true":
                     key: works-panel
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -27923,6 +27931,7 @@ pdl:
                     "true":
                       key: works-panel
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
@@ -27938,6 +27947,41 @@ pdl:
           variant: meta
           text: t:works.paging.loading
           when: $.loadingMore
+        - type: notice
+          tone: info
+          text:
+            t: works.find.progress
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
+        - type: notice
+          tone: info
+          text:
+            t: works.find.partial
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findPartial
+          action:
+            type: button
+            label: t:works.find.continue
+            act: worksFindContinue
+        - type: notice
+          tone: info
+          text:
+            t: works.find.miss
+            args:
+              - $.find.term
+          when:
+            of: $.findStatus
+            map:
+              miss: true
+              _: false
         - type: notice
           tone: warn
           text: t:works.paging.stale
@@ -27986,8 +28030,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
+              on:
+                enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -28092,6 +28141,7 @@ pdl:
               next:
                 key: works-page
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -28116,6 +28166,7 @@ pdl:
                 next:
                   key: works-page
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -28161,6 +28212,7 @@ pdl:
                   "true":
                     key: works-page
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -28189,6 +28241,7 @@ pdl:
                     "true":
                       key: works-page
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
@@ -28204,6 +28257,41 @@ pdl:
           variant: meta
           text: t:works.paging.loading
           when: $.loadingMore
+        - type: notice
+          tone: info
+          text:
+            t: works.find.progress
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
+        - type: notice
+          tone: info
+          text:
+            t: works.find.partial
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findPartial
+          action:
+            type: button
+            label: t:works.find.continue
+            act: worksFindContinue
+        - type: notice
+          tone: info
+          text:
+            t: works.find.miss
+            args:
+              - $.find.term
+          when:
+            of: $.findStatus
+            map:
+              miss: true
+              _: false
         - type: notice
           tone: warn
           text: t:works.paging.stale
