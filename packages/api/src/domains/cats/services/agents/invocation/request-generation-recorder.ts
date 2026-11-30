@@ -63,6 +63,12 @@ export interface RequestGenerationRecorder {
       readonly usage?: ToolSurfaceUsageV1;
     },
   ): Promise<void>;
+  /**
+   * Update provider-reported usage without claiming the request was observed.
+   * Usage often rides on a later message that is not by itself provider
+   * evidence (e.g. a synthetic end event); it still belongs on `invoked`.
+   */
+  recordUsage(commit: ProviderRequestGenerationCommitV1, usage: ToolSurfaceUsageV1): void;
   recordTerminal(
     commit: ProviderRequestGenerationCommitV1,
     outcome: RequestGenerationTerminalEvent['outcome'],
@@ -258,7 +264,19 @@ export function createRequestGenerationRecorder(input: {
         telemetry: stage.telemetry,
         recordedAt: (input.now ?? Date.now)(),
       });
-      await input.transcriptWriter.appendDurableEvent(session, event, input.invocationId);
+      // The transcript envelope appends session.cliSessionId when present. Raw
+      // provider session ids are outside the telemetry contract, so telemetry
+      // events are written under the Host session identity only.
+      await input.transcriptWriter.appendDurableEvent(
+        {
+          sessionId: session.sessionId,
+          threadId: session.threadId,
+          catId: session.catId,
+          seq: session.seq,
+        },
+        event,
+        input.invocationId,
+      );
     } catch (error) {
       log.warn(
         {
@@ -459,6 +477,11 @@ export function createRequestGenerationRecorder(input: {
         });
       }
       state.observed = true;
+    },
+    recordUsage(commit, usage) {
+      const state = resolveState(commit);
+      if (state.terminal) return;
+      state.usage = usage;
     },
     async recordTerminal(commit, outcome, reason) {
       const state = resolveState(commit);

@@ -11,6 +11,7 @@ function measuredTelemetry(overrides = {}) {
     surfaceStage: 'declared',
     client: baseClient,
     routeKind: 'ordinary',
+    coverage: 'measured',
     toolCount: 2,
     totalSchemaBytes: 120,
     surfaceDigest: digest,
@@ -18,6 +19,7 @@ function measuredTelemetry(overrides = {}) {
       {
         source: 'cat-cafe',
         serverName: 'cat-cafe',
+        measured: true,
         toolNames: ['read_file', 'list_files'],
         schemaBytes: 120,
       },
@@ -64,13 +66,17 @@ test('schema accepts the honest provider_sent unknown shape with zeroed measurem
     client: baseClient,
     routeKind: 'ordinary',
     observed: false,
+    coverage: 'unknown',
     toolCount: 0,
     totalSchemaBytes: 0,
     surfaceDigest: digest,
     bySource: [],
   });
   assert.equal(parsed.surfaceStage, 'provider_sent');
-  if (parsed.surfaceStage === 'provider_sent') assert.equal(parsed.observed, false);
+  if (parsed.surfaceStage === 'provider_sent') {
+    assert.equal(parsed.observed, false);
+    assert.equal(parsed.coverage, 'unknown');
+  }
 });
 
 test('schema rejects forged provider_sent measurements when the surface was not observed', () => {
@@ -79,12 +85,36 @@ test('schema rejects forged provider_sent measurements when the surface was not 
     client: baseClient,
     routeKind: 'ordinary',
     observed: false,
+    coverage: 'unknown',
     toolCount: 2,
     totalSchemaBytes: 120,
     surfaceDigest: digest,
-    bySource: [{ source: 'cat-cafe', serverName: 'cat-cafe', toolNames: ['read_file'], schemaBytes: 120 }],
+    bySource: [
+      { source: 'cat-cafe', serverName: 'cat-cafe', measured: true, toolNames: ['read_file'], schemaBytes: 120 },
+    ],
   };
   assert.equal(toolSurfaceTelemetryV1Schema.safeParse(forged).success, false);
+});
+
+test('schema accepts declared_servers_only coverage with unmeasured server entries', () => {
+  const parsed = toolSurfaceTelemetryV1Schema.parse(
+    measuredTelemetry({
+      coverage: 'declared_servers_only',
+      toolCount: 0,
+      totalSchemaBytes: 0,
+      bySource: [
+        {
+          source: 'cat-cafe',
+          serverName: 'cat-cafe-collab',
+          measured: false,
+          toolNames: [],
+          schemaBytes: 0,
+        },
+      ],
+    }),
+  );
+  assert.equal(parsed.coverage, 'declared_servers_only');
+  assert.equal(parsed.bySource[0]?.measured, false);
 });
 
 test('schema rejects a measured provider_sent record without the observed marker', () => {

@@ -14,9 +14,11 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { appendAuditEntry, readAuditLog } from '../config/capabilities/capability-audit.js';
 import { buildInstallPreview } from '../config/capabilities/capability-install.js';
 import {
+  applyDiscoveryProvenance,
   type DiscoveryPaths,
   discoverExternalMcpServersTagged,
   healCatCafeMcpTopology,
+  mergeDiscoveryAliases,
   readCapabilitiesConfig,
   reconcileMcpRuntimeConfig,
   toCapabilityEntry,
@@ -632,15 +634,20 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
         discoverExternalMcpServersTagged(userPaths),
       ]);
 
-      const existingIds = new Set(config.capabilities.filter((c) => c.type === 'mcp').map((c) => c.id));
+      const byId = new Map(config.capabilities.filter((c) => c.type === 'mcp').map((c) => [c.id, c] as const));
       const added: string[] = [];
-      for (const { server, discoveredFrom } of [...projectTagged, ...userTagged]) {
+      for (const tagged of [...projectTagged, ...userTagged]) {
+        const { server } = tagged;
         if (CAT_CAFE_BUILTIN_NAMES.has(server.name)) continue;
-        if (existingIds.has(server.name)) continue;
-        existingIds.add(server.name);
+        const existing = byId.get(server.name);
+        if (existing) {
+          mergeDiscoveryAliases(existing, tagged);
+          continue;
+        }
         const entry = toCapabilityEntry(server);
-        entry.discoveredFrom = discoveredFrom;
+        applyDiscoveryProvenance(entry, tagged);
         config.capabilities.push(entry);
+        byId.set(server.name, entry);
         added.push(server.name);
       }
 

@@ -1,8 +1,11 @@
 import {
   canonicalJson,
   computeToolSurfaceStats,
+  serverOnlyToolSurfaceEntry,
   type ToolSurfaceBySourceEntry,
+  type ToolSurfaceCoverage,
   type ToolSurfaceMeasuredTelemetryV1,
+  type ToolSurfaceSource,
   type ToolSurfaceTelemetryV1,
   type ToolSurfaceUsageV1,
 } from '@cat-cafe/shared';
@@ -13,10 +16,11 @@ import type { RequestGenerationRecordBoundary } from './request-generation-recor
 /**
  * Route-kind inference for tool-surface telemetry.
  *
- * Every boundary carrying a retry reason is an adapter-owned follow-up launch:
- * the previous provider attempt ended and the host relaunched with a bounded
- * reason (context overflow, malformed toolcall, session replacement, ...).
- * Those are recovery routes. `compact` is reserved for upstream DSH/compaction
+ * `provider_continuation` is a normal multi-step tool step inside the same
+ * provider turn, not a relaunch — it stays ordinary. Every other boundary
+ * reason is an adapter-owned follow-up after the previous attempt ended
+ * (context overflow, malformed toolcall, session replacement, busy, ...), so it
+ * is a recovery route. `compact` is reserved for upstream DSH/compaction
  * summarization requests, which never reach this recorder; `subagent` likewise
  * cannot be distinguished here. Neither is inferred — guessing would corrupt
  * the very attribution this baseline exists to produce.
@@ -24,7 +28,22 @@ import type { RequestGenerationRecordBoundary } from './request-generation-recor
 export function inferToolSurfaceRouteKind(
   boundary: RequestGenerationRecordBoundary,
 ): ToolSurfaceTelemetryV1['routeKind'] {
-  return boundary.reason === undefined ? 'ordinary' : 'recovery';
+  if (boundary.reason === undefined || boundary.reason === 'provider_continuation') return 'ordinary';
+  return 'recovery';
+}
+
+const PROVIDER_EVIDENCE_MESSAGE_TYPES: ReadonlySet<string> = new Set(['session_init', 'text', 'thinking', 'tool_use']);
+
+/**
+ * True only for provider-produced evidence that the request actually reached
+ * the model. Locally synthesized warnings/errors/status messages are not
+ * evidence of invocation and must never mint an `invoked` telemetry stage.
+ */
+export function isProviderEvidenceMessage(message: { readonly type: string; readonly metadata?: unknown }): boolean {
+  if (!PROVIDER_EVIDENCE_MESSAGE_TYPES.has(message.type)) return false;
+  const metadata = message.metadata;
+  if (metadata && typeof metadata === 'object' && (metadata as Record<string, unknown>).error) return false;
+  return true;
 }
 
 function telemetryClient(prepared: PreparedProviderRequestV1): ToolSurfaceTelemetryV1['client'] {
@@ -52,9 +71,39 @@ function catCafeBySourceEntry(tools: PreparedProviderRequestV1['tools']): ToolSu
   return {
     source: 'cat-cafe',
     ...(catCafeServerNames.length === 1 && catCafeServerNames[0] ? { serverName: catCafeServerNames[0] } : {}),
+    measured: true,
     toolNames: stats.toolNames,
     schemaBytes: stats.totalSchemaBytes,
   };
+}
+
+/**
+ * Classify a declared server name deterministically. Server names are minted by
+ * fixed conventions: managed splits start with `cat-cafe`, plugin MCP servers
+ * are encoded as `plugin__<pluginId>__<contribution>` (capability ids use `:`),
+ * everything else came from a user/external config.
+ */
+function declaredServerSource(name: string): ToolSurfaceSource {
+  if (name.startsWith('cat-cafe')) return 'cat-cafe';
+  if (name.startsWith('plugin__') || name.startsWith('plugin:')) return 'plugin';
+  return 'external';
+}
+
+/**
+ * Declared-stage entries. Measured cat-cafe schemas carry counts; every other
+ * declared server is recorded as an explicitly unmeasured server entry, which
+ * is what ordinary ACP/DSH launch boundaries can honestly provide.
+ */
+function declaredBySourceEntries(tools: PreparedProviderRequestV1['tools']): ToolSurfaceBySourceEntry[] {
+  const measuredCatCafe = catCafeBySourceEntry(tools);
+  const entries: ToolSurfaceBySourceEntry[] = measuredCatCafe ? [measuredCatCafe] : [];
+  const declaredNames = [...new Set(tools.declaredServerNames ?? [])].sort();
+  for (const name of declaredNames) {
+    // Measured cat-cafe schemas already cover every cat-cafe server name.
+    if (measuredCatCafe && name.startsWith('cat-cafe')) continue;
+    entries.push(serverOnlyToolSurfaceEntry({ source: declaredServerSource(name), serverName: name }));
+  }
+  return entries;
 }
 
 /**
@@ -83,6 +132,7 @@ function providerObservedBySourceEntries(tools: PreparedProviderRequestV1['tools
     entries.push({
       source: 'external',
       ...(otherServerNames.length === 1 && otherServerNames[0] ? { serverName: otherServerNames[0] } : {}),
+      measured: true,
       toolNames: stats.toolNames,
       schemaBytes: stats.totalSchemaBytes,
     });
@@ -90,32 +140,44 @@ function providerObservedBySourceEntries(tools: PreparedProviderRequestV1['tools
   return entries;
 }
 
-function mergeMeasured(bySource: ToolSurfaceBySourceEntry[]): {
+function coverageOf(bySource: readonly ToolSurfaceBySourceEntry[]): ToolSurfaceCoverage {
+  if (bySource.length === 0) return 'unknown';
+  const measured = bySource.filter((entry) => entry.measured).length;
+  if (measured === bySource.length) return 'measured';
+  return measured === 0 ? 'declared_servers_only' : 'partial';
+}
+
+function summarize(bySource: ToolSurfaceBySourceEntry[]): {
+  coverage: ToolSurfaceCoverage;
   toolCount: number;
   totalSchemaBytes: number;
   surfaceDigest: `sha256:${string}`;
 } {
+  const measured = bySource.filter((entry) => entry.measured);
   return {
-    toolCount: bySource.reduce((sum, entry) => sum + entry.toolNames.length, 0),
-    totalSchemaBytes: bySource.reduce((sum, entry) => sum + entry.schemaBytes, 0),
+    coverage: coverageOf(bySource),
+    toolCount: measured.reduce((sum, entry) => sum + entry.toolNames.length, 0),
+    totalSchemaBytes: measured.reduce((sum, entry) => sum + entry.schemaBytes, 0),
     surfaceDigest: createToolSurfaceDigest(bySource),
   };
 }
 
-/** Declared-stage telemetry: everything placed on the launch boundary, measured and dropped. */
+/**
+ * Declared-stage telemetry: whatever the launch boundary can prove. Measured
+ * schemas carry counts; a carrier that only declares server names (ordinary
+ * ACP/DSH) reports `declared_servers_only`, never a fake empty surface.
+ */
 export function buildDeclaredToolSurfaceTelemetry(
   prepared: PreparedProviderRequestV1,
   boundary: RequestGenerationRecordBoundary,
 ): ToolSurfaceMeasuredTelemetryV1 {
-  const bySource = [catCafeBySourceEntry(prepared.tools)].filter(
-    (entry): entry is ToolSurfaceBySourceEntry => entry !== undefined,
-  );
+  const bySource = declaredBySourceEntries(prepared.tools);
   return {
     surfaceStage: 'declared',
     client: telemetryClient(prepared),
     routeKind: inferToolSurfaceRouteKind(boundary),
     bySource,
-    ...mergeMeasured(bySource),
+    ...summarize(bySource),
   };
 }
 
@@ -137,6 +199,7 @@ export function buildProviderSentToolSurfaceTelemetry(
       observed: false,
       client,
       routeKind,
+      coverage: 'unknown',
       toolCount: 0,
       totalSchemaBytes: 0,
       surfaceDigest: emptyToolSurfaceDigest(),
@@ -146,16 +209,14 @@ export function buildProviderSentToolSurfaceTelemetry(
   const bySource =
     prepared.tools.providerObservedSchemas && prepared.tools.providerObservedSchemas.length > 0
       ? providerObservedBySourceEntries(prepared.tools)
-      : [catCafeBySourceEntry(prepared.tools)].filter(
-          (entry): entry is ToolSurfaceBySourceEntry => entry !== undefined,
-        );
+      : declaredBySourceEntries(prepared.tools);
   return {
     surfaceStage: 'provider_sent',
     observed: true,
     client,
     routeKind,
     bySource,
-    ...mergeMeasured(bySource),
+    ...summarize(bySource),
   };
 }
 

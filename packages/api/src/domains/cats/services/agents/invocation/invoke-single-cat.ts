@@ -224,7 +224,7 @@ import { createRequestGenerationRecorder } from './request-generation-recorder.j
 import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-member-launch.js';
 import { resolveManagedSessionPolicySnapshot } from './session-policy-snapshot.js';
 import { prepareSharedMcpLaunch } from './shared-mcp-launch.js';
-import { toToolSurfaceUsage } from './tool-surface-telemetry.js';
+import { isProviderEvidenceMessage, toToolSurfaceUsage } from './tool-surface-telemetry.js';
 
 const log = createModuleLogger('invoke');
 const tracer = trace.getTracer('cat-cafe-api', '0.1.0');
@@ -2449,6 +2449,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     if (!requestGenerationRecorder || !currentRequestGenerationCommit || currentRequestGenerationSettled) return;
     const metadata = message.metadata as Record<string, unknown> | undefined;
     const telemetryUsage = toToolSurfaceUsage(metadata?.usage);
+    // Locally synthesized warnings/errors/end events are not evidence that the
+    // request reached the provider; they must not mint an `invoked` stage.
+    if (!isProviderEvidenceMessage(message)) {
+      if (telemetryUsage) requestGenerationRecorder.recordUsage(currentRequestGenerationCommit, telemetryUsage);
+      return;
+    }
     try {
       await requestGenerationRecorder.recordObserved(currentRequestGenerationCommit, {
         evidenceRef: `provider_event:${invocationId}:${currentRequestGenerationCommit.generationOrdinal}:${message.type}:${message.timestamp}`,

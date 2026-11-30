@@ -856,6 +856,32 @@ export interface TaggedMcpServer {
   server: McpServerDescriptor;
   /** Source config label, e.g. "claude", "codex", "gemini", "kimi", "antigravity" */
   discoveredFrom: string;
+  /** Other labels that also declared this same name; each one is an explicit authorization. */
+  alsoDiscoveredFrom?: string[];
+}
+
+/** Copy discovery provenance onto a new capability entry. */
+export function applyDiscoveryProvenance(entry: CapabilityEntry, tagged: TaggedMcpServer): void {
+  entry.discoveredFrom = tagged.discoveredFrom;
+  if (tagged.alsoDiscoveredFrom?.length) entry.discoveredFromAliases = [...tagged.alsoDiscoveredFrom].sort();
+}
+
+/**
+ * Merge a later same-name discovery into an existing entry: the extra source
+ * config is additional explicit authorization, not a duplicate server.
+ * Returns true when the entry changed.
+ */
+export function mergeDiscoveryAliases(existing: CapabilityEntry, tagged: TaggedMcpServer): boolean {
+  if (!existing.discoveredFrom || existing.discoveredFrom === tagged.discoveredFrom) return false;
+  const aliases = new Set(existing.discoveredFromAliases ?? []);
+  const before = aliases.size;
+  aliases.add(tagged.discoveredFrom);
+  for (const alias of tagged.alsoDiscoveredFrom ?? []) {
+    if (alias !== existing.discoveredFrom) aliases.add(alias);
+  }
+  if (aliases.size === before) return false;
+  existing.discoveredFromAliases = [...aliases].sort();
+  return true;
 }
 
 /**
@@ -879,10 +905,14 @@ export async function discoverExternalMcpServersTagged(paths: DiscoveryPaths): P
     { servers: antigravity, tag: 'antigravity' },
   ];
   const all: TaggedMcpServer[] = [];
+  const tagsByName = new Map<string, Set<string>>();
   for (const { servers, tag } of batches) {
     for (const server of servers) {
       if (!hasUsableTransport(server)) continue;
       all.push({ server: { ...server, source: 'external' as const }, discoveredFrom: tag });
+      const tags = tagsByName.get(server.name) ?? new Set<string>();
+      tags.add(tag);
+      tagsByName.set(server.name, tags);
     }
   }
   // Deduplicate using the same enabled-preference logic as deduplicateDiscoveredMcpServers.
@@ -894,7 +924,14 @@ export async function discoverExternalMcpServersTagged(paths: DiscoveryPaths): P
       byName.set(tagged.server.name, tagged);
     }
   }
-  return [...byName.values()];
+  // Name-level dedupe must not erase cross-source authorization: if two CLI
+  // configs both declared the name, both carriers explicitly authorized it.
+  return [...byName.values()].map((tagged) => {
+    const aliases = [...(tagsByName.get(tagged.server.name) ?? [])]
+      .filter((tag) => tag !== tagged.discoveredFrom)
+      .sort();
+    return aliases.length > 0 ? { ...tagged, alsoDiscoveredFrom: aliases } : tagged;
+  });
 }
 
 /**
@@ -961,14 +998,16 @@ const DISCOVERED_FROM_CLIENT_ID: Readonly<Record<string, string>> = {
  * Entries without a proven owner keep the previous behavior.
  */
 export function isExternalMcpServerAllowedForCarrier(
-  cap: Pick<CapabilityEntry, 'source' | 'discoveredFrom' | 'allowCrossCarrier'>,
+  cap: Pick<CapabilityEntry, 'source' | 'discoveredFrom' | 'discoveredFromAliases' | 'allowCrossCarrier'>,
   clientId: string | undefined,
 ): boolean {
   if (cap.source !== 'external' || !cap.discoveredFrom) return true;
   if (cap.allowCrossCarrier === true) return true;
-  const owner = DISCOVERED_FROM_CLIENT_ID[cap.discoveredFrom];
-  if (!owner || !clientId) return true;
-  return clientId === owner;
+  const owners = [cap.discoveredFrom, ...(cap.discoveredFromAliases ?? [])]
+    .map((label) => DISCOVERED_FROM_CLIENT_ID[label])
+    .filter((owner): owner is string => owner !== undefined);
+  if (owners.length === 0 || !clientId) return true;
+  return owners.includes(clientId);
 }
 
 /** Client (carrier) id for a cat, or undefined when the cat is unknown. */
@@ -1430,7 +1469,7 @@ export async function bootstrapCapabilities(
   //   3. process.cwd() (API process's location — == binary root by default)
   const catCafeRepoRoot = resolveBinaryRoot(opts?.catCafeRepoRoot);
   const catCafeServers = buildCatCafeSplitMcpDescriptors(catCafeRepoRoot);
-  const externals = await discoverExternalMcpServers(discoveryPaths);
+  const externals = await discoverExternalMcpServersTagged(discoveryPaths);
 
   const capabilities: CapabilityEntry[] = [];
 
@@ -1444,10 +1483,15 @@ export async function bootstrapCapabilities(
 
   // Add discovered external MCP servers
   const splitNames = new Set(catCafeServers.map((s) => s.name));
-  for (const ext of externals) {
+  for (const tagged of externals) {
+    const ext = tagged.server;
     // Skip built-in server names if already discovered from existing config
     if (ext.name === 'cat-cafe' || splitNames.has(ext.name)) continue;
-    capabilities.push(toCapabilityEntry(ext));
+    // Preserve discovery provenance through bootstrap: without it, the first
+    // start broadcasts every CLI-discovered server to every carrier.
+    const entry = toCapabilityEntry(ext);
+    applyDiscoveryProvenance(entry, tagged);
+    capabilities.push(entry);
   }
 
   const config: CapabilitiesConfig = { version: 2, capabilities };
@@ -1562,10 +1606,12 @@ export function ensureCoreManagedMcps(
       }
     }
 
-    // Optional domain modules never inherit an enabled state: they require an
-    // explicit owner/module switch, otherwise every ordinary thread pays for
-    // 30+ rarely-used tool schemas.
-    if (isOptionalModuleSplitId(descriptor.name)) {
+    // Optional domain modules never inherit an enabled state from another
+    // managed split: they require an explicit owner/module switch. The legacy
+    // all-in-one server is different — it really did expose these tools, so its
+    // effective switch is inherited above to avoid silently removing them
+    // during a partial migration.
+    if (isOptionalModuleSplitId(descriptor.name) && legacyMain === undefined) {
       entry.enabled = false;
       entry.globalEnabled = false;
     }

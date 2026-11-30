@@ -149,6 +149,13 @@ export interface CapabilityEntry {
    */
   discoveredFrom?: string;
   /**
+   * Other source config labels that also declared this same server name.
+   * Name-level dedupe keeps one entry, but every carrier whose own config
+   * listed the server has explicitly authorized it — those carriers may load
+   * it even without `allowCrossCarrier`.
+   */
+  discoveredFromAliases?: string[];
+  /**
    * Explicit opt-in to load a discovered external MCP on carriers other than the
    * one whose config file discovered it. Absent means strict source isolation:
    * a server discovered from a Codex config is only declared to Codex, never

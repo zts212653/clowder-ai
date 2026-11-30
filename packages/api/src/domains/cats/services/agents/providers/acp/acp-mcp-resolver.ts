@@ -288,6 +288,19 @@ export async function resolveAcpMcpServers(
   const retiredCapabilityIds = new Set(
     capConfig?.capabilities.filter(isRetiredGithubMcpCapability).map((capability) => capability.id) ?? [],
   );
+  // F286/F333: servers discovered from another carrier's config are not started
+  // here. This is a resolution-time decision, deliberately kept out of
+  // `resolveDisabledServerIds` (which means "the user switched it off") so an
+  // explicit project `.mcp.json` entry with the same name can still be merged.
+  const carrierBlockedIds = new Set(
+    capConfig?.capabilities
+      .filter(
+        (cap) =>
+          cap.type === 'mcp' &&
+          !isExternalMcpServerAllowedForCarrier(cap, memberCatId ? resolveClientIdForCat(memberCatId) : undefined),
+      )
+      .map((cap) => cap.id) ?? [],
+  );
 
   // #712: Build effective whitelist.
   // - Non-empty whitelist: use as-is (intersection with enabled project MCPs in Phase 1/2)
@@ -330,6 +343,10 @@ export async function resolveAcpMcpServers(
       log.info({ name }, 'Skipping disabled server (capabilities.json)');
       continue;
     }
+    if (carrierBlockedIds.has(name)) {
+      log.info({ name, catId: opts?.catId }, 'Skipping external server discovered from another carrier');
+      continue;
+    }
     const builtin = resolveBuiltinCatCafeServer(projectRoot, name);
     if (builtin) {
       servers.push(builtin);
@@ -361,16 +378,6 @@ export async function resolveAcpMcpServers(
           : (storedCapability.globalEnabled ?? storedCapability.enabled ?? true);
         if (!isEnabled) {
           log.info({ name }, 'Skipping globally disabled external server');
-          continue;
-        }
-        // F286/F333: never broadcast a discovered server to a foreign carrier.
-        if (
-          !isExternalMcpServerAllowedForCarrier(
-            storedCapability,
-            opts?.catId ? resolveClientIdForCat(opts.catId) : undefined,
-          )
-        ) {
-          log.info({ name, catId: opts?.catId }, 'Skipping external server discovered from another carrier');
           continue;
         }
         const { capability: cap, available } = projectInvocationPluginMcp(storedCapability);
@@ -423,7 +430,11 @@ export async function resolveAcpMcpServers(
   }
 
   const inactiveFromWhitelist = [...expanded].filter(
-    (name) => disabled?.has(name) || retiredCapabilityIds.has(name) || unavailableLocal.has(name),
+    (name) =>
+      disabled?.has(name) ||
+      retiredCapabilityIds.has(name) ||
+      unavailableLocal.has(name) ||
+      carrierBlockedIds.has(name),
   ).length;
   if (effectiveWhitelist.length > 0 && servers.length === 0 && (inactiveFromWhitelist === 0 || missing.length > 0)) {
     throw new Error(
@@ -435,7 +446,10 @@ export async function resolveAcpMcpServers(
 
   // Phase 3 (F145 Phase E): merge user project .mcp.json servers
   if (userProjectRoot) {
-    const resolvedNames = resolveAcpUserProjectExcludeNames(effectiveWhitelist, disabled);
+    // A carrier-blocked whitelist name must not shadow an explicit project
+    // `.mcp.json` entry: the project file is the user's own authorization.
+    const projectMergeWhitelist = effectiveWhitelist.filter((name) => !carrierBlockedIds.has(name));
+    const resolvedNames = resolveAcpUserProjectExcludeNames(projectMergeWhitelist, disabled);
     for (const server of servers) resolvedNames.add(server.name);
     const userMcpJsonPath = join(userProjectRoot, '.mcp.json');
     const userServers = readMcpJson(userMcpJsonPath);
@@ -483,12 +497,7 @@ export function resolveDisabledServerIds(
   const disabled = new Set(
     invocationPluginMcpConfig(capConfig, catId, (cap) => isMcpEnabledForCat(cap, catId, options))
       .capabilities.filter((cap) => cap.type === 'mcp')
-      .filter(
-        (cap) =>
-          !isMcpEnabledForCat(cap, catId, options) ||
-          !isExternalMcpServerAllowedForCarrier(cap, resolveClientIdForCat(catId)) ||
-          !projectInvocationPluginMcp(cap).available,
-      )
+      .filter((cap) => !isMcpEnabledForCat(cap, catId, options) || !projectInvocationPluginMcp(cap).available)
       .map((cap) => cap.id),
   );
   if (disabled.has('cat-cafe')) {

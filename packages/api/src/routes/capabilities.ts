@@ -23,10 +23,12 @@ import { catRegistry, STANDARD_MOUNT_POINT_IDS } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { appendAuditEntry } from '../config/capabilities/capability-audit.js';
 import {
+  applyDiscoveryProvenance,
   bootstrapCapabilities,
   type DiscoveryPaths,
   discoverExternalMcpServersTagged,
   healCatCafeMcpTopology,
+  mergeDiscoveryAliases,
   readCapabilitiesConfig,
   readCapabilitiesConfigState,
   reconcileMcpRuntimeConfig,
@@ -391,15 +393,21 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
           discoverExternalMcpServersTagged(projectLevelPaths),
           discoverExternalMcpServersTagged(userLevelPaths),
         ]);
-        // Deduplicate across project + user level (project wins)
-        const seen = new Set(config.capabilities.filter((c) => c.type === 'mcp').map((c) => c.id));
-        for (const { server, discoveredFrom } of [...projectTagged, ...userTagged]) {
+        // Deduplicate across project + user level (project wins), but keep every
+        // source that declared the name as explicit carrier authorization.
+        const byId = new Map(config.capabilities.filter((c) => c.type === 'mcp').map((c) => [c.id, c] as const));
+        for (const tagged of [...projectTagged, ...userTagged]) {
+          const { server } = tagged;
           if (CAT_CAFE_BUILTIN_NAMES.has(server.name)) continue;
-          if (seen.has(server.name)) continue;
-          seen.add(server.name);
+          const existing = byId.get(server.name);
+          if (existing) {
+            if (mergeDiscoveryAliases(existing, tagged)) configDirty = true;
+            continue;
+          }
           const entry = toCapabilityEntry(server);
-          entry.discoveredFrom = discoveredFrom;
+          applyDiscoveryProvenance(entry, tagged);
           config.capabilities.push(entry);
+          byId.set(server.name, entry);
           configDirty = true;
         }
         config.discoveryVersion = CURRENT_DISCOVERY_VERSION;

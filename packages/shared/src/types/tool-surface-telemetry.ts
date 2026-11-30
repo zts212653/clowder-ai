@@ -36,10 +36,24 @@ const publicDigest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 export const TOOL_SURFACE_STAGES = ['declared', 'provider_sent', 'invoked'] as const;
 export const TOOL_SURFACE_ROUTE_KINDS = ['ordinary', 'compact', 'subagent', 'recovery'] as const;
 export const TOOL_SURFACE_SOURCES = ['cat-cafe', 'plugin', 'external', 'native'] as const;
+/**
+ * How much of the tool surface this record actually measured.
+ *
+ * - `measured`: every declared entry carries measured schemas (tool count and
+ *   byte total describe the whole surface).
+ * - `partial`: some entries were measured, others are known only by server
+ *   name (the carrier declares servers but the host never saw their schemas).
+ * - `declared_servers_only`: only the server names are known; `toolCount` and
+ *   `totalSchemaBytes` are 0 because nothing was measured — not because the
+ *   surface is empty.
+ * - `unknown`: nothing about the final request body is observable.
+ */
+export const TOOL_SURFACE_COVERAGES = ['measured', 'partial', 'declared_servers_only', 'unknown'] as const;
 
 export type ToolSurfaceStage = (typeof TOOL_SURFACE_STAGES)[number];
 export type ToolSurfaceRouteKind = (typeof TOOL_SURFACE_ROUTE_KINDS)[number];
 export type ToolSurfaceSource = (typeof TOOL_SURFACE_SOURCES)[number];
+export type ToolSurfaceCoverage = (typeof TOOL_SURFACE_COVERAGES)[number];
 
 /**
  * MCP tool-surface telemetry, phase 1 (declared / provider_sent / invoked).
@@ -51,13 +65,16 @@ export type ToolSurfaceSource = (typeof TOOL_SURFACE_SOURCES)[number];
  * measured (UTF-8 byte length of their canonical form) and immediately
  * dropped; they are never persisted.
  *
- * Honest-observability discipline (hard rule): when the host cannot observe
- * the final provider request body, `provider_sent` MUST be recorded in the
- * explicit unknown shape (`observed: false` with zeroed measurements and an
- * empty bySource) — never silently filled in with the declared surface. The
- * zod union below enforces this at the schema level:
- *  - `declared` / `invoked` require complete measurements and forbid `observed`;
- *  - measured `provider_sent` requires `observed: true` plus complete measurements;
+ * Honest-observability discipline (hard rule): `coverage` states exactly how
+ * much was measured. A carrier that only declares MCP server names (ordinary
+ * ACP/DSH) records `declared_servers_only` with named entries — never zero
+ * tools posing as a measured empty surface. When the host cannot observe the
+ * final provider request body, `provider_sent` MUST be recorded in the explicit
+ * unknown shape (`observed: false`, `coverage: 'unknown'`, zeroed
+ * measurements, empty bySource) — never silently filled in with the declared
+ * surface. The zod union below enforces this at the schema level:
+ *  - `declared` / `invoked` carry `coverage` and forbid `observed`;
+ *  - measured `provider_sent` requires `observed: true` plus measurements;
  *  - unknown `provider_sent` requires `observed: false` plus zeroed measurements.
  */
 
@@ -82,6 +99,8 @@ export const toolSurfaceBySourceEntrySchema = z
   .object({
     source: z.enum(TOOL_SURFACE_SOURCES),
     serverName: nonEmpty.max(160).optional(),
+    /** False when only the server was declared and its tools were never measured. */
+    measured: z.boolean(),
     toolNames: z.array(nonEmpty.max(320)).max(1024),
     schemaBytes: z.number().int().nonnegative(),
   })
@@ -93,7 +112,11 @@ const measuredFields = {
   client: toolSurfaceClientSchema,
   routeKind: z.enum(TOOL_SURFACE_ROUTE_KINDS),
   taskBundles: z.array(nonEmpty.max(160)).max(64).optional(),
+  /** How much was measured; see TOOL_SURFACE_COVERAGES. */
+  coverage: z.enum(TOOL_SURFACE_COVERAGES),
+  /** Measured tool count only — never an estimate of unmeasured servers. */
   toolCount: z.number().int().nonnegative(),
+  /** Measured schema bytes only — never an estimate of unmeasured servers. */
   totalSchemaBytes: z.number().int().nonnegative(),
   surfaceDigest: publicDigest,
   bySource: z.array(toolSurfaceBySourceEntrySchema).max(256),
@@ -129,6 +152,7 @@ const unknownProviderSentTelemetrySchema = z
     client: toolSurfaceClientSchema,
     routeKind: z.enum(TOOL_SURFACE_ROUTE_KINDS),
     taskBundles: z.array(nonEmpty.max(160)).max(64).optional(),
+    coverage: z.literal('unknown'),
     toolCount: z.literal(0),
     totalSchemaBytes: z.literal(0),
     surfaceDigest: publicDigest,
@@ -193,10 +217,28 @@ export function groupToolSurfaceBySource(groups: readonly ToolSurfaceGroupInput[
     return {
       source: group.source,
       ...(group.serverName ? { serverName: group.serverName } : {}),
+      measured: true,
       toolNames: stats.toolNames,
       schemaBytes: stats.totalSchemaBytes,
     };
   });
+}
+
+/**
+ * A declared server whose tool schemas the host never saw (ordinary ACP/DSH
+ * launch boundaries). Explicitly unmeasured: names are evidence, counts are not.
+ */
+export function serverOnlyToolSurfaceEntry(input: {
+  readonly source: ToolSurfaceSource;
+  readonly serverName: string;
+}): ToolSurfaceBySourceEntry {
+  return {
+    source: input.source,
+    serverName: input.serverName,
+    measured: false,
+    toolNames: [],
+    schemaBytes: 0,
+  };
 }
 
 /**

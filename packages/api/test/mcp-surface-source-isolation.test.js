@@ -1,12 +1,14 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  bootstrapCapabilities,
   CORE_REQUIRED_SPLIT_IDS,
   ensureCoreManagedMcps,
+  healCatCafeMcpTopology,
   isExternalMcpServerAllowedForCarrier,
   isOptionalModuleSplitId,
   OPTIONAL_MODULE_SPLIT_IDS,
@@ -234,4 +236,131 @@ test('host-owned video review tool is never attributed to a video plugin', () =>
     'the Host review tool is a tool, never a plugin server',
   );
   assert.equal(servers.find((server) => server.name === ANALYSIS_ID.replaceAll(':', '__'))?.source, 'plugin');
+});
+
+test('bootstrap preserves discovery provenance and per-source authorization', async (t) => {
+  const root = await tempRoot(t);
+  const claudeConfig = join(root, '.mcp.json');
+  const codexConfig = join(root, 'codex.toml');
+  await writeFile(
+    claudeConfig,
+    JSON.stringify({
+      mcpServers: {
+        claude_only: { command: 'npx', args: ['-y', 'claude-only'] },
+        shared_repl: { command: 'npx', args: ['-y', 'shared-from-claude'] },
+      },
+    }),
+  );
+  await writeFile(
+    codexConfig,
+    [
+      '[mcp_servers.node_repl]',
+      'command = "npx"',
+      'args = ["-y", "@openai/codex-repl"]',
+      '',
+      '[mcp_servers.shared_repl]',
+      'command = "npx"',
+      'args = ["-y", "shared-from-codex"]',
+    ].join('\n'),
+  );
+
+  const config = await bootstrapCapabilities(
+    root,
+    {
+      claudeConfig,
+      codexConfig,
+      geminiConfig: join(root, 'nonexistent.json'),
+      kimiConfig: join(root, 'nonexistent-kimi.json'),
+    },
+    { catCafeRepoRoot: '/fake/root' },
+  );
+  const nodeRepl = config.capabilities.find((candidate) => candidate.id === 'node_repl');
+  assert.ok(nodeRepl, 'bootstrap must retain the discovered server');
+  assert.ok(
+    ['claude', 'codex'].includes(nodeRepl.discoveredFrom),
+    'provenance must survive bootstrap instead of being dropped',
+  );
+
+  const shared = config.capabilities.find((candidate) => candidate.id === 'shared_repl');
+  assert.ok(shared);
+  const sharedOwners = new Set([shared.discoveredFrom, ...(shared.discoveredFromAliases ?? [])]);
+  assert.deepEqual(
+    [...sharedOwners].sort(),
+    ['claude', 'codex'],
+    'same-name discovery keeps both carriers as explicit authorizations',
+  );
+
+  // The provenance actually gates per carrier.
+  for (const [catId, expected] of [
+    ['codex', true],
+    ['opus', false],
+    ['gemini', false],
+  ]) {
+    const servers = resolveServersForCat(config, catId);
+    assert.equal(
+      servers.find((server) => server.name === 'node_repl')?.enabled,
+      expected,
+      `node_repl enabled for ${catId} must be ${expected}`,
+    );
+  }
+  for (const catId of ['codex', 'opus']) {
+    assert.equal(
+      resolveServersForCat(config, catId).find((server) => server.name === 'shared_repl')?.enabled,
+      true,
+      `shared_repl declared by both configs stays available to ${catId}`,
+    );
+  }
+});
+
+test('partial legacy migration keeps the legacy all-in-one intent for optional modules', () => {
+  const config = configOf([
+    entry({ id: 'cat-cafe', enabled: true, globalEnabled: true, mcpServer: mcp(['index.js']) }),
+    entry({ id: 'cat-cafe-collab' }),
+  ]);
+  const healed = healCatCafeMcpTopology(config, { catCafeRepoRoot: '/fake/root' });
+  assert.equal(
+    healed.config.capabilities.find((candidate) => candidate.id === 'cat-cafe' && candidate.source === 'cat-cafe'),
+    undefined,
+    'legacy main is removed',
+  );
+  for (const id of [...CORE_REQUIRED_SPLIT_IDS, ...OPTIONAL_MODULE_SPLIT_IDS]) {
+    assert.equal(
+      healed.config.capabilities.find((candidate) => candidate.id === id)?.enabled,
+      true,
+      `${id} must inherit the legacy main's enabled intent during partial migration`,
+    );
+  }
+});
+
+test('ACP carrier filtering stays consistent with explicit project authorization', async (t) => {
+  const root = await tempRoot(t);
+  const userProject = join(root, 'user-project');
+  await mkdir(userProject, { recursive: true });
+  await writeFile(
+    join(userProject, '.mcp.json'),
+    JSON.stringify({ mcpServers: { node_repl: { command: 'node', args: ['explicit-local.js'] } } }),
+  );
+  const config = configOf([
+    entry({ id: 'cat-cafe-collab' }),
+    entry({ id: 'node_repl', source: 'external', discoveredFrom: 'codex' }),
+  ]);
+  const base = { mcpSupport: true, catId: 'opus', capabilitiesConfig: config };
+
+  // A carrier-blocked whitelist entry is "inactive", not "missing": no throw.
+  assert.deepEqual(await resolveAcpMcpServers(root, ['node_repl'], undefined, base), []);
+  const allEnabled = await resolveAcpMcpServers(root, [], undefined, base);
+  assert.equal(
+    allEnabled.some((server) => server.name === 'node_repl'),
+    false,
+    'the all-enabled path must apply the same carrier guard',
+  );
+
+  // An explicit project `.mcp.json` entry with the same name is the user's own
+  // authorization and must still be merged.
+  const merged = await resolveAcpMcpServers(root, ['node_repl'], userProject, base);
+  assert.deepEqual(
+    merged.map((server) => server.name),
+    ['node_repl'],
+  );
+  assert.deepEqual(merged[0].args, ['explicit-local.js']);
 });
