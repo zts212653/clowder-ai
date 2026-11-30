@@ -26,29 +26,33 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 
 ### Phase 1（Slice 1 · Host 内核与核心闭环）— 本仓已完成
 
-> **独立评审 Round 1（砚砚）未通过，6 项 P1 已按根因修复，HEAD 待复审**：
-> 1. 主题私有目录跨入口隔离 → 通用 Workspace 文件授权显式拒绝 `topics/` 子树，仅 owner-scoped `TopicFileService` 走 `resolveTopicPrivateFilesystemPath`；建目录前校验规范化祖先。
-> 2. 绑定子目录后会话落在仓根 → 探测与建会话统一使用 `root + subPath` 的有效路径。
-> 3. 幂等重试丢失原目录 → 提交顺序改为「建会话 → 冻结票据 → 成员归属」，票据缺失但会话已由本题创建时采纳其冻结路径补票，不再 409。
-> 4. 转移会话两套归属 → 成员索引、版本、列表分数与 `Thread.workTopicId` 在 Redis 单条 Lua 内原子变更（内存端口同语义）。
-> 5. 分页漏显式交付 + 旧游标被接受 → 分页接入双轨聚合，游标封装成员 scope，成员变化返回 `409 CURSOR_SCOPE_CHANGED`。
-> 6. 并行补登记重复交付 → `claimDelivery` 以单条 Lua 原子占位，同键并行只产生一张卡。
-> 另修 P2：归档主题拒绝新交付；D22 不再把 `default` 渲染成当前 cwd（未冻结时明确声明，不臆造路径）。
+> **独立评审记录**
+>
+> **Round 1（砚砚）**：6 项 P1，已修：主题目录跨入口隔离、subPath 有效路径、幂等部分提交自愈、成员原子转移、分页双轨+游标 scope、交付原子占位；P2：归档主题拒新交付、D22 不渲染哨兵。
+>
+> **Round 2（砚砚）**：4 项 P1，已按根因修复：
+> 1. 私有目录隔离补齐两处：通用 Workspace **树遍历**同样应用私有目录守卫（lexical + canonical，符号链接也拦）；未配置 `CAT_CAFE_WORKSPACE_ROOT` 时，守卫与主题服务共享同一条规范化根规则（回退到同一个 monorepo 根），创建/浏览/文件授权不再各算一套。
+> 2. 转移核对当前归属：Lua 要求会话的反向投影仍指向声明的原主题且确实在源成员集里，否则 `transfer_stale` 失败——两笔基于同一原归属的并行转移不再同时成功；`saveTopic` 不再写 `membershipVersion`（store 拥有），旧快照保存不会把版本写回。
+> 3. 建会话重放改为状态机：票据持久化原请求 + `pending`/`committed`；`committed` 重放只读，用户后来把会话移出主题不会被重放撤销；无票据但确定性 owned 会话已存在时从其恢复（原目录解绑后重试也不再 404），补写 `committed` 票据。
+> 4. 分页契约统一：显式交付只在主题分页的**第一页**出现（每页 `pageTotal` = 该页卡片数），交付/会话作品/合并卡不再跨页重复、不再出现「首屏 1 张卡但 pageTotal:0」。
+> 另修 P2：D22 的 cwd 改为取 Provider 调用实际冻结的值（`freezeExecutionWorkspace`），不再单独推算；两个 WorkTopic 测试命令已接入 API 常规 `test` 与 `test:redis` 链。
+>
+> 两项尚未关闭：真实 Host 端到端（AC-1-13）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。
-- **持久化**：`IWorkTopicStore`，`RedisWorkTopicStore`（成员变更/转移/交付占位均单条 Lua 原子完成）与 `MemoryWorkTopicStore`（单测，同语义）。
+- **持久化**：`IWorkTopicStore`，`RedisWorkTopicStore`（成员变更/转移/交付占位均单条 Lua 原子完成；`membershipVersion` 只由成员变更推进）与 `MemoryWorkTopicStore`（单测，同语义）。
 - **服务**：`WorkTopicService`（鉴权、目录绑定/重连/解绑、成员归属与转移、专属目录懒创建、只读快照）、`TopicFileService`（私有路径校验、串行写盘、两阶段交付台账）。
-- **建会话**：`POST /api/threads` 新增 `workTopicId`/`directoryBindingId`；三级路径解析（显式绑定 → 主题默认 → 懒建专属目录），幂等票据重放与部分提交自愈，写入真实绝对路径，禁止 `'default'` 哨兵。
-- **作品双轨**：`GET /api/artifacts?workTopicId=` 轨道 A（成员会话自动归集，同目录非成员不混入）+ 轨道 B（显式 `WorkTopicDelivery`，不受 `isRecentWork()` 的 `catId !== null` 限制）；最近作品按 `contentRef` 合并为单卡；分页每页都带双轨卡片，游标绑定成员 scope。
-- **Agent 感知**：D22 prompt hook 注入只读主题上下文（主题名、目标、冻结 cwd 或明确的「未冻结」、最多 12 条绑定目录 + 固定单 cwd 边界声明）。
+- **建会话**：`POST /api/threads` 新增 `workTopicId`/`directoryBindingId`；三级路径解析（显式绑定 → 主题默认 → 懒建专属目录），幂等票据状态机与部分提交自愈，写入真实绝对路径，禁止 `'default'` 哨兵。
+- **作品双轨**：`GET /api/artifacts?workTopicId=` 轨道 A（成员会话自动归集，同目录非成员不混入）+ 轨道 B（显式 `WorkTopicDelivery`，不受 `isRecentWork()` 的 `catId !== null` 限制）；最近作品按 `contentRef` 合并为单卡；分页第一页带双轨卡片、游标绑定成员 scope。
+- **Agent 感知**：D22 prompt hook 注入只读主题上下文（主题名、目标、Provider 实际冻结的 cwd 或明确的「未冻结」、最多 12 条绑定目录 + 固定单 cwd 边界声明）。
 
 三项锁定红线的实现位置：
 
-1. 主题专属目录只经 `TopicFileService`（owner + 私有路径变体）读写；通用 Workspace 授权对 `topics/` 子树一律 DENIED；永不注册 linked root，目录绑定/解绑不触碰 `linked-roots.json`。
+1. 主题专属目录只经 `TopicFileService`（owner + 私有路径变体）读写；通用 Workspace 的文件授权与**树遍历**都对 `topics/` 子树拒绝；永不注册 linked root，目录绑定/解绑不触碰 `linked-roots.json`。
 2. v1 只注入只读上下文，单会话仍严格保持单一明确绝对 `workingDirectory`；注入失败 fail-open，不阻断本轮回合。
 3. 零破坏：非主题建会话走原代码路径；`Thread.workTopicId` 为可选投影，存量会话无该字段仍照常工作。
 
-**测试与门禁**：`pnpm --filter @cat-cafe/api run test:work-topics`（domain/files/hook/private-path，31 例）与 `test:work-topics:redis`（隔离 Redis 原子写入 4 例，经仓库 `run-isolated-redis-tests.mjs` 提供 `CAT_CAFE_REDIS_TEST_ISOLATED`/`REDIS_URL`；Windows 本地可用 `WORK_TOPIC_TEST_REDIS_URL` 指向自建隔离实例）。
+**测试与门禁**：`pnpm --filter @cat-cafe/api run test:work-topics`（domain/files/hook/private-path，39 例，已接入 `pnpm test` 链）与 `test:work-topics:redis`（隔离 Redis 原子写入 6 例，已接入 `test:redis` 链；经仓库 `run-isolated-redis-tests.mjs` 提供 `CAT_CAFE_REDIS_TEST_ISOLATED`/`REDIS_URL`，Windows 本地可用 `WORK_TOPIC_TEST_REDIS_URL` 指向自建隔离实例，拒绝 6399）。
 
 ### Phase 2（Slice 2 · 默认界面与 PDL 公共绑定）— 待做
 
@@ -72,8 +76,11 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 - [x] AC-1-9: 绑定带 `subPath` 的目录时，探测与建会话都使用该子目录的有效路径（不再落在仓根）
 - [x] AC-1-10: 归档主题拒绝新的「保存到主题」交付；读取仍可用
 - [x] AC-1-11: D22 对旧会话的 `default`/虚拟 projectPath 不渲染成具体目录；无法冻结时明确写「未冻结」
-- [x] AC-1-12: 通用 Workspace 文件授权拒绝 `<workspace>/topics/**`（即使共享根覆盖工作区），只有 owner-scoped 主题文件接口可读写
-- [ ] AC-1-13: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
+- [x] AC-1-12: 通用 Workspace 文件授权与树遍历都拒绝 `<workspace>/topics/**`（即使共享根覆盖工作区、或 `CAT_CAFE_WORKSPACE_ROOT` 未配置回退到 monorepo 根），只有 owner-scoped 主题文件接口可读写
+- [x] AC-1-13: 两笔基于同一原归属的转移只有一笔成功（`transfer_stale`）；旧主题快照保存不会回滚 `membershipVersion`
+- [x] AC-1-14: `committed` 票据重放只读（不会撤销用户后来的移出）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404
+- [x] AC-1-15: 主题作品分页中显式交付只出现在第一页，`pageTotal` 为当页卡片数，连续两页不重复同一张交付卡
+- [ ] AC-1-16: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
 
 ### Phase 2（默认界面与 PDL）
 - [ ] AC-2-1: 无 DSH 时建题、绑目录、开会话、存作品、续接历史全流程可用
