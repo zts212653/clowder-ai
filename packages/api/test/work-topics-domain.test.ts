@@ -669,8 +669,9 @@ describe('work topic domain', () => {
       userId: 'user-a',
       workTopicId: topic.id,
       pageSize: 20,
-      ...(first.next ? { after: first.next.after } : {}),
+      ...(first.next?.offset ? { offset: first.next.offset } : {}),
       ...(first.next?.artifactCursor ? { artifactCursor: first.next.artifactCursor } : {}),
+      seen: first.next?.seen ?? [],
       workTopicService: service,
       workTopicStore: store,
       readArtifactPage: reader,
@@ -685,21 +686,20 @@ describe('work topic domain', () => {
   it('reaches works older than the first window instead of stopping at complete:false', async () => {
     const { store, service } = makeService(new ThreadStore(), workspace);
     const topic = await service.createTopic('user-a', { title: 't' });
-    // 33 "members" worth of works, delivered as three bounded history pages.
     const all = Array.from({ length: 33 }, (_, index) => makeArtifact(`deep-${index}`, 10_000 - index));
     const pages = [all.slice(0, 20), all.slice(20, 32), all.slice(32)];
     const reader = pagedReader(pages);
 
     const seen: string[] = [];
-    let after: Parameters<typeof readWorkTopicWorksPage>[0]['after'];
     let artifactCursor: string | undefined;
-    for (let guard = 0; guard < 10; guard++) {
+    let offset = 0;
+    for (let guard = 0; guard < 20; guard++) {
       const page = await readWorkTopicWorksPage({
         userId: 'user-a',
         workTopicId: topic.id,
         pageSize: 5,
-        ...(after ? { after } : {}),
         ...(artifactCursor ? { artifactCursor } : {}),
+        offset,
         workTopicService: service,
         workTopicStore: store,
         readArtifactPage: reader,
@@ -709,14 +709,133 @@ describe('work topic domain', () => {
         assert.equal(page.complete, true);
         break;
       }
-      assert.equal(page.complete, false);
-      after = page.next.after;
       artifactCursor = page.next.artifactCursor;
+      offset = page.next.offset;
     }
     assert.equal(seen.length, 33);
     assert.equal(new Set(seen).size, 33);
-    // The oldest work (page 3 of history) is reachable.
     assert.equal(seen.includes('c:deep-32'), true);
+  });
+
+  it('survives empty batches and reaches works that only exist in a later batch', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    // Six batches without works, then the only work: the window must still advance.
+    const pages: GlobalArtifactDTO[][] = [[], [], [], [], [], [], [makeArtifact('late', 10)]];
+    const reader = pagedReader(pages);
+
+    const first = await readWorkTopicWorksPage({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      pageSize: 5,
+      workTopicService: service,
+      workTopicStore: store,
+      readArtifactPage: reader,
+    });
+    assert.equal(first.cards.length, 0);
+    assert.equal(first.complete, false);
+    assert.ok(first.next, 'an empty window must still hand back a continuation');
+
+    const seen: string[] = [];
+    let artifactCursor = first.next.artifactCursor;
+    let current = first;
+    for (let guard = 0; guard < 20 && current.next; guard++) {
+      current = await readWorkTopicWorksPage({
+        userId: 'user-a',
+        workTopicId: topic.id,
+        pageSize: 5,
+        ...(artifactCursor ? { artifactCursor } : {}),
+        offset: current.next.offset,
+        seen: current.next.seen,
+        workTopicService: service,
+        workTopicStore: store,
+        readArtifactPage: reader,
+      });
+      seen.push(...current.cards.map(cardIdentity));
+      artifactCursor = current.next?.artifactCursor;
+    }
+    assert.equal(current.complete, true);
+    assert.deepEqual(seen, ['c:late']);
+  });
+
+  it('never drops a work that arrives in a later batch with a newer timestamp', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const pages: GlobalArtifactDTO[][] = [
+      [makeArtifact('old-1', 100)],
+      [makeArtifact('old-2', 90)],
+      [makeArtifact('old-3', 80)],
+      [makeArtifact('old-4', 70)],
+      [makeArtifact('old-5', 60)],
+      [makeArtifact('newest', 500)],
+    ];
+    const reader = pagedReader(pages);
+    const seen: string[] = [];
+    let artifactCursor: string | undefined;
+    let offset = 0;
+    let complete = false;
+    for (let guard = 0; guard < 20 && !complete; guard++) {
+      const page = await readWorkTopicWorksPage({
+        userId: 'user-a',
+        workTopicId: topic.id,
+        pageSize: 5,
+        ...(artifactCursor ? { artifactCursor } : {}),
+        offset,
+        workTopicService: service,
+        workTopicStore: store,
+        readArtifactPage: reader,
+      });
+      seen.push(...page.cards.map(cardIdentity));
+      complete = page.complete;
+      artifactCursor = page.next?.artifactCursor;
+      offset = page.next?.offset ?? 0;
+    }
+    assert.equal(complete, true);
+    assert.deepEqual(seen.sort(), ['c:newest', 'c:old-1', 'c:old-2', 'c:old-3', 'c:old-4', 'c:old-5'].sort());
+  });
+
+  it('never re-emits a merged delivery as a standalone card in a later batch', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    await store.claimDelivery(makeDelivery({ topicId: topic.id, contentRef: 'work-a', createdAt: 1_000 }));
+    // window 1 sees the delivered work; the later batch only has another work.
+    const pages: GlobalArtifactDTO[][] = [
+      [makeArtifact('work-a', 1_000)],
+      [],
+      [],
+      [],
+      [],
+      [makeArtifact('work-b', 500)],
+    ];
+    const reader = pagedReader(pages);
+    const seenIds: string[] = [];
+    const cards: WorkTopicWorkCard[] = [];
+    let artifactCursor: string | undefined;
+    let offset = 0;
+    for (let guard = 0; guard < 20; guard++) {
+      const page = await readWorkTopicWorksPage({
+        userId: 'user-a',
+        workTopicId: topic.id,
+        pageSize: 5,
+        ...(artifactCursor ? { artifactCursor } : {}),
+        offset,
+        seen: seenIds,
+        workTopicService: service,
+        workTopicStore: store,
+        readArtifactPage: reader,
+      });
+      cards.push(...page.cards);
+      for (const card of page.cards) {
+        if (card.kind !== 'thread-work') seenIds.push(card.delivery.deliveryId);
+      }
+      if (!page.next) break;
+      artifactCursor = page.next.artifactCursor;
+      offset = page.next.offset;
+    }
+    // The delivery appears once, as the merged card of its work.
+    assert.equal(cards.filter((card) => card.kind === 'topic-delivery').length, 0);
+    assert.equal(cards.filter((card) => card.kind === 'merged').length, 1);
+    assert.equal(cards.length, 2);
   });
 
   it('never drops a same-timestamp tie across a page boundary', async () => {
@@ -737,14 +856,51 @@ describe('work topic domain', () => {
       userId: 'user-a',
       workTopicId: topic.id,
       pageSize: 1,
-      after: first.next.after,
+      offset: first.next.offset,
+      seen: first.next.seen,
+      ...(first.next.artifactCursor ? { artifactCursor: first.next.artifactCursor } : {}),
       workTopicService: service,
       workTopicStore: store,
       readArtifactPage: reader,
     });
     const keys = [...first.cards, ...second.cards].map(cardIdentity);
-    // Both survive the boundary; code-unit order puts `Z` before `a` on the key.
     assert.deepEqual(keys.sort(), ['c:Z.pdf', 'c:a.pdf']);
+  });
+
+  it('recovers a partial commit when the original binding was reconnected elsewhere', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const original = join(workspace, 'repo-orig');
+    const moved = join(workspace, 'repo-moved');
+    await mkdir(original, { recursive: true });
+    await mkdir(moved, { recursive: true });
+    const binding = await service.bindDirectory('user-a', topic.id, { path: original, label: 'orig' });
+    const idempotencyKey = 'c2d3e4f5-a6b7-4c80-9d1e-4f5a6b7c8d11';
+
+    const originalPut = store.putThreadCreateTicket.bind(store);
+    store.putThreadCreateTicket = async () => {
+      throw new Error('ticket store down');
+    };
+    await assert.rejects(() =>
+      createTopicThread(
+        { userId: 'user-a', workTopicId: topic.id, directoryBindingId: binding.binding.bindingId, idempotencyKey },
+        { service, store, threadStore },
+      ),
+    );
+    store.putThreadCreateTicket = originalPut;
+
+    // The thread persisted the first request's binding id; reconnecting that
+    // binding must not turn the very same request into a conflict.
+    await service.updateDirectory('user-a', topic.id, binding.binding.bindingId, { path: moved });
+    const retried = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, directoryBindingId: binding.binding.bindingId, idempotencyKey },
+      { service, store, threadStore },
+    );
+    assert.equal(retried.kind, 'replayed');
+    if (retried.kind !== 'replayed') return;
+    assert.equal(retried.thread.projectPath, await realpath(original));
+    assert.equal(retried.thread.workTopicBindingId, binding.binding.bindingId);
   });
 
   it('replays an identical request after the binding was reconnected to a new directory', async () => {
