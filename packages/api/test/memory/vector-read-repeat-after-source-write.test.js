@@ -181,34 +181,38 @@ test('a repeat retired again ends in the current lexical answer', async (t) => {
 test('a repeat that outlasts its window is stopped, and the search still answers before its deadline', async (t) => {
   const { f, seen, flush, outcomes } = await boundIndex(t);
   let probes = 0;
-  let flushedAt;
   let release;
   const stalled = new Promise((resolve) => {
     release = resolve;
   });
   t.after(() => release());
   f.hooks.duringProbe = async () => {
-    if (probes++ === 0) {
-      flush('p-flushed');
-      flushedAt = Date.now();
-      return;
-    }
+    if (probes++ === 0) return flush('p-flushed');
     await stalled; // the repeat hangs on its provider
   };
 
   const started = Date.now();
-  const found = await f.store.searchWithMeta('nocturne', { mode: 'hybrid', deadlineAt: started + 60_000 });
-  const finished = Date.now();
-  const elapsed = finished - started;
+  const callerDeadline = started + 60_000;
+  const now = Date.now;
+  let lastClockRead;
+  t.mock.method(Date, 'now', () => (lastClockRead = now()));
+  const attemptRead = f.store.attemptProjectionRead;
+  let repeatWindowMs;
+  t.mock.method(f.store, 'attemptProjectionRead', function (job, options, ...rest) {
+    // The caller computes the absolute deadline immediately before dispatch.
+    if (options.deadlineAt < callerDeadline) repeatWindowMs = options.deadlineAt - lastClockRead;
+    return attemptRead.call(this, job, options, ...rest);
+  });
+
+  const found = await f.store.searchWithMeta('nocturne', { mode: 'hybrid', deadlineAt: callerDeadline });
+  const elapsed = Date.now() - started;
 
   assert.deepEqual(outcomes(), ['repeat_stopped']);
   assert.deepEqual([found.meta.degraded, found.meta.effectiveMode], [true, 'lexical']);
-  assert.ok(
-    finished - flushedAt >= 1_000 && elapsed < 20_000,
-    `answered ${finished - flushedAt} ms after the flush, ${elapsed} ms into the caller's 60 s`,
-  );
-  // The attempt timer starts after snapshot preparation, inside the allocated window.
-  const { repeatMs } = seen.repeats[0];
+  const { firstAttemptMs, repeatMs } = seen.repeats[0];
+  assert.equal(repeatWindowMs, Math.max(1_000, 2 * firstAttemptMs));
+  assert.ok(elapsed >= 1_000 && elapsed < 20_000, `answered ${elapsed} ms into the caller's 60 s`);
+  // Preparation consumes part of the budget before the attempt timer starts.
   assert.ok(repeatMs > 0 && repeatMs <= elapsed, `repeat ${repeatMs} ms of ${elapsed} ms`);
   assert.deepEqual(seen.reads, ['search', 'search', 'search']);
 });
