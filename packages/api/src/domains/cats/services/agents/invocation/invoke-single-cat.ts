@@ -10,7 +10,7 @@ import type {
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
-import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
+import { captureInvocationL0Input, type OpeningCapsuleReader } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { deepFreeze, type FrozenExecutionBinding, freezeExecutionAccountBinding } from './execution-account-binding.js';
@@ -1277,6 +1277,7 @@ export interface InvocationDeps {
   readonly eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
   /** F231 canonical owner used only to bind embedded L0 profile bytes to their source lifecycle. */
   readonly profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
+  readonly readOpeningCapsule?: OpeningCapsuleReader;
 }
 
 /**
@@ -1451,7 +1452,10 @@ function resolveInvocationMcpServerPath() {
 }
 
 export async function prepareInvocationExecutionBinding(
-  deps: Pick<InvocationDeps, 'threadStore' | 'profileRepository' | 'resolveInvocationPluginMcpView' | 'apiUrl'>,
+  deps: Pick<
+    InvocationDeps,
+    'threadStore' | 'profileRepository' | 'readOpeningCapsule' | 'resolveInvocationPluginMcpView' | 'apiUrl'
+  >,
   input: {
     catId: CatId;
     threadId: string;
@@ -1613,6 +1617,9 @@ export async function prepareInvocationExecutionBinding(
     ),
   );
   const captured = mcpSources.value;
+  const captureL0 = catConfig && (input.service?.injectsL0Natively?.() || catConfig.clientId === 'opencode');
+  const openingCapsule =
+    captureL0 && !isScopedMember ? ((await deps.readOpeningCapsule?.(input.userId)) ?? null) : null;
   input.signal?.throwIfAborted();
   const currentThread = await captureThread();
   const workspaceChanged = (
@@ -1654,28 +1661,28 @@ export async function prepareInvocationExecutionBinding(
       'Plugin MCP activation changed during execution admission; retry this invocation.',
       true,
     );
-  const frozenL0Input =
-    catConfig && (input.service?.injectsL0Natively?.() || catConfig.clientId === 'opencode')
-      ? captureInvocationL0Input(
-          isScopedMember
-            ? {
-                catId: input.catId,
-                catConfig,
-                model:
-                  (catConfig.clientId === 'kimi' && binding.accountEnv?.KIMI_MODEL_NAME) ||
-                  binding.executionPreferences?.model ||
-                  catConfig.defaultModel,
-                projection: 'scoped-member',
-              }
-            : {
-                catId: input.catId,
-                catConfig,
-                userId: input.userId,
-                model: binding.executionPreferences?.model,
-                profileRepository: deps.profileRepository,
-              },
-        )
-      : undefined;
+  const frozenL0Input = captureL0
+    ? captureInvocationL0Input(
+        isScopedMember
+          ? {
+              catId: input.catId,
+              catConfig,
+              model:
+                (catConfig.clientId === 'kimi' && binding.accountEnv?.KIMI_MODEL_NAME) ||
+                binding.executionPreferences?.model ||
+                catConfig.defaultModel,
+              projection: 'scoped-member',
+            }
+          : {
+              catId: input.catId,
+              catConfig,
+              userId: input.userId,
+              model: binding.executionPreferences?.model,
+              profileRepository: deps.profileRepository,
+              openingCapsule,
+            },
+      )
+    : undefined;
   const prepared = {
     ...binding,
     ...deepFreeze(captured),

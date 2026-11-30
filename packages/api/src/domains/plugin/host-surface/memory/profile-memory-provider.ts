@@ -5,21 +5,31 @@ import {
   type ProfileMemoryOwnerAction,
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
-import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
+import { callMemoryOwner, type MemoryPluginHost, MemoryProviderCallError } from './memory-plugin-host.js';
 
 export function createProfileMemoryProvider(provider: MemoryPluginHost) {
+  const get = (owner: string, memoryId: string) =>
+    callMemoryOwner(
+      provider,
+      { operation: 'profile.get', input: { memoryId } },
+      profileOutputSchemas['profile.get'],
+      owner,
+    );
   return {
+    get,
+    async readOpeningCapsule(owner: string) {
+      try {
+        const entry = await get(owner, 'capsule');
+        return entry?.id === 'capsule' ? entry.content : null;
+      } catch (error) {
+        if (error instanceof MemoryProviderCallError) return null;
+        throw error;
+      }
+    },
     approveCapsule: (owner: string, input: CapsuleApprovalRequest['input']) =>
       callMemoryOwner(provider, { operation: CAPSULE_APPROVAL_OPERATION, input }, capsuleApprovalResult, owner),
     list: (owner: string) =>
       callMemoryOwner(provider, { operation: 'profile.list', input: {} }, profileOutputSchemas['profile.list'], owner),
-    get: (owner: string, memoryId: string) =>
-      callMemoryOwner(
-        provider,
-        { operation: 'profile.get', input: { memoryId } },
-        profileOutputSchemas['profile.get'],
-        owner,
-      ),
     provenance: (owner: string, memoryId: string, revision: string) =>
       callMemoryOwner(
         provider,

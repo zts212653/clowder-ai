@@ -33,6 +33,7 @@ export async function registerLunaCuration(deps: {
   reEmbed: (anchor: string, text: string) => Promise<void>;
   deliver: (opts: DeliverOpts) => Promise<string>;
   resolveProvider?: (catId: string) => CurationProvider;
+  readOpeningCapsule?: CurationProvider['readOpeningCapsule'];
 }) {
   const { app, db, projectRoot, ownerUserId, messageStore, threadStore } = deps;
   const preference = () => readCurationPreference(projectRoot);
@@ -44,7 +45,7 @@ export async function registerLunaCuration(deps: {
     resolveService: () => {
       const catId = preference().curatorCatId;
       deps.agentRegistry.get(catId);
-      return deps.resolveProvider?.(catId) ?? resolveCurationProvider(projectRoot, catId);
+      return deps.resolveProvider?.(catId) ?? resolveCurationProvider(projectRoot, catId, deps.readOpeningCapsule);
     },
     db,
     ownerUserId,

@@ -20,6 +20,7 @@ export interface CurationProvider {
   accountIdentity?: string;
   service: Pick<AgentService, 'invoke'>;
   options?: AgentServiceOptions;
+  readOpeningCapsule?: import('../cats/services/agents/providers/l0-input-capture.js').OpeningCapsuleReader;
 }
 interface LunaClientDeps {
   resolveService: () => CurationProvider;

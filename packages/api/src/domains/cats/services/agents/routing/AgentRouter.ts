@@ -573,6 +573,7 @@ export interface AgentRouterOptions {
   eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
   /** F231 canonical profile owner for F299 source-lifecycle binding. */
   profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
+  readOpeningCapsule?: import('../providers/l0-input-capture.js').OpeningCapsuleReader;
   /** Durable source admission for route-serial occupied-slot Queue fallback. */
 }
 
@@ -677,6 +678,7 @@ export class AgentRouter {
   private threadOverviewOpportunitySource?: import('../../../../memory/cue/sources/ThreadOverviewMemoryCueSource.js').ThreadOverviewMemoryCueSource;
   private eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
   private profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
+  private readonly readOpeningCapsule?: import('../providers/l0-input-capture.js').OpeningCapsuleReader;
   private speechMentionRe: RegExp;
 
   private rebuildRuntimeCaches(agentRegistry: AgentRegistry): void {
@@ -775,6 +777,7 @@ export class AgentRouter {
     this.eventCueOpportunitySource = options.eventCueOpportunitySource;
     this.threadOverviewOpportunitySource = options.threadOverviewOpportunitySource;
     this.profileRepository = options.profileRepository;
+    this.readOpeningCapsule = options.readOpeningCapsule;
   }
 
   refreshFromRegistry(agentRegistry: AgentRegistry): void {
@@ -1515,6 +1518,7 @@ export class AgentRouter {
           : {}),
         ...(this.eventCueOpportunitySource ? { eventCueOpportunitySource: this.eventCueOpportunitySource } : {}),
         ...(this.profileRepository ? { profileRepository: this.profileRepository } : {}),
+        ...(this.readOpeningCapsule ? { readOpeningCapsule: this.readOpeningCapsule } : {}),
       },
       messageStore: this.messageStore,
       deliveryCursorStore: this.deliveryCursorStore,

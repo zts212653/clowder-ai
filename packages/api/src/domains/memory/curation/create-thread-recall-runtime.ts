@@ -14,13 +14,15 @@ export function createThreadRecallSource(input: {
   threadStore: IThreadStore;
   messageStore: IMessageStore;
   logger: { info: (fields: object, message: string) => void };
+  readOpeningCapsule?: import('../LunaCurationClient.js').CurationProvider['readOpeningCapsule'];
 }) {
   const repository = new ThreadOverviewRepository(input);
   const preference = () => readCurationPreference(input.projectRoot);
   const librarian = new LunaThreadLibrarian({
     repository,
     workingDirectory: input.projectRoot,
-    resolveProvider: () => resolveCurationProvider(input.projectRoot, preference().curatorCatId),
+    resolveProvider: () =>
+      resolveCurationProvider(input.projectRoot, preference().curatorCatId, input.readOpeningCapsule),
     onDirectory: (directory) =>
       input.logger.info(
         { coverage: directory.coverage, directoryChars: JSON.stringify(directory.entries).length },

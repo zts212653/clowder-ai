@@ -15,7 +15,11 @@ import { captureMemberExecutionPreferences } from '../cats/services/agents/provi
 import type { AgentServiceOptions } from '../cats/services/types.js';
 
 /** Same member account/model resolution as ordinary native invocations; no new account layer. */
-export function resolveCurationProvider(projectRoot: string, catId: string) {
+export function resolveCurationProvider(
+  projectRoot: string,
+  catId: string,
+  readOpeningCapsule?: import('../cats/services/agents/providers/l0-input-capture.js').OpeningCapsuleReader,
+) {
   const config = catRegistry.tryGet(catId)?.config;
   if (!config || config.clientId !== 'openai') throw new Error(`Curator ${catId} needs an OpenAI native member`);
   const model = getCatModel(catId);
@@ -58,6 +62,7 @@ export function resolveCurationProvider(projectRoot: string, catId: string) {
     model,
     accountIdentity: options.codexAccountLaunch?.accountRevision ?? account?.id ?? 'native_tool',
     options,
+    readOpeningCapsule,
     service: new CodexAgentService({ catId: config.id, model, carrierMode: 'exec_json' }),
   };
 }

@@ -35,6 +35,7 @@ export async function runLunaNative(input: {
           catConfig: input.provider.catConfig,
           userId,
           model: input.provider.model,
+          openingCapsule: (await input.provider.readOpeningCapsule?.(userId)) ?? null,
         })
       : undefined);
   const options: AgentServiceOptions = {
