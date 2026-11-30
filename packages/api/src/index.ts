@@ -632,7 +632,7 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
-import { findSourceWorkAcrossTopic } from './routes/work-topic-source-lookup.js';
+import { findSourceWorkAcrossTopic, projectAllMessageArtifacts } from './routes/work-topic-source-lookup.js';
 import { workTopicRoutes } from './routes/work-topics.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
@@ -5477,11 +5477,9 @@ async function initializeApi(
                 exhausted: page.exhausted,
               };
             },
-            projectMessages: ({ messages, threadId, threadTitle }) =>
-              messages.flatMap((message) =>
-                projectRecentMessageArtifactPage(message, SOURCE_LOOKUP_ARTIFACTS_PER_MESSAGE).artifacts.map(
-                  (artifact) => ({ ...artifact, threadId, threadTitle }),
-                ),
+            projectMessage: ({ message }) =>
+              projectAllMessageArtifacts(message, SOURCE_LOOKUP_ARTIFACTS_PER_MESSAGE, (target, limit) =>
+                projectRecentMessageArtifactPage(target, limit),
               ),
             projectLineage: async ({ artifacts }) => {
               const resolver = artifactWorkLineageHolder.current;
