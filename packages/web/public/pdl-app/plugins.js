@@ -11,7 +11,6 @@ function bindPluginSpaces() {
     pendingInventoryRead,
     inventoryRefreshPromise,
     inventoryRefreshPending,
-    inventoryRefreshAt,
     inventoryRetryTimer;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
@@ -40,8 +39,6 @@ function bindPluginSpaces() {
   }
   // The plugin list is always read (entries follow it); a pushed operation change re-reads it.
   api.on('cat-cafe:plugin-operation-changed', function () {
-    // A refresh that just completed already carries this operation; do not add a third read for its immediate echo.
-    if (inventoryRefreshAt !== undefined && Date.now() - inventoryRefreshAt < 1000) return;
     settleHold(read());
   });
   function opOf(plugin) {
@@ -282,16 +279,22 @@ function bindPluginSpaces() {
   }
   function loadInventory(startupAttempt) {
     if (chatPort.exportMids !== undefined) return Promise.resolve();
-    if (loaded) {
-      if (inventoryRefreshPromise) return inventoryRefreshPromise;
-      inventoryRefreshPromise = readInventory().finally(function () {
-        inventoryRefreshPromise = undefined;
-      });
-      return inventoryRefreshPromise;
-    }
     if (pendingInventoryRead) {
       inventoryRefreshPending = true;
       return pendingInventoryRead;
+    }
+    if (inventoryRefreshPromise) {
+      inventoryRefreshPending = true;
+      return inventoryRefreshPromise;
+    }
+    if (loaded) {
+      inventoryRefreshPromise = readInventory().finally(function () {
+        inventoryRefreshPromise = undefined;
+        if (!inventoryRefreshPending) return;
+        inventoryRefreshPending = false;
+        settleHold(loadInventory());
+      });
+      return inventoryRefreshPromise;
     }
     clearTimeout(inventoryRetryTimer);
     inventoryRetryTimer = undefined;
@@ -347,7 +350,6 @@ function bindPluginSpaces() {
     }
     loaded = true;
     load = '';
-    inventoryRefreshAt = Date.now();
     readIndexes();
     if (started && (register() || changed)) void chatDataRender();
   }
