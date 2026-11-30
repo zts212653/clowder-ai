@@ -15,9 +15,11 @@ import type { CapabilitiesConfig, CapabilityEntry } from '@cat-cafe/shared';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   expandManagedMcpNamesForUserMerge,
+  isExternalMcpServerAllowedForCarrier,
   isMcpEnabledForCat,
   resolveBinaryRoot,
   resolveCatCafeNodeCommand,
+  resolveClientIdForCat,
   resolvePencilCommand,
   SENSITIVE_KEY_PATTERNS,
 } from '../../../../../../config/capabilities/capability-orchestrator.js';
@@ -361,6 +363,16 @@ export async function resolveAcpMcpServers(
           log.info({ name }, 'Skipping globally disabled external server');
           continue;
         }
+        // F286/F333: never broadcast a discovered server to a foreign carrier.
+        if (
+          !isExternalMcpServerAllowedForCarrier(
+            storedCapability,
+            opts?.catId ? resolveClientIdForCat(opts.catId) : undefined,
+          )
+        ) {
+          log.info({ name, catId: opts?.catId }, 'Skipping external server discovered from another carrier');
+          continue;
+        }
         const { capability: cap, available } = projectInvocationPluginMcp(storedCapability);
         if (!available) {
           unavailableLocal.add(name);
@@ -471,7 +483,12 @@ export function resolveDisabledServerIds(
   const disabled = new Set(
     invocationPluginMcpConfig(capConfig, catId, (cap) => isMcpEnabledForCat(cap, catId, options))
       .capabilities.filter((cap) => cap.type === 'mcp')
-      .filter((cap) => !isMcpEnabledForCat(cap, catId, options) || !projectInvocationPluginMcp(cap).available)
+      .filter(
+        (cap) =>
+          !isMcpEnabledForCat(cap, catId, options) ||
+          !isExternalMcpServerAllowedForCarrier(cap, resolveClientIdForCat(catId)) ||
+          !projectInvocationPluginMcp(cap).available,
+      )
       .map((cap) => cap.id),
   );
   if (disabled.has('cat-cafe')) {

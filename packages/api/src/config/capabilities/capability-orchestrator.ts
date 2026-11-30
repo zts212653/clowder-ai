@@ -916,14 +916,65 @@ export function buildCatCafeMcpDescriptor(projectRoot: string): McpServerDescrip
 // `cat-cafe` server only via registerFullToolset). F207 Phase B0 adds the
 // finance read-only data plane as its own split server. The split servers
 // replace the legacy all-in-one topology for fresh managed installs.
-const CAT_CAFE_SPLIT_SERVER_IDS = [
-  'cat-cafe-collab',
-  'cat-cafe-memory',
+//
+// F286/F333 MCP context governance: the six managed splits are NOT one tier.
+// `cat-cafe-collab` + `cat-cafe-memory` are the always-present collaboration
+// core. The remaining four are optional domain modules: their servers are
+// materialized (so enabling the module never needs a reinstall) but start dark
+// until the owner or the module explicitly enables them. This is what keeps
+// 30 rarely-used tool schemas out of every ordinary conversation.
+export const CORE_REQUIRED_SPLIT_IDS = ['cat-cafe-collab', 'cat-cafe-memory'] as const;
+export const OPTIONAL_MODULE_SPLIT_IDS = [
   'cat-cafe-signals',
   'cat-cafe-limb',
   'cat-cafe-audio',
   'cat-cafe-finance',
 ] as const;
+const CAT_CAFE_SPLIT_SERVER_IDS = [...CORE_REQUIRED_SPLIT_IDS, ...OPTIONAL_MODULE_SPLIT_IDS] as const;
+
+const OPTIONAL_MODULE_SPLIT_ID_SET: ReadonlySet<string> = new Set(OPTIONAL_MODULE_SPLIT_IDS);
+
+/** True when `id` is an optional domain module rather than the always-on core. */
+export function isOptionalModuleSplitId(id: string): boolean {
+  return OPTIONAL_MODULE_SPLIT_ID_SET.has(id);
+}
+
+// Discovered-from labels are written by `discoverExternalMcpServersTagged`.
+// They name the CLI whose config file carried the server, so the owner carrier
+// is derivable without guessing. Unknown labels intentionally have no owner:
+// those keep the historical behavior instead of silently disappearing.
+const DISCOVERED_FROM_CLIENT_ID: Readonly<Record<string, string>> = {
+  claude: 'anthropic',
+  codex: 'openai',
+  gemini: 'google',
+  antigravity: 'antigravity',
+  kimi: 'kimi',
+};
+
+/**
+ * Source-isolation guard for discovered external MCP servers.
+ *
+ * A server discovered from one CLI's config must not be auto-broadcast to a
+ * different carrier (the reported `node_repl` leak: discoveredFrom "codex"
+ * appeared in DSH/Claude tool surfaces). Explicit cross-carrier opt-in on the
+ * capability, or the user's own project `.mcp.json`, remains the escape hatch.
+ * Entries without a proven owner keep the previous behavior.
+ */
+export function isExternalMcpServerAllowedForCarrier(
+  cap: Pick<CapabilityEntry, 'source' | 'discoveredFrom' | 'allowCrossCarrier'>,
+  clientId: string | undefined,
+): boolean {
+  if (cap.source !== 'external' || !cap.discoveredFrom) return true;
+  if (cap.allowCrossCarrier === true) return true;
+  const owner = DISCOVERED_FROM_CLIENT_ID[cap.discoveredFrom];
+  if (!owner || !clientId) return true;
+  return clientId === owner;
+}
+
+/** Client (carrier) id for a cat, or undefined when the cat is unknown. */
+export function resolveClientIdForCat(catId: string): string | undefined {
+  return catRegistry.tryGet(catId)?.config.clientId;
+}
 
 const CAT_CAFE_SUPPLEMENTAL_SPLIT_SERVERS = [
   { id: 'cat-cafe-limb', entrypoint: 'limb.js' },
@@ -977,7 +1028,8 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-signals',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/signals.js')],
-      enabled: true,
+      // Optional module: materialized but dark until explicitly enabled.
+      enabled: false,
       source: 'cat-cafe',
     },
     {
@@ -985,7 +1037,8 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-limb',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/limb.js')],
-      enabled: true,
+      // Optional module: materialized but dark until explicitly enabled.
+      enabled: false,
       source: 'cat-cafe',
     },
     {
@@ -993,7 +1046,8 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-audio',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/audio.js')],
-      enabled: true,
+      // Optional module: materialized but dark until explicitly enabled.
+      enabled: false,
       source: 'cat-cafe',
     },
     {
@@ -1001,7 +1055,8 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-finance',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/finance.js')],
-      enabled: true,
+      // Optional module: materialized but dark until explicitly enabled.
+      enabled: false,
       source: 'cat-cafe',
     },
   ];
@@ -1039,6 +1094,10 @@ function buildSplitCapabilityEntries(projectRoot: string, legacySeed?: LegacyCat
   const entries = descriptors.map((descriptor) => {
     const entry = toCapabilityEntry(descriptor);
     if (legacySeed) {
+      // Legacy migration only: the all-in-one `cat-cafe` server really did
+      // expose these tools, so its enabled state is the user's existing intent
+      // for ALL splits (including optional modules). Fresh bootstrap has no
+      // seed and therefore keeps optional modules dark.
       entry.enabled = legacySeed.enabled;
       entry.globalEnabled = legacySeed.enabled;
       if (legacySeed.overrides) {
@@ -1412,10 +1471,14 @@ export async function bootstrapCapabilities(
  *
  * Unlike `migrateLegacyCatCafeCapability` (requires legacy `cat-cafe` entry) or
  * `ensureCatCafeMainServer` (requires core 3 splits to already exist), this
- * function unconditionally ensures ALL 6 managed split servers are present.
+ * function unconditionally ensures all 6 managed split servers are present.
  *
- * Newly added entries inherit enabled/blockedCats from the first existing
- * managed split (if any), maintaining user intent for the managed MCP surface.
+ * F286/F333: presence is not the same as being switched on. Missing CORE
+ * splits inherit enabled/blockedCats from the first existing managed split or
+ * the legacy main (maintaining user intent). Missing OPTIONAL module splits are
+ * always added disabled — a fresh or partially healed config must not gain
+ * signals/limb/audio/finance schemas just because `cat-cafe-collab` is enabled.
+ * Existing optional entries keep whatever explicit switch the user set.
  */
 export function ensureCoreManagedMcps(
   config: CapabilitiesConfig,
@@ -1497,6 +1560,14 @@ export function ensureCoreManagedMcps(
       if (inheritFrom.mcpServer?.workingDir) {
         entry.mcpServer!.workingDir = inheritFrom.mcpServer.workingDir;
       }
+    }
+
+    // Optional domain modules never inherit an enabled state: they require an
+    // explicit owner/module switch, otherwise every ordinary thread pays for
+    // 30+ rarely-used tool schemas.
+    if (isOptionalModuleSplitId(descriptor.name)) {
+      entry.enabled = false;
+      entry.globalEnabled = false;
     }
 
     // Legacy overrides→blockedCats take precedence over inherited blockedCats
@@ -1677,7 +1748,10 @@ export function resolveServersForCat(
           (STREAMABLE_HTTP_PROVIDERS.has(provider) || entry?.config.agyProfile?.carrier === 'native') &&
           !!mcpServer.url?.trim()
         : hasUsableTransport(mcpServer);
-    const enabled = enabledFromConfig && transportSupported && localActivationAvailable;
+    // F286/F333 source isolation: a server discovered from another CLI's config
+    // stays bound to that carrier unless the capability explicitly opts in.
+    const carrierAllowed = isExternalMcpServerAllowedForCarrier(storedCapability, provider);
+    const enabled = enabledFromConfig && transportSupported && localActivationAvailable && carrierAllowed;
 
     // MCP server names must not contain colons — Codex uses `mcp:<name>/<tool>`
     // convention, so colons in the name break tool resolution. Plugin capability

@@ -148,6 +148,14 @@ export interface CapabilityEntry {
    * Absent for manually added or cat-cafe managed entries.
    */
   discoveredFrom?: string;
+  /**
+   * Explicit opt-in to load a discovered external MCP on carriers other than the
+   * one whose config file discovered it. Absent means strict source isolation:
+   * a server discovered from a Codex config is only declared to Codex, never
+   * broadcast to Claude/DSH/Kimi. Project-level `.mcp.json` entries are a
+   * separate, explicit authoring surface and are unaffected.
+   */
+  allowCrossCarrier?: boolean;
   /** F204: Skill source directory (parent of skill subdirs). Stored at registration
    *  time so mount-health checks don't need to reverse-lookup from plugin manifests.
    *  Relative to project root. Only for type: 'skill' with pluginId. */
