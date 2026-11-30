@@ -7076,7 +7076,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           return turnStore.transitionTerminal(invocationId, terminal);
         };
         let result: Awaited<ReturnType<typeof commitTerminal>> | undefined;
-        if (!scope || terminal.status !== 'succeeded') {
+        // An unconfirmed provider status alone does not establish a turn outcome.
+        const hasKnownInterruption = canConfirmWindowsExit || turnExecutionInterruptionReason !== undefined;
+        if (
+          !scope ||
+          (terminal.status !== 'succeeded' && (terminal.status !== 'interrupted' || hasKnownInterruption))
+        ) {
           result = await commitTerminal(!scope && unclosedServiceIterators.size === 0 ? terminal.endedAt : undefined);
         }
         if (scope && canConfirmWindowsExit) {
