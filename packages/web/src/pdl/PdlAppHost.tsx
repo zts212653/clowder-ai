@@ -115,6 +115,7 @@ import { type ChatData, composerTrigger } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
+import { hasOpenWorkspaceDocumentEditor } from './interface-reload-editor';
 import {
   createNativeMember,
   pickMemberTemplate,
@@ -990,6 +991,7 @@ function ChatBinding({
       ...(current.current.reply ? { replyTo: current.current.reply.id } : {}),
     });
     const unsubscribe = subscribe(async () => {
+      if (hasOpenWorkspaceDocumentEditor(document)) return 'document';
       if (composing?.isConnected || reloadActivity.current) return 'busy';
       if (locallyHeldFile()) return 'attachment';
       const threadId = current.current.threadId;
@@ -1003,6 +1005,7 @@ function ChatBinding({
       } catch {
         return 'draft';
       }
+      if (hasOpenWorkspaceDocumentEditor(document)) return 'document';
       if (locallyHeldFile()) return 'attachment';
       if (
         composing?.isConnected ||

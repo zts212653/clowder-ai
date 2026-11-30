@@ -45,7 +45,7 @@ interface DesktopUpdateSettings {
   autoCheck: boolean;
 }
 
-type DesktopInterfaceReloadStatus = 'ready' | 'attachment' | 'draft' | 'busy';
+type DesktopInterfaceReloadStatus = 'ready' | 'attachment' | 'draft' | 'busy' | 'document';
 
 interface DesktopBridge {
   onPrepareInterfaceReload?: (prepare: () => Promise<DesktopInterfaceReloadStatus>) => () => void;

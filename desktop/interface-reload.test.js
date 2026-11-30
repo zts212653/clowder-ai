@@ -66,9 +66,19 @@ test('a known attachment, failed draft save, or active editor keeps the page', a
   }
 });
 
+test('an open collaborative document stays mounted and has no reload action', async () => {
+  const { run, window, calls } = fixture({ status: 'document' });
+  await run(window);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].type, 'info');
+  assert.match(calls[1].message, /协作文档/);
+  assert.equal(calls[1].buttons, undefined);
+});
+
 test('no renderer answer keeps the original page unless the user explicitly continues', async () => {
   const stopped = fixture({ status: null });
   await stopped.run(stopped.window);
+  assert.match(stopped.calls[1].message, /未保存/);
   assert.equal(stopped.calls[1].defaultId, 0);
   assert.equal(stopped.calls[1].cancelId, 0);
   assert.equal(stopped.calls.includes('reload'), false);

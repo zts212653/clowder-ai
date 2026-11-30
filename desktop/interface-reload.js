@@ -60,6 +60,7 @@ function createInterfaceReloadHandler({ dialog, MessageChannelMain, prepareTimeo
   const blocked = {
     attachment: '还有未保存的附件。请回到对应会话处理附件，再重新加载。',
     draft: '草稿暂时无法保存。当前输入已保留，请稍后重试。',
+    document: '协作文档仍在打开。请先保存修改并关闭文档，再重新加载。',
     busy: '输入或发送尚未完成。请完成当前操作，再重新加载。',
   };
   let inProgress = false;
@@ -83,7 +84,7 @@ function createInterfaceReloadHandler({ dialog, MessageChannelMain, prepareTimeo
         const { response } = await dialog.showMessageBox(window, {
           type: 'warning',
           title,
-          message: '无法确认是否有未发送的文字或附件。重新加载可能丢失它们。',
+          message: '无法确认界面里是否有未保存的内容。重新加载可能丢失文档修改、未发送的文字或附件。',
           buttons: ['先不重载', '仍然重新加载'],
           defaultId: 0,
           cancelId: 0,
