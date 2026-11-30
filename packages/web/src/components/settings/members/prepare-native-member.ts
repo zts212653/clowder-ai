@@ -18,9 +18,13 @@ export function usesDshDesktopSetup(
     !form.accountRef &&
     form.carrier === 'acp' &&
     isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs)) &&
-    (/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(form.acpCommand.replaceAll('\\', '/')) ||
-      runtimes.some((runtime) => runtime.dshDesktop && runtime.acp?.command === form.acpCommand) ||
-      (!editing && form.acpCommand === 'dsh' && form.acpStartupArgs === '--profile acp'))
+    (form.acpAgentProvider
+      ? form.acpAgentProvider === 'plugin:official.agent-dsh/dsh'
+      : /\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(form.acpCommand.replaceAll('\\', '/')) ||
+        runtimes.some(
+          (runtime) => runtime.dshDesktop && !runtime.acp?.agentProvider && runtime.acp?.command === form.acpCommand,
+        ) ||
+        (!editing && form.acpCommand === 'dsh' && form.acpStartupArgs === '--profile acp'))
   );
 }
 

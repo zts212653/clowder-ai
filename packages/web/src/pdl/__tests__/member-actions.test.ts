@@ -217,6 +217,66 @@ it('reads the current member catalog when opening settings, including externally
   expect(settings.dshMembers).toEqual(['new-dsh']);
 });
 
+it.each([
+  { provider: 'plugin:other/tool', command: 'C:/DSH/resources/runtime/cli/bin/dsh.cmd', canSave: true },
+  { provider: 'plugin:official.agent-dsh/dsh', command: '/custom/desktop/dsh.cmd', canSave: false },
+])('edits and reopens the saved model using its own provider ($provider)', async ({ provider, command, canSave }) => {
+  const cat = {
+    ...cats[0],
+    clientId: 'acp',
+    carrier: 'acp' as const,
+    configurationSource: 'native_tool' as const,
+    accountRef: '',
+    agentProvider: provider,
+    acp: { command, startupArgs: ['--profile', 'acp'] },
+    defaultModel: 'old-model',
+  };
+  const newModel = 'new-model';
+  const native = {
+    id: 'dsh',
+    label: 'DSH Desktop',
+    clientId: 'acp',
+    installed: true,
+    dshDesktop: true,
+    models: [],
+    acp: { command, startupArgs: cat.acp.startupArgs },
+  };
+  let stored = cat;
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: [native] });
+    if (path === '/api/cats/' + cat.id && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body));
+      writes.push({ path, body });
+      stored = { ...stored, ...body, configurationRevision: 'rev-2' };
+      return Response.json({ cat: stored });
+    }
+    return base(path, init);
+  });
+  vi.mocked(refreshCatsNow).mockImplementation(async () => ({ cats: [stored], fromApi: true }));
+  const submit = saveMember({ ...initialState(cat), defaultModel: newModel }, cat, cat.configurationRevision);
+  if (canSave) {
+    await expect(submit).resolves.toMatchObject({ agentProvider: provider, defaultModel: newModel });
+    expect(writes.map(({ body }) => body)).toEqual([
+      { defaultModel: newModel, expectedRevision: cat.configurationRevision },
+    ]);
+    expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path.endsWith('/detect'))).toBe(false);
+  } else {
+    await expect(submit).rejects.toThrow('未找到可用的 DSH Desktop');
+    expect(writes).toEqual([]);
+    expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => path.endsWith('/detect'))).toHaveLength(1);
+  }
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path.includes('/dsh-setup/'))).toBe(false);
+  const reopened = await readMemberSettings();
+  expect(reopened.dshMembers).toEqual(canSave ? [] : [cat.id]);
+  expect(initialState((await refreshCatsNow()).cats[0])).toMatchObject({
+    defaultModel: canSave ? newModel : cat.defaultModel,
+    acpAgentProvider: provider,
+    acpCommand: command,
+  });
+});
+
 it('saves strategy intent through its owner, validates thresholds once and returns the confirmed capability', async () => {
   const form: StrategyFormState = {
     strategy: 'hybrid',
