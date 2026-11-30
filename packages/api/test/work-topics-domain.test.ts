@@ -12,7 +12,11 @@ import {
 import { WorkTopicError } from '../src/domains/work-topics/work-topic-errors.js';
 import { WorkTopicService } from '../src/domains/work-topics/work-topic-service.js';
 import { createTopicThread, planThreadCreation } from '../src/domains/work-topics/work-topic-thread-create.js';
-import { computeWorkTopicWorksScope, mergeWorkTopicWorks } from '../src/domains/work-topics/work-topic-works.js';
+import {
+  computeWorkTopicWorksScope,
+  mergeWorkTopicWorks,
+  projectWorkTopicWorksPage,
+} from '../src/domains/work-topics/work-topic-works.js';
 import { readWorkTopicRecentWorks } from '../src/domains/work-topics/work-topic-works-read.js';
 
 const WORKSPACE = { ok: true as const };
@@ -333,11 +337,12 @@ describe('work topic domain', () => {
     assert.equal(plan.projectPath, await realpath(moduleDir));
   });
 
-  it('keeps the original directory when the idempotency ticket write failed', async () => {
+  it('recovers a partial commit from the owned thread and never loses its directory', async () => {
     const threadStore = new ThreadStore();
     const { store, service } = makeService(threadStore, workspace);
     const topic = await service.createTopic('user-a', { title: 't' });
     const idempotencyKey = '4a1c7b9e-2d3f-4a5b-8c9d-0e1f2a3b4c55';
+    const originalPath = await realpath(join(workspace, 'topics', topic.id));
 
     const originalPut = store.putThreadCreateTicket.bind(store);
     store.putThreadCreateTicket = async () => {
@@ -357,14 +362,117 @@ describe('work topic domain', () => {
       { userId: 'user-a', workTopicId: topic.id, idempotencyKey },
       { service, store, threadStore },
     );
-    assert.equal(retried.kind, 'created');
-    if (retried.kind !== 'created') return;
-    assert.equal(retried.thread.projectPath, await realpath(join(workspace, 'topics', topic.id)));
+    assert.equal(retried.kind, 'replayed');
+    if (retried.kind !== 'replayed') return;
+    assert.equal(retried.thread.projectPath, originalPath);
     assert.deepEqual(await store.listMembers('user-a', topic.id), [retried.thread.id]);
-    assert.equal(
-      (await store.getThreadCreateTicket('user-a', idempotencyKey))?.resolvedProjectPath,
-      retried.thread.projectPath,
+    const ticket = await store.getThreadCreateTicket('user-a', idempotencyKey);
+    assert.equal(ticket?.resolvedProjectPath, retried.thread.projectPath);
+    assert.equal(ticket?.state, 'committed');
+  });
+
+  it('recovers a partial commit even after the original binding was removed', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const repo = join(workspace, 'repo-explicit');
+    await mkdir(repo, { recursive: true });
+    const binding = await service.bindDirectory('user-a', topic.id, { path: repo, label: 'explicit' });
+    const idempotencyKey = '6b2d8c0f-3e4a-4b6c-9d0e-1f2a3b4c5d66';
+
+    const originalPut = store.putThreadCreateTicket.bind(store);
+    store.putThreadCreateTicket = async () => {
+      throw new Error('ticket store down');
+    };
+    await assert.rejects(() =>
+      createTopicThread(
+        { userId: 'user-a', workTopicId: topic.id, directoryBindingId: binding.binding.bindingId, idempotencyKey },
+        { service, store, threadStore },
+      ),
     );
+    store.putThreadCreateTicket = originalPut;
+    await service.unbindDirectory('user-a', topic.id, binding.binding.bindingId);
+
+    // The original binding is gone; resolving directories again would 404. The
+    // owned thread still carries the frozen decision.
+    const retried = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, idempotencyKey },
+      { service, store, threadStore },
+    );
+    assert.equal(retried.kind, 'replayed');
+    if (retried.kind !== 'replayed') return;
+    assert.equal(retried.thread.projectPath, await realpath(repo));
+  });
+
+  it('replays a committed ticket read-only and never re-adds a detached conversation', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const idempotencyKey = '8c3e9d10-4f5b-4c7d-8e1f-2a3b4c5d6e77';
+    const first = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, idempotencyKey },
+      { service, store, threadStore },
+    );
+    assert.equal(first.kind, 'created');
+    if (first.kind !== 'created') return;
+    await service.detachThread('user-a', topic.id, first.thread.id);
+    assert.deepEqual(await store.listMembers('user-a', topic.id), []);
+
+    const replay = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, idempotencyKey },
+      { service, store, threadStore },
+    );
+    assert.equal(replay.kind, 'replayed');
+    if (replay.kind !== 'replayed') return;
+    assert.equal(replay.thread.id, first.thread.id);
+    // The user's later action wins: replay must not resurrect membership.
+    assert.deepEqual(await store.listMembers('user-a', topic.id), []);
+    assert.equal((await threadStore.get(first.thread.id))?.workTopicId, undefined);
+  });
+
+  it('rejects a stale transfer from a source topic that no longer owns the conversation', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const first = await service.createTopic('user-a', { title: 'first' });
+    const second = await service.createTopic('user-a', { title: 'second' });
+    const third = await service.createTopic('user-a', { title: 'third' });
+    const thread = threadStore.create('user-a', 'conversation');
+    await service.attachThread('user-a', first.id, thread.id);
+    await service.attachThread('user-a', second.id, thread.id, { confirmTransfer: true });
+
+    // A parallel transfer that still believes the conversation is in `first`.
+    const stale = await store.transferMember({
+      userId: 'user-a',
+      threadId: thread.id,
+      fromTopicId: first.id,
+      toTopicId: third.id,
+      at: Date.now(),
+    });
+    assert.deepEqual(stale.ok, false);
+    assert.equal(stale.ok === false ? stale.reason : '', 'transfer_stale');
+    assert.deepEqual(await store.listMembers('user-a', third.id), []);
+    assert.deepEqual(await store.listMembers('user-a', second.id), [thread.id]);
+    assert.equal((await threadStore.get(thread.id))?.workTopicId, second.id);
+  });
+
+  it('never rolls membershipVersion back when an older topic snapshot is saved', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const staleSnapshot = await store.getTopic(topic.id);
+    assert.ok(staleSnapshot);
+    const thread = threadStore.create('user-a', 'conversation');
+    await service.registerThreadMembership({
+      userId: 'user-a',
+      topicId: topic.id,
+      threadId: thread.id,
+      joinedAt: Date.now(),
+    });
+    assert.equal(await store.getMembershipVersion(topic.id), 1);
+
+    await store.saveTopic({ ...staleSnapshot, title: 'renamed', membershipVersion: 0 });
+    assert.equal(await store.getMembershipVersion(topic.id), 1);
+    assert.equal((await store.getTopic(topic.id))?.title, 'renamed');
   });
 
   it('never leaves two ownerships when the projection write fails mid-transfer', async () => {
@@ -449,5 +557,62 @@ describe('work topic domain', () => {
     assert.notEqual(context.currentThreadWorkingDirectory, 'default');
     const rendered = formatWorkTopicAgentContext(context);
     assert.doesNotMatch(rendered, /工作目录：default/);
+  });
+
+  it('uses the frozen cwd supplied by the caller instead of re-deriving it', async () => {
+    const threadStore = new ThreadStore();
+    const { service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const legacy = threadStore.create('user-a', 'legacy');
+    await service.attachThread('user-a', topic.id, legacy.id);
+    const attached = await threadStore.get(legacy.id);
+    assert.ok(attached);
+
+    const frozen = await service.buildAgentContext('user-a', attached, {
+      frozenWorkingDirectory: '/frozen/turn-dir',
+    });
+    assert.equal(frozen?.currentThreadWorkingDirectory, '/frozen/turn-dir');
+    const unknown = await service.buildAgentContext('user-a', attached, { frozenWorkingDirectory: null });
+    assert.equal(unknown?.currentThreadWorkingDirectory, null);
+  });
+
+  it('emits deliveries on the first page only with a page-local total', () => {
+    const artifact = {
+      type: 'file',
+      catId: 'cat',
+      createdAt: 10,
+      threadId: 'thread_1',
+      name: 'a.txt',
+    } as unknown as Parameters<typeof mergeWorkTopicWorks>[0][number];
+    const delivery = {
+      deliveryId: 'wtdel_page',
+      topicId: 'wtopic_page',
+      ownerUserId: 'user-a',
+      savedBy: { kind: 'human' as const, actorId: 'user-a' },
+      target: { kind: 'topic-file' as const, relativePath: 'files/report.html', sha256: 'b'.repeat(64), size: 2 },
+      title: 'report.html',
+      mime: 'text/html',
+      createdAt: 20,
+    };
+
+    const first = projectWorkTopicWorksPage({ artifacts: [artifact], deliveries: [delivery], includeDeliveries: true });
+    assert.equal(first.pageTotal, first.cards.length);
+    assert.equal(first.deliveries.length, 1);
+    assert.equal(
+      first.cards.some((card) => card.kind === 'topic-delivery' || card.kind === 'merged'),
+      true,
+    );
+
+    const second = projectWorkTopicWorksPage({
+      artifacts: [artifact],
+      deliveries: [delivery],
+      includeDeliveries: false,
+    });
+    assert.deepEqual(second.deliveries, []);
+    assert.equal(second.pageTotal, 1);
+    assert.equal(
+      second.cards.every((card) => card.kind === 'thread-work'),
+      true,
+    );
   });
 });

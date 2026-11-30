@@ -69,7 +69,8 @@ describe('RedisWorkTopicStore atomic writes', () => {
     const { store, at, userId, topicId, threadId, seedTopic, projectTopicId } = makeStore();
     await seedTopic();
     const result = await store.mutateMember({ userId, topicId, threadId, at, mode: 'add' });
-    assert.deepEqual(result, { ok: false, reason: 'thread_missing' });
+    assert.equal(result.ok, false);
+    assert.equal(result.ok === false ? result.reason : '', 'thread_missing');
     assert.deepEqual(await store.listMembers(userId, topicId), []);
     assert.equal(await projectTopicId(), null);
   });
@@ -92,6 +93,40 @@ describe('RedisWorkTopicStore atomic writes', () => {
 
     await store.mutateMember({ userId, topicId, threadId, at: at + 2, mode: 'remove' });
     assert.equal(await projectTopicId(), null);
+  });
+
+  it('rejects a second transfer that still claims the stale source topic', async () => {
+    const { store, at, userId, topicId, threadId, seedTopic, seedThread, projectTopicId } = makeStore();
+    const first = `wtopic_${randomUUID()}`;
+    const third = `wtopic_${randomUUID()}`;
+    await seedTopic(first);
+    await seedTopic(topicId);
+    await seedTopic(third);
+    await seedThread();
+    await store.mutateMember({ userId, topicId: first, threadId, at, mode: 'add' });
+    await store.transferMember({ userId, threadId, fromTopicId: first, toTopicId: topicId, at: at + 1 });
+
+    // A parallel transfer still believes `first` owns the conversation.
+    const stale = await store.transferMember({ userId, threadId, fromTopicId: first, toTopicId: third, at: at + 2 });
+    assert.equal(stale.ok, false);
+    assert.equal(stale.ok === false ? stale.reason : '', 'transfer_stale');
+    assert.deepEqual(await store.listMembers(userId, third), []);
+    assert.deepEqual(await store.listMembers(userId, topicId), [threadId]);
+    assert.equal(await projectTopicId(), topicId);
+  });
+
+  it('never rolls membershipVersion back when a stale topic snapshot is saved', async () => {
+    const { store, at, userId, topicId, threadId, seedTopic, seedThread } = makeStore();
+    await seedTopic();
+    await seedThread();
+    const stale = await store.getTopic(topicId);
+    assert.ok(stale);
+    await store.mutateMember({ userId, topicId, threadId, at, mode: 'add' });
+    assert.equal(await store.getMembershipVersion(topicId), 1);
+
+    await store.saveTopic({ ...stale, title: 'renamed', membershipVersion: 0 });
+    assert.equal(await store.getMembershipVersion(topicId), 1);
+    assert.equal((await store.getTopic(topicId))?.title, 'renamed');
   });
 
   it('claims one delivery for parallel retries with the same idempotency key', async () => {

@@ -8,7 +8,14 @@ import {
   resolveWorkspaceFilesystemPath,
   WorkspaceSecurityError,
 } from '../src/domains/workspace/workspace-security.js';
-import { assertTopicDirectoryTarget, isTopicPrivatePath } from '../src/utils/topic-private-path.js';
+import { buildTree } from '../src/routes/workspace.js';
+import {
+  assertTopicDirectoryTarget,
+  effectiveWorkspaceRoot,
+  isTopicPrivatePath,
+  isTopicPrivatePathLexical,
+  resolveTopicPrivateRoots,
+} from '../src/utils/topic-private-path.js';
 
 describe('work topic private path guard', () => {
   let root = '';
@@ -49,5 +56,43 @@ describe('work topic private path guard', () => {
 
   it('refuses a topic directory target outside the topics root', async () => {
     await assert.rejects(() => assertTopicDirectoryTarget(join(root, 'elsewhere'), root), /topics root/);
+  });
+
+  it('protects the fallback workspace root when CAT_CAFE_WORKSPACE_ROOT is unset', async () => {
+    const previous = process.env.CAT_CAFE_WORKSPACE_ROOT;
+    delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+    try {
+      const effective = effectiveWorkspaceRoot();
+      const roots = resolveTopicPrivateRoots();
+      // The topic service falls back to the same monorepo root for lazy creation,
+      // so the generic guard must protect exactly that subtree.
+      assert.equal(roots.length, 1);
+      assert.equal(roots[0], join(effective, 'topics'));
+      assert.equal(isTopicPrivatePathLexical(join(effective, 'topics', 'wtopic_x', 'note.txt')), true);
+      await assert.rejects(
+        () => resolveWorkspaceFilesystemPath(effective, 'topics/wtopic_x/note.txt'),
+        (error: unknown) => error instanceof WorkspaceSecurityError && error.code === 'DENIED',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+      else process.env.CAT_CAFE_WORKSPACE_ROOT = previous;
+    }
+  });
+
+  it('never lists the topic subtree in the workspace tree', async () => {
+    const previous = process.env.CAT_CAFE_WORKSPACE_ROOT;
+    await mkdir(join(root, 'topics', 'wtopic_a', 'nested'), { recursive: true });
+    await writeFile(join(root, 'visible.txt'), 'ok');
+    process.env.CAT_CAFE_WORKSPACE_ROOT = root;
+    try {
+      const tree = await buildTree(root, root, 0, 3);
+      const names = tree.map((node) => node.name);
+      assert.equal(names.includes('topics'), false);
+      assert.equal(names.includes('visible.txt'), true);
+      assert.equal(names.includes('ordinary'), true);
+    } finally {
+      if (previous === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+      else process.env.CAT_CAFE_WORKSPACE_ROOT = previous;
+    }
   });
 });
