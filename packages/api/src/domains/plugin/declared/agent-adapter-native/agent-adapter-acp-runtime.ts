@@ -25,7 +25,7 @@ export function createAgentAdapterAcpRuntime(
   createClient: (
     input: Parameters<AcpRuntime['open']>[0],
     signal: AbortSignal,
-  ) => Promise<{ client: NativeClient; cwd: string }>,
+  ) => Promise<{ client: NativeClient; cwd: string; openSession?: () => Promise<{ sessionId: string }> }>,
   activation: AbortSignal,
 ): AcpRuntime {
   const sessions = new Map<
@@ -51,16 +51,18 @@ export function createAgentAdapterAcpRuntime(
     const scope = AbortSignal.any([activation, signal]);
     scope.throwIfAborted();
     if (sessions.has(input.hostSessionId)) return { ok: false, code: 'failed' };
-    const { client, cwd } = await createClient(input, scope);
+    const { client, cwd, openSession } = await createClient(input, scope);
     const close = addAbortListener(scope, () => {
       void client.close().catch(() => {});
     });
     let opened = false;
     try {
       scope.throwIfAborted();
-      const native = input.resumeNativeSessionId
-        ? await client.resumeSession(input.resumeNativeSessionId, cwd, [])
-        : await client.newSession(cwd, []);
+      const native = openSession
+        ? await openSession()
+        : input.resumeNativeSessionId
+          ? await client.resumeSession(input.resumeNativeSessionId, cwd, [])
+          : await client.newSession(cwd, []);
       scope.throwIfAborted();
       if (!native.sessionId || (input.resumeNativeSessionId && native.sessionId !== input.resumeNativeSessionId))
         return { ok: false, code: input.resumeNativeSessionId ? 'resume_unavailable' : 'failed' };

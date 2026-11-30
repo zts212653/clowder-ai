@@ -78,6 +78,7 @@ async function createDesktopClient(
   )
     throw new Error('DSH Desktop saved credential bridge is not from the managed setup');
 
+  if (!startup) throw new Error('DSH startup module is required');
   const module = fileURLToPath(startup.moduleUrl);
   const asset = join(await realpath(launch.packageRoot), 'src', 'dsh-l0-series.mjs');
   const marker = '<!-- clowder-l0:' + createHash('sha256').update(launch.instructions).digest('hex') + ' -->';

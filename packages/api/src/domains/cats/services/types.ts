@@ -1201,6 +1201,7 @@ export interface AgentServiceOptions {
     projectRoot: string;
     config: import('../../../config/cat-config-loader.js').AcpVariantConfig;
     environment?: Readonly<Record<string, string>>;
+    agyProfile?: import('@cat-cafe/shared').AgyProfileConfig;
   }>;
   /** Rich content blocks (e.g. images) to pass to the CLI agent */
   contentBlocks?: readonly MessageContent[];

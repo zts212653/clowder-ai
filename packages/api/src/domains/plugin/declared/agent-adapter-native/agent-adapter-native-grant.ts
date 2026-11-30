@@ -23,7 +23,7 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   if (!grant) return;
   if (grant.command === 'dsh') return grantAgentAdapterDshDesktop(request);
 
-  if (grant.command === 'agy' && ['openSession', 'startTurn', 'release'].includes(request.action))
+  if (grant.command === 'agy' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action))
     return grantAgentAdapterAgy(request);
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);

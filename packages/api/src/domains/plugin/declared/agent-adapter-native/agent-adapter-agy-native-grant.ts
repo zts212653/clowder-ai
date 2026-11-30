@@ -8,6 +8,7 @@ import { resolveAgyFileAccountOwner } from '../../../../config/agy-quota-identit
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { hostAgyNativeAgentName } from '../../../cats/services/agents/providers/agy-native/launch/agy-session-compatibility.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
+import { grantSavedAgyAcp } from './agent-adapter-agy-acp-grant.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 
 const nativeId = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
@@ -19,6 +20,8 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
   const scope = request.hostSession;
   const activation = request.activationSignal;
   if (!scope || !request.catId || activation.aborted) return;
+  const savedAcp = grantSavedAgyAcp(request);
+  if (savedAcp || scope.hostOptions?.registeredAcpLaunch?.agyProfile) return savedAcp;
   const catId = createCatId(request.catId);
   const key = JSON.stringify([request.pluginInstanceId, catId, scope.sessionId]);
   let sessions = activations.get(activation);

@@ -59,4 +59,30 @@ describe('hub-cat-editor AGY Native Neon & Windows paths', () => {
 
     expect(() => buildAgyProfilePatch(form, null, 'oauth')).toThrow('Profile 根目录和批准工作区必须使用绝对路径');
   });
+  it('saves the independent AGY adapter while preserving the selected ACP command, model and login', () => {
+    const form = {
+      ...initialState(),
+      catId: 'gemini4',
+      name: 'Gemini',
+      displayName: 'Gemini',
+      mentionPatterns: '@gemini4',
+      clientId: 'google' as const,
+      carrier: 'acp' as const,
+      agyAcpEnabled: true,
+      agyProfileEnabled: true,
+      agyProfileId: 'gemini4',
+      agyTrustedWorkspaces: 'C:/fixture/workspace',
+      accountRef: 'gemini',
+      defaultModel: 'gemini-4-neon-high',
+      acpAgentProvider: 'plugin:official.agent-agy/agy',
+      acpCommand: 'C:/fixture/agy.exe',
+      acpStartupArgs: 'acp',
+      configurationSource: 'managed_account' as const,
+    };
+    const payload = buildCatPayload(form, null, 'oauth');
+    expect(payload.agentProvider).toBe('plugin:official.agent-agy/agy');
+    expect(payload.acp).toMatchObject({ command: 'C:/fixture/agy.exe', startupArgs: ['acp'] });
+    expect(payload.agyProfile).toMatchObject({ carrier: 'acp', profileId: 'gemini4', model: 'gemini-4-neon-high' });
+    expect(payload.accountRef).toBe('gemini');
+  });
 });

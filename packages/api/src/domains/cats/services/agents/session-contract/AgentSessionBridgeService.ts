@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CatId } from '@cat-cafe/shared';
+import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
 import type * as Service from '../../types.js';
 import type { AgentMessage, AgentServiceOptions as InvokeOptions, MessageMetadata } from '../../types.js';
 import { projectSessionEvent } from './event-projection.js';
@@ -85,7 +86,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
     options: InvokeOptions,
     signal: AbortSignal,
   ): Promise<Contract.OpenSessionResult> {
-    const instructions = options.systemPrompt ?? '';
+    const instructions =
+      options.registeredAcpLaunch?.agyProfile && options.frozenL0Input
+        ? renderFrozenL0Input(options.frozenL0Input)
+        : (options.systemPrompt ?? '');
     const { provider } = this.input;
     const cached = this.sessions.get(host.sessionId);
     if (cached && (!provider.revalidateInstructions || cached.instructions === instructions)) return cached.opened;

@@ -1,4 +1,5 @@
-﻿import {
+﻿import type { NativeSessionBinding } from '@cat-cafe/shared';
+import {
   agentAdapterCancelResultSchema,
   agentAdapterEventSchema,
   agentAdapterOpenResultSchema,
@@ -19,6 +20,7 @@ export type AgentAdapterSessionScope = Readonly<
     OpenSessionInput,
     'sessionId' | 'cwd' | 'config' | 'executionAccount' | 'instructions' | 'model' | 'hostOptions'
   > & {
+    recordNativeBinding?(binding: NativeSessionBinding): void;
     resumeNativeSessionId?: string;
     nativeSessionId?: string;
     prompt?: string;
@@ -45,7 +47,12 @@ export function createAgentAdapterSessionProvider(
 ): AgentSessionProvider {
   const bindings = new Map<
     string,
-    { nativeId: string | undefined; scope: AgentAdapterSessionScope; rejectedNativeId?: string }
+    {
+      nativeId: string | undefined;
+      scope: AgentAdapterSessionScope;
+      rejectedNativeId?: string;
+      hostBinding?: NativeSessionBinding;
+    }
   >();
   async function* readEvents(
     stream: AsyncIterable<unknown>,
@@ -53,6 +60,16 @@ export function createAgentAdapterSessionProvider(
     turn: TurnRef,
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
+    const admitted = bindings.get(sessionId)?.hostBinding;
+    if (admitted)
+      yield {
+        type: 'native_bound',
+        nativeSessionId: admitted.cliSessionId,
+        nativeSessionBinding: admitted,
+        scope: 'session',
+        sessionId,
+        seq: ++seq,
+      };
     for await (const value of stream) {
       lifetime.throwIfAborted();
       const result = agentAdapterEventSchema.safeParse(value);
@@ -89,7 +106,9 @@ export function createAgentAdapterSessionProvider(
         ...(executionAccount === undefined ? {} : { executionAccount }),
       };
       const publicInput = { sessionId, instructions, ...(model === undefined ? {} : { model }) };
+      let hostBinding: NativeSessionBinding | undefined;
       const open = async (request: OpenSessionInput['resume']) => {
+        hostBinding = undefined;
         const result = agentAdapterOpenResultSchema.safeParse(
           await invoke(
             'openSession',
@@ -97,6 +116,9 @@ export function createAgentAdapterSessionProvider(
             signal,
             {
               ...scope,
+              recordNativeBinding(binding) {
+                hostBinding = binding;
+              },
               ...(hostOptions === undefined ? {} : { hostOptions }),
               ...(request === undefined ? {} : { resumeNativeSessionId: request.nativeSessionId }),
             },
@@ -115,8 +137,10 @@ export function createAgentAdapterSessionProvider(
       const nativeId = result.binding.state === 'bound' ? result.binding.nativeSessionId : undefined;
       if (fallback ? nativeId === fallback.previousSessionId : resume && nativeId !== resume.nativeSessionId)
         return { ok: false, code: 'resume_unavailable', reason: 'Agent adapter returned an unexpected session' };
+      if (hostBinding && hostBinding.cliSessionId !== nativeId) protocolError();
       bindings.set(sessionId, {
         nativeId,
+        hostBinding,
         scope,
         ...(fallback ? { rejectedNativeId: fallback.previousSessionId } : {}),
       });

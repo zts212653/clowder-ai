@@ -98,9 +98,11 @@ function buildAcpTransportConfig(form: HubCatEditorFormState, cat?: CatData | nu
     form.acpAgentProvider === 'plugin:official.agent-dsh/dsh' &&
     form.configurationSource === 'native_tool' &&
     isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs));
-  if (form.acpAgentProvider && !usesDshDesktopAdapter) return { command: 'plugin-agent', startupArgs: [] };
-  const transport = form.acpTransport ?? 'stdio';
   const officialAgy = usesAgyAcp(form);
+  const usesSavedAgyAdapter = officialAgy && form.acpAgentProvider === 'plugin:official.agent-agy/agy';
+  if (form.acpAgentProvider && !usesDshDesktopAdapter && !usesSavedAgyAdapter)
+    return { command: 'plugin-agent', startupArgs: [] };
+  const transport = form.acpTransport ?? 'stdio';
   const command =
     trimText(form.acpCommand) || (officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
   if (!command) throw new Error('ACP Command 不能为空');

@@ -271,7 +271,21 @@ export function freezeExecutionAccountBinding(input: {
       : undefined;
   const registeredAcpLaunch =
     acp && (catConfig?.agentProvider ?? acp.agentProvider)?.startsWith('plugin:')
-      ? deepFreeze({ projectRoot, config: structuredClone(acp), environment: catConfig?.env })
+      ? deepFreeze({
+          projectRoot,
+          config: structuredClone(acp),
+          environment: catConfig?.env,
+          ...(provider === 'google' &&
+          (catConfig?.agentProvider ?? acp.agentProvider) === agyAdapterRef &&
+          catConfig?.agyProfile?.enabled &&
+          catConfig.agyProfile.carrier === 'acp' &&
+          resolvedAccount?.client === 'google' &&
+          resolvedAccount.authType === 'oauth' &&
+          !resolvedAccount.agy &&
+          !Object.keys(resolvedAccount.envVars ?? {}).length
+            ? { agyProfile: structuredClone(catConfig.agyProfile) }
+            : {}),
+        })
       : undefined;
   return Object.freeze({
     catConfig,
