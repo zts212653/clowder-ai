@@ -18,7 +18,11 @@ interface RegisteredInput {
   metadata?: { provider: string; model: string };
   nativePreparation?: Pick<
     AgentService,
-    'injectsL0Natively' | 'captureInvocationOptions' | 'freshnessCarrierCapability'
+    | 'injectsL0Natively'
+    | 'captureInvocationOptions'
+    | 'freshnessCarrierCapability'
+    | 'supportsToolExecutionPolicy'
+    | 'assertScopedMemberAccount'
   >;
   resolveInstructions?(options: AgentServiceOptions): Promise<string>;
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void };
@@ -64,7 +68,9 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
     const service = this.hostService();
-    return service?.supportsToolExecutionPolicy?.bind(service);
+    return (
+      service?.supportsToolExecutionPolicy?.bind(service) ?? this.input.nativePreparation?.supportsToolExecutionPolicy
+    );
   }
   get boundedWatcherSessionCapability(): AgentService['boundedWatcherSessionCapability'] {
     const service = this.hostService();
@@ -72,7 +78,7 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get assertScopedMemberAccount(): AgentService['assertScopedMemberAccount'] {
     const service = this.hostService();
-    return service?.assertScopedMemberAccount?.bind(service);
+    return service?.assertScopedMemberAccount?.bind(service) ?? this.input.nativePreparation?.assertScopedMemberAccount;
   }
   get resolveScopedNativeAccount(): AgentService['resolveScopedNativeAccount'] {
     const service = this.hostService();
@@ -152,9 +158,12 @@ export class RegisteredSessionAgentService implements AgentService {
       injectsL0Natively: service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively,
       captureInvocationOptions:
         service?.captureInvocationOptions?.bind(service) ?? this.input.nativePreparation?.captureInvocationOptions,
-      supportsToolExecutionPolicy: service?.supportsToolExecutionPolicy?.bind(service),
+      supportsToolExecutionPolicy:
+        service?.supportsToolExecutionPolicy?.bind(service) ??
+        this.input.nativePreparation?.supportsToolExecutionPolicy,
       boundedWatcherSessionCapability: service?.boundedWatcherSessionCapability?.bind(service),
-      assertScopedMemberAccount: service?.assertScopedMemberAccount?.bind(service),
+      assertScopedMemberAccount:
+        service?.assertScopedMemberAccount?.bind(service) ?? this.input.nativePreparation?.assertScopedMemberAccount,
       resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),
       freshnessCarrierCapability:
         service?.freshnessCarrierCapability?.bind(service) ?? this.input.nativePreparation?.freshnessCarrierCapability,
@@ -198,7 +207,9 @@ export class RegisteredSessionAgentService implements AgentService {
     else if (!provider) code = 'session_host_service_unavailable';
     else if (
       options?.toolExecutionPolicy &&
-      binding.service?.supportsToolExecutionPolicy?.(options.toolExecutionPolicy) !== true
+      (binding.service?.supportsToolExecutionPolicy ?? this.input.nativePreparation?.supportsToolExecutionPolicy)?.(
+        options.toolExecutionPolicy,
+      ) !== true
     )
       code = 'read_only_tool_policy_unavailable';
     else if (!options?.hostSessionId) code = 'host_session_unavailable';
@@ -219,6 +230,24 @@ export class RegisteredSessionAgentService implements AgentService {
           metadata: { ...metadata },
           timestamp: Date.now(),
         };
+      return;
+    }
+    if (options?.pluginNativeLaunch && this.input.nativePreparation?.supportsToolExecutionPolicy) {
+      // A plugin-scoped member turn leases a fresh, per-invocation profile. It
+      // must not inherit the ordinary member's cached Host or native session.
+      const bridge = new AgentSessionBridgeService({
+        ...this.input,
+        provider: provider as AgentSessionProvider,
+        passHostOptions: true,
+        resolveHostSession: () => ({ sessionId: options.invocationId ?? options.hostSessionId ?? '' }),
+      });
+      try {
+        yield* typeof prompt === 'string'
+          ? bridge.invoke(prompt, options)
+          : bridge.invokeWithContinuityPreflight(prompt, options);
+      } finally {
+        await bridge.releaseAll('scoped_member_turn_ended');
+      }
       return;
     }
     let cached = this.cached;

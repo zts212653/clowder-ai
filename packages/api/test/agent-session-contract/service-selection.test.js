@@ -129,3 +129,24 @@ test('native Kimi members select the official adapter without changing their sav
   assert.equal(errors[0].errorCode, 'session_implementation_unavailable');
   assert.match(errors[0].error, /official\.agent-kimi/);
 });
+
+test('the registered Kimi carrier preserves scoped member account admission', async () => {
+  const { kimiNativeMemberPreparation } = await import(
+    '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js'
+  );
+  const service = new RegisteredSessionAgentService({
+    catId: 'kimi',
+    ref: { pluginId: 'official.agent-kimi', contributionId: 'kimi' },
+    registry: new SessionImplementationRegistry(),
+    ...kimiNativeMemberPreparation('kimi'),
+  });
+  for (const candidate of [service, service.forInvocation()]) {
+    const snapshot = { accountRef: 'selected', accountRevision: 'fixture', displayName: 'QA' };
+    assert.throws(() => candidate.assertScopedMemberAccount(undefined), /kimi_scoped_account_required/);
+    assert.throws(
+      () => candidate.assertScopedMemberAccount({ ...snapshot, authType: 'oauth' }),
+      /kimi_scoped_oauth_unavailable/,
+    );
+    assert.doesNotThrow(() => candidate.assertScopedMemberAccount({ ...snapshot, authType: 'api_key' }));
+  }
+});
