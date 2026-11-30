@@ -217,7 +217,7 @@ function checkedPath(input) {
   const missing = [];
   for (;;) {
     try {
-      return join(realpathSync(current), ...missing);
+      return join(realpathSync.native(current), ...missing);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
       // A dangling link is an existing filesystem object, not a removed checkout.

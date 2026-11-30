@@ -118,7 +118,7 @@ test('Windows restore reports how to preserve a partially restored checkout befo
   assert.ok(attempted.status >= 8, attempted.stderr);
   assert.equal(git(path, 'rev-parse', 'HEAD').trim(), head);
   assert.match(attempted.stderr, /git worktree move/);
-  assert.ok(attempted.stderr.includes(path));
+  assert.ok(attempted.stderr.includes(receipt.path));
 
   const updated = Buffer.from('new local edits');
   writeFileSync(join(path, relative), updated);
