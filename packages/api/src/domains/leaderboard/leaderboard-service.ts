@@ -54,43 +54,41 @@ function daysAgoMs(n: number): number {
   return Date.now() - n * 86_400_000;
 }
 
-export interface MessageFetcher {
-  getRecent(limit?: number): Promise<MessageLike[]> | MessageLike[];
-}
-
-export interface LeaderboardStores {
-  gameStore?: GameStore;
-  achievementStore?: AchievementStore;
-  userId?: string;
+export interface LeaderboardReadSources {
+  messageStore: {
+    getRecent(limit: number, userId: string): MessageLike[] | Promise<MessageLike[]>;
+  };
+  gameStore?: Pick<GameStore, 'computeGameStats'>;
+  achievementStore?: Pick<AchievementStore, 'getUnlocked' | 'getCvoLevel'>;
 }
 
 export async function getLeaderboardStats(
-  messageFetcher: MessageFetcher,
+  sources: LeaderboardReadSources,
+  userId: string,
   range: LeaderboardRange,
-  stores?: LeaderboardStores,
 ): Promise<LeaderboardStatsResponse> {
   const catNames = getCatNames();
   const sinceMs = range === '7d' ? daysAgoMs(7) : range === '30d' ? daysAgoMs(30) : undefined;
   const sinceIso = sinceMs ? new Date(sinceMs).toISOString() : undefined;
 
-  const [allMessages, gitEntries] = await Promise.all([messageFetcher.getRecent(10000), fetchGitLog(sinceIso)]);
+  const [allMessages, gitEntries] = await Promise.all([
+    sources.messageStore.getRecent(10000, userId),
+    fetchGitLog(sinceIso),
+  ]);
 
   // Filter messages by date range (numeric comparison)
-  const messages = sinceMs
-    ? (allMessages as MessageLike[]).filter((m) => m.timestamp >= sinceMs)
-    : (allMessages as MessageLike[]);
+  const messages = sinceMs ? allMessages.filter((message) => message.timestamp >= sinceMs) : allMessages;
 
   const mentions = computeMentionStats(messages, catNames, range);
   const work = computeWorkStats(gitEntries, getAuthorMap(), catNames);
 
   // Phase B: silly stats + game stats
   const silly = computeSillyStats(messages, catNames);
-  const games = stores?.gameStore?.computeGameStats(catNames);
+  const games = sources.gameStore?.computeGameStats(catNames);
 
   // Phase C: achievements + operator level
-  const userId = stores?.userId;
-  const achievements = userId ? stores?.achievementStore?.getUnlocked(userId) : undefined;
-  const cvoLevel = userId ? stores?.achievementStore?.getCvoLevel(userId) : undefined;
+  const achievements = sources.achievementStore?.getUnlocked(userId);
+  const cvoLevel = sources.achievementStore?.getCvoLevel(userId);
 
   return {
     mentions,
