@@ -1310,39 +1310,42 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         const controller = invocationTracker.getController?.(threadId, catId);
         const projectedChildId = candidate.activeRun?.invocationId;
         const childId = candidate.invocationId ?? projectedChildId;
-        const turn = childId && turns ? await turns.get(childId) : null;
-        const child =
-          turn?.status === 'running' &&
-          turn.parentInvocationId === executionId &&
-          turn.threadId === threadId &&
-          turn.userId === userId &&
-          turn.catId === catId
-            ? turn
-            : null;
-        let stopIntentWriteFailed = false;
-        if (turns && child) {
+        let child: TurnExecutionRecord | undefined;
+        let stopIntentPersistenceUnconfirmed = false;
+        if (turns && childId) {
           try {
-            // Persist the request before handing it to the provider. Teardown may outlive this Host.
-            if (!(await turns.recordUserStopRequested(child.invocationId, Date.now()))) return { cancelled: false };
+            const turn = await turns.get(childId);
+            if (
+              turn?.status === 'running' &&
+              turn.parentInvocationId === executionId &&
+              turn.threadId === threadId &&
+              turn.userId === userId &&
+              turn.catId === catId
+            ) {
+              child = turn;
+              // Record the request before handing it to the provider: teardown can outlive this Host.
+              if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };
+            }
           } catch (err) {
-            request.log.error({ err, invocationId: child.invocationId }, 'could not persist exact user Stop');
-            stopIntentWriteFailed = true;
+            request.log.error({ err, invocationId: childId }, 'could not confirm exact user Stop persistence');
+            stopIntentPersistenceUnconfirmed = true;
           }
         }
-        // The ledger write may have yielded while this member took a new queue slot or turn.
+        // The ledger I/O may have yielded while this member took a new queue slot or turn.
         const activeChildId = invocationTracker.getActiveSlots(threadId).find((slot) => slot.catId === catId)
           ?.activeRun?.invocationId;
         if (
           invocationTracker.getExecutionId?.(threadId, catId) !== executionId ||
           (controller && invocationTracker.getController?.(threadId, catId) !== controller) ||
           (projectedChildId && activeChildId !== projectedChildId) ||
-          (child && activeChildId && activeChildId !== child.invocationId)
+          ((child || stopIntentPersistenceUnconfirmed) && activeChildId && activeChildId !== childId)
         )
           return { cancelled: false };
         const result = cancelTrackedInvocation({ threadId, userId, catId, request });
         if (!result.cancelled) return result;
-        const receipt = stopIntentWriteFailed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
-        return child && hasUnconfirmedProviderTeardown(child)
+        const receipt = stopIntentPersistenceUnconfirmed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
+        const teardownPending = child ? hasUnconfirmedProviderTeardown(child) : stopIntentPersistenceUnconfirmed;
+        return teardownPending
           ? { cancelled: false, cancellationRequested: true, ...receipt }
           : { ...result, ...receipt };
       }

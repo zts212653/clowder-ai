@@ -110,12 +110,12 @@ async function createStopFixture(t) {
     agentSessionMutex: { forceReleaseByScope: () => ({ releasedHolders: 0, rejectedWaiters: 0 }) },
     turnExecutionStore: home.turns,
   });
-  const stop = () =>
+  const stop = (withExpectedChild = true) =>
     app.inject({
       method: 'POST',
       url: '/api/threads/thread-a/executions/live/parent-requested-stop/cancel',
       headers: { 'x-cat-cafe-user': stopped.userId },
-      payload: { catId: stopped.catId, expectedInvocationId: stopped.invocationId },
+      payload: { catId: stopped.catId, ...(withExpectedChild ? { expectedInvocationId: stopped.invocationId } : {}) },
     });
   return { home, stopped, sibling, tracker, controller, broadcasts, stop };
 }
@@ -168,71 +168,86 @@ describe('F048 Phase C restart continuation', () => {
     assert.equal(home.wakes[1].targetCatId, stopped.catId);
   });
 
-  test('a Stop write error still cancels the exact live execution and reports missing restart protection', async (t) => {
-    const { home, stopped, controller, broadcasts, stop } = await createStopFixture(t);
-    const write = t.mock.method(home.turns, 'recordUserStopRequested', async () => {
-      throw new Error('injected Stop write failure');
-    });
+  for (const [stage, method] of [
+    ['read', 'get'],
+    ['write', 'recordUserStopRequested'],
+  ]) {
+    test(`a Stop ${stage} error still cancels the exact live execution and reports missing restart protection`, async (t) => {
+      const { home, stopped, controller, broadcasts, stop } = await createStopFixture(t);
+      const failure = async () => {
+        throw new Error('injected Stop ledger failure');
+      };
+      const write =
+        stage === 'write'
+          ? t.mock.method(home.turns, 'recordUserStopRequested', failure)
+          : t.mock.method(home.turns, 'recordUserStopRequested');
+      if (stage === 'read') t.mock.method(home.turns, 'get', failure, { times: 1 });
 
-    const response = await stop();
-    assert.equal(response.statusCode, 202, response.body);
-    assert.deepEqual(response.json(), {
-      ok: true,
-      status: 'pending',
-      cancelled: false,
-      cancellationRequested: true,
-      stopIntentPersistence: 'unconfirmed',
-    });
-    assert.equal(write.mock.callCount(), 1);
-    assert.equal(controller.signal.reason, 'user_cancel');
-    assert.equal(broadcasts.filter(({ type }) => type === 'status').length, 1);
-    assert.equal(
-      broadcasts.some(({ type }) => type === 'done'),
-      false,
-    );
-    const turn = home.turns.get(stopped.invocationId);
-    assert.equal(turn.status, 'running');
-    assert.equal(turn.userStopRequestedAt, undefined);
-    assert.equal(turn.providerTeardownAt, undefined);
-  });
-
-  for (const sameParent of [false, true]) {
-    test(`Stop write failure does not cancel a newer ${sameParent ? 'child of the same parent' : 'parent'}`, async (t) => {
-      const { home, stopped, tracker, broadcasts, stop } = await createStopFixture(t);
-      const writing = Promise.withResolvers();
-      const write = Promise.withResolvers();
-      t.mock.method(home.turns, 'recordUserStopRequested', () => {
-        writing.resolve();
-        return write.promise;
+      const response = await stop(false);
+      assert.equal(response.statusCode, 202, response.body);
+      assert.deepEqual(response.json(), {
+        ok: true,
+        status: 'pending',
+        cancelled: false,
+        cancellationRequested: true,
+        stopIntentPersistence: 'unconfirmed',
       });
-
-      const pending = stop();
-      await writing.promise;
-      const parentId = sameParent ? stopped.parentInvocationId : 'parent-replacement';
-      tracker.complete(stopped.threadId, stopped.catId);
-      const replacement = tracker.start(stopped.threadId, stopped.catId, stopped.userId, [stopped.catId], parentId);
-      tracker.bindLifecycleActiveRun(
-        {
-          threadId: stopped.threadId,
-          targetId: stopped.catId,
-          invocationId: 'child-replacement',
-          responseMessageId: 'reply-replacement',
-          inputEntryIds: [],
-          inputMessageIds: [],
-          privateInputEntryIds: [],
-          startedAt: 200,
-        },
-        parentId,
+      assert.equal(write.mock.callCount(), stage === 'write' ? 1 : 0);
+      assert.equal(controller.signal.reason, 'user_cancel');
+      assert.equal(broadcasts.filter(({ type }) => type === 'status').length, 1);
+      assert.equal(
+        broadcasts.some(({ type }) => type === 'done'),
+        false,
       );
-      write.reject(new Error('injected Stop write failure after replacement'));
-
-      const response = await pending;
-      assert.equal(response.statusCode, 200, response.body);
-      assert.deepEqual(response.json(), { ok: true, cancelled: false });
-      assert.equal(replacement.signal.aborted, false);
-      assert.deepEqual(broadcasts, []);
-      assert.equal(home.turns.get(stopped.invocationId).userStopRequestedAt, undefined);
+      const turn = home.turns.get(stopped.invocationId);
+      assert.equal(turn.status, 'running');
+      assert.equal(turn.userStopRequestedAt, undefined);
+      assert.equal(turn.providerTeardownAt, undefined);
     });
+
+    for (const sameParent of [false, true]) {
+      test(`Stop ${stage} failure does not cancel a newer ${sameParent ? 'child of the same parent' : 'parent'}`, async (t) => {
+        const { home, stopped, tracker, broadcasts, stop } = await createStopFixture(t);
+        const entered = Promise.withResolvers();
+        const result = Promise.withResolvers();
+        t.mock.method(
+          home.turns,
+          method,
+          () => {
+            entered.resolve();
+            return result.promise;
+          },
+          { times: 1 },
+        );
+
+        const pending = stop(false);
+        await entered.promise;
+        const parentId = sameParent ? stopped.parentInvocationId : 'parent-replacement';
+        tracker.complete(stopped.threadId, stopped.catId);
+        const replacement = tracker.start(stopped.threadId, stopped.catId, stopped.userId, [stopped.catId], parentId);
+        tracker.bindLifecycleActiveRun(
+          {
+            threadId: stopped.threadId,
+            targetId: stopped.catId,
+            invocationId: 'child-replacement',
+            responseMessageId: 'reply-replacement',
+            inputEntryIds: [],
+            inputMessageIds: [],
+            privateInputEntryIds: [],
+            startedAt: 200,
+          },
+          parentId,
+        );
+        result.reject(new Error('injected Stop ledger failure after replacement'));
+
+        const response = await pending;
+        assert.equal(response.statusCode, 200, response.body);
+        assert.deepEqual(response.json(), { ok: true, cancelled: false });
+        assert.equal(replacement.signal.aborted, false);
+        assert.deepEqual(broadcasts, []);
+        assert.equal(home.turns.get(stopped.invocationId).userStopRequestedAt, undefined);
+      });
+    }
   }
 
   test('wakes each cat the restart cut off, once per thread, as a visible system input', async () => {
