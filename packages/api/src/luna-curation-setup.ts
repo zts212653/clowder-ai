@@ -14,7 +14,7 @@ import { resolveCurationProvider } from './domains/memory/curation-provider.js';
 import { type CurationProvider, createLunaCurationClient } from './domains/memory/LunaCurationClient.js';
 import { ensureMemoryOperationsThread } from './domains/memory/MemoryOperationsThread.js';
 import { createSummaryCompactionTaskSpec } from './domains/memory/SummaryCompactionTaskSpec.js';
-import type { SummaryProjectionWriter } from './domains/memory/summary-compaction-effects.js';
+import type { SummaryWriter } from './domains/memory/summary-compaction-effects.js';
 import { reconcileSummaryPendingInput } from './domains/memory/summary-pending-input.js';
 import type { TaskRunnerV2 } from './infrastructure/scheduler/TaskRunnerV2.js';
 import type { DeliverOpts } from './infrastructure/scheduler/types.js';
@@ -24,7 +24,7 @@ export async function registerLunaCuration(deps: {
   app: FastifyInstance;
   db: Database.Database;
   runExclusive?: <T>(fn: () => T) => Promise<T>;
-  summaryWriter?: () => SummaryProjectionWriter | undefined;
+  summaryWriter?: SummaryWriter;
   projectRoot: string;
   ownerUserId: string;
   householdTimeZone: string;
@@ -38,10 +38,19 @@ export async function registerLunaCuration(deps: {
   readOpeningCapsule?: CurationProvider['readOpeningCapsule'];
 }) {
   const { app, db, projectRoot, ownerUserId, messageStore, threadStore } = deps;
+  const writer = deps.summaryWriter;
   const preference = () => readCurationPreference(projectRoot);
-  if (preference().enabled && preference().startedAt === null)
-    saveCurationPreference(projectRoot, db, { enabled: true });
-  if (preference().enabled) await ensureMemoryOperationsThread(threadStore, ownerUserId);
+  const enabled = () => preference().enabled && (!writer || writer.available());
+  let preferenceUpdate = Promise.resolve();
+  const savePreference = (input: { enabled: boolean }) => {
+    const next = preferenceUpdate.then(async () => {
+      if (writer && input.enabled && preference().startedAt === null && !(await writer.maintain({ kind: 'reset' })))
+        throw new Error('summary_writer_unavailable');
+      saveCurationPreference(projectRoot, writer ? undefined : db, input);
+    });
+    preferenceUpdate = next.catch(() => {});
+    return next;
+  };
   const overviewRepository = new ThreadOverviewRepository({ db, ownerUserId, threadStore, messageStore });
   const generateAbstractive = createLunaCurationClient({
     resolveService: () => {
@@ -51,6 +60,7 @@ export async function registerLunaCuration(deps: {
     },
     db,
     ownerUserId,
+    takeSession: writer?.takeSession,
     isSourceReadable: (threadId, messageId) => overviewRepository.isSourceReadable(threadId, messageId),
     workingDirectory: projectRoot,
     logger: { info: app.log.info.bind(app.log), error: app.log.error.bind(app.log) },
@@ -70,33 +80,50 @@ export async function registerLunaCuration(deps: {
     onAttempt: recordAttempt,
     liveSinceMs: () => preference().startedAt,
     runExclusive: deps.runExclusive,
+    summaryWriter: writer,
   });
-  if (preference().enabled) await backfill.initialize();
-  if (preference().enabled) {
-    // Restart can miss a fire-and-forget timeline notification; recheck canonical input once.
-    const markDirty = () =>
-      db
-        .prepare(`UPDATE summary_state SET pending_message_count=MAX(pending_message_count,1),
-      pending_input_revision=pending_input_revision+1`)
-        .run();
-    if (deps.runExclusive) await deps.runExclusive(markDirty);
-    else markDirty();
-  }
+  let preparation: Promise<void> | undefined;
+  const prepare = () => {
+    preparation ??= (async () => {
+      if (preference().startedAt === null) await savePreference({ enabled: true });
+      await ensureMemoryOperationsThread(threadStore, ownerUserId);
+      await backfill.initialize();
+      // Recheck canonical input after startup in case a timeline notification was missed.
+      if (writer) {
+        if (!(await writer.maintain({ kind: 'mark-dirty' }))) throw new Error('summary_writer_unavailable');
+        return;
+      }
+      const markDirty = () =>
+        db
+          .prepare(`UPDATE summary_state SET pending_message_count=MAX(pending_message_count,1),
+        pending_input_revision=pending_input_revision+1`)
+          .run();
+      if (deps.runExclusive) await deps.runExclusive(markDirty);
+      else markDirty();
+    })().catch((error: unknown) => {
+      preparation = undefined;
+      throw error;
+    });
+    return preparation;
+  };
+  if (!writer && enabled()) await prepare();
   await app.register(memoryCurationRoutes, {
     projectRoot,
     ownerUserId,
     db,
     threadStore,
     messageStore,
+    savePreference,
     modelLabel: (catId) => catRegistry.tryGet(catId)?.config.displayName ?? catId,
   });
   deps.taskRunner.register(
     createSummaryCompactionTaskSpec({
       db,
-      summaryWriter: deps.summaryWriter,
+      summaryWriter: writer,
       runExclusive: deps.runExclusive,
-      enabled: () => preference().enabled,
+      enabled,
       curation: {
+        prepare,
         timezone: deps.householdTimeZone,
         startedAt: () => preference().startedAt,
         reconcilePendingInput: (threadId, expectedWatermark, signal) =>
@@ -104,6 +131,7 @@ export async function registerLunaCuration(deps: {
             {
               db,
               runExclusive: deps.runExclusive,
+              summaryWriter: writer,
               getMessagesAfterWatermark: (thread, after, limit) =>
                 readCurationBatch(messageStore, ownerUserId, thread, after, limit, 0),
             },
@@ -153,6 +181,8 @@ export async function registerLunaCuration(deps: {
     trigger: { type: 'interval', ms: 60_000 },
     admission: {
       async gate() {
+        if (!enabled()) return { run: false as const, reason: 'summary writer unavailable or disabled' };
+        await prepare();
         const states = await backfill.initialize();
         return states.length
           ? { run: true as const, workItems: states.map((state) => ({ signal: state, subjectKey: state.threadId })) }
@@ -168,7 +198,7 @@ export async function registerLunaCuration(deps: {
     },
     state: { runLedger: 'sqlite' },
     outcome: { whenNoSignal: 'drop' },
-    enabled: () => preference().enabled,
+    enabled,
     display: { label: '历史线程概况补齐', category: 'thread', description: '按可续办批次补齐整本目录的历史概况' },
   });
 }

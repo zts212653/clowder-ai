@@ -99,6 +99,7 @@ const retainedMemoryPredecessors = new Map([
   ['0.1.0-candidate.31', '0.1.0-candidate.30'],
   ['0.1.0-candidate.32', '0.1.0-candidate.31'],
   ['0.1.0-candidate.33', '0.1.0-candidate.32'],
+  ['0.1.0-candidate.34', '0.1.0-candidate.33'],
 ]);
 
 export class LocalPluginPackageAdmissionError extends Error {

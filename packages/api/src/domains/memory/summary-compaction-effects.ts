@@ -1,3 +1,7 @@
+import type {
+  MemoryIndexSummaryCommit,
+  MemoryIndexSummaryMaintain,
+} from '@clowder-ai/plugin-memory-contract/maintenance';
 import type Database from 'better-sqlite3';
 import type { AbstractiveMessage, SummaryGenerationUsage } from './abstractive-summary-types.js';
 import { commitCurationState, overviewRevision } from './curation/LunaCurationState.js';
@@ -187,41 +191,26 @@ export function commitSummaryProjection(
   return tx.immediate();
 }
 
-export interface SummaryCommitPayload {
-  threadId: string;
-  cursor: string;
-  now: string;
-  mergedSummary: string;
-  totalTokens: number;
-  expectedSummary: string | null;
-  expectedWatermark: string | null;
-  fence: { preparedCount: number; committedEpoch: string };
-  retained: { messageCount: number; tokenCount: number; signalFlags: number; carryOver: number };
-  segments: Array<{
-    summary: string;
-    topicKey: string;
-    topicLabel: string;
-    boundaryReason: string;
-    boundaryConfidence: 'high' | 'medium' | 'low';
-    fromMessageId: string;
-    toMessageId: string;
-    messageCount: number;
-    relatedSegmentIds?: string[];
-  }>;
-  modelId: string;
-  promptVersion: string;
-  curationState: import('./curation/LunaCurationState.js').LunaCurationState | null;
-}
+type SummaryCommitPayload = MemoryIndexSummaryCommit['input'];
+type SummaryMaintenance = Exclude<MemoryIndexSummaryMaintain['input'], { kind: 'take-session' }>;
 
-/** The installed writer owns the projection; the Host only reads the CAS inputs. */
-export type SummaryProjectionWriter = (input: SummaryCommitPayload) => Promise<boolean>;
+export interface SummaryWriter {
+  available(): boolean;
+  commit(input: SummaryCommitPayload, signal?: AbortSignal): Promise<boolean>;
+  maintain(input: SummaryMaintenance, signal?: AbortSignal): Promise<boolean>;
+  takeSession(
+    threadId: string,
+    signal?: AbortSignal,
+  ): Promise<Pick<
+    import('./curation/LunaCurationState.js').LunaCurationState,
+    'sessionId' | 'providerIdentity' | 'summaryRevision'
+  > | null>;
+}
 
 export async function commitSummaryProjectionThrough(
   deps: Pick<SummaryCompactionDeps, 'db'>,
-  writer: SummaryProjectionWriter,
-  input: SummaryProjectionInput,
-): Promise<boolean> {
-  const {
+  writer: SummaryWriter['commit'],
+  {
     threadId,
     lastMessageId,
     result,
@@ -233,43 +222,41 @@ export async function commitSummaryProjectionThrough(
     pendingMessages,
     expectedSummary,
     settlement,
-  } = input;
-  const pending = deps.db
-    .prepare(
-      'SELECT last_summarized_message_id, pending_message_count, pending_token_count, pending_signal_flags FROM summary_state WHERE thread_id = ?',
-    )
-    .get(threadId) as
-    | {
-        last_summarized_message_id: string | null;
-        pending_message_count: number;
-        pending_token_count: number;
-        pending_signal_flags: number;
-      }
-    | undefined;
-  if (!pending) return false;
-  const retained = settlement
-    ? retainSummaryInputCounters(pending, settlement.processed, settlement.pending)
-    : retainUnprocessedCounters(pending, processedMessages, pendingMessages);
-  return writer({
-    threadId,
-    cursor: lastMessageId,
-    now,
-    mergedSummary,
-    totalTokens,
-    expectedSummary: expectedSummary ?? null,
-    expectedWatermark: pending.last_summarized_message_id,
-    fence: { preparedCount: suppressionFence.preparedCount, committedEpoch: suppressionFence.committedEpoch },
-    retained: {
-      messageCount: retained.count,
-      tokenCount: retained.tokens,
-      signalFlags: retained.flags,
-      carryOver: Number(retained.carryOver),
+  }: SummaryProjectionInput,
+  signal?: AbortSignal,
+  history?: { expectedWatermark: string | null; backfill: NonNullable<SummaryCommitPayload['backfill']> },
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  const watermark =
+    history ??
+    settlement ??
+    (deps.db
+      .prepare('SELECT last_summarized_message_id AS expectedWatermark FROM summary_state WHERE thread_id=?')
+      .get(threadId) as { expectedWatermark: string | null } | undefined);
+  if (!watermark) return false;
+  return writer(
+    {
+      threadId,
+      cursor: lastMessageId,
+      now,
+      mergedSummary,
+      totalTokens,
+      expectedSummary: expectedSummary ?? null,
+      expectedWatermark: watermark.expectedWatermark,
+      fence: suppressionFence,
+      processed: settlement?.processed ?? {
+        count: processedMessages.length,
+        tokens: estimateMessageTokens(processedMessages),
+      },
+      pending: settlement?.pending ?? { count: pendingMessages.length, tokens: estimateMessageTokens(pendingMessages) },
+      backfill: history?.backfill,
+      segments: result.segments,
+      modelId: result.modelId ?? 'unknown',
+      promptVersion: result.promptVersion ?? 'g2-thread-abstract-v2',
+      curationState: result.curationState ?? null,
     },
-    segments: result.segments.map((segment) => ({ ...segment })),
-    modelId: result.modelId ?? 'unknown',
-    promptVersion: result.promptVersion ?? 'g2-thread-abstract-v2',
-    curationState: result.curationState ?? null,
-  });
+    signal,
+  );
 }
 
 export async function reEmbedSummary(
@@ -299,6 +286,7 @@ export async function refreshSummaryBacklog(
       await deps.curation.reconcilePendingInput(threadId, lastMessageId);
       return;
     }
+    if (deps.summaryWriter) return;
     const remainingBatch = normalizeSummaryReadBatch(
       await deps.getMessagesAfterWatermark(threadId, lastMessageId, 200),
     );

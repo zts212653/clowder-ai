@@ -1566,9 +1566,8 @@ async function initializeApi(
   const makeMemoryIndexSources = (assertActivation?: () => void) =>
     createMemoryIndexSources({ messageStore, threadStore, ownerUserId: privateUserId, assertActivation });
   const memoryIndexSources = makeMemoryIndexSources();
-  const { createProjectIndexLifecycleProvider, createSummaryWriter, createThreadIndexWriter, createVectorIndexWriter } = await import(
-    './domains/plugin/host-surface/memory/project-index-lifecycle-provider.js'
-  );
+  const { createProjectIndexLifecycleProvider, createSummaryWriter, createThreadIndexWriter, createVectorIndexWriter } =
+    await import('./domains/plugin/host-surface/memory/project-index-lifecycle-provider.js');
   const projectIndex = createProjectIndexLifecycleProvider(memoryProvider, privateUserId);
   const publishedProjectRoot =
     !process.env.DOCS_ROOT && existsSync(join(knowledgeRoot, '.git')) ? knowledgeRoot : undefined;
@@ -2430,8 +2429,7 @@ async function initializeApi(
         runExclusive: (fn) => memoryServices.store.runExclusive(fn),
         projectRoot: resolveActiveProjectRoot(),
         ownerUserId: privateUserId,
-        summaryWriter: () =>
-          memoryProvider.canCommitSummary() ? createSummaryWriter(memoryProvider, privateUserId) : undefined,
+        summaryWriter: createSummaryWriter(memoryProvider, privateUserId),
         householdTimeZone: getCoCreatorConfig().timeZone ?? 'UTC',
         agentRegistry,
         taskRunner: taskRunnerV2,

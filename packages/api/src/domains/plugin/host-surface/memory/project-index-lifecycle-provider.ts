@@ -1,22 +1,24 @@
 import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_SUMMARY_COMMIT,
+  INDEX_SUMMARY_MAINTAIN,
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
   INDEX_VECTORS_FINISH,
   INDEX_VECTORS_MAINTAIN,
   INDEX_VECTORS_PREPARE,
+  memoryIndexSummaryCommitResult,
+  memoryIndexSummarySessionResult,
   memoryIndexVectorsCommitResult,
   memoryIndexVectorsPrepareResult,
-  memoryIndexSummaryCommitResult,
   memoryProjectDocumentsResult,
   memoryThreadIndexWriteResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { z } from 'zod';
 import type { VectorIndexWriter } from '../../../memory/commit-store-vectors.js';
 import type { ProjectIndexPort } from '../../../memory/HostedProjectIndex.js';
-import type { SummaryProjectionWriter } from '../../../memory/summary-compaction-effects.js';
 import type { ThreadIndexWriter } from '../../../memory/MemoryIndexMaintenance.js';
+import type { SummaryWriter } from '../../../memory/summary-compaction-effects.js';
 import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
 
 export function createProjectIndexLifecycleProvider(provider: MemoryPluginHost, owner: string): ProjectIndexPort {
@@ -31,10 +33,33 @@ export function createThreadIndexWriter(provider: MemoryPluginHost, owner: strin
     });
 }
 
-export function createSummaryWriter(provider: MemoryPluginHost, owner: string): SummaryProjectionWriter {
-  return async (input) =>
-    (await callMemoryOwner(provider, { operation: INDEX_SUMMARY_COMMIT, input }, memoryIndexSummaryCommitResult, owner))
-      .committed;
+export function createSummaryWriter(provider: MemoryPluginHost, owner: string): SummaryWriter {
+  return {
+    available: () => provider.canCommitSummary(),
+    commit: async (input, signal) =>
+      (
+        await callMemoryOwner(
+          provider,
+          { operation: INDEX_SUMMARY_COMMIT, input },
+          memoryIndexSummaryCommitResult,
+          owner,
+          { threadId: input.threadId, signal },
+        )
+      ).committed,
+    maintain: (input, signal) =>
+      callMemoryOwner(provider, { operation: INDEX_SUMMARY_MAINTAIN, input }, z.boolean(), owner, {
+        threadId: 'threadId' in input ? input.threadId : undefined,
+        signal,
+      }),
+    takeSession: (threadId, signal) =>
+      callMemoryOwner(
+        provider,
+        { operation: INDEX_SUMMARY_MAINTAIN, input: { kind: 'take-session', threadId } },
+        memoryIndexSummarySessionResult,
+        owner,
+        { threadId, signal },
+      ),
+  };
 }
 
 export function createVectorIndexWriter(provider: MemoryPluginHost, owner: string): VectorIndexWriter {

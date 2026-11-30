@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it } from 'node:test';
 import { SqliteEvidenceStore } from '../dist/domains/memory/SqliteEvidenceStore.js';
+import { processThread } from '../dist/domains/memory/SummaryCompactionTask.js';
 import {
   commitSummaryProjection,
   commitSummaryProjectionThrough,
@@ -66,7 +67,26 @@ it('delegates a compaction projection to the installed writer without host write
     );
     assert.equal(payload.curationState, null);
 
-    // A stopped or absent writer keeps the native path (disable compatibility).
+    await assert.doesNotReject(async () => {
+      assert.equal(
+        await processThread(
+          { thread_id: tid },
+          {
+            db,
+            enabled: () => true,
+            summaryWriter: { available: () => false },
+            curation: {
+              reconcilePendingInput: () => assert.fail('offline curation must wait before loading input'),
+            },
+          },
+          {},
+        ),
+        false,
+      );
+    });
+    assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before);
+
+    // The standalone helper remains available to local database callers.
     assert.equal(commitSummaryProjection({ db }, input), true);
     assert.equal(db.prepare('SELECT summary FROM evidence_docs WHERE anchor=?').get(anchor).summary, 'new summary');
     assert.equal(db.prepare('SELECT count(*) AS n FROM summary_segments WHERE thread_id=?').get(tid).n, 1);

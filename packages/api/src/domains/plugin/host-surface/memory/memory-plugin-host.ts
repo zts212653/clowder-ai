@@ -12,6 +12,7 @@ import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-
 import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_SUMMARY_COMMIT,
+  INDEX_SUMMARY_MAINTAIN,
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
   INDEX_VECTORS_FINISH,
@@ -19,6 +20,7 @@ import {
   INDEX_VECTORS_PREPARE,
   type MemoryIndexStatusRequest,
   type MemoryIndexSummaryCommit,
+  type MemoryIndexSummaryMaintain,
   type MemoryIndexVectorsCommit,
   type MemoryIndexVectorsFinish,
   type MemoryIndexVectorsMaintain,
@@ -116,6 +118,7 @@ type MemoryDispatch =
   | EventDispatchInput
   | MemoryIndexStatusRequest
   | MemoryIndexSummaryCommit
+  | MemoryIndexSummaryMaintain
   | MemoryProjectIndexRequest
   | MemoryProjectDocuments
   | MemoryThreadIndexWrite
@@ -243,7 +246,7 @@ export class MemoryPluginHost {
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
-      summaryCommit: offered.operations.includes(INDEX_SUMMARY_COMMIT),
+      summaryCommit: [INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN].every((op) => offered.operations.includes(op)),
       vectorMaintenance: offered.operations.includes(INDEX_VECTORS_MAINTAIN),
       vectorIndex: [INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH].every((op) =>
         offered.operations.includes(op),
@@ -419,7 +422,8 @@ export class MemoryPluginHost {
       (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
       (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
-      (request.operation === INDEX_SUMMARY_COMMIT && !binding.summaryCommit) ||
+      ((request.operation === INDEX_SUMMARY_COMMIT || request.operation === INDEX_SUMMARY_MAINTAIN) &&
+        !binding.summaryCommit) ||
       (request.operation === INDEX_VECTORS_MAINTAIN && !binding.vectorMaintenance) ||
       (!binding.vectorIndex &&
         (request.operation === INDEX_VECTORS_COMMIT ||

@@ -8,7 +8,7 @@ import {
   reEmbedSummary,
   refreshSummaryBacklog,
   reportSummaryAttempt,
-  type SummaryProjectionWriter,
+  type SummaryWriter,
 } from './summary-compaction-effects.js';
 import { SUMMARY_CONFIG } from './summary-config.js';
 import { isSummaryEligible } from './summary-eligibility.js';
@@ -37,7 +37,7 @@ export interface SummaryCompactionDeps {
   /** SQLite database (evidence.sqlite) */
   db: Database.Database;
   /** The installed memory writer owns the projection; the Host only reads its CAS inputs. */
-  summaryWriter?: () => SummaryProjectionWriter | undefined;
+  summaryWriter?: SummaryWriter;
   /** Share the append delta writer's queue; never hold it while calling the model. */
   runExclusive?: <T>(fn: () => T) => Promise<T>;
   /** Feature flag check */
@@ -83,6 +83,7 @@ export interface SummaryCompactionDeps {
   /** Logger */
   logger: { info: (msg: string) => void; error: (msg: string, err?: unknown) => void };
   curation?: {
+    prepare?: () => Promise<void>;
     timezone: string;
     now?: () => number;
     startedAt?: () => number | null;
@@ -104,6 +105,7 @@ export async function processThread(
   signal?: AbortSignal,
 ): Promise<boolean> {
   signal?.throwIfAborted();
+  if (deps.summaryWriter && !deps.summaryWriter.available()) return false;
   if (deps.curation?.reconcilePendingInput) {
     if (!(await deps.curation.reconcilePendingInput(state.thread_id, state.last_summarized_message_id, signal)))
       return false;
@@ -132,6 +134,24 @@ export async function processThread(
   if (messages.length === 0) {
     const settlement = planSummaryInputSettlement(batch, 0, state.last_summarized_message_id);
     if (!settlement) return false;
+    if (deps.summaryWriter) {
+      const committed = await deps.summaryWriter.maintain(
+        {
+          kind: 'skip',
+          threadId: state.thread_id,
+          fence: suppressionFence,
+          expectedWatermark: settlement.expectedWatermark,
+          settlement: {
+            cursor: settlement.lastMessageId,
+            processed: settlement.processed,
+            pending: settlement.pending,
+          },
+        },
+        signal,
+      );
+      if (committed) await refreshSummaryBacklog(deps, state.thread_id, settlement.lastMessageId);
+      return committed;
+    }
     const commit = () => {
       signal?.throwIfAborted();
       return settleSkippedSummaryInput(deps.db, state.thread_id, settlement, suppressionFence);
@@ -196,14 +216,15 @@ export async function processThread(
       processedMessages: messages.slice(0, coveredCount),
       pendingMessages: messages.slice(coveredCount),
     };
-    const writer = deps.summaryWriter?.();
     const commit = () => {
       signal?.throwIfAborted();
-      return writer
-        ? commitSummaryProjectionThrough(deps, writer, projection)
-        : commitSummaryProjection(deps, projection);
+      return commitSummaryProjection(deps, projection);
     };
-    committed = writer ? await commit() : deps.runExclusive ? await deps.runExclusive(commit) : await commit();
+    committed = deps.summaryWriter
+      ? await commitSummaryProjectionThrough(deps, deps.summaryWriter.commit, projection, signal)
+      : deps.runExclusive
+        ? await deps.runExclusive(commit)
+        : commit();
     if (!committed) return false;
 
     // The watermark is now canonical. Derived embedding and backlog refresh must
