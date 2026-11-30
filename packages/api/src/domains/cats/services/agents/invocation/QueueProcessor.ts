@@ -7251,15 +7251,11 @@ export class QueueProcessor {
               if (!sameOwners()) return;
               const parent = await getParent(parentId);
               if (!parent || !sameOwners()) return;
-              const batchCancellation = classifyCapturedParentCancellation(
-                batchController.signal,
-                targetCats,
-                admittedControllerByCat,
-              );
+              // Only a whole-batch abort supersedes the children's committed outcomes.
               const status =
                 parent.status !== 'running'
                   ? parent.status
-                  : batchCancellation.status || outcomes.every((child) => child === 'canceled')
+                  : batchController.signal.aborted || outcomes.every((child) => child === 'canceled')
                     ? 'canceled'
                     : outcomes.some((child) => child === 'completed' || child === 'succeeded')
                       ? 'succeeded'

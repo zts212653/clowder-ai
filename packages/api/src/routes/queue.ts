@@ -1390,12 +1390,13 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
             try {
               const turn = await turns.get(childId);
               if (
-                turn?.status === 'running' &&
-                turn.parentInvocationId === executionId &&
+                turn?.parentInvocationId === executionId &&
                 turn.threadId === threadId &&
                 turn.userId === userId &&
                 turn.catId === catId
               ) {
+                // The original child can win its terminal write while the Stop is in flight.
+                if (turn.status !== 'running') return { cancelled: false };
                 child = turn;
                 // Record the request before handing it to the provider: teardown can outlive this Host.
                 if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };

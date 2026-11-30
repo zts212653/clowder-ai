@@ -189,6 +189,7 @@ for (const kind of [
   'foreground-store-retry',
   'foreground-replacement-store-retry',
   'stop-after-deadline',
+  'success-before-stop-after-deadline',
   'batch-stop-after-deadline',
   'batch-force-reset-after-deadline',
 ]) {
@@ -197,8 +198,10 @@ for (const kind of [
   const foregroundProof = kind.startsWith('foreground');
   const forceReset = kind === 'batch-force-reset-after-deadline';
   const stopsAfterDeadline = forceReset || kind.endsWith('stop-after-deadline');
-  const singleTarget = kind === 'stop-after-deadline';
+  const successWinsStop = kind === 'success-before-stop-after-deadline';
+  const singleTarget = kind === 'stop-after-deadline' || successWinsStop;
   const batchStop = stopsAfterDeadline && !singleTarget;
+  const stopWins = stopsAfterDeadline && !successWinsStop;
   const replacesOwner = kind.includes('replacement');
   const failsFirstWrite = kind.endsWith('store-retry');
   test(
@@ -234,8 +237,32 @@ for (const kind of [
       const userId = 'user-1';
       const catId = 'opus';
       const ownership = { threadId, userId, catId, invocationId: childId };
+      const stopWriting = Promise.withResolvers();
+      const allowStopWrite = Promise.withResolvers();
+      const replyWriting = Promise.withResolvers();
+      const allowReplyWrite = Promise.withResolvers();
+      if (singleTarget) {
+        const transition = turns.transitionTerminal.bind(turns);
+        turns.transitionTerminal = async (id, terminal) => {
+          if (id === childId && terminal.status === 'canceled') {
+            stopWriting.resolve();
+            await allowStopWrite.promise;
+          }
+          return transition(id, terminal);
+        };
+      }
+      if (successWinsStop) {
+        const commitReply = h.store.commitLifecycleResponseTerminal.bind(h.store);
+        h.store.commitLifecycleResponseTerminal = async (id, patch) => {
+          if (id === responseId && patch.status === 'completed') {
+            replyWriting.resolve();
+            await allowReplyWrite.promise;
+          }
+          return commitReply(id, patch);
+        };
+      }
       const subscriptionEvents = [];
-      if (batchStop) {
+      if (stopsAfterDeadline) {
         h.processor.setStreamingHook(
           createLifecycleDelivery({
             subscribers: () => [{ subscriberId: 'fixture-subscriber', method: 'fixture.lifecycle', wire: false }],
@@ -337,6 +364,8 @@ for (const kind of [
       t.after(async () => {
         releaseProof.resolve();
         allowRetry.resolve();
+        allowStopWrite.resolve();
+        allowReplyWrite.resolve();
         if (scope && (await scope.close())) scope.clearEvidence();
         if (cacheDir) {
           if (previousCache === undefined) delete process.env.PSModuleAnalysisCachePath;
@@ -516,9 +545,10 @@ for (const kind of [
         assert.equal(turns.get(childId).status, 'running');
         if (native) assert.equal(process.kill(providerPid, 0), true);
       }
+      let exactStopOutcome;
       if (stopsAfterDeadline) {
         const originalController = h.tracker.getController(threadId, catId);
-        const stop = await h.app.inject({
+        const stopRequest = h.app.inject({
           method: 'POST',
           url: forceReset
             ? `/api/threads/${threadId}/force-reset`
@@ -526,15 +556,30 @@ for (const kind of [
           headers: { 'x-cat-cafe-user': userId },
           ...(forceReset ? {} : { payload: { catId, expectedInvocationId: childId } }),
         });
+        const stopCompletion = stopRequest.then((response) => response);
+        if (singleTarget) await stopWriting.promise;
+        if (successWinsStop) {
+          releaseProof.resolve();
+          await replyWriting.promise;
+          assert.equal(turns.get(childId).status, 'succeeded');
+          assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
+        }
+        allowStopWrite.resolve();
+        const stop = await stopCompletion;
         assert.equal(stop.statusCode, 200, stop.body);
-        assert.equal(forceReset ? stop.json().ok : stop.json().cancelled, true, stop.body);
-        assert.equal(turns.get(childId).status, 'canceled');
-        assert.equal(turns.get(childId).providerTeardownAt, undefined);
-        assert.equal(h.store.getById(responseId).lifecycle.status, 'canceled');
-        assert.equal(h.tracker.getController(threadId, catId), originalController);
-        assert.equal(h.tracker.getExecutionId(threadId, catId), undefined);
-        assert.equal(h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'), true);
-        assert.equal(calls, 1);
+        if (successWinsStop) {
+          exactStopOutcome = { cancelled: stop.json().cancelled, controllerAborted: originalController.signal.aborted };
+          allowReplyWrite.resolve();
+        } else {
+          assert.equal(forceReset ? stop.json().ok : stop.json().cancelled, true, stop.body);
+          assert.equal(turns.get(childId).status, 'canceled');
+          assert.equal(turns.get(childId).providerTeardownAt, undefined);
+          assert.equal(h.store.getById(responseId).lifecycle.status, 'canceled');
+          assert.equal(h.tracker.getController(threadId, catId), originalController);
+          assert.equal(h.tracker.getExecutionId(threadId, catId), undefined);
+          assert.equal(h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'), true);
+          assert.equal(calls, 1);
+        }
       }
       if (betweenChecks) assert.ok(negativeChecks > 1, 'foreground checks already returned negative');
       proofMayReturn = true;
@@ -562,8 +607,8 @@ for (const kind of [
         assert.equal((await h.records.get('inv-1')).status, 'running');
         assert.equal(calls, 1);
       } else {
-        const finalStatus = stopsAfterDeadline ? 'canceled' : 'succeeded';
-        assert.equal(h.store.getById(responseId).lifecycle.status, stopsAfterDeadline ? 'canceled' : 'completed');
+        const finalStatus = stopWins ? 'canceled' : 'succeeded';
+        assert.equal(h.store.getById(responseId).lifecycle.status, stopWins ? 'canceled' : 'completed');
         assert.equal(turns.get(childId).status, finalStatus);
         await waitFor(() => !h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'));
         if (forceReset) {
@@ -572,9 +617,21 @@ for (const kind of [
           await waitFor(() => nextResponseId && h.store.getById(nextResponseId)?.lifecycle.status === 'completed');
           assert.equal(calls, 2);
         }
-        const parentStatus = !stopsAfterDeadline || (batchStop && !forceReset) ? 'succeeded' : 'canceled';
-        assert.equal((await h.records.get('inv-1')).status, parentStatus);
-        if (batchStop) {
+        const parentStatus = forceReset || (singleTarget && stopWins) ? 'canceled' : 'succeeded';
+        const actualParentStatus = (await h.records.get('inv-1')).status;
+        if (successWinsStop) {
+          assert.deepEqual(
+            { ...exactStopOutcome, parent: actualParentStatus },
+            {
+              cancelled: false,
+              controllerAborted: false,
+              parent: 'succeeded',
+            },
+          );
+        } else {
+          assert.equal(actualParentStatus, parentStatus);
+        }
+        if (stopsAfterDeadline) {
           const settled = () =>
             subscriptionEvents.filter(
               ({ executionId, state }) => executionId === lifecycleIdFor('inv-1') && state === 'settled',
@@ -582,8 +639,10 @@ for (const kind of [
           await waitFor(() => settled().length > 0);
           assert.deepEqual(
             settled().map(({ outcome }) => outcome),
-            [forceReset ? 'cancelled' : 'completed'],
+            [parentStatus === 'canceled' ? 'cancelled' : 'completed'],
           );
+        }
+        if (batchStop) {
           assert.equal(turns.get('completed-sibling').status, 'succeeded');
           assert.equal(h.store.getById(siblingResponseId).lifecycle.status, 'completed');
         }
