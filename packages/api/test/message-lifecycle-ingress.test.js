@@ -800,17 +800,25 @@ describe('canonical message lifecycle ingress', () => {
       payload: { content: '这个方案是脚手架', threadId: 'thread-1', composerDraftRevision: 3 },
     });
 
-    await waitFor(
-      () => dependencies.messageStore.clearOwnerComposerDraft.mock.callCount() === 1,
-      'the handler to reach the blocked draft cleanup',
-    );
-    assert.equal(
-      order.includes('telemetry'),
-      false,
-      'the event write must not run while the 202 is still pending behind draft cleanup',
-    );
+    try {
+      await waitFor(
+        () => dependencies.messageStore.clearOwnerComposerDraft.mock.callCount() === 1,
+        'the handler to reach the blocked draft cleanup',
+      );
+      // Event-loop checkpoint: the regressed (timer-based) dispatch must get a chance to
+      // run here, otherwise this assertion passes on the old route by arriving too early.
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(
+        order.includes('telemetry'),
+        false,
+        'the event write must not run while the 202 is still pending behind draft cleanup',
+      );
+    } finally {
+      // Always release the fixture: an assertion failure must not leave the handler
+      // pending behind a blocked draft cleanup.
+      releaseDraftCleanup();
+    }
 
-    releaseDraftCleanup();
     const response = await pending;
     assert.equal(response.statusCode, 202, response.body);
     await waitFor(() => order.length >= 2, 'the telemetry write after the response');
