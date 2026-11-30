@@ -198,10 +198,11 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
         'report.md',
         'screenshot.png',
       ]);
-      assert.deepEqual(
-        [...new Set(works.map((work) => work.sourceMessageId))].sort(),
-        ['historical-delivery', 'human-image', 'human-material'],
-      );
+      assert.deepEqual([...new Set(works.map((work) => work.sourceMessageId))].sort(), [
+        'historical-delivery',
+        'human-image',
+        'human-material',
+      ]);
       assert.ok(!works.some((work) => work.name === 'cited.pdf'));
       for (const work of works.filter((candidate) => candidate.sourceMessageId === delivery.id)) {
         const opened = await app.inject({ url: work.url, headers: AUTH });

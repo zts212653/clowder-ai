@@ -232,7 +232,8 @@ export function projectMessageWorkSlice(message: AggregatorMessage, offset: numb
 
 function isPublishedMessageWork(artifact: ThreadArtifactDTO): boolean {
   /* Structured attachments are publications regardless of sender; only bare body references are excluded. */
-  if (artifact.catId === null) return artifact.type === 'image' || artifact.type === 'video' || artifact.type === 'file';
+  if (artifact.catId === null)
+    return artifact.type === 'image' || artifact.type === 'video' || artifact.type === 'file';
   return isRecentWork(artifact) || artifact.type === 'audio';
 }
 
