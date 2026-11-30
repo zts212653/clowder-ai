@@ -933,9 +933,8 @@ describe('work topic domain', () => {
   });
   it('resolves the source jump and saved version for a contentRef-only save', async () => {
     const enriched = await enrichDeliverySource({ sourceWorkContentRef: 'work-ref' }, async () => ({
-      threadId: 'thread_src',
-      messageId: 'message_src',
-      ownerRevision: 7,
+      status: 'found' as const,
+      coordinates: { threadId: 'thread_src', messageId: 'message_src', ownerRevision: 7 },
     }));
     assert.equal(enriched.sourceThreadId, 'thread_src');
     assert.equal(enriched.sourceMessageId, 'message_src');
@@ -949,7 +948,10 @@ describe('work topic domain', () => {
         sourceMessageId: 'message_own',
         sourceWorkOwnerRevision: 3,
       },
-      async () => ({ threadId: 'thread_other', messageId: 'message_other', ownerRevision: 9 }),
+      async () => ({
+        status: 'found' as const,
+        coordinates: { threadId: 'thread_other', messageId: 'message_other', ownerRevision: 9 },
+      }),
     );
     assert.equal(kept.sourceThreadId, 'thread_own');
     assert.equal(kept.sourceMessageId, 'message_own');
@@ -1225,7 +1227,10 @@ describe('work topic domain', () => {
         projectLineage: async ({ artifacts }) => artifacts,
       },
     );
-    assert.deepEqual(found, { threadId: 'thread-32', messageId: 'message_old', ownerRevision: 3 });
+    assert.deepEqual(found, {
+      status: 'found',
+      coordinates: { threadId: 'thread-32', messageId: 'message_old', ownerRevision: 3 },
+    });
     assert.equal(calls.length, 3);
     assert.equal(calls[1]?.snapshot, 'snapshot-1');
     assert.equal(calls[2]?.snapshot, 'snapshot-1');
@@ -1264,10 +1269,70 @@ describe('work topic domain', () => {
           artifacts.map((artifact) => ({ ...artifact, work: { contentRef: 'work-shared', ownerRevision: 5 } })),
       },
     );
-    assert.deepEqual(found, { threadId: 'thread-msg', messageId: 'message-src', ownerRevision: 5 });
+    assert.deepEqual(found, {
+      status: 'found',
+      coordinates: { threadId: 'thread-msg', messageId: 'message-src', ownerRevision: 5 },
+    });
   });
 
-  it('returns null when no source work matches', async () => {
+  it('scans every member, including the 201st topic member', async () => {
+    const threads = Array.from({ length: 201 }, (_, index) => ({
+      threadId: `thread-${index}`,
+      title: `t${index}`,
+    }));
+    const found = await findSourceWorkAcrossTopic(
+      { contentRef: 'work-last', threads, catalogueThreadIds: [] },
+      {
+        readCataloguePage: async () => ({ artifacts: [], snapshot: 'snapshot-1' }),
+        readMessagePage: async ({ threadId }) =>
+          threadId === 'thread-200'
+            ? {
+                messages: [{ id: 'message-last' } as unknown as StoredMessage],
+                exhausted: true,
+              }
+            : { messages: [], exhausted: true },
+        projectMessage: () => [{ sourceMessageId: 'message-last' }] as unknown as ThreadArtifactDTO[],
+        projectLineage: async ({ artifacts }) =>
+          artifacts.map((artifact) => ({ ...artifact, work: { contentRef: 'work-last', ownerRevision: 2 } })),
+      },
+    );
+    assert.deepEqual(found, {
+      status: 'found',
+      coordinates: { threadId: 'thread-200', messageId: 'message-last', ownerRevision: 2 },
+    });
+  });
+
+  it('reports an unfinished scan instead of a silent missing source', async () => {
+    const threads = Array.from({ length: 40 }, (_, index) => ({
+      threadId: `thread-${index}`,
+      title: `t${index}`,
+    }));
+    const found = await findSourceWorkAcrossTopic(
+      { contentRef: 'work-deep', threads, catalogueThreadIds: [] },
+      {
+        readCataloguePage: async () => ({ artifacts: [], snapshot: 'snapshot-1' }),
+        // Every page claims more history but never yields the work: the scan can
+        // never finish, so the result must say so rather than "missing".
+        readMessagePage: async () => ({
+          messages: [],
+          nextCursor: { timestamp: 1, id: 'cursor' },
+          exhausted: false,
+        }),
+        projectMessage: () => [],
+        projectLineage: async ({ artifacts }) => artifacts,
+      },
+    );
+    assert.deepEqual(found, { status: 'incomplete' });
+  });
+
+  it('refuses to save when the source lookup did not finish', async () => {
+    await assert.rejects(
+      () =>
+        enrichDeliverySource({ sourceWorkContentRef: 'work-deep' }, async () => ({ status: 'incomplete' as const })),
+      (error: unknown) => (error as { code?: string }).code === 'SOURCE_LOOKUP_INCOMPLETE',
+    );
+  });
+  it('reports the source as missing when nothing matches', async () => {
     const missing = await findSourceWorkAcrossTopic(
       { contentRef: 'work-missing', threads: [{ threadId: 'thread-a', title: 'a' }], catalogueThreadIds: ['thread-a'] },
       {
@@ -1277,6 +1342,6 @@ describe('work topic domain', () => {
         projectLineage: async ({ artifacts }) => artifacts,
       },
     );
-    assert.equal(missing, null);
+    assert.deepEqual(missing, { status: 'missing' });
   });
 });
