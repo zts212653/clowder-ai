@@ -1,9 +1,9 @@
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
 import { createSqliteReadDiagnostics } from '../../infrastructure/sqlite-read-diagnostics.js';
 import { CatCafeScanner } from './CatCafeScanner.js';
 import { checkpointMemoryDatabase } from './checkpoint-memory-database.js';
-import { prepareFileVectorReadWindow } from './file-vector-read-window.js';
+import { type FileVectorReadWindowSnapshot, prepareFileVectorReadWindow } from './file-vector-read-window.js';
 import { GenericRepoScanner } from './GenericRepoScanner.js';
 import type { EmbedModelInfo, IEmbeddingService } from './interfaces.js';
 import { memoryProcessStderrBoundary } from './memory-process-diagnostics.js';
@@ -16,11 +16,15 @@ import {
 } from './memory-process-protocol.js';
 import type { MemoryReadDiagnostic } from './memory-read-execution.js';
 import { describePassageVectorRead } from './native-vector-read-context.js';
-import { PassageVectorStore } from './PassageVectorStore.js';
+import { openVectorGeneration } from './open-vector-generation.js';
 import { projectEntityMentions } from './project-entity-mentions.js';
+import { reconcileVectorGenerationDatabase } from './reconcile-vector-generation.js';
 import { repackPassageVectorDatabase } from './repack-passage-vectors.js';
 import { lookupShadowRanking, SqliteEvidenceStore } from './SqliteEvidenceStore.js';
-import { VectorStore } from './VectorStore.js';
+import { readTastePullRecallRows } from './taste/taste-pull-recall-rows.js';
+import { readPendingVectorSources } from './vector-generation-pending.js';
+import { inspectVectorGeneration } from './vector-generation-readiness.js';
+import { describeVectorSearchFailure } from './vector-search-degrade-report.js';
 
 let rpcSequence = 0;
 const pending = new Map<number, { resolve(value: Extract<ParentMessage, { type: 'embedding-result' }>): void }>();
@@ -55,20 +59,35 @@ function embeddingProxy(snapshot: EmbeddingSnapshot): IEmbeddingService {
   };
 }
 
-function prepareVectorReadQuery(job: MemoryProcessJob, db: Database.Database) {
+function prepareVectorReadQuery(
+  job: MemoryProcessJob,
+  db: Database.Database,
+  observe: (snapshot: FileVectorReadWindowSnapshot) => void,
+) {
   if (job.kind !== 'search' && job.kind !== 'message-search') return;
-  return job.embedding?.passages ? prepareFileVectorReadWindow(db) : undefined;
+  return job.embedding?.passages ? prepareFileVectorReadWindow(db, undefined, observe) : undefined;
 }
 
 async function execute(
   job: MemoryProcessJob,
   started: () => void,
   report: (event: MemoryReadDiagnostic) => void,
+  observeWindow: (snapshot: FileVectorReadWindowSnapshot) => void,
+  vectorStarted: () => Promise<void>,
 ): Promise<unknown> {
   if (job.kind === 'scan') {
     started();
     const scanner = job.scanner === 'cat-cafe' ? new CatCafeScanner(job.excludes) : new GenericRepoScanner();
     return job.singlePath ? scanner.parseSingle(job.singlePath, job.root) : scanner.discover(job.root, job.options);
+  }
+  if (job.kind === 'taste-recall-read') {
+    const db = new Database(job.dbPath, { readonly: true, fileMustExist: true });
+    try {
+      started();
+      return readTastePullRecallRows(db);
+    } finally {
+      db.close();
+    }
   }
   if (job.kind === 'checkpoint') {
     started();
@@ -76,12 +95,20 @@ async function execute(
   }
   if (job.kind === 'vector-repack') {
     started();
-    return repackPassageVectorDatabase(job.dbPath);
+    return repackPassageVectorDatabase(job.dbPath, job.generationId);
+  }
+  if (job.kind === 'vector-generation-reconcile') {
+    started();
+    return reconcileVectorGenerationDatabase(job.dbPath, job.generationId);
   }
   const readJob = job.kind === 'message-search';
   if (readJob) report({ phase: 'database-initialization' });
   const store = new SqliteEvidenceStore(job.dbPath, undefined, {
     workerMode: 'read',
+    onVectorSearchDegrade: (degrade) => report({ phase: 'vector-degrade', degrade }),
+    ...(job.kind === 'message-search' && (job.options.mode ?? 'hybrid') === 'hybrid'
+      ? { onMessageVectorStart: vectorStarted }
+      : {}),
     ...(job.kind === 'search' ? { sourceRoot: job.sourceRoot, sourceRef: job.sourceRef } : {}),
   });
   await store.initialize();
@@ -89,7 +116,21 @@ async function execute(
   try {
     const db = store.getDb();
     // Only a killable read-pool child may map file-backed vector reads.
-    const readVectorQuery = prepareVectorReadQuery(job, db);
+    let readWindow: FileVectorReadWindowSnapshot | undefined;
+    const recordWindow = (snapshot: FileVectorReadWindowSnapshot) => {
+      readWindow = snapshot;
+      observeWindow(snapshot);
+    };
+    if (job.kind === 'search' || job.kind === 'message-search')
+      recordWindow({
+        prepared: false,
+        active: null,
+        reason: 'not_configured',
+        cleanup: null,
+        counters: null,
+        preload: null,
+      });
+    const readVectorQuery = prepareVectorReadQuery(job, db, recordWindow);
     // Register existing vec0 tables; this does not create/migrate or mutate them.
     try {
       sqliteVec.load(db);
@@ -101,24 +142,43 @@ async function execute(
         onSlowRead() {},
         maxReports: 20,
         describeNativeRead: describePassageVectorRead,
-        onReadStarted: (sql) => report({ phase: 'sql-start', sql }),
+        onReadStarted: (sql) =>
+          report({ phase: 'sql-start', sql, ...(sql.native && readWindow ? { readWindow } : {}) }),
         onReadFinished: (sql) => report({ phase: 'sql-finish', sql }),
       })(db);
     started();
     switch (job.kind) {
+      case 'vector-generation-read':
+        return job.operation === 'coverage'
+          ? inspectVectorGeneration(db, job.model, { allowBuilding: job.allowBuilding })
+          : readPendingVectorSources(db, job.model, job.limit);
       case 'search':
       case 'message-search': {
         for (const key of Object.keys(process.env))
           if (key.startsWith('F163_') || key.startsWith('F200_')) delete process.env[key];
         Object.assign(process.env, job.flags);
-        if (job.embedding) {
-          const dim = job.embedding.model.dim;
-          store.setEmbedDeps({
-            embedding: embeddingProxy(job.embedding),
-            mode: job.embedding.mode,
-            vectorStore: new VectorStore(db, dim),
-            ...(job.embedding.passages ? { passageVectorStore: new PassageVectorStore(db, dim, readVectorQuery) } : {}),
-          });
+        if (job.embedding?.ready && job.options?.mode !== 'lexical') {
+          try {
+            const backend = openVectorGeneration(db, job.embedding.model, {
+              readQuery: readVectorQuery,
+              passages: job.embedding.passages,
+            });
+            store.setEmbedDeps({
+              embedding: embeddingProxy(job.embedding),
+              mode: job.embedding.mode,
+              vectorStore: backend.vectorStore,
+              ...(job.embedding.passages ? { passageVectorStore: backend.passageVectorStore } : {}),
+            });
+          } catch (error) {
+            // An absent, unknown or retired accelerator cannot suppress the canonical lexical read.
+            // A search that asked for vectors still gets to know why it did not get them.
+            const requested = job.options?.mode ?? (job.kind === 'message-search' ? 'hybrid' : 'lexical');
+            if (requested !== 'lexical')
+              report({
+                phase: 'vector-degrade',
+                degrade: describeVectorSearchFailure('vector_generation_open', error),
+              });
+          }
         }
         if (job.kind === 'message-search')
           return await store.searchMessagePassages(job.query, {
@@ -157,13 +217,14 @@ process.on('message', (message: ParentMessage) => {
     return;
   }
   process.stderr.write(memoryProcessStderrBoundary(message.stderrToken, message.id, 'begin'));
+  let readWindow: FileVectorReadWindowSnapshot | undefined;
   const finish = (result: Extract<ChildMessage, { type: 'result' }>) => {
     process.stderr.write(memoryProcessStderrBoundary(message.stderrToken, message.id, 'end'));
-    send(result);
+    send({ ...result, ...(readWindow ? { readWindow } : {}) });
   };
   void execute(
     message.job,
-    () => send({ type: 'started', id: message.id, pid: process.pid }),
+    () => send({ type: 'started', id: message.id, pid: process.pid, ...(readWindow ? { readWindow } : {}) }),
     (diagnostic) => {
       try {
         send({ type: 'read-diagnostic', id: message.id, diagnostic });
@@ -171,6 +232,16 @@ process.on('message', (message: ParentMessage) => {
         /* Optional witness. */
       }
     },
+    (snapshot) => {
+      readWindow = snapshot;
+    },
+    () =>
+      new Promise<void>((resolve, reject) => {
+        if (!process.connected) return reject(new Error('Message vector control channel disconnected'));
+        process.send?.({ type: 'message-vectors-started', id: message.id } satisfies ChildMessage, (error) =>
+          error ? reject(error) : resolve(),
+        );
+      }),
   ).then(
     (value) => finish({ type: 'result', id: message.id, value }),
     (error) => finish({ type: 'result', id: message.id, error: encodeProcessError(error) }),

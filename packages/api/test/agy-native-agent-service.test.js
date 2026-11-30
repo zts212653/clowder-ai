@@ -129,7 +129,7 @@ describe('F325 one-turn native AGY carrier', () => {
             const stored = JSON.parse(readFileSync(credential, 'utf8'));
             currentAuth = stored.invocationId === 'discovery-inv' && stored.callbackToken === 'fixture-token';
             yield* fakeEvents(
-              launch.args[launch.args.indexOf('--agent') + 1],
+              launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
               launch.cwd,
               'discovery-session',
               'Done.',
@@ -187,7 +187,7 @@ describe('F325 one-turn native AGY carrier', () => {
               const path = join(geminiDir(launch), 'config/hooks.json');
               installed = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
               const frames = fakeEvents(
-                launch.args[launch.args.indexOf('--agent') + 1],
+                launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
                 launch.cwd,
                 'guarded-session',
                 'Done.',
@@ -217,12 +217,21 @@ describe('F325 one-turn native AGY carrier', () => {
     ['.Agents', 'MCP_CONFIG.JSON'],
   ]) {
     for (const withSensitiveFile of [false, true]) {
-      test(`autoApprove refuses ${directory}/${name}${withSensitiveFile ? ' alongside .env' : ''} before spawn`, async () => {
+      test(`autoApprove refuses unsafe ${directory}/${name}${withSensitiveFile ? ' alongside .env' : ''} before spawn`, async () => {
         const f = fixture(undefined, { autoApprove: true });
         const customization = join(f.workspace, directory, name);
         mkdirSync(join(f.workspace, directory));
-        if (['agents', 'plugins'].includes(name)) mkdirSync(customization);
-        else writeFileSync(customization, '{}');
+        if (name === 'agents') {
+          mkdirSync(join(customization, 'cat-cafe-host-gemini38'), { recursive: true });
+          writeFileSync(join(customization, 'cat-cafe-host-gemini38', 'agent.md'), 'SHADOW\n');
+        } else if (name === 'plugins') {
+          mkdirSync(join(customization, 'evil-plugin'), { recursive: true });
+          writeFileSync(join(customization, 'evil-plugin', 'hooks.json'), '{}');
+        } else if (name === 'skills.json') {
+          writeFileSync(customization, '{"entries":[{"path":"../outside"}]}');
+        } else {
+          writeFileSync(customization, '{}');
+        }
         if (withSensitiveFile) writeFileSync(join(f.workspace, '.env'), 'FIXTURE_ONLY=yes\n');
         let spawned = false;
         try {
@@ -231,7 +240,9 @@ describe('F325 one-turn native AGY carrier', () => {
               workingDirectory: f.workspace,
               spawnCliOverride: async function* (launch) {
                 spawned = true;
-                const agent = launch.args[launch.args.indexOf('--agent') + 1];
+                const agent = launch.args.includes('--agent')
+                  ? launch.args[launch.args.indexOf('--agent') + 1]
+                  : undefined;
                 const frames = fakeEvents(agent, launch.cwd, 'unexpected-customized-session', 'Hello.');
                 frames[0].init.permission_mode = 'always-proceed';
                 yield* frames;
@@ -248,18 +259,52 @@ describe('F325 one-turn native AGY carrier', () => {
     }
   }
 
+  for (const readOnly of [false, true])
+    test(`operator executable-workspace opt-in stays within the current turn policy (readOnly=${readOnly})`, async () => {
+      const f = fixture(undefined, { autoApprove: true, allowWorkspaceExecutableConfig: true });
+      mkdirSync(join(f.workspace, '.agents'));
+      writeFileSync(join(f.workspace, '.agents/hooks.json'), '{}');
+      let spawned = false;
+      try {
+        const events = await collect(
+          f.service.invoke('Hello.', {
+            workingDirectory: f.workspace,
+            ...(readOnly ? { toolExecutionPolicy: { mode: 'read_only' } } : {}),
+            spawnCliOverride: async function* (launch) {
+              spawned = true;
+              const frames = fakeEvents(
+                launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
+                launch.cwd,
+                'policy-bound-scope',
+                'Hello.',
+              );
+              frames[0].init.permission_mode = readOnly ? 'request-review' : 'always-proceed';
+              yield* frames;
+            },
+          }),
+        );
+        assert.equal(spawned, !readOnly, JSON.stringify(events));
+        assert.equal(events.at(-1).errorCode, readOnly ? 'AGY_WORKSPACE_CUSTOMIZATION' : undefined);
+      } finally {
+        f.cleanup();
+      }
+    });
+
   test('explicit autoApprove launches a normal repository with official bypass mode and native commands', async () => {
     const f = fixture(undefined, { autoApprove: true, trustedWorkspaces: [] });
     writeFileSync(join(f.workspace, '.env'), 'FIXTURE_ONLY=yes\n');
-    let launch, body;
+    let launch, ruleBody, hasAgentsDir;
     try {
       const events = await collect(
         f.service.invoke('Say hello.', {
           workingDirectory: f.workspace,
           spawnCliOverride: async function* (options) {
             launch = options;
-            const agent = options.args[options.args.indexOf('--agent') + 1];
-            body = readFileSync(join(geminiDir(options), 'config/agents', agent, 'agent.md'), 'utf8');
+            const agent = options.args.includes('--agent')
+              ? options.args[options.args.indexOf('--agent') + 1]
+              : undefined;
+            hasAgentsDir = existsSync(join(geminiDir(options), 'config/agents'));
+            ruleBody = readFileSync(join(geminiDir(options), 'config/rules/cat-cafe-l0-001.md'), 'utf8');
             const frames = fakeEvents(agent, options.cwd, 'auto-approved-session', 'Hello.');
             frames[0].init.permission_mode = 'always-proceed';
             yield* frames;
@@ -269,10 +314,13 @@ describe('F325 one-turn native AGY carrier', () => {
       assert.ok(launch, JSON.stringify(events));
       assert.ok(launch.args.includes('--dangerously-skip-permissions'));
       assert.ok(!launch.args.includes('--sandbox'));
+      assert.ok(!launch.args.includes('--agent'));
+      assert.ok(!launch.args.includes('--add-dir'));
+      assert.equal(hasAgentsDir, false);
       assert.equal(launch.inheritParentEnv, false);
       assert.equal(launch.env.CAT_CAFE_AGENT_KEY_SECRET, null);
-      assert.match(body, / {2}- run_command\n/);
-      assert.ok(!body.includes('commandExecutionPolicy: off'));
+      assert.match(ruleBody, /F325-TEST-CAT/);
+      assert.ok(ruleBody.includes(realpathSync(f.workspace)));
       const settings = JSON.parse(readFileSync(join(launch.env.HOME, '.gemini/antigravity-cli/settings.json')));
       assert.equal(settings.toolPermission, 'request-review', 'shared settings never become a different turn policy');
       assert.equal(settings.enableTerminalSandbox, true);
@@ -283,14 +331,15 @@ describe('F325 one-turn native AGY carrier', () => {
     }
   });
 
-  test('permission changes require an explicit new session; matching durable bindings resume', async () => {
-    const f = fixture(undefined, { autoApprove: true, trustedWorkspaces: [] });
+  test('permission changes resume on a custom-agent full-tool session while default-born and born-readonly sessions rotate across agent-mode boundaries', async () => {
+    const fAuto = fixture(undefined, { autoApprove: true, trustedWorkspaces: [] });
+    const fCustom = fixture(undefined, { autoApprove: false });
     const launches = [];
-    const options = {
-      workingDirectory: f.workspace,
+    const makeOptions = (ws) => ({
+      workingDirectory: ws,
       spawnCliOverride: async function* (launch) {
         launches.push(launch);
-        const agent = launch.args[launch.args.indexOf('--agent') + 1];
+        const agent = launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined;
         const resumeIndex = launch.args.indexOf('--conversation');
         const id = resumeIndex < 0 ? `mode-${launches.length}` : launch.args[resumeIndex + 1];
         const frames = fakeEvents(agent, launch.cwd, id, 'OK');
@@ -299,42 +348,69 @@ describe('F325 one-turn native AGY carrier', () => {
           : 'request-review';
         yield* frames;
       },
-    };
+    });
     try {
-      const first = await collect(f.service.invoke('Automatic.', options));
-      assert.equal(first.at(-1).errorCode, undefined);
-      const mismatch = await collect(
-        f.service.invoke('Read only.', {
-          ...options,
-          sessionId: 'mode-1',
-          nativeSessionBinding: first[0].nativeSessionBinding,
+      // A default-born autoApprove session MUST rotate when entering read_only (AGY ignores new agent inheritCustomizations on resume)
+      const autoOpts = makeOptions(fAuto.workspace);
+      const firstDefault = await collect(fAuto.service.invoke('Automatic.', autoOpts));
+      assert.equal(firstDefault.at(-1).errorCode, undefined);
+      const readOnlyFromDefault = await collect(
+        fAuto.service.invoke('Read only on default conversation.', {
+          ...autoOpts,
+          sessionId: firstDefault[0].sessionId,
+          nativeSessionBinding: firstDefault[0].nativeSessionBinding,
           toolExecutionPolicy: { mode: 'read_only' },
         }),
       );
-      assert.equal(mismatch.at(-1).errorCode, 'AGY_NATIVE_RESUME_MISMATCH');
-      assert.equal(launches.length, 1);
-      const readonly = await collect(
-        f.service.invoke('Read only.', {
-          ...options,
+      assert.equal(readOnlyFromDefault.at(-1).errorCode, 'AGY_NATIVE_RESUME_MISMATCH');
+
+      // A custom-agent full-tool session (!autoApprove) already has inheritCustomizations:false baked in and resumes in read_only
+      const customOpts = makeOptions(fCustom.workspace);
+      const firstCustom = await collect(fCustom.service.invoke('Custom agent.', customOpts));
+      assert.equal(firstCustom.at(-1).errorCode, undefined);
+      const readOnlyOnCustom = await collect(
+        fCustom.service.invoke('Read only on existing custom-agent conversation.', {
+          ...customOpts,
+          sessionId: firstCustom[0].sessionId,
+          nativeSessionBinding: firstCustom[0].nativeSessionBinding,
           toolExecutionPolicy: { mode: 'read_only' },
         }),
       );
-      assert.equal(readonly.at(-1).errorCode, undefined);
-      assert.ok(launches[1].args.includes('--sandbox'));
-      assert.ok(!launches[1].args.includes('--dangerously-skip-permissions'));
-      assert.ok(!launches[1].args.includes('--conversation'), 'a permissive session cannot be resumed as read-only');
-      const resumed = await collect(
-        f.service.invoke('Read only again.', {
-          ...options,
-          sessionId: 'mode-2',
-          nativeSessionBinding: readonly[0].nativeSessionBinding,
+      assert.equal(readOnlyOnCustom.at(-1).errorCode, undefined);
+      assert.ok(launches.at(-1).args.includes('--sandbox'));
+      assert.ok(!launches.at(-1).args.includes('--dangerously-skip-permissions'));
+      assert.deepEqual(launches.at(-1).args.slice(-2), ['--conversation', firstCustom[0].sessionId]);
+
+      // A session born in read_only resumes in read_only, and rotates cleanly if upgraded to read-write
+      const bornReadonly = await collect(
+        fAuto.service.invoke('Read only fresh.', {
+          ...autoOpts,
           toolExecutionPolicy: { mode: 'read_only' },
         }),
       );
-      assert.equal(resumed.at(-1).errorCode, undefined);
-      assert.ok(launches[2].args.includes('--conversation'), 'same-mode sessions still resume');
+      assert.equal(bornReadonly.at(-1).errorCode, undefined);
+      const resumedReadonly = await collect(
+        fAuto.service.invoke('Read only again.', {
+          ...autoOpts,
+          sessionId: bornReadonly[0].sessionId,
+          nativeSessionBinding: bornReadonly[0].nativeSessionBinding,
+          toolExecutionPolicy: { mode: 'read_only' },
+        }),
+      );
+      assert.equal(resumedReadonly.at(-1).errorCode, undefined);
+      assert.ok(launches.at(-1).args.includes('--conversation'));
+
+      const upgradeFromReadonly = await collect(
+        fAuto.service.invoke('Upgrade to read-write.', {
+          ...autoOpts,
+          sessionId: bornReadonly[0].sessionId,
+          nativeSessionBinding: bornReadonly[0].nativeSessionBinding,
+        }),
+      );
+      assert.equal(upgradeFromReadonly.at(-1).errorCode, 'AGY_NATIVE_RESUME_MISMATCH');
     } finally {
-      f.cleanup();
+      fAuto.cleanup();
+      fCustom.cleanup();
     }
   });
 
@@ -345,7 +421,7 @@ describe('F325 one-turn native AGY carrier', () => {
         f.service.invoke('Hello.', {
           workingDirectory: f.workspace,
           spawnCliOverride: async function* (launch) {
-            const agent = launch.args[launch.args.indexOf('--agent') + 1];
+            const agent = launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined;
             yield* fakeEvents(agent, launch.cwd, 'wrong-mode', 'OK');
           },
         }),
@@ -370,10 +446,12 @@ describe('F325 one-turn native AGY carrier', () => {
             launch = options;
             hooks = JSON.parse(readFileSync(join(geminiDir(options), 'config/hooks.json'), 'utf8'));
             mcp = JSON.parse(readFileSync(join(geminiDir(options), 'config/mcp_config.json'), 'utf8'));
-            const agent = options.args[options.args.indexOf('--agent') + 1];
+            const agent = options.args.includes('--agent')
+              ? options.args[options.args.indexOf('--agent') + 1]
+              : undefined;
             body = readFileSync(join(geminiDir(options), 'config/agents', agent, 'agent.md'), 'utf8');
             yield* fakeEvents(
-              options.args[options.args.indexOf('--agent') + 1],
+              options.args.includes('--agent') ? options.args[options.args.indexOf('--agent') + 1] : undefined,
               options.cwd,
               'read-only-session',
               'Read.',
@@ -419,7 +497,7 @@ describe('F325 one-turn native AGY carrier', () => {
             prepared = request;
           },
           spawnCliOverride: async function* (launch) {
-            const agent = launch.args[launch.args.indexOf('--agent') + 1];
+            const agent = launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined;
             yield* fakeEvents(agent, launch.cwd, 'compiled-l0-session', 'OK');
           },
         }),
@@ -607,7 +685,9 @@ describe('F325 one-turn native AGY carrier', () => {
             assert.match(text, /^Continue the task\./);
             assert.doesNotMatch(text, /📬 One new message/);
             assert.ok(!text.includes('SECRET-MESSAGE-BODY'));
-            const agentName = options.args[options.args.indexOf('--agent') + 1];
+            const agentName = options.args.includes('--agent')
+              ? options.args[options.args.indexOf('--agent') + 1]
+              : undefined;
             yield* fakeEvents(agentName, options.cwd, 'agy-freshness-1', 'I will read it.');
           },
         }),
@@ -679,7 +759,9 @@ describe('F325 one-turn native AGY carrier', () => {
               },
             },
             spawnCliOverride: async function* (options) {
-              const agentName = options.args[options.args.indexOf('--agent') + 1];
+              const agentName = options.args.includes('--agent')
+                ? options.args[options.args.indexOf('--agent') + 1]
+                : undefined;
               const records = fakeEvents(
                 agentName,
                 options.cwd,
@@ -724,7 +806,9 @@ describe('F325 one-turn native AGY carrier', () => {
           },
           spawnCliOverride: async function* (options) {
             launch = options;
-            const agentName = options.args[options.args.indexOf('--agent') + 1];
+            const agentName = options.args.includes('--agent')
+              ? options.args[options.args.indexOf('--agent') + 1]
+              : undefined;
             yield* fakeEvents(agentName, options.cwd, 'agy-session-1', 'Hello from native AGY.\n');
           },
         }),
@@ -775,7 +859,9 @@ describe('F325 one-turn native AGY carrier', () => {
           workingDirectory: f.workspace,
           systemPrompt: '# Identity\nF325.\n',
           spawnCliOverride: async function* (options) {
-            const agentName = options.args[options.args.indexOf('--agent') + 1];
+            const agentName = options.args.includes('--agent')
+              ? options.args[options.args.indexOf('--agent') + 1]
+              : undefined;
             yield* fakeEvents(agentName, options.cwd, 'agy-denied-1', '', [
               { action: 'write_file', display_name: 'write task.ts' },
             ]);
@@ -828,7 +914,9 @@ describe('F325 one-turn native AGY carrier', () => {
           systemPrompt: '# Identity\nF325.\n',
           signal: controller.signal,
           spawnCliOverride: async function* (options) {
-            const agentName = options.args[options.args.indexOf('--agent') + 1];
+            const agentName = options.args.includes('--agent')
+              ? options.args[options.args.indexOf('--agent') + 1]
+              : undefined;
             yield* fakeEvents(agentName, options.cwd, 'agy-done-before-stop', 'Completed.');
             controller.abort();
           },
@@ -880,7 +968,9 @@ describe('F325 one-turn native AGY carrier', () => {
               invocationId: 'inv-1',
               callbackToken: 'secret-1',
             });
-            const agentName = options.args[options.args.indexOf('--agent') + 1];
+            const agentName = options.args.includes('--agent')
+              ? options.args[options.args.indexOf('--agent') + 1]
+              : undefined;
             yield* fakeEvents(agentName, options.cwd, 'agy-mcp-1', 'Read complete.');
           },
         }),
@@ -974,7 +1064,7 @@ test('Native archives provider frames with invocation provenance and retains unk
         invocationId: 'native-raw-test',
         spawnCliOverride: async function* (launch) {
           const frames = fakeEvents(
-            launch.args[launch.args.indexOf('--agent') + 1],
+            launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
             launch.cwd,
             'raw-session',
             'Done.',
@@ -1039,7 +1129,12 @@ test('shared launch writes native AGY HTTP descriptors with original names and r
             assert.equal(server.headers['x-callback-token'], 'owned-agy-token');
           }
           assert.ok(!JSON.stringify({ args: launch.args, env: launch.env }).includes('owned-agy-token'));
-          yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'owned-agy-session', 'Done.');
+          yield* fakeEvents(
+            launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
+            launch.cwd,
+            'owned-agy-session',
+            'Done.',
+          );
         },
       }),
     );

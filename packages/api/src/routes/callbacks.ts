@@ -81,6 +81,7 @@ import {
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { InvocationTracker } from '../domains/cats/services/agents/invocation/InvocationTracker.js';
 import { MessageDeliveryService } from '../domains/cats/services/agents/invocation/MessageDeliveryService.js';
+import { persistStreamedInteractiveBlock } from '../domains/cats/services/agents/invocation/persist-streamed-interactive-block.js';
 import type { QueueLedgerEntry } from '../domains/cats/services/agents/invocation/queue-ledger/QueueLedger.js';
 import { getRichBlockBuffer } from '../domains/cats/services/agents/invocation/RichBlockBuffer.js';
 import type { ThreadExecutionSituationSource } from '../domains/cats/services/agents/invocation/thread-execution-situation.js';
@@ -88,20 +89,13 @@ import { stampVisibleTurn } from '../domains/cats/services/agents/invocation/vis
 import { extractImageUrls, extractTrustedImagePaths } from '../domains/cats/services/agents/providers/image-paths.js';
 import { analyzeA2AMentions } from '../domains/cats/services/agents/routing/a2a-mentions.js';
 import { buildCallbackPostMessageIdempotencyKey } from '../domains/cats/services/agents/routing/callback-message-idempotency.js';
-import { resolveCatTarget } from '../domains/cats/services/agents/routing/cat-target-resolver.js';
+import { resolveCatTarget, resolveMessageTarget } from '../domains/cats/services/agents/routing/cat-target-resolver.js';
 import { ownerAskRejection } from '../domains/cats/services/agents/routing/owner-ask-correction.js';
 import { detectUnaddressedOwnerAsk } from '../domains/cats/services/agents/routing/owner-ask-detect.js';
 import { extractRichFromText } from '../domains/cats/services/agents/routing/rich-block-extract.js';
 import { resolveRichMediaBlocks } from '../domains/cats/services/agents/routing/rich-media-urls.js';
 import { buildVoteNotification } from '../domains/cats/services/agents/routing/vote-intercept.js';
 import { buildCloudReturnMessageIdempotencyKey } from '../domains/cats/services/cloud-bridge/cloud-return-message.js';
-import {
-  type DotAskAdmission,
-  hasCompleteDotAskFanout,
-} from '../domains/cats/services/cloud-bridge/dot/DotAskService.js';
-import { resolveDotCallbackReplySource } from '../domains/cats/services/cloud-bridge/dot/dot-callback-reply-source.js';
-import { DOT_CAT_ID } from '../domains/cats/services/cloud-bridge/dot/dot-connection-state.js';
-import type { DotReplyCandidate } from '../domains/cats/services/cloud-bridge/dot/dot-reply-authority.js';
 import { getMessageSpeakerName, getSenderName } from '../domains/cats/services/context/ContextAssembler.js';
 import { FreshnessAttentionEventLog } from '../domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import type { AgentRouter } from '../domains/cats/services/index.js';
@@ -144,7 +138,7 @@ import {
   type Viewer,
 } from '../domains/cats/services/stores/visibility.js';
 import { getVoiceBlockSynthesizer } from '../domains/cats/services/tts/VoiceBlockSynthesizer.js';
-import type { IConciergeConfigStore } from '../domains/concierge/ConciergeConfigStore.js';
+import type { ReadCompanionSettings } from '../domains/concierge/companion-settings.js';
 import {
   hasConciergeNavigationMarker,
   projectConciergeStoredContent,
@@ -183,7 +177,13 @@ import {
   carrierRecoveryPendingResponse,
   resolveSafeWaitCarrier,
 } from './callback-action-carrier-resolution.js';
-import { anchorPendingMention, anchorThreadMessage, truncateHead } from './callback-anchor-helpers.js';
+import {
+  anchorPendingMention,
+  anchorThreadMessage,
+  callbackRichSearchText,
+  projectRichBlocksSummary,
+  truncateHead,
+} from './callback-anchor-helpers.js';
 import {
   extractCallbackCredentials,
   registerCallbackAuthHook,
@@ -208,7 +208,11 @@ import { registerCallbackImageRoutes } from './callback-image-routes.js';
 import { registerCallbackLimbRoutes } from './callback-limb-routes.js';
 import { type CallbackMemoryCueDeps, registerCallbackMemoryCueRoutes } from './callback-memory-cue-routes.js';
 import { registerCallbackMemoryRoutes } from './callback-memory-routes.js';
-import { projectCallbackMessageBody, projectQueuedCallbackMessageBody } from './callback-message-body.js';
+import {
+  projectCallbackMessageBody,
+  projectCallbackMessageCitation,
+  projectQueuedCallbackMessageBody,
+} from './callback-message-body.js';
 import { registerCallbackMessageReadRoutes } from './callback-message-read-routes.js';
 import {
   prepareCallbackSearchAnswer,
@@ -230,6 +234,7 @@ import { coverPublishedMessageReads } from './callback-published-wake-coverage.j
 import { registerCallbackQuestRoutes } from './callback-quest-routes.js';
 import { registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
 import { registerCallbackRecordProactiveMemoryAbstentionRoutes } from './callback-record-proactive-memory-abstention-routes.js';
+import { registerCallbackRememberRoutes } from './callback-remember-routes.js';
 import {
   type CallbackRequestReviewOwnerDeps,
   registerCallbackRequestReviewOwnerRoutes,
@@ -250,10 +255,17 @@ import {
 import { prepareCallbackTaskHandoff } from './callback-task-handoff.js';
 import { registerCallbackTaskRoutes } from './callback-task-routes.js';
 import { registerCallbackThreadCatsRoutes } from './callback-thread-cats-routes.js';
+import {
+  filterCallbackMessages,
+  mergeCallbackMessageWindow,
+  readCallbackMessageWindow,
+} from './callback-visible-history.js';
 import { registerCallbackWithdrawThreadProposalRoutes } from './callback-withdraw-thread-proposal-routes.js';
 import { registerCallbackWorkflowSopRoutes } from './callback-workflow-sop-routes.js';
+import { isCatHiddenWatcherCallbackCard } from './canceled-watcher-callback.js';
 import { registerCompanionWorkReadRoutes } from './companion-work-read.js';
 import { resolveCrossThreadCoordination } from './cross-thread-coordination.js';
+import { verifyOutboundTerminalCoordinationBinding } from './cross-thread-coordination-outbound.js';
 import { type FeatIndexEntry, readFeatIndexEntries } from './feat-index-doc-import.js';
 import { buildThreadIdsByFeatId, normalizeFeatId } from './feature-thread-resolver.js';
 import { guardLiveCarrierRead, isWatcherRead } from './live-carrier-read-guard.js';
@@ -279,7 +291,7 @@ async function readBoundedUnreadContext(input: {
   readonly userId: string;
   readonly afterCursor: string | undefined;
   readonly requestedLimit: number;
-  readonly canInclude: (message: StoredMessage) => boolean;
+  readonly canInclude: (message: StoredMessage) => boolean | Promise<boolean>;
 }): Promise<{ readonly messages: StoredMessage[]; readonly hasMore: boolean }> {
   const unread: StoredMessage[] = [];
   const pageSize = Math.max(input.requestedLimit * 2, 50);
@@ -289,7 +301,7 @@ async function readBoundedUnreadContext(input: {
   while (unread.length < candidateTarget) {
     const batch = await input.messageStore.getByThreadAfter(input.threadId, scanAfter, pageSize, input.userId);
     if (batch.length === 0) break;
-    unread.push(...batch.filter(input.canInclude).slice(0, candidateTarget - unread.length));
+    unread.push(...(await filterCallbackMessages(batch, input.canInclude)).slice(0, candidateTarget - unread.length));
     const last = batch.at(-1);
     if (!last) break;
     const next = cursorFor(last);
@@ -434,7 +446,7 @@ function buildPostMessageRoutingMessage(
       parts.push(`@${w.catId} 不在目标 thread (${w.threadId}) 的参与者列表中，请确认 threadId 是否正确。`);
     } else if (w.kind === 'suppressed_by_terminal_ack') {
       parts.push(`${w.droppedMentions.map((id) => `@${id}`).join('、')} 因 terminal ACK 已记录但未触发新 invocation。`);
-    } else {
+    } else if (w.kind === 'cat_not_found') {
       parts.push(`${w.mention} 不存在，已跳过。`);
     }
   }
@@ -700,9 +712,8 @@ function hasTypedConciergeNavigationAction(richBlocks: readonly RichBlock[]): bo
 
 async function projectCallbackContentForStorage(
   threadStore: IThreadStore | undefined,
-  conciergeConfigStore: IConciergeConfigStore | undefined,
+  companionSettings: ReadCompanionSettings | undefined,
   threadId: string,
-  userId: string,
   senderCatId: string,
   content: string,
   richBlocks: readonly RichBlock[],
@@ -711,7 +722,7 @@ async function projectCallbackContentForStorage(
   try {
     const thread = await threadStore.get(threadId);
     if (thread?.threadKind !== 'concierge') return { ok: true, content };
-    if (!conciergeConfigStore) {
+    if (!companionSettings) {
       return {
         ok: false,
         statusCode: 503,
@@ -719,8 +730,7 @@ async function projectCallbackContentForStorage(
         message: 'Concierge duty ownership is unavailable; no callback content was persisted.',
       };
     }
-    const config = await conciergeConfigStore.get(userId);
-    if (config.dutyCatProfileId !== senderCatId) return { ok: true, content };
+    if ((await companionSettings()).dutyCatProfileId !== senderCatId) return { ok: true, content };
     if (hasConciergeNavigationMarker(content) && !hasTypedConciergeNavigationAction(richBlocks)) {
       return {
         ok: false,
@@ -852,25 +862,6 @@ export interface CallbackRoutesOptions {
     import('../domains/cats/services/cloud-bridge/cloud-return-grant.js').CloudReturnGrantStore,
     'claim' | 'commit' | 'release'
   >;
-  /** Host-only typed admission for a paired dot consultation; never a public callback flag. */
-  admitDotAsk?: (input: {
-    agentKeyId: string;
-    userId: string;
-    threadId: string;
-    content: string;
-    targetCats: readonly string[];
-    clientMessageId?: string;
-  }) => Promise<DotAskAdmission>;
-  dotReplyTarget?: (source: DotReplyCandidate) => Promise<boolean>;
-  /** Event replies still require one current connection and one actually read source. */
-  admitDotReturn?: (input: {
-    agentKeyId: string;
-    userId: string;
-    threadId: string;
-    sourceMessageId: string;
-    eventId: string;
-    content: string;
-  }) => Promise<string>;
   messageStore: IMessageStore;
   /** Exact lifecycle-backed execution state shared by prompts, UI, and thread-context reads. */
   threadExecutionSituationSource?: ThreadExecutionSituationSource;
@@ -889,7 +880,7 @@ export interface CallbackRoutesOptions {
   /** For thinking mode filtering in thread-context + thread-cats discovery */
   threadStore?: IThreadStore;
   /** F229: duty-cat ownership for callback projection and action admission. */
-  conciergeConfigStore?: IConciergeConfigStore;
+  companionSettings?: ReadCompanionSettings;
   /** F211 Phase B: external IDE-direct runtime session registration. */
   sessionChainStore?: import('../domains/cats/services/stores/ports/SessionChainStore.js').ISessionChainStore;
   runtimeSessionStore?: IRuntimeSessionStore;
@@ -1007,6 +998,10 @@ export interface CallbackRoutesOptions {
   /** F167 Phase S: durable subject/action/slot admission for A2A successor dispatch. */
   actionSuccessorAdmissionService?: import('../domains/ball-custody/ActionSuccessorAdmissionService.js').ActionSuccessorAdmissionService;
   ordinaryTaskHandoffs?: import('../domains/ball-custody/OrdinaryTaskHandoffService.js').OrdinaryTaskHandoffService;
+  taskRecovery?: Pick<
+    import('../domains/ball-custody/TaskRecoveryReadModel.js').TaskRecoveryReadModel,
+    'project' | 'projectMany'
+  >;
   /** Exact Task/Message/Queue recovery for pre-atomic direct carriers with no execution. */
   taskActionSuccessorOrphanRecovery?: import('../domains/ball-custody/TaskActionSuccessorOrphanRecovery.js').TaskActionSuccessorOrphanRecovery;
   /**
@@ -1227,7 +1222,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
   registerCallbackAuthHook(app, registry, {
     ...(callbackAuthNotifier ? { notifier: callbackAuthNotifier } : {}),
     ...(agentKeyRegistry ? { agentKeyRegistry } : {}),
-    ...(opts.admitDotReturn ? { allowDotSourceBoundReturn: true } : {}),
   });
   if (opts.companionProjectPath) {
     registerCompanionWorkReadRoutes(
@@ -1403,43 +1397,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         return reply.code(403).send(makeCallbackAuthError('cloud_principal_not_configured'));
       }
       const isGptPro = principal.cloudBoundary;
-      const isDot = principal.catId === createCatId('gpt-dot');
-      let dotDispatchInvocationId: string | undefined;
-      let dotAskAdmission: DotAskAdmission | undefined;
-      if (isDot && !replyTo && !cloudReturnBinding && opts.admitDotAsk) {
-        try {
-          dotAskAdmission = await opts.admitDotAsk({
-            agentKeyId: principal.agentKeyId,
-            userId: principal.userId,
-            threadId: effectiveThreadId,
-            content,
-            targetCats: explicitTargetCats ?? [],
-            clientMessageId,
-          });
-        } catch {
-          return reply.code(403).send({ kind: 'dot_ask_not_admitted' });
-        }
-      }
-      if (isDot && !dotAskAdmission) {
-        const eventId = request.headers['x-cat-cafe-dot-event-id'];
-        if (!replyTo || cloudReturnBinding || typeof eventId !== 'string' || !opts.admitDotReturn) {
-          return reply.code(403).send({ kind: 'dot_exact_source_required' });
-        }
-        try {
-          dotDispatchInvocationId = await opts.admitDotReturn({
-            agentKeyId: principal.agentKeyId,
-            userId: principal.userId,
-            threadId: effectiveThreadId,
-            sourceMessageId: replyTo,
-            eventId,
-            content,
-          });
-        } catch {
-          return reply.code(403).send({ kind: 'dot_source_not_admitted' });
-        }
-      }
-      const isCloudReturnAttempt = (isDot && !dotAskAdmission) || (isGptPro && Boolean(replyTo || cloudReturnBinding));
-      const usesServerGrant = (isDot || isGptPro) && Boolean(replyTo) && !cloudReturnBinding;
+      const isCloudReturnAttempt = isGptPro && Boolean(replyTo || cloudReturnBinding);
+      const usesServerGrant = isGptPro && Boolean(replyTo) && !cloudReturnBinding;
       let verifiedLegacyReturn: import('@cat-cafe/shared').CloudBridgeReturnV1 | undefined;
       if (isGptPro && cloudReturnBinding) {
         if (!replyTo) {
@@ -1494,17 +1453,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         localReviewVerdict && clientMessageId
           ? buildLocalReviewFactMessageIdempotencyKey(principal.catId, clientMessageId)
           : undefined;
-      const durableDotAskDuplicate = dotAskAdmission
-        ? await messageStore.getByIdempotencyKey(
-            principal.userId,
-            dotAskAdmission.idempotencyScope,
-            dotAskAdmission.idempotencyKey,
-          )
-        : null;
-      const dotAskMatches = (message: StoredMessage) =>
-        !dotAskAdmission || message.extra?.dotAsk?.requestDigest === dotAskAdmission.metadata.requestDigest;
-      if (durableDotAskDuplicate && !dotAskMatches(durableDotAskDuplicate))
-        return reply.code(409).send({ kind: 'dot_ask_idempotency_conflict' });
       const durableCloudReturnDuplicate = cloudReturnMessageIdempotencyKey
         ? await messageStore.getByIdempotencyKey(principal.userId, effectiveThreadId, cloudReturnMessageIdempotencyKey)
         : null;
@@ -1522,9 +1470,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         ? { ok: true, content: durableCloudReturnDuplicate.content }
         : await projectCallbackContentForStorage(
             threadStore,
-            opts.conciergeConfigStore,
+            opts.companionSettings,
             effectiveThreadId,
-            principal.userId,
             senderCatId,
             storedContent,
             extractedBlocks,
@@ -1545,7 +1492,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         durableLocalReviewDuplicate && sameRichCallbackRequest(durableLocalReviewDuplicate, extractedBlocks)
           ? durableLocalReviewDuplicate
           : null;
-      const durableMediaDuplicate = durableDotAskDuplicate ?? durableCloudReturnDuplicate ?? durableLocalRichRecovery;
+      const durableMediaDuplicate = durableCloudReturnDuplicate ?? durableLocalRichRecovery;
       const mediaResolution = durableMediaDuplicate
         ? { ok: true as const, blocks: [...(durableMediaDuplicate.extra?.rich?.blocks ?? [])] }
         : await resolveRichMediaBlocks(extractedBlocks);
@@ -1584,12 +1531,16 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       }
 
       // F182 AC-C1: use analyzeA2AMentions (captures routing_warnings for disabled cats)
-      const contentAnalysis = analyzeA2AMentions(storedContent, senderCatId);
+      const contentAnalysis = analyzeA2AMentions(
+        storedContent,
+        senderCatId,
+        await opts.router?.addressedPlugins?.list(),
+      );
       const contentTargets = contentAnalysis.mentions;
       const validExplicitTargets: CatId[] = [];
       const routing_warnings: CatRoutingError[] = [...contentAnalysis.routing_warnings];
       for (const id of explicitTargetCats ?? []) {
-        const resolved = resolveCatTarget(id);
+        const resolved = resolveMessageTarget(id, await opts.router?.addressedPlugins?.list());
         if ('ok' in resolved) {
           validExplicitTargets.push(createCatId(resolved.ok));
         } else {
@@ -1704,7 +1655,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           : {}),
         ...targetCatsExtra,
         ...localReviewVerdictExtra,
-        ...(dotAskAdmission ? { dotAsk: dotAskAdmission.metadata } : {}),
       };
       const extra = Object.keys(extraParts).length > 0 ? extraParts : undefined;
 
@@ -1746,10 +1696,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           };
         }
         cloudReturnGrantClaim = grant;
-        if (isDot && grant.dispatchInvocationId !== dotDispatchInvocationId) {
-          await cloudReturnGrantStore.release(grant);
-          return reply.code(403).send({ kind: 'dot_dispatch_generation_mismatch' });
-        }
       }
       const localReviewDuplicateMatches = (message: StoredMessage) =>
         Boolean(
@@ -1781,23 +1727,14 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         };
       }
       const callbackMessageIdempotencyKey =
-        dotAskAdmission?.idempotencyKey ??
         notificationMessageIdempotencyKey ??
         (clientMessageId && !usesServerGrant && !localReviewVerdict
           ? buildCallbackPostMessageIdempotencyKey(principal.catId, clientMessageId)
           : undefined);
       const durableCallbackDuplicate = callbackMessageIdempotencyKey
-        ? await messageStore.getByIdempotencyKey(
-            principal.userId,
-            dotAskAdmission?.idempotencyScope ?? effectiveThreadId,
-            callbackMessageIdempotencyKey,
-          )
+        ? await messageStore.getByIdempotencyKey(principal.userId, effectiveThreadId, callbackMessageIdempotencyKey)
         : null;
-      const duplicateMsg =
-        durableDotAskDuplicate ??
-        durableCloudReturnDuplicate ??
-        durableLocalReviewDuplicate ??
-        durableCallbackDuplicate;
+      const duplicateMsg = durableCloudReturnDuplicate ?? durableLocalReviewDuplicate ?? durableCallbackDuplicate;
       const recoverPersistedCallbackMessage = async (persisted: StoredMessage) => {
         persisted = await publishCallbackSearchAnswer(
           opts.messageSearchAnswerService,
@@ -1853,17 +1790,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
             ),
           enqueueFailureMessage: '[agent-key/post-message] duplicate wake admission failed',
         });
-        if (
-          dotAskAdmission &&
-          !(await hasCompleteDotAskFanout(await messageStore.getById(persisted.id), opts.invocationQueue))
-        ) {
-          return reply.code(503).send({
-            kind: 'dot_ask_delivery_pending',
-            message: 'The dot question is durable; retry the same clientMessageId to restore its recipient wake.',
-            messageId: persisted.id,
-            clientMessageId,
-          });
-        }
         if (localReviewVerdict && persisted.deliveryStatus === 'queued' && canRecoverWake && !recovered) {
           reply.status(503);
           return {
@@ -1916,11 +1842,9 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         );
       }
 
-      const admittedCloudReturn = !isDot
-        ? cloudReturnGrantClaim
-          ? cloudReturnProof(cloudReturnGrantClaim)
-          : verifiedLegacyReturn
-        : undefined;
+      const admittedCloudReturn = cloudReturnGrantClaim
+        ? cloudReturnProof(cloudReturnGrantClaim)
+        : verifiedLegacyReturn;
       const appendInput: AppendMessageInput = {
         from: { kind: 'agent', catId: principal.catId },
         threadId: effectiveThreadId,
@@ -1967,15 +1891,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         if (cloudReturnGrantClaim && cloudReturnGrantStore) {
           await cloudReturnGrantStore.release(cloudReturnGrantClaim);
         }
-        if (dotAskAdmission && a2aAdmissionPlan) {
-          reply.status(503);
-          return {
-            kind: 'dot_ask_delivery_pending',
-            message:
-              'Question admission is unavailable; retry the same clientMessageId. No partial fan-out was published.',
-            clientMessageId,
-          };
-        }
         if (localReviewVerdict && a2aAdmissionPlan) {
           app.log.warn(
             { err: error, threadId: effectiveThreadId, clientMessageId },
@@ -1998,7 +1913,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         principal,
         storedMsg,
       );
-      if (!dotAskMatches(storedMsg)) return reply.code(409).send({ kind: 'dot_ask_idempotency_conflict' });
       if (persistedReplay || atomicAdmission.preAdmittedReplayed) {
         return recoverPersistedCallbackMessage(storedMsg);
       }
@@ -2058,18 +1972,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         enqueueFailureMessage: '[agent-key/post-message] wake admission failed',
       });
 
-      if (
-        dotAskAdmission &&
-        (deliveryDecision.enqueueFailed ||
-          !(await hasCompleteDotAskFanout(await messageStore.getById(storedMsg.id), opts.invocationQueue)))
-      ) {
-        return reply.code(503).send({
-          kind: 'dot_ask_delivery_pending',
-          message: 'The dot question is durable; retry the same clientMessageId to restore its recipient wake.',
-          messageId: storedMsg.id,
-          clientMessageId,
-        });
-      }
       socketManager.broadcastAgentMessage(
         {
           type: 'text',
@@ -2775,7 +2677,11 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     // Parse routing syntax before lifecycle projection. Terminal coordination
     // may suppress only unaddressed courtesy prose; a line-start @mention or
     // structured targetCats is a new active hop and must never be swallowed.
-    const contentAnalysis = analyzeA2AMentions(storedContent, isCrossThread ? undefined : senderCatId);
+    const contentAnalysis = analyzeA2AMentions(
+      storedContent,
+      isCrossThread ? undefined : senderCatId,
+      await opts.router?.addressedPlugins?.list(),
+    );
     const incomingCrossThreadHint = record.a2aTriggerMessageId
       ? await hydrateCrossThreadReplyHint(messageStore, record.a2aTriggerMessageId)
       : null;
@@ -2791,6 +2697,41 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           subjectRef: action.subjectRef,
         }
       : explicitCoordination;
+    const preflightReplayCandidate =
+      effectiveCoordination?.phase === 'terminal' &&
+      effectiveCoordination.id &&
+      effectiveCoordination.id !== incomingCrossThreadHint?.coordination?.id &&
+      clientMessageId &&
+      !localReviewVerdict
+        ? ((await messageStore.getByIdempotencyKey(
+            actor.userId,
+            effectiveThreadId,
+            buildCallbackPostMessageIdempotencyKey(actor.catId, clientMessageId),
+          )) ??
+          (await messageStore.getByIdempotencyKey(
+            actor.userId,
+            effectiveThreadId,
+            buildNotificationMessageIdempotencyKey({
+              catId: actor.catId,
+              clientMessageId,
+              principalRef: `invocation:${invocationId}`,
+            }),
+          )))
+        : null;
+    const outboundTerminalBinding = await verifyOutboundTerminalCoordinationBinding({
+      messageStore,
+      actor: {
+        userId: actor.userId,
+        catId: actor.catId,
+        threadId: actor.threadId,
+      },
+      invocationId,
+      effectiveThreadId,
+      explicit: effectiveCoordination,
+      incomingCoordinationId: incomingCrossThreadHint?.coordination?.id,
+      replyTo,
+      existingIdempotentMessage: preflightReplayCandidate,
+    });
     // Resolve the ordinary carrier's canonical targets before any policy that
     // can claim, buffer, queue, or emit it. The proposal store's index is
     // deny-only; canonical fields are revalidated inside the store lookup.
@@ -2805,6 +2746,12 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
                     coordination: incomingCrossThreadHint.coordination,
                   },
                 }
+              : {}),
+            ...(outboundTerminalBinding.kind === 'verified'
+              ? { verifiedOutboundActive: outboundTerminalBinding.outboundActive }
+              : {}),
+            ...(outboundTerminalBinding.kind === 'conflict'
+              ? { outboundConflict: outboundTerminalBinding.conflict }
               : {}),
             targetThreadId: effectiveThreadId,
             hasExplicitRoutingIntent:
@@ -2833,6 +2780,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         : undefined;
     const useAtomicCanonicalActionAdmission = Boolean(atomicCanonicalAdmissionStore);
     const negativeAuthorizationFence = await preflightNegativeAuthorizationFence({
+      plugins: await opts.router?.addressedPlugins?.list(),
       content,
       isCrossThread,
       senderCatId,
@@ -3055,9 +3003,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     // admission evidence: a navigation action must be carried by this callback.
     const contentProjection = await projectCallbackContentForStorage(
       threadStore,
-      opts.conciergeConfigStore,
+      opts.companionSettings,
       effectiveThreadId,
-      actor.userId,
       senderCatId,
       storedContent,
       extractedBlocks,
@@ -3165,7 +3112,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       const routing_warnings: CatRoutingError[] = [...contentAnalysis.routing_warnings];
       if (explicitTargetCats) {
         for (const id of explicitTargetCats) {
-          const resolved = resolveCatTarget(id);
+          const resolved = resolveMessageTarget(id, await opts.router?.addressedPlugins?.list());
           if ('ok' in resolved) {
             validExplicitTargets.push(createCatId(resolved.ok));
           } else {
@@ -3233,11 +3180,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           );
         }
       }
-      const originalDotReplyTriggerId =
+      const causalTriggerId =
         record.originTriggerMessageId ?? record.a2aTriggerMessageId ?? turnExecution?.causal?.triggerMessageId;
-      // Callback posts are independent speech, not the execution's terminal answer.
-      // Explicit @dot remains supported; automatic consultation return is attached
-      // to the canonical completed response in routeSerial.
       const suppressTerminalRouting = coordinationResult.suppressRouting;
       if (suppressTerminalRouting && mergedTargets.size > 0) {
         throw new Error('terminal ACK projection cannot suppress explicit routing targets');
@@ -3378,22 +3322,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         }
       }
 
-      const dotReplyTriggerId =
-        mentions.some((catId) => catId === DOT_CAT_ID) &&
-        !isCrossThread &&
-        !action &&
-        !localReviewVerdict &&
-        !coordinationResult.suppressRouting &&
-        opts.dotReplyTarget
-          ? await resolveDotCallbackReplySource({
-              triggerMessageId: originalDotReplyTriggerId,
-              replyTo: validatedReplyTo,
-              execution: turnExecution,
-              messages: messageStore,
-            })
-          : originalDotReplyTriggerId;
-
-      const causalTriggerMessage = dotReplyTriggerId ? await messageStore.getById(dotReplyTriggerId) : null;
+      const causalTriggerMessage = causalTriggerId ? await messageStore.getById(causalTriggerId) : null;
 
       // Store the message (scoped to the effective thread)
       // AC-B6-P1: When A2A mentions will be enqueued (invocationQueue available),
@@ -3413,11 +3342,11 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           invocationId: effectiveInvId,
           turnInvocationId: invocationId ?? effectiveInvId,
         },
-        ...(dotReplyTriggerId
+        ...(causalTriggerId
           ? {
               causal: {
                 kind: 'invocation_reply' as const,
-                triggerMessageId: dotReplyTriggerId,
+                triggerMessageId: causalTriggerId,
                 ...(causalTriggerMessage?.threadId === effectiveThreadId ? { triggerThreadId: effectiveThreadId } : {}),
               },
             }
@@ -3606,6 +3535,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
             clientMessageId,
           };
         }
+        const persistedCoordination = readStoredCoordination(duplicateMsg);
         return {
           status: 'duplicate',
           threadId: effectiveThreadId,
@@ -3613,6 +3543,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           ...notificationDeliveryReceipt(duplicateMsg.extra?.notificationDelivery?.withoutWakeCatIds),
           ...(duplicateMsg.replyTo ? { replyTo: duplicateMsg.replyTo } : {}),
           ...(clientMessageId ? { clientMessageId } : {}),
+          ...(persistedCoordination ? { coordination: persistedCoordination } : {}),
         };
       };
       if (duplicateMsg) {
@@ -4087,6 +4018,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
               timestamp: item.timestamp,
               contentLength: body.contentLength,
               ...(body.contentBlocks ? { contentBlocks: body.contentBlocks } : {}),
+              ...(body.richBlocks ? { richBlocks: body.richBlocks } : {}),
               requiresDrill: false,
               ...(shouldIncludeAcked ? { acked: await isMentionAcked(item) } : {}),
             };
@@ -4347,7 +4279,9 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     const getKeywordScore = (item: Awaited<ReturnType<typeof messageStore.getByThread>>[number]): number => {
       const cached = relevanceScores.get(item.id);
       if (cached !== undefined) return cached;
-      const score = scoreKeywordRelevance(item.content, keywordTerms);
+      const richText = callbackRichSearchText(item.extra?.rich?.blocks);
+      const searchableText = richText ? [item.content, richText].filter(Boolean).join('\n') : item.content;
+      const score = scoreKeywordRelevance(searchableText, keywordTerms);
       relevanceScores.set(item.id, score);
       return score;
     };
@@ -4364,17 +4298,20 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       }
       return true;
     };
-    const canIncludeContextItemWithoutKeyword = (
+    const canIncludeContextItemWithoutKeyword = async (
       item: Awaited<ReturnType<typeof messageStore.getByThread>>[number],
-    ): boolean => {
+    ): Promise<boolean> => {
       if (item.deletedAt) return false;
       if (!isTimelinePublished(item)) return false;
       if (item.userId !== principalUserId && !isSystemUserMessage(item)) return false;
       if (!canViewMessage(item, viewer)) return false;
+      if (await isCatHiddenWatcherCallbackCard(item, opts.turnExecutionStore)) return false;
       return matchesExtraFilters(item);
     };
-    const canIncludeContextItem = (item: Awaited<ReturnType<typeof messageStore.getByThread>>[number]): boolean => {
-      if (!canIncludeContextItemWithoutKeyword(item)) return false;
+    const canIncludeContextItem = async (
+      item: Awaited<ReturnType<typeof messageStore.getByThread>>[number],
+    ): Promise<boolean> => {
+      if (!(await canIncludeContextItemWithoutKeyword(item))) return false;
       if (keywordTerms.length === 0) return true;
       return getKeywordScore(item) > 0;
     };
@@ -4413,37 +4350,28 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
 
     if (messageId) {
       const target = await messageStore.getById(messageId);
-      if (!target || target.threadId !== effectiveThreadId || !canIncludeContextItem(target)) {
+      if (!target || target.threadId !== effectiveThreadId || !(await canIncludeContextItem(target))) {
         reply.status(404);
         return { error: 'Message not found in thread context' };
       }
 
       const beforeCount = beforeWindow ?? 3;
       const afterCount = afterWindow ?? 3;
-      const beforeMessages =
-        beforeCount > 0
-          ? await messageStore.getByThreadBefore(
-              effectiveThreadId,
-              getTimelineOrderTime(target),
-              beforeCount,
-              target.id,
-              principalUserId,
-              exposureAwareThreadRead,
-            )
-          : [];
-      const afterMessages =
-        afterCount > 0
-          ? await messageStore.getByThreadAfter(
-              effectiveThreadId,
-              target.id,
-              afterCount,
-              principalUserId,
-              exposureAwareThreadRead,
-            )
-          : [];
-      filtered = [...beforeMessages, target, ...afterMessages]
-        .filter(canIncludeContextItem)
-        .sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
+      const window = {
+        store: messageStore,
+        threadId: effectiveThreadId,
+        userId: principalUserId,
+        anchor: target,
+        include: canIncludeContextItem,
+      };
+      const beforeMessages = await readCallbackMessageWindow({ ...window, direction: 'before', count: beforeCount });
+      const afterMessages = await readCallbackMessageWindow({ ...window, direction: 'after', count: afterCount });
+      filtered = mergeCallbackMessageWindow({
+        before: beforeMessages,
+        anchor: target,
+        after: afterMessages,
+        includeAnchor: true,
+      });
     } else if (keywordTerms.length > 0) {
       let cursorTimestamp = Number.MAX_SAFE_INTEGER;
       let cursorId: string | undefined;
@@ -4484,7 +4412,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           userId: principalUserId,
           afterCursor,
           requestedLimit,
-          canInclude: (item) => canIncludeContextItemWithoutKeyword(item) && isFreshnessRelevant(item),
+          canInclude: async (item) => isFreshnessRelevant(item) && (await canIncludeContextItemWithoutKeyword(item)),
         });
 
       if (readIntent === 'unread' && deliveryCursorStore) {
@@ -4525,7 +4453,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           if (batch.length === 0) break;
 
           for (const item of batch) {
-            if (!canIncludeContextItemWithoutKeyword(item)) continue;
+            if (!(await canIncludeContextItemWithoutKeyword(item))) continue;
             visible.push(item);
           }
 
@@ -4733,6 +4661,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           timestamp: item.timestamp,
           speaker: getMessageSpeakerName(item),
           ...projectedBody,
+          ...(isFullMode ? projectCallbackMessageCitation(item) : {}),
           truncated: false,
           ...queuedProjection,
           ...localReviewProjection,
@@ -4750,6 +4679,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           truncated: true,
           oversized: true,
           drillDown: anchored.drillDown,
+          ...projectRichBlocksSummary(item.extra?.rich?.blocks),
           ...queuedProjection,
           ...localReviewProjection,
           ...(keywordTerms.length > 0 ? { relevanceScore: getKeywordScore(item) } : {}),
@@ -4771,6 +4701,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
             userId: principalUserId,
             catId: null,
             content: message.content,
+            ...(message.richBlocks ? { extra: { rich: { blocks: message.richBlocks } } } : {}),
             timestamp: message.timestamp,
           },
           { effectiveThreadId, speaker: message.speaker },
@@ -4800,6 +4731,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
                   : {
                       content: message.content,
                       ...(message.contentBlocks ? { contentBlocks: message.contentBlocks } : {}),
+                      ...(message.richBlocks ? { richBlocks: message.richBlocks } : {}),
                     }),
                 contentLength: message.contentLength,
                 truncated: Boolean(message.sourceUnavailableReason),
@@ -4814,6 +4746,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
             contentLength: message.content.length,
             oversized: true,
             truncated: true,
+            ...projectRichBlocksSummary(message.richBlocks),
             deliveryStatus: message.deliveryStatus,
             queueEntryId: message.queueEntryId,
             ...(message.id.startsWith('queued:')
@@ -5817,16 +5750,20 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       invocationId,
     );
     if (addResult === 'added' || addResult === 'updated') {
-      socketManager.broadcastAgentMessage(
-        {
-          type: 'system_info' as const,
-          catId: record.catId,
-          content: JSON.stringify({ type: 'rich_block', block: resolvedBlock }),
-          ...stampVisibleTurn(effectiveInvId, invocationId),
-          ...(responseMessageId ? { messageId: responseMessageId } : {}),
-          timestamp: Date.now(),
+      const event = {
+        type: 'system_info' as const,
+        catId: record.catId,
+        content: JSON.stringify({ type: 'rich_block', block: resolvedBlock }),
+        ...stampVisibleTurn(effectiveInvId, invocationId),
+        ...(responseMessageId ? { messageId: responseMessageId } : {}),
+        timestamp: Date.now(),
+      };
+      await persistStreamedInteractiveBlock(messageStore, event, responseMessageId).then(
+        () => socketManager.broadcastAgentMessage(event, record.threadId),
+        (err) => {
+          // Keep the buffered block for terminal publication; don't expose an unpersisted question.
+          app.log.warn({ err, responseMessageId, blockId: resolvedBlock.id }, 'Deferring buffered question broadcast');
         },
-        record.threadId,
       );
     }
 
@@ -6043,6 +5980,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       taskStore,
       registry,
       ...(opts.ordinaryTaskHandoffs ? { ordinaryTaskHandoffs: opts.ordinaryTaskHandoffs } : {}),
+      ...(opts.taskRecovery ? { taskRecovery: opts.taskRecovery } : {}),
       ...(opts.ownedWaitStatusReader ? { ownedWaitStatusReader: opts.ownedWaitStatusReader } : {}),
       messageStore: opts.messageStore,
       socketManager,
@@ -6099,6 +6037,9 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     registerCallbackWithdrawThreadProposalRoutes(app, { registry, proposalStore: opts.proposalStore, socketManager });
   }
 
+  // F332: bounded facade over the original memory submission routes.
+  registerCallbackRememberRoutes(app, { registry, messageStore: opts.messageStore, socketManager });
+
   // F231 Phase C: Cat-side profile-update proposal callback
   if (opts.profileUpdateProposalStore && opts.profileRepository) {
     registerCallbackProposeProfileUpdateRoutes(app, {
@@ -6132,6 +6073,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     });
     registerCallbackPersonMemoryRoutes(app, {
       store: opts.personMemoryStore,
+      readEvidenceDb: opts.profileReadEvidenceDb,
       workspacePersonResolver: opts.workspacePersonResolver,
       ...(opts.writeOpportunityDeliveryStore
         ? { writeOpportunityDeliveryStore: opts.writeOpportunityDeliveryStore }

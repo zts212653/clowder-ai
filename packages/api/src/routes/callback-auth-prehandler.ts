@@ -15,6 +15,7 @@ import type { CallbackAuthSystemMessageNotifier } from './callback-auth-system-m
 import { recordCallbackAuthFailure, recordLegacyFallbackHit } from './callback-auth-telemetry.js';
 import { makeCallbackAuthError } from './callback-errors.js';
 import { derivePrincipal } from './callback-scope-helpers.js';
+import { claimWatcherRememberForward } from './watcher-remember-forward.js';
 
 /**
  * F174 Phase D1: derive a concise tool name from the request URL for
@@ -37,7 +38,7 @@ async function allowToolExecution(
 ): Promise<boolean> {
   const denial = toolExecutionPolicyDenial(
     record.toolExecutionPolicy,
-    record.toolExecutionPolicy?.mode === 'watcher'
+    record.toolExecutionPolicy?.mode === 'watcher' || record.toolExecutionPolicy?.mode === 'watcher_panel'
       ? `${request.method} ${request.routeOptions.url ?? ''}`
       : record.toolExecutionPolicy?.mode === 'callback_allowlist' ||
           record.toolExecutionPolicy?.mode === 'plugin_native'
@@ -50,6 +51,7 @@ async function allowToolExecution(
       record.toolExecutionPolicy?.mode === 'watcher' &&
       request.routeOptions.url !== '/api/callbacks/watcher-tool-admission'
     ) {
+      if (claimWatcherRememberForward(request, record)) return true;
       const callId = firstHeaderValue(request.headers['x-watcher-tool-call-id']);
       if (
         request.watcherToolTicket?.invocationId === record.invocationId &&
@@ -126,8 +128,6 @@ export interface CallbackAuthHookOptions {
   notifier?: Pick<CallbackAuthSystemMessageNotifier, 'notify'>;
   /** F178 Phase C: agent-key registry for persistent agent auth. */
   agentKeyRegistry?: AgentKeyAuthRegistry;
-  /** Only the canonical writer with DotReturn admission may accept a dot facade key. */
-  allowDotSourceBoundReturn?: boolean;
   /** Session hooks reuse invocation auth but own a distinct, scope-bound action policy. */
   enforceToolExecutionPolicy?: boolean;
   /** Only the native action route supplies this Host token-registry resolver. */
@@ -183,6 +183,7 @@ export function registerCallbackAuthHook(
       if (
         options.enforceToolExecutionPolicy !== false ||
         request.callbackAuth.toolExecutionPolicy?.mode === 'watcher' ||
+        request.callbackAuth.toolExecutionPolicy?.mode === 'watcher_panel' ||
         request.callbackAuth.toolExecutionPolicy?.mode === 'callback_allowlist' ||
         request.callbackAuth.toolExecutionPolicy?.mode === 'plugin_native'
       )
@@ -216,18 +217,10 @@ export function registerCallbackAuthHook(
           reply.status(401).send(makeCallbackAuthError(akResult.reason));
           return;
         }
-        // Dot's URL credential belongs to its event-bound MCP facade, not to
-        // the general callback surface. The writer must still admit the exact
-        // event/source/grant; every other hook and route rejects this principal.
-        if (
-          akResult.record.catId === 'gpt-dot' &&
-          !(
-            options.allowDotSourceBoundReturn === true &&
-            request.method === 'POST' &&
-            request.routeOptions.url === '/api/callbacks/post-message'
-          )
-        ) {
-          reply.status(403).send({ error: 'dot_facade_required', reason: 'dot_callback_scope_denied' });
+        // Retired Dot facade keys never become ordinary callback principals. The
+        // package owns its credential and enters only through declared webhooks.
+        if (akResult.record.catId === 'gpt-dot') {
+          reply.status(403).send({ error: 'dot_plugin_required', reason: 'dot_callback_scope_retired' });
           return;
         }
         // F202 h3c-2: a key of the cloud return boundary whose cat is no longer the configured cloud
@@ -271,7 +264,11 @@ export function registerCallbackAuthHook(
         );
       // Surface in-context using the snapshot captured before verify ran.
       // Notifier handles the surface decision (skips stale_invocation, etc).
-      if (options.notifier && recordSnapshot) {
+      const privatePanel = recordSnapshot?.toolExecutionPolicy?.mode === 'watcher_panel';
+      const canceledWatcher = result.reason === 'canceled' && recordSnapshot?.toolExecutionPolicy?.mode === 'watcher';
+      // Observer diagnostics stay in owner logs/ledgers. Keep rejection and telemetry,
+      // but no panel failure may publish its private member identity into shared history.
+      if (options.notifier && recordSnapshot && !privatePanel && !canceledWatcher) {
         try {
           await options.notifier.notify({
             invocationId,
@@ -303,6 +300,7 @@ export function registerCallbackAuthHook(
     if (
       (options.enforceToolExecutionPolicy !== false ||
         result.record.toolExecutionPolicy?.mode === 'watcher' ||
+        result.record.toolExecutionPolicy?.mode === 'watcher_panel' ||
         result.record.toolExecutionPolicy?.mode === 'callback_allowlist' ||
         result.record.toolExecutionPolicy?.mode === 'plugin_native') &&
       !(await allowToolExecution(request, reply, result.record, options, registry))

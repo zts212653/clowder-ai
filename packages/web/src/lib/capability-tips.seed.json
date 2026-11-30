@@ -1,5 +1,61 @@
 [
   {
+    "id": "feature-f051-sidebar-quota-ring",
+    "kind": "feature",
+    "sourceRef": {
+      "path": "docs/features/F051-real-quota-dashboard.md",
+      "anchor": "首页额度小圆环：自选账号、可钉可收的额度汇总"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/shell/QuotaRingButton.tsx",
+      "anchor": "QuotaRingButton"
+    },
+    "bodySource": {
+      "path": "docs/features/F051-real-quota-dashboard.md",
+      "anchor": "在左侧栏显示额度"
+    },
+    "contexts": ["concierge_open", "thinking"],
+    "audience": ["cvo"],
+    "body": "悬停左下角小信箱上方的四色额度竖条即可速览布偶、缅因、暹罗、梵花当前在用号余量，点开可按家查看在用与备用号余量及重置时间；支持手动刷新和收起图标，收起后可在「设置 → 账户与登录」重新打开。",
+    "action": {
+      "type": "open_source",
+      "label": "查看首页侧栏额度说明",
+      "sourceRef": {
+        "path": "docs/features/F051-real-quota-dashboard.md",
+        "anchor": "首页额度小圆环：自选账号、可钉可收的额度汇总"
+      }
+    },
+    "owner": "gemini-carbon"
+  },
+  {
+    "id": "feature-f235-conversation-issue",
+    "kind": "feature",
+    "sourceRef": {
+      "path": "docs/features/F235-feedback-to-community-publisher.md",
+      "anchor": "会话里把问题整理成 Issue"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/rich/CommunityPublishFlow.tsx",
+      "anchor": "CommunityPublishFlow"
+    },
+    "bodySource": {
+      "path": "docs/features/F235-feedback-to-community-publisher.md",
+      "anchor": "会话里把问题整理成 Issue"
+    },
+    "contexts": ["concierge_open"],
+    "audience": ["cvo"],
+    "body": "发现项目问题时，可让猫把已有分析整理成会话 Issue 草稿。阅读报告并核对仓库，点「核对并继续」后可编辑，最后点「发布到 GitHub」才会外发；插件未配置时也能复制报告。出现真实 Issue 链接才算提交完成。",
+    "action": {
+      "type": "open_source",
+      "label": "查看会话提单用法",
+      "sourceRef": {
+        "path": "docs/features/F235-feedback-to-community-publisher.md",
+        "anchor": "会话里把问题整理成 Issue"
+      }
+    },
+    "owner": "codex"
+  },
+  {
     "id": "feature-f332-matter-recall",
     "kind": "feature",
     "sourceRef": {
@@ -328,6 +384,31 @@
       "draftPrompt": "请帮我在设置的成员中选择本机工具，继承工具的模型与思考强度，并说明怎样为单个角色分别覆盖和恢复继承。请保留已有 DSH 启动配置和账号，不修改 CLI 认证文件。"
     },
     "owner": "codex"
+  },
+  {
+    "id": "feature-f202-addressed-plugins",
+    "kind": "feature",
+    "sourceRef": {
+      "path": "docs/features/F202-plugin-framework.md",
+      "anchor": "## Follow-up direction: addressable plugins and Dot (2026-10-18)"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/settings/plugin-manager/PluginAddressSettings.tsx",
+      "anchor": "PluginAddressSettings"
+    },
+    "bodySource": {
+      "path": "docs/features/F202-plugin-framework.md",
+      "anchor": "A delivery receipt"
+    },
+    "contexts": ["concierge_open"],
+    "audience": ["cvo"],
+    "body": "想在对话里直接找插件？启用支持对话投递的插件后，在输入框打 @ 选择它。到插件详情的「在对话中」可以改别名和图标；改名不会改变已经排队的收件人。「已接收」表示插件收到了输入，回复会另发一条消息。",
+    "action": {
+      "type": "open_capability_surface",
+      "label": "打开插件设置",
+      "surfaceId": "settings.plugins"
+    },
+    "owner": "astra"
   },
   {
     "id": "feature-f322-work-discussion",
@@ -896,23 +977,23 @@
     "owner": "codex"
   },
   {
-    "id": "capability-eval-verdict",
+    "id": "capability-eval-design",
     "kind": "capability",
     "sourceRef": {
-      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
-      "anchor": "F192 Eval Hub / Verdict Handoff"
+      "path": "cat-cafe-skills/eval-design/SKILL.md",
+      "anchor": "Eval Design"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "eval-verdict"
+      "path": "cat-cafe-skills/manifest.yaml",
+      "anchor": "eval-design"
     },
     "bodySource": {
-      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
-      "anchor": "Eval Hub"
+      "path": "cat-cafe-skills/eval-design/SKILL.md",
+      "anchor": "方法独立于平台"
     },
-    "contexts": ["review", "merge_gate"],
+    "contexts": ["thinking", "feature_dev"],
     "audience": ["developer", "maintainer"],
-    "body": "改 harness 后要有 verdict/eval 闭环，不能只说「修了」。",
+    "body": "想比较方案是否更有效？让猫猫用 eval-design 在原任务设计样本、对照、校准与独立验收，不必注册旧评估平台。",
     "action": {
       "type": "open_concierge_draft",
       "label": "了解更多"
@@ -1008,7 +1089,7 @@
     },
     "bodySource": {
       "path": "cat-cafe-skills/refs/memory-routing-partial.md",
-      "anchor": "graph_resolve"
+      "anchor": "cat_cafe_read_memory"
     },
     "contexts": ["thinking", "review"],
     "audience": ["all"],
@@ -1028,7 +1109,7 @@
     },
     "structureSource": {
       "path": "cat-cafe-skills/memory-search-best-practices/SKILL.md",
-      "anchor": "Output: 单一 owner"
+      "anchor": "## 单一 owner 闭环"
     },
     "bodySource": {
       "path": "cat-cafe-skills/memory-search-best-practices/SKILL.md",
@@ -1648,6 +1729,28 @@
       "draftPrompt": "请先帮我预览一只猫的私人时间作息和成本，等我确认后再写入；不要创建通用 Schedule 任务。"
     },
     "owner": "codex-sol"
+  },
+  {
+    "id": "feature-personal-voice-choice",
+    "kind": "feature",
+    "sourceRef": { "path": "docs/features/F103-per-cat-voice-identity.md", "anchor": "Architecture: 统一入口" },
+    "structureSource": {
+      "path": "packages/web/src/components/hub-cat-editor-voice.tsx",
+      "anchor": "VoiceConfigSection"
+    },
+    "bodySource": {
+      "path": "packages/web/src/components/members/MemberVoiceChoice.tsx",
+      "anchor": "MemberVoiceChoice"
+    },
+    "contexts": ["concierge_open", "feature_dev"],
+    "audience": ["all"],
+    "body": "新猫选自己的声线：在设置 → 猫猫团队 → 成员与运行时点开本人，在「语音」里选择并保存。配音仍用本人的 ID；合成结果会说明实际声音和降级原因，audioUrl 就是可取用的文件。",
+    "action": {
+      "type": "open_source",
+      "label": "查看语音设置来源",
+      "sourceRef": { "path": "packages/web/src/components/hub-cat-editor-voice.tsx", "anchor": "VoiceConfigSection" }
+    },
+    "owner": "codex61-sol"
   },
   {
     "id": "feature-voice-interaction",
@@ -2392,34 +2495,6 @@
     "owner": "codex"
   },
   {
-    "id": "feature-f245-friction-eval-rollup",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F245-friction-signal-eval.md",
-      "anchor": "Friction Signal Eval"
-    },
-    "structureSource": {
-      "path": "docs/features/F245-friction-signal-eval.md",
-      "anchor": "Phase D"
-    },
-    "bodySource": {
-      "path": "docs/features/F245-friction-signal-eval.md",
-      "anchor": "Why"
-    },
-    "contexts": ["thinking", "feature_dev"],
-    "audience": ["cvo"],
-    "body": "觉得某个地方用着别扭？Eval Hub 会把爪感差、cancel、反馈汇成周期报告；标「建议修复」的是待判断线索，不会自动给猫派活。",
-    "action": {
-      "type": "open_source",
-      "label": "打开 spec",
-      "sourceRef": {
-        "path": "docs/features/F245-friction-signal-eval.md",
-        "anchor": "Friction Signal Eval"
-      }
-    },
-    "owner": "gpt52"
-  },
-  {
     "id": "feature-f260-entity-conflict-resolution",
     "kind": "feature",
     "sourceRef": {
@@ -2501,6 +2576,34 @@
     "owner": "codex-sol"
   },
   {
+    "id": "feature-f332-owner-person-maintenance",
+    "kind": "feature",
+    "sourceRef": {
+      "path": "docs/guides/person-memory-maintenance.md",
+      "anchor": "# 管理一条人物记忆或暂存线索"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/memory/page/MemoryPersonMaintenance.tsx",
+      "anchor": "MemoryPersonMaintenanceConfirm"
+    },
+    "bodySource": {
+      "path": "docs/guides/person-memory-maintenance.md",
+      "anchor": "# 管理一条人物记忆或暂存线索"
+    },
+    "contexts": ["concierge_open"],
+    "audience": ["cvo"],
+    "body": "想清理一条人物记忆，打开记忆→全部记忆→人物，在准确判断或经历旁选「忘掉这条内容」。页面下方还可撤回或永久遗忘暂存线索。结果未确认时，刷新后用「重试这次操作」继续原请求；原聊天会保留。",
+    "action": {
+      "type": "open_source",
+      "label": "查看操作步骤",
+      "sourceRef": {
+        "path": "docs/guides/person-memory-maintenance.md",
+        "anchor": "# 管理一条人物记忆或暂存线索"
+      }
+    },
+    "owner": "codex61-sol"
+  },
+  {
     "id": "feature-f281-exact-proposal-forget",
     "kind": "feature",
     "sourceRef": {
@@ -2508,22 +2611,22 @@
       "anchor": "AC-C1"
     },
     "structureSource": {
-      "path": "packages/mcp-server/src/tools/person-memory-lifecycle-tools.ts",
-      "anchor": "cat_cafe_forget_person_memory_proposal"
+      "path": "packages/web/src/components/shell/mailbox/PersonProposalForget.tsx",
+      "anchor": "PersonProposalForget"
     },
     "bodySource": {
-      "path": "docs/features/F281-feedback-channel-first-class.md",
-      "anchor": "owner-authenticated exact"
+      "path": "docs/guides/person-proposal-forget.md",
+      "anchor": "# 忘掉已处理的人物提议"
     },
     "contexts": ["thinking", "concierge_open"],
     "audience": ["cvo"],
-    "body": "拒绝一张尚未绑定人物的人物记忆提案后，如果还想连同拒因记录一起彻底删除，可以让猫按这张卡的 exact proposal ID 忘却；已绑定人物的记忆仍走整个人物关系忘却。",
+    "body": "想把已拒绝或撤回、尚未记成人物的提议连处理记录一起忘掉，可以打开小信箱→已处理的→记人的记忆，展开准确提议、核对关联范围，再勾选确认。原聊天会保留；已存人物请到记忆页的「人物」中处理。",
     "action": {
       "type": "open_source",
-      "label": "查看删除边界",
+      "label": "查看操作步骤",
       "sourceRef": {
-        "path": "docs/features/F281-feedback-channel-first-class.md",
-        "anchor": "AC-C1"
+        "path": "docs/guides/person-proposal-forget.md",
+        "anchor": "# 忘掉已处理的人物提议"
       }
     },
     "owner": "codex-sol"
@@ -3115,27 +3218,27 @@
     "owner": "codex-sol"
   },
   {
-    "id": "capability-self-evolution",
+    "id": "capability-code-as-harness",
     "kind": "capability",
     "sourceRef": {
-      "path": "docs/features/F100-self-evolution.md",
-      "anchor": "Primary Journey: 从一次真实协作中形成可见、可验证的改进"
+      "path": "cat-cafe-skills/code-as-harness/SKILL.md",
+      "anchor": "Code as Harness：同一件事，You 说了第二遍之后"
     },
     "structureSource": {
-      "path": "cat-cafe-skills/self-evolution/SKILL.md",
-      "anchor": "三个模式"
+      "path": "cat-cafe-skills/code-as-harness/SKILL.md",
+      "anchor": "第二问：该用上的东西，当时在不在眼前"
     },
     "bodySource": {
-      "path": "cat-cafe-skills/self-evolution/SKILL.md",
-      "anchor": "先排除 F311 产品意图"
+      "path": "cat-cafe-skills/code-as-harness/SKILL.md",
+      "anchor": "第一问：这件事，家里之前有没有"
     },
     "contexts": ["thinking", "feature_dev", "review", "long_running"],
     "audience": ["all"],
-    "body": "想把这次已经发生的偏差、重复踩坑或好方法沉淀下来，可以让猫猫复盘并改进对应规则、Skill 或 Harness；这是经验闭环，不会冒充“我们来进化 X”的 Evolution Program。",
+    "body": "家里本来已有答案，还是让你不得不重说时，猫猫会先把被纠正的事做完，再搜证据、入共享错题本，查清断在哪、按断点修；第一次提出的新要求直接做。",
     "action": {
       "type": "open_concierge_draft",
-      "label": "复盘并沉淀",
-      "draftPrompt": "请复盘这次已经发生的工作，把可复用的教训沉淀到正确机制；一次性问题不要过度进化。"
+      "label": "查看共享错题本",
+      "draftPrompt": "请查看家里的共享错题本，讲清最近记录了哪些我不得不重说的事、断在哪、改了什么、什么算好了。"
     },
     "owner": "codex-sol"
   },
@@ -3156,7 +3259,7 @@
     },
     "contexts": ["thinking", "feature_dev", "concierge_idle", "concierge_open"],
     "audience": ["all"],
-    "body": "想知道咱们能进化什么，直接问猫猫；只有说“我们来进化 X”并给出具体目标时，才会创建可追踪的 Evolution Program，普通复盘仍走 self-evolution。",
+    "body": "想知道咱们能进化什么，直接问猫猫；给出要改善的 Agent 或业务能力目标时，可以创建可追踪的 Evolution Program。既往方法总结留在原任务或对应文档；家里已有答案却让你重说的事记共享错题本。",
     "action": {
       "type": "open_concierge_draft",
       "label": "了解可进化对象",
@@ -3329,19 +3432,28 @@
   {
     "id": "feature-f309-gif-svg-originals",
     "kind": "feature",
-    "sourceRef": { "path": "docs/guides/gif-svg-works.md", "anchor": "## 帧定位与原件" },
+    "sourceRef": {
+      "path": "docs/guides/gif-svg-works.md",
+      "anchor": "## 帧定位与原件"
+    },
     "structureSource": {
       "path": "packages/web/src/components/content-review/GifFrameMedia.tsx",
       "anchor": "GifFrameControls"
     },
-    "bodySource": { "path": "docs/guides/gif-svg-works.md", "anchor": "意见会带上当前版本" },
+    "bodySource": {
+      "path": "docs/guides/gif-svg-works.md",
+      "anchor": "意见会带上当前版本"
+    },
     "contexts": ["concierge_open", "pet_waiting_for_user"],
     "audience": ["all"],
     "body": "改 GIF 时，先用帧控制条停到要改的画面，再圈选或画笔标记，伙伴就能读到对应版本和帧号。SVG 可以放大看细节；下载原件会保留向量源码或完整动画。",
     "action": {
       "type": "open_source",
       "label": "查看动图与矢量作品说明",
-      "sourceRef": { "path": "docs/guides/gif-svg-works.md", "anchor": "## 帧定位与原件" }
+      "sourceRef": {
+        "path": "docs/guides/gif-svg-works.md",
+        "anchor": "## 帧定位与原件"
+      }
     },
     "owner": "codex61-sol"
   },
@@ -3421,6 +3533,31 @@
     "owner": "codex61-sol"
   },
   {
+    "id": "feature-f321-person-event-read-counts",
+    "kind": "feature",
+    "sourceRef": {
+      "path": "docs/features/F321-memory-sky-experience-loop.md",
+      "anchor": "AC-A2"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/memory/page/MemoryReadUsage.tsx",
+      "anchor": "MemoryReadUsage"
+    },
+    "bodySource": {
+      "path": "packages/web/src/components/memory/page/MemoryReadUsage.tsx",
+      "anchor": "MemoryReadUsage"
+    },
+    "contexts": ["feature_dev", "concierge_open"],
+    "audience": ["cvo"],
+    "body": "想核对哪只猫读过某个人物或事件？在记忆页打开该条详情，查看“被猫翻到”和“统计范围与原使用记录”。当前版与旧版分开计数；历史未计入的次数仍是未知，读到也不代表采用。",
+    "action": {
+      "type": "open_concierge_draft",
+      "label": "查看人物或事件的读取记录",
+      "draftPrompt": "请打开 /memory?tab=all&shell=v2，带我从一条人物或事件详情查看已核实的读取次数、渠道与历史范围。先浏览，不替我更正或遗忘。"
+    },
+    "owner": "codex61-sol"
+  },
+  {
     "id": "feature-f321-owner-memory-actions",
     "kind": "feature",
     "sourceRef": {
@@ -3437,7 +3574,7 @@
     },
     "contexts": ["feature_dev", "concierge_open"],
     "audience": ["cvo"],
-    "body": "想核对或改掉已记住的内容，从侧栏“记忆”选品味、画像、人物、实体或事件，再打开条目看来源。概括候选可以先改再确认；“忘掉”会要求永久确认，记录引用的原始对话仍保留。",
+    "body": "想核对猫带上的记忆，在回复的召回标记或记忆页“召回记录”展开一行，分别打开原消息和记忆详情。保存修改后，两处旧行会标明已更正；之后读取这条记忆时用新版。“忘掉”会要求永久确认，原始对话仍保留。",
     "action": {
       "type": "open_concierge_draft",
       "label": "查看已记住的内容",
@@ -3492,6 +3629,31 @@
       "type": "open_concierge_draft",
       "label": "配置共用平台 API Key 账号",
       "draftPrompt": "请带我到猫猫团队的账户与登录页，选择 Anthropic API、OpenAI Platform 或 Google API 添加平台账号；密钥由我自己填写，模型由使用方选择，并保留现有 Claude/Codex/Gemini 登录绑定。"
+    },
+    "owner": "codex61-sol"
+  },
+  {
+    "id": "capability-claude-account-quota-windows",
+    "kind": "capability",
+    "sourceRef": {
+      "path": "packages/web/src/components/accounts/ClaudeQuotaControl.tsx",
+      "anchor": "ClaudeQuotaControl"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/accounts/ClaudeQuotaControl.tsx",
+      "anchor": "ClaudeQuotaControl"
+    },
+    "bodySource": {
+      "path": "packages/web/src/components/accounts/claude-quota.shell-copy.ts",
+      "anchor": "claudeQuotaCopy"
+    },
+    "contexts": ["concierge_open"],
+    "audience": ["cvo"],
+    "body": "想看两个 Claude 订阅号还剩多少？到「猫猫团队 → 账户与登录」点各号的「读取余量」，会分别读取 Haiku 和 Fable，显示每个窗口与采集时间。备用号保留最后读数；需要换号时仍由你点「换成这个」并确认。",
+    "action": {
+      "type": "open_concierge_draft",
+      "label": "查看 Claude 两号余量",
+      "draftPrompt": "请带我到账户与登录页，查看两个 Claude 订阅号的总周额度、Fable 窗口、重置和采集时间；解释怎样显式读取余量，由我亲自确认是否切号。"
     },
     "owner": "codex61-sol"
   },
@@ -3557,15 +3719,15 @@
       "anchor": "PluginManagerLiveContent"
     },
     "bodySource": {
-      "path": "packages/web/src/components/settings/plugin-manager/DotConnectionDetail.tsx",
-      "anchor": "ChatGPT 云端 · dot 会话"
+      "path": "packages/api/src/domains/plugin/chatgpt-dot-manifest.ts",
+      "anchor": "CHATGPT_DOT_PLUGIN_MANIFEST"
     },
     "contexts": ["concierge_open", "feature_dev"],
     "audience": ["cvo"],
-    "body": "想在原对话召唤同一只 dot？从头像 → 设置与管理 → 连接与扩展 → 插件集成找到 ChatGPT 云端。沿用已连接的猫咖插件，为目标 dot 准备订阅；订阅后先测两处原对话的往返，再启用；图片传输单独显示验证结果。",
+    "body": "想在原对话召唤同一只 dot？从头像 → 设置与管理 → 连接与扩展 → 插件集成安装 ChatGPT Dot。先启用插件，再点“准备连接”，按配对说明在目标云端对话订阅；随后用“发起往返测试”核对读取与回复。",
     "action": {
       "type": "open_capability_surface",
-      "label": "准备 dot 订阅",
+      "label": "连接 ChatGPT Dot",
       "surfaceId": "settings.plugins"
     },
     "owner": "codex61-sol"

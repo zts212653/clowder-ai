@@ -9,6 +9,7 @@
  */
 
 import type { CatId } from './ids.js';
+import type { SessionCacheObservation } from './session-cache.js';
 import type { CatHandoffNote } from './session-handoff-proposal.js';
 
 export type SessionStatus = 'active' | 'sealing' | 'sealed';
@@ -23,7 +24,7 @@ export type SessionStatus = 'active' | 'sealing' | 'sealed';
 export interface SessionCapacityPin {
   windowTokens: number;
   inputCeilingTokens: number;
-  source: 'reported' | 'manual' | 'catalog' | 'unresolved';
+  source: 'reported' | 'observed' | 'manual' | 'catalog' | 'unresolved';
   provenance: string;
   actionable: boolean;
 }
@@ -74,6 +75,8 @@ export interface SessionRecord {
   /** A resumable observer role is separate from this member's ordinary home chain. */
   readonly sessionPurpose?: 'watcher';
   watcherState?: import('./watcher.js').WatcherSessionState;
+  /** Durable, bounded retirement of the old native contract; not a model-recovery allowance. */
+  watcherRetirement?: import('./watcher.js').WatcherSurfaceRetirement;
   /** A one-shot scoped execution is traceable history, never a home resume candidate. */
   readonly scopedInvocation?:
     | {
@@ -167,7 +170,10 @@ export interface SessionUsageSnapshot {
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
+  cacheCreation5mTokens?: number;
+  cacheCreation1hTokens?: number;
   costUsd?: number;
+  cacheObservation?: SessionCacheObservation;
 }
 
 export interface ContextHealth {

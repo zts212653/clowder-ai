@@ -49,14 +49,14 @@ function resolveApiBaseUrl() {
 const apiBaseUrl = resolveApiBaseUrl();
 const allowUnsafeEvalInCsp = process.env.NODE_ENV === 'development';
 
-function buildContentSecurityPolicy() {
+function buildContentSecurityPolicy(frameAncestors) {
   const scriptSrc = ["'self'", "'unsafe-inline'"];
   if (allowUnsafeEvalInCsp) {
     // Next.js dev React Refresh uses eval internally. Keep this dev-only so
     // production continues to block eval injection.
     scriptSrc.push("'unsafe-eval'");
   }
-  return ["frame-ancestors 'none'", `script-src ${scriptSrc.join(' ')}`, "object-src 'none'"].join('; ');
+  return [`frame-ancestors ${frameAncestors}`, `script-src ${scriptSrc.join(' ')}`, "object-src 'none'"].join('; ');
 }
 
 /** @type {import('next').NextConfig} */
@@ -68,7 +68,8 @@ const nextConfig = {
   transpilePackages: ['@cat-cafe/ui'],
   ...(testDistDir ? { distDir: testDistDir } : {}),
   ...(testTsconfigPath ? { typescript: { tsconfigPath: testTsconfigPath } } : {}),
-  experimental: { proxyTimeout: 120_000 },
+  // Keep same-origin API rewrites alive beyond the panel's 180s server / 185s client deadlines.
+  experimental: { proxyTimeout: 190_000 },
   env: {
     NEXT_PUBLIC_CAT_CAFE_BUILD_REVISION: webBuildRevision ?? '',
     NEXT_PUBLIC_CAT_CAFE_DEPLOYMENT_REVISION_REQUIRED: deploymentRevisionRequired ? '1' : '0',
@@ -80,13 +81,19 @@ const nextConfig = {
     // F156 D-3: Strict CSP baseline.
     // Next.js hydration requires 'unsafe-inline' for scripts — nonce-based CSP
     // needs middleware (future work). Production keeps blocking 'unsafe-eval'.
-    const csp = buildContentSecurityPolicy();
     return [
       {
         source: '/:path*',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Content-Security-Policy', value: csp },
+          { key: 'Content-Security-Policy', value: buildContentSecurityPolicy("'none'") },
+        ],
+      },
+      {
+        source: '/workspace-document',
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Content-Security-Policy', value: buildContentSecurityPolicy("'self'") },
         ],
       },
     ];

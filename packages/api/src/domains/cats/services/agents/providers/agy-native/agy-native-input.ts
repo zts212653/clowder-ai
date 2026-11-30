@@ -3,6 +3,11 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { MessageContent } from '@cat-cafe/shared';
 import { getDefaultUploadDir } from '../../../../../../utils/upload-paths.js';
 
+export type AgyNativeMessageInjectionDecision =
+  | 'adapter_native_file_attachment_references'
+  | 'agy_native_dynamic_l0'
+  | 'agy_native_dynamic_l0_with_attachment_references';
+
 function within(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
@@ -14,9 +19,21 @@ export function prepareAgyNativeInput(
   contentBlocks: readonly MessageContent[] | undefined,
   workspaceRoot: string,
   uploadDir?: string,
-): { prompt: string; accessDirectories: string[]; hasAttachments: boolean } {
+  _volatileL0Context?: string,
+): {
+  prompt: string;
+  accessDirectories: string[];
+  hasAttachments: boolean;
+  injectionDecision?: AgyNativeMessageInjectionDecision;
+} {
   const attachments = contentBlocks?.filter((block) => block.type === 'image' || block.type === 'file') ?? [];
-  if (!attachments.length) return { prompt, accessDirectories: [], hasAttachments: false };
+  if (!attachments.length) {
+    return {
+      prompt,
+      accessDirectories: [],
+      hasAttachments: false,
+    };
+  }
   const directories = new Set<string>();
   const references = attachments.map((block) => {
     if (/^https?:\/\//.test(block.url)) return `${block.type} URL: ${JSON.stringify(block.url)}`;
@@ -33,5 +50,6 @@ export function prepareAgyNativeInput(
     prompt: `${prompt}\n\n[User attachments — read their contents before answering]\n${references.join('\n')}`,
     accessDirectories: [...directories].filter((directory) => directory !== workspaceRoot),
     hasAttachments: true,
+    injectionDecision: 'adapter_native_file_attachment_references',
   };
 }

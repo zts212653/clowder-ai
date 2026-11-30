@@ -1,185 +1,171 @@
 {
   "exceptions": [
     {
-      "path": "packages/api/src/domains/collaborative-content/artifact-review",
-      "owner": "codex-astra",
-      "reason": "2026-11-09 publication reassessment: 27 direct TypeScript files in the reviewed source, 27 in the current public tree. Media evidence, response judgment and return settlement share the published-media access checks, canonical ledger and review store; moving a file subgroup requires its replay and audience checks to move with it. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
-      "ticket": "F326 / cat-cafe#5799 / clowder-ai#1649"
-    },
-    {
       "path": "packages/api/src/domains/workspace",
       "owner": "codex-astra",
-      "reason": "2026-11-09 publication reassessment: 36 direct TypeScript files in the reviewed source, 36 in the current public tree. Content readers and snapshots share workspace security, content identity and linked-root contracts. A content-source subgroup needs those consumers reviewed together. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 39 direct TypeScript files. Since public cut eaa624445: 1 added, 0 removed, 1 surviving files changed. Literal relative-import AST graph: 75 outside source callers, 8 referenced source-directory groups (computed imports/package aliases excluded). The added bounded preview snapshot reader uses workspace-security and content-source identity; the changed preview/file watcher reader shares binary classification. Keep root authorization and Git/file identity consumers together when extracting a filesystem-read subgroup. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F063/F326 / cat-cafe#5799 / clowder-ai#1649"
-    },
-    {
-      "path": "packages/api/src/infrastructure/capability-evolution/adapters",
-      "owner": "codex-astra",
-      "reason": "2026-11-09 publication reassessment: 25 direct TypeScript files in the reviewed source, 25 in the current public tree. The evaluation and archive adapters share microduck owner validation and immutable historical source coordinates; their lifecycle separation requires a consumer-aware change. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
-      "ticket": "F330/F311 / cat-cafe#5854 / clowder-ai#1649"
     },
     {
       "path": "packages/api/src/domains/collaborative-content/collective-artifact",
       "owner": "codex61-sol",
-      "reason": "2026-11-09 publication reassessment: 36 direct TypeScript files in the reviewed source, 36 in the current public tree. Markdown authority, media and custody adapters share the artifact owner port and collective scope settlement; their public callers must move with any split. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 36 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 7 outside source callers, 6 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Adoption, preview and publication still share exact-version/disposition contracts with workspace-review and content-owner. A state/projection split needs those consumers reviewed together. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F290 W4 / cat-cafe#5670 / clowder-ai#1614"
     },
     {
       "path": "packages/api/src/domains/collaborative-content/modification",
       "owner": "codex61-sol",
-      "reason": "2026-11-09 publication reassessment: 28 direct TypeScript files in the reviewed source, 28 in the current public tree. Acceptance, modification journals and source snapshots share MessageStore, artifact review and published-media access. Separating collective adapters must retain the same recovery lifecycle. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 28 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 1 surviving files changed. Literal relative-import AST graph: 39 outside source callers, 24 referenced source-directory groups (computed imports/package aliases excluded). The changed target-service adds thread identity to routing preflight. Request validation, original-artifact receipts and publication returns remain one authority chain; a future extraction must keep those producers and validators aligned. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F290 W4 / cat-cafe#5670 / clowder-ai#1614"
     },
     {
       "path": "packages/api/src/domains/collaborative-content/workspace-review",
       "owner": "codex61-sol",
-      "reason": "2026-11-09 publication reassessment: 27 direct TypeScript files in the reviewed source, 27 in the current public tree. Source and custody adapters share workspace content, review anchors and service errors. A subgroup needs to preserve public/private review authority and original source identity. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 27 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 60 outside source callers, 10 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Ticket/result projections still share workspace Git identity and content-owner receipts; preserve workspace authorization and exact-version consumers during extraction. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F290 W4 / cat-cafe#5670 / clowder-ai#1614"
     },
     {
       "path": "packages/api/src/domains/video-studio/content-owner",
       "owner": "codex61-sol",
-      "reason": "2026-11-09 publication reassessment: 37 direct TypeScript files in the reviewed source, 37 in the current public tree. New media digest/export and GIF helpers meet the existing types, media-errors and published-media-access boundary. A media subgroup must retain ownership, streamed bytes and publication access checks. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 37 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 133 outside source callers, 10 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Owner intents, exact-version writes and publication adapters still share the owner state/closure boundary. State and adapter extraction remains structural debt. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F290 W4 / cat-cafe#5670 / clowder-ai#1614"
     },
     {
       "path": "packages/api/src/domains/concierge/live",
       "owner": "codex-astra",
-      "reason": "2026-10-28 daily sync reassessment: 26 TypeScript files; live-call state, transcript projection and observation readers remain coupled through the current CompanionHostBridge and LiveCompanionCall. Keep these reviewed owner boundaries together for this repair; reassess the corresponding reader/adapter groups with their import graph before the bounded renewal expires.",
-      "expiresAt": "2026-11-10",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 26 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 3 surviving files changed. Literal relative-import AST graph: 40 outside source callers, 16 referenced source-directory groups (computed imports/package aliases excluded). Selection, configuration transition and Host bridge changed, without new direct members. Session leases, launch identity and provider activity still cross the live/host boundary; extract a session/configuration group only with its lease and transcript consumers. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F317 / clowder-ai#1589 / clowder-ai#1731"
     },
     {
       "path": "packages/api/src/domains/concierge/live/host",
       "owner": "codex-astra",
-      "reason": "2026-10-28 daily sync reassessment: 31 TypeScript files; conversation readers, late-result returns and page-action adapters share the current Host lease and recovery binding. Keep these reviewed owner boundaries together for this repair; reassess the corresponding reader/adapter groups with their import graph before the bounded renewal expires.",
-      "expiresAt": "2026-11-10",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 33 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 3 surviving files changed. Literal relative-import AST graph: 39 outside source callers, 17 referenced source-directory groups (computed imports/package aliases excluded). App-assist ownership and settings readers changed, without new direct members. Host leases, desktop returns and page-action adapters share live-call/store interfaces; a settings or lease subgroup must preserve recovery and request visibility. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F317 / clowder-ai#1589 / clowder-ai#1731"
     },
     {
       "path": "packages/api/src/domains/growing",
       "owner": "codex-astra",
-      "reason": "2026-10-28 daily sync reassessment: 33 TypeScript files; Task execution evidence, human terminal receipts and artifact return adapters share EntrustedWork lifecycle and custody projections. Keep these reviewed owner boundaries together for this repair; reassess the corresponding reader/adapter groups with their import graph before the bounded renewal expires.",
-      "expiresAt": "2026-11-10",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 33 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 32 outside source callers, 23 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Task lifecycle evidence, terminal receipts and artifact-return adapters still use store ports and artifact-review contracts. Moving those projections requires their custody consumers to follow. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F310 / clowder-ai#1589 / clowder-ai#1731"
     },
     {
       "path": "packages/api/src/domains/cats/services/agents/routing",
       "owner": "opus-48",
-      "reason": "2026-11-09 publication reassessment: 55 direct TypeScript files in the reviewed source, 54 in the current public tree. Navigation source and scoped-member routing additions use MessageStore, visibility and route helpers. Routing, input assembly and handoff separation must preserve caller visibility and scoped authority. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 59 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 5 surviving files changed. Literal relative-import AST graph: 32 outside source callers, 37 referenced source-directory groups (computed imports/package aliases excluded). Five routing/navigation members changed without new direct members. Routing input, caller visibility, prompt assembly and handoff authority still span invocation and store ports. Input/handoff extraction must preserve scoped member and caller authority. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F23-followup"
     },
     {
       "path": "packages/api/src/routes",
       "owner": "opus",
-      "reason": "2026-11-09 publication reassessment: 556 direct TypeScript files in the reviewed source, 556 in the current public tree. This remains a mixed transport directory, not a cohesive module. New memory, scheduler, watcher and publication readers share request identity, callback auth and store interfaces; moving route families requires their registration and authorization consumers to be reviewed. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 592 direct TypeScript files. Since public cut eaa624445: 11 added, 0 removed, 46 surviving files changed. Literal relative-import AST graph: 32 outside source callers, 163 referenced source-directory groups (computed imports/package aliases excluded). Eleven direct members add quota readers/parsers, callback history, themes, watcher panels and bounded workspace previews. This remains mixed transport debt, not one cohesive module. Route-family extraction must move registration, request identity and authorization with each family. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F23-followup"
     },
     {
       "path": "packages/api/src/config",
       "owner": "opus",
-      "reason": "2026-11-09 publication reassessment: 106 direct TypeScript files in the reviewed source, 105 in the current public tree. Accounts, identity, member environments and platform authentication remain mixed concerns. Separating launch configuration requires preserving account resolution and plugin composition; a count-only move does not establish that boundary. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 125 direct TypeScript files. Since public cut eaa624445: 9 added, 0 removed, 3 surviving files changed. Literal relative-import AST graph: 188 outside source callers, 8 referenced source-directory groups (computed imports/package aliases excluded). Nine direct members add quota identity/cache, session quota, voice options and theme/pin preferences. Loader, voice and capacity members also changed. Account/quota and launch/preference groups remain separable debt, but their environment and resolver composition need review with callers. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F23-followup"
     },
     {
       "path": "packages/api/src/domains/cats/services/agents/invocation",
       "owner": "opus",
-      "reason": "2026-11-09 publication reassessment: 106 direct TypeScript files in the reviewed source, 106 in the current public tree. New execution evidence, recovery and child-settlement modules meet InvocationRecordStore, TurnExecutionStore and MessageStore. Recovery/launch groups must preserve lifecycle ownership and process-stop evidence. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 109 direct TypeScript files. Since public cut eaa624445: 1 added, 0 removed, 13 surviving files changed. Literal relative-import AST graph: 161 outside source callers, 49 referenced source-directory groups (computed imports/package aliases excluded). A cross-thread failure-return member was added; dispatch observation, queues, capacity, keys and tool policy changed. Queue/recovery/producer teardown still share execution lifetime and persisted caller receipts. Extract those lifecycle groups with their consumers. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F23-followup"
     },
     {
       "path": "packages/api/src/domains/cats/services/agents/providers",
       "owner": "opus",
-      "reason": "2026-11-09 publication reassessment: 143 direct TypeScript files in the reviewed source, 143 in the current public tree. Provider-specific transports and new watcher/scoped-native modules share event mapping, process lifetime and diagnostic handling. A provider split must keep those public adapters and callers aligned. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 143 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 7 surviving files changed. Literal relative-import AST graph: 95 outside source callers, 20 referenced source-directory groups (computed imports/package aliases excluded). Seven direct members changed across Codex app-server, Claude launch/parser, transcript usage and input capture. Provider transports and event transforms still share process lifetime, diagnostics and agent-service helpers; transport-specific extraction remains the next seam. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F23-followup"
     },
     {
       "path": "packages/api/src/domains/cats/services/stores/ports",
       "owner": "codex",
-      "reason": "2026-11-09 publication reassessment: 59 direct TypeScript files in the reviewed source, 59 in the current public tree. New task probe and turn settlement contracts join existing TaskStoreContract and revision/wait interfaces. A port-family split must move both factories and Redis consumers together. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 60 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 3 surviving files changed. Literal relative-import AST graph: 734 outside source callers, 11 referenced source-directory groups (computed imports/package aliases excluded). Invocation, message and session-chain contracts changed without new direct members. These typed interfaces are consumed across API factories, Redis implementations and domain services; interface-family extraction must coordinate those implementations and callers. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F231/F23-followup"
     },
     {
       "path": "packages/api/src/domains/memory",
       "owner": "gpt52",
-      "reason": "2026-11-09 publication reassessment: 239 direct TypeScript files in the reviewed source, 237 in the current public tree. Search, indexing, library and governance remain distinct responsibilities. New discovery, published-document and selected-message lifecycles share interfaces and evidence stores; a split must preserve canonical read, cancellation and persistence boundaries. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 268 direct TypeScript files. Since public cut eaa624445: 2 added, 0 removed, 28 surviving files changed. Literal relative-import AST graph: 119 outside source callers, 35 referenced source-directory groups (computed imports/package aliases excluded). Two message-search budget members were added; search, vector lifecycle/source identity and collection bootstrap changed, including merged #2078. Search/library/vector governance remain mixed structural debt. Any extraction must retain collection identity, source visibility and store-binding consumers. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F102"
     },
     {
       "path": "packages/api/src/utils",
       "owner": "codex",
-      "reason": "2026-11-09 publication reassessment: 88 direct TypeScript files in the reviewed source, 88 in the current public tree. New media detection and Windows/process ownership helpers add to existing CLI, path and network utilities. These are mixed concerns; regrouping requires following their cross-domain callers rather than just moving files. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 90 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 1 surviving files changed. Literal relative-import AST graph: 539 outside source callers, 10 referenced source-directory groups (computed imports/package aliases excluded). Only cli-spawn changed since the prior public cut, extending supervised termination grace around ownership scans. Process, filesystem and platform helpers remain mixed debt; process-helper extraction must retain the supervisor and ownership consumers. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F23-followup"
     },
     {
       "path": "packages/api/src/infrastructure/harness-eval",
       "owner": "opus",
-      "reason": "2026-11-09 publication reassessment: 68 direct TypeScript files in the reviewed source, 68 in the current public tree. Evaluation paths still share re-evaluation event schemas and approval contracts. Decomposition must preserve persisted metric/verdict identifiers and their replay consumers. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 69 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 81 outside source callers, 21 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Measurement, automatic retirement and Hub projections still share owner/trust references and evidence registration. A measurement/projection split needs those identity consumers aligned. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F192"
     },
     {
       "path": "packages/api/src/infrastructure/harness-eval/publish-verdict",
       "owner": "opus",
-      "reason": "2026-11-09 publication reassessment: 28 direct TypeScript files in the reviewed source, 28 in the current public tree. One stage-path module was removed; remaining validation and publishing adapters share exact verdict types and the Hub read model. Keep that transaction boundary until its consumers move together. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 28 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 31 outside source callers, 20 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Publication acceptance, output transactions and result receipts still share verdict-owner/Hub projections. Preserve published identity and original evidence when extracting transaction/projection groups. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F192"
     },
     {
       "path": "packages/api/src/domains/cats/services/stores/redis",
       "owner": "opus",
-      "reason": "2026-11-09 publication reassessment: 90 direct TypeScript files in the reviewed source, 90 in the current public tree. New recovery Lua/index and turn-settlement modules implement existing ports and Redis key contracts. Separation must keep codecs, atomic operations and persistence recovery aligned. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 93 direct TypeScript files. Since public cut eaa624445: 1 added, 0 removed, 2 surviving files changed. Literal relative-import AST graph: 35 outside source callers, 18 referenced source-directory groups (computed imports/package aliases excluded). A lifecycle-response queue Lua member was added; invocation/message stores changed. Implementations share typed ports, key ownership and atomic queue/ledger operations. A store-family extraction must keep those contracts and factories together; no runtime data operation is proposed. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F23-followup"
     },
     {
       "path": "packages/api/src/domains/auto-dream",
       "owner": "codex-sol",
-      "reason": "2026-11-09 publication reassessment: 35 direct TypeScript files in the reviewed source, 35 in the current public tree. Settings, seeds, stores and relationship orchestration still share store-context, store-types and proactive relationship contracts. The existing decomposition boundary is unchanged. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 35 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 7 outside source callers, 7 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Objectives and source projections still share memory eligibility and scheduler hooks; an eligibility/projection split needs those lifecycle consumers reviewed together. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F255/F272"
     },
     {
       "path": "packages/api/src/domains/ball-custody",
       "owner": "codex-sol",
-      "reason": "2026-11-09 publication reassessment: 155 direct TypeScript files in the reviewed source, 155 in the current public tree. New recovery/projection owners, managed-command waits and handoff readers share successor state, leases and wake lifecycle contracts. A split must preserve ownership, notification and recovery receipts. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 153 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 95 outside source callers, 21 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut; outside callers changed. Admission, persisted task/lease receipts and recovery share port contracts. Recovery/delivery extraction must preserve revision and recipient invariants; unchanged members do not settle the structural debt. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F167/F233/F280"
     },
     {
       "path": "packages/api/src/domains/memory/people",
       "owner": "codex-sol",
-      "reason": "2026-11-09 publication reassessment: 70 direct TypeScript files in the reviewed source, 70 in the current public tree. Identity proposals, memory dispositions and persistence still share PersonMemoryStore, keys and record plans; decomposition requires those authority-bearing consumers together. Retain the existing owner/ticket as responsibility metadata; this review creates no new assignment. Bounded exception through 2026-11-16; no threshold, clock or guard change.",
-      "expiresAt": "2026-11-16",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 80 direct TypeScript files. Since public cut eaa624445: 1 added, 0 removed, 1 surviving files changed. Literal relative-import AST graph: 44 outside source callers, 10 referenced source-directory groups (computed imports/package aliases excluded). A proposal-card pointer member was added and the live status resolver changed. Card discovery/status, historical source proof, forgetting and redaction share human-disposition and memory/store contracts. Source visibility, proposal ownership and live status must move with their consumers. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F276/F281/F282"
     },
     {
       "path": "packages/api/src/config/capabilities",
       "owner": "codex-astra",
-      "reason": "2026-10-28 daily sync audit: 26 TypeScript files; native MCP binding, managed Codex migration and per-project plugin exposure share the invocation capability root and launch owner. Keep the independently reviewed source boundaries for this cut and reassess the launch/migration or evidence/reader grouping with its callers before expiry.",
-      "expiresAt": "2026-11-10",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 29 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 70 outside source callers, 7 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut; outside callers changed. Member/provider manifests, environment readers and capability registries retain shared dispatch/loader consumers. Extraction must preserve those registry boundaries without adding permissions. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F333/F327 / cat-cafe#6237/#6252 / clowder-ai#1731"
     },
     {
       "path": "packages/api/src/infrastructure/harness-eval/paw-feel-disposition",
       "owner": "codex-astra",
-      "reason": "2026-10-28 daily sync audit: 25 TypeScript files; Task-native handoff evidence and the bounded inbox scanner share the existing disposition receipt and source projection; the directory already has focused subgroups. Keep the independently reviewed source boundaries for this cut and reassess the launch/migration or evidence/reader grouping with its callers before expiry.",
-      "expiresAt": "2026-11-10",
+      "reason": "2026-11-25 UTC public-cut reassessment at next@d209993f1: 25 direct TypeScript files. Since public cut eaa624445: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 25 outside source callers, 13 referenced source-directory groups (computed imports/package aliases excluded). No direct member changed since the prior public cut. Bundle status, source evidence and native task receipts still share disposition/port contracts; the existing projection subgroup retains its dedicated boundary check. This maintenance does not restart retired duties. Preserve existing owner/ticket as responsibility metadata, not a new assignment. Bounded through 2026-12-02 alongside the actual artifact-review storage split/removal; remaining structural debt is not complete.",
+      "expiresAt": "2026-12-02",
       "ticket": "F167/F267/F278 / cat-cafe#6232/#5974 / clowder-ai#1731"
     }
   ]

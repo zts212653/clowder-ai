@@ -1,5 +1,9 @@
 import { type CloudBindingRefusal, catRegistry } from '@cat-cafe/shared';
-import { resolveCloudConversationCat } from '../domains/cats/services/cloud-bridge/cloud-conversation-identity.js';
+import {
+  type CloudConversationProvider,
+  cloudConversationProviderOf,
+  resolveCloudConversationCat,
+} from '../domains/cats/services/cloud-bridge/cloud-conversation-identity.js';
 import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
 /**
  * Thread API Routes
@@ -75,7 +79,7 @@ import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { CHATGPT_CHAT_URL_REGEX } from '../utils/chatgpt-chat-url.js';
-import { migrateStoredProjectPath, resolvePersistentProjectPathDetailed } from '../utils/persistent-project-path.js';
+import { migrateStoredProjectPath, validateNewProjectPath } from '../utils/persistent-project-path.js';
 import { resolveStrictUserId, resolveUserId } from '../utils/request-identity.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
 import { readRecentWorksView } from './recent-works-view.js';
@@ -92,6 +96,7 @@ const WRITE_OPS = new Set(['edit', 'create', 'delete']);
 const recentWorksQuerySchema = z
   .object({
     view: z.literal('recent-works'),
+    projectId: z.string().min(1).max(4096).optional(),
     limit: z.coerce.number().int().min(1).max(12).default(3),
   })
   .strict();
@@ -724,15 +729,14 @@ async function resolveCreateThreadProjectPath(
   }
 
   if (projectPath && projectPath !== 'default') {
-    const resolved = await resolvePersistentProjectPathDetailed(projectPath);
+    const resolved = await validateNewProjectPath(projectPath);
     if (!resolved.ok) {
-      const runtimeConfigError = ['runtime_root_invalid', 'runtime_workspace_missing'].includes(resolved.reason);
       return {
         ok: false,
-        statusCode: runtimeConfigError ? 500 : 400,
-        error: runtimeConfigError
-          ? `Unable to resolve persistent workspace: ${resolved.message ?? resolved.reason}`
-          : 'Invalid projectPath: must be an existing directory under allowed roots',
+        statusCode: resolved.restriction
+          ? { configuration_unknown: 500, runtime_read_only: 403 }[resolved.restriction]
+          : 400,
+        error: resolved.error,
       };
     }
     return { ok: true, projectPath: resolved.path };
@@ -1321,9 +1325,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       await threadStore.updateTitle(id, title);
       try {
         opts.indexBuilder?.markThreadDirty(id);
-        await opts.indexBuilder?.flushDirtyThreads?.();
       } catch (err) {
-        log.warn({ err, threadId: id }, 'failed to refresh thread evidence index after title update');
+        log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
       }
     }
     if (pinned !== undefined) await threadStore.updatePin(id, pinned);
@@ -1447,7 +1450,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     // F202 h3c-2: which cat's binding is the thread's ChatGPT conversation is the Host's answer, not
     // a fixed id — the panel lists the binding of the configured cloud cat, and none when the
     // provider has no cat or several.
-    return { bindings, cloudCat: resolveCloudConversationCat(catRegistry, 'chatgpt') };
+    // The contract provider each cloud cat converses through: a client draws a cat's conversation
+    // choice by provider, without knowing the Host's cat → provider table.
+    const providers: Record<string, CloudConversationProvider> = {};
+    for (const catId of Object.keys(catRegistry.getAllConfigs())) {
+      const provider = cloudConversationProviderOf(catRegistry, catId);
+      if (provider) providers[catId] = provider;
+    }
+    return { bindings, cloudCat: resolveCloudConversationCat(catRegistry, 'chatgpt'), providers };
   });
 
   // PATCH /api/threads/:id/cloud-bindings — STRICT user-owned only.
@@ -1819,6 +1829,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       return readRecentWorksView({
         userId,
         limit: parsed.data.limit,
+        projectId: parsed.data.projectId,
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,

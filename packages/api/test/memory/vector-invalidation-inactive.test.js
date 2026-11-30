@@ -128,7 +128,10 @@ test('an off-at-boot refresh cannot preserve a stale vec0 row until later activa
 
   const restarted = new SqliteEvidenceStore(dbPath);
   await restarted.initialize();
-  assert.equal(restarted.getDb().prepare("SELECT 1 FROM pragma_module_list WHERE name='vec0'").get(), undefined);
+  assert.ok(
+    restarted.getDb().prepare("SELECT 1 FROM pragma_module_list WHERE name='vec0'").get(),
+    'existing vector invalidation is prepared before off-at-boot refresh',
+  );
   const restartedBuilder = new IndexBuilder(
     restarted,
     docs,
@@ -163,6 +166,7 @@ test('document replacement retains unchanged text and invalidates changed or rem
     item: { anchor: 'F001', sourcePath: 'features/F001.md', updatedAt: '2026-01-01' },
     passages: ['Stable text', 'Removed text'],
   };
+  await store.upsert([{ ...source.item, kind: 'feature', status: 'active', title: 'Vector invalidation fixture' }]);
   await builder.indexDocumentPassages([source]);
   const keys = db
     .prepare('SELECT passage_id AS id FROM evidence_passages WHERE doc_anchor=? ORDER BY position')

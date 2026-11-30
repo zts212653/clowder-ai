@@ -132,6 +132,12 @@ export interface QueueRoutesOptions {
   /** Durable OS owner truth used when the in-memory tracker handle is gone. */
   cliExecutionOwnerService?: CliExecutionOwnerService;
   /**
+   * F048 Phase C: false while startup recovery is still settling the executions the previous
+   * process left. Those belong to startup recovery, which ends them as `process_restart` and wakes
+   * the interrupted cats. A Hub read in that window must not end them first as an owner loss.
+   */
+  isStartupRecoveryComplete?: () => boolean;
+  /**
    * #1838: Stop of one execution whose provider started and whose stop is unconfirmed. It ends the
    * execution only with an exact stop proof (the Windows API job it belonged to verifiably closed);
    * otherwise it names why it could not, and the execution keeps its occupancy.
@@ -515,6 +521,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       if (activeUserId && activeUserId !== userId) {
         return { ok: false, status: 409, error: '当前有其他用户的调用在执行，无法立即执行', code: 'INVOCATION_ACTIVE' };
       }
+      const previousExecutionId = invocationTracker.getExecutionId?.(threadId, steerCatId);
+      const waitForProducer =
+        previousExecutionId !== undefined &&
+        queueProcessor.hasProcessingSlotReservation(threadId, steerCatId, previousExecutionId);
       const cancelResult = invocationTracker.cancel(threadId, steerCatId, userId, 'preempted');
       releaseAgentSessionLocks(
         { threadId, userId, catId: steerCatId },
@@ -532,6 +542,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       if (!cancelResult.cancelled && invocationTracker.has(threadId, steerCatId)) {
         return { ok: false, status: 409, error: '当前调用无法取消，无法立即执行', code: 'INVOCATION_CANCEL_FAILED' };
       }
+      // The old Queue producer releases its own reservation after teardown and
+      // drains the saved replacement. Other owners keep the existing path.
+      if (waitForProducer) return { ok: true, deferred: true };
       queueProcessor.releaseSlot(threadId, steerCatId);
       return { ok: true, deferred: false };
     }
@@ -1176,6 +1189,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     // classifier then lists it as unverified, and repairing it here would erase that.
     const invocationRecords = opts.invocationRecordStore;
     if (!invocationRecords || !opts.cliExecutionOwnerService) return candidates;
+    // 11-10 boot 84: the Hub reconnected within a second of listen, this repair ended three
+    // restart-interrupted executions as owner loss 16s before startup recovery reached them, and
+    // no cat was woken. Until recovery finishes, a running record is listed, never repaired.
+    if (opts.isStartupRecoveryComplete?.() === false) return candidates;
     const processSnapshot = await processOwnerSnapshotForRequest(request, opts.cliExecutionOwnerService);
     if (!processSnapshot.complete) {
       activeReadRepair.forgetThread(threadId, userId);
@@ -1700,6 +1717,29 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { status: preemption.status, result: { error: preemption.error, code: preemption.code } };
       }
 
+      if (preemption.deferred && (await invocationQueue.restoreClaimedEntries(threadId, [entryId]))) {
+        handedOff = true;
+        await emitQueueUpdated(
+          socketManager,
+          userId,
+          threadId,
+          invocationQueue.list(threadId, userId),
+          'steer_deferred_prior_turn',
+        );
+        // Completion can have drained while this exact source was still claimed.
+        void queueProcessor
+          .requestDrain(threadId)
+          .catch((error) =>
+            request.log.warn(
+              { err: error, threadId, entryId },
+              'Deferred Steer source saved but immediate drain failed',
+            ),
+          );
+        return {
+          status: 200,
+          result: { outcome: 'queued', targetCatId: steerCatId, effective: 'next_work', reason: 'prior_turn_stopping' },
+        };
+      }
       const result = await queueProcessor.processClaimedSteerEntries(threadId, userId, [entryId], steerCatId);
       if (!result.started) {
         await invocationQueue.restoreClaimedEntries(threadId, [entryId]);

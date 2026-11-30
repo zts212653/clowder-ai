@@ -21,6 +21,7 @@ import {
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import { resolveBoundAccountRefForCat } from '../../../../../config/cat-account-binding.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
+import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { claudeExecutionAccountSnapshot } from '../../../../../config/claude-token-account.js';
 import {
   type CodexAccountLaunchDescriptor,
@@ -56,6 +57,8 @@ export interface FrozenExecutionBinding {
     Pick<
       AgentServiceOptions,
       | 'frozenAcpMcpServers'
+      | 'frozenAcpMcpIssues'
+      | 'frozenAcpMcpCurrentness'
       | 'frozenNativeMcpConfig'
       | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'
@@ -206,19 +209,32 @@ export function freezeExecutionAccountBinding(input: {
       `account "${account.id}" is configured as api_key but has no API key set — add the key in Hub > account settings`,
     );
   const resolvedAccount = account ? deepFreeze(structuredClone(account)) : null;
+  if (resolvedAccount?.agy && (catConfig?.agyProfile?.carrier !== 'native' || catConfig.carrier === 'acp'))
+    throw new Error('F320 AGY 文件登录目前用于 Native；ACP 请继续使用其独立官方登录');
   const accountEnv = captureExecutionEnvironment(catConfig, resolvedAccount, input.model);
   const codexAccountLaunch =
     provider === 'openai' && resolvedAccount
       ? resolveCodexAccountLaunch(resolvedAccount, { cwd: input.workspace.workingProjectRoot })
       : undefined;
-  const executionAccount =
+  let executionAccount =
     resolvedAccount && codexAccountLaunch
       ? codexExecutionAccountSnapshot(resolvedAccount, codexAccountLaunch)
-      : provider === 'anthropic' && resolvedAccount?.claude
+      : provider === 'anthropic' && resolvedAccount
         ? claudeExecutionAccountSnapshot(resolvedAccount)
         : resolvedAccount
           ? providerProfileAccountSnapshot(provider!, resolvedAccount)
           : undefined;
+  if (
+    provider === 'anthropic' &&
+    !resolvedAccount?.claude &&
+    !nativeClaudeQuotaSourceKnown(
+      input.workspace.workingProjectRoot ?? projectRoot,
+      catConfig?.cliConfigArgs ?? [],
+      accountEnv,
+    ) &&
+    executionAccount
+  )
+    executionAccount = Object.freeze({ ...executionAccount, credentialVersion: undefined });
   if (selection?.expectedRevision !== undefined && selection.expectedRevision !== executionAccount?.accountRevision)
     throw new Error('selected execution account revision changed');
   const projectedProfiles = catConfig ? deepFreeze(projectMemberProfiles(catConfig)) : undefined;

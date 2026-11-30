@@ -1,12 +1,16 @@
-import { type ContextAttachment, ContextAttachmentsSchema, type ReplyPreview } from '@cat-cafe/shared';
+import { type ContextAttachment, ContextAttachmentDraftsSchema, type ReplyPreview } from '@cat-cafe/shared';
+import { apiFetch } from '@/utils/api-client';
+import { type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
 
 const STORAGE_KEY = 'cat-cafe:thread-drafts';
 const REPLY_STORAGE_KEY = 'cat-cafe:thread-reply-drafts';
 const CONTEXT_STORAGE_KEY = 'cat-cafe:thread-context-attachment-drafts';
-const SELECTION_STORAGE_KEY = 'cat-cafe:thread-draft-selection:';
 const EMPTY_CONTEXT_ATTACHMENTS: readonly ContextAttachment[] = [];
 const threadDraftListeners = new Set<() => void>();
 const contextAttachmentDraftListeners = new Set<() => void>();
+let owner = apiSessionIdentity.getSnapshot().ownerUserId;
+const imagesByOwner = new Map<string, Map<string, File[]>>();
+const ownerKey = (key: string) => (owner ? `${key}:${encodeURIComponent(owner)}` : null);
 
 /**
  * Reply context persisted alongside the text draft so quoted messages survive
@@ -18,45 +22,38 @@ export interface DraftReplyContext extends ReplyPreview {
   threadId: string;
 }
 
-/**
- * Hydrate text drafts from sessionStorage on module init.
- * sessionStorage is appropriate because drafts are session-scoped — closing
- * the tab should discard them (localStorage would leak stale drafts forever).
- */
-function hydrateFromStorage(): Map<string, string> {
-  const map = new Map<string, string>();
-  if (typeof window === 'undefined') return map;
+/** Each map is one browser-storage entry; a draft lasts until it is sent or the site data is cleared. */
+function readEntries(key: string | null): unknown[] {
+  if (!key || typeof window === 'undefined') return [];
   try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const entries: [string, string][] = JSON.parse(raw);
-      for (const [k, v] of entries) {
-        if (typeof k === 'string' && typeof v === 'string' && v.trim()) {
-          map.set(k, v);
-        }
-      }
-    }
+    const entries: unknown = JSON.parse(window.localStorage.getItem(key) ?? '[]');
+    return Array.isArray(entries) ? entries : [];
   } catch {
-    // Corrupt or unavailable sessionStorage — start fresh
+    return [];
+  }
+}
+
+function writeEntries(key: string, map: Map<string, unknown>): void {
+  const scoped = ownerKey(key);
+  if (!scoped || typeof window === 'undefined') return;
+  if (map.size === 0) window.localStorage.removeItem(scoped);
+  else window.localStorage.setItem(scoped, JSON.stringify([...map.entries()]));
+}
+
+function hydrateTextDrafts(key = ownerKey(STORAGE_KEY)): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const entry of readEntries(key)) {
+    if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'string' && entry[1].trim())
+      map.set(entry[0], entry[1]);
   }
   return map;
 }
 
-function hydrateReplyDrafts(): Map<string, DraftReplyContext> {
+function hydrateReplyDrafts(key = ownerKey(REPLY_STORAGE_KEY)): Map<string, DraftReplyContext> {
   const map = new Map<string, DraftReplyContext>();
-  if (typeof window === 'undefined') return map;
-  try {
-    const raw = window.sessionStorage.getItem(REPLY_STORAGE_KEY);
-    if (raw) {
-      const entries: [string, DraftReplyContext][] = JSON.parse(raw);
-      for (const [k, v] of entries) {
-        if (typeof k === 'string' && v && typeof v.id === 'string') {
-          map.set(k, v);
-        }
-      }
-    }
-  } catch {
-    // Corrupt or unavailable — start fresh
+  for (const entry of readEntries(key)) {
+    if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1]?.id === 'string')
+      map.set(entry[0], entry[1]);
   }
   return map;
 }
@@ -69,7 +66,7 @@ export function parseContextAttachmentDrafts(raw: string | null): Map<string, Co
     if (!Array.isArray(entries)) return map;
     for (const entry of entries) {
       if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
-      const parsed = ContextAttachmentsSchema.safeParse(entry[1]);
+      const parsed = ContextAttachmentDraftsSchema.safeParse(entry[1]);
       if (parsed.success && parsed.data.length > 0) map.set(entry[0], parsed.data);
     }
   } catch {
@@ -78,58 +75,48 @@ export function parseContextAttachmentDrafts(raw: string | null): Map<string, Co
   return map;
 }
 
-function hydrateContextAttachmentDrafts(): Map<string, ContextAttachment[]> {
-  if (typeof window === 'undefined') return new Map();
-  try {
-    return parseContextAttachmentDrafts(window.sessionStorage.getItem(CONTEXT_STORAGE_KEY));
-  } catch {
-    return new Map();
-  }
+function hydrateContextAttachmentDrafts(key = ownerKey(CONTEXT_STORAGE_KEY)): Map<string, ContextAttachment[]> {
+  return parseContextAttachmentDrafts(JSON.stringify(readEntries(key)));
 }
 
-function persistToStorage(map: Map<string, string>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (map.size === 0) {
-      window.sessionStorage.removeItem(STORAGE_KEY);
-    } else {
-      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify([...map.entries()]));
-    }
-  } catch {
-    // QuotaExceededError or SecurityError — best effort
-  }
+function readLegacyThreadDraft(threadId: string) {
+  const text = hydrateTextDrafts(STORAGE_KEY).get(threadId) ?? '';
+  const reply = hydrateReplyDrafts(REPLY_STORAGE_KEY).get(threadId);
+  const contexts = hydrateContextAttachmentDrafts(CONTEXT_STORAGE_KEY).get(threadId) ?? [];
+  return text || reply || contexts.length ? { text, reply, contexts } : undefined;
 }
 
-function persistReplyDrafts(map: Map<string, DraftReplyContext>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (map.size === 0) {
-      window.sessionStorage.removeItem(REPLY_STORAGE_KEY);
-    } else {
-      window.sessionStorage.setItem(REPLY_STORAGE_KEY, JSON.stringify([...map.entries()]));
-    }
-  } catch {
-    // QuotaExceededError or SecurityError — best effort
-  }
+export function hasLegacyThreadDraft(threadId: string): boolean {
+  return !!readLegacyThreadDraft(threadId);
 }
 
-function persistContextAttachmentDrafts(map: Map<string, ContextAttachment[]>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (map.size === 0) {
-      window.sessionStorage.removeItem(CONTEXT_STORAGE_KEY);
-    } else {
-      window.sessionStorage.setItem(CONTEXT_STORAGE_KEY, JSON.stringify([...map.entries()]));
-    }
-  } catch {
-    // QuotaExceededError or SecurityError — best effort.
-  }
+/** A private thread's ownership is checked separately from the writer's explicit confirmation. */
+export async function readVerifiedLegacyThreadDraft(threadId: string, session: ApiSessionIdentity) {
+  if (!session.ownerUserId || session.ownerUserId === 'system' || threadId === 'default') return undefined;
+  if (apiSessionIdentity.getSnapshot() !== session) return undefined;
+  const response = await apiFetch(`/api/threads/${encodeURIComponent(threadId)}`, undefined, { afterCurrentGet: true });
+  if (!response.ok) return undefined;
+  const thread = (await response.json()) as { id: string; createdBy: string; deletedAt?: number | null };
+  if (apiSessionIdentity.getSnapshot() !== session) return undefined;
+  if (thread.id !== threadId || thread.createdBy !== session.ownerUserId || thread.deletedAt) return undefined;
+  return readLegacyThreadDraft(threadId);
 }
 
-export const threadDrafts = hydrateFromStorage();
-export const threadImageDrafts = new Map<string, File[]>();
-export const threadReplyDrafts = hydrateReplyDrafts();
-export const threadContextAttachmentDrafts = hydrateContextAttachmentDrafts();
+export let threadDrafts = hydrateTextDrafts();
+export let threadImageDrafts = new Map<string, File[]>();
+export let threadReplyDrafts = hydrateReplyDrafts();
+export let threadContextAttachmentDrafts = hydrateContextAttachmentDrafts();
+
+apiSessionIdentity.subscribe(() => {
+  if (owner) imagesByOwner.set(owner, threadImageDrafts);
+  owner = apiSessionIdentity.getSnapshot().ownerUserId;
+  threadDrafts = hydrateTextDrafts();
+  threadReplyDrafts = hydrateReplyDrafts();
+  threadContextAttachmentDrafts = hydrateContextAttachmentDrafts();
+  threadImageDrafts = (owner ? imagesByOwner.get(owner) : undefined) ?? new Map();
+  for (const listener of threadDraftListeners) listener();
+  for (const listener of contextAttachmentDraftListeners) listener();
+});
 
 export function getThreadDraft(threadId: string | undefined): string {
   return threadId ? (threadDrafts.get(threadId) ?? '') : '';
@@ -140,95 +127,38 @@ export function subscribeThreadDrafts(listener: () => void): () => void {
   return () => threadDraftListeners.delete(listener);
 }
 
-/** Canonical text-draft write for every composer mounted on the same thread. */
+/** The text draft of one conversation; an empty text removes it. */
 export function syncDraftToStorage(threadId: string, text: string | undefined): void {
-  const previous = threadDrafts.get(threadId);
   const next = text?.trim() ? text : undefined;
-  if (previous === next) return;
-  try {
-    window.sessionStorage.removeItem(SELECTION_STORAGE_KEY + threadId);
-  } catch {
-    // The owner text remains available even when the browser mirror is unavailable.
-  }
-  if (next !== undefined) {
-    threadDrafts.set(threadId, next);
-  } else {
-    threadDrafts.delete(threadId);
-  }
-  persistToStorage(threadDrafts);
+  if (threadDrafts.get(threadId) === next) return;
+  if (next !== undefined) threadDrafts.set(threadId, next);
+  else threadDrafts.delete(threadId);
+  writeEntries(STORAGE_KEY, threadDrafts);
   for (const listener of threadDraftListeners) listener();
-}
-
-/** Browser presentation of the same text draft; never a second content or server revision owner. */
-export function saveThreadDraftSelection(threadId: string, textarea: HTMLTextAreaElement): void {
-  if (textarea.value !== getThreadDraft(threadId) || !textarea.value) return;
-  try {
-    window.sessionStorage.setItem(
-      SELECTION_STORAGE_KEY + threadId,
-      JSON.stringify({
-        text: textarea.value,
-        start: textarea.selectionStart,
-        end: textarea.selectionEnd,
-        direction: textarea.selectionDirection,
-      }),
-    );
-  } catch {
-    // Browser presentation is best effort; the TTL=0 server draft is unchanged.
-  }
-}
-
-export function readThreadDraftSelection(
-  threadId: string,
-  draftText: string,
-): { start: number; end: number; direction: 'forward' | 'backward' | 'none' } | undefined {
-  try {
-    const raw = window.sessionStorage.getItem(SELECTION_STORAGE_KEY + threadId);
-    if (!raw) return;
-    const saved: unknown = JSON.parse(raw);
-    if (!saved || typeof saved !== 'object') return;
-    const { text, start, end, direction } = saved as Record<string, unknown>;
-    if (
-      text !== draftText ||
-      text !== getThreadDraft(threadId) ||
-      typeof start !== 'number' ||
-      typeof end !== 'number' ||
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end) ||
-      start < 0 ||
-      end < start ||
-      end > draftText.length
-    )
-      return;
-    return { start, end, direction: direction === 'backward' || direction === 'forward' ? direction : 'none' };
-  } catch {
-    // Corrupt/unavailable mirrors cannot select a different draft or move focus.
-  }
-}
-
-export function restoreThreadDraftSelection(threadId: string, textarea: HTMLTextAreaElement): void {
-  const selection = readThreadDraftSelection(threadId, textarea.value);
-  if (selection) textarea.setSelectionRange(selection.start, selection.end, selection.direction);
 }
 
 /** #934: Save/clear reply context for a thread draft. */
 export function syncReplyDraftToStorage(threadId: string, reply: DraftReplyContext | null): void {
+  if (JSON.stringify(threadReplyDrafts.get(threadId) ?? null) === JSON.stringify(reply)) return;
   if (reply) {
     threadReplyDrafts.set(threadId, reply);
   } else {
     threadReplyDrafts.delete(threadId);
   }
-  persistReplyDrafts(threadReplyDrafts);
+  writeEntries(REPLY_STORAGE_KEY, threadReplyDrafts);
+  for (const listener of threadDraftListeners) listener();
 }
 
 export function syncContextAttachmentDraftToStorage(threadId: string, attachments: readonly ContextAttachment[]): void {
   const previousSignature = JSON.stringify(threadContextAttachmentDrafts.get(threadId) ?? EMPTY_CONTEXT_ATTACHMENTS);
-  const parsed = ContextAttachmentsSchema.safeParse(attachments);
-  const next = parsed.success && parsed.data.length > 0 ? parsed.data : EMPTY_CONTEXT_ATTACHMENTS;
+  const parsed = ContextAttachmentDraftsSchema.safeParse(attachments);
+  if (!parsed.success) return;
+  const next = parsed.data;
   const nextSignature = JSON.stringify(next);
   if (previousSignature === nextSignature) return;
   if (next.length > 0) threadContextAttachmentDrafts.set(threadId, [...next]);
   else threadContextAttachmentDrafts.delete(threadId);
-  persistContextAttachmentDrafts(threadContextAttachmentDrafts);
+  writeEntries(CONTEXT_STORAGE_KEY, threadContextAttachmentDrafts);
   for (const listener of contextAttachmentDraftListeners) listener();
 }
 

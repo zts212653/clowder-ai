@@ -56,7 +56,7 @@ async function readCueRow(row: RecallTimelineRow, context: ProjectionContext) {
     consumer_cat_id: cue.consumerCatId,
   });
   return {
-    partial: !view.title || view.titleStatus === 'unavailable',
+    partial: !view.sourceUnavailableReason && (!view.title || view.titleStatus === 'unavailable'),
     event: {
       id: row.key,
       catId: cue.consumerCatId === 'legacy-unbound' ? undefined : cue.consumerCatId,
@@ -76,6 +76,8 @@ async function readCueRow(row: RecallTimelineRow, context: ProjectionContext) {
           anchor: cue.sourceAnchor,
           sourceType: cue.resolverFamily,
           href: view.href,
+          memoryHref: view.memoryHref,
+          messageHref: view.messageHref,
           ...(view.profileMemoryId ? { profileMemoryId: view.profileMemoryId } : {}),
           sourceUnavailableReason: view.sourceUnavailableReason,
         },
@@ -98,7 +100,7 @@ async function readSearchRow(row: RecallTimelineRow, context: ProjectionContext)
     );
     for (const [anchor, view] of batch) {
       views.set(anchor, view);
-      if (!view.title || view.titleStatus === 'unavailable') partial = true;
+      if (!view.sourceUnavailableReason && (!view.title || view.titleStatus === 'unavailable')) partial = true;
     }
   }
   return { partial, event: projectRecallPageEvent(event, views) };
@@ -138,7 +140,8 @@ export async function readMemoryRecallPage(
   cursor: RecallPageCursor | null,
 ) {
   if (!readers.threadStore) throw new Error('Thread store unavailable');
-  const threads = await visibleRecallThreads(owner, readers.threadStore);
+  const visible = await visibleRecallThreads(owner, readers.threadStore);
+  const threads = new Map([...visible].filter(([id]) => !query.threadId || id === query.threadId));
   const to = cursor?.to ?? Date.now();
   const rows = recallTimeline(db, owner, [...threads.keys()], query, cursor, to);
   const page = rows.slice(0, query.limit);
@@ -169,7 +172,7 @@ export async function readMemoryRecallPage(
   const last = page.at(-1);
   return {
     days: Number(query.days),
-    from: to - Number(query.days) * 86400000,
+    from: query.days === '0' ? 0 : to - Number(query.days) * 86400000,
     to,
     readStatus: partial || replies.partial ? 'partial' : 'ready',
     records,

@@ -4,7 +4,7 @@ import { AGY_NATIVE_PROTOCOL_TOOLS } from './agy-native-tools.js';
 
 export interface ExpectedNativeInit {
   readonly sessionId?: string;
-  readonly agentName: string;
+  readonly agentName?: string;
   readonly spawnCwd: string;
   readonly model: string;
   readonly permissionMode?: AgyNativePermissionMode;
@@ -16,18 +16,28 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
+export function extractUnrecognizedInitTools(record: Record<string, unknown>): readonly string[] {
+  const init = asRecord(record.init);
+  if (!Array.isArray(init?.tools)) return [];
+  return init.tools.filter((tool): tool is string => typeof tool === 'string' && !AGY_NATIVE_PROTOCOL_TOOLS.has(tool));
+}
+
 export function verifiedInitSessionId(
   record: Record<string, unknown>,
   expected: ExpectedNativeInit,
   seen: boolean,
 ): string {
   const init = asRecord(record.init);
+  const agentMatches =
+    expected.agentName !== undefined
+      ? init?.agent === expected.agentName
+      : init?.agent === undefined || init?.agent === '';
   if (
     seen ||
-    init?.agent !== expected.agentName ||
-    init.cwd !== expected.spawnCwd ||
-    init.permission_mode !== (expected.permissionMode ?? 'request-review') ||
-    init.model !== expected.model
+    !agentMatches ||
+    init?.cwd !== expected.spawnCwd ||
+    init?.permission_mode !== (expected.permissionMode ?? 'request-review') ||
+    init?.model !== expected.model
   ) {
     throw new Error('AGY native init disagrees with the host-owned agent, spawn cwd, model, or permission mode');
   }
@@ -40,10 +50,9 @@ export function verifiedInitSessionId(
   }
   if (
     init.tools !== undefined &&
-    (!Array.isArray(init.tools) ||
-      init.tools.some((tool) => typeof tool !== 'string' || !AGY_NATIVE_PROTOCOL_TOOLS.has(tool)))
+    (!Array.isArray(init.tools) || init.tools.some((tool) => typeof tool !== 'string' || !tool.trim()))
   ) {
-    throw new Error('AGY native init advertised an unqualified tool vocabulary');
+    throw new Error('AGY native init advertised a malformed tool list');
   }
   return sessionId;
 }

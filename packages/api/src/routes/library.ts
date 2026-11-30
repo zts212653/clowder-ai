@@ -1,5 +1,6 @@
 import { mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { isValidRecentSince } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { ToolEventLog } from '../domains/cats/services/tool-usage/ToolEventLog.js';
 import { BindingDryRun } from '../domains/memory/BindingDryRun.js';
@@ -13,6 +14,7 @@ import type {
   CollectionStatus,
 } from '../domains/memory/collection-types.js';
 import { COLLECTION_SENSITIVITY_ORDER, validateManifestInput } from '../domains/memory/collection-types.js';
+import { prepareCollectionVectorBinding } from '../domains/memory/collection-vector-binding.js';
 import {
   resolveCollectionStorePath,
   saveExternalCollection,
@@ -26,9 +28,7 @@ import { RecentBrowseResolver } from '../domains/memory/RecentBrowseResolver.js'
 import { getRecallStats24h } from '../domains/memory/recall-stats.js';
 import { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
 import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js';
-import { ensureVectorTable } from '../domains/memory/schema.js';
 import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator.js';
-import { VectorStore } from '../domains/memory/VectorStore.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
@@ -168,6 +168,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       root?: string;
       sensitivity?: string;
       scannerLevel?: number | 'auto';
+      indexPolicy?: { autoRebuild?: boolean };
       exclude?: string[];
     };
 
@@ -216,7 +217,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       ...(ownerUserId ? { ownerUserId } : {}),
       scannerLevel: (body.scannerLevel ?? 'auto') as CollectionManifest['scannerLevel'],
       status: 'registered',
-      indexPolicy: { autoRebuild: false },
+      indexPolicy: { autoRebuild: body.indexPolicy?.autoRebuild === true },
       reviewPolicy: { authorityCeiling: 'validated', requireOwnerApproval: true },
       exclude: body.exclude,
       createdAt: now,
@@ -265,26 +266,37 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     return { manifest };
   });
 
-  app.get<{ Params: { collectionId: string } }>('/api/library/:collectionId/documents', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
-      reply.status(403);
-      return { error: 'Forbidden: localhost only' };
-    }
-    const { collectionId } = request.params;
-    const manifest = opts.catalog.get(collectionId);
-    if (!manifest) {
-      reply.status(404);
-      return { error: `Collection "${collectionId}" not found` };
-    }
-    const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
-    const db = store?.getDb?.();
-    if (!db) {
-      return { collectionId, groups: [] };
-    }
-    const groups = CollectionReadModel.computeDocumentGroups(collectionId, db);
-    return { collectionId, groups };
-  });
+  app.get<{ Params: { collectionId: string }; Querystring: { offset: number } }>(
+    '/api/library/:collectionId/documents',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: { offset: { type: 'integer', minimum: 0, maximum: 1000000, default: 0 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const ip = request.ip;
+      if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+        reply.status(403);
+        return { error: 'Forbidden: localhost only' };
+      }
+      const { collectionId } = request.params;
+      const manifest = opts.catalog.get(collectionId);
+      if (!manifest) {
+        reply.status(404);
+        return { error: `Collection "${collectionId}" not found` };
+      }
+      const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
+      const db = store?.getDb?.();
+      if (!db) {
+        return { collectionId, groups: [] };
+      }
+      const groups = CollectionReadModel.computeDocumentGroups(collectionId, db, 20, request.query.offset);
+      return { collectionId, groups };
+    },
+  );
 
   app.post<{ Params: { collectionId: string } }>('/api/library/:collectionId/rebuild', async (request, reply) => {
     const ip = request.ip;
@@ -315,43 +327,34 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
 
     const scanner = resolveCollectionScanner(manifest);
 
-    let embedDeps: CollectionEmbedDeps | undefined;
-    const db = (store as StoreWithDb).getDb?.();
+    let prepared: Awaited<ReturnType<typeof prepareCollectionVectorBinding>>;
     const resolveEmbeddingService = () =>
       opts.getEmbeddingService ? opts.getEmbeddingService() : opts.embeddingService;
     const resolveEmbedMode = () => (opts.getEmbedMode ? opts.getEmbedMode() : (opts.embedMode ?? 'shadow'));
-    const embeddingService = resolveEmbeddingService();
-    if (embeddingService && db) {
-      try {
-        const sqliteVecMod = await import('sqlite-vec');
-        sqliteVecMod.load(db);
-        const dim = embeddingService.getModelInfo().dim;
-        if (ensureVectorTable(db, dim)) {
-          const vectorStore = new VectorStore(db, dim);
-          embedDeps = {
-            getEmbeddingService: () => {
-              const current = resolveEmbeddingService();
-              return current === embeddingService && resolveEmbedMode() ? current : undefined;
-            },
-            vectorStore,
-          };
-          const mode = resolveEmbedMode() ?? 'shadow';
-          (store as SqliteEvidenceStore).setEmbedDeps({ embedding: embeddingService, vectorStore, mode });
-        }
-      } catch {
-        // fail-open: sqlite-vec not available → FTS-only
-      }
-    }
-
+    let vectorAttempted = false;
+    const prepareVectors = async () => {
+      if (!(store instanceof SqliteEvidenceStore) || !resolveEmbeddingService()?.isReady() || !resolveEmbedMode())
+        return;
+      vectorAttempted = true;
+      prepared = await prepareCollectionVectorBinding(store, resolveEmbeddingService, resolveEmbedMode);
+      return prepared?.deps;
+    };
+    if (store instanceof SqliteEvidenceStore) store.setEmbedDeps(undefined);
     setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
-
-    const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner, embedDeps);
-    const result = await builder.rebuild({ force });
-
-    const finalStatus = result.blocked ? 'blocked' : 'active';
-    setCollectionStatusBestEffort(opts.catalog, manifest.id, finalStatus);
-    persistCollectionStatusBestEffort(opts.dataDir, manifest.id, finalStatus);
-    return result;
+    try {
+      const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner, prepareVectors);
+      const result = await builder.rebuild({ force });
+      const published = !result.blocked && prepared?.publish();
+      const finalStatus = result.blocked ? 'blocked' : vectorAttempted && !published ? 'stale' : 'active';
+      setCollectionStatusBestEffort(opts.catalog, manifest.id, finalStatus);
+      persistCollectionStatusBestEffort(opts.dataDir, manifest.id, finalStatus);
+      return result;
+    } catch (error) {
+      if (store instanceof SqliteEvidenceStore) store.setEmbedDeps(undefined);
+      setCollectionStatusBestEffort(opts.catalog, manifest.id, 'blocked');
+      persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'blocked');
+      throw error;
+    }
   });
 
   app.post('/api/library/bind-dry-run', async (request, reply) => {
@@ -655,8 +658,8 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     // returning the input unchanged for unrecognized values, which then enters
     // SQL `WHERE updated_at >= ?` as a string comparison — typos like
     // `since=tomorrow` / `since=7days` silently produce empty/wrong slices.
-    // Accept relative durations (\d+d / \d+h) or ISO 8601 date.
-    if (!isValidSince(since)) {
+    // Accept 1–5 digit relative durations (d/h) or an anchored ISO 8601 date (shared with the find entry).
+    if (!isValidRecentSince(since)) {
       reply.status(400);
       return { error: 'since must be /\\d+d/, /\\d+h/, or ISO 8601 date (e.g. 7d, 24h, 2026-05-01)' };
     }
@@ -703,27 +706,3 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     return response;
   });
 };
-
-/**
- * Accept relative durations `\d+d` / `\d+h` or ISO 8601 date (YYYY-MM-DD or
- * full ISO 8601 timestamp). Rejects bare strings like `tomorrow` / `7days`
- * which would fall through to SQL string-comparison and silently produce
- * empty/full result slices.
- *
- * 砚砚 cloud-10 P2: full-string anchored ISO regex. `Date.parse` is
- * permissive (accepts trailing garbage in some runtimes); the prefix check
- * was too loose. Full anchor + Date.parse both required.
- */
-const ISO_8601_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
-// 砚砚 cloud-11 P2: cap digits on relative durations. Max 5 = 99999d (~273
-// years) / 99999h (~11 years). Without this cap, `since=999999999999999d`
-// passes route validation, overflows Date arithmetic, and crashes
-// toISOString → 500. Reasonable "recent" windows fit well under 5 digits.
-const RELATIVE_SINCE_RE = /^\d{1,5}[dh]$/;
-
-function isValidSince(since: string): boolean {
-  if (RELATIVE_SINCE_RE.test(since)) return true;
-  if (!ISO_8601_RE.test(since)) return false;
-  const ms = Date.parse(since);
-  return !Number.isNaN(ms);
-}

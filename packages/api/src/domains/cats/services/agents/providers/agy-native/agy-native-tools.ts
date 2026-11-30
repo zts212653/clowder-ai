@@ -19,6 +19,7 @@ function names(key: string): readonly string[] {
 export const AGY_NATIVE_TOOLS = names('components');
 export const AGY_NATIVE_READ_TOOLS = names('readOnlyComponents');
 export const AGY_NATIVE_MCP_TOOLS = names('mcpResourceTools');
+export const AGY_NATIVE_DEFAULT_AGENT_TOOLS = names('defaultAgentTools');
 export const AGY_NATIVE_PROTOCOL_TOOLS = new Set([
   ...names('fileWriters'),
   ...names('commands'),
