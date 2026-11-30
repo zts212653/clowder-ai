@@ -3101,10 +3101,11 @@ describe('unmodified runtime and project chat bindings', () => {
           key: 'skin',
           kind: 'select',
           label: 'Skin',
-          currentValue: 'xianxian-codex',
+          currentValue: 'ragdoll-v1',
           options: [
             { value: 'xianxian-codex', label: 'Light' },
             { value: 'yanyan-codex', label: 'Dark' },
+            { value: 'ragdoll-v1', label: 'Ragdoll' },
           ],
         },
         { key: 'behaviorEnabled', kind: 'boolean', label: 'Activity', currentValue: 'true' },
@@ -3160,6 +3161,8 @@ describe('unmodified runtime and project chat bindings', () => {
         await w.__settled();
       };
       const field = (key: string) => w.document.getElementById('pcf-official-companion-' + key);
+      const skin = () =>
+        theme === 'pkg:v2' ? w.document.querySelector('input[data-k="skin"]:checked')?.value : field('skin').value;
       const choose = async (key: string, value: string) => {
         const input =
           theme === 'pkg:v2' && key === 'skin'
@@ -3175,10 +3178,12 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(field('dutyCatProfileId').selectedOptions[0].textContent).toContain('不可用');
       expect(field('dutyCatProfileId').querySelector('[value="paused-member"]').disabled).toBe(true);
       expect(w.document.body.textContent).toContain('请重新选择可用成员');
+      expect(skin()).toBe('ragdoll-v1');
       expect(writes).toHaveLength(0);
       await choose('skin', 'yanyan-codex');
       await reopen();
       expect(field('dutyCatProfileId').value).toBe(previous);
+      expect(skin()).toBe('yanyan-codex');
       expect(writes).toEqual([[{ key: 'skin', value: 'yanyan-codex' }]]);
       await choose('dutyCatProfileId', 'codex');
       await reopen();
