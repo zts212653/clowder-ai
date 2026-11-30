@@ -93,8 +93,14 @@ test('a saved official DSH member never re-enters the legacy catalog or adopts i
     agentProvider: 'plugin:official.agent-dsh/dsh',
     defaultModel: ' ["kit","selected-model"] ',
   };
+  const registeredBefore = catRegistry.getAllConfigs();
   catRegistry.register(catId, config);
-  t.after(() => catRegistry.unregister(catId));
+  const malformedId = 'catalog-fixture-malformed-dsh';
+  catRegistry.register(malformedId, { ...config, id: malformedId, defaultModel: '["broken",42]' });
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, saved] of Object.entries(registeredBefore)) catRegistry.register(id, saved);
+  });
 
   let discoveries = 0;
   let probes = 0;
@@ -124,9 +130,7 @@ test('a saved official DSH member never re-enters the legacy catalog or adopts i
       message: 'plugin_catalog_required',
     });
   }
-  catRegistry.unregister(catId);
-  catRegistry.register(catId, { ...config, defaultModel: '["broken",42]' });
-  assert.deepEqual((await request({ runtimeId })).json(), {
+  assert.deepEqual((await request({ runtimeId: 'acp:' + malformedId })).json(), {
     status: 'configured',
     models: [],
     message: 'plugin_catalog_required',
