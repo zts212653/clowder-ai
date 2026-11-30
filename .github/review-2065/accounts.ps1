@@ -26,6 +26,10 @@ try {
   $phase='old-shared-setup'
   Invoke-Installer (Join-Path $root 'ClowderAI-Setup-0.14.1.exe') 'accounts-old'
   $exe=Join-Path $install 'desktop-dist\Clowder AI.exe'
+  $oldVersion=(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+  if ($oldVersion -notin @('0.14.1','0.14.1.0')) { throw 'Wrong old executable in account fixture' }
+  if (Test-Path -LiteralPath (Join-Path $install 'desktop-data-root.json')) { throw 'Old account fixture unexpectedly has a data-root marker' }
+  Save-Receipt 'accounts-old-executable' @{ version=$oldVersion; sha256=(Get-FileHash -LiteralPath $exe).Hash }
   $launch=@('--remote-debugging-port=35451','--remote-debugging-address=127.0.0.1')
   foreach ($actor in $actors) {
     $phase='old-' + $actor.role
@@ -64,6 +68,9 @@ try {
   $phase='elevated-c-setup-a-attach'
   $setup=Expand-Candidate
   Invoke-Installer $setup 'accounts-new' @("/DesktopDataRoot=$external")
+  $newVersion=(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+  if ($newVersion -notin @('1.14.0','1.14.0.0')) { throw 'Wrong new executable in account fixture' }
+  Save-Receipt 'accounts-new-executable' @{ version=$newVersion; sha256=(Get-FileHash -LiteralPath $exe).Hash }
   $saved=Get-Content -LiteralPath (Join-Path $install 'desktop-data-root.json') -Raw | ConvertFrom-Json
   Save-Receipt 'account-attachment-config' $saved
   if ($saved.ownerSid -ne $a.sid -or $saved.dataRoot -ne $external) { throw 'Elevated setup bound its own account instead of A' }
