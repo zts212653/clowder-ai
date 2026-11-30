@@ -59,6 +59,13 @@ export async function ensureTopicDirectory(
   if (escaped.startsWith('..') || isAbsolute(escaped)) {
     throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Topic directory escapes the workspace root');
   }
+  // Identity check: the canonical target must be exactly this topic's directory.
+  // Inside-workspace redirection (a symlinked `topics/<id>` pointing at an ordinary
+  // directory, or a tampered spec) must never become a private-file auth root.
+  const expected = join(canonicalRoot, 'topics', topic.id);
+  if (canonicalTarget !== expected && canonicalTarget.toLowerCase() !== expected.toLowerCase()) {
+    throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Topic directory does not match the topic id');
+  }
   const spec: WorkTopicDirectorySpec = {
     rootKind: 'persistent-workspace',
     relativePath: `topics/${topic.id}`,

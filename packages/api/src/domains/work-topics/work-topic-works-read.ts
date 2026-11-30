@@ -3,7 +3,13 @@ import { WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
 import type { IWorkTopicStore } from './store/WorkTopicStore.js';
 import { WorkTopicError } from './work-topic-errors.js';
 import type { WorkTopicService } from './work-topic-service.js';
-import { computeWorkTopicWorksScope, mergeWorkTopicWorks, type WorkTopicWorkCard } from './work-topic-works.js';
+import {
+  computeWorkTopicWorksScope,
+  deliverySeenDigest,
+  mergeWorkTopicWorks,
+  WORK_TOPIC_CURSOR_SEEN_CAP,
+  type WorkTopicWorkCard,
+} from './work-topic-works.js';
 
 /** Cards per topic page (both tracks share this one page unit). */
 export const WORK_TOPIC_WORKS_PAGE_SIZE = 20;
@@ -36,7 +42,9 @@ export interface WorkTopicArtifactPage {
 export interface WorkTopicWorksPageNext {
   readonly artifactCursor?: string;
   readonly offset: number;
+  /** Delivery digests already delivered (bounded). */
   readonly seen: readonly string[];
+  readonly overflow?: boolean;
 }
 
 export interface WorkTopicWorksPageResponse {
@@ -107,8 +115,13 @@ function visibleDeliveries(
   deliveries: readonly WorkTopicDelivery[],
   artifacts: readonly GlobalArtifactDTO[],
   historyExhausted: boolean,
+  digestOverflow: boolean,
 ): WorkTopicDelivery[] {
-  if (historyExhausted) return [...deliveries];
+  if (historyExhausted) {
+    // When the digest set had to drop entries, a standalone card could duplicate a
+    // merged one; the bounded cursor prefers one card over a duplicate.
+    return digestOverflow ? deliveries.filter((delivery) => !delivery.sourceWorkContentRef) : [...deliveries];
+  }
   const known = new Set(
     artifacts.map((artifact) => artifact.work?.contentRef).filter((ref): ref is string => Boolean(ref)),
   );
@@ -133,6 +146,7 @@ interface MergedWindow {
 async function materializeWindow(
   artifactCursor: string | undefined,
   deliveries: readonly WorkTopicDelivery[],
+  digestOverflow: boolean,
   readArtifactPage: (cursor?: string) => Promise<WorkTopicArtifactPage>,
 ): Promise<MergedWindow> {
   let cursor = artifactCursor;
@@ -150,7 +164,7 @@ async function materializeWindow(
     cursor = historyPage.nextCursor;
   }
   return {
-    cards: mergeWorkTopicWorks(artifacts, visibleDeliveries(deliveries, artifacts, exhausted)),
+    cards: mergeWorkTopicWorks(artifacts, visibleDeliveries(deliveries, artifacts, exhausted, digestOverflow)),
     ...(nextArtifactCursor ? { nextArtifactCursor } : {}),
     exhausted,
     workLineage,
@@ -175,8 +189,10 @@ export async function readWorkTopicWorksPage(input: {
   artifactCursor?: string;
   /** Position inside the current window. */
   offset?: number;
-  /** Delivery ids already delivered before this page. */
+  /** Delivery digests already delivered before this page (bounded by the cursor cap). */
   seen?: readonly string[];
+  /** Prior cursor hit the digest cap; standalone delivery cards are then suppressed. */
+  overflow?: boolean;
   pageSize?: number;
   workTopicService: WorkTopicService;
   workTopicStore: IWorkTopicStore;
@@ -196,14 +212,21 @@ export async function readWorkTopicWorksPage(input: {
   const pageSize = input.pageSize ?? WORK_TOPIC_WORKS_PAGE_SIZE;
   const startedAt = input.artifactCursor;
   const seen = new Set(input.seen ?? []);
-  const window = await materializeWindow(startedAt, deliveryLedger, input.readArtifactPage);
+  const digestOverflow = input.overflow === true || seen.size >= WORK_TOPIC_CURSOR_SEEN_CAP;
+  const window = await materializeWindow(startedAt, deliveryLedger, digestOverflow, input.readArtifactPage);
   const { cards, index } = takeCards(window.cards, input.offset ?? 0, pageSize, seen);
   const windowConsumed = index >= window.cards.length;
   const hasMore = !windowConsumed || !window.exhausted;
-  const nextSeen = [...seen, ...cards.filter((card) => card.kind !== 'thread-work').map(deliveryIdOf)];
+  const nextSeen = [
+    ...seen,
+    ...cards.filter((card) => card.kind !== 'thread-work').map((card) => deliverySeenDigest(deliveryIdOf(card))),
+  ];
+  const nextOverflow = digestOverflow || nextSeen.length > WORK_TOPIC_CURSOR_SEEN_CAP;
   return {
     ...splitCards(cards),
-    ...(hasMore ? { next: nextOf({ windowConsumed, index, window, startedAt, seen: nextSeen }) } : {}),
+    ...(hasMore
+      ? { next: nextOf({ windowConsumed, index, window, startedAt, seen: nextSeen, overflow: nextOverflow }) }
+      : {}),
     workLineage: window.workLineage,
     complete: !hasMore,
     membershipVersion,
@@ -224,7 +247,7 @@ function takeCards(
     const card = cards[index];
     index += 1;
     // A delivery already delivered (merged or standalone) is never shown twice.
-    if (card.kind !== 'thread-work' && seen.has(card.delivery.deliveryId)) continue;
+    if (card.kind !== 'thread-work' && seen.has(deliverySeenDigest(card.delivery.deliveryId))) continue;
     page.push(card);
   }
   return { cards: page, index };
@@ -236,6 +259,7 @@ function nextOf(input: {
   window: MergedWindow;
   startedAt?: string;
   seen: readonly string[];
+  overflow: boolean;
 }): WorkTopicWorksPageNext {
   const { windowConsumed, window } = input;
   return {
@@ -243,6 +267,7 @@ function nextOf(input: {
     ...(!windowConsumed && input.startedAt ? { artifactCursor: input.startedAt } : {}),
     offset: windowConsumed ? 0 : input.index,
     seen: input.seen,
+    ...(input.overflow ? { overflow: true } : {}),
   };
 }
 

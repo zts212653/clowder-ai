@@ -29,6 +29,8 @@ export interface TopicThreadCreationPlan {
    * itself keeps a later directory change from turning the retry into a 404.
    */
   readonly recoveredThreadId?: string;
+  /** The user moved the conversation out afterwards: recovery must not re-add it. */
+  readonly recoveredDetached?: boolean;
 }
 
 export interface TopicThreadCreationDeps {
@@ -178,7 +180,18 @@ async function planFromExistingRequest(
     participants: [],
   }).id;
   const owned = deps.threadStore ? await deps.threadStore.get(ownedId) : null;
-  if (!owned || owned.deletedAt || owned.workTopicId !== topic.id) return null;
+  if (!owned || owned.deletedAt) return null;
+  // Identity comes from the immutable creation origin, never from the mutable
+  // `workTopicId` (which a user move-out clears).
+  const origin = owned.workTopicOriginId ?? owned.workTopicId ?? null;
+  if (!origin) return null;
+  if (origin !== topic.id) {
+    throw new WorkTopicError(
+      WORK_TOPIC_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+      'This idempotency key already created a conversation in another work topic',
+      { threadId: owned.id, workTopicId: origin },
+    );
+  }
   await assertRequestMatchesPath(
     topic,
     input,
@@ -193,6 +206,7 @@ async function planFromExistingRequest(
     bindingId: input.directoryBindingId ?? null,
     replay: null,
     recoveredThreadId: owned.id,
+    ...(owned.workTopicId === topic.id ? {} : { recoveredDetached: true }),
   };
 }
 
@@ -252,6 +266,7 @@ async function admitTopicThread(
           participants: [],
           projectPath: plan.projectPath,
           workTopicId: plan.topic.id,
+          workTopicOriginId: plan.topic.id,
           ...(plan.bindingId ? { workTopicBindingId: plan.bindingId } : {}),
         }),
       };
@@ -265,6 +280,7 @@ async function admitTopicThread(
       undefined,
       {
         workTopicId: plan.topic.id,
+        workTopicOriginId: plan.topic.id,
         ...(plan.bindingId ? { workTopicBindingId: plan.bindingId } : {}),
       },
     );
@@ -431,6 +447,21 @@ async function recoverOwnedThread(
   if (!plan.recoveredThreadId) return null;
   const existing = await deps.threadStore.get(plan.recoveredThreadId);
   if (!existing) return { kind: 'replay_unavailable' };
+  if (plan.recoveredDetached) {
+    // The user moved it out after the first attempt died: keep that decision and
+    // only make the ticket final so later retries stay read-only.
+    if (input.idempotencyKey) {
+      await writeTicket(deps, input.userId, input.idempotencyKey, {
+        threadId: existing.id,
+        workTopicId: plan.topic.id,
+        requestedBindingId: existing.workTopicBindingId ?? plan.bindingId,
+        resolvedProjectPath: existing.projectPath,
+        state: 'committed',
+        requestedTitle: input.title ?? null,
+      }).catch(() => false);
+    }
+    return { kind: 'replayed', thread: existing };
+  }
   await deps.service.registerThreadMembership({
     userId: input.userId,
     topicId: plan.topic.id,

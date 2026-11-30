@@ -237,6 +237,12 @@ export interface Thread {
    * the same request even after that binding was reconnected to another directory.
    */
   workTopicBindingId?: string | null;
+  /**
+   * WorkTopic (v1) immutable creation origin: the topic this conversation was
+   * created for. Unlike `workTopicId` it survives a user move-out, so a late
+   * retry of the original request can be recognised without re-adopting it.
+   */
+  workTopicOriginId?: string | null;
   title: string | null;
   titleSource?: 'user' | 'temporary' | 'cat';
   titleCatId?: string;
@@ -376,6 +382,12 @@ export interface ThreadCreateOptions {
   workTopicId?: string | null;
   /** WorkTopic (v1): explicit binding id of the first request (replay snapshot). */
   workTopicBindingId?: string | null;
+  /**
+   * WorkTopic (v1) immutable creation origin: the topic this conversation was
+   * created for. Unlike `workTopicId` it survives a user move-out, so a late
+   * retry of the original request can be recognised without re-adopting it.
+   */
+  workTopicOriginId?: string | null;
 }
 
 /**
@@ -1095,6 +1107,7 @@ export class ThreadStore implements IThreadStore {
       ...(options?.pinned ? { pinned: true, pinnedAt: Date.now() } : {}),
       ...(options?.workTopicId ? { workTopicId: options.workTopicId } : {}),
       ...(options?.workTopicBindingId ? { workTopicBindingId: options.workTopicBindingId } : {}),
+      ...(options?.workTopicOriginId ? { workTopicOriginId: options.workTopicOriginId } : {}),
       ...(parentThreadId ? { parentThreadId } : {}),
       ...(proposalAudit
         ? {

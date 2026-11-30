@@ -2061,6 +2061,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                       ...(page.next.artifactCursor ? { artifactCursor: page.next.artifactCursor } : {}),
                       offset: page.next.offset,
                       seen: page.next.seen,
+                      ...(page.next.overflow ? { overflow: page.next.overflow } : {}),
                     }),
                   }
                 : {}),

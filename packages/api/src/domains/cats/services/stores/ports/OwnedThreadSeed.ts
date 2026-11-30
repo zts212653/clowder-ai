@@ -16,6 +16,8 @@ export interface OwnedThreadSeed {
   readonly workTopicId?: string | null;
   /** WorkTopic (v1): first-request binding id, so a replay keeps the same directory decision. */
   readonly workTopicBindingId?: string | null;
+  /** WorkTopic (v1): immutable creation origin, survives a user move-out. */
+  readonly workTopicOriginId?: string | null;
 }
 
 export function ownedThreadFromSeed(seed: OwnedThreadSeed): Thread {
@@ -33,6 +35,7 @@ export function ownedThreadFromSeed(seed: OwnedThreadSeed): Thread {
     projectPath: seed.projectPath ?? 'default',
     ...(seed.workTopicId ? { workTopicId: seed.workTopicId } : {}),
     ...(seed.workTopicBindingId ? { workTopicBindingId: seed.workTopicBindingId } : {}),
+    ...(seed.workTopicOriginId ? { workTopicOriginId: seed.workTopicOriginId } : {}),
     participants: [...new Set(seed.participants)],
     createdAt: now,
     lastActiveAt: now,
