@@ -157,20 +157,32 @@ export function WorkspacePluginFilePreview({
     };
   }, [state]);
 
+  const title = path.split('/').at(-1) || path;
   if (state === 'unavailable' || state === 'too-large' || state === 'failed') {
     const unsupported = state === 'unavailable' && SYSTEM_APP_OFFICE_FORMATS.has(contentFileExtension(path));
-    if (state === 'unavailable' && !showPluginSettings && !unsupported) return fallback;
+    const useFallback = state === 'unavailable' && !showPluginSettings && !unsupported;
     const message = unsupported ? '此格式暂不支持预览。可用默认应用打开。' : PREVIEW_FALLBACK_MESSAGE[state];
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <output className="shrink-0 px-3 py-2 text-xs text-cafe-muted">
-          {message}
-          {showPluginSettings && state === 'unavailable' && !unsupported && ' 可在插件设置中检查预览插件。'}
-        </output>
+        <h2 className="truncate px-3 pt-2 text-sm font-semibold">{title}</h2>
+        {useFallback ? (
+          fallback
+        ) : (
+          <output className="shrink-0 px-3 py-2 text-xs text-cafe-muted">
+            {message}
+            {showPluginSettings && state === 'unavailable' && !unsupported && ' 可在插件设置中检查预览插件。'}
+          </output>
+        )}
+        <div className="px-3">
+          <FileActions
+            source={{ kind: 'workspace', worktreeId, path }}
+            filename={title}
+            appearance="preview-fallback"
+          />
+        </div>
       </div>
     );
   }
-  const title = path.split('/').at(-1) || path;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
