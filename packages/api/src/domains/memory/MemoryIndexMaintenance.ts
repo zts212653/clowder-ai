@@ -3,9 +3,12 @@ import { createReadStream, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setImmediate as yieldToIo } from 'node:timers/promises';
+import { writeThreadPassages, writeThreadSummaryDelta } from '@clowder-ai/plugin-memory-contract/index-writes';
+import type { MemoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { mirrorDocAliases } from './doc-alias-mirror.js';
 import { embedCurrentDocuments } from './embed-current-documents.js';
 import { embedPassages } from './embed-utils.js';
+import { pathToAuthority } from './f163-types.js';
 import type {
   ConsistencyReport,
   EmbedModelInfo,
@@ -115,6 +118,8 @@ export type MessageListFn = (
   limit?: number,
 ) => StoredMessageSnapshot[] | Promise<StoredMessageSnapshot[]>;
 
+export type ThreadIndexWriter = (input: MemoryThreadIndexWrite['input'], signal?: AbortSignal) => Promise<number>;
+
 export class ThreadIndexSourceUnavailableError extends Error {
   constructor(cause: unknown) {
     super(`Thread index source unavailable: ${String(cause)}`, { cause });
@@ -131,6 +136,7 @@ export class MemoryIndexMaintenance {
     protected readonly transcriptDataDir?: string,
     private readonly threadListFn?: ThreadListFn,
     private readonly messageListFn?: MessageListFn,
+    private readonly threadWriter?: ThreadIndexWriter,
   ) {
     this.store.invalidateVectorProjection();
   }
@@ -211,23 +217,15 @@ export class MemoryIndexMaintenance {
     report('thread-summaries', 40);
     for (const thread of threads) {
       await yieldToIo(undefined, { signal });
-      const suppressionVersion = this.threadSuppressionVersion(thread.id);
-      const item = await this.buildThreadEvidenceItem(thread);
+      const suppressed = [...this.suppressedMessageIds(thread.id)].sort();
+      const item = await this.buildThreadEvidenceItem(thread, new Set(suppressed));
       signal?.throwIfAborted();
       const existing = await this.store.getByAnchor(item.anchor);
       if (!options.force && existing?.sourceHash === item.sourceHash) {
         skipped++;
         continue;
       }
-      let current = true;
-      await this.store.upsert([item], () => {
-        signal?.throwIfAborted();
-        if (suppressionVersion === this.threadSuppressionVersion(thread.id)) return true;
-        this.markThreadDirty(thread.id);
-        current = false;
-        return false;
-      });
-      if (!current) {
+      if (!(await this.writeThreadDocument(thread.id, item, existing?.sourceHash ?? null, suppressed, signal))) {
         skipped++;
         continue;
       }
@@ -247,15 +245,18 @@ export class MemoryIndexMaintenance {
     for (const { anchor } of previous) {
       signal?.throwIfAborted();
       if (anchors.has(anchor) || this.dirtyThreads.has(anchor.slice('thread-'.length))) continue;
-      await this.store.deleteByAnchor(anchor);
+      if (this.threadWriter)
+        await this.threadWriter({ kind: 'remove', threadId: anchor.slice('thread-'.length) }, signal);
+      else await this.store.deleteByAnchor(anchor);
       this.pendingDocumentVectorAnchors.delete(anchor);
       removed = true;
     }
-    if (removed) {
+    if (removed && !this.threadWriter) {
       await this.store.runExclusive(() => pruneDeletedDocumentProofs(this.store.getDb()));
     }
     if (indexed > 0 || removed) {
-      await this.store.runExclusive(() => mirrorDocAliases(this.store.getDb()));
+      if (this.threadWriter) await this.threadWriter({ kind: 'aliases' }, signal);
+      else await this.store.runExclusive(() => mirrorDocAliases(this.store.getDb()));
     }
     return { docsIndexed: indexed, docsSkipped: skipped, durationMs: Date.now() - start };
   }
@@ -439,8 +440,36 @@ export class MemoryIndexMaintenance {
     this.dirtyThreads.add(threadId);
   }
 
-  private threadSuppressionVersion(threadId: string): string {
-    return [...this.suppressedMessageIds(threadId)].sort().join('\n');
+  private async writeThreadDocument(
+    threadId: string,
+    item: EvidenceItem,
+    expectedSourceHash: string | null,
+    suppressed: string[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    let current = true;
+    if (this.threadWriter) {
+      current =
+        (await this.threadWriter(
+          {
+            kind: 'document',
+            threadId,
+            expectedSourceHash,
+            suppressed,
+            item: { ...item, authority: item.authority ?? pathToAuthority(item.sourcePath ?? '') },
+          },
+          signal,
+        )) > 0;
+    } else {
+      await this.store.upsert([item], () => {
+        signal?.throwIfAborted();
+        const live = this.suppressedMessageIds(threadId);
+        current = live.size === suppressed.length && suppressed.every((id) => live.has(id));
+        return current;
+      });
+    }
+    if (!current) this.markThreadDirty(threadId);
+    return current;
   }
 
   private suppressedMessageIds(threadId: string): Set<string> {
@@ -456,8 +485,7 @@ export class MemoryIndexMaintenance {
   }
 
   /** Shared projection for both full rebuilds and dirty-thread flushes. */
-  private async buildThreadEvidenceItem(thread: ThreadSnapshot): Promise<EvidenceItem> {
-    const suppressed = this.suppressedMessageIds(thread.id);
+  private async buildThreadEvidenceItem(thread: ThreadSnapshot, suppressed: Set<string>): Promise<EvidenceItem> {
     const title = projectThreadIndexTitle(thread, suppressed.size > 0);
     const keywords = [...thread.participants, ...(thread.featureIds ?? [])];
     let summary = '';
@@ -786,23 +814,14 @@ export class MemoryIndexMaintenance {
     if (/(?:\.ts|\.js|\.tsx|pr\s*#|commit|merge|diff)/i.test(lower)) signalFlags |= SIGNAL_FLAGS.CODE;
     if (/(?:fix|bug|error|修复|报错)/i.test(lower)) signalFlags |= SIGNAL_FLAGS.ERROR_FIX;
 
-    // Fire-and-forget through write queue (F163 AC-A5 single-writer contract)
-    void this.store
-      .runExclusive(() => {
-        const db = this.store.getDb();
-        db.prepare(`
-        INSERT INTO summary_state (thread_id, pending_message_count, pending_token_count, pending_signal_flags, summary_type)
-        VALUES (?, 1, ?, ?, 'concat')
-        ON CONFLICT(thread_id) DO UPDATE SET
-          pending_message_count = pending_message_count + 1,
-          pending_token_count = pending_token_count + ?,
-          pending_signal_flags = pending_signal_flags | ?,
-          pending_input_revision = pending_input_revision + 1
-      `).run(threadId, tokenEstimate, signalFlags, tokenEstimate, signalFlags);
-      })
-      .catch(() => {
-        /* fail-open */
-      });
+    const write = this.threadWriter
+      ? this.threadWriter({ kind: 'delta', threadId, tokens: tokenEstimate, signals: signalFlags })
+      : this.store.runExclusive(() =>
+          writeThreadSummaryDelta(this.store.getDb(), threadId, tokenEstimate, signalFlags),
+        );
+    void write.catch(() => {
+      /* Summary scheduling is best-effort; the original message remains durable. */
+    });
   }
 
   /** Flush dirty threads: re-index only the threads that have been marked dirty. */
@@ -856,21 +875,14 @@ export class MemoryIndexMaintenance {
   private async upsertDirtyThreadDocuments(threads: ThreadSnapshot[]): Promise<EvidenceItem[]> {
     const items: EvidenceItem[] = [];
     for (const thread of threads) {
-      const suppressionVersion = this.threadSuppressionVersion(thread.id);
-      const item = await this.buildThreadEvidenceItem(thread);
+      const suppressed = [...this.suppressedMessageIds(thread.id)].sort();
+      const item = await this.buildThreadEvidenceItem(thread, new Set(suppressed));
       const anchor = item.anchor;
 
       const existing = await this.store.getByAnchor(anchor);
       if (existing?.sourceHash === item.sourceHash) continue; // unchanged
 
-      let current = true;
-      await this.store.upsert([item], () => {
-        if (suppressionVersion === this.threadSuppressionVersion(thread.id)) return true;
-        this.markThreadDirty(thread.id);
-        current = false;
-        return false;
-      });
-      if (!current) continue;
+      if (!(await this.writeThreadDocument(thread.id, item, existing?.sourceHash ?? null, suppressed))) continue;
       this.pendingDocumentVectorAnchors.add(anchor);
       items.push(item);
     }
@@ -1007,27 +1019,6 @@ export class MemoryIndexMaintenance {
   private async indexPassages(threads: ThreadSnapshot[], signal?: AbortSignal): Promise<void> {
     if (!this.messageListFn) return;
     const db = this.store.getDb();
-    const contentChangedStmt = db.prepare(
-      'SELECT content IS NOT ? AS changed FROM evidence_passages WHERE doc_anchor = ? AND passage_id = ?',
-    );
-
-    // Phase I (AC-I2): never delete missing passages on rebuild.
-    // Existing returned messages still need to refresh so new block metadata can backfill.
-    const upsertStmt = db.prepare(`
-      INSERT INTO evidence_passages
-      (doc_anchor, passage_id, content, speaker, position, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(doc_anchor, passage_id) DO UPDATE SET
-        content = excluded.content,
-        speaker = excluded.speaker,
-        position = excluded.position,
-        created_at = excluded.created_at
-      WHERE evidence_passages.content IS NOT excluded.content
-        OR evidence_passages.speaker IS NOT excluded.speaker
-        OR evidence_passages.position IS NOT excluded.position
-        OR evidence_passages.created_at IS NOT excluded.created_at
-    `);
-
     for (const thread of threads) {
       await yieldToIo(undefined, { signal });
       let messages: StoredMessageSnapshot[];
@@ -1038,49 +1029,41 @@ export class MemoryIndexMaintenance {
         continue;
       }
 
-      const tx = db.transaction(
-        (msgs: StoredMessageSnapshot[], offset: number, invalidateVector: (key: string) => void) => {
-          signal?.throwIfAborted();
-          const suppressed = this.suppressedMessageIds(thread.id);
-          for (let i = 0; i < msgs.length; i++) {
-            const msg = msgs[i];
-            if (suppressed.has(msg.id)) continue;
-            const content = buildSearchableMessageContent(msg);
-            if (!content) continue;
-            const docAnchor = `thread-${thread.id}`;
-            const passageId = `msg-${msg.id}`;
-            const previous = contentChangedStmt.get(content, docAnchor, passageId) as { changed: number } | undefined;
-            const result = upsertStmt.run(
-              docAnchor,
-              passageId,
-              content,
-              msg.catId ?? 'user',
-              offset + i,
-              new Date(msg.timestamp).toISOString(),
-            );
-            if (result.changes > 0) {
-              if (previous?.changed !== 0) invalidateVector(passageVectorKey(docAnchor, passageId));
-            }
-          }
-        },
-      );
-
-      // Route batch insert through single-writer queue (F163 AC-A5)
       for (let offset = 0; offset < messages.length; offset += PASSAGE_WRITE_BATCH_SIZE) {
-        await this.store.runCheckpointedBatch(() =>
-          tx(
-            messages.slice(offset, offset + PASSAGE_WRITE_BATCH_SIZE),
-            offset,
-            createVectorInvalidator(db, 'passage_vectors'),
-          ),
-        );
+        const passages = messages.slice(offset, offset + PASSAGE_WRITE_BATCH_SIZE).flatMap((msg, i) => {
+          const content = buildSearchableMessageContent(msg);
+          return content
+            ? [
+                {
+                  id: 'msg-' + msg.id,
+                  content,
+                  speaker: msg.catId ?? 'user',
+                  position: offset + i,
+                  createdAt: new Date(msg.timestamp).toISOString(),
+                },
+              ]
+            : [];
+        });
+        if (!passages.length) continue;
+        const input = { kind: 'messages' as const, threadId: thread.id, passages };
+        if (this.threadWriter) await this.threadWriter(input, signal);
+        else
+          await this.store.runCheckpointedBatch(() =>
+            db.transaction(() => {
+              signal?.throwIfAborted();
+              return writeThreadPassages(db, input, createVectorInvalidator(db, 'passage_vectors'));
+            })(),
+          );
       }
       // Passage triggers persist this marker in the same transaction as the
       // source rows. Maintenance can reject after commit; unchanged retry must
       // still finish the publication (startup consumes the same durable queue).
       const docAnchor = `thread-${thread.id}`;
       const pending = db.prepare('SELECT 1 FROM entity_mention_pending_docs WHERE doc_anchor = ?').get(docAnchor);
-      if (pending) await this.store.refreshEntityMentions([docAnchor]);
+      if (pending) {
+        if (this.threadWriter) await this.threadWriter({ kind: 'mentions', threadId: thread.id }, signal);
+        else await this.store.refreshEntityMentions([docAnchor]);
+      }
     }
   }
 
@@ -1103,12 +1086,6 @@ export class MemoryIndexMaintenance {
       return 0;
     }
 
-    const insertStmt = db.prepare(`
-      INSERT OR IGNORE INTO evidence_passages
-      (doc_anchor, passage_id, content, speaker, position, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-
     let added = 0;
     let position =
       10000 +
@@ -1119,11 +1096,9 @@ export class MemoryIndexMaintenance {
           )
           .get(`thread-${threadId}`) as { count: number }
       ).count;
+    const exists = db.prepare('SELECT 1 FROM evidence_passages WHERE doc_anchor=? AND passage_id=?');
     const checkpointRead = db.prepare('SELECT fingerprint FROM transcript_backfill_files WHERE file_path = ?');
-    const checkpointWrite = db.prepare(
-      'INSERT OR REPLACE INTO transcript_backfill_files (file_path, fingerprint) VALUES (?, ?)',
-    );
-    const completedFiles: Array<{ path: string; fingerprint: string }> = [];
+    const completedFiles: [path: string, fingerprint: string][] = [];
 
     for (const catId of catDirs) {
       signal?.throwIfAborted();
@@ -1183,42 +1158,55 @@ export class MemoryIndexMaintenance {
           continue;
         }
 
-        // Insert accumulated text per invocation — routed through single-writer queue (F163 AC-A5)
-        const exists = db.prepare('SELECT 1 FROM evidence_passages WHERE doc_anchor=? AND passage_id=?');
-        const tx = db.transaction((entries: Array<[string, { text: string; t: number; catId: string }]>) => {
-          signal?.throwIfAborted();
-          for (const [invId, data] of entries) {
-            if (exists.get(`thread-${threadId}`, `transcript-${invId}`)) continue;
-            if (!data.text.trim()) continue;
-            // Guard: skip entries with missing/invalid timestamp (P1 fix)
-            const ts = new Date(data.t);
-            if (Number.isNaN(ts.getTime())) continue;
-            const result = insertStmt.run(
-              `thread-${threadId}`,
-              `transcript-${invId}`,
-              data.text,
-              data.catId,
-              position++,
-              ts.toISOString(),
-            );
-            if (result.changes > 0) added++;
-          }
+        const passages = [...invocationTexts].flatMap(([invId, data]) => {
+          const timestamp = new Date(data.t);
+          const id = 'transcript-' + invId;
+          if (!data.text.trim() || Number.isNaN(timestamp.getTime()) || exists.get('thread-' + threadId, id)) return [];
+          return [
+            {
+              id,
+              content: data.text,
+              speaker: data.catId,
+              position: position++,
+              createdAt: timestamp.toISOString(),
+            },
+          ];
         });
-        const entries = [...invocationTexts];
-        for (let offset = 0; offset < entries.length; offset += PASSAGE_WRITE_BATCH_SIZE) {
-          await this.store.runCheckpointedBatch(() => tx(entries.slice(offset, offset + PASSAGE_WRITE_BATCH_SIZE)));
+        for (let offset = 0; offset < passages.length; offset += PASSAGE_WRITE_BATCH_SIZE) {
+          signal?.throwIfAborted();
+          const input = {
+            kind: 'transcript' as const,
+            threadId,
+            passages: passages.slice(offset, offset + PASSAGE_WRITE_BATCH_SIZE),
+          };
+          added += this.threadWriter
+            ? await this.threadWriter(input, signal)
+            : await this.store.runCheckpointedBatch(() =>
+                db.transaction(() => {
+                  signal?.throwIfAborted();
+                  return writeThreadPassages(db, input, () => {});
+                })(),
+              );
         }
-        completedFiles.push({ path: checkpointPath, fingerprint });
+        completedFiles.push([checkpointPath, fingerprint]);
         if (completedFiles.length % 16 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
     if (completedFiles.length > 0) {
-      await this.store.refreshEntityMentions([`thread-${threadId}`]);
-      await this.store.runExclusive(() =>
-        db.transaction(() => {
-          for (const file of completedFiles) checkpointWrite.run(file.path, file.fingerprint);
-        })(),
-      );
+      if (this.threadWriter) {
+        await this.threadWriter({ kind: 'mentions', threadId }, signal);
+        await this.threadWriter({ kind: 'checkpoint', threadId, files: completedFiles }, signal);
+      } else {
+        await this.store.refreshEntityMentions(['thread-' + threadId]);
+        await this.store.runExclusive(() =>
+          db.transaction(() => {
+            const put = db.prepare(
+              'INSERT OR REPLACE INTO transcript_backfill_files (file_path, fingerprint) VALUES (?, ?)',
+            );
+            for (const file of completedFiles) put.run(...file);
+          })(),
+        );
+      }
     }
     return added;
   }

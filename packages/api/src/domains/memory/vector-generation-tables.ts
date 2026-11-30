@@ -1,50 +1,16 @@
+import {
+  type VectorGenerationTables,
+  validateVectorGenerationTables,
+} from '@clowder-ai/plugin-memory-contract/vector-source-invalidation';
 import type Database from 'better-sqlite3';
 import { installGenerationVectorTriggers } from './vector-generation-invalidation.js';
 
-export type VectorGenerationId = 'g0' | 'g1';
-
-/** Physical names are host-owned and never renamed, including on rollback. */
-export interface VectorGenerationTables {
-  readonly generationId: VectorGenerationId;
-  readonly documents: string;
-  readonly passages: string;
-  readonly metadata: string;
-  readonly documentSources: string;
-  readonly passageSources: string;
-}
-
-const TABLES = Object.freeze(
-  Object.fromEntries(
-    (['g0', 'g1'] as const).map((generationId) => {
-      const suffix = generationId === 'g0' ? '' : '_g1';
-      return [
-        generationId,
-        Object.freeze({
-          generationId,
-          documents: `evidence_vectors${suffix}`,
-          passages: `passage_vectors${suffix}`,
-          metadata: `embedding_meta${suffix}`,
-          documentSources: `document_vector_sources${suffix}`,
-          passageSources: `passage_vector_sources${suffix}`,
-        }),
-      ];
-    }),
-  ),
-) as Readonly<Record<VectorGenerationId, VectorGenerationTables>>;
-
-export function vectorGenerationTables(id: VectorGenerationId = 'g0'): VectorGenerationTables {
-  if (id !== 'g0' && id !== 'g1') throw new Error('Unknown vector generation');
-  return TABLES[id];
-}
-
-/** Validate deserialized worker handles as well as local callers before SQL. */
-export function validateVectorGenerationTables(tables: VectorGenerationTables): VectorGenerationTables {
-  const expected = vectorGenerationTables(tables.generationId);
-  for (const key of Object.keys(expected) as Array<keyof VectorGenerationTables>) {
-    if (tables[key] !== expected[key]) throw new Error('Invalid vector generation table identifier');
-  }
-  return expected;
-}
+export {
+  type VectorGenerationId,
+  type VectorGenerationTables,
+  validateVectorGenerationTables,
+  vectorGenerationTables,
+} from '@clowder-ai/plugin-memory-contract/vector-source-invalidation';
 
 export function ensureGenerationVectorTable(
   db: Database.Database,

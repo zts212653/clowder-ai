@@ -1,7 +1,11 @@
 import type { MemoryProjectDocuments } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { MemoryProviderCallError } from '../plugin/host-surface/memory/memory-plugin-host.js';
 import type { IIndexBuilder, RebuildResult } from './interfaces.js';
-import { MemoryIndexMaintenance, ThreadIndexSourceUnavailableError } from './MemoryIndexMaintenance.js';
+import {
+  MemoryIndexMaintenance,
+  ThreadIndexSourceUnavailableError,
+  type ThreadIndexWriter,
+} from './MemoryIndexMaintenance.js';
 import type { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
 import { projectSourceCoordinates } from './project-source-coordinates.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
@@ -15,12 +19,20 @@ export class HostedProjectIndex extends MemoryIndexMaintenance implements IIndex
       project: ProjectIndexPort | undefined;
       documents: PublishedDocumentIndex | undefined;
       sourceRoot: string;
+      threadWriter?: ThreadIndexWriter;
       transcriptDataDir?: string;
       threadListFn?: ConstructorParameters<typeof MemoryIndexMaintenance>[3];
       messageListFn?: ConstructorParameters<typeof MemoryIndexMaintenance>[4];
     },
   ) {
-    super(store, undefined, configuration.transcriptDataDir, configuration.threadListFn, configuration.messageListFn);
+    super(
+      store,
+      undefined,
+      configuration.transcriptDataDir,
+      configuration.threadListFn,
+      configuration.messageListFn,
+      configuration.threadWriter,
+    );
     const root = configuration.documents
       ? configuration.sourceRoot
       : projectSourceCoordinates(configuration.sourceRoot).scanRoot;

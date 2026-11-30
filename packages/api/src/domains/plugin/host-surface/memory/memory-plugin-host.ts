@@ -11,9 +11,11 @@ import { type EntityDispatchInput, entityOutputSchemas } from '@clowder-ai/plugi
 import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
 import {
   INDEX_PROJECT_DOCUMENTS,
+  INDEX_THREADS_WRITE,
   type MemoryIndexStatusRequest,
   type MemoryProjectDocuments,
   type MemoryProjectIndexRequest,
+  type MemoryThreadIndexWrite,
   memoryIndexStatusResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { type MatterDispatchInput, matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
@@ -104,6 +106,7 @@ type MemoryDispatch =
   | MemoryIndexStatusRequest
   | MemoryProjectIndexRequest
   | MemoryProjectDocuments
+  | MemoryThreadIndexWrite
   | MatterDispatchInput
   | ProfileDispatchInput
   | CapsuleApprovalRequest
@@ -168,6 +171,7 @@ export class MemoryPluginHost {
     primerApproval: boolean;
     tasteWrite: boolean;
     projectIndex: boolean;
+    threadIndex: boolean;
     ready: boolean;
   };
 
@@ -210,6 +214,7 @@ export class MemoryPluginHost {
       primerApproval: offered.operations.includes(PRIMER_APPROVAL_OPERATION),
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
+      threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
       ready: false,
     };
   }
@@ -371,7 +376,8 @@ export class MemoryPluginHost {
       (request.operation === CORPUS_APPROVAL_OPERATION && !binding.corpusApproval) ||
       (request.operation === PRIMER_APPROVAL_OPERATION && !binding.primerApproval) ||
       (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
-      (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex)
+      (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
+      (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex)
     ) {
       return Promise.resolve(invocationNotStarted(new Error('memory_unavailable')));
     }

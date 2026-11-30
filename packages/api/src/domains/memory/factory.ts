@@ -2,7 +2,7 @@ import { deploymentDefaults } from '@cat-cafe/shared';
 // F102: Memory service factory — creates SQLite-backed memory services
 
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { type MemoryDataLocations, resolveMemoryDataLocations } from '../../config/memory-data-locations.js';
@@ -25,7 +25,7 @@ import { LibraryCatalog } from './LibraryCatalog.js';
 import { MarkerQueue } from './MarkerQueue.js';
 import { MaterializationService } from './MaterializationService.js';
 import { MemoryEmbeddingLifecycle } from './MemoryEmbeddingLifecycle.js';
-import type { MessageListFn, ThreadListFn } from './MemoryIndexMaintenance.js';
+import type { MessageListFn, ThreadIndexWriter, ThreadListFn } from './MemoryIndexMaintenance.js';
 import type { PassageVectorStore } from './PassageVectorStore.js';
 import { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
 import { PublishedDocumentSource } from './PublishedDocumentSource.js';
@@ -103,6 +103,7 @@ export interface MemoryConfig {
   /** F263: owner identity enabling local private profile/personal Collection bindings. */
   privateUserId?: string;
   projectIndex?: ProjectIndexPort;
+  threadWriter?: ThreadIndexWriter;
 }
 
 export function computeChildExcludes(parentRoot: string, children: Array<{ root: string }>): string[] {
@@ -182,6 +183,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     : undefined;
   const indexBuilder = new HostedProjectIndex(store, {
     project: config.projectIndex,
+    threadWriter: config.threadWriter,
     documents: publishedDocuments,
     sourceRoot: docsRoot,
     transcriptDataDir: config.transcriptDataDir,
@@ -208,6 +210,13 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
   let personalStore: SqliteEvidenceStore | undefined;
   let globalIndexBuilder: GlobalIndexBuilder | undefined;
   try {
+    if (globalPath !== ':memory:' && sqlitePath !== ':memory:') {
+      const primary = statSync(sqlitePath, { bigint: true });
+      const global = statSync(globalPath, { bigint: true, throwIfNoEntry: false });
+      if (global && global.dev === primary.dev && global.ino === primary.ino) {
+        throw new Error('Global knowledge must use a separate SQLite database');
+      }
+    }
     mkdirSync(dirname(globalPath), { recursive: true });
     globalStore = new SqliteEvidenceStore(globalPath);
     await globalStore.initialize();

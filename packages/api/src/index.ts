@@ -1566,7 +1566,7 @@ async function initializeApi(
   const makeMemoryIndexSources = (assertActivation?: () => void) =>
     createMemoryIndexSources({ messageStore, threadStore, ownerUserId: privateUserId, assertActivation });
   const memoryIndexSources = makeMemoryIndexSources();
-  const { createProjectIndexLifecycleProvider } = await import(
+  const { createProjectIndexLifecycleProvider, createThreadIndexWriter } = await import(
     './domains/plugin/host-surface/memory/project-index-lifecycle-provider.js'
   );
   const projectIndex = createProjectIndexLifecycleProvider(memoryProvider, privateUserId);
@@ -1577,6 +1577,7 @@ async function initializeApi(
     readDiagnostics,
     sqlitePath: evidenceDbPath,
     projectIndex,
+    threadWriter: createThreadIndexWriter(memoryProvider, privateUserId),
     publishedProjectRoot,
     docsRoot,
     markersDir,
