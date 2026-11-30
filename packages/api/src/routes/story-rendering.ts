@@ -12,15 +12,12 @@
  */
 
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import type { IFeatTrajectoryStore } from '../domains/feat-trajectory/FeatTrajectoryStore.js';
-import { buildFeatureStoryRendering, type ThreadMeta } from '../domains/story/buildFeatureStoryRendering.js';
+import { type FeatureStoryReadSources, readFeatureStoryRendering } from '../domains/story/feature-story-reader.js';
 import type { AgentKeyAuthRegistry, CallbackAuthRegistry } from './callback-auth-prehandler.js';
 import { registerCallbackAuthHook } from './callback-auth-prehandler.js';
 
 export interface StoryRenderingRoutesOptions {
-  featTrajectoryStore: IFeatTrajectoryStore;
-  /** Thread store for thread titles. If null, falls back to threadId as name. */
-  threadStore?: { get(threadId: string): Promise<{ id: string; title?: string | null } | null> };
+  sources: FeatureStoryReadSources;
   callbackRegistry?: CallbackAuthRegistry;
   agentKeyRegistry?: AgentKeyAuthRegistry;
 }
@@ -62,54 +59,10 @@ export const storyRenderingRoutes: FastifyPluginAsync<StoryRenderingRoutesOption
       });
     }
 
-    // Fetch projection from F233 store
-    const projection = await opts.featTrajectoryStore.get(featId);
-    if (!projection) {
+    const rendering = await readFeatureStoryRendering(featId, opts.sources);
+    if (!rendering) {
       return reply.status(404).send({ error: 'not_found', message: `No trajectory for ${featId}` });
     }
-
-    // Extract unique thread IDs from projection entries and fetch metadata
-    const threadIds = new Set<string>();
-    for (const entry of projection.entries) {
-      const payload = entry.payload;
-      if (entry.kind === 'thread_split') {
-        if (payload.parentThreadId) threadIds.add(payload.parentThreadId as string);
-        if (payload.childThreadId) threadIds.add(payload.childThreadId as string);
-      } else if (entry.kind === 'thread_merge') {
-        if (payload.sourceThreadId) threadIds.add(payload.sourceThreadId as string);
-        if (payload.targetThreadId) threadIds.add(payload.targetThreadId as string);
-      } else if (entry.source === 'git-ref-snapshot' && payload.snapshot) {
-        const snap = payload.snapshot as Record<string, unknown>;
-        if (Array.isArray(snap.associatedThreadIds)) {
-          for (const tid of snap.associatedThreadIds) threadIds.add(tid as string);
-        }
-      }
-    }
-
-    // Fetch thread names
-    const threadMeta = new Map<string, ThreadMeta>();
-    if (opts.threadStore) {
-      await Promise.all(
-        [...threadIds].map(async (tid) => {
-          try {
-            const thread = await opts.threadStore!.get(tid);
-            if (thread) {
-              threadMeta.set(tid, {
-                threadId: tid,
-                name: thread.title ?? tid,
-                participants: [],
-              });
-            }
-          } catch {
-            // Thread lookup failure is non-fatal
-          }
-        }),
-      );
-    }
-
-    // Build rendering DTO
-    const title = `${featId}: Feature Story`; // TODO: get from feat doc
-    const rendering = buildFeatureStoryRendering(projection, threadMeta, title);
 
     return reply.send(rendering);
   });

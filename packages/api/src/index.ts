@@ -7151,8 +7151,10 @@ async function initializeApi(
   // F252 Phase C: Story rendering BFF (consumes feat trajectory projection → rendering DTO)
   const { storyRenderingRoutes } = await import('./routes/story-rendering.js');
   await app.register(storyRenderingRoutes, {
-    featTrajectoryStore,
-    threadStore: threadStore as { get(threadId: string): Promise<{ id: string; title?: string | null } | null> },
+    sources: {
+      loadTrajectory: (featId) => featTrajectoryStore.get(featId),
+      loadThreadTitle: async (threadId) => (await threadStore.get(threadId))?.title ?? null,
+    },
     callbackRegistry: registry,
     agentKeyRegistry,
   });
