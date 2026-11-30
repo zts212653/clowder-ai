@@ -142,6 +142,8 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
     google: string;
     antigravity?: string;
   };
+  /** Overridable for isolated acceptance; defaults to the process home. */
+  getHomeDir?: () => string;
 }> = async (app, opts) => {
   const { getProjectRoot, getCliConfigPaths } = opts;
 
@@ -562,6 +564,19 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
           ...cap.mcpServer,
           env: mergedEnv,
         },
+        // Same-name sources keep their own launch configs; a credential rotation
+        // must update every variant the launcher may select, not only the base.
+        ...(cap.sourceVariants
+          ? {
+              sourceVariants: cap.sourceVariants.map((variant) => ({
+                ...variant,
+                mcpServer: {
+                  ...variant.mcpServer,
+                  env: { ...(variant.mcpServer.env ?? {}), ...envPatch },
+                },
+              })),
+            }
+          : {}),
       };
       nextConfig.capabilities[idx] = after;
 
@@ -599,7 +614,7 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
       projectRoot = validated;
     }
 
-    const home = homedir();
+    const home = opts.getHomeDir?.() ?? homedir();
     const CAT_CAFE_BUILTIN_NAMES = new Set([
       'cat-cafe',
       'cat-cafe-collab',
@@ -636,27 +651,39 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
 
       const byId = new Map(config.capabilities.filter((c) => c.type === 'mcp').map((c) => [c.id, c] as const));
       const added: string[] = [];
-      for (const tagged of [...projectTagged, ...userTagged]) {
+      const updated = new Set<string>();
+      const createEntry = (tagged: (typeof projectTagged)[number]) => {
+        const entry = toCapabilityEntry(tagged.server);
+        applyDiscoveryProvenance(entry, tagged);
+        config.capabilities.push(entry);
+        byId.set(tagged.server.name, entry);
+        added.push(tagged.server.name);
+      };
+      // Project-scoped declarations win: create their entries first so the base
+      // launch config is project-scoped, then merge user-scoped ones.
+      for (const tagged of projectTagged) {
+        if (CAT_CAFE_BUILTIN_NAMES.has(tagged.server.name) || byId.has(tagged.server.name)) continue;
+        createEntry(tagged);
+      }
+      // Merge user first, project last: the same source label (e.g. "codex") is
+      // overwritten by the project variant, preserving project precedence.
+      for (const tagged of [...userTagged, ...projectTagged]) {
         const { server } = tagged;
         if (CAT_CAFE_BUILTIN_NAMES.has(server.name)) continue;
         const existing = byId.get(server.name);
-        if (existing) {
-          mergeDiscoveryProvenance(existing, tagged);
+        if (!existing) {
+          createEntry(tagged);
           continue;
         }
-        const entry = toCapabilityEntry(server);
-        applyDiscoveryProvenance(entry, tagged);
-        config.capabilities.push(entry);
-        byId.set(server.name, entry);
-        added.push(server.name);
+        if (mergeDiscoveryProvenance(existing, tagged)) updated.add(server.name);
       }
 
-      if (added.length > 0) {
+      if (added.length > 0 || updated.size > 0) {
         await writeCapabilitiesConfig(projectRoot, config);
         await reconcileMcpRuntimeConfig(config, getCliConfigPaths(projectRoot), projectRoot);
       }
 
-      return { ok: true, added, count: added.length };
+      return { ok: true, added, updated: [...updated], count: added.length + updated.size };
     });
   });
 

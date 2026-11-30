@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -7,9 +7,11 @@ import Fastify from 'fastify';
 import { readAuditLog } from '../../../dist/config/capabilities/capability-audit.js';
 import {
   readCapabilitiesConfig,
+  resolveServersForCat,
   writeCapabilitiesConfig,
 } from '../../../dist/config/capabilities/capability-orchestrator.js';
 import { capabilitiesMcpWriteRoutes } from '../../../dist/routes/capabilities-mcp-write.js';
+import '../../helpers/setup-cat-registry.js';
 
 const HEADER_ONLY_OWNER_HEADERS = { 'x-cat-cafe-user': 'you' };
 const OWNER_HEADERS = { 'x-test-session-user': 'you' };
@@ -40,7 +42,7 @@ function getCliConfigPaths(projectRoot) {
   };
 }
 
-async function buildApp(projectRoot) {
+async function buildApp(projectRoot, homeDir) {
   const app = Fastify({ logger: false });
   app.addHook('preHandler', async (request) => {
     const raw = request.headers['x-test-session-user'];
@@ -803,5 +805,132 @@ describe('capabilities MCP write routes', () => {
     assert.doesNotMatch(JSON.stringify(audit), /old-secret|new-secret|token/);
     const rawAudit = await readFile(join(projectRoot, '.cat-cafe', 'audit.jsonl'), 'utf-8');
     assert.doesNotMatch(rawAudit, /old-secret|new-secret|token/);
+  });
+
+  it('discover persists a variant change on an existing entry', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'shared',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'npx', args: ['old'] },
+        },
+      ],
+    });
+    const home = join(projectRoot, 'home');
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["project"]\n',
+    );
+
+    const local = await buildApp(projectRoot, home);
+    try {
+      const res = await local.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/discover',
+        headers: LOCAL_OWNER_HEADERS,
+      });
+      assert.equal(res.statusCode, 200, res.payload);
+      const body = JSON.parse(res.payload);
+      assert.ok(body.updated.includes('shared'), 'the changed existing entry must be reported');
+      assert.ok(body.count > 0, 'a changed existing entry counts as work');
+
+      const config = await readCapabilitiesConfig(projectRoot);
+      const cap = config.capabilities.find((entry) => entry.id === 'shared');
+      assert.deepEqual(
+        cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex')?.mcpServer.args,
+        ['project'],
+        'the discovered variant must be saved',
+      );
+      assert.deepEqual(resolveServersForCat(config, 'codex').find((server) => server.name === 'shared')?.args, [
+        'project',
+      ]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it('project declaration wins over user declaration for the same source', async () => {
+    await writeCapabilitiesConfig(projectRoot, { version: 2, capabilities: [] });
+    const home = join(projectRoot, 'home');
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(join(home, '.codex', 'config.toml'), '[mcp_servers.shared]\ncommand = "npx"\nargs = ["user"]\n');
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["project"]\n',
+    );
+
+    const local = await buildApp(projectRoot, home);
+    try {
+      const res = await local.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/discover',
+        headers: LOCAL_OWNER_HEADERS,
+      });
+      assert.equal(res.statusCode, 200, res.payload);
+
+      const config = await readCapabilitiesConfig(projectRoot);
+      const cap = config.capabilities.find((entry) => entry.id === 'shared');
+      assert.deepEqual(cap.mcpServer.args, ['project'], 'the base entry is project-scoped');
+      assert.deepEqual(
+        cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex')?.mcpServer.args,
+        ['project'],
+        'the project variant must override the user variant with the same label',
+      );
+      assert.deepEqual(resolveServersForCat(config, 'codex').find((server) => server.name === 'shared')?.args, [
+        'project',
+      ]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it('env rotation updates the source variant used by launch resolution', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'node', args: ['demo.js'], env: { TOKEN: 'old-base' } },
+          sourceVariants: [
+            {
+              discoveredFrom: 'codex',
+              enabled: true,
+              mcpServer: { command: 'node', args: ['demo.js'], env: { TOKEN: 'old-variant' } },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { env: { TOKEN: 'rotated' } },
+    });
+    assert.equal(res.statusCode, 200, res.payload);
+
+    // Update → fresh read → launch resolution must agree.
+    const config = await readCapabilitiesConfig(projectRoot);
+    const cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.mcpServer.env.TOKEN, 'rotated');
+    assert.equal(cap.sourceVariants[0].mcpServer.env.TOKEN, 'rotated');
+    const launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
+    assert.equal(launch?.env?.TOKEN, 'rotated');
+
+    const rawAudit = await readFile(join(projectRoot, '.cat-cafe', 'audit.jsonl'), 'utf-8');
+    assert.doesNotMatch(rawAudit, /old-base|old-variant|rotated/);
   });
 });
