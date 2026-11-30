@@ -122,9 +122,18 @@ export function useSettingsBindings() {
     pageActionPages: [] as { pageId: string; title: string; url: string }[],
     pageActionError: '',
   });
+  const inventoryRead = useRef(0);
   const readPlugins = async () => {
-    const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins');
-    data.current = { ...data.current, plugins };
+    const read = ++inventoryRead.current;
+    try {
+      const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins');
+      if (read !== inventoryRead.current) return false;
+      data.current = { ...data.current, plugins };
+      return true;
+    } catch (error) {
+      if (read === inventoryRead.current) throw error;
+      return false;
+    }
   };
   const readPlugin = async (id: string) => {
     // Only an installed plugin has a detail beyond its list row (config, permissions, tools, docs), and it is local:
