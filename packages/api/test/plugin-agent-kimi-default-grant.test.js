@@ -219,7 +219,14 @@ test(
     const first = await Array.fromAsync(member.invoke(firstText, { ...options, invocationId: 'first' }));
     assert.equal(first.at(-1)?.errorCode, undefined, first.find(({ type }) => type === 'error')?.error);
     assert.equal(first.find(({ type }) => type === 'text')?.content, 'isolated-kimi-reply-3');
-    assert.ok(requests[2].body.messages.some((msg) => msg.role === 'tool' && msg.content === markerText));
+    assert.ok(
+      requests[2].body.messages.some(
+        (msg) =>
+          msg.role === 'tool' &&
+          typeof msg.content === 'string' &&
+          msg.content.replace(/^Wall time: \d+(?:\.\d+)? seconds\r?\n/, '') === markerText,
+      ),
+    );
     const sessionId = first.at(-1)?.metadata?.sessionId;
     assert.match(sessionId, /^(?:session_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
     await member.releaseAll('reopen');
