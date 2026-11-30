@@ -49,7 +49,15 @@ const PDL_READS = {};
 function pdlReads(kind, o) {
   if (PDL_READS[kind]) return Object.assign(PDL_READS[kind], o);
   const raw = {}, now = function (k) { return function () { return raw[k]; }; };   /* 重算时用现在登记的那个函数（换掉了就是新的） */
-  const p = new Proxy({}, { set: function (t, k, fn) { raw[k] = fn; t[k] = typeof fn !== 'function' ? fn : function () { const args = Array.prototype.slice.call(arguments); while (args.length && args[args.length - 1] === undefined) args.pop(); if (!READ_SCOPES.length) return fn.apply(this, args); const got = new Set(); READ_SCOPES.push(got); let v; try { v = fn.apply(this, args); } finally { READ_SCOPES.pop(); } vmSeen(kind + ':' + String(k), now(k), args, v, got); return v; }; return true; } });   /* 画的时候：连同这次调用读到的数据来源一起记下 */
+  const p = new Proxy({}, { set: function (t, k, fn) { raw[k] = fn; t[k] = typeof fn !== 'function' ? fn : function () {
+    const args = Array.prototype.slice.call(arguments); while (args.length && args[args.length - 1] === undefined) args.pop();
+    if (!READ_SCOPES.length) return fn.apply(this, args);
+    const name = kind + ':' + String(k), fresh = vmReuse(name, fn, args);
+    if (fresh) { readsReplay(fresh.reads, true); vmSeen(name, now(k), args, fresh.val, fresh.reads, fresh); return fresh.val; }
+    const got = new Set(); READ_SCOPES.push(got);
+    let v; try { v = fn.apply(this, args); } finally { READ_SCOPES.pop(); }
+    vmSeen(name, now(k), args, v, got); return v;
+  }; return true; } });   /* 画的时候：连同这次调用读到的数据来源一起记下 */
   Object.keys(o || {}).forEach(function (k) { p[k] = o[k]; });
   return PDL_READS[kind] = p;
 }

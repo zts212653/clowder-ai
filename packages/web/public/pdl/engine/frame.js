@@ -520,7 +520,7 @@ function stateChanged(before, after) {
 const VM_SEEN = new Map();
 function vmJson(v) { try { return JSON.stringify(v); } catch (e) { return null; } }   /* 比不了的值（循环引用）：每次都算变了 */
 /* 值比较：两份不同的值，结果和序列化后比字符串一样（函数、undefined 不算，键的先后算），只是不整块序列化——
-   外层的对象按键、数组按位置往下比，引用不同的那一项才序列化。
+   对象按键、数组按位置一层层往下比（数组里的对象也一样），引用相同就停；对象和数组以外的值才序列化。
    同一个对象直接算一样：合并按差异，没变的项保持原来的引用、不原地改（数据流）；包括序列化不了的值
    （循环引用、BigInt），同一个就是没变，不再每次算变、每次重画。原地改了界面状态（S、CS……）由状态快照比出来。
    视图数据里的取值器（get）也算返回的值：第一次取到的结果之后不能随外部数据变；需要惰性计算的，算一次就留住 */
@@ -534,7 +534,7 @@ function vmSame(a, b, path) {
       if (a.length !== b.length) return false;
       for (let i = 0; i < a.length; i++) {
         const x = vmSlot(a[i]), y = vmSlot(b[i]);
-        if (x !== y && !(vmShape(x) === 'list' ? vmSame(x, y, path) : vmJsonSame(x, y))) return false;
+        if (x !== y && !vmSame(x, y, path)) return false;
       }
       return true;
     }
@@ -552,26 +552,37 @@ function vmShape(x) {
   return (p === Object.prototype || p === null) && typeof x.toJSON !== 'function' ? 'map' : '';
 }
 function vmSlot(x) { return x === undefined || typeof x === 'function' || typeof x === 'symbol' ? null : x; }   /* 数组里序列化成 null 的 */
-function vmKeys(o) { return Object.keys(o).filter(function (k) { const v = o[k]; return v !== undefined && typeof v !== 'function' && typeof v !== 'symbol'; }); }   /* 序列化时留下的键 */
+function vmKeys(o) { return Object.keys(o).filter(function (k) { const d = Object.getOwnPropertyDescriptor(o, k); if (d && d.get) VM_LAZY = true; const v = o[k]; return v !== undefined && typeof v !== 'function' && typeof v !== 'symbol'; }); }   /* 序列化时留下的键 */
+let VM_LAZY = false;   /* 这次比较碰到了取值器（get）：它算一次就留住，比较时读到的来源绘制时不会再登记 */
 let VM_REDO = false;   /* 正在重算：里面套着调的别的数据函数不更新记录（不然轮到比它时已经是新值） */
-function vmSeen(name, fn, args, v, got) {
+function vmSeen(name, fn, args, v, got, fresh) {
   if (!READ_SCOPES.length || VM_REDO) return;
   const k = '~vm:' + name + (args.length ? '|' + vmJson(args) : '');   /* ~ 开头：界面这边的读取，不是要向宿主要的数据来源 */
   readNote(k);
   const src = new Set(); got.forEach(function (r) { if (r[0] !== '~') src.add(r); });
-  VM_SEEN.set(k, { fn: fn, at: fn(), args: args, ctx: { tab: PV.tabKey, region: PV.region, nav: NAV_CTX }, val: v, src: src });
+  VM_SEEN.set(k, { fn: fn, at: fn(), args: args, ctx: { tab: PV.tabKey, region: PV.region, nav: NAV_CTX }, val: v, src: src, fresh: fresh });
 }
-function vmChanged() {
+/* 本轮重算的结果只供相同调用的绘制使用；来源仍按这一次绘制回放。 */
+function vmReuse(name, fn, args) {
+  if (!RENDER_CHANGED || VM_REDO) return null;
+  const e = VM_SEEN.get('~vm:' + name + (args.length ? '|' + vmJson(args) : ''));
+  return e && e.at === fn && e.fresh && e.args.length === args.length && e.args.every(function (a, i) { return a === args[i]; }) &&
+    e.ctx.tab === PV.tabKey && e.ctx.region === PV.region && e.ctx.nav === NAV_CTX ? e.fresh : null;
+}
+function vmChanged(reuse) {
   const out = [], tab = PV.tabKey, region = PV.region, nav = NAV_CTX, scope = new Set(), own = READ_OWN;
   READ_SCOPES.push(scope); READ_OWN = null; VM_REDO = true;   /* 重算不算哪一块读的 */
   try {
     VM_SEEN.forEach(function (e, k) {
+      delete e.fresh;
       PV.tabKey = e.ctx.tab; PV.region = e.ctx.region; NAV_CTX = e.ctx.nav;
       const f = e.fn(); if (f !== e.at) { out.push(k); return; }   /* 函数换掉了（重新登记）：算变了 */
       const got = new Set(); READ_SCOPES.push(got);
-      let v = null; try { v = typeof f === 'function' ? f.apply(null, e.args) : null; } catch (err) { v = null; } finally { READ_SCOPES.pop(); }
+      let v = null, ok = false; try { v = typeof f === 'function' ? f.apply(null, e.args) : null; ok = true; } catch (err) { v = null; } finally { READ_SCOPES.pop(); }
       const more = Array.from(got).some(function (r) { return r[0] !== '~' && !e.src.has(r); });   /* 要读的数据来源多了（读回来的数据带出新的依赖）：重画一次，画的时候登记 */
+      VM_LAZY = false;
       if (more || !vmSame(e.val, v, new Set())) out.push(k);
+      if (reuse && ok && !VM_LAZY) e.fresh = { val: v, reads: got };   /* 给绘制复用的只有函数自己读到的来源；比较时求过值的取值器不复用（绘制拿到留住的值，不会再登记它的来源） */
     });
   } finally { READ_SCOPES.pop(); READ_OWN = own; VM_REDO = false; PV.tabKey = tab; PV.region = region; NAV_CTX = nav; }
   return out;
@@ -582,12 +593,12 @@ function vmPrune() {
   const add = function (reads) { if (reads) reads.forEach(function (r) { if (r.indexOf('~vm:') === 0) live.add(r); }); };
   Object.keys(CT_PIECE).forEach(function (k) { if (CT_PIECE[k]) add(CT_PIECE[k].reads); });
   add(SHELL_READS); Object.keys(POP_READS).forEach(function (k) { add(POP_READS[k]); });
-  VM_SEEN.forEach(function (_, k) { if (!live.has(k)) VM_SEEN.delete(k); });
+  VM_SEEN.forEach(function (e, k) { if (!live.has(k)) VM_SEEN.delete(k); else delete e.fresh; });
 }
 function render(keep) {
   if (!START_BOOT) return;   /* 启动途中的事件、读回来的数据先只改状态，第一屏在 boot 阶段统一画 */
   RENDER_BEFORE.forEach(function (f) { f(keep); });   /* 画之前的钩子先跑：宿主在这里开这一轮的读取集合，重算视图模型时读到的数据来源也登记得上 */
-  RENDER_CHANGED = STATE_SNAP ? stateChanged(STATE_SNAP, stateSnap()).concat(vmChanged()) : null;
+  RENDER_CHANGED = STATE_SNAP ? stateChanged(STATE_SNAP, stateSnap()).concat(vmChanged(true)) : null;
   try { if (!RENDER_CHANGED || !renderLocal(keep, RENDER_CHANGED)) renderAll(keep); } finally { RENDER_CHANGED = null; STATE_SNAP = stateSnap(); vmPrune(); }
 }
 /* 定义变了（容器树、插件片段、主题文档）：上一次画的每一块都作废，下一次全部重画 */
