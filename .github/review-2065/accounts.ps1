@@ -6,6 +6,9 @@ $phase = 'account-preflight'
 $actors = @()
 try {
   Assert-Free
+  $component=Join-Path $root 'reviewed-configure.ps1'
+  $expectedComponentHash='F276DA6FD931E30AAAAA94142AFDBD0AA534B1E5DAD6F692277DF2099EA95121'
+  if ((Get-FileHash -LiteralPath $component -Algorithm SHA256).Hash -ne $expectedComponentHash) { throw 'Configuration component is not the exact reviewed source' }
   Record-WindowsInteractionCapability
   foreach ($directory in @($croot,$root)) {
     # Only fixture staging ancestors need normal shared read/traverse access.
@@ -79,9 +82,6 @@ try {
   # The following is an explicit component fixture for the saved-owner runtime
   # branch. It does not certify initial /DesktopDataRoot admission or UAC.
   $phase='saved-owner-component-fixture'
-  $component=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'desktop\scripts\configure-desktop-instance.ps1'
-  $expectedComponentHash='F276DA6FD931E30AAAAA94142AFDBD0AA534B1E5DAD6F692277DF2099EA95121'
-  if ((Get-FileHash -LiteralPath $component -Algorithm SHA256).Hash -ne $expectedComponentHash) { throw 'Configuration component is not the exact reviewed source' }
   $componentApp=Join-Path $root 'owner-state-component'
   Set-FixtureAcl $componentApp $a.sid
   $null=Invoke-ActorCode '& $env:FIXTURE_CONFIG_SCRIPT -AppDir $env:FIXTURE_APP_DIR -DataRoot $env:FIXTURE_PRIVATE_ROOT -ExistingInstallation' 'a-saved-owner-component' @{ FIXTURE_CONFIG_SCRIPT=$component; FIXTURE_APP_DIR=$componentApp; FIXTURE_PRIVATE_ROOT=$external }

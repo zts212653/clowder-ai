@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
-import { HEAD, VERSION, REPOSITORY, validateProducer, validateLegacyAsset } from './contracts.mjs';
+import { HEAD, VERSION, REPOSITORY, validateProducer, validateLegacyAsset, verifiedConfigurationSource, CONFIGURE_SHA256 } from './contracts.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_OS, 'Windows');
@@ -18,6 +18,15 @@ const evidence = path.join(root, 'evidence');
 fs.mkdirSync(evidence);
 fs.appendFileSync(process.env.GITHUB_ENV, 'CANDIDATE_ROOT=' + root + '\n');
 fs.appendFileSync(process.env.GITHUB_ENV, 'CANDIDATE_HEAD=' + HEAD + '\n');
+if (journey === 'accounts') {
+  const raw = fs.readFileSync(new URL('../../desktop/scripts/configure-desktop-instance.ps1', import.meta.url));
+  const source = verifiedConfigurationSource(raw);
+  fs.writeFileSync(path.join(root, 'reviewed-configure.ps1'), source, { flag: 'wx' });
+  fs.writeFileSync(path.join(evidence, 'configuration-source.json'), JSON.stringify({
+    sourceHead: HEAD, normalizedSha256: CONFIGURE_SHA256,
+    checkoutSha256: createHash('sha256').update(raw).digest('hex'), normalization: 'CRLF to LF only',
+  }, null, 2));
+}
 async function gh(endpoint, destination, binary = false) {
   const args = ['api', endpoint, ...(binary ? ['-H', 'Accept: application/octet-stream'] : [])];
   const child = spawn('gh', args, { stdio: ['ignore', 'pipe', 'inherit'], shell: false });

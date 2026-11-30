@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const HEAD = '999d6b1e358c20c406b9ac458ed7fcf1bd49bb73';
@@ -48,4 +49,11 @@ export function validateMember(name, count) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.equal(process.argv[2], '--member');
   validateMember(process.argv[3], process.argv[4]);
+}
+
+export const CONFIGURE_SHA256 = 'f276da6fd931e30aaaaa94142afdbd0aa534b1e5dad6f692277df2099ea95121';
+export function verifiedConfigurationSource(bytes) {
+  const source = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'));
+  assert.equal(createHash('sha256').update(source).digest('hex'), CONFIGURE_SHA256);
+  return source;
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import fs from 'node:fs';
 import { HEAD, VERSION, validateProducer, validateLegacyAsset, validateMember } from './contracts.mjs';
 
 function fixture() {
@@ -51,4 +52,13 @@ test('single-file artifact extraction rejects traversal and additional payloads'
   for (const name of ['../x.exe', '/x.exe', 'C:\\x.exe', 'folder/x.exe'])
     assert.throws(() => validateMember(name, 1));
   assert.throws(() => validateMember('ClowderAI-Setup-' + VERSION + '.exe', 2));
+});
+
+test('the reviewed configuration component survives Windows checkout newline conversion', async () => {
+  const { verifiedConfigurationSource } = await import('./contracts.mjs');
+  const source = fs.readFileSync(new URL('../../desktop/scripts/configure-desktop-instance.ps1', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const expected = Buffer.from(source);
+  assert.deepEqual(verifiedConfigurationSource(expected), expected);
+  assert.deepEqual(verifiedConfigurationSource(Buffer.from(source.replace(/\n/g, '\r\n'))), expected);
+  assert.throws(() => verifiedConfigurationSource(Buffer.from(source.replace('ExpectedExternalOwner', 'ChangedExternalOwner'))));
 });

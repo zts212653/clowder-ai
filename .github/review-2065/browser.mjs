@@ -39,10 +39,16 @@ let sequence = 0;
 const network = [];
 const responses = [];
 const failures = [];
+const rendererErrors = [];
 const ownedRequests = new Map();
 socket.addEventListener('message', event => {
   const message = JSON.parse(event.data);
-  if (message.method === 'Network.requestWillBeSent') {
+  if (message.method === 'Runtime.exceptionThrown') {
+    rendererErrors.push({ text: message.params.exceptionDetails.text, line: message.params.exceptionDetails.lineNumber });
+  } else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
+    rendererErrors.push({ consoleError: message.params.args.filter(a => a.type === 'string')
+      .map(a => String(a.value).replace(/(?:token|secret|password|authorization|cookie)[=:].*/gi, '[redacted]')).join(' ').slice(0,1000) });
+  } else if (message.method === 'Network.requestWillBeSent') {
     const url = message.params.request.url;
     if (url.startsWith(api) || url.startsWith(web)) {
       ownedRequests.set(message.params.requestId, { method: message.params.request.method, type: message.params.type });
@@ -88,6 +94,7 @@ async function request(route, body) {
 const expectedPath = path.join(root, 'expected.json');
 let expected;
 try {
+  await call('Runtime.enable');
   await call('Network.enable');
   await call('Network.setCacheDisabled', { cacheDisabled: true });
   const document = await waitForRendererDocument({
@@ -169,7 +176,7 @@ try {
   fs.writeFileSync(path.join(evidence, label + '-visibility.json'), JSON.stringify(visibility, null, 2));
   const screenshot = await call('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(evidence, label + '.png'), Buffer.from(screenshot.data, 'base64'));
-  const clicks = visible && ['legacy', 'attached-cold', 'rollback', 'fresh-cold'].includes(label)
+  const clicks = visible && ['legacy', 'attached-cold', 'rollback', 'fresh-cold', 'old-a', 'new-a'].includes(label)
     ? await probeResourceClicks({ call, evaluate, expected, responses, evidence, label }) : [];
   fs.writeFileSync(path.join(evidence, label + '-browser.json'), JSON.stringify({
     status: visible ? 'passed' : 'failed', threadId: expected.threadId, originalMessageId: expected.messageId,
@@ -180,6 +187,6 @@ try {
   assert.ok(visible, 'Original conversation did not render');
   console.log(JSON.stringify({ label, threadId: expected.threadId, originalResources: true, originalMessageVisible: visible }));
 } finally {
-  fs.writeFileSync(path.join(evidence, label + '-network.json'), JSON.stringify({ requests: network, failures }, null, 2));
+  fs.writeFileSync(path.join(evidence, label + '-network.json'), JSON.stringify({ requests: network, failures, rendererErrors }, null, 2));
   socket.close();
 }
