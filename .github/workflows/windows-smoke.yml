@@ -245,13 +245,17 @@ jobs:
         run: |
           where.exe tar
           tar --version
+      - name: Frozen Dot archive offline installation
+        run: node --test packages/api/test/f202-dot-delivery-archive.test.js
+        env:
+          NODE_ENV: test
+          LOG_DIR: ${{ runner.temp }}/plugin-staging-logs
       - name: Real tar package authority and published Companion installation
         run: >-
           node --test
           packages/api/test/plugin-package-staging-diagnostics.test.js
           packages/api/test/plugin-external-runtime-package.test.js
           packages/api/test/plugin-official-package-installer.test.js
-          packages/api/test/f202-dot-delivery-archive.test.js
           packages/api/test/plugin-companion-registry.smoke.mjs
         env:
           NODE_ENV: test
