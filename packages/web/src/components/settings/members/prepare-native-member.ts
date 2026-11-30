@@ -60,7 +60,7 @@ export async function prepareNativeMember(
     );
     const source =
       sources.find((runtime) => runtime.acp?.command === form.acpCommand) ??
-      (form.acpCommand === 'dsh' && sources.length === 1 ? sources[0] : undefined);
+      (!form.acpAgentProvider && form.acpCommand === 'dsh' && sources.length === 1 ? sources[0] : undefined);
     if (!source) throw Error(sources.length > 1 ? 'dsh_setup_desktop_ambiguous' : 'dsh_setup_custom_startup');
     const inspection = await dshSetupRequest<DshInspection>('inspect', { runtimeId: source.id });
     const choices = inspection.providers.flatMap((provider) =>

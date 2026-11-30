@@ -109,6 +109,34 @@ it('prepares the selected independent DSH binding before the shared Desktop with
   }
 });
 
+it('resolves the dsh shorthand only for the native Desktop', async () => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const adapter = { ...runtime, id: ref, acp: { ...runtime.acp, agentProvider: ref } };
+  const respond = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((url, ...args) =>
+    url.endsWith('/agent-access/v1/detect')
+      ? Promise.resolve(Response.json({ readiness: { state: 'ready' }, candidates: [adapter, runtime] }))
+      : respond(url, ...args),
+  );
+  const form = {
+    ...initialState(),
+    clientId: 'acp' as const,
+    carrier: 'acp' as const,
+    configurationSource: 'native_tool' as const,
+    acpCommand: 'dsh',
+    acpStartupArgs: '--profile acp',
+  };
+  await expect(prepareNativeMember({ ...form, acpAgentProvider: ref })).rejects.toThrow('未找到可用的 DSH Desktop');
+  expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual(['/api/agent-access/v1/detect']);
+  await expect(prepareNativeMember(form)).resolves.toMatchObject({ acpCommand: runtime.acp.command });
+  expect(
+    vi
+      .mocked(apiFetch)
+      .mock.calls.filter(([url]) => url.endsWith('/inspect') || url.endsWith('/prepare'))
+      .map(([, init]) => JSON.parse(String(init?.body)).runtimeId),
+  ).toEqual(['dsh', 'dsh']);
+});
+
 it('does not inspect or prepare an unchanged existing binding', async () => {
   const cat = {
     id: 'old',

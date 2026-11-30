@@ -312,6 +312,7 @@ function bindMembers() {
       !!f.accountRef
     );
   }
+  const officialDshAdapter = 'plugin:official.agent-dsh/dsh';
   function selectedRuntime(form) {
     return meta.runtimes.find(function (row) {
       return (
@@ -320,8 +321,10 @@ function bindMembers() {
         (form.clientId !== 'google' || row.form.agyNativeEnabled === form.agyNativeEnabled) &&
         (form.carrier !== 'acp' ||
           (form.acpAgentProvider
-            ? row.form.acpAgentProvider === form.acpAgentProvider
-            : row.form.acpCommand === form.acpCommand &&
+            ? row.form.acpAgentProvider === form.acpAgentProvider &&
+              (form.acpAgentProvider !== officialDshAdapter || row.form.acpCommand === form.acpCommand)
+            : !row.form.acpAgentProvider &&
+              row.form.acpCommand === form.acpCommand &&
               row.form.acpStartupArgs === form.acpStartupArgs &&
               (row.form.acpTransport || 'stdio') === (form.acpTransport || 'stdio')))
       );
@@ -334,7 +337,7 @@ function bindMembers() {
       meta.dshMembers?.includes(state.id) &&
       f.clientId === 'acp' &&
       f.carrier === 'acp' &&
-      !f.acpAgentProvider &&
+      (f.acpAgentProvider || null) === (original.acpAgentProvider || null) &&
       f.acpCommand === original.acpCommand &&
       f.acpStartupArgs === original.acpStartupArgs &&
       f.acpTransport === original.acpTransport
@@ -377,12 +380,14 @@ function bindMembers() {
   function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {
     const state = id && draft();
     const saved = state && f === state.form && savedDshBinding(state);
+    if (f.acpAgentProvider === officialDshAdapter && (!runtime?.dshDesktop || !runtime.installed)) return null;
     const desktop =
       !f.accountRef &&
       f.configurationSource === 'native_tool' &&
       (runtime?.dshDesktop
         ? runtime
-        : meta.runtimes.find(
+        : !f.acpAgentProvider &&
+          meta.runtimes.find(
             (row) =>
               row.dshDesktop &&
               !row.acp?.agentProvider &&
@@ -780,7 +785,7 @@ function bindMembers() {
       accountRef: f.accountRef,
       clientName:
         isDsh && f.acpAgentProvider
-          ? runtime.label
+          ? runtime?.label || f.acpAgentProvider
           : isDsh
             ? legacyDsh
               ? 'DeepSeek Harness'

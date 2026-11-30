@@ -55,7 +55,8 @@ export function isDshMember(
   runtimes: readonly RuntimeChoice[] = [],
 ) {
   const agentProvider = cat.agentProvider !== undefined ? cat.agentProvider : cat.acp?.agentProvider;
-  if (agentProvider || cat.clientId !== 'acp' || !cat.acp || (cat.acp.transport ?? 'stdio') !== 'stdio') return false;
+  if (cat.clientId !== 'acp' || !cat.acp || (cat.acp.transport ?? 'stdio') !== 'stdio') return false;
+  if (agentProvider) return agentProvider === 'plugin:official.agent-dsh/dsh';
   const acp = cat.acp;
   if (isDshLauncher(acp.command, acp.startupArgs)) return true;
   // Both profile discovery and setup support are backend-verified, including supported --patch launches.

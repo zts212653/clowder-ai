@@ -6842,6 +6842,106 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
   }
 });
 
+it.each([
+  'native',
+  'plugin',
+  'missing plugin',
+  'plugin at another path',
+  'another plugin',
+])('keeps the saved DSH source in the member editor (%s)', async (scenario) => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
+  const args = ['--profile', 'acp'];
+  const model = JSON.stringify(['owner-provider', 'chosen-model']);
+  const native = {
+    id: 'dsh',
+    label: 'Native Desktop',
+    dshDesktop: true,
+    installed: true,
+    models: [],
+    acp: { command },
+    form: {
+      ...initialState(),
+      clientId: 'acp',
+      carrier: 'acp',
+      configurationSource: 'native_tool',
+      acpCommand: command,
+      acpStartupArgs: args.join(' '),
+      acpTransport: 'stdio',
+    },
+  };
+  const pluginCommand = scenario === 'plugin at another path' ? 'D:/Other/resources/runtime/cli/bin/dsh.cmd' : command;
+  const plugin = {
+    ...native,
+    id: ref,
+    label: 'Official Desktop adapter',
+    acp: { command: pluginCommand, agentProvider: ref },
+    form: { ...native.form, acpCommand: pluginCommand, acpAgentProvider: ref },
+  };
+  const { isDshMember } = await import('@/lib/member-model-display');
+  const binding = scenario === 'native' ? undefined : scenario === 'another plugin' ? 'plugin:other/tool' : ref;
+  const saved = {
+    clientId: 'acp' as const,
+    agentProvider: binding,
+    acp: { command, startupArgs: args, transport: 'stdio' as const },
+  };
+  const meta = {
+    ...advancedMemberMetadata(),
+    dshMembers: isDshMember(saved) ? ['codex'] : [],
+    runtimes: scenario === 'missing plugin' ? [native] : [plugin, native],
+  };
+  const catalogs: { runtimeId?: string; ref?: string }[] = [];
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        carrier: 'acp',
+        configurationSource: 'native_tool',
+        accountRef: '',
+        ...saved,
+        defaultModel: model,
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const original = port.action;
+      port.action = (name, params, element) => {
+        if (name === 'membersRead') return meta;
+        if (name === 'memberRuntimeModels') {
+          catalogs.push(JSON.parse(params.value));
+          return { status: 'configured', models: [{ value: model, label: 'Chosen model' }] };
+        }
+        return original(name, params, element);
+      };
+    },
+  );
+  try {
+    w.eval("go('member-codex')");
+    await w.__settled();
+    const unavailable = scenario === 'missing plugin' || scenario === 'plugin at another path';
+    expect(w.eval('VM.member().form.runtimeChoice')).toBe(binding ?? '');
+    if (unavailable) {
+      expect.soft(w.eval('VM.member().form.clientName')).toBe(ref);
+      expect.soft(catalogs).toEqual([]);
+    } else if (scenario === 'another plugin') {
+      expect(w.eval('VM.member().form.dsh')).toBe(false);
+      expect(catalogs.map((row) => row.ref)).toEqual([binding]);
+    } else {
+      expect(catalogs.map((row) => row.runtimeId)).toContain(binding ?? 'dsh');
+      expect(catalogs.every((row) => row.runtimeId === (binding ?? 'dsh'))).toBe(true);
+    }
+    w.eval("go('members')");
+    await w.__settled();
+    w.eval("go('member-codex')");
+    await w.__settled();
+    expect(w.eval('VM.member().form.d.model')).toBe(model);
+    expect(w.eval('VM.member().form.save.n')).toBe(0);
+  } finally {
+    dom.window.close();
+  }
+});
+
 it.each(['desktop error', 'CLI only'])('keeps DSH member setup usable with %s', async (scenario) => {
   const meta = advancedMemberMetadata();
   const cli = scenario === 'CLI only';
