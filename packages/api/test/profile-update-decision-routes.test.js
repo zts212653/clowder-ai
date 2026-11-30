@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { anchorApproval } from './approval-hub/helpers.js';
-import { testPrimerApprovalWriter } from './helpers/test-primer-approval-writer.js';
+import { testCorpusApprovalWriter, testPrimerApprovalWriter } from './helpers/test-primer-approval-writer.js';
 
 // F231 Phase C Task3: profile-update decision routes (user-auth approve/reject HTTP adapter
 // over the approveProfileUpdate service). Verifies HTTP status mapping + ownership + the
@@ -108,6 +108,7 @@ describe('profile-update decision routes (approve / reject)', () => {
       lock: new MutexMod.SessionMutex(),
       repository,
       approvePrimer: testPrimerApprovalWriter(repository),
+      approveCorpus: testCorpusApprovalWriter(repository),
       socketManager,
       clearL0Cache: (catId, userId) => clearedL0.push({ catId, userId }),
     });
