@@ -54,6 +54,12 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > 1. 分页跨批次契约：每页在**固定深度窗口**（最多 5 个底层作品页）上按 `(artifactCursor, offset)` 取卡；空批次同样推进（空页也会返回续页游标），不再用时间边界过滤后续批次（后一批次里时间更新的作品不会被丢），已交付的交付 id 随游标传递（合并卡不会在后续批次以独立卡重现）；`complete` 只在整个读取真正结束时为 true。
 > 2. 首次请求快照随会话持久化：`Thread.workTopicBindingId` 与 `workTopicId` 在首次落盘时一并写入；无票据的恢复分支按这份快照判定（同一 bindingId 即同一请求，绑定重连到新目录后仍返回原会话与冻结路径），绑定 id 不同才按解析路径比对。
 >
+>
+> **Round 6（砚砚）**：3 项 P1，已修：
+> 1. 游标有固定上界：`seen` 改为已交付交付 id 的 8 字节摘要（上限 128 条），游标恒定小于 4096；溢出时置 `overflow` 并停止单独出交付卡（宁少一张重复也不生成重复卡）。81 条交付翻到末页实测游标远低于上限。
+> 2. 无票据恢复不再撤销用户操作：会话首写持久化**不可变创建来源** `workTopicOriginId`（与可变的 `workTopicId` 分开），恢复按来源识别首次请求；若用户已移出（`workTopicId` 变化），恢复只补 `committed` 票据、不再写成员，返回原会话只读重放。
+> 3. 私有文件授权根加主题身份校验：`ensureTopicDirectory` 在真实路径规范化后要求 `canonicalTarget === <workspace>/topics/<topicId>`，`topics` 目录被符号链接重定向或 spec 被篡改都不会成为授权根（抛 `INVALID_PATH`）。
+>
 > 两项尚未关闭：真实 Host 端到端（AC-1-16）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。
@@ -96,8 +102,8 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 - [x] AC-1-12: 通用 Workspace 文件授权与树遍历只拒绝主题目录 `<workspace>/topics/wtopic_<id>/**`（共享根覆盖、回退到 monorepo 根时同样成立）；普通 `topics/*` 目录保持原有访问
 - [x] AC-1-13: 两笔基于同一原归属的转移只有一笔成功（`transfer_stale`）；旧主题快照保存不会回滚 `membershipVersion`
 - [x] AC-1-14: 成员写入与票据 `committed` 标记同一次提交；`committed` 单调不可回退、迟到请求跳过成员写入；首次请求的绑定 id 与冻结路径随会话持久化，重放/恢复都按该快照比对（同一 bindingId 重连后仍重放冻结路径）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404
-- [x] AC-1-15: 主题作品分页先按 `contentRef` 合并两轨再分页；游标携带底层作品页游标 + 窗口内偏移 + 已交付交付 id，空批次可穿过、后批次的更晚/更早作品都不丢、合并卡不重现，`pageTotal` 为当页卡片数
-- [ ] AC-1-16: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
+- [x] AC-1-15: 主题作品分页先按 `contentRef` 合并两轨再分页；游标携带底层作品页游标 + 窗口内偏移 + 已交付交付摘要（固定上界，游标恒 < 4096），空批次可穿过、跨批次作品不丢、合并卡不重现，`pageTotal` 为当页卡片数
+- [x] AC-1-16: 无票据恢复保留用户的移出决定（不可变 `workTopicOriginId` 识别首次请求，移出后只补票据不写成员）\n- [x] AC-1-17: 主题私有目录的规范化目标必须等于 `<workspace>/topics/<topicId>`，符号链接重定向/spec 篡改不会成为授权根\n- [ ] AC-1-18: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
 
 ### Phase 2（默认界面与 PDL）
 - [ ] AC-2-1: 无 DSH 时建题、绑目录、开会话、存作品、续接历史全流程可用
