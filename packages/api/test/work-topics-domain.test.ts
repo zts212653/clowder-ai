@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import type { GlobalArtifactDTO, WorkTopicDelivery } from '@cat-cafe/shared';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { MemoryWorkTopicStore } from '../src/domains/work-topics/store/MemoryWorkTopicStore.js';
 import {
@@ -15,11 +16,41 @@ import { createTopicThread, planThreadCreation } from '../src/domains/work-topic
 import {
   computeWorkTopicWorksScope,
   mergeWorkTopicWorks,
-  projectWorkTopicWorksPage,
+  type WorkTopicWorkCard,
+  workTopicCardKey,
 } from '../src/domains/work-topics/work-topic-works.js';
-import { readWorkTopicRecentWorks } from '../src/domains/work-topics/work-topic-works-read.js';
+import { readWorkTopicRecentWorks, readWorkTopicWorksPage } from '../src/domains/work-topics/work-topic-works-read.js';
 
 const WORKSPACE = { ok: true as const };
+
+function makeArtifact(contentRef: string, createdAt: number): GlobalArtifactDTO {
+  return {
+    type: 'file',
+    name: `${contentRef}.txt`,
+    catId: 'cat',
+    createdAt,
+    sourceMessageId: null,
+    threadId: `thread_${contentRef}`,
+    threadTitle: 't',
+    work: { contentRef, ownerRevision: 1, currentOwnerRevision: 1 },
+  };
+}
+
+function makeDelivery(input: { topicId: string; contentRef?: string; createdAt: number }): WorkTopicDelivery {
+  return {
+    deliveryId: `wtdel_${input.contentRef ?? 'solo'}_${input.createdAt}`,
+    topicId: input.topicId,
+    ownerUserId: 'user-a',
+    savedBy: { kind: 'human', actorId: 'user-a' },
+    target: { kind: 'topic-file', relativePath: 'files/a.txt', sha256: 'a'.repeat(64), size: 1 },
+    title: 'a.txt',
+    mime: 'text/plain',
+    createdAt: input.createdAt,
+    ...(input.contentRef ? { sourceWorkContentRef: input.contentRef } : {}),
+  };
+}
+
+const cardIdentity = (card: WorkTopicWorkCard): string => workTopicCardKey(card);
 
 function makeStore(threadStore: ThreadStore) {
   // Production parity: the store owns the reverse projection (single-threaded in
@@ -391,6 +422,23 @@ describe('work topic domain', () => {
       ),
     );
     store.putThreadCreateTicket = originalPut;
+    // Rebinding before the retry must not silently adopt the new directory.
+    const other = join(workspace, 'repo-other');
+    await mkdir(other, { recursive: true });
+    const otherBinding = await service.bindDirectory('user-a', topic.id, { path: other, label: 'other' });
+    await assert.rejects(
+      () =>
+        createTopicThread(
+          {
+            userId: 'user-a',
+            workTopicId: topic.id,
+            directoryBindingId: otherBinding.binding.bindingId,
+            idempotencyKey,
+          },
+          { service, store, threadStore },
+        ),
+      (error: unknown) => (error as { code?: string }).code === 'IDEMPOTENCY_CONFLICT',
+    );
     await service.unbindDirectory('user-a', topic.id, binding.binding.bindingId);
 
     // The original binding is gone; resolving directories again would 404. The
@@ -576,43 +624,99 @@ describe('work topic domain', () => {
     assert.equal(unknown?.currentThreadWorkingDirectory, null);
   });
 
-  it('emits deliveries on the first page only with a page-local total', () => {
-    const artifact = {
-      type: 'file',
-      catId: 'cat',
-      createdAt: 10,
-      threadId: 'thread_1',
-      name: 'a.txt',
-    } as unknown as Parameters<typeof mergeWorkTopicWorks>[0][number];
-    const delivery = {
-      deliveryId: 'wtdel_page',
-      topicId: 'wtopic_page',
-      ownerUserId: 'user-a',
-      savedBy: { kind: 'human' as const, actorId: 'user-a' },
-      target: { kind: 'topic-file' as const, relativePath: 'files/report.html', sha256: 'b'.repeat(64), size: 2 },
-      title: 'report.html',
-      mime: 'text/html',
-      createdAt: 20,
-    };
+  it('merges a delivery with its source work BEFORE paging so no card repeats across pages', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const artifacts = Array.from({ length: 25 }, (_, index) => makeArtifact(`work-${index}`, 1_000 + index));
+    // The delivery names the OLDEST work, which is only reachable on page 2.
+    await store.claimDelivery(makeDelivery({ topicId: topic.id, contentRef: 'work-0', createdAt: 1_000 }));
+    const readRecent = async () => ({
+      artifacts,
+      total: artifacts.length,
+      complete: true,
+      workLineage: 'resolved' as const,
+    });
 
-    const first = projectWorkTopicWorksPage({ artifacts: [artifact], deliveries: [delivery], includeDeliveries: true });
-    assert.equal(first.pageTotal, first.cards.length);
-    assert.equal(first.deliveries.length, 1);
+    const first = await readWorkTopicWorksPage({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      pageSize: 20,
+      workTopicService: service,
+      workTopicStore: store,
+      readRecent,
+    });
+    assert.equal(first.pageTotal, 20);
+    assert.equal(first.cards.length, 20);
     assert.equal(
       first.cards.some((card) => card.kind === 'topic-delivery' || card.kind === 'merged'),
-      true,
+      false,
     );
 
-    const second = projectWorkTopicWorksPage({
-      artifacts: [artifact],
-      deliveries: [delivery],
-      includeDeliveries: false,
+    const second = await readWorkTopicWorksPage({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      pageSize: 20,
+      ...(first.next ? { after: first.next } : {}),
+      workTopicService: service,
+      workTopicStore: store,
+      readRecent,
     });
-    assert.deepEqual(second.deliveries, []);
-    assert.equal(second.pageTotal, 1);
-    assert.equal(
-      second.cards.every((card) => card.kind === 'thread-work'),
-      true,
+    const merged = second.cards.find((card) => card.kind === 'merged');
+    assert.ok(merged);
+    // 25 works + 1 delivery naming one of them = 25 cards, not 26.
+    assert.equal(first.cards.length + second.cards.length, 25);
+    assert.equal(new Set([...first.cards, ...second.cards].map(cardIdentity)).size, 25);
+  });
+
+  it('refuses a replay whose requested binding now resolves to another directory', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const first = join(workspace, 'repo-a');
+    const second = join(workspace, 'repo-b');
+    await mkdir(first, { recursive: true });
+    await mkdir(second, { recursive: true });
+    const bindingA = await service.bindDirectory('user-a', topic.id, { path: first, label: 'a' });
+    const bindingB = await service.bindDirectory('user-a', topic.id, { path: second, label: 'b' });
+    const idempotencyKey = '0d4f1a2b-3c5e-4f60-9a7b-1c2d3e4f5a88';
+
+    const created = await createTopicThread(
+      {
+        userId: 'user-a',
+        workTopicId: topic.id,
+        directoryBindingId: bindingA.binding.bindingId,
+        idempotencyKey,
+      },
+      { service, store, threadStore },
     );
+    assert.equal(created.kind, 'created');
+
+    await assert.rejects(
+      () =>
+        createTopicThread(
+          {
+            userId: 'user-a',
+            workTopicId: topic.id,
+            directoryBindingId: bindingB.binding.bindingId,
+            idempotencyKey,
+          },
+          { service, store, threadStore },
+        ),
+      (error: unknown) => (error as { code?: string }).code === 'IDEMPOTENCY_CONFLICT',
+    );
+
+    // The original binding still resolves to the frozen directory: replay is allowed.
+    const replay = await createTopicThread(
+      {
+        userId: 'user-a',
+        workTopicId: topic.id,
+        directoryBindingId: bindingA.binding.bindingId,
+        idempotencyKey,
+      },
+      { service, store, threadStore },
+    );
+    assert.equal(replay.kind, 'replayed');
+    if (created.kind !== 'created' || replay.kind !== 'replayed') return;
+    assert.equal(replay.thread.id, created.thread.id);
   });
 });

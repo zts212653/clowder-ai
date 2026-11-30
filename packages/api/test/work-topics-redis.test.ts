@@ -150,4 +150,39 @@ describe('RedisWorkTopicStore atomic writes', () => {
     assert.equal((await store.listDeliveries(topicId)).length, 1);
     assert.equal((await store.getDeliveryByIdempotencyKey(topicId, 'retry-key'))?.deliveryId, delivery.deliveryId);
   });
+
+  it('commits the creation ticket inside the same atomic membership change', async () => {
+    const { store, at, userId, topicId, threadId, seedTopic, seedThread } = makeStore();
+    await seedTopic();
+    await seedThread();
+    const ticket = {
+      threadId,
+      workTopicId: topicId,
+      requestedBindingId: null,
+      resolvedProjectPath: '/repo/a',
+      state: 'committed' as const,
+    };
+    const changed = await store.mutateMember({
+      userId,
+      topicId,
+      threadId,
+      at,
+      mode: 'add',
+      commitTicket: { userId, idempotencyKey: 'atomic-key', ticket },
+    });
+    assert.equal(changed.ok, true);
+    assert.equal((await store.getThreadCreateTicket(userId, 'atomic-key'))?.state, 'committed');
+
+    // A failed change must not leave a committed ticket behind.
+    const missing = await store.mutateMember({
+      userId,
+      topicId,
+      threadId: `thread_${randomUUID()}`,
+      at: at + 1,
+      mode: 'add',
+      commitTicket: { userId, idempotencyKey: 'failed-key', ticket },
+    });
+    assert.equal(missing.ok, false);
+    assert.equal(await store.getThreadCreateTicket(userId, 'failed-key'), null);
+  });
 });

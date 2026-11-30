@@ -24,6 +24,9 @@ describe('work topic private path guard', () => {
     root = await mkdtemp(join(tmpdir(), 'wt-private-'));
     await mkdir(join(root, 'topics', 'wtopic_a'), { recursive: true });
     await writeFile(join(root, 'topics', 'wtopic_a', 'note.txt'), 'secret');
+    // A pre-existing ordinary directory under 	opics/ keeps normal workspace access.
+    await mkdir(join(root, 'topics', 'legacy-project'), { recursive: true });
+    await writeFile(join(root, 'topics', 'legacy-project', 'readme.txt'), 'legacy');
     await mkdir(join(root, 'ordinary'), { recursive: true });
     await writeFile(join(root, 'ordinary', 'ok.txt'), 'ok');
   });
@@ -42,6 +45,9 @@ describe('work topic private path guard', () => {
       );
       const ordinary = await resolveWorkspaceFilesystemPath(root, 'ordinary/ok.txt');
       assert.ok(ordinary.endsWith('ok.txt'));
+      const legacy = await resolveWorkspaceFilesystemPath(root, 'topics/legacy-project/readme.txt');
+      assert.ok(legacy.endsWith('readme.txt'));
+      assert.equal(await isTopicPrivatePath(join(root, 'topics', 'legacy-project', 'readme.txt')), false);
 
       const topicOwned = await resolveTopicPrivateFilesystemPath(join(root, 'topics', 'wtopic_a'), 'note.txt');
       assert.ok(topicOwned.endsWith('note.txt'));
@@ -87,9 +93,14 @@ describe('work topic private path guard', () => {
     try {
       const tree = await buildTree(root, root, 0, 3);
       const names = tree.map((node) => node.name);
-      assert.equal(names.includes('topics'), false);
       assert.equal(names.includes('visible.txt'), true);
       assert.equal(names.includes('ordinary'), true);
+      // 	opics/ itself is ordinary; only real topic directories are hidden.
+      const topics = tree.find((node) => node.name === 'topics');
+      assert.ok(topics);
+      const children = (topics?.children ?? []).map((node) => node.name);
+      assert.equal(children.includes('wtopic_a'), false);
+      assert.equal(children.includes('legacy-project'), true);
     } finally {
       if (previous === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
       else process.env.CAT_CAFE_WORKSPACE_ROOT = previous;
