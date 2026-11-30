@@ -13,7 +13,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { detectAvailableClients } from '../domains/cats/services/first-run-quest/client-detection.js';
-import type { FirstRunQuestStateV1, IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
+import type { createFirstRunQuestSessions } from '../domains/cats/services/first-run-quest/quest-sessions.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan } from '../utils/cli-spawn-win.js';
@@ -22,7 +22,7 @@ import { resolveUserId } from '../utils/request-identity.js';
 const IS_WINDOWS = process.platform === 'win32';
 
 interface FirstRunQuestRoutesOptions {
-  threadStore: IThreadStore;
+  questSessions: ReturnType<typeof createFirstRunQuestSessions>;
 }
 
 const createQuestSchema = z.object({
@@ -318,7 +318,7 @@ function spawnProbe(
 /* ── Route definitions ────────────────────────────────────────────────── */
 
 export const firstRunQuestRoutes: FastifyPluginAsync<FirstRunQuestRoutesOptions> = async (app, opts) => {
-  const { threadStore } = opts;
+  const { questSessions } = opts;
 
   /** Detect installed CLI clients on this machine. */
   app.get('/api/first-run/available-clients', async (request, reply) => {
@@ -338,20 +338,7 @@ export const firstRunQuestRoutes: FastifyPluginAsync<FirstRunQuestRoutesOptions>
       reply.status(401);
       return { error: 'Identity required' };
     }
-    const threads = await threadStore.list(userId);
-    const questThread = threads
-      .filter((t) => t.firstRunQuestState)
-      .sort((a, b) => (b.firstRunQuestState?.startedAt ?? 0) - (a.firstRunQuestState?.startedAt ?? 0))
-      .at(0);
-    if (!questThread) {
-      return { quest: null };
-    }
-    return {
-      quest: {
-        threadId: questThread.id,
-        state: questThread.firstRunQuestState,
-      },
-    };
+    return { quest: await questSessions.findLatest(userId) };
   });
 
   /** Create a new quest thread. */
@@ -367,22 +354,7 @@ export const firstRunQuestRoutes: FastifyPluginAsync<FirstRunQuestRoutesOptions>
       return { error: 'Invalid request body', details: parsed.error.issues };
     }
 
-    const thread = await threadStore.create(userId, '新手教程');
-    const initialState: FirstRunQuestStateV1 = {
-      v: 1,
-      phase: 'quest-2-cat-intro',
-      startedAt: Date.now(),
-      firstCatId: parsed.data.firstCatId,
-      firstCatName: parsed.data.firstCatName,
-    };
-    await threadStore.updateFirstRunQuestState(thread.id, initialState);
-
-    return {
-      quest: {
-        threadId: thread.id,
-        state: initialState,
-      },
-    };
+    return { quest: await questSessions.create(userId, parsed.data) };
   });
 
   /**

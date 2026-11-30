@@ -208,6 +208,7 @@ import {
 import { clearL0Cache, clearL0CacheOwner, warmL0Cache } from './domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
 import { createPostCompactContextProjector } from './domains/cats/services/agents/routing/post-compact-context-projector.js';
+import { createFirstRunQuestSessions } from './domains/cats/services/first-run-quest/quest-sessions.js';
 import { FreshnessAttentionEventLog } from './domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import { FreshnessInvocationStateStore } from './domains/cats/services/freshness/FreshnessInvocationStateStore.js';
 import { FreshnessOutputCommitCoordinator } from './domains/cats/services/freshness/glass-box/FreshnessOutputCommitCoordinator.js';
@@ -4692,7 +4693,7 @@ async function initializeApi(
   await app.register(leaderboardRoutes, { messageStore, gameStore, achievementStore });
   await app.register(leaderboardEventsRoutes, { gameStore, achievementStore });
   await app.register(bootcampRoutes, { threadStore });
-  await app.register(firstRunQuestRoutes, { threadStore });
+  await app.register(firstRunQuestRoutes, { questSessions: createFirstRunQuestSessions(threadStore) });
 
   // F229: Concierge routes — reuse the shared conciergeConfigStoreShared created before AgentRouter.
   // Shared service lets threadsRoutes resolve the owner's canonical concierge carrier.

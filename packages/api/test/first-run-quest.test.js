@@ -14,6 +14,8 @@ import { beforeEach, describe, test } from 'node:test';
 import Fastify from 'fastify';
 import './helpers/setup-cat-registry.js';
 
+const { createFirstRunQuestSessions } = await import('../dist/domains/cats/services/first-run-quest/quest-sessions.js');
+
 const AUTH_HEADERS = { 'x-cat-cafe-user': 'test-user' };
 
 describe('First-Run Quest Routes', () => {
@@ -35,7 +37,7 @@ describe('First-Run Quest Routes', () => {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
 
     const app = Fastify();
-    await app.register(firstRunQuestRoutes, { threadStore });
+    await app.register(firstRunQuestRoutes, { questSessions: createFirstRunQuestSessions(threadStore) });
     await app.register(callbacksRoutes, {
       registry,
       messageStore: new MessageStore(),
@@ -193,6 +195,37 @@ describe('First-Run Quest Routes', () => {
     const body = JSON.parse(res.body);
     assert.ok(body.quest);
     assert.equal(body.quest.state.firstCatId, 'opus');
+  });
+
+  test('GET /api/first-run/quest resumes the newest persisted quest for the current user', async (t) => {
+    const newer = await threadStore.create('test-user', 'Newer quest');
+    const older = await threadStore.create('test-user', 'Older quest');
+    const anotherUser = await threadStore.create('another-user', 'Another user’s quest');
+    const completed = {
+      v: 1,
+      startedAt: 20,
+      phase: 'quest-9-completion',
+      completedAt: 25,
+      firstCatId: 'opus',
+      selectedTaskId: 'demo-task',
+    };
+    await threadStore.updateFirstRunQuestState(newer.id, completed);
+    await threadStore.updateFirstRunQuestState(older.id, { v: 1, phase: 'quest-2-cat-intro', startedAt: 10 });
+    await threadStore.updateFirstRunQuestState(anotherUser.id, { v: 1, phase: 'quest-2-cat-intro', startedAt: 30 });
+    await threadStore.create('test-user', 'Ordinary thread');
+
+    const app = await createApp();
+    t.after(() => app.close());
+    const response = await app.inject({ url: '/api/first-run/quest', headers: AUTH_HEADERS });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { quest: { threadId: newer.id, state: completed } });
+
+    const stranger = await app.inject({
+      url: '/api/first-run/quest',
+      headers: { 'x-cat-cafe-user': 'no-quest-user' },
+    });
+    assert.equal(stranger.statusCode, 200);
+    assert.deepEqual(stranger.json(), { quest: null });
   });
 
   test('POST /api/callbacks/update-quest-state returns 401 without callback auth', async () => {
@@ -375,7 +408,7 @@ describe('POST /api/first-run/connectivity-test', () => {
     const { accountsRoutes } = await import('../dist/routes/accounts.js');
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
     const app = Fastify();
-    await app.register(firstRunQuestRoutes, { threadStore: new ThreadStore() });
+    await app.register(firstRunQuestRoutes, { questSessions: createFirstRunQuestSessions(new ThreadStore()) });
     await app.register(accountsRoutes);
     return app;
   }
