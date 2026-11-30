@@ -372,10 +372,19 @@ export class WorkTopicService {
       if (result.reason === 'thread_missing') {
         throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.THREAD_NOT_FOUND, 'Conversation not found', { threadId });
       }
+      if (result.reason === 'transfer_stale') {
+        // The conversation moved between the read and the write (or a parallel
+        // transfer won): fail closed instead of creating a second ownership.
+        throw new WorkTopicError(
+          WORK_TOPIC_ERROR_CODES.THREAD_ALREADY_IN_TOPIC,
+          'Conversation is no longer in the expected work topic',
+          { threadId, topicId, currentTopicId: result.currentTopicId ?? null },
+        );
+      }
       throw new WorkTopicError(
         WORK_TOPIC_ERROR_CODES.THREAD_ALREADY_IN_TOPIC,
         'Conversation belongs to another work topic',
-        { threadId, topicId },
+        { threadId, topicId, currentTopicId: result.currentTopicId ?? null },
       );
     }
     if (this.store.ownsThreadProjection) return;
@@ -392,23 +401,34 @@ export class WorkTopicService {
     return ensured;
   }
 
-  /** Read-only snapshot; `null` means "inject nothing" (ungrouped/archived/foreign). */
+  /**
+   * Read-only snapshot; `null` means "inject nothing" (ungrouped/archived/foreign).
+   *
+   * `options.frozenWorkingDirectory` is the value the provider launch actually
+   * froze. When the caller supplies it (even `null`) this method never re-derives
+   * a cwd, so the prompt cannot disagree with the process it describes.
+   */
   async buildAgentContext(
     userId: string,
     thread: Pick<
       Thread,
       'id' | 'workTopicId' | 'createdBy' | 'projectPath' | 'systemKind' | 'deletedAt' | 'bootcampState'
     >,
+    options?: { readonly frozenWorkingDirectory?: string | null },
   ): Promise<WorkTopicAgentContext | null> {
     const topicId = thread.workTopicId;
     if (!topicId || thread.createdBy !== userId) return null;
     const topic = await this.store.getTopic(topicId);
     if (!topic || topic.ownerUserId !== userId || topic.status !== 'active') return null;
     const bindings = await this.store.listDirectories(topic.id);
+    const currentThreadWorkingDirectory =
+      options && 'frozenWorkingDirectory' in options
+        ? (options.frozenWorkingDirectory ?? null)
+        : await resolveContextWorkingDirectory(userId, thread);
     return buildAgentContextSnapshot({
       topic,
       bindings,
-      currentThreadWorkingDirectory: await resolveContextWorkingDirectory(userId, thread),
+      currentThreadWorkingDirectory,
     });
   }
 }

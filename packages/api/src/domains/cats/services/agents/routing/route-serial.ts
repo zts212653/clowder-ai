@@ -239,6 +239,7 @@ import {
   createRoutingMessageTransform,
   detectContextDegradation,
   explicitPromptForIncrementalContext,
+  freezeTopicContextWorkspace,
   getService,
   getThreadBootcampMemberCount,
   hydrateVisibleA2ATriggerPromptMessage,
@@ -1206,8 +1207,13 @@ export async function* routeSerial(
       let workTopicContext: import('@cat-cafe/shared').WorkTopicAgentContext | undefined;
       if (deps.invocationDeps.workTopicService && routeThread?.workTopicId) {
         try {
+          // Same freeze the provider launch uses, so the injected cwd is the value
+          // the process will actually run in (never an independent re-derivation).
+          const frozenWorkingDirectory = await freezeTopicContextWorkspace(deps, threadId, userId, catId as string);
           workTopicContext =
-            (await deps.invocationDeps.workTopicService.buildAgentContext(userId, routeThread)) ?? undefined;
+            (await deps.invocationDeps.workTopicService.buildAgentContext(userId, routeThread, {
+              frozenWorkingDirectory,
+            })) ?? undefined;
         } catch {
           /* fail-open: an unavailable topic record does not block this turn */
         }

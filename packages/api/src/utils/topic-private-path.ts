@@ -1,20 +1,29 @@
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { findMonorepoRoot } from './monorepo-root.js';
 
 /**
  * Work-topic private directory guard.
  *
- * `<CAT_CAFE_WORKSPACE_ROOT>/topics/<topicId>/` is topic-private: it is reachable
+ * `<effective workspace root>/topics/<topicId>/` is topic-private: it is reachable
  * only through the owner-scoped topic file API. The generic F063 workspace file
  * authorization is instance-wide (a shared root such as the workspace root may
  * cover this subtree), so it must explicitly refuse the topic subtree instead of
  * relying on the topic API being the only caller.
+ *
+ * One normalized root rule is shared by creation, browsing and authorization.
+ * When `CAT_CAFE_WORKSPACE_ROOT` is unset the effective root is the same monorepo
+ * root that `resolveDefaultThreadWorkspace()` falls back to, so the topic service
+ * can never create a directory the guard does not protect.
  */
 
+export function effectiveWorkspaceRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.CAT_CAFE_WORKSPACE_ROOT?.trim();
+  return resolve(configured || findMonorepoRoot(process.cwd()));
+}
+
 export function resolveTopicPrivateRoots(env: NodeJS.ProcessEnv = process.env): string[] {
-  const workspace = env.CAT_CAFE_WORKSPACE_ROOT?.trim();
-  if (!workspace) return [];
-  return [resolve(workspace, 'topics')];
+  return [join(effectiveWorkspaceRoot(env), 'topics')];
 }
 
 function comparable(value: string): string {
@@ -53,7 +62,7 @@ interface TopicPrivateRoots {
 let cachedRoots: TopicPrivateRoots | null = null;
 
 async function topicPrivateRoots(env: NodeJS.ProcessEnv): Promise<TopicPrivateRoots> {
-  const key = env.CAT_CAFE_WORKSPACE_ROOT?.trim() ?? '';
+  const key = effectiveWorkspaceRoot(env);
   if (cachedRoots?.key === key) return cachedRoots;
   const lexical = resolveTopicPrivateRoots(env);
   const canonical = await Promise.all(lexical.map((root) => canonicalizeExistingPrefix(root)));
@@ -88,11 +97,7 @@ export async function isTopicPrivatePath(candidate: string, env: NodeJS.ProcessE
  * existing ancestor must still canonicalize inside the workspace root, so a
  * symlinked `topics` directory cannot redirect creation outside the workspace.
  */
-export async function assertTopicDirectoryTarget(
-  target: string,
-  workspaceRoot: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<void> {
+export async function assertTopicDirectoryTarget(target: string, workspaceRoot: string): Promise<void> {
   const topicsRoot = resolve(workspaceRoot, 'topics');
   if (!isWithinPath(topicsRoot, target) || comparable(topicsRoot) === comparable(target)) {
     throw Object.assign(new Error('Topic directory must be a child of the topics root'), {
@@ -106,10 +111,7 @@ export async function assertTopicDirectoryTarget(
       code: 'TOPIC_DIR_UNSAFE',
     });
   }
-  const roots = resolveTopicPrivateRoots(env);
-  if (roots.length > 0 && !isWithinPath(topicsRoot, target)) {
-    throw Object.assign(new Error('Topic directory is outside the configured topics root'), {
-      code: 'TOPIC_DIR_UNSAFE',
-    });
-  }
+  // The caller's workspace root is the authoritative creation boundary; the
+  // effective-root rule above keeps that root identical to the one the generic
+  // authorization guard protects.
 }

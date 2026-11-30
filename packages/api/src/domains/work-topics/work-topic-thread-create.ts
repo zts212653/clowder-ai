@@ -1,5 +1,6 @@
 import type { WorkTopic, WorkTopicDirectoryBinding } from '@cat-cafe/shared';
 import { WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
+import { ownedThreadFromSeed } from '../cats/services/stores/ports/OwnedThreadSeed.js';
 import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
 import type { IWorkTopicStore, WorkTopicThreadCreateTicket } from './store/WorkTopicStore.js';
 import { checkStartThread, resolveBindingEffectivePath, type StartThreadCheck } from './work-topic-directory-probe.js';
@@ -21,12 +22,21 @@ export interface TopicThreadCreationPlan {
   readonly bindingId: string | null;
   /** Present when an earlier identical request already created the thread. */
   readonly replay: WorkTopicThreadCreateTicket | null;
+  /**
+   * Set when the deterministic owned thread already exists for this key and was
+   * created by this topic, but its ticket is missing (a first attempt failed
+   * between thread creation and ticket persistence). Recovering from the thread
+   * itself keeps a later directory change from turning the retry into a 404.
+   */
+  readonly recoveredThreadId?: string;
 }
 
 export interface TopicThreadCreationDeps {
   readonly service: WorkTopicService;
   readonly store: IWorkTopicStore;
   readonly checkStart?: (path: string) => Promise<StartThreadCheck>;
+  /** Needed to recover a partial commit from the deterministic owned thread id. */
+  readonly threadStore?: IThreadStore;
 }
 
 function unavailable(reason: string, path: string): WorkTopicError {
@@ -122,6 +132,26 @@ export async function planThreadCreation(
   if (input.idempotencyKey) {
     const ticket = await deps.store.getThreadCreateTicket(input.userId, input.idempotencyKey);
     if (ticket) return replayFromTicket(topic, input, ticket);
+
+    // No ticket: the first attempt may have died after creating the conversation.
+    // The deterministic owned-thread id is durable evidence, so recover without
+    // resolving directories again (the original binding may be gone by now).
+    const ownedId = ownedThreadFromSeed({
+      userId: input.userId,
+      idempotencyKey: input.idempotencyKey,
+      title: null,
+      participants: [],
+    }).id;
+    const owned = deps.threadStore ? await deps.threadStore.get(ownedId) : null;
+    if (owned && !owned.deletedAt && owned.workTopicId === topic.id) {
+      return {
+        topic,
+        projectPath: owned.projectPath,
+        bindingId: input.directoryBindingId ?? null,
+        replay: null,
+        recoveredThreadId: owned.id,
+      };
+    }
   }
 
   const resolved = await resolveProjectPath(topic, input, deps, checkStart);
@@ -194,17 +224,28 @@ async function admitTopicThread(
   }
 }
 
+/** Persist the ticket; `state` decides whether a later replay may repair or is read-only. */
+async function writeTicket(
+  deps: TopicThreadCreateDeps,
+  userId: string,
+  idempotencyKey: string,
+  ticket: WorkTopicThreadCreateTicket,
+): Promise<void> {
+  await deps.store.putThreadCreateTicket(userId, idempotencyKey, ticket);
+}
+
 /**
  * Create (or replay) the conversation for a topic-thread request.
  *
- * Commit order is chosen for recoverability: create the conversation, persist the
- * idempotency ticket, then move membership. A crash or failure at any point leaves
- * enough durable evidence for the same key to finish the job instead of losing the
- * original directory decision:
+ * The ticket persists the original request AND its completion state:
  *
- * - ticket exists  -> replay the original thread and re-ensure membership;
- * - ticket missing but the thread was created by this same topic -> adopt the
- *   thread's frozen path (the first attempt's decision), then backfill the ticket.
+ * - `pending`  -> the first attempt stopped before membership committed; a retry
+ *                 repairs membership and marks the ticket committed.
+ * - `committed`-> replay is READ-ONLY. A later user action (moving the
+ *                 conversation out of the topic, renaming, ...) is never undone.
+ * - missing but the deterministic owned thread exists for this topic -> recover
+ *                 from the thread, backfill a committed ticket, and never 404 just
+ *                 because the original directory binding was removed meanwhile.
  *
  * An idempotency key that points at a different topic, or at a thread that was not
  * created for this topic, is still a conflict.
@@ -214,18 +255,8 @@ export async function createTopicThread(
   deps: TopicThreadCreateDeps,
 ): Promise<TopicThreadCreateOutcome> {
   const plan = await planThreadCreation(input, deps);
-  if (plan.replay) {
-    const existing = await deps.threadStore.get(plan.replay.threadId);
-    if (!existing) return { kind: 'replay_unavailable' };
-    // A previous attempt may have died before membership landed; add is idempotent.
-    await deps.service.registerThreadMembership({
-      userId: input.userId,
-      topicId: plan.topic.id,
-      threadId: existing.id,
-      joinedAt: Date.now(),
-    });
-    return { kind: 'replayed', thread: existing };
-  }
+  const replayed = (await replayTicket(input, deps, plan)) ?? (await recoverOwnedThread(input, deps, plan));
+  if (replayed) return replayed;
 
   const admitted = await admitTopicThread(input, deps, plan);
   if ('replayUnavailable' in admitted) return { kind: 'replay_unavailable' };
@@ -233,8 +264,7 @@ export async function createTopicThread(
 
   let resolvedProjectPath = plan.projectPath;
   let bindingId = plan.bindingId;
-  const adopted = thread.projectPath !== plan.projectPath;
-  if (adopted) {
+  if (thread.projectPath !== plan.projectPath) {
     // Only a thread this topic created for the same idempotency key may be adopted.
     if (!input.idempotencyKey || thread.workTopicId !== plan.topic.id) {
       return {
@@ -248,19 +278,70 @@ export async function createTopicThread(
     bindingId = input.directoryBindingId ?? null;
   }
 
-  if (input.idempotencyKey) {
-    await deps.store.putThreadCreateTicket(input.userId, input.idempotencyKey, {
-      threadId: thread.id,
-      workTopicId: plan.topic.id,
-      requestedBindingId: bindingId,
-      resolvedProjectPath,
-    });
-  }
+  const ticket: WorkTopicThreadCreateTicket = {
+    threadId: thread.id,
+    workTopicId: plan.topic.id,
+    requestedBindingId: bindingId,
+    resolvedProjectPath,
+    state: 'pending',
+    requestedTitle: input.title ?? null,
+  };
+  if (input.idempotencyKey) await writeTicket(deps, input.userId, input.idempotencyKey, ticket);
   await deps.service.registerThreadMembership({
     userId: input.userId,
     topicId: plan.topic.id,
     threadId: thread.id,
     joinedAt: Date.now(),
   });
+  if (input.idempotencyKey)
+    await writeTicket(deps, input.userId, input.idempotencyKey, { ...ticket, state: 'committed' });
   return { kind: 'created', thread };
+}
+
+/** Replay an existing ticket: pending repairs membership, committed is read-only. */
+async function replayTicket(
+  input: TopicThreadCreateInput,
+  deps: TopicThreadCreateDeps,
+  plan: TopicThreadCreationPlan,
+): Promise<TopicThreadCreateOutcome | null> {
+  if (!plan.replay) return null;
+  const existing = await deps.threadStore.get(plan.replay.threadId);
+  if (!existing) return { kind: 'replay_unavailable' };
+  if (plan.replay.state !== 'pending') return { kind: 'replayed', thread: existing };
+  await deps.service.registerThreadMembership({
+    userId: input.userId,
+    topicId: plan.topic.id,
+    threadId: existing.id,
+    joinedAt: Date.now(),
+  });
+  await writeTicket(deps, input.userId, input.idempotencyKey ?? '', { ...plan.replay, state: 'committed' });
+  return { kind: 'replayed', thread: existing };
+}
+
+/** Finish a first attempt that died before its ticket was persisted. */
+async function recoverOwnedThread(
+  input: TopicThreadCreateInput,
+  deps: TopicThreadCreateDeps,
+  plan: TopicThreadCreationPlan,
+): Promise<TopicThreadCreateOutcome | null> {
+  if (!plan.recoveredThreadId) return null;
+  const existing = await deps.threadStore.get(plan.recoveredThreadId);
+  if (!existing) return { kind: 'replay_unavailable' };
+  await deps.service.registerThreadMembership({
+    userId: input.userId,
+    topicId: plan.topic.id,
+    threadId: existing.id,
+    joinedAt: Date.now(),
+  });
+  if (input.idempotencyKey) {
+    await writeTicket(deps, input.userId, input.idempotencyKey, {
+      threadId: existing.id,
+      workTopicId: plan.topic.id,
+      requestedBindingId: plan.bindingId,
+      resolvedProjectPath: existing.projectPath,
+      state: 'committed',
+      requestedTitle: input.title ?? null,
+    });
+  }
+  return { kind: 'replayed', thread: existing };
 }

@@ -7,13 +7,27 @@ export interface WorkTopicThreadCreateTicket {
   /** Explicitly requested binding; `null` means "resolved from topic defaults". */
   readonly requestedBindingId: string | null;
   readonly resolvedProjectPath: string;
+  /**
+   * `pending` until membership+projection committed. A committed ticket replays
+   * read-only so a later user action (e.g. moving the conversation out) is never
+   * undone; a pending ticket may repair its own partial commit. Absent = legacy
+   * ticket, treated as committed.
+   */
+  readonly state?: 'pending' | 'committed';
+  /** Original request title, persisted so a retry can explain what it replays. */
+  readonly requestedTitle?: string | null;
 }
 
 export interface WorkTopicStoreListOptions {
   readonly status?: WorkTopicStatus | 'all';
 }
 
-export type MemberMutationFailureReason = 'topic_missing' | 'thread_missing' | 'thread_conflict';
+export type MemberMutationFailureReason =
+  | 'topic_missing'
+  | 'thread_missing'
+  | 'thread_conflict'
+  /** The conversation is no longer in the claimed source topic (stale transfer). */
+  | 'transfer_stale';
 
 /**
  * Membership result. `changed:false` means the write was an idempotent no-op
@@ -21,7 +35,12 @@ export type MemberMutationFailureReason = 'topic_missing' | 'thread_missing' | '
  */
 export type MemberMutationResult =
   | { readonly ok: true; readonly version: number; readonly changed: boolean; readonly fromVersion?: number }
-  | { readonly ok: false; readonly reason: MemberMutationFailureReason };
+  | {
+      readonly ok: false;
+      readonly reason: MemberMutationFailureReason;
+      /** Current owning topic when known (stale transfer / projection conflict). */
+      readonly currentTopicId?: string | null;
+    };
 
 /**
  * Persistence port for WorkTopic records.
@@ -38,7 +57,10 @@ export interface IWorkTopicStore {
   createTopic(topic: WorkTopic): Promise<void>;
   getTopic(topicId: string): Promise<WorkTopic | null>;
   listTopics(userId: string, options?: WorkTopicStoreListOptions): Promise<WorkTopic[]>;
-  /** Full record replace; the service owns field merging and timestamps. */
+  /**
+   * Update topic fields. `membershipVersion` is store-owned: it only changes with
+   * membership mutations, so a stale topic snapshot can never roll it back.
+   */
   saveTopic(topic: WorkTopic): Promise<void>;
 
   listDirectories(topicId: string): Promise<WorkTopicDirectoryBinding[]>;

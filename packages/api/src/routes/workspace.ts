@@ -18,7 +18,7 @@ import { isLocalHumanFileActionRequest } from './media-file-actions.js';
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { CallbackPrincipal } from '@cat-cafe/shared';
@@ -61,6 +61,7 @@ import {
   durableIdForCanonicalRoot,
 } from '../domains/workspace/workspace-worktree-identity.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../utils/request-identity.js';
+import { isTopicPrivateCanonicalPath, isTopicPrivatePathLexical } from '../utils/topic-private-path.js';
 import {
   type AgentKeyAuthRegistry,
   type CallbackAuthRegistry,
@@ -119,7 +120,7 @@ async function resolveDocumentLinkRouteResult(href: string): Promise<{
   }
 }
 
-interface TreeNode {
+export interface TreeNode {
   name: string;
   path: string;
   type: 'file' | 'directory';
@@ -133,7 +134,8 @@ function hiddenFromTree(name: string): boolean {
   return (name.startsWith('.') && name !== '.claude' && name !== '.kimi-code') || SKIP_DIRS.has(name);
 }
 
-async function buildTree(root: string, dirPath: string, depth: number, maxDepth: number): Promise<TreeNode[]> {
+/** Exported for the work-topic privacy regression (the tree must never list `topics/`). */
+export async function buildTree(root: string, dirPath: string, depth: number, maxDepth: number): Promise<TreeNode[]> {
   if (depth >= maxDepth) return [];
   const entries = await readdir(dirPath, { withFileTypes: true });
   const nodes: TreeNode[] = [];
@@ -148,6 +150,13 @@ async function buildTree(root: string, dirPath: string, depth: number, maxDepth:
     if (hiddenFromTree(entry.name)) continue;
 
     const fullPath = join(dirPath, entry.name);
+    // Work-topic private directories stay invisible to the generic workspace
+    // tree: the owner-scoped topic API is their only entry point. Both the
+    // lexical and the canonical path are checked so a symlink cannot leak it.
+    if (isTopicPrivatePathLexical(fullPath)) continue;
+    if (entry.isDirectory() && (await isTopicPrivateCanonicalPath(await realpath(fullPath).catch(() => fullPath)))) {
+      continue;
+    }
     const relPath = normalizeWorkspaceRelativePath(relative(root, fullPath));
 
     if (entry.isDirectory()) {

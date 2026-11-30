@@ -78,6 +78,38 @@ function cardKey(card: WorkTopicWorkCard): string {
   return `m:${card.delivery.deliveryId}`;
 }
 
+export interface WorkTopicWorksPage {
+  readonly cards: WorkTopicWorkCard[];
+  /** Deliveries are part of the first page only, so they are never duplicated across pages. */
+  readonly deliveries: WorkTopicDelivery[];
+  /** Page-local card count; the same unit the artifact page reports as `pageTotal`. */
+  readonly pageTotal: number;
+}
+
+/**
+ * One topic page.
+ *
+ * Deliveries are emitted on the FIRST page of a topic paging session only. That
+ * keeps every card in exactly one page (no duplicates on page 2) and makes
+ * `pageTotal` the page's own card count instead of a second, conflicting total.
+ */
+export function projectWorkTopicWorksPage(input: {
+  artifacts: readonly GlobalArtifactDTO[];
+  deliveries: readonly WorkTopicDelivery[];
+  includeDeliveries: boolean;
+}): WorkTopicWorksPage {
+  if (!input.includeDeliveries) {
+    const cards: WorkTopicWorkCard[] = input.artifacts.map((artifact) => ({
+      kind: 'thread-work',
+      artifact,
+      createdAt: artifact.createdAt,
+    }));
+    return { cards, deliveries: [], pageTotal: cards.length };
+  }
+  const cards = mergeWorkTopicWorks(input.artifacts, input.deliveries);
+  return { cards, deliveries: [...input.deliveries], pageTotal: cards.length };
+}
+
 export interface WorkTopicWorksCursor {
   readonly v: 1;
   /** Membership scope the page was rendered under. */

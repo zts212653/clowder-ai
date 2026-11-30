@@ -72,6 +72,7 @@ import {
   resolveVisibleReplyParent,
 } from '../../stores/visibility.js';
 import type { AgentMessage, AgentRouteIntent, AgentService, ToolExecutionPolicy } from '../../types.js';
+import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from '../invocation/execution-workspace.js';
 import type { InvocationDeps } from '../invocation/invoke-single-cat.js';
 import type { OwnerAuthProvenance } from '../invocation/owner-auth-provenance.js';
 import { extractRecentArtifacts, mergeLedger } from './artifact-tracking.js';
@@ -128,6 +129,33 @@ export function computeContextBudget(params: {
 /** Minimal broadcast interface — avoids coupling routing layer to SocketManager concrete class */
 export interface RouteBroadcaster {
   broadcastToRoom(room: string, event: string, data: unknown): void;
+}
+
+/**
+ * WorkTopic (v1): the cwd a provider launch actually freezes for this turn.
+ *
+ * Both the serial and parallel routes use it for the D22 context snapshot, so the
+ * injected directory is the frozen value rather than an independent guess. Any
+ * failure is reported as `null` (explicit unknown) and never invented.
+ */
+export async function freezeTopicContextWorkspace(
+  deps: RouteStrategyDeps,
+  threadId: string,
+  userId: string,
+  catId: string,
+): Promise<string | null> {
+  const service = deps.services[catId];
+  try {
+    const frozen = await freezeExecutionWorkspace({
+      threadStore: deps.invocationDeps.threadStore,
+      threadId,
+      userId,
+      ...(service ? { requiresAgyWorkspace: requiresAgyThreadWorkspace(service) } : {}),
+    });
+    return frozen.workingDirectory ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Dependencies shared across route strategies */

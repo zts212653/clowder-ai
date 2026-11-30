@@ -83,8 +83,10 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
   }
 
   async saveTopic(topic: WorkTopic): Promise<void> {
-    if (!this.topics.has(topic.id)) throw new Error(`WorkTopic ${topic.id} does not exist`);
-    this.topics.set(topic.id, this.clone(topic));
+    const existing = this.topics.get(topic.id);
+    if (!existing) throw new Error(`WorkTopic ${topic.id} does not exist`);
+    // membershipVersion is store-owned; a stale snapshot must not roll it back.
+    this.topics.set(topic.id, this.clone({ ...topic, membershipVersion: existing.membershipVersion }));
   }
 
   async listDirectories(topicId: string): Promise<WorkTopicDirectoryBinding[]> {
@@ -149,9 +151,20 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     if (!target) return { ok: false, reason: 'topic_missing' };
     const from = this.topics.get(input.fromTopicId);
     if (!from) return { ok: false, reason: 'topic_missing' };
-    // Both member sets and the projection change together (single-threaded).
+    // The claimed source must still own the conversation: two stale transfers must
+    // not both succeed and leave it in two topics.
+    const current = this.readProjection?.(input.threadId);
+    if (this.readProjection && current !== input.fromTopicId) {
+      return { ok: false, reason: 'transfer_stale', currentTopicId: current ?? null };
+    }
+    const fromMembers = this.memberMap(input.userId, input.fromTopicId);
+    if (!fromMembers.has(input.threadId)) {
+      return { ok: false, reason: 'transfer_stale', currentTopicId: current ?? null };
+    }
+    // Projection first: a projection failure leaves every member set untouched, so
+    // the conversation can never be owned by two topics.
     this.project?.(input.threadId, input.toTopicId);
-    this.memberMap(input.userId, input.fromTopicId).delete(input.threadId);
+    fromMembers.delete(input.threadId);
     const fromVersion = this.bumpMembership(input.fromTopicId, input.at);
     this.memberMap(input.userId, input.toTopicId).set(input.threadId, input.at);
     const toVersion = this.bumpMembership(input.toTopicId, input.at);

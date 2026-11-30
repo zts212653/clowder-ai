@@ -87,7 +87,7 @@ import {
   computeWorkTopicWorksScope,
   decodeWorkTopicWorksCursor,
   encodeWorkTopicWorksCursor,
-  mergeWorkTopicWorks,
+  projectWorkTopicWorksPage,
 } from '../domains/work-topics/work-topic-works.js';
 import { readWorkTopicRecentWorks } from '../domains/work-topics/work-topic-works-read.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
@@ -1973,6 +1973,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           let workTopicScope: string | undefined;
           let artifactCursor = query.data.cursor;
           let workTopicDeliveries: WorkTopicDelivery[] = [];
+          // Deliveries belong to the first page of a topic paging session only.
+          const includeDeliveries = query.data.workTopicId !== undefined && query.data.cursor === undefined;
           if (query.data.workTopicId) {
             if (!opts.workTopicService || !opts.workTopicStore) {
               reply.status(503);
@@ -2009,7 +2011,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             }
             const members = new Set(await opts.workTopicStore.listMembers(userId, topic.id));
             threads = threads.filter((thread) => members.has(thread.id));
-            workTopicDeliveries = await opts.workTopicStore.listDeliveries(topic.id);
+            if (includeDeliveries) workTopicDeliveries = await opts.workTopicStore.listDeliveries(topic.id);
           }
           const page = await readGlobalWorksPage({
             userId,
@@ -2040,20 +2042,25 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             { worksPage: { ...page.cost, durationMs: performance.now() - started, complete: page.complete } },
             'Bounded global works page',
           );
+          const topicPage = workTopicScope
+            ? projectWorkTopicWorksPage({
+                artifacts: projected.artifacts,
+                deliveries: workTopicDeliveries,
+                includeDeliveries,
+              })
+            : undefined;
           return {
             artifacts: projected.artifacts,
             workLineage: projected.workLineage,
-            pageTotal: projected.artifacts.length,
+            pageTotal: topicPage ? topicPage.pageTotal : projected.artifacts.length,
             view: 'works',
             complete: page.complete,
-            ...(workTopicScope
+            ...(topicPage
               ? {
-                  // Dual-track: deliveries are always part of a topic page so an
-                  // explicit delivery is never invisible just because the artifact
-                  // page is empty. Cards are identified, so repeats are idempotent.
-                  deliveries: workTopicDeliveries,
-                  cards: mergeWorkTopicWorks(projected.artifacts, workTopicDeliveries),
-                  total: projected.artifacts.length + workTopicDeliveries.length,
+                  // Deliveries appear on the first page only; each card has a stable
+                  // identity so the artifact pages plus that first page never overlap.
+                  deliveries: topicPage.deliveries,
+                  cards: topicPage.cards,
                   workTopicScope,
                 }
               : {}),

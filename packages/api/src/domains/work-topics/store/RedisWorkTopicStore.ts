@@ -8,6 +8,7 @@ import type {
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import type {
   IWorkTopicStore,
+  MemberMutationFailureReason,
   MemberMutationResult,
   WorkTopicStoreListOptions,
   WorkTopicThreadCreateTicket,
@@ -22,55 +23,97 @@ import { WorkTopicKeys } from './work-topic-keys.js';
 const MUTATE_MEMBER = `
 local mode = ARGV[1]
 local project = ARGV[6]
-if project == '1' and redis.call('EXISTS', KEYS[4]) == 0 then return {-2, 0, 0} end
-if redis.call('EXISTS', KEYS[1]) == 0 then return {-1, 0, 0} end
-if mode == 'transfer' and redis.call('EXISTS', KEYS[5]) == 0 then return {-1, 0, 0} end
-if project == '1' and mode == 'add' then
-  local current = redis.call('HGET', KEYS[4], 'workTopicId')
-  if current and current ~= '' and current ~= ARGV[4] then return {-3, 0, 0} end
+if project == '1' and redis.call('EXISTS', KEYS[4]) == 0 then return {-2, 0, 0, ''} end
+if redis.call('EXISTS', KEYS[1]) == 0 then return {-1, 0, 0, ''} end
+if mode == 'transfer' and redis.call('EXISTS', KEYS[5]) == 0 then return {-1, 0, 0, ''} end
+
+local function projection()
+  if project == '1' then return redis.call('HGET', KEYS[4], 'workTopicId') or '' end
+  return ''
 end
 
-local function addMember(detailKey, membersKey, topicId)
+local function bumpAdd(detailKey, membersKey, topicId)
   if redis.call('ZSCORE', membersKey, ARGV[2]) then
-    return tonumber(redis.call('HGET', detailKey, 'membershipVersion') or '0'), 0
+    return tonumber(redis.call('HGET', detailKey, 'membershipVersion') or '0')
   end
   redis.call('ZADD', membersKey, ARGV[3], ARGV[2])
   local version = redis.call('HINCRBY', detailKey, 'membershipVersion', 1)
   redis.call('HSET', detailKey, 'updatedAt', ARGV[3])
   redis.call('ZADD', KEYS[3], ARGV[3], topicId)
-  return version, 1
+  return version
 end
 
-local function removeMember(detailKey, membersKey, topicId)
-  if redis.call('ZREM', membersKey, ARGV[2]) == 0 then
-    return tonumber(redis.call('HGET', detailKey, 'membershipVersion') or '0'), 0
-  end
+local function bumpRemove(detailKey)
   local version = redis.call('HINCRBY', detailKey, 'membershipVersion', 1)
   redis.call('HSET', detailKey, 'updatedAt', ARGV[3])
-  redis.call('ZADD', KEYS[3], ARGV[3], topicId)
-  return version, 1
+  redis.call('ZADD', KEYS[3], ARGV[3], ARGV[5])
+  return version
 end
 
 if mode == 'add' then
-  local version = addMember(KEYS[1], KEYS[2], ARGV[4])
+  local current = projection()
+  if project == '1' and current ~= '' and current ~= ARGV[4] then return {-3, 0, 0, current} end
+  local version = bumpAdd(KEYS[1], KEYS[2], ARGV[4])
   if project == '1' then redis.call('HSET', KEYS[4], 'workTopicId', ARGV[4]) end
-  return {1, version, 0}
+  return {1, version, 0, ''}
 end
+
 if mode == 'remove' then
-  local version = removeMember(KEYS[1], KEYS[2], ARGV[4])
+  if redis.call('ZREM', KEYS[2], ARGV[2]) == 0 then
+    local version = tonumber(redis.call('HGET', KEYS[1], 'membershipVersion') or '0')
+    if project == '1' and redis.call('HGET', KEYS[4], 'workTopicId') == ARGV[4] then
+      redis.call('HDEL', KEYS[4], 'workTopicId')
+    end
+    return {1, version, 0, ''}
+  end
+  local version = bumpRemove(KEYS[1])
   if project == '1' and redis.call('HGET', KEYS[4], 'workTopicId') == ARGV[4] then
     redis.call('HDEL', KEYS[4], 'workTopicId')
   end
-  return {1, version, 0}
+  return {1, version, 0, ''}
 end
-local toVersion = addMember(KEYS[1], KEYS[2], ARGV[4])
-local fromVersion = removeMember(KEYS[5], KEYS[6], ARGV[5])
+
+-- transfer: the claimed source must still be the current owner, otherwise two
+-- concurrent transfers from the same source would leave the thread in two topics.
+local current = projection()
+if project == '1' and current ~= ARGV[5] then return {-4, 0, 0, current} end
+if redis.call('ZREM', KEYS[6], ARGV[2]) == 0 then return {-4, 0, 0, current} end
+local fromVersion = bumpRemove(KEYS[5])
+local toVersion = bumpAdd(KEYS[1], KEYS[2], ARGV[4])
 if project == '1' then redis.call('HSET', KEYS[4], 'workTopicId', ARGV[4]) end
-return {1, toVersion, fromVersion}
+return {1, toVersion, fromVersion, ''}
 `;
 
 /** Placeholder key used when this instance does not own the thread projection. */
 const NO_PROJECTION_KEY = 'wt:no-thread-projection';
+
+const FAILURE_BY_STATUS: Readonly<Record<number, MemberMutationFailureReason>> = {
+  [-1]: 'topic_missing',
+  [-2]: 'thread_missing',
+  [-3]: 'thread_conflict',
+  [-4]: 'transfer_stale',
+};
+
+/** Translate the Lua status tuple; `undefined` means "the change applied". */
+function mapMemberScriptResult(
+  status: number,
+  version: number,
+  fromVersion: number,
+  current: unknown,
+  mode: 'add' | 'remove' | 'transfer',
+): MemberMutationResult {
+  const failure = FAILURE_BY_STATUS[status];
+  if (failure) {
+    const currentTopicId = typeof current === 'string' && current.length > 0 ? current : null;
+    return { ok: false, reason: failure, currentTopicId };
+  }
+  return {
+    ok: true,
+    version,
+    changed: true,
+    ...(mode === 'transfer' ? { fromVersion } : {}),
+  };
+}
 
 /** One idempotency key always resolves to one delivery, even under parallel retries. */
 const CLAIM_DELIVERY = `
@@ -122,7 +165,7 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
     this.ownsThreadProjection = this.threadDetailKey !== undefined;
   }
 
-  private serializeTopic(topic: WorkTopic): Record<string, string> {
+  private serializeTopic(topic: WorkTopic, options?: { includeVersion?: boolean }): Record<string, string> {
     return {
       id: topic.id,
       ownerUserId: topic.ownerUserId,
@@ -130,7 +173,9 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
       objective: topic.objective ?? '',
       status: topic.status,
       defaultBindingId: topic.defaultBindingId ?? '',
-      membershipVersion: String(topic.membershipVersion),
+      // membershipVersion is deliberately absent from ordinary saves: only a
+      // membership Lua change may advance it, so a stale snapshot cannot roll it back.
+      ...(options?.includeVersion ? { membershipVersion: String(topic.membershipVersion) } : {}),
       createdAt: String(topic.createdAt),
       updatedAt: String(topic.updatedAt),
       archivedAt: topic.archivedAt ? String(topic.archivedAt) : '',
@@ -160,7 +205,7 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
   async createTopic(topic: WorkTopic): Promise<void> {
     await this.redis
       .multi()
-      .hset(WorkTopicKeys.detail(topic.id), this.serializeTopic(topic))
+      .hset(WorkTopicKeys.detail(topic.id), this.serializeTopic(topic, { includeVersion: true }))
       .zadd(WorkTopicKeys.userList(topic.ownerUserId), topic.updatedAt, topic.id)
       .exec();
   }
@@ -190,7 +235,6 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
       .zadd(WorkTopicKeys.userList(topic.ownerUserId), topic.updatedAt, topic.id)
       .exec();
   }
-
   async listDirectories(topicId: string): Promise<WorkTopicDirectoryBinding[]> {
     const raw = await this.redis.hgetall(WorkTopicKeys.directories(topicId));
     return Object.values(raw)
@@ -237,17 +281,8 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
       input.fromTopicId ?? '',
       project ? '1' : '0',
     );
-    const [status, version, fromVersion] = Array.isArray(result) ? (result as unknown[]) : [];
-    const code = toNumber(status);
-    if (code === -1) return { ok: false, reason: 'topic_missing' };
-    if (code === -2) return { ok: false, reason: 'thread_missing' };
-    if (code === -3) return { ok: false, reason: 'thread_conflict' };
-    return {
-      ok: true,
-      version: toNumber(version),
-      changed: true,
-      ...(input.mode === 'transfer' ? { fromVersion: toNumber(fromVersion) } : {}),
-    };
+    const [status, version, fromVersion, current] = Array.isArray(result) ? (result as unknown[]) : [];
+    return mapMemberScriptResult(toNumber(status), toNumber(version), toNumber(fromVersion), current, input.mode);
   }
 
   async mutateMember(input: {
