@@ -314,6 +314,34 @@ test('an alive API timeout produces a Chinese prompt, one safe retry and a redac
   }
 });
 
+test('a generic retry flag keeps the pre-existing restart path distinct from typed readiness', async () => {
+  const prompts = [];
+  const events = [];
+  const recovery = createNativeStartupRecovery({
+    runtime: { frontendPort: 38851, apiPort: 38852, redisPort: 38853 },
+    userDataRoot: '/qa',
+    app: { relaunch: () => events.push('relaunch'), exit: () => events.push('exit') },
+    shell: {},
+    dialog: {
+      showMessageBox: async (options) => {
+        prompts.push(options);
+        return { response: options.buttons.indexOf('重新启动') };
+      },
+    },
+  });
+  const error = Object.assign(new Error('Redis failed'), { failedService: 'redis' });
+  assert.equal(await recovery.showFailure('Redis failed', error, true, true), 'relaunch');
+  assert.deepEqual(prompts[0].buttons, ['打开日志目录', '重新启动', '退出', '导出脱敏诊断 ZIP']);
+  assert.match(prompts[0].detail, /启动诊断：Redis failed/);
+  assert.deepEqual(events, ['relaunch', 'exit']);
+
+  prompts.length = 0;
+  events.length = 0;
+  await recovery.showFailure('Redis failed', error, true, false);
+  assert.deepEqual(prompts[0].buttons, ['打开日志目录', '退出', '导出脱敏诊断 ZIP']);
+  assert.deepEqual(events, []);
+});
+
 test('coordinated restart waits for confirmed owned-process exit and never relaunches after a failed drain', async () => {
   for (const stopped of [true, false]) {
     const actions = [];

@@ -61,6 +61,10 @@ async function showStartupFailure({
   exportDiagnostics,
   summary,
   canRestart = true,
+  // f37's production branch already offers a generic restart for other startup
+  // failures. Keep that capability available when this file is merged there;
+  // typed readiness errors still take the specific label and copy below.
+  allowRetry = false,
 }) {
   const resolvedLogDir = logDir ?? path.join(userDataRoot, 'data', 'logs');
   // Memory storage is a degraded mode, so it is offered only when the failure
@@ -68,11 +72,11 @@ async function showStartupFailure({
   const canUseMemory = Boolean(canRestart && error?.recovery?.allowMemoryOnce && app && userDataRoot);
   const portConflict = Boolean(canRestart && app && error?.code === 'DESKTOP_PORT_CONFLICT');
   const readiness = error?.startupReadiness && httpReadinessCopy(error.startupReadiness);
-  const canRetry = Boolean(readiness && canRestart && app);
+  const canRetry = Boolean(canRestart && app && (readiness || allowRetry));
   const buttons = ['打开日志目录'];
   if (portConflict) buttons.push('已关闭占用方，重启桌面版');
   else if (canUseMemory) buttons.push('仅本次使用内存存储并重启');
-  else if (canRetry) buttons.push('重新启动桌面版');
+  else if (canRetry) buttons.push(readiness ? '重新启动桌面版' : '重新启动');
   const quitIndex = buttons.push(portConflict ? '退出桌面版，保留原服务' : '退出') - 1;
   const portIndex =
     canRestart && error?.conflictingPorts?.length && recoverPorts ? buttons.push('自动选择空闲端口并重启') - 1 : -1;
@@ -168,7 +172,7 @@ function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot
       });
       return response === 1 ? 'restart' : 'focus';
     },
-    showFailure: async (message, error, canRestart) => {
+    showFailure: async (message, error, canRestart, allowRetry = false) => {
       diagnostics.record('desktop', message);
       if (error?.startupReadiness) diagnostics.readinessFailure(error.startupReadiness);
       if (canRestart && !runtime.redirected && error?.conflictingPorts?.length) {
@@ -188,6 +192,7 @@ function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot
         userDataRoot,
         exportDiagnostics,
         canRestart,
+        allowRetry,
         summary: diagnostics.summary(error?.failedService || 'desktop'),
         recoverPorts,
       });
