@@ -62,16 +62,16 @@ describe('K-2A contract-native inventory', () => {
   it('pins the consumed contract candidate archive and preserves older manifest compatibility', () => {
     assert.equal(
       packageJson.dependencies['@clowder-ai/plugin-contract'],
-      'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.1-5b77fb100871.tgz',
+      'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz',
     );
     const archive = readFileSync(
-      new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.1-5b77fb100871.tgz', import.meta.url),
+      new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz', import.meta.url),
     );
     assert.equal(
       createHash('sha256').update(archive).digest('hex'),
-      '5b77fb10087172cd9ee3844367b8fa42d92f1fa423dec5febfbd25f0f4a2ef2d',
+      '4ace68c7a9f61594edf1ec1e08f8270f19356f8722eeb168584dde1b6d3589ff',
     );
-    assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.1');
+    assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.2');
     assert.equal(PLUGIN_CONTRACT_VERSION, '0.1.0');
     assert.equal(PLUGIN_MANIFEST_CONTRACT_RANGE, `>=0.1.0-beta.13 <=${PLUGIN_CONTRACT_PACKAGE_VERSION}`);
   });
@@ -169,7 +169,7 @@ describe('K-2A contract-native inventory', () => {
   });
 
   it('rejects declarations below the compatibility floor or above the implemented contract without writes', async () => {
-    for (const contractVersion of ['0.0.99', '0.1.0-beta.12', '0.4.0-candidate.2', '0.4.0', '1.0.0']) {
+    for (const contractVersion of ['0.0.99', '0.1.0-beta.12', '0.4.0-candidate.3', '0.4.0', '1.0.0']) {
       const { store, controlPlane } = harness();
       const before = await store.snapshot();
       await assert.rejects(controlPlane.installPackage(candidate({ manifest: manifest({ contractVersion }) })), {
@@ -189,7 +189,7 @@ describe('K-2A contract-native inventory', () => {
   it('rejects a newer contract without admitting any inventory', async () => {
     const { store, controlPlane } = harness();
     await assert.rejects(
-      controlPlane.installPackage(candidate({ manifest: manifest({ contractVersion: '0.4.0-candidate.2' }) })),
+      controlPlane.installPackage(candidate({ manifest: manifest({ contractVersion: '0.4.0-candidate.3' }) })),
       {
         code: 'CONTRACT_VERSION_MISMATCH',
       },
