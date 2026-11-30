@@ -60,7 +60,7 @@ test('waits for preflight and reloads only the original contents without a dialo
 });
 
 test('a known attachment, failed draft save, or active editor keeps the page', async () => {
-  for (const status of ['attachment', 'draft', 'busy']) {
+  for (const status of ['attachment', 'draft', 'busy', 'document', 'file']) {
     const { run, window, calls } = fixture({ status });
     await run(window);
     assert.equal(calls.length, 2);
