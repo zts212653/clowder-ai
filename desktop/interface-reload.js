@@ -61,6 +61,7 @@ function createInterfaceReloadHandler({ dialog, MessageChannelMain, prepareTimeo
     attachment: '还有未保存的附件。请回到对应会话处理附件，再重新加载。',
     draft: '草稿暂时无法保存。当前输入已保留，请稍后重试。',
     document: '协作文档仍在打开。请先保存修改并关闭文档，再重新加载。',
+    file: '文件编辑器的修改还没有保存。请先保存或放弃修改，再重新加载。',
     busy: '输入或发送尚未完成。请完成当前操作，再重新加载。',
   };
   let inProgress = false;

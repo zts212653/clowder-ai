@@ -75,6 +75,15 @@ test('an open collaborative document stays mounted and has no reload action', as
   assert.equal(calls[1].buttons, undefined);
 });
 
+test('an unsaved file editor draft keeps the page and says how to continue', async () => {
+  const { run, window, calls } = fixture({ status: 'file' });
+  await run(window);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].type, 'info');
+  assert.match(calls[1].message, /保存或放弃/);
+  assert.equal(calls[1].buttons, undefined);
+});
+
 test('no renderer answer keeps the original page unless the user explicitly continues', async () => {
   const stopped = fixture({ status: null });
   await stopped.run(stopped.window);

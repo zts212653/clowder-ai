@@ -115,7 +115,7 @@ import { type ChatData, composerTrigger } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
-import { hasOpenWorkspaceDocumentEditor } from './interface-reload-editor';
+import { prepareInterfaceReload } from './interface-reload-guard';
 import {
   createNativeMember,
   pickMemberTemplate,
@@ -990,32 +990,23 @@ function ChatBinding({
       contexts: current.current.contexts,
       ...(current.current.reply ? { replyTo: current.current.reply.id } : {}),
     });
-    const unsubscribe = subscribe(async () => {
-      if (hasOpenWorkspaceDocumentEditor(document)) return 'document';
-      if (composing?.isConnected || reloadActivity.current) return 'busy';
-      if (locallyHeldFile()) return 'attachment';
-      const threadId = current.current.threadId;
-      const draft = read();
-      try {
-        const saved =
-          threadId === 'default'
+    const unsubscribe = subscribe(() =>
+      prepareInterfaceReload({
+        document,
+        workbench: () => project.current?.workbench,
+        composing: () => composing,
+        busy: () => reloadActivity.current,
+        locallyHeldFile,
+        readThreadId: () => current.current.threadId,
+        readDraft: read,
+        persist: async (draft) => {
+          const threadId = current.current.threadId;
+          return threadId === 'default'
             ? persistThreadDraftText(threadId, draft.text)
-            : await serverDraft.current?.persistForReload(draft);
-        if (!saved) return 'draft';
-      } catch {
-        return 'draft';
-      }
-      if (hasOpenWorkspaceDocumentEditor(document)) return 'document';
-      if (locallyHeldFile()) return 'attachment';
-      if (
-        composing?.isConnected ||
-        reloadActivity.current ||
-        current.current.threadId !== threadId ||
-        JSON.stringify(read()) !== JSON.stringify(draft)
-      )
-        return 'busy';
-      return 'ready';
-    });
+            : ((await serverDraft.current?.persistForReload(draft)) ?? false);
+        },
+      }),
+    );
     return () => {
       unsubscribe();
       document.removeEventListener('compositionstart', start, true);
