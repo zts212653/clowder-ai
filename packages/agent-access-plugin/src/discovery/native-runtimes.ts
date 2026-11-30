@@ -41,7 +41,7 @@ export function safeNativeStartup(command: string, startupArgs: readonly string[
 }
 /** Discovery is read-only. No auth files, full agent launches, prompts or login probes. */
 export async function discoverNativeRuntimes(
-  { projectRoot, members, piBridgeEntry }: AgentAccessDetectionContext,
+  { projectRoot, members, piBridgeEntry, omitDshDesktopOnboarding }: AgentAccessDetectionContext,
   commandFor = resolveCliCommand,
 ) {
   const home = homedir();
@@ -121,7 +121,7 @@ export async function discoverNativeRuntimes(
       },
     ];
   });
-  const dsh = await discoverDshRuntimes();
+  const dsh = omitDshDesktopOnboarding ? [] : await discoverDshRuntimes();
   const configuredAgyModels = members
     .filter((cat) => cat.clientId === 'google' && cat.agyProfile?.enabled)
     .flatMap((cat) => (cat.agyProfile?.model ? [cat.agyProfile.model] : []));

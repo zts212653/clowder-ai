@@ -519,6 +519,7 @@ export type AgentAccessDetection = z.infer<typeof agentAccessDetectionSchema>;
 export interface AgentAccessDetectionContext {
   readonly projectRoot: string;
   readonly piBridgeEntry: string;
+  readonly omitDshDesktopOnboarding?: true;
   readonly members: readonly {
     readonly id: string;
     readonly clientId: string;

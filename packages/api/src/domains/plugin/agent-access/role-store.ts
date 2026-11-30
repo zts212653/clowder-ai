@@ -37,6 +37,7 @@ import { resolveMemberSessionRef } from '../../cats/services/agents/session-cont
 import { currentPluginOwnerRequestContext } from '../carrier/plugin-call-context.js';
 
 export const AGENT_PROVIDER_UNAVAILABLE = 'agent_provider_unavailable';
+export const DSH_DESKTOP_ADAPTER_REQUIRED = 'dsh_setup_adapter_required';
 export type DeclaredAgentProviderAvailability = (reference: SessionImplementationRef) => boolean;
 
 function catalogProvider(catalog: CatCafeConfig, catId: string) {
@@ -98,7 +99,9 @@ export function createAgentAccessRoleStore(
     },
     async commitCatalog(revision, source, change) {
       return withRuntimeCatMutationLock(projectRoot, async () => {
-        await authorize('write');
+        const owner = await authorize('write');
+        // The planner resolves persisted create receipts before reaching this write.
+        if (change.kind === 'create' && owner.dshDesktopAdapterRequired) throw new Error(DSH_DESKTOP_ADAPTER_REQUIRED);
         const stored = readStoredCatCatalog(projectRoot);
         if (digest(stored) !== revision) return 'conflict';
         const template = resolveProjectTemplatePath(projectRoot);

@@ -4,14 +4,20 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import Fastify from 'fastify';
 import { stringify } from 'yaml';
 import { getResolvedCats } from '../dist/config/resolved-cats.js';
-import { createRuntimeCat } from '../dist/config/runtime-cat-catalog.js';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { resolveMemberSessionRef } from '../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import {
+  RegisteredSessionAgentService,
+  selectSessionAgentService,
+} from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createPluginManagerRuntimeComposition } from '../dist/domains/plugin/index.js';
+import { createAgentRoleWrite, registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
+import { catsRoutes } from '../dist/routes/cats.js';
 import { prepareDshDesktopSetup, readDshDesktopSetup } from '../dist/routes/dsh-desktop-setup.js';
 import { setup } from './helpers/agent-adapter-archive.js';
 
@@ -166,15 +172,40 @@ test(
       threads: { get: () => null },
     });
     await manager.install({
-      source: { kind: 'catalog', catalogId: entry.catalogId },
-      expectedVersion: entry.version,
-      expectedDigest: entry.packageDigest,
+      source: {
+        kind: 'local-archive',
+        path: fileURLToPath(new URL('../../agent-access-plugin/dist/plugin/package.tgz', import.meta.url)),
+      },
     });
-    const { plugin } = await manager.get(ref.pluginId);
-    await manager.setEnabled(ref.pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision });
+    const agentAccess = (await manager.get('official.agent-access')).plugin;
+    await manager.setEnabled(agentAccess.pluginId, { enabled: true, expectedRevision: agentAccess.lifecycleRevision });
+    const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
+    const app = Fastify();
+    t.after(() => app.close());
+    app.addHook('preHandler', async (request) => {
+      request.sessionUserId = owner;
+    });
+    const { dshDesktopOnboardingOwned } = registerAgentAccessRoutes(app, {
+      inventory: runtime.inventoryStore,
+      runtime: runtime.supervisor,
+      agentAdapters: runtime.agentAdapters,
+      findDshDesktop: async () => ({
+        command,
+        startupArgs: ['--profile', 'acp'],
+        state: { status: 'ready', version: desktopVersion },
+      }),
+    });
+    await app.register(catsRoutes, {
+      agentRoleWrite: createAgentRoleWrite(runtime.inventoryStore, runtime.supervisor, dshDesktopOnboardingOwned),
+    });
 
     const catId = 'dsh-fixture';
-    createRuntimeCat(root, {
+    const request = {
+      url: '/api/cats',
+      remoteAddress: '127.0.0.1',
+      headers: { host: 'localhost:3004', 'X-Cat-Cafe-User': owner },
+    };
+    const payload = {
       catId,
       name: 'DSH fixture',
       displayName: 'DSH fixture',
@@ -186,12 +217,57 @@ test(
       clientId: 'acp',
       carrier: 'acp',
       configurationSource: 'native_tool',
-      agentProvider: 'plugin:official.agent-dsh/dsh',
       defaultModel: JSON.stringify(['fixture', 'selected-model']),
       mcpSupport: false,
       env: prepared.launch.env,
       acp: { command, startupArgs: prepared.launch.args, transport: 'stdio' },
+    };
+    const oldCreation = {
+      ...request,
+      method: 'POST',
+      headers: {
+        ...request.headers,
+        'x-cat-cafe-onboarding-journey': 'legacy-dsh',
+        'idempotency-key': 'onboarding:legacy-dsh:cat:dsh-old',
+      },
+      payload: { ...payload, catId: 'dsh-old', mentionPatterns: ['@dsh-old'] },
+    };
+    const old = await app.inject(oldCreation);
+    assert.equal(old.statusCode, 201, old.payload);
+    await manager.install({
+      source: { kind: 'catalog', catalogId: entry.catalogId },
+      expectedVersion: entry.version,
+      expectedDigest: entry.packageDigest,
     });
+    const { plugin } = await manager.get(ref.pluginId);
+    await manager.setEnabled(ref.pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision });
+
+    const replay = await app.inject(oldCreation);
+    assert.equal(replay.statusCode, 200, replay.payload);
+    assert.deepEqual(replay.json().cat, old.json().cat);
+
+    const stale = await app.inject({ ...request, method: 'POST', payload });
+    assert.equal(stale.statusCode, 409, stale.payload);
+    assert.equal(stale.json().code, 'member_creation_conflict');
+    const created = await app.inject({
+      ...request,
+      method: 'POST',
+      payload: { ...payload, agentProvider: 'plugin:official.agent-dsh/dsh' },
+    });
+    assert.equal(created.statusCode, 201, created.payload);
+    const readBack = async () => {
+      const response = await app.inject(request);
+      assert.equal(response.statusCode, 200, response.payload);
+      const { cats } = response.json();
+      const oldSaved = cats.find(({ id }) => id === 'dsh-old');
+      assert.equal(oldSaved.agentProvider, undefined);
+      assert.deepEqual(oldSaved.acp, old.json().cat.acp);
+      const saved = cats.find(({ id }) => id === catId);
+      assert.equal(saved.agentProvider, 'plugin:official.agent-dsh/dsh');
+      assert.equal(saved.defaultModel, JSON.stringify(['fixture', 'selected-model']));
+    };
+    await readBack();
+
     const catConfig = getResolvedCats(root)[catId];
     assert.deepEqual(resolveMemberSessionRef(catConfig.agentProvider), ref);
     const binding = freezeExecutionAccountBinding({
@@ -200,7 +276,11 @@ test(
       workspace: { workingDirectory: workspace, usesDefaultWorkspace: false },
     });
     assert.equal(binding.executionAccount, undefined);
-    const member = new RegisteredSessionAgentService({ catId, ref, registry });
+    const member = selectSessionAgentService(
+      resolveMemberSessionRef(catConfig.agentProvider, undefined),
+      (selected) => new RegisteredSessionAgentService({ catId, ref: selected, registry }),
+      () => assert.fail('Saved DSH member must not start the legacy ACP implementation'),
+    );
     t.after(() => member.releaseAll('fixture_cleanup'));
     const options = {
       hostSessionId: 'isolated-dsh-member',
@@ -231,6 +311,21 @@ test(
     assert.equal(assertTurn(resumed, 'DSH_DEFAULT_REPLY_2'), nativeId);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_FIRST/);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_REPLY_1/);
+    await member.releaseAll('before_disable');
+    await manager.setEnabled(ref.pluginId, {
+      enabled: false,
+      expectedRevision: (await manager.get(ref.pluginId)).plugin.lifecycleRevision,
+    });
+    assert.equal(registry.has(ref), false);
+    const disabled = await invoke('Must not run while disabled', 'disabled', { sessionId: nativeId });
+    assert.equal(disabled.at(-1)?.errorCode, 'session_implementation_unavailable');
+    assert.equal(requests.length, 2);
+    await readBack();
+    const current = (await manager.get(ref.pluginId)).plugin;
+    assert.equal(current.pluginInstanceId, plugin.pluginInstanceId);
+    await manager.setEnabled(ref.pluginId, { enabled: true, expectedRevision: current.lifecycleRevision });
+    assert.equal(registry.has(ref), true);
+    await readBack();
 
     const cancel = new AbortController();
     const inFlight = invoke('DSH_DEFAULT_CANCELLED', 'cancelled', { sessionId: nativeId, signal: cancel.signal });

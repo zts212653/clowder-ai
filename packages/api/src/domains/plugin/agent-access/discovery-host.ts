@@ -16,11 +16,15 @@ export function createAgentAccessDiscoveryHost(
     const request = currentPluginOwnerRequestContext(pluginInstanceId);
     if (!request) throw new Error('Agent access requires an authenticated Host request');
     await request.assertCurrent();
+    return request;
   }
   return {
     async readDetectionContext() {
-      await authorize();
-      return nativeRuntimeDetectionContext(resolveActiveProjectRoot(), true);
+      const { dshDesktopAdapterRequired } = await authorize();
+      return {
+        ...nativeRuntimeDetectionContext(resolveActiveProjectRoot(), true),
+        ...(dshDesktopAdapterRequired ? { omitDshDesktopOnboarding: true } : {}),
+      };
     },
     async inspectNativeLogin(client, executable) {
       await authorize();

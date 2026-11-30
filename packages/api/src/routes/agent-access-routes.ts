@@ -1,3 +1,5 @@
+import { basename, dirname, resolve } from 'node:path';
+import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
 import {
   AGENT_ACCESS_PLUGIN_ID,
   type AgentAccessDetection,
@@ -16,7 +18,7 @@ import { z } from 'zod';
 import { MemberConfigurationConflict } from '../config/member-config-revision.js';
 import { MemberCreateConflict } from '../config/member-create-receipt.js';
 import { parsePluginAgentRef } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
-import { AGENT_PROVIDER_UNAVAILABLE } from '../domains/plugin/agent-access/role-store.js';
+import { AGENT_PROVIDER_UNAVAILABLE, DSH_DESKTOP_ADAPTER_REQUIRED } from '../domains/plugin/agent-access/role-store.js';
 import {
   withPluginOwnerRequest,
   withPluginOwnerWebhook,
@@ -46,10 +48,12 @@ export function registerAgentAccessRoutes(
     inventory,
     runtime,
     agentAdapters,
+    findDshDesktop = findDshAdapterDesktop,
   }: {
     inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>;
     runtime: Pick<PluginRuntimeCarrierRouter, 'attemptInvoke'>;
     agentAdapters?: Pick<ReturnType<typeof createAgentAdapterAccess>, 'list' | 'detect'>;
+    findDshDesktop?: typeof findDshAdapterDesktop;
   },
 ) {
   app.get('/api/agent-access/v1/clients', async (request, reply) => {
@@ -84,11 +88,14 @@ export function registerAgentAccessRoutes(
     const lifetime = requestLifetime(request, reply);
     const adapters = agentAdapters;
     try {
-      const [legacy, active] = await Promise.all([readDetection(request, reply, operator, input), adapters.list()]);
+      const [dshOwned, active] = await Promise.all([dshDesktopOnboardingOwned(), adapters.list()]);
+      const legacy = await readDetection(request, reply, operator, input, dshOwned ? true : undefined);
       // An installed, trusted split package owns its former discovery entry even while disabled.
       const legacyCandidates = (
         await Promise.all(
           legacy.candidates.map(async (candidate) => {
+            // Older Agent Access packages can still return a Desktop descriptor.
+            if (dshOwned && candidate.dshDesktop) return undefined;
             const client = officialNativeClients.find(({ legacyDiscoveryId }) => legacyDiscoveryId === candidate.id);
             if (!client) return candidate;
             const authority = await inventory.readCurrentAuthority(client.pluginId);
@@ -157,10 +164,28 @@ export function registerAgentAccessRoutes(
     }
   }
 
+  async function dshDesktopOnboardingOwned(command?: string) {
+    if (!agentAdapters) return false;
+    const authority = await inventory.readCurrentAuthority(officialDshClient.pluginId);
+    if (
+      authority?.instance.lifecycleState !== 'installed' ||
+      !matchesOfficialAgentSource(
+        officialDshClient,
+        officialDshClient,
+        authority.packageRecord?.provenance,
+        authority.instance.packageDigest,
+      )
+    )
+      return false;
+    const desktop = await findDshDesktop().catch(() => undefined);
+    if (!desktop?.command || desktop.state.status !== 'ready') return false;
+    return command === undefined || resolve(command) === resolve(desktop.command);
+  }
+
   async function projectDshDesktop(result: AdapterDetection) {
     if (!result.candidates.some(({ id, state }) => id === officialDshClient.contributionId && state.status === 'ready'))
       return;
-    const desktop = await findDshAdapterDesktop().catch(() => undefined);
+    const desktop = await findDshDesktop().catch(() => undefined);
     if (!desktop?.command) return;
     const authority = await inventory.readCurrentAuthority(officialDshClient.pluginId);
     const { binding } = result;
@@ -241,8 +266,9 @@ export function registerAgentAccessRoutes(
     reply: FastifyReply,
     operator: string,
     input: { refresh?: boolean },
+    omitDshDesktopOnboarding?: true,
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
-    const result = await readAgentAccess(request, reply, operator, 'detect', input);
+    const result = await readAgentAccess(request, reply, operator, 'detect', input, omitDshDesktopOnboarding);
     if ('readiness' in result) return { readiness: result.readiness, candidates: [] };
     const detection = agentAccessDetectionSchema.safeParse(result.value);
     return detection.success
@@ -256,11 +282,22 @@ export function registerAgentAccessRoutes(
     operator: string,
     method: 'detect' | 'configure',
     input: unknown,
+    omitDshDesktopOnboarding?: true,
   ): Promise<{ readiness: AgentAccessReadiness } | { value: unknown }> {
     const current = currentAgentAccess(await inventory.readCurrentAuthority(AGENT_ACCESS_PLUGIN_ID));
     if ('readiness' in current) return current;
     const { pluginInstanceId, packageDigest, lifecycleRevision } = current;
-    const result = await invokeOwnerAgentAccess(request, reply, current, operator, 'read', method, input, runtime);
+    const result = await invokeOwnerAgentAccess(
+      request,
+      reply,
+      current,
+      operator,
+      'read',
+      method,
+      input,
+      runtime,
+      omitDshDesktopOnboarding,
+    );
     const after = (await inventory.readCurrentAuthority(AGENT_ACCESS_PLUGIN_ID))?.instance;
     if (
       after?.pluginInstanceId !== pluginInstanceId ||
@@ -288,7 +325,7 @@ export function registerAgentAccessRoutes(
     return { runtimes: detected.candidates, authenticationStatus: 'local_checked' };
   }
 
-  return { readLegacyNativeRuntimes, readDetection, readDshAdapterDesktop };
+  return { readLegacyNativeRuntimes, readDetection, readDshAdapterDesktop, dshDesktopOnboardingOwned };
 }
 
 function currentAgentAccess(
@@ -347,11 +384,41 @@ export class AgentProviderUnavailable extends Error {
 export function createAgentRoleWrite(
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
   runtime: Pick<PluginRuntimeCarrierRouter, 'attemptInvoke'>,
+  dshDesktopOnboardingOwned?: (command: string) => Promise<boolean>,
 ): AgentRoleWrite {
   return async (request, reply, operator, mutation) => {
     const instance = currentAgentAccess(await inventory.readCurrentAuthority(AGENT_ACCESS_PLUGIN_ID));
     if ('readiness' in instance)
       throw Object.assign(new Error('Agent 插件未就绪，请在插件页检查状态后重试。'), { statusCode: 503 });
+    let dshDesktopAdapterRequired: true | undefined;
+    if (
+      dshDesktopOnboardingOwned &&
+      mutation.kind === 'create' &&
+      mutation.input.configurationSource === 'native_tool'
+    ) {
+      const { acp, agentProvider, env } = mutation.input;
+      if (acp && !(agentProvider === undefined ? acp.agentProvider : agentProvider) && acp.transport !== 'httpstream') {
+        const { command, startupArgs } = acp;
+        const [flag, profile, patchFlag, patch] = startupArgs;
+        const home = env?.DSH_HOME;
+        const preparedDesktop =
+          startupArgs.length === 4 &&
+          patchFlag === '--patch' &&
+          patch &&
+          home &&
+          /^member-[0-9a-f-]{36}\.patch\.yml$/i.test(basename(patch)) &&
+          basename(dirname(resolve(home))) === 'dsh-desktop' &&
+          dirname(resolve(patch)) === resolve(home);
+        if (
+          isDshLauncher(command, startupArgs) &&
+          flag === '--profile' &&
+          profile === 'acp' &&
+          (startupArgs.length === 2 || preparedDesktop) &&
+          (await dshDesktopOnboardingOwned(command))
+        )
+          dshDesktopAdapterRequired = true;
+      }
+    }
     const result = await invokeOwnerAgentAccess(
       request,
       reply,
@@ -361,10 +428,13 @@ export function createAgentRoleWrite(
       'writeRole',
       mutation,
       runtime,
+      dshDesktopAdapterRequired,
     );
     if (result.status === 'failed') {
       if (result.error instanceof Error && result.error.message === AGENT_PROVIDER_UNAVAILABLE)
         throw new AgentProviderUnavailable();
+      if (result.error instanceof Error && result.error.message === DSH_DESKTOP_ADAPTER_REQUIRED)
+        throw new MemberCreateConflict('请重新检测客户端，选择 DSH Desktop 插件后再创建成员。');
       throw result.error;
     }
     const value = agentAccessRoleMutationResultSchema.parse(result.value);
@@ -385,12 +455,20 @@ async function invokeOwnerAgentAccess(
   method: string,
   input: unknown,
   runtime: Pick<PluginRuntimeCarrierRouter, 'attemptInvoke'>,
+  dshDesktopAdapterRequired?: true,
 ) {
   const lifetime = requestLifetime(request, reply);
   const { pluginInstanceId } = instance;
   try {
     return await withPluginOwnerRequest(
-      { pluginId: AGENT_ACCESS_PLUGIN_ID, contributionId: method, userId, operation, signal: lifetime.signal },
+      {
+        pluginId: AGENT_ACCESS_PLUGIN_ID,
+        contributionId: method,
+        userId,
+        operation,
+        signal: lifetime.signal,
+        ...(dshDesktopAdapterRequired ? { dshDesktopAdapterRequired } : {}),
+      },
       () =>
         withPluginOwnerWebhook(
           AGENT_ACCESS_PLUGIN_ID,

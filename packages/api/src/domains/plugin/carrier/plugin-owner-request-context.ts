@@ -27,6 +27,7 @@ export interface PluginOwnerRequestContext {
   readonly userId: string;
   readonly operation: 'read' | 'write';
   readonly signal: AbortSignal;
+  readonly dshDesktopAdapterRequired?: true;
   /** Absent on legacy Host seeds; consumers requiring request identity must refuse absence. */
   readonly requestIdentity?: PluginOwnerHttpRequestIdentity;
   assertCurrent(): Promise<void>;
@@ -59,6 +60,7 @@ export async function withPluginOwnerRequest<T>(
     userId,
     operation,
     signal,
+    ...(input.dshDesktopAdapterRequired ? { dshDesktopAdapterRequired: true } : {}),
     ...(input.requestIdentity ? { requestIdentity: Object.freeze({ ...input.requestIdentity }) } : {}),
     assertCurrent: async () => {
       if (!active || signal.aborted) expired();
@@ -101,6 +103,7 @@ export async function withPluginOwnerWebhook<T>(
     userId: request.userId,
     operation: request.operation,
     signal,
+    ...(request.dshDesktopAdapterRequired ? { dshDesktopAdapterRequired: true } : {}),
     ...(request.requestIdentity
       ? {
           requestIdentity: Object.freeze({

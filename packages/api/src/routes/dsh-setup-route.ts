@@ -55,6 +55,7 @@ export interface DshSetupRouteOptions {
   isAvailable?: () => Promise<boolean>;
   readDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
   readDshAdapterDesktop?: ReturnType<typeof registerAgentAccessRoutes>['readDshAdapterDesktop'];
+  dshDesktopOnboardingOwned?: () => Promise<boolean>;
 }
 export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRouteOptions = {}) {
   async function runtimeFor(id: string, root: string, context: DshSetupRequest) {
@@ -143,6 +144,13 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
     return modelCatalog ? { ...view, modelCatalog } : view;
   });
   route('prepare', prepare, async (input, context) => {
+    if (
+      input.memberId === undefined &&
+      input.sourceProfile === undefined &&
+      input.runtimeId !== dshDesktopAdapterRef &&
+      (await options.dshDesktopOnboardingOwned?.())
+    )
+      throw Error('dsh_setup_adapter_required');
     await audit('dsh-acp-preparation', context.operator);
     const desktop = input.sourceProfile === undefined ? await resolveDesktop(input.runtimeId, context) : undefined;
     const root = desktop?.cwd ?? resolveActiveProjectRoot();

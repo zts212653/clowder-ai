@@ -3706,6 +3706,7 @@ async function initializeApi(
     nativeRuntimeDiscovery: (...args) => readLegacyNativeRuntimes(...args),
     agentAccessDetection: (...args) => readAgentAccessDetection(...args),
     readDshAdapterDesktop: (...args) => readDshAdapterDesktop(...args),
+    dshDesktopOnboardingOwned: () => dshDesktopOnboardingOwned(),
     readAdapterModelCatalog: (...args) => pluginRuntime.agentAdapters.modelCatalog(...args),
     runDshConnection: (config, cwd, preferences) => agentAccessDshConnection(config, cwd, preferences),
     runtimeCatalog: {
@@ -6120,11 +6121,14 @@ async function initializeApi(
     './routes/agent-access-routes.js'
   );
   const agentRoleRead = createAgentRoleRead(pluginRuntime.inventoryStore, pluginRuntime.supervisor);
-  const agentRoleWrite = createAgentRoleWrite(pluginRuntime.inventoryStore, pluginRuntime.supervisor);
+  const agentRoleWrite = createAgentRoleWrite(pluginRuntime.inventoryStore, pluginRuntime.supervisor, (command) =>
+    dshDesktopOnboardingOwned(command),
+  );
   const {
     readLegacyNativeRuntimes,
     readDetection: readAgentAccessDetection,
     readDshAdapterDesktop,
+    dshDesktopOnboardingOwned,
   } = registerAgentAccessRoutes(app, {
     inventory: pluginRuntime.inventoryStore,
     runtime: pluginRuntime.supervisor,

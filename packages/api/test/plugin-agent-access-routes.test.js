@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { currentPluginOwnerRequestContext } from '../dist/domains/plugin/carrier/plugin-owner-request-context.js';
 import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
+import { registerDshSetupRoutes } from '../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdapters) {
+async function fixture(t, agentAdapters, findDshDesktop) {
   const app = Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
@@ -26,17 +28,24 @@ async function fixture(t, agentAdapters) {
   let invoke = async () => ({
     candidates: [{ id: 'codex', label: 'Codex', clientId: 'openai', installed: true, models: [] }],
   });
-  registerAgentAccessRoutes(app, {
+  const routes = registerAgentAccessRoutes(app, {
     inventory: {
       readCurrentAuthority: async (id) => (id === instance.pluginId ? authority : splitAuthorities.get(id)),
     },
     agentAdapters,
+    findDshDesktop,
     runtime: {
       attemptInvoke: async (...args) => {
         calls.push(args);
         return { status: 'returned', value: await invoke(...args) };
       },
     },
+  });
+  registerDshSetupRoutes(app, {
+    readDetection: routes.readDetection,
+    readDshAdapterDesktop: routes.readDshAdapterDesktop,
+    dshDesktopOnboardingOwned: routes.dshDesktopOnboardingOwned,
+    audit: async () => {},
   });
   const request = (payload = {}, authorized = true) =>
     app.inject({
@@ -49,6 +58,14 @@ async function fixture(t, agentAdapters) {
   return {
     calls,
     request,
+    prepareDsh: (payload) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/cats/dsh-setup/prepare',
+        remoteAddress: '127.0.0.1',
+        headers: { host: 'localhost:3004', 'x-test-session-user': owner },
+        payload: { revision: 'a'.repeat(64), provider: 'fixture', model: 'fixture', ...payload },
+      }),
     setSplitAuthority: (id, value) => splitAuthorities.set(id, value),
     setState: (overrides = {}, manifest = {}) => {
       const next = { ...instance, ...overrides };
@@ -165,4 +182,85 @@ test('member detection keeps the legacy Desktop descriptor while listing only ac
 
   f.setSplitAuthority(kimi.pluginId, splitAuthority('kimi', catalog('kimi'), 'disabled', 'retired'));
   assert.deepEqual((await f.request()).json().candidates, [legacyKimi, desktop]);
+});
+
+test('a compatible trusted DSH adapter replaces legacy Desktop onboarding and stays selected across disable and enable', async (t) => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
+  const startupArgs = ['--profile', 'acp'];
+  const legacy = {
+    id: 'dsh',
+    label: 'DSH Desktop',
+    clientId: 'acp',
+    installed: true,
+    dshDesktop: true,
+    command,
+    models: [],
+  };
+  const saved = {
+    id: 'acp:saved-dsh',
+    label: 'DSH',
+    clientId: 'acp',
+    installed: true,
+    onboardingEligible: false,
+    models: [],
+  };
+  const sdk = { id: 'claude', label: 'Claude', clientId: 'anthropic', installed: true, models: [] };
+  const instance = {
+    pluginId: 'official.agent-dsh',
+    pluginInstanceId: 'dsh-instance',
+    packageDigest: 'sha512-fixture',
+    lifecycleState: 'installed',
+    lifecycleRevision: 1,
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+  };
+  const provenance = { kind: 'catalog', catalogId: 'official.agent-dsh', packageName: '@clowder-ai/agent-dsh' };
+  let compatible = true;
+  let legacyDesktopScans = 0;
+  const f = await fixture(
+    t,
+    {
+      list: async () => (instance.activationState === 'enabled' ? [{ ref }] : []),
+      detect: async () => ({ binding: { ...instance }, candidates: [{ id: 'dsh', state: { status: 'ready' } }] }),
+    },
+    async () =>
+      compatible
+        ? { command, startupArgs, state: { status: 'ready', version: 'fixture' } }
+        : { state: { status: 'unavailable', reason: 'dsh_desktop_version_unsupported' } },
+  );
+  f.setState();
+  f.setInvoke(async (legacyInstance) => {
+    const skip = currentPluginOwnerRequestContext(legacyInstance)?.dshDesktopAdapterRequired;
+    if (!skip) legacyDesktopScans++;
+    return { candidates: [...(!skip ? [legacy] : []), saved, sdk] };
+  });
+  f.setSplitAuthority(instance.pluginId, { instance, packageRecord: { provenance } });
+  const enabled = (await f.request()).json().candidates;
+  assert.deepEqual(
+    enabled.map(({ id }) => id),
+    [saved.id, sdk.id, ref],
+  );
+  assert.equal(enabled.at(-1).acp.agentProvider, ref);
+  assert.equal(legacyDesktopScans, 0);
+  assert.deepEqual((await f.prepareDsh({ runtimeId: 'dsh' })).json(), { error: 'dsh_setup_adapter_required' });
+  instance.activationState = 'disabled';
+  instance.runtimeState = 'stopped';
+  instance.lifecycleRevision++;
+  assert.deepEqual(
+    (await f.request()).json().candidates.map(({ id }) => id),
+    [saved.id, sdk.id],
+  );
+  assert.deepEqual((await f.prepareDsh({ runtimeId: 'dsh' })).json(), { error: 'dsh_setup_adapter_required' });
+  assert.equal(legacyDesktopScans, 0);
+  instance.activationState = 'enabled';
+  instance.runtimeState = 'healthy';
+  instance.lifecycleRevision++;
+  assert.equal((await f.request()).json().candidates.at(-1).id, ref);
+  compatible = false;
+  assert.deepEqual(
+    (await f.request()).json().candidates.map(({ id }) => id),
+    [legacy.id, saved.id, sdk.id],
+  );
+  assert.equal(legacyDesktopScans, 1);
 });
