@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'runtime.ps1')
+. (Join-Path $PSScriptRoot 'legacy-warmup.ps1')
 $phase = 'preflight'
 try {
   Assert-Free
@@ -36,7 +37,15 @@ try {
   $launch = @('--remote-debugging-port=35451','--remote-debugging-address=127.0.0.1')
   $phase = 'legacy-write'
   $null = Start-Owned $exe $launch 'legacy-app'
-  Wait-Ready 'legacy'
+  try { Wait-Ready 'legacy' } catch {
+    Save-Receipt 'legacy-first-launch-failure' @{ message=$_.Exception.Message; candidateReached=$false; rawDefaultColdStartPassed=$false }
+    Quit-Owned 'legacy-before-warmup'
+    $phase = 'legacy-evidence-warmup'
+    Initialize-LegacyEvidence
+    $phase = 'legacy-write-after-warmup'
+    $null = Start-Owned $exe $launch 'legacy-prepared-app'
+    Wait-Ready 'legacy-prepared'
+  }
   Invoke-Browser 'seed' 'legacy'
   Record-Redis 'legacy-after-write' $business
   Quit-Owned 'legacy'

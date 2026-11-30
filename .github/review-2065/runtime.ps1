@@ -21,10 +21,10 @@ foreach ($directory in @($workspace, (Join-Path $profileRoot 'AppData\Local'), (
 function Save-Receipt([string]$Name, $Value) {
   $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath (Join-Path $evidence ($Name + '.json')) -Encoding utf8
 }
-function Start-Owned([string]$File, [string[]]$Arguments, [string]$Phase) {
+function Start-Owned([string]$File, [string[]]$Arguments, [string]$Phase, [hashtable]$ExtraEnvironment = @{}, [string]$WorkingDirectory = $croot) {
   $start = [Diagnostics.ProcessStartInfo]::new($File)
   $start.UseShellExecute = $false
-  $start.WorkingDirectory = $croot
+  $start.WorkingDirectory = $WorkingDirectory
   $start.RedirectStandardOutput = $true
   $start.RedirectStandardError = $true
   $start.Environment.Clear()
@@ -33,6 +33,7 @@ function Start-Owned([string]$File, [string[]]$Arguments, [string]$Phase) {
   }
   $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
   foreach ($pair in @{ HOME=$profileRoot; USERPROFILE=$profileRoot; APPDATA=(Join-Path $profileRoot 'AppData\Roaming'); LOCALAPPDATA=(Join-Path $profileRoot 'AppData\Local'); TEMP=(Join-Path $croot 'temp'); TMP=(Join-Path $croot 'temp') }.GetEnumerator()) { $start.Environment[$pair.Key] = $pair.Value }
+  foreach ($pair in $ExtraEnvironment.GetEnumerator()) { $start.Environment[$pair.Key] = [string]$pair.Value }
   foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
   $process = [Diagnostics.Process]::Start($start)
   $records.Add(@{ phase=$Phase; process=$process; stdout=$process.StandardOutput.ReadToEndAsync(); stderr=$process.StandardError.ReadToEndAsync() })
@@ -53,11 +54,11 @@ function Assert-Free {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Port $port already owned; will not stop its owner" }
   }
 }
-function Wait-Ready([string]$Label) {
+function Wait-Ready([string]$Label, [int]$Seconds = 180) {
   Write-Host "Waiting for durable API: $Label"
   $lastError = $null
   $lastHealth = $null
-  $deadline = [DateTime]::UtcNow.AddMinutes(3)
+  $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
   while ([DateTime]::UtcNow -lt $deadline) {
     try {
       $health = Invoke-RestMethod 'http://127.0.0.1:3004/health' -TimeoutSec 3
