@@ -140,9 +140,10 @@ export async function approveProfileUpdate(
 
     // ── Commit pipeline (idempotent; skips already-checkpointed steps — P1-1) ──
     if (!proposal.writtenPath) {
-      const writtenPath = lockKey;
+      let writtenPath = lockKey;
       try {
         await writeProfileApprovalStep(providerWriter, proposal, 'content', recovered);
+        if (proposal.targetLayer === 'capsule') writtenPath = repository.capsuleWritePath(proposal.createdBy);
       } catch (err) {
         // Primer not committed → safe to roll back to pending (ADV-3 / INV-8 stale).
         if (err instanceof MemoryProviderCallError) {
