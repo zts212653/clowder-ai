@@ -5,7 +5,11 @@ import { apiFetch } from '@/utils/api-client';
 import { WorkspacePluginFilePreview } from '../WorkspacePluginFilePreview';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
-vi.mock('@/components/content-review/FileActions', () => ({ FileActions: () => null }));
+vi.mock('@/components/content-review/FileActions', () => ({
+  FileActions: ({ source, appearance }: { source: { path: string; worktreeId: string }; appearance: string }) => (
+    <span data-file-appearance={appearance} data-file-owner={source.worktreeId} data-file-path={source.path} />
+  ),
+}));
 
 const origin = 'http://editor-00000000000000000000000000000000.localhost:56123';
 
@@ -122,6 +126,9 @@ describe('WorkspacePluginFilePreview', () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
     await renderPreview('docs/report.XLSX', false);
     expect(container.textContent).toContain('此格式暂不支持预览');
+    const actions = container.querySelector('[data-file-appearance="preview-fallback"]');
+    expect(actions?.getAttribute('data-file-owner')).toBe('project');
+    expect(actions?.getAttribute('data-file-path')).toBe('docs/report.XLSX');
     expect(container.textContent).not.toContain('System application fallback');
     expect(container.textContent).not.toContain('可在插件设置中检查预览插件');
   });
@@ -132,5 +139,71 @@ describe('WorkspacePluginFilePreview', () => {
     ready('1.0.0');
     expect(postMessage).not.toHaveBeenCalled();
     expect(port1.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('stays terse for three seconds, then shows one expectation line until data arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ready } = await open();
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+
+      act(() => vi.advanceTimersByTime(2_999));
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).toContain('预览仍在准备，完成后会自动显示，无需重新打开。');
+      expect(container.textContent).not.toContain('秒');
+      // The PDL sidebar keeps <output> inline and never loads utility CSS:
+      // the expectation must be its own block element, not a styled span.
+      expect(container.querySelector('output > div')?.textContent).toContain('预览仍在准备');
+
+      ready('1.0.0');
+      expect(container.textContent).not.toContain('正在打开预览');
+      expect(container.textContent).not.toContain('预览仍在准备');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a new wait when the open file changes', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(apiFetch).mockImplementation(() => new Promise(() => {}));
+      await renderPreview('docs/first.xlsx');
+      act(() => vi.advanceTimersByTime(3_100));
+      expect(container.textContent).toContain('预览仍在准备');
+
+      await renderPreview('docs/second.xlsx');
+      expect(container.textContent).toContain('正在打开预览…');
+      expect(container.textContent).not.toContain('预览仍在准备');
+      act(() => vi.advanceTimersByTime(3_100));
+      expect(container.textContent).toContain('预览仍在准备');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a fast preview clear after the three-second threshold', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ready } = await open();
+      ready('1.0.0');
+      act(() => vi.advanceTimersByTime(3_000));
+      expect(container.querySelector('output')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the caller fallback and checks native actions for that file', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await renderPreview('docs/unknown.bin', false);
+    expect(container.textContent).toContain('System application fallback');
+    expect(container.querySelector('[data-file-appearance="preview-fallback"]')?.getAttribute('data-file-path')).toBe(
+      'docs/unknown.bin',
+    );
   });
 });

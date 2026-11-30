@@ -117,7 +117,12 @@ export interface QueueRoutesOptions {
   /** Durable child turns: the KD-21 ledger, and a running child standing in for an owner no snapshot can verify. */
   turnExecutionStore?: Pick<
     ITurnExecutionStore,
-    'get' | 'listByParent' | 'transitionTerminal' | 'clearResponsePending' | 'listResponsePending'
+    | 'get'
+    | 'listByParent'
+    | 'transitionTerminal'
+    | 'clearResponsePending'
+    | 'listResponsePending'
+    | 'recordUserStopRequested'
   > &
     Partial<Pick<ITurnExecutionStore, 'listRunningByUser'>>;
   /** Existing managed-wake receipt owner; late-bound after delivery composition. */
@@ -1303,7 +1308,48 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         });
       }
       if (candidate.controlSource === 'tracker' && invocationTracker.has(threadId, catId)) {
-        return cancelTrackedInvocation({ threadId, userId, catId, request });
+        const turns = opts.turnExecutionStore;
+        const controller = invocationTracker.getController?.(threadId, catId);
+        const projectedChildId = candidate.activeRun?.invocationId;
+        const childId = candidate.invocationId ?? projectedChildId;
+        let child: TurnExecutionRecord | undefined;
+        let stopIntentPersistenceUnconfirmed = false;
+        if (turns && childId) {
+          try {
+            const turn = await turns.get(childId);
+            if (
+              turn?.status === 'running' &&
+              turn.parentInvocationId === executionId &&
+              turn.threadId === threadId &&
+              turn.userId === userId &&
+              turn.catId === catId
+            ) {
+              child = turn;
+              // Record the request before handing it to the provider: teardown can outlive this Host.
+              if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };
+            }
+          } catch (err) {
+            request.log.error({ err, invocationId: childId }, 'could not confirm exact user Stop persistence');
+            stopIntentPersistenceUnconfirmed = true;
+          }
+        }
+        // The ledger I/O may have yielded while this member took a new queue slot or turn.
+        const activeChildId = invocationTracker.getActiveSlots(threadId).find((slot) => slot.catId === catId)
+          ?.activeRun?.invocationId;
+        if (
+          invocationTracker.getExecutionId?.(threadId, catId) !== executionId ||
+          (controller && invocationTracker.getController?.(threadId, catId) !== controller) ||
+          (projectedChildId && activeChildId !== projectedChildId) ||
+          ((child || stopIntentPersistenceUnconfirmed) && activeChildId && activeChildId !== childId)
+        )
+          return { cancelled: false };
+        const result = cancelTrackedInvocation({ threadId, userId, catId, request });
+        if (!result.cancelled) return result;
+        const receipt = stopIntentPersistenceUnconfirmed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
+        const teardownPending = child ? hasUnconfirmedProviderTeardown(child) : stopIntentPersistenceUnconfirmed;
+        return teardownPending
+          ? { cancelled: false, cancellationRequested: true, ...receipt }
+          : { ...result, ...receipt };
       }
       const snapshot = await retryProcessOwnerSnapshot(request, opts.cliExecutionOwnerService);
       if (!snapshot.complete) {

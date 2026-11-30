@@ -9,7 +9,11 @@ import { MemoryHostBrokerStore } from '../src/domains/plugin/host-broker/stores.
 import { HostBrokerError } from '../src/domains/plugin/host-broker/types.js';
 import { staticEditorFixture, staticEditorManifest } from './plugin-static-editor.fixture.js';
 
-async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 'lease-renew', observerThrows = false) {
+async function heartbeatFixture(
+  t: TestContext,
+  stage: 'package-verification' | 'slow-verification' | 'lease-renew',
+  observerThrows = false,
+) {
   const f = await staticEditorFixture(staticEditorManifest());
   const installed = await f.install();
   const id = installed.pluginInstanceId;
@@ -29,6 +33,7 @@ async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 
   const broker = new HostBrokerControlPlane({ inventory: f.store, store, now: () => now });
   const locator = new FilesystemVerifiedPluginPackageLocator(join(f.root, 'cache'));
   let armed = false;
+  let verificationCount = 0;
   let verificationGate: Promise<void> | undefined;
   let entered!: () => void;
   const verificationEntered = new Promise<void>((resolve) => {
@@ -44,10 +49,11 @@ async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 
       const pkg = await locator.resolveInstalledPackage(digest);
       const verifyStaticIntegrity = pkg.verifyStaticIntegrity?.bind(pkg);
       const verify = async (work: () => Promise<void>) => {
-        if (armed && stage === 'package-verification') {
+        if (armed && stage !== 'lease-renew') {
+          verificationCount++;
           entered();
           await verificationGate;
-          throw fault;
+          if (stage === 'package-verification') throw fault;
         }
         await work();
       };
@@ -94,6 +100,7 @@ async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 
     secret,
     handle,
     verificationEntered,
+    verificationCount: () => verificationCount,
     arm: () => {
       armed = true;
     },
@@ -187,6 +194,29 @@ test('an overdue heartbeat reports timer delay separately from a real expired Br
   assert.equal(report.error.code, 'SESSION_NOT_ACTIVE');
   assert.equal(report.occurredAt, 71_000);
   assert.equal(instance.lastRuntimeError?.occurredAt, report.occurredAt);
+});
+
+test('a slow successful package check keeps the original ready editor lease usable', async (t) => {
+  const f = await heartbeatFixture(t, 'slow-verification');
+  const release = f.holdVerification();
+  t.after(release);
+  f.arm();
+  f.setTime(15_709); // First heartbeat arrives 4,709 ms late.
+  t.mock.timers.tick(10_000);
+  await f.verificationEntered;
+  for (const now of [25_709, 35_709]) {
+    f.setTime(now);
+    t.mock.timers.tick(10_000);
+    await turn();
+  }
+  f.setTime(45_141); // The successful check takes 29,432 ms on the Host clock.
+  assert.equal(f.verificationCount(), 1, 'a slow check must not accumulate additional scans');
+  f.disarm();
+  release();
+  const [session] = (await f.store.snapshot()).sessions;
+  assert.ok((session?.activeLeaseExpiresAt ?? 0) > 45_141, 'the real Broker lease expired during verification');
+  assert.equal(await f.runtime.features.run(f.handle.executionLease, async () => 'saved'), 'saved');
+  assert.equal(f.reports.length, 0);
 });
 
 test('a failed heartbeat released after stop cannot diagnose or crash the replacement generation', async (t) => {

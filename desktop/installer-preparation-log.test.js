@@ -30,7 +30,7 @@ const messages = installerSource
 const installDelete = installerSource.split('[InstallDelete]')[1].split('[UninstallRun]')[0];
 
 // Use real Inno execution and test-only PowerShell helper payloads.
-async function writeProbe(root, { createAppDir = false, helpers }) {
+async function writeProbe(root, { createAppDir = false, privileges = 'lowest', helpers }) {
   const helperSources = helpers
     .map(({ name, body }) => {
       const helper = path.join(root, name);
@@ -47,7 +47,8 @@ AppVersion=1.0.0
 DefaultDirName=${path.join(root, 'program')}
 CreateAppDir=${createAppDir ? 'yes' : 'no'}
 Uninstallable=no
-PrivilegesRequired=lowest
+PrivilegesRequired=${privileges}
+${privileges === 'admin' ? 'ArchitecturesInstallIn64BitMode=x64compatible' : ''}
 UsePreviousAppDir=no
 OutputDir=${root}
 OutputBaseFilename=probe
@@ -60,6 +61,7 @@ ${helperSources}
 [InstallDelete]
 ${installDelete}
 [Code]
+#include "${path.join(__dirname, 'installer/install-directory.iss')}"
 #include "${path.join(__dirname, 'installer/runtime-failure.iss')}"
 ${extractionOutput}
 #include "${path.join(__dirname, 'installer/install-preparation.iss')}"
@@ -87,6 +89,117 @@ async function runProbe(root, args = []) {
 
 const configureHelper = (body) => ({ name: 'configure-desktop-instance.ps1', body });
 const stopHelper = { name: 'stop-installed-desktop.ps1', body: 'exit 0\n' };
+
+test('native Setup provisions ordinary storage under the selected program directory', native, async () => {
+  await withTempRoot('setup-install-storage-', async (root) => {
+    const configureScript = fs.readFileSync(path.join(__dirname, 'scripts/configure-desktop-instance.ps1'), 'utf8');
+    await writeProbe(root, { createAppDir: true, helpers: [configureHelper(configureScript), stopHelper] });
+    const app = path.join(root, 'other install location');
+    const { installed, recorded } = await runProbe(root, [`/DIR=${app}`]);
+    assert.equal(installed.status, 0, recorded);
+    const marker = JSON.parse(fs.readFileSync(path.join(app, 'desktop-data-root.json'), 'utf8'));
+    assert.deepEqual(marker, { mode: 'install' });
+    assert.equal(fs.statSync(path.join(app, 'user-state')).isDirectory(), true);
+    assert.equal(fs.existsSync(path.join(root, 'program', 'user-state')), false);
+  });
+});
+
+test('native Setup checks the requesting account before marking an external data root', native, async () => {
+  await withTempRoot('setup-external-owner-', async (root) => {
+    const { execFileSync } = require('node:child_process');
+    const system32 = path.join(process.env.SystemRoot, 'System32');
+    const sid = execFileSync(path.join(system32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
+      encoding: 'utf8',
+    }).match(/,"(S-1-\d+(?:-\d+)+)"/)?.[1];
+    assert.ok(sid);
+    const foreign = path.join(root, 'foreign-owner');
+    fs.mkdirSync(foreign);
+    const own = path.join(root, 'owned 外置目录');
+    fs.mkdirSync(own);
+    const icacls = path.join(system32, 'icacls.exe');
+    execFileSync(icacls, [foreign, '/setowner', '*S-1-5-32-545'], { stdio: 'pipe' });
+    execFileSync(icacls, [own, '/setowner', `*${sid}`], { stdio: 'pipe' });
+    const configureScript = fs.readFileSync(path.join(__dirname, 'scripts/configure-desktop-instance.ps1'), 'utf8');
+    await writeProbe(root, { createAppDir: true, helpers: [configureHelper(configureScript), stopHelper] });
+
+    const denied = path.join(root, 'denied');
+    const rejected = await runProbe(root, [`/DIR=${denied}`, `/DesktopDataRoot=${foreign}`]);
+    assert.equal(rejected.installed.status, 7, rejected.recorded);
+    assert.match(rejected.recorded, /external data folder must be accessible and owned/i);
+    assert.equal(fs.existsSync(path.join(denied, 'desktop-data-root.json')), false);
+
+    const app = path.join(root, 'install');
+    const attached = await runProbe(root, [`/DIR=${app}`, `/DesktopDataRoot=${own}`]);
+    assert.equal(attached.installed.status, 0, attached.recorded);
+    assert.match(attached.recorded, /External data owner check: started=1, exit=0/);
+    const marker = JSON.parse(fs.readFileSync(path.join(app, 'desktop-data-root.json'), 'utf8'));
+    assert.deepEqual(marker, { dataRoot: fs.realpathSync.native(own), ownerSid: sid });
+  });
+});
+
+test(
+  'native elevated Setup gives a different standard account read-only access to its packaged helpers',
+  { skip: native.skip || process.env.CAT_CAFE_NATIVE_INSTALLER_CROSS_ACCOUNT !== '1' },
+  async (t) => {
+    await withTempRoot('setup-cross-account-', async (root) => {
+      const { setTimeout: delay } = require('node:timers/promises');
+      const handoff = path.join(root, 'helper-dir.txt');
+      const finished = path.join(root, 'reader-finished.txt');
+      await writeProbe(root, {
+        createAppDir: true,
+        privileges: 'admin',
+        helpers: [
+          configureHelper(
+            "if ($args -contains '-InspectExternalRoot') { 'YQ=='; [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }\nexit 0\n",
+          ),
+          {
+            ...stopHelper,
+            body: [
+              'param([string]$AppDir)',
+              '$root = Split-Path $AppDir',
+              "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'private-control.txt'), 'fixture')",
+              "[IO.File]::WriteAllText((Join-Path $root 'helper-dir.txt'), $PSScriptRoot)",
+              '$deadline = (Get-Date).AddSeconds(60)',
+              "while (-not (Test-Path -LiteralPath (Join-Path $root 'reader-finished.txt'))) {",
+              '  if ((Get-Date) -ge $deadline) { exit 73 }',
+              '  Start-Sleep -Milliseconds 100',
+              '}',
+              'exit 0',
+            ].join('\n'),
+          },
+        ],
+      });
+      const setup = runProbe(root, [`/DesktopDataRoot=${path.join(root, 'external data')}`]);
+      try {
+        const deadline = Date.now() + 75000;
+        while (!fs.existsSync(handoff) && Date.now() < deadline) await delay(100);
+        assert.ok(fs.existsSync(handoff), 'Setup did not reach the protected helper directory');
+        const helperDir = fs.readFileSync(handoff, 'utf8');
+        const checker = path.join(__dirname, 'test-helpers/preparation-helper-access.ps1');
+        const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+        const reader = await runNativeCommand(root, 'standard-reader', shell, [
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          checker,
+          '-HelperDirectory',
+          helperDir,
+        ]);
+        assert.equal(reader.status, 0, reader.stdout + reader.stderr);
+        const proof = JSON.parse(reader.stdout);
+        assert.notEqual(proof.readerSid, proof.setupSid);
+        t.diagnostic(reader.stdout.trim());
+      } finally {
+        fs.writeFileSync(finished, '');
+        await setup;
+      }
+      const { installed, recorded } = await setup;
+      assert.equal(installed.status, 0, recorded);
+      assert.match(recorded, /Created protected temporary directory:/);
+    });
+  },
+);
 
 test('native Setup records the actual identity-helper error before refusing installation', native, async () => {
   await withTempRoot('pr1519-prepare-log-', async (root) => {

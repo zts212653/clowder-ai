@@ -64,7 +64,7 @@ async function setup(t, { live = false } = {}) {
     assert.equal(q.outcome, 'enqueued');
     return q.entry;
   }
-  async function enqueueInput(target, replyTo) {
+  async function enqueueInput(target, replyTo, authorIntent) {
     const from = { kind: 'user', userId };
     const q = await f.queue.send(
       f.messages,
@@ -89,6 +89,7 @@ async function setup(t, { live = false } = {}) {
         targetCats: [target],
         intent: 'execute',
         autoExecute: false,
+        ...(authorIntent ? { authorIntentByCatId: { [target]: authorIntent } } : {}),
       },
     );
     assert.equal(q.outcome, 'enqueued');
@@ -190,32 +191,45 @@ async function until(test, description) {
   }
 }
 
-test('teardown waiting preserves the Task head and starts its independent next source once', async (t) => {
-  const f = await setup(t);
-  const next = await f.enqueueInput('gemini');
-  await f.processor.requestDrain(f.threadId);
-  await until(() => f.starts.length === 1, 'independent next source did not start');
-  assert.deepEqual(f.starts, [{ sourceId: next.payload.messageId, catId: 'gemini' }]);
-  f.assertWaiting();
+for (const [name, authorIntent] of [
+  ['ordinary next work', undefined],
+  ['guidance already fell back', { requested: 'continue_current', fallbackAt: 12, fallbackReason: 'no_active_parent' }],
+]) {
+  test('teardown waiting preserves the Task head and starts its independent next source once: ' + name, async (t) => {
+    const f = await setup(t);
+    const next = await f.enqueueInput('gemini', undefined, authorIntent);
+    await f.processor.requestDrain(f.threadId);
+    await until(() => f.starts.length === 1, 'independent next source did not start');
+    assert.deepEqual(f.starts, [{ sourceId: next.payload.messageId, catId: 'gemini' }]);
+    f.assertWaiting();
 
-  // Use the canonical store write to represent an independently verified teardown.
-  f.turns.recordProviderTeardown(f.old.invocationId, 20);
-  await f.processor.requestDrain(f.threadId);
-  await until(() => f.starts.length === 2, 'formal handoff did not start after teardown');
-  assert.deepEqual(f.starts[1], { sourceId: f.head.payload.messageId, catId: 'opus' });
-  assert.equal(f.tasks.get(f.task.id).ownerCatId, 'opus');
-  assert.equal(f.tasks.get(f.task.id).ownerRevision, 1);
-  await f.processor.requestDrain(f.threadId);
-  assert.equal(f.starts.length, 2);
-  const oldTurn = f.turns.get(f.old.invocationId);
-  assert.deepEqual([oldTurn.status, oldTurn.terminalReason, oldTurn.endedAt], ['interrupted', 'process_restart', 10]);
-  assert.deepEqual(f.errors, []);
-});
+    // Use the canonical store write to represent an independently verified teardown.
+    f.turns.recordProviderTeardown(f.old.invocationId, 20);
+    await f.processor.requestDrain(f.threadId);
+    await until(() => f.starts.length === 2, 'formal handoff did not start after teardown');
+    assert.deepEqual(f.starts[1], { sourceId: f.head.payload.messageId, catId: 'opus' });
+    assert.equal(f.tasks.get(f.task.id).ownerCatId, 'opus');
+    assert.equal(f.tasks.get(f.task.id).ownerRevision, 1);
+    await f.processor.requestDrain(f.threadId);
+    assert.equal(f.starts.length, 2);
+    const oldTurn = f.turns.get(f.old.invocationId);
+    assert.deepEqual([oldTurn.status, oldTurn.terminalReason, oldTurn.endedAt], ['interrupted', 'process_restart', 10]);
+    assert.deepEqual(f.errors, []);
+  });
+}
 
 for (const [name, blocked] of [
   ['handoff target', (f) => f.enqueueInput('opus')],
   ['previous writer target', (f) => f.enqueueInput('codex')],
   ['same Task', (f) => f.enqueueTask('gemini')],
+  [
+    'current-turn guidance',
+    (f) =>
+      f.enqueueInput('gemini', undefined, {
+        requested: 'continue_current',
+        boundParentInvocationId: 'other-active-parent',
+      }),
+  ],
   ['shared reply source', (f) => f.enqueueInput('gemini', f.head.payload.messageId)],
 ]) {
   test('teardown waiting keeps a following source with ' + name + ' queued', async (t) => {

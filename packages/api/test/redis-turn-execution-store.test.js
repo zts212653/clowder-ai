@@ -51,6 +51,29 @@ describe('RedisTurnExecutionStore', { skip: redisIsolationSkipReason(REDIS_URL) 
     await redis.quit();
   });
 
+  test('an exact user Stop is durable without claiming provider teardown or a terminal', async () => {
+    const stopped = runningInput({ invocationId: 'stop-original', providerLifecycleTracked: true });
+    await store.createRunning(stopped);
+    await store.markProviderStarted(stopped.invocationId, 110);
+    assert.equal(await store.recordUserStopRequested(stopped.invocationId, 120), true);
+    assert.equal(await store.recordUserStopRequested(stopped.invocationId, 130), true);
+    assert.equal(await store.recordUserStopRequested('stop-unknown', 140), false);
+
+    const reopened = new RedisTurnExecutionStore(redis);
+    const pending = await reopened.get(stopped.invocationId);
+    assert.equal(pending.userStopRequestedAt, 120);
+    assert.equal(pending.providerTeardownAt, undefined);
+    assert.equal(pending.status, 'running');
+    const [interrupted] = await reopened.interruptRunningBefore(150, {
+      endedAt: 160,
+      terminalReason: 'process_restart',
+    });
+    assert.equal(interrupted.userStopRequestedAt, 120);
+    assert.equal(interrupted.status, 'interrupted');
+    assert.equal(interrupted.terminalReason, 'process_restart');
+    assert.equal(await reopened.recordUserStopRequested(stopped.invocationId, 170), false);
+  });
+
   beforeEach(async (t) => {
     if (!connected) return t.skip('Redis not connected');
     await cleanupPrefixedRedisKeys(redis, ['turnexec:*', 'auth:inv:*', 'auth:latest:*']);
