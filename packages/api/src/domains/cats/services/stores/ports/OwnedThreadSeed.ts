@@ -12,6 +12,8 @@ export interface OwnedThreadSeed {
   readonly participants: readonly CatId[];
   readonly projectPath?: string;
   readonly parentThreadId?: string;
+  /** WorkTopic (v1): owning topic, so a replay reconstructs the same projection. */
+  readonly workTopicId?: string | null;
 }
 
 export function ownedThreadFromSeed(seed: OwnedThreadSeed): Thread {
@@ -27,6 +29,7 @@ export function ownedThreadFromSeed(seed: OwnedThreadSeed): Thread {
     title: seed.title,
     titleSource: seed.titleSource ?? (seed.title ? 'user' : 'temporary'),
     projectPath: seed.projectPath ?? 'default',
+    ...(seed.workTopicId ? { workTopicId: seed.workTopicId } : {}),
     participants: [...new Set(seed.participants)],
     createdAt: now,
     lastActiveAt: now,

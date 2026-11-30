@@ -142,6 +142,7 @@ export function assembleForSession(catId: CatId, options?: StaticIdentityOptions
     conciergeLines: null,
     worldContext: null,
     alwaysOnDocsBlock: null,
+    workTopicContext: null,
     a2aBallCheckContent: null,
     handoffDecisionTreeContent: null,
   };
@@ -220,6 +221,7 @@ export function assembleForTurn(context: InvocationContext): AssemblerInput {
     worldContext: context.worldContext ? flattenWorldContext(context.worldContext) : null,
     alwaysOnDocsBlock:
       context.alwaysOnDocs && context.alwaysOnDocs.length > 0 ? formatAlwaysOnDocs(context.alwaysOnDocs) : null,
+    workTopicContext: context.workTopicContext ?? null,
     a2aBallCheckContent: shouldA2A ? loadA2aBallCheck() || null : null,
     handoffDecisionTreeContent: null,
   };

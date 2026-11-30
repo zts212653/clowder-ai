@@ -6,6 +6,7 @@
  */
 
 import type { HookResolver } from '@cat-cafe/shared';
+import { D22Resolver } from './d22-work-topic.js';
 import {
   L1Resolver,
   L2Resolver,
@@ -108,6 +109,8 @@ const RESOLVER_MAP: ReadonlyMap<string, HookResolver> = new Map<string, HookReso
   ['D18', new D18Resolver()],
   ['D19', new D19Resolver()],
   ['D21', new D21Resolver()],
+  // WorkTopic (v1): read-only topic context for conversations inside a topic.
+  ['D22', new D22Resolver()],
   ['R1', new R1Resolver()],
   ['R2', new R2Resolver()],
   ['N1', new N1Resolver()],

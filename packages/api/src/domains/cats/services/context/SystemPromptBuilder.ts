@@ -174,6 +174,11 @@ export interface InvocationContext {
    */
   worldContext?: WorldContextEnvelope;
   /**
+   * WorkTopic (v1): read-only topic snapshot for conversations that belong to a
+   * work topic. Injected through the per-turn hook pipeline (D22).
+   */
+  workTopicContext?: import('@cat-cafe/shared').WorkTopicAgentContext;
+  /**
    * F229: Concierge thread marker.
    * When 'concierge', ConciergePromptSection is injected into the invocation context.
    */

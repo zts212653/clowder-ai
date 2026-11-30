@@ -359,6 +359,10 @@ import { createVignetteWriter } from './domains/taste/services/writeVignette.js'
 import { createTasteProposalStore } from './domains/taste/stores/factories/TasteProposalStoreFactory.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
+import { MemoryWorkTopicStore } from './domains/work-topics/store/MemoryWorkTopicStore.js';
+import { RedisWorkTopicStore } from './domains/work-topics/store/RedisWorkTopicStore.js';
+import { TopicFileService } from './domains/work-topics/topic-file-service.js';
+import { WorkTopicService } from './domains/work-topics/work-topic-service.js';
 import { createApiServer } from './infrastructure/api-server.js';
 import { createDuckCapabilityPublicAdapter } from './infrastructure/capability-evolution/adapters/microduck-exploration/duck-capability-public-adapter.js';
 import {
@@ -624,6 +628,7 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
+import { workTopicRoutes } from './routes/work-topics.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
@@ -1236,6 +1241,11 @@ async function initializeApi(
   const deliveryCursorStore = new DeliveryCursorStore(sessionStore, cursorCanonicalizer);
   const threadStore = createThreadStore(redis);
   ownerRoomThreads = threadStore;
+  // WorkTopic (v1): same Redis database as the thread store; memory fallback keeps
+  // the Redis-less dev/test path bootable. Topic-private files never become linked roots.
+  const workTopicStore = redis ? new RedisWorkTopicStore(redis) : new MemoryWorkTopicStore();
+  const workTopicService = new WorkTopicService({ store: workTopicStore, threadStore });
+  const topicFileService = new TopicFileService({ store: workTopicStore, service: workTopicService });
   const proposalStore = createProposalStore(redis);
   const handoffProposalStore = createSessionHandoffProposalStore(redis);
   // F246 Phase B: dispatch proposal store for assign_work effect-class approvals
@@ -3059,6 +3069,7 @@ async function initializeApi(
     ...(deliveryCursorStore ? { deliveryCursorStore } : {}),
     ...(sessionStore ? { sessionStore } : {}),
     ...(threadStore ? { threadStore } : {}),
+    workTopicService,
     sessionChainStore,
     contextEpochOwner,
     hookAuthenticationReady: sessionHookAuthenticationReady,
@@ -5402,7 +5413,10 @@ async function initializeApi(
       | { markThreadDirty(threadId: string): void; flushDirtyThreads?(): number | Promise<number> }
       | undefined,
     conciergeThreadService: conciergeThreadServiceShared,
+    workTopicService,
+    workTopicStore,
   });
+  await app.register(workTopicRoutes, { workTopicService, topicFileService, threadStore });
   await app.register(routingPreviewRoutes, { threadStore, router });
   await app.register(labelsRoutes, { labelStore, threadStore });
   await app.register(threadBranchRoutes, {

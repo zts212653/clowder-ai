@@ -16,6 +16,8 @@ export async function readRecentWorksView(input: {
   userId: string;
   limit: number;
   projectId?: string;
+  /** WorkTopic (v1): member threads replace the projectPath filter (track A). */
+  memberThreadIds?: ReadonlySet<string>;
   threadStore: IThreadStore;
   messageStore: IMessageStore | undefined;
   independent: IndependentWorkCataloguePort | undefined;
@@ -25,14 +27,18 @@ export async function readRecentWorksView(input: {
     messages: readonly StoredMessage[],
   ): Promise<{ artifacts: ThreadArtifactDTO[]; complete: boolean }>;
 }): Promise<GlobalArtifactsResponse & { complete: boolean }> {
+  const scoped = input.memberThreadIds !== undefined || input.projectId !== undefined;
   const threads = (await input.threadStore.list(input.userId)).filter(
     (thread) =>
       (thread.createdBy === input.userId || thread.createdBy === 'system') &&
-      (input.projectId === undefined || thread.projectPath === input.projectId),
+      (input.memberThreadIds !== undefined
+        ? input.memberThreadIds.has(thread.id)
+        : input.projectId === undefined || thread.projectPath === input.projectId),
   );
-  if (input.projectId !== undefined && threads.length === 0)
+  if (scoped && threads.length === 0) {
     return { artifacts: [], total: 0, workLineage: 'resolved', complete: true };
-  if (input.projectId !== undefined) {
+  }
+  if (scoped) {
     threads.sort((a, b) => b.lastActiveAt - a.lastActiveAt || b.id.localeCompare(a.id));
   }
   const threadTitles = new Map(threads.map((thread) => [thread.id, thread.title ?? thread.id]));
@@ -40,9 +46,9 @@ export async function readRecentWorksView(input: {
     if (input.messageStore) {
       try {
         const scanInput = { store: input.messageStore, userId: input.userId, threadTitles };
-        return input.projectId === undefined
-          ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
-          : await collectRecentProjectWorkCandidates(scanInput);
+        return scoped
+          ? await collectRecentProjectWorkCandidates(scanInput)
+          : await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit });
       } catch {
         /* An unavailable source cannot certify empty history. Other original sources remain useful. */
       }

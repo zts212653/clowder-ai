@@ -1187,6 +1187,8 @@ export interface InvocationDeps {
   >;
   readonly resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
   readonly messageStore?: import('../../stores/ports/MessageStore.js').IMessageStore;
+  /** WorkTopic (v1): read-only topic context for the owning conversation (fail-open). */
+  readonly workTopicService?: import('../../../../work-topics/work-topic-service.js').WorkTopicService;
   /** F293: fresh owner-scoped sparse routing projection resolved for every provider generation. */
   readonly routingContextPromptProjection?: import('../../../../routing-context/RoutingContextPromptProjector.js').RoutingContextPromptProjectionPort;
   /** F293: observes routing evidence only after the canonical child terminal is durable. */
