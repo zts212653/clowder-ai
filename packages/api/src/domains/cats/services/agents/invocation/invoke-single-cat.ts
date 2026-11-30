@@ -116,6 +116,7 @@ import { estimateTokens } from '../../../../../utils/token-counter.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,
+  pendingWindowsProviderStops,
   type WindowsProviderHostScope,
   waitForWindowsProviderFinalization,
 } from '../../../../../utils/windows-provider-host.js';
@@ -2429,6 +2430,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
   let providerTeardownUnconfirmed = false;
   let reportUnconfirmedWindowsExit = false;
+  let windowsProviderStop: ReturnType<typeof pendingWindowsProviderStops.get>;
   // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
   let windowsHostScope: WindowsProviderHostScope | undefined;
   const unconfirmedTeardownMessage = () => ({
@@ -7017,6 +7019,30 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       tracing: { traceId: sc.traceId, spanId: sc.spanId, ...(parentSid ? { parentSpanId: parentSid } : {}) },
     };
   } finally {
+    async function releaseStoppedProviderResources() {
+      if (deps.turnExecutionStore && ownsTurnExecution) {
+        if (ordinaryTaskExecutionId) {
+          await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId).catch((err) => {
+            log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
+          });
+        }
+        await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId }).catch((err) => {
+          log.error({ invocationId, err }, 'Created Task execution release remains pending');
+        });
+      }
+      // F118/#1329: release runtime resume custody before conversation policy custody.
+      for (const release of sessionMutexReleases.splice(0).reverse()) release();
+      if (openCodeRuntimeConfigPath) {
+        const openCodeRuntimeConfigDir = dirname(openCodeRuntimeConfigPath);
+        await rm(openCodeRuntimeConfigDir, { recursive: true, force: true }).catch((err) => {
+          log.warn(
+            { invocationId, path: openCodeRuntimeConfigDir, err },
+            'Failed to remove OpenCode runtime config dir',
+          );
+        });
+      }
+    }
+
     memberTimeout?.close();
     // F117 KD-22: a member stopped by its output timeout failed; any other stop cancelled it.
     const timedOut = callerSignal?.aborted === true && callerSignal.reason === MEMBER_TIMEOUT_REASON;
@@ -7089,6 +7115,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
         if (scope && canConfirmWindowsExit) {
           let loggedPendingExit = false;
+          let pendingVerification: Promise<number | undefined> | undefined;
           const confirmed = await waitForWindowsProviderFinalization(
             scope.execution,
             () =>
@@ -7111,6 +7138,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             {
               isShuttingDown: deps.isRuntimeShuttingDown,
               signal: callerSignal,
+              onPendingVerification: (pending) => {
+                pendingVerification = pending;
+              },
               onConfirmed: async () => {
                 result = await commitTerminal(Date.now());
               },
@@ -7123,6 +7153,32 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 ? { status: 'failed', endedAt: Date.now(), terminalReason: MEMBER_TIMEOUT_REASON }
                 : { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
             result = await commitTerminal();
+          }
+          if (!confirmed && pendingVerification) {
+            windowsProviderStop = {
+              invocationId,
+              confirmation: pendingVerification,
+              settle: async (verifiedAt) => {
+                const current = await turnStore.get(invocationId);
+                if (
+                  !current ||
+                  current.parentInvocationId !== scope.execution.executionId ||
+                  current.threadId !== threadId ||
+                  current.userId !== userId ||
+                  current.catId !== catId
+                )
+                  return undefined;
+                if (terminal.status === 'succeeded' && current.userStopRequestedAt !== undefined) {
+                  terminal = { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
+                }
+                const settled = (await commitTerminal(verifiedAt)).record;
+                if (!settled || settled.status === 'running' || settled.providerTeardownAt === undefined)
+                  return undefined;
+                scope.clearEvidence();
+                await releaseStoppedProviderResources();
+                return settled;
+              },
+            };
           }
         }
         // A restart's cut turns are owed in the store and continued by the next boot.
@@ -7174,36 +7230,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // never manufacture lifecycle truth from logs or the auth registry.
         log.error({ invocationId, terminal, err }, 'Turn execution terminal transition failed');
       }
-      if (!providerTeardownUnconfirmed && ordinaryTaskExecutionId) {
-        try {
-          await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
-        } catch (err) {
-          log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
-        }
-      }
-      if (!providerTeardownUnconfirmed) {
-        try {
-          await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
-        } catch (err) {
-          log.error({ invocationId, err }, 'Created Task execution release remains pending');
-        }
-      }
     }
 
-    // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived
-    // (abort / error / timeout). Mirrors PR #732 mention_dispatch abort-safety pattern.
+    // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived.
     toolSpanTracker.endAllOrphans('aborted');
-
-    // F118/#1329: Release runtime resume custody before conversation policy
-    // custody. Every release is idempotent, including partial acquisition.
-    if (!providerTeardownUnconfirmed) for (const release of sessionMutexReleases.reverse()) release();
-
-    if (openCodeRuntimeConfigPath && !providerTeardownUnconfirmed) {
-      const openCodeRuntimeConfigDir = dirname(openCodeRuntimeConfigPath);
-      await rm(openCodeRuntimeConfigDir, { recursive: true, force: true }).catch((err) => {
-        log.warn({ invocationId, path: openCodeRuntimeConfigDir, err }, 'Failed to remove OpenCode runtime config dir');
-      });
-    }
+    if (!providerTeardownUnconfirmed) await releaseStoppedProviderResources();
 
     // F118 AC-C5: Fallback audit for generator .return() path (#99)
     // If generator was force-returned (e.g. AbortController, client disconnect)
@@ -7272,6 +7303,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     invocationSpan.end();
     // biome-ignore lint/correctness/noUnsafeFinally: explicit consumer return must report failed teardown after local cleanup.
     if (teardownFailure !== undefined) throw teardownFailure;
-    if (reportUnconfirmedWindowsExit && providerTeardownUnconfirmed) yield unconfirmedTeardownMessage();
+    if (reportUnconfirmedWindowsExit && providerTeardownUnconfirmed) {
+      const status = unconfirmedTeardownMessage();
+      if (windowsProviderStop) pendingWindowsProviderStops.set(status, windowsProviderStop);
+      yield status;
+    }
   }
 }

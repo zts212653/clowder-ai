@@ -38,6 +38,7 @@ import {
   commitRecoveredFailedResponse,
 } from '../../../../../routes/callback-a2a-trigger.js';
 import { emitQueueUpdated, isPublicQueueEntry } from '../../../../../utils/queue-enrichment.js';
+import { pendingWindowsProviderStops } from '../../../../../utils/windows-provider-host.js';
 import type { ActionSuccessorLeaseStore } from '../../../../ball-custody/ActionSuccessorLeaseStore.js';
 import {
   resolveQueueTurnCustodyWake,
@@ -179,6 +180,7 @@ import { requireInvocationRecordUpdate } from './require-invocation-record-updat
 import {
   lifecycleResponseIdempotencyKey,
   recordTurnOutputVerdict,
+  settleOnlineWindowsResponseFromDraft,
   settleResponseFromDraft,
 } from './response-draft-settlement.js';
 import {
@@ -283,6 +285,7 @@ interface TrackerLike {
   ): (() => void) | null;
   getAgentClientActiveRunDispatcher?(threadId: string, catId: string): AgentClientActiveRunDispatcher | undefined;
   getActiveSlots?(threadId: string): Array<{ catId: string; startedAt: number; activeRun?: LifecycleActiveRun }>;
+  getLifecycleResponseMessageId?(threadId: string, catId: string, invocationId: string): string | undefined;
   appendLifecycleActiveRunInputs?(
     threadId: string,
     catId: string,
@@ -323,6 +326,7 @@ interface QueueExecutionResult {
   retryReason?: QueueRetryReason;
   retryReasonsByTarget?: ReadonlyMap<string, QueueRetryReason>;
   providerTeardownUnconfirmed?: true;
+  recoverWindowsProviderStops?: () => Promise<InvocationFinalStatus | undefined>;
 }
 
 /** Stop is an event for this unstarted attempt, even after its fence is consumed. */
@@ -4176,9 +4180,20 @@ export class QueueProcessor {
       routingOwnerRetryTarget,
       automaticAdmission,
     ).then(
-      (result) => {
+      async (result) => {
         reportAdmission?.(false);
-        if (result.providerTeardownUnconfirmed) return;
+        if (result.providerTeardownUnconfirmed) {
+          delete reservation.producerInFlight;
+          const recovered = await result.recoverWindowsProviderStops?.().catch((err) => {
+            this.deps.log.error(
+              { err, invocationId: result.invocationId },
+              '[QueueProcessor] late Windows stop settlement failed',
+            );
+          });
+          if (!recovered) return;
+          result.status = recovered;
+          delete result.primarySettlementIncomplete;
+        }
         if (result.prestartAdmissionDeferred) {
           // Nothing reached tracker/provider custody. This is neither a terminal
           // invocation nor authority to wake its own restored source.
@@ -5244,6 +5259,7 @@ export class QueueProcessor {
     let undeliverableFailureWake: string | undefined;
     let lifecycleAdmissionUnknown = false;
     const unconfirmedProviderCats = new Set<string>();
+    const pendingWindowsStops = new Map<string, NonNullable<ReturnType<typeof pendingWindowsProviderStops.get>>>();
     let lifecycleQueueTargetsRetired = false;
     const lifecycleRetiredTargets = new Set<string>();
     const preAdmissionFailedTargets = new Set<string>();
@@ -6864,6 +6880,8 @@ export class QueueProcessor {
       )) {
         if (msg.providerTeardown === 'unconfirmed' && typeof msg.catId === 'string' && targetCats.includes(msg.catId)) {
           unconfirmedProviderCats.add(msg.catId);
+          const windowsProviderStop = pendingWindowsProviderStops.get(msg);
+          if (windowsProviderStop) pendingWindowsStops.set(msg.catId, windowsProviderStop);
           socketManager.broadcastAgentMessage(
             {
               ...msg,
@@ -7134,6 +7152,98 @@ export class QueueProcessor {
         const result = executionResult('failed');
         result.primarySettlementIncomplete = true;
         result.providerTeardownUnconfirmed = true;
+        const parentId = invocationId;
+        const batchController = controller;
+        const getParent = invocationRecordStore.get?.bind(invocationRecordStore);
+        if (pendingWindowsStops.size > 0 && processingReservation && parentId && batchController && getParent) {
+          result.recoverWindowsProviderStops = async () => {
+            // A late proof can settle its own child even when the parent's slot has already changed hands.
+            const sameOwners = () =>
+              this.processingSlots.get(QueueProcessor.slotKey(threadId, primaryCat)) === processingReservation &&
+              targetCats.every((catId) => {
+                const current = invocationTracker.getController?.(threadId, catId);
+                if (!current) return !invocationTracker.has(threadId, catId);
+                const childId = pendingWindowsStops.get(catId)?.invocationId ?? terminalInvocationIdByCatId[catId];
+                return (
+                  current === admittedControllerByCat.get(catId) &&
+                  invocationTracker.getExecutionId?.(threadId, catId) === invocationId &&
+                  (!childId || Boolean(invocationTracker.getLifecycleResponseMessageId?.(threadId, catId, childId)))
+                );
+              });
+            const recovered = await Promise.all(
+              [...pendingWindowsStops.values()].map(async (stop) => {
+                const { invocationId: childId } = stop;
+                const verifiedAt = await stop.confirmation;
+                if (verifiedAt === undefined) return undefined;
+                if (sameOwners()) processingReservation.producerInFlight = true;
+                const turn = await stop.settle(verifiedAt);
+                if (
+                  !turn ||
+                  turn.invocationId !== childId ||
+                  turn.parentInvocationId !== invocationId ||
+                  turn.threadId !== threadId ||
+                  turn.userId !== userId
+                )
+                  return undefined;
+                const response = await settleOnlineWindowsResponseFromDraft(
+                  {
+                    messageStore,
+                    ...(this.deps.draftStore ? { draftStore: this.deps.draftStore } : {}),
+                    ...(this.deps.turnExecutionStore ? { turnStore: this.deps.turnExecutionStore } : {}),
+                    invocationRecords: { get: getParent },
+                    commitFailedResponse: (response, patch) =>
+                      commitRecoveredFailedResponse(
+                        { socketManager, queueProcessor: this, messageStore, invocationQueue: queue, log },
+                        response,
+                        patch,
+                      ),
+                    emit: (recipient, message) => this.emitLifecycleMessageUpdated(recipient, message),
+                  },
+                  turn,
+                );
+                return response.kind === 'no_response'
+                  ? turn.status
+                  : response.message.lifecycle?.kind === 'response'
+                    ? response.message.lifecycle.status
+                    : undefined;
+              }),
+            );
+            if (
+              recovered.length !== unconfirmedProviderCats.size ||
+              recovered.some((status) => !status) ||
+              !sameOwners()
+            )
+              return;
+            const parent = await getParent(parentId);
+            if (!parent || !sameOwners()) return;
+            const status =
+              parent.status !== 'running'
+                ? parent.status
+                : batchController.signal.aborted || recovered.every((child) => child === 'canceled')
+                  ? 'canceled'
+                  : recovered.some((child) => child === 'completed' || child === 'succeeded') ||
+                      terminalDispositions.getSuccessfulCatIds().length > 0
+                    ? 'succeeded'
+                    : 'failed';
+            if (status !== 'succeeded' && status !== 'failed' && status !== 'canceled') return;
+            if (
+              parent.status === 'running' &&
+              !(await invocationRecordStore.update(parentId, { status, expectedStatus: 'running' }))
+            )
+              return;
+            if (!sameOwners()) return;
+            if (!lifecycleQueueTargetsRetired) {
+              await this.settleAttemptQueueEntry(entry, status);
+              for (const batched of exactBatchEntries) await this.settleAttemptQueueEntry(batched, status);
+            }
+            if (!sameOwners()) return;
+            for (const catId of targetCats) invocationTracker.releaseTerminalByExecutionId(threadId, catId, parentId);
+            this.routeChainTracker.release(parentId);
+            if (batchController.signal.reason === 'cancel_all')
+              this.suppressAutoResume(threadId, primaryCat, [parentId]);
+            return status;
+          };
+        }
         return result;
       }
       // 8. Check abort before marking succeeded (F122B B6 P1: abort→succeeded bug fix)

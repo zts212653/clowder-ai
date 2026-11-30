@@ -19,6 +19,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import type { TurnExecutionRecord } from '@cat-cafe/shared';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import { clearWindowsJobExecutionLink, recordWindowsJobExecutionLink } from './windows-job-execution-links.js';
 import {
@@ -43,6 +44,16 @@ const OUTPUT_GRACE_MS = 2_000;
 
 const finalizingProviders = new Map<string, CliExecutionOwnerRef>();
 
+/** Non-wire handoff from the bounded invocation iterator to its Queue consumer. */
+export const pendingWindowsProviderStops = new WeakMap<
+  object,
+  {
+    invocationId: string;
+    confirmation: Promise<number | undefined>;
+    settle: (verifiedAt: number) => Promise<TurnExecutionRecord | undefined>;
+  }
+>();
+
 export function isWindowsProviderFinalizing(execution: CliExecutionOwnerRef): boolean {
   const current = finalizingProviders.get(execution.invocationId);
   return (
@@ -63,6 +74,7 @@ export async function waitForWindowsProviderFinalization(
     signal?: AbortSignal;
     isShuttingDown?: () => boolean | Promise<boolean>;
     onConfirmed?: () => void | Promise<void>;
+    onPendingVerification?: (pending: Promise<number | undefined>) => void;
   } = {},
 ): Promise<boolean> {
   const deadline = AbortSignal.timeout(options.timeoutMs ?? FINALIZATION_TIMEOUT_MS);
@@ -75,8 +87,17 @@ export async function waitForWindowsProviderFinalization(
   finalizingProviders.set(execution.invocationId, execution);
   try {
     while (!signal.aborted) {
-      const confirmed = await Promise.race([confirmStop(), aborted]);
-      if (signal.aborted) return false;
+      const verification = confirmStop();
+      const confirmed = await Promise.race([verification, aborted]);
+      if (signal.aborted) {
+        options.onPendingVerification?.(
+          verification.then(
+            (stopped) => (stopped ? Date.now() : undefined),
+            () => undefined,
+          ),
+        );
+        return false;
+      }
       if (confirmed) {
         await options.onConfirmed?.();
         return true;

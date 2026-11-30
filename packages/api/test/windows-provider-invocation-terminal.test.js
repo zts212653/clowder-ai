@@ -1,18 +1,25 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MEMBER_TIMEOUT_REASON } from '../dist/domains/cats/services/agents/invocation/member-output-timeout.js';
 import { TurnExecutionStartupReconciler } from '../dist/domains/cats/services/agents/invocation/TurnExecutionStartupReconciler.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { DraftStore } from '../dist/domains/cats/services/stores/ports/DraftStore.js';
+import { createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
+import { harness, waitFor } from './helpers/issue1371-queue-harness.js';
+import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/message-from-fixtures.js';
 
 let createScope;
 globalThis.windowsProviderTerminalFixture = (options) => createScope(options);
 const windowsHostUrl = new URL('../dist/utils/windows-provider-host.js', import.meta.url);
 const hostFixtureSource = [
-  'export { bindWindowsProviderHostScope, waitForWindowsProviderFinalization } from ' +
+  'export { bindWindowsProviderHostScope, pendingWindowsProviderStops, waitForWindowsProviderFinalization } from ' +
     JSON.stringify(windowsHostUrl.href) +
     ';',
   'export const createWindowsProviderHostScope = (options) => globalThis.windowsProviderTerminalFixture(options);',
@@ -166,3 +173,268 @@ test('successful Windows turns commit only after their own Job proof', { timeout
   assert.ok(turn.store.get('success').providerTeardownAt);
   assert.equal(turn.cleared(), 1);
 });
+
+for (const kind of ['native', 'replacement']) {
+  test(
+    `late Windows Job proof settles the original Queue turn (${kind})`,
+    { timeout: 85_000, skip: kind === 'native' && process.platform !== 'win32' },
+    async (t) => {
+      const h = await harness();
+      const turns = new InMemoryTurnExecutionStore();
+      const drafts = new DraftStore();
+      const releaseProof = Promise.withResolvers();
+      const status = Promise.withResolvers();
+      const entered = Promise.withResolvers();
+      let calls = 0;
+      let responseId;
+      let nextResponseId;
+      let providerPid;
+      let verificationStartedAt;
+      let scope;
+      const childId = 'late-job-child';
+      const threadId = 'thread-1';
+      const userId = 'user-1';
+      const catId = 'opus';
+      const ownership = { threadId, userId, catId, invocationId: childId };
+      h.processor.deps.turnExecutionStore = turns;
+      h.processor.deps.draftStore = drafts;
+      const cacheDir = kind === 'native' ? mkdtempSync(join(tmpdir(), 'late-windows-job-')) : undefined;
+      const previousCache = process.env.PSModuleAnalysisCachePath;
+      if (cacheDir) process.env.PSModuleAnalysisCachePath = join(cacheDir, 'ModuleAnalysisCache');
+      const fallback = async function* (u, _c, th, msg, _targets, _intent, opt) {
+        const replacementId = 'next-job-child';
+        const next = await opt.onLifecycleInvocationStarted({
+          userId: u,
+          threadId: th,
+          catId,
+          invocationId: replacementId,
+          parentInvocationId: opt.parentInvocationId,
+          startedAt: Date.now(),
+        });
+        await opt.onPromptMessagesExposed({
+          userId: u,
+          threadId: th,
+          catId,
+          invocationId: replacementId,
+          messageIds: [msg],
+          seenAt: Date.now(),
+        });
+        nextResponseId = next.responseMessageId;
+        await h.store.commitLifecycleResponseTerminal(nextResponseId, {
+          invocationId: replacementId,
+          status: 'completed',
+          completedAt: Date.now(),
+          content: 'only queued successor',
+          mentions: [],
+        });
+        yield { type: 'done', catId, invocationId: replacementId, timestamp: Date.now() };
+      };
+      createScope = async (options) => {
+        if (kind === 'native') scope = await createWindowsProviderHostScope(options);
+        return {
+          execution: options.execution,
+          async close() {
+            verificationStartedAt ??= performance.now();
+            await releaseProof.promise;
+            return scope ? scope.close() : true;
+          },
+          clearEvidence() {
+            scope?.clearEvidence();
+          },
+        };
+      };
+      t.after(async () => {
+        releaseProof.resolve();
+        if (scope && (await scope.close())) scope.clearEvidence();
+        if (cacheDir) {
+          if (previousCache === undefined) delete process.env.PSModuleAnalysisCachePath;
+          else process.env.PSModuleAnalysisCachePath = previousCache;
+          rmSync(cacheDir, { recursive: true, force: true });
+        }
+        await h.app.close();
+      });
+      h.routeExecution.mock.mockImplementation(async function* (u, c, th, msg, targets, intent, opt) {
+        if (++calls > 1) return yield* fallback(u, c, th, msg, targets, intent, opt);
+        const secondCat = 'codex';
+        turns.createRunning({
+          invocationId: 'completed-sibling',
+          parentInvocationId: opt.parentInvocationId,
+          threadId,
+          userId,
+          catId: secondCat,
+          executionKind: 'ordinary',
+          startedAt: Date.now(),
+          outputFence: 'open',
+        });
+        const second = await opt.onLifecycleInvocationStarted({
+          userId,
+          threadId,
+          catId: secondCat,
+          invocationId: 'completed-sibling',
+          parentInvocationId: opt.parentInvocationId,
+          startedAt: Date.now(),
+        });
+        await opt.onPromptMessagesExposed({
+          userId,
+          threadId,
+          catId: secondCat,
+          invocationId: 'completed-sibling',
+          messageIds: [msg],
+          seenAt: Date.now(),
+        });
+        await h.store.commitLifecycleResponseTerminal(second.responseMessageId, {
+          invocationId: 'completed-sibling',
+          status: 'completed',
+          completedAt: Date.now(),
+          content: 'ordinary sibling',
+          mentions: [],
+        });
+        turns.transitionTerminal('completed-sibling', { status: 'succeeded', endedAt: Date.now() });
+        yield { type: 'done', catId: secondCat, invocationId: 'completed-sibling', timestamp: Date.now() };
+        const stop = new AbortController();
+        for await (const event of invokeSingleCat(
+          {
+            registry: {
+              create: async () => ({ invocationId: childId, callbackToken: 'fixture-token' }),
+              verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
+            },
+            sessionManager: {
+              get: async () => undefined,
+              getOrCreate: async () => ({}),
+              store: async () => {},
+              delete: async () => {},
+              resolveWorkingDirectory: tmpdir,
+            },
+            threadStore: null,
+            apiUrl: 'http://127.0.0.1:0',
+            turnExecutionStore: turns,
+          },
+          {
+            ...ownership,
+            parentInvocationId: opt.parentInvocationId,
+            prompt: 'fixture',
+            isLastCat: true,
+            signal: stop.signal,
+            onLifecycleInvocationStarted: async (input) => {
+              const admitted = await opt.onLifecycleInvocationStarted(input);
+              responseId = admitted.responseMessageId;
+              return admitted;
+            },
+            service: {
+              windowsProviderHosts: true,
+              async *invoke() {
+                if (scope) {
+                  const host = await scope.take();
+                  const writer = host.launch({
+                    command: process.execPath,
+                    args: ['-e', 'console.log(process.pid); setInterval(() => {}, 1000);'],
+                  });
+                  const [chunk] = await once(writer.stdout, 'data');
+                  providerPid = Number(String(chunk).trim());
+                  assert.equal(process.kill(providerPid, 0), true);
+                }
+                entered.resolve();
+                await opt.onPromptMessagesExposed({ ...ownership, messageIds: [msg], seenAt: Date.now() });
+                drafts.upsert({
+                  ...ownership,
+                  content: 'the original reply from the exact child',
+                  updatedAt: Date.now(),
+                });
+                yield {
+                  type: 'text',
+                  catId,
+                  content: 'the original reply from the exact child',
+                  timestamp: Date.now(),
+                };
+                yield { type: 'done', catId, timestamp: Date.now() };
+              },
+            },
+          },
+        )) {
+          if (event.providerTeardown === 'unconfirmed') status.resolve();
+          if (event.type !== 'done') yield event;
+        }
+      });
+      h.releaseCreate();
+      await h.processor.requestDrain(threadId);
+      assert.equal(
+        await Promise.race([entered.promise.then(() => true), delay(12_000, false, { ref: false })]),
+        true,
+        JSON.stringify(
+          h.processor.deps.log.error.mock.calls.map(({ arguments: args }) => args),
+          (_key, value) => (value instanceof Error ? String(value) : value),
+        ),
+      );
+      const queued = canonicalTestQueueInput({
+        threadId,
+        userId,
+        kind: 'conversation_input',
+        sourceId: 'queued-after-job',
+        content: 'run next once',
+        targetCats: [catId],
+        intent: 'execute',
+      });
+      await h.queue.send(
+        h.store,
+        canonicalTestMessageInput({
+          threadId,
+          userId,
+          from: queued.from,
+          catId: null,
+          mentions: queued.targetCats,
+          content: queued.content,
+          timestamp: Date.now(),
+          deliveryStatus: 'queued',
+        }),
+        queued,
+      );
+      await status.promise;
+      assert.ok(performance.now() - verificationStartedAt >= 29_900);
+      await waitFor(() => h.processor.listAbandonedProviderTeardowns(threadId, userId).includes('inv-1'));
+      assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
+      assert.equal(turns.get(childId).providerTeardownAt, undefined);
+      assert.equal(calls, 1);
+      let replacement;
+      if (kind === 'replacement') {
+        h.tracker.completeAll(threadId, [catId]);
+        replacement = h.tracker.start(threadId, catId, userId, [catId], 'inv-1');
+        assert.ok(
+          h.tracker.bindLifecycleActiveRun(
+            {
+              threadId,
+              targetId: catId,
+              invocationId: 'replacement-child',
+              responseMessageId: 'replacement-r',
+              inputEntryIds: [],
+              inputMessageIds: [],
+              privateInputEntryIds: [],
+              startedAt: Date.now(),
+            },
+            'inv-1',
+          ),
+        );
+      } else {
+        assert.equal(turns.get(childId).status, 'running');
+        assert.equal(process.kill(providerPid, 0), true);
+      }
+      releaseProof.resolve();
+      await waitFor(() => turns.get(childId).providerTeardownAt !== undefined);
+      await waitFor(() => h.store.getById(responseId).lifecycle.status !== 'processing');
+      assert.equal(h.store.getById(responseId).content, 'the original reply from the exact child');
+      if (replacement) {
+        assert.equal(h.store.getById(responseId).lifecycle.status, 'completed');
+        assert.equal(h.tracker.getController(threadId, catId), replacement);
+        assert.equal(replacement.signal.aborted, false);
+        assert.equal((await h.records.get('inv-1')).status, 'running');
+        assert.equal(calls, 1);
+      } else {
+        assert.equal(h.store.getById(responseId).lifecycle.status, 'completed');
+        assert.equal(turns.get(childId).status, 'succeeded');
+        await waitFor(() => nextResponseId && h.store.getById(nextResponseId)?.lifecycle.status === 'completed');
+        assert.equal(calls, 2);
+        assert.equal((await h.records.get('inv-1')).status, 'succeeded');
+        assert.equal(h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'), false);
+      }
+    },
+  );
+}

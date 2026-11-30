@@ -1414,7 +1414,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           invocationTracker.getExecutionId?.(threadId, catId) !== executionId ||
           invocationTracker.getController?.(threadId, catId) !== controller ||
           (projectedChildId && activeChildId !== projectedChildId) ||
-          (childId && activeChildId && activeChildId !== childId)
+          ((abandonedSettled || child || stopIntentPersistenceUnconfirmed) &&
+            activeChildId &&
+            activeChildId !== childId)
         )
           return { cancelled: abandonedSettled, reconciled: abandonedSettled };
         const result = cancelTrackedInvocation({ threadId, userId, catId, request });

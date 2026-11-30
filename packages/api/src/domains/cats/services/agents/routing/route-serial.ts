@@ -88,6 +88,7 @@ import {
 } from '../../../../../infrastructure/telemetry/turn-custody-shadow-telemetry.js';
 import { detectUserMention } from '../../../../../routes/user-mention.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
+import { pendingWindowsProviderStops } from '../../../../../utils/windows-provider-host.js';
 import type { IBallCustodyIngest } from '../../../../ball-custody/BallCustodyIngest.js';
 import {
   buildHandedCvoEvent,
@@ -2078,6 +2079,22 @@ export async function* routeSerial(
         // F39 bugfix: stop yielding after cancel (pipe buffer may still drain)
         if (msg.providerTeardown === 'unconfirmed') {
           providerTeardownUnconfirmed = true;
+          if (pendingWindowsProviderStops.has(msg) && deps.draftStore && ownInvocationId) {
+            await Promise.resolve(
+              deps.draftStore.upsert({
+                userId,
+                threadId,
+                invocationId: ownInvocationId,
+                catId,
+                content: textContent,
+                ...(persistedMetadata ? { metadata: persistedMetadata } : {}),
+                ...draftOutputFields(outputProjection, textContent),
+                ...(collectedToolEvents.length > 0 ? { toolEvents: collectedToolEvents } : {}),
+                ...(thinkingChunks.length > 0 ? { thinking: renderThinkingChunks(thinkingChunks) } : {}),
+                updatedAt: Date.now(),
+              }),
+            ).catch((err) => log.warn({ err, ownInvocationId }, 'Windows provider late settlement draft write failed'));
+          }
           yield msg;
           break;
         }

@@ -59,8 +59,12 @@ test('an outstanding Job verification has a bounded exit and cannot commit late'
   };
   const proof = Promise.withResolvers<boolean>();
   let writes = 0;
+  let pendingProof: Promise<number | undefined> | undefined;
   const pending = hosts.waitForWindowsProviderFinalization(execution, () => proof.promise, {
     timeoutMs: 10,
+    onPendingVerification: (verification) => {
+      pendingProof = verification;
+    },
     onConfirmed: () => {
       writes++;
     },
@@ -73,4 +77,5 @@ test('an outstanding Job verification has a bounded exit and cannot commit late'
     await pending;
   }
   assert.equal(writes, 0);
+  assert.ok(await pendingProof, 'the exact in-flight verification survives the bounded waiter');
 });
