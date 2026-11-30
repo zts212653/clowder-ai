@@ -210,6 +210,9 @@ function projectFailedApproval(
   if (result.reason === 'claim_lost') {
     return reply.status(409).send({ error: result.error ?? 'Proposal status changed concurrently — retry approve' });
   }
+  if (result.reason === 'provider_unavailable') {
+    return reply.status(503).send({ error: 'Taste writer unavailable', code: 'taste_writer_unavailable' });
+  }
   if (result.reason === 'write_conflict') {
     return reply.status(409).send({ error: result.error ?? 'Taste source changed before correction approval' });
   }

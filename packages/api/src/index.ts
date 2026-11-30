@@ -327,12 +327,9 @@ import { ProfileMemoryLifecycleService } from './domains/memory/profile/ProfileM
 import { ProfileMemoryLifecycleStore } from './domains/memory/profile/ProfileMemoryLifecycleStore.js';
 import { RedisDeferredPersonMemoryReceiptStore } from './domains/memory/RedisDeferredPersonMemoryReceiptStore.js';
 import { createTasteProposalWriter } from './domains/memory/taste/createTasteProposalWriter.js';
-import { TasteMemoryLifecycleService } from './domains/memory/taste/TasteMemoryLifecycleService.js';
 import { TasteMemoryLifecycleStore } from './domains/memory/taste/TasteMemoryLifecycleStore.js';
-import { TasteMemoryProjectionWriter } from './domains/memory/taste/TasteMemoryProjectionWriter.js';
-import { importTasteTakeawayCandidates } from './domains/memory/taste/TasteTakeawayCandidateImporter.js';
-import { tasteDocumentAnchor } from './domains/memory/taste/taste-memory-identity.js';
 import { createOwnerRoomNotifier, type OwnerRoomThreads } from './domains/messaging/owner-room/owner-room-notifier.js';
+import { createTasteWriteProvider } from './domains/plugin/host-surface/memory/taste-write-provider.js';
 import { publicParticipantAvatar } from './domains/plugin/host-surface/public-participant-avatar.js';
 import { PortDiscoveryService } from './domains/preview/port-discovery.js';
 import { collectRuntimePorts } from './domains/preview/port-validator.js';
@@ -353,7 +350,6 @@ import { MessageQueueRuntimeConversationReturnGateway } from './domains/runtime-
 import { createRuntimeInteractionRuntime } from './domains/runtime-interaction/runtime-interaction-composition.js';
 import { appendServiceLog } from './domains/services/service-lifecycle.js';
 import { FileTasteRepository } from './domains/taste/services/TasteRepository.js';
-import { createVignetteWriter } from './domains/taste/services/writeVignette.js';
 import { createTasteProposalStore } from './domains/taste/stores/factories/TasteProposalStoreFactory.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
@@ -1655,36 +1651,14 @@ async function initializeApi(
       (await readEntityMemorySource(entity, privateUserId, entityMemorySourceReaders)).status === 'ready',
   });
   const tasteMemoryLifecycleStore = new TasteMemoryLifecycleStore(memoryServices.store.getDb());
-  const tasteMemoryLifecycleService = new TasteMemoryLifecycleService({
-    store: tasteMemoryLifecycleStore,
-    writer: new TasteMemoryProjectionWriter(tasteRepository),
-    coordinator: ownerMemoryActionCoordinator,
-    targetLock: tasteApprovalCoordinator.lock,
-    lockKey: tasteApprovalCoordinator.lockKey,
-    invalidateDerived: async ({ sourcePath }) => {
-      const anchor = tasteDocumentAnchor(sourcePath);
-      await memoryServices.evidenceStore.deleteByAnchor(anchor);
-      memoryServices.publishedDocuments?.markPending();
-      memoryServices.embeddingLifecycle.getVectorStore()?.delete(anchor);
-    },
-  });
-  const tasteProposalWriter = createTasteProposalWriter(async (proposal) => {
-    const result = await createVignetteWriter(tasteRepository)(proposal);
-    if (proposal.privacy === 'public') memoryServices.publishedDocuments?.markPending();
-    return result;
-  }, tasteMemoryLifecycleService);
-  const takeawayImport = await importTasteTakeawayCandidates({
-    repository: tasteRepository,
-    lifecycleStore: tasteMemoryLifecycleStore,
-    ownerUserId: privateUserId,
-  });
-  app.log.info(
-    {
-      imported: takeawayImport.imported,
-      stale: takeawayImport.stale,
-      unavailableInputs: takeawayImport.unavailableInputs,
-    },
-    '[F321] Taste takeaway candidates reconciled',
+  const tasteMemoryLifecycleService = createTasteWriteProvider(
+    memoryProvider,
+    ownerMemoryActionCoordinator,
+    tasteApprovalCoordinator,
+  );
+  const tasteProposalWriter = createTasteProposalWriter(
+    tasteMemoryLifecycleService.approveVignette,
+    tasteMemoryLifecycleService,
   );
   const { MemoryCueEpisodeStore } = await import('./domains/memory/cue/MemoryCueEpisodeStore.js');
   const { createProcessMemoryCueDrillSecret, MemoryCueDrillHandleService } = await import(
@@ -5550,6 +5524,8 @@ async function initializeApi(
       data: {
         ...memoryData,
         tasteProjectRoot,
+        tasteOwnerUserId: privateUserId,
+        tastePublisherName: `${deploymentDefaults.brand.name} Taste Publisher`,
         projectIndex: {
           docsRoot,
           ownerUserId: privateUserId,

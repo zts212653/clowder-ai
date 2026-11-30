@@ -42,7 +42,12 @@ import {
   memoryRecallStatsResult,
   memoryRecallTimelineResult,
 } from '@clowder-ai/plugin-memory-contract/recall';
-import { type TasteBrowseDispatchInput, tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
+import {
+  type TasteBrowseDispatchInput,
+  type TasteWriteDispatchInput,
+  tasteBrowseOutputSchemas,
+  tasteWriteOutputSchemas,
+} from '@clowder-ai/plugin-memory-contract/taste';
 import { z } from 'zod';
 import type { PersistRecallEvents } from '../../../memory/recall-correlation-hook.js';
 import {
@@ -111,7 +116,8 @@ type MemoryDispatch =
   | MemoryRecallPersistRequest
   | MemoryRecallStatsRequest
   | MemoryRecallTimelineRequest
-  | TasteBrowseDispatchInput;
+  | TasteBrowseDispatchInput
+  | TasteWriteDispatchInput;
 
 export async function callMemoryOwner<T>(
   provider: MemoryPluginHost,
@@ -160,6 +166,7 @@ export class MemoryPluginHost {
     capsuleApproval: boolean;
     corpusApproval: boolean;
     primerApproval: boolean;
+    tasteWrite: boolean;
     projectIndex: boolean;
     ready: boolean;
   };
@@ -201,6 +208,7 @@ export class MemoryPluginHost {
       capsuleApproval: offered.operations.includes(CAPSULE_APPROVAL_OPERATION),
       corpusApproval: offered.operations.includes(CORPUS_APPROVAL_OPERATION),
       primerApproval: offered.operations.includes(PRIMER_APPROVAL_OPERATION),
+      tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       ready: false,
     };
@@ -362,6 +370,7 @@ export class MemoryPluginHost {
       (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval) ||
       (request.operation === CORPUS_APPROVAL_OPERATION && !binding.corpusApproval) ||
       (request.operation === PRIMER_APPROVAL_OPERATION && !binding.primerApproval) ||
+      (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex)
     ) {
       return Promise.resolve(invocationNotStarted(new Error('memory_unavailable')));

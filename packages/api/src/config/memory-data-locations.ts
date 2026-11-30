@@ -6,6 +6,8 @@ export interface MemoryDataLocations {
   readonly eventDbPath: string;
   readonly globalDbPath: string;
   readonly tasteProjectRoot?: string;
+  readonly tasteOwnerUserId?: string;
+  readonly tastePublisherName?: string;
   readonly projectIndex?: {
     readonly docsRoot: string;
     readonly ownerUserId: string;
