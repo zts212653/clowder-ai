@@ -49,7 +49,7 @@ export interface LibraryRoutesOptions {
   // ToolEventLog will narrow internally via its own constructor signature.
   redis?: unknown;
   // AC-H1 P1 R3: parent IndexBuilder for runtime exclude updates
-  indexBuilder?: import('../domains/memory/IndexBuilder.js').IndexBuilder;
+  indexBuilder?: Pick<import('../domains/memory/HostedProjectIndex.js').HostedProjectIndex, 'addExcludePatterns' | 'rebuild'>;
   parentRoot?: string;
 }
 
@@ -243,23 +243,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       if (absChild.startsWith(absParent + '/') && absChild !== absParent) {
         const rel = relative(absParent, absChild);
         const pattern = `${rel}/**`;
-        opts.indexBuilder.addExcludePatterns([pattern]);
-
-        // R4: immediately purge existing parent rows matching child prefix
-        const parentStore = opts.stores.get('project:cat-cafe');
-        if (parentStore && 'removeBySourcePrefix' in parentStore) {
-          (parentStore as SqliteEvidenceStore).removeBySourcePrefix(`${rel}/`);
-        }
-
-        // R4: update parent catalog manifest so library rebuild path also respects new excludes
-        const parentManifest = opts.catalog.get('project:cat-cafe');
-        if (parentManifest) {
-          const existing = parentManifest.exclude ?? [];
-          if (!existing.includes(pattern)) {
-            parentManifest.exclude = [...existing, pattern];
-            parentManifest.updatedAt = new Date().toISOString();
-          }
-        }
+        await opts.indexBuilder.addExcludePatterns([pattern]);
       }
     }
 

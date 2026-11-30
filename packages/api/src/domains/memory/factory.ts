@@ -9,18 +9,12 @@ import { type MemoryDataLocations, resolveMemoryDataLocations } from '../../conf
 import { loadEntitySeeds, shouldSkipProposalEntity } from './entity-seeds.js';
 import { loadExternalCollections } from './external-collections.js';
 import { GlobalIndexBuilder } from './GlobalIndexBuilder.js';
-import {
-  type ExcludeThreadIdsFn,
-  IndexBuilder,
-  type IndexDocumentWriter,
-  type MessageListFn,
-  type ThreadListFn,
-} from './IndexBuilder.js';
+import { HostedProjectIndex, type ProjectIndexPort } from './HostedProjectIndex.js';
+import type { MessageListFn, ThreadListFn } from './MemoryIndexMaintenance.js';
 import type {
   EmbedConfig,
   IEmbeddingService,
   IEvidenceStore,
-  IIndexBuilder,
   IKnowledgeResolver,
   IMarkerQueue,
   IMaterializationService,
@@ -53,7 +47,8 @@ export interface MemoryServices {
   markerQueue: IMarkerQueue;
   reflectionService: IReflectionService;
   knowledgeResolver: IKnowledgeResolver;
-  indexBuilder?: IIndexBuilder;
+  indexBuilder?: HostedProjectIndex;
+  projectIndexExcludes: string[];
   materializationService?: IMaterializationService;
   embeddingLifecycle: MemoryEmbeddingLifecycle;
   embeddingService?: IEmbeddingService;
@@ -93,8 +88,6 @@ export interface MemoryConfig {
   threadListFn?: ThreadListFn;
   /** Phase E-3: callback that returns messages for a given thread (passage indexing) */
   messageListFn?: MessageListFn;
-  /** Callback returning thread IDs to exclude from session digest indexing (e.g. game threads) */
-  excludeThreadIdsFn?: ExcludeThreadIdsFn;
   /** F-4: path to global knowledge SQLite (default: <dataDir>/global_knowledge.sqlite) */
   globalDbPath?: string;
   /** F-4: Skills root directory (default: ~/.claude/skills/) */
@@ -109,7 +102,7 @@ export interface MemoryConfig {
   includeRosterEntitySeeds?: boolean;
   /** F263: owner identity enabling local private profile/personal Collection bindings. */
   privateUserId?: string;
-  indexDocumentWriter?: IndexDocumentWriter;
+  projectIndex?: ProjectIndexPort;
 }
 
 export function computeChildExcludes(parentRoot: string, children: Array<{ root: string }>): string[] {
@@ -187,19 +180,14 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
         store,
       )
     : undefined;
-  const indexBuilder = new IndexBuilder(
-    store,
-    docsRoot,
-    undefined,
-    config.transcriptDataDir,
-    config.threadListFn,
-    config.messageListFn,
-    config.excludeThreadIdsFn,
-    undefined,
-    childExcludes.length > 0 ? childExcludes : undefined,
-    publishedDocuments,
-    config.indexDocumentWriter,
-  );
+  const indexBuilder = new HostedProjectIndex(store, {
+    project: config.projectIndex,
+    documents: publishedDocuments,
+    sourceRoot: docsRoot,
+    transcriptDataDir: config.transcriptDataDir,
+    threadListFn: config.threadListFn,
+    messageListFn: config.messageListFn,
+  });
   const embeddingLifecycle = new MemoryEmbeddingLifecycle(store, indexBuilder, embedConfig, {
     requireLegacyConsumer: true,
     getDependentStores: () =>
@@ -316,6 +304,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     reflectionService,
     knowledgeResolver,
     indexBuilder,
+    projectIndexExcludes: childExcludes,
     materializationService,
     embeddingLifecycle,
     get embeddingService(): IEmbeddingService | undefined {

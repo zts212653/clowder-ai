@@ -1,0 +1,58 @@
+import type { MemoryProjectDocuments } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { MemoryProviderCallError } from '../plugin/host-surface/memory/memory-plugin-host.js';
+import type { IIndexBuilder, RebuildResult } from './interfaces.js';
+import { MemoryIndexMaintenance, ThreadIndexSourceUnavailableError } from './MemoryIndexMaintenance.js';
+import type { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
+import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
+
+export type ProjectIndexPort = (input: MemoryProjectDocuments['input']) => Promise<RebuildResult | null>;
+
+export class HostedProjectIndex extends MemoryIndexMaintenance implements IIndexBuilder {
+  constructor(
+    store: SqliteEvidenceStore,
+    readonly configuration: {
+      project: ProjectIndexPort | undefined;
+      documents: PublishedDocumentIndex | undefined;
+      sourceRoot: string;
+      transcriptDataDir?: string;
+      threadListFn?: ConstructorParameters<typeof MemoryIndexMaintenance>[3];
+      messageListFn?: ConstructorParameters<typeof MemoryIndexMaintenance>[4];
+    },
+  ) {
+    super(store, undefined, configuration.transcriptDataDir, configuration.threadListFn, configuration.messageListFn);
+    store.setSourceRoot(configuration.sourceRoot, configuration.documents ? 'published:project' : undefined);
+  }
+
+  async rebuild(options?: Parameters<IIndexBuilder['rebuild']>[0]): Promise<RebuildResult> {
+    options?.onProgress?.('scanning', 0);
+    const documents = await this.call({ kind: 'rebuild', force: options?.force });
+    if (!documents) throw new MemoryProviderCallError('unknown');
+    if (!options?.deferThreadIndexing) {
+      try {
+        const threads = await this.refreshThreadIndex({ force: options?.force, onProgress: options?.onProgress });
+        documents.docsIndexed += threads.docsIndexed;
+        documents.docsSkipped += threads.docsSkipped;
+      } catch (error) {
+        if (!(error instanceof ThreadIndexSourceUnavailableError)) throw error;
+      }
+    }
+    if (!options?.deferDocumentEmbedding) await this.embedMissingDocumentVectors(Boolean(options?.force));
+    options?.onProgress?.('done', 100);
+    return documents;
+  }
+
+  async incrementalUpdate(paths: string[]): Promise<void> {
+    if (paths.length) await this.call({ kind: 'update', paths });
+  }
+
+  async addExcludePatterns(paths: string[]): Promise<void> {
+    await this.call({ kind: 'exclude', paths });
+    this.configuration.documents?.source.addExcludePatterns(paths);
+  }
+
+  private call(input: MemoryProjectDocuments['input']): Promise<RebuildResult | null> {
+    const { project } = this.configuration;
+    if (!project) throw new MemoryProviderCallError('not_started');
+    return project(input);
+  }
+}

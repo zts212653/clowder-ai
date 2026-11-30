@@ -37,6 +37,16 @@ export class PublishedDocumentIndex {
   }
 
   getStatus(): PublishedIndexStatus {
+    const checkpoint = this.checkpoint();
+    if (checkpoint && checkpoint.at !== this.status.lastSuccessAt) {
+      this.status = {
+        state: 'up_to_date',
+        indexedVersion: checkpoint.revision,
+        observedVersion: checkpoint.revision,
+        lastSuccessAt: checkpoint.at,
+        pendingPaths: 0,
+      };
+    }
     return { ...this.status };
   }
   markPending(): void {

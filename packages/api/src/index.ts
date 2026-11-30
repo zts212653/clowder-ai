@@ -1570,17 +1570,18 @@ async function initializeApi(
   const makeMemoryIndexSources = (assertActivation?: () => void) =>
     createMemoryIndexSources({ messageStore, threadStore, ownerUserId: privateUserId, assertActivation });
   const memoryIndexSources = makeMemoryIndexSources();
-  const { createIndexDocumentProvider } = await import(
-    './domains/plugin/host-surface/memory/project-index-document-provider.js'
+  const { createProjectIndexLifecycleProvider } = await import(
+    './domains/plugin/host-surface/memory/project-index-lifecycle-provider.js'
   );
-  const indexDocumentWriter =
-    evidenceDbPath === ':memory:' ? undefined : createIndexDocumentProvider(memoryProvider, privateUserId);
+  const projectIndex = createProjectIndexLifecycleProvider(memoryProvider, privateUserId);
+  const publishedProjectRoot =
+    !process.env.DOCS_ROOT && existsSync(join(knowledgeRoot, '.git')) ? knowledgeRoot : undefined;
   const memoryServices = await createMemoryServices({
     type: 'sqlite',
     readDiagnostics,
     sqlitePath: evidenceDbPath,
-    indexDocumentWriter,
-    publishedProjectRoot: !process.env.DOCS_ROOT && existsSync(join(knowledgeRoot, '.git')) ? knowledgeRoot : undefined,
+    projectIndex,
+    publishedProjectRoot,
     docsRoot,
     markersDir,
     dataLocations: memoryData,
@@ -1589,7 +1590,6 @@ async function initializeApi(
     privateUserId,
     messageListFn: memoryIndexSources.listMessages,
     threadListFn: memoryIndexSources.listThreads,
-    excludeThreadIdsFn: async () => new Set(await memoryIndexSources.listExcludedThreadIds()),
   });
   app.addHook('onClose', () => memoryServices.close());
   const { MessageSearchService } = await import('./domains/memory/MessageSearchService.js');
@@ -1813,14 +1813,11 @@ async function initializeApi(
     },
   });
 
-  const { registerProjectIndexStartup } = await import('./domains/memory/project-index-startup.js');
-  const pendingStartupIndex = memoryServices.indexBuilder
-    ? await registerProjectIndexStartup(
-        app,
-        memoryServices.indexBuilder,
-        indexDocumentWriter ? memoryProvider : undefined,
-      )
-    : undefined;
+  memoryProvider.onProjectIndexReady(() => {
+    void projectIndex({ kind: 'start' }).catch((error) => {
+      app.log.warn({ err: error }, '[memory] could not notify the project index activation');
+    });
+  });
 
   if (memoryServices.indexBuilder) {
     const { registerThreadIndexCatchUp } = await import('./domains/memory/thread-index-startup.js');
@@ -1844,73 +1841,53 @@ async function initializeApi(
     }
   }
 
-  if (memoryServices.publishedDocuments) {
-    const { IndexBuilder } = await import('./domains/memory/IndexBuilder.js');
-    const builder = memoryServices.indexBuilder;
-    if (builder instanceof IndexBuilder) {
-      memoryServices.publishedDocuments.start(async () => {
-        if (indexDocumentWriter && !memoryProvider.indexWriteSignal()) return;
-        await pendingStartupIndex?.();
-        await builder.refreshPublishedDocuments(true);
-        // Reuse the coalesced accelerator and its current-source fence after lexical
-        // publication. Provider work and retries do not hold the source mutation queue.
-        void memoryServices.embeddingLifecycle.catchUpAfterReady().catch((error) => {
-          app.log.warn({ err: error }, '[memory] published document vector catch-up pending');
-        });
-      });
-    }
-  }
-
   // Phase E-2: Dirty-thread debounce — flush modified thread summaries every 30s
   const DIRTY_THREAD_FLUSH_INTERVAL_MS = 30_000;
-  if (memoryServices.indexBuilder) {
-    const { IndexBuilder } = await import('./domains/memory/IndexBuilder.js');
-    const ib = memoryServices.indexBuilder;
-    if (ib instanceof IndexBuilder) {
-      try {
-        const recallSuppressionRecovery = await ib.reconcileMessageRecallSuppressions(async (_threadId, messageId) =>
-          Boolean((await messageStore.getById(messageId))?.recall),
+  const ib = memoryServices.indexBuilder;
+  if (ib) {
+    try {
+      const recallSuppressionRecovery = await ib.reconcileMessageRecallSuppressions(async (_threadId, messageId) =>
+        Boolean((await messageStore.getById(messageId))?.recall),
+      );
+      if (recallSuppressionRecovery.retained > 0 || recallSuppressionRecovery.released > 0) {
+        app.log.info(
+          `[api] F264: reconciled recall index suppressions — ` +
+            `${recallSuppressionRecovery.retained} retained, ${recallSuppressionRecovery.released} released`,
         );
-        if (recallSuppressionRecovery.retained > 0 || recallSuppressionRecovery.released > 0) {
-          app.log.info(
-            `[api] F264: reconciled recall index suppressions — ` +
-              `${recallSuppressionRecovery.retained} retained, ${recallSuppressionRecovery.released} released`,
-          );
-        }
-      } catch (err) {
-        app.log.warn(`[api] F264: recall index suppression recovery failed (fail-closed): ${String(err)}`);
       }
-
-      // F102 KD-34: Wire append listener now that memoryServices is ready.
-      // This covers ALL 36 messageStore.append() call sites via the store itself,
-      // replacing the old HTTP onResponse hooks that only caught 2 routes.
-      appendListener = (msg) => {
-        if (msg.threadId) {
-          ib.markThreadDirty(msg.threadId);
-          // G-3c P1 fix (砚砚 review): accumulate delta from actual new message,
-          // not from rebuilt summary snapshot in flushDirtyThreads
-          ib.accumulateSummaryDelta(msg.threadId, msg.content);
-        }
-      };
-      // Queue publication/terminal CAS can change the scan domain without another append.
-      messageStore.onTimelineChanged = (msg) => {
-        ib.markThreadDirty(msg.threadId);
-        ib.accumulateSummaryDelta(msg.threadId, msg.content);
-      };
-
-      const dirtyFlushTimer = setInterval(async () => {
-        try {
-          const flushed = await ib.flushDirtyThreads();
-          if (flushed > 0) {
-            app.log.info(`[api] F102 E-2: flushed ${flushed} dirty thread(s) to evidence index`);
-          }
-        } catch {
-          // best-effort
-        }
-      }, DIRTY_THREAD_FLUSH_INTERVAL_MS);
-      dirtyFlushTimer.unref();
-      app.addHook('onClose', async () => clearInterval(dirtyFlushTimer));
+    } catch (err) {
+      app.log.warn(`[api] F264: recall index suppression recovery failed (fail-closed): ${String(err)}`);
     }
+
+    // F102 KD-34: Wire append listener now that memoryServices is ready.
+    // This covers ALL 36 messageStore.append() call sites via the store itself,
+    // replacing the old HTTP onResponse hooks that only caught 2 routes.
+    appendListener = (msg) => {
+      if (msg.threadId) {
+        ib.markThreadDirty(msg.threadId);
+        // G-3c P1 fix (砚砚 review): accumulate delta from actual new message,
+        // not from rebuilt summary snapshot in flushDirtyThreads
+        ib.accumulateSummaryDelta(msg.threadId, msg.content);
+      }
+    };
+    // Queue publication/terminal CAS can change the scan domain without another append.
+    messageStore.onTimelineChanged = (msg) => {
+      ib.markThreadDirty(msg.threadId);
+      ib.accumulateSummaryDelta(msg.threadId, msg.content);
+    };
+
+    const dirtyFlushTimer = setInterval(async () => {
+      try {
+        const flushed = await ib.flushDirtyThreads();
+        if (flushed > 0) {
+          app.log.info(`[api] F102 E-2: flushed ${flushed} dirty thread(s) to evidence index`);
+        }
+      } catch {
+        // best-effort
+      }
+    }, DIRTY_THREAD_FLUSH_INTERVAL_MS);
+    dirtyFlushTimer.unref();
+    app.addHook('onClose', async () => clearInterval(dirtyFlushTimer));
   }
 
   const priorTimelineListener = messageStore.onTimelineChanged;
@@ -5566,7 +5543,22 @@ async function initializeApi(
     memory: {
       provider: memoryProvider,
       evidenceDbPath,
-      data: { ...memoryData, tasteProjectRoot },
+      data: {
+        ...memoryData,
+        tasteProjectRoot,
+        projectIndex: {
+          docsRoot,
+          ownerUserId: privateUserId,
+          publishedRoot: publishedProjectRoot,
+          transcriptDataDir,
+          excludes: memoryServices.projectIndexExcludes,
+          onIndexed: () => {
+            void memoryServices.embeddingLifecycle.catchUpAfterReady().catch((error) => {
+              app.log.warn({ err: error }, '[memory] published document vector catch-up pending');
+            });
+          },
+        },
+      },
       ephemeral: process.env.MEMORY_STORE === '1',
       onMatterChanged: (ownerUserId) => socketManager?.emitToUser(ownerUserId, 'memory_matter_changed', {}),
       indexSources: makeMemoryIndexSources,
@@ -7844,7 +7836,7 @@ async function initializeApi(
       // F188 Phase F AC-F9: pass redis for tool-usage-metrics endpoint (砚砚 review P1-2)
       ...(redisClient ? { redis: redisClient } : {}),
       // AC-H1 P1 R3: runtime exclude updates for parent IndexBuilder
-      indexBuilder: memoryServices.indexBuilder as import('./domains/memory/IndexBuilder.js').IndexBuilder | undefined,
+      indexBuilder: memoryServices.indexBuilder,
       parentRoot: docsRoot,
     });
   }

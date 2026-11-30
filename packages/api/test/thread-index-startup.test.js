@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import Fastify from 'fastify';
-import { registerProjectIndexStartup } from '../dist/domains/memory/project-index-startup.js';
 import { registerThreadIndexCatchUp } from '../dist/domains/memory/thread-index-startup.js';
 
 function deferred() {
@@ -91,38 +90,14 @@ test('failed catch-up leaves the HTTP service available and close cancels its re
   assert.equal(attempts, 1);
 });
 
-test('the project startup rebuild waits for the active writer and defers background indexing', async () => {
-  const app = Fastify();
-  let ready;
-  const calls = [];
-  const pending = await registerProjectIndexStartup(
-    app,
-    {
-      async rebuild(options) {
-        calls.push(options);
-        return { docsIndexed: 1, docsSkipped: 0, durationMs: 1 };
-      },
-    },
-    {
-      onIndexWriterReady(listener) {
-        ready = listener;
-      },
-    },
-  );
-  try {
-    assert.equal(pending(), undefined);
-    assert.equal(calls.length, 0);
-    ready();
-    await pending();
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].deferThreadIndexing, true);
-    assert.equal(calls[0].deferDocumentEmbedding, true);
-    const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
-    assert.match(source, /registerProjectIndexStartup\(\s*app,\s*memoryServices\.indexBuilder,/);
-    assert.match(source, /registerThreadIndexCatchUp\(app, memoryServices\.indexBuilder,/);
-  } finally {
-    await app.close();
-  }
+test('the Host signals project index activation and never executes a startup scanner', () => {
+  const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  const factory = readFileSync(new URL('../src/domains/memory/factory.ts', import.meta.url), 'utf8');
+  assert.match(source, /onProjectIndexReady\(\(\) =>/);
+  assert.match(source, /projectIndex\(\{ kind: 'start' \}\)/);
+  assert.doesNotMatch(source, /registerProjectIndexStartup|indexBuilder\.rebuild\(|publishedDocuments\.start\(/);
+  assert.doesNotMatch(factory, /new IndexBuilder\(/);
+  assert.match(source, /registerThreadIndexCatchUp\(app, memoryServices\.indexBuilder,/);
 });
 
 test('vector catch-up warnings retain native timeout diagnostics instead of an empty error object', async () => {
