@@ -90,7 +90,8 @@ export async function classifyProjectSelection(path: string): Promise<ProjectSel
   if (!workspaceRoot) return 'configuration_unknown';
   const workspace = await resolveInternalDirectoryPath(workspaceRoot, {});
   if (!workspace.ok) return 'configuration_unknown';
-  return runtime.path === workspace.path ? undefined : 'runtime_read_only';
+  const inWorkspace = isPathUnderRoots(workspace.path, [runtime.path]) && isPathUnderRoots(path, [workspace.path]);
+  return inWorkspace ? undefined : 'runtime_read_only';
 }
 
 export async function validateNewProjectPath(
@@ -150,7 +151,8 @@ export async function resolvePersistentProjectPathDetailed(
       message: `CAT_CAFE_WORKSPACE_ROOT is invalid: ${workspaceRoot.message ?? workspaceRoot.reason}`,
     };
   }
-  if (pathsEqual(runtimeRoot.path, workspaceRoot.path)) {
+  // A desktop installation can keep the selected user profile beneath its program directory.
+  if (isPathUnderRoots(workspaceRoot.path, [runtimeRoot.path]) && isPathUnderRoots(target.path, [workspaceRoot.path])) {
     return validateProjectPathDetailed(target.path, options);
   }
 
