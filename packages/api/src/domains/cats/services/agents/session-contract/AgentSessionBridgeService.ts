@@ -302,6 +302,12 @@ export class AgentSessionBridgeService implements Service.AgentService {
     if (error instanceof SessionFailure) return error;
     return new SessionFailure('session_contract_failed', error instanceof Error ? error.message : String(error));
   }
+  private cancelled(error: unknown, signal: AbortSignal): boolean {
+    if (!signal.aborted) return false;
+    if (error instanceof SessionFailure && error.code === 'cancelled') return true;
+    const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    return /abort|cancel|closed|terminated|SIGTERM/i.test(text);
+  }
   private async *run(prompt: Contract.PromptSource, options?: InvokeOptions): AsyncIterable<AgentMessage> {
     const metadata: MessageMetadata = {
       ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }),
@@ -344,7 +350,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
         yield message;
       }
     } catch (error) {
-      const failure = this.failure(error);
+      const failure = signal.aborted && this.cancelled(error, signal)
+        ? new SessionFailure('cancelled')
+        : this.failure(error);
       terminal = this.message('done', metadata, {
         errorCode: failure.code,
         ...(startMayHaveAccepted ? { providerTeardown: 'unconfirmed' as const } : {}),

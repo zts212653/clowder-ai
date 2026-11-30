@@ -285,6 +285,33 @@ test('pending native binding projects session_init, preserves frozen prompt, and
   assert.equal(provider.calls.open.length, 1);
 });
 
+test('abort during open turns a closed provider into a cancelled terminal', async () => {
+  const { bridge, provider } = fixture();
+  const gate = deferred();
+  provider.openGate = gate;
+  provider.openError = new Error('ACP client closed');
+  const controller = new AbortController();
+  const run = collect(bridge.invoke('stop', options({ signal: controller.signal })));
+  controller.abort();
+  gate.resolve();
+  const messages = await run;
+  assert.deepEqual(messages.map((m) => [m.type, m.errorCode]), [['done', 'cancelled']]);
+  assert.equal(provider.calls.open.length, 1);
+});
+
+test('abort does not hide a non-cancel provider failure', async () => {
+  const { bridge, provider } = fixture();
+  const gate = deferred();
+  provider.openGate = gate;
+  provider.openError = new Error('permission denied');
+  const controller = new AbortController();
+  const run = collect(bridge.invoke('stop', options({ signal: controller.signal })));
+  controller.abort();
+  gate.resolve();
+  const messages = await run;
+  assert.deepEqual(messages.map((m) => [m.type, m.errorCode]), [['done', 'session_contract_failed']]);
+});
+
 test('simultaneous first calls share open; active turn is busy without second start', async () => {
   const { bridge, provider } = fixture();
   provider.openGate = deferred();
