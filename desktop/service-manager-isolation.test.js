@@ -29,6 +29,7 @@ test('isolated desktop Redis probing, spawn and API env all use the same owned p
   };
   manager._commandExists = async () => true;
   manager._startProcess = (...args) => starts.push(args);
+  manager._probeRedisListener = async () => 'owned';
   manager._waitForPortWithFallback = async (port) => {
     probes.push(port);
     return true;

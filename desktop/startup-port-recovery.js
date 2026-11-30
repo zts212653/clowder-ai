@@ -24,7 +24,7 @@ function withRecoveryPorts(runtime, argv) {
     Object.entries(overrides)
       .map(([key, port]) => `${labels[key]} ${runtime[key]} → ${port}`)
       .join('、');
-  if (overrides.redisPort) next.requireOwnedRedis = true;
+  if (overrides.redisPort) next.previousRedisPort = runtime.redisPort;
   if (new Set(keys.map((key) => next[key])).size !== keys.length)
     throw new Error('Desktop recovery ports must be distinct');
   return next;
@@ -92,27 +92,4 @@ async function recoverPortArguments(runtime, conflicts, argv) {
   return [...argv.filter((arg) => !arg.startsWith(recoveryFlag)), recoveryFlag + flag];
 }
 
-// A password-protected or silent listener may own this installation's data directory.
-// Only an identifiable different protocol is eligible for a replacement Redis.
-function probeRedisListener(port) {
-  return new Promise((resolve) => {
-    const socket = net.createConnection({ port, host: '127.0.0.1' });
-    const finish = (kind) => {
-      socket.destroy();
-      resolve(kind);
-    };
-    let reply = '';
-    socket.setTimeout(1000);
-    socket.once('connect', () => socket.write('PING\r\n'));
-    socket.on('data', (bytes) => {
-      reply += bytes.toString('ascii').slice(0, 128);
-      if (!reply.includes('\n') && reply.length < 128) return;
-      if (/^\+PONG\r?\n/.test(reply)) finish('redis');
-      else finish(/^HTTP\/1\.[01] \d{3}\b/.test(reply) ? 'other' : 'unknown');
-    });
-    socket.once('error', () => finish('unknown'));
-    socket.once('timeout', () => finish('unknown'));
-    socket.once('close', () => resolve('unknown'));
-  });
-}
-module.exports = { chooseRecoveryPorts, recoverPortArguments, withRecoveryPorts, probeRedisListener };
+module.exports = { chooseRecoveryPorts, recoverPortArguments, withRecoveryPorts };

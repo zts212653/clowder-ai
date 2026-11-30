@@ -62,10 +62,10 @@ test('only occupied endpoints move for one launch; unrelated listeners and durab
 });
 
 test('only a positively identified external service permits moving a durable Redis endpoint', async (t) => {
-  const { probeRedisListener } = require('./startup-port-recovery');
+  const { probeRedisListener } = require('./redis-listener-ownership');
   for (const [reply, expected] of [
-    ['+PONG\r\n', 'redis'],
-    ['-NOAUTH Authentication required.\r\n', 'unknown'],
+    ['+PONG\r\n', 'unknown'],
+    ['-NOAUTH Authentication required.\r\n', 'protected'],
     ['', 'unknown'],
     ['HTTP/1.1 400 Bad Request\r\n', 'other'],
   ]) {
@@ -73,7 +73,7 @@ test('only a positively identified external service permits moving a durable Red
     listener.listen(0, '127.0.0.1');
     await once(listener, 'listening');
     t.after(() => new Promise((resolve) => listener.close(resolve)));
-    assert.equal(await probeRedisListener(listener.address().port), expected);
+    assert.equal(await probeRedisListener(listener.address().port, os.tmpdir(), async () => undefined), expected);
   }
 });
 
@@ -167,6 +167,7 @@ test('native ZIP keeps useful excerpts for all four processes and the actual API
   }
   d.exit('api', 1, null);
   const summary = d.summary('api');
+  assert.match(summary, /无法识别.*kind.*数据类型/);
   assert.match(summary, /38642/);
   assert.match(summary, /kind/);
   assert.match(summary, /1/);
@@ -251,7 +252,7 @@ test('the failed API retains its first stderr cause across chunks and exports a 
     '[desktop-startup] {"phase":"prepare","state":"complete","durationMs":6357,"log":"DO_NOT_EXPORT_THIS_VALUE"}',
   );
   await recovery.showFailure('API stopped', Object.assign(new Error('API stopped'), { failedService: 'api' }));
-  assert.match(prompts[0].detail, /38642.*退出状态 1.*discriminator/s);
+  assert.match(prompts[0].detail, /38642.*退出状态 1.*无法识别.*kind.*数据类型/s);
   const files = unzipSync(await fs.readFile(target));
   assert.match(strFromU8(files['web.log']), /prepare complete 6357ms/);
   assert.match(strFromU8(files['api.log']), /discriminator/);

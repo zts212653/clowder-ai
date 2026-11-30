@@ -95,7 +95,22 @@ function createStartupDiagnostics({ frontendPort, apiPort, redisPort }) {
     summary(service) {
       if (!failures[service] && exits[service] === undefined) return '';
       const label = service === 'desktop' ? 'Desktop' : `${service.toUpperCase()} · 端口 ${ports[service]}`;
-      return [label, exits[service] === undefined ? '' : `退出状态 ${exits[service]}`, failures[service]]
+      const failure = failures[service];
+      const schema = failure && /^Error: A discriminator value for key `([^`]+)`/.exec(failure);
+      const reasons = {
+        EPERM: '系统拒绝了文件操作，请检查安装文件和数据目录的访问权限。',
+        EACCES: '访问被拒绝，请检查服务所需文件或端口的权限。',
+        ENOENT: '未找到服务所需的文件或程序。',
+        ERR_MODULE_NOT_FOUND: '缺少服务所需的组件，请检查安装文件。',
+        MODULE_NOT_FOUND: '缺少服务所需的组件，请检查安装文件。',
+        EADDRINUSE: '服务端口已被占用。',
+        EADDRNOTAVAIL: '服务无法绑定本机地址。',
+        SQLITE_BUSY: '本地数据库正在使用中。',
+      };
+      const reason = schema
+        ? `服务无法识别按“${schema[1]}”区分的数据类型，初始化已停止。请导出诊断 ZIP 交给维护者。`
+        : reasons[failure?.split(' ')[0]] || failure || '服务提前退出，当前日志未能确定具体原因。';
+      return [label, exits[service] === undefined ? '' : `退出状态 ${exits[service]}`, reason]
         .filter(Boolean)
         .join(' · ');
     },

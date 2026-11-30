@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { resolveDesktopRuntime } = require('./runtime-config');
-const { probeRedisListener } = require('./startup-port-recovery');
+const { probeRedisListener } = require('./redis-listener-ownership');
 const { requestOwnedServiceStop } = require('./owned-service-shutdown');
 const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
@@ -42,7 +42,6 @@ const startupPaths = { API: '/health', Web: '/' };
 // on an in-memory store silently makes history and queued work non-durable.
 // Only an explicit user decision (see memory-fallback-consent.js) may degrade.
 const REDIS_UNAVAILABLE_MESSAGES = Object.freeze({
-  port_in_use_non_redis: 'Redis 端口已被其他程序占用，无法确认它是 Redis。请关闭占用该端口的程序后重新打开应用。',
   binary_missing: '未找到可用的 Redis（应用自带与系统 redis-server 均不可用）。请重新安装应用或恢复 Redis 后重试。',
   binary_unusable: '应用自带的 Redis 无法运行。请重新安装应用或修复 Redis 后重试。',
   start_failed: 'Redis 启动失败或未在预期时间内就绪。请查看日志后重试。',
@@ -151,7 +150,7 @@ class ServiceManager {
       onStartupService,
       onUnexpectedExit,
       startupDiagnostics,
-      requireOwnedRedis = false,
+      previousRedisPort,
       recoveredPorts = false,
       allowMemoryFallback = false,
       pluginNetworkFetch,
@@ -166,7 +165,7 @@ class ServiceManager {
     this.onStartupService = onStartupService;
     this.onUnexpectedExit = onUnexpectedExit || (() => {});
     this.startupDiagnostics = startupDiagnostics;
-    this.requireOwnedRedis = requireOwnedRedis;
+    this.previousRedisPort = previousRedisPort;
     this._probeRedisListener = probeRedisListener;
     this.recoveredPorts = recoveredPorts;
     this.running = false;
@@ -262,12 +261,8 @@ class ServiceManager {
       );
     }
     const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
-    if ((instanceRoot || dataRoot || rejectExistingRedis) && (await this._isPortOpen(this.redisPort))) {
-      this.onStartupService?.('Redis', 'failed', '端口已被占用');
-      if ((await this._probeRedisListener(this.redisPort)) === 'other')
-        throw occupiedDesktopPorts(`Redis ${this.redisPort}`, ['redisPort']);
-      throw new Error(`${instanceRoot ? 'Isolated' : 'Persistent'} desktop port ${this.redisPort} is already occupied`);
-    }
+    if ((instanceRoot || dataRoot || rejectExistingRedis) && (await this._isPortOpen(this.redisPort)))
+      await this._checkRedisListener(this.redisPort, path.join(this._getUserDataDir(), 'data', 'redis'));
 
     // ---- Pre-flight checks ----
     const nodeExe = resolveNode(this.root);
@@ -616,6 +611,26 @@ class ServiceManager {
     if (bridge) await bridge.close();
   }
 
+  async _checkRedisListener(port, dataDir, previousPort = false) {
+    const id = port === this.redisPort && startupIds.get(this.procs.redis);
+    const bundled = path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe');
+    const disposition = await this._probeRedisListener(port, dataDir, this._protectedRedisDirectory, id, bundled);
+    if (disposition === 'owned') return;
+    if (disposition === 'external' || disposition === 'other') {
+      if (previousPort) return;
+      this.onStartupService?.('Redis', 'failed', '端口由其他程序或其他数据目录的 Redis 使用');
+      throw occupiedDesktopPorts(`Redis ${port}`, ['redisPort']);
+    }
+    const reason =
+      disposition === 'same'
+        ? '已有 Redis 正在使用本实例数据目录，无法确认由当前桌面管理。请切换到已有窗口，或正常关闭原实例后再重启。'
+        : disposition === 'protected'
+          ? 'Redis 需要授权，无法确认其数据目录。请先核实占用端口的实例，再正常关闭或更改其端口。'
+          : '无法确认占用方的数据目录和实例归属。请先核实原服务，再重新启动。';
+    this.onStartupService?.('Redis', 'failed', reason);
+    throw Object.assign(new Error(`Redis · 端口 ${port}：${reason}`), { failedService: 'redis' });
+  }
+
   async _startRedis(userDataDir) {
     // Windows:   .cat-cafe/redis/windows/redis-server.exe
     // macOS:     .cat-cafe/redis/darwin-{arm64|x64}/redis-server
@@ -625,27 +640,25 @@ class ServiceManager {
     const portableRedis = path.join(redisDir, `redis-server${EXE_SUFFIX}`);
     // An isolated instance can never degrade, so its failures must not advertise
     // the one-launch memory choice the dialog would otherwise offer.
-    const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
-    const isolated = Boolean(instanceRoot);
+    const isolated = Boolean(resolveDesktopRuntime().instanceRoot);
     const fail = (reason) => new RedisUnavailableError(reason, this.redisPort, { allowMemoryOnce: !isolated });
 
-    // Already running — verify it is actually Redis
+    const redisDataDir = path.join(userDataDir, 'data', 'redis');
+    const lastEndpoint = path.join(userDataDir, 'data', 'desktop-redis-port');
+    const previousPorts = new Set(this.previousRedisPort ? [this.previousRedisPort] : []);
+    if (fs.existsSync(lastEndpoint)) {
+      const port = Number(fs.readFileSync(lastEndpoint, 'utf8'));
+      if (!Number.isInteger(port) || port < 1024 || port > 65535)
+        throw new Error('无法确认本实例上次使用的 Redis 端口。请查看桌面日志。');
+      previousPorts.add(port);
+    }
+    for (const port of previousPorts) {
+      if (port !== this.redisPort && (await this._isPortOpen(port)))
+        await this._checkRedisListener(port, redisDataDir, true);
+    }
     if (await this._isPortOpen(this.redisPort)) {
-      const listener = await this._probeRedisListener(this.redisPort);
-      if ((isolated || dataRoot || rejectExistingRedis || this.requireOwnedRedis) && listener !== 'other')
-        throw new Error(`Redis port ${this.redisPort} is already occupied; an owned Redis is required`);
-      if (listener === 'redis') {
-        this.onStatus(`Redis already running on ${this.redisPort}`);
-        return;
-      }
-      log(`Port ${this.redisPort} occupied; Redis unavailable`);
-      if (this._memoryFallbackAllowed()) {
-        this._useMemoryStore('port_in_use_non_redis');
-        return;
-      }
-      const error = fail('port_in_use_non_redis');
-      if (listener === 'other') error.conflictingPorts = ['redisPort'];
-      throw error;
+      await this._checkRedisListener(this.redisPort, redisDataDir);
+      return;
     }
 
     const hasPortable = fs.existsSync(portableRedis);
@@ -661,14 +674,13 @@ class ServiceManager {
     }
 
     // Persist data to writable user directory so sessions survive app restart.
-    const redisDataDir = path.join(userDataDir, 'data', 'redis');
     let redisCmd = 'redis-server';
     // Cap maxclients to a conservative desktop value so Redis does not emit a
     // scary "Server can't set maximum open files" warning on low-ulimit systems
     // (e.g. packaged Windows installs where the default 10000 exceeds the
     // process file descriptor limit).  512 is far above local desktop needs.
     const redisArgs = [
-      ...(isolated || this.requireOwnedRedis ? ['--bind', '127.0.0.1'] : []),
+      ...(isolated || this.previousRedisPort ? ['--bind', '127.0.0.1'] : []),
       '--port',
       String(this.redisPort),
       '--dir',
@@ -700,6 +712,12 @@ class ServiceManager {
     redisArgs.push('--syslog-ident', redisId);
     this._startProcess('redis', redisCmd, redisArgs, { cwd: redisCwd });
     if (this.procs.redis) startupIds.set(this.procs.redis, redisId);
+    if (this.procs.redis?.pid) {
+      // Remember the child's endpoint while it starts so a later launch can check for a live writer.
+      const pending = lastEndpoint + '.' + process.pid + '.tmp';
+      fs.writeFileSync(pending, String(this.redisPort));
+      fs.renameSync(pending, lastEndpoint);
+    }
     const redisReady = await this._waitForPortWithFallback(this.redisPort, 'Redis', 'redis');
     if (!redisReady) {
       log('Redis failed to start');
@@ -715,6 +733,7 @@ class ServiceManager {
       }
       throw fail('start_failed');
     }
+    await this._checkRedisListener(this.redisPort, redisDataDir);
   }
 
   /** Memory store is reachable only through an explicit decision, never through a failure branch. */

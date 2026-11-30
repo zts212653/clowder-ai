@@ -98,7 +98,7 @@ test('ordinary install fails closed when the port is held by a non-Redis process
   manager._probeRedisListener = async () => 'other';
   await assert.rejects(
     manager._startRedis(path.join(root, 'userdata')),
-    (error) => error.code === 'REDIS_UNAVAILABLE' && error.reason === 'port_in_use_non_redis',
+    (error) => error.code === 'DESKTOP_PORT_CONFLICT' && error.conflictingPorts[0] === 'redisPort',
   );
   assert.equal(manager.memoryMode, false);
   assert.equal(lastChildEnv(manager, root).MEMORY_STORE, undefined);

@@ -206,7 +206,7 @@ const quitApp = () => requestQuit('startup-failure');
 const getLifecycleState = () => ({ isQuitting, quitSource, trayAvailable: Boolean(tray), startupPhase });
 const serviceOptions = {
   startupDiagnostics: recovery.diagnostics,
-  requireOwnedRedis: desktopRuntime.requireOwnedRedis,
+  previousRedisPort: desktopRuntime.previousRedisPort,
   recoveredPorts: desktopRuntime.redirected,
   frontendPort: desktopRuntime.frontendPort,
   apiPort: desktopRuntime.apiPort,

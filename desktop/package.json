@@ -97,6 +97,7 @@
       "startup-state.js",
       "startup-diagnostic-archive.js",
       "startup-port-recovery.js",
+      "redis-listener-ownership.js",
       "startup-timing.js",
       "startup-services.js",
       "shutdown-controller.js",
