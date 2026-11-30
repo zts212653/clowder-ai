@@ -49,3 +49,47 @@ test('saved AGY ACP keeps the configured identity, exact native ID and admitted 
   );
   assert.deepEqual(ids, ['new', 'load']);
 });
+
+test('workspace file approval is scoped to the current member session, physical workspace and named tools', async () => {
+  const { createAgyAcpPermissionHandler } = await import(
+    '../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js'
+  );
+  const root = await mkdtemp(join(tmpdir(), 'agy-editor-'));
+  const workspace = join(root, 'workspace');
+  const profileHome = join(root, 'profile');
+  await Promise.all([mkdir(workspace), mkdir(profileHome)]);
+  const expected = join(workspace, 'note.txt');
+  const guard = createAgyAcpPermissionHandler({
+    sessionId: 'qa-session',
+    workspace,
+    profileHome,
+    autoApprove: true,
+    readOnly: false,
+    mcpServers: [],
+    workspaceFileTools: ['write_to_file'],
+    isActive: () => true,
+  });
+  async function decision(target, title = 'write_to_file', sessionId = 'qa-session') {
+    let response;
+    await guard(
+      {
+        params: {
+          sessionId,
+          toolCall: { title, kind: 'edit', rawInput: { TargetFile: target } },
+          options: [
+            { optionId: 'yes', kind: 'allow_once' },
+            { optionId: 'no', kind: 'reject_once' },
+          ],
+        },
+      },
+      (value) => {
+        response = value;
+      },
+    );
+    return response;
+  }
+  assert.deepEqual(await decision(expected), { optionId: 'yes' });
+  assert.deepEqual(await decision(join(root, 'outside.txt')), { optionId: 'no' });
+  assert.deepEqual(await decision(expected, 'replace_file_content'), { optionId: 'no' });
+  assert.deepEqual(await decision(expected, 'write_to_file', 'other-session'), { optionId: 'no' });
+});

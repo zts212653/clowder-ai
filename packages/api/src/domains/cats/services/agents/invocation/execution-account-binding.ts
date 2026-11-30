@@ -283,7 +283,7 @@ export function freezeExecutionAccountBinding(input: {
           resolvedAccount.authType === 'oauth' &&
           !resolvedAccount.agy &&
           !Object.keys(resolvedAccount.envVars ?? {}).length
-            ? { agyProfile: structuredClone(catConfig.agyProfile) }
+            ? { agyProfile: structuredClone(catConfig.agyProfile), executionApproval: catConfig.executionApproval }
             : {}),
         })
       : undefined;
