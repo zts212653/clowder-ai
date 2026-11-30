@@ -193,6 +193,7 @@ export class MemoryPluginHost {
   #nextActivation = 0;
   #pendingCalls = new Set<Promise<PluginInvocationOutcome>>();
   #rollbackDraining = false;
+  #recallStopPending?: string;
   #projectIndexReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
@@ -274,6 +275,16 @@ export class MemoryPluginHost {
     this.#binding = undefined;
   }
 
+  beginStop(instanceId: string) {
+    if (this.#binding?.identity.pluginInstanceId !== instanceId) return;
+    this.#recallStopPending = instanceId;
+    this.deactivate(instanceId);
+  }
+
+  finishStop(instanceId: string) {
+    if (this.#recallStopPending === instanceId) this.#recallStopPending = undefined;
+  }
+
   onProjectIndexReady(listener: () => void): void {
     this.#projectIndexReady = listener;
   }
@@ -291,7 +302,11 @@ export class MemoryPluginHost {
   }
 
   usesLegacyRecallProtection() {
-    return !this.#rollbackDraining && (!this.#binding || (this.#binding.ready && !this.#binding.threadRecall));
+    return (
+      !this.#rollbackDraining &&
+      this.#recallStopPending === undefined &&
+      (!this.#binding || (this.#binding.ready && !this.#binding.threadRecall))
+    );
   }
 
   searchDocuments(input: SearchInput, userId: string, signal?: AbortSignal) {
