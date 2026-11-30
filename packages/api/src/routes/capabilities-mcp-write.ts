@@ -52,6 +52,8 @@ interface RouteError {
 interface McpEnvPatchRequest {
   env?: Record<string, string>;
   projectPath?: string;
+  /** Source config label (e.g. "claude", "codex") when a same-name server has several origins. */
+  source?: string;
 }
 
 function rejectRedactedInstallPayload(body: McpInstallRequest): RouteError | null {
@@ -556,28 +558,35 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
       }
 
       const before = structuredClone(cap);
-      const mergedEnv = cap.mcpServer.env ? { ...cap.mcpServer.env } : {};
-      Object.assign(mergedEnv, envPatch);
-      const after: CapabilityEntry = {
-        ...cap,
-        mcpServer: {
-          ...cap.mcpServer,
-          env: mergedEnv,
-        },
-        // Same-name sources keep their own launch configs; a credential rotation
-        // must update every variant the launcher may select, not only the base.
-        ...(cap.sourceVariants
-          ? {
-              sourceVariants: cap.sourceVariants.map((variant) => ({
-                ...variant,
-                mcpServer: {
-                  ...variant.mcpServer,
-                  env: { ...(variant.mcpServer.env ?? {}), ...envPatch },
-                },
-              })),
-            }
-          : {}),
-      };
+      const patchSource = body?.source?.trim() || undefined;
+      const variants = cap.sourceVariants ?? [];
+      if (patchSource && !variants.some((variant) => variant.discoveredFrom === patchSource)) {
+        reply.status(400);
+        return { error: `Unknown source "${patchSource}" for MCP "${id}"` };
+      }
+      const withEnvPatch = <T extends { env?: Record<string, string> }>(server: T): T => ({
+        ...server,
+        env: { ...(server.env ?? {}), ...envPatch },
+      });
+      const after: CapabilityEntry = { ...cap };
+      // The effective launch config is the project override when present; never
+      // leave it stale. Otherwise only the selected/base source is touched so a
+      // same-name server's other origins keep their own credentials.
+      if (cap.mcpServerOverride) {
+        after.mcpServerOverride = withEnvPatch(cap.mcpServerOverride);
+      } else if (cap.mcpServer && (!patchSource || patchSource === cap.discoveredFrom)) {
+        after.mcpServer = withEnvPatch(cap.mcpServer);
+      }
+      if (variants.length > 0) {
+        const targetLabel = patchSource ?? (cap.mcpServerOverride ? undefined : cap.discoveredFrom);
+        if (targetLabel) {
+          after.sourceVariants = variants.map((variant) =>
+            variant.discoveredFrom === targetLabel
+              ? { ...variant, mcpServer: withEnvPatch(variant.mcpServer) }
+              : variant,
+          );
+        }
+      }
       nextConfig.capabilities[idx] = after;
 
       await writeCapabilitiesConfig(projectRoot, nextConfig);
@@ -651,39 +660,62 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
 
       const byId = new Map(config.capabilities.filter((c) => c.type === 'mcp').map((c) => [c.id, c] as const));
       const added: string[] = [];
-      const updated = new Set<string>();
-      const createEntry = (tagged: (typeof projectTagged)[number]) => {
-        const entry = toCapabilityEntry(tagged.server);
-        applyDiscoveryProvenance(entry, tagged);
-        config.capabilities.push(entry);
-        byId.set(tagged.server.name, entry);
-        added.push(tagged.server.name);
+      const updated: string[] = [];
+
+      // Merge project + user declarations first, then compare the final result
+      // with the stored config. This keeps the count net: a brand-new entry is
+      // "added" only, and an unchanged refresh is a no-op.
+      const desired = new Map<string, (typeof projectTagged)[number]>();
+      const mergeDesired = (tagged: (typeof projectTagged)[number], projectScope: boolean) => {
+        const name = tagged.server.name;
+        const current = desired.get(name);
+        if (!current) {
+          desired.set(name, {
+            server: tagged.server,
+            discoveredFrom: tagged.discoveredFrom,
+            sources: [...tagged.sources],
+          });
+          return;
+        }
+        const byLabel = new Map(current.sources.map((source) => [source.discoveredFrom, source]));
+        // User first, project last: a project declaration wins the same label.
+        for (const source of tagged.sources) byLabel.set(source.discoveredFrom, source);
+        current.sources = [...byLabel.values()];
+        if (projectScope) {
+          current.server = tagged.server;
+          current.discoveredFrom = tagged.discoveredFrom;
+        }
       };
-      // Project-scoped declarations win: create their entries first so the base
-      // launch config is project-scoped, then merge user-scoped ones.
-      for (const tagged of projectTagged) {
-        if (CAT_CAFE_BUILTIN_NAMES.has(tagged.server.name) || byId.has(tagged.server.name)) continue;
-        createEntry(tagged);
-      }
-      // Merge user first, project last: the same source label (e.g. "codex") is
-      // overwritten by the project variant, preserving project precedence.
-      for (const tagged of [...userTagged, ...projectTagged]) {
-        const { server } = tagged;
-        if (CAT_CAFE_BUILTIN_NAMES.has(server.name)) continue;
-        const existing = byId.get(server.name);
+      for (const tagged of userTagged) mergeDesired(tagged, false);
+      for (const tagged of projectTagged) mergeDesired(tagged, true);
+
+      for (const tagged of desired.values()) {
+        const name = tagged.server.name;
+        if (CAT_CAFE_BUILTIN_NAMES.has(name)) continue;
+        const existing = byId.get(name);
         if (!existing) {
-          createEntry(tagged);
+          const entry = toCapabilityEntry(tagged.server);
+          applyDiscoveryProvenance(entry, tagged);
+          config.capabilities.push(entry);
+          byId.set(name, entry);
+          added.push(name);
           continue;
         }
-        if (mergeDiscoveryProvenance(existing, tagged)) updated.add(server.name);
+        const candidate = structuredClone(existing);
+        if (!mergeDiscoveryProvenance(candidate, tagged)) continue;
+        const index = config.capabilities.indexOf(existing);
+        if (index === -1) continue;
+        config.capabilities[index] = candidate;
+        byId.set(name, candidate);
+        updated.push(name);
       }
 
-      if (added.length > 0 || updated.size > 0) {
+      if (added.length > 0 || updated.length > 0) {
         await writeCapabilitiesConfig(projectRoot, config);
         await reconcileMcpRuntimeConfig(config, getCliConfigPaths(projectRoot), projectRoot);
       }
 
-      return { ok: true, added, updated: [...updated], count: added.length + updated.size };
+      return { ok: true, added, updated, count: added.length + updated.length };
     });
   });
 
