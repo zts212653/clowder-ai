@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { GlobalArtifactDTO, WorkTopicDelivery } from '@cat-cafe/shared';
+import type { GlobalArtifactDTO, ThreadArtifactDTO, WorkTopicDelivery } from '@cat-cafe/shared';
+import type { StoredMessage } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { MemoryWorkTopicStore } from '../src/domains/work-topics/store/MemoryWorkTopicStore.js';
 import {
@@ -26,7 +27,7 @@ import {
   readWorkTopicWorksPage,
   type WorkTopicWorksPageResponse,
 } from '../src/domains/work-topics/work-topic-works-read.js';
-import { findSourceWorkAcrossThreads } from '../src/routes/work-topic-source-lookup.js';
+import { findSourceWorkAcrossTopic } from '../src/routes/work-topic-source-lookup.js';
 
 const WORKSPACE = { ok: true as const };
 
@@ -1199,23 +1200,86 @@ describe('work topic domain', () => {
     );
   });
 
-  it('finds a source work in an old conversation beyond the recent window', async () => {
-    const threadIds = Array.from({ length: 33 }, (_, index) => `thread-${index}`);
-    const readPage = async (threadId: string, after?: string) => {
-      // The oldest conversation (last in the member order) holds the work on page 8:
-      // a recent-window scan of the first 32 threads, or any small fixed page cap,
-      // can never see it.
-      if (threadId !== 'thread-32') return { artifacts: [] };
-      const page = after ? Number(after) : 1;
-      if (page < 8) return { artifacts: [], nextCursor: String(page + 1) };
-      return {
-        artifacts: [{ sourceMessageId: 'message_old', work: { contentRef: 'work-old', ownerRevision: 3 } }],
-      };
-    };
-    const found = await findSourceWorkAcrossThreads({ threadIds, contentRef: 'work-old', readPage });
+  it('keeps the catalogue snapshot when continuing an old conversation', async () => {
+    const calls: Array<{ threadId: string; after?: string; snapshot?: string }> = [];
+    const found = await findSourceWorkAcrossTopic(
+      {
+        contentRef: 'work-old',
+        threads: [{ threadId: 'thread-32', title: 'old' }],
+        catalogueThreadIds: ['thread-32'],
+      },
+      {
+        readCataloguePage: async (input) => {
+          calls.push(input);
+          if (!input.after) return { artifacts: [], snapshot: 'snapshot-1', nextCursor: 'after-1' };
+          // The catalogue refuses continuations without the previous snapshot.
+          assert.equal(input.snapshot, 'snapshot-1');
+          if (input.after === 'after-1') return { artifacts: [], snapshot: 'snapshot-1', nextCursor: 'after-2' };
+          return {
+            artifacts: [{ sourceMessageId: 'message_old', work: { contentRef: 'work-old', ownerRevision: 3 } }],
+            snapshot: 'snapshot-1',
+          };
+        },
+        readMessagePage: async () => ({ messages: [], exhausted: true }),
+        projectMessages: () => [],
+        projectLineage: async ({ artifacts }) => artifacts,
+      },
+    );
     assert.deepEqual(found, { threadId: 'thread-32', messageId: 'message_old', ownerRevision: 3 });
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1]?.snapshot, 'snapshot-1');
+    assert.equal(calls[2]?.snapshot, 'snapshot-1');
+  });
 
-    const missing = await findSourceWorkAcrossThreads({ threadIds, contentRef: 'work-missing', readPage });
+  it('resolves a message-origin work the catalogue does not own', async () => {
+    const messagePages = new Map<string, number>();
+    const found = await findSourceWorkAcrossTopic(
+      {
+        contentRef: 'work-message',
+        threads: [{ threadId: 'thread-msg', title: 'messages' }],
+        catalogueThreadIds: ['thread-msg'],
+      },
+      {
+        readCataloguePage: async () => ({ artifacts: [], snapshot: 'snapshot-1' }),
+        readMessagePage: async ({ threadId }) => {
+          const page = (messagePages.get(threadId) ?? 0) + 1;
+          messagePages.set(threadId, page);
+          if (page === 1) {
+            return {
+              messages: [{ id: 'message-1' } as unknown as StoredMessage],
+              nextCursor: { timestamp: 10, id: 'message-1' },
+              exhausted: false,
+            };
+          }
+          return { messages: [{ id: 'message-old' } as unknown as StoredMessage], exhausted: true };
+        },
+        // The works endpoint's own message -> artifact projection.
+        projectMessages: ({ messages }) =>
+          messages.map((message) => ({
+            sourceMessageId: message.id,
+          })) as unknown as ThreadArtifactDTO[],
+        // F309 lineage adds work.contentRef only for the published artifact.
+        projectLineage: async ({ artifacts }) =>
+          artifacts.map((artifact) =>
+            artifact.sourceMessageId === 'message-old'
+              ? { ...artifact, work: { contentRef: 'work-message', ownerRevision: 9 } }
+              : artifact,
+          ),
+      },
+    );
+    assert.deepEqual(found, { threadId: 'thread-msg', messageId: 'message-old', ownerRevision: 9 });
+  });
+
+  it('returns null when no source work matches', async () => {
+    const missing = await findSourceWorkAcrossTopic(
+      { contentRef: 'work-missing', threads: [{ threadId: 'thread-a', title: 'a' }], catalogueThreadIds: ['thread-a'] },
+      {
+        readCataloguePage: async () => ({ artifacts: [], snapshot: 'snapshot-1' }),
+        readMessagePage: async () => ({ messages: [], exhausted: true }),
+        projectMessages: () => [],
+        projectLineage: async ({ artifacts }) => artifacts,
+      },
+    );
     assert.equal(missing, null);
   });
 });
