@@ -1544,12 +1544,7 @@ function ChatBinding({
             admission.updatePinned(!!ui.current.homePin);
           }
         }
-        const sentDraftSignature = draftSignatureOf(
-          input,
-          images,
-          contexts,
-          state.replyToMessage?.id ?? null,
-        );
+        const sentDraftSignature = draftSignatureOf(input, images, contexts, state.replyToMessage?.id ?? null);
         await sendHeldDraft({
           threadId: sentThread,
           owner: session.ownerUserId ?? undefined,
