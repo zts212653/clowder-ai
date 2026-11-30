@@ -8,7 +8,7 @@ import {
   type VideoProjectScreening,
   type VideoProjectScreeningSelection,
 } from '@cat-cafe/shared';
-import type { VideoProjectSnapshot } from '../../ports/project-source.js';
+import type { ProjectSourceSnapshot } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import { assertProjectReviewTarget, projectReviewAnchor } from '../video-project-review-anchors.js';
 
@@ -17,7 +17,7 @@ export function validateProjectMessageSelection(
   attachment: ProjectScreeningContextAttachment,
   selection: VideoProjectScreeningSelection,
   screening: VideoProjectScreening,
-  frozen: VideoProjectSnapshot,
+  frozen: ProjectSourceSnapshot,
 ) {
   const media = {
     contentRef: screening.media.contentRef,
@@ -60,7 +60,7 @@ export function validateProjectMessageSelection(
 function assertMappedTarget(
   target: VideoProjectReviewTarget,
   mapping: { startTick: number; endTick: number } | null,
-  frozen: VideoProjectSnapshot,
+  frozen: ProjectSourceSnapshot,
 ) {
   if (!mapping && target.kind !== 'project') invalid();
   if (

@@ -14,10 +14,10 @@ import {
 } from '../../growing/EntrustedWorkLifecycleService.js';
 import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
 import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { VideoProjectReadPort } from '../ports/project-source.js';
 import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
 import { WorkspaceWritebackService } from '../../workspace/writeback/service.js';
 import { reviewModificationBindings } from '../artifact-review/modification-request-reference.js';
+import type { ProjectSourceReadPort } from '../ports/project-source.js';
 import type { VideoProjectMessageAuthority } from '../workspace-review/project-message/types.js';
 import type { WorkspaceContentReviewService } from '../workspace-review/service.js';
 import { AcceptedWorkspaceArtifactReader } from './accepted-workspace-artifacts.js';
@@ -52,7 +52,7 @@ export function createContentModificationIntegration(deps: {
   messages: IMessageStore;
   turnExecutions?: TurnExecutionSourceReadPort;
   queue?: Pick<InvocationQueue, 'getEntrySnapshot' | 'getDurableEntriesForMessages'>;
-  project?: { projects: VideoProjectReadPort; authority: VideoProjectMessageAuthority };
+  project?: { projects: ProjectSourceReadPort; authority: VideoProjectMessageAuthority };
   delivery?: PersistedQueueDeliveryPort;
   changed: (userId: string, reason?: EntrustedWorkChangeReason) => void;
   sourceChanged?: (ownerUserId: string, threadId: string, messageId: string) => void;

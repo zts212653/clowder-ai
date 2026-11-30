@@ -5,7 +5,7 @@ import {
   type StoredMessage,
 } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ITurnExecutionStore } from '../../../cats/services/stores/ports/TurnExecutionStore.js';
-import type { AuthorizeVideoProjectCat, VideoProjectPrincipal } from '../../ports/project-source.js';
+import type { AuthorizeProjectSourceCat, ProjectSourcePrincipal } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import type { WorkspaceContentReviewStore } from '../store.js';
 import { projectMessageAttachments } from './import.js';
@@ -13,7 +13,7 @@ import type { VideoProjectMessageAuthority } from './types.js';
 import { isDeliveredProjectHuman, projectMessageAnnotationProjection } from './visibility.js';
 
 export interface ProjectMessageGrantWitness {
-  readonly principal: VideoProjectPrincipal;
+  readonly principal: ProjectSourcePrincipal;
   readonly contentRef: string;
   readonly threadId: string;
   readonly sourceMessageId: string;
@@ -27,7 +27,7 @@ export interface ProjectMessageTakeoverGrantPort {
 
 /** Authenticated callback principal → exact running child → original Human request → retained import facts. */
 export class ProjectMessageCatGrants {
-  readonly authorize: AuthorizeVideoProjectCat;
+  readonly authorize: AuthorizeProjectSourceCat;
   constructor(
     private readonly deps: {
       turns: Pick<ITurnExecutionStore, 'get'>;
@@ -56,17 +56,17 @@ export class ProjectMessageCatGrants {
     };
   }
 
-  sourceWitness(principal: VideoProjectPrincipal, contentRef: string, permission: 'read' | 'write' = 'write') {
+  sourceWitness(principal: ProjectSourcePrincipal, contentRef: string, permission: 'read' | 'write' = 'write') {
     return this.selectWitness(principal, contentRef, permission === 'write');
   }
 
-  private async selectWitness(principal: VideoProjectPrincipal, contentRef: string, accepted: boolean) {
+  private async selectWitness(principal: ProjectSourcePrincipal, contentRef: string, accepted: boolean) {
     const candidates = await this.witnesses(principal, contentRef);
     for (const witness of candidates) if (!accepted || (await this.deps.takeover?.hasGrant(witness))) return witness;
     denied();
   }
 
-  private async requireChild(principal: VideoProjectPrincipal): Promise<TurnExecutionRecord> {
+  private async requireChild(principal: ProjectSourcePrincipal): Promise<TurnExecutionRecord> {
     if (principal.actor.kind !== 'cat' || !principal.invocationId) denied();
     const turn = await this.deps.turns.get(principal.invocationId);
     if (
@@ -80,7 +80,10 @@ export class ProjectMessageCatGrants {
     return turn;
   }
 
-  private async witnesses(principal: VideoProjectPrincipal, contentRef: string): Promise<ProjectMessageGrantWitness[]> {
+  private async witnesses(
+    principal: ProjectSourcePrincipal,
+    contentRef: string,
+  ): Promise<ProjectMessageGrantWitness[]> {
     const turn = await this.requireChild(principal);
     const review = this.deps.ledgers.getByContent(principal.userId, contentRef);
     if (!review || review.source.kind !== 'video-project') denied();
@@ -107,7 +110,7 @@ export class ProjectMessageCatGrants {
 
   private async matchesAnnotation(
     annotation: WorkspaceContentAnnotation,
-    principal: VideoProjectPrincipal,
+    principal: ProjectSourcePrincipal,
     contentRef: string,
     threadId: string,
   ) {
@@ -147,7 +150,7 @@ export class ProjectMessageCatGrants {
 }
 function originalRequest(
   source: StoredMessage | null,
-  principal: VideoProjectPrincipal,
+  principal: ProjectSourcePrincipal,
   threadId: string,
 ): source is StoredMessage {
   return (

@@ -6101,9 +6101,9 @@ async function initializeApi(
   });
   const { videoProjectRoutes } = await import('./routes/video-project-routes.js');
   await app.register(videoProjectRoutes, {
-    projects: collaborativeContent.projects,
-    screenings: collaborativeContent.screenings,
-    mediaSource: collaborativeContent.projectMediaSource,
+    projects: videoProjectComposition.projects,
+    screenings: videoProjectComposition.screenings,
+    mediaSource: videoProjectComposition.projectMediaSource,
   });
   namedCatContentHolder.current = collaborativeContent.namedCats;
   registerCollaborativeContentRoutes(app, { ...collaborativeContent, ownerUserId: privateUserId });
@@ -6287,8 +6287,8 @@ async function initializeApi(
       return Buffer.concat(chunks);
     },
     owner: collaborativeContent.owner,
-    projects: collaborativeContent.projects,
-    screenings: collaborativeContent.screenings,
+    projects: videoProjectComposition.projects,
+    screenings: videoProjectComposition.screenings,
     projectMessageAuthority,
     publications: preparedArtifactReader,
     workspace: workspaceContentReviews.source,
@@ -6422,8 +6422,8 @@ async function initializeApi(
     store: artifactReview.store.works.contexts,
     contextSource: createWorkContextSource(workspaceContentReviews.source),
     verifyBinding: createWorkSourceBindingVerifier({
-      projects: collaborativeContent.projects,
-      screenings: collaborativeContent.screenings,
+      projects: videoProjectComposition.projects,
+      screenings: videoProjectComposition.screenings,
       reviews: artifactReview.projectReviews,
       workDigest: async (reference, principal) =>
         (await artifactReview.media.read(reference.contentRef, reference.ownerRevision, workMediaPrincipal(principal)))
@@ -6697,7 +6697,7 @@ async function initializeApi(
     source: workspaceContentReviews.source,
     files: workspaceContentReviews.reviews,
     artifacts: artifactReview,
-    project: { projects: collaborativeContent.projects, authority: projectMessageAuthority },
+    project: { projects: videoProjectComposition.projects, authority: projectMessageAuthority },
     tasks: taskStore,
     messages: messageStore,
     turnExecutions: turnExecutionStore,
@@ -6730,9 +6730,9 @@ async function initializeApi(
       './routes/callback-video-project-command-routes.js'
     );
     await registerCallbackVideoProjectCommandRoutes(app, {
-      projects: collaborativeContent.projects,
+      projects: videoProjectComposition.projects,
       reviews: artifactReview.projectReviews,
-      selfReviews: collaborativeContent.selfReviews,
+      selfReviews: videoProjectComposition.selfReviews,
       takeover: modifications.projectTakeover,
       threads: threadStore,
       registry,

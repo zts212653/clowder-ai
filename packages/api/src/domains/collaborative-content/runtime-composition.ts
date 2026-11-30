@@ -1,6 +1,5 @@
 import type { DormantPluginRuntimeComposition } from '../plugin/runtime-composition.js';
 import type { ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
-import type { createWorkspaceContentSource } from '../workspace/workspace-content-source-factory.js';
 import { readWorkspaceOfficeImport } from '../workspace/workspace-office-import.js';
 import { readWorkspacePreviewSnapshot } from '../workspace/workspace-preview-snapshot.js';
 import { EditorBridgeService } from './editor-bridge/service.js';
@@ -9,11 +8,7 @@ import { type ContentInspectionPort, NamedCatContentService } from './named-cat-
 import { CollaborativePatchService, type ContentPatchMaterializerPort } from './patch-service.js';
 import { createPluginEditorAuthority } from './plugin-editor-authority.js';
 import { createPluginEditorWorker } from './plugin-editor-worker.js';
-import type {
-  VideoProjectScreeningService,
-  VideoProjectSelfReviewService,
-  VideoProjectService,
-} from './ports/project-source.js';
+import type { ProjectScreeningPort, ProjectSelfReviewPort, ProjectSourceWritePort } from './ports/project-source.js';
 import { OfficeProviderBindingStore } from './provider-binding-store.js';
 import { SemanticOperationStore } from './semantic-operation-store.js';
 import { WorkspaceEditorService } from './workspace-editor-service.js';
@@ -21,10 +16,9 @@ import { WorkspacePreviewService } from './workspace-preview-service.js';
 
 /** F333 T5-B: the video project surface the Host injects through the project-source port. */
 export interface ProjectSources {
-  readonly projects: VideoProjectService;
-  readonly screenings: VideoProjectScreeningService;
-  readonly selfReviews: VideoProjectSelfReviewService;
-  readonly projectMediaSource: ReturnType<typeof createWorkspaceContentSource>;
+  readonly projects: ProjectSourceWritePort;
+  readonly screenings: ProjectScreeningPort;
+  readonly selfReviews: ProjectSelfReviewPort;
 }
 
 export function createCollaborativeContentComposition(options: {
@@ -42,7 +36,7 @@ export function createCollaborativeContentComposition(options: {
   const runtime = options.plugins.contentEditors;
   if (!runtime) throw new Error('F202 content editor runtime is required');
   const { owner } = options;
-  const { projects, screenings, selfReviews, projectMediaSource } = options.projectSources;
+  const { projects, screenings, selfReviews } = options.projectSources;
   const bindings = new OfficeProviderBindingStore({ dataDir: options.dataDir });
   const { authority, surfaces } = createPluginEditorAuthority(runtime);
   const sessions = new EditorSessionService({ dataDir: options.dataDir, owner, bindings, authority });
@@ -81,7 +75,6 @@ export function createCollaborativeContentComposition(options: {
     projects,
     screenings,
     selfReviews,
-    projectMediaSource,
     bindings,
     sessions,
     patches,

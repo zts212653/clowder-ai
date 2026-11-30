@@ -24,7 +24,7 @@ import {
   resolvePublicationReviewSource,
 } from './publication-review-source.js';
 import { type WorkspaceContentReviewStore, type WorkspaceReviewMutation } from './store.js';
-import { readVideoProjectReview, type VideoProjectReviewPort } from './video-project-review-source.js';
+import { type ProjectSourceReviewPort, readVideoProjectReview } from './video-project-review-source.js';
 import { applyWorkspaceReviewAction, type WorkspaceReviewServerAction } from './workspace-review-actions.js';
 import {
   assertWorkspaceReviewHuman,
@@ -64,7 +64,7 @@ export class WorkspaceContentReviewService {
         principal: WorkspaceReviewPrincipal,
       ) => Promise<PublicationReviewContext[]>;
       readonly evolution?: EvolutionMediaReadPort;
-      readonly projects?: VideoProjectReviewPort;
+      readonly projects?: ProjectSourceReviewPort;
       readonly now?: () => string;
     },
   ) {

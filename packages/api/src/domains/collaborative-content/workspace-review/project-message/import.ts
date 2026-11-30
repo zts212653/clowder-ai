@@ -6,9 +6,11 @@ import {
   deriveGrowingSourceMessageRevision,
   type StoredMessage,
 } from '../../../cats/services/stores/ports/MessageStore.js';
-import type { VideoProjectPrincipal } from '../../ports/project-source.js';
-import type { VideoProjectScreeningService } from '../../ports/project-source.js';
-import type { VideoProjectReadPort } from '../../ports/project-source.js';
+import type {
+  ProjectScreeningPort,
+  ProjectSourcePrincipal,
+  ProjectSourceReadPort,
+} from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import type { WorkspaceContentReviewStore, WorkspaceReviewMutation } from '../store.js';
 import { VideoProjectReviewService } from '../video-project-review-service.js';
@@ -20,7 +22,7 @@ import { validateProjectMessageSelection } from './validation.js';
 import { isDeliveredProjectHuman } from './visibility.js';
 
 export type ImportProjectMessageInput = {
-  principal: VideoProjectPrincipal;
+  principal: ProjectSourcePrincipal;
   contentRef: string;
   threadId: string;
   messageId: string;
@@ -42,8 +44,8 @@ export class VideoProjectMessageImporter {
   constructor(
     private readonly deps: {
       store: WorkspaceContentReviewStore;
-      projects: VideoProjectReadPort;
-      screenings: Pick<VideoProjectScreeningService, 'descriptor'>;
+      projects: ProjectSourceReadPort;
+      screenings: Pick<ProjectScreeningPort, 'descriptor'>;
       authority: VideoProjectMessageAuthority;
       now?: () => string;
     },
@@ -131,7 +133,7 @@ export class VideoProjectMessageImporter {
     };
   }
 
-  async syncStatus(input: { principal: VideoProjectPrincipal; contentRef: string; threadId: string }) {
+  async syncStatus(input: { principal: ProjectSourcePrincipal; contentRef: string; threadId: string }) {
     await this.deps.projects.authorize({ ...input, permission: 'read' });
     await this.deps.authority.authorizeSource({ ...input, permission: 'read' });
     const review = this.deps.store.getByContent(input.principal.userId, input.contentRef);
@@ -160,7 +162,12 @@ export class VideoProjectMessageImporter {
   }
 
   /** A failed page stays pending; successful earlier rows replay idempotently on restart. */
-  async synchronize(input: { principal: VideoProjectPrincipal; contentRef: string; threadId: string; limit?: number }) {
+  async synchronize(input: {
+    principal: ProjectSourcePrincipal;
+    contentRef: string;
+    threadId: string;
+    limit?: number;
+  }) {
     if (input.principal.actor.kind !== 'human' || input.principal.actor.actorId !== input.principal.userId)
       throw new WorkspaceContentReviewError('access_denied');
     await this.deps.projects.authorize({ ...input, permission: 'write' });
@@ -196,7 +203,7 @@ export class VideoProjectMessageImporter {
   }
 
   private async importPageMessage(
-    input: { principal: VideoProjectPrincipal; contentRef: string; threadId: string },
+    input: { principal: ProjectSourcePrincipal; contentRef: string; threadId: string },
     message: StoredMessage,
   ) {
     if (!isDeliveredProjectHuman(message, input.principal.userId)) return 0;

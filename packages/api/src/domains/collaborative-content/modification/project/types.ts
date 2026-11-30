@@ -9,8 +9,8 @@ import type { ITaskStore } from '../../../cats/services/stores/ports/TaskStore.j
 import type { ITurnExecutionStore } from '../../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { EntrustedWorkLifecycleService } from '../../../growing/EntrustedWorkLifecycleService.js';
 import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
-import type { VideoProjectReadPort } from '../../ports/project-source.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';
+import type { ProjectSourceReadPort } from '../../ports/project-source.js';
 import type { VideoProjectMessageImporter } from '../../workspace-review/project-message/import.js';
 import type { VideoProjectMessageAuthority } from '../../workspace-review/project-message/types.js';
 import type { ResolvedMessageTakeover } from '../message/types.js';
@@ -24,7 +24,7 @@ export interface ProjectMessageTakeoverDeps {
   tasks: ITaskStore;
   turns: Pick<ITurnExecutionStore, 'get'>;
   lifecycle: EntrustedWorkLifecycleService;
-  projects: VideoProjectReadPort;
+  projects: ProjectSourceReadPort;
   importer: VideoProjectMessageImporter;
   authority: VideoProjectMessageAuthority;
   authorizeTarget: (

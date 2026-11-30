@@ -4,19 +4,21 @@ import type {
   WorkspaceContentAnnotation,
   WorkspaceContentReview,
 } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../ports/project-source.js';
-import type { VideoProjectReadPort as VideoProjectReviewPort } from '../../ports/project-source.js';
+import type {
+  ProjectSourcePrincipal,
+  ProjectSourceReadPort as ProjectSourceReviewPort,
+} from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import { assertMessageResultLocation } from '../project-message/validation.js';
 import { effectiveProjectReviewTargets } from '../video-project-review-actions.js';
 import { videoProjectLedgerSource } from '../video-project-review-source.js';
 import { assertProjectTargetChanged } from './target.js';
 export async function validateProjectReviewResult(
-  projects: VideoProjectReviewPort,
+  projects: ProjectSourceReviewPort,
   review: WorkspaceContentReview,
   annotation: WorkspaceContentAnnotation,
   result: VideoProjectReviewResult,
-  principal: VideoProjectPrincipal,
+  principal: ProjectSourcePrincipal,
 ): Promise<VideoProjectReviewSource | undefined> {
   if ('kind' in result) return; // Explicit not-changed results carry a nonblank reason in the schema.
   const targets = effectiveProjectReviewTargets(annotation);

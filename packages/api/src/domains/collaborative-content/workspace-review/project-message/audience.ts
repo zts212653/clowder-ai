@@ -1,8 +1,8 @@
 import type { WorkspaceContentAnnotation, WorkspaceContentReview, WorkspaceContentSource } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../ports/project-source.js';
+import type { ProjectSourcePrincipal } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 
-export function projectAudienceKey(principal: VideoProjectPrincipal) {
+export function projectAudienceKey(principal: ProjectSourcePrincipal) {
   // Scope survives CLI invocation and server restart; actor IDs cannot select another user's projection.
   return JSON.stringify([principal.userId, principal.actor.kind, principal.actor.actorId]);
 }
@@ -33,7 +33,7 @@ export class ProjectAudienceConflict extends WorkspaceContentReviewError {
 }
 
 export async function retryProjectAudience<T>(
-  principal: VideoProjectPrincipal,
+  principal: ProjectSourcePrincipal,
   operation: () => Promise<T>,
 ): Promise<T> {
   if (principal.actor.kind === 'human') return operation();

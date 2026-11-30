@@ -1,7 +1,10 @@
 import type { VideoProjectDocumentV1, VideoProjectReviewAnchor, VideoProjectReviewTarget } from '@cat-cafe/shared';
 import { videoProjectReviewAnchorSchema } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../ports/project-source.js';
-import type { VideoProjectReadPort as VideoProjectReviewPort, VideoProjectSnapshot } from '../ports/project-source.js';
+import type {
+  ProjectSourcePrincipal,
+  ProjectSourceReadPort as ProjectSourceReviewPort,
+  ProjectSourceSnapshot,
+} from '../ports/project-source.js';
 import { WorkspaceContentReviewError } from './errors.js';
 
 type Segment = VideoProjectDocumentV1['timeline']['segments'][number];
@@ -98,7 +101,7 @@ function assertArtworkTarget(
 }
 
 export function projectReviewAnchor(
-  snapshot: VideoProjectSnapshot,
+  snapshot: ProjectSourceSnapshot,
   target: VideoProjectReviewTarget,
 ): VideoProjectReviewAnchor {
   const parsed = videoProjectReviewAnchorSchema.safeParse({
@@ -114,8 +117,8 @@ export function projectReviewAnchor(
 }
 
 export async function validateProjectAnchor(
-  port: VideoProjectReviewPort,
-  principal: VideoProjectPrincipal,
+  port: ProjectSourceReviewPort,
+  principal: ProjectSourcePrincipal,
   contentRef: string,
   value: VideoProjectReviewAnchor,
 ): Promise<VideoProjectReviewAnchor> {

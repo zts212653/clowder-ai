@@ -5,7 +5,7 @@ import { type EvolutionMediaReadPort, readEvolutionReview } from './evolution-re
 import { type PublicationReviewPort, readPublicationReview } from './publication-review-source.js';
 import type { WorkspaceReviewPrincipal } from './service.js';
 import type { WorkspaceContentReviewStore } from './store.js';
-import { readVideoProjectReview, type VideoProjectReviewPort } from './video-project-review-source.js';
+import { type ProjectSourceReviewPort, readVideoProjectReview } from './video-project-review-source.js';
 import { assertWorkspaceReviewHuman } from './workspace-review-anchors.js';
 
 /** Internal task-delegated evidence read. No HTTP action accepts the verifier; mutation APIs remain human-only. */
@@ -32,7 +32,7 @@ export async function readRetainedWorkspaceReview(
     source: WorkspaceContentSourceService;
     publications?: PublicationReviewPort;
     evolution?: EvolutionMediaReadPort;
-    projects?: VideoProjectReviewPort;
+    projects?: ProjectSourceReviewPort;
   },
   principal: WorkspaceReviewPrincipal,
   retained: WorkspaceContentReview,

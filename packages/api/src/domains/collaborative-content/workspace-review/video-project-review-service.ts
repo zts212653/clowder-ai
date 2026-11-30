@@ -7,8 +7,10 @@ import type {
   WorkspaceContentReviewView,
 } from '@cat-cafe/shared';
 import { videoProjectReviewActionSchema } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../ports/project-source.js';
-import type { VideoProjectReadPort as VideoProjectReviewPort } from '../ports/project-source.js';
+import type {
+  ProjectSourcePrincipal,
+  ProjectSourceReadPort as ProjectSourceReviewPort,
+} from '../ports/project-source.js';
 import { WorkspaceContentReviewError } from './errors.js';
 import { ProjectAudienceConflict, projectAudienceKey, retryProjectAudience } from './project-message/audience.js';
 import type { ProjectReviewMutationInput as MutationInput } from './project-message/audience-mutation.js';
@@ -34,7 +36,7 @@ export class VideoProjectReviewService {
   constructor(
     private readonly options: {
       store: WorkspaceContentReviewStore;
-      projects: VideoProjectReviewPort;
+      projects: ProjectSourceReviewPort;
       now?: () => string;
       messageAuthority?: VideoProjectMessageAuthority;
     },
@@ -43,7 +45,7 @@ export class VideoProjectReviewService {
   }
 
   async prepare(input: {
-    principal: VideoProjectPrincipal;
+    principal: ProjectSourcePrincipal;
     contentRef: string;
     ownerRevision?: number;
     operationId: string;
@@ -81,14 +83,14 @@ export class VideoProjectReviewService {
     return this.read({ principal: input.principal, reviewId: review.reviewId });
   }
 
-  async read(input: { principal: VideoProjectPrincipal; reviewId: string }): Promise<WorkspaceContentReviewView> {
+  async read(input: { principal: ProjectSourcePrincipal; reviewId: string }): Promise<WorkspaceContentReviewView> {
     return retryProjectAudience(input.principal, async () => {
       const review = await this.requireReview(input.principal, input.reviewId, 'read');
       return this.projectView(review, input.principal);
     });
   }
 
-  async operationReceipt(input: { principal: VideoProjectPrincipal; reviewId: string; operationId: string }) {
+  async operationReceipt(input: { principal: ProjectSourcePrincipal; reviewId: string; operationId: string }) {
     const review = await this.requireReview(input.principal, input.reviewId, 'read');
     const annotation = review.annotations.find(
       (item) =>
@@ -293,13 +295,13 @@ export class VideoProjectReviewService {
 
   private projectAnnotation(
     annotation: WorkspaceContentAnnotation,
-    principal: VideoProjectPrincipal,
+    principal: ProjectSourcePrincipal,
     permission: 'read' | 'write' = 'read',
   ) {
     return projectMessageAnnotationProjection(annotation, principal, this.options.messageAuthority, permission);
   }
 
-  private async projectView(review: WorkspaceContentReview, principal: VideoProjectPrincipal) {
+  private async projectView(review: WorkspaceContentReview, principal: ProjectSourcePrincipal) {
     const view = await readVideoProjectReview(this.options.projects, review, principal, (annotation) =>
       this.projectAnnotation(annotation, principal),
     );
@@ -311,7 +313,7 @@ export class VideoProjectReviewService {
         };
   }
 
-  private async projectMutation(result: WorkspaceReviewMutationResult, principal: VideoProjectPrincipal) {
+  private async projectMutation(result: WorkspaceReviewMutationResult, principal: ProjectSourcePrincipal) {
     const view = await this.read({ principal, reviewId: result.review.reviewId });
     const receipt = await this.operationReceipt({
       principal,
@@ -322,13 +324,13 @@ export class VideoProjectReviewService {
     return { ...result, receipt: { ...receipt, replayed: result.replayed }, review: view.review };
   }
 
-  private assertPrincipal(principal: VideoProjectPrincipal) {
+  private assertPrincipal(principal: ProjectSourcePrincipal) {
     if (principal.actor.kind === 'human' ? principal.actor.actorId !== principal.userId : !principal.invocationId)
       throw new WorkspaceContentReviewError('access_denied');
   }
 
   private async requireReview(
-    principal: VideoProjectPrincipal,
+    principal: ProjectSourcePrincipal,
     reviewId: string,
     permission: 'read' | 'write',
   ): Promise<WorkspaceContentReview> {

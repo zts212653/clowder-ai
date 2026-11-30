@@ -1,7 +1,6 @@
 import type { WorkReference, WorkVideoContext } from '@cat-cafe/shared';
 import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { VideoProjectScreeningService } from '../ports/project-source.js';
-import type { VideoProjectReadPort, VideoProjectSnapshot } from '../ports/project-source.js';
+import type { ProjectScreeningPort, ProjectSourceReadPort, ProjectSourceSnapshot } from '../ports/project-source.js';
 import type { VideoProjectReviewService } from '../workspace-review/video-project-review-service.js';
 import type { WorkPrincipal } from './service.js';
 
@@ -14,8 +13,8 @@ export type VerifyWorkSourceBinding = (
 
 /** The work writer does not acquire source-project or original-opinion authority by supplying their IDs. */
 export function createWorkSourceBindingVerifier(deps: {
-  projects: Pick<VideoProjectReadPort, 'load' | 'authorize'>;
-  screenings: Pick<VideoProjectScreeningService, 'descriptor'>;
+  projects: Pick<ProjectSourceReadPort, 'load' | 'authorize'>;
+  screenings: Pick<ProjectScreeningPort, 'descriptor'>;
   reviews?: Pick<VideoProjectReviewService, 'read'>;
   workDigest(reference: WorkReference, principal: WorkPrincipal): Promise<string>;
 }): VerifyWorkSourceBinding {
@@ -56,7 +55,7 @@ export function createWorkSourceBindingVerifier(deps: {
   };
 }
 
-function assertSourceProject(binding: WorkSourceBinding, project: VideoProjectSnapshot) {
+function assertSourceProject(binding: WorkSourceBinding, project: ProjectSourceSnapshot) {
   if (
     project.contentRef !== binding.sourceProjectContentRef ||
     project.ownerRevision !== binding.sourceOwnerRevision ||

@@ -3,7 +3,7 @@ import {
   deriveGrowingSourceMessageRevision,
   type StoredMessage,
 } from '../../../cats/services/stores/ports/MessageStore.js';
-import type { VideoProjectPrincipal } from '../../ports/project-source.js';
+import type { ProjectSourcePrincipal } from '../../ports/project-source.js';
 import type { VideoProjectMessageAuthority } from './types.js';
 
 export function isDeliveredProjectHuman(message: StoredMessage, ownerUserId: string): boolean {
@@ -21,7 +21,7 @@ export function isDeliveredProjectHuman(message: StoredMessage, ownerUserId: str
 }
 
 function inAudience(
-  principal: VideoProjectPrincipal,
+  principal: ProjectSourcePrincipal,
   visibility: 'public' | 'whisper',
   recipients: readonly string[],
 ): boolean {
@@ -31,7 +31,7 @@ function inAudience(
 /** Frozen audience never widens; current thread permission and current source audience can only narrow it. */
 export async function projectMessageAnnotationProjection(
   annotation: WorkspaceContentAnnotation,
-  principal: VideoProjectPrincipal,
+  principal: ProjectSourcePrincipal,
   authority?: VideoProjectMessageAuthority,
   permission: 'read' | 'write' = 'read',
 ): Promise<WorkspaceContentAnnotation | undefined> {

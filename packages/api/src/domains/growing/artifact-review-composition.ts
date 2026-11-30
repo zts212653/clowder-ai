@@ -13,7 +13,7 @@ import { VideoProjectMessageImporter } from '../collaborative-content/workspace-
 import type { VideoProjectMessageAuthority } from '../collaborative-content/workspace-review/project-message/types.js';
 import { WorkspaceContentReviewService } from '../collaborative-content/workspace-review/service.js';
 import { VideoProjectReviewService } from '../collaborative-content/workspace-review/video-project-review-service.js';
-import type { VideoProjectReviewPort } from '../collaborative-content/workspace-review/video-project-review-source.js';
+import type { ProjectSourceReviewPort } from '../collaborative-content/workspace-review/video-project-review-source.js';
 import type { RoutingDispatchPreflightPort } from '../routing-context/RoutingDispatchPreflightPort.js';
 import { GlobalArtifactWorkLineageResolver } from '../video-studio/content-owner/global-artifact-work-lineage.js';
 import { PublishedMediaAccess } from '../video-studio/content-owner/published-media-access.js';
@@ -36,7 +36,7 @@ export function createArtifactReviewIntegration(deps: {
   dataDir: string;
   uploadDir: string;
   owner: ProjectContentOwnerService;
-  projects?: VideoProjectReviewPort;
+  projects?: ProjectSourceReviewPort;
   screenings?: VideoProjectScreeningService;
   projectMessageAuthority?: VideoProjectMessageAuthority;
   publications: PreparedArtifactReader;

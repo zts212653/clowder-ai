@@ -5,19 +5,22 @@ import type {
   WorkspaceContentReview,
   WorkspaceContentReviewView,
 } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../ports/project-source.js';
-import type { VideoProjectReadPort as VideoProjectReviewPort, VideoProjectSnapshot } from '../ports/project-source.js';
+import type {
+  ProjectSourcePrincipal,
+  ProjectSourceReadPort as ProjectSourceReviewPort,
+  ProjectSourceSnapshot,
+} from '../ports/project-source.js';
 import { WorkspaceContentReviewError } from './errors.js';
 import { visibleProjectReview } from './project-message/audience.js';
 import type { ProjectAnnotationProjection } from './project-message/types.js';
 import { resolveProjectAnchor } from './video-project-review-resolution.js';
 
 export type {
-  VideoProjectReadPort as VideoProjectReviewPort,
-  VideoProjectSnapshot,
+  ProjectSourceReadPort as ProjectSourceReviewPort,
+  ProjectSourceSnapshot,
 } from '../ports/project-source.js';
 
-export function videoProjectLedgerSource(snapshot: VideoProjectSnapshot): VideoProjectReviewSource {
+export function videoProjectLedgerSource(snapshot: ProjectSourceSnapshot): VideoProjectReviewSource {
   return {
     kind: 'video-project',
     contentRef: snapshot.contentRef,
@@ -28,9 +31,9 @@ export function videoProjectLedgerSource(snapshot: VideoProjectSnapshot): VideoP
 }
 
 export async function readVideoProjectReview(
-  port: VideoProjectReviewPort | undefined,
+  port: ProjectSourceReviewPort | undefined,
   originalReview: WorkspaceContentReview,
-  principal: VideoProjectPrincipal,
+  principal: ProjectSourcePrincipal,
   projectAnnotation?: ProjectAnnotationProjection,
 ): Promise<WorkspaceContentReviewView> {
   const annotations = await Promise.all(
@@ -54,7 +57,7 @@ export async function readVideoProjectReview(
       current.document.origin.at,
     );
   const projectedSource = principal.actor.kind === 'cat' ? videoProjectLedgerSource(current) : ledgerSource;
-  const sources = new Map<number, Promise<VideoProjectSnapshot>>();
+  const sources = new Map<number, Promise<ProjectSourceSnapshot>>();
   sources.set(current.ownerRevision, Promise.resolve(current));
   const load = (ownerRevision: number) => {
     let snapshot = sources.get(ownerRevision);

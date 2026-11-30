@@ -1,13 +1,12 @@
 import type { WorkspaceContentReview, WorkspaceContentReviewView } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../ports/project-source.js';
-import type { VideoProjectReadPort } from '../../ports/project-source.js';
+import type { ProjectSourcePrincipal, ProjectSourceReadPort } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import type { WorkspaceContentReviewStore, WorkspaceReviewMutation, WorkspaceReviewMutationResult } from '../store.js';
 import { validateWorkspaceReviewId } from '../workspace-review-anchors.js';
 import { ProjectAudienceConflict, projectAudienceKey, visibleProjectReview } from './audience.js';
 
 export interface ProjectReviewMutationInput {
-  principal: VideoProjectPrincipal;
+  principal: ProjectSourcePrincipal;
   reviewId: string;
   expectedRevision: number;
   operationId: string;
@@ -65,9 +64,9 @@ export function projectAudienceMutation(
 
 /** Authority can narrow during awaited result/owner reads without changing the canonical ledger. */
 export async function assertProjectAudienceCurrent(
-  input: { principal: VideoProjectPrincipal; expectedRevision: number; annotationId?: string },
+  input: { principal: ProjectSourcePrincipal; expectedRevision: number; annotationId?: string },
   read: () => Promise<WorkspaceContentReviewView>,
-  projects: Pick<VideoProjectReadPort, 'authorize'>,
+  projects: Pick<ProjectSourceReadPort, 'authorize'>,
 ) {
   const current = await read();
   if (input.principal.actor.kind === 'cat') {

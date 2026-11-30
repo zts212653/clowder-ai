@@ -1,15 +1,14 @@
 import type { VideoProjectCommand } from '@cat-cafe/shared';
-import type { VideoProjectSelfReviewService } from '../../ports/project-source.js';
-import type { VideoProjectService } from '../../ports/project-source.js';
+import type { ProjectSelfReviewPort, ProjectSourceWritePort } from '../../ports/project-source.js';
 import type { VideoProjectReviewService } from '../../workspace-review/video-project-review-service.js';
 import { ModificationTextError } from '../text/text-store.js';
 import { projectCommandJsonPage } from './json-page.js';
 import type { ProjectMessageTakeoverService } from './service.js';
 import type { ProjectCatPrincipal } from './types.js';
 export interface ProjectCommandDeps {
-  projects: VideoProjectService;
+  projects: ProjectSourceWritePort;
   reviews: VideoProjectReviewService;
-  selfReviews: VideoProjectSelfReviewService;
+  selfReviews: ProjectSelfReviewPort;
   takeover: ProjectMessageTakeoverService;
   changed?: (ownerUserId: string, contentRef: string) => void;
 }

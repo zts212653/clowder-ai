@@ -4,15 +4,15 @@ import type {
   VideoProjectReviewTarget,
   WorkspaceContentAnnotationResolution,
 } from '@cat-cafe/shared';
-import type { VideoProjectSnapshot } from '../ports/project-source.js';
+import type { ProjectSourceSnapshot } from '../ports/project-source.js';
 import { momentRangeEvidence } from './result-proof/moment-range.js';
 import { assertProjectReviewTarget } from './video-project-review-anchors.js';
 
 /** Stable entity evidence can remap an ID, never scale an old image box onto replacement pixels. */
 export function resolveProjectAnchor(
   anchor: VideoProjectReviewAnchor,
-  previous: VideoProjectSnapshot,
-  current: VideoProjectSnapshot,
+  previous: ProjectSourceSnapshot,
+  current: ProjectSourceSnapshot,
 ): WorkspaceContentAnnotationResolution['status'] {
   const target = anchor.target;
   try {
@@ -52,10 +52,10 @@ export function resolveProjectAnchor(
 
 function momentEvidenceMatches(
   target: Extract<VideoProjectReviewTarget, { kind: 'moment' }>,
-  previous: VideoProjectSnapshot,
-  current: VideoProjectSnapshot,
+  previous: ProjectSourceSnapshot,
+  current: ProjectSourceSnapshot,
 ): boolean {
-  const find = (snapshot: VideoProjectSnapshot) =>
+  const find = (snapshot: ProjectSourceSnapshot) =>
     snapshot.document.timeline.segments.find((segment) =>
       target.visualUseId
         ? segment.visuals.some((visual) => visual.id === target.visualUseId)
