@@ -10,7 +10,8 @@ function showVisibleRenderer({ window, url, startupId, onVisible, signal, timeou
     let verified = false;
     let conflict;
     const startupUrl = new URL(url);
-    const foreignResponse = () => occupiedDesktopPorts(`Web ${startupUrl.port}`);
+    const foreignResponse = (otherDesktop) =>
+      occupiedDesktopPorts(`Web ${startupUrl.port}`, otherDesktop ? undefined : ['frontendPort']);
     const cleanup = () => {
       clearTimeout(timer);
       webRequest?.onBeforeSendHeaders(null);
@@ -76,11 +77,11 @@ function showVisibleRenderer({ window, url, startupId, onVisible, signal, timeou
           callback({});
           return;
         }
-        const owned = Object.entries(details.responseHeaders ?? {}).some(
-          ([name, values]) =>
-            name.toLowerCase() === 'x-clowder-desktop-startup-id' && values.length === 1 && values[0] === startupId,
-        );
-        if (!owned) conflict = foreignResponse();
+        const id = Object.entries(details.responseHeaders ?? {}).find(
+          ([name]) => name.toLowerCase() === 'x-clowder-desktop-startup-id',
+        )?.[1];
+        const owned = id?.length === 1 && id[0] === startupId;
+        if (!owned) conflict = foreignResponse(Boolean(id));
         verified = owned && details.statusCode >= 200 && details.statusCode < 300;
         callback({ cancel: !owned });
       });

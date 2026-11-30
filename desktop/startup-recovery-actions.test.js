@@ -1,0 +1,295 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { once } = require('node:events');
+const net = require('node:net');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { PassThrough } = require('node:stream');
+const { unzipSync, strFromU8 } = require('fflate');
+const { createWindowRecoveryController } = require('./window-recovery');
+const { createStartupDiagnostics } = require('./startup-diagnostic-archive');
+const { chooseRecoveryPorts, withRecoveryPorts } = require('./startup-port-recovery');
+const { createNativeStartupRecovery } = require('./startup-state');
+const { createShutdownController } = require('./shutdown-controller');
+
+test('same verified installation can request a graceful restart once; a different install can only focus', async () => {
+  const events = [];
+  let answer;
+  const window = { isDestroyed: () => false, isMinimized: () => false, show() {}, focus: () => events.push('focus') };
+  const identity = { isOwn: true };
+  const controller = createWindowRecoveryController({
+    getState: () => ({ phase: 'ready', mainWindow: window }),
+    getUserDataRoot: () => '/test',
+    isShutdownRequest: (data) => data === identity,
+    chooseSameInstance: () =>
+      new Promise((resolve) => {
+        events.push('choice');
+        answer = resolve;
+      }),
+    restartOwned: () => events.push('coordinated-restart'),
+    dbg() {},
+  });
+  await controller.handleSecondInstance([], {});
+  const first = controller.handleSecondInstance([], identity);
+  const repeat = controller.handleSecondInstance([], identity);
+  assert.equal(events.filter((e) => e === 'choice').length, 1);
+  answer('restart');
+  await Promise.all([first, repeat]);
+  assert.equal(events.filter((e) => e === 'coordinated-restart').length, 1);
+});
+
+test('only occupied endpoints move for one launch; unrelated listeners and durable storage stay in place', async () => {
+  const initial = { instanceRoot: null, frontendPort: 38641, apiPort: 38642, redisPort: 38643 };
+  const reservations = [38643, 45102];
+  const result = await chooseRecoveryPorts(initial, ['apiPort'], async () => reservations.shift());
+  assert.deepEqual(result, { apiPort: 45102 });
+  const moved = withRecoveryPorts(initial, ['--clowder-recovery-ports=apiPort:45102']);
+  assert.deepEqual(moved, {
+    ...initial,
+    apiPort: 45102,
+    redirected: true,
+    portRecoveryNotice: '本次启动已更换端口：API 38642 → 45102',
+  });
+  assert.equal(withRecoveryPorts(initial, []).apiPort, 38642);
+  assert.throws(() => withRecoveryPorts(initial, ['--clowder-recovery-ports=apiPort:38643']));
+  assert.throws(() => withRecoveryPorts(initial, ['--clowder-recovery-ports=apiPort:6399']));
+  const { createStartupSplashStatus } = require('./startup-splash-status');
+  assert.match(createStartupSplashStatus(() => null, moved).getStatus().notice, /38642 → 45102/);
+  assert.throws(() =>
+    withRecoveryPorts(initial, ['--clowder-recovery-ports=apiPort:45102', '--clowder-recovery-ports=apiPort:45103']),
+  );
+});
+
+test('only a positively identified external service permits moving a durable Redis endpoint', async (t) => {
+  const { probeRedisListener } = require('./startup-port-recovery');
+  for (const [reply, expected] of [
+    ['+PONG\r\n', 'redis'],
+    ['-NOAUTH Authentication required.\r\n', 'unknown'],
+    ['', 'unknown'],
+    ['HTTP/1.1 400 Bad Request\r\n', 'other'],
+  ]) {
+    const listener = net.createServer((socket) => socket.once('data', () => socket.end(reply)));
+    listener.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    t.after(() => new Promise((resolve) => listener.close(resolve)));
+    assert.equal(await probeRedisListener(listener.address().port), expected);
+  }
+});
+
+test('a conflicting endpoint cannot offer either restart after an incomplete owned-service drain', async () => {
+  const { createStartupFailureHandler } = require('./startup-failure-handler');
+  let shown;
+  const runtime = { frontendPort: 38641, apiPort: 38642, redisPort: 38643 };
+  const recovery = createNativeStartupRecovery({
+    app: {},
+    runtime,
+    userDataRoot: '/qa',
+    shell: {},
+    dialog: {
+      showMessageBox: async (options) => {
+        shown = options;
+        return { response: options.cancelId };
+      },
+    },
+  });
+  const fail = createStartupFailureHandler({
+    isQuitting: () => false,
+    setPhase() {},
+    dbg() {},
+    reportStartup() {},
+    sendSplashStatus() {},
+    stopServices: async () => false,
+    showFailure: recovery.showFailure,
+    quitApp: async () => {},
+  });
+  await fail(Object.assign(new Error('conflict'), { code: 'DESKTOP_PORT_CONFLICT', conflictingPorts: ['apiPort'] }));
+  assert.equal(
+    shown.buttons.some((button) => button.includes('重启')),
+    false,
+  );
+  assert.match(shown.detail, /未能确认原服务已退出/);
+});
+
+test('first verified external conflict relaunches automatically and the replacement cannot loop', async () => {
+  const original = { frontendPort: 38641, apiPort: 38642, redisPort: 38643 };
+  const prompts = [];
+  let args;
+  const native = (runtime) =>
+    createNativeStartupRecovery({
+      runtime,
+      userDataRoot: '/qa',
+      app: {
+        relaunch: (opts) => {
+          args = opts.args;
+        },
+        exit() {},
+      },
+      shell: {},
+      dialog: {
+        showMessageBox: async (opts) => {
+          prompts.push(opts);
+          return { response: opts.cancelId };
+        },
+      },
+    });
+  const error = Object.assign(new Error('Known external endpoint'), {
+    code: 'DESKTOP_PORT_CONFLICT',
+    conflictingPorts: ['apiPort'],
+  });
+  assert.equal(await native(original).showFailure('端口占用', error, true), 'relaunch');
+  assert.equal(prompts.length, 0);
+  const replacement = withRecoveryPorts(original, args);
+  assert.equal(await native(replacement).showFailure('端口再次占用', error, true), 'quit');
+  assert.equal(prompts.length, 1);
+});
+
+test('native ZIP keeps useful excerpts for all four processes and the actual API exception without carrying injected data', () => {
+  const d = createStartupDiagnostics({ frontendPort: 38641, apiPort: 38642, redisPort: 38643 });
+  const secret = 'PRIVATE_TEST_VALUE_123456';
+  d.record('desktop', 'startup phase: services');
+  d.record('redis', '123:M 30 Nov 2026 * Ready to accept connections tcp');
+  d.record('web', '✓ Ready in 450ms');
+  d.record(
+    'api',
+    'file:///C:/Users/' +
+      secret +
+      '/zod/v3/types.js:2476\nError: A discriminator value for key `kind` could not be extracted from all schema options',
+  );
+  for (const name of ['desktop', 'api', 'web', 'redis']) {
+    d.record(
+      name,
+      'Authorization: Bearer ' +
+        secret +
+        '\n' +
+        JSON.stringify({ msg: secret, threadId: secret, path: 'C:/Users/' + secret }),
+    );
+  }
+  d.exit('api', 1, null);
+  const summary = d.summary('api');
+  assert.match(summary, /38642/);
+  assert.match(summary, /kind/);
+  assert.match(summary, /1/);
+  const files = unzipSync(d.archive());
+  assert.deepEqual(Object.keys(files).sort(), ['api.log', 'desktop.log', 'redis.log', 'summary.json', 'web.log']);
+  for (const bytes of Object.values(files))
+    assert.doesNotMatch(strFromU8(bytes), /PRIVATE_TEST|C:\/Users\/|Bearer|threadId/);
+  assert.match(strFromU8(files['redis.log']), /Ready to accept connections/);
+  assert.match(strFromU8(files['web.log']), /450/);
+  assert.match(strFromU8(files['desktop.log']), /services/);
+  assert.match(strFromU8(files['api.log']), /discriminator/);
+});
+
+test('the actual native recovery choice leaves an unrelated loopback listener reachable and selects a free port', async (t) => {
+  const external = net.createServer((socket) => socket.end('fixture'));
+  external.listen(0, '127.0.0.1');
+  await once(external, 'listening');
+  t.after(() => new Promise((resolve) => external.close(resolve)));
+  const original = {
+    frontendPort: 38641,
+    apiPort: external.address().port,
+    redisPort: 38643,
+    instanceRoot: '/fixture',
+  };
+  let argumentsForRelaunch;
+  const recovery = createNativeStartupRecovery({
+    runtime: original,
+    userDataRoot: '/fixture',
+    app: {
+      relaunch: ({ args }) => {
+        argumentsForRelaunch = args;
+      },
+      exit: () => {},
+    },
+    shell: {},
+    dialog: { showMessageBox: async ({ buttons }) => ({ response: buttons.indexOf('自动选择空闲端口并重启') }) },
+  });
+  const error = Object.assign(new Error('conflict'), { code: 'DESKTOP_PORT_CONFLICT', conflictingPorts: ['apiPort'] });
+  assert.equal(await recovery.showFailure('端口占用', error), 'relaunch');
+  const moved = withRecoveryPorts(original, argumentsForRelaunch);
+  assert.notEqual(moved.apiPort, original.apiPort);
+  assert.equal(moved.frontendPort, original.frontendPort);
+  assert.equal(moved.redisPort, original.redisPort);
+  const replacement = net.createServer();
+  replacement.listen(moved.apiPort, '127.0.0.1');
+  await once(replacement, 'listening');
+  await new Promise((resolve) => replacement.close(resolve));
+  const old = net.connect(original.apiPort, '127.0.0.1');
+  assert.equal(String((await once(old, 'data'))[0]), 'fixture');
+  old.destroy();
+});
+
+test('the failed API retains its first stderr cause across chunks and exports a real ZIP without an operating API', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-diagnostic-'));
+  const target = path.join(directory, 'diagnostic.zip');
+  t.after(async () => {
+    await fs.unlink(target);
+    await fs.rmdir(directory);
+  });
+  const prompts = [];
+  const recovery = createNativeStartupRecovery({
+    runtime: { frontendPort: 38641, apiPort: 38642, redisPort: 38643 },
+    userDataRoot: directory,
+    app: {},
+    shell: {},
+    dialog: {
+      showSaveDialog: async () => ({ filePath: target, canceled: false }),
+      showMessageBox: async (opts) => {
+        prompts.push(opts);
+        return { response: opts.buttons.indexOf(prompts.length === 1 ? '导出脱敏诊断 ZIP' : '退出') };
+      },
+    },
+  });
+  const child = new PassThrough();
+  recovery.diagnostics.observeOutput('api', child);
+  child.write('Error: A discriminator value for key `kind` could not be');
+  child.end(' extracted from all schema options\nAuthorization: Bearer DO_NOT_EXPORT_THIS_VALUE');
+  await once(child, 'end');
+  recovery.diagnostics.exit('api', 1, null);
+  recovery.diagnostics.record(
+    'web',
+    '[desktop-startup] {"phase":"prepare","state":"complete","durationMs":6357,"log":"DO_NOT_EXPORT_THIS_VALUE"}',
+  );
+  await recovery.showFailure('API stopped', Object.assign(new Error('API stopped'), { failedService: 'api' }));
+  assert.match(prompts[0].detail, /38642.*退出状态 1.*discriminator/s);
+  const files = unzipSync(await fs.readFile(target));
+  assert.match(strFromU8(files['web.log']), /prepare complete 6357ms/);
+  assert.match(strFromU8(files['api.log']), /discriminator/);
+  for (const bytes of Object.values(files)) assert.doesNotMatch(strFromU8(bytes), /DO_NOT_EXPORT_THIS_VALUE/);
+});
+
+test('coordinated restart waits for confirmed owned-process exit and never relaunches after a failed drain', async () => {
+  for (const stopped of [true, false]) {
+    const actions = [];
+    let finish;
+    const manager = {
+      stopAll: ({ verifyExit }) => {
+        assert.equal(verifyExit, true);
+        actions.push('stop');
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    };
+    const controller = createShutdownController({
+      app: { relaunch: () => actions.push('relaunch'), quit: () => actions.push('quit') },
+      startupController: new AbortController(),
+      getServices: () => manager,
+      setServices: () => {},
+      getTray: () => null,
+      setTray: () => {},
+      getUpdater: () => null,
+      getUpdatePrompt: () => null,
+      setUpdatePrompt: () => {},
+      setQuitting: () => {},
+      setPhase: () => {},
+      dbg: () => {},
+      onRestartRefused: () => actions.push('refused'),
+    });
+    const completion = controller.quitApp({ restart: true });
+    assert.deepEqual(actions, ['stop']);
+    finish(stopped);
+    await completion;
+    assert.deepEqual(actions, stopped ? ['stop', 'relaunch', 'quit'] : ['stop', 'refused']);
+  }
+});

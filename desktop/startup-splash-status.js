@@ -5,10 +5,10 @@ const failureStages = {
   interface: '打开工作区',
 };
 
-function createStartupSplashStatus(getWindow, { redisPort, frontendPort, apiPort }) {
+function createStartupSplashStatus(getWindow, { redisPort, frontendPort, apiPort, portRecoveryNotice }, diagnostics) {
   let status = {
     stage: 'preparing',
-    notice: '',
+    notice: portRecoveryNotice || '',
     services: [
       { name: 'Redis', port: redisPort, state: 'waiting' },
       { name: 'Web', port: frontendPort, state: 'waiting' },
@@ -27,6 +27,7 @@ function createStartupSplashStatus(getWindow, { redisPort, frontendPort, apiPort
   }
   const serviceCallbacks = {
     onStartupStage(stage = status.stage, notice = status.notice) {
+      diagnostics?.record('desktop', stage);
       const failureStep = stage === 'failed' ? status.failureStep || failureStages[status.stage] : status.failureStep;
       status = { ...status, stage, notice, failureStep };
       publish();

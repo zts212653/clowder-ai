@@ -95,9 +95,12 @@
       "startup-failure-handler.js",
       "startup-error-diagnostics.js",
       "startup-state.js",
+      "startup-diagnostic-archive.js",
+      "startup-port-recovery.js",
       "startup-timing.js",
       "startup-services.js",
       "shutdown-controller.js",
+      "owned-service-shutdown.js",
       "visible-renderer.js",
       "runtime-config.js",
       "runtime-web-server.js",
@@ -192,6 +195,7 @@
       "**/*.node",
       "**/node_modules/@anthropic-ai/claude-agent-sdk-*/claude-agent-sdk.*.node",
       "**/api-startup-probe.mjs",
+      "**/owned-service-shutdown.js",
       "**/api-startup-read-ahead.mjs",
       "**/runtime-web-server.js",
       "**/runtime-web-config.js",
@@ -199,5 +203,8 @@
       "**/installation-lifecycle.js"
     ],
     "afterPack": "./afterPack.js"
+  },
+  "dependencies": {
+    "fflate": "0.8.2"
   }
 }

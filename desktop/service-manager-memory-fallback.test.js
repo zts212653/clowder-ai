@@ -95,7 +95,7 @@ test('ordinary install fails closed when the port is held by a non-Redis process
   const root = tempRoot('occupied');
   const manager = managerFor(root);
   manager._isPortOpen = async () => true;
-  manager._verifyRedisPing = async () => false;
+  manager._probeRedisListener = async () => 'other';
   await assert.rejects(
     manager._startRedis(path.join(root, 'userdata')),
     (error) => error.code === 'REDIS_UNAVAILABLE' && error.reason === 'port_in_use_non_redis',

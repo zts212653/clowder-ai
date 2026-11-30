@@ -5,16 +5,11 @@ const { resolveProjectRootFromDir } = require('./project-root');
 const { installationIdentity, isInstallationShutdownRequest } = require('./installation-lifecycle');
 const ServiceManager = require('./service-manager');
 const { createServiceFailureHandler } = require('./service-failure-handler');
-const { createStartupReporter, showStartupFailure } = require('./startup-state');
+const { createStartupReporter, createNativeStartupRecovery } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
 const { createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
-const {
-  resolveDesktopRuntime,
-  initializeDesktopInstance,
-  createDesktopLogger,
-  prepareDesktopInstance,
-} = require('./runtime-config');
+const { prepareDesktopLaunch, initializeDesktopInstance, createDesktopLogger } = require('./runtime-config');
 const {
   createRendererLinkOrigins,
   createVersionedRendererUrl,
@@ -42,15 +37,8 @@ if (process.platform === 'win32') {
   app.setAppUserModelId(DESKTOP_APP_ID);
 }
 const PROJECT_ROOT = resolveProjectRootFromDir(__dirname);
-const desktopRuntime = resolveDesktopRuntime();
-const FRONTEND_PORT = desktopRuntime.frontendPort;
-const API_PORT = desktopRuntime.apiPort;
-// Keep the renderer's API origin and cookies on localhost while using the IPv4 address verified at startup.
-app.commandLine.appendSwitch('host-resolver-rules', `MAP localhost:${API_PORT} 127.0.0.1`);
-prepareDesktopInstance(app, desktopRuntime);
-const APP_URL = `http://localhost:${FRONTEND_PORT}`;
-const APP_ORIGIN = new URL(APP_URL).origin;
-const API_ORIGIN = new URL(`http://localhost:${API_PORT}`).origin;
+const { runtime: desktopRuntime, appOrigin: APP_ORIGIN, apiOrigin: API_ORIGIN } = prepareDesktopLaunch(app);
+const APP_URL = APP_ORIGIN;
 const createBaseRendererLinkOrigins = () =>
   createRendererLinkOrigins({
     appOrigin: APP_ORIGIN,
@@ -64,7 +52,14 @@ const dbg = createDesktopLogger(userDataRoot);
 const lifecycle = createLifecycleLogger(dbg);
 const startupLogDir = path.join(userDataRoot, 'data', 'logs');
 const reportStartup = createStartupReporter(startupLogDir);
-const startupTimeline = createStartupTimeline({ component: 'desktop', emit: dbg });
+const recovery = createNativeStartupRecovery({ app, dialog, shell, runtime: desktopRuntime, userDataRoot });
+const startupTimeline = createStartupTimeline({
+  component: 'desktop',
+  emit: (entry) => {
+    dbg(entry);
+    recovery.diagnostics.record('desktop', entry);
+  },
+});
 startupTimeline.mark('main-initialized');
 dbg(`Electron starting. ELECTRON_RUN_AS_NODE=${process.env.ELECTRON_RUN_AS_NODE}`);
 dbg(`process.type=${process.type}, versions.electron=${process.versions.electron}`);
@@ -197,27 +192,31 @@ const shutdown = createShutdownController({
   setUpdatePrompt: (value) => (updatePrompt = value),
   setQuitting: (value) => (isQuitting = value),
   setPhase: (phase) => (startupPhase = phase),
+  onRestartRefused: recovery.onRestartRefused,
   dbg,
 });
 function requestQuit(source = 'unknown') {
   quitSource = source;
   lifecycle('quit-requested', { source });
-  return shutdown.quitApp();
+  return shutdown.quitApp({ restart: source === 'same-instance-restart' });
 }
 
 const quitApp = () => requestQuit('startup-failure');
 
 const getLifecycleState = () => ({ isQuitting, quitSource, trayAvailable: Boolean(tray), startupPhase });
 const serviceOptions = {
-  frontendPort: FRONTEND_PORT,
-  apiPort: API_PORT,
+  startupDiagnostics: recovery.diagnostics,
+  requireOwnedRedis: desktopRuntime.requireOwnedRedis,
+  recoveredPorts: desktopRuntime.redirected,
+  frontendPort: desktopRuntime.frontendPort,
+  apiPort: desktopRuntime.apiPort,
   redisPort: desktopRuntime.redisPort,
   pluginNetworkFetch: net.fetch.bind(net),
-  onUnexpectedExit: createServiceFailureHandler({ dialog, getState: getLifecycleState, requestQuit, dbg }),
+  onUnexpectedExit: createServiceFailureHandler({ dialog, getState: getLifecycleState, requestQuit, dbg, recovery }),
 };
 appLifecycle.installAppLifecycleDiagnostics({ app, lifecycle, requestQuit, shutdown, getState: getLifecycleState });
 
-const splashStatus = createStartupSplashStatus(() => splashWindow, desktopRuntime);
+const splashStatus = createStartupSplashStatus(() => splashWindow, desktopRuntime, recovery.diagnostics);
 
 const handleStartupFailure = createStartupFailureHandler({
   isQuitting: () => isQuitting,
@@ -227,10 +226,12 @@ const handleStartupFailure = createStartupFailureHandler({
   sendSplashStatus: () => splashStatus.serviceCallbacks.onStartupStage('failed'),
   stopServices: async () => {
     const activeServices = services;
-    services = null;
-    if (activeServices) await activeServices.stopAll();
+    if (!activeServices) return true;
+    const stopped = await activeServices.stopAll({ verifyExit: true });
+    if (stopped && services === activeServices) services = null;
+    return stopped;
   },
-  showFailure: (message, error) => showStartupFailure({ app, dialog, shell, message, error, userDataRoot }),
+  showFailure: recovery.showFailure,
   quitApp,
 });
 
@@ -242,6 +243,8 @@ const windowRecovery = createWindowRecoveryController({
   projectRoot: PROJECT_ROOT,
   getUserDataRoot: () => app.getPath('userData'),
   quitApp: () => requestQuit('window-recovery'),
+  chooseSameInstance: recovery.chooseSameInstance,
+  restartOwned: () => requestQuit('same-instance-restart'),
   dbg,
   onRecoveryError: (error) => void handleStartupFailure(error),
 });

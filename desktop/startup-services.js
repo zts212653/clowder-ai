@@ -41,11 +41,12 @@ module.exports = {
 };
 const http = require('node:http');
 
-function occupiedDesktopPorts(endpoints) {
+function occupiedDesktopPorts(endpoints, conflictingPorts) {
   return Object.assign(
     new Error(`端口 ${endpoints} 上的服务无法确认属于本次启动，可能由另一套 Clowder AI 或其他程序占用。`),
     {
       code: 'DESKTOP_PORT_CONFLICT',
+      conflictingPorts,
     },
   );
 }
@@ -59,7 +60,7 @@ function assertStartupProcess(proc, label, port, logFile) {
     );
 }
 
-function probeStartupResponse(host, port, path, startupId) {
+function probeStartupResponse(host, port, path, startupId, distinguishDesktop = false) {
   return new Promise((resolve) => {
     const request = http.get(
       {
@@ -72,7 +73,7 @@ function probeStartupResponse(host, port, path, startupId) {
       (response) => {
         response.resume();
         if (!startupId || response.headers['x-clowder-desktop-startup-id'] !== startupId) {
-          resolve('foreign');
+          resolve(distinguishDesktop && response.headers['x-clowder-desktop-startup-id'] ? 'other-desktop' : 'foreign');
         } else {
           resolve(response.statusCode >= 200 && response.statusCode < 400 ? 'ready' : 'unavailable');
         }

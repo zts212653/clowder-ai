@@ -52,10 +52,14 @@ function verifyWindowsMainProcessClosure(appOutDir) {
   }
   const { listPackage } = require('@electron/asar');
   const packagedEntries = new Set(listPackage(asarPath).map(normalizeArchiveEntry));
-  const missingFromArchive = closure.filter((file) => !packagedEntries.has(file));
+  // ZIP export must work with no running API or web service.
+  const required = [...closure, 'node_modules/fflate/package.json', 'node_modules/fflate/lib/node.cjs'];
+  const missingFromArchive = required.filter((file) => !packagedEntries.has(file));
   if (missingFromArchive.length > 0) {
     throw new Error(`afterPack: Windows app.asar is missing main-process modules: ${missingFromArchive.join(', ')}`);
   }
+  const externalShutdown = path.join(`${asarPath}.unpacked`, 'owned-service-shutdown.js');
+  if (!fs.existsSync(externalShutdown)) throw new Error('afterPack: missing unpacked API/Web shutdown helper');
   console.log(`  afterPack: verified ${closure.length} main-process modules inside app.asar`);
 }
 

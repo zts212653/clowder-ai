@@ -266,7 +266,7 @@ function resolveDesktopRuntime(env = process.env, executable = process.execPath)
   return config;
 }
 function rewriteDesktopLoopbackUrl(raw, config) {
-  if (!config.instanceRoot) return undefined;
+  if (!config.instanceRoot && !config.redirected) return undefined;
   const url = new URL(raw);
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname)) return undefined;
   const port = Number(url.port);
@@ -294,9 +294,22 @@ function prepareDesktopInstance(app, config) {
   fs.mkdirSync(userData, { recursive: true });
   app.setPath('userData', userData);
 }
+function prepareDesktopLaunch(app) {
+  const { withRecoveryPorts } = require('./startup-port-recovery');
+  const runtime = withRecoveryPorts(resolveDesktopRuntime(), process.argv);
+  // Preserve the localhost cookie origin while using the address actually probed at startup.
+  app.commandLine.appendSwitch('host-resolver-rules', `MAP localhost:${runtime.apiPort} 127.0.0.1`);
+  prepareDesktopInstance(app, runtime);
+  return {
+    runtime,
+    appOrigin: `http://localhost:${runtime.frontendPort}`,
+    apiOrigin: `http://localhost:${runtime.apiPort}`,
+  };
+}
 function initializeDesktopInstance(session, config, projectRoot) {
-  if (!config.instanceRoot) return;
+  if (!config.instanceRoot && !config.redirected) return;
   config.packagedApiPort = readPackagedApiPort(projectRoot);
+  if (!desktopRedirectPorts(config).length) return;
   session.defaultSession.webRequest.onBeforeRequest(
     {
       urls: desktopRedirectPorts(config).flatMap((port) => [
@@ -326,6 +339,7 @@ module.exports = {
   readPackagedApiPort,
   desktopRedirectPorts,
   prepareDesktopInstance,
+  prepareDesktopLaunch,
   initializeDesktopInstance,
   createDesktopLogger,
 };

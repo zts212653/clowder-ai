@@ -18,10 +18,13 @@ function createWindowRecoveryController({
   projectRoot,
   getUserDataRoot,
   quitApp,
+  chooseSameInstance,
+  restartOwned,
   dbg,
   onRecoveryError,
 }) {
   let mainWindowCreation = null;
+  let choice;
   const focusWindow = (window) => {
     if (!window || window.isDestroyed()) return false;
     if (window.isMinimized()) window.restore();
@@ -61,6 +64,19 @@ function createWindowRecoveryController({
     if (action === 'focus-main') focusWindow(state.mainWindow);
     else if (action === 'show-splash') focusWindow(state.splashWindow);
     else if (action === 'recreate-main') void recreateMainWindowIfReady();
+    if (action === 'ignore' || !chooseSameInstance || !isShutdownRequest(identity, projectRoot, getUserDataRoot()))
+      return;
+    if (!choice) {
+      choice = chooseSameInstance()
+        .then((selected) => {
+          if (selected === 'restart' && !getState().isQuitting) return restartOwned();
+        })
+        .catch((error) => dbg(`Could not show the existing instance: ${error.message}`))
+        .finally(() => {
+          choice = undefined;
+        });
+    }
+    return choice;
   };
   return { handleSecondInstance };
 }
