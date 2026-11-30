@@ -26,7 +26,7 @@ import {
   readWorkTopicWorksPage,
   type WorkTopicWorksPageResponse,
 } from '../src/domains/work-topics/work-topic-works-read.js';
-import { findSourceWorkCoordinates } from '../src/routes/work-topic-source-lookup.js';
+import { findSourceWorkAcrossThreads } from '../src/routes/work-topic-source-lookup.js';
 
 const WORKSPACE = { ok: true as const };
 
@@ -88,6 +88,7 @@ interface WalkCursor {
   deliveryAfter?: WorkTopicDeliveryPosition;
   artifactCursor?: string;
   offset: number;
+  ledgerToken?: string;
 }
 
 function nextWalkCursor(page: WorkTopicWorksPageResponse): WalkCursor {
@@ -98,6 +99,7 @@ function nextWalkCursor(page: WorkTopicWorksPageResponse): WalkCursor {
     ...(next.deliveryAfter ? { deliveryAfter: next.deliveryAfter } : {}),
     ...(next.artifactCursor ? { artifactCursor: next.artifactCursor } : {}),
     offset: next.offset ?? 0,
+    ...(next.ledgerToken ? { ledgerToken: next.ledgerToken } : {}),
   };
 }
 
@@ -110,6 +112,7 @@ function cursorLength(page: WorkTopicWorksPageResponse): number {
     ...(next.deliveryAfter ? { deliveryAfter: next.deliveryAfter } : {}),
     ...(next.artifactCursor ? { artifactCursor: next.artifactCursor } : {}),
     ...(next.offset !== undefined ? { offset: next.offset } : {}),
+    ...(next.ledgerToken ? { ledgerToken: next.ledgerToken } : {}),
   }).length;
 }
 
@@ -132,6 +135,7 @@ async function walkTopicPages(
       ...(cursor.phase ? { phase: cursor.phase } : {}),
       ...(cursor.deliveryAfter ? { deliveryAfter: cursor.deliveryAfter } : {}),
       ...(cursor.artifactCursor ? { artifactCursor: cursor.artifactCursor } : {}),
+      ...(cursor.ledgerToken ? { ledgerToken: cursor.ledgerToken } : {}),
       offset: cursor.offset,
       workTopicService: service,
       workTopicStore: store,
@@ -873,7 +877,20 @@ describe('work topic domain', () => {
     assert.ok(walked.maxCursorLength < 4096);
   });
 
-  it('never repeats a delivered card when a new delivery lands between pages', async () => {
+  it('continues multi-page deliveries without repeating cards', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    for (let index = 1; index <= 21; index++) {
+      await store.claimDelivery(
+        makeDelivery({ topicId: topic.id, contentRef: `page-${index}`, createdAt: index * 100 }),
+      );
+    }
+    const walked = await walkTopicPages(service, store, singlePageReader([]), topic.id, 20);
+    assert.equal(walked.cards.length, 21);
+    assert.equal(new Set(walked.cards.map(cardIdentity)).size, 21);
+  });
+
+  it('invalidates the delivery cursor when the ledger changes between pages', async () => {
     const { store, service } = makeService(new ThreadStore(), workspace);
     const topic = await service.createTopic('user-a', { title: 't' });
     for (let index = 1; index <= 21; index++) {
@@ -891,29 +908,28 @@ describe('work topic domain', () => {
       readArtifactPage: reader,
     });
     assert.equal(first.cards.length, 20);
-    assert.ok(first.next?.deliveryAfter, 'the delivery lane continues with a keyset position');
-    const firstIds = new Set(first.cards.map(cardIdentity));
+    const ledgerToken = first.next?.ledgerToken;
+    assert.ok(ledgerToken, 'the delivery page must carry the ledger snapshot');
 
-    // A new delivery lands between the two pages (newest first in ledger order).
+    // A new delivery lands between pages: the fixed snapshot no longer matches, so
+    // the old cursor is invalidated instead of silently skipping the new card.
     await store.claimDelivery(makeDelivery({ topicId: topic.id, contentRef: 'inserted', createdAt: 10_000 }));
-
-    const second = await readWorkTopicWorksPage({
-      userId: 'user-a',
-      workTopicId: topic.id,
-      pageSize: 20,
-      phase: 'deliveries',
-      deliveryAfter: first.next.deliveryAfter,
-      workTopicService: service,
-      workTopicStore: store,
-      readArtifactPage: reader,
-    });
-    assert.equal(second.cards.length, 1);
-    for (const card of second.cards) assert.equal(firstIds.has(cardIdentity(card)), false);
-    // The remaining old delivery is still reachable after the insertion.
-    const last = second.cards[0];
-    assert.ok(last && cardIdentity(last).includes('page-1'));
+    await assert.rejects(
+      () =>
+        readWorkTopicWorksPage({
+          userId: 'user-a',
+          workTopicId: topic.id,
+          pageSize: 20,
+          phase: 'deliveries',
+          ...(first.next?.deliveryAfter ? { deliveryAfter: first.next.deliveryAfter } : {}),
+          ledgerToken,
+          workTopicService: service,
+          workTopicStore: store,
+          readArtifactPage: reader,
+        }),
+      (error: unknown) => (error as { code?: string }).code === 'CURSOR_SCOPE_CHANGED',
+    );
   });
-
   it('resolves the source jump and saved version for a contentRef-only save', async () => {
     const enriched = await enrichDeliverySource({ sourceWorkContentRef: 'work-ref' }, async () => ({
       threadId: 'thread_src',
@@ -1183,39 +1199,24 @@ describe('work topic domain', () => {
     );
   });
 
-  it('projects message-origin works before matching the source ref', async () => {
-    const artifact = {
-      type: 'file',
-      name: 'a.txt',
-      catId: 'cat',
-      createdAt: 1,
-      sourceMessageId: 'message_src',
-      threadId: 'thread_src',
-      threadTitle: 'T',
-    } as unknown as GlobalArtifactDTO;
-    const holder = {
-      current: {
-        resolve: async ({ artifacts }: { artifacts: GlobalArtifactDTO[] }) =>
-          artifacts.map(() => ({ contentRef: 'work-ref', ownerRevision: 4, currentOwnerRevision: 4 })),
-      },
-    } as unknown as Parameters<typeof findSourceWorkCoordinates>[0]['holder'];
-    const found = await findSourceWorkCoordinates({
-      holder,
-      ownerUserId: 'user-a',
-      artifacts: [artifact],
-      contentRef: 'work-ref',
-    });
-    assert.equal(found?.threadId, 'thread_src');
-    assert.equal(found?.messageId, 'message_src');
-    assert.equal(found?.ownerRevision, 4);
+  it('finds a source work in an old conversation beyond the recent window', async () => {
+    const threadIds = Array.from({ length: 33 }, (_, index) => `thread-${index}`);
+    const readPage = async (threadId: string, after?: string) => {
+      // The oldest conversation (last in the member order) holds the work on its
+      // second page; a recent-window scan of the first 32 threads can never see it.
+      if (threadId !== 'thread-32') return { artifacts: [] };
+      if (after === 'page-2') {
+        return {
+          artifacts: [{ sourceMessageId: 'message_old', work: { contentRef: 'work-old', ownerRevision: 3 } }],
+          nextCursor: 'page-3',
+        };
+      }
+      return { artifacts: [], nextCursor: 'page-2' };
+    };
+    const found = await findSourceWorkAcrossThreads({ threadIds, contentRef: 'work-old', readPage });
+    assert.deepEqual(found, { threadId: 'thread-32', messageId: 'message_old', ownerRevision: 3 });
 
-    // Without the F309 projection the message-origin work has no contentRef to match.
-    const unprojected = await findSourceWorkCoordinates({
-      holder: undefined,
-      ownerUserId: 'user-a',
-      artifacts: [artifact],
-      contentRef: 'work-ref',
-    });
-    assert.equal(unprojected, null);
+    const missing = await findSourceWorkAcrossThreads({ threadIds, contentRef: 'work-missing', readPage });
+    assert.equal(missing, null);
   });
 });
