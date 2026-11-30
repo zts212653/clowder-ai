@@ -282,6 +282,10 @@ test('an alive API timeout produces a Chinese prompt, one safe retry and a redac
           assert.doesNotMatch(options.detail, /端口已被占用|提前退出|did not start/);
           const retry = options.buttons.indexOf('重新启动桌面版');
           assert.equal(retry !== -1, canDrain);
+          assert.equal(options.buttons[0], canDrain ? '重新启动桌面版' : '导出脱敏诊断 ZIP');
+          assert.equal(options.buttons.at(-1), '退出');
+          assert.equal(options.defaultId, 0);
+          assert.equal(options.cancelId, options.buttons.length - 1);
           return { response: canDrain ? retry : options.cancelId };
         },
       },
@@ -331,15 +335,46 @@ test('a generic retry flag keeps the pre-existing restart path distinct from typ
   });
   const error = Object.assign(new Error('Redis failed'), { failedService: 'redis' });
   assert.equal(await recovery.showFailure('Redis failed', error, true, true), 'relaunch');
-  assert.deepEqual(prompts[0].buttons, ['打开日志目录', '重新启动', '退出', '导出脱敏诊断 ZIP']);
+  assert.deepEqual(prompts[0].buttons, ['重新启动', '导出脱敏诊断 ZIP', '打开日志目录', '退出']);
+  assert.equal(prompts[0].defaultId, 0);
+  assert.equal(prompts[0].cancelId, 3);
   assert.match(prompts[0].detail, /启动诊断：Redis failed/);
   assert.deepEqual(events, ['relaunch', 'exit']);
 
   prompts.length = 0;
   events.length = 0;
   await recovery.showFailure('Redis failed', error, true, false);
-  assert.deepEqual(prompts[0].buttons, ['打开日志目录', '退出', '导出脱敏诊断 ZIP']);
+  assert.deepEqual(prompts[0].buttons, ['导出脱敏诊断 ZIP', '打开日志目录', '退出']);
+  assert.equal(prompts[0].defaultId, 0);
+  assert.equal(prompts[0].cancelId, 2);
   assert.deepEqual(events, []);
+});
+
+test('opening the log folder is auxiliary and returns to the failure dialog', async () => {
+  const prompts = [];
+  let opened = 0;
+  const recovery = createNativeStartupRecovery({
+    runtime: { frontendPort: 38851, apiPort: 38852, redisPort: 38853 },
+    userDataRoot: '/qa',
+    app: { relaunch: () => assert.fail('log folder must not relaunch'), exit: () => assert.fail('log folder must not exit') },
+    shell: {
+      openPath: async (target) => {
+        opened++;
+        assert.match(target, /data[\\/]logs/);
+      },
+    },
+    dialog: {
+      showMessageBox: async (options) => {
+        prompts.push(options);
+        return { response: prompts.length === 1 ? options.buttons.indexOf('打开日志目录') : options.cancelId };
+      },
+    },
+  });
+  const error = Object.assign(new Error('Redis failed'), { failedService: 'redis' });
+  assert.equal(await recovery.showFailure('Redis failed', error, true, false), 'quit');
+  assert.equal(opened, 1);
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(prompts[1].buttons, prompts[0].buttons);
 });
 
 test('coordinated restart waits for confirmed owned-process exit and never relaunches after a failed drain', async () => {

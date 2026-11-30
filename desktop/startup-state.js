@@ -73,21 +73,40 @@ async function showStartupFailure({
   const portConflict = Boolean(canRestart && app && error?.code === 'DESKTOP_PORT_CONFLICT');
   const readiness = error?.startupReadiness && httpReadinessCopy(error.startupReadiness);
   const canRetry = Boolean(canRestart && app && (readiness || allowRetry));
-  const buttons = ['打开日志目录'];
-  if (portConflict) buttons.push('已关闭占用方，重启桌面版');
-  else if (canUseMemory) buttons.push('仅本次使用内存存储并重启');
-  else if (canRetry) buttons.push(readiness ? '重新启动桌面版' : '重新启动');
-  const quitIndex = buttons.push(portConflict ? '退出桌面版，保留原服务' : '退出') - 1;
-  const portIndex =
-    canRestart && error?.conflictingPorts?.length && recoverPorts ? buttons.push('自动选择空闲端口并重启') - 1 : -1;
-  const exportIndex = exportDiagnostics ? buttons.push('导出脱敏诊断 ZIP') - 1 : -1;
+  // Put recovery/export first: opening the log folder is a diagnostic fallback,
+  // not the ordinary user's default or Enter target. Quit stays the cancel
+  // action so Esc and window close keep their existing meaning.
+  const actions = [];
+  const addAction = (label, action) => {
+    actions.push({ label, action });
+    return actions.length - 1;
+  };
+  let portChoice = -1;
+  let memoryChoice = -1;
+  let retryChoice = -1;
+  let closedChoice = -1;
+  if (portConflict) {
+    if (canRestart && error?.conflictingPorts?.length && recoverPorts) {
+      portChoice = addAction('自动选择空闲端口并重启', 'port');
+    }
+  } else if (canUseMemory) {
+    memoryChoice = addAction('仅本次使用内存存储并重启', 'memory');
+  } else if (canRetry) {
+    retryChoice = addAction(readiness ? '重新启动桌面版' : '重新启动', 'retry');
+  }
+  const exportIndex = exportDiagnostics ? addAction('导出脱敏诊断 ZIP', 'export') : -1;
+  if (portConflict && canRestart) closedChoice = addAction('已关闭占用方，重启桌面版', 'closed');
+  const logIndex = addAction('打开日志目录', 'logs');
+  const quitIndex = addAction(portConflict ? '退出桌面版，保留原服务' : '退出', 'quit');
+  const buttons = actions.map(({ label }) => label);
+  const defaultId = [portChoice, memoryChoice, retryChoice, exportIndex].find((index) => index !== -1) ?? quitIndex;
   const detail = [
     readiness?.detail || '桌面版未能完成启动。请查看下方信息或导出诊断。',
     ...(summary ? [summary] : []),
     ...(!readiness && message ? [`启动诊断：${message}`] : []),
     ...(portConflict
       ? [
-          portIndex === -1
+          portChoice === -1
             ? '如需使用原端口，请先确认占用方并正常退出。'
             : '可以为本次启动自动选择空闲端口，也可以正常退出占用方后使用原端口。',
         ]
@@ -103,26 +122,44 @@ async function showStartupFailure({
     message: readiness?.title ?? '服务启动失败',
     detail,
     buttons,
-    defaultId: portConflict ? quitIndex : 0,
+    defaultId,
     cancelId: quitIndex,
   };
   let result = await dialog.showMessageBox(options);
-  while (exportIndex !== -1 && result.response === exportIndex) {
-    await exportDiagnostics();
-    result = await dialog.showMessageBox(options);
+  for (;;) {
+    if (exportIndex !== -1 && result.response === exportIndex) {
+      await exportDiagnostics();
+      result = await dialog.showMessageBox(options);
+      continue;
+    }
+    if (logIndex !== -1 && result.response === logIndex) {
+      try {
+        await shell.openPath(resolvedLogDir);
+      } catch {
+        // The log folder is auxiliary; a failed open must not skip recovery or
+        // silently end the failure dialog.
+      }
+      result = await dialog.showMessageBox(options);
+      continue;
+    }
+    break;
   }
-  if (portIndex !== -1 && result.response === portIndex) {
+  if (portChoice !== -1 && result.response === portChoice) {
     const args = await recoverPorts(error.conflictingPorts);
     app.relaunch({ args });
     app.exit(0);
     return 'relaunch';
   }
-  if (result.response === 0) {
-    await shell.openPath(resolvedLogDir);
-    return 'quit';
+  if (memoryChoice !== -1 && result.response === memoryChoice) {
+    requestMemoryFallbackOnce(userDataRoot);
+    app.relaunch();
+    app.exit(0);
+    return 'relaunch';
   }
-  if ((canUseMemory || portConflict || canRetry) && result.response === 1) {
-    if (canUseMemory) requestMemoryFallbackOnce(userDataRoot);
+  if (
+    (retryChoice !== -1 && result.response === retryChoice) ||
+    (closedChoice !== -1 && result.response === closedChoice)
+  ) {
     app.relaunch();
     app.exit(0);
     return 'relaunch';
