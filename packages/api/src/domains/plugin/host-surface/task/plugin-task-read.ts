@@ -22,10 +22,14 @@ export type PluginTaskReadItem = Pick<
   | 'updatedAt'
 > & {
   readonly userId: string | null;
+  /** Present on an authenticated owner HTTP detail read when recorded. */
+  readonly sourceMessageId?: string;
   readonly pluginWait?: Pick<PluginWaitState, 'pluginInstanceId' | 'generation' | 'await' | 'waitOutcome'>;
   readonly entrustedWork?: {
     readonly revision: Work['revision'];
     readonly time?: Work['time'];
+    /** Recorded progress is included only in authenticated owner HTTP detail reads. */
+    readonly progress?: Work['progress'];
     readonly artifactRefs: readonly string[];
     readonly closure: Pick<Work['closure'], 'state'>;
     readonly admission: {
@@ -91,8 +95,10 @@ export function projectPluginTaskRead(
   task: TaskItem,
   dataControllerCurrentForCaller = false,
   hostReceipt?: NonNullable<PluginTaskReadItem['entrustedWork']>['admission']['hostReceipt'],
+  includeDetail = false,
 ): PluginTaskReadItem {
   const work = task.entrustedWork;
+  const progress = includeDetail ? work?.progress : undefined;
   return snapshotPluginProtocolData({
     id: task.id,
     kind: task.kind,
@@ -106,6 +112,7 @@ export function projectPluginTaskRead(
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     userId: task.userId ?? null,
+    ...(includeDetail && task.sourceMessageId ? { sourceMessageId: task.sourceMessageId } : {}),
     ...(task.pluginWait === undefined ? {} : { pluginWait: projectWait(task.pluginWait) }),
     ...(work === undefined
       ? {}
@@ -114,6 +121,16 @@ export function projectPluginTaskRead(
             revision: work.revision,
             artifactRefs: work.artifactRefs,
             ...(work.time === undefined ? {} : { time: work.time }),
+            ...(progress === undefined
+              ? {}
+              : {
+                  progress: {
+                    summary: progress.summary,
+                    ...(progress.nextStep === undefined ? {} : { nextStep: progress.nextStep }),
+                    ...(progress.blockerReason === undefined ? {} : { blockerReason: progress.blockerReason }),
+                    sourceRef: progress.sourceRef,
+                  },
+                }),
             closure: { state: work.closure.state },
             admission: {
               sourceRefs: work.admission.sourceRefs,
@@ -147,6 +164,7 @@ export async function projectOwnedPluginTasks(
   threads: Pick<IThreadStore, 'get'> | undefined,
   controllerCurrency: ReadonlyMap<string, boolean> = new Map(),
   messages?: Pick<IMessageStore, 'getById'>,
+  includeDetail = false,
 ): Promise<readonly PluginTaskReadItem[]> {
   const visible: PluginTaskReadItem[] = [];
   for (const task of tasks) {
@@ -162,6 +180,7 @@ export async function projectOwnedPluginTasks(
         task,
         controllerCurrency.get(task.id) ?? false,
         await readVerifiedHostReceipt(task, ownerUserId, messages),
+        includeDetail,
       ),
     );
   }

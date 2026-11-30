@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createFeatureContextSession } from '@clowder-ai/plugin-sdk';
 import { safeParseExtra, serializeExtra } from '../dist/domains/cats/services/stores/redis/redis-message-parsers.js';
 import { withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
+import {
+  withPluginOwnerRequest,
+  withPluginOwnerWebhook,
+} from '../dist/domains/plugin/carrier/plugin-owner-request-context.js';
 import { createPluginTaskHost } from '../dist/domains/plugin/host-surface/task/plugin-task-host.js';
 
 const currentSdkEntry = import.meta.resolve('@clowder-ai/plugin-sdk');
@@ -140,6 +145,74 @@ test('all task read slots project owner and minimal entrusted work without autho
     assert.notEqual(item.entrustedWork.artifactRefs, task.entrustedWork.artifactRefs);
     assert.notEqual(item.entrustedWork.admission.sourceRefs, task.entrustedWork.admission.sourceRefs);
   }
+});
+
+test('authenticated owner detail reads expose only recorded progress and the source message', async () => {
+  const progress = {
+    summary: 'Reviewed the report',
+    nextStep: 'Get sign-off',
+    blockerReason: 'Waiting for the owner',
+    sourceRef: 'message:progress',
+    privateField: 'never projected',
+  };
+  const task = {
+    ...minimal,
+    status: 'blocked',
+    userId: 'owner',
+    sourceMessageId: 'original',
+    entrustedWork: {
+      revision: 3,
+      artifactRefs: [],
+      progress,
+      closure: { state: 'open' },
+      admission: { sourceRefs: ['message:original'] },
+    },
+  };
+  const request = {
+    pluginId: 'neutral',
+    contributionId: 'detail',
+    userId: 'owner',
+    operation: 'read',
+    signal: new AbortController().signal,
+  };
+  const fromOwner = (operation) =>
+    withPluginOwnerRequest(request, () =>
+      withPluginOwnerWebhook('neutral', 'detail', 'instance', false, () => {}, operation),
+    );
+  const host = fixture(task);
+  assert.equal((await host.get({ id: task.id })).entrustedWork.progress, undefined);
+  assert.equal((await fromOwner(() => host.list({ kind: 'work' })))[0].entrustedWork.progress, undefined);
+  const item = await fromOwner(() => host.get({ id: task.id }));
+  assert.equal(item.sourceMessageId, 'original');
+  assert.deepEqual(item.entrustedWork.progress, {
+    summary: progress.summary,
+    nextStep: progress.nextStep,
+    blockerReason: progress.blockerReason,
+    sourceRef: progress.sourceRef,
+  });
+  assert.ok(Object.isFrozen(item.entrustedWork.progress));
+  const { context: pluginHost } = createFeatureContextSession({ featureId: 'detail' }, { tasks: host });
+  const sdkDetail = await fromOwner(() => pluginHost.tasks.get({ id: task.id }));
+  assert.equal(sdkDetail.sourceMessageId, 'original');
+  assert.deepEqual(sdkDetail.entrustedWork.progress, {
+    summary: progress.summary,
+    nextStep: progress.nextStep,
+    blockerReason: progress.blockerReason,
+    sourceRef: progress.sourceRef,
+  });
+  const sdkPlain = await pluginHost.tasks.get({ id: task.id });
+  assert.equal(sdkPlain.sourceMessageId, undefined);
+  assert.equal(sdkPlain.entrustedWork.progress, undefined);
+  const sdkList = await fromOwner(() => pluginHost.tasks.list({ kind: 'work' }));
+  assert.equal(sdkList[0].sourceMessageId, undefined);
+  assert.equal(sdkList[0].entrustedWork.progress, undefined);
+  const { context: foreignHost } = createFeatureContextSession(
+    { featureId: 'detail' },
+    { tasks: fixture({ ...task, userId: 'foreign' }) },
+  );
+  assert.equal(await fromOwner(() => foreignHost.tasks.get({ id: task.id })), null);
+  const { context: emptyHost } = createFeatureContextSession({ featureId: 'detail' }, { tasks: fixture(undefined) });
+  assert.equal(await fromOwner(() => emptyHost.tasks.get({ id: 'missing' })), null);
 });
 
 test('all task read slots expose only a verified old Host admission coordinate for legacy continuation', async () => {
