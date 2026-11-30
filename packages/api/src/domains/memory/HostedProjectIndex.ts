@@ -50,7 +50,11 @@ export class HostedProjectIndex extends MemoryIndexMaintenance implements IIndex
         documents.docsIndexed += threads.docsIndexed;
         documents.docsSkipped += threads.docsSkipped;
       } catch (error) {
-        if (!(error instanceof ThreadIndexSourceUnavailableError)) throw error;
+        if (
+          !(error instanceof ThreadIndexSourceUnavailableError) &&
+          !(error instanceof MemoryProviderCallError && error.effect === 'not_started')
+        )
+          throw error;
       }
     }
     if (!options?.deferDocumentEmbedding) {

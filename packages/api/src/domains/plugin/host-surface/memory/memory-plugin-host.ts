@@ -14,10 +14,12 @@ import {
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
   INDEX_VECTORS_FINISH,
+  INDEX_VECTORS_MAINTAIN,
   INDEX_VECTORS_PREPARE,
   type MemoryIndexStatusRequest,
   type MemoryIndexVectorsCommit,
   type MemoryIndexVectorsFinish,
+  type MemoryIndexVectorsMaintain,
   type MemoryIndexVectorsPrepare,
   type MemoryProjectDocuments,
   type MemoryProjectIndexRequest,
@@ -115,6 +117,7 @@ type MemoryDispatch =
   | MemoryThreadIndexWrite
   | MemoryIndexVectorsCommit
   | MemoryIndexVectorsFinish
+  | MemoryIndexVectorsMaintain
   | MemoryIndexVectorsPrepare
   | MatterDispatchInput
   | ProfileDispatchInput
@@ -191,6 +194,7 @@ export class MemoryPluginHost {
     projectIndex: boolean;
     threadIndex: boolean;
     vectorIndex: boolean;
+    vectorMaintenance: boolean;
     ready: boolean;
   };
 
@@ -234,6 +238,7 @@ export class MemoryPluginHost {
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
+      vectorMaintenance: offered.operations.includes(INDEX_VECTORS_MAINTAIN),
       vectorIndex: [INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH].every((op) =>
         offered.operations.includes(op),
       ),
@@ -261,6 +266,10 @@ export class MemoryPluginHost {
 
   isReady() {
     return this.#binding?.ready === true;
+  }
+
+  canMaintainVectors() {
+    return this.#binding?.ready === true && this.#binding.vectorMaintenance && !this.#rollbackDraining;
   }
 
   searchDocuments(input: SearchInput, userId: string, signal?: AbortSignal) {
@@ -400,6 +409,7 @@ export class MemoryPluginHost {
       (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
       (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
+      (request.operation === INDEX_VECTORS_MAINTAIN && !binding.vectorMaintenance) ||
       (!binding.vectorIndex &&
         (request.operation === INDEX_VECTORS_COMMIT ||
           request.operation === INDEX_VECTORS_PREPARE ||

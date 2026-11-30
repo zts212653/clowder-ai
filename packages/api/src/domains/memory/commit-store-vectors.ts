@@ -1,6 +1,7 @@
 import type {
   MemoryIndexVectorsCommit,
   MemoryIndexVectorsFinish,
+  MemoryIndexVectorsMaintain,
   MemoryIndexVectorsPrepare,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import type { EmbedModelInfo } from './interfaces.js';
@@ -16,6 +17,7 @@ export interface VectorIndexWriter {
     isCurrent: () => boolean,
   ): Promise<{ pending: string[]; invalidated: boolean }>;
   finish(input: MemoryIndexVectorsFinish['input'], isCurrent: () => boolean): Promise<boolean>;
+  maintain(input: MemoryIndexVectorsMaintain['input'], isCurrent: () => boolean): Promise<boolean>;
 }
 
 /** Only independent or standalone stores can execute this transaction locally. */

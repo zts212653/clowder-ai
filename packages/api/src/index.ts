@@ -1789,7 +1789,19 @@ async function initializeApi(
     },
   });
 
+  let pendingEmbeddingActivation: { mode: 'shadow' | 'on'; rebuildLegacyModel?: string } | undefined =
+    resolvedEmbedMode === 'off' ? undefined : { mode: resolvedEmbedMode };
   memoryProvider.onProjectIndexReady(() => {
+    const pending = pendingEmbeddingActivation;
+    if (pending && memoryProvider.canMaintainVectors()) {
+      pendingEmbeddingActivation = undefined;
+      void memoryServices.embeddingLifecycle
+        .activate(pending.mode, { rebuildLegacyModel: pending.rebuildLegacyModel })
+        .then((result) => (result.ok ? memoryServices.embeddingLifecycle.catchUpAfterReady() : undefined))
+        .catch((error) => {
+          app.log.warn({ err: error }, '[memory] embedding startup catch-up failed');
+        });
+    }
     void projectIndex({ kind: 'start' }).catch((error) => {
       app.log.warn({ err: error }, '[memory] could not notify the project index activation');
     });
@@ -7281,6 +7293,11 @@ async function initializeApi(
       onServiceReady: async ({ service, operator, reason, configuredModel }) => {
         if (service.id !== 'embedding-model' || !memoryServices.indexBuilder) return;
         const activationMode = resolvedEmbedMode === 'shadow' ? 'shadow' : 'on';
+        if (!memoryProvider.canMaintainVectors()) {
+          pendingEmbeddingActivation = { mode: activationMode, rebuildLegacyModel: configuredModel };
+          return;
+        }
+        pendingEmbeddingActivation = undefined;
         const activation = await memoryServices.embeddingLifecycle.activate(activationMode, {
           rebuildLegacyModel: configuredModel,
         });
@@ -7316,6 +7333,7 @@ async function initializeApi(
       },
       onServiceUnavailable: ({ service, operator, reason }) => {
         if (service.id !== 'embedding-model') return;
+        pendingEmbeddingActivation = undefined;
         memoryServices.embeddingLifecycle.deactivate({ retainLegacy: true });
         appendServiceLog(service.id, `[${reason}] memory embedding dependencies deactivated\n`);
         app.log.info(

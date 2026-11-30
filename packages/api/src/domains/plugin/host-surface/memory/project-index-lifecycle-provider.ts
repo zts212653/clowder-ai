@@ -3,6 +3,7 @@ import {
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
   INDEX_VECTORS_FINISH,
+  INDEX_VECTORS_MAINTAIN,
   INDEX_VECTORS_PREPARE,
   memoryIndexVectorsCommitResult,
   memoryIndexVectorsPrepareResult,
@@ -50,6 +51,8 @@ export function createVectorIndexWriter(provider: MemoryPluginHost, owner: strin
         owner,
         scope(isCurrent),
       ),
+    maintain: (input, isCurrent) =>
+      callMemoryOwner(provider, { operation: INDEX_VECTORS_MAINTAIN, input }, z.boolean(), owner, scope(isCurrent)),
     finish: (input, isCurrent) =>
       callMemoryOwner(provider, { operation: INDEX_VECTORS_FINISH, input }, z.boolean(), owner, scope(isCurrent)),
   };

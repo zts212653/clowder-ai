@@ -39,17 +39,26 @@ export async function initializeVectorBackend(
 ): Promise<VectorBackend> {
   try {
     assertBackendLifetime(lifetime);
-    const backend = openVectorGeneration(store.getDb(), model ?? { modelId: 'unknown', modelRev: 'unknown', dim }, {
-      create: !model?.generationId || model.generationId === 'g0',
+    const target = model ?? { modelId: 'unknown', modelRev: 'unknown', dim };
+    const current = () => {
+      assertBackendLifetime(lifetime);
+      return true;
+    };
+    if (store.vectorWriter) await store.vectorWriter.maintain({ kind: 'initialize-active', model: target }, current);
+    const backend = openVectorGeneration(store.getDb(), target, {
+      create: !store.vectorWriter && (!model?.generationId || model.generationId === 'g0'),
       reconcile: !store.usesIsolatedProcesses(),
     });
     // Preserve existing sparse-layout maintenance, scoped to the proposed fixed table.
     try {
-      await store.repackPassageVectors({
-        generationId: model?.generationId ?? 'g0',
-        signal: lifetime.signal,
-        deadlineAt: lifetime.deadlineAt,
-      });
+      const generationId = model?.generationId ?? 'g0';
+      if (store.vectorWriter) await store.vectorWriter.maintain({ kind: 'repack', generationId }, current);
+      else
+        await store.repackPassageVectors({
+          generationId,
+          signal: lifetime.signal,
+          deadlineAt: lifetime.deadlineAt,
+        });
     } catch {
       // Optional layout failure may retain the complete old projection;
       // cancellation/deadline may never turn into a successful activation.
@@ -88,7 +97,7 @@ export async function prepareLifecycleBindings(
   for (const store of stores) {
     if (typeof store.getDb === 'function')
       await store.runExclusive(async () => {
-        prepareGenerationInvalidationConnection(store.getDb());
+        if (!store.vectorWriter) prepareGenerationInvalidationConnection(store.getDb());
         await reconcileStoreVectorGeneration(store, model, lifetime);
       });
     if (!isCurrent()) return;
@@ -100,7 +109,8 @@ export async function prepareLifecycleBindings(
       ...lifetime,
       deadlineAt: lifetime.deadlineAt ?? Date.now() + 15_000,
     });
-    if (!coverageRequired && !vectorIdentityMatches(store.getDb(), model)) backend.vectorStore.initMeta(model);
+    if (!store.vectorWriter && !coverageRequired && !vectorIdentityMatches(store.getDb(), model))
+      backend.vectorStore.initMeta(model);
     bindings.set(store, backend);
     if (!isCurrent()) return;
   }

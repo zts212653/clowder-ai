@@ -292,7 +292,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     now,
   });
 
-  if (embedConfig.embedMode !== 'off') await embeddingLifecycle.activate(embedConfig.embedMode);
+  if (!config.vectorWriter && embedConfig.embedMode !== 'off') await embeddingLifecycle.activate(embedConfig.embedMode);
 
   const knowledgeResolver = new KnowledgeResolver({ projectStore: store, globalStore, catalog, stores });
 

@@ -134,3 +134,29 @@ test('vector catch-up warnings retain native timeout diagnostics instead of an e
     await app.close();
   }
 });
+
+test('a retained plugin can rebuild documents before it supports the thread writer', async () => {
+  const { HostedProjectIndex } = await import('../dist/domains/memory/HostedProjectIndex.js');
+  const { SqliteEvidenceStore } = await import('../dist/domains/memory/SqliteEvidenceStore.js');
+  const { MemoryProviderCallError } = await import('../dist/domains/plugin/host-surface/memory/memory-plugin-host.js');
+  const store = new SqliteEvidenceStore(':memory:');
+  await store.initialize();
+  try {
+    const index = new HostedProjectIndex(store, {
+      project: async () => ({ docsIndexed: 1, docsSkipped: 0, durationMs: 0 }),
+      sourceRoot: '.',
+      threadListFn: async () => [
+        { id: 'retained-thread', title: 'Retained history', lastActiveAt: 0, participants: [] },
+      ],
+      threadWriter: async () => {
+        throw new MemoryProviderCallError('not_started');
+      },
+    });
+    const before = store.getDb().prepare('SELECT total_changes()').pluck().get();
+    const result = await index.rebuild();
+    assert.equal(result.docsIndexed, 1);
+    assert.equal(store.getDb().prepare('SELECT total_changes()').pluck().get(), before);
+  } finally {
+    store.close();
+  }
+});
