@@ -60,9 +60,7 @@ it('publishes a post-mutation inventory instead of sharing the startup GET', asy
     fixture.oldList.resolve(Response.json({ plugins: [fixture.old] }));
     await Promise.allSettled([startup, install]);
   }
-  expect(
-    result.current.data.plugins?.plugins.map(({ pluginId, intent }) => [pluginId, intent]),
-  ).toEqual([
+  expect(result.current.data.plugins?.plugins.map(({ pluginId, intent }) => [pluginId, intent])).toEqual([
     [fixture.old.pluginId, 'disabled'],
     [fixture.current.pluginId, 'enabled'],
   ]);
@@ -85,9 +83,7 @@ it('publishes a newer event inventory instead of sharing the startup GET', async
     fixture.oldList.resolve(Response.json({ plugins: [fixture.old] }));
     await Promise.allSettled([startup, event]);
   }
-  expect(
-    result.current.data.plugins?.plugins.map(({ pluginId, intent }) => [pluginId, intent]),
-  ).toEqual([
+  expect(result.current.data.plugins?.plugins.map(({ pluginId, intent }) => [pluginId, intent])).toEqual([
     [fixture.old.pluginId, 'disabled'],
     [fixture.current.pluginId, 'enabled'],
   ]);
