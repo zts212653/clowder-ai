@@ -36,6 +36,7 @@ function Start-Owned([string]$File, [string[]]$Arguments, [string]$Phase) {
   foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
   $process = [Diagnostics.Process]::Start($start)
   $records.Add(@{ phase=$Phase; process=$process; stdout=$process.StandardOutput.ReadToEndAsync(); stderr=$process.StandardError.ReadToEndAsync() })
+  Save-Receipt ($Phase + '-launch') @{ pid=$process.Id; file=$File; arguments=$Arguments; profile=$profileRoot; localAppData=$start.Environment['LOCALAPPDATA'] }
   return $process
 }
 function Wait-Success($Process, [int]$Seconds) {
@@ -53,17 +54,22 @@ function Assert-Free {
   }
 }
 function Wait-Ready([string]$Label) {
+  Write-Host "Waiting for durable API: $Label"
+  $lastError = $null
+  $lastHealth = $null
   $deadline = [DateTime]::UtcNow.AddMinutes(3)
   while ([DateTime]::UtcNow -lt $deadline) {
     try {
       $health = Invoke-RestMethod 'http://127.0.0.1:3004/health' -TimeoutSec 3
+      $lastHealth = $health
       if ($health.callbackAuth.backend -eq 'redis' -and $health.callbackAuth.durability -eq 'durable') {
         Save-Receipt ($Label + '-health') $health
         return
       }
-    } catch { }
+    } catch { $lastError = $_.Exception.Message }
     Start-Sleep -Seconds 1
   }
+  Save-Receipt ($Label + '-readiness-timeout') @{ lastError=$lastError; lastHealth=$lastHealth; processes=@(Owned-Processes | Select-Object ProcessId,ExecutablePath); listeners=@(Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in $ports } | Select-Object LocalAddress,LocalPort,OwningProcess) }
   throw "Installed app did not reach durable readiness: $Label"
 }
 function Record-Redis([string]$Label, [string]$ExpectedBusiness) {
@@ -92,6 +98,7 @@ function Quit-Owned([string]$Label) {
   throw 'Coordinated normal exit did not stop this owned instance'
 }
 function Invoke-Installer([string]$Setup, [string]$Label, [string[]]$Extra = @()) {
+  Write-Host "Running actual Setup: $Label"
   $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOICONS','/NoAutoStart=1',"/DIR=$install","/LOG=$(Join-Path $evidence ($Label + '-setup.log'))") + $Extra
   Wait-Success (Start-Owned $Setup $arguments $Label) 900
 }
@@ -106,16 +113,35 @@ function Get-DataManifest([string]$Directory) {
   })
 }
 function Cleanup-Owned {
+  $logIndex = [Collections.Generic.List[object]]::new()
+  $diskLogs = Join-Path $evidence 'owned-disk-logs'
+  [IO.Directory]::CreateDirectory($diskLogs) | Out-Null
+  foreach ($directory in @((Join-Path $business 'data\logs'), (Join-Path $install '.installer-logs'), (Join-Path $profileRoot 'AppData\Roaming\Clowder AI'))) {
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) { continue }
+    foreach ($file in Get-ChildItem -LiteralPath $directory -Recurse -Force -File -Filter '*.log') {
+      if (-not $file.FullName.StartsWith($croot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Diagnostic log outside owned source root' }
+      $text = [IO.File]::ReadAllText($file.FullName)
+      $bounded = $text.Substring(0,[Math]::Min($text.Length,2097152))
+      $safe = ($bounded -split "\r?\n" | Where-Object { $_ -notmatch '(?i)token|secret|password|authorization|cookie' }) -join [Environment]::NewLine
+      $name = [string]$logIndex.Count + '-' + $file.Name
+      [IO.File]::WriteAllText((Join-Path $diskLogs $name),$safe)
+      $logIndex.Add(@{ source=$file.FullName; captured=$name; chars=$text.Length; truncated=($text.Length -gt 2097152) })
+    }
+  }
+  Save-Receipt 'disk-log-index' @($logIndex)
+  Save-Receipt 'owned-directory-witness' @(Get-ChildItem -LiteralPath $profileRoot -Directory -Recurse -Force | Select-Object -First 120 -ExpandProperty FullName)
   $remaining = @(Owned-Processes)
   foreach ($owned in $remaining) {
     $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($owned.ProcessId)"
     if ($current -and $current.ExecutablePath -eq $owned.ExecutablePath) { Stop-Process -Id $owned.ProcessId -Force -ErrorAction SilentlyContinue }
   }
   Save-Receipt 'emergency-cleanup' ($remaining | Select-Object ProcessId,ExecutablePath)
+  $streamStates = [Collections.Generic.List[object]]::new()
   foreach ($record in $records) {
     foreach ($stream in @('stdout','stderr')) {
       $task = $record[$stream]
       try { $finished = $task.Wait(5000) } catch { $finished = $false }
+      $streamStates.Add(@{ phase=$record.phase; stream=$stream; completed=$finished; taskStatus=[string]$task.Status; processExited=$record.process.HasExited })
       if ($finished -and $task.IsCompletedSuccessfully) {
         $text = $task.Result
         $bounded = $text.Substring(0,[Math]::Min($text.Length,2097152))
@@ -124,5 +150,6 @@ function Cleanup-Owned {
       }
     }
   }
+  Save-Receipt 'stream-states' @($streamStates)
   Save-Receipt 'cleanup' @{ remainingOwned=@(Owned-Processes).Count; fixtureOnly=$true }
 }
