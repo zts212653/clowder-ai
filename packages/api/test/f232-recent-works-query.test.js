@@ -148,7 +148,7 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     ];
     await Promise.all(files.map(([name, body]) => writeFile(join(root, name), body)));
     const workspaceUrl = (name) =>
-      '/api/workspace/file/raw?' + new URLSearchParams({ worktreeId: 'work-delivery', path: name });
+      '/api/workspace/file/download?' + new URLSearchParams({ worktreeId: 'work-delivery', path: name });
     const delivery = {
       id: 'historical-delivery',
       catId: 'codex',
