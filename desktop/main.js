@@ -33,9 +33,7 @@ const {
   installMacApplicationMenu,
   showAboutDialog,
 } = require('./desktop-update-menu');
-if (process.platform === 'win32') {
-  app.setAppUserModelId(DESKTOP_APP_ID);
-}
+if (process.platform === 'win32') app.setAppUserModelId(DESKTOP_APP_ID);
 const PROJECT_ROOT = resolveProjectRootFromDir(__dirname);
 const { runtime: desktopRuntime, appOrigin: APP_ORIGIN, apiOrigin: API_ORIGIN } = prepareDesktopLaunch(app);
 const APP_URL = APP_ORIGIN;
@@ -202,7 +200,6 @@ function requestQuit(source = 'unknown') {
 }
 
 const quitApp = () => requestQuit('startup-failure');
-
 const getLifecycleState = () => ({ isQuitting, quitSource, trayAvailable: Boolean(tray), startupPhase });
 const serviceOptions = {
   startupDiagnostics: recovery.diagnostics,
