@@ -26,6 +26,7 @@ import {
   readWorkTopicWorksPage,
   type WorkTopicWorksPageResponse,
 } from '../src/domains/work-topics/work-topic-works-read.js';
+import { findSourceWorkCoordinates } from '../src/routes/work-topic-source-lookup.js';
 
 const WORKSPACE = { ok: true as const };
 
@@ -1144,5 +1145,77 @@ describe('work topic domain', () => {
     } finally {
       await rm(localRoot, { recursive: true, force: true });
     }
+  });
+  it('invalidates the works cursor when the ledger changes mid-pagination', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    await store.claimDelivery(makeDelivery({ topicId: topic.id, contentRef: 'old-1', createdAt: 500 }));
+    const reader = singlePageReader([makeArtifact('work-a', 1_000)]);
+    const first = await readWorkTopicWorksPage({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      pageSize: 20,
+      workTopicService: service,
+      workTopicStore: store,
+      readArtifactPage: reader,
+    });
+    assert.equal(first.next?.phase, 'works');
+    const ledgerToken = first.next?.ledgerToken;
+    assert.ok(ledgerToken, 'the phase switch must carry the ledger snapshot');
+
+    // Saving an existing work to the ledger between phases changes what the works
+    // lane would suppress, so the old cursor must fail instead of losing a card.
+    await store.claimDelivery(makeDelivery({ topicId: topic.id, contentRef: 'work-a', createdAt: 2_000 }));
+    await assert.rejects(
+      () =>
+        readWorkTopicWorksPage({
+          userId: 'user-a',
+          workTopicId: topic.id,
+          pageSize: 20,
+          phase: 'works',
+          offset: 0,
+          ledgerToken,
+          workTopicService: service,
+          workTopicStore: store,
+          readArtifactPage: reader,
+        }),
+      (error: unknown) => (error as { code?: string }).code === 'CURSOR_SCOPE_CHANGED',
+    );
+  });
+
+  it('projects message-origin works before matching the source ref', async () => {
+    const artifact = {
+      type: 'file',
+      name: 'a.txt',
+      catId: 'cat',
+      createdAt: 1,
+      sourceMessageId: 'message_src',
+      threadId: 'thread_src',
+      threadTitle: 'T',
+    } as unknown as GlobalArtifactDTO;
+    const holder = {
+      current: {
+        resolve: async ({ artifacts }: { artifacts: GlobalArtifactDTO[] }) =>
+          artifacts.map(() => ({ contentRef: 'work-ref', ownerRevision: 4, currentOwnerRevision: 4 })),
+      },
+    } as unknown as Parameters<typeof findSourceWorkCoordinates>[0]['holder'];
+    const found = await findSourceWorkCoordinates({
+      holder,
+      ownerUserId: 'user-a',
+      artifacts: [artifact],
+      contentRef: 'work-ref',
+    });
+    assert.equal(found?.threadId, 'thread_src');
+    assert.equal(found?.messageId, 'message_src');
+    assert.equal(found?.ownerRevision, 4);
+
+    // Without the F309 projection the message-origin work has no contentRef to match.
+    const unprojected = await findSourceWorkCoordinates({
+      holder: undefined,
+      ownerUserId: 'user-a',
+      artifacts: [artifact],
+      contentRef: 'work-ref',
+    });
+    assert.equal(unprojected, null);
   });
 });
