@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { outsideRecoveryDeadline } from '../../../../../infrastructure/recovery/recovery-deadline.js';
 import { isTaskHandoffSource } from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
 import { isRetiredTaskAction } from '../../../../ball-custody/retired-task-action.js';
@@ -7157,6 +7158,21 @@ export class QueueProcessor {
         const getParent = invocationRecordStore.get?.bind(invocationRecordStore);
         if (pendingWindowsStops.size > 0 && processingReservation && parentId && batchController && getParent) {
           result.recoverWindowsProviderStops = async () => {
+            const retrySettlement = async <T>(invocationId: string, write: () => Promise<T>): Promise<T> => {
+              let retryMs = 250;
+              for (;;) {
+                try {
+                  return await write();
+                } catch (err) {
+                  log.warn(
+                    { err, invocationId, retryMs },
+                    '[QueueProcessor] retrying verified Windows stop settlement',
+                  );
+                  await delay(retryMs, undefined, { ref: false });
+                  retryMs = Math.min(retryMs * 2, 60_000);
+                }
+              }
+            };
             // A late proof can settle its own child even when the parent's slot has already changed hands.
             const sameOwners = () =>
               this.processingSlots.get(QueueProcessor.slotKey(threadId, primaryCat)) === processingReservation &&
@@ -7175,8 +7191,12 @@ export class QueueProcessor {
                 const { invocationId: childId } = stop;
                 const verifiedAt = await stop.confirmation();
                 if (verifiedAt === undefined) return undefined;
-                if (sameOwners()) processingReservation.producerInFlight = true;
-                const turn = await stop.settle(verifiedAt);
+                // Keep the original positive proof across write failures. A replacement
+                // can take the slot during backoff, so each attempt checks ownership again.
+                const turn = await retrySettlement(childId, async () => {
+                  if (sameOwners()) processingReservation.producerInFlight = true;
+                  return stop.settle(verifiedAt);
+                });
                 if (
                   !turn ||
                   turn.invocationId !== childId ||
@@ -7185,21 +7205,23 @@ export class QueueProcessor {
                   turn.userId !== userId
                 )
                   return undefined;
-                const response = await settleOnlineWindowsResponseFromDraft(
-                  {
-                    messageStore,
-                    ...(this.deps.draftStore ? { draftStore: this.deps.draftStore } : {}),
-                    ...(this.deps.turnExecutionStore ? { turnStore: this.deps.turnExecutionStore } : {}),
-                    invocationRecords: { get: getParent },
-                    commitFailedResponse: (response, patch) =>
-                      commitRecoveredFailedResponse(
-                        { socketManager, queueProcessor: this, messageStore, invocationQueue: queue, log },
-                        response,
-                        patch,
-                      ),
-                    emit: (recipient, message) => this.emitLifecycleMessageUpdated(recipient, message),
-                  },
-                  turn,
+                const response = await retrySettlement(childId, () =>
+                  settleOnlineWindowsResponseFromDraft(
+                    {
+                      messageStore,
+                      ...(this.deps.draftStore ? { draftStore: this.deps.draftStore } : {}),
+                      ...(this.deps.turnExecutionStore ? { turnStore: this.deps.turnExecutionStore } : {}),
+                      invocationRecords: { get: getParent },
+                      commitFailedResponse: (response, patch) =>
+                        commitRecoveredFailedResponse(
+                          { socketManager, queueProcessor: this, messageStore, invocationQueue: queue, log },
+                          response,
+                          patch,
+                        ),
+                      emit: (recipient, message) => this.emitLifecycleMessageUpdated(recipient, message),
+                    },
+                    turn,
+                  ),
                 );
                 return response.kind === 'no_response'
                   ? turn.status
@@ -7214,34 +7236,37 @@ export class QueueProcessor {
               !sameOwners()
             )
               return;
-            const parent = await getParent(parentId);
-            if (!parent || !sameOwners()) return;
-            const status =
-              parent.status !== 'running'
-                ? parent.status
-                : batchController.signal.aborted || recovered.every((child) => child === 'canceled')
-                  ? 'canceled'
-                  : recovered.some((child) => child === 'completed' || child === 'succeeded') ||
-                      terminalDispositions.getSuccessfulCatIds().length > 0
-                    ? 'succeeded'
-                    : 'failed';
-            if (status !== 'succeeded' && status !== 'failed' && status !== 'canceled') return;
-            if (
-              parent.status === 'running' &&
-              !(await invocationRecordStore.update(parentId, { status, expectedStatus: 'running' }))
-            )
-              return;
-            if (!sameOwners()) return;
-            if (!lifecycleQueueTargetsRetired) {
-              await this.settleAttemptQueueEntry(entry, status);
-              for (const batched of exactBatchEntries) await this.settleAttemptQueueEntry(batched, status);
-            }
-            if (!sameOwners()) return;
-            for (const catId of targetCats) invocationTracker.releaseTerminalByExecutionId(threadId, catId, parentId);
-            this.routeChainTracker.release(parentId);
-            if (batchController.signal.reason === 'cancel_all')
-              this.suppressAutoResume(threadId, primaryCat, [parentId]);
-            return status;
+            return retrySettlement(parentId, async () => {
+              if (!sameOwners()) return;
+              const parent = await getParent(parentId);
+              if (!parent || !sameOwners()) return;
+              const status =
+                parent.status !== 'running'
+                  ? parent.status
+                  : batchController.signal.aborted || recovered.every((child) => child === 'canceled')
+                    ? 'canceled'
+                    : recovered.some((child) => child === 'completed' || child === 'succeeded') ||
+                        terminalDispositions.getSuccessfulCatIds().length > 0
+                      ? 'succeeded'
+                      : 'failed';
+              if (status !== 'succeeded' && status !== 'failed' && status !== 'canceled') return;
+              if (
+                parent.status === 'running' &&
+                !(await invocationRecordStore.update(parentId, { status, expectedStatus: 'running' }))
+              )
+                return;
+              if (!sameOwners()) return;
+              if (!lifecycleQueueTargetsRetired) {
+                await this.settleAttemptQueueEntry(entry, status);
+                for (const batched of exactBatchEntries) await this.settleAttemptQueueEntry(batched, status);
+              }
+              if (!sameOwners()) return;
+              for (const catId of targetCats) invocationTracker.releaseTerminalByExecutionId(threadId, catId, parentId);
+              this.routeChainTracker.release(parentId);
+              if (batchController.signal.reason === 'cancel_all')
+                this.suppressAutoResume(threadId, primaryCat, [parentId]);
+              return status;
+            });
           };
         }
         return result;

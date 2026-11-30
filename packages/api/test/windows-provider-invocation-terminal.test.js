@@ -174,9 +174,11 @@ test('successful Windows turns commit only after their own Job proof', { timeout
   assert.equal(turn.cleared(), 1);
 });
 
-for (const kind of ['native', 'native-between', 'replacement']) {
-  const native = kind !== 'replacement';
+for (const kind of ['native', 'native-between', 'replacement', 'store-retry', 'replacement-store-retry']) {
+  const native = kind.startsWith('native');
   const betweenChecks = kind === 'native-between';
+  const replacesOwner = kind.startsWith('replacement');
+  const failsFirstWrite = kind.endsWith('store-retry');
   test(
     `late Windows Job proof settles the original Queue turn (${kind})`,
     { timeout: 85_000, skip: native && process.platform !== 'win32' },
@@ -186,6 +188,7 @@ for (const kind of ['native', 'native-between', 'replacement']) {
       const drafts = new DraftStore();
       const releaseProof = Promise.withResolvers();
       const proofObserved = Promise.withResolvers();
+      const firstWriteFailure = Promise.withResolvers();
       const status = Promise.withResolvers();
       const entered = Promise.withResolvers();
       let calls = 0;
@@ -195,12 +198,24 @@ for (const kind of ['native', 'native-between', 'replacement']) {
       let verificationStartedAt;
       let proofMayReturn = false;
       let negativeChecks = 0;
+      let positiveChecks = 0;
+      let teardownWrites = 0;
       let scope;
       const childId = 'late-job-child';
       const threadId = 'thread-1';
       const userId = 'user-1';
       const catId = 'opus';
       const ownership = { threadId, userId, catId, invocationId: childId };
+      if (failsFirstWrite) {
+        const recordTeardown = turns.recordProviderTeardown.bind(turns);
+        turns.recordProviderTeardown = (id, at) => {
+          if (id === childId && ++teardownWrites === 1) {
+            firstWriteFailure.resolve();
+            throw new Error('temporary teardown store failure');
+          }
+          return recordTeardown(id, at);
+        };
+      }
       h.processor.deps.turnExecutionStore = turns;
       h.processor.deps.draftStore = drafts;
       const cacheDir = native ? mkdtempSync(join(tmpdir(), 'late-windows-job-')) : undefined;
@@ -246,7 +261,10 @@ for (const kind of ['native', 'native-between', 'replacement']) {
             }
             await releaseProof.promise;
             const confirmed = scope ? await scope.close() : true;
-            if (confirmed) proofObserved.resolve(true);
+            if (confirmed) {
+              positiveChecks++;
+              proofObserved.resolve(true);
+            }
             return confirmed;
           },
           clearEvidence() {
@@ -406,7 +424,7 @@ for (const kind of ['native', 'native-between', 'replacement']) {
       assert.equal(turns.get(childId).providerTeardownAt, undefined);
       assert.equal(calls, 1);
       let replacement;
-      if (kind === 'replacement') {
+      const replaceOwner = () => {
         h.tracker.completeAll(threadId, [catId]);
         replacement = h.tracker.start(threadId, catId, userId, [catId], 'inv-1');
         assert.ok(
@@ -424,15 +442,28 @@ for (const kind of ['native', 'native-between', 'replacement']) {
             'inv-1',
           ),
         );
-      } else {
+      };
+      if (replacesOwner && !failsFirstWrite) replaceOwner();
+      else {
         assert.equal(turns.get(childId).status, 'running');
-        assert.equal(process.kill(providerPid, 0), true);
+        if (native) assert.equal(process.kill(providerPid, 0), true);
       }
       if (betweenChecks) assert.ok(negativeChecks > 1, 'foreground checks already returned negative');
       proofMayReturn = true;
       releaseProof.resolve();
       assert.equal(await Promise.race([proofObserved.promise, delay(20_000, false, { ref: false })]), true);
+      if (failsFirstWrite) {
+        await firstWriteFailure.promise;
+        assert.equal(turns.get(childId).providerTeardownAt, undefined);
+        assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
+        assert.equal(calls, 1);
+        if (replacesOwner) replaceOwner();
+      }
       await waitFor(() => turns.get(childId).providerTeardownAt !== undefined);
+      if (failsFirstWrite) {
+        assert.equal(teardownWrites, 2);
+        assert.equal(positiveChecks, 1);
+      }
       await waitFor(() => h.store.getById(responseId).lifecycle.status !== 'processing');
       assert.equal(h.store.getById(responseId).content, 'the original reply from the exact child');
       if (replacement) {
