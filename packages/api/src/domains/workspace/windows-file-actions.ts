@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { join, win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { ENV_VARS } from '../../config/env-registry.js';
 
 const exec = promisify(execFile);
 type WindowsFileAction = 'open' | 'open-with' | 'reveal';
@@ -85,35 +86,85 @@ public static class ClowderFileShell {
   }
 }
 '@
-if ($env:CLOWDER_FILE_SHELL_ACTION -eq 'association') {
-  [ClowderFileShell]::Application($env:CLOWDER_FILE_SHELL_TARGET)
+$action = $env:CLOWDER_FILE_SHELL_ACTION
+$target = $env:CLOWDER_FILE_SHELL_TARGET
+# The action arguments are transport for this shell only; the application must not inherit them.
+Remove-Item Env:CLOWDER_FILE_SHELL_ACTION, Env:CLOWDER_FILE_SHELL_TARGET -ErrorAction SilentlyContinue
+if ($action -eq 'association') {
+  [ClowderFileShell]::Application($target)
 } else {
-  [ClowderFileShell]::Run($env:CLOWDER_FILE_SHELL_ACTION, $env:CLOWDER_FILE_SHELL_TARGET)
+  [ClowderFileShell]::Run($action, $target)
 }
 `;
 const encodedShell = Buffer.from(shell, 'utf16le').toString('base64');
+
+/** Host configuration names: endpoints, stores, paths and feature flags the service reads for itself. */
+const HOST_CONFIG_NAMES: ReadonlySet<string> = new Set(ENV_VARS.map((definition) => definition.name.toUpperCase()));
+
+/** Host-owned namespaces, including values assigned at runtime without an env-registry entry. */
+const HOST_NAME_PREFIXES = ['CAT_CAFE_', 'CAT_TEMPLATE_', 'CAT_CODEX_', 'CLOWDER_', 'DSH_'] as const;
+
+/** Credential-shaped names stay inside the API process even if something is unregistered. */
+const CREDENTIAL_ENV_NAME =
+  /(?:^|_)(?:KEY|KEYS|TOKEN|TOKENS|SECRET|SECRETS|PASSWORD|PASSWD|CREDENTIAL|CREDENTIALS|SALT)(?:_|$)/i;
+
+/** Runtime flags the desktop Host sets for its own process tree, not for the user's tools. */
+const HOST_RUNTIME_NAMES: ReadonlySet<string> = new Set(['NODE_ENV', 'NODE_PATH', 'PROMPT_DEBUG']);
+
+/**
+ * Conventional variables a user also sets for their own tools. Clowder reads
+ * them, but they describe the user's environment rather than Host configuration.
+ */
+const USER_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set([
+  'ALL_PROXY',
+  'DEBUG',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'ANTHROPIC_BASE_URL',
+  'GEMINI_BASE_URL',
+  'KIMI_BASE_URL',
+  'OPENAI_API_BASE',
+  'OPENAI_BASE_URL',
+  'OPENCODE_BASE_URL',
+]);
+
+function isHostOwnedEnvironmentName(name: string): boolean {
+  const upper = name.toUpperCase();
+  if (USER_ENVIRONMENT_NAMES.has(upper)) return false;
+  if (HOST_RUNTIME_NAMES.has(upper) || HOST_CONFIG_NAMES.has(upper)) return true;
+  if (HOST_NAME_PREFIXES.some((prefix) => upper.startsWith(prefix))) return true;
+  return CREDENTIAL_ENV_NAME.test(upper);
+}
+
+/**
+ * A launched application inherits the user's own environment, so a cold start
+ * (no running instance to copy PATH, ComSpec, ProgramFiles, HOMEDRIVE from) can
+ * still find its tools. Only Host-owned configuration and credentials stay behind.
+ */
+function buildApplicationEnvironment(): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value === undefined || isHostOwnedEnvironmentName(name)) continue;
+    environment[name] = value;
+  }
+  return environment;
+}
 
 async function invoke(action: WindowsFileAction | 'association', target: string) {
   // Paths stay native. PowerShell receives them as data, including spaces and percent signs.
   const systemRoot = process.env.SystemRoot || 'C:\\Windows';
   const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const env = buildApplicationEnvironment();
+  env.CLOWDER_FILE_SHELL_ACTION = action;
+  env.CLOWDER_FILE_SHELL_TARGET = target;
   const { stdout } = await exec(
     powershell,
     ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encodedShell],
     {
       windowsHide: true,
       timeout: action === 'open-with' ? 0 : 8000,
-      env: {
-        SystemRoot: systemRoot,
-        WINDIR: systemRoot,
-        TEMP: process.env.TEMP,
-        TMP: process.env.TMP,
-        USERPROFILE: process.env.USERPROFILE,
-        APPDATA: process.env.APPDATA,
-        LOCALAPPDATA: process.env.LOCALAPPDATA,
-        CLOWDER_FILE_SHELL_ACTION: action,
-        CLOWDER_FILE_SHELL_TARGET: target,
-      },
+      env,
     },
   );
   return stdout.trim();
