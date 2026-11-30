@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 export async function revealOriginalMessage(call, evaluate, nonce, maxAttempts = 90) {
   let state;
   for (let n = 0; n < maxAttempts; n++) {
-    state = await evaluate(`(() => {
+    state = await evaluate(`(async () => {
       if (!document.body) return { visible: false };
       const later = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '稍后再看');
       const box = later?.getBoundingClientRect();
@@ -14,7 +14,8 @@ export async function revealOriginalMessage(call, evaluate, nonce, maxAttempts =
       while ((node = walk.nextNode())) {
         const start = node.textContent.indexOf(${JSON.stringify(nonce)});
         if (start < 0 || node.parentElement.closest('script,style')) continue;
-        node.parentElement.scrollIntoView({ block: 'center' });
+        node.parentElement.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const range = document.createRange();
         range.setStart(node, start); range.setEnd(node, start + ${nonce.length});
         const r = range.getBoundingClientRect();
@@ -27,6 +28,7 @@ export async function revealOriginalMessage(call, evaluate, nonce, maxAttempts =
         return { visible: !guide && r.width > 0 && r.height > 0 && style.visibility === 'visible' &&
           style.display !== 'none' && textHit,
           hitElement: hit?.outerHTML?.slice(0,700), textElement: node.parentElement.outerHTML.slice(0,700),
+          hitPoint: { x, y },
           guide, messageRect: { x: r.x, y: r.y, width: r.width, height: r.height },
           dismissLater: box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null };
       }
