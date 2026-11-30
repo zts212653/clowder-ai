@@ -61,7 +61,7 @@ const defaultAgyAccountQuotaSampler: AgyAccountQuotaSampler = async (target) => 
   const env = buildAgyUsageProcessEnv(target);
   const { stdout } = await execFileAsync(
     agyCommand,
-    ['--app_data_dir=.gemini/antigravity-cli', '--output-format', 'json', '-p', '/usage'],
+    ['--app_data_dir=antigravity-cli', '--output-format', 'json', '-p', '/usage'],
     {
       cwd,
       env,
