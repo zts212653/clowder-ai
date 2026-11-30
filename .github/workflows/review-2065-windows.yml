@@ -10,15 +10,24 @@ permissions:
   actions: read
 
 jobs:
-  legacy-library:
+  candidate-journey:
+    name: Windows (${{ matrix.journey }})
+    strategy:
+      fail-fast: false
+      matrix:
+        journey: [legacy, fresh]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
       PRODUCER_RUN: '46347101448'
+      JOURNEY: ${{ matrix.journey }}
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .github/review-2065
+          sparse-checkout: |
+            .github/review-2065
+            .github/desktop-acceptance/renderer-document.mjs
+            .github/desktop-acceptance/renderer-document.test.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -29,6 +38,8 @@ jobs:
         run: |
           node --test .github/review-2065/contracts.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Input contract tests failed' }
+          node --test .github/desktop-acceptance/renderer-document.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Actual renderer origin readiness tests failed' }
           foreach ($file in Get-ChildItem .github/review-2065 -Filter '*.ps1') {
             $tokens = $null; $errors = $null
             $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
@@ -39,13 +50,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node .github/review-2065/download.mjs
       - name: Old C library to D adoption, cold reads and rollback
+        if: matrix.journey == 'legacy'
         shell: pwsh
         run: .github/review-2065/windows.ps1
+      - name: Fresh ordinary install on D and persisted restart
+        if: matrix.journey == 'fresh'
+        shell: pwsh
+        run: .github/review-2065/fresh.ps1
       - name: Preserve bounded synthetic evidence
         if: always() && env.CANDIDATE_ROOT != ''
         uses: actions/upload-artifact@v4
         with:
-          name: pr2065-legacy-journey-${{ github.run_attempt }}
+          name: pr2065-${{ matrix.journey }}-journey-${{ github.run_attempt }}
           path: ${{ env.CANDIDATE_ROOT }}/evidence
           retention-days: 30
           if-no-files-found: error

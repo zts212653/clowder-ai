@@ -107,6 +107,20 @@ function Invoke-Browser([string]$Phase, [string]$Label) {
   & $node (Join-Path $PSScriptRoot 'browser.mjs') $Phase $Label
   if ($LASTEXITCODE -ne 0) { throw "Installed renderer check failed: $Label" }
 }
+function Expand-Candidate {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $root 'candidate-artifact.zip'))
+  try {
+    if ($zip.Entries.Count -ne 1) { throw 'Expected one candidate EXE' }
+    $entry = $zip.Entries[0]
+    & $node (Join-Path $PSScriptRoot 'contracts.mjs') --member $entry.FullName $zip.Entries.Count
+    if ($LASTEXITCODE -ne 0) { throw 'Unsafe artifact member' }
+    $setup = Join-Path $root $entry.FullName
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$setup,$false)
+  } finally { $zip.Dispose() }
+  Save-Receipt 'candidate-exe-sha256' (Get-FileHash -LiteralPath $setup -Algorithm SHA256)
+  return $setup
+}
 function Get-DataManifest([string]$Directory) {
   # Do not follow bundled project junctions into the installation.
   @(Get-ChildItem -LiteralPath $Directory -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
@@ -114,14 +128,29 @@ function Get-DataManifest([string]$Directory) {
   })
 }
 function Cleanup-Owned {
+  # Stop this fixture first: an active native logger can deny file sharing.
+  # Diagnostic collection must never prevent owned process cleanup.
+  $remaining = @(Owned-Processes)
+  foreach ($owned in $remaining) {
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($owned.ProcessId)"
+    if ($current -and $current.ExecutablePath -eq $owned.ExecutablePath) { Stop-Process -Id $owned.ProcessId -Force -ErrorAction SilentlyContinue }
+  }
+  Save-Receipt 'emergency-cleanup' ($remaining | Select-Object ProcessId,ExecutablePath)
+  foreach ($record in $records) {
+    try { $null = $record.process.WaitForExit(5000) } catch { }
+  }
+  Save-Receipt 'cleanup' @{ remainingOwned=@(Owned-Processes).Count; fixtureOnly=$true }
   $logIndex = [Collections.Generic.List[object]]::new()
   $diskLogs = Join-Path $evidence 'owned-disk-logs'
   [IO.Directory]::CreateDirectory($diskLogs) | Out-Null
   foreach ($directory in @((Join-Path $business 'data\logs'), (Join-Path $install '.installer-logs'), (Join-Path $profileRoot 'AppData\Roaming\Clowder AI'))) {
     if (-not (Test-Path -LiteralPath $directory -PathType Container)) { continue }
     foreach ($file in Get-ChildItem -LiteralPath $directory -Recurse -Force -File -Filter '*.log') {
-      if (-not $file.FullName.StartsWith($croot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Diagnostic log outside owned source root' }
-      $text = [IO.File]::ReadAllText($file.FullName)
+      if (-not ($file.FullName.StartsWith($croot + '\', [StringComparison]::OrdinalIgnoreCase) -or $file.FullName.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase))) { throw 'Diagnostic log outside owned roots' }
+      try { $text = [IO.File]::ReadAllText($file.FullName) } catch {
+        $logIndex.Add(@{ source=$file.FullName; readError=$_.Exception.Message })
+        continue
+      }
       $bounded = $text.Substring(0,[Math]::Min($text.Length,2097152))
       $safe = ($bounded -split "\r?\n" | Where-Object { $_ -notmatch '(?i)token|secret|password|authorization|cookie' }) -join [Environment]::NewLine
       $name = [string]$logIndex.Count + '-' + $file.Name
@@ -131,12 +160,6 @@ function Cleanup-Owned {
   }
   Save-Receipt 'disk-log-index' @($logIndex)
   Save-Receipt 'owned-directory-witness' @(Get-ChildItem -LiteralPath $profileRoot -Directory -Recurse -Force | Select-Object -First 120 -ExpandProperty FullName)
-  $remaining = @(Owned-Processes)
-  foreach ($owned in $remaining) {
-    $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($owned.ProcessId)"
-    if ($current -and $current.ExecutablePath -eq $owned.ExecutablePath) { Stop-Process -Id $owned.ProcessId -Force -ErrorAction SilentlyContinue }
-  }
-  Save-Receipt 'emergency-cleanup' ($remaining | Select-Object ProcessId,ExecutablePath)
   $streamStates = [Collections.Generic.List[object]]::new()
   foreach ($record in $records) {
     foreach ($stream in @('stdout','stderr')) {

@@ -10,6 +10,8 @@ assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_OS, 'Windows');
 assert.equal(process.env.GITHUB_REPOSITORY, REPOSITORY);
 const runId = process.env.PRODUCER_RUN;
+const journey = process.env.JOURNEY;
+assert.ok(['legacy', 'fresh'].includes(journey));
 assert.match(runId, /^[1-9]\d{0,15}$/);
 const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'pr2065-legacy-'));
 const evidence = path.join(root, 'evidence');
@@ -44,15 +46,18 @@ const artifact = validateProducer(run, jobs, artifacts, runId);
 const zip = path.join(root, 'candidate-artifact.zip');
 await gh(base + '/actions/artifacts/' + artifact.id + '/zip', zip);
 assert.equal(await digest(zip), artifact.digest);
-const release = await json(base + '/releases/tags/v0.14.1', 'legacy-release');
-const old = validateLegacyAsset(release);
-const oldPath = path.join(root, old.name);
-await gh(base + '/releases/assets/' + old.id, oldPath, true);
-assert.equal(await digest(oldPath), old.digest);
+let old;
+if (journey === 'legacy') {
+  const release = await json(base + '/releases/tags/v0.14.1', 'legacy-release');
+  old = validateLegacyAsset(release);
+  const oldPath = path.join(root, old.name);
+  await gh(base + '/releases/assets/' + old.id, oldPath, true);
+  assert.equal(await digest(oldPath), old.digest);
+}
 const receipt = { observedAt: new Date().toISOString(), producerRun: run.id,
   producerHead: HEAD, producerAttempt: run.run_attempt, version: VERSION,
-  artifactId: artifact.id, artifactDigest: artifact.digest, legacyAsset: old.id,
-  legacyDigest: old.digest, verifierHead: process.env.GITHUB_SHA,
+  artifactId: artifact.id, artifactDigest: artifact.digest, journey, legacyAsset: old?.id ?? null,
+  legacyDigest: old?.digest ?? null, verifierHead: process.env.GITHUB_SHA,
   diagnosticNonce: randomUUID(), targetScope: 'isolated Windows runner; synthetic application history' };
 fs.writeFileSync(path.join(evidence, 'input-receipt.json'), JSON.stringify(receipt, null, 2));
 console.log(JSON.stringify({ root, producerRun: run.id, head: HEAD, inputsVerified: true }));

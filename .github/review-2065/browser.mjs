@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { waitForRendererDocument } from '../desktop-acceptance/renderer-document.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_OS, 'Windows');
@@ -34,11 +35,18 @@ await new Promise((resolve, reject) => {
 });
 let sequence = 0;
 const network = [];
+const failures = [];
+const ownedRequests = new Set();
 socket.addEventListener('message', event => {
   const message = JSON.parse(event.data);
   if (message.method === 'Network.requestWillBeSent') {
     const url = message.params.request.url;
-    if (url.startsWith(api) || url.startsWith(web)) network.push({ url, type: message.params.type });
+    if (url.startsWith(api) || url.startsWith(web)) {
+      ownedRequests.add(message.params.requestId);
+      network.push({ url, type: message.params.type });
+    }
+  } else if (message.method === 'Network.loadingFailed' && ownedRequests.has(message.params.requestId)) {
+    failures.push(message.params);
   }
 });
 function call(method, params = {}) {
@@ -72,10 +80,11 @@ const expectedPath = path.join(root, 'expected.json');
 let expected;
 try {
   await call('Network.enable');
-  for (let n = 0; n < 90; n++) {
-    if (await evaluate('!!document.body && document.readyState!=="loading"')) break;
-    await delay(1000);
-  }
+  const document = await waitForRendererDocument({
+    read: () => evaluate('({origin:location.origin,readyState:document.readyState,hasBody:!!document.body})'),
+    origin: web,
+  });
+  fs.writeFileSync(path.join(evidence, label + '-document.json'), JSON.stringify(document, null, 2));
   if (phase === 'seed') {
     const link = await request('/api/workspace/linked-roots', { name: 'pr2065-fixture', path: scenario.workspace });
     assert.equal(link.status, 200, JSON.stringify(link));
@@ -109,7 +118,8 @@ try {
     assert.ok(upload?.url?.startsWith('/uploads/'), 'Old package did not persist the actual upload URL');
     expected = { threadId, messageId: message.id, nonce, imageUrl, uploadUrl: upload.url,
       pictureSha256: sha(fs.readFileSync(path.join(scenario.workspace, 'original-picture.png'))),
-      uploadSha256: sha(document), oldPackageGeneratedMessage: true };
+      uploadSha256: sha(document), writerVersion: scenario.writerVersion,
+      oldPackageGeneratedMessage: scenario.writerVersion === '0.14.1' };
     fs.writeFileSync(expectedPath, JSON.stringify(expected, null, 2));
   } else expected = JSON.parse(fs.readFileSync(expectedPath, 'utf8'));
 
@@ -149,4 +159,7 @@ try {
   }, null, 2));
   assert.ok(visible, 'Original conversation did not render');
   console.log(JSON.stringify({ label, threadId: expected.threadId, originalResources: true, originalMessageVisible: visible }));
-} finally { socket.close(); }
+} finally {
+  fs.writeFileSync(path.join(evidence, label + '-network.json'), JSON.stringify({ requests: network, failures }, null, 2));
+  socket.close();
+}

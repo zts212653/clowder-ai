@@ -10,20 +10,10 @@ try {
   Save-Receipt 'scope' @{ fixtureAccount=$sid; source='official v0.14.1 Setup'; candidate='03dc49dc52c872209756ee2aa9addadbb570d64b'; ordinaryABandAdminCUac=$false; sourceRoot=$croot; inputRoot=$root; productPortMode='ordinary DesktopDataRoot'; syntheticDataOnly=$true }
   [IO.File]::WriteAllBytes((Join-Path $workspace 'original-picture.png'),[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6z9sAAAAASUVORK5CYII='))
   [IO.File]::WriteAllText((Join-Path $workspace 'original-upload.txt'), ('Original old-package document ' + [Guid]::NewGuid().ToString('N')))
-  @{ workspace=$workspace } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'scenario.json') -Encoding utf8
+  @{ workspace=$workspace; writerVersion='0.14.1' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'scenario.json') -Encoding utf8
 
   $phase = 'extract-candidate'
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $root 'candidate-artifact.zip'))
-  try {
-    if ($zip.Entries.Count -ne 1) { throw 'Expected one candidate EXE' }
-    $entry = $zip.Entries[0]
-    & $node (Join-Path $PSScriptRoot 'contracts.mjs') --member $entry.FullName $zip.Entries.Count
-    if ($LASTEXITCODE -ne 0) { throw 'Unsafe artifact member' }
-    $setup = Join-Path $root $entry.FullName
-    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$setup,$false)
-  } finally { $zip.Dispose() }
-  Save-Receipt 'candidate-exe-sha256' (Get-FileHash -LiteralPath $setup -Algorithm SHA256)
+  $setup = Expand-Candidate
 
   $phase = 'legacy-install'
   Invoke-Installer (Join-Path $root 'ClowderAI-Setup-0.14.1.exe') 'legacy'
