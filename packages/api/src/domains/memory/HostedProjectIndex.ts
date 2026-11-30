@@ -5,6 +5,7 @@ import {
   MemoryIndexMaintenance,
   ThreadIndexSourceUnavailableError,
   type ThreadIndexWriter,
+  type ThreadRecallWriter,
 } from './MemoryIndexMaintenance.js';
 import type { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
 import { projectSourceCoordinates } from './project-source-coordinates.js';
@@ -20,6 +21,7 @@ export class HostedProjectIndex extends MemoryIndexMaintenance implements IIndex
       documents: PublishedDocumentIndex | undefined;
       sourceRoot: string;
       threadWriter?: ThreadIndexWriter;
+      recallWriter?: ThreadRecallWriter;
       transcriptDataDir?: string;
       threadListFn?: ConstructorParameters<typeof MemoryIndexMaintenance>[3];
       messageListFn?: ConstructorParameters<typeof MemoryIndexMaintenance>[4];
@@ -32,6 +34,7 @@ export class HostedProjectIndex extends MemoryIndexMaintenance implements IIndex
       configuration.threadListFn,
       configuration.messageListFn,
       configuration.threadWriter,
+      configuration.recallWriter,
     );
     const root = configuration.documents
       ? configuration.sourceRoot

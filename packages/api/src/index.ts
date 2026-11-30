@@ -1565,8 +1565,13 @@ async function initializeApi(
   const makeMemoryIndexSources = (assertActivation?: () => void) =>
     createMemoryIndexSources({ messageStore, threadStore, ownerUserId: privateUserId, assertActivation });
   const memoryIndexSources = makeMemoryIndexSources();
-  const { createProjectIndexLifecycleProvider, createSummaryWriter, createThreadIndexWriter, createVectorIndexWriter } =
-    await import('./domains/plugin/host-surface/memory/project-index-lifecycle-provider.js');
+  const {
+    createProjectIndexLifecycleProvider,
+    createSummaryWriter,
+    createThreadIndexWriter,
+    createThreadRecallWriter,
+    createVectorIndexWriter,
+  } = await import('./domains/plugin/host-surface/memory/project-index-lifecycle-provider.js');
   const projectIndex = createProjectIndexLifecycleProvider(memoryProvider, privateUserId);
   const publishedProjectRoot =
     !process.env.DOCS_ROOT && existsSync(join(knowledgeRoot, '.git')) ? knowledgeRoot : undefined;
@@ -1576,6 +1581,7 @@ async function initializeApi(
     sqlitePath: evidenceDbPath,
     projectIndex,
     threadWriter: createThreadIndexWriter(memoryProvider, privateUserId),
+    recallWriter: createThreadRecallWriter(memoryProvider, privateUserId),
     vectorWriter: createVectorIndexWriter(memoryProvider, privateUserId),
     publishedProjectRoot,
     docsRoot,

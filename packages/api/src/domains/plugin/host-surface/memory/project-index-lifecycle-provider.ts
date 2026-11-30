@@ -2,6 +2,7 @@ import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_SUMMARY_COMMIT,
   INDEX_SUMMARY_MAINTAIN,
+  INDEX_THREADS_RECALL,
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
   INDEX_VECTORS_FINISH,
@@ -17,7 +18,7 @@ import {
 import { z } from 'zod';
 import type { VectorIndexWriter } from '../../../memory/commit-store-vectors.js';
 import type { ProjectIndexPort } from '../../../memory/HostedProjectIndex.js';
-import type { ThreadIndexWriter } from '../../../memory/MemoryIndexMaintenance.js';
+import type { ThreadIndexWriter, ThreadRecallWriter } from '../../../memory/MemoryIndexMaintenance.js';
 import type { SummaryWriter } from '../../../memory/summary-compaction-effects.js';
 import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
 
@@ -31,6 +32,15 @@ export function createThreadIndexWriter(provider: MemoryPluginHost, owner: strin
     callMemoryOwner(provider, { operation: INDEX_THREADS_WRITE, input }, memoryThreadIndexWriteResult, owner, {
       signal,
     });
+}
+
+export function createThreadRecallWriter(provider: MemoryPluginHost, owner: string): ThreadRecallWriter {
+  return (input) =>
+    provider.usesLegacyRecallProtection()
+      ? null
+      : callMemoryOwner(provider, { operation: INDEX_THREADS_RECALL, input }, z.boolean(), owner, {
+          threadId: input.threadId,
+        });
 }
 
 export function createSummaryWriter(provider: MemoryPluginHost, owner: string): SummaryWriter {

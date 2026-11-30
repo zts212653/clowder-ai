@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setImmediate as yieldToIo } from 'node:timers/promises';
 import { writeThreadPassages, writeThreadSummaryDelta } from '@clowder-ai/plugin-memory-contract/index-writes';
-import type { MemoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
+import type { MemoryIndexThreadRecall, MemoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { writeThreadRecallSuppression } from '@clowder-ai/plugin-memory-contract/thread-recall-writes';
 import { commitStoreVectors } from './commit-store-vectors.js';
 import { mirrorDocAliases } from './doc-alias-mirror.js';
 import { embedCurrentDocuments } from './embed-current-documents.js';
@@ -115,6 +116,7 @@ export type MessageListFn = (
 ) => StoredMessageSnapshot[] | Promise<StoredMessageSnapshot[]>;
 
 export type ThreadIndexWriter = (input: MemoryThreadIndexWrite['input'], signal?: AbortSignal) => Promise<number>;
+export type ThreadRecallWriter = (input: MemoryIndexThreadRecall['input']) => Promise<boolean> | null;
 
 export class ThreadIndexSourceUnavailableError extends Error {
   constructor(cause: unknown) {
@@ -133,6 +135,7 @@ export class MemoryIndexMaintenance {
     private readonly threadListFn?: ThreadListFn,
     private readonly messageListFn?: MessageListFn,
     private readonly threadWriter?: ThreadIndexWriter,
+    private readonly recallWriter?: ThreadRecallWriter,
   ) {
     this.store.invalidateVectorProjection();
   }
@@ -510,234 +513,62 @@ export class MemoryIndexMaintenance {
     };
   }
 
-  /**
-   * F264 Gap F: persist a fail-closed suppression before the canonical recall
-   * CAS. The SQLite transaction removes both direct passage and stale summary;
-   * every rebuild path consults the same derived guard, so a concurrent flush
-   * cannot re-create the body between index cleanup and MessageStore commit.
-   */
+  /** The derived passage and summary are fenced before the caller attempts the Redis recall CAS. */
   async suppressMessagePassage(threadId: string, messageId: string): Promise<MessageRecallSuppressionLease> {
-    const docAnchor = `thread-${threadId}`;
-    const passageId = `msg-${messageId}`;
-    const lease: MessageRecallSuppressionLease = { threadId, messageId, leaseId: randomUUID() };
-    await this.store.runExclusive(() => {
-      const db = this.store.getDb();
-      const invalidatePassage = createVectorInvalidator(db, 'passage_vectors');
-      const invalidateDocument = createVectorInvalidator(db, 'evidence_vectors');
-      db.transaction(() => {
-        const passage = db
-          .prepare(
-            `SELECT content, speaker, position, created_at AS createdAt
-             FROM evidence_passages
-             WHERE doc_anchor = ? AND passage_id = ?`,
-          )
-          .get(docAnchor, passageId) as
-          | { content: string; speaker: string | null; position: number | null; createdAt: string }
-          | undefined;
-        const doc = db
-          .prepare(
-            `SELECT title, summary, source_hash AS sourceHash, updated_at AS updatedAt
-             FROM evidence_docs WHERE anchor = ?`,
-          )
-          .get(docAnchor) as
-          | { title: string; summary: string | null; sourceHash: string | null; updatedAt: string }
-          | undefined;
-        db.prepare(
-          `INSERT OR IGNORE INTO message_recall_index_snapshots
-             (doc_anchor, passage_id, passage_content, passage_speaker, passage_position,
-              passage_created_at, doc_title, doc_summary, doc_source_hash, doc_updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          docAnchor,
-          passageId,
-          passage?.content ?? null,
-          passage?.speaker ?? null,
-          passage?.position ?? null,
-          passage?.createdAt ?? null,
-          doc?.title ?? null,
-          doc?.summary ?? null,
-          doc?.sourceHash ?? null,
-          doc?.updatedAt ?? null,
-        );
-        db.prepare(
-          `INSERT INTO message_recall_index_suppressions
-             (doc_anchor, passage_id, lease_id, state, prepared_at, committed_at)
-           VALUES (?, ?, ?, 'prepared', ?, NULL)`,
-        ).run(docAnchor, passageId, lease.leaseId, new Date().toISOString());
-        db.prepare('DELETE FROM evidence_passages WHERE doc_anchor = ? AND passage_id = ?').run(docAnchor, passageId);
-        db.prepare(
-          `UPDATE evidence_docs
-           SET title = ?, summary = '', source_hash = COALESCE(source_hash, '') || ?
-           WHERE anchor = ?`,
-        ).run(
-          projectThreadIndexTitle({ id: threadId, title: null }, true),
-          `:recall-suppressed:${messageId}`,
-          docAnchor,
-        );
-        db.prepare("DELETE FROM doc_aliases WHERE doc_anchor = ? AND source = 'doc-title'").run(docAnchor);
-        invalidatePassage(passageVectorKey(docAnchor, passageId));
-        invalidateDocument(docAnchor);
-      })();
-    });
+    const lease = { threadId, messageId, leaseId: randomUUID() };
+    const { changed, local } = await this.writeRecall({ kind: 'prepare', ...lease });
     try {
-      await this.store.refreshEntityMentions([docAnchor]);
-      // The SQLite transaction above already deleted the passage, sanitized the
-      // document title/summary, and invalidated both passage and document vectors.
-      // Mark the thread dirty for the background flusher instead of blocking the
-      // recall HTTP request on full dirty-thread reindexing and embedding.
+      if (changed && local) await this.store.refreshEntityMentions([`thread-${threadId}`]);
       this.markThreadDirty(threadId);
       return lease;
     } catch (error) {
       try {
         await this.releaseMessagePassageSuppression(lease);
       } catch {
-        // The original preparation failure is authoritative; startup
-        // reconciliation still sees any lease that could not be released.
+        // Startup recovery will resolve a lease that could not be released.
       }
       throw error;
     }
   }
 
-  /** Release one prepared lease; restore the exact snapshot only after the last lease leaves. */
   async releaseMessagePassageSuppression(lease: MessageRecallSuppressionLease): Promise<boolean> {
-    const docAnchor = `thread-${lease.threadId}`;
-    const passageId = `msg-${lease.messageId}`;
-    const restored = await this.store.runExclusive(() => {
-      const db = this.store.getDb();
-      const invalidatePassage = createVectorInvalidator(db, 'passage_vectors');
-      const invalidateDocument = createVectorInvalidator(db, 'evidence_vectors');
-      return db.transaction(() => {
-        const row = db
-          .prepare(
-            `SELECT state FROM message_recall_index_suppressions
-             WHERE doc_anchor = ? AND passage_id = ? AND lease_id = ?`,
-          )
-          .get(docAnchor, passageId, lease.leaseId) as { state: 'prepared' | 'committed' } | undefined;
-        if (!row || row.state !== 'prepared') return false;
-        db.prepare(
-          `DELETE FROM message_recall_index_suppressions
-           WHERE doc_anchor = ? AND passage_id = ? AND lease_id = ? AND state = 'prepared'`,
-        ).run(docAnchor, passageId, lease.leaseId);
-        const remaining = db
-          .prepare(
-            `SELECT 1 AS present FROM message_recall_index_suppressions
-             WHERE doc_anchor = ? AND passage_id = ? LIMIT 1`,
-          )
-          .get(docAnchor, passageId);
-        if (remaining) return false;
-
-        const snapshot = db
-          .prepare(
-            `SELECT passage_content AS passageContent, passage_speaker AS passageSpeaker,
-                    passage_position AS passagePosition, passage_created_at AS passageCreatedAt,
-                    doc_title AS docTitle, doc_summary AS docSummary,
-                    doc_source_hash AS docSourceHash, doc_updated_at AS docUpdatedAt
-             FROM message_recall_index_snapshots
-             WHERE doc_anchor = ? AND passage_id = ?`,
-          )
-          .get(docAnchor, passageId) as
-          | {
-              passageContent: string | null;
-              passageSpeaker: string | null;
-              passagePosition: number | null;
-              passageCreatedAt: string | null;
-              docTitle: string | null;
-              docSummary: string | null;
-              docSourceHash: string | null;
-              docUpdatedAt: string | null;
-            }
-          | undefined;
-        if (snapshot?.passageContent !== null && snapshot?.passageContent !== undefined) {
-          db.prepare(
-            `INSERT INTO evidence_passages
-               (doc_anchor, passage_id, content, speaker, position, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT(doc_anchor, passage_id) DO UPDATE SET
-               content = excluded.content,
-               speaker = excluded.speaker,
-               position = excluded.position,
-               created_at = excluded.created_at`,
-          ).run(
-            docAnchor,
-            passageId,
-            snapshot.passageContent,
-            snapshot.passageSpeaker,
-            snapshot.passagePosition,
-            snapshot.passageCreatedAt,
-          );
-        }
-        if (snapshot?.docTitle !== null && snapshot?.docTitle !== undefined) {
-          db.prepare(
-            `UPDATE evidence_docs
-             SET title = ?, summary = ?, source_hash = ?, updated_at = ?
-             WHERE anchor = ?`,
-          ).run(snapshot.docTitle, snapshot.docSummary, snapshot.docSourceHash, snapshot.docUpdatedAt, docAnchor);
-        }
-        db.prepare('DELETE FROM message_recall_index_snapshots WHERE doc_anchor = ? AND passage_id = ?').run(
-          docAnchor,
-          passageId,
-        );
-        mirrorDocAliases(db);
-        invalidatePassage(passageVectorKey(docAnchor, passageId));
-        invalidateDocument(docAnchor);
-        return true;
-      })();
-    });
-    if (!restored) return false;
-    await this.store.refreshEntityMentions([docAnchor]);
-    await this.restoreSuppressionEmbeddings(docAnchor);
+    const { changed, local } = await this.writeRecall({ kind: 'release', ...lease });
+    if (!changed) return false;
+    this.markThreadDirty(lease.threadId);
+    const anchor = `thread-${lease.threadId}`;
+    if (local) await this.store.refreshEntityMentions([anchor]);
+    await this.restoreSuppressionEmbeddings(anchor);
     return true;
   }
 
-  /** Commit every concurrent lease so a losing request cannot release the winner's guard. */
   async finalizeMessagePassageSuppression(lease: MessageRecallSuppressionLease): Promise<void> {
-    const docAnchor = `thread-${lease.threadId}`;
-    const passageId = `msg-${lease.messageId}`;
-    await this.store.runExclusive(() => {
+    const { changed, local } = await this.writeRecall({ kind: 'finalize', ...lease });
+    if (changed && local) await this.store.refreshEntityMentions([`thread-${lease.threadId}`]);
+  }
+
+  private async writeRecall(input: MemoryIndexThreadRecall['input']) {
+    return this.store.runExclusive(async () => {
+      const delegated = this.recallWriter?.(input);
+      if (delegated) return { changed: await delegated, local: false };
+      // Keep recall available before a writer is admitted, including when Memory is stopped.
       const db = this.store.getDb();
-      const invalidatePassage = createVectorInvalidator(db, 'passage_vectors');
-      const invalidateDocument = createVectorInvalidator(db, 'evidence_vectors');
-      db.transaction(() => {
-        const exists = db
-          .prepare(
-            `SELECT 1 AS present FROM message_recall_index_suppressions
-             WHERE doc_anchor = ? AND passage_id = ? AND lease_id = ?`,
-          )
-          .get(docAnchor, passageId, lease.leaseId);
-        if (!exists) return;
-        const now = new Date().toISOString();
-        db.prepare(
-          `UPDATE message_recall_index_suppressions
-           SET state = 'committed', committed_at = COALESCE(committed_at, ?)
-           WHERE doc_anchor = ? AND passage_id = ?`,
-        ).run(now, docAnchor, passageId);
-        db.prepare('DELETE FROM message_recall_index_snapshots WHERE doc_anchor = ? AND passage_id = ?').run(
-          docAnchor,
-          passageId,
-        );
-        db.prepare('DELETE FROM summary_segments WHERE thread_id = ?').run(lease.threadId);
-        db.prepare(
-          `UPDATE evidence_docs
-           SET summary = '', source_hash = COALESCE(source_hash, '') || ?
-           WHERE anchor = ?`,
-        ).run(`:recall-committed:${lease.messageId}`, docAnchor);
-        db.prepare(
-          `UPDATE summary_state SET
-             last_summarized_message_id = NULL,
-             pending_message_count = 0,
-             pending_token_count = 0,
-             pending_signal_flags = 0,
-             carry_over = 1,
-             summary_type = 'concat',
-             last_abstractive_at = NULL,
-             abstractive_token_count = NULL
-           WHERE thread_id = ?`,
-        ).run(lease.threadId);
-        invalidatePassage(passageVectorKey(docAnchor, passageId));
-        invalidateDocument(docAnchor);
-      })();
+      const retirePassage = createVectorInvalidator(db, 'passage_vectors');
+      const retireDocument = createVectorInvalidator(db, 'evidence_vectors');
+      const changed = db
+        .transaction(() =>
+          writeThreadRecallSuppression(
+            db,
+            input,
+            (anchor, passageId) => {
+              retirePassage(passageVectorKey(anchor, passageId));
+              retireDocument(anchor);
+            },
+            () => mirrorDocAliases(db),
+          ),
+        )
+        .immediate();
+      return { changed, local: true };
     });
-    await this.store.refreshEntityMentions([docAnchor]);
   }
 
   private async restoreSuppressionEmbeddings(docAnchor: string): Promise<void> {

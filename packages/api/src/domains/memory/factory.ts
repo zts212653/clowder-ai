@@ -26,7 +26,7 @@ import { LibraryCatalog } from './LibraryCatalog.js';
 import { MarkerQueue } from './MarkerQueue.js';
 import { MaterializationService } from './MaterializationService.js';
 import { MemoryEmbeddingLifecycle } from './MemoryEmbeddingLifecycle.js';
-import type { MessageListFn, ThreadIndexWriter, ThreadListFn } from './MemoryIndexMaintenance.js';
+import type { MessageListFn, ThreadIndexWriter, ThreadListFn, ThreadRecallWriter } from './MemoryIndexMaintenance.js';
 import type { PassageVectorStore } from './PassageVectorStore.js';
 import { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
 import { PublishedDocumentSource } from './PublishedDocumentSource.js';
@@ -105,6 +105,7 @@ export interface MemoryConfig {
   privateUserId?: string;
   projectIndex?: ProjectIndexPort;
   threadWriter?: ThreadIndexWriter;
+  recallWriter?: ThreadRecallWriter;
   vectorWriter?: VectorIndexWriter;
 }
 
@@ -189,6 +190,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
   const indexBuilder = new HostedProjectIndex(store, {
     project: config.projectIndex,
     threadWriter: config.threadWriter,
+    recallWriter: config.recallWriter,
     documents: publishedDocuments,
     sourceRoot: docsRoot,
     transcriptDataDir: config.transcriptDataDir,

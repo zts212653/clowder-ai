@@ -13,6 +13,7 @@ import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_SUMMARY_COMMIT,
   INDEX_SUMMARY_MAINTAIN,
+  INDEX_THREADS_RECALL,
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
   INDEX_VECTORS_FINISH,
@@ -21,6 +22,7 @@ import {
   type MemoryIndexStatusRequest,
   type MemoryIndexSummaryCommit,
   type MemoryIndexSummaryMaintain,
+  type MemoryIndexThreadRecall,
   type MemoryIndexVectorsCommit,
   type MemoryIndexVectorsFinish,
   type MemoryIndexVectorsMaintain,
@@ -119,6 +121,7 @@ type MemoryDispatch =
   | MemoryIndexStatusRequest
   | MemoryIndexSummaryCommit
   | MemoryIndexSummaryMaintain
+  | MemoryIndexThreadRecall
   | MemoryProjectIndexRequest
   | MemoryProjectDocuments
   | MemoryThreadIndexWrite
@@ -200,6 +203,7 @@ export class MemoryPluginHost {
     tasteWrite: boolean;
     projectIndex: boolean;
     threadIndex: boolean;
+    threadRecall: boolean;
     summaryCommit: boolean;
     vectorIndex: boolean;
     vectorMaintenance: boolean;
@@ -246,6 +250,7 @@ export class MemoryPluginHost {
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
+      threadRecall: offered.operations.includes(INDEX_THREADS_RECALL),
       summaryCommit: [INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN].every((op) => offered.operations.includes(op)),
       vectorMaintenance: offered.operations.includes(INDEX_VECTORS_MAINTAIN),
       vectorIndex: [INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH].every((op) =>
@@ -283,6 +288,10 @@ export class MemoryPluginHost {
 
   canCommitSummary() {
     return this.#binding?.ready === true && this.#binding.summaryCommit && !this.#rollbackDraining;
+  }
+
+  usesLegacyRecallProtection() {
+    return !this.#rollbackDraining && (!this.#binding || (this.#binding.ready && !this.#binding.threadRecall));
   }
 
   searchDocuments(input: SearchInput, userId: string, signal?: AbortSignal) {
@@ -422,6 +431,7 @@ export class MemoryPluginHost {
       (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
       (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
+      (request.operation === INDEX_THREADS_RECALL && !binding.threadRecall) ||
       ((request.operation === INDEX_SUMMARY_COMMIT || request.operation === INDEX_SUMMARY_MAINTAIN) &&
         !binding.summaryCommit) ||
       (request.operation === INDEX_VECTORS_MAINTAIN && !binding.vectorMaintenance) ||
