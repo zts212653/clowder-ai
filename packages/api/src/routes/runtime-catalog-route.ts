@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveMemberEnvironment } from '../config/member-environment.js';
+import { dshDesktopAdapterRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { dshLauncherProfileState, dshProfileState } from './native-dsh-profile.js';
@@ -99,6 +100,39 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
     if (!parsed.success) return reply.code(400).send({ error: '模型查询参数无效' });
     const data = parsed.data,
       root = resolveActiveProjectRoot();
+    const { runtimeId } = data;
+    const acpMemberId = runtimeId.startsWith('acp:') ? runtimeId.slice(4) : undefined;
+    if (acpMemberId || runtimeId === 'dsh' || /^dsh:[a-f0-9]{16}$/.test(runtimeId)) {
+      const memberId = acpMemberId ?? data.catId;
+      const member = memberId ? catRegistry.tryGet(memberId)?.config : undefined;
+      if (member?.carrier === 'acp') {
+        const ref =
+          member.agentProvider === undefined
+            ? getRegisteredAcpConfig(member.id, root, { persistMigrations: false })?.agentProvider
+            : member.agentProvider;
+        if (ref === dshDesktopAdapterRef) {
+          // The privileged plugin inspector owns live routes. An older client can only read its saved choice here.
+          const saved = member.defaultModel;
+          const display = saved?.trim();
+          let label: string | undefined = display;
+          if (display?.startsWith('[')) {
+            label = undefined;
+            try {
+              const route = z.tuple([z.string().min(1), z.string().min(1)]).safeParse(JSON.parse(display));
+              if (route.success) label = route.data.join(' / ');
+            } catch {
+              // Malformed serialized model values remain hidden from display.
+            }
+          }
+          return {
+            status: 'configured',
+            models: saved && label ? [{ value: saved, label }] : [],
+            ...(saved && label ? { selectedModel: saved, selectedModelLabel: label } : {}),
+            message: 'plugin_catalog_required',
+          };
+        }
+      }
+    }
     const runtime = (await (options.discoverRuntimes ?? discoverNativeRuntimes)(root)).runtimes.find(
       (item) => item.id === data.runtimeId,
     );
