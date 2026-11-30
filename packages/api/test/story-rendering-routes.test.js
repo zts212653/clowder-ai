@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { storyRenderingRoutes } from '../dist/routes/story-rendering.js';
+import './helpers/setup-cat-registry.js';
 
 const STORY = '/api/story/feat:f252/rendering';
 const baseEntry = { featId: 'F252', subjectKey: 'feat:F252', source: 'event-stream' };
@@ -41,7 +43,7 @@ const projection = {
   updatedAt: 3000,
 };
 
-async function buildApp(t, { includeThreadReader = true } = {}) {
+async function buildApp(t, { includeThreadReader = true, callbackRegistry } = {}) {
   const app = Fastify();
   t.after(() => app.close());
   const trajectoryReads = [];
@@ -60,6 +62,7 @@ async function buildApp(t, { includeThreadReader = true } = {}) {
   await app.register(sessionRoute);
   await app.register(storyRenderingRoutes, {
     sources: { loadTrajectory, ...(includeThreadReader ? { loadThreadTitle } : {}) },
+    callbackRegistry,
   });
   const session = await app.inject({ url: '/api/session' });
   assert.equal(session.statusCode, 200);
@@ -119,4 +122,21 @@ test('Story rendering returns 404 for a missing trajectory before looking up tit
   assert.equal(response.json().error, 'not_found');
   assert.deepEqual(trajectoryReads, ['F999']);
   assert.deepEqual(threadReads, []);
+});
+
+test('Story rendering accepts a registered callback invocation without a browser session', async (t) => {
+  const callbackRegistry = new InvocationRegistry();
+  const { app, trajectoryReads } = await buildApp(t, { callbackRegistry });
+  const { invocationId, callbackToken } = await callbackRegistry.create('story-owner', 'codex', 'story-thread');
+  const headers = { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken };
+
+  const invalidStory = await app.inject({ url: '/api/story/session:one/rendering', headers });
+  assert.equal(invalidStory.statusCode, 400);
+  assert.equal(invalidStory.json().error, 'invalid_story_id');
+  assert.deepEqual(trajectoryReads, []);
+
+  const response = await app.inject({ url: STORY, headers });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().storyId, 'feat:F252');
+  assert.deepEqual(trajectoryReads, ['F252']);
 });

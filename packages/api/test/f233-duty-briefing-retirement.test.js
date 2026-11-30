@@ -23,6 +23,10 @@ test('F233 retirement: bootstrap cannot register or expose a briefing producer',
 
 test('F233 retirement: task audit and Story historical readers stay wired', () => {
   assert.match(source('index.ts'), /withBallCustodyTaskEvents\(/);
-  assert.match(source('index.ts'), /app\.register\(storyRenderingRoutes/);
-  assert.match(source('routes/story-rendering.ts'), /opts\.featTrajectoryStore\.get\(featId\)/);
+  assert.match(
+    source('index.ts'),
+    /app\.register\(storyRenderingRoutes,\s*\{\s*sources:\s*\{\s*loadTrajectory:\s*\(featId\) => featTrajectoryStore\.get\(featId\)/,
+  );
+  assert.match(source('routes/story-rendering.ts'), /readFeatureStoryRendering\(featId,\s*opts\.sources\)/);
+  assert.match(source('domains/story/feature-story-reader.ts'), /sources\.loadTrajectory\(featId\)/);
 });
