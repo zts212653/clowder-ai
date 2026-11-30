@@ -77,7 +77,22 @@ function classifyMerged(e, policy) {
   if (!known(e.inMain)) return review('ancestry-unknown');
   if (!e.inMain) return keep('not-merged-yet');
   if (!known(e.idleDays)) return review('idle-unknown');
-  if (e.idleDays < policy.mergedIdleDays) return keep('recently-active');
+  if (e.idleDays < policy.mergedIdleDays || (e.automatic && e.idleDays === policy.mergedIdleDays))
+    return keep('recently-active');
+  if (e.automatic) {
+    const state = e.ownerState;
+    if (
+      !state ||
+      typeof state.owned !== 'boolean' ||
+      typeof state.pinned !== 'boolean' ||
+      typeof state.working !== 'boolean'
+    )
+      return review('owner-state-unknown');
+    if (!state.owned) return keep('different-owner');
+    if (state.pinned) return keep('owner-pinned');
+    if (state.working) return keep('active-task');
+    if (e.risk !== '') return review('preserved-git-state');
+  }
   return quarantine('merged-idle');
 }
 
@@ -111,6 +126,7 @@ export function classifyEntry(e, policy = DEFAULT_POLICY, now = Date.now()) {
     if (!known(e.empty)) return review('orphan-unknown');
     return review(e.empty ? 'orphan-hollow' : 'orphan-nonempty');
   }
+  if (e.automatic && (!e.registered || e.lifecycle?.policy !== 'merged')) return keep('outside-automatic-policy');
   if (e.lifecycle === null) return review('lifecycle-unknown');
   if (!e.lifecycle?.policy) return review('undeclared');
   return classifyDeclared(e, policy, now);
@@ -157,8 +173,16 @@ export function classifyQuarantined(q, policy = DEFAULT_POLICY, now = Date.now()
   if (intent) return intent;
   const changed = changedSinceQuarantine(q);
   if (changed) return changed;
+  if (q.risk !== '') return review('preserved-git-state');
   const ageDays = (now - q.quarantinedAt) / 86_400_000;
-  return ageDays >= policy.quarantineDays ? { verdict: 'purge', reason: 'quarantine-expired' } : keep('in-quarantine');
+  if (ageDays < policy.quarantineDays) return keep('in-quarantine');
+  if (q.automatic) return keep('awaiting-item-confirmation');
+  if (q.ownerUserId) {
+    if (!q.ownerState || q.ownerState.userId !== q.ownerUserId) return review('owner-state-unknown');
+    if (q.ownerState.owned !== true || q.ownerState.pinned !== false || q.ownerState.working !== false)
+      return keep('owner-protected');
+  }
+  return { verdict: 'purge', reason: 'quarantine-expired' };
 }
 
 /** Parse `git worktree list --porcelain`. */

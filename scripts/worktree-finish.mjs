@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Explicitly finish one owned checkout: reversible release or bounded named retention. */
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireNoDurableConsumers } from './lib/worktree-consumers.mjs';
 import { directReleaseReceipt, removeFinishedWorktree } from './lib/worktree-direct-release.mjs';
@@ -17,6 +17,7 @@ import {
   isAncestor,
   isContainedIn,
   lifecycleConfig,
+  officialMergeRef,
   processRefs,
   safeRealpath,
   statusFacts,
@@ -43,7 +44,7 @@ export function ownedWorktreeFacts(opts) {
   )
     fail('protected/main worktree');
   const root = quarantineRoot(dirname(safeRealpath(records[0].path)));
-  if (opts.path.startsWith(`${root}/`)) fail('target is already in quarantine');
+  if (opts.path.startsWith(`${root}${sep}`)) fail('target is already in quarantine');
   const lifecycle = lifecycleConfig(opts.path, '--worktree');
   const validDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s));
   if (
@@ -137,10 +138,12 @@ function requireMergedContent(entry, opts) {
     if (opts.mergedAt) fail('merged-at requires a merged-policy worktree');
     return;
   }
-  if (opts.mergedAt && isAncestor(opts.repo, opts.mergedAt, 'origin/main') !== true)
-    fail('merged-at must be a commit in origin/main history');
-  if (isContainedIn(opts.repo, entry.head, opts.mergedAt ?? 'origin/main') !== true)
-    fail('not-merged or ancestry unknown; fetch origin/main or retain');
+  const target = officialMergeRef(opts.repo, 'origin/main');
+  if (!target) fail('official Clowder merge target unknown; configure the official remote or retain');
+  if (opts.mergedAt && isAncestor(opts.repo, opts.mergedAt, target) !== true)
+    fail(`merged-at must be a commit in ${target} history`);
+  if (isContainedIn(opts.repo, entry.head, opts.mergedAt ?? target) !== true)
+    fail(`not-merged or ancestry unknown; fetch ${target} or retain`);
 }
 
 function releaseProbe(entry, opts) {
@@ -152,7 +155,8 @@ function releaseProbe(entry, opts) {
   if (entry.lifecycle.retention && entry.lifecycle.retention.sourceRef !== opts.sourceRef)
     fail('retention source mismatch');
   const cwd = safeRealpath(process.cwd());
-  if (cwd === entry.path || cwd.startsWith(`${entry.path}/`)) fail('busy: run finish from outside the target worktree');
+  if (cwd === entry.path || cwd.startsWith(`${entry.path}${sep}`))
+    fail('busy: run finish from outside the target worktree');
   requireNoDurableConsumers(opts);
   requireVisibleWorktreeIndex(entry.path);
   requireCleanTarget(entry.path);
@@ -213,7 +217,7 @@ function checkedPath(input) {
   const missing = [];
   for (;;) {
     try {
-      return join(realpathSync(current), ...missing);
+      return join(realpathSync.native(current), ...missing);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
       // A dangling link is an existing filesystem object, not a removed checkout.
