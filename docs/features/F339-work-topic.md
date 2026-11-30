@@ -1,0 +1,98 @@
+---
+feature_ids: [F339]
+related_features: []
+topics: [工作主题, WorkTopic, 跨项目目录, 会话归属, 作品归集, Prompt Hook]
+doc_kind: spec
+created: 2026-12-01
+# Slice 1 只交付 Host 后端契约与路由：尚无用户可见入口。
+# Slice 2（默认界面 + PDL）落地时必须改为真实 tip 或显式续租本豁免。
+tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user-visible entry lands with Slice 2 (default UI + PDL), which must add the real capability tip.
+---
+
+# F339: 工作主题（WorkTopic）— 先立题、后绑目录、一题多会话
+
+> **Status**: in-progress | **Owner**: 鲸鲸 (@cat-4nrchd4b) | **Priority**: P1
+>
+> 定稿规格：`G:/AIwork/clowder-ai/artifacts/feature-discussions/2026-11-30-hostlet-deep-dive/work-topic-design-final.md`（final-v1）。
+> 本文只记录落地口径与本仓实现边界，规格本身以该文档为准。
+
+## Why
+
+一条会话今天只有一个 `Thread.projectPath`，而真实的一件事常常横跨 Host 仓、插件仓和一个临时验证目录；项目视图按路径分组，手动分组又只是每条会话上的一个元数据、没有独立生命周期（剩 1 条自动解散、不能保留空组、不能挂目录、不能沉淀交付）。结果是「同一件事」在侧栏和作品面板里被拆成几段。
+
+工作主题在 `Thread.projectPath` 之上加一层业务对象：先立题、再绑 0..N 个目录、把既有会话按题归拢、按题收口作品。它不改变「一条会话一个明确绝对工作目录」的执行模型，也不迁移任何存量会话/Redis/项目视图。
+
+## What
+
+### Phase 1（Slice 1 · Host 内核与核心闭环）— 本仓已完成
+
+- **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。
+- **持久化**：`IWorkTopicStore`，`RedisWorkTopicStore`（成员变更用 Lua 原子完成 ZSet + `membershipVersion` + 索引分数）与 `MemoryWorkTopicStore`（单测）。
+- **服务**：`WorkTopicService`（鉴权、目录绑定/重连/解绑、成员归属与转移、专属目录懒创建、只读快照）、`TopicFileService`（私有路径校验、串行写盘、两阶段交付台账）。
+- **建会话**：`POST /api/threads` 新增 `workTopicId`/`directoryBindingId`；三级路径解析（显式绑定 → 主题默认 → 懒建专属目录），幂等票据重放，写入真实绝对路径，禁止 `'default'` 哨兵。
+- **作品双轨**：`GET /api/artifacts?workTopicId=` 轨道 A（成员会话自动归集，同目录非成员不混入）+ 轨道 B（显式 `WorkTopicDelivery`，不受 `isRecentWork()` 的 `catId !== null` 限制）；按 `contentRef` 合并为单卡，成员变化使旧游标 scope 失效。
+- **Agent 感知**：D22 prompt hook 注入只读主题上下文（主题名、目标、当前 cwd、最多 12 条绑定目录 + 固定单 cwd 边界声明）。
+
+三项锁定红线的实现位置：
+
+1. 主题专属目录只经 `TopicFileService`（owner + `resolveWorkspaceFilesystemPath`）读写，永不注册 linked root，目录绑定/解绑不触碰 `linked-roots.json`。
+2. v1 只注入只读上下文，单会话仍严格保持单一明确绝对 `workingDirectory`；注入失败 fail-open，不阻断本轮回合。
+3. 零破坏：非主题建会话走原代码路径；`Thread.workTopicId` 为可选投影，存量会话无该字段仍照常工作。
+
+### Phase 2（Slice 2 · 默认界面与 PDL 公共绑定）— 待做
+
+`useWorkTopicBindings.ts`、默认侧栏入口、主题详情（会话/目录/作品三栏）、稳定深链、旧手动组「用此组创建工作主题」入口。验收：卸载 DSH 后全流程仍可独立完成。
+
+### Phase 3（Slice 3 · DSH 外观主题）— 待做
+
+`clowder-ai-plugins-runtime/themes/dsh-system` 侧栏「按工作主题」分组、主题概览工作台、目录快捷开会话。只消费 Host/PDL 契约，纯视图偏好留浏览器本地。
+
+## Acceptance Criteria
+
+### Phase 1（Host 内核）
+- [x] AC-1-1: 空主题可在 0 目录 0 会话下创建并持久化；从主题建会话时 `Thread.projectPath` 为 `<CAT_CAFE_WORKSPACE_ROOT>/topics/<topicId>` 的真实绝对路径
+- [x] AC-1-2: 同一幂等键重放返回原会话与原目录；指向另一主题或显式不同目录返回 `409 IDEMPOTENCY_CONFLICT`
+- [x] AC-1-3: 主题默认目录失效时返回 `409 DEFAULT_DIRECTORY_UNAVAILABLE` 且不静默降级；改默认目录不影响已冻结的会话路径
+- [x] AC-1-4: 解绑目录只删本题绑定（默认目录置空），不删文件、不调 `removeLinkedRoot()`、不影响其他主题与会话
+- [x] AC-1-5: 非 owner 读/写主题、目录、作品一律 `404`；归档主题禁止新建会话
+- [x] AC-1-6: 作品双轨合并按 `contentRef` 去重；同名文件跨仓/跨会话不吞并；重名保存返回 `409 FILE_EXISTS` + 建议名，原件不被覆盖
+- [x] AC-1-7: 写盘成功、台账失败返回 `503 DELIVERY_REGISTRATION_PENDING` + `writtenTarget`；同键重试只补登记，磁盘与卡片各 1 份
+- [x] AC-1-8: 主题成员增删后旧作品游标 scope 变化，分页返回 `409 CURSOR_SCOPE_CHANGED` 而不是静默跳项
+- [ ] AC-1-9: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
+
+### Phase 2（默认界面与 PDL）
+- [ ] AC-2-1: 无 DSH 时建题、绑目录、开会话、存作品、续接历史全流程可用
+- [ ] AC-2-2: 稳定深链可打开，改名/归档后旧链接仍可只读查阅
+
+### Phase 3（DSH 外观主题）
+- [ ] AC-3-1: DSH 侧栏「按工作主题」与默认界面数据一致，切换/重启后主题、目录、会话、作品来源不变
+
+## User Journey
+
+1. 用户在侧栏点「工作主题」→ 新建，填标题与目标（0 目录也允许）。
+2. 打开主题详情 → 「绑定目录」依次绑定 Host 工位与插件工位；每行显示双态：能否在此开会话 / 能否浏览文件（不可浏览时给「连接以浏览文件」显式按钮，并说明会注册为实例共享根）。
+3. 在某一行点「在此开会话」→ Host 用该绑定路径创建会话（界面显示路径 = Redis `projectPath` = 子进程 cwd）。
+4. 猫猫在会话里能看到主题目标与另一绑定目录（只读背景），写入仍严格留在当前 cwd。
+5. 产物「保存到主题」→ 落 `topics/<topicId>/files/`，作品面板把会话自动归集与显式交付合并展示，可跳回来源消息。
+6. 默认目录改到另一仓 → 旧会话续接仍用各自原目录，新会话用新默认；目录被移走 → 该行标失效、阻止盲目写入、支持重连（保留 `bindingId`）。
+
+## Tips Contribution（F244）
+
+- [ ] Added/updated 1-2 tips in `packages/web/src/lib/capability-tips.seed.json`
+- [ ] Existing tip sourceRef still covers this user-visible change
+- [x] Slice 1 无用户可见入口，`tips_exempt` 已声明；Slice 2 落地 UI 时必须改为真实 tip
+
+Reviewer usefulness check: Slice 1 没有可教的操作入口，提交 tip 只会变成「标题党」；等 PDL 入口就绪再写「一题多仓怎么开会话」的具体动作。
+
+## Dependencies
+
+- F063 Workspace（`resolveWorkspaceFilesystemPath`、`serializeWorkspaceMutation`、worktree/linked-root 反向查找）— 复用，不新增共享根。
+- F237 Prompt Hook 管线（`HookRegistry` + `AssemblerInput` + per-turn 阶段）— 新增 D22。
+- F309 LivingWork `contentRef` — 显式交付与会话作品合并的唯一身份。
+- F232 Recent Works 读取链（`readRecentWorksView`）— 扩 `memberThreadIds` 作用域。
+
+## Risk
+
+- **R1**：`collectRecentProjectWorkCandidates` 有 `PROJECT_THREAD_LIMIT` 截断；成员超过上限时 `complete:false`，分页范围有限（如实返回，不假装完整）。
+- **R2**：会话被删除时成员索引不会自动清理（v1 未接删除级联）；读取侧以「会员 ∩ 可见会话」求交，副作用是主题详情 `threadIds` 可能含已删会话 id。
+- **R3**：`Thread.workTopicId` 与 `wt:members` 是两份投影；成员变更在 store 内原子，但跨 store 的`Thread` 写入失败时需要重试修复（当前以「先存储成员再写会话投影」顺序 + 幂等票据兜底）。
