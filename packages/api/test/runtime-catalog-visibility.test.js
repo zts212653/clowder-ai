@@ -95,8 +95,12 @@ test('a saved official DSH member never re-enters the legacy catalog or adopts i
   };
   const registeredBefore = catRegistry.getAllConfigs();
   catRegistry.register(catId, config);
-  const malformedId = 'catalog-fixture-malformed-dsh';
-  catRegistry.register(malformedId, { ...config, id: malformedId, defaultModel: '["broken",42]' });
+  const malformed = [
+    ['catalog-fixture-malformed-tuple', '["broken",42]'],
+    ['catalog-fixture-opaque-object', '{"model":"opaque"}'],
+    ['catalog-fixture-nested-route', '["provider","{}"]'],
+  ];
+  for (const [id, defaultModel] of malformed) catRegistry.register(id, { ...config, id, defaultModel });
   t.after(() => {
     catRegistry.reset();
     for (const [id, saved] of Object.entries(registeredBefore)) catRegistry.register(id, saved);
@@ -130,11 +134,12 @@ test('a saved official DSH member never re-enters the legacy catalog or adopts i
       message: 'plugin_catalog_required',
     });
   }
-  assert.deepEqual((await request({ runtimeId: 'acp:' + malformedId })).json(), {
-    status: 'configured',
-    models: [],
-    message: 'plugin_catalog_required',
-  });
+  for (const [id] of malformed)
+    assert.deepEqual((await request({ runtimeId: 'acp:' + id })).json(), {
+      status: 'configured',
+      models: [],
+      message: 'plugin_catalog_required',
+    });
   assert.equal(discoveries, 0);
   assert.equal(probes, 0);
   const legacy = await request({ runtimeId: 'dsh' });

@@ -114,11 +114,16 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
           // The privileged plugin inspector owns live routes. An older client can only read its saved choice here.
           const saved = member.defaultModel;
           const display = saved?.trim();
-          let label: string | undefined = display;
+          let label = display?.startsWith('{') ? undefined : display;
           if (display?.startsWith('[')) {
             label = undefined;
             try {
-              const route = z.tuple([z.string().min(1), z.string().min(1)]).safeParse(JSON.parse(display));
+              const part = z
+                .string()
+                .trim()
+                .min(1)
+                .refine((value) => !value.startsWith('{') && !value.startsWith('['));
+              const route = z.tuple([part, part]).safeParse(JSON.parse(display));
               if (route.success) label = route.data.join(' / ');
             } catch {
               // Malformed serialized model values remain hidden from display.
