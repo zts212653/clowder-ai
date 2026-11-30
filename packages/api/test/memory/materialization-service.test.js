@@ -470,6 +470,7 @@ describe('MaterializationService', () => {
     // Collection store has the evidence row
     const collAnchor = `domain:finance:doc/${join('lessons', `lesson-${marker.id}`)}`;
     const collItem = await collStore.getByAnchor(collAnchor);
+    await collStore.close();
     assert.ok(collItem, 'evidence row should be in collection store');
 
     // Project builder was NOT called
