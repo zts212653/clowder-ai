@@ -94,7 +94,12 @@ if ([IO.File]::Exists($sparse)) {
 git -C $root read-tree -mu HEAD
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & ([IO.Path]::Combine($env:SystemRoot,'System32','robocopy.exe')) ([IO.Path]::Combine($archive,'files')) $root /E /SL /SJ /COPY:DAT /DCOPY:DAT /R:0 /W:0 /NFL /NDL /NJH /NJS
-if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }
+$copyExit = $LASTEXITCODE
+if ($copyExit -ge 8) {
+  [Console]::Error.WriteLine("Restore file copy did not finish (robocopy exit $copyExit). The linked checkout and any new files remain at: $root")
+  [Console]::Error.WriteLine("After releasing the file lock, verify this path and HEAD $($subject.head) in the worktree list for $($subject.repo). Use git worktree move to keep it at a new path on the same volume, then run this receipt again. Keep the moved checkout and the archive: $archive")
+  exit $copyExit
+}
 exit 0`;
   return `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;
 }

@@ -278,6 +278,7 @@ pnpm worktree:finish ../cat-cafe-{feature-name} --source-ref {同一ref} --check
 这是 owner 显式收尾，不再等 7 天闲置或 14 天隔离窗：工具先验证归档独有 ignored 原件、工位私有 Git metadata，并保住 HEAD reflog 对象，然后用无 force 的 Git 命令移除工位。分支与源码留在共享 Git；依赖、构建与浏览器测试缓存直接回收，不复制进归档。未知 ignored 内容默认保留，真实 tracked/untracked 源文件仍阻塞释放。
 新回执为 `storageDisposition: removed`，包含归档位置、恢复命令和删除前后可用空间读数。归档里的用户原件持久保留，不自动过期。恢复时重建依赖和构建缓存；不要把全部目录移动到隔离区当作磁盘清理。
 Windows 在 PowerShell 中执行回执的恢复命令。命令先核对归档根的所有者和访问权限，再创建私有的原路径并恢复文件。
+若报出 `Restore file copy did not finish`，部分恢复的链接工位及随后写入的内容仍在原路径。解除占用后，用 `git -C $repo worktree list --porcelain` 核对回执打印的路径和 HEAD。核对一致后，用 `git -C $repo worktree move -- $root $backup` 将该工位保留到同盘、尚不存在的私有路径，再重跑原回执。在两个路径下核对恢复的原件和后来写入的内容，保留工位副本与归档。身份无法核对或 Git 拒绝移动时，保留现场并从归档核对所需文件。
 旧隔离回执的 `storageDisposition: quarantined` 只证明离开活跃库存，目录仍占磁盘；不用于声明空间已回收。
 
 仍需预览、验收或接续时，写一条 worktree-local 的 owner/source/原因/截止事实，再核验：

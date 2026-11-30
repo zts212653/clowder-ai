@@ -77,3 +77,58 @@ test('Windows finish retains a checkout when the existing archive root grants Ev
   assert.equal(readFileSync(join(path, 'README.md'), 'utf8').trim(), 'original');
   assert.match(git(fx.repo, 'worktree', 'list', '--porcelain'), /cat-cafe-finish/);
 });
+
+test('Windows restore reports how to preserve a partially restored checkout before retrying', windows, (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  const path = fx.make('cat-cafe-partial-restore');
+  const relative = join('.cat-cafe', 'original.bin');
+  mkdirSync(dirname(join(path, relative)), { recursive: true });
+  const bytes = Buffer.from([0, 5, 13, 10, 255]);
+  writeFileSync(join(path, relative), bytes);
+  const head = git(path, 'rev-parse', 'HEAD').trim();
+  const receipt = fx.finish(path);
+  const archived = join(receipt.archivePath, 'files', relative);
+  const attempted = spawnSync(
+    shell,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `
+        $file = [IO.File]::Open($env:CLOWDER_TEST_LOCKED_FILE, 'Open', 'Read', 'None')
+        try {
+          & ([IO.Path]::Combine($PSHOME,'powershell.exe')) -NoProfile -NonInteractive -EncodedCommand $env:CLOWDER_TEST_RESTORE
+          exit $LASTEXITCODE
+        } finally {
+          $file.Dispose()
+        }
+      `,
+    ],
+    {
+      env: {
+        ...process.env,
+        CLOWDER_TEST_LOCKED_FILE: archived,
+        CLOWDER_TEST_RESTORE: receipt.restore.split(' ').at(-1),
+      },
+      windowsHide: true,
+      encoding: 'utf8',
+    },
+  );
+  assert.ok(attempted.status >= 8, attempted.stderr);
+  assert.equal(git(path, 'rev-parse', 'HEAD').trim(), head);
+  assert.match(attempted.stderr, /git worktree move/);
+  assert.ok(attempted.stderr.includes(path));
+
+  const updated = Buffer.from('new local edits');
+  writeFileSync(join(path, relative), updated);
+  const backup = join(fx.root, 'cat-cafe-preserved-partial');
+  assert.equal(existsSync(backup), false);
+  git(fx.repo, 'worktree', 'move', '--', path, backup);
+  execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', receipt.restore], { windowsHide: true });
+  assert.deepEqual(readFileSync(join(path, relative)), bytes);
+  assert.deepEqual(readFileSync(join(backup, relative)), updated);
+  assert.deepEqual(readFileSync(archived), bytes);
+  assert.equal(git(path, 'rev-parse', 'HEAD').trim(), head);
+  assert.equal(git(backup, 'rev-parse', 'HEAD').trim(), head);
+});
