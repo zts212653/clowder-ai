@@ -92,7 +92,12 @@ test('remember uses all eight original submit routes, original publication and n
   });
   registerCallbackAuthHook(app, registry);
   registerCallbackRememberRoutes(app, common);
-  registerCallbackProposeProfileUpdateRoutes(app, { ...common, proposalStore: profile, repository });
+  registerCallbackProposeProfileUpdateRoutes(app, {
+    ...common,
+    proposalStore: profile,
+    repository,
+    profileMemory: { get: async () => null },
+  });
   registerCallbackProposePersonMemoryRoutes(app, {
     ...common,
     store: person,

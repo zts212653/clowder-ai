@@ -202,6 +202,7 @@ describe('F167 scheduler-origin exemption over real callback routes', () => {
       proposalStore: store,
       messageStore,
       socketManager: socket(),
+      profileMemory: { get: async () => null },
       repository: new FileProfileRepository({ dataDir, relationshipKeyForCat: () => 'ragdoll' }),
     });
     await app.ready();

@@ -3,6 +3,20 @@ import { join } from 'node:path';
 import { LEGACY_PROFILE_CAPSULE_RELATIVE_PATH, renderUserCapsuleSection } from '@cat-cafe/shared/profile-contract';
 import { readProfileOpeningReference } from '@cat-cafe/shared/profile-opening-reference';
 
+export function profileReadFixture(repository) {
+  return {
+    async get(userId, id) {
+      const snapshot =
+        id === 'capsule'
+          ? repository.readCapsule(userId)
+          : id === 'corpus'
+            ? repository.readCorpus(userId)
+            : repository.readPrimer({ userId, catId: 'fixture', relationshipKey: id.slice('primer:'.length) });
+      return snapshot && { ...snapshot, id };
+    },
+  };
+}
+
 export function profileOwnerFixture(db, store) {
   return {
     list: async (owner) => store.list(owner),

@@ -56,6 +56,7 @@ test(
             proposalStore: profile,
             messageStore: w.messages,
             socketManager: sockets,
+            profileMemory: { get: async () => null },
             repository,
           });
         });

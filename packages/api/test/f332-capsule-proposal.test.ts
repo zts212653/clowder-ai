@@ -13,6 +13,7 @@ import { InMemoryProfileUpdateProposalStore } from '../src/domains/cats/services
 import { registerCallbackAuthHook } from '../src/routes/callback-auth-prehandler.js';
 import { registerCallbackProposeProfileUpdateRoutes } from '../src/routes/callback-propose-profile-update-routes.js';
 import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
+import { profileReadFixture } from './helpers/profile-owner-fixture.js';
 
 let app: FastifyInstance;
 let repository: FileProfileRepository;
@@ -35,6 +36,7 @@ beforeEach(async () => {
     proposalStore: store,
     messageStore: messages,
     repository,
+    profileMemory: profileReadFixture(repository),
     socketManager: { emitToUser() {}, broadcastToRoom() {} },
   });
   await app.ready();

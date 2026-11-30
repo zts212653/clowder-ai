@@ -32,7 +32,9 @@ test('F321 new agreement: propose → approve → fresh context → original dia
   const lifecycle = new ProfileMemoryLifecycleStore({ db, repository });
   const app = Fastify();
   registerCallbackAuthHook(app, registry);
+  const profileMemory = { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) };
   registerCallbackProposeProfileUpdateRoutes(app, {
+    profileMemory,
     registry,
     proposalStore,
     messageStore,
@@ -41,7 +43,7 @@ test('F321 new agreement: propose → approve → fresh context → original dia
   });
   registerCallbackReadProfileRoutes(app, {
     repository,
-    profileMemory: { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) },
+    profileMemory,
   });
   registerCallbackMessageReadRoutes(app, { messageStore });
   const append = (content, catId = null) =>

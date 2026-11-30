@@ -6049,6 +6049,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       messageStore: opts.messageStore,
       socketManager,
       repository: opts.profileRepository,
+      profileMemory: opts.profileMemory,
       ...(opts.approvalIngress ? { approvalIngress: opts.approvalIngress } : {}),
     });
   }
