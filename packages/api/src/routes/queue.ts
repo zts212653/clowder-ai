@@ -1294,6 +1294,17 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     isLiveExecutionControlPlaneComplete: async (request) =>
       (await processOwnerSnapshotForRequest(request, opts.cliExecutionOwnerService)).complete,
     cancelExactLiveInvocation: async ({ threadId, userId, catId, executionId, candidate, request }) => {
+      // A claimed entry that has not produced its first child is still preparing. The
+      // ordinary live-cancel path only cancels the parent/tracker, leaving the Queue row
+      // claimed and replayable after a restart. Stop that exact preparation first so the
+      // row settles through the user-cancel path.
+      const preparation = queueProcessor.requestPreparationStop?.(
+        threadId,
+        catId,
+        candidate.ownerUserId ?? userId,
+        executionId,
+      );
+      if (preparation) return { cancelled: true, phase: 'preparing', entryId: preparation.entryId };
       if (candidate.controlSource === 'process_owner' && opts.cliExecutionOwnerService && candidate.invocationId) {
         return cancelProcessOwnedInvocation({
           threadId,

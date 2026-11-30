@@ -33,10 +33,16 @@ async function until(predicate) {
   assert.fail('Queue did not reach the expected settlement boundary');
 }
 
-async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTimeoutMs, providerError } = {}) {
+async function settlingQueue(
+  t,
+  { pauseBeforeChild = false, pauseAfterRegistration = false, sibling, queuePreparationTimeoutMs, providerError } = {},
+) {
   const threadId = 'settlement-thread';
   const userId = 'settlement-user';
-  const catId = pauseBeforeChild ? 'codex' : 'opus';
+  const preparing = pauseBeforeChild || pauseAfterRegistration;
+  const catId = preparing ? 'codex' : 'opus';
+  const targets = sibling ? [catId, sibling] : [catId];
+  const admittedTargets = [];
   const queue = new InvocationQueue();
   const invocationTracker = new InvocationTracker();
   const invocationRecordStore = new InvocationRecordStore();
@@ -60,50 +66,72 @@ async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTime
   const router = {
     resolveExplicitTargets: async (cats) => [...cats],
     resolveConversationTargetsAtAdmission: async (cats) => [...cats],
-    async *routeExecution(_userId, _content, _threadId, _intent, _cats, _images, options) {
-      parentId = options.parentInvocationId;
-      if (pauseBeforeChild) await pauseProducer();
-      const child = {
-        invocationId: 'settlement-child',
-        parentInvocationId: parentId,
-        threadId,
-        userId,
-        catId,
-        startedAt: Date.now(),
-      };
-      await turnExecutionStore.createRunning({ ...child, executionKind: 'ordinary' });
-      const admission = await options.onLifecycleInvocationStarted(child).catch((error) => {
-        rejectLateAdmission(error);
-        throw error;
-      });
-      if (providerError) {
-        await turnExecutionStore.transitionTerminal(child.invocationId, {
-          status: 'failed',
-          terminalReason: 'provider_error',
-          endedAt: Date.now(),
+    async *routeExecution(_userId, _content, _threadId, _intent, cats, _images, options) {
+      const firstRun = parentId === undefined;
+      parentId ??= options.parentInvocationId;
+      const runId = options.parentInvocationId;
+      if (firstRun && pauseBeforeChild) await pauseProducer();
+      for (const target of cats) {
+        const child = {
+          invocationId: firstRun && target === catId ? 'settlement-child' : runId + ':' + target,
+          parentInvocationId: runId,
+          threadId,
+          userId,
+          catId: target,
+          startedAt: Date.now(),
+        };
+        await turnExecutionStore.createRunning({ ...child, executionKind: 'ordinary' });
+        if (firstRun && pauseAfterRegistration) await pauseProducer();
+        let admission;
+        try {
+          admission = await options.onLifecycleInvocationStarted(child);
+        } catch (error) {
+          rejectLateAdmission(error);
+          if (!sibling) throw error;
+          await turnExecutionStore.transitionTerminal(child.invocationId, {
+            status: 'canceled',
+            terminalReason: 'user_cancel',
+            endedAt: Date.now(),
+          });
+          invocationTracker.complete(threadId, target);
+          continue;
+        }
+        admittedTargets.push(target);
+        if (providerError) {
+          await turnExecutionStore.transitionTerminal(child.invocationId, {
+            status: 'failed',
+            terminalReason: 'provider_error',
+            endedAt: Date.now(),
+          });
+          yield {
+            type: 'error',
+            catId: target,
+            error: providerError,
+            errorDisposition: 'terminal',
+            timestamp: Date.now(),
+          };
+          invocationTracker.complete(threadId, target);
+          await pauseProducer();
+          return;
+        }
+        const content = 'The review is durably delivered.';
+        yield { type: 'text', catId: target, content, timestamp: Date.now() };
+        await turnExecutionStore.transitionTerminal(child.invocationId, { status: 'succeeded', endedAt: Date.now() });
+        const committed = await messageStore.commitLifecycleResponseTerminal(admission.responseMessageId, {
+          invocationId: child.invocationId,
+          status: 'completed',
+          completedAt: Date.now(),
+          content,
+          mentions: [],
+          origin: 'stream',
         });
-        yield { type: 'error', catId, error: providerError, errorDisposition: 'terminal', timestamp: Date.now() };
-        invocationTracker.complete(threadId, catId);
-        await pauseProducer();
-        return;
+        assert.equal(committed.kind, 'applied');
+        yield { type: 'done', catId: target, isFinal: true, timestamp: Date.now() };
+        invocationTracker.complete(threadId, target);
       }
-      const content = 'The review is durably delivered.';
-      yield { type: 'text', catId, content, timestamp: Date.now() };
-      await turnExecutionStore.transitionTerminal(child.invocationId, { status: 'succeeded', endedAt: Date.now() });
-      const committed = await messageStore.commitLifecycleResponseTerminal(admission.responseMessageId, {
-        invocationId: child.invocationId,
-        status: 'completed',
-        completedAt: Date.now(),
-        content,
-        mentions: [],
-        origin: 'stream',
-      });
-      assert.equal(committed.kind, 'applied');
-      yield { type: 'done', catId, isFinal: true, timestamp: Date.now() };
-      invocationTracker.complete(threadId, catId);
     },
     async ackCollectedCursors() {
-      if (!pauseBeforeChild && !providerError) await pauseProducer();
+      if (!preparing && !providerError) await pauseProducer();
     },
   };
   const processor = new QueueProcessor(
@@ -139,7 +167,7 @@ async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTime
   await app.ready();
   t.after(async () => {
     resumeProducer();
-    await until(() => !processor.hasProcessingSlotReservation(threadId, catId));
+    await until(() => targets.every((target) => !processor.hasProcessingSlotReservation(threadId, target)));
     await app.close();
   });
   const input = canonicalTestQueueInput({
@@ -149,8 +177,9 @@ async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTime
     ownerAuthProvenance: 'strict',
     sourceId: 'settlement-input',
     content: 'Please review.',
-    targetCats: [catId],
+    targetCats: targets,
     intent: 'execute',
+    ...(sibling ? { autoExecute: true } : {}),
   });
   await queue.send(
     messageStore,
@@ -159,13 +188,14 @@ async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTime
       userId,
       catId: null,
       content: input.content,
-      mentions: [catId],
+      mentions: targets,
       timestamp: Date.now(),
       deliveryStatus: 'queued',
     }),
     input,
   );
-  assert.equal((await processor.processNext(threadId, userId)).started, true);
+  if (sibling) await processor.requestDrain(threadId);
+  else assert.equal((await processor.processNext(threadId, userId)).started, true);
   await until(() => producerPaused || log.error.mock.callCount() > 0);
   assert.equal(
     producerPaused,
@@ -174,8 +204,8 @@ async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTime
       .map((call) => call.arguments.map((value) => value?.err?.stack ?? String(value)).join(' '))
       .join('\n'),
   );
-  assert.equal(invocationTracker.has(threadId, catId), pauseBeforeChild);
-  if (!pauseBeforeChild) {
+  assert.equal(invocationTracker.has(threadId, catId), preparing);
+  if (!preparing) {
     assert.equal((await turnExecutionStore.get('settlement-child')).status, providerError ? 'failed' : 'succeeded');
   }
   assert.equal(processor.hasProcessingSlotReservation(threadId, catId), true, 'producer still owns settlement');
@@ -200,6 +230,7 @@ async function settlingQueue(t, { pauseBeforeChild = false, queuePreparationTime
     parentId,
     resumeProducer,
     lateAdmissionRejected,
+    admittedTargets,
   };
 }
 
@@ -319,6 +350,77 @@ it('stops a preparing entry from the Stop route without starting a provider', as
   h.resumeProducer();
   assert.match((await h.lateAdmissionRejected).message, /queue_preparation_stopped/);
   assert.equal(h.invocationTracker.has(h.threadId, h.catId), false);
+});
+
+it('retires the exact claimed source when live Stop arrives after child registration', async (t) => {
+  const h = await settlingQueue(t, { pauseAfterRegistration: true });
+  const [entry] = h.queue.list(h.threadId, h.userId);
+  const liveStop = await h.app.inject({
+    method: 'POST',
+    url: '/api/threads/' + h.threadId + '/executions/live/' + h.parentId + '/cancel',
+    headers: { 'x-cat-cafe-user': h.userId },
+    payload: { catId: h.catId },
+  });
+  assert.equal(liveStop.statusCode, 200, liveStop.body);
+  h.resumeProducer();
+  await until(() => !h.processor.hasProcessingSlotReservation(h.threadId, h.catId));
+  assert.deepEqual(liveStop.json(), { ok: true, cancelled: true, phase: 'preparing', entryId: entry.id });
+  assert.equal((await h.invocationRecordStore.get(h.parentId)).status, 'canceled');
+  assert.equal(await h.queue.getDurableEntry(h.threadId, entry.id), null);
+  assert.equal((await h.messageStore.getById(entry.payload.messageId)).deliveryStatus, 'canceled');
+  assert.deepEqual(h.admittedTargets, []);
+  await h.queue.hydrateFromLedger(h.messageStore);
+  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id), null);
+
+  const input = canonicalTestQueueInput({
+    threadId: h.threadId,
+    userId: h.userId,
+    kind: 'conversation_input',
+    ownerAuthProvenance: 'strict',
+    sourceId: 'settlement-next-input',
+    content: 'Please review the next input.',
+    targetCats: [h.catId],
+    intent: 'execute',
+  });
+  await h.queue.send(
+    h.messageStore,
+    canonicalTestMessageInput({
+      threadId: h.threadId,
+      userId: h.userId,
+      catId: null,
+      content: input.content,
+      mentions: [h.catId],
+      timestamp: Date.now(),
+      deliveryStatus: 'queued',
+    }),
+    input,
+  );
+  assert.equal((await h.processor.processNext(h.threadId, h.userId)).started, true);
+  await until(() => !h.processor.hasProcessingSlotReservation(h.threadId, h.catId));
+  assert.deepEqual(h.admittedTargets, [h.catId]);
+});
+
+it('stops only the requested target when two members are preparing', async (t) => {
+  const h = await settlingQueue(t, { pauseBeforeChild: true, sibling: 'opus' });
+  const [entry] = h.queue.list(h.threadId, h.userId);
+  assert.deepEqual(entry.claimedTargetIds, [h.catId, 'opus']);
+  assert.equal(h.invocationTracker.has(h.threadId, 'opus'), true);
+  const stop = await h.app.inject({
+    method: 'POST',
+    url: '/api/threads/' + h.threadId + '/cancel/' + h.catId,
+    headers: { 'x-cat-cafe-user': h.userId },
+  });
+  assert.equal(stop.statusCode, 200, stop.body);
+  assert.equal(h.invocationTracker.getController(h.threadId, 'opus')?.signal.aborted, false);
+  h.resumeProducer();
+  await until(() => !h.processor.hasProcessingSlotReservation(h.threadId, h.catId));
+  assert.deepEqual(h.admittedTargets, ['opus']);
+  const source = await h.messageStore.getById(entry.payload.messageId);
+  assert.deepEqual(
+    source.lifecycle.dispatchRefs.map((ref) => ref.targetId),
+    ['opus'],
+  );
+  assert.equal(await h.queue.getDurableEntry(h.threadId, entry.id), null);
 });
 
 it('does not publish or retire the source when a reclaimed producer reaches admission late', async (t) => {
