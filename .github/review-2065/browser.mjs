@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { waitForRendererDocument } from '../desktop-acceptance/renderer-document.mjs';
 import { revealOriginalMessage } from './renderer-view.mjs';
 import { probeResourceClicks } from './resource-click.mjs';
+import { probeUploadedImage } from './uploaded-image.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_OS, 'Windows');
@@ -114,10 +115,12 @@ try {
     const nonce = 'old-library-' + randomUUID();
     const content = nonce + ' [Original workspace image](file:original-picture.png)';
     const document = fs.readFileSync(path.join(scenario.workspace, 'original-upload.txt'));
+    const picture = fs.readFileSync(path.join(scenario.workspace, 'original-picture.png'));
     const accepted = await evaluate('(async()=>{const s=await fetch(' + JSON.stringify(api + '/api/session') +
       ',{credentials:"include"});const q=await s.json();const f=new FormData();f.append("threadId",' +
       JSON.stringify(threadId) + ');f.append("content",' + JSON.stringify(content) +
-      ');f.append("file",new Blob([Uint8Array.from(' + JSON.stringify([...document]) +
+      ');f.append("picture",new Blob([Uint8Array.from(' + JSON.stringify([...picture]) +
+      ')],{type:"image/png"}),"original-uploaded-picture.png");f.append("file",new Blob([Uint8Array.from(' + JSON.stringify([...document]) +
       ')],{type:"text/plain"}),"old-upload.txt");const r=await fetch(' + JSON.stringify(api + '/api/messages') +
       ',{method:"POST",credentials:"include",headers:{"x-csrf-token":q.csrfToken},body:f});' +
       'return {status:r.status,body:await r.json()};})()');
@@ -132,9 +135,12 @@ try {
     }
     assert.ok(message, 'Old package did not persist its user message');
     const upload = message.contentBlocks?.find(b => b.type === 'file');
+    const uploadedPicture = message.contentBlocks?.find(b => b.type === 'image');
+    assert.ok(uploadedPicture?.url?.startsWith('/uploads/'), 'Old package did not persist the uploaded image');
     assert.ok(upload?.url?.startsWith('/uploads/'), 'Old package did not persist the actual upload URL');
     expected = { threadId, messageId: message.id, nonce, imageUrl, uploadUrl: upload.url,
       pictureSha256: sha(fs.readFileSync(path.join(scenario.workspace, 'original-picture.png'))),
+      uploadedImageUrl: uploadedPicture.url, uploadedImageSha256: sha(picture),
       uploadSha256: sha(document), writerVersion: scenario.writerVersion,
       oldPackageGeneratedMessage: scenario.writerVersion === '0.14.1' };
     fs.writeFileSync(expectedPath, JSON.stringify(expected, null, 2));
@@ -149,6 +155,7 @@ try {
   for (const [kind, route, hash] of [
     ['workspace-image', expected.imageUrl, expected.pictureSha256],
     ['uploaded-document', expected.uploadUrl, expected.uploadSha256],
+    ['uploaded-image', expected.uploadedImageUrl, expected.uploadedImageSha256],
   ]) {
     const response = await evaluate('(async()=>{const r=await fetch(' + JSON.stringify(api + route) +
       ',{credentials:"include"});return {status:r.status,bytes:Array.from(new Uint8Array(await r.arrayBuffer()))};})()');
@@ -166,6 +173,9 @@ try {
     fs.writeFileSync(path.join(evidence, label + '-cross-account.json'), JSON.stringify(isolation, null, 2));
     assert.ok([403,404].includes(thread.status) && [403,404].includes(uploadStatus) && !isolation.otherMessageReturned, JSON.stringify(isolation));
   }
+  const sqlite=await request('/api/evidence/status');
+  fs.writeFileSync(path.join(evidence,label+'-sqlite-status.json'),JSON.stringify(sqlite,null,2));
+  assert.equal(sqlite.status,200); assert.equal(sqlite.body.backend,'sqlite'); assert.equal(sqlite.body.healthy,true);
   await call('Page.navigate', { url: web + '/thread/' + encodeURIComponent(expected.threadId) });
   await waitForRendererDocument({
     read: () => evaluate('({origin:location.origin,readyState:document.readyState,hasBody:!!document.body})'),
@@ -176,13 +186,15 @@ try {
   fs.writeFileSync(path.join(evidence, label + '-visibility.json'), JSON.stringify(visibility, null, 2));
   const screenshot = await call('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(evidence, label + '.png'), Buffer.from(screenshot.data, 'base64'));
+  const uploadedPicture = visible ? await probeUploadedImage({call,evaluate,expected,evidence,label}) : null;
+  assert.ok(uploadedPicture?.before?.displayed, 'The original uploaded picture did not render');
   const clicks = visible && ['legacy', 'attached-cold', 'rollback', 'fresh-cold', 'old-a', 'new-a'].includes(label)
     ? await probeResourceClicks({ call, evaluate, expected, responses, evidence, label }) : [];
   fs.writeFileSync(path.join(evidence, label + '-browser.json'), JSON.stringify({
     status: visible ? 'passed' : 'failed', threadId: expected.threadId, originalMessageId: expected.messageId,
     originalMessageVisible: visible, reads, browserCacheDisabled: true, verifierWorkspaceDiscoveryCalled: false,
     observedRendererRequests: network, source: 'real installed Electron renderer, regular browser session',
-    actualResourceControlClick: clicks,
+    actualResourceControlClick: clicks, uploadedPicture,
   }, null, 2));
   assert.ok(visible, 'Original conversation did not render');
   console.log(JSON.stringify({ label, threadId: expected.threadId, originalResources: true, originalMessageVisible: visible }));
