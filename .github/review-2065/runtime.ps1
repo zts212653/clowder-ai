@@ -7,6 +7,8 @@ if ([IO.Path]::GetDirectoryName($root) -ne $parent -or [IO.Path]::GetFileName($r
 $evidence = Join-Path $root 'evidence'
 $node = (Get-Command node.exe).Source
 $records = [Collections.Generic.List[object]]::new()
+$fixtureCredential = $null
+$diagnosticBusinesses = @()
 $ports = @(3003,3004,6399,35451)
 $croot = Join-Path 'C:\' ('pr2065-legacy-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $croot) { throw 'Source fixture already exists' }
@@ -21,12 +23,18 @@ foreach ($directory in @($workspace, (Join-Path $profileRoot 'AppData\Local'), (
 function Save-Receipt([string]$Name, $Value) {
   $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath (Join-Path $evidence ($Name + '.json')) -Encoding utf8
 }
-function Start-Owned([string]$File, [string[]]$Arguments, [string]$Phase, [hashtable]$ExtraEnvironment = @{}, [string]$WorkingDirectory = $croot) {
+function Start-Owned([string]$File, [string[]]$Arguments, [string]$Phase, [hashtable]$ExtraEnvironment = @{}, [string]$WorkingDirectory = $croot, [Management.Automation.PSCredential]$Credential = $fixtureCredential) {
   $start = [Diagnostics.ProcessStartInfo]::new($File)
   $start.UseShellExecute = $false
   $start.WorkingDirectory = $WorkingDirectory
   $start.RedirectStandardOutput = $true
   $start.RedirectStandardError = $true
+  if ($Credential) {
+    $start.UserName = $Credential.UserName
+    $start.Domain = $env:COMPUTERNAME
+    $start.Password = $Credential.Password
+    $start.LoadUserProfile = $true
+  }
   $start.Environment.Clear()
   foreach ($key in @('SystemRoot','WINDIR','COMSPEC','PATHEXT','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','SystemDrive','ProgramFiles','ProgramFiles(x86)','ProgramW6432','ProgramData')) {
     if (Test-Path "Env:$key") { $start.Environment[$key] = (Get-Item "Env:$key").Value }
@@ -109,7 +117,7 @@ function Quit-Owned([string]$Label) {
 function Invoke-Installer([string]$Setup, [string]$Label, [string[]]$Extra = @()) {
   Write-Host "Running actual Setup: $Label"
   $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOICONS','/NoAutoStart=1',"/DIR=$install","/LOG=$(Join-Path $evidence ($Label + '-setup.log'))") + $Extra
-  Wait-Success (Start-Owned $Setup $arguments $Label) 900
+  Wait-Success (Start-Owned $Setup $arguments $Label -Credential $null) 900
 }
 function Invoke-Browser([string]$Phase, [string]$Label) {
   & $node (Join-Path $PSScriptRoot 'browser.mjs') $Phase $Label
@@ -151,7 +159,9 @@ function Cleanup-Owned {
   $logIndex = [Collections.Generic.List[object]]::new()
   $diskLogs = Join-Path $evidence 'owned-disk-logs'
   [IO.Directory]::CreateDirectory($diskLogs) | Out-Null
-  foreach ($directory in @((Join-Path $business 'data\logs'), (Join-Path $install '.installer-logs'), (Join-Path $profileRoot 'AppData\Roaming\Clowder AI'))) {
+  $logDirectories = @((Join-Path $business 'data\logs'), (Join-Path $install '.installer-logs'), (Join-Path $profileRoot 'AppData\Roaming\Clowder AI'))
+  $logDirectories += @($diagnosticBusinesses | ForEach-Object { Join-Path $_ 'data\logs' })
+  foreach ($directory in @($logDirectories | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $directory -PathType Container)) { continue }
     foreach ($file in Get-ChildItem -LiteralPath $directory -Recurse -Force -File -Filter '*.log') {
       if (-not ($file.FullName.StartsWith($croot + '\', [StringComparison]::OrdinalIgnoreCase) -or $file.FullName.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase))) { throw 'Diagnostic log outside owned roots' }

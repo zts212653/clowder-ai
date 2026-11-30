@@ -11,7 +11,7 @@ assert.equal(process.env.RUNNER_OS, 'Windows');
 assert.equal(process.env.GITHUB_REPOSITORY, REPOSITORY);
 const runId = process.env.PRODUCER_RUN;
 const journey = process.env.JOURNEY;
-assert.ok(['legacy', 'fresh'].includes(journey));
+assert.ok(['legacy', 'fresh', 'accounts'].includes(journey));
 assert.match(runId, /^[1-9]\d{0,15}$/);
 const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'pr2065-legacy-'));
 const evidence = path.join(root, 'evidence');
@@ -48,7 +48,7 @@ const zip = path.join(root, 'candidate-artifact.zip');
 await gh(base + '/actions/artifacts/' + artifact.id + '/zip', zip);
 assert.equal(await digest(zip), artifact.digest);
 let old;
-if (journey === 'legacy') {
+if (journey === 'legacy' || journey === 'accounts') {
   const release = await json(base + '/releases/tags/v0.14.1', 'legacy-release');
   old = validateLegacyAsset(release);
   const oldPath = path.join(root, old.name);

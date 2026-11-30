@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [fresh]
+        journey: [accounts]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -61,6 +61,10 @@ jobs:
         if: matrix.journey == 'fresh'
         shell: pwsh
         run: .github/review-2065/fresh.ps1
+      - name: Actual ordinary A and B share one upgraded installation
+        if: matrix.journey == 'accounts'
+        shell: pwsh
+        run: .github/review-2065/accounts.ps1
       - name: Preserve bounded synthetic evidence
         if: always() && env.CANDIDATE_ROOT != ''
         uses: actions/upload-artifact@v4

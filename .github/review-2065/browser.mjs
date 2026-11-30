@@ -150,6 +150,15 @@ try {
   }
   fs.writeFileSync(path.join(evidence, label + '-resource-reads.json'), JSON.stringify(reads, null, 2));
   assert.ok(reads.every(r => r.status === 200 && r.matchesOriginal), JSON.stringify(reads));
+  if (scenario.forbidden) {
+    const other = scenario.forbidden;
+    const thread = await request('/api/threads/' + encodeURIComponent(other.threadId));
+    const uploadStatus = await evaluate('(async()=>{const r=await fetch(' + JSON.stringify(api + other.uploadUrl) + ',{credentials:"include"});return r.status;})()');
+    const isolation = { otherThreadId: other.threadId, threadStatus: thread.status, uploadStatus,
+      otherMessageReturned: JSON.stringify(thread.body).includes(other.nonce) };
+    fs.writeFileSync(path.join(evidence, label + '-cross-account.json'), JSON.stringify(isolation, null, 2));
+    assert.ok([403,404].includes(thread.status) && [403,404].includes(uploadStatus) && !isolation.otherMessageReturned, JSON.stringify(isolation));
+  }
   await call('Page.navigate', { url: web + '/thread/' + encodeURIComponent(expected.threadId) });
   await waitForRendererDocument({
     read: () => evaluate('({origin:location.origin,readyState:document.readyState,hasBody:!!document.body})'),
