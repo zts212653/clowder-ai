@@ -1985,7 +1985,12 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                 userId,
                 workTopicId: query.data.workTopicId,
                 ...(cursor
-                  ? { cursorScope: cursor.scope, offset: cursor.offset, seen: cursor.seen }
+                  ? {
+                      cursorScope: cursor.scope,
+                      phase: cursor.phase,
+                      ...(cursor.deliveryOffset !== undefined ? { deliveryOffset: cursor.deliveryOffset } : {}),
+                      ...(cursor.offset !== undefined ? { offset: cursor.offset } : {}),
+                    }
                   : query.data.scope
                     ? { cursorScope: query.data.scope }
                     : {}),
@@ -2058,10 +2063,10 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                 ? {
                     nextCursor: encodeWorkTopicWorksCursor({
                       scope: page.scope,
+                      phase: page.next.phase,
+                      ...(page.next.deliveryOffset !== undefined ? { deliveryOffset: page.next.deliveryOffset } : {}),
                       ...(page.next.artifactCursor ? { artifactCursor: page.next.artifactCursor } : {}),
-                      offset: page.next.offset,
-                      seen: page.next.seen,
-                      ...(page.next.overflow ? { overflow: page.next.overflow } : {}),
+                      ...(page.next.offset !== undefined ? { offset: page.next.offset } : {}),
                     }),
                   }
                 : {}),

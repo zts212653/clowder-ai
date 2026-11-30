@@ -164,98 +164,93 @@ export function paginateWorkTopicCards(
   };
 }
 
-/** Maximum delivery digests carried by one cursor; keeps the token well under 4 KiB. */
-export const WORK_TOPIC_CURSOR_SEEN_CAP = 128;
-
-/** 8-byte digest of a delivery id; the cursor only needs set membership, not the ids. */
-export function deliverySeenDigest(deliveryId: string): string {
-  return createHash('sha256').update(deliveryId).digest('hex').slice(0, 16);
-}
+export type WorkTopicWorksPhase = 'deliveries' | 'works';
 
 export interface WorkTopicWorksCursor {
-  readonly v: 6;
+  readonly v: 7;
   readonly kind: 'merged';
   /** Membership scope the page was rendered under. */
   readonly scope: string;
   /**
-   * Underlying artifact-page cursor this window started from. It advances the
-   * bounded history read, so deeper (older) works are reachable page by page.
+   * Paging lane: the delivery ledger is paged first (its own small offset), then
+   * the artifact stream. Delivered works are suppressed in the artifact lane, so
+   * every work appears exactly once and the cursor stays small and always usable.
    */
+  readonly phase: WorkTopicWorksPhase;
+  /** Position in the delivery ledger (deliveries lane). */
+  readonly deliveryOffset?: number;
+  /** Artifact-page cursor the current window started from (works lane). */
   readonly artifact?: string;
-  /** Position inside the current merged window (survives empty artifact batches). */
-  readonly offset: number;
-  /** Already-delivered delivery digests, sorted (fixed upper bound, see cap). */
-  readonly seen?: readonly string[];
-  /**
-   * Set when the digest set had to drop entries. Standalone delivery cards are then
-   * suppressed, so a dropped digest can never produce a duplicate card.
-   */
-  readonly overflow?: boolean;
+  /** Position inside the current merged window (works lane). */
+  readonly offset?: number;
 }
 
 /** Encode the topic page cursor so a membership change invalidates it. */
 export function encodeWorkTopicWorksCursor(input: {
   scope: string;
+  phase: WorkTopicWorksPhase;
+  deliveryOffset?: number;
   artifactCursor?: string;
   offset?: number;
-  seen?: readonly string[];
-  overflow?: boolean;
 }): string {
-  const seen = [...new Set(input.seen ?? [])].sort();
-  const capped = seen.slice(0, WORK_TOPIC_CURSOR_SEEN_CAP);
-  const overflow = input.overflow === true || seen.length > WORK_TOPIC_CURSOR_SEEN_CAP;
   const payload: WorkTopicWorksCursor = {
-    v: 6,
+    v: 7,
     kind: 'merged',
     scope: input.scope,
-    ...(input.artifactCursor ? { artifact: input.artifactCursor } : {}),
-    offset: input.offset ?? 0,
-    ...(capped.length > 0 ? { seen: capped } : {}),
-    ...(overflow ? { overflow: true } : {}),
+    phase: input.phase,
+    ...(input.phase === 'deliveries' && input.deliveryOffset ? { deliveryOffset: input.deliveryOffset } : {}),
+    ...(input.phase === 'works' && input.artifactCursor ? { artifact: input.artifactCursor } : {}),
+    ...(input.phase === 'works' && input.offset ? { offset: input.offset } : {}),
   };
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
-function decodeSeen(raw: unknown): string[] | null {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw)) return null;
-  const digests = raw.filter((entry): entry is string => typeof entry === 'string' && /^[0-9a-f]{16}$/.test(entry));
-  return digests.length === raw.length ? [...new Set(digests)] : null;
+function isOffset(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-function parseCursor(input: {
+interface CursorBase {
+  readonly v: 7;
+  readonly kind: 'merged';
+  readonly scope: string;
+}
+
+type RawCursor = {
   v?: unknown;
   kind?: unknown;
   scope?: unknown;
+  phase?: unknown;
+  deliveryOffset?: unknown;
   artifact?: unknown;
   offset?: unknown;
-  seen?: unknown;
-  overflow?: unknown;
-}): WorkTopicWorksCursor | null {
-  if (input.v !== 6 || input.kind !== 'merged' || typeof input.scope !== 'string') return null;
-  if (input.artifact !== undefined && typeof input.artifact !== 'string') return null;
-  const offset = input.offset === undefined ? 0 : input.offset;
-  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return null;
-  const seen = decodeSeen(input.seen);
-  if (!seen) return null;
-  if (input.overflow !== undefined && typeof input.overflow !== 'boolean') return null;
-  const artifact = typeof input.artifact === 'string' && input.artifact ? input.artifact : undefined;
-  return {
-    v: 6,
-    kind: 'merged',
-    scope: input.scope,
-    ...(artifact ? { artifact } : {}),
-    offset,
-    ...(seen.length > 0 ? { seen } : {}),
-    ...(input.overflow === true ? { overflow: true } : {}),
-  };
+};
+
+function deliveriesCursor(base: CursorBase, candidate: RawCursor): WorkTopicWorksCursor | null {
+  const deliveryOffset = candidate.deliveryOffset ?? 0;
+  if (!isOffset(deliveryOffset)) return null;
+  return { ...base, phase: 'deliveries', ...(deliveryOffset ? { deliveryOffset } : {}) };
 }
 
+function worksCursor(base: CursorBase, candidate: RawCursor): WorkTopicWorksCursor | null {
+  const offset = candidate.offset ?? 0;
+  if (!isOffset(offset)) return null;
+  if (candidate.artifact !== undefined && typeof candidate.artifact !== 'string') return null;
+  const artifact = typeof candidate.artifact === 'string' && candidate.artifact ? candidate.artifact : undefined;
+  return { ...base, phase: 'works', ...(artifact ? { artifact } : {}), ...(offset ? { offset } : {}) };
+}
+
+function parseCursorV7(candidate: RawCursor): WorkTopicWorksCursor | null {
+  if (candidate.v !== 7 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
+  const base: CursorBase = { v: 7, kind: 'merged', scope: candidate.scope };
+  if (candidate.phase === 'deliveries') return deliveriesCursor(base, candidate);
+  if (candidate.phase === 'works') return worksCursor(base, candidate);
+  return null;
+}
 export function decodeWorkTopicWorksCursor(raw: string): WorkTopicWorksCursor | null {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
     if (!parsed || typeof parsed !== 'object') return null;
-    return parseCursor(parsed as Parameters<typeof parseCursor>[0]);
+    return parseCursorV7(parsed as Parameters<typeof parseCursorV7>[0]);
   } catch {
     return null;
   }

@@ -44,7 +44,8 @@ export async function ensureTopicDirectory(
       workspace.error ?? 'Persistent workspace is not configured',
     );
   }
-  const target = join(workspace.path, 'topics', topic.id);
+  const topicsRoot = join(workspace.path, 'topics');
+  const target = join(topicsRoot, topic.id);
   try {
     await assertTopicDirectoryTarget(target, workspace.path);
   } catch (error) {
@@ -53,18 +54,32 @@ export async function ensureTopicDirectory(
       error instanceof Error ? error.message : 'Topic directory target is unsafe',
     );
   }
+  // Identity of the authorization root is proven BEFORE the topic directory is
+  // written. Comparisons use the filesystem's own real paths (never a case-folded
+  // guess), so a case-sensitive volume cannot alias two different directories.
+  // The persistent workspace may not exist yet; creating it is what the previous
+  // `mkdir(target, {recursive:true})` did implicitly, but now BEFORE any identity
+  // decision is made on its canonical form.
+  await mkdir(workspace.path, { recursive: true });
+  const canonicalRoot = await realpath(workspace.path);
+  await mkdir(topicsRoot, { recursive: true });
+  const canonicalTopics = await realpath(topicsRoot);
+  if (canonicalTopics !== join(canonicalRoot, 'topics')) {
+    throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Topics root is not the workspace topics directory');
+  }
+  const expected = join(canonicalTopics, topic.id);
+  const existing = await realpath(target).catch(() => null);
+  if (existing !== null && existing !== expected) {
+    throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Topic directory does not match the topic id');
+  }
   await mkdir(target, { recursive: true });
-  const [canonicalTarget, canonicalRoot] = await Promise.all([realpath(target), realpath(workspace.path)]);
+  const canonicalTarget = await realpath(target);
+  if (canonicalTarget !== expected) {
+    throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Topic directory does not match the topic id');
+  }
   const escaped = relative(canonicalRoot, canonicalTarget);
   if (escaped.startsWith('..') || isAbsolute(escaped)) {
     throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Topic directory escapes the workspace root');
-  }
-  // Identity check: the canonical target must be exactly this topic's directory.
-  // Inside-workspace redirection (a symlinked `topics/<id>` pointing at an ordinary
-  // directory, or a tampered spec) must never become a private-file auth root.
-  const expected = join(canonicalRoot, 'topics', topic.id);
-  if (canonicalTarget !== expected && canonicalTarget.toLowerCase() !== expected.toLowerCase()) {
-    throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Topic directory does not match the topic id');
   }
   const spec: WorkTopicDirectorySpec = {
     rootKind: 'persistent-workspace',
