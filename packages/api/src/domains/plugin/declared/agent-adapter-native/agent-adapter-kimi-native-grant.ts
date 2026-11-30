@@ -428,7 +428,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
           ? buildApiKeyEnv(model, {
               CAT_CAFE_KIMI_API_KEY: current.apiKey,
               CAT_CAFE_KIMI_BASE_URL: current.baseUrl,
-              KIMI_MODEL_CAPABILITIES: 'tool_use,dynamically_loaded_tools',
+              ...(!scoped ? { KIMI_MODEL_CAPABILITIES: 'tool_use,dynamically_loaded_tools' } : {}),
             })
           : {}),
       },
