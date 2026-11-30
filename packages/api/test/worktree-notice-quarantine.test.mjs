@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fixture, git } from '../../../scripts/lib/worktree-finish-fixture.mjs';
+import { mergedNoticeKey } from '../../../scripts/lib/worktree-merged-notices.mjs';
+import { moveToQuarantine, quarantineRoot } from '../../../scripts/lib/worktree-quarantine.mjs';
 import { selectedWorktreeRoots } from '../src/infrastructure/worktrees/managed-worktree-repos.ts';
 import { WorktreeNoticeService } from '../src/infrastructure/worktrees/WorktreeNoticeService.ts';
 import { worktreeNoticeQueryEnv as queryEnv } from './helpers/worktree-notice-cli-fixture.mjs';
@@ -111,22 +114,18 @@ test(
       const userId = 'owner-user';
       const threadId = 'thread_original';
       const sourceRef = 'pr:fixture/repo#42';
-      git(
-        path,
-        'config',
-        '--worktree',
-        'catcafe.lifecycle.origin',
-        JSON.stringify({ threadId, userId, sourceRef, role: 'review' }),
-      );
+      const origin = { threadId, userId, sourceRef, role: 'review' };
+      git(path, 'config', '--worktree', 'catcafe.lifecycle.origin', JSON.stringify(origin));
       const original = 'PRIVATE_FIXTURE_VALUE=local-only\n';
       writeFileSync(join(path, '.env.local'), original);
       mkdirSync(join(path, 'node_modules'));
       writeFileSync(join(path, 'node_modules', 'rebuildable.txt'), 'cache');
       const delivered = [];
+      const env = queryEnv(f, head);
       const service = new WorktreeNoticeService({
         repoRoot: f.repo,
         scriptRoot: resolve('../..'),
-        queryEnv: queryEnv(f, head),
+        queryEnv: env,
         ownerUserId: userId,
         getThread: async () => ({ createdBy: userId }),
         readOwnerState: async () => ({ owned: true, pinned: false, working: false }),
@@ -145,6 +144,44 @@ test(
       assert.equal(readFileSync(join(notice.archivePath, 'files', '.env.local'), 'utf8'), original);
       assert.equal(existsSync(join(notice.archivePath, 'files', 'node_modules')), false);
       assert.equal(message.targetCatId, undefined);
+
+      const restored = f.make('previously-restored');
+      const owner = 'codex61-sol';
+      git(restored, 'config', '--worktree', 'catcafe.lifecycle.origin', JSON.stringify(origin));
+      const born = git(restored, 'config', '--worktree', '--get', 'catcafe.lifecycle.createdat').trim();
+      const key = mergedNoticeKey(f.repo, restored, head, owner, sourceRef, head, born);
+      const moved = moveToQuarantine({
+        repo: f.repo,
+        root: quarantineRoot(dirname(f.repo)),
+        entry: {
+          path: restored,
+          name: 'previously-restored',
+          registered: true,
+          kind: 'worktree',
+          notice: { ...origin, path: restored, head, owner, key },
+        },
+      });
+      git(f.repo, 'worktree', 'move', moved, restored);
+      assert.throws(
+        () =>
+          execFileSync(
+            process.execPath,
+            [
+              resolve('../../scripts/worktree-retire-merged.mjs'),
+              f.repo,
+              restored,
+              head,
+              sourceRef,
+              threadId,
+              userId,
+              owner,
+              key,
+            ],
+            { env: { ...process.env, ...env }, stdio: 'pipe' },
+          ),
+        /restored-worktree/,
+      );
+      assert.equal(git(restored, 'rev-parse', 'HEAD').trim(), head);
     } finally {
       rmSync(f.root, { recursive: true, force: true });
     }

@@ -151,6 +151,7 @@ export class WorktreeNoticeService {
     signal: AbortSignal,
     repo: string,
   ) {
+    // Production supplies account state; callers without it retain the existing Git and process checks.
     if (this.deps.readOwnerState) {
       const state = await this.deps.readOwnerState(notice.threadId, notice.userId, repo);
       if (!state?.owned) return { reason: 'different-owner' };
