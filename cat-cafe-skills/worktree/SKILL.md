@@ -277,6 +277,7 @@ pnpm worktree:finish ../cat-cafe-{feature-name} --source-ref {同一ref} --check
 它核 owner、保护名单、锁、进程和目标状态。普通任务的 `merged` 收尾会核对官方 Host 的 `next` 或官方 Plugin 的 `main`（含 squash）。只有个人 fork 时须保留工位或补配官方 remote。其他仓继续使用 `origin/main`。
 这是 owner 显式收尾，不再等 7 天闲置或 14 天隔离窗：工具先验证归档独有 ignored 原件、工位私有 Git metadata，并保住 HEAD reflog 对象，然后用无 force 的 Git 命令移除工位。分支与源码留在共享 Git；依赖、构建与浏览器测试缓存直接回收，不复制进归档。未知 ignored 内容默认保留，真实 tracked/untracked 源文件仍阻塞释放。
 新回执为 `storageDisposition: removed`，包含归档位置、恢复命令和删除前后可用空间读数。归档里的用户原件持久保留，不自动过期。恢复时重建依赖和构建缓存；不要把全部目录移动到隔离区当作磁盘清理。
+Windows 在 PowerShell 中执行回执的恢复命令。命令先核对归档根的所有者和访问权限，再创建私有的原路径并恢复文件。
 旧隔离回执的 `storageDisposition: quarantined` 只证明离开活跃库存，目录仍占磁盘；不用于声明空间已回收。
 
 仍需预览、验收或接续时，写一条 worktree-local 的 owner/source/原因/截止事实，再核验：

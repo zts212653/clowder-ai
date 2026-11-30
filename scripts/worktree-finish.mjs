@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Explicitly finish one owned checkout: reversible release or bounded named retention. */
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireNoDurableConsumers } from './lib/worktree-consumers.mjs';
 import { directReleaseReceipt, removeFinishedWorktree } from './lib/worktree-direct-release.mjs';
@@ -44,7 +44,7 @@ export function ownedWorktreeFacts(opts) {
   )
     fail('protected/main worktree');
   const root = quarantineRoot(dirname(safeRealpath(records[0].path)));
-  if (opts.path.startsWith(`${root}/`)) fail('target is already in quarantine');
+  if (opts.path.startsWith(`${root}${sep}`)) fail('target is already in quarantine');
   const lifecycle = lifecycleConfig(opts.path, '--worktree');
   const validDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s));
   if (
@@ -155,7 +155,8 @@ function releaseProbe(entry, opts) {
   if (entry.lifecycle.retention && entry.lifecycle.retention.sourceRef !== opts.sourceRef)
     fail('retention source mismatch');
   const cwd = safeRealpath(process.cwd());
-  if (cwd === entry.path || cwd.startsWith(`${entry.path}/`)) fail('busy: run finish from outside the target worktree');
+  if (cwd === entry.path || cwd.startsWith(`${entry.path}${sep}`))
+    fail('busy: run finish from outside the target worktree');
   requireNoDurableConsumers(opts);
   requireVisibleWorktreeIndex(entry.path);
   requireCleanTarget(entry.path);

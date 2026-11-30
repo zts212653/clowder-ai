@@ -44,10 +44,8 @@ for (const [repo, target, other] of [
           }),
         (error) => error === reachedProcessCheck,
       );
-      if (process.platform !== 'win32') {
-        assert.equal(fx.finish(checkout, options).state, 'released');
-        assert.equal(existsSync(checkout), false);
-      }
+      assert.equal(fx.finish(checkout, options).state, 'released');
+      assert.equal(existsSync(checkout), false);
     }
   });
 }
