@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { grantAgentAdapterKimiPrint } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { resolveKimiAdapterAccount } from '../dist/domains/plugin/declared/agent-adapter-native/kimi-adapter-account.js';
+
+test('only explicitly selected local CLI authentication can prepare a text session without a managed account', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'kimi-local-member-'));
+  const home = join(root, 'native');
+  await mkdir(home);
+  for (const [key, value] of Object.entries({ KIMI_CODE_HOME: home, CAT_CAFE_DATA_DIR: join(root, 'data') })) {
+    const original = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    });
+  }
+  const config = join(home, 'config.toml');
+  const initial = 'default_model = "fixture/model"\n';
+  await writeFile(config, initial);
+  const activation = new AbortController();
+  t.after(() => activation.abort());
+  const scope = { sessionId: 'host-fixture', cwd: root, model: 'fixture/model', instructions: 'fixture role' };
+  const request = (preferences, requiredTools) =>
+    grantAgentAdapterKimiPrint({
+      catId: 'fixture',
+      action: 'openSession',
+      activationSignal: activation.signal,
+      hostSession: {
+        ...scope,
+        hostOptions: { executionAccountProjectRoot: root, executionPreferences: preferences, requiredTools },
+      },
+    });
+  const native = { configurationSource: 'native_tool', nativeAuthentication: true, model: scope.model };
+  assert.equal(request(undefined), undefined);
+  assert.equal(request({ ...native, nativeAuthentication: false }), undefined);
+  assert.equal(request({ ...native, configurationSource: 'managed_account' }), undefined);
+  assert.equal(request(native, ['read_workspace_file']), undefined);
+  const result = await request(native).prepare(
+    { hostSessionId: scope.sessionId, instructions: scope.instructions },
+    activation.signal,
+  );
+  assert.match(await readFile(result.agentFile, 'utf8'), /tools: \[\]\r?\nsubagents: \[\]/);
+  assert.equal(await readFile(config, 'utf8'), initial);
+  const before = await resolveKimiAdapterAccount(root, undefined, scope.model);
+  assert.equal(before.authType, 'native_tool');
+  assert.deepEqual(Object.keys(before).sort(), ['authType', 'cliHome', 'revision']);
+  await writeFile(config, `${initial}# independently changed configuration\n`);
+  const after = await resolveKimiAdapterAccount(root, undefined, scope.model);
+  assert.notEqual(after.revision, before.revision);
+});

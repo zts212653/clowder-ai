@@ -4,16 +4,10 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeKimiEvent } from '@clowder-ai/agent-access/runtime/kimi-event-parser';
 import { buildKimiLaunchArguments } from '@clowder-ai/agent-access/runtime/kimi-launch-arguments';
-import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
-import {
-  acquireKimiOAuthRefreshLease,
-  findKimiManagedOAuthHome,
-  readKimiManagedOAuthLaunch,
-} from '../../../../config/kimi-managed-oauth.js';
+import { acquireKimiOAuthRefreshLease } from '../../../../config/kimi-managed-oauth.js';
 import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
-import { providerProfileAccountSnapshot } from '../../../cats/services/agents/invocation/execution-account-binding.js';
 import { buildApiKeyEnv } from '../../../cats/services/agents/providers/kimi-config.js';
 import {
   computeKimiL0Fingerprint,
@@ -22,20 +16,10 @@ import {
 } from '../../../cats/services/agents/providers/kimi-l0-session-fingerprint.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
+import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 
 const nativeId = /^(?:session_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const workspaceTools = JSON.stringify(['select_tools', 'mcp__clowder-workspace__read_workspace_file']);
-const privateConfig = [
-  'auto_session_title = false',
-  'merge_all_available_skills = false',
-  'builtin_product_skills = false',
-  'telemetry = false',
-  '[tools]',
-  `enabled = ${workspaceTools}`,
-  '[experimental]',
-  'tool-select = true',
-  '',
-].join('\n');
 
 /** Kimi 2.6.3 needs deferred discovery to deliver the read tool schema on a fresh session. */
 export function kimiWorkspaceMcpConfig(
@@ -90,54 +74,28 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
   const account = scope.executionAccount;
   const projectRoot = options?.executionAccountProjectRoot;
   const model = (options?.executionPreferences?.model ?? scope.model)?.trim();
+  const local =
+    !account &&
+    options?.executionPreferences?.nativeAuthentication === true &&
+    options.executionPreferences.configurationSource === 'native_tool';
   if (
     !options ||
     !projectRoot ||
     !isAbsolute(projectRoot) ||
     !isAbsolute(scope.cwd) ||
     !model ||
-    !account ||
+    (!account && !local) ||
     options.pluginNativeLaunch ||
     options.toolExecutionPolicy ||
     options.boundedWatcher ||
     options.liveCompanion ||
-    options.requiredTools?.some((tool) => tool !== 'read_workspace_file') ||
+    options.requiredTools?.some((tool) => local || tool !== 'read_workspace_file') ||
     options.cliConfigArgs?.length ||
     options.contentBlocks?.some((block) => block.type !== 'text')
   )
     return;
 
-  const readAccount = async () => {
-    const profile = resolveByAccountRef(projectRoot, account.accountRef);
-    if (
-      profile?.client !== 'kimi' ||
-      profile.authType !== account.authType ||
-      profile.syntheticNative ||
-      validateRuntimeProviderBinding('kimi', profile, model) ||
-      // Explicit adapter members commonly persist as ACP. Existing Kimi members can retain their native client ID.
-      !(['acp', 'kimi'] as const).some(
-        (provider) => providerProfileAccountSnapshot(provider, profile).accountRevision === account.accountRevision,
-      )
-    )
-      throw new Error('Kimi account is unavailable or changed');
-    if (profile.authType === 'oauth') {
-      const oauthHome = findKimiManagedOAuthHome(projectRoot, profile);
-      if (!oauthHome) throw new Error('kimi_managed_oauth_home_required');
-      return { authType: 'oauth' as const, oauthHome, ...(await readKimiManagedOAuthLaunch(oauthHome, model)) };
-    }
-    if (!profile.apiKey || !profile.baseUrl) throw new Error('Kimi gateway account is unavailable or changed');
-    const url = new URL(profile.baseUrl);
-    const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
-    if (
-      (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      throw new Error('Kimi gateway address is unavailable');
-    return { authType: 'api_key' as const, apiKey: profile.apiKey, baseUrl: profile.baseUrl, loopback };
-  };
+  const readAccount = () => resolveKimiAdapterAccount(projectRoot, account, model);
   const versionPath = (home: string, id: string) => join(home, 'oauth-session-versions', id);
   const matchesOAuthSession = async (home: string, id: string, version: string) =>
     (await readFile(versionPath(home, id), 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -162,9 +120,13 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
         const cwd = await realpath(scope.cwd);
         const home = join(
           resolveCatCafeDataRoot(),
-          current.authType === 'oauth' ? 'kimi-oauth-execution' : 'kimi-api-execution',
+          current.authType === 'native_tool'
+            ? 'kimi-native-execution'
+            : current.authType === 'oauth'
+              ? 'kimi-oauth-execution'
+              : 'kimi-api-execution',
           createHash('sha256')
-            .update(JSON.stringify([projectRoot, account.accountRevision, cwd, catId]))
+            .update(JSON.stringify([projectRoot, current.revision, cwd, catId]))
             .digest('hex'),
         );
         const fingerprint = computeKimiL0Fingerprint(scope.instructions);
@@ -181,7 +143,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
           home,
           cwd,
           projectRoot,
-          accountRevision: account.accountRevision,
+          accountRevision: current.revision,
           fingerprint,
           ...(current.authType === 'oauth' ? { oauthCredentialVersion: current.credentialVersion } : {}),
         };
@@ -197,19 +159,22 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
             });
             if ((await realpath(link)) !== current.credentialDir) throw new Error('kimi_managed_oauth_home_required');
           }
-          const config =
-            current.authType === 'oauth'
-              ? `default_model = ${JSON.stringify(model)}\n${privateConfig}${current.launchConfig}`
-              : privateConfig;
-          writeFileAtomic(join(home, 'config.toml'), config, { mode: 0o600 });
-          writeFileAtomic(join(home, 'mcp.json'), kimiWorkspaceMcpConfig(cwd), { mode: 0o600 });
+          if (current.authType !== 'native_tool') {
+            const config = kimiAdapterPrivateConfig(
+              workspaceTools,
+              model,
+              current.authType === 'oauth' ? current.launchConfig : undefined,
+            );
+            writeFileAtomic(join(home, 'config.toml'), config, { mode: 0o600 });
+            writeFileAtomic(join(home, 'mcp.json'), kimiWorkspaceMcpConfig(cwd), { mode: 0o600 });
+          }
           if (session.agentFile) {
             const name = catId.toLowerCase().replace(/[^a-z0-9-]/g, '-') || 'cat';
             const identity = [
               '---',
               'name: cat-cafe-l0-' + name,
               'description: Managed member identity',
-              `tools: ${workspaceTools}`,
+              `tools: ${local ? '[]' : workspaceTools}`,
               'subagents: []',
               '---',
               '',
@@ -252,7 +217,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
   if (
     !session ||
     session.projectRoot !== projectRoot ||
-    session.accountRevision !== account.accountRevision ||
+    (account && session.accountRevision !== account.accountRevision) ||
     prompt === undefined ||
     (resume ? !nativeId.test(resume) : !session.agentFile)
   )
@@ -280,6 +245,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
     const command = resolveCliCommand('kimi');
     if (!command) throw new Error('Kimi executable is unavailable');
     const current = await readAccount();
+    if (current.revision !== session.accountRevision) throw new Error('Kimi account is unavailable or changed');
     if (current.authType === 'oauth' && current.credentialVersion !== session.oauthCredentialVersion)
       throw new Error('kimi_managed_oauth_credential_changed');
     await options.beforeProviderLaunch?.({
@@ -297,7 +263,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
       // KIMI_MODEL_NAME selects the bound temporary model; --model resolves a config.toml alias instead.
       args: buildKimiLaunchArguments({
         ...launch,
-        model: current.authType === 'oauth' ? model : undefined,
+        model: current.authType === 'api_key' ? undefined : model,
         skillsDirectory: join(home, 'skills'),
       }).args,
       env: {
@@ -311,24 +277,25 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
         LOCALAPPDATA: home,
         TEMP: home,
         TMP: home,
-        KIMI_CODE_HOME: home,
+        KIMI_CODE_HOME: current.authType === 'native_tool' ? current.cliHome : home,
         KIMI_CODE_EXPERIMENTAL_FLAG: '1',
         KIMI_CODE_BUILTIN_PRODUCT_SKILLS: '0',
         KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT: '0',
         KIMI_DISABLE_TELEMETRY: '1',
         ...(current.authType === 'api_key' && current.loopback ? { NO_PROXY: '127.0.0.1,localhost' } : {}),
-        ...(current.authType === 'oauth'
-          ? {}
-          : buildApiKeyEnv(model, {
+        ...(current.authType === 'api_key'
+          ? buildApiKeyEnv(model, {
               CAT_CAFE_KIMI_API_KEY: current.apiKey,
               CAT_CAFE_KIMI_BASE_URL: current.baseUrl,
               KIMI_MODEL_CAPABILITIES: 'tool_use,dynamically_loaded_tools',
-            })),
+            })
+          : {}),
       },
       invocationId: options.invocationId,
       async assertLaunchCurrent() {
         request.activationSignal.throwIfAborted();
         const approved = await readAccount();
+        if (approved.revision !== session.accountRevision) throw new Error('Kimi account is unavailable or changed');
         if (
           approved.authType === 'oauth' &&
           (approved.credentialVersion !== session.oauthCredentialVersion ||
