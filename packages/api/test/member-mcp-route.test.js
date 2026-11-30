@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
 import './helpers/setup-cat-registry.js';
+import { CORE_11_TOOL_NAMES } from '@cat-cafe/mcp-server/dist/session-tool-surface.js';
 
 const { InvocationRegistry } = await import('../dist/domains/cats/services/agents/invocation/InvocationRegistry.js');
 const { registerMemberMcpRoutes } = await import('../dist/routes/member-mcp.js');
@@ -193,6 +194,53 @@ describe('member-mcp route', () => {
       const fwdRes = await post(app, { headers: { ...headers, 'x-forwarded-for': '10.0.0.1' } });
       assert.equal(fwdRes.statusCode, 403);
     } finally {
+      await app.close();
+    }
+  });
+  it('core-11 pilot advertises exactly the locked core and rejects old names', async () => {
+    const { app, registry } = await createApp({ families: ['collab', 'memory'] });
+    const previous = process.env.CAT_CAFE_MEMBER_TOOL_SURFACE;
+    const fetchCalls = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (!String(url).startsWith('http://127.0.0.1:59999')) return originalFetch(url, init);
+      fetchCalls.push(String(url));
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    process.env.CAT_CAFE_MEMBER_TOOL_SURFACE = 'core-11';
+    try {
+      const { invocationId, callbackToken } = await registry.create('user-1', 'opus', 'thread-1');
+      const headers = { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken };
+      const list = await post(app, { headers, body: { jsonrpc: '2.0', id: 10, method: 'tools/list', params: {} } });
+      assert.equal(list.statusCode, 200);
+      const names = (JSON.parse(list.body)?.result?.tools ?? []).map((tool) => tool.name).sort();
+      assert.deepEqual(names, [...CORE_11_TOOL_NAMES].sort(), 'the pilot must advertise exactly 11 tools');
+
+      const beforeCall = fetchCalls.length;
+      const oldName = await post(app, {
+        headers,
+        body: {
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: { name: 'cat_cafe_get_rich_block_rules', arguments: {} },
+        },
+      });
+      assert.equal(oldName.statusCode, 200);
+      const payload = JSON.parse(oldName.body);
+      assert.ok(payload?.error || payload?.result?.isError === true, 'old non-core name must be rejected');
+      assert.equal(
+        fetchCalls.length,
+        beforeCall,
+        'a rejected old name must not trigger a callback: ' + JSON.stringify(fetchCalls),
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previous === undefined) delete process.env.CAT_CAFE_MEMBER_TOOL_SURFACE;
+      else process.env.CAT_CAFE_MEMBER_TOOL_SURFACE = previous;
       await app.close();
     }
   });

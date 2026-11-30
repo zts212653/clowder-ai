@@ -55,6 +55,12 @@ export interface ToolsetEnv {
    * tool. `undefined` means no durable policy and the profile surface applies.
    */
   allowedToolNames?: readonly string[];
+  /**
+   * Phase-3 visibility projection for ordinary members (e.g. the 11-tool core).
+   * Shrink-only: registration intersects it with the profile/durable policy; it
+   * can never widen what the member is authorized to call.
+   */
+  visibleToolNames?: readonly string[];
 }
 
 /**
@@ -79,9 +85,20 @@ export function parseToolsetEnv(env: NodeJS.ProcessEnv = process.env): ToolsetEn
       throw new Error('Invalid watcher tool surface');
     allowedToolNames = [...new Set(names as string[])];
   }
+  let visibleToolNames: string[] | undefined;
+  if (env.CAT_CAFE_VISIBLE_TOOL_NAMES !== undefined) {
+    const names: unknown = JSON.parse(env.CAT_CAFE_VISIBLE_TOOL_NAMES);
+    if (
+      !Array.isArray(names) ||
+      !names.every((name) => typeof name === 'string' && CANONICAL_TOOL_REGISTRY.some((tool) => tool.name === name))
+    )
+      throw new Error('Invalid visible tool surface');
+    visibleToolNames = [...new Set(names as string[])];
+  }
   return {
     watcher: allowedToolNames !== undefined,
     ...(allowedToolNames ? { allowedToolNames } : {}),
+    ...(visibleToolNames ? { visibleToolNames } : {}),
     readonly: env.CAT_CAFE_READONLY === 'true',
     // Credential USABILITY, not env presence (#1494): a '{}' variant map, bad
     // JSON, a blank secret, or a path to a missing sidecar resolve zero keys
@@ -216,10 +233,13 @@ function registerTools(server: McpServer, tools: readonly ToolDef[], env: Toolse
   ) => RegisteredTool;
   const principal = resolvePostMessageRegistrationPrincipal(env);
   const allowedToolNames = env.allowedToolNames ? new Set(env.allowedToolNames) : null;
+  const visibleToolNames = env.visibleToolNames ? new Set(env.visibleToolNames) : null;
   for (const tool of tools) {
     // The durable invocation policy is an exact allowlist, not a profile:
     // unregistered tools fail closed at tools/call.
     if (allowedToolNames && !allowedToolNames.has(tool.name)) continue;
+    // Phase-3 visibility is a separate, shrink-only projection.
+    if (visibleToolNames && !visibleToolNames.has(tool.name)) continue;
     const annotations = tool.annotations;
     const deliveryMeta = projectSchemaDeliveryMeta(tool);
     const registered = registerExplicit(
