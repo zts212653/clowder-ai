@@ -126,7 +126,9 @@ export function useSettingsBindings() {
   const readPlugins = async () => {
     const read = ++inventoryRead.current;
     try {
-      const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins');
+      const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins', undefined, {
+        afterCurrentGet: true,
+      });
       if (read !== inventoryRead.current) return false;
       data.current = { ...data.current, plugins };
       return true;
@@ -357,7 +359,9 @@ export function useSettingsBindings() {
           { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: args.value },
           mutationRequestOptions(path),
         );
-        const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins');
+        const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins', undefined, {
+          afterCurrentGet: true,
+        });
         if (read !== inventoryRead.current) return false;
         data.current = { ...data.current, plugins };
       } else if (name === 'platform:openUrl') {
