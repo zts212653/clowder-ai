@@ -7,6 +7,12 @@ export interface SourceWorkCoordinates {
   readonly ownerRevision?: number;
 }
 
+export type SourceLookupResult =
+  | { readonly status: 'found'; readonly coordinates: SourceWorkCoordinates }
+  | { readonly status: 'missing' }
+  /** The scan budget ran out, so "missing" cannot be claimed. */
+  | { readonly status: 'incomplete' };
+
 /** The only fields the lookup needs from one artifact. */
 export interface SourceWorkCandidate {
   readonly sourceMessageId?: string | null;
@@ -46,9 +52,11 @@ export interface SourceScanDeps {
   projectLineage(input: { artifacts: GlobalArtifactDTO[] }): Promise<GlobalArtifactDTO[]>;
 }
 
-/** Global safety bounds for one save's source lookup (not a recency window). */
-const MAX_CATALOGUE_PAGES = 1_000;
-const MAX_MESSAGE_PAGES = 200;
+/** Extra continuation pages beyond the guaranteed first page of every member. */
+const CATALOGUE_CONTINUATION_PAGES = 1_000;
+const MESSAGE_CONTINUATION_PAGES = 1_000;
+/** Hard cap so one pathological save cannot scan forever. */
+const MAX_TOTAL_PAGES = 5_000;
 
 /**
  * Project every artifact of one message.
@@ -79,36 +87,31 @@ export function projectAllMessageArtifacts(
  * Resolve a work's jump coordinates by its fixed `contentRef` across every member
  * conversation of a topic.
  *
- * Two sources must be covered because the works endpoint shows both:
- *  - the F309 catalogue (independent works), paged with its own snapshot contract;
- *  - message-origin works, which only carry `work.contentRef` after lineage
- *    projection, so messages are scanned and projected here too.
- *
- * A catalogue card may have no message anchor; the message scan carries one, so a
- * message hit wins over a message-less catalogue hit.
+ * The FIRST page of every member is always scanned (the topic supports hundreds of
+ * members); continuation pages get a fixed allowance. If that allowance runs out
+ * before the work is found, the result is `incomplete` — never a silent "missing".
  */
 export async function findSourceWorkAcrossTopic(
   input: {
     contentRef: string;
     threads: readonly { readonly threadId: string; readonly title: string }[];
-    /** Threads that may expose the work through the F309 catalogue. */
     catalogueThreadIds: readonly string[];
   },
   deps: SourceScanDeps,
-): Promise<SourceWorkCoordinates | null> {
-  const catalogueHit = await scanCatalogue(input.contentRef, input.catalogueThreadIds, deps);
-  // A catalogue card with a real message anchor is already the best answer.
-  if (catalogueHit?.messageId) return catalogueHit;
-  const messageHit = await scanMessages(input.contentRef, input.threads, deps);
-  return mergeHits(catalogueHit, messageHit);
+): Promise<SourceLookupResult> {
+  const catalogue = await scanCatalogue(input.contentRef, input.catalogueThreadIds, deps);
+  if (catalogue.status === 'found' && catalogue.coordinates.messageId) return catalogue;
+  const messages = await scanMessages(input.contentRef, input.threads, deps);
+  if (catalogue.status === 'found' && messages.status === 'found') {
+    return { status: 'found', coordinates: mergeHits(catalogue.coordinates, messages.coordinates) };
+  }
+  if (messages.status === 'found') return messages;
+  if (catalogue.status === 'found') return catalogue;
+  if (catalogue.status === 'incomplete' || messages.status === 'incomplete') return { status: 'incomplete' };
+  return { status: 'missing' };
 }
 
-function mergeHits(
-  catalogue: SourceWorkCoordinates | null,
-  messages: SourceWorkCoordinates | null,
-): SourceWorkCoordinates | null {
-  if (!catalogue) return messages;
-  if (!messages) return catalogue;
+function mergeHits(catalogue: SourceWorkCoordinates, messages: SourceWorkCoordinates): SourceWorkCoordinates {
   return {
     threadId: messages.threadId ?? catalogue.threadId,
     ...pick('messageId', messages, catalogue),
@@ -131,53 +134,76 @@ async function scanCatalogue(
   contentRef: string,
   threadIds: readonly string[],
   deps: SourceScanDeps,
-): Promise<SourceWorkCoordinates | null> {
-  let budget = MAX_CATALOGUE_PAGES;
+): Promise<SourceLookupResult> {
+  const budget = { pages: Math.min(threadIds.length + CATALOGUE_CONTINUATION_PAGES, MAX_TOTAL_PAGES) };
   for (const threadId of threadIds) {
-    let after: string | undefined;
-    let snapshot: string | undefined;
-    while (budget > 0) {
-      budget -= 1;
-      const page = await deps.readCataloguePage({
-        threadId,
-        ...(after ? { after } : {}),
-        ...(snapshot ? { snapshot } : {}),
-      });
-      const hit = page.artifacts.find((artifact) => artifact.work?.contentRef === contentRef);
-      if (hit) return coordinates(threadId, hit);
-      if (!page.nextCursor) break;
-      after = page.nextCursor;
-      snapshot = page.snapshot;
-    }
+    const hit = await findInCatalogue(threadId, contentRef, deps, budget);
+    if (hit.status !== 'missing') return hit;
   }
-  return null;
+  return budget.pages <= 0 ? { status: 'incomplete' } : { status: 'missing' };
+}
+
+async function findInCatalogue(
+  threadId: string,
+  contentRef: string,
+  deps: SourceScanDeps,
+  budget: { pages: number },
+): Promise<SourceLookupResult> {
+  let after: string | undefined;
+  let snapshot: string | undefined;
+  while (budget.pages > 0) {
+    budget.pages -= 1;
+    const page = await deps.readCataloguePage({
+      threadId,
+      ...(after ? { after } : {}),
+      ...(snapshot ? { snapshot } : {}),
+    });
+    const hit = page.artifacts.find((artifact) => artifact.work?.contentRef === contentRef);
+    if (hit) return { status: 'found', coordinates: coordinates(threadId, hit) };
+    if (!page.nextCursor) return { status: 'missing' };
+    after = page.nextCursor;
+    snapshot = page.snapshot;
+  }
+  return { status: 'incomplete' };
 }
 
 async function scanMessages(
   contentRef: string,
   threads: readonly { readonly threadId: string; readonly title: string }[],
   deps: SourceScanDeps,
-): Promise<SourceWorkCoordinates | null> {
-  let budget = MAX_MESSAGE_PAGES;
+): Promise<SourceLookupResult> {
+  const budget = { pages: Math.min(threads.length + MESSAGE_CONTINUATION_PAGES, MAX_TOTAL_PAGES) };
   for (const thread of threads) {
-    let before: { timestamp: number; id?: string } | undefined;
-    while (budget > 0) {
-      budget -= 1;
-      const page = await deps.readMessagePage({ threadId: thread.threadId, ...(before ? { before } : {}) });
-      const projected = await deps.projectLineage({
-        artifacts: page.messages.flatMap((message) =>
-          deps
-            .projectMessage({ message, threadId: thread.threadId, threadTitle: thread.title })
-            .map((artifact) => ({ ...artifact, threadId: thread.threadId, threadTitle: thread.title })),
-        ),
-      });
-      const hit = projected.find((artifact) => artifact.work?.contentRef === contentRef);
-      if (hit) return coordinates(thread.threadId, hit);
-      if (page.exhausted || !page.nextCursor) break;
-      before = { timestamp: page.nextCursor.timestamp, id: page.nextCursor.id };
-    }
+    const hit = await findInMessages(thread.threadId, thread.title, contentRef, deps, budget);
+    if (hit.status !== 'missing') return hit;
   }
-  return null;
+  return budget.pages <= 0 ? { status: 'incomplete' } : { status: 'missing' };
+}
+
+async function findInMessages(
+  threadId: string,
+  threadTitle: string,
+  contentRef: string,
+  deps: SourceScanDeps,
+  budget: { pages: number },
+): Promise<SourceLookupResult> {
+  let before: { timestamp: number; id?: string } | undefined;
+  while (budget.pages > 0) {
+    budget.pages -= 1;
+    const page = await deps.readMessagePage({ threadId, ...(before ? { before } : {}) });
+    const projected = await deps.projectLineage({
+      artifacts: page.messages.flatMap((message) =>
+        deps
+          .projectMessage({ message, threadId, threadTitle })
+          .map((artifact) => ({ ...artifact, threadId, threadTitle })),
+      ),
+    });
+    const hit = projected.find((artifact) => artifact.work?.contentRef === contentRef);
+    if (hit) return { status: 'found', coordinates: coordinates(threadId, hit) };
+    if (page.exhausted || !page.nextCursor) return { status: 'missing' };
+    before = { timestamp: page.nextCursor.timestamp, id: page.nextCursor.id };
+  }
+  return { status: 'incomplete' };
 }
 
 function coordinates(threadId: string, artifact: SourceWorkCandidate): SourceWorkCoordinates {

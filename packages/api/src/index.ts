@@ -5436,7 +5436,7 @@ async function initializeApi(
     resolveSourceWork: ({ userId: ownerId, topicId, contentRef }) =>
       withIndependentWorksRead(artifactWorkLineageHolder.independent, ownerId, async (catalogue) => {
         const memberIds = new Set(await workTopicStore.listMembers(ownerId, topicId));
-        if (memberIds.size === 0) return null;
+        if (memberIds.size === 0) return { status: 'missing' as const };
         const threads = (await threadStore.list(ownerId))
           .filter((thread) => memberIds.has(thread.id))
           .map((thread) => ({ threadId: thread.id, title: thread.title ?? thread.id }));

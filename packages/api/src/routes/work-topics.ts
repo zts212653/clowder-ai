@@ -20,7 +20,7 @@ import { resolveThreadAttentionGroups } from '../domains/thread-navigation/threa
 import type { TopicFileService } from '../domains/work-topics/topic-file-service.js';
 import { isWorkTopicError } from '../domains/work-topics/work-topic-errors.js';
 import type { WorkTopicService } from '../domains/work-topics/work-topic-service.js';
-import { enrichDeliverySource } from '../domains/work-topics/work-topic-source-work.js';
+import { type DeliverySourceResolution, enrichDeliverySource } from '../domains/work-topics/work-topic-source-work.js';
 import { WorkspaceSecurityError } from '../domains/workspace/workspace-security-error.js';
 import { resolveUserId } from '../utils/request-identity.js';
 
@@ -39,7 +39,7 @@ export interface WorkTopicRoutesOptions {
     userId: string;
     topicId: string;
     contentRef: string;
-  }) => Promise<{ threadId?: string; messageId?: string; ownerRevision?: number } | null>;
+  }) => Promise<DeliverySourceResolution>;
 }
 
 /** Uniform failure body; caller assigns `reply.status(...)` inside `fail`. */
@@ -304,7 +304,9 @@ export const workTopicRoutes: FastifyPluginAsync<WorkTopicRoutesOptions> = async
     const userId = currentUser(request);
     const input: SaveWorkTopicDeliveryInput = parsed.data;
     const enriched = await enrichDeliverySource(input, (contentRef) =>
-      opts.resolveSourceWork ? opts.resolveSourceWork({ userId, topicId: id, contentRef }) : Promise.resolve(null),
+      opts.resolveSourceWork
+        ? opts.resolveSourceWork({ userId, topicId: id, contentRef })
+        : Promise.resolve({ status: 'missing' as const }),
     );
     try {
       const result = await topicFileService.saveDelivery(userId, id, enriched);
