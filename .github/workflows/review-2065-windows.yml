@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [legacy]
+        journey: [owner-temp]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -66,6 +66,10 @@ jobs:
         if: matrix.journey == 'accounts'
         shell: pwsh
         run: .github/review-2065/accounts.ps1
+      - name: Original account access to the actual elevated Inno helper
+        if: matrix.journey == 'owner-temp'
+        shell: pwsh
+        run: .github/review-2065/owner-temp.ps1
       - name: Preserve bounded synthetic evidence
         if: always() && env.CANDIDATE_ROOT != ''
         uses: actions/upload-artifact@v4

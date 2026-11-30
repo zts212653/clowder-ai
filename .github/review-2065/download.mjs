@@ -11,7 +11,7 @@ assert.equal(process.env.RUNNER_OS, 'Windows');
 assert.equal(process.env.GITHUB_REPOSITORY, REPOSITORY);
 const runId = process.env.PRODUCER_RUN;
 const journey = process.env.JOURNEY;
-assert.ok(['legacy', 'fresh', 'accounts'].includes(journey));
+assert.ok(['legacy', 'fresh', 'accounts', 'owner-temp'].includes(journey));
 assert.match(runId, /^[1-9]\d{0,15}$/);
 const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'pr2065-legacy-'));
 const evidence = path.join(root, 'evidence');
