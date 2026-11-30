@@ -31,6 +31,7 @@ import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js'
 import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
+import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
 
 export interface LibraryRoutesOptions {
@@ -301,12 +302,22 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     const body = request.body as { force?: boolean } | undefined;
     const force = body?.force === true;
 
-    if (manifest.id === 'project:cat-cafe' && opts.indexBuilder) {
+    if (manifest.id === 'project:cat-cafe') {
+      if (!opts.indexBuilder) return reply.code(503).send({ error: 'Memory project index unavailable' });
+      const previousStatus = manifest.status;
       setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
-      const result = await opts.indexBuilder.rebuild({ force });
-      setCollectionStatusBestEffort(opts.catalog, manifest.id, 'active');
-      persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'active');
-      return { indexed: result.docsIndexed, skipped: result.docsSkipped, blocked: false, secretFindings: [] };
+      try {
+        const result = await opts.indexBuilder.rebuild({ force });
+        setCollectionStatusBestEffort(opts.catalog, manifest.id, 'active');
+        persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'active');
+        return { indexed: result.docsIndexed, skipped: result.docsSkipped, blocked: false, secretFindings: [] };
+      } catch (error) {
+        setCollectionStatusBestEffort(opts.catalog, manifest.id, previousStatus ?? 'active');
+        if (error instanceof MemoryProviderCallError) {
+          return reply.code(503).send({ error: 'Memory project index unavailable' });
+        }
+        throw error;
+      }
     }
 
     const scanner = resolveCollectionScanner(manifest);

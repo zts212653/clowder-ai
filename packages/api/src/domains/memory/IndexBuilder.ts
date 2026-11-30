@@ -101,6 +101,7 @@ function detectScanner(docsRoot: string, exclude?: string[]): { scanner: RepoSca
   return { scanner: generic ? new GenericRepoScanner() : new CatCafeScanner(exclude), scanRoot };
 }
 
+/** Standalone index compiler for caller-owned fixtures. The hosted project uses the admitted plugin. */
 export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilder {
   private readonly pendingMentionDocAnchors = new Set<string>();
   private publishedSnapshot?: PublishedDocumentSnapshot;

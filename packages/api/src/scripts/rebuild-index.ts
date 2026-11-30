@@ -1,64 +1,40 @@
-/**
- * F102 Phase B: rebuild-index CLI
- * Scans docs/, parses frontmatter, rebuilds evidence.sqlite FTS index.
- *
- * Usage: pnpm --filter @cat-cafe/api rebuild-index [--force]
- */
-
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { IndexBuilder } from '../domains/memory/IndexBuilder.js';
-import { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
+import { pathToFileURL } from 'node:url';
+import { deploymentDefaults } from '@cat-cafe/shared';
+import { z } from 'zod';
 import { createModuleLogger } from '../infrastructure/logger.js';
 
 const log = createModuleLogger('rebuild-index');
+const sessionResponse = z.object({ csrfToken: z.string().min(1) });
+const rebuildResponse = z.object({ indexed: z.number().int().nonnegative(), skipped: z.number().int().nonnegative() });
 
-interface RebuildIndexArgs {
-  force: boolean;
-  docsRoot: string;
-  dbPath: string;
-}
-
-function parseArgs(argv: string[]): RebuildIndexArgs {
-  const force = argv.includes('--force');
-  const docsRoot = join(process.cwd(), 'docs');
-  const dbPath = join(process.cwd(), 'data', 'evidence.sqlite');
-  return { force, docsRoot, dbPath };
-}
-
+/** Rebuild the active Host's project index through its normal local Owner route. */
 export async function runRebuildIndexCli(argv: string[] = process.argv.slice(2)): Promise<void> {
-  const args = parseArgs(argv);
-
-  log.info({ docs: args.docsRoot, db: args.dbPath, force: args.force }, 'Rebuild index starting');
-
-  const store = new SqliteEvidenceStore(args.dbPath);
-  await store.initialize();
-
-  const builder = new IndexBuilder(store, args.docsRoot);
-
-  const result = await builder.rebuild({ force: args.force });
-
-  log.info(
-    { docsIndexed: result.docsIndexed, docsSkipped: result.docsSkipped, durationMs: result.durationMs },
-    'Index rebuilt',
-  );
-
-  const consistency = await builder.checkConsistency();
-  if (!consistency.ok) {
-    log.error({ docCount: consistency.docCount, ftsCount: consistency.ftsCount }, 'CONSISTENCY ERROR');
-    process.exitCode = 1;
-  } else {
-    log.info({ docCount: consistency.docCount }, 'Consistency check passed');
-  }
-
-  store.close();
+  const port = Number(process.env.API_SERVER_PORT ?? deploymentDefaults.apiPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid API_SERVER_PORT');
+  const origin = 'http://127.0.0.1:' + port;
+  const session = await fetch(origin + '/api/session', { redirect: 'error' });
+  if (!session.ok) throw new Error('Local Owner session failed (HTTP ' + session.status + ')');
+  const { csrfToken } = sessionResponse.parse(await session.json());
+  const cookie = session.headers
+    .getSetCookie()
+    .map((header) => header.split(';', 1)[0])
+    .join('; ');
+  if (!cookie) throw new Error('The local Host did not issue an Owner session');
+  const response = await fetch(origin + '/api/library/project%3Acat-cafe/rebuild', {
+    method: 'POST',
+    redirect: 'error',
+    headers: { origin, cookie, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ force: argv.includes('--force') }),
+  });
+  if (!response.ok) throw new Error('Project index rebuild failed (HTTP ' + response.status + ')');
+  const { indexed, skipped } = rebuildResponse.parse(await response.json());
+  log.info({ docsIndexed: indexed, docsSkipped: skipped }, 'Project index rebuilt');
 }
 
-// Direct invocation
 const entryPath = process.argv[1];
-if (entryPath && entryPath === fileURLToPath(import.meta.url)) {
-  runRebuildIndexCli().catch((err) => {
-    log.error({ error: err }, 'Fatal error');
+if (entryPath && pathToFileURL(entryPath).href === import.meta.url) {
+  runRebuildIndexCli().catch((error) => {
+    log.error({ err: error }, 'Rebuild failed');
     process.exitCode = 1;
   });
 }
