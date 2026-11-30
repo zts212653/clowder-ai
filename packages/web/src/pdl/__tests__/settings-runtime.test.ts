@@ -682,6 +682,76 @@ it.each([
   }
 });
 
+it('ignores a late startup list after a newer install projection disables a plugin', async () => {
+  const olderList = Promise.withResolvers<Response>();
+  const plugin = {
+    pluginId: 'race.install',
+    displayName: 'Installed plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'enabled',
+    live: 'running',
+    config: 'ready',
+    auth: 'not-required',
+    actions: { install: false, setEnabled: true, uninstall: true, blockingReasons: [] },
+  };
+  const healthy = { ...plugin, pluginId: 'race.install.healthy', displayName: 'Healthy plugin' };
+  const disabled = { ...plugin, intent: 'disabled', live: 'stopped' };
+  const fragment = (id: string, title: string) => ({
+    id,
+    inserts: [{ id: 'entry', anchor: 'panel.tools', at: 'inside', node: { title, open: { node: id } } }],
+    views: { [id]: { type: 'frame', src: 'https://tool.test/example/' } },
+  });
+  const keptFragments = { [healthy.pluginId]: fragment('healthy-install', healthy.displayName) };
+  let lists = 0;
+  vi.mocked(apiFetch).mockImplementation(async (url) => {
+    if (url === '/api/plugin-manager/plugins') {
+      lists += 1;
+      return lists === 1 ? olderList.promise : Response.json({ plugins: [disabled, healthy] });
+    }
+    if (url === '/api/plugin-manager/plugins/install') return Response.json({});
+    if (url === '/api/plugin-manager/pdl') return Response.json({ fragments: keptFragments });
+    throw new Error(`Unexpected inventory URL: ${url}`);
+  });
+  const hookDom = new JSDOM('<!doctype html>');
+  vi.stubGlobal('window', hookDom.window);
+  vi.stubGlobal('document', hookDom.window.document);
+  const { cleanup, renderHook } = await import('./hook-host');
+  const { result } = renderHook(useSettingsBindings);
+  let dom: Awaited<ReturnType<typeof boot>>['dom'] | undefined;
+  try {
+    const console = await boot([], undefined, undefined, {
+      owner: result.current,
+      afterStart: async (w) => {
+        try {
+          expect(lists).toBe(1);
+          await result.current.action('settingsPluginInstall', {
+            value: JSON.stringify({ source: { kind: 'catalog', catalogId: 'race.install' } }),
+          });
+          await vi.waitFor(() => {
+            expect(result.current.data.plugins?.plugins[0].intent).toBe('disabled');
+          });
+        } finally {
+          olderList.resolve(Response.json({ plugins: [plugin, healthy] }));
+        }
+      },
+    });
+    dom = console.dom;
+    const { w, errors } = console;
+    expect(result.current.data.plugins?.plugins.map(({ intent }) => intent)).toEqual(['disabled', 'enabled']);
+    expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins[0].intent')).toBe('disabled');
+    expect(w.eval("plugOn('race.install')")).toBe(false);
+    expect(w.eval("pdlEntry('plugin:race.install/entry')")).toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom?.window.close();
+    await cleanup();
+    hookDom.window.close();
+    vi.unstubAllGlobals();
+    vi.mocked(apiFetch).mockReset();
+  }
+});
+
 function capabilityData() {
   return {
     items: [
