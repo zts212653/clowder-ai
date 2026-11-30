@@ -39,6 +39,7 @@ function bindPluginSpaces() {
   }
   // The plugin list is always read (entries follow it); a pushed operation change re-reads it.
   api.on('cat-cafe:plugin-operation-changed', function () {
+    if (inventoryRetryTimer !== undefined) return;
     settleHold(read());
   });
   function opOf(plugin) {
