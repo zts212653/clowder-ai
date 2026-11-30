@@ -1,7 +1,9 @@
 . (Join-Path $PSScriptRoot 'runtime.ps1')
+. (Join-Path $PSScriptRoot 'windows-capability.ps1')
 $phase = 'fresh-preflight'
 try {
   Assert-Free
+  Record-WindowsInteractionCapability
   if ($root -notmatch '^D:\\') { throw 'Fresh install target must be on D' }
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $install = Join-Path $root 'program'
