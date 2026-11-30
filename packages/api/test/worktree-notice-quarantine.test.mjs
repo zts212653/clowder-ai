@@ -4,11 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fixture, git } from '../../../scripts/lib/worktree-finish-fixture.mjs';
+import { fixture, git, idle } from '../../../scripts/lib/worktree-finish-fixture.mjs';
 import { mergedNoticeKey } from '../../../scripts/lib/worktree-merged-notices.mjs';
 import { moveToQuarantine, quarantineRoot } from '../../../scripts/lib/worktree-quarantine.mjs';
+import { ownerWorktreeRetention } from '../../../scripts/worktree-owner-retention.mjs';
 import { selectedWorktreeRoots } from '../src/infrastructure/worktrees/managed-worktree-repos.ts';
 import { WorktreeNoticeService } from '../src/infrastructure/worktrees/WorktreeNoticeService.ts';
+import { WorktreeNoticeStartGuard } from '../src/infrastructure/worktrees/WorktreeNoticeStartGuard.ts';
 import { worktreeNoticeQueryEnv as queryEnv } from './helpers/worktree-notice-cli-fixture.mjs';
 
 test('only an explicit and current directory selection from the current account admits a repo', () => {
@@ -26,6 +28,147 @@ test('only an explicit and current directory selection from the current account 
     }),
     [],
   );
+});
+
+function defaultNoticeFixture(f, head = git(f.repo, 'rev-parse', 'HEAD').trim()) {
+  const userId = 'owner-user';
+  const threadId = 'thread_original';
+  const owner = 'codex61-sol';
+  const sourceRef = 'pr:fixture/repo#42';
+  const origin = { threadId, userId, sourceRef, role: 'review' };
+  const make = (repository, name) => {
+    const path = repository.make(name);
+    git(path, 'config', '--worktree', 'catcafe.lifecycle.origin', JSON.stringify(origin));
+    return path;
+  };
+  const messages = [];
+  const options = {
+    repoRoot: f.repo,
+    scriptRoot: resolve('../..'),
+    ownerUserId: userId,
+    getThread: async () => ({ createdBy: userId }),
+    queryEnv: queryEnv(f, head),
+    readOwnerState: async () => ({ owned: true, pinned: false, working: false }),
+    isOwnerAvailable: () => true,
+    getEngagementPolicy: () => undefined,
+    deliver: async (message) => {
+      messages.push(message);
+      return 'message';
+    },
+    warn() {},
+  };
+  return { head, origin, owner, make, messages, options };
+}
+
+test(
+  'a connected directory stays available without inheriting default automatic release',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const primary = fixture();
+    const connected = fixture();
+    try {
+      const { head, origin, owner, make, messages, options } = defaultNoticeFixture(primary);
+      git(connected.repo, 'fetch', primary.repo, 'HEAD');
+      git(connected.repo, 'update-ref', 'refs/heads/main', head);
+      git(connected.repo, 'update-ref', 'refs/remotes/origin/main', head);
+      const release = make(primary, 'deploy-release');
+      const untouched = make(connected, 'connected-worktree');
+      mkdirSync(join(untouched, 'node_modules'));
+      writeFileSync(join(untouched, 'node_modules', 'keep.txt'), 'cache');
+      const prior = make(connected, 'old-isolation');
+      const qroot = quarantineRoot(connected.root);
+      const born = git(prior, 'config', '--worktree', '--get', 'catcafe.lifecycle.createdat').trim();
+      const key = mergedNoticeKey(connected.repo, prior, head, owner, origin.sourceRef, head, born);
+      moveToQuarantine({
+        repo: connected.repo,
+        root: qroot,
+        entry: {
+          name: 'old-isolation',
+          path: prior,
+          registered: true,
+          kind: 'worktree',
+          notice: { ...origin, path: prior, key, head, owner },
+        },
+      });
+      const ledger = join(qroot, 'ledger.jsonl');
+      const [pending] = readFileSync(ledger, 'utf8').split('\n');
+      writeFileSync(ledger, `${pending}\n`);
+      const source = { kind: 'directory-selection' };
+      const selected = selectedWorktreeRoots(origin.userId, {
+        roots: [{ id: 'connected', path: connected.repo }],
+        rootEpochs: { connected: 1 },
+        operations: [{ userId: origin.userId, rootId: 'connected', root: connected.repo, expectedEpoch: 0, source }],
+      });
+      assert.deepEqual(selected, [connected.repo]);
+      const service = new WorktreeNoticeService({ ...options, repoRoots: async () => [primary.repo, ...selected] });
+      await service.sweep();
+      assert.equal(existsSync(release), false);
+      assert.equal(git(untouched, 'rev-parse', 'HEAD').trim(), head);
+      assert.equal(readFileSync(join(untouched, 'node_modules', 'keep.txt'), 'utf8'), 'cache');
+      assert.deepEqual(
+        messages.map((entry) => entry.source.meta.worktreeNotice.kind),
+        ['merged-removed', 'merged-quarantined'],
+      );
+      const retention = (action) =>
+        ownerWorktreeRetention({
+          repos: selected,
+          userId: origin.userId,
+          readOwnerState: async () => ({ userId: origin.userId, owned: true, pinned: false, working: false }),
+          cwdProbe: idle,
+          action,
+        });
+      const { items } = await retention({ action: 'list' });
+      assert.equal(items[0]?.originalPath, prior);
+      assert.deepEqual(await retention({ action: 'restore', id: items[0].id }), { state: 'restored' });
+      assert.equal(git(prior, 'rev-parse', 'HEAD').trim(), head);
+    } finally {
+      rmSync(primary.root, { recursive: true, force: true });
+      rmSync(connected.root, { recursive: true, force: true });
+    }
+  },
+);
+
+test('default release returns a dirty checkout to its original owner and the start guard rechecks it', async () => {
+  const f = fixture();
+  try {
+    const { origin, owner, make, messages, options } = defaultNoticeFixture(f);
+    const path = make(f, 'dirty-deployment-worktree');
+    const draft = 'uncommitted work to preserve\n';
+    writeFileSync(join(path, 'README.md'), draft);
+    await new WorktreeNoticeService(options).sweep();
+    const [notice] = messages;
+    assert.equal(readFileSync(join(path, 'README.md'), 'utf8'), draft);
+    assert.equal(notice?.source.meta.worktreeNotice.kind, 'merged-unfinished');
+    assert.equal(notice?.targetCatId, owner);
+    assert.equal(notice.source.meta.worktreeNotice.ownerAction, 'queued');
+
+    const from = { kind: 'system', service: 'worktree-lifecycle' };
+    const guardOptions = {
+      repoRoot: f.repo,
+      scriptRoot: options.scriptRoot,
+      queryEnv: options.queryEnv,
+      messageStore: { getByIdempotencyKey: async () => ({ ...notice, from, timestamp: Date.now() }) },
+      getThread: options.getThread,
+    };
+    const entry = {
+      kind: 'private_input',
+      threadId: origin.threadId,
+      from,
+      owner: { kind: 'user', userId: origin.userId },
+      targets: [owner],
+      payload: { sourceRecordId: `${notice.idempotencyKey}:private` },
+    };
+    const guard = new WorktreeNoticeStartGuard(guardOptions);
+    assert.deepEqual(await guard.check(entry, owner), { ok: true });
+    const optedIn = new WorktreeNoticeStartGuard({ ...guardOptions, quarantineUserId: origin.userId });
+    assert.deepEqual(await optedIn.check(entry, owner), { ok: false, reason: 'notice_stale' });
+    git(path, 'add', 'README.md');
+    git(path, 'commit', '-qm', 'move beyond the noticed head');
+    assert.deepEqual(await guard.check(entry, owner), { ok: false, reason: 'notice_stale' });
+    assert.equal(readFileSync(join(path, 'README.md'), 'utf8'), draft);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
 });
 
 test('the real service checks current owner state for the worker and never queues a removal', async () => {

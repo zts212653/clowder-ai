@@ -146,10 +146,17 @@ export function retireMergedWorktree({ repo, path, head, sourceRef, threadId, us
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv[2] === '--reconcile' && process.argv.length >= 4 && process.argv.length <= 5) {
+    const mode = process.argv[2];
+    if (
+      ['--reconcile', '--reconcile-quarantines'].includes(mode) &&
+      process.argv.length >= 4 &&
+      process.argv.length <= 5
+    ) {
       const repo = mainRepoFrom(process.argv[3]);
       const userId = process.argv[4];
-      const result = reconcileAutomaticReleases(repo, { userId });
+      // Connected repositories can recover prior quarantine receipts without entering automatic release.
+      const result =
+        mode === '--reconcile' ? reconcileAutomaticReleases(repo, { userId }) : { reconciled: 0, warnings: [] };
       result.reconciled += reconcileWorktreeQuarantines(repo, userId);
       console.log(JSON.stringify(result));
     } else {

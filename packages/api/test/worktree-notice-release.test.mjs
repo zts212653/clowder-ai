@@ -61,13 +61,14 @@ test('a persisted busy reminder is canceled by the actual Queue after its exact 
       autoDrain: false,
       worktreeNoticeStartGuard: { check: (...args) => guard.check(...args) },
     });
-    guard = new WorktreeNoticeStartGuard({
+    const guardOptions = {
       repoRoot: f.repo,
       scriptRoot: resolve('../..'),
       messageStore: runtime.messages,
       getThread: async () => ({ createdBy: 'owner-user' }),
       queryEnv: env,
-    });
+    };
+    guard = new WorktreeNoticeStartGuard(guardOptions);
     const send = createDeliverFn({
       messageStore: runtime.messages,
       persistedQueueDelivery: new PersistedQueueDelivery({
@@ -95,8 +96,9 @@ test('a persisted busy reminder is canceled by the actual Queue after its exact 
     await send(input);
     const old = runtime.queue.list(notice.threadId, notice.userId)[0];
     assert.ok(old);
+    const optInGuard = new WorktreeNoticeStartGuard({ ...guardOptions, quarantineUserId: notice.userId });
     assert.deepEqual(
-      await guard.check(old, notice.owner),
+      await optInGuard.check(old, notice.owner),
       { ok: false, reason: 'notice_stale' },
       'the old private finish command cannot bypass scheduled quarantine',
     );

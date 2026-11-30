@@ -1961,6 +1961,8 @@ async function initializeApi(
   const { managedWorktreeRepos } = await import('./infrastructure/worktrees/managed-worktree-repos.js');
   const { createWorktreeRetentionFactory } = await import('./infrastructure/worktrees/plugin-worktree-retention.js');
   const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
+  const quarantineUserId =
+    process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim() === privateUserId ? privateUserId : undefined;
   const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string) => {
     if (userId !== privateUserId || !(await worktreeRepos()).includes(repo)) return null;
     const thread = await threadStore.get(threadId);
@@ -1979,7 +1981,7 @@ async function initializeApi(
   };
   const worktreeNotices = new WorktreeNoticeService({
     ownerUserId: privateUserId,
-    quarantineUserId: process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim(),
+    quarantineUserId,
     repoRoots: worktreeRepos,
     readOwnerState: readWorktreeOwnerState,
     repoRoot,
@@ -3155,7 +3157,7 @@ async function initializeApi(
       deploymentWaitStartGuard,
       worktreeNoticeStartGuard: new WorktreeNoticeStartGuard({
         repoRoot,
-        repoRoots: worktreeRepos,
+        quarantineUserId,
         scriptRoot: runtimeEntrypointRoot,
         messageStore,
         getThread: async (id) => threadStore.get(id),

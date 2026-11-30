@@ -1,6 +1,6 @@
 /** Existing lifecycle sweep: finish merged idle checkouts, deliver expiry/results through History. */
 import { execFile } from 'node:child_process';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { formatWorktreeNotice, type WorktreeNotice, worktreeNoticeSchema } from '@cat-cafe/shared';
 import { z } from 'zod';
@@ -8,6 +8,7 @@ import {
   type EngagementPolicyReader,
   readEngagementPolicy,
 } from '../../domains/routing-context/ScarceSeatNotificationPolicy.js';
+import { pathsEqual } from '../../utils/project-path.js';
 import type { DeliverOpts } from '../scheduler/types.js';
 import { runWorktreeQuarantine, type WorktreeOwnerState } from './run-worktree-quarantine.js';
 
@@ -122,7 +123,7 @@ export class WorktreeNoticeService {
     }
     if (notice.kind !== 'merged-unfinished' || !notice.head) return undefined;
     const request = { ...notice, head: notice.head };
-    if (notice.userId !== this.deps.ownerUserId || notice.userId !== this.deps.quarantineUserId) {
+    if (!this.usesQuarantine(notice.userId)) {
       return this.finishMergedWorktree(request, signal, repo);
     }
     const receipt = await runWorktreeQuarantine(
@@ -144,6 +145,10 @@ export class WorktreeNoticeService {
     )
       throw new Error('automatic quarantine receipt mismatch');
     return receipt;
+  }
+
+  private usesQuarantine(userId: string): boolean {
+    return userId === this.deps.ownerUserId && userId === this.deps.quarantineUserId;
   }
 
   private async finishMergedWorktree(
@@ -219,8 +224,10 @@ export class WorktreeNoticeService {
     if (outcome && 'reason' in outcome && outcome.reason && routineHolds.has(outcome.reason)) return 0;
     const release = outcome && 'archivePath' in outcome ? outcome : undefined;
     if (this.stopped) return 0;
-    // Scheduled merged notices cannot delegate permanent removal to an agent.
-    const needsOwner = !release && notice.kind.startsWith('retention-');
+    const defaultFollowUp =
+      !this.usesQuarantine(notice.userId) &&
+      (notice.kind === 'merged-unfinished' || notice.kind === 'merged-retirement-blocked');
+    const needsOwner = !release && (notice.kind.startsWith('retention-') || defaultFollowUp);
     const ownerAction = this.ownerFollowUp(notice.owner, needsOwner);
     const display = worktreeNoticeSchema.parse({
       ...notice,
@@ -261,11 +268,12 @@ export class WorktreeNoticeService {
     const controller = new AbortController();
     this.controller = controller;
     const roots = this.deps.repoRoots ? await this.deps.repoRoots() : [this.deps.repoRoot];
+    const deployment = resolve(this.deps.repoRoot);
     let delivered = 0;
     for (const repo of new Set(roots)) {
       if (controller.signal.aborted) break;
       try {
-        delivered += await this.scanRepo(repo, controller.signal);
+        delivered += await this.scanRepo(repo, controller.signal, pathsEqual(resolve(repo), deployment));
       } catch (error) {
         if (!this.stopped) this.deps.warn(`worktree notice scan failed: ${String(error)}`);
       }
@@ -273,12 +281,12 @@ export class WorktreeNoticeService {
     return delivered;
   }
 
-  private async scanRepo(repo: string, signal: AbortSignal): Promise<number> {
+  private async scanRepo(repo: string, signal: AbortSignal, deployment: boolean): Promise<number> {
     const recovery = await execute(
       process.execPath,
       [
         join(this.deps.scriptRoot, 'scripts/worktree-retire-merged.mjs'),
-        '--reconcile',
+        deployment ? '--reconcile' : '--reconcile-quarantines',
         repo,
         ...(this.deps.ownerUserId ? [this.deps.ownerUserId] : []),
       ],
@@ -297,7 +305,12 @@ export class WorktreeNoticeService {
       this.deps.warn('interrupted worktree release needs manual recovery; automatic retries paused');
     const { stdout } = await execute(
       process.execPath,
-      [join(this.deps.scriptRoot, 'scripts/worktree-inventory.mjs'), '--repo', repo, '--notices', '--merged'],
+      [
+        join(this.deps.scriptRoot, 'scripts/worktree-inventory.mjs'),
+        '--repo',
+        repo,
+        ...(deployment ? ['--notices', '--merged'] : ['--quarantine-notices']),
+      ],
       {
         cwd: this.deps.scriptRoot,
         timeout: 60000,
