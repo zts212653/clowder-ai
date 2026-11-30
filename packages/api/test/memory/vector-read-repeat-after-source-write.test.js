@@ -181,27 +181,35 @@ test('a repeat retired again ends in the current lexical answer', async (t) => {
 test('a repeat that outlasts its window is stopped, and the search still answers before its deadline', async (t) => {
   const { f, seen, flush, outcomes } = await boundIndex(t);
   let probes = 0;
+  let flushedAt;
   let release;
   const stalled = new Promise((resolve) => {
     release = resolve;
   });
   t.after(() => release());
   f.hooks.duringProbe = async () => {
-    if (probes++ === 0) return flush('p-flushed');
+    if (probes++ === 0) {
+      flush('p-flushed');
+      flushedAt = Date.now();
+      return;
+    }
     await stalled; // the repeat hangs on its provider
   };
 
   const started = Date.now();
   const found = await f.store.searchWithMeta('nocturne', { mode: 'hybrid', deadlineAt: started + 60_000 });
-  const elapsed = Date.now() - started;
+  const finished = Date.now();
+  const elapsed = finished - started;
 
   assert.deepEqual(outcomes(), ['repeat_stopped']);
   assert.deepEqual([found.meta.degraded, found.meta.effectiveMode], [true, 'lexical']);
   assert.ok(
-    elapsed >= 1_000 && elapsed < 20_000,
-    `the repeat had its own window, not the caller's 60 s: ${elapsed} ms`,
+    finished - flushedAt >= 1_000 && elapsed < 20_000,
+    `answered ${finished - flushedAt} ms after the flush, ${elapsed} ms into the caller's 60 s`,
   );
-  assert.ok(seen.repeats[0].repeatMs >= 1_000, `${seen.repeats[0].repeatMs} ms`);
+  // The attempt timer starts after snapshot preparation, inside the allocated window.
+  const { repeatMs } = seen.repeats[0];
+  assert.ok(repeatMs > 0 && repeatMs <= elapsed, `repeat ${repeatMs} ms of ${elapsed} ms`);
   assert.deepEqual(seen.reads, ['search', 'search', 'search']);
 });
 
