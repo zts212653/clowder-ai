@@ -4206,6 +4206,7 @@ export class QueueProcessor {
    */
   private async isIndependentHandoffFollowUp(entry: QueueEntry, waiting: WaitingTaskHandoff): Promise<boolean> {
     const [target] = entry.targets;
+    const authorIntent = target ? entry.delivery.authorIntentByTarget?.[target] : undefined;
     const { messageId, sourceRecordId } = entry.payload;
     const { actionSuccessorFence, executionScope, waitContinuationCarrier, liveSessionId, a2aTriggerMessageId } =
       entry.execution;
@@ -4216,7 +4217,7 @@ export class QueueProcessor {
       entry.targets.length !== 1 ||
       !target ||
       waiting.targets.has(target) ||
-      entry.delivery.authorIntentByTarget?.[target]?.requested === 'continue_current' ||
+      (authorIntent?.requested === 'continue_current' && authorIntent.fallbackAt === undefined) ||
       !this.isSlotAdmissible(entry.threadId, target, entry) ||
       !messageId ||
       waiting.sources.has(messageId) ||
