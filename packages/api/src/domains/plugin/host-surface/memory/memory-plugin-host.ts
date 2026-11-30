@@ -11,8 +11,8 @@ import { type EntityDispatchInput, entityOutputSchemas } from '@clowder-ai/plugi
 import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
 import {
   INDEX_PROJECT_DOCUMENTS,
-  type MemoryProjectDocuments,
   type MemoryIndexStatusRequest,
+  type MemoryProjectDocuments,
   type MemoryProjectIndexRequest,
   memoryIndexStatusResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';

@@ -3,6 +3,9 @@ import { createReadStream, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setImmediate as yieldToIo } from 'node:timers/promises';
+import { mirrorDocAliases } from './doc-alias-mirror.js';
+import { embedCurrentDocuments } from './embed-current-documents.js';
+import { embedPassages } from './embed-utils.js';
 import type {
   ConsistencyReport,
   EmbedModelInfo,
@@ -12,9 +15,6 @@ import type {
   RebuildResult,
   ThreadIndexRefreshOptions,
 } from './interfaces.js';
-import { mirrorDocAliases } from './doc-alias-mirror.js';
-import { embedCurrentDocuments } from './embed-current-documents.js';
-import { embedPassages } from './embed-utils.js';
 import { buildSearchableMessageContent } from './message-search-content.js';
 import { type PassageVectorStore, passageVectorKey } from './PassageVectorStore.js';
 import { readPassageEmbeddingPage } from './passage-embedding-page.js';

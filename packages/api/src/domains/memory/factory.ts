@@ -10,7 +10,6 @@ import { loadEntitySeeds, shouldSkipProposalEntity } from './entity-seeds.js';
 import { loadExternalCollections } from './external-collections.js';
 import { GlobalIndexBuilder } from './GlobalIndexBuilder.js';
 import { HostedProjectIndex, type ProjectIndexPort } from './HostedProjectIndex.js';
-import type { MessageListFn, ThreadListFn } from './MemoryIndexMaintenance.js';
 import type {
   EmbedConfig,
   IEmbeddingService,
@@ -26,6 +25,7 @@ import { LibraryCatalog } from './LibraryCatalog.js';
 import { MarkerQueue } from './MarkerQueue.js';
 import { MaterializationService } from './MaterializationService.js';
 import { MemoryEmbeddingLifecycle } from './MemoryEmbeddingLifecycle.js';
+import type { MessageListFn, ThreadListFn } from './MemoryIndexMaintenance.js';
 import type { PassageVectorStore } from './PassageVectorStore.js';
 import { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
 import { PublishedDocumentSource } from './PublishedDocumentSource.js';

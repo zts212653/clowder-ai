@@ -19,11 +19,13 @@ import type {
 } from './interfaces.js';
 import {
   MemoryIndexMaintenance,
-  ThreadIndexSourceUnavailableError,
   type MessageListFn,
+  ThreadIndexSourceUnavailableError,
   type ThreadListFn,
 } from './MemoryIndexMaintenance.js';
+
 export type { MessageListFn, StoredMessageSnapshot, ThreadListFn, ThreadSnapshot } from './MemoryIndexMaintenance.js';
+
 import type { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
 import type { PublishedDocumentSnapshot } from './PublishedDocumentSource.js';
 import { writeEvidenceItems } from './write-evidence-items.js';
@@ -45,8 +47,8 @@ import {
 import { isMarkdownSourcePath } from './MarkdownPassageIndexer.js';
 import { runMemoryScan } from './MemoryProcess.js';
 import { type PassageVectorStore } from './PassageVectorStore.js';
-import { projectSourceCoordinates } from './project-source-coordinates.js';
 import { prepareDocumentVectors } from './prepare-document-vectors.js';
+import { projectSourceCoordinates } from './project-source-coordinates.js';
 import { type DocumentPassageSource, replaceDocumentPassages } from './replace-document-passages.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 import type { VectorStore } from './VectorStore.js';

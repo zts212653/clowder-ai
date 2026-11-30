@@ -13,8 +13,8 @@ import {
   type VectorBackendInitializer,
   VectorBackendUnavailableError,
 } from './embedding-lifecycle-backend.js';
-import type { MemoryIndexMaintenance } from './MemoryIndexMaintenance.js';
 import type { EmbedConfig, IEmbeddingService } from './interfaces.js';
+import type { MemoryIndexMaintenance } from './MemoryIndexMaintenance.js';
 import type { VectorBackend } from './open-vector-generation.js';
 import { PassageVectorStore } from './PassageVectorStore.js';
 import type { ShadowBuildOptions } from './ShadowVectorGenerationBuilder.js';

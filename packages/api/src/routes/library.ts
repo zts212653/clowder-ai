@@ -29,9 +29,9 @@ import { getRecallStats24h } from '../domains/memory/recall-stats.js';
 import { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
 import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js';
 import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator.js';
+import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
 
 export interface LibraryRoutesOptions {
@@ -50,7 +50,10 @@ export interface LibraryRoutesOptions {
   // ToolEventLog will narrow internally via its own constructor signature.
   redis?: unknown;
   // AC-H1 P1 R3: parent IndexBuilder for runtime exclude updates
-  indexBuilder?: Pick<import('../domains/memory/HostedProjectIndex.js').HostedProjectIndex, 'addExcludePatterns' | 'rebuild'>;
+  indexBuilder?: Pick<
+    import('../domains/memory/HostedProjectIndex.js').HostedProjectIndex,
+    'addExcludePatterns' | 'rebuild'
+  >;
   parentRoot?: string;
 }
 

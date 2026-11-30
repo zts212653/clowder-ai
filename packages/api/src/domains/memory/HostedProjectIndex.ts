@@ -2,8 +2,8 @@ import type { MemoryProjectDocuments } from '@clowder-ai/plugin-memory-contract/
 import { MemoryProviderCallError } from '../plugin/host-surface/memory/memory-plugin-host.js';
 import type { IIndexBuilder, RebuildResult } from './interfaces.js';
 import { MemoryIndexMaintenance, ThreadIndexSourceUnavailableError } from './MemoryIndexMaintenance.js';
-import { projectSourceCoordinates } from './project-source-coordinates.js';
 import type { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
+import { projectSourceCoordinates } from './project-source-coordinates.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 
 export type ProjectIndexPort = (input: MemoryProjectDocuments['input']) => Promise<RebuildResult | null>;
