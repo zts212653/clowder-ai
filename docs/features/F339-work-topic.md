@@ -49,6 +49,11 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > 2. 幂等重放不再拒绝原请求，也不能撤销用户操作：按**首次请求快照**比对（同一 `bindingId` 即同一请求，目录重连后仍重放冻结路径；绑定 id 不同才按解析路径比对）；票据写入在 Store 内单调——`committed` 不得回退为 `pending`，且带着已提交票据的成员写入直接跳过（迟到请求不会把用户已移出的会话加回），返回 `replayed` 而不是 `created`。
 > 另修 P2：D22 直接取本次调用 `executionBinding.workspace.workingDirectory`，删除路由侧第二次冻结与 `frozenWorkspace` 透传。
 >
+>
+> **Round 5（砚砚）**：2 项 P1，已修：
+> 1. 分页跨批次契约：每页在**固定深度窗口**（最多 5 个底层作品页）上按 `(artifactCursor, offset)` 取卡；空批次同样推进（空页也会返回续页游标），不再用时间边界过滤后续批次（后一批次里时间更新的作品不会被丢），已交付的交付 id 随游标传递（合并卡不会在后续批次以独立卡重现）；`complete` 只在整个读取真正结束时为 true。
+> 2. 首次请求快照随会话持久化：`Thread.workTopicBindingId` 与 `workTopicId` 在首次落盘时一并写入；无票据的恢复分支按这份快照判定（同一 bindingId 即同一请求，绑定重连到新目录后仍返回原会话与冻结路径），绑定 id 不同才按解析路径比对。
+>
 > 两项尚未关闭：真实 Host 端到端（AC-1-16）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。
@@ -90,8 +95,8 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 - [x] AC-1-11: D22 对旧会话的 `default`/虚拟 projectPath 不渲染成具体目录；无法冻结时明确写「未冻结」
 - [x] AC-1-12: 通用 Workspace 文件授权与树遍历只拒绝主题目录 `<workspace>/topics/wtopic_<id>/**`（共享根覆盖、回退到 monorepo 根时同样成立）；普通 `topics/*` 目录保持原有访问
 - [x] AC-1-13: 两笔基于同一原归属的转移只有一笔成功（`transfer_stale`）；旧主题快照保存不会回滚 `membershipVersion`
-- [x] AC-1-14: 成员写入与票据 `committed` 标记同一次提交；`committed` 单调不可回退、迟到请求跳过成员写入；重放按首次请求快照比对（同一 bindingId 在重连后仍重放冻结路径）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404
-- [x] AC-1-15: 主题作品分页先按 `contentRef` 合并两轨再分页，游标同时推进底层作品页（更早作品可达）与卡位置，排序/过滤/游标共用同一比较器，同时间戳不丢项，`pageTotal` 为当页卡片数
+- [x] AC-1-14: 成员写入与票据 `committed` 标记同一次提交；`committed` 单调不可回退、迟到请求跳过成员写入；首次请求的绑定 id 与冻结路径随会话持久化，重放/恢复都按该快照比对（同一 bindingId 重连后仍重放冻结路径）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404
+- [x] AC-1-15: 主题作品分页先按 `contentRef` 合并两轨再分页；游标携带底层作品页游标 + 窗口内偏移 + 已交付交付 id，空批次可穿过、后批次的更晚/更早作品都不丢、合并卡不重现，`pageTotal` 为当页卡片数
 - [ ] AC-1-16: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
 
 ### Phase 2（默认界面与 PDL）
