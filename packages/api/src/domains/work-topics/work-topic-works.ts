@@ -166,19 +166,33 @@ export function paginateWorkTopicCards(
 
 export type WorkTopicWorksPhase = 'deliveries' | 'works';
 
+/** Ledger order: createdAt desc, then deliveryId desc (matching store.listDeliveries). */
+export interface WorkTopicDeliveryPosition {
+  readonly at: number;
+  readonly id: string;
+}
+
+export function isAfterDeliveryPosition(
+  position: WorkTopicDeliveryPosition,
+  delivery: { readonly createdAt: number; readonly deliveryId: string },
+): boolean {
+  if (delivery.createdAt !== position.at) return delivery.createdAt < position.at;
+  return delivery.deliveryId < position.id;
+}
+
 export interface WorkTopicWorksCursor {
-  readonly v: 7;
+  readonly v: 8;
   readonly kind: 'merged';
   /** Membership scope the page was rendered under. */
   readonly scope: string;
   /**
-   * Paging lane: the delivery ledger is paged first (its own small offset), then
-   * the artifact stream. Delivered works are suppressed in the artifact lane, so
-   * every work appears exactly once and the cursor stays small and always usable.
+   * Paging lane: the delivery ledger is paged first (keyset on the last delivered
+   * entry, so entries added between pages can never re-emit an old card), then the
+   * artifact stream with every delivered work suppressed.
    */
   readonly phase: WorkTopicWorksPhase;
-  /** Position in the delivery ledger (deliveries lane). */
-  readonly deliveryOffset?: number;
+  /** Last delivered ledger entry (deliveries lane). */
+  readonly deliveryAfter?: WorkTopicDeliveryPosition;
   /** Artifact-page cursor the current window started from (works lane). */
   readonly artifact?: string;
   /** Position inside the current merged window (works lane). */
@@ -189,16 +203,16 @@ export interface WorkTopicWorksCursor {
 export function encodeWorkTopicWorksCursor(input: {
   scope: string;
   phase: WorkTopicWorksPhase;
-  deliveryOffset?: number;
+  deliveryAfter?: WorkTopicDeliveryPosition;
   artifactCursor?: string;
   offset?: number;
 }): string {
   const payload: WorkTopicWorksCursor = {
-    v: 7,
+    v: 8,
     kind: 'merged',
     scope: input.scope,
     phase: input.phase,
-    ...(input.phase === 'deliveries' && input.deliveryOffset ? { deliveryOffset: input.deliveryOffset } : {}),
+    ...(input.phase === 'deliveries' && input.deliveryAfter ? { deliveryAfter: input.deliveryAfter } : {}),
     ...(input.phase === 'works' && input.artifactCursor ? { artifact: input.artifactCursor } : {}),
     ...(input.phase === 'works' && input.offset ? { offset: input.offset } : {}),
   };
@@ -210,7 +224,7 @@ function isOffset(value: unknown): value is number {
 }
 
 interface CursorBase {
-  readonly v: 7;
+  readonly v: 8;
   readonly kind: 'merged';
   readonly scope: string;
 }
@@ -220,15 +234,23 @@ type RawCursor = {
   kind?: unknown;
   scope?: unknown;
   phase?: unknown;
-  deliveryOffset?: unknown;
+  deliveryAfter?: unknown;
   artifact?: unknown;
   offset?: unknown;
 };
 
+function decodeDeliveryAfter(raw: unknown): WorkTopicDeliveryPosition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const position = raw as { at?: unknown; id?: unknown };
+  if (typeof position.at !== 'number' || !Number.isFinite(position.at)) return null;
+  if (typeof position.id !== 'string' || position.id.length === 0) return null;
+  return { at: position.at, id: position.id };
+}
+
 function deliveriesCursor(base: CursorBase, candidate: RawCursor): WorkTopicWorksCursor | null {
-  const deliveryOffset = candidate.deliveryOffset ?? 0;
-  if (!isOffset(deliveryOffset)) return null;
-  return { ...base, phase: 'deliveries', ...(deliveryOffset ? { deliveryOffset } : {}) };
+  if (candidate.deliveryAfter === undefined) return { ...base, phase: 'deliveries' };
+  const deliveryAfter = decodeDeliveryAfter(candidate.deliveryAfter);
+  return deliveryAfter ? { ...base, phase: 'deliveries', deliveryAfter } : null;
 }
 
 function worksCursor(base: CursorBase, candidate: RawCursor): WorkTopicWorksCursor | null {
@@ -239,18 +261,19 @@ function worksCursor(base: CursorBase, candidate: RawCursor): WorkTopicWorksCurs
   return { ...base, phase: 'works', ...(artifact ? { artifact } : {}), ...(offset ? { offset } : {}) };
 }
 
-function parseCursorV7(candidate: RawCursor): WorkTopicWorksCursor | null {
-  if (candidate.v !== 7 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
-  const base: CursorBase = { v: 7, kind: 'merged', scope: candidate.scope };
+function parseCursorV8(candidate: RawCursor): WorkTopicWorksCursor | null {
+  if (candidate.v !== 8 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
+  const base: CursorBase = { v: 8, kind: 'merged', scope: candidate.scope };
   if (candidate.phase === 'deliveries') return deliveriesCursor(base, candidate);
   if (candidate.phase === 'works') return worksCursor(base, candidate);
   return null;
 }
+
 export function decodeWorkTopicWorksCursor(raw: string): WorkTopicWorksCursor | null {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
     if (!parsed || typeof parsed !== 'object') return null;
-    return parseCursorV7(parsed as Parameters<typeof parseCursorV7>[0]);
+    return parseCursorV8(parsed as RawCursor);
   } catch {
     return null;
   }

@@ -630,6 +630,7 @@ import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
 import { workTopicRoutes } from './routes/work-topics.js';
+import { readRecentWorksView } from './routes/recent-works-view.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
@@ -5421,7 +5422,34 @@ async function initializeApi(
     workTopicService,
     workTopicStore,
   });
-  await app.register(workTopicRoutes, { workTopicService, topicFileService, threadStore });
+  await app.register(workTopicRoutes, {
+    workTopicService,
+    topicFileService,
+    threadStore,
+    // A save may name only the contentRef; resolve the original conversation/message
+    // jump and the saved version from the topic's own collected works (owner-scoped).
+    resolveSourceWork: async ({ userId: ownerId, topicId, contentRef }) => {
+      const memberIds = new Set(await workTopicStore.listMembers(ownerId, topicId));
+      if (memberIds.size === 0) return null;
+      const recent = await readRecentWorksView({
+        userId: ownerId,
+        limit: 200,
+        memberThreadIds: memberIds,
+        threadStore,
+        messageStore,
+        independent: artifactWorkLineageHolder.independent,
+        resolveLineage: async (artifacts) => ({ artifacts, workLineage: 'resolved' as const }),
+        readAccepted: async () => ({ artifacts: [], complete: true }),
+      });
+      const artifact = recent.artifacts.find((candidate) => candidate.work?.contentRef === contentRef);
+      if (!artifact) return null;
+      return {
+        ...(artifact.threadId ? { threadId: artifact.threadId } : {}),
+        ...(artifact.sourceMessageId ? { messageId: artifact.sourceMessageId } : {}),
+        ...(artifact.work?.ownerRevision !== undefined ? { ownerRevision: artifact.work.ownerRevision } : {}),
+      };
+    },
+  });
   await app.register(routingPreviewRoutes, { threadStore, router });
   await app.register(labelsRoutes, { labelStore, threadStore });
   await app.register(threadBranchRoutes, {

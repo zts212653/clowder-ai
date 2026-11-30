@@ -108,6 +108,8 @@ export interface WorkTopicDelivery {
   readonly sourceMessageId?: string;
   /** Merges with the auto-collected conversation work card when it matches. */
   readonly sourceWorkContentRef?: string;
+  /** Fixed version of the source work at save time, so the card states what was saved. */
+  readonly sourceWorkOwnerRevision?: number;
   readonly createdAt: number;
 }
 

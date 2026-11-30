@@ -26,6 +26,8 @@ export interface SaveDeliveryInput {
   readonly sourceThreadId?: string;
   readonly sourceMessageId?: string;
   readonly sourceWorkContentRef?: string;
+  /** Resolved from the source work when the caller only names the contentRef. */
+  readonly sourceWorkOwnerRevision?: number;
 }
 
 export interface TopicFileServiceDeps {
@@ -210,6 +212,9 @@ export class TopicFileService {
       ...(input.sourceThreadId ? { sourceThreadId: input.sourceThreadId } : {}),
       ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}),
       ...(input.sourceWorkContentRef ? { sourceWorkContentRef: input.sourceWorkContentRef } : {}),
+      ...(input.sourceWorkOwnerRevision !== undefined
+        ? { sourceWorkOwnerRevision: input.sourceWorkOwnerRevision }
+        : {}),
       createdAt: this.now(),
     };
     try {

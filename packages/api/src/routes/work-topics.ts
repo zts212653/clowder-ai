@@ -20,6 +20,7 @@ import { resolveThreadAttentionGroups } from '../domains/thread-navigation/threa
 import type { TopicFileService } from '../domains/work-topics/topic-file-service.js';
 import { isWorkTopicError } from '../domains/work-topics/work-topic-errors.js';
 import type { WorkTopicService } from '../domains/work-topics/work-topic-service.js';
+import { enrichDeliverySource } from '../domains/work-topics/work-topic-source-work.js';
 import { WorkspaceSecurityError } from '../domains/workspace/workspace-security-error.js';
 import { resolveUserId } from '../utils/request-identity.js';
 
@@ -27,6 +28,18 @@ export interface WorkTopicRoutesOptions {
   workTopicService: WorkTopicService;
   topicFileService: TopicFileService;
   threadStore: IThreadStore;
+  /**
+   * Resolve the source work behind a `sourceWorkContentRef` (owner-scoped).
+   *
+   * A save may name only the contentRef; the delivery card must still keep the
+   * original conversation/message jump and the saved version, so the Host resolves
+   * them from the topic's own collected works at save time.
+   */
+  resolveSourceWork?: (input: {
+    userId: string;
+    topicId: string;
+    contentRef: string;
+  }) => Promise<{ threadId?: string; messageId?: string; ownerRevision?: number } | null>;
 }
 
 /** Uniform failure body; caller assigns `reply.status(...)` inside `fail`. */
@@ -288,9 +301,13 @@ export const workTopicRoutes: FastifyPluginAsync<WorkTopicRoutesOptions> = async
       reply.status(400);
       return { error: 'Invalid request body', details: parsed.error.issues };
     }
+    const userId = currentUser(request);
     const input: SaveWorkTopicDeliveryInput = parsed.data;
+    const enriched = await enrichDeliverySource(input, (contentRef) =>
+      opts.resolveSourceWork ? opts.resolveSourceWork({ userId, topicId: id, contentRef }) : Promise.resolve(null),
+    );
     try {
-      const result = await topicFileService.saveDelivery(currentUser(request), id, input);
+      const result = await topicFileService.saveDelivery(userId, id, enriched);
       reply.status(result.replayed ? 200 : 201);
       return result;
     } catch (error) {

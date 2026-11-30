@@ -6,8 +6,10 @@ import type { WorkTopicService } from './work-topic-service.js';
 import {
   compareWorkTopicPositions,
   computeWorkTopicWorksScope,
+  isAfterDeliveryPosition,
   mergeWorkTopicWorks,
   positionOf,
+  type WorkTopicDeliveryPosition,
   type WorkTopicWorkCard,
   type WorkTopicWorksPhase,
 } from './work-topic-works.js';
@@ -42,7 +44,7 @@ export interface WorkTopicArtifactPage {
 
 export interface WorkTopicWorksPageNext {
   readonly phase: WorkTopicWorksPhase;
-  readonly deliveryOffset?: number;
+  readonly deliveryAfter?: WorkTopicDeliveryPosition;
   readonly artifactCursor?: string;
   readonly offset?: number;
 }
@@ -177,7 +179,8 @@ export async function readWorkTopicWorksPage(input: {
   /** Scope from the cursor; a mismatch means membership changed under the pager. */
   cursorScope?: string;
   phase?: WorkTopicWorksPhase;
-  deliveryOffset?: number;
+  /** Last delivered ledger entry; entries added after it can never re-emit a card. */
+  deliveryAfter?: WorkTopicDeliveryPosition;
   /** Artifact-page cursor to start the works window from (empty = newest page). */
   artifactCursor?: string;
   /** Position inside the current works window. */
@@ -201,7 +204,7 @@ export async function readWorkTopicWorksPage(input: {
   const pageSize = input.pageSize ?? WORK_TOPIC_WORKS_PAGE_SIZE;
 
   if ((input.phase ?? 'deliveries') === 'deliveries' && ledger.length > 0) {
-    return deliveriesPage(ledger, input.deliveryOffset ?? 0, pageSize, scope, membershipVersion);
+    return deliveriesPage(ledger, input.deliveryAfter, pageSize, scope, membershipVersion);
   }
   return worksPage(input, ledger, pageSize, scope, membershipVersion);
 }
@@ -209,14 +212,14 @@ export async function readWorkTopicWorksPage(input: {
 /** Delivery lane: a bounded offset over the ledger, independent of artifact history. */
 function deliveriesPage(
   ledger: readonly WorkTopicDelivery[],
-  requestedOffset: number,
+  after: WorkTopicDeliveryPosition | undefined,
   pageSize: number,
   scope: string,
   membershipVersion: number,
 ): WorkTopicWorksPageResponse {
-  const start = Math.min(requestedOffset, ledger.length);
-  const deliveries = ledger.slice(start, start + pageSize);
-  const nextOffset = start + deliveries.length;
+  const remaining = after ? ledger.filter((delivery) => isAfterDeliveryPosition(after, delivery)) : [...ledger];
+  const deliveries = remaining.slice(0, pageSize);
+  const last = deliveries.at(-1);
   const cards: WorkTopicWorkCard[] = deliveries.map((delivery) => ({
     kind: 'topic-delivery',
     delivery,
@@ -228,7 +231,9 @@ function deliveriesPage(
     deliveries,
     pageTotal: cards.length,
     next:
-      nextOffset < ledger.length ? { phase: 'deliveries', deliveryOffset: nextOffset } : { phase: 'works', offset: 0 },
+      remaining.length > deliveries.length && last
+        ? { phase: 'deliveries', deliveryAfter: { at: last.createdAt, id: last.deliveryId } }
+        : { phase: 'works', offset: 0 },
     workLineage: 'resolved',
     complete: false,
     membershipVersion,
