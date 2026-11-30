@@ -10,6 +10,10 @@ import {
 import { type EntityDispatchInput, entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
 import {
+  INDEX_DOCUMENTS_COMMIT,
+  INDEX_DOCUMENTS_MAINTAIN,
+  type MemoryIndexDocumentsCommit,
+  type MemoryIndexDocumentsMaintain,
   type MemoryIndexStatusRequest,
   type MemoryProjectIndexRequest,
   memoryIndexStatusResult,
@@ -90,6 +94,8 @@ type MemoryDispatch =
   | DispatchInput
   | EntityDispatchInput
   | EventDispatchInput
+  | MemoryIndexDocumentsCommit
+  | MemoryIndexDocumentsMaintain
   | MemoryIndexStatusRequest
   | MemoryProjectIndexRequest
   | MatterDispatchInput
@@ -144,10 +150,12 @@ export class MemoryPluginHost {
   #nextActivation = 0;
   #pendingCalls = new Set<Promise<PluginInvocationOutcome>>();
   #rollbackDraining = false;
+  #indexWriterReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
     capsuleApproval: boolean;
+    indexWrites?: AbortController;
     ready: boolean;
   };
 
@@ -177,6 +185,7 @@ export class MemoryPluginHost {
         `Memory package is missing operations: ${missing.join(', ')}`,
       );
     }
+    this.#binding?.indexWrites?.abort(new MemoryProviderCallError('not_started'));
     this.#binding = {
       identity: {
         pluginInstanceId: instanceId,
@@ -186,19 +195,35 @@ export class MemoryPluginHost {
       },
       actions,
       capsuleApproval: offered.operations.includes(CAPSULE_APPROVAL_OPERATION),
+      indexWrites:
+        offered.operations.includes(INDEX_DOCUMENTS_COMMIT) && offered.operations.includes(INDEX_DOCUMENTS_MAINTAIN)
+          ? new AbortController()
+          : undefined,
       ready: false,
     };
   }
 
   markReady(instanceId: string) {
     const binding = this.#binding;
-    if (binding?.identity.pluginInstanceId !== instanceId) return;
+    if (binding?.identity.pluginInstanceId !== instanceId || binding.ready) return;
     binding.ready = true;
     this.logger?.info(binding.identity, 'Memory plugin activated');
+    if (binding.indexWrites && !this.#rollbackDraining) this.#indexWriterReady?.();
   }
 
   deactivate(instanceId: string) {
-    if (this.#binding?.identity.pluginInstanceId === instanceId) this.#binding = undefined;
+    const binding = this.#binding;
+    if (binding?.identity.pluginInstanceId !== instanceId) return;
+    this.#binding = undefined;
+    binding.indexWrites?.abort(new MemoryProviderCallError('not_started'));
+  }
+
+  indexWriteSignal(): AbortSignal | undefined {
+    if (this.#binding?.ready && !this.#rollbackDraining) return this.#binding.indexWrites?.signal;
+  }
+
+  onIndexWriterReady(listener: () => void): void {
+    this.#indexWriterReady = listener;
   }
 
   isReady() {
@@ -303,6 +328,7 @@ export class MemoryPluginHost {
     if (this.#rollbackDraining) {
       throw new OfficialPluginInstallError('MEMORY_ROLLBACK_BUSY', 'A memory rollback is already in progress');
     }
+    const previousBinding = this.#binding;
     this.#rollbackDraining = true;
     const timeout = new AbortController();
     try {
@@ -321,6 +347,7 @@ export class MemoryPluginHost {
     } finally {
       timeout.abort();
       this.#rollbackDraining = false;
+      if (this.#binding !== previousBinding && this.indexWriteSignal()) this.#indexWriterReady?.();
     }
   }
 
@@ -333,7 +360,9 @@ export class MemoryPluginHost {
     if (
       !binding?.ready ||
       this.#rollbackDraining ||
-      (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval)
+      (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval) ||
+      ((request.operation === INDEX_DOCUMENTS_COMMIT || request.operation === INDEX_DOCUMENTS_MAINTAIN) &&
+        !binding.indexWrites)
     ) {
       return Promise.resolve(invocationNotStarted(new Error('memory_unavailable')));
     }

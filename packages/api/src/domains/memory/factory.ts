@@ -9,7 +9,13 @@ import { type MemoryDataLocations, resolveMemoryDataLocations } from '../../conf
 import { loadEntitySeeds, shouldSkipProposalEntity } from './entity-seeds.js';
 import { loadExternalCollections } from './external-collections.js';
 import { GlobalIndexBuilder } from './GlobalIndexBuilder.js';
-import { type ExcludeThreadIdsFn, IndexBuilder, type MessageListFn, type ThreadListFn } from './IndexBuilder.js';
+import {
+  type ExcludeThreadIdsFn,
+  IndexBuilder,
+  type IndexDocumentWriter,
+  type MessageListFn,
+  type ThreadListFn,
+} from './IndexBuilder.js';
 import type {
   EmbedConfig,
   IEmbeddingService,
@@ -103,6 +109,7 @@ export interface MemoryConfig {
   includeRosterEntitySeeds?: boolean;
   /** F263: owner identity enabling local private profile/personal Collection bindings. */
   privateUserId?: string;
+  indexDocumentWriter?: IndexDocumentWriter;
 }
 
 export function computeChildExcludes(parentRoot: string, children: Array<{ root: string }>): string[] {
@@ -191,6 +198,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     undefined,
     childExcludes.length > 0 ? childExcludes : undefined,
     publishedDocuments,
+    config.indexDocumentWriter,
   );
   const embeddingLifecycle = new MemoryEmbeddingLifecycle(store, indexBuilder, embedConfig, {
     requireLegacyConsumer: true,

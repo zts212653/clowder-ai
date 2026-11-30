@@ -7,6 +7,7 @@ import { access, readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setImmediate as yieldToIo } from 'node:timers/promises';
+import type { MemoryIndexDocumentsMaintain } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { CatCafeScanner } from './CatCafeScanner.js';
 import { isPublicTasteVignettePath } from './CatCafeScannerParsing.js';
 import { GenericRepoScanner } from './GenericRepoScanner.js';
@@ -228,7 +229,14 @@ class ThreadIndexSourceUnavailableError extends Error {
   }
 }
 
+export interface IndexDocumentWriter {
+  begin(): AbortSignal;
+  maintain(input: MemoryIndexDocumentsMaintain['input'], signal: AbortSignal): Promise<void>;
+  commit(documents: Array<{ item: EvidenceItem; passages?: string[] }>, signal: AbortSignal): Promise<string[]>;
+}
+
 export class IndexBuilder implements IIndexBuilder {
+  private projectIndexSignal?: AbortSignal;
   private readonly pendingMentionDocAnchors = new Set<string>();
   private publishedSnapshot?: PublishedDocumentSnapshot;
   private indexMutationTail: Promise<unknown> = Promise.resolve();
@@ -266,6 +274,7 @@ export class IndexBuilder implements IIndexBuilder {
     scanner?: RepoScanner,
     exclude?: string[],
     readonly publishedDocuments?: PublishedDocumentIndex,
+    private readonly indexDocumentWriter?: IndexDocumentWriter,
   ) {
     this.store.invalidateVectorProjection();
     if (scanner) {
@@ -348,7 +357,7 @@ export class IndexBuilder implements IIndexBuilder {
       this.withPublishedSnapshot(async () => {
         const result = await this.rebuildOnce(options);
         await this.flushPendingMentions();
-        if (this.publishedSnapshot) await this.publishedDocuments!.commit(this.publishedSnapshot);
+        if (this.publishedSnapshot) await this.commitPublishedDocuments(this.publishedSnapshot);
         return result;
       }),
     );
@@ -373,17 +382,23 @@ export class IndexBuilder implements IIndexBuilder {
         const paths = this.publishedDocuments.changes(this.publishedSnapshot);
         if (paths.length) await this.incrementalUpdateOnce(paths.map((path) => resolve(this.scanRoot, path)));
         await this.flushPendingMentions();
-        await this.publishedDocuments.commit(this.publishedSnapshot);
+        await this.commitPublishedDocuments(this.publishedSnapshot);
       }, fetchRemote),
     );
   }
 
   private serializeIndexMutation<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.indexMutationTail.then(async () => {
+      this.projectIndexSignal = this.indexDocumentWriter?.begin();
       try {
         return await operation();
       } finally {
-        await this.flushPendingMentions();
+        const signal = this.projectIndexSignal;
+        try {
+          if (!signal?.aborted) await this.flushPendingMentions();
+        } finally {
+          this.projectIndexSignal = undefined;
+        }
       }
     });
     this.indexMutationTail = result.catch(() => undefined);
@@ -392,7 +407,12 @@ export class IndexBuilder implements IIndexBuilder {
 
   private async flushPendingMentions(): Promise<void> {
     if (!this.pendingMentionDocAnchors.size) return;
-    await this.store.refreshEntityMentions([...this.pendingMentionDocAnchors]);
+    const anchors = [...this.pendingMentionDocAnchors];
+    if (this.projectIndexSignal) {
+      await this.indexDocumentWriter!.maintain({ kind: 'mentions', anchors }, this.projectIndexSignal);
+    } else {
+      await this.store.refreshEntityMentions(anchors);
+    }
     this.pendingMentionDocAnchors.clear();
   }
 
@@ -434,6 +454,8 @@ export class IndexBuilder implements IIndexBuilder {
     report('scanning', 15);
     const currentAnchors = new Set<string>();
     const documentPassageSources: DocumentPassageSource[] = [];
+    const managedDocuments: Array<{ item: EvidenceItem; passages?: string[] }> = [];
+    const pending = new Map<string, EvidenceItem>();
 
     for (const scanned of scannedItems) {
       await yieldToIo();
@@ -453,7 +475,7 @@ export class IndexBuilder implements IIndexBuilder {
       // Skip if hash unchanged AND provenance already populated (unless force/version bump)
       // P1-2 fix: don't skip when existing doc lacks provenance but new scan provides it
       if (!effectiveForce) {
-        const existing = await this.store.getByAnchor(item.anchor);
+        const existing = pending.get(item.anchor) ?? (await this.store.getByAnchor(item.anchor));
         if (existing?.sourceHash === item.sourceHash) {
           const needsProvenanceBackfill = !existing?.provenance?.tier && item.provenance?.tier;
           if (!needsProvenanceBackfill) {
@@ -464,7 +486,7 @@ export class IndexBuilder implements IIndexBuilder {
       }
 
       // Kind-priority guard: don't let lower-priority docs overwrite higher-priority ones
-      const existing = await this.store.getByAnchor(item.anchor);
+      const existing = pending.get(item.anchor) ?? (await this.store.getByAnchor(item.anchor));
       if (existing && existing.sourcePath !== item.sourcePath) {
         const existingPriority = KIND_PRIORITY[existing.kind] ?? 0;
         const newPriority = KIND_PRIORITY[item.kind] ?? 0;
@@ -487,6 +509,12 @@ export class IndexBuilder implements IIndexBuilder {
         }
       }
 
+      if (this.indexDocumentWriter) {
+        managedDocuments.push({ item, passages: isMarkdownSourcePath(item.sourcePath) ? scanned.passages : undefined });
+        pending.set(item.anchor, item);
+        continue;
+      }
+
       this.pendingMentionDocAnchors.add(item.anchor);
       // A matching hash means passages completed, not merely metadata written.
       // Persist an incomplete stamp until the replacement transaction commits.
@@ -507,7 +535,13 @@ export class IndexBuilder implements IIndexBuilder {
 
     report('indexing', 30);
 
-    await this.indexDocumentPassages(documentPassageSources);
+    if (this.indexDocumentWriter) {
+      const committed = await this.commitProjectDocuments(managedDocuments);
+      indexed += committed.length;
+      skipped += managedDocuments.length - committed.length;
+    } else {
+      await this.indexDocumentPassages(documentPassageSources);
+    }
     await this.refreshRebuiltDocumentEdges(scannedItems);
     report('indexing', 40);
 
@@ -524,8 +558,15 @@ export class IndexBuilder implements IIndexBuilder {
             continue;
           }
         }
-        await this.store.upsert([item]);
-        this.pendingDocumentVectorAnchors.add(item.anchor);
+        if (this.indexDocumentWriter) {
+          if (!(await this.commitProjectDocuments([{ item }])).length) {
+            skipped++;
+            continue;
+          }
+        } else {
+          await this.store.upsert([item]);
+          this.pendingDocumentVectorAnchors.add(item.anchor);
+        }
         indexed++;
       }
     }
@@ -551,20 +592,17 @@ export class IndexBuilder implements IIndexBuilder {
     for (const row of allAnchors) {
       if (!currentAnchors.has(row.anchor)) {
         if (row.anchor.startsWith('thread-')) continue;
-        await this.store.deleteByAnchor(row.anchor);
         this.pendingDocumentVectorAnchors.delete(row.anchor);
         removedAnchors.push(row.anchor);
       }
     }
-    if (removedAnchors.length > 0) {
-      await this.store.runExclusive(() => pruneDeletedDocumentProofs(db));
-    }
-
-    // F260 Phase A: mirror doc titles → doc_aliases (after stale removal, before embeddings)
-    try {
-      mirrorDocAliases(db);
-    } catch {
-      // fail-open: mirror errors don't block indexing
+    if (removedAnchors.length) {
+      if (this.projectIndexSignal) {
+        await this.indexDocumentWriter!.maintain({ kind: 'remove', anchors: removedAnchors }, this.projectIndexSignal);
+      } else {
+        for (const anchor of removedAnchors) await this.store.deleteByAnchor(anchor);
+        await this.store.runExclusive(() => pruneDeletedDocumentProofs(db));
+      }
     }
 
     report('embedding', 80);
@@ -588,9 +626,7 @@ export class IndexBuilder implements IIndexBuilder {
         // fail-open: lexical evidence remains usable without embeddings
       }
     }
-    await publishDocumentSourceClaims(this.store, documentSourceClaims(scannedItems.map(({ item }) => item)));
-    // Persist current indexing version so next startup can detect changes
-    await this.storeIndexingVersion();
+    await this.finishProjectDocuments(documentSourceClaims(scannedItems.map(({ item }) => item)), INDEXING_VERSION);
     await this.flushPendingMentions();
     report('done', 100);
 
@@ -861,6 +897,8 @@ export class IndexBuilder implements IIndexBuilder {
     const affectedAnchors = new Set<string>();
     const documentPassageSources: DocumentPassageSource[] = [];
     const documentEmbeddingAnchors: string[] = [];
+    const managedDocuments: Array<{ item: EvidenceItem; passages?: string[] }> = [];
+    const pending = new Map<string, EvidenceItem>();
 
     const published = this.publishedSnapshot
       ? await this.publishedSnapshot.scan(changedPaths.map((path) => relative(this.scanRoot, path)))
@@ -910,11 +948,23 @@ export class IndexBuilder implements IIndexBuilder {
         .all(anchor) as Array<{ anchor: string }>;
       for (const source of inbound) pathLinkDependents.add(source.anchor);
     }
+    if (this.projectIndexSignal && anchorsToDelete.size) {
+      await this.indexDocumentWriter!.maintain(
+        { kind: 'remove', anchors: [...anchorsToDelete] },
+        this.projectIndexSignal,
+      );
+      await this.indexDocumentWriter!.maintain(
+        { kind: 'edges', anchors: [...anchorsToDelete], edges: [] },
+        this.projectIndexSignal,
+      );
+    }
     for (const anchor of anchorsToDelete) {
-      await this.store.deleteByAnchor(anchor);
+      if (!this.projectIndexSignal) {
+        await this.store.deleteByAnchor(anchor);
+        await this.store.runExclusive(() => pruneDeletedDocumentProofs(db, anchor));
+        await this.refreshDocumentSourceEdges(anchor);
+      }
       this.pendingDocumentVectorAnchors.delete(anchor);
-      await this.store.runExclusive(() => pruneDeletedDocumentProofs(db, anchor));
-      await this.refreshDocumentSourceEdges(anchor);
       deletedAnchors.push(anchor);
     }
 
@@ -933,7 +983,7 @@ export class IndexBuilder implements IIndexBuilder {
 
     // Pass 2: upserts (with kind-priority guard) + embed new/changed docs
     for (const { parsed, passages } of toUpsert) {
-      const existing = await this.store.getByAnchor(parsed.anchor);
+      const existing = pending.get(parsed.anchor) ?? (await this.store.getByAnchor(parsed.anchor));
       if (existing) {
         const existingPriority = KIND_PRIORITY[existing.kind] ?? 0;
         const newPriority = KIND_PRIORITY[parsed.kind] ?? 0;
@@ -941,6 +991,15 @@ export class IndexBuilder implements IIndexBuilder {
           continue;
         }
       }
+      if (this.indexDocumentWriter) {
+        managedDocuments.push({
+          item: parsed,
+          passages: isMarkdownSourcePath(parsed.sourcePath) ? passages : undefined,
+        });
+        pending.set(parsed.anchor, parsed);
+        continue;
+      }
+
       this.pendingMentionDocAnchors.add(parsed.anchor);
       if (!isPublicTasteVignettePath(parsed.sourcePath ?? ''))
         await this.store.upsertForDocumentIndex(
@@ -957,7 +1016,16 @@ export class IndexBuilder implements IIndexBuilder {
       if (!isPublicTasteVignettePath(parsed.sourcePath ?? '')) documentEmbeddingAnchors.push(parsed.anchor);
     }
 
-    await this.indexDocumentPassages(documentPassageSources);
+    if (this.indexDocumentWriter) {
+      documentEmbeddingAnchors.push(
+        ...(await this.commitProjectDocuments(managedDocuments)).filter((anchor) => {
+          const item = pending.get(anchor);
+          return !isPublicTasteVignettePath(item?.sourcePath ?? '');
+        }),
+      );
+    } else {
+      await this.indexDocumentPassages(documentPassageSources);
+    }
     // Passage publication finalizes the document source and invalidates prior vectors.
     // Taste still waits for embedMissingDocumentVectors after its lifecycle fence.
     for (const anchor of documentEmbeddingAnchors) {
@@ -969,15 +1037,35 @@ export class IndexBuilder implements IIndexBuilder {
     }
     await this.refreshIncrementalDocumentEdges(toUpsert, pathLinkDependents, claims);
 
-    await publishDocumentSourceClaims(this.store, claims);
+    await this.finishProjectDocuments(claims);
+  }
 
-    // F260 Phase A: refresh doc_aliases after incremental doc changes.
-    // delete-rebuild pattern is O(N) but correct; acceptable for Phase A shadow-only scope.
+  private async finishProjectDocuments(claims: ReadonlyMap<string, string>, indexingVersion?: number): Promise<void> {
+    if (this.projectIndexSignal) {
+      await this.indexDocumentWriter!.maintain(
+        { kind: 'finish', claims: [...claims], indexingVersion },
+        this.projectIndexSignal,
+      );
+      return;
+    }
+    await publishDocumentSourceClaims(this.store, claims);
+    if (indexingVersion !== undefined) await this.storeIndexingVersion();
     try {
       mirrorDocAliases(this.store.getDb());
     } catch {
-      // fail-open: mirror errors don't block incremental update
+      // Derived aliases never block standalone offline indexing.
     }
+  }
+
+  private commitPublishedDocuments(snapshot: PublishedDocumentSnapshot): Promise<void> {
+    const signal = this.projectIndexSignal;
+    signal?.throwIfAborted();
+    return this.publishedDocuments!.commit(
+      snapshot,
+      signal
+        ? (checkpoint) => this.indexDocumentWriter!.maintain({ kind: 'checkpoint', ...checkpoint }, signal)
+        : undefined,
+    );
   }
 
   async checkConsistency(): Promise<ConsistencyReport> {
@@ -1040,9 +1128,11 @@ export class IndexBuilder implements IIndexBuilder {
   }
 
   private async refreshRebuiltDocumentEdges(scanned: import('./interfaces.js').ScannedEvidence[]): Promise<void> {
-    await this.store.runExclusive(() => {
-      this.store.getDb().prepare(`DELETE FROM edges WHERE ${DOCUMENT_SOURCE_EDGE_PREDICATE}`).run();
-    });
+    if (!this.projectIndexSignal) {
+      await this.store.runExclusive(() => {
+        this.store.getDb().prepare(`DELETE FROM edges WHERE ${DOCUMENT_SOURCE_EDGE_PREDICATE}`).run();
+      });
+    }
     const owners = this.store
       .getDb()
       .prepare('SELECT anchor, source_path AS sourcePath FROM evidence_docs')
@@ -1052,12 +1142,16 @@ export class IndexBuilder implements IIndexBuilder {
       scanned.map(({ item }) => item),
       this.scanRoot,
     );
+    const edges: ReturnType<typeof extractDocumentSourceEdges> = [];
     for (const source of scanned) {
       await yieldToIo();
       if (!source.rawContent || winners.get(source.item.anchor) !== source.item.sourcePath) continue;
-      for (const edge of extractDocumentSourceEdges(source.item, source.rawContent, pathToAnchor, this.scanRoot)) {
-        await this.store.addEdge(edge);
-      }
+      const sourceEdges = extractDocumentSourceEdges(source.item, source.rawContent, pathToAnchor, this.scanRoot);
+      if (this.projectIndexSignal) edges.push(...sourceEdges);
+      else for (const edge of sourceEdges) await this.store.addEdge(edge);
+    }
+    if (this.projectIndexSignal) {
+      await this.indexDocumentWriter!.maintain({ kind: 'edges', edges }, this.projectIndexSignal);
     }
   }
 
@@ -1105,15 +1199,18 @@ export class IndexBuilder implements IIndexBuilder {
     sourcePath?: string,
     pathToAnchor = new Map<string, string>(),
   ): Promise<void> {
+    const edges = extractDocumentSourceEdges({ anchor, sourcePath }, rawContent, pathToAnchor, this.scanRoot);
+    if (this.projectIndexSignal) {
+      await this.indexDocumentWriter!.maintain({ kind: 'edges', anchors: [anchor], edges }, this.projectIndexSignal);
+      return;
+    }
     await this.store.runExclusive(() => {
       this.store
         .getDb()
         .prepare(`DELETE FROM edges WHERE from_anchor = ? AND ${DOCUMENT_SOURCE_EDGE_PREDICATE}`)
         .run(anchor);
     });
-    for (const edge of extractDocumentSourceEdges({ anchor, sourcePath }, rawContent, pathToAnchor, this.scanRoot)) {
-      await this.store.addEdge(edge);
-    }
+    for (const edge of edges) await this.store.addEdge(edge);
   }
 
   /**
@@ -1787,6 +1884,26 @@ export class IndexBuilder implements IIndexBuilder {
         }
       }
     }
+  }
+
+  private async commitProjectDocuments(
+    documents: Array<{ item: EvidenceItem; passages?: string[] }>,
+  ): Promise<string[]> {
+    const signal = this.projectIndexSignal!;
+    const committed: string[] = [];
+    for (let offset = 0; offset < documents.length; offset += PASSAGE_WRITE_BATCH_SIZE) {
+      const batch = await this.indexDocumentWriter!.commit(
+        documents.slice(offset, offset + PASSAGE_WRITE_BATCH_SIZE),
+        signal,
+      );
+      for (const anchor of batch) {
+        this.pendingDocumentVectorAnchors.add(anchor);
+        this.pendingMentionDocAnchors.add(anchor);
+      }
+      committed.push(...batch);
+    }
+    signal.throwIfAborted();
+    return committed;
   }
 
   private async indexDocumentPassages(sources: DocumentPassageSource[]): Promise<void> {

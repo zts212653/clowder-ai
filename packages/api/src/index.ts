@@ -1570,10 +1570,16 @@ async function initializeApi(
   const makeMemoryIndexSources = (assertActivation?: () => void) =>
     createMemoryIndexSources({ messageStore, threadStore, ownerUserId: privateUserId, assertActivation });
   const memoryIndexSources = makeMemoryIndexSources();
+  const { createIndexDocumentProvider } = await import(
+    './domains/plugin/host-surface/memory/project-index-document-provider.js'
+  );
+  const indexDocumentWriter =
+    evidenceDbPath === ':memory:' ? undefined : createIndexDocumentProvider(memoryProvider, privateUserId);
   const memoryServices = await createMemoryServices({
     type: 'sqlite',
     readDiagnostics,
     sqlitePath: evidenceDbPath,
+    indexDocumentWriter,
     publishedProjectRoot: !process.env.DOCS_ROOT && existsSync(join(knowledgeRoot, '.git')) ? knowledgeRoot : undefined,
     docsRoot,
     markersDir,
@@ -1807,27 +1813,14 @@ async function initializeApi(
     },
   });
 
-  // F102 D-2: Auto-rebuild evidence index on startup (AC-D4)
-  if (memoryServices.indexBuilder) {
-    const startMs = Date.now();
-    try {
-      const result = await memoryServices.indexBuilder.rebuild({
-        deferThreadIndexing: true,
-        deferDocumentEmbedding: true,
-        onProgress: (phase, percent) => {
-          app.log.info(
-            { phase, percent, elapsedMs: Date.now() - startMs },
-            '[api] F102: evidence index startup progress',
-          );
-        },
-      });
-      app.log.info(
-        `[api] F102: evidence index rebuilt — ${result.docsIndexed} indexed, ${result.docsSkipped} skipped (${Date.now() - startMs}ms)`,
-      );
-    } catch (err) {
-      app.log.warn(`[api] F102: evidence index rebuild failed (non-fatal): ${err}`);
-    }
-  }
+  const { registerProjectIndexStartup } = await import('./domains/memory/project-index-startup.js');
+  const pendingStartupIndex = memoryServices.indexBuilder
+    ? await registerProjectIndexStartup(
+        app,
+        memoryServices.indexBuilder,
+        indexDocumentWriter ? memoryProvider : undefined,
+      )
+    : undefined;
 
   if (memoryServices.indexBuilder) {
     const { registerThreadIndexCatchUp } = await import('./domains/memory/thread-index-startup.js');
@@ -1856,6 +1849,8 @@ async function initializeApi(
     const builder = memoryServices.indexBuilder;
     if (builder instanceof IndexBuilder) {
       memoryServices.publishedDocuments.start(async () => {
+        if (indexDocumentWriter && !memoryProvider.indexWriteSignal()) return;
+        await pendingStartupIndex?.();
         await builder.refreshPublishedDocuments(true);
         // Reuse the coalesced accelerator and its current-source fence after lexical
         // publication. Provider work and retries do not hold the source mutation queue.

@@ -112,7 +112,10 @@ export class PublishedDocumentIndex {
     return changed;
   }
 
-  async commit(snapshot: PublishedDocumentSnapshot): Promise<void> {
+  async commit(
+    snapshot: PublishedDocumentSnapshot,
+    persist?: (checkpoint: Checkpoint) => Promise<void>,
+  ): Promise<void> {
     const at = new Date().toISOString();
     const value: Checkpoint = { root: this.source.root, revision: snapshot.revision, files: [...snapshot.files], at };
     const previous = this.checkpoint();
@@ -120,13 +123,16 @@ export class PublishedDocumentIndex {
       previous?.revision !== snapshot.revision ||
       previous.files.length !== snapshot.files.size ||
       previous.files.some(([path, hash]) => snapshot.files.get(path) !== hash)
-    )
-      await this.store.runExclusive(() =>
-        this.store
-          .getDb()
-          .prepare('INSERT OR REPLACE INTO embedding_meta (key, value) VALUES (?, ?)')
-          .run(CHECKPOINT_KEY, JSON.stringify(value)),
-      );
+    ) {
+      if (persist) await persist(value);
+      else
+        await this.store.runExclusive(() =>
+          this.store
+            .getDb()
+            .prepare('INSERT OR REPLACE INTO embedding_meta (key, value) VALUES (?, ?)')
+            .run(CHECKPOINT_KEY, JSON.stringify(value)),
+        );
+    }
     this.status = {
       state: this.snapshotGenerations.get(snapshot) === this.generation ? 'up_to_date' : 'pending',
       publicationRef: snapshot.publicationRef,
