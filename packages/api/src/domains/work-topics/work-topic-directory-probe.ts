@@ -100,10 +100,14 @@ export async function probeDirectoryBinding(input: {
 }): Promise<WorkTopicDirectoryProbe> {
   const checkStart = input.deps?.checkStartThread ?? checkStartThread;
   const resolveBrowse = input.deps?.resolveBrowseWorktree ?? defaultBrowseWorktree;
-  const start = await checkStart(input.binding.canonicalPath);
-  const effectivePath = await resolveBindingEffectivePath(input.binding);
-  const browseWorktreeId =
-    effectivePath.ok && (start.ok || start.reason !== 'missing') ? await resolveBrowse(effectivePath.path) : undefined;
+  // Both gates use the binding's EFFECTIVE directory (root + validated subPath):
+  // admitting the root while executing in a sub-directory is a lie on both sides.
+  const effective = await resolveBindingEffectivePath(input.binding);
+  const start: StartThreadCheck = effective.ok
+    ? await checkStart(effective.path)
+    : { ok: false, reason: effective.reason };
+  const pathMissing = !start.ok && start.reason === 'missing';
+  const browseWorktreeId = effective.ok && !pathMissing ? await resolveBrowse(effective.path) : undefined;
   return {
     binding: input.binding,
     isDefaultForNewThreads: input.isDefaultForNewThreads,

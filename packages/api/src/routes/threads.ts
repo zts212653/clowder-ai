@@ -14,7 +14,13 @@ import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
  * DELETE /api/threads/:id  - 删除对话
  */
 
-import type { CatId, GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
+import type {
+  CatId,
+  GlobalArtifactDTO,
+  GlobalArtifactsResponse,
+  ThreadArtifactDTO,
+  WorkTopicDelivery,
+} from '@cat-cafe/shared';
 import { catIdSchema, projectThreadWorks, WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -77,7 +83,12 @@ import { projectThreadRelations } from '../domains/thread-navigation/thread-rela
 import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/video-studio/content-owner/global-artifact-work-lineage.js';
 import { isWorkTopicError } from '../domains/work-topics/work-topic-errors.js';
 import { createTopicThread } from '../domains/work-topics/work-topic-thread-create.js';
-import { computeWorkTopicWorksScope } from '../domains/work-topics/work-topic-works.js';
+import {
+  computeWorkTopicWorksScope,
+  decodeWorkTopicWorksCursor,
+  encodeWorkTopicWorksCursor,
+  mergeWorkTopicWorks,
+} from '../domains/work-topics/work-topic-works.js';
 import { readWorkTopicRecentWorks } from '../domains/work-topics/work-topic-works-read.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
@@ -1960,6 +1971,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           // change invalidates the previous cursor scope instead of skipping entries.
           let threads = await threadStore.list(userId);
           let workTopicScope: string | undefined;
+          let artifactCursor = query.data.cursor;
+          let workTopicDeliveries: WorkTopicDelivery[] = [];
           if (query.data.workTopicId) {
             if (!opts.workTopicService || !opts.workTopicStore) {
               reply.status(503);
@@ -1982,12 +1995,25 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                 scope: workTopicScope,
               };
             }
+            if (query.data.cursor) {
+              const decoded = decodeWorkTopicWorksCursor(query.data.cursor);
+              if (!decoded || decoded.scope !== workTopicScope) {
+                reply.status(409);
+                return {
+                  error: 'Works cursor scope changed; reload the first page',
+                  code: WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
+                  scope: workTopicScope,
+                };
+              }
+              artifactCursor = decoded.cursor;
+            }
             const members = new Set(await opts.workTopicStore.listMembers(userId, topic.id));
             threads = threads.filter((thread) => members.has(thread.id));
+            workTopicDeliveries = await opts.workTopicStore.listDeliveries(topic.id);
           }
           const page = await readGlobalWorksPage({
             userId,
-            cursor: query.data.cursor,
+            cursor: artifactCursor,
             threads,
             messages: messageStore,
             tasks: taskStore,
@@ -2020,8 +2046,24 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             pageTotal: projected.artifacts.length,
             view: 'works',
             complete: page.complete,
-            ...(workTopicScope ? { workTopicScope } : {}),
-            ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+            ...(workTopicScope
+              ? {
+                  // Dual-track: deliveries are always part of a topic page so an
+                  // explicit delivery is never invisible just because the artifact
+                  // page is empty. Cards are identified, so repeats are idempotent.
+                  deliveries: workTopicDeliveries,
+                  cards: mergeWorkTopicWorks(projected.artifacts, workTopicDeliveries),
+                  total: projected.artifacts.length + workTopicDeliveries.length,
+                  workTopicScope,
+                }
+              : {}),
+            ...(page.nextCursor
+              ? {
+                  nextCursor: workTopicScope
+                    ? encodeWorkTopicWorksCursor({ scope: workTopicScope, cursor: page.nextCursor })
+                    : page.nextCursor,
+                }
+              : {}),
           };
         } catch (error) {
           if (error instanceof WorksPageError) return reply.code(error.statusCode).send({ error: error.message });

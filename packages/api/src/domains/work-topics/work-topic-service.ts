@@ -12,7 +12,7 @@ import type {
 } from '@cat-cafe/shared';
 import { WORK_TOPIC_ERROR_CODES, WORK_TOPIC_MAX_DIRECTORIES, WORK_TOPIC_MAX_MEMBERS } from '@cat-cafe/shared';
 import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
-import type { IWorkTopicStore, WorkTopicStoreListOptions } from './store/WorkTopicStore.js';
+import type { IWorkTopicStore, MemberMutationResult, WorkTopicStoreListOptions } from './store/WorkTopicStore.js';
 import { buildAgentContextSnapshot } from './work-topic-agent-context.js';
 import {
   defaultWorkspaceRoot,
@@ -26,6 +26,7 @@ import {
   type WorkTopicProbeDeps,
 } from './work-topic-directory-probe.js';
 import { topicNotFound, WorkTopicError } from './work-topic-errors.js';
+import { resolveContextWorkingDirectory } from './work-topic-working-directory.js';
 
 export interface WorkTopicServiceDeps {
   readonly store: IWorkTopicStore;
@@ -305,8 +306,18 @@ export class WorkTopicService {
     if (!members.includes(threadId) && members.length >= WORK_TOPIC_MAX_MEMBERS) {
       throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.MEMBERSHIP_LIMIT, 'Work topic member limit reached');
     }
-    if (previousTopicId) await this.store.removeMember({ userId, topicId: previousTopicId, threadId });
-    await this.registerThreadMembership({ userId, topicId: topic.id, threadId, joinedAt: this.now() });
+    // One atomic change moves membership, version and the reverse projection.
+    const previousTopic = previousTopicId ? await this.store.getTopic(previousTopicId) : null;
+    const result = previousTopicId
+      ? await this.store.transferMember({
+          userId,
+          threadId,
+          fromTopicId: previousTopicId,
+          toTopicId: topic.id,
+          at: this.now(),
+        })
+      : await this.store.mutateMember({ userId, topicId: topic.id, threadId, at: this.now(), mode: 'add' });
+    await this.applyProjection(threadId, topic.id, result, previousTopic ? 'transfer' : 'add');
     return { topicId: topic.id, previousTopicId };
   }
 
@@ -316,8 +327,14 @@ export class WorkTopicService {
     if (!thread || thread.createdBy !== userId) {
       throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.THREAD_NOT_FOUND, 'Conversation not found');
     }
-    await this.store.removeMember({ userId, topicId: topic.id, threadId });
-    if (thread.workTopicId === topic.id) await this.threadStore.updateWorkTopicId(threadId, null);
+    const result = await this.store.mutateMember({
+      userId,
+      topicId: topic.id,
+      threadId,
+      at: this.now(),
+      mode: 'remove',
+    });
+    await this.applyProjection(threadId, topic.id, result, 'remove');
   }
 
   /** Adds topic membership and the reverse `Thread.workTopicId` projection together. */
@@ -327,9 +344,42 @@ export class WorkTopicService {
     threadId: string;
     joinedAt: number;
   }): Promise<void> {
-    const version = await this.store.addMember(input);
-    if (version < 0) throw topicNotFound();
-    await this.threadStore.updateWorkTopicId(input.threadId, input.topicId);
+    const result = await this.store.mutateMember({
+      userId: input.userId,
+      topicId: input.topicId,
+      threadId: input.threadId,
+      at: input.joinedAt,
+      mode: 'add',
+    });
+    await this.applyProjection(input.threadId, input.topicId, result, 'add');
+  }
+
+  /**
+   * Apply the reverse projection only for stores that do not own it.
+   *
+   * `RedisWorkTopicStore` writes `Thread.workTopicId` inside the same Lua change,
+   * so this method is a no-op there; the memory port is test-only and cannot be
+   * atomic across two in-memory stores.
+   */
+  private async applyProjection(
+    threadId: string,
+    topicId: string,
+    result: MemberMutationResult,
+    operation: 'add' | 'remove' | 'transfer',
+  ): Promise<void> {
+    if (!result.ok) {
+      if (result.reason === 'topic_missing') throw topicNotFound();
+      if (result.reason === 'thread_missing') {
+        throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.THREAD_NOT_FOUND, 'Conversation not found', { threadId });
+      }
+      throw new WorkTopicError(
+        WORK_TOPIC_ERROR_CODES.THREAD_ALREADY_IN_TOPIC,
+        'Conversation belongs to another work topic',
+        { threadId, topicId },
+      );
+    }
+    if (this.store.ownsThreadProjection) return;
+    await this.threadStore.updateWorkTopicId(threadId, operation === 'remove' ? null : topicId);
   }
 
   // -------------------------------------------------------------------------
@@ -345,7 +395,10 @@ export class WorkTopicService {
   /** Read-only snapshot; `null` means "inject nothing" (ungrouped/archived/foreign). */
   async buildAgentContext(
     userId: string,
-    thread: Pick<Thread, 'workTopicId' | 'createdBy' | 'projectPath'>,
+    thread: Pick<
+      Thread,
+      'id' | 'workTopicId' | 'createdBy' | 'projectPath' | 'systemKind' | 'deletedAt' | 'bootcampState'
+    >,
   ): Promise<WorkTopicAgentContext | null> {
     const topicId = thread.workTopicId;
     if (!topicId || thread.createdBy !== userId) return null;
@@ -355,7 +408,7 @@ export class WorkTopicService {
     return buildAgentContextSnapshot({
       topic,
       bindings,
-      currentThreadWorkingDirectory: thread.projectPath,
+      currentThreadWorkingDirectory: await resolveContextWorkingDirectory(userId, thread),
     });
   }
 }

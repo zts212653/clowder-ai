@@ -2,6 +2,7 @@ import { mkdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import type { WorkTopic, WorkTopicDetailResponse, WorkTopicDirectorySpec } from '@cat-cafe/shared';
 import { WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
+import { assertTopicDirectoryTarget } from '../../utils/topic-private-path.js';
 import { resolveDefaultThreadWorkspace } from '../cats/services/agents/invocation/default-thread-workspace.js';
 import { resolveBindingEffectivePath } from './work-topic-directory-probe.js';
 import { WorkTopicError } from './work-topic-errors.js';
@@ -44,6 +45,14 @@ export async function ensureTopicDirectory(
     );
   }
   const target = join(workspace.path, 'topics', topic.id);
+  try {
+    await assertTopicDirectoryTarget(target, workspace.path);
+  } catch (error) {
+    throw new WorkTopicError(
+      WORK_TOPIC_ERROR_CODES.INVALID_PATH,
+      error instanceof Error ? error.message : 'Topic directory target is unsafe',
+    );
+  }
   await mkdir(target, { recursive: true });
   const [canonicalTarget, canonicalRoot] = await Promise.all([realpath(target), realpath(workspace.path)]);
   const escaped = relative(canonicalRoot, canonicalTarget);

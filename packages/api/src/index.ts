@@ -268,6 +268,7 @@ import { RedisContextEpochStore } from './domains/cats/services/stores/redis/Red
 import { RedisInvocationRecordStore } from './domains/cats/services/stores/redis/RedisInvocationRecordStore.js';
 import { RedisMessageStore } from './domains/cats/services/stores/redis/RedisMessageStore.js';
 import { RedisPresentationLedgerStore } from './domains/cats/services/stores/redis/RedisPresentationLedgerStore.js';
+import { ThreadKeys } from './domains/cats/services/stores/redis-keys/thread-keys.js';
 import { userMentionEvent } from './domains/cats/services/stores/user-mention-index.js';
 import { SkillConsumptionReceiptService } from './domains/cats/services/tool-usage/SkillConsumptionReceiptService.js';
 import { DocumentListenRepository } from './domains/cats/services/tts/DocumentListenRepository.js';
@@ -1243,7 +1244,11 @@ async function initializeApi(
   ownerRoomThreads = threadStore;
   // WorkTopic (v1): same Redis database as the thread store; memory fallback keeps
   // the Redis-less dev/test path bootable. Topic-private files never become linked roots.
-  const workTopicStore = redis ? new RedisWorkTopicStore(redis) : new MemoryWorkTopicStore();
+  // `threadDetailKey` lets membership + the reverse Thread.workTopicId projection move
+  // inside one Lua change.
+  const workTopicStore = redis
+    ? new RedisWorkTopicStore(redis, { threadDetailKey: ThreadKeys.detail })
+    : new MemoryWorkTopicStore();
   const workTopicService = new WorkTopicService({ store: workTopicStore, threadStore });
   const topicFileService = new TopicFileService({ store: workTopicStore, service: workTopicService });
   const proposalStore = createProposalStore(redis);

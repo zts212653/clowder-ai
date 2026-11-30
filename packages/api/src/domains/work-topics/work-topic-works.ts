@@ -77,3 +77,38 @@ function cardKey(card: WorkTopicWorkCard): string {
   if (card.kind === 'topic-delivery') return `d:${card.delivery.deliveryId}`;
   return `m:${card.delivery.deliveryId}`;
 }
+
+export interface WorkTopicWorksCursor {
+  readonly v: 1;
+  /** Membership scope the page was rendered under. */
+  readonly scope: string;
+  /** Wrapped artifact-page cursor; absent when the artifact page is exhausted. */
+  readonly cursor?: string;
+}
+
+/** Encode the topic page cursor so a membership change invalidates it. */
+export function encodeWorkTopicWorksCursor(input: { scope: string; cursor?: string }): string {
+  const payload: WorkTopicWorksCursor = {
+    v: 1,
+    scope: input.scope,
+    ...(input.cursor ? { cursor: input.cursor } : {}),
+  };
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+export function decodeWorkTopicWorksCursor(raw: string): WorkTopicWorksCursor | null {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    const candidate = parsed as { v?: unknown; scope?: unknown; cursor?: unknown };
+    if (candidate.v !== 1 || typeof candidate.scope !== 'string') return null;
+    if (candidate.cursor !== undefined && typeof candidate.cursor !== 'string') return null;
+    return {
+      v: 1,
+      scope: candidate.scope,
+      ...(typeof candidate.cursor === 'string' && candidate.cursor ? { cursor: candidate.cursor } : {}),
+    };
+  } catch {
+    return null;
+  }
+}

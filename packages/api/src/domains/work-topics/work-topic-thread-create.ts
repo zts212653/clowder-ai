@@ -1,8 +1,8 @@
-import type { WorkTopic } from '@cat-cafe/shared';
+import type { WorkTopic, WorkTopicDirectoryBinding } from '@cat-cafe/shared';
 import { WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
 import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
 import type { IWorkTopicStore, WorkTopicThreadCreateTicket } from './store/WorkTopicStore.js';
-import { checkStartThread, type StartThreadCheck } from './work-topic-directory-probe.js';
+import { checkStartThread, resolveBindingEffectivePath, type StartThreadCheck } from './work-topic-directory-probe.js';
 import { WorkTopicError } from './work-topic-errors.js';
 import type { WorkTopicService } from './work-topic-service.js';
 
@@ -56,6 +56,16 @@ function replayFromTicket(
   return { topic, projectPath: ticket.resolvedProjectPath, bindingId: ticket.requestedBindingId, replay: ticket };
 }
 
+/** Resolve the binding's effective directory (root + validated subPath), then admit execution. */
+async function startPathForBinding(
+  binding: WorkTopicDirectoryBinding,
+  checkStart: (path: string) => Promise<StartThreadCheck>,
+): Promise<StartThreadCheck> {
+  const effective = await resolveBindingEffectivePath(binding);
+  if (!effective.ok) return { ok: false, reason: effective.reason };
+  return checkStart(effective.path);
+}
+
 /** Priority 1 explicit binding -> priority 2 topic default -> priority 3 lazy topic dir. */
 async function resolveProjectPath(
   topic: WorkTopic,
@@ -68,7 +78,7 @@ async function resolveProjectPath(
     if (!binding) {
       throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.DIRECTORY_NOT_FOUND, 'Directory binding not found');
     }
-    const start = await checkStart(binding.canonicalPath);
+    const start = await startPathForBinding(binding, checkStart);
     if (!start.ok) throw unavailable(start.reason, binding.canonicalPath);
     return { projectPath: start.path, bindingId: binding.bindingId };
   }
@@ -84,7 +94,7 @@ async function resolveProjectPath(
       { bindingId: topic.defaultBindingId },
     );
   }
-  const start = await checkStart(binding.canonicalPath);
+  const start = await startPathForBinding(binding, checkStart);
   if (!start.ok) {
     throw new WorkTopicError(
       WORK_TOPIC_ERROR_CODES.DEFAULT_DIRECTORY_UNAVAILABLE,
@@ -187,9 +197,17 @@ async function admitTopicThread(
 /**
  * Create (or replay) the conversation for a topic-thread request.
  *
- * The conversation's `projectPath` is the resolved real absolute path — never the
- * `'default'` sentinel — and `workTopicId` is written in the same first durable
- * thread write. Membership and the idempotency ticket follow the successful create.
+ * Commit order is chosen for recoverability: create the conversation, persist the
+ * idempotency ticket, then move membership. A crash or failure at any point leaves
+ * enough durable evidence for the same key to finish the job instead of losing the
+ * original directory decision:
+ *
+ * - ticket exists  -> replay the original thread and re-ensure membership;
+ * - ticket missing but the thread was created by this same topic -> adopt the
+ *   thread's frozen path (the first attempt's decision), then backfill the ticket.
+ *
+ * An idempotency key that points at a different topic, or at a thread that was not
+ * created for this topic, is still a conflict.
  */
 export async function createTopicThread(
   input: TopicThreadCreateInput,
@@ -198,34 +216,51 @@ export async function createTopicThread(
   const plan = await planThreadCreation(input, deps);
   if (plan.replay) {
     const existing = await deps.threadStore.get(plan.replay.threadId);
-    return existing ? { kind: 'replayed', thread: existing } : { kind: 'replay_unavailable' };
+    if (!existing) return { kind: 'replay_unavailable' };
+    // A previous attempt may have died before membership landed; add is idempotent.
+    await deps.service.registerThreadMembership({
+      userId: input.userId,
+      topicId: plan.topic.id,
+      threadId: existing.id,
+      joinedAt: Date.now(),
+    });
+    return { kind: 'replayed', thread: existing };
   }
 
   const admitted = await admitTopicThread(input, deps, plan);
   if ('replayUnavailable' in admitted) return { kind: 'replay_unavailable' };
   const thread = admitted.thread;
-  if (thread.projectPath !== plan.projectPath) {
-    return {
-      kind: 'path_conflict',
-      threadId: thread.id,
-      projectPath: thread.projectPath,
-      expectedProjectPath: plan.projectPath,
-    };
+
+  let resolvedProjectPath = plan.projectPath;
+  let bindingId = plan.bindingId;
+  const adopted = thread.projectPath !== plan.projectPath;
+  if (adopted) {
+    // Only a thread this topic created for the same idempotency key may be adopted.
+    if (!input.idempotencyKey || thread.workTopicId !== plan.topic.id) {
+      return {
+        kind: 'path_conflict',
+        threadId: thread.id,
+        projectPath: thread.projectPath,
+        expectedProjectPath: plan.projectPath,
+      };
+    }
+    resolvedProjectPath = thread.projectPath;
+    bindingId = input.directoryBindingId ?? null;
   }
 
+  if (input.idempotencyKey) {
+    await deps.store.putThreadCreateTicket(input.userId, input.idempotencyKey, {
+      threadId: thread.id,
+      workTopicId: plan.topic.id,
+      requestedBindingId: bindingId,
+      resolvedProjectPath,
+    });
+  }
   await deps.service.registerThreadMembership({
     userId: input.userId,
     topicId: plan.topic.id,
     threadId: thread.id,
     joinedAt: Date.now(),
   });
-  if (input.idempotencyKey) {
-    await deps.store.putThreadCreateTicket(input.userId, input.idempotencyKey, {
-      threadId: thread.id,
-      workTopicId: plan.topic.id,
-      requestedBindingId: plan.bindingId,
-      resolvedProjectPath: plan.projectPath,
-    });
-  }
   return { kind: 'created', thread };
 }

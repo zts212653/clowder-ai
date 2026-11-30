@@ -1,14 +1,45 @@
 import type { WorkTopic, WorkTopicDelivery, WorkTopicDirectoryBinding, WorkTopicStatus } from '@cat-cafe/shared';
-import type { IWorkTopicStore, WorkTopicStoreListOptions, WorkTopicThreadCreateTicket } from './WorkTopicStore.js';
+import type {
+  IWorkTopicStore,
+  MemberMutationResult,
+  WorkTopicStoreListOptions,
+  WorkTopicThreadCreateTicket,
+} from './WorkTopicStore.js';
 
-/** In-memory port for unit tests; mirrors Redis semantics (including monotonic membership). */
+/**
+ * Test-only options. When `project`/`readProjection` are supplied the store owns
+ * the reverse `Thread.workTopicId` projection (production parity: the projection
+ * and the member index move as one change).
+ */
+export interface MemoryWorkTopicStoreOptions {
+  readonly project?: (threadId: string, workTopicId: string | null) => void;
+  readonly readProjection?: (threadId: string) => string | null;
+}
+
+/**
+ * In-memory port for unit tests; mirrors Redis semantics.
+ *
+ * Single-threaded, so applying the projection first and then the member sets is
+ * atomic for tests. Without a `project` hook the service applies the projection
+ * itself after the mutation (Redis-less dev path).
+ */
 export class MemoryWorkTopicStore implements IWorkTopicStore {
+  readonly ownsThreadProjection: boolean;
+
   private readonly topics = new Map<string, WorkTopic>();
   private readonly directories = new Map<string, Map<string, WorkTopicDirectoryBinding>>();
   private readonly members = new Map<string, Map<string, number>>();
   private readonly deliveries = new Map<string, WorkTopicDelivery[]>();
   private readonly deliveryIdempotency = new Map<string, Map<string, string>>();
   private readonly threadCreateTickets = new Map<string, WorkTopicThreadCreateTicket>();
+  private readonly project: ((threadId: string, workTopicId: string | null) => void) | undefined;
+  private readonly readProjection: ((threadId: string) => string | null) | undefined;
+
+  constructor(options?: MemoryWorkTopicStoreOptions) {
+    this.project = options?.project;
+    this.readProjection = options?.readProjection;
+    this.ownsThreadProjection = options?.project !== undefined;
+  }
 
   private clone<T>(value: T): T {
     return structuredClone(value);
@@ -24,15 +55,10 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     return map;
   }
 
-  private topicCloned(topicId: string): WorkTopic | null {
-    const topic = this.topics.get(topicId);
-    return topic ? this.clone(topic) : null;
-  }
-
-  private bumpMembership(topicId: string, updatedAt: number): number {
+  private bumpMembership(topicId: string, at: number): number {
     const topic = this.topics.get(topicId);
     if (!topic) return -1;
-    const next: WorkTopic = { ...topic, membershipVersion: topic.membershipVersion + 1, updatedAt };
+    const next: WorkTopic = { ...topic, membershipVersion: topic.membershipVersion + 1, updatedAt: at };
     this.topics.set(topicId, next);
     return next.membershipVersion;
   }
@@ -43,7 +69,8 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
   }
 
   async getTopic(topicId: string): Promise<WorkTopic | null> {
-    return this.topicCloned(topicId);
+    const topic = this.topics.get(topicId);
+    return topic ? this.clone(topic) : null;
   }
 
   async listTopics(userId: string, options?: WorkTopicStoreListOptions): Promise<WorkTopic[]> {
@@ -86,20 +113,49 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     return this.directories.get(topicId)?.delete(bindingId) ?? false;
   }
 
-  async addMember(input: { userId: string; topicId: string; threadId: string; joinedAt: number }): Promise<number> {
-    if (!this.topics.has(input.topicId)) return -1;
+  async mutateMember(input: {
+    userId: string;
+    topicId: string;
+    threadId: string;
+    at: number;
+    mode: 'add' | 'remove';
+  }): Promise<MemberMutationResult> {
+    const topic = this.topics.get(input.topicId);
+    if (!topic) return { ok: false, reason: 'topic_missing' };
+    if (input.mode === 'add') {
+      const current = this.readProjection?.(input.threadId);
+      if (current && current !== input.topicId) return { ok: false, reason: 'thread_conflict' };
+    }
+    // Projection first: if it throws, no member mutation has happened yet.
+    this.project?.(input.threadId, input.mode === 'remove' ? null : input.topicId);
     const map = this.memberMap(input.userId, input.topicId);
-    if (map.has(input.threadId)) return this.topics.get(input.topicId)?.membershipVersion ?? 0;
-    map.set(input.threadId, input.joinedAt);
-    return this.bumpMembership(input.topicId, Date.now());
+    if (input.mode === 'add') {
+      if (map.has(input.threadId)) return { ok: true, version: topic.membershipVersion, changed: false };
+      map.set(input.threadId, input.at);
+      return { ok: true, version: this.bumpMembership(input.topicId, input.at), changed: true };
+    }
+    if (!map.delete(input.threadId)) return { ok: true, version: topic.membershipVersion, changed: false };
+    return { ok: true, version: this.bumpMembership(input.topicId, input.at), changed: true };
   }
 
-  async removeMember(input: { userId: string; topicId: string; threadId: string }): Promise<number> {
-    const topic = this.topics.get(input.topicId);
-    if (!topic) return -1;
-    const map = this.memberMap(input.userId, input.topicId);
-    if (!map.delete(input.threadId)) return topic.membershipVersion;
-    return this.bumpMembership(input.topicId, Date.now());
+  async transferMember(input: {
+    userId: string;
+    threadId: string;
+    fromTopicId: string;
+    toTopicId: string;
+    at: number;
+  }): Promise<MemberMutationResult> {
+    const target = this.topics.get(input.toTopicId);
+    if (!target) return { ok: false, reason: 'topic_missing' };
+    const from = this.topics.get(input.fromTopicId);
+    if (!from) return { ok: false, reason: 'topic_missing' };
+    // Both member sets and the projection change together (single-threaded).
+    this.project?.(input.threadId, input.toTopicId);
+    this.memberMap(input.userId, input.fromTopicId).delete(input.threadId);
+    const fromVersion = this.bumpMembership(input.fromTopicId, input.at);
+    this.memberMap(input.userId, input.toTopicId).set(input.threadId, input.at);
+    const toVersion = this.bumpMembership(input.toTopicId, input.at);
+    return { ok: true, version: toVersion, changed: true, fromVersion };
   }
 
   async listMembers(userId: string, topicId: string): Promise<string[]> {
@@ -126,20 +182,31 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     return delivery ? this.clone(delivery) : null;
   }
 
-  async putDelivery(delivery: WorkTopicDelivery): Promise<void> {
+  async claimDelivery(
+    delivery: WorkTopicDelivery,
+  ): Promise<{ readonly delivery: WorkTopicDelivery; readonly created: boolean }> {
+    const key = delivery.idempotencyKey;
+    if (key) {
+      const existingId = this.deliveryIdempotency.get(delivery.topicId)?.get(key);
+      const existing = existingId
+        ? (this.deliveries.get(delivery.topicId) ?? []).find((candidate) => candidate.deliveryId === existingId)
+        : undefined;
+      if (existing) return { delivery: this.clone(existing), created: false };
+    }
     const list = this.deliveries.get(delivery.topicId) ?? [];
     if (!list.some((candidate) => candidate.deliveryId === delivery.deliveryId)) {
       list.push(this.clone(delivery));
       this.deliveries.set(delivery.topicId, list);
     }
-    if (delivery.idempotencyKey) {
+    if (key) {
       let index = this.deliveryIdempotency.get(delivery.topicId);
       if (!index) {
         index = new Map<string, string>();
         this.deliveryIdempotency.set(delivery.topicId, index);
       }
-      index.set(delivery.idempotencyKey, delivery.deliveryId);
+      index.set(key, delivery.deliveryId);
     }
+    return { delivery: this.clone(delivery), created: true };
   }
 
   async getThreadCreateTicket(userId: string, idempotencyKey: string): Promise<WorkTopicThreadCreateTicket | null> {

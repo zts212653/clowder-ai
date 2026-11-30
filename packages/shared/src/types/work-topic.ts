@@ -66,6 +66,7 @@ export type WorkTopicDirectoryAvailability =
   | 'denied_root'
   | 'runtime_read_only'
   | 'not_directory'
+  | 'invalid_sub_path'
   | 'io_error';
 
 /** Dual-state probe: execution admission and file browsing are different gates. */
@@ -115,7 +116,12 @@ export interface WorkTopicAgentContext {
   readonly topicId: string;
   readonly title: string;
   readonly objective?: string;
-  readonly currentThreadWorkingDirectory: string;
+  /**
+   * The working directory frozen for this invocation, or `null` when the Host
+   * could not freeze an absolute path (legacy `default`/virtual projectPath).
+   * A sentinel is never rendered as if it were a real directory.
+   */
+  readonly currentThreadWorkingDirectory: string | null;
   readonly boundDirectories: ReadonlyArray<{
     readonly label: string;
     readonly path: string;
@@ -148,7 +154,7 @@ export interface WorkTopicDetailResponse {
   readonly topicDirectory: {
     readonly available: boolean;
     readonly path?: string;
-    readonly reason?: WorkTopicDirectoryAvailability | 'workspace_unavailable' | 'invalid_sub_path';
+    readonly reason?: WorkTopicDirectoryAvailability | 'workspace_unavailable';
   };
 }
 

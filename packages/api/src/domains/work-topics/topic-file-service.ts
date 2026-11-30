@@ -11,7 +11,7 @@ import type {
 } from '@cat-cafe/shared';
 import { WORK_TOPIC_DELIVERY_TITLE_MAX, WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
 import { serializeWorkspaceMutation } from '../workspace/workspace-mutation-lock.js';
-import { isDenylisted, resolveWorkspaceFilesystemPath } from '../workspace/workspace-security.js';
+import { isDenylisted, resolveTopicPrivateFilesystemPath } from '../workspace/workspace-security.js';
 import type { IWorkTopicStore } from './store/WorkTopicStore.js';
 import { WorkTopicError } from './work-topic-errors.js';
 import type { WorkTopicService } from './work-topic-service.js';
@@ -55,7 +55,7 @@ export function suggestNonConflictingName(relativePath: string, index = 2): stri
  * Topic-private file service.
  *
  * Every path first passes the owner check, then the existing F063 filesystem
- * guard (`resolveWorkspaceFilesystemPath`: traversal, symlink escape, denylist).
+ * guard (`resolveTopicPrivateFilesystemPath`: traversal, symlink escape, denylist).
  * Writes share the process-wide workspace mutation lock. Nothing here registers
  * a linked root or exposes the directory outside the topic API.
  */
@@ -87,12 +87,12 @@ export class TopicFileService {
   async listFiles(userId: string, topicId: string, relativePath?: string): Promise<WorkTopicFilesResponse> {
     const { root } = await this.resolveTopicRoot(userId, topicId);
     const requested = relativePath?.trim() ?? '';
-    const target = await resolveWorkspaceFilesystemPath(root, requested.length > 0 ? requested : '.');
+    const target = await resolveTopicPrivateFilesystemPath(root, requested.length > 0 ? requested : '.');
     const entries = await readdir(target, { withFileTypes: true });
     const files: WorkTopicFileEntry[] = [];
     for (const entry of entries) {
       if (isDenylisted(entry.name)) continue;
-      const absolute = await resolveWorkspaceFilesystemPath(target, entry.name);
+      const absolute = await resolveTopicPrivateFilesystemPath(target, entry.name);
       const info = await stat(absolute).catch(() => null);
       if (!info) continue;
       files.push({
@@ -112,7 +112,7 @@ export class TopicFileService {
   /** Returns the guarded absolute path; the route streams it (never a client-provided path). */
   async resolveFile(userId: string, topicId: string, relativePath: string): Promise<{ path: string; size: number }> {
     const { root } = await this.resolveTopicRoot(userId, topicId);
-    const target = await resolveWorkspaceFilesystemPath(root, relativePath);
+    const target = await resolveTopicPrivateFilesystemPath(root, relativePath);
     const info = await stat(target);
     if (!info.isFile()) throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Not a file');
     return { path: target, size: info.size };
@@ -130,7 +130,10 @@ export class TopicFileService {
     input: SaveDeliveryInput,
     savedBy?: { kind: 'human' | 'cat'; actorId: string },
   ): Promise<WorkTopicDeliveryResponse> {
-    const { topic, root } = await this.resolveTopicRoot(userId, topicId);
+    // Writing is a mutation: an archived topic stays readable but must not accept
+    // new deliveries until it is restored.
+    const activeTopic = await this.service.requireTopic(userId, topicId);
+    const { topic, root } = await this.resolveTopicRoot(userId, activeTopic.id);
     if (input.idempotencyKey) {
       const existing = await this.store.getDeliveryByIdempotencyKey(topic.id, input.idempotencyKey);
       if (existing) return { delivery: existing, replayed: true };
@@ -143,7 +146,7 @@ export class TopicFileService {
     if (!relativePath || input.contentBase64 === undefined) {
       throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'relativePath and content are required');
     }
-    const target = await resolveWorkspaceFilesystemPath(root, relativePath);
+    const target = await resolveTopicPrivateFilesystemPath(root, relativePath);
     const bytes = Buffer.from(input.contentBase64, 'base64');
     const written = await serializeWorkspaceMutation(async () => {
       if (await exists(target)) {
@@ -166,7 +169,7 @@ export class TopicFileService {
   private async suggestName(root: string, relativePath: string): Promise<string> {
     for (let index = 2; index < 100; index += 1) {
       const candidate = suggestNonConflictingName(relativePath, index);
-      const absolute = await resolveWorkspaceFilesystemPath(root, candidate).catch(() => null);
+      const absolute = await resolveTopicPrivateFilesystemPath(root, candidate).catch(() => null);
       if (absolute && !(await exists(absolute))) return candidate;
     }
     return suggestNonConflictingName(relativePath, 100);
@@ -180,7 +183,7 @@ export class TopicFileService {
     writtenTarget: WorkTopicWrittenTarget,
     savedBy?: { kind: 'human' | 'cat'; actorId: string },
   ): Promise<WorkTopicDeliveryResponse> {
-    const absolute = await resolveWorkspaceFilesystemPath(root, writtenTarget.relativePath);
+    const absolute = await resolveTopicPrivateFilesystemPath(root, writtenTarget.relativePath);
     const info = await stat(absolute).catch(() => null);
     if (!info?.isFile()) {
       throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.INVALID_PATH, 'Written file is no longer available');
@@ -210,7 +213,10 @@ export class TopicFileService {
       createdAt: this.now(),
     };
     try {
-      await this.store.putDelivery(delivery);
+      // The store claims the idempotency key atomically, so two parallel retries
+      // with the same receipt resolve to one delivery and one card.
+      const claimed = await this.store.claimDelivery(delivery);
+      return { delivery: claimed.delivery, replayed: !claimed.created };
     } catch {
       throw new WorkTopicError(
         WORK_TOPIC_ERROR_CODES.DELIVERY_REGISTRATION_PENDING,
@@ -218,6 +224,5 @@ export class TopicFileService {
         { writtenTarget },
       );
     }
-    return { delivery, replayed: false };
   }
 }

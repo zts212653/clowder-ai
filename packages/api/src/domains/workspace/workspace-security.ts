@@ -12,6 +12,7 @@ export { WorkspaceSecurityError } from './workspace-security-error.js';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { resolveStartupProjectRoot } from '../../utils/startup-root.js';
+import { isTopicPrivateCanonicalPath, isTopicPrivatePathLexical } from '../../utils/topic-private-path.js';
 import { readGitWorktreeList } from './git-worktree-probe.js';
 import { resolveCurrentWorkspaceContentRoot } from './roots/workspace-content-root-resolution.js';
 import { canonicalWorkspacePath } from './workspace-canonical-path.js';
@@ -45,21 +46,35 @@ export function assertWorkspacePathAllowed(path: string): void {
   }
 }
 
-async function resolveWorkspacePathValue(root: string, pathValue: string): Promise<string> {
+async function resolveWorkspacePathValue(
+  root: string,
+  pathValue: string,
+  options?: { allowTopicPrivate?: boolean },
+): Promise<string> {
   const resolved = resolve(root, pathValue);
   const relFromRoot = relative(root, resolved);
   if (relFromRoot === '..' || relFromRoot.startsWith(`..${sep}`) || resolve(root, relFromRoot) !== resolved)
     throw new WorkspaceSecurityError('Path outside workspace root', 'TRAVERSAL');
   assertWorkspacePathAllowed(relFromRoot);
 
+  // Work-topic private directories are owner-scoped by the topic API only. A
+  // generic workspace root (even the workspace root itself) must never become a
+  // second, authorization-free entry point into `<workspace>/topics/<topicId>`.
+  if (!options?.allowTopicPrivate && isTopicPrivatePathLexical(resolved)) denyTopicPrivatePath();
+
   // Existing and missing leaves share the same canonical root and denylist proof.
   const [real, realRoot] = await Promise.all([canonicalWorkspacePath(resolved), realpath(root)]);
   if (!real.startsWith(realRoot + sep) && real !== realRoot) {
     throw new WorkspaceSecurityError('Symlink escapes workspace root', 'TRAVERSAL');
   }
+  if (!options?.allowTopicPrivate && (await isTopicPrivateCanonicalPath(real))) denyTopicPrivatePath();
   assertWorkspacePathAllowed(relative(realRoot, real));
 
   return resolved;
+}
+
+function denyTopicPrivatePath(): never {
+  throw new WorkspaceSecurityError('Access denied: work topic private directory', 'DENIED');
 }
 
 /**
@@ -76,6 +91,18 @@ export async function resolveWorkspacePath(root: string, userPath: string): Prom
  */
 export async function resolveWorkspaceFilesystemPath(root: string, filesystemPath: string): Promise<string> {
   return resolveWorkspacePathValue(root, filesystemPath);
+}
+
+/**
+ * Resolve a path inside a work-topic private directory.
+ *
+ * ONLY the owner-checked `TopicFileService` may call this: it skips the generic
+ * "no topic subtree" denial while keeping traversal, symlink-escape and denylist
+ * enforcement unchanged. Every generic caller must use the denial-enforcing
+ * `resolveWorkspaceFilesystemPath` instead.
+ */
+export async function resolveTopicPrivateFilesystemPath(root: string, filesystemPath: string): Promise<string> {
+  return resolveWorkspacePathValue(root, filesystemPath, { allowTopicPrivate: true });
 }
 
 /**

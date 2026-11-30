@@ -13,14 +13,28 @@ export interface WorkTopicStoreListOptions {
   readonly status?: WorkTopicStatus | 'all';
 }
 
+export type MemberMutationFailureReason = 'topic_missing' | 'thread_missing' | 'thread_conflict';
+
+/**
+ * Membership result. `changed:false` means the write was an idempotent no-op
+ * (same version returned); the projection is still guaranteed to be current.
+ */
+export type MemberMutationResult =
+  | { readonly ok: true; readonly version: number; readonly changed: boolean; readonly fromVersion?: number }
+  | { readonly ok: false; readonly reason: MemberMutationFailureReason };
+
 /**
  * Persistence port for WorkTopic records.
  *
- * Member mutations and the owning `Thread.workTopicId` projection must stay
- * consistent: implementations return the new `membershipVersion` so callers
- * can persist the reverse projection in the same logical step.
+ * Membership, `membershipVersion`, the topic list score and (when the store
+ * declares `ownsThreadProjection`) `Thread.workTopicId` must move as one change;
+ * there is no window in which the member index and the reverse projection
+ * disagree.
  */
 export interface IWorkTopicStore {
+  /** True when `mutateMember`/`transferMember` also write `Thread.workTopicId` atomically. */
+  readonly ownsThreadProjection?: boolean;
+
   createTopic(topic: WorkTopic): Promise<void>;
   getTopic(topicId: string): Promise<WorkTopic | null>;
   listTopics(userId: string, options?: WorkTopicStoreListOptions): Promise<WorkTopic[]>;
@@ -32,16 +46,31 @@ export interface IWorkTopicStore {
   putDirectory(binding: WorkTopicDirectoryBinding): Promise<void>;
   deleteDirectory(topicId: string, bindingId: string): Promise<boolean>;
 
-  /** Returns the new membership version after the add. */
-  addMember(input: { userId: string; topicId: string; threadId: string; joinedAt: number }): Promise<number>;
-  /** Returns the new membership version after the removal (unchanged when absent). */
-  removeMember(input: { userId: string; topicId: string; threadId: string }): Promise<number>;
+  mutateMember(input: {
+    userId: string;
+    topicId: string;
+    threadId: string;
+    at: number;
+    mode: 'add' | 'remove';
+  }): Promise<MemberMutationResult>;
+
+  transferMember(input: {
+    userId: string;
+    threadId: string;
+    fromTopicId: string;
+    toTopicId: string;
+    at: number;
+  }): Promise<MemberMutationResult>;
+
   listMembers(userId: string, topicId: string): Promise<string[]>;
   getMembershipVersion(topicId: string): Promise<number>;
 
   listDeliveries(topicId: string): Promise<WorkTopicDelivery[]>;
   getDeliveryByIdempotencyKey(topicId: string, idempotencyKey: string): Promise<WorkTopicDelivery | null>;
-  putDelivery(delivery: WorkTopicDelivery): Promise<void>;
+  /** Atomic insert; the same idempotency key always resolves one delivery. */
+  claimDelivery(
+    delivery: WorkTopicDelivery,
+  ): Promise<{ readonly delivery: WorkTopicDelivery; readonly created: boolean }>;
 
   getThreadCreateTicket(userId: string, idempotencyKey: string): Promise<WorkTopicThreadCreateTicket | null>;
   putThreadCreateTicket(userId: string, idempotencyKey: string, ticket: WorkTopicThreadCreateTicket): Promise<void>;
