@@ -226,6 +226,8 @@ jobs:
           "ISCC_EXE=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           & $iscc /? | Select-Object -First 1
       - name: Native installer preparation and menu behavior
+        env:
+          CAT_CAFE_NATIVE_INSTALLER_CROSS_ACCOUNT: '1'
         run: >-
           node --test
           desktop/installer-preparation-log.test.js

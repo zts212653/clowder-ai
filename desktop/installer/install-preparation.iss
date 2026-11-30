@@ -65,6 +65,24 @@ begin
   end;
 end;
 
+function MakePreparationHelperReadable(const FileName: String): Boolean;
+var
+  ExitCode: Integer;
+  TempDir, IcaclsPath: String;
+begin
+  // Setup can be elevated by a different user. Expose only the named packaged
+  // helper for reading, and allow traversal without inheritance or listing.
+  TempDir := ExpandConstant('{tmp}');
+  IcaclsPath := ExpandConstant('{sys}\icacls.exe');
+  Result := ExecAndLogOutput(IcaclsPath, '"' + TempDir + '" /grant *S-1-5-11:(X)', '',
+    SW_HIDE, ewWaitUntilTerminated, ExitCode, @ExtractionOutput) and (ExitCode = 0);
+  if Result then
+    Result := ExecAndLogOutput(IcaclsPath, '"' + AddBackslash(TempDir) + FileName + '" /grant *S-1-5-11:(R)', '',
+      SW_HIDE, ewWaitUntilTerminated, ExitCode, @ExtractionOutput) and (ExitCode = 0);
+  if not Result then
+    Log('Could not grant read-only access to the preparation helper: ' + FileName);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ExitCode: Integer;
@@ -107,6 +125,10 @@ begin
     end;
     Cmd := Cmd + ' -ExpectedExternalRootKey "' + ExternalRootInfo.StdOut[0] + '"' +
                  ' -ExpectedExternalOwner "' + ExternalRootInfo.StdOut[1] + '"';
+    if not MakePreparationHelperReadable('configure-desktop-instance.ps1') then begin
+      Result := CustomMessage('SetupHelperFailed');
+      exit;
+    end;
     // Verify the same root and owner with the original account's token.
     Started := ExecAsOriginalUser(
       PowerShellPath, Cmd + ' -ValidateExternalOwner', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
@@ -140,6 +162,10 @@ begin
     Result := CustomMessage('SetupHelperFailed');
     exit;
   end;
+  if not MakePreparationHelperReadable('stop-installed-desktop.ps1') then begin
+    Result := CustomMessage('SetupHelperFailed');
+    exit;
+  end;
   // Upgrade and uninstall share identity-bound coordinated shutdown and cleanup.
   Cmd := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}') +
          '\stop-installed-desktop.ps1" -AppDir "' + AppDir + '"';
@@ -147,7 +173,7 @@ begin
   ShowPreparationBody(WizardForm.PreparingLabel, 'SetupWaitForExit');
   Log('Setup stage shutdown: started');
   StartedAt := GetTickCount;
-  Started := ExecAsOriginalUser('powershell.exe', Cmd, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  Started := ExecAsOriginalUser(PowerShellPath, Cmd, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
   FinishSetupStage('shutdown', StartedAt, ', started=' + IntToStr(Ord(Started)) + ', exit=' + IntToStr(ExitCode));
   if (not Started) or (ExitCode <> 0) then begin
     Result := CustomMessage('SetupShutdownFailed');
