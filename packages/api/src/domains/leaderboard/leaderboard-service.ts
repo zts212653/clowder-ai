@@ -56,6 +56,7 @@ function daysAgoMs(n: number): number {
 
 export interface LeaderboardReadSources {
   messageStore: {
+    /** Returns recent messages from the supplied user scope. */
     getRecent(limit: number, userId: string): MessageLike[] | Promise<MessageLike[]>;
   };
   gameStore?: Pick<GameStore, 'computeGameStats'>;

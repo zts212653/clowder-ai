@@ -68,6 +68,36 @@ describe('leaderboard read projection', () => {
     assert.deepEqual(calls, []);
   });
 
+  it('preserves the private projection for an existing owner session through a reverse proxy', async (t) => {
+    const { app, calls } = await buildApp(t);
+    const local = await app.inject({ url: '/api/session' });
+    const ownerCookie = local.headers['set-cookie'].split(';')[0];
+    const proxyHeaders = { 'x-forwarded-proto': 'https' };
+    const unpaired = await app.inject({ url: '/api/session', headers: proxyHeaders });
+    const unpairedCookie = unpaired.headers['set-cookie'].split(';')[0];
+
+    const denied = await app.inject({ url: URL, headers: { ...proxyHeaders, cookie: unpairedCookie } });
+    assert.equal(denied.statusCode, 401);
+    assert.deepEqual(calls, []);
+
+    const response = await app.inject({ url: URL, headers: { ...proxyHeaders, cookie: ownerCookie } });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers['cache-control'], 'private, no-store');
+    assert.deepEqual(
+      response.json().achievements.map(({ id }) => id),
+      ['cvo-first-review'],
+    );
+    assert.deepEqual(calls, [{ limit: 10000, userId: 'owner' }]);
+  });
+
+  it('checks caller identity before range validation', async (t) => {
+    const { app, calls } = await buildApp(t);
+    const url = `${URL}?range=invalid`;
+    assert.equal((await app.inject({ url })).statusCode, 401);
+    assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'peer' } })).statusCode, 400);
+    assert.deepEqual(calls, []);
+  });
+
   it('filters by the browser session and date range, and keeps the result private', async (t) => {
     const { app, calls } = await buildApp(t);
     const session = await app.inject({ url: '/api/session' });
@@ -88,6 +118,7 @@ describe('leaderboard read projection', () => {
       body.achievements.map(({ id }) => id),
       ['cvo-first-review'],
     );
+    assert.equal(body.cvoLevel.progress, 0.5);
     assert.ok(body.work);
     assert.ok(body.games);
     assert.deepEqual(calls, [{ limit: 10000, userId: 'owner' }]);
@@ -107,6 +138,7 @@ describe('leaderboard read projection', () => {
       body.achievements.map(({ id }) => id),
       ['daily-night-owl'],
     );
+    assert.equal(body.cvoLevel.progress, 0);
     assert.deepEqual(calls, [{ limit: 10000, userId: 'peer' }]);
   });
 });
