@@ -7,8 +7,17 @@
 
 import { existsSync, promises as fs, readFileSync, realpathSync } from 'node:fs';
 import { join, normalize, resolve } from 'node:path';
+import {
+  type CliEffortPreset,
+  catRegistry,
+  getCliEffortOptionsForProvider,
+  resolveCliEffortOverride,
+} from '@cat-cafe/shared';
+import { getCatEffort } from '../../../../../config/cat-config-loader.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import { type KimiRuntimePaths, resolveKimiRuntimePaths } from '../../../../../utils/kimi-cli-runtime.js';
+
+import type { AgentServiceOptions } from '../../types.js';
 
 const log = createModuleLogger('kimi-config');
 
@@ -266,4 +275,36 @@ export function buildApiKeyEnv(model: string, callbackEnv?: Record<string, strin
     KIMI_MODEL_MAX_CONTEXT_SIZE: callbackEnv?.KIMI_MODEL_MAX_CONTEXT_SIZE || '262144',
     ...(callbackEnv?.KIMI_MODEL_CAPABILITIES ? { KIMI_MODEL_CAPABILITIES: callbackEnv.KIMI_MODEL_CAPABILITIES } : {}),
   };
+}
+
+/**
+ * Resolve the invocation effort once for every Kimi carrier.
+ * Passed to kimi-code via the KIMI_MODEL_THINKING_EFFORT env override (the
+ * CLI's operational effort channel; bypasses support_efforts but cannot
+ * re-enable thinking the user turned off).
+ *
+ * Declared model tiers take precedence over legacy name-based compatibility.
+ * Null means no tier control; undefined leaves the native configuration alone.
+ */
+export function resolveKimiEffortLevel(
+  catId: string,
+  effectiveModel: string | null | undefined,
+  override: CliEffortPreset | null | undefined,
+  preferences?: AgentServiceOptions['executionPreferences'],
+  declaredEfforts?: readonly string[] | null,
+): string | null | undefined {
+  if (declaredEfforts !== undefined) {
+    if (!declaredEfforts?.length) return null;
+    // Frozen platform defaults are not a member choice. With declared tiers,
+    // leave their resolution to the CLI instead of validating a synthesized high.
+    const memberEffort = preferences ? preferences.effort : catRegistry.tryGet(catId)?.config.cli?.effort?.trim();
+    const inherited = preferences?.effortSource === 'platform_default' ? undefined : memberEffort;
+    const selected = override && declaredEfforts.includes(override) ? override : inherited;
+    if (!selected) return undefined;
+    if (!declaredEfforts.includes(selected)) throw new Error(`kimi_effort_unsupported:${selected}`);
+    return selected;
+  }
+  if (!getCliEffortOptionsForProvider('kimi', effectiveModel)) return null;
+  const inherited = preferences?.effort ?? getCatEffort(catId, undefined, 'kimi', effectiveModel);
+  return resolveCliEffortOverride('kimi', effectiveModel, inherited, override).effective;
 }

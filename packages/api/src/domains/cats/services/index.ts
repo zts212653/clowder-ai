@@ -11,7 +11,6 @@ export { buildMcpCallbackInstructions, needsMcpInjection } from './agents/invoca
 export { ClaudeAgentService } from './agents/providers/ClaudeAgentService.js';
 export { ClaudeSdkAgentService } from './agents/providers/ClaudeSdkAgentService.js';
 export { CodexAgentService } from './agents/providers/CodexAgentService.js';
-export { KimiAgentService } from './agents/providers/KimiAgentService.js';
 export { OpenCodeAgentService } from './agents/providers/OpenCodeAgentService.js';
 export { AgentRegistry } from './agents/registry/AgentRegistry.js';
 export type { AgentRouterOptions } from './agents/routing/AgentRouter.js';

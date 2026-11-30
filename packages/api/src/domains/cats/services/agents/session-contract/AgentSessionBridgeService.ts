@@ -20,6 +20,7 @@ interface BridgeInput {
     ctx: { sessionId: string },
   ): void | Promise<void>;
   passHostOptions?: boolean;
+  resolveInstructions?(options: InvokeOptions): Promise<string>;
   metadata?: { provider: string; model: string };
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void };
 }
@@ -81,13 +82,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
       }),
     );
   }
-  private open(
+  private async open(
     host: BridgeHostSession,
     options: InvokeOptions,
     signal: AbortSignal,
   ): Promise<Contract.OpenSessionResult> {
-    const instructions =
-      options.registeredAcpLaunch?.agyProfile && options.frozenL0Input
+    const instructions = this.input.resolveInstructions
+      ? await this.input.resolveInstructions(options)
+      : options.registeredAcpLaunch?.agyProfile && options.frozenL0Input
         ? renderFrozenL0Input(options.frozenL0Input)
         : (options.systemPrompt ?? '');
     const { provider } = this.input;

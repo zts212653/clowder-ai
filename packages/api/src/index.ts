@@ -7,7 +7,7 @@ import {
   SessionImplementationRegistry,
   sessionImplementationKey,
 } from './domains/cats/services/agents/session-contract/implementation-registry.js';
-import { resolveMemberSessionRef } from './domains/cats/services/agents/session-contract/plugin-agent-provider.js';
+import { resolveRuntimeMemberSessionRef } from './domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
@@ -23,6 +23,8 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
+import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiAdapter } from './domains/plugin/declared/agent-adapter-official-clients.js';
 import { declaredAgentSessionProviders } from './domains/plugin/declared/declared-agent-session-providers.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './domains/plugin/host-inventory/plugin-host-layout.js';
 import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surface/collective-work-calendar.js';
@@ -221,7 +223,6 @@ import {
   createTurnExecutionStore,
   DeliveryCursorStore,
   getEventAuditLog,
-  KimiAgentService,
   MemoryGovernanceStore,
   OpenCodeAgentService,
 } from './domains/cats/services/index.js';
@@ -2263,8 +2264,8 @@ async function initializeApi(
             const service = await selectSessionAgentService<
               AgentService | undefined | Promise<AgentService | undefined>
             >(
-              resolveMemberSessionRef(
-                config.agentProvider,
+              resolveRuntimeMemberSessionRef(
+                config,
                 sessionContractSettings.bindings.get(id),
                 config.carrier === 'acp' ? getRegisteredAcpConfig(id, projectRoot)?.agentProvider : undefined,
               ),
@@ -2282,7 +2283,15 @@ async function initializeApi(
                     catId,
                     ref: sessionRef,
                     registry: sessionImplementations,
-                    metadata: { provider: config.provider ?? 'acp', model: getCatModel(id) },
+                    metadata: {
+                      provider: config.clientId === 'kimi' ? 'kimi' : (config.provider ?? 'acp'),
+                      model: getCatModel(id),
+                    },
+                    ...(config.clientId === 'kimi' &&
+                    config.carrier !== 'acp' &&
+                    sessionImplementationKey(sessionRef) === sessionImplementationKey(kimiAdapter)
+                      ? kimiNativeMemberPreparation(catId)
+                      : {}),
                     log: app.log,
                   });
                 registeredSessionServices.set(id, registered);
@@ -2381,9 +2390,6 @@ async function initializeApi(
                         agentRegistry.markUnavailable(id, error.reason);
                         return;
                       }
-                      break;
-                    case 'kimi':
-                      service = new KimiAgentService({ catId, planLaunch: (input) => agentAccessKimiLaunch(input) });
                       break;
                     case 'antigravity':
                       agentRegistry.markUnavailable(id, {
@@ -6061,11 +6067,6 @@ async function initializeApi(
   const { AgentAccessAcpRuntimeClient } = await import('./domains/plugin/agent-access/acp-runtime-client.js');
   const agentAccessAcpProcess = createAgentAccessAcpProcess(pluginRuntime.inventoryStore, pluginRuntime.supervisor);
   const agentAccessAcpModelSelection = createAgentAccessAcpModelSelection(
-    pluginRuntime.inventoryStore,
-    pluginRuntime.supervisor,
-  );
-  const { createAgentAccessKimiLaunchPlanner } = await import('./domains/plugin/agent-access/kimi.js');
-  const agentAccessKimiLaunch = createAgentAccessKimiLaunchPlanner(
     pluginRuntime.inventoryStore,
     pluginRuntime.supervisor,
   );

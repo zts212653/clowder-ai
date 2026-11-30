@@ -8,6 +8,8 @@ export const officialDshClient = {
   command: 'dsh',
 } as const;
 export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
+export const kimiAdapter = { pluginId: 'official.agent-kimi', contributionId: 'kimi' } as const;
+export const kimiAdapterRef = `plugin:${kimiAdapter.pluginId}/${kimiAdapter.contributionId}` as const;
 export const agyAdapterRef = 'plugin:official.agent-agy/agy';
 // This one reviewed archive can use the local Owner installation path before its catalog release.
 const approvedDshDesktopArchiveDigest =
@@ -15,9 +17,8 @@ const approvedDshDesktopArchiveDigest =
 
 export const officialNativeClients = [
   {
-    pluginId: 'official.agent-kimi',
+    ...kimiAdapter,
     legacyDiscoveryId: 'kimi',
-    contributionId: 'kimi',
     catalogId: 'official.agent-kimi',
     packageName: '@clowder-ai/agent-kimi',
     command: 'kimi',
@@ -30,6 +31,7 @@ export const officialNativeClients = [
     catalogId: 'official.agent-codex',
     packageName: '@clowder-ai/agent-codex',
     command: 'codex',
+    terminalCommand: undefined,
   },
   {
     pluginId: 'official.agent-claude-code',
@@ -38,6 +40,7 @@ export const officialNativeClients = [
     catalogId: 'official.agent-claude-code',
     packageName: '@clowder-ai/agent-claude-code',
     command: 'claude',
+    terminalCommand: undefined,
   },
   {
     pluginId: 'official.agent-agy',
@@ -46,6 +49,7 @@ export const officialNativeClients = [
     catalogId: 'official.agent-agy',
     packageName: '@clowder-ai/agent-agy',
     command: 'agy',
+    terminalCommand: undefined,
   },
   { ...officialDshClient, legacyDiscoveryId: undefined, terminalCommand: undefined },
 ];

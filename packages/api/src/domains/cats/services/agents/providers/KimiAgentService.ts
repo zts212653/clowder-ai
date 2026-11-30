@@ -2,14 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { configuredCredentialValues } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
-import {
-  type CatId,
-  type CliEffortPreset,
-  catRegistry,
-  createCatId,
-  getCliEffortOptionsForProvider,
-  resolveCliEffortOverride,
-} from '@cat-cafe/shared';
+import { type CatId, catRegistry, createCatId } from '@cat-cafe/shared';
 import { normalizeKimiEvent } from '@clowder-ai/agent-access/runtime/kimi-event-parser';
 import { buildKimiLaunchArguments } from '@clowder-ai/agent-access/runtime/kimi-launch-arguments';
 import type {
@@ -17,7 +10,6 @@ import type {
   AgentAccessKimiLaunch,
   AgentAccessNativeLaunchArguments,
 } from '@clowder-ai/agent-contract';
-import { getCatEffort } from '../../../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../../../config/cat-models.js';
 import { estimateCostFromTokens } from '../../../../../config/model-pricing.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
@@ -48,6 +40,7 @@ import {
   readKimiContextUsedTokens,
   readKimiModelConfigInfo,
   readKimiSessionId,
+  resolveKimiEffortLevel,
   resolveKimiModelAlias,
   resolveKimiShareDir,
 } from './kimi-config.js';
@@ -71,37 +64,7 @@ import { compileL0ViaSubprocess } from './l0-compiler.js';
 
 const log = createModuleLogger('kimi-agent');
 
-/**
- * Resolve the invocation effort once for every Kimi carrier.
- * Passed to kimi-code via the KIMI_MODEL_THINKING_EFFORT env override (the
- * CLI's operational effort channel; bypasses support_efforts but cannot
- * re-enable thinking the user turned off).
- *
- * Declared model tiers take precedence over legacy name-based compatibility.
- * Null means no tier control; undefined leaves the native configuration alone.
- */
-export function resolveKimiEffortLevel(
-  catId: string,
-  effectiveModel: string | null | undefined,
-  override: CliEffortPreset | null | undefined,
-  preferences?: AgentServiceOptions['executionPreferences'],
-  declaredEfforts?: readonly string[] | null,
-): string | null | undefined {
-  if (declaredEfforts !== undefined) {
-    if (!declaredEfforts?.length) return null;
-    // Frozen platform defaults are not a member choice. With declared tiers,
-    // leave their resolution to the CLI instead of validating a synthesized high.
-    const memberEffort = preferences ? preferences.effort : catRegistry.tryGet(catId)?.config.cli?.effort?.trim();
-    const inherited = preferences?.effortSource === 'platform_default' ? undefined : memberEffort;
-    const selected = override && declaredEfforts.includes(override) ? override : inherited;
-    if (!selected) return undefined;
-    if (!declaredEfforts.includes(selected)) throw new Error(`kimi_effort_unsupported:${selected}`);
-    return selected;
-  }
-  if (!getCliEffortOptionsForProvider('kimi', effectiveModel)) return null;
-  const inherited = preferences?.effort ?? getCatEffort(catId, undefined, 'kimi', effectiveModel);
-  return resolveCliEffortOverride('kimi', effectiveModel, inherited, override).effective;
-}
+export { resolveKimiEffortLevel } from './kimi-config.js';
 
 interface KimiAgentServiceOptions {
   catId?: CatId;

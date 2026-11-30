@@ -11,10 +11,11 @@ export async function resolveKimiAdapterAccount(
   projectRoot: string,
   account: ExecutionAccountSnapshot | undefined,
   model: string,
+  nativeDirectory?: string,
 ) {
   if (!account) {
     // Only the explicit native-authentication grant reaches this case. The CLI owns the contents.
-    const cliHome = await realpath(resolveKimiRuntimePaths({}).shareDir);
+    const cliHome = await realpath(nativeDirectory ?? resolveKimiRuntimePaths({}).shareDir);
     const config = await stat(join(cliHome, 'config.toml'), { bigint: true });
     const revision = createHash('sha256')
       .update(JSON.stringify([cliHome, model, String(config.ino), String(config.size), String(config.mtimeNs)]))
@@ -63,14 +64,13 @@ export async function resolveKimiAdapterAccount(
   };
 }
 
-export function kimiAdapterPrivateConfig(tools: string, model: string, oauthConfig?: string) {
+export function kimiAdapterPrivateConfig(tools: string | undefined, model: string, oauthConfig?: string) {
   const privateConfig = [
     'auto_session_title = false',
     'merge_all_available_skills = false',
     'builtin_product_skills = false',
     'telemetry = false',
-    '[tools]',
-    `enabled = ${tools}`,
+    ...(tools ? ['[tools]', `enabled = ${tools}`] : []),
     '[experimental]',
     'tool-select = true',
     '',

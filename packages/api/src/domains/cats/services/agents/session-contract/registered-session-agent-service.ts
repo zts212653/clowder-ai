@@ -16,6 +16,11 @@ interface RegisteredInput {
   ref: SessionImplementationRef;
   registry: SessionImplementationRegistry;
   metadata?: { provider: string; model: string };
+  nativePreparation?: Pick<
+    AgentService,
+    'injectsL0Natively' | 'captureInvocationOptions' | 'freshnessCarrierCapability'
+  >;
+  resolveInstructions?(options: AgentServiceOptions): Promise<string>;
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void };
 }
 interface PreparedBinding {
@@ -51,11 +56,11 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get injectsL0Natively(): AgentService['injectsL0Natively'] {
     const service = this.hostService();
-    return service?.injectsL0Natively?.bind(service);
+    return service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively;
   }
   get captureInvocationOptions(): AgentService['captureInvocationOptions'] {
     const service = this.hostService();
-    return service?.captureInvocationOptions?.bind(service);
+    return service?.captureInvocationOptions?.bind(service) ?? this.input.nativePreparation?.captureInvocationOptions;
   }
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
     const service = this.hostService();
@@ -75,7 +80,9 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get freshnessCarrierCapability(): AgentService['freshnessCarrierCapability'] {
     const service = this.hostService();
-    return service?.freshnessCarrierCapability?.bind(service);
+    return (
+      service?.freshnessCarrierCapability?.bind(service) ?? this.input.nativePreparation?.freshnessCarrierCapability
+    );
   }
   get contextCapability(): AgentService['contextCapability'] {
     const service = this.hostService();
@@ -142,13 +149,15 @@ export class RegisteredSessionAgentService implements AgentService {
       windowsProviderHosts: service?.windowsProviderHosts,
       forInvocation: () => view,
       implementationSnapshot: () => this.snapshot(binding),
-      injectsL0Natively: service?.injectsL0Natively?.bind(service),
-      captureInvocationOptions: service?.captureInvocationOptions?.bind(service),
+      injectsL0Natively: service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively,
+      captureInvocationOptions:
+        service?.captureInvocationOptions?.bind(service) ?? this.input.nativePreparation?.captureInvocationOptions,
       supportsToolExecutionPolicy: service?.supportsToolExecutionPolicy?.bind(service),
       boundedWatcherSessionCapability: service?.boundedWatcherSessionCapability?.bind(service),
       assertScopedMemberAccount: service?.assertScopedMemberAccount?.bind(service),
       resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),
-      freshnessCarrierCapability: service?.freshnessCarrierCapability?.bind(service),
+      freshnessCarrierCapability:
+        service?.freshnessCarrierCapability?.bind(service) ?? this.input.nativePreparation?.freshnessCarrierCapability,
       contextCapability: service?.contextCapability?.bind(service),
       contextBinding: service?.contextBinding?.bind(service),
       contextBindingForCapacity: service?.contextBindingForCapacity?.bind(service),

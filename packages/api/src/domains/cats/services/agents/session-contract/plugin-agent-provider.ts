@@ -1,6 +1,8 @@
 /** Internal / unstable: data only. The Host owns transport construction. */
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import type { CatConfig } from '@cat-cafe/shared';
 import { z } from 'zod';
+import { kimiAdapter } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { isExplicitAcpBootstrapRoot } from '../providers/acp/bootstrap/acp-bootstrap-root.js';
 import type { SessionImplementationRef } from './implementation-registry.js';
 export const AGENT_PROVIDER_DECLARATION_FILE = 'agent-provider.json';
@@ -166,4 +168,14 @@ export function resolveMemberSessionRef(
   if (choice === null) return undefined;
   // These coordinates cannot be declared by a plugin manifest or provider schema.
   return parsePluginAgentRef(choice) ?? { pluginId: '!invalid', contributionId: '!invalid' };
+}
+
+/** The native Kimi carrier now belongs to its adapter. The saved member is unchanged. */
+export function resolveRuntimeMemberSessionRef(
+  member: Pick<CatConfig, 'clientId' | 'carrier' | 'agentProvider'>,
+  legacy?: SessionImplementationRef,
+  nested?: unknown,
+): SessionImplementationRef | undefined {
+  const saved = resolveMemberSessionRef(member.agentProvider, legacy, nested);
+  return saved ?? (member.clientId === 'kimi' && member.carrier !== 'acp' ? kimiAdapter : undefined);
 }
