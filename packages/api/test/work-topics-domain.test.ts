@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { MemoryWorkTopicStore } from '../src/domains/work-topics/store/MemoryWorkTopicStore.js';
+import {
+  buildAgentContextSnapshot,
+  formatWorkTopicAgentContext,
+} from '../src/domains/work-topics/work-topic-agent-context.js';
+import { WorkTopicError } from '../src/domains/work-topics/work-topic-errors.js';
+import { WorkTopicService } from '../src/domains/work-topics/work-topic-service.js';
+import { createTopicThread, planThreadCreation } from '../src/domains/work-topics/work-topic-thread-create.js';
+import { computeWorkTopicWorksScope, mergeWorkTopicWorks } from '../src/domains/work-topics/work-topic-works.js';
+
+const WORKSPACE = { ok: true as const };
+
+function makeService(threadStore: ThreadStore, workspacePath: string) {
+  const store = new MemoryWorkTopicStore();
+  const service = new WorkTopicService({
+    store,
+    threadStore,
+    now: () => 1_000,
+    idFactory: (() => {
+      let counter = 0;
+      return (prefix: string) => {
+        counter += 1;
+        return `${prefix}_test${counter}`;
+      };
+    })(),
+    resolveWorkspaceRoot: async () => ({ ...WORKSPACE, path: workspacePath }),
+    // Directory probes are unit-tested separately; here admission is injected.
+    probeDeps: {
+      checkStartThread: async (path: string) => ({ ok: true as const, path }),
+      resolveBrowseWorktree: async () => undefined,
+    },
+  });
+  return { store, service };
+}
+
+describe('work topic domain', () => {
+  let workspace = '';
+
+  before(async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'wt-domain-'));
+  });
+  after(async () => {
+    await rm(workspace, { recursive: true, force: true });
+  });
+
+  it('rejects unknown and foreign topics with the same 404', async () => {
+    const threadStore = new ThreadStore();
+    const { service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    await assert.rejects(
+      () => service.requireTopic('user-b', topic.id, { allowArchived: true }),
+      (error: unknown) => error instanceof WorkTopicError && error.statusCode === 404,
+    );
+    await assert.rejects(
+      () => service.requireTopic('user-a', 'wtopic_missing', { allowArchived: true }),
+      (error: unknown) => error instanceof WorkTopicError && error.statusCode === 404,
+    );
+  });
+
+  it('increments membershipVersion only on real membership changes', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const thread = threadStore.create('user-a', 'conversation');
+    await service.registerThreadMembership({ userId: 'user-a', topicId: topic.id, threadId: thread.id, joinedAt: 1 });
+    const afterAdd = await store.getMembershipVersion(topic.id);
+    assert.equal(afterAdd, 1);
+    await service.registerThreadMembership({ userId: 'user-a', topicId: topic.id, threadId: thread.id, joinedAt: 2 });
+    assert.equal(await store.getMembershipVersion(topic.id), afterAdd);
+    await service.detachThread('user-a', topic.id, thread.id);
+    assert.equal(await store.getMembershipVersion(topic.id), afterAdd + 1);
+    assert.equal((await threadStore.get(thread.id))?.workTopicId, undefined);
+  });
+
+  it('deduplicates directory bindings by canonical path and never deletes files', async () => {
+    const threadStore = new ThreadStore();
+    const { service, store } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    await service.bindDirectory('user-a', topic.id, { path: workspace, label: 'workspace' });
+    await assert.rejects(
+      () => service.bindDirectory('user-a', topic.id, { path: `${workspace}/./`, label: 'dup' }),
+      (error: unknown) => error instanceof WorkTopicError && error.code === 'DIRECTORY_DUPLICATE',
+    );
+    const bindings = await store.listDirectories(topic.id);
+    assert.equal(bindings.length, 1);
+    const first = bindings[0];
+    assert.ok(first);
+    await service.unbindDirectory('user-a', topic.id, first.bindingId);
+    assert.equal((await store.listDirectories(topic.id)).length, 0);
+  });
+
+  it('requires transfer confirmation when the conversation already belongs to another topic', async () => {
+    const threadStore = new ThreadStore();
+    const { service } = makeService(threadStore, workspace);
+    const first = await service.createTopic('user-a', { title: 'first' });
+    const second = await service.createTopic('user-a', { title: 'second' });
+    const thread = threadStore.create('user-a', 'conversation');
+    await service.attachThread('user-a', first.id, thread.id);
+    await assert.rejects(
+      () => service.attachThread('user-a', second.id, thread.id),
+      (error: unknown) => error instanceof WorkTopicError && error.code === 'TRANSFER_CONFIRMATION_REQUIRED',
+    );
+    await service.attachThread('user-a', second.id, thread.id, { confirmTransfer: true });
+    assert.equal((await threadStore.get(thread.id))?.workTopicId, second.id);
+  });
+
+  it('never injects agent context for archived, foreign, or ungrouped conversations', async () => {
+    const threadStore = new ThreadStore();
+    const { service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't', objective: 'ship it' });
+    const thread = threadStore.create('user-a', 'conversation', '/repo/one');
+    await service.attachThread('user-a', topic.id, thread.id);
+
+    const attached = await threadStore.get(thread.id);
+    assert.ok(attached);
+    const context = await service.buildAgentContext('user-a', attached);
+    assert.equal(context?.title, 't');
+    assert.equal(context?.objective, 'ship it');
+    assert.equal(context?.currentThreadWorkingDirectory, '/repo/one');
+
+    assert.equal(await service.buildAgentContext('user-b', attached), null);
+    await service.updateTopic('user-a', topic.id, { status: 'archived' });
+    assert.equal(await service.buildAgentContext('user-a', attached), null);
+    const ungrouped = threadStore.create('user-a', 'other');
+    assert.equal(await service.buildAgentContext('user-a', ungrouped), null);
+  });
+
+  it('formats a bounded, single-boundary agent context block', async () => {
+    const text = formatWorkTopicAgentContext({
+      topicId: 'wtopic_x',
+      title: 'line1\nline2 `tick`',
+      objective: 'objective',
+      currentThreadWorkingDirectory: '/repo/one',
+      boundDirectories: [
+        { label: 'one', path: '/repo/one', isCurrentCwd: true },
+        { label: 'two', path: '/repo/two', isCurrentCwd: false },
+      ],
+    });
+    assert.match(text, /工作主题：line1 line2/);
+    assert.match(text, /当前会话唯一执行工作目录为 \/repo\/one/);
+    assert.match(text, /one：\/repo\/one（当前目录）/);
+    assert.match(text, /two：\/repo\/two/);
+    assert.equal(text.split('\n').filter((line) => line.includes('边界：')).length, 1);
+  });
+
+  it('caps the agent context at 12 directories', async () => {
+    const bindings = Array.from({ length: 20 }, (_, index) => ({
+      bindingId: `wtbind_${index}`,
+      topicId: 'wtopic_x',
+      label: `dir-${index}`,
+      canonicalPath: `/repo/${index}`,
+      createdAt: 0,
+      updatedAt: 0,
+    }));
+    const snapshot = await buildAgentContextSnapshot({
+      topic: {
+        id: 'wtopic_x',
+        ownerUserId: 'u',
+        title: 't',
+        status: 'active',
+        membershipVersion: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      bindings,
+      currentThreadWorkingDirectory: '/repo/0',
+    });
+    assert.equal(snapshot.boundDirectories.length, 12);
+  });
+
+  it('creates a conversation in the lazily created topic directory and replays by ticket', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const idempotencyKey = '2f1c3d0c-9f6c-4c1b-9f33-1b1c9d2f0a11';
+
+    const created = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, idempotencyKey, title: 'first' },
+      { service, store, threadStore },
+    );
+    assert.equal(created.kind, 'created');
+    if (created.kind !== 'created') return;
+    const expected = await realpath(join(workspace, 'topics', topic.id));
+    assert.equal(created.thread.projectPath, expected);
+    assert.equal(created.thread.workTopicId, topic.id);
+    assert.deepEqual(await store.listMembers('user-a', topic.id), [created.thread.id]);
+    const persisted = await threadStore.get(created.thread.id);
+    assert.equal(persisted?.workTopicId, topic.id);
+
+    // Changing the topic default afterwards must not rewrite the frozen path.
+    await service.bindDirectory('user-a', topic.id, { path: workspace, label: 'ws' });
+    const bindings = await store.listDirectories(topic.id);
+    const defaultBinding = bindings[0];
+    assert.ok(defaultBinding);
+    await service.updateTopic('user-a', topic.id, { defaultBindingId: defaultBinding.bindingId });
+
+    const replay = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, idempotencyKey, title: 'first' },
+      { service, store, threadStore },
+    );
+    assert.equal(replay.kind, 'replayed');
+    if (replay.kind === 'replayed') {
+      assert.equal(replay.thread.id, created.thread.id);
+      assert.equal(replay.thread.projectPath, expected);
+    }
+  });
+
+  it('rejects an idempotency key that points at another topic', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const first = await service.createTopic('user-a', { title: 'first' });
+    const second = await service.createTopic('user-a', { title: 'second' });
+    const idempotencyKey = '9c1b0f8e-1c2d-4e3f-8a9b-0c1d2e3f4a55';
+    await createTopicThread(
+      { userId: 'user-a', workTopicId: first.id, idempotencyKey },
+      { service, store, threadStore },
+    );
+    await assert.rejects(
+      () =>
+        createTopicThread(
+          { userId: 'user-a', workTopicId: second.id, idempotencyKey },
+          { service, store, threadStore },
+        ),
+      (error: unknown) => error instanceof WorkTopicError && error.code === 'IDEMPOTENCY_CONFLICT',
+    );
+  });
+
+  it('refuses to create conversations in an archived topic', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    await service.updateTopic('user-a', topic.id, { status: 'archived' });
+    await assert.rejects(
+      () => planThreadCreation({ userId: 'user-a', workTopicId: topic.id }, { service, store }),
+      (error: unknown) => error instanceof WorkTopicError && error.code === 'TOPIC_ARCHIVED',
+    );
+  });
+
+  it('uses the explicit binding and fails loudly when a default binding is unavailable', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const probe = await service.bindDirectory('user-a', topic.id, { path: workspace, label: 'ws' });
+
+    const explicit = await planThreadCreation(
+      { userId: 'user-a', workTopicId: topic.id, directoryBindingId: probe.binding.bindingId },
+      { service, store },
+    );
+    assert.equal(explicit.projectPath, workspace);
+    assert.equal(explicit.bindingId, probe.binding.bindingId);
+
+    await service.updateTopic('user-a', topic.id, { defaultBindingId: probe.binding.bindingId });
+    await assert.rejects(
+      () =>
+        planThreadCreation(
+          { userId: 'user-a', workTopicId: topic.id },
+          { service, store, checkStart: async () => ({ ok: false as const, reason: 'missing' as const }) },
+        ),
+      (error: unknown) => error instanceof WorkTopicError && error.code === 'DEFAULT_DIRECTORY_UNAVAILABLE',
+    );
+  });
+
+  it('merges a delivery into the matching conversation work card only by contentRef', async () => {
+    const artifact = {
+      type: 'image',
+      catId: 'cat',
+      createdAt: 1,
+      threadId: 'thread_1',
+      name: 'report.html',
+      work: { contentRef: 'work:abc', ownerRevision: 2 },
+    } as unknown as Parameters<typeof mergeWorkTopicWorks>[0][number];
+    const delivery = {
+      deliveryId: 'wtdel_1',
+      topicId: 'wtopic_1',
+      ownerUserId: 'user-a',
+      savedBy: { kind: 'human' as const, actorId: 'user-a' },
+      target: { kind: 'topic-file' as const, relativePath: 'files/report.html', sha256: 'a'.repeat(64), size: 1 },
+      title: 'report.html',
+      mime: 'text/html',
+      sourceWorkContentRef: 'work:abc',
+      createdAt: 5,
+    };
+    const unrelated = { ...delivery, deliveryId: 'wtdel_2', sourceWorkContentRef: 'work:other' };
+    const cards = mergeWorkTopicWorks([artifact], [delivery, unrelated]);
+    assert.equal(cards.length, 2);
+    assert.deepEqual(cards.map((card) => card.kind).sort(), ['merged', 'topic-delivery']);
+    const merged = cards.find((card) => card.kind === 'merged');
+    assert.equal(merged?.kind === 'merged' ? merged.delivery.deliveryId : undefined, 'wtdel_1');
+    const standalone = cards.find((card) => card.kind === 'topic-delivery');
+    assert.equal(standalone?.kind === 'topic-delivery' ? standalone.delivery.deliveryId : undefined, 'wtdel_2');
+  });
+
+  it('changes the works cursor scope when membership changes', () => {
+    const before = computeWorkTopicWorksScope({ userId: 'u', workTopicId: 'wtopic_1', membershipVersion: 1 });
+    const after = computeWorkTopicWorksScope({ userId: 'u', workTopicId: 'wtopic_1', membershipVersion: 2 });
+    assert.notEqual(before, after);
+    assert.equal(before, computeWorkTopicWorksScope({ userId: 'u', workTopicId: 'wtopic_1', membershipVersion: 1 }));
+  });
+});
