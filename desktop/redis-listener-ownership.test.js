@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { test, after } = require('node:test');
+const { windowsRedisListenerPid } = require('./redis-listener-ownership');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-redis-owner-'));
 const other = path.join(root, 'external project');
@@ -16,6 +17,23 @@ process.env.USERPROFILE = root;
 process.env.HOME = root;
 const ServiceManager = require('./service-manager');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+test('Windows TCP table attests only one matching loopback listener PID', () => {
+  const table = [
+    '  TCP    127.0.0.1:6399      0.0.0.0:0         LISTENING      71',
+    '  TCP    [::]:6399          [::]:0            LISTENING      71',
+    '  TCP    127.0.0.1:6399      127.0.0.1:50000   ESTABLISHED    72',
+    '  TCP    127.0.0.1:16399     0.0.0.0:0         LISTENING      73',
+    '  TCP    192.0.2.1:6399      0.0.0.0:0         LISTENING      74',
+    '  UDP    0.0.0.0:6399        *:*                              75',
+  ].join('\r\n');
+  assert.equal(windowsRedisListenerPid(table, 6399), '71');
+  assert.equal(windowsRedisListenerPid(table, 6400), undefined);
+  assert.equal(
+    windowsRedisListenerPid(`${table}\r\n  TCP    0.0.0.0:6399    0.0.0.0:0   LISTENING   76`, 6399),
+    undefined,
+  );
+});
 
 test('a listener that becomes ready after a failed spawn still needs ownership verification', async () => {
   const manager = new ServiceManager(root, { frontendPort: 1, apiPort: 2, redisPort: 3 });
