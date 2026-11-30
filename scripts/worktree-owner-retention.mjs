@@ -4,7 +4,12 @@ import { basename, dirname, join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { parsePrSource, readPrTruth, worktreePrBinding } from './lib/worktree-pr.mjs';
-import { actOnRegisteredQuarantine, quarantineRoot, readQuarantineRecords } from './lib/worktree-quarantine.mjs';
+import {
+  actOnRegisteredQuarantine,
+  completeRecoveredQuarantine,
+  quarantineRoot,
+  readQuarantineRecords,
+} from './lib/worktree-quarantine.mjs';
 import { classifyQuarantined, DEFAULT_POLICY, parseWorktreePorcelain } from './lib/worktree-reaper-core.mjs';
 import {
   git,
@@ -18,11 +23,13 @@ import {
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { planReapEntry } from './worktree-reaper.mjs';
 
-function currentRows(repo, userId, action) {
+function currentRows(repo, userId, action, pendingOnly = false) {
   const root = quarantineRoot(dirname(safeRealpath(repo)));
-  const records = [...readQuarantineRecords(root, { details: true, activeOnly: true }).values()].filter(
-    (r) => r.notice?.userId === userId && (action.action === 'list' || r.txn === action.id),
-  );
+  const records = [
+    ...readQuarantineRecords(root, { details: true, activeOnly: true, includePending: pendingOnly }).values(),
+  ]
+    .filter((r) => r.notice?.userId && (r.notice.userId === userId || (pendingOnly && userId === undefined)))
+    .filter((r) => (pendingOnly ? r.state === 'pending' : action.action === 'list' || r.txn === action.id));
   if (!records.length) return [];
   const registrations = git(repo, ['worktree', 'list', '--porcelain']);
   if (!registrations.ok) throw new Error('worktree registrations unavailable');
@@ -32,7 +39,9 @@ function currentRows(repo, userId, action) {
   return records.flatMap((record) => {
     const { notice, from, to } = record;
     if (
+      typeof notice.path !== 'string' ||
       notice.path !== from ||
+      (pendingOnly && lstatSync(from, { throwIfNoEntry: false })) ||
       !existsSync(to) ||
       safeRealpath(to) !== to ||
       dirname(dirname(to)) !== root ||
@@ -43,13 +52,22 @@ function currentRows(repo, userId, action) {
     const lifecycle = lifecycleConfig(to, '--worktree');
     if (
       lifecycle?.owner !== notice.owner ||
-      lifecycle.origin?.userId !== userId ||
+      lifecycle.origin?.userId !== notice.userId ||
       lifecycle.origin.threadId !== notice.threadId ||
       worktreePrBinding(lifecycle, notice.head).sourceRef !== notice.sourceRef
     )
       return [];
     return [{ repo, root, record, lifecycle }];
   });
+}
+
+/** Rebuild the normal History/list receipt without moving or deleting any files again. */
+export function reconcileWorktreeQuarantines(repo, userId) {
+  let reconciled = 0;
+  for (const { root, record } of currentRows(repo, userId, { action: 'list' }, true)) {
+    if (completeRecoveredQuarantine(root, record)) reconciled++;
+  }
+  return reconciled;
 }
 
 function purgeMergeCurrent({ repo, record, lifecycle }, readPr) {

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { fixture, git, idle, NOW } from './lib/worktree-finish-fixture.mjs';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { moveToQuarantine, quarantineRoot } from './lib/worktree-quarantine.mjs';
 import { safeRealpath } from './lib/worktree-reaper-probes.mjs';
+import { quarantinedNotices } from './worktree-notice-quarantine.mjs';
 import { ownerWorktreeRetention } from './worktree-owner-retention.mjs';
 
 test('owner sees only their quarantine and restores or confirms exactly one eligible checkout', async () => {
@@ -88,6 +91,79 @@ test('owner sees only their quarantine and restores or confirms exactly one elig
     ]) {
       assert.ok(ledger.some((r) => r.action === action && r.state === 'done' && r.txn === id && r.userId === 'owner'));
     }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('restart recovers a moved quarantine whose completion receipt was interrupted', async () => {
+  const f = fixture();
+  try {
+    const repo = safeRealpath(f.repo);
+    const root = quarantineRoot(dirname(repo));
+    const path = safeRealpath(f.make('interrupted'));
+    const original = readFileSync(join(path, 'README.md'));
+    const head = git(path, 'rev-parse', 'HEAD').trim();
+    const born = git(path, 'config', '--worktree', '--get', 'catcafe.lifecycle.createdat').trim();
+    const sourceRef = 'pr:zts212653/clowder-ai#42';
+    const owner = 'codex61-sol';
+    const userId = 'owner';
+    const origin = { threadId: 'thread_original', userId, sourceRef, role: 'review' };
+    git(path, 'config', '--worktree', 'catcafe.lifecycle.origin', JSON.stringify(origin));
+    const key = mergedNoticeKey(repo, path, head, owner, sourceRef, head, born);
+    const to = moveToQuarantine({
+      repo,
+      root,
+      entry: {
+        path,
+        name: 'interrupted',
+        registered: true,
+        kind: 'worktree',
+        notice: { ...origin, path, head, owner, key },
+      },
+      clock: () => NOW - 20 * 86_400_000,
+    });
+    const ledger = join(root, 'ledger.jsonl');
+    const [pending, workerDone] = readFileSync(ledger, 'utf8').split('\n');
+    // Keep the durable state left by an interruption between the real Git move and its completion receipt.
+    writeFileSync(ledger, `${pending}\n`);
+    assert.equal(existsSync(path), false);
+    assert.deepEqual(readFileSync(join(to, 'README.md')), original);
+    const script = fileURLToPath(new URL('./worktree-retire-merged.mjs', import.meta.url));
+    const reconcile = (account) =>
+      JSON.parse(execFileSync(process.execPath, [script, '--reconcile', repo, account], { encoding: 'utf8' }));
+    assert.equal(reconcile('another').reconciled, 0);
+    writeFileSync(path, 'replacement at the original location');
+    assert.equal(reconcile(userId).reconciled, 0);
+    unlinkSync(path);
+    assert.deepEqual(quarantinedNotices(repo), []);
+    assert.equal(reconcile(userId).reconciled, 1);
+    assert.equal(reconcile(userId).reconciled, 0);
+    // A late worker receipt cannot reset the recovered grace period.
+    appendFileSync(ledger, `${workerDone}\n`);
+    const [history] = quarantinedNotices(repo);
+    assert.equal(history.archivePath, to);
+    assert.equal(history.userId, userId);
+    assert.equal(quarantinedNotices(repo)[0].key, history.key);
+    const options = {
+      repos: [repo],
+      userId,
+      readOwnerState: async () => ({ userId, owned: true, pinned: false, working: false }),
+      readPr: () => ({ sourceRef, state: 'MERGED', commits: [head], baseRef: 'next', mergedAt: head }),
+      cwdProbe: idle,
+    };
+    const call = (action) => ownerWorktreeRetention({ ...options, action });
+    const { items } = await call({ action: 'list' });
+    assert.equal(items.length, 1);
+    const [item] = items;
+    assert.equal(item.originalPath, path);
+    assert.ok(Date.parse(item.purgeAfter) > Date.now());
+    assert.ok((await call({ action: 'purge', id: item.id, confirmItemId: item.id })).reason);
+    assert.equal((await call({ action: 'restore', id: item.id })).state, 'restored');
+    assert.deepEqual(readFileSync(join(path, 'README.md')), original);
+    assert.ok((await call({ action: 'restore', id: item.id })).reason);
+    assert.deepEqual((await call({ action: 'list' })).items, []);
+    assert.deepEqual(quarantinedNotices(repo), []);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

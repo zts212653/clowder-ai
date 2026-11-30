@@ -41,13 +41,13 @@ function appendLedger(root, record, now) {
 /**
  * The only source of truth for "when was this quarantined". The ledger is folded per destination path in
  * log order, and the LATEST record for a destination decides its state:
- * - `pending` opens a transaction (txn id); a later `done` counts only if it carries that same txn;
+ * - `pending` opens a transaction (txn id); the first `done` for that txn sets its completion time;
  * - any newer `pending`/`aborted` for the destination supersedes an older `done` (review round 6);
  * - a `done` with no matching open pending (forged, corrupted, reordered) authorises nothing.
  * Returns destination → epoch ms of its completed move, only for destinations whose latest state is a
- * matched `done`. Unparseable lines are skipped, which can only shrink the purgeable set.
+ * matched `done`. Reconciliation alone can request pending intents in the detailed view.
  */
-export function readQuarantineRecords(root, { details = false, activeOnly = false } = {}) {
+export function readQuarantineRecords(root, { details = false, activeOnly = false, includePending = false } = {}) {
   let text = '';
   try {
     text = readFileSync(ledgerFile(root), 'utf8');
@@ -74,16 +74,29 @@ export function readQuarantineRecords(root, { details = false, activeOnly = fals
     const at = Date.parse(rec.at ?? '');
     const open = state.get(rec.to);
     if (rec.state === 'pending' && typeof rec.txn === 'string' && rec.txn !== '') {
-      state.set(rec.to, { txn: rec.txn, doneAt: null });
-    } else if (rec.state === 'done' && open && open.doneAt === null && open.txn === rec.txn && Number.isFinite(at)) {
-      state.set(rec.to, { txn: open.txn, doneAt: at, record: rec });
+      state.set(rec.to, { txn: rec.txn, doneAt: null, record: rec });
+    } else if (rec.state === 'done' && open && open.txn === rec.txn && Number.isFinite(at)) {
+      // A worker and restart reconciliation can both record the same move. Keep the first receipt.
+      if (open.doneAt === null) state.set(rec.to, { txn: open.txn, doneAt: at, record: rec });
     } else {
       state.set(rec.to, null); // aborted, unmatched done, or malformed: nothing authorised for this destination
     }
   }
-  const done = new Map();
-  for (const [to, s] of state) if (s?.doneAt != null && !s.consumed) done.set(to, details ? s.record : s.doneAt);
-  return done;
+  const records = new Map();
+  for (const [to, s] of state) {
+    if (s && !s.consumed && (s.doneAt !== null || (includePending && details)))
+      records.set(to, details ? s.record : s.doneAt);
+  }
+  return records;
+}
+
+/** Record a move that reconciliation verified in Git while its original intent is still open. */
+export function completeRecoveredQuarantine(root, record) {
+  const current = readQuarantineRecords(root, { details: true, activeOnly: true, includePending: true }).get(record.to);
+  if (current?.state !== 'pending' || current.txn !== record.txn) return false;
+  const { at: _pendingAt, ...intent } = current;
+  appendLedger(root, { ...intent, state: 'done' }, Date.now());
+  return true;
 }
 
 /**
