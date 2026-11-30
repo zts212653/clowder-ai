@@ -129,7 +129,7 @@ export function useSettingsBindings() {
     const read = ++inventoryRead.current;
     try {
       const [plugins, pdl] = await Promise.all([
-        request<PluginManagerListResponse>('/api/plugin-manager/plugins'),
+        request<PluginManagerListResponse>('/api/plugin-manager/plugins', undefined, { afterCurrentGet: true }),
         readPluginSpaces(),
       ]);
       if (read !== inventoryRead.current) return false;
@@ -362,7 +362,9 @@ export function useSettingsBindings() {
           { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: args.value },
           mutationRequestOptions(path),
         );
-        const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins');
+        const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins', undefined, {
+          afterCurrentGet: true,
+        });
         if (read !== inventoryRead.current) return false;
         data.current = { ...data.current, plugins };
       } else if (name === 'platform:openUrl') {
