@@ -19,12 +19,7 @@ async function bootConsole(
     threadId?: string;
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
     decisions?: (query?: Record<string, unknown>) => unknown[];
-    resolveFilePath?: (confirm: Window['clowderChat']['confirm']) => Promise<{
-      code?: string;
-      root?: string;
-      w?: string;
-      p?: string;
-    }>;
+    resolveFilePath?: () => { code: string; root?: string };
   } = {},
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
@@ -137,7 +132,7 @@ async function bootConsole(
       actions.push({ name, args });
       if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
       if (name === 'homePin') ui.homePin = args.pinned === 'true';
-      if (name === 'fileOpenPath') return options.resolveFilePath?.(w.clowderChat.confirm) ?? {};
+      if (name === 'fileOpenPath') return options.resolveFilePath?.() ?? {};
       return {};
     }),
     richRender: vi.fn(),
@@ -151,19 +146,13 @@ async function bootConsole(
 
 describe('#2067 follow-up fixes across default and v2 themes', () => {
   for (const themeId of ['default', 'v2'] as const) {
-    it(`retries the same absolute link and connects only after confirmation (${themeId})`, async () => {
+    it(`retries the same absolute link when directory inventory is unavailable (${themeId})`, async () => {
       const root = '/outside/project';
       const file = root + '/notes.html';
       let available = false;
-      let connectSucceeds = false;
-      const connectionWrites: string[] = [];
       const { dom, w, evalIn, actions } = await bootConsole(themeId, {
-        resolveFilePath: async (confirm) => {
-          if (!available) return { code: 'directory_inventory_unavailable' };
-          if (!(await confirm('fileDirectoryConnection', { root }))) return { code: 'connection_cancelled' };
-          connectionWrites.push(root);
-          return connectSucceeds ? { w: 'linked-project', p: 'notes.html' } : { code: 'connection_failed', root };
-        },
+        resolveFilePath: () =>
+          available ? { code: 'connection_required', root } : { code: 'directory_inventory_unavailable' },
       });
       try {
         w.clowderChat.pushProject({ workbench: fixtureWorkbenchSource() });
@@ -171,8 +160,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         const clickLink = () => evalIn(`A.fileOpen({v:${JSON.stringify(file)}})`);
         const modal = () => w.document.querySelector('[data-pop="dialog"]');
         const button = (label: string) =>
-          [...(modal()?.querySelectorAll('button') ?? [])].find((node) => node.textContent === label);
-        const confirmButton = () => button('连接此目录并打开');
+          [...modal().querySelectorAll('button')].find((node) => node.textContent === label);
         const fileRequests = () => actions.filter(({ name }) => name === 'fileOpenPath');
 
         await clickLink();
@@ -186,33 +174,11 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
 
         available = true;
         button('重试').click();
-        await expect.poll(confirmButton).toBeTruthy();
+        await w.__settled();
         expect(modal()?.textContent).toContain(root);
+        expect(modal()?.textContent).toContain('浏览文件夹');
         expect(fileRequests().map(({ args }) => args.p)).toEqual([file, file, file, file]);
-        button('取消').click();
-        await w.__settled();
-        expect(connectionWrites).toEqual([]);
         expect(actions.some(({ name }) => name === 'worktree' || name === 'fileOpen')).toBe(false);
-
-        void clickLink();
-        await expect.poll(confirmButton).toBeTruthy();
-        confirmButton().click();
-        await w.__settled();
-        expect(modal()?.textContent).toContain(root);
-        expect(modal()?.textContent).toContain('无法连接此目录');
-        expect(connectionWrites).toEqual([root]);
-        button('重试').click();
-        await expect.poll(confirmButton).toBeTruthy();
-        expect(connectionWrites).toEqual([root]);
-        connectSucceeds = true;
-        confirmButton().click();
-        await w.__settled();
-        expect(connectionWrites).toEqual([root, root]);
-        expect(fileRequests().map(({ args }) => args.p)).toEqual(Array(6).fill(file));
-        expect(modal()).toBeNull();
-        expect(actions.filter(({ name }) => name === 'worktree' || name === 'fileOpen')).toEqual([
-          { name: 'fileOpen', args: { w: 'linked-project', p: 'notes.html' } },
-        ]);
       } finally {
         await w.__settled();
         dom.window.close();

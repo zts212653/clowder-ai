@@ -21,7 +21,6 @@ let writes: { path: string; body: Record<string, unknown> }[],
   gitFailure: boolean;
 let task: TaskItem;
 let file: FileData;
-let fileDirectoryConnected: boolean;
 let fileAccess: { local: boolean; canOpen: boolean; canReveal: boolean };
 let recallNext: string | null, recallMoreFailed: boolean;
 const workspace = {
@@ -41,7 +40,6 @@ beforeEach(() => {
   failPatch = false;
   noRuntime = false;
   gitFailure = false;
-  fileDirectoryConnected = false;
   fileAccess = { local: true, canOpen: true, canReveal: false };
   file = {
     path: 'note.md',
@@ -115,24 +113,12 @@ beforeEach(() => {
         diff: 'diff --git a/note.md b/note.md\n--- a/note.md\n+++ b/note.md\n@@ -1 +1 @@\n-old\n+new\n',
       });
     if (url.pathname === '/api/workspace/resolve-file-source')
-      return response(
-        fileDirectoryConnected
-          ? { kind: 'file', worktreeId: 'linked-outside', path: 'outside.md' }
-          : {
-              kind: 'connection-required',
-              admission: 'absolute-file-directory',
-              root: 'G:\\Design Notes %20',
-              name: 'Design Notes %20',
-              path: 'outside.md',
-              ownerUserId: 'owner',
-              expectedEpoch: 2,
-              connectionProof: 'fixture-proof',
-            },
-      );
-    if (url.pathname === '/api/workspace/root-connections') {
-      fileDirectoryConnected = true;
-      return response({ connected: true });
-    }
+      return response({
+        kind: 'connection-required',
+        root: 'G:\\Design Notes %20',
+        path: 'outside.md',
+        connectionProof: 'fixture-proof',
+      });
     if (url.pathname === '/api/workspace/file') return response(file);
     if (url.pathname.endsWith('/file-info'))
       return response({ ...fileAccess, path: '/project/note.md', filename: 'note.md' });
@@ -453,48 +439,21 @@ it.each([
   expect(page?.actions.error).toEqual(result === 'fail' ? { t: 'workbench.file.actionFailed' } : undefined);
 });
 
-it('connects the exact directory only with consent, then resolves the original link again', async () => {
-  const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  window.clowderChat.confirm = confirm;
+it('reports the exact directory from an unconnected link and keeps the authorized preview open', async () => {
   const hook = await ready();
   await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }));
   await waitFor(() => expect(hook.result.current.project().filePage?.filePath).toBe('note.md'));
   const before = hook.result.current.data.opened;
 
   const path = '/G:/Design Notes %20/outside.md';
-  const root = 'G:\\Design Notes %20';
   await act(async () => {
     expect(await hook.result.current.action('fileOpenPath', { p: path })).toEqual({
-      code: 'connection_cancelled',
+      code: 'connection_required',
+      root: 'G:\\Design Notes %20',
     });
   });
-  expect(confirm).toHaveBeenCalledWith('fileDirectoryConnection', { root });
   expect(writes).toEqual([{ path: '/api/workspace/resolve-file-source', body: { path } }]);
   expect(hook.result.current.data.opened).toBe(before);
-  file = { ...file, path: 'outside.md' };
-  await act(async () => {
-    expect(await hook.result.current.action('fileOpenPath', { p: path })).toEqual({
-      w: 'linked-outside',
-      p: 'outside.md',
-    });
-  });
-  expect(writes.slice(1)).toEqual([
-    { path: '/api/workspace/resolve-file-source', body: { path } },
-    {
-      path: '/api/workspace/root-connections',
-      body: {
-        root,
-        admission: 'absolute-file-directory',
-        expectedEpoch: 2,
-        expectedUserId: 'owner',
-        connectionProof: 'fixture-proof',
-        operationId: expect.any(String),
-      },
-    },
-    { path: '/api/workspace/resolve-file-source', body: { path } },
-  ]);
-  await waitFor(() => expect(hook.result.current.data.opened).toMatchObject({ worktreeId: 'linked-outside', file }));
-  expect(useChatStore.getState().workspaceWorktreeId).toBe('wt');
 });
 it('passes directory inventory failure to the file prompt and keeps other errors distinct', async () => {
   const hook = await ready();

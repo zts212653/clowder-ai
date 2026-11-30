@@ -7,7 +7,6 @@ import {
   contentFileInfo,
   runContentFileAction,
 } from '@/components/content-review/file-action-client';
-import { workspaceRootConnectionSchema } from '@/components/workbench/workspace-root-selection';
 import { useFileEditing } from '@/hooks/useFileEditing';
 import type { GitHealthResult } from '@/hooks/useGitHealth';
 import type { CommitDetail, GitCommit, GitStatusResult } from '@/hooks/useGitPanel';
@@ -18,7 +17,6 @@ import type { ThreadNativeReviewRunV1, ThreadNativeReviewTarget } from '@/stores
 import { useChatStore } from '@/stores/chatStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
-import { createBrowserUuid } from '@/utils/browser-uuid';
 import type { FetchSourceResult } from '@/utils/signals-api';
 import type { ChatData } from './chat-models';
 import { request, write } from './owner-api';
@@ -527,34 +525,14 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileOpenPath': {
-        const resolveFile = () =>
-          write<{ kind: string; root?: string; worktreeId?: string; path?: string }>(
-            '/api/workspace/resolve-file-source',
-            {
-              path: args.p,
-            },
-          );
+        // A full path outside the registered workspaces: the host resolves its folder as a file location and the file
+        // opens there without changing the conversation's workspace. A folder that must be connected first is reported.
         try {
-          let result = await resolveFile();
-          if (result.kind === 'connection-required') {
-            const offer = workspaceRootConnectionSchema.safeParse(result);
-            if (!offer.success || offer.data.admission !== 'absolute-file-directory' || !offer.data.connectionProof)
-              return { code: 'connection_failed', root: result.root };
-            const { root, ownerUserId, expectedEpoch, connectionProof, admission } = offer.data;
-            if (!(await window.clowderChat.confirm('fileDirectoryConnection', { root })))
-              return { code: 'connection_cancelled' };
-            const connection = await write<{ connected: boolean }>('/api/workspace/root-connections', {
-              root,
-              operationId: createBrowserUuid(),
-              expectedEpoch,
-              expectedUserId: ownerUserId,
-              connectionProof,
-              admission,
-            }).catch(() => null);
-            if (!connection?.connected) return { code: 'connection_failed', root };
-            result = await resolveFile();
-            if (result.kind === 'connection-required') return { code: 'connection_failed', root };
-          }
+          const result = await write<{ kind: string; root?: string; worktreeId?: string; path?: string }>(
+            '/api/workspace/resolve-file-source',
+            { path: args.p },
+          );
+          if (result.kind === 'connection-required') return { code: 'connection_required', root: result.root };
           if (result.kind !== 'file' || !result.worktreeId || !result.path) return { code: result.kind };
           setFileTarget({ worktreeId: result.worktreeId, path: result.path });
           return { w: result.worktreeId, p: result.path };
