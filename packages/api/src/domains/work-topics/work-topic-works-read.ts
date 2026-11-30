@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { GlobalArtifactDTO, GlobalArtifactsResponse, WorkTopicDelivery } from '@cat-cafe/shared';
 import { WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
 import type { IWorkTopicStore } from './store/WorkTopicStore.js';
@@ -47,6 +48,8 @@ export interface WorkTopicWorksPageNext {
   readonly deliveryAfter?: WorkTopicDeliveryPosition;
   readonly artifactCursor?: string;
   readonly offset?: number;
+  /** Ledger snapshot to carry into the next works-lane request. */
+  readonly ledgerToken?: string;
 }
 
 export interface WorkTopicWorksPageResponse {
@@ -201,12 +204,21 @@ export async function readWorkTopicWorksPage(input: {
     throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED, 'Works cursor scope changed');
   }
   const ledger = await input.workTopicStore.listDeliveries(topic.id);
+  const ledgerToken = snapshotOf(ledger);
   const pageSize = input.pageSize ?? WORK_TOPIC_WORKS_PAGE_SIZE;
 
   if ((input.phase ?? 'deliveries') === 'deliveries' && ledger.length > 0) {
-    return deliveriesPage(ledger, input.deliveryAfter, pageSize, scope, membershipVersion);
+    return deliveriesPage(ledger, input.deliveryAfter, pageSize, scope, membershipVersion, ledgerToken);
   }
-  return worksPage(input, ledger, pageSize, scope, membershipVersion);
+  return worksPage(input, ledger, pageSize, scope, membershipVersion, ledgerToken);
+}
+
+/** Stable snapshot of the ledger; a changed set invalidates an old works cursor. */
+function snapshotOf(ledger: readonly WorkTopicDelivery[]): string {
+  return createHash('sha256')
+    .update(ledger.map((delivery) => delivery.deliveryId).join('|'))
+    .digest('hex')
+    .slice(0, 16);
 }
 
 /** Delivery lane: a bounded offset over the ledger, independent of artifact history. */
@@ -216,6 +228,7 @@ function deliveriesPage(
   pageSize: number,
   scope: string,
   membershipVersion: number,
+  ledgerToken: string,
 ): WorkTopicWorksPageResponse {
   const remaining = after ? ledger.filter((delivery) => isAfterDeliveryPosition(after, delivery)) : [...ledger];
   const deliveries = remaining.slice(0, pageSize);
@@ -233,7 +246,7 @@ function deliveriesPage(
     next:
       remaining.length > deliveries.length && last
         ? { phase: 'deliveries', deliveryAfter: { at: last.createdAt, id: last.deliveryId } }
-        : { phase: 'works', offset: 0 },
+        : { phase: 'works', offset: 0, ledgerToken },
     workLineage: 'resolved',
     complete: false,
     membershipVersion,
@@ -246,13 +259,24 @@ async function worksPage(
   input: {
     artifactCursor?: string;
     offset?: number;
+    ledgerToken?: string;
     readArtifactPage(cursor?: string): Promise<WorkTopicArtifactPage>;
   },
   ledger: readonly WorkTopicDelivery[],
   pageSize: number,
   scope: string,
   membershipVersion: number,
+  ledgerToken: string,
 ): Promise<WorkTopicWorksPageResponse> {
+  if (input.ledgerToken && input.ledgerToken !== ledgerToken) {
+    // A work saved to the ledger mid-pagination would otherwise vanish from both
+    // lanes; fail the cursor instead of silently losing it.
+    throw new WorkTopicError(
+      WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
+      'Works ledger changed; reload the first page',
+      { reason: 'ledger_changed' },
+    );
+  }
   const startedAt = input.artifactCursor;
   const window = await materializeWindow(startedAt, deliveredContentRefs(ledger), input.readArtifactPage);
   const offset = Math.min(input.offset ?? 0, window.cards.length);
@@ -272,6 +296,7 @@ async function worksPage(
             phase: 'works' as const,
             ...(nextArtifactCursor ? { artifactCursor: nextArtifactCursor } : {}),
             offset: windowConsumed ? 0 : index,
+            ledgerToken,
           },
         }
       : {}),

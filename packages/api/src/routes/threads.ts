@@ -1990,6 +1990,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                       phase: cursor.phase,
                       ...(cursor.deliveryAfter ? { deliveryAfter: cursor.deliveryAfter } : {}),
                       ...(cursor.offset !== undefined ? { offset: cursor.offset } : {}),
+                      ...(cursor.ledger ? { ledgerToken: cursor.ledger } : {}),
                     }
                   : query.data.scope
                     ? { cursorScope: query.data.scope }
@@ -2067,6 +2068,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                       ...(page.next.deliveryAfter ? { deliveryAfter: page.next.deliveryAfter } : {}),
                       ...(page.next.artifactCursor ? { artifactCursor: page.next.artifactCursor } : {}),
                       ...(page.next.offset !== undefined ? { offset: page.next.offset } : {}),
+                      ...(page.next.ledgerToken ? { ledgerToken: page.next.ledgerToken } : {}),
                     }),
                   }
                 : {}),

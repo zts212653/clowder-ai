@@ -619,6 +619,7 @@ import { personMemoryOwnerReadRoutes } from './routes/person-memory-owner-read.j
 import { previewRoutes } from './routes/preview.js';
 import { profileMemoryOwnerRoutes } from './routes/profile-memory-owner.js';
 import { resolveActiveInvocations } from './routes/queue.js';
+import { readRecentWorksView } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
 import { createSessionCompactionSurface } from './routes/session-compaction-surface.js';
 import { createSealOnPreCompact } from './routes/session-seal-handler.js';
@@ -629,8 +630,8 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
+import { findSourceWorkCoordinates, projectArtifactWorks } from './routes/work-topic-source-lookup.js';
 import { workTopicRoutes } from './routes/work-topics.js';
-import { readRecentWorksView } from './routes/recent-works-view.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
@@ -5438,16 +5439,21 @@ async function initializeApi(
         threadStore,
         messageStore,
         independent: artifactWorkLineageHolder.independent,
-        resolveLineage: async (artifacts) => ({ artifacts, workLineage: 'resolved' as const }),
+        // F309 projection is REQUIRED here: a message-origin work only carries
+        // `work.contentRef` after projection, and that is the identity we match.
+        resolveLineage: async (artifacts) => ({
+          artifacts: await projectArtifactWorks(artifactWorkLineageHolder, ownerId, artifacts),
+          workLineage: 'resolved' as const,
+        }),
+        // Accepted-workspace artifacts are not part of the source jump contract here.
         readAccepted: async () => ({ artifacts: [], complete: true }),
       });
-      const artifact = recent.artifacts.find((candidate) => candidate.work?.contentRef === contentRef);
-      if (!artifact) return null;
-      return {
-        ...(artifact.threadId ? { threadId: artifact.threadId } : {}),
-        ...(artifact.sourceMessageId ? { messageId: artifact.sourceMessageId } : {}),
-        ...(artifact.work?.ownerRevision !== undefined ? { ownerRevision: artifact.work.ownerRevision } : {}),
-      };
+      return findSourceWorkCoordinates({
+        holder: artifactWorkLineageHolder,
+        ownerUserId: ownerId,
+        artifacts: recent.artifacts,
+        contentRef,
+      });
     },
   });
   await app.register(routingPreviewRoutes, { threadStore, router });
