@@ -90,6 +90,11 @@ export type LocalPluginPackageAdmissionErrorCode =
   | 'DATA_DIRECTORY_IN_USE'
   | 'QUARANTINE_UNAVAILABLE';
 
+const retainedMemoryPredecessors = new Map([
+  ['0.1.0-candidate.23', '0.1.0-candidate.22'],
+  ['0.1.0-candidate.25', '0.1.0-candidate.24'],
+]);
+
 export class LocalPluginPackageAdmissionError extends Error {
   constructor(
     readonly code: LocalPluginPackageAdmissionErrorCode,
@@ -485,16 +490,12 @@ export class LocalPluginPackageAdmission {
       (record) => record.pluginId === MEMORY_PLUGIN_ID && record.lifecycleState === 'installed',
     );
     const installed = snapshot.packages.find((record) => record.packageDigest === current?.packageDigest);
-    if (
-      !current ||
-      !installed?.manifest ||
-      !isAdmittedMemoryPackage(installed) ||
-      installed.version !== '0.1.0-candidate.23'
-    )
-      return undefined;
+    if (!current || !installed?.manifest || !isAdmittedMemoryPackage(installed)) return undefined;
+    const previousVersion = retainedMemoryPredecessors.get(installed.version);
+    if (!previousVersion) return undefined;
     const retained = snapshot.packages.find(
       (record) =>
-        record.version === '0.1.0-candidate.22' &&
+        record.version === previousVersion &&
         record.packageState === 'installed' &&
         isAdmittedMemoryPackage(record) &&
         (!digest || record.packageDigest === digest),
@@ -504,8 +505,7 @@ export class LocalPluginPackageAdmission {
   }
 
   /**
-   * Restore the V84-compatible .22 release from the same Host's verified catalog inventory.
-   * Reinstall .23 through normal catalog installation when it is offered again.
+   * Restore a verified predecessor with compatible V84 storage. The normal catalog update offers the newer release again.
    */
   async rollbackRetainedMemory(
     release: OfficialPluginReleaseFence,

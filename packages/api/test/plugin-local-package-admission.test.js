@@ -557,7 +557,7 @@ test('directory replacement suspends and resumes the same enabled instance throu
   assert.equal((await h.store.snapshot()).instances[0].activationState, 'enabled');
 });
 
-test('confirmed memory rollback reuses a verified retained release without replacing the instance', async () => {
+async function verifyRetainedMemoryRollback(installedVersion, priorVersion) {
   const h = await harness();
   const calls = [];
   const lifecycle = new ExternalPluginLifecycleService({
@@ -594,8 +594,8 @@ test('confirmed memory rollback reuses a verified retained release without repla
     });
     return { installer, fence: { version, packageDigest: archive.integrity }, bytes: archive.bytes };
   };
-  const old = await release('0.1.0-candidate.22');
-  const newer = await release('0.1.0-candidate.23');
+  const old = await release(priorVersion);
+  const newer = await release(installedVersion);
   const first = await old.installer.install('official.memory', old.fence);
   assert.equal(await admission.retainedRelease('official.memory'), undefined);
   const original = await h.store.snapshot();
@@ -656,7 +656,15 @@ test('confirmed memory rollback reuses a verified retained release without repla
     ['stop', first.pluginInstanceId],
     ['start', first.pluginInstanceId],
   ]);
-});
+}
+
+for (const [installedVersion, priorVersion] of [
+  ['0.1.0-candidate.23', '0.1.0-candidate.22'],
+  ['0.1.0-candidate.25', '0.1.0-candidate.24'],
+]) {
+  test(`confirmed memory rollback ${installedVersion} to ${priorVersion} keeps the same instance`, () =>
+    verifyRetainedMemoryRollback(installedVersion, priorVersion));
+}
 
 for (const origin of ['catalog', 'local']) {
   for (const failOld of [false, true]) {
