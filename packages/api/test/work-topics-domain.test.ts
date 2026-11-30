@@ -12,6 +12,7 @@ import {
 } from '../src/domains/work-topics/work-topic-agent-context.js';
 import { WorkTopicError } from '../src/domains/work-topics/work-topic-errors.js';
 import { WorkTopicService } from '../src/domains/work-topics/work-topic-service.js';
+import { enrichDeliverySource } from '../src/domains/work-topics/work-topic-source-work.js';
 import { createTopicThread, planThreadCreation } from '../src/domains/work-topics/work-topic-thread-create.js';
 import {
   computeWorkTopicWorksScope,
@@ -83,17 +84,17 @@ async function assertJunctionTopicRootRejected(): Promise<void> {
 /** Walk every page of a topic and record the largest cursor the API would return. */
 interface WalkCursor {
   phase?: 'deliveries' | 'works';
-  deliveryOffset: number;
+  deliveryAfter?: WorkTopicDeliveryPosition;
   artifactCursor?: string;
   offset: number;
 }
 
 function nextWalkCursor(page: WorkTopicWorksPageResponse): WalkCursor {
   const next = page.next;
-  if (!next) return { deliveryOffset: 0, offset: 0 };
+  if (!next) return { offset: 0 };
   return {
     phase: next.phase,
-    deliveryOffset: next.deliveryOffset ?? 0,
+    ...(next.deliveryAfter ? { deliveryAfter: next.deliveryAfter } : {}),
     ...(next.artifactCursor ? { artifactCursor: next.artifactCursor } : {}),
     offset: next.offset ?? 0,
   };
@@ -105,7 +106,7 @@ function cursorLength(page: WorkTopicWorksPageResponse): number {
   return encodeWorkTopicWorksCursor({
     scope: page.scope,
     phase: next.phase,
-    ...(next.deliveryOffset !== undefined ? { deliveryOffset: next.deliveryOffset } : {}),
+    ...(next.deliveryAfter ? { deliveryAfter: next.deliveryAfter } : {}),
     ...(next.artifactCursor ? { artifactCursor: next.artifactCursor } : {}),
     ...(next.offset !== undefined ? { offset: next.offset } : {}),
   }).length;
@@ -120,7 +121,7 @@ async function walkTopicPages(
   pageSize: number,
 ): Promise<{ cards: WorkTopicWorkCard[]; maxCursorLength: number }> {
   const cards: WorkTopicWorkCard[] = [];
-  let cursor: WalkCursor = { deliveryOffset: 0, offset: 0 };
+  let cursor: WalkCursor = { offset: 0 };
   let maxCursorLength = 0;
   for (let guard = 0; guard < 60; guard++) {
     const page = await readWorkTopicWorksPage({
@@ -128,7 +129,7 @@ async function walkTopicPages(
       workTopicId: topicId,
       pageSize,
       ...(cursor.phase ? { phase: cursor.phase } : {}),
-      ...(cursor.deliveryOffset ? { deliveryOffset: cursor.deliveryOffset } : {}),
+      ...(cursor.deliveryAfter ? { deliveryAfter: cursor.deliveryAfter } : {}),
       ...(cursor.artifactCursor ? { artifactCursor: cursor.artifactCursor } : {}),
       offset: cursor.offset,
       workTopicService: service,
@@ -871,6 +872,71 @@ describe('work topic domain', () => {
     assert.ok(walked.maxCursorLength < 4096);
   });
 
+  it('never repeats a delivered card when a new delivery lands between pages', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    for (let index = 1; index <= 21; index++) {
+      await store.claimDelivery(
+        makeDelivery({ topicId: topic.id, contentRef: `page-${index}`, createdAt: index * 100 }),
+      );
+    }
+    const reader = singlePageReader([]);
+    const first = await readWorkTopicWorksPage({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      pageSize: 20,
+      workTopicService: service,
+      workTopicStore: store,
+      readArtifactPage: reader,
+    });
+    assert.equal(first.cards.length, 20);
+    assert.ok(first.next?.deliveryAfter, 'the delivery lane continues with a keyset position');
+    const firstIds = new Set(first.cards.map(cardIdentity));
+
+    // A new delivery lands between the two pages (newest first in ledger order).
+    await store.claimDelivery(makeDelivery({ topicId: topic.id, contentRef: 'inserted', createdAt: 10_000 }));
+
+    const second = await readWorkTopicWorksPage({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      pageSize: 20,
+      phase: 'deliveries',
+      deliveryAfter: first.next.deliveryAfter,
+      workTopicService: service,
+      workTopicStore: store,
+      readArtifactPage: reader,
+    });
+    assert.equal(second.cards.length, 1);
+    for (const card of second.cards) assert.equal(firstIds.has(cardIdentity(card)), false);
+    // The remaining old delivery is still reachable after the insertion.
+    const last = second.cards[0];
+    assert.ok(last && cardIdentity(last).includes('page-1'));
+  });
+
+  it('resolves the source jump and saved version for a contentRef-only save', async () => {
+    const enriched = await enrichDeliverySource({ sourceWorkContentRef: 'work-ref' }, async () => ({
+      threadId: 'thread_src',
+      messageId: 'message_src',
+      ownerRevision: 7,
+    }));
+    assert.equal(enriched.sourceThreadId, 'thread_src');
+    assert.equal(enriched.sourceMessageId, 'message_src');
+    assert.equal(enriched.sourceWorkOwnerRevision, 7);
+
+    // Complete coordinates are never overwritten.
+    const kept = await enrichDeliverySource(
+      {
+        sourceWorkContentRef: 'work-ref',
+        sourceThreadId: 'thread_own',
+        sourceMessageId: 'message_own',
+        sourceWorkOwnerRevision: 3,
+      },
+      async () => ({ threadId: 'thread_other', messageId: 'message_other', ownerRevision: 9 }),
+    );
+    assert.equal(kept.sourceThreadId, 'thread_own');
+    assert.equal(kept.sourceMessageId, 'message_own');
+    assert.equal(kept.sourceWorkOwnerRevision, 3);
+  });
   it('recovers a partial commit when the original binding was reconnected elsewhere', async () => {
     const threadStore = new ThreadStore();
     const { store, service } = makeService(threadStore, workspace);
