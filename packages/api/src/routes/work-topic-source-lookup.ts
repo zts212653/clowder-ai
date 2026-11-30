@@ -16,8 +16,8 @@ export interface SourceWorkPage {
   readonly nextCursor?: string;
 }
 
-/** Pages scanned per conversation before giving up on that conversation. */
-const MAX_PAGES_PER_THREAD = 5;
+/** Total catalogue pages one save may scan (a safety bound, not a recent window). */
+const MAX_SCAN_PAGES = 1_000;
 
 /**
  * Resolve a work's jump coordinates by scanning the owner's authorized
@@ -33,8 +33,10 @@ export async function findSourceWorkAcrossThreads(input: {
   contentRef: string;
   readPage(threadId: string, after?: string): Promise<SourceWorkPage>;
 }): Promise<SourceWorkCoordinates | null> {
+  const budget = { pages: MAX_SCAN_PAGES };
   for (const threadId of input.threadIds) {
-    const hit = await findInThread(threadId, input.contentRef, input.readPage);
+    if (budget.pages <= 0) return null;
+    const hit = await findInThread(threadId, input.contentRef, input.readPage, budget);
     if (hit) return hit;
   }
   return null;
@@ -44,9 +46,11 @@ async function findInThread(
   threadId: string,
   contentRef: string,
   readPage: (threadId: string, after?: string) => Promise<SourceWorkPage>,
+  budget: { pages: number },
 ): Promise<SourceWorkCoordinates | null> {
   let after: string | undefined;
-  for (let page = 0; page < MAX_PAGES_PER_THREAD; page += 1) {
+  while (budget.pages > 0) {
+    budget.pages -= 1;
     const pageResult = await readPage(threadId, after);
     const hit = pageResult.artifacts.find((artifact) => artifact.work?.contentRef === contentRef);
     if (hit) {

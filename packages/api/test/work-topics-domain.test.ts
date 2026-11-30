@@ -1202,16 +1202,15 @@ describe('work topic domain', () => {
   it('finds a source work in an old conversation beyond the recent window', async () => {
     const threadIds = Array.from({ length: 33 }, (_, index) => `thread-${index}`);
     const readPage = async (threadId: string, after?: string) => {
-      // The oldest conversation (last in the member order) holds the work on its
-      // second page; a recent-window scan of the first 32 threads can never see it.
+      // The oldest conversation (last in the member order) holds the work on page 8:
+      // a recent-window scan of the first 32 threads, or any small fixed page cap,
+      // can never see it.
       if (threadId !== 'thread-32') return { artifacts: [] };
-      if (after === 'page-2') {
-        return {
-          artifacts: [{ sourceMessageId: 'message_old', work: { contentRef: 'work-old', ownerRevision: 3 } }],
-          nextCursor: 'page-3',
-        };
-      }
-      return { artifacts: [], nextCursor: 'page-2' };
+      const page = after ? Number(after) : 1;
+      if (page < 8) return { artifacts: [], nextCursor: String(page + 1) };
+      return {
+        artifacts: [{ sourceMessageId: 'message_old', work: { contentRef: 'work-old', ownerRevision: 3 } }],
+      };
     };
     const found = await findSourceWorkAcrossThreads({ threadIds, contentRef: 'work-old', readPage });
     assert.deepEqual(found, { threadId: 'thread-32', messageId: 'message_old', ownerRevision: 3 });
