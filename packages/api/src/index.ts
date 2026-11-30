@@ -2447,7 +2447,15 @@ async function initializeApi(
       // before the first message — also bypasses Windows NTFS junction
       // issues that resolve by the time the user actually interacts (#802).
       const registeredCatIds = Object.keys(configs).filter((id) => agentRegistry.has(id));
-      if (warmPrompts) await warmL0Cache(registeredCatIds, app.log);
+      if (warmPrompts) {
+        const { captureInvocationL0Input } = await import(
+          './domains/cats/services/agents/providers/l0-input-capture.js'
+        );
+        const openingCapsule = await profileMemory.readOpeningCapsule(privateUserId);
+        await warmL0Cache(registeredCatIds, app.log, privateUserId, (catId, userId) =>
+          captureInvocationL0Input({ catId, catConfig: catRegistry.getOrThrow(catId).config, userId, openingCapsule }),
+        );
+      }
     });
   await syncAgentRegistry(catRegistry.getAllConfigs());
 
@@ -7296,7 +7304,7 @@ async function initializeApi(
   await app.register(rulesRoutes);
   await app.register(promptInjectionRoutes);
   await app.register(promptInjectionManifestRoutes);
-  await app.register(promptInjectionPreviewRoutes);
+  await app.register(promptInjectionPreviewRoutes, { readOpeningCapsule: profileMemory.readOpeningCapsule });
   await app.register(servicesRoutes, {
     lifecycle: {
       autoStartEnabled: true,

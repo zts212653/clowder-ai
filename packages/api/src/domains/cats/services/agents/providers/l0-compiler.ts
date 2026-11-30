@@ -70,10 +70,17 @@ export async function warmL0Cache(
   catIds: string[],
   logger?: { warn: (obj: Record<string, unknown>, msg: string) => void },
   userId: string = process.env.CAT_CAFE_USER_ID ?? DEFAULT_PROFILE_USER_ID,
+  capture?: (catId: string, userId: string) => FrozenL0Input,
 ): Promise<void> {
   await Promise.all(
     catIds.map((catId) =>
-      saveSpan('l0.compile', () => compileL0ViaSubprocess({ catId, userId }), { catId }).catch((err: unknown) => {
+      saveSpan(
+        'l0.compile',
+        async () => compileL0ViaSubprocess({ catId, userId, frozenInput: capture?.(catId, userId) }),
+        {
+          catId,
+        },
+      ).catch((err: unknown) => {
         logger?.warn({ catId, err: (err as Error).message }, 'L0 pre-compile failed at startup (will retry on invoke)');
       }),
     ),
