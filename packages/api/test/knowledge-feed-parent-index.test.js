@@ -77,10 +77,11 @@ test('explicit parent target retains lesson anchor/kind/authority while foreign 
         .getDb()
         .prepare('SELECT anchor, kind, authority FROM evidence_docs WHERE anchor LIKE ?')
         .all(`%${marker.id}`);
+      const foreignAnchor = `domain:foreign:doc/${join('lessons', `lesson-${marker.id}`)}`;
       assert.deepEqual(
         rows,
         targetCollectionId === 'domain:foreign'
-          ? [{ anchor: `domain:foreign:doc/lessons/lesson-${marker.id}`, kind: 'research', authority: 'validated' }]
+          ? [{ anchor: foreignAnchor, kind: 'research', authority: 'validated' }]
           : [{ anchor: `lesson-${marker.id}`, kind: 'lesson', authority: 'observed' }],
       );
       if (targetCollectionId) {
