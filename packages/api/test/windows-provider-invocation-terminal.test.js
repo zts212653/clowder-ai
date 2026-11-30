@@ -12,6 +12,7 @@ import { MEMBER_TIMEOUT_REASON } from '../dist/domains/cats/services/agents/invo
 import { TurnExecutionStartupReconciler } from '../dist/domains/cats/services/agents/invocation/TurnExecutionStartupReconciler.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { DraftStore } from '../dist/domains/cats/services/stores/ports/DraftStore.js';
+import { createLifecycleDelivery, lifecycleIdFor } from '../dist/domains/messaging/lifecycle-delivery.js';
 import {
   clearWindowsJobExecutionLink,
   recordWindowsJobExecutionLink,
@@ -188,11 +189,16 @@ for (const kind of [
   'foreground-store-retry',
   'foreground-replacement-store-retry',
   'stop-after-deadline',
+  'batch-stop-after-deadline',
+  'batch-force-reset-after-deadline',
 ]) {
   const native = kind.startsWith('native');
   const betweenChecks = kind === 'native-between';
   const foregroundProof = kind.startsWith('foreground');
-  const stopsAfterDeadline = kind === 'stop-after-deadline';
+  const forceReset = kind === 'batch-force-reset-after-deadline';
+  const stopsAfterDeadline = forceReset || kind.endsWith('stop-after-deadline');
+  const singleTarget = kind === 'stop-after-deadline';
+  const batchStop = stopsAfterDeadline && !singleTarget;
   const replacesOwner = kind.includes('replacement');
   const failsFirstWrite = kind.endsWith('store-retry');
   test(
@@ -204,7 +210,7 @@ for (const kind of [
       const h = await harness({
         turnExecutionStore: turns,
         draftStore: drafts,
-        ...(stopsAfterDeadline ? { targetCats: ['opus'] } : {}),
+        ...(singleTarget ? { targetCats: ['opus'] } : {}),
       });
       const releaseProof = Promise.withResolvers();
       const proofObserved = Promise.withResolvers();
@@ -215,6 +221,7 @@ for (const kind of [
       let calls = 0;
       let responseId;
       let nextResponseId;
+      let siblingResponseId;
       let providerPid;
       let verificationStartedAt;
       let proofMayReturn = false;
@@ -227,6 +234,31 @@ for (const kind of [
       const userId = 'user-1';
       const catId = 'opus';
       const ownership = { threadId, userId, catId, invocationId: childId };
+      const subscriptionEvents = [];
+      if (batchStop) {
+        h.processor.setStreamingHook(
+          createLifecycleDelivery({
+            subscribers: () => [{ subscriberId: 'fixture-subscriber', method: 'fixture.lifecycle', wire: false }],
+            supportsAction: () => true,
+            invoke: async (_id, _method, input) => {
+              subscriptionEvents.push(input);
+              return { deliveryId: input.deliveryId };
+            },
+            enqueueThread: async (_threadId, operation) => operation(),
+            drain: async () => {},
+            presentation: async () => ({
+              actor: { displayName: 'Fixture', emoji: '🐱' },
+              thread: { shortId: threadId },
+            }),
+          }),
+        );
+      }
+      if (forceReset) {
+        h.records.listRunningByThread = async () => {
+          const record = await h.records.get('inv-1');
+          return record?.status === 'running' ? [record] : [];
+        };
+      }
       if (failsFirstWrite) {
         const recordTeardown = turns.recordProviderTeardown.bind(turns);
         turns.recordProviderTeardown = (id, at) => {
@@ -343,7 +375,8 @@ for (const kind of [
             messageIds: [msg],
             seenAt: Date.now(),
           });
-          await h.store.commitLifecycleResponseTerminal(second.responseMessageId, {
+          siblingResponseId = second.responseMessageId;
+          await h.store.commitLifecycleResponseTerminal(siblingResponseId, {
             invocationId: 'completed-sibling',
             status: 'completed',
             completedAt: Date.now(),
@@ -487,12 +520,14 @@ for (const kind of [
         const originalController = h.tracker.getController(threadId, catId);
         const stop = await h.app.inject({
           method: 'POST',
-          url: `/api/threads/${threadId}/executions/live/inv-1/cancel`,
+          url: forceReset
+            ? `/api/threads/${threadId}/force-reset`
+            : `/api/threads/${threadId}/executions/live/inv-1/cancel`,
           headers: { 'x-cat-cafe-user': userId },
-          payload: { catId, expectedInvocationId: childId },
+          ...(forceReset ? {} : { payload: { catId, expectedInvocationId: childId } }),
         });
         assert.equal(stop.statusCode, 200, stop.body);
-        assert.equal(stop.json().cancelled, true, stop.body);
+        assert.equal(forceReset ? stop.json().ok : stop.json().cancelled, true, stop.body);
         assert.equal(turns.get(childId).status, 'canceled');
         assert.equal(turns.get(childId).providerTeardownAt, undefined);
         assert.equal(h.store.getById(responseId).lifecycle.status, 'canceled');
@@ -530,10 +565,28 @@ for (const kind of [
         const finalStatus = stopsAfterDeadline ? 'canceled' : 'succeeded';
         assert.equal(h.store.getById(responseId).lifecycle.status, stopsAfterDeadline ? 'canceled' : 'completed');
         assert.equal(turns.get(childId).status, finalStatus);
-        await waitFor(() => nextResponseId && h.store.getById(nextResponseId)?.lifecycle.status === 'completed');
-        assert.equal(calls, 2);
-        assert.equal((await h.records.get('inv-1')).status, finalStatus);
-        assert.equal(h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'), false);
+        await waitFor(() => !h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'));
+        if (forceReset) {
+          assert.equal(calls, 1, 'a whole-thread reset does not auto-start its successor');
+        } else {
+          await waitFor(() => nextResponseId && h.store.getById(nextResponseId)?.lifecycle.status === 'completed');
+          assert.equal(calls, 2);
+        }
+        const parentStatus = !stopsAfterDeadline || (batchStop && !forceReset) ? 'succeeded' : 'canceled';
+        assert.equal((await h.records.get('inv-1')).status, parentStatus);
+        if (batchStop) {
+          const settled = () =>
+            subscriptionEvents.filter(
+              ({ executionId, state }) => executionId === lifecycleIdFor('inv-1') && state === 'settled',
+            );
+          await waitFor(() => settled().length > 0);
+          assert.deepEqual(
+            settled().map(({ outcome }) => outcome),
+            [forceReset ? 'cancelled' : 'completed'],
+          );
+          assert.equal(turns.get('completed-sibling').status, 'succeeded');
+          assert.equal(h.store.getById(siblingResponseId).lifecycle.status, 'completed');
+        }
       }
     },
   );

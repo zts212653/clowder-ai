@@ -2283,6 +2283,9 @@ export class QueueProcessor {
     for (const [key, reservation] of this.processingSlots) {
       const scope = QueueProcessor.parseSlotKey(key);
       if (scope?.threadId !== threadId || reservation.userId !== userId) continue;
+      // The admitted turn still owns this slot while teardown is unconfirmed.
+      // Its Queue entry may already be retired after handing off the input.
+      if (reservation.providerTeardownUnconfirmed) continue;
       catIds.push(scope.catId);
       targetCatIds.add(scope.catId);
       for (const carrier of this.deps.queue.getProcessingGroupAcrossUsers(threadId, reservation.entryId) ?? []) {
@@ -7186,7 +7189,7 @@ export class QueueProcessor {
                 );
               });
             const recovered = await Promise.all(
-              [...pendingWindowsStops.values()].map(async (stop) => {
+              [...pendingWindowsStops].map(async ([catId, stop]) => {
                 const { invocationId: childId } = stop;
                 const verifiedAt = await stop.confirmation();
                 if (verifiedAt === undefined) return undefined;
@@ -7200,6 +7203,7 @@ export class QueueProcessor {
                   !turn ||
                   turn.invocationId !== childId ||
                   turn.parentInvocationId !== invocationId ||
+                  turn.catId !== catId ||
                   turn.threadId !== threadId ||
                   turn.userId !== userId
                 )
@@ -7222,11 +7226,13 @@ export class QueueProcessor {
                     turn,
                   ),
                 );
-                return response.kind === 'no_response'
-                  ? turn.status
-                  : response.message.lifecycle?.kind === 'response'
-                    ? response.message.lifecycle.status
-                    : undefined;
+                const status =
+                  response.kind === 'no_response'
+                    ? turn.status
+                    : response.message.lifecycle?.kind === 'response'
+                      ? response.message.lifecycle.status
+                      : undefined;
+                return status ? { catId, status } : undefined;
               }),
             );
             if (
@@ -7235,17 +7241,27 @@ export class QueueProcessor {
               !sameOwners()
             )
               return;
+            const recoveredByCat = new Map(
+              recovered.flatMap((turn) => (turn ? [[turn.catId, turn.status] as const] : [])),
+            );
+            const outcomes = targetCats.map(
+              (catId) => recoveredByCat.get(catId) ?? terminalDispositions.getTerminalStatus(catId),
+            );
             return retrySettlement(parentId, async () => {
               if (!sameOwners()) return;
               const parent = await getParent(parentId);
               if (!parent || !sameOwners()) return;
+              const batchCancellation = classifyCapturedParentCancellation(
+                batchController.signal,
+                targetCats,
+                admittedControllerByCat,
+              );
               const status =
                 parent.status !== 'running'
                   ? parent.status
-                  : batchController.signal.aborted || recovered.every((child) => child === 'canceled')
+                  : batchCancellation.status || outcomes.every((child) => child === 'canceled')
                     ? 'canceled'
-                    : recovered.some((child) => child === 'completed' || child === 'succeeded') ||
-                        terminalDispositions.getSuccessfulCatIds().length > 0
+                    : outcomes.some((child) => child === 'completed' || child === 'succeeded')
                       ? 'succeeded'
                       : 'failed';
               if (status !== 'succeeded' && status !== 'failed' && status !== 'canceled') return;
