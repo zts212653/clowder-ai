@@ -124,13 +124,21 @@ export function useSettingsBindings() {
     pageActionPages: [] as { pageId: string; title: string; url: string }[],
     pageActionError: '',
   });
+  const inventoryRead = useRef(0);
   const readPlugins = async () => {
-    const [plugins, pdl] = await Promise.all([
-      request<PluginManagerListResponse>('/api/plugin-manager/plugins'),
-      readPluginSpaces(),
-    ]);
-    data.current = { ...data.current, plugins: plugins };
-    data.current = { ...data.current, pluginFragments: pdl.fragments };
+    const read = ++inventoryRead.current;
+    try {
+      const [plugins, pdl] = await Promise.all([
+        request<PluginManagerListResponse>('/api/plugin-manager/plugins'),
+        readPluginSpaces(),
+      ]);
+      if (read !== inventoryRead.current) return false;
+      data.current = { ...data.current, plugins, pluginFragments: pdl.fragments };
+      return true;
+    } catch (error) {
+      if (read === inventoryRead.current) throw error;
+      return false;
+    }
   };
   const readPlugin = async (id: string) => {
     // Only an installed plugin has a detail beyond its list row (config, permissions, tools, docs), and it is local:
@@ -280,7 +288,7 @@ export function useSettingsBindings() {
           data.current = { ...data.current, pageActionError: (error as Error).message };
         }
       } else if (name === 'settingsPluginsRead') {
-        await readPlugins();
+        return readPlugins();
       } else if (name === 'settingsPluginDetailRead') {
         await readPlugin(args.id);
       } else if (name === 'settingsPluginToolsRead') {

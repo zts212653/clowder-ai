@@ -5,7 +5,11 @@ function bindPluginSpaces() {
     loaded = false,
     load = 'loading',
     started = false,
-    initialRead;
+    inventoryReady;
+  // A newer refresh can complete the first inventory read used by deferred plugin links.
+  const initialRead = new Promise(function (resolve) {
+    inventoryReady = resolve;
+  });
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
   let companion = { load: 'loading' };
@@ -181,7 +185,7 @@ function bindPluginSpaces() {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
     let changed;
     try {
-      await chatPort.action('settingsPluginsRead', {});
+      if (!(await chatPort.action('settingsPluginsRead', {}))) return;
       changed = receivePlugins(placementData().plugins.plugins) || load !== '';
       fragments = placementData().pluginFragments;
       loaded = true;
@@ -193,11 +197,12 @@ function bindPluginSpaces() {
       loaded = false;
       load = 'error';
     }
+    inventoryReady();
     if (started && changed) render();
   }
   onStart('data', function () {
     // Optional plugin contributions must not delay the ordinary conversation shell.
-    initialRead = settleHold(read());
+    settleHold(read());
   });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
   function skipLines(id) {

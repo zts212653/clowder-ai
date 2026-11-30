@@ -7,13 +7,17 @@ import { runInContext } from 'node:vm';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
+import { apiFetch } from '@/utils/api-client';
 import { chatModels } from '../chat-models';
 import { scriptSources } from '../runtime';
 import type { ChatPort } from '../types';
+import { useSettingsBindings } from '../useSettingsBindings';
 import { builtinThemes, defaultThemePdl } from './builtin-theme';
 import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from './chat-fixture';
 import { fixtureWorkbenchSource } from './owner-console';
 import { environmentSummaryFixture, ownerData, settingsInput, systemSummaryFixture } from './owner-fixtures';
+
+vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the jsdom window is loaded untyped
 function declaredMenu(w: any, action: string, scope = '') {
@@ -36,6 +40,10 @@ async function boot(
     next: Record<string, unknown>,
   ) => void,
   readPluginManifest = () => ({ fragments: {} }),
+  inventory?: {
+    owner: ReturnType<typeof useSettingsBindings>;
+    afterStart: (console: typeof window) => Promise<void>;
+  },
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -159,6 +167,15 @@ async function boot(
         return true;
       }
       if (args[0] === 'settingsPluginsRead') {
+        if (inventory) {
+          const handled = await inventory.owner.action(args[0], args[1]);
+          const project = port.data.project as Record<string, object>;
+          port.data = {
+            ...port.data,
+            project: { ...project, settings: { ...project.settings, ...inventory.owner.data } },
+          };
+          return handled || undefined;
+        }
         const plugins = await get('/api/plugin-manager/plugins'),
           pdl = (await get('/api/plugin-manager/pdl')) as { fragments: object };
         const project = port.data.project as Record<string, object>;
@@ -198,6 +215,7 @@ async function boot(
     }
   };
   await w.clowderChat.start(port, chatModels);
+  await inventory?.afterStart(w);
   await w.__settled();
   action.mockClear();
   return { dom, w, data, voiceState, get, post, action, errors, port };
@@ -568,6 +586,86 @@ it('redraws failed and recovered inventory while keeping repeated failures quiet
     expect(redraws()).toBe(2);
   } finally {
     dom.window.close();
+  }
+});
+
+it.each([
+  'success',
+  'failure',
+] as const)('ignores a late startup inventory %s after a newer read disables a plugin', async (outcome) => {
+  const olderManifest = Promise.withResolvers<Response>();
+  const plugin = { pluginId: 'race.toggle', displayName: 'Toggled plugin', artifact: 'installed', intent: 'enabled' };
+  const healthy = { ...plugin, pluginId: 'race.healthy', displayName: 'Healthy plugin' };
+  const disabled = { ...plugin, intent: 'disabled' };
+  const fragment = (id: string, title: string) => ({
+    id,
+    inserts: [{ id: 'entry', anchor: 'panel.tools', at: 'inside', node: { title, open: { node: id } } }],
+    views: { [id]: { type: 'frame', src: 'https://tool.test/example/' } },
+  });
+  const keptFragments = { [healthy.pluginId]: fragment('healthy', healthy.displayName) };
+  let lists = 0;
+  let manifests = 0;
+  vi.mocked(apiFetch).mockImplementation(async (url) => {
+    if (url === '/api/plugin-manager/plugins') {
+      return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
+    }
+    if (url === '/api/plugin-manager/pdl') {
+      return ++manifests === 1 ? olderManifest.promise : Response.json({ fragments: keptFragments });
+    }
+    throw new Error(`Unexpected inventory URL: ${url}`);
+  });
+  const hookDom = new JSDOM('<!doctype html>');
+  vi.stubGlobal('window', hookDom.window);
+  vi.stubGlobal('document', hookDom.window.document);
+  const { cleanup, renderHook } = await import('./hook-host');
+  const { result } = renderHook(useSettingsBindings);
+  let dom: Awaited<ReturnType<typeof boot>>['dom'] | undefined;
+  try {
+    const console = await boot([], undefined, undefined, {
+      owner: result.current,
+      afterStart: async (w) => {
+        try {
+          expect(lists).toBe(1);
+          expect(manifests).toBe(1);
+          expect(w.document.querySelector('.nav')).not.toBeNull();
+          expect(w.document.querySelector('.app.no-nav')).toBeNull();
+          w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+          await vi.waitFor(() => {
+            expect(w.eval("pdlEntry('plugin:race.healthy/entry')")?.title).toBe(healthy.displayName);
+            expect(w.eval("plugOn('race.toggle')")).toBe(false);
+            expect(result.current.data.plugins?.plugins[0].intent).toBe('disabled');
+          });
+        } finally {
+          olderManifest.resolve(
+            outcome === 'success'
+              ? Response.json({
+                  fragments: { ...keptFragments, [plugin.pluginId]: fragment('toggled', plugin.displayName) },
+                })
+              : Response.json({ error: 'old startup manifest failed' }, { status: 503 }),
+          );
+        }
+      },
+    });
+    dom = console.dom;
+    const { w, errors } = console;
+    expect(lists).toBe(2);
+    expect(manifests).toBe(2);
+    expect(result.current.data.plugins?.plugins.map(({ intent }) => intent)).toEqual(['disabled', 'enabled']);
+    expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins[0].intent')).toBe('disabled');
+    expect(w.eval('chatDataSnapshot.project.settings.pluginFragments')).toEqual(keptFragments);
+    expect(w.eval("plugOn('race.toggle')")).toBe(false);
+    expect(w.eval("pdlEntry('plugin:race.toggle/entry')")).toBeNull();
+    expect(w.eval("plugOn('race.healthy')")).toBe(true);
+    expect(w.eval("pdlEntry('plugin:race.healthy/entry')")?.title).toBe(healthy.displayName);
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(w.document.querySelector('.nav')).not.toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom?.window.close();
+    await cleanup();
+    hookDom.window.close();
+    vi.unstubAllGlobals();
+    vi.mocked(apiFetch).mockReset();
   }
 });
 
