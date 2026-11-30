@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createFeatureContextSession } from '@clowder-ai/plugin-sdk';
 import { safeParseExtra, serializeExtra } from '../dist/domains/cats/services/stores/redis/redis-message-parsers.js';
 import { withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
 import {
@@ -9,9 +10,7 @@ import {
 import { createPluginTaskHost } from '../dist/domains/plugin/host-surface/task/plugin-task-host.js';
 
 const currentSdkEntry = import.meta.resolve('@clowder-ai/plugin-sdk');
-const { projectTaskRead: projectCurrentTaskRead, projectTaskReadList: projectCurrentTaskReadList } = await import(
-  new URL('./task-read.js', currentSdkEntry)
-);
+const { projectTaskReadList: projectCurrentTaskReadList } = await import(new URL('./task-read.js', currentSdkEntry));
 
 const minimal = {
   id: 'task',
@@ -192,7 +191,8 @@ test('authenticated owner detail reads expose only recorded progress and the sou
     sourceRef: progress.sourceRef,
   });
   assert.ok(Object.isFrozen(item.entrustedWork.progress));
-  const sdkDetail = projectCurrentTaskRead(item);
+  const { context: pluginHost } = createFeatureContextSession({ featureId: 'detail' }, { tasks: host });
+  const sdkDetail = await fromOwner(() => pluginHost.tasks.get({ id: task.id }));
   assert.equal(sdkDetail.sourceMessageId, 'original');
   assert.deepEqual(sdkDetail.entrustedWork.progress, {
     summary: progress.summary,
@@ -200,15 +200,19 @@ test('authenticated owner detail reads expose only recorded progress and the sou
     blockerReason: progress.blockerReason,
     sourceRef: progress.sourceRef,
   });
-  const sdkPlain = projectCurrentTaskRead(await host.get({ id: task.id }));
+  const sdkPlain = await pluginHost.tasks.get({ id: task.id });
   assert.equal(sdkPlain.sourceMessageId, undefined);
   assert.equal(sdkPlain.entrustedWork.progress, undefined);
-  const sdkList = projectCurrentTaskReadList(await fromOwner(() => host.list({ kind: 'work' })));
+  const sdkList = await fromOwner(() => pluginHost.tasks.list({ kind: 'work' }));
   assert.equal(sdkList[0].sourceMessageId, undefined);
   assert.equal(sdkList[0].entrustedWork.progress, undefined);
-  const foreignItem = await fromOwner(() => fixture({ ...task, userId: 'foreign' }).get({ id: task.id }));
-  assert.equal(foreignItem, null);
-  assert.equal(projectCurrentTaskRead(foreignItem), null);
+  const { context: foreignHost } = createFeatureContextSession(
+    { featureId: 'detail' },
+    { tasks: fixture({ ...task, userId: 'foreign' }) },
+  );
+  assert.equal(await fromOwner(() => foreignHost.tasks.get({ id: task.id })), null);
+  const { context: emptyHost } = createFeatureContextSession({ featureId: 'detail' }, { tasks: fixture(undefined) });
+  assert.equal(await fromOwner(() => emptyHost.tasks.get({ id: 'missing' })), null);
 });
 
 test('all task read slots expose only a verified old Host admission coordinate for legacy continuation', async () => {
