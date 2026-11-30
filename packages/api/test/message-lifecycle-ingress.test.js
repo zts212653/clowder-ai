@@ -698,7 +698,7 @@ describe('canonical message lifecycle ingress', () => {
     await app.close();
     const detected = [];
     dependencies = createDependencies({
-      onMagicWordDetected: (hits, threadId, catId, messageId, ownerUserId) => {
+      magicWordTelemetry: ({ hits, threadId, catId, messageId, ownerUserId }) => {
         detected.push({ hits, threadId, catId, messageId, ownerUserId });
       },
     });
@@ -718,5 +718,37 @@ describe('canonical message lifecycle ingress', () => {
     assert.equal(detected.length, 1);
     assert.equal(detected[0].messageId, 'message-1');
     assert.equal(detected[0].ownerUserId, 'user-1');
+  });
+
+  it('keeps magic-word telemetry off the send path and after the queue update', async () => {
+    await app.close();
+    const order = [];
+    dependencies = createDependencies({
+      magicWordTelemetry: () => {
+        order.push('telemetry');
+      },
+      socketManager: {
+        broadcastAgentMessage: mock.fn(),
+        broadcastToRoom: mock.fn(),
+        emitToUser: mock.fn((_userId, event) => {
+          if (event === 'queue_updated') order.push('queue_updated');
+        }),
+      },
+    });
+    app = Fastify();
+    await app.register(messagesRoutes, dependencies);
+    await app.ready();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/messages',
+      headers: { 'x-cat-cafe-user': 'user-1', 'content-type': 'application/json' },
+      payload: { content: '这个方案是脚手架', threadId: 'thread-1' },
+    });
+
+    assert.equal(response.statusCode, 202, response.body);
+    assert.equal(order.includes('telemetry'), false, 'telemetry must not run on the request synchronous path');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ['queue_updated', 'telemetry']);
   });
 });

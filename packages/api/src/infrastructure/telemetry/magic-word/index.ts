@@ -69,7 +69,7 @@ export function detectMagicWords(message: string): MagicWordHit[] {
 /**
  * F333 T6-A: TelemetryPort 语义封装 — 输入遥测端口的检测结果。
  * 消息入口拿到 `null` 即无需上报；拿到 hits 时连同原文摘录交给
- * `onMagicWordDetected` 回调（该回调由组合根注入，是 reverse-of-control 的
+ * `magicWordTelemetry` 回调（该回调由组合根注入，是 reverse-of-control 的
  * 写入通道，本身不属于本端口）。
  */
 export interface MagicWordDetectionResult {
@@ -92,3 +92,32 @@ export function detectMagicWordTelemetry(content: string | null | undefined): Ma
   const excerpt = content.length > EXCERPT_LIMIT ? `${content.slice(0, EXCERPT_LIMIT)}…` : content;
   return { hits, excerpt };
 }
+/**
+ * One input-telemetry fact handed to the Host sink: which brake words hit, and the
+ * message coordinate they came from. Plain data by construction — a plugin or the
+ * telemetry package can consume it unchanged.
+ */
+export interface MagicWordTelemetryEvent {
+  hits: MagicWordHit[];
+  /** Event Memory teleport coordinate: the stored user-message id. */
+  messageId: string;
+  threadId: string;
+  /** First routed target at admission time; null when none. */
+  catId: string | null;
+  ownerUserId: string;
+  /** Short verbatim excerpt so the Event summary carries 原话 context. */
+  excerpt: string;
+}
+
+/**
+ * F333 切片 T6-A — Host input-telemetry contract (D3-③).
+ * The route only knows this sink; the composition root wires the Event Memory
+ * adapter, so the write policy stays out of the message-ingestion path.
+ */
+export type MagicWordTelemetrySink = (event: MagicWordTelemetryEvent) => void;
+
+/**
+ * Default sink: telemetry is optional and must never make a message send fail.
+ * An unwired Host keeps this no-op; the route skips detection entirely then.
+ */
+export const noopMagicWordTelemetry: MagicWordTelemetrySink = () => {};

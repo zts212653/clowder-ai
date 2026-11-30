@@ -131,16 +131,20 @@ describe('F333 切片 T6-A — the reverse coupling stays removed (D3-③)', () 
   const portSource = readSrc('../../../src/infrastructure/telemetry/magic-word/index.ts');
 
   it('message ingestion no longer reaches into the harness-eval task tree', () => {
-    assert.doesNotMatch(routesSource, /from\s+['"][^'"]*harness-eval/);
-    assert.match(routesSource, /from\s+['"][^'"]*telemetry\/magic-word\/index\.js['"]/);
+    // 砚砚 P2: cover static import, dynamic import() and require() alike — any
+    // single-line quoted reference to the eval tree must fail, not just `from '...'`.
+    assert.doesNotMatch(routesSource, /['"][^'"\n]*harness-eval[^'"\n]*['"]/);
+    assert.match(routesSource, /['"][^'"\n]*telemetry\/magic-word\/index\.js['"]/);
   });
 
   it('event-memory grading reads the port, not the eval tree', () => {
-    assert.doesNotMatch(confidenceSource, /from\s+['"][^'"]*harness-eval/);
-    assert.match(confidenceSource, /from\s+['"][^'"]*telemetry\/magic-word\/index\.js['"]/);
+    assert.doesNotMatch(confidenceSource, /['"][^'"\n]*harness-eval[^'"\n]*['"]/);
+    assert.match(confidenceSource, /['"][^'"\n]*telemetry\/magic-word\/index\.js['"]/);
   });
 
   it('keeps the input telemetry port dependency-free', () => {
-    assert.doesNotMatch(portSource, /^\s*import\s/m);
+    assert.doesNotMatch(portSource, /^\s*import\b/m, 'no static import');
+    assert.doesNotMatch(portSource, /\bimport\s*\(/, 'no dynamic import');
+    assert.doesNotMatch(portSource, /\brequire\s*\(/, 'no require');
   });
 });

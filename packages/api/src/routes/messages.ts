@@ -63,7 +63,11 @@ import { createModuleLogger } from '../infrastructure/logger.js';
 // F333 插件化波次 1 (切片 T6-A): magic-word detection is the zero-dependency Host
 // input TelemetryPort — the reverse deep import into infrastructure/harness-eval
 // is removed by design (D3-③ of the final pluginization plan).
-import { detectMagicWordTelemetry } from '../infrastructure/telemetry/magic-word/index.js';
+import {
+  detectMagicWordTelemetry,
+  type MagicWordTelemetrySink,
+  noopMagicWordTelemetry,
+} from '../infrastructure/telemetry/magic-word/index.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { normalizeJsonUnicode } from '../utils/json-unicode.js';
 import { buildThreadDeepLink } from '../utils/thread-deep-link.js';
@@ -162,38 +166,36 @@ export interface MessagesRoutesOptions {
     messageStore?: IMessageStore;
     socketManager?: SocketManager;
   };
-  /** F192 Phase G AC-G12 / F227 归一: callback when magic words detected in a user
-   * message. messageId is the stored user-message id — the Event Memory teleport
-   * coordinate. */
-  onMagicWordDetected?: (
-    hits: Array<{ word: string }>,
-    threadId: string,
-    catId: string | null,
-    messageId: string,
-    ownerUserId: string,
-    messageExcerpt?: string,
-  ) => void;
+  /** F192 Phase G AC-G12 / F227 归一 + F333 切片 T6-A: Host input-telemetry sink for
+   * magic-word hits. Composition roots wire the Event Memory adapter; the default
+   * no-op keeps a bare Host (and test fixtures) from paying for telemetry. */
+  magicWordTelemetry?: MagicWordTelemetrySink;
 }
 
 const log = createModuleLogger('routes/messages');
 
 /**
- * F192 Phase G AC-G12: detect magic words in user message content.
- * Best-effort, fire-and-forget — failures are silently swallowed.
- * Called only after the durable Queue source record exists.
+ * F192 Phase G AC-G12 / F333 切片 T6-A: dispatch magic-word input telemetry for a
+ * stored user message. Best-effort — the sink owns its fail-loud/dead-letter policy.
+ *
+ * Callers must schedule this off the request's synchronous path (`setImmediate`):
+ * the Event Memory sink performs synchronous SQLite work, so a DB stall here would
+ * delay `queue_updated` and the 202 acknowledgement (砚砚 P1).
  */
-async function tryDetectMagicWords(
+function dispatchMagicWordTelemetry(
   content: string | null | undefined,
   threadId: string,
   targetCats: string[],
   messageId: string | null | undefined,
   ownerUserId: string | null | undefined,
-  onMagicWordDetected?: MessagesRoutesOptions['onMagicWordDetected'],
-): Promise<void> {
+  sink: MagicWordTelemetrySink = noopMagicWordTelemetry,
+): void {
+  // F333 T6-A: an unwired Host gets the no-op default — skip detection work entirely.
+  if (sink === noopMagicWordTelemetry) return;
   // F227 归一: messageId is the Event Memory teleport coordinate — never guess it
   // from thread/time. If it is unavailable, skip rather than store a
   // coordinate-less event.
-  if (!onMagicWordDetected || !content || !messageId) return;
+  if (!content || !messageId) return;
   // F227 (cloud-review P1 / 砚砚): the live write must carry the authenticated owner —
   // skip + report rather than store an unscoped event (no unknown/default fallback).
   if (!ownerUserId) {
@@ -201,20 +203,24 @@ async function tryDetectMagicWords(
     return;
   }
   try {
-    // F333 切片 T6-A: detection runs against the zero-dependency input TelemetryPort
-    // (infrastructure/telemetry/magic-word), not the harness-eval task tree. Pure
-    // function — no dynamic import needed.
+    // F333 切片 T6-A: detection runs against the zero-dependency input telemetry port
+    // (infrastructure/telemetry/magic-word), not the harness-eval task tree.
     const detection = detectMagicWordTelemetry(content);
     if (detection) {
-      onMagicWordDetected(detection.hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, detection.excerpt);
+      sink({
+        hits: detection.hits,
+        messageId,
+        threadId,
+        catId: targetCats[0] ?? null,
+        ownerUserId,
+        excerpt: detection.excerpt,
+      });
     }
   } catch {
-    // Best-effort: the detection/dispatch wrapper must not fail message send. The
-    // Event-write fail-loud policy lives inside onMagicWordDetected itself (it logs
-    // + observes rather than throwing), so it is not swallowed here.
+    // Best-effort: this wrapper must not fail message send. The Event-write fail-loud
+    // policy lives inside the sink (it logs + dead-letters rather than throwing).
   }
 }
-
 export async function tryAutoCancelPendingHolds(
   threadId: string,
   deps:
@@ -824,15 +830,21 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
           }
           const storedUserMessageId = enqueueResult.message?.id ?? null;
           if (!enqueueResult.deduped && storedUserMessageId) {
-            // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission commits.
-            void tryDetectMagicWords(
-              content,
-              resolvedThreadId,
-              targetCats,
-              storedUserMessageId,
-              userId,
-              opts.onMagicWordDetected,
-            );
+            // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission
+            // commits. F333 T6-A (砚砚 P1): schedule off the send path — after
+            // `queue_updated` and the 202 reply — so the sink's SQLite write cannot
+            // delay the message acknowledgement.
+            const telemetryTargets = [...targetCats];
+            setImmediate(() => {
+              dispatchMagicWordTelemetry(
+                content,
+                resolvedThreadId,
+                telemetryTargets,
+                storedUserMessageId,
+                userId,
+                opts.magicWordTelemetry,
+              );
+            });
           }
 
           const admittedEntries = enqueueResult.entries ?? (enqueueResult.entry ? [enqueueResult.entry] : []);

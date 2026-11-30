@@ -463,6 +463,7 @@ import { startupMilestone } from './infrastructure/startup-diagnostics.js';
 import type { startEventLoopTripwire } from './infrastructure/telemetry/cpu/event-loop-tripwire.js';
 import { initializeWithEventLoopTripwire } from './infrastructure/telemetry/cpu/event-loop-tripwire-startup.js';
 import { startProcessCpuCapture } from './infrastructure/telemetry/cpu/process-cpu-capture.js';
+import type { MagicWordTelemetryEvent } from './infrastructure/telemetry/magic-word/index.js';
 import { SocketManager } from './infrastructure/websocket/index.js';
 import { avatarsRoutes } from './routes/avatars.js';
 import {
@@ -3562,44 +3563,39 @@ async function initializeApi(
     holdBallCancelDeps: { dynamicTaskStore, taskRunner: taskRunnerV2, messageStore, socketManager },
     // F192 Phase G AC-G12 / F227 归一: magic word → Event Memory (single truth
     // source) + a lightweight episode ref for F192's a2 projection.
-    onMagicWordDetected: (
-      hits: Array<{ word: string }>,
-      threadId: string,
-      catId: string | null,
-      messageId: string,
-      ownerUserId: string,
-      messageExcerpt?: string,
-    ) => {
-      for (const hit of hits) {
+    // F333 切片 T6-A: this is the Host Event Memory adapter behind the zero-dependency
+    // input-telemetry sink; the message route only publishes the fact.
+    magicWordTelemetry: (event: MagicWordTelemetryEvent) => {
+      for (const hit of event.hits) {
         // 1) Write the full event FIRST. LL-048 / 砚砚: user-visible data — never
         //    silently swallow. On failure, dead-letter for replay (最终不丢);
         //    must not block message processing.
         const record: EventMemoryRecord = {
           type: hit.word,
           trigger: 'human_brake',
-          cat: catId ?? 'unknown',
-          threadId,
-          messageId,
+          cat: event.catId ?? 'unknown',
+          threadId: event.threadId,
+          messageId: event.messageId,
           timestamp: Date.now(),
-          summary: messageExcerpt ?? hit.word,
+          summary: event.excerpt,
           cognitiveTransition: 'user_brake',
           relatedHarness: null,
           confidence: 'high',
         };
         let eventId: string;
         try {
-          const marked = memoryServices.eventMemoryStore.markEvent(record, ownerUserId);
+          const marked = memoryServices.eventMemoryStore.markEvent(record, event.ownerUserId);
           if (marked.suppressed) continue;
           eventId = marked.event.eventId;
         } catch (err) {
           // P1-3 (砚砚): dead-letter so the event is recoverable, not lost.
           try {
-            memoryServices.eventMemoryStore.appendDeadLetter(record, ownerUserId, String(err));
+            memoryServices.eventMemoryStore.appendDeadLetter(record, event.ownerUserId, String(err));
           } catch (dlErr) {
-            app.log.error({ dlErr, threadId, word: hit.word }, '[F227] dead-letter append ALSO failed');
+            app.log.error({ dlErr, threadId: event.threadId, word: hit.word }, '[F227] dead-letter append ALSO failed');
           }
           app.log.error(
-            { err, threadId, word: hit.word },
+            { err, threadId: event.threadId, word: hit.word },
             '[F227] Event Memory write failed — dead-lettered for replay',
           );
           continue; // no orphan episode ref without a backing event
@@ -3609,12 +3605,12 @@ async function initializeApi(
           appendMagicWordRefToEpisode(taskOutcomeStore, {
             eventId,
             word: hit.word,
-            threadId,
-            catId: catId ?? 'unknown',
+            threadId: event.threadId,
+            catId: event.catId ?? 'unknown',
           });
         } catch (err) {
           app.log.error(
-            { err, threadId, eventId },
+            { err, threadId: event.threadId, eventId },
             '[F227] episode magic_word_ref append failed (event already persisted)',
           );
         }
