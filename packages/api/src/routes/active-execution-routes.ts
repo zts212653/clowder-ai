@@ -81,6 +81,7 @@ export interface ActiveExecutionRouteDeps {
     | {
         cancelled: boolean;
         cancellationRequested?: boolean;
+        stopIntentPersistence?: 'unconfirmed';
         reconciled?: boolean;
         controlPlaneUnavailable?: boolean;
         error?: string;
@@ -89,6 +90,7 @@ export interface ActiveExecutionRouteDeps {
     | Promise<{
         cancelled: boolean;
         cancellationRequested?: boolean;
+        stopIntentPersistence?: 'unconfirmed';
         reconciled?: boolean;
         controlPlaneUnavailable?: boolean;
         error?: string;
@@ -632,11 +634,20 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
           code: result.code ?? 'EXECUTION_CONTROL_UNAVAILABLE',
         };
       }
+      const stopReceipt =
+        result.stopIntentPersistence === 'unconfirmed' ? { stopIntentPersistence: 'unconfirmed' } : {};
       if (result.cancellationRequested)
-        return reply.code(202).send({ ok: true, status: 'pending', cancelled: false, cancellationRequested: true });
+        return reply.code(202).send({
+          ok: true,
+          status: 'pending',
+          cancelled: false,
+          cancellationRequested: true,
+          ...stopReceipt,
+        });
       return {
         ok: true,
         cancelled: result.cancelled,
+        ...stopReceipt,
         ...(result.reconciled ? { reconciled: true } : {}),
         ...(candidate.executionId !== executionId ? { replaced: true } : {}),
       };

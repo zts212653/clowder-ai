@@ -1307,7 +1307,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       }
       if (candidate.controlSource === 'tracker' && invocationTracker.has(threadId, catId)) {
         const turns = opts.turnExecutionStore;
-        const childId = candidate.invocationId ?? candidate.activeRun?.invocationId;
+        const controller = invocationTracker.getController?.(threadId, catId);
+        const projectedChildId = candidate.activeRun?.invocationId;
+        const childId = candidate.invocationId ?? projectedChildId;
         const turn = childId && turns ? await turns.get(childId) : null;
         const child =
           turn?.status === 'running' &&
@@ -1317,13 +1319,14 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           turn.catId === catId
             ? turn
             : null;
+        let stopIntentWriteFailed = false;
         if (turns && child) {
           try {
             // Persist the request before handing it to the provider. Teardown may outlive this Host.
             if (!(await turns.recordUserStopRequested(child.invocationId, Date.now()))) return { cancelled: false };
           } catch (err) {
             request.log.error({ err, invocationId: child.invocationId }, 'could not persist exact user Stop');
-            return { cancelled: false, controlPlaneUnavailable: true };
+            stopIntentWriteFailed = true;
           }
         }
         // The ledger write may have yielded while this member took a new queue slot or turn.
@@ -1331,13 +1334,17 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           ?.activeRun?.invocationId;
         if (
           invocationTracker.getExecutionId?.(threadId, catId) !== executionId ||
+          (controller && invocationTracker.getController?.(threadId, catId) !== controller) ||
+          (projectedChildId && activeChildId !== projectedChildId) ||
           (child && activeChildId && activeChildId !== child.invocationId)
         )
           return { cancelled: false };
         const result = cancelTrackedInvocation({ threadId, userId, catId, request });
-        return result.cancelled && child && hasUnconfirmedProviderTeardown(child)
-          ? { cancelled: false, cancellationRequested: true }
-          : result;
+        if (!result.cancelled) return result;
+        const receipt = stopIntentWriteFailed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
+        return child && hasUnconfirmedProviderTeardown(child)
+          ? { cancelled: false, cancellationRequested: true, ...receipt }
+          : { ...result, ...receipt };
       }
       const snapshot = await retryProcessOwnerSnapshot(request, opts.cliExecutionOwnerService);
       if (!snapshot.complete) {

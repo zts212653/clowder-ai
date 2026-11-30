@@ -67,61 +67,67 @@ function continuationMessages(messages, threadId) {
     .filter((m) => m.source?.connector === RESTART_CONTINUATION_CONNECTOR);
 }
 
-describe('F048 Phase C restart continuation', () => {
-  test('an accepted Stop survives restart even when the provider never confirms teardown', async (t) => {
-    const home = createHome();
-    const stopped = running('requested-stop', { providerLifecycleTracked: true });
-    const sibling = running('sibling', { parentInvocationId: stopped.parentInvocationId, catId: 'codex' });
-    const tracker = new InvocationTracker();
-    const controller = tracker.start(
-      stopped.threadId,
-      stopped.catId,
-      stopped.userId,
-      [stopped.catId, sibling.catId],
-      stopped.parentInvocationId,
-    );
-    let recordedAtAbort;
-    controller.signal.addEventListener('abort', () => {
-      recordedAtAbort = home.turns.get(stopped.invocationId).userStopRequestedAt;
-    });
-    home.turns.createRunning(stopped);
-    home.turns.markProviderStarted(stopped.invocationId, stopped.startedAt);
-    home.turns.createRunning(sibling);
-    const broadcasts = [];
-    const app = Fastify();
-    t.after(() => app.close());
-    await app.register(queueRoutes, {
-      threadStore: { get: async (id) => ({ id, createdBy: stopped.userId }) },
-      invocationQueue: home.queue,
-      invocationTracker: tracker,
-      invocationRecordStore: {
-        listRunningByThread: async () => [
-          {
-            id: stopped.parentInvocationId,
-            threadId: stopped.threadId,
-            userId: stopped.userId,
-            targetCats: [stopped.catId, sibling.catId],
-            status: 'running',
-            createdAt: stopped.startedAt,
-            updatedAt: stopped.startedAt,
-          },
-        ],
-      },
-      queueProcessor: {
-        hasProcessingSlotReservation: () => true,
-        canReleaseSlotForUser: () => true,
-      },
-      socketManager: { broadcastAgentMessage: (msg) => broadcasts.push(msg) },
-      agentSessionMutex: { forceReleaseByScope: () => ({ releasedHolders: 0, rejectedWaiters: 0 }) },
-      turnExecutionStore: home.turns,
-    });
-
-    const stop = await app.inject({
+async function createStopFixture(t) {
+  const home = createHome();
+  const stopped = running('requested-stop', { providerLifecycleTracked: true });
+  const sibling = running('sibling', { parentInvocationId: stopped.parentInvocationId, catId: 'codex' });
+  const tracker = new InvocationTracker();
+  const controller = tracker.start(
+    stopped.threadId,
+    stopped.catId,
+    stopped.userId,
+    [stopped.catId, sibling.catId],
+    stopped.parentInvocationId,
+  );
+  home.turns.createRunning(stopped);
+  home.turns.markProviderStarted(stopped.invocationId, stopped.startedAt);
+  home.turns.createRunning(sibling);
+  const broadcasts = [];
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(queueRoutes, {
+    threadStore: { get: async (id) => ({ id, createdBy: stopped.userId }) },
+    invocationQueue: home.queue,
+    invocationTracker: tracker,
+    invocationRecordStore: {
+      listRunningByThread: async () => [
+        {
+          id: stopped.parentInvocationId,
+          threadId: stopped.threadId,
+          userId: stopped.userId,
+          targetCats: [stopped.catId, sibling.catId],
+          status: 'running',
+          createdAt: stopped.startedAt,
+          updatedAt: stopped.startedAt,
+        },
+      ],
+    },
+    queueProcessor: {
+      hasProcessingSlotReservation: () => true,
+      canReleaseSlotForUser: () => true,
+    },
+    socketManager: { broadcastAgentMessage: (msg) => broadcasts.push(msg) },
+    agentSessionMutex: { forceReleaseByScope: () => ({ releasedHolders: 0, rejectedWaiters: 0 }) },
+    turnExecutionStore: home.turns,
+  });
+  const stop = () =>
+    app.inject({
       method: 'POST',
       url: '/api/threads/thread-a/executions/live/parent-requested-stop/cancel',
       headers: { 'x-cat-cafe-user': stopped.userId },
       payload: { catId: stopped.catId, expectedInvocationId: stopped.invocationId },
     });
+  return { home, stopped, sibling, tracker, controller, broadcasts, stop };
+}
+
+describe('F048 Phase C restart continuation', () => {
+  test('an accepted Stop survives restart even when the provider never confirms teardown', async (t) => {
+    const { home, stopped, sibling, controller, broadcasts, stop: requestStop } = await createStopFixture(t);
+    let recordedAtAbort;
+    controller.signal.addEventListener('abort', () => {
+      recordedAtAbort = home.turns.get(stopped.invocationId).userStopRequestedAt;
+    });
+    const stop = await requestStop();
     assert.equal(controller.signal.reason, 'user_cancel', stop.body);
     assert.equal(home.turns.get(stopped.invocationId).status, 'running');
     assert.equal(home.turns.get(stopped.invocationId).providerTeardownAt, undefined);
@@ -161,6 +167,73 @@ describe('F048 Phase C restart continuation', () => {
     assert.equal(home.wakes.length, 2);
     assert.equal(home.wakes[1].targetCatId, stopped.catId);
   });
+
+  test('a Stop write error still cancels the exact live execution and reports missing restart protection', async (t) => {
+    const { home, stopped, controller, broadcasts, stop } = await createStopFixture(t);
+    const write = t.mock.method(home.turns, 'recordUserStopRequested', async () => {
+      throw new Error('injected Stop write failure');
+    });
+
+    const response = await stop();
+    assert.equal(response.statusCode, 202, response.body);
+    assert.deepEqual(response.json(), {
+      ok: true,
+      status: 'pending',
+      cancelled: false,
+      cancellationRequested: true,
+      stopIntentPersistence: 'unconfirmed',
+    });
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(controller.signal.reason, 'user_cancel');
+    assert.equal(broadcasts.filter(({ type }) => type === 'status').length, 1);
+    assert.equal(
+      broadcasts.some(({ type }) => type === 'done'),
+      false,
+    );
+    const turn = home.turns.get(stopped.invocationId);
+    assert.equal(turn.status, 'running');
+    assert.equal(turn.userStopRequestedAt, undefined);
+    assert.equal(turn.providerTeardownAt, undefined);
+  });
+
+  for (const sameParent of [false, true]) {
+    test(`Stop write failure does not cancel a newer ${sameParent ? 'child of the same parent' : 'parent'}`, async (t) => {
+      const { home, stopped, tracker, broadcasts, stop } = await createStopFixture(t);
+      const writing = Promise.withResolvers();
+      const write = Promise.withResolvers();
+      t.mock.method(home.turns, 'recordUserStopRequested', () => {
+        writing.resolve();
+        return write.promise;
+      });
+
+      const pending = stop();
+      await writing.promise;
+      const parentId = sameParent ? stopped.parentInvocationId : 'parent-replacement';
+      tracker.complete(stopped.threadId, stopped.catId);
+      const replacement = tracker.start(stopped.threadId, stopped.catId, stopped.userId, [stopped.catId], parentId);
+      tracker.bindLifecycleActiveRun(
+        {
+          threadId: stopped.threadId,
+          targetId: stopped.catId,
+          invocationId: 'child-replacement',
+          responseMessageId: 'reply-replacement',
+          inputEntryIds: [],
+          inputMessageIds: [],
+          privateInputEntryIds: [],
+          startedAt: 200,
+        },
+        parentId,
+      );
+      write.reject(new Error('injected Stop write failure after replacement'));
+
+      const response = await pending;
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(response.json(), { ok: true, cancelled: false });
+      assert.equal(replacement.signal.aborted, false);
+      assert.deepEqual(broadcasts, []);
+      assert.equal(home.turns.get(stopped.invocationId).userStopRequestedAt, undefined);
+    });
+  }
 
   test('wakes each cat the restart cut off, once per thread, as a visible system input', async () => {
     const home = createHome();
