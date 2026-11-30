@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitForRendererDocument } from '../desktop-acceptance/renderer-document.mjs';
+import { revealOriginalMessage } from './renderer-view.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_OS, 'Windows');
@@ -80,6 +81,7 @@ const expectedPath = path.join(root, 'expected.json');
 let expected;
 try {
   await call('Network.enable');
+  await call('Network.setCacheDisabled', { cacheDisabled: true });
   const document = await waitForRendererDocument({
     read: () => evaluate('({origin:location.origin,readyState:document.readyState,hasBody:!!document.body})'),
     origin: web,
@@ -141,19 +143,18 @@ try {
   fs.writeFileSync(path.join(evidence, label + '-resource-reads.json'), JSON.stringify(reads, null, 2));
   assert.ok(reads.every(r => r.status === 200 && r.matchesOriginal), JSON.stringify(reads));
   await call('Page.navigate', { url: web + '/thread/' + encodeURIComponent(expected.threadId) });
-  let visible = false;
-  for (let n = 0; n < 90; n++) {
-    visible = await evaluate('(()=>{if(!document.body)return false;for(const b of document.querySelectorAll("button"))' +
-      'if(b.textContent.trim()==="稍后再看")b.click();return document.body.innerText.includes(' +
-      JSON.stringify(expected.nonce) + ');})()');
-    if (visible) break;
-    await delay(1000);
-  }
+  await waitForRendererDocument({
+    read: () => evaluate('({origin:location.origin,readyState:document.readyState,hasBody:!!document.body})'),
+    origin: web,
+  });
+  const visibility = await revealOriginalMessage(call, evaluate, expected.nonce);
+  const visible = !!visibility?.visible;
+  fs.writeFileSync(path.join(evidence, label + '-visibility.json'), JSON.stringify(visibility, null, 2));
   const screenshot = await call('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(evidence, label + '.png'), Buffer.from(screenshot.data, 'base64'));
   fs.writeFileSync(path.join(evidence, label + '-browser.json'), JSON.stringify({
     status: visible ? 'passed' : 'failed', threadId: expected.threadId, originalMessageId: expected.messageId,
-    originalMessageVisible: visible, reads, verifierWorkspaceDiscoveryCalled: false,
+    originalMessageVisible: visible, reads, browserCacheDisabled: true, verifierWorkspaceDiscoveryCalled: false,
     observedRendererRequests: network, source: 'real installed Electron renderer, regular browser session',
     actualResourceControlClick: 'not claimed; original saved URLs fetched in the actual renderer',
   }, null, 2));

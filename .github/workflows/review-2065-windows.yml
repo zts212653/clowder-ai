@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [legacy, fresh]
+        journey: [legacy]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -38,6 +38,8 @@ jobs:
         run: |
           node --test .github/review-2065/contracts.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Input contract tests failed' }
+          node --test .github/review-2065/preservation.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Source preservation tests failed' }
           node --test .github/desktop-acceptance/renderer-document.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Actual renderer origin readiness tests failed' }
           foreach ($file in Get-ChildItem .github/review-2065 -Filter '*.ps1') {

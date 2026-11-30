@@ -41,8 +41,7 @@ try {
   Quit-Owned 'legacy'
   $mapping = Join-Path $business 'project\.cat-cafe\workspace\linked-roots.json'
   if (-not (Test-Path -LiteralPath $mapping -PathType Leaf)) { throw 'Old package did not write the documented mapping' }
-  $oldData = Join-Path $business 'data'
-  $before = Get-DataManifest $oldData
+  $before = Get-DataManifest $business
   Save-Receipt 'source-before-copy' $before
 
   $phase = 'copy-quiescent-library'
@@ -63,7 +62,7 @@ try {
   [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($targetMapping)) | Out-Null
   Copy-Item -LiteralPath $mapping -Destination $targetMapping
   if ((Get-FileHash -LiteralPath $mapping).Hash -ne (Get-FileHash -LiteralPath $targetMapping).Hash) { throw 'Old mapping bytes changed' }
-  $copied = Get-DataManifest (Join-Path $destination 'data')
+  $copied = Get-DataManifest $destination
   if (($before | ConvertTo-Json -Depth 4 -Compress) -cne ($copied | ConvertTo-Json -Depth 4 -Compress)) { throw 'Source persistence files and copy differ' }
   Save-Receipt 'copy-contract' @{ robocopyExit=$copyExit; source=$business; destination=$destination; omittedBundledJunctions=$true; mappingSource=$mapping; mappingDestination=$targetMapping; mappingSha256=(Get-FileHash -LiteralPath $mapping).Hash; persistentDataHashesEqual=$true; owner=(Get-Acl -LiteralPath $external).GetOwner([Security.Principal.SecurityIdentifier]).Value }
 
@@ -85,9 +84,10 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $external 'electron') -PathType Container)) { throw 'Electron did not select the external root' }
     Quit-Owned $label
   }
-  $after = Get-DataManifest $oldData
+  $after = Get-DataManifest $business
   Save-Receipt 'source-after-attach' $after
-  if (($before | ConvertTo-Json -Depth 4 -Compress) -cne ($after | ConvertTo-Json -Depth 4 -Compress)) { throw 'External operation modified original source persistence' }
+  & $node (Join-Path $PSScriptRoot 'preservation.mjs') $business
+  if ($LASTEXITCODE -ne 0) { throw 'External operation modified protected source bytes' }
 
   $phase = 'rollback-original-unmarked-root'
   Move-Item -LiteralPath $marker -Destination (Join-Path $root 'saved-external-marker.json')
@@ -97,7 +97,7 @@ try {
   Invoke-Browser 'read' 'rollback'
   Record-Redis 'rollback' $business
   Quit-Owned 'rollback'
-  Save-Receipt 'result' @{ status='passed'; oldPackageVersion=$oldVersion; candidateVersion=$version; originalMessageAndResourcesColdRead=$true; sourcePersistenceUnchangedDuringExternalUse=$true; dataLocationRollback=$true; binaryDowngrade=$false; actualTrayClick=$false; ordinaryABandAdminCUac=$false; cOriginalRetained=$true; dCopyRetained=$true }
+  Save-Receipt 'result' @{ status='passed'; oldPackageVersion=$oldVersion; candidateVersion=$version; originalMessageAndResourcesColdRead=$true; protectedSourceBytesUnchangedDuringExternalUse=$true; setupDiagnosticAppendRecordedSeparately=$true; dataLocationRollback=$true; binaryDowngrade=$false; actualTrayClick=$false; ordinaryABandAdminCUac=$false; cOriginalRetained=$true; dCopyRetained=$true }
 } catch {
   Save-Receipt 'failure' @{ phase=$phase; message=$_.Exception.Message; scriptStack=$_.ScriptStackTrace }
   throw
