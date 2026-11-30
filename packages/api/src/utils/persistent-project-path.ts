@@ -156,6 +156,11 @@ export async function resolvePersistentProjectPathDetailed(
     return validateProjectPathDetailed(target.path, options);
   }
 
+  // The exact program root stands for the selected workspace, even for a nested desktop profile.
+  if (pathsEqual(target.path, runtimeRoot.path)) {
+    return { ok: true, path: workspaceRoot.path, remappedFrom: target.path };
+  }
+
   return mapRuntimeTarget(target.path, runtimeRoot.path, workspaceRoot.path, options);
 }
 
