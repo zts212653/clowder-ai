@@ -82,3 +82,5 @@ plugins 仓库是首批官方"身体"的家园，每一个都是构建在契约�
 patch 修改普通字段或 Work 数据，或仅包含 `wait`。Host 在原子提交时检查适用的
 `expectedThreadId`、等待 generation 与 Work revision，不以先读后写替代条件更新。
 Task 数据读写本身不会调度猫或提交审查。
+
+[RFC A 草案](plugin-architecture.md#rfc-a-draft--host-extension-points-and-operation-admission) 收录三层扩展点、统一操作声明、持久调用围栏和调度契约，供 #2119 评审。
