@@ -11,6 +11,14 @@ const { messagesRoutes } = await import('../dist/routes/messages.js');
 const { messageBundleRoutes } = await import('../dist/routes/message-bundles.js');
 const { sendMessageSchema } = await import('../dist/routes/messages.schema.js');
 
+/** Poll until a condition holds, so timing cases do not depend on wall-clock sleeps. */
+async function waitFor(predicate, description, timeoutMs = 3000) {
+  const startedAt = Date.now();
+  while (!predicate()) {
+    if (Date.now() - startedAt > timeoutMs) throw new Error(`timed out waiting for ${description}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 function createDependencies(overrides = {}) {
   let messageSequence = 0;
   const messagesByIdempotencyKey = new Map();
@@ -792,7 +800,10 @@ describe('canonical message lifecycle ingress', () => {
       payload: { content: '这个方案是脚手架', threadId: 'thread-1', composerDraftRevision: 3 },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await waitFor(
+      () => dependencies.messageStore.clearOwnerComposerDraft.mock.callCount() === 1,
+      'the handler to reach the blocked draft cleanup',
+    );
     assert.equal(
       order.includes('telemetry'),
       false,
@@ -802,7 +813,7 @@ describe('canonical message lifecycle ingress', () => {
     releaseDraftCleanup();
     const response = await pending;
     assert.equal(response.statusCode, 202, response.body);
-    await new Promise((resolve) => setImmediate(resolve));
+    await waitFor(() => order.length >= 2, 'the telemetry write after the response');
     assert.deepEqual(order.slice(0, 2), ['queue_updated', 'telemetry']);
   });
   it('keeps the best-effort telemetry write when the client disconnects before the response', async () => {
@@ -847,11 +858,14 @@ describe('canonical message lifecycle ingress', () => {
 
     // Let the handler reach the blocked draft cleanup, then drop the connection before
     // the 202 can be written.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(
+      () => dependencies.messageStore.clearOwnerComposerDraft.mock.callCount() === 1,
+      'the handler to reach the blocked draft cleanup',
+    );
     request.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => order.length === 1, 'the best-effort write after the disconnect');
     releaseDraftCleanup();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     assert.deepEqual(order, ['telemetry'], 'the queued message must still reach Event Memory on disconnect');
   });
