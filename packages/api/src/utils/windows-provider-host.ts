@@ -37,6 +37,7 @@ const READY_TIMEOUT_MS = 20_000;
 const CLOSE_QUERY_ATTEMPTS = 5;
 const CLOSE_QUERY_INTERVAL_MS = 300;
 const FINALIZATION_RETRY_MS = 5_000;
+const FINALIZATION_TIMEOUT_MS = 30_000;
 // A descendant can keep the provider's pipes open after it exits; its output gets this long.
 const OUTPUT_GRACE_MS = 2_000;
 
@@ -52,23 +53,46 @@ export function isWindowsProviderFinalizing(execution: CliExecutionOwnerRef): bo
   );
 }
 
-/** Keep the original invocation and its queue completion alive until physical stop is verified. */
+/** Retry this execution's stop proof while it can be confirmed online. */
 export async function waitForWindowsProviderFinalization(
   execution: CliExecutionOwnerRef,
   confirmStop: () => Promise<boolean>,
-  options: { retryMs?: number; isShuttingDown?: () => boolean | Promise<boolean> } = {},
+  options: {
+    retryMs?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    isShuttingDown?: () => boolean | Promise<boolean>;
+    onConfirmed?: () => void | Promise<void>;
+  } = {},
 ): Promise<boolean> {
+  const deadline = AbortSignal.timeout(options.timeoutMs ?? FINALIZATION_TIMEOUT_MS);
+  // A Stop that brought us here still gets a bounded attempt to verify the job's exit.
+  const signal = options.signal && !options.signal.aborted ? AbortSignal.any([deadline, options.signal]) : deadline;
+  const listeners = new AbortController();
+  const aborted = new Promise<false>((resolve) => {
+    signal.addEventListener('abort', () => resolve(false), { once: true, signal: listeners.signal });
+  });
   finalizingProviders.set(execution.invocationId, execution);
   try {
-    if (await confirmStop()) return true;
-    while (!(await options.isShuttingDown?.())) {
-      await delay(options.retryMs ?? FINALIZATION_RETRY_MS);
-      if (await options.isShuttingDown?.()) return false;
-      if (await confirmStop()) return true;
+    while (!signal.aborted) {
+      const confirmed = await Promise.race([confirmStop(), aborted]);
+      if (signal.aborted) return false;
+      if (confirmed) {
+        await options.onConfirmed?.();
+        return true;
+      }
+      if (await Promise.race([options.isShuttingDown?.(), aborted])) return false;
+      await Promise.race([
+        delay(options.retryMs ?? FINALIZATION_RETRY_MS, undefined, { signal: listeners.signal }),
+        aborted,
+      ]);
+      if (signal.aborted || (await Promise.race([options.isShuttingDown?.(), aborted]))) return false;
     }
     return false;
   } finally {
-    finalizingProviders.delete(execution.invocationId);
+    listeners.abort();
+    if (finalizingProviders.get(execution.invocationId) === execution)
+      finalizingProviders.delete(execution.invocationId);
   }
 }
 

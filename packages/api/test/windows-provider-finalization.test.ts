@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as hosts from '../src/utils/windows-provider-host.js';
 
 test('a completed Windows turn stays occupied until its exact jobs are confirmed closed', async () => {
@@ -46,4 +47,30 @@ test('a completed Windows turn stays occupied until its exact jobs are confirmed
   assert.equal(await finalization, true);
   assert.equal(attempts, 2);
   assert.equal(hosts.isWindowsProviderFinalizing(execution), false);
+});
+
+test('an outstanding Job verification has a bounded exit and cannot commit late', async () => {
+  const execution = {
+    executionId: 'parent',
+    invocationId: 'pending-child',
+    threadId: 'thread',
+    userId: 'user',
+    catId: 'codex',
+  };
+  const proof = Promise.withResolvers<boolean>();
+  let writes = 0;
+  const pending = hosts.waitForWindowsProviderFinalization(execution, () => proof.promise, {
+    timeoutMs: 10,
+    onConfirmed: () => {
+      writes++;
+    },
+  });
+  try {
+    assert.equal(await Promise.race([pending, delay(200, 'still waiting')]), false);
+    assert.equal(hosts.isWindowsProviderFinalizing(execution), false);
+  } finally {
+    proof.resolve(true);
+    await pending;
+  }
+  assert.equal(writes, 0);
 });

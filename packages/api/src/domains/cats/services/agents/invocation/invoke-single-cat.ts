@@ -2428,6 +2428,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let activeServiceIterator: AsyncIterator<AgentMessage> | null = null;
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
   let providerTeardownUnconfirmed = false;
+  let reportUnconfirmedWindowsExit = false;
   // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
   let windowsHostScope: WindowsProviderHostScope | undefined;
   const unconfirmedTeardownMessage = () => ({
@@ -7034,7 +7035,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
     await presentationDelivery?.release('invocation_finalized_without_delivery');
-    if (deps.turnExecutionStore && ownsTurnExecution && !providerTeardownUnconfirmed) {
+    if (deps.turnExecutionStore && ownsTurnExecution && (!providerTeardownUnconfirmed || windowsHostScope)) {
       let terminal: TurnExecutionTerminalInput;
       if (turnExecutionCompletedSuccessfully) {
         terminal = { status: 'succeeded', endedAt: Date.now() };
@@ -7059,6 +7060,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 terminalReason: turnExecutionInterruptionReason ?? 'generator_returned_without_completion',
               };
       }
+      const scope = windowsHostScope;
+      const canConfirmWindowsExit = !providerTeardownUnconfirmed && unclosedServiceIterators.size === 0;
+      reportUnconfirmedWindowsExit = scope !== undefined && !providerTeardownUnconfirmed;
+      if (scope) providerTeardownUnconfirmed = true;
       try {
         // #1838: a host exit is not a stopped tree. A provider in host jobs is torn down only once
         // every one of them is verifiably closed; otherwise the turn keeps its stop protection.
@@ -7070,14 +7075,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
           return turnStore.transitionTerminal(invocationId, terminal);
         };
-        const scope = windowsHostScope;
         let result: Awaited<ReturnType<typeof commitTerminal>> | undefined;
-        if (unclosedServiceIterators.size === 0 && scope) {
+        if (!scope || terminal.status !== 'succeeded') {
+          result = await commitTerminal(!scope && unclosedServiceIterators.size === 0 ? terminal.endedAt : undefined);
+        }
+        if (scope && canConfirmWindowsExit) {
           let loggedPendingExit = false;
-          await waitForWindowsProviderFinalization(
+          const confirmed = await waitForWindowsProviderFinalization(
             scope.execution,
-            async () => {
-              const confirmed = await scope.close(({ durationMs, evidence }) => {
+            () =>
+              scope.close(({ durationMs, evidence }) => {
                 if (loggedPendingExit) return;
                 loggedPendingExit = true;
                 log.warn(
@@ -7092,29 +7099,39 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   },
                   'Windows provider exit proof pending; retrying online',
                 );
-              });
-              if (!confirmed) return false;
-              result = await commitTerminal(Date.now());
-              return true;
+              }),
+            {
+              isShuttingDown: deps.isRuntimeShuttingDown,
+              signal: callerSignal,
+              onConfirmed: async () => {
+                result = await commitTerminal(Date.now());
+              },
             },
-            { isShuttingDown: deps.isRuntimeShuttingDown },
           );
+          providerTeardownUnconfirmed = !confirmed || result?.record?.providerTeardownAt === undefined;
+          if (!confirmed && terminal.status === 'succeeded' && callerSignal?.aborted) {
+            terminal =
+              callerSignal.reason === MEMBER_TIMEOUT_REASON
+                ? { status: 'failed', endedAt: Date.now(), terminalReason: MEMBER_TIMEOUT_REASON }
+                : { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
+            result = await commitTerminal();
+          }
         }
-        result ??= await commitTerminal(!scope && unclosedServiceIterators.size === 0 ? terminal.endedAt : undefined);
         // A restart's cut turns are owed in the store and continued by the next boot.
         if (
           hostCut?.kind === 'host_sleep' &&
           hostCut.sleptAt !== undefined &&
-          result.record?.status === 'failed' &&
+          result?.record?.status === 'failed' &&
           result.record.terminalReason === HOST_SLEEP_TERMINAL_REASON
         ) {
           deps.hostSleep?.scheduleContinuation({ invocationId, sleptAt: hostCut.sleptAt });
         }
-        if (result.outcome === 'not_found' || result.record === null) {
+        if (result?.outcome === 'not_found' || result?.record === null) {
           log.error({ invocationId, terminal }, 'Turn execution disappeared before terminal transition');
         } else if (
           deps.routingDispatchSignalObserver &&
           params.routingDispatchPreflightDecision &&
+          result?.record &&
           result.record.status !== 'running' &&
           result.record.endedAt !== undefined
         ) {
@@ -7142,24 +7159,26 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
         // #1838: a durable terminal with confirmed teardown needs no stop proof; any other state keeps it.
-        if (windowsHostScope && result.record?.status !== 'running' && result.record?.providerTeardownAt !== undefined)
-          windowsHostScope.clearEvidence();
+        if (scope && result?.record?.status !== 'running' && result?.record?.providerTeardownAt !== undefined)
+          scope.clearEvidence();
       } catch (err) {
         // A running record is deliberately left for startup reconciliation;
         // never manufacture lifecycle truth from logs or the auth registry.
         log.error({ invocationId, terminal, err }, 'Turn execution terminal transition failed');
       }
-      if (ordinaryTaskExecutionId) {
+      if (!providerTeardownUnconfirmed && ordinaryTaskExecutionId) {
         try {
           await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
         } catch (err) {
           log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
         }
       }
-      try {
-        await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
-      } catch (err) {
-        log.error({ invocationId, err }, 'Created Task execution release remains pending');
+      if (!providerTeardownUnconfirmed) {
+        try {
+          await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
+        } catch (err) {
+          log.error({ invocationId, err }, 'Created Task execution release remains pending');
+        }
       }
     }
 
@@ -7245,5 +7264,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     invocationSpan.end();
     // biome-ignore lint/correctness/noUnsafeFinally: explicit consumer return must report failed teardown after local cleanup.
     if (teardownFailure !== undefined) throw teardownFailure;
+    if (reportUnconfirmedWindowsExit && providerTeardownUnconfirmed) yield unconfirmedTeardownMessage();
   }
 }
