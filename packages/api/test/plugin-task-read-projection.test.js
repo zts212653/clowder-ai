@@ -9,7 +9,9 @@ import {
 import { createPluginTaskHost } from '../dist/domains/plugin/host-surface/task/plugin-task-host.js';
 
 const currentSdkEntry = import.meta.resolve('@clowder-ai/plugin-sdk');
-const { projectTaskRead: projectCurrentTaskRead, projectTaskReadList: projectCurrentTaskReadList } = await import(new URL('./task-read.js', currentSdkEntry));
+const { projectTaskRead: projectCurrentTaskRead, projectTaskReadList: projectCurrentTaskReadList } = await import(
+  new URL('./task-read.js', currentSdkEntry)
+);
 
 const minimal = {
   id: 'task',
