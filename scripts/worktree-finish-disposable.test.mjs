@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fixture, git } from './lib/worktree-finish-fixture.mjs';
@@ -145,6 +145,28 @@ test(
     assert.equal(fx.finish(shortPath, { mode: 'check' }).state, 'released');
   },
 );
+
+test('an external node_modules link is refused before archive or removal', (t) => {
+  const { fx, path } = publishedFixture(t, 'disposable-external-link');
+  git(path, 'push', '-qu', 'published', 'HEAD');
+
+  const external = join(fx.root, 'external');
+  mkdirSync(join(external, 'nested'), { recursive: true });
+  writeFileSync(join(external, 'secret.txt'), 'EXTERNAL-DO-NOT-TOUCH\n');
+  writeFileSync(join(external, 'nested', 'keep.txt'), 'EXTERNAL-NESTED-KEEP\n');
+  const linkPath = join(path, 'packages', 'shared', 'node_modules');
+  mkdirSync(dirname(linkPath), { recursive: true });
+  symlinkSync(external, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+  assert.throws(() => fx.finish(path), /dependency link outside the checkout/);
+  assert.equal(existsSync(path), true);
+  assert.equal(existsSync(join(path, 'README.md')), true);
+  assert.equal(existsSync(linkPath), true);
+  assert.equal(readFileSync(join(external, 'secret.txt'), 'utf8'), 'EXTERNAL-DO-NOT-TOUCH\n');
+  assert.equal(readFileSync(join(external, 'nested', 'keep.txt'), 'utf8'), 'EXTERNAL-NESTED-KEEP\n');
+  assert.equal(existsSync(join(fx.root, '.worktree-release-archives')), false);
+  assert.equal(existsSync(join(fx.root, '.reaper-quarantine')), false);
+});
 
 test(
   'Windows disposable finish uses the native occupancy probe when available',

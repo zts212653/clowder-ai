@@ -18,6 +18,59 @@ function freeBytes(path) {
   return st.bavail * st.bsize;
 }
 
+function outsideCheckout(root, realRoot, path) {
+  const target = safeRealpath(resolve(path));
+  const within = relative(realRoot, target);
+  return !within || isAbsolute(within) || within === '..' || within.startsWith(`..${sep}`);
+}
+
+/**
+ * Refuse before archiving or removing when a dependency link resolves outside the checkout.
+ * Literal `lstat` entries are inspected; the external target itself is never traversed.
+ */
+export function requireNoExternalDependencyLinks(root) {
+  const realRoot = safeRealpath(root);
+  const stack = [root];
+  let seen = 0;
+  const inspectLink = (path) => {
+    if (outsideCheckout(root, realRoot, resolve(dirname(path), readlinkSync(path))))
+      throw new Error('dependency link outside the checkout; unlink it or retain');
+  };
+  const entries = (dir) => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      throw new Error('dependency link inventory unknown');
+    }
+  };
+  while (stack.length) {
+    const dir = stack.pop();
+    for (const name of entries(dir)) {
+      if (++seen > 50000) throw new Error('dependency link inventory unknown');
+      const path = join(dir, name);
+      let entry;
+      try {
+        entry = lstatSync(path);
+      } catch {
+        throw new Error('dependency link inventory unknown');
+      }
+      if (entry.isSymbolicLink()) {
+        if (!relative(root, path).split(sep).includes('node_modules')) continue;
+        inspectLink(path);
+      } else if (entry.isDirectory()) {
+        if (name === 'node_modules') {
+          // Dependency links live at the boundary; nested trees are inspected at their own boundary.
+          for (const child of entries(path)) {
+            if (++seen > 50000) throw new Error('dependency link inventory unknown');
+            const childPath = join(path, child);
+            if (lstatSync(childPath).isSymbolicLink()) inspectLink(childPath);
+          }
+        } else stack.push(path);
+      }
+    }
+  }
+}
+
 /** Git for Windows can leave a dangling pnpm junction after successfully unregistering the checkout. */
 function removeDanglingDependencyDirectories(root) {
   const directories = [];
@@ -51,6 +104,7 @@ function removeDanglingDependencyDirectories(root) {
 export function removeFinishedWorktree({ repo, root, entry, validate, actor, authorizationRef, clock = Date.now }) {
   if (typeof actor !== 'string' || !actor.trim() || typeof authorizationRef !== 'string' || !authorizationRef.trim())
     throw new Error('release actor and authorization source required');
+  requireNoExternalDependencyLinks(entry.path);
   const txn = randomUUID();
   const archivePath = join(dirname(root), RELEASE_ARCHIVES, txn);
   const restore = releaseRestoreCommand(repo, entry, archivePath);
