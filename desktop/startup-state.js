@@ -1,6 +1,31 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { requestMemoryFallbackOnce } = require('./memory-fallback-consent');
+const uploadHint = '反馈时只需上传这一个 ZIP，无需另外发送日志或截图。';
+
+function httpReadinessCopy({ service, state, port, waitMs, exit }) {
+  const label = service === 'api' ? 'API' : 'Web';
+  if (state === 'timed-out') {
+    return {
+      title: `${label} 服务启动超时`,
+      detail: `${label} 未在 ${waitMs / 1000} 秒内通过就绪检查，超时时进程仍在运行（HTTP 端口 ${port}）。`,
+    };
+  }
+  if (state === 'spawn-failed') {
+    return { title: `${label} 服务未能启动`, detail: `未能启动 ${label} 进程（HTTP 端口 ${port}）。` };
+  }
+  if (exit === 'stopping') {
+    return {
+      title: `${label} 服务进程正在停止`,
+      detail: `${label} 进程在启动完成前开始停止（HTTP 端口 ${port}）。`,
+    };
+  }
+  const status = Number.isInteger(exit) ? `退出码 ${exit}` : `退出信号 ${exit}`;
+  return {
+    title: `${label} 服务进程已退出`,
+    detail: `${label} 进程在桌面启动完成前退出（HTTP 端口 ${port}，${status}）。`,
+  };
+}
 
 /** Written before UI prompts so supervisors can observe failure without inspecting native dialogs. */
 function createStartupReporter(logDir) {
@@ -42,18 +67,20 @@ async function showStartupFailure({
   // itself says consent is possible, and the choice applies to a single launch.
   const canUseMemory = Boolean(canRestart && error?.recovery?.allowMemoryOnce && app && userDataRoot);
   const portConflict = Boolean(canRestart && app && error?.code === 'DESKTOP_PORT_CONFLICT');
-  const buttons = portConflict
-    ? ['打开日志目录', '已关闭占用方，重启桌面版', '退出桌面版，保留原服务']
-    : canUseMemory
-      ? ['打开日志目录', '仅本次使用内存存储并重启', '退出']
-      : ['打开日志目录', '退出'];
-  const quitIndex = buttons.length - 1;
+  const readiness = error?.startupReadiness && httpReadinessCopy(error.startupReadiness);
+  const canRetry = Boolean(readiness && canRestart && app);
+  const buttons = ['打开日志目录'];
+  if (portConflict) buttons.push('已关闭占用方，重启桌面版');
+  else if (canUseMemory) buttons.push('仅本次使用内存存储并重启');
+  else if (canRetry) buttons.push('重新启动桌面版');
+  const quitIndex = buttons.push(portConflict ? '退出桌面版，保留原服务' : '退出') - 1;
   const portIndex =
     canRestart && error?.conflictingPorts?.length && recoverPorts ? buttons.push('自动选择空闲端口并重启') - 1 : -1;
   const exportIndex = exportDiagnostics ? buttons.push('导出脱敏诊断 ZIP') - 1 : -1;
   const detail = [
-    message,
+    readiness?.detail || '桌面版未能完成启动。请查看下方信息或导出诊断。',
     ...(summary ? [summary] : []),
+    ...(!readiness && message ? [`启动诊断：${message}`] : []),
     ...(portConflict
       ? [
           portIndex === -1
@@ -62,13 +89,14 @@ async function showStartupFailure({
         ]
       : []),
     ...(!canRestart ? ['未能确认原服务已退出，无法安全地重新启动。'] : []),
+    ...(exportDiagnostics ? ['可导出本次启动的脱敏诊断。' + uploadHint] : []),
     `日志目录：${resolvedLogDir}`,
     ...(canUseMemory ? ['临时内存存储只对本次启动生效：重启后历史与队列不会保留。'] : []),
   ].join('\n\n');
   const options = {
     type: 'error',
-    title: 'Clowder AI - Startup Error',
-    message: '服务启动失败',
+    title: 'Clowder AI · 启动失败',
+    message: readiness?.title ?? '服务启动失败',
     detail,
     buttons,
     defaultId: portConflict ? quitIndex : 0,
@@ -89,7 +117,7 @@ async function showStartupFailure({
     await shell.openPath(resolvedLogDir);
     return 'quit';
   }
-  if ((canUseMemory || portConflict) && result.response === 1) {
+  if ((canUseMemory || portConflict || canRetry) && result.response === 1) {
     if (canUseMemory) requestMemoryFallbackOnce(userDataRoot);
     app.relaunch();
     app.exit(0);
@@ -113,7 +141,15 @@ function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot
       await fs.promises.writeFile(filePath, diagnostics.archive());
     } catch {
       await dialog.showMessageBox({ type: 'warning', message: '无法保存诊断 ZIP，请选择其他可写位置。' });
+      return;
     }
+    await dialog.showMessageBox({
+      type: 'info',
+      title: 'Clowder AI',
+      message: '脱敏诊断 ZIP 已保存',
+      detail: uploadHint,
+      buttons: ['确定'],
+    });
   };
   return {
     diagnostics,
@@ -133,8 +169,9 @@ function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot
       return response === 1 ? 'restart' : 'focus';
     },
     showFailure: async (message, error, canRestart) => {
-      diagnostics.record('desktop', error.message);
-      if (canRestart && !runtime.redirected && error.conflictingPorts?.length) {
+      diagnostics.record('desktop', message);
+      if (error?.startupReadiness) diagnostics.readinessFailure(error.startupReadiness);
+      if (canRestart && !runtime.redirected && error?.conflictingPorts?.length) {
         const args = await recoverPorts(error.conflictingPorts).catch(() => null);
         if (args) {
           app.relaunch({ args });
@@ -151,7 +188,7 @@ function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot
         userDataRoot,
         exportDiagnostics,
         canRestart,
-        summary: diagnostics.summary(error.failedService || 'desktop'),
+        summary: diagnostics.summary(error?.failedService || 'desktop'),
         recoverPorts,
       });
     },

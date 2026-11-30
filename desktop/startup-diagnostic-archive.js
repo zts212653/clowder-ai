@@ -49,6 +49,7 @@ function createStartupDiagnostics({ frontendPort, apiPort, redisPort }) {
   const lines = { desktop: [], api: [], web: [], redis: [] };
   const failures = {};
   const exits = {};
+  let readiness;
   const started = new Date().toISOString();
   function append(service, message) {
     const events = lines[service];
@@ -84,6 +85,17 @@ function createStartupDiagnostics({ frontendPort, apiPort, redisPort }) {
     serviceState(service, state) {
       append(service, `${service} ${state} (port ${ports[service]})`);
     },
+    readinessFailure(details) {
+      readiness = details;
+      const { service, state, port, waitMs, exit } = details;
+      const label = service === 'api' ? 'API' : 'Web';
+      append(
+        service,
+        state === 'timed-out'
+          ? `${label} did not start within ${waitMs / 1000}s (HTTP port ${port})`
+          : `${label} ${state} (HTTP port ${port}${exit === undefined ? '' : `, exit ${exit}`})`,
+      );
+    },
     exit(service, code, signal) {
       exits[service] = Number.isInteger(code)
         ? code
@@ -93,7 +105,9 @@ function createStartupDiagnostics({ frontendPort, apiPort, redisPort }) {
       append(service, `exit: ${exits[service]}`);
     },
     summary(service) {
-      if (!failures[service] && exits[service] === undefined) return '';
+      // A timeout describes the process before shutdown, not the subsequent drain.
+      const exit = readiness?.service === service && readiness.state === 'timed-out' ? undefined : exits[service];
+      if (!failures[service] && exit === undefined) return '';
       const label = service === 'desktop' ? 'Desktop' : `${service.toUpperCase()} · 端口 ${ports[service]}`;
       const failure = failures[service];
       const schema = failure && /^Error: A discriminator value for key `([^`]+)`/.exec(failure);
@@ -110,9 +124,7 @@ function createStartupDiagnostics({ frontendPort, apiPort, redisPort }) {
       const reason = schema
         ? `服务无法识别按“${schema[1]}”区分的数据类型，初始化已停止。请导出诊断 ZIP 交给维护者。`
         : reasons[failure?.split(' ')[0]] || failure || '服务提前退出，当前日志未能确定具体原因。';
-      return [label, exits[service] === undefined ? '' : `退出状态 ${exits[service]}`, reason]
-        .filter(Boolean)
-        .join(' · ');
+      return [label, exit === undefined ? '' : `退出状态 ${exit}`, reason].filter(Boolean).join(' · ');
     },
     archive() {
       const { zipSync, strToU8 } = require('fflate');
@@ -131,6 +143,7 @@ function createStartupDiagnostics({ frontendPort, apiPort, redisPort }) {
         ports,
         exits,
         failures,
+        ...(readiness ? { readiness } : {}),
       };
       files['summary.json'] = strToU8(JSON.stringify(summary, null, 2));
       return zipSync(files);

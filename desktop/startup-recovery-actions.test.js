@@ -237,7 +237,7 @@ test('the failed API retains its first stderr cause across chunks and exports a 
       showSaveDialog: async () => ({ filePath: target, canceled: false }),
       showMessageBox: async (opts) => {
         prompts.push(opts);
-        return { response: opts.buttons.indexOf(prompts.length === 1 ? '导出脱敏诊断 ZIP' : '退出') };
+        return { response: prompts.length === 1 ? opts.buttons.indexOf('导出脱敏诊断 ZIP') : (opts.cancelId ?? 0) };
       },
     },
   });
@@ -254,9 +254,64 @@ test('the failed API retains its first stderr cause across chunks and exports a 
   await recovery.showFailure('API stopped', Object.assign(new Error('API stopped'), { failedService: 'api' }));
   assert.match(prompts[0].detail, /38642.*退出状态 1.*无法识别.*kind.*数据类型/s);
   const files = unzipSync(await fs.readFile(target));
+  assert.match(prompts[0].detail, /只需上传这一个 ZIP/);
+  assert.equal(prompts[1].message, '脱敏诊断 ZIP 已保存');
+  assert.match(prompts[1].detail, /只需上传这一个 ZIP/);
   assert.match(strFromU8(files['web.log']), /prepare complete 6357ms/);
   assert.match(strFromU8(files['api.log']), /discriminator/);
   for (const bytes of Object.values(files)) assert.doesNotMatch(strFromU8(bytes), /DO_NOT_EXPORT_THIS_VALUE/);
+});
+
+test('an alive API timeout produces a Chinese prompt, one safe retry and a redacted startup status', async () => {
+  const { createStartupFailureHandler } = require('./startup-failure-handler');
+  const { startupServiceError } = require('./startup-services');
+  const runtime = { frontendPort: 38851, apiPort: 38852, redisPort: 38853 };
+  for (const canDrain of [true, false]) {
+    const events = [];
+    let report;
+    const recovery = createNativeStartupRecovery({
+      runtime,
+      userDataRoot: '/qa',
+      app: { relaunch: () => events.push('relaunch'), exit: () => events.push('exit') },
+      shell: {},
+      dialog: {
+        showMessageBox: async (options) => {
+          events.push('prompt');
+          assert.equal(options.message, 'API 服务启动超时');
+          assert.match(options.detail, /^API 未在 120 秒内通过就绪检查，超时时进程仍在运行（HTTP 端口 38852）。/);
+          assert.doesNotMatch(options.detail, /端口已被占用|提前退出|did not start/);
+          const retry = options.buttons.indexOf('重新启动桌面版');
+          assert.equal(retry !== -1, canDrain);
+          return { response: canDrain ? retry : options.cancelId };
+        },
+      },
+    });
+    const handle = createStartupFailureHandler({
+      isQuitting: () => false,
+      setPhase() {},
+      dbg() {},
+      reportStartup: (...args) => {
+        report = args;
+      },
+      sendSplashStatus() {},
+      stopServices: async () => {
+        events.push('drain');
+        recovery.diagnostics.exit('api', null, 'SIGTERM');
+        return canDrain;
+      },
+      showFailure: recovery.showFailure,
+      quitApp: async () => events.push('quit'),
+    });
+    const english = 'API did not start within 120s (HTTP port 38852)';
+    await handle(startupServiceError('API', english, { state: 'timed-out', port: 38852, waitMs: 120_000 }));
+    assert.equal(report[1], english);
+    assert.equal(report[2].startupReadiness.service, 'api');
+    assert.deepEqual(events, canDrain ? ['drain', 'prompt', 'relaunch', 'exit'] : ['drain', 'prompt', 'quit']);
+    const files = unzipSync(recovery.diagnostics.archive());
+    const summary = JSON.parse(strFromU8(files['summary.json']));
+    assert.deepEqual(summary.readiness, { service: 'api', state: 'timed-out', port: 38852, waitMs: 120_000 });
+    assert.match(strFromU8(files['api.log']), /API did not start within 120s \(HTTP port 38852\)/);
+  }
 });
 
 test('coordinated restart waits for confirmed owned-process exit and never relaunches after a failed drain', async () => {

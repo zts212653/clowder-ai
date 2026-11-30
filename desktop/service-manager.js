@@ -21,6 +21,7 @@ const {
   occupiedDesktopPorts,
   prepareStartupServices,
   probeStartupResponse,
+  startupServiceError,
   stopOwnedStartupProcess,
 } = require('./startup-services');
 const { resolveExternalNodeEntry } = require('./subprocess-entry');
@@ -399,7 +400,7 @@ class ServiceManager {
           await this._startApi(nodeExe, userDataDir, signal);
         } catch (err2) {
           log(`API retry also failed: ${err2.message}`);
-          throw new Error(`API server failed to start:\n${err2.message}`);
+          throw err2;
         }
       } else {
         throw err;
@@ -1033,7 +1034,13 @@ class ServiceManager {
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
     }
-    throw new Error(`${label} did not start within ${MAX_WAIT_MS / 1000}s (HTTP port ${port})`);
+    signal?.throwIfAborted();
+    assertStartupProcess(proc, label, port, LOG_FILE);
+    throw startupServiceError(label, `${label} did not start within ${MAX_WAIT_MS / 1000}s (HTTP port ${port})`, {
+      state: 'timed-out',
+      port,
+      waitMs: MAX_WAIT_MS,
+    });
   }
 
   async _waitForPortWithFallback(port, label, procName) {
