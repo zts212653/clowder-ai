@@ -174,10 +174,19 @@ test('successful Windows turns commit only after their own Job proof', { timeout
   assert.equal(turn.cleared(), 1);
 });
 
-for (const kind of ['native', 'native-between', 'replacement', 'store-retry', 'replacement-store-retry']) {
+for (const kind of [
+  'native',
+  'native-between',
+  'replacement',
+  'store-retry',
+  'replacement-store-retry',
+  'foreground-store-retry',
+  'foreground-replacement-store-retry',
+]) {
   const native = kind.startsWith('native');
   const betweenChecks = kind === 'native-between';
-  const replacesOwner = kind.startsWith('replacement');
+  const foregroundProof = kind.startsWith('foreground');
+  const replacesOwner = kind.includes('replacement');
   const failsFirstWrite = kind.endsWith('store-retry');
   test(
     `late Windows Job proof settles the original Queue turn (${kind})`,
@@ -189,6 +198,7 @@ for (const kind of ['native', 'native-between', 'replacement', 'store-retry', 'r
       const releaseProof = Promise.withResolvers();
       const proofObserved = Promise.withResolvers();
       const firstWriteFailure = Promise.withResolvers();
+      const allowRetry = Promise.withResolvers();
       const status = Promise.withResolvers();
       const entered = Promise.withResolvers();
       let calls = 0;
@@ -212,6 +222,9 @@ for (const kind of ['native', 'native-between', 'replacement', 'store-retry', 'r
           if (id === childId && ++teardownWrites === 1) {
             firstWriteFailure.resolve();
             throw new Error('temporary teardown store failure');
+          }
+          if (foregroundProof && id === childId && teardownWrites === 2) {
+            return allowRetry.promise.then(() => recordTeardown(id, at));
           }
           return recordTeardown(id, at);
         };
@@ -274,6 +287,7 @@ for (const kind of ['native', 'native-between', 'replacement', 'store-retry', 'r
       };
       t.after(async () => {
         releaseProof.resolve();
+        allowRetry.resolve();
         if (scope && (await scope.close())) scope.clearEvidence();
         if (cacheDir) {
           if (previousCache === undefined) delete process.env.PSModuleAnalysisCachePath;
@@ -417,8 +431,10 @@ for (const kind of ['native', 'native-between', 'replacement', 'store-retry', 'r
         }),
         queued,
       );
+      if (foregroundProof) releaseProof.resolve();
       await status.promise;
-      assert.ok(performance.now() - verificationStartedAt >= 29_900);
+      const elapsed = performance.now() - verificationStartedAt;
+      assert.ok(foregroundProof ? elapsed < 29_900 : elapsed >= 29_900);
       await waitFor(() => h.processor.listAbandonedProviderTeardowns(threadId, userId).includes('inv-1'));
       assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
       assert.equal(turns.get(childId).providerTeardownAt, undefined);
@@ -458,6 +474,7 @@ for (const kind of ['native', 'native-between', 'replacement', 'store-retry', 'r
         assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
         assert.equal(calls, 1);
         if (replacesOwner) replaceOwner();
+        allowRetry.resolve();
       }
       await waitFor(() => turns.get(childId).providerTeardownAt !== undefined);
       if (failsFirstWrite) {

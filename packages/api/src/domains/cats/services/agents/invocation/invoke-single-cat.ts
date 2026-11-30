@@ -7142,7 +7142,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 pendingVerification = pending;
               },
               onConfirmed: async () => {
-                result = await commitTerminal(Date.now());
+                const verifiedAt = Date.now();
+                // If persistence fails, hand the existing proof to the same Queue consumer
+                // used after the deadline. Never start another Job query to repair a write.
+                pendingVerification = async () => verifiedAt;
+                result = await commitTerminal(verifiedAt).catch((err) => {
+                  log.warn({ invocationId, err }, 'Verified Windows provider stop will be settled by the Queue');
+                  return undefined;
+                });
               },
             },
           );
@@ -7154,7 +7161,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 : { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
             result = await commitTerminal();
           }
-          if (!confirmed && pendingVerification) {
+          if (providerTeardownUnconfirmed && pendingVerification) {
             windowsProviderStop = {
               invocationId,
               confirmation: pendingVerification,
