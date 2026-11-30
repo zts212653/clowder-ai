@@ -7,7 +7,13 @@ import { useChatCommands } from '@/hooks/useChatCommands';
 import { type ChatMessage as ChatMessageData, useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { reconcileThreadWithServer } from './queue-reconciliation';
-import { isSendAttemptAdmitted, sendErrorNoticeId, settleSendErrorNotice } from './send-error-notice';
+import {
+  beginSendAttempt,
+  endSendAttempt,
+  isSendAttemptAdmitted,
+  sendErrorNoticeId,
+  settleSendErrorNotice,
+} from './send-error-notice';
 
 export type UploadStatus = 'idle' | 'uploading' | 'failed';
 
@@ -113,6 +119,7 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
       if (wasCommand) return false;
 
       const clientMessageId = admissionOptions?.idempotencyKey ?? createClientId();
+      beginSendAttempt(threadId, clientMessageId);
 
       try {
         const submit = (confirmedTargetCats?: string[]) => {
@@ -198,12 +205,14 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
         // whose client had already timed out. Any notice from an earlier try of
         // this same attempt is now out of date.
         settleSendError(threadId, clientMessageId);
+        endSendAttempt(threadId, clientMessageId);
         setUploadStatus('idle');
         setUploadError(null);
         window.dispatchEvent(new CustomEvent('guide:confirm', { detail: { target: 'chat.input' } }));
         return true;
       } catch (error) {
         if (signal?.aborted) {
+          endSendAttempt(threadId, clientMessageId);
           setUploadStatus('idle');
           return false;
         }
@@ -215,6 +224,7 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
           setUploadStatus('idle');
         }
         publishError(threadId, clientMessageId, `Failed to send message: ${errorMessage}`);
+        endSendAttempt(threadId, clientMessageId);
         return false;
       }
     },

@@ -18,9 +18,40 @@ export function sendErrorNoticeId(attemptId: string): string {
  *
  * Bounded per thread: the set only needs to cover attempts still in flight or
  * recently failed; older keys are irrelevant and must not grow a session map.
+ *
+ * History pagination feeds this set too (a delivered user message carries its
+ * attempt key). Those pages must never evict an attempt whose HTTP result is
+ * still unknown, so eviction only removes keys that are no longer in flight.
  */
 const MAX_ADMITTED_ATTEMPTS_PER_THREAD = 256;
+const MAX_PENDING_SEND_ATTEMPTS_PER_THREAD = 64;
 const admittedSendAttempts = new Map<string, Set<string>>();
+/** Attempts whose HTTP result is still unknown: their admission evidence must outlive any page. */
+const pendingSendAttempts = new Map<string, Set<string>>();
+
+export function beginSendAttempt(threadId: string, attemptId: string): void {
+  let pending = pendingSendAttempts.get(threadId);
+  if (!pending) {
+    pending = new Set();
+    pendingSendAttempts.set(threadId, pending);
+  }
+  pending.add(attemptId);
+  if (pending.size > MAX_PENDING_SEND_ATTEMPTS_PER_THREAD) {
+    const oldest = pending.values().next().value;
+    if (oldest !== undefined) pending.delete(oldest);
+  }
+}
+
+/** The attempt settled: no later callback will ask whether the server holds it. */
+export function endSendAttempt(threadId: string, attemptId: string): void {
+  const pending = pendingSendAttempts.get(threadId);
+  if (pending?.delete(attemptId) && pending.size === 0) pendingSendAttempts.delete(threadId);
+  admittedSendAttempts.get(threadId)?.delete(attemptId);
+}
+
+function isAttemptPending(threadId: string, attemptId: string): boolean {
+  return pendingSendAttempts.get(threadId)?.has(attemptId) ?? false;
+}
 
 function rememberAdmittedAttempt(threadId: string, attemptId: string): void {
   let attempts = admittedSendAttempts.get(threadId);
@@ -29,9 +60,14 @@ function rememberAdmittedAttempt(threadId: string, attemptId: string): void {
     admittedSendAttempts.set(threadId, attempts);
   }
   attempts.add(attemptId);
-  if (attempts.size > MAX_ADMITTED_ATTEMPTS_PER_THREAD) {
-    const oldest = attempts.values().next().value;
-    if (oldest !== undefined) attempts.delete(oldest);
+  while (attempts.size > MAX_ADMITTED_ATTEMPTS_PER_THREAD) {
+    // History pagination keeps feeding old keys. Evict the oldest key that is no
+    // longer in flight, so a page cannot push out a pending attempt's evidence
+    // before its own HTTP result lands. A late proof still settles its notice
+    // without this set, so only pending keys deserve protection.
+    const victim = [...attempts].find((candidate) => !isAttemptPending(threadId, candidate));
+    if (victim === undefined) break;
+    attempts.delete(victim);
   }
 }
 

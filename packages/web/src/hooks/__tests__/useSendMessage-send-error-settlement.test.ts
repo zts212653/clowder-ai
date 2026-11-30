@@ -155,6 +155,41 @@ describe('a send error notice belongs to the attempt that produced it', () => {
     expect(errorRows()).toHaveLength(0);
   });
 
+  it('keeps a pending attempt admitted while History pages load older sends', async () => {
+    let rejectSend!: (error: Error) => void;
+    apiFetch.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    );
+
+    let sending!: Promise<boolean>;
+    await act(async () => {
+      sending = send('pending', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+        idempotencyKey: 'pending-attempt',
+      });
+      await vi.waitFor(() => expect(apiFetch).toHaveBeenCalled());
+    });
+
+    // The socket proves this attempt admitted while its HTTP result is unknown.
+    settleAdmittedSendNotices('thread-1', ['pending-attempt']);
+    // Loading older History pages keeps feeding keys; they must not evict it.
+    for (let page = 0; page < 6; page += 1) {
+      settleAdmittedSendNotices(
+        'thread-1',
+        Array.from({ length: 50 }, (_, index) => `history-${page}-${index}`),
+      );
+    }
+
+    await act(async () => {
+      rejectSend(timeout());
+      expect(await sending).toBe(false);
+    });
+
+    expect(errorRows()).toHaveLength(0);
+  });
+
   it('still publishes a different attempt that was not admitted', async () => {
     settleAdmittedSendNotices('thread-1', ['early-admitted-attempt']);
     apiFetch.mockRejectedValueOnce(timeout());
