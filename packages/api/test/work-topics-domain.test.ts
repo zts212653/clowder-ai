@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -15,6 +15,7 @@ import { WorkTopicService } from '../src/domains/work-topics/work-topic-service.
 import { createTopicThread, planThreadCreation } from '../src/domains/work-topics/work-topic-thread-create.js';
 import {
   computeWorkTopicWorksScope,
+  encodeWorkTopicWorksCursor,
   mergeWorkTopicWorks,
   type WorkTopicWorkCard,
   workTopicCardKey,
@@ -50,6 +51,74 @@ function makeDelivery(input: { topicId: string; contentRef?: string; createdAt: 
   };
 }
 
+/** Junction-based redirect of `<root>/topics` must be rejected, not adopted. */
+async function assertJunctionTopicRootRejected(): Promise<void> {
+  const linkedRoot = await mkdtemp(join(tmpdir(), 'wt-link-'));
+  const linkTarget = await mkdtemp(join(tmpdir(), 'wt-link-target-'));
+  try {
+    try {
+      await symlink(linkTarget, join(linkedRoot, 'topics'), 'junction');
+    } catch {
+      return; // junction creation is not permitted on this host: nothing to assert
+    }
+    const linked = makeService(new ThreadStore(), linkedRoot);
+    const linkedTopic = await linked.service.createTopic('user-a', { title: 't' });
+    await assert.rejects(
+      () => linked.service.ensureTopicDirectory(linkedTopic),
+      (error: unknown) => (error as { code?: string }).code === 'INVALID_PATH',
+    );
+  } finally {
+    await rm(join(linkedRoot, 'topics'), { force: true }).catch(() => undefined);
+    await rm(linkedRoot, { recursive: true, force: true });
+    await rm(linkTarget, { recursive: true, force: true });
+  }
+}
+/** Walk every page of a topic and record the largest cursor the API would return. */
+async function walkTopicPages(
+  service: WorkTopicService,
+  store: MemoryWorkTopicStore,
+  reader: (cursor?: string) => Promise<{ artifacts: GlobalArtifactDTO[]; nextCursor?: string; complete: boolean }>,
+  topicId: string,
+  pageSize: number,
+): Promise<{ cards: WorkTopicWorkCard[]; maxCursorLength: number }> {
+  const cards: WorkTopicWorkCard[] = [];
+  let artifactCursor: string | undefined;
+  let offset = 0;
+  let seen: readonly string[] = [];
+  let maxCursorLength = 0;
+  for (let guard = 0; guard < 20; guard++) {
+    const page = await readWorkTopicWorksPage({
+      userId: 'user-a',
+      workTopicId: topicId,
+      pageSize,
+      ...(artifactCursor ? { artifactCursor } : {}),
+      offset,
+      seen,
+      workTopicService: service,
+      workTopicStore: store,
+      readArtifactPage: async (cursor) => {
+        const history = await reader(cursor);
+        return { ...history, workLineage: 'resolved' as const };
+      },
+    });
+    cards.push(...page.cards);
+    if (!page.next) break;
+    maxCursorLength = Math.max(
+      maxCursorLength,
+      encodeWorkTopicWorksCursor({
+        scope: page.scope,
+        ...(page.next.artifactCursor ? { artifactCursor: page.next.artifactCursor } : {}),
+        offset: page.next.offset,
+        seen: page.next.seen,
+        ...(page.next.overflow ? { overflow: page.next.overflow } : {}),
+      }).length,
+    );
+    artifactCursor = page.next.artifactCursor;
+    offset = page.next.offset;
+    seen = page.next.seen;
+  }
+  return { cards, maxCursorLength };
+}
 const cardIdentity = (card: WorkTopicWorkCard): string => workTopicCardKey(card);
 
 /** One bounded history page; the reader is stable across calls. */
@@ -808,7 +877,7 @@ describe('work topic domain', () => {
       [makeArtifact('work-b', 500)],
     ];
     const reader = pagedReader(pages);
-    const seenIds: string[] = [];
+    let seenIds: readonly string[] = [];
     const cards: WorkTopicWorkCard[] = [];
     let artifactCursor: string | undefined;
     let offset = 0;
@@ -825,12 +894,10 @@ describe('work topic domain', () => {
         readArtifactPage: reader,
       });
       cards.push(...page.cards);
-      for (const card of page.cards) {
-        if (card.kind !== 'thread-work') seenIds.push(card.delivery.deliveryId);
-      }
       if (!page.next) break;
       artifactCursor = page.next.artifactCursor;
       offset = page.next.offset;
+      seenIds = page.next.seen;
     }
     // The delivery appears once, as the merged card of its work.
     assert.equal(cards.filter((card) => card.kind === 'topic-delivery').length, 0);
@@ -1014,5 +1081,80 @@ describe('work topic domain', () => {
     assert.equal(replay.kind, 'replayed');
     if (created.kind !== 'created' || replay.kind !== 'replayed') return;
     assert.equal(replay.thread.id, created.thread.id);
+  });
+  it('keeps the page cursor under the request limit for 81 delivered works', async () => {
+    const { store, service } = makeService(new ThreadStore(), workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const artifacts = Array.from({ length: 81 }, (_, index) => makeArtifact(`deliv-${index}`, 10_000 - index));
+    for (const artifact of artifacts) {
+      const contentRef = artifact.work?.contentRef;
+      assert.ok(contentRef);
+      await store.claimDelivery(makeDelivery({ topicId: topic.id, contentRef, createdAt: artifact.createdAt }));
+    }
+    const walked = await walkTopicPages(service, store, singlePageReader(artifacts), topic.id, 20);
+    assert.equal(walked.cards.length, 81);
+    assert.equal(new Set(walked.cards.map(cardIdentity)).size, 81);
+    assert.ok(walked.maxCursorLength > 0);
+    assert.ok(walked.maxCursorLength < 4096, `cursor exceeded the request limit: ${walked.maxCursorLength}`);
+  });
+  it('never re-adds a conversation the user moved out after a failed ticket write', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const idempotencyKey = 'd3e4f5a6-b7c8-4d90-8e1f-5a6b7c8d9e22';
+    const originalPut = store.putThreadCreateTicket.bind(store);
+    store.putThreadCreateTicket = async () => {
+      throw new Error('ticket store down');
+    };
+    await assert.rejects(() =>
+      createTopicThread({ userId: 'user-a', workTopicId: topic.id, idempotencyKey }, { service, store, threadStore }),
+    );
+    store.putThreadCreateTicket = originalPut;
+    const owned = [...(await threadStore.list('user-a'))];
+    assert.equal(owned.length, 1);
+    const threadId = owned[0]?.id;
+    assert.ok(threadId);
+    // The user moves it out before retrying.
+    threadStore.updateWorkTopicId(threadId, null);
+
+    const retried = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, idempotencyKey },
+      { service, store, threadStore },
+    );
+    assert.equal(retried.kind, 'replayed');
+    assert.deepEqual(await store.listMembers('user-a', topic.id), []);
+    assert.equal((await threadStore.get(threadId))?.workTopicId, undefined);
+  });
+
+  it('never adopts a redirected directory as the topic private root', async () => {
+    const localRoot = await mkdtemp(join(tmpdir(), 'wt-root-'));
+    try {
+      const { store, service } = makeService(new ThreadStore(), localRoot);
+      const topic = await service.createTopic('user-a', { title: 't' });
+      const ensured = await service.ensureTopicDirectory(topic);
+      const expected = await realpath(join(localRoot, 'topics', topic.id));
+      assert.equal(ensured.spec.canonicalPath, expected);
+
+      // A tampered spec must not become the auth root.
+      const legacy = join(localRoot, 'topics', 'legacy-project');
+      await mkdir(legacy, { recursive: true });
+      const stored = await store.getTopic(topic.id);
+      assert.ok(stored);
+      await store.saveTopic({
+        ...stored,
+        topicDir: {
+          rootKind: 'persistent-workspace',
+          relativePath: 'topics/legacy-project',
+          canonicalPath: await realpath(legacy),
+        },
+      });
+      const again = await service.ensureTopicDirectory((await store.getTopic(topic.id)) ?? topic);
+      assert.equal(again.spec.canonicalPath, expected);
+
+      // A symlinked `topics` directory redirects the canonical target: rejected.
+      await assertJunctionTopicRootRejected();
+    } finally {
+      await rm(localRoot, { recursive: true, force: true });
+    }
   });
 });
