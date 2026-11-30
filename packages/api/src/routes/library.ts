@@ -520,16 +520,20 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     let reindexTriggered = false;
     if (isNarrowing) {
       const store = opts.stores.get(collectionId);
-      if (store) {
-        try {
+      try {
+        if (collectionId === 'project:cat-cafe') {
+          if (opts.indexBuilder) {
+            await opts.indexBuilder.rebuild({ force: true });
+            reindexTriggered = true;
+          }
+        } else if (store) {
           const manifest = opts.catalog.get(collectionId)!;
           const scanner = resolveCollectionScanner(manifest);
-          const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner);
-          await builder.rebuild({ force: true });
+          await new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner).rebuild({ force: true });
           reindexTriggered = true;
-        } catch {
-          // best-effort reindex
         }
+      } catch {
+        // Narrowed visibility takes effect even when indexing is unavailable.
       }
     }
 
