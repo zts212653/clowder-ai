@@ -39,6 +39,7 @@ const CLOSE_QUERY_ATTEMPTS = 5;
 const CLOSE_QUERY_INTERVAL_MS = 300;
 const FINALIZATION_RETRY_MS = 5_000;
 const FINALIZATION_TIMEOUT_MS = 30_000;
+const LATE_FINALIZATION_MAX_RETRY_MS = 60_000;
 // A descendant can keep the provider's pipes open after it exits; its output gets this long.
 const OUTPUT_GRACE_MS = 2_000;
 
@@ -49,7 +50,7 @@ export const pendingWindowsProviderStops = new WeakMap<
   object,
   {
     invocationId: string;
-    confirmation: Promise<number | undefined>;
+    confirmation: () => Promise<number | undefined>;
     settle: (verifiedAt: number) => Promise<TurnExecutionRecord | undefined>;
   }
 >();
@@ -74,44 +75,55 @@ export async function waitForWindowsProviderFinalization(
     signal?: AbortSignal;
     isShuttingDown?: () => boolean | Promise<boolean>;
     onConfirmed?: () => void | Promise<void>;
-    onPendingVerification?: (pending: Promise<number | undefined>) => void;
+    onPendingVerification?: (resume: () => Promise<number | undefined>) => void;
   } = {},
 ): Promise<boolean> {
   const deadline = AbortSignal.timeout(options.timeoutMs ?? FINALIZATION_TIMEOUT_MS);
   // A Stop that brought us here still gets a bounded attempt to verify the job's exit.
   const signal = options.signal && !options.signal.aborted ? AbortSignal.any([deadline, options.signal]) : deadline;
+  const retryMs = options.retryMs ?? FINALIZATION_RETRY_MS;
   const listeners = new AbortController();
   const aborted = new Promise<false>((resolve) => {
     signal.addEventListener('abort', () => resolve(false), { once: true, signal: listeners.signal });
   });
+  let inFlight: Promise<boolean> | undefined;
   finalizingProviders.set(execution.invocationId, execution);
   try {
     while (!signal.aborted) {
-      const verification = confirmStop();
-      const confirmed = await Promise.race([verification, aborted]);
-      if (signal.aborted) {
-        options.onPendingVerification?.(
-          verification.then(
-            (stopped) => (stopped ? Date.now() : undefined),
-            () => undefined,
-          ),
-        );
-        return false;
-      }
+      inFlight = confirmStop();
+      const confirmed = await Promise.race([inFlight, aborted]);
+      if (signal.aborted) return false;
+      inFlight = undefined;
       if (confirmed) {
         await options.onConfirmed?.();
         return true;
       }
       if (await Promise.race([options.isShuttingDown?.(), aborted])) return false;
-      await Promise.race([
-        delay(options.retryMs ?? FINALIZATION_RETRY_MS, undefined, { signal: listeners.signal }),
-        aborted,
-      ]);
+      await Promise.race([delay(retryMs, undefined, { signal: listeners.signal }), aborted]);
       if (signal.aborted || (await Promise.race([options.isShuttingDown?.(), aborted]))) return false;
     }
     return false;
   } finally {
     listeners.abort();
+    if (signal.aborted && options.onPendingVerification) {
+      // Queue starts this only after its route has returned. Reuse an in-flight query and
+      // continue after a negative observation or a deadline between queries.
+      options.onPendingVerification(async () => {
+        let verification = inFlight;
+        let nextDelay = retryMs;
+        while (!(await options.isShuttingDown?.())) {
+          if (!verification) {
+            await delay(nextDelay, undefined, { ref: false });
+            if (await options.isShuttingDown?.()) return undefined;
+            verification = confirmStop();
+            nextDelay = Math.min(nextDelay * 2, LATE_FINALIZATION_MAX_RETRY_MS);
+          }
+          if (await verification.catch(() => false)) return Date.now();
+          verification = undefined;
+        }
+        return undefined;
+      });
+    }
     if (finalizingProviders.get(execution.invocationId) === execution)
       finalizingProviders.delete(execution.invocationId);
   }

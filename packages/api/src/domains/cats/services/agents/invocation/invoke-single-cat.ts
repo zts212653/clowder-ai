@@ -7115,7 +7115,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
         if (scope && canConfirmWindowsExit) {
           let loggedPendingExit = false;
-          let pendingVerification: Promise<number | undefined> | undefined;
+          let pendingVerification: (() => Promise<number | undefined>) | undefined;
           const confirmed = await waitForWindowsProviderFinalization(
             scope.execution,
             () =>

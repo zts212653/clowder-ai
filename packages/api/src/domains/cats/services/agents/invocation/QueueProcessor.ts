@@ -7173,7 +7173,7 @@ export class QueueProcessor {
             const recovered = await Promise.all(
               [...pendingWindowsStops.values()].map(async (stop) => {
                 const { invocationId: childId } = stop;
-                const verifiedAt = await stop.confirmation;
+                const verifiedAt = await stop.confirmation();
                 if (verifiedAt === undefined) return undefined;
                 if (sameOwners()) processingReservation.producerInFlight = true;
                 const turn = await stop.settle(verifiedAt);

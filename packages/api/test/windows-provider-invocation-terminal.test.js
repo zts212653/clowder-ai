@@ -174,15 +174,18 @@ test('successful Windows turns commit only after their own Job proof', { timeout
   assert.equal(turn.cleared(), 1);
 });
 
-for (const kind of ['native', 'replacement']) {
+for (const kind of ['native', 'native-between', 'replacement']) {
+  const native = kind !== 'replacement';
+  const betweenChecks = kind === 'native-between';
   test(
     `late Windows Job proof settles the original Queue turn (${kind})`,
-    { timeout: 85_000, skip: kind === 'native' && process.platform !== 'win32' },
+    { timeout: 85_000, skip: native && process.platform !== 'win32' },
     async (t) => {
       const h = await harness();
       const turns = new InMemoryTurnExecutionStore();
       const drafts = new DraftStore();
       const releaseProof = Promise.withResolvers();
+      const proofObserved = Promise.withResolvers();
       const status = Promise.withResolvers();
       const entered = Promise.withResolvers();
       let calls = 0;
@@ -190,6 +193,8 @@ for (const kind of ['native', 'replacement']) {
       let nextResponseId;
       let providerPid;
       let verificationStartedAt;
+      let proofMayReturn = false;
+      let negativeChecks = 0;
       let scope;
       const childId = 'late-job-child';
       const threadId = 'thread-1';
@@ -198,7 +203,7 @@ for (const kind of ['native', 'replacement']) {
       const ownership = { threadId, userId, catId, invocationId: childId };
       h.processor.deps.turnExecutionStore = turns;
       h.processor.deps.draftStore = drafts;
-      const cacheDir = kind === 'native' ? mkdtempSync(join(tmpdir(), 'late-windows-job-')) : undefined;
+      const cacheDir = native ? mkdtempSync(join(tmpdir(), 'late-windows-job-')) : undefined;
       const previousCache = process.env.PSModuleAnalysisCachePath;
       if (cacheDir) process.env.PSModuleAnalysisCachePath = join(cacheDir, 'ModuleAnalysisCache');
       const fallback = async function* (u, _c, th, msg, _targets, _intent, opt) {
@@ -230,13 +235,19 @@ for (const kind of ['native', 'replacement']) {
         yield { type: 'done', catId, invocationId: replacementId, timestamp: Date.now() };
       };
       createScope = async (options) => {
-        if (kind === 'native') scope = await createWindowsProviderHostScope(options);
+        if (native) scope = await createWindowsProviderHostScope(options);
         return {
           execution: options.execution,
           async close() {
             verificationStartedAt ??= performance.now();
+            if (betweenChecks && !proofMayReturn) {
+              negativeChecks++;
+              return false;
+            }
             await releaseProof.promise;
-            return scope ? scope.close() : true;
+            const confirmed = scope ? await scope.close() : true;
+            if (confirmed) proofObserved.resolve(true);
+            return confirmed;
           },
           clearEvidence() {
             scope?.clearEvidence();
@@ -417,7 +428,10 @@ for (const kind of ['native', 'replacement']) {
         assert.equal(turns.get(childId).status, 'running');
         assert.equal(process.kill(providerPid, 0), true);
       }
+      if (betweenChecks) assert.ok(negativeChecks > 1, 'foreground checks already returned negative');
+      proofMayReturn = true;
       releaseProof.resolve();
+      assert.equal(await Promise.race([proofObserved.promise, delay(20_000, false, { ref: false })]), true);
       await waitFor(() => turns.get(childId).providerTeardownAt !== undefined);
       await waitFor(() => h.store.getById(responseId).lifecycle.status !== 'processing');
       assert.equal(h.store.getById(responseId).content, 'the original reply from the exact child');
