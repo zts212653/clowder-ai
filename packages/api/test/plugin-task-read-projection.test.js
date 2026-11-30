@@ -9,7 +9,7 @@ import {
 import { createPluginTaskHost } from '../dist/domains/plugin/host-surface/task/plugin-task-host.js';
 
 const currentSdkEntry = import.meta.resolve('@clowder-ai/plugin-sdk');
-const { projectTaskReadList: projectCurrentTaskReadList } = await import(new URL('./task-read.js', currentSdkEntry));
+const { projectTaskRead: projectCurrentTaskRead, projectTaskReadList: projectCurrentTaskReadList } = await import(new URL('./task-read.js', currentSdkEntry));
 
 const minimal = {
   id: 'task',
@@ -190,7 +190,23 @@ test('authenticated owner detail reads expose only recorded progress and the sou
     sourceRef: progress.sourceRef,
   });
   assert.ok(Object.isFrozen(item.entrustedWork.progress));
-  assert.equal(await fromOwner(() => fixture({ ...task, userId: 'foreign' }).get({ id: task.id })), null);
+  const sdkDetail = projectCurrentTaskRead(item);
+  assert.equal(sdkDetail.sourceMessageId, 'original');
+  assert.deepEqual(sdkDetail.entrustedWork.progress, {
+    summary: progress.summary,
+    nextStep: progress.nextStep,
+    blockerReason: progress.blockerReason,
+    sourceRef: progress.sourceRef,
+  });
+  const sdkPlain = projectCurrentTaskRead(await host.get({ id: task.id }));
+  assert.equal(sdkPlain.sourceMessageId, undefined);
+  assert.equal(sdkPlain.entrustedWork.progress, undefined);
+  const sdkList = projectCurrentTaskReadList(await fromOwner(() => host.list({ kind: 'work' })));
+  assert.equal(sdkList[0].sourceMessageId, undefined);
+  assert.equal(sdkList[0].entrustedWork.progress, undefined);
+  const foreignItem = await fromOwner(() => fixture({ ...task, userId: 'foreign' }).get({ id: task.id }));
+  assert.equal(foreignItem, null);
+  assert.equal(projectCurrentTaskRead(foreignItem), null);
 });
 
 test('all task read slots expose only a verified old Host admission coordinate for legacy continuation', async () => {
