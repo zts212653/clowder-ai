@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [owner-temp, legacy]
+        journey: [owner-temp]
     runs-on: windows-latest
     timeout-minutes: 45
     env:

@@ -26,11 +26,18 @@ function New-FixtureActor([string]$Role) {
   }
 }
 function Invoke-ActorCode([string]$Code, [string]$Label, [hashtable]$Extra = @{}) {
-  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Code))
-  $p = Start-Owned (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) $Label $Extra
-  try { Wait-Success $p 60 }
-  catch { if (-not $p.HasExited) { $p.Kill(); $null=$p.WaitForExit(10000) }; throw }
-  return $records[$records.Count-1].stdout.GetAwaiter().GetResult()
+  # CreateProcessWithLogonW limits the entire command line to 1024 characters.
+  # Keep arbitrary probe code in this actor's already protected fixture profile.
+  $actorScript = Join-Path $profileRoot ('review-probe-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+  [IO.File]::WriteAllText($actorScript,$Code,[Text.UTF8Encoding]::new($true))
+  try {
+    $p = Start-Owned (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$actorScript) $Label $Extra
+    try { Wait-Success $p 60 }
+    catch { if (-not $p.HasExited) { $p.Kill(); $null=$p.WaitForExit(10000) }; throw }
+    return $records[$records.Count-1].stdout.GetAwaiter().GetResult()
+  } finally {
+    Remove-Item -LiteralPath $actorScript -Force
+  }
 }
 function Assert-FixtureActor($Actor) {
   $json = Invoke-ActorCode '$i=[Security.Principal.WindowsIdentity]::GetCurrent(); $p=[Security.Principal.WindowsPrincipal]::new($i); @{sid=$i.User.Value;administrator=$p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)} | ConvertTo-Json -Compress' ($Actor.role + '-identity')
