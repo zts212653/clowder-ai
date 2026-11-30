@@ -52,6 +52,7 @@ export interface InvocationTrackerLike {
   has(threadId: string, catId?: string): boolean;
   getUserId(threadId: string, catId: string): string | null;
   getExecutionId?(threadId: string, catId: string): string | undefined;
+  getController?(threadId: string, catId: string): AbortController | undefined;
   /** Canceled tombstones remain observable while provider teardown commits its durable terminal. */
   getSlotState(threadId: string, catId: string): 'active' | 'canceled' | 'absent';
   /** Optional exact identity for a canceled tombstone; absence must fail closed to repair. */
