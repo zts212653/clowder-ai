@@ -364,11 +364,9 @@ jobs:
       - name: Desktop config behavioral tests (PowerShell)
         run: node --test desktop/generate-desktop-config-behavior.test.js
 
-      - name: Windows daily Setup retention
+      - name: Windows release artifact plan
         shell: pwsh
-        run: |
-          ./scripts/windows-daily-retention.test.ps1 -ScratchRoot $env:RUNNER_TEMP
-          ./scripts/windows-daily-retention-evidence.test.ps1 -ScratchRoot $env:RUNNER_TEMP
+        run: ./scripts/windows-release-artifact-plan.test.ps1 -ScratchRoot $env:RUNNER_TEMP
 
   # #1542 final acceptance: package the artifact (pnpm deploy, the same
   # self-contained layout the desktop installer ships), stage the install

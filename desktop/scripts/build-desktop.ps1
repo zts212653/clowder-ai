@@ -71,15 +71,6 @@ if (-not $AllowDirtyInputs -and $NoManifest) {
     throw '-NoManifest is diagnostic-only. A release requires its build manifest.'
 }
 
-. (Join-Path $PSScriptRoot 'desktop-build-storage.ps1')
-$buildPaths = @($ProjectRoot, [IO.Path]::GetTempPath())
-$buildPaths += @($env:ELECTRON_CACHE, $env:ELECTRON_BUILDER_CACHE) | Where-Object { $_ }
-if ($env:LOCALAPPDATA -and (!$env:ELECTRON_CACHE -or !$env:ELECTRON_BUILDER_CACHE)) {
-    $buildPaths += $env:LOCALAPPDATA
-}
-$storageReadback = Assert-DesktopBuildStorage -BuildPaths $buildPaths
-Write-Host "  [storage] $($storageReadback | ConvertTo-Json -Compress)"
-
 # A restrictive mandatory integrity label on this build root is inherited by
 # every produced file. A Low-labelled Setup runs at Low integrity and cannot
 # create `%TEMP%\is-*.tmp` (error 5); an explicitly Medium-labelled Setup caps
