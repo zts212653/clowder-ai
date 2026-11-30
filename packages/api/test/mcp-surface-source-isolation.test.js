@@ -246,8 +246,8 @@ test('bootstrap preserves discovery provenance and per-source authorization', as
     claudeConfig,
     JSON.stringify({
       mcpServers: {
-        claude_only: { command: 'npx', args: ['-y', 'claude-only'] },
         shared_repl: { command: 'npx', args: ['-y', 'shared-from-claude'] },
+        codex_off: { command: 'npx', args: ['-y', 'codex-off-claude'] },
       },
     }),
   );
@@ -261,6 +261,11 @@ test('bootstrap preserves discovery provenance and per-source authorization', as
       '[mcp_servers.shared_repl]',
       'command = "npx"',
       'args = ["-y", "shared-from-codex"]',
+      '',
+      '[mcp_servers.codex_off]',
+      'command = "npx"',
+      'args = ["-y", "codex-off-codex"]',
+      'enabled = false',
     ].join('\n'),
   );
 
@@ -280,6 +285,7 @@ test('bootstrap preserves discovery provenance and per-source authorization', as
     ['claude', 'codex'].includes(nodeRepl.discoveredFrom),
     'provenance must survive bootstrap instead of being dropped',
   );
+  assert.ok(nodeRepl.sourceVariants?.length, 'launch config must be kept per source');
 
   const shared = config.capabilities.find((candidate) => candidate.id === 'shared_repl');
   assert.ok(shared);
@@ -289,6 +295,7 @@ test('bootstrap preserves discovery provenance and per-source authorization', as
     ['claude', 'codex'],
     'same-name discovery keeps both carriers as explicit authorizations',
   );
+  assert.deepEqual(shared.sourceVariants?.map((variant) => variant.discoveredFrom).sort(), ['claude', 'codex']);
 
   // The provenance actually gates per carrier.
   for (const [catId, expected] of [
@@ -303,13 +310,28 @@ test('bootstrap preserves discovery provenance and per-source authorization', as
       `node_repl enabled for ${catId} must be ${expected}`,
     );
   }
-  for (const catId of ['codex', 'opus']) {
-    assert.equal(
-      resolveServersForCat(config, catId).find((server) => server.name === 'shared_repl')?.enabled,
-      true,
-      `shared_repl declared by both configs stays available to ${catId}`,
-    );
+
+  // Same name, different launch configs: each carrier gets its own source's args.
+  for (const [catId, args] of [
+    ['codex', ['-y', 'shared-from-codex']],
+    ['opus', ['-y', 'shared-from-claude']],
+  ]) {
+    const sharedServer = resolveServersForCat(config, catId).find((server) => server.name === 'shared_repl');
+    assert.equal(sharedServer?.enabled, true, `shared_repl stays available to ${catId}`);
+    assert.deepEqual(sharedServer?.args, args, `shared_repl must use ${catId}'s own source config`);
   }
+
+  // A per-source switch is honored: codex disabled it, claude did not.
+  assert.equal(
+    resolveServersForCat(config, 'codex').find((server) => server.name === 'codex_off')?.enabled,
+    false,
+    'a source-level disable must not be overridden by the merged base entry',
+  );
+  assert.equal(
+    resolveServersForCat(config, 'opus').find((server) => server.name === 'codex_off')?.enabled,
+    true,
+    'the other source keeps its own enabled state',
+  );
 });
 
 test('partial legacy migration keeps the legacy all-in-one intent for optional modules', () => {

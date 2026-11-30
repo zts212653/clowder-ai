@@ -12,7 +12,7 @@ import type { MountRuleEntry, SkillsSyncState } from './mount-rules.js';
 export interface PluginMcpToolIssue {
   pluginId: string;
   capabilityId: string;
-  reasonCode: 'tool_schema_invalid' | 'plugin_activation_unavailable';
+  reasonCode: 'tool_schema_invalid' | 'plugin_activation_unavailable' | 'plugin_thread_scope_unavailable';
 }
 
 // ─── F249: MCP Sync Types ────────────────────────────────────────
@@ -74,6 +74,19 @@ export interface McpServerDescriptor {
   workingDir?: string;
   /** Origin: Clowder AI's own MCP, plugin-provided, or user-configured external */
   source: 'cat-cafe' | 'external' | 'plugin';
+}
+
+/**
+ * One source CLI's launch configuration for a discovered external MCP name.
+ * Same-name servers from different CLI configs keep their own command/args and
+ * effective switch instead of sharing a single merged launch config.
+ */
+export interface CapabilitySourceVariant {
+  /** Source config label written by tagged discovery (e.g. "claude", "codex"). */
+  discoveredFrom: string;
+  /** Effective enabled state declared by that source config. */
+  enabled: boolean;
+  mcpServer: Omit<McpServerDescriptor, 'name' | 'capabilityId' | 'enabled' | 'source'>;
 }
 
 /** Per-cat override for a capability */
@@ -155,6 +168,12 @@ export interface CapabilityEntry {
    * it even without `allowCrossCarrier`.
    */
   discoveredFromAliases?: string[];
+  /**
+   * Per-source launch configuration and switch for a same-name discovered MCP.
+   * When present, carrier resolution MUST use the variant whose source owns the
+   * active carrier instead of the merged base `mcpServer`/`enabled`.
+   */
+  sourceVariants?: CapabilitySourceVariant[];
   /**
    * Explicit opt-in to load a discovered external MCP on carriers other than the
    * one whose config file discovered it. Absent means strict source isolation:

@@ -1455,7 +1455,7 @@ export class AcpAgentService implements AgentService {
                     ...(this.modelName ? { model: this.modelName } : {}),
                     protocol: 'acp',
                   }),
-                  tools: declaredUnknownToolSurface(sessionMcpServers),
+                  tools: declaredUnknownToolSurface(retryConfig.mcpServers),
                   providerNativeVisibility: 'unknown' as const,
                 });
                 await options?.beforeProviderLaunch?.(preparedRequest);

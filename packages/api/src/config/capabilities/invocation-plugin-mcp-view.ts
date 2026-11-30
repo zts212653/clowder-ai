@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CapabilityEntry, PluginMcpToolIssue } from '@cat-cafe/shared';
-import { type PluginMcpExposureScope, projectLocalPluginMcpCapabilities } from './plugin-mcp-exposure.js';
+import {
+  type PluginMcpExposureScope,
+  pluginThreadScopeAvailable,
+  projectLocalPluginMcpCapabilities,
+} from './plugin-mcp-exposure.js';
 
 export interface InvocationPluginMcpEntry {
   readonly capabilityId: string;
@@ -24,6 +28,11 @@ export interface InvocationPluginMcpEntry {
 export interface InvocationPluginMcpView {
   readonly entries: readonly InvocationPluginMcpEntry[];
   readonly localCapabilityRoot?: string;
+  /**
+   * Current thread bindings projected by a thread-scoped plugin owner (e.g.
+   * Collective). Absent/unreadable means "not bound"; Host never infers it.
+   */
+  readonly threadBindings?: readonly { readonly catId: string; readonly threadId: string }[];
   /** Admission-only check owned by the activation source, including additions to an empty view. */
   readonly isCurrent?: () => boolean;
 }
@@ -100,7 +109,7 @@ export function invocationPluginMcpConfig(
 ) {
   const context = invocationView.getStore();
   const projected = projectLocalPluginMcpCapabilities(config, context?.view, context?.scope, memberCatId);
-  for (const policy of projected.unavailablePolicies ?? []) {
+  for (const { policy, reasonCode } of projected.unavailablePolicies ?? []) {
     if (
       context &&
       policy.pluginId &&
@@ -110,7 +119,7 @@ export function invocationPluginMcpConfig(
       context.toolIssues.push({
         pluginId: policy.pluginId,
         capabilityId: policy.id,
-        reasonCode: 'plugin_activation_unavailable',
+        reasonCode,
       });
   }
   return projected.config;
@@ -123,16 +132,21 @@ export function projectInvocationPluginMcp(
   capability: CapabilityEntry;
   available: boolean;
 } {
-  const view = invocationView.getStore()?.view;
+  const context = invocationView.getStore();
+  const view = context?.view;
   if (!view || capability.type !== 'mcp' || !capability.pluginId || capability.mcpServerOverride)
     return { capability, available: true };
+  const scope = context?.scope;
+  const scopedMemberCatId = scope?.kind === 'member' ? scope.memberCatId : '';
+  const threadScopedUnavailable = !pluginThreadScopeAvailable(capability.pluginId, view, scope, scopedMemberCatId);
   const matches = view.entries.filter(
     (entry) => entry.capabilityId === capability.id && entry.pluginId === capability.pluginId,
   );
   const local = matches.length === 1 ? matches[0] : undefined;
   // An isolated Host must not fall back to a different deployment's activation.
-  const reasonCode =
-    local && !local.isCurrent()
+  const reasonCode = threadScopedUnavailable
+    ? 'plugin_thread_scope_unavailable'
+    : local && !local.isCurrent()
       ? 'plugin_activation_unavailable'
       : local?.sharedHttpUnavailableReason === 'tool_schema_invalid'
         ? 'tool_schema_invalid'

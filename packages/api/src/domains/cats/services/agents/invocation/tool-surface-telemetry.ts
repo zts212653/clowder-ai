@@ -32,12 +32,14 @@ export function inferToolSurfaceRouteKind(
   return 'recovery';
 }
 
-const PROVIDER_EVIDENCE_MESSAGE_TYPES: ReadonlySet<string> = new Set(['session_init', 'text', 'thinking', 'tool_use']);
+// `session_init` is deliberately absent: several carriers (e.g. Claude PTY)
+// synthesize it locally before/without provider output, including on abort.
+const PROVIDER_EVIDENCE_MESSAGE_TYPES: ReadonlySet<string> = new Set(['text', 'thinking', 'tool_use']);
 
 /**
  * True only for provider-produced evidence that the request actually reached
- * the model. Locally synthesized warnings/errors/status messages are not
- * evidence of invocation and must never mint an `invoked` telemetry stage.
+ * the model. Locally synthesized session_init/warning/error/end messages are
+ * not evidence of invocation and must never mint an `invoked` telemetry stage.
  */
 export function isProviderEvidenceMessage(message: { readonly type: string; readonly metadata?: unknown }): boolean {
   if (!PROVIDER_EVIDENCE_MESSAGE_TYPES.has(message.type)) return false;

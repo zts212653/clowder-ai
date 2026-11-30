@@ -3005,6 +3005,10 @@ async function initializeApi(
     : undefined;
   // F337: a turn a machine sleep cut off is told apart from a provider failure and continued after the lid opens.
   const hostSleepEvidence = createHostSleepEvidenceReader();
+  // Bound after plugin operations exist; lazy closure reads it per invocation.
+  let collectiveThreadBindings:
+    | import('./domains/plugin/host-surface/collective-thread-bindings.js').CollectiveThreadBindingReader
+    | undefined;
   // F337: set when the API's own SIGTERM arrives (often after its providers already died; see the probe below).
   const runtimeStop = { begun: false };
   // The launcher signals provider children before the API, so the stop record (written before any
@@ -3047,7 +3051,18 @@ async function initializeApi(
     messageSearchAnswerService,
     ownedWaitStatusReader,
     resolveTrustedImagePath: async (hmrId) => trustedImagePathResolver(hmrId),
-    resolveInvocationPluginMcpView: () => pluginRuntime.supervisor.resolveMemberMcpView(),
+    resolveInvocationPluginMcpView: async (context) => {
+      const view = await pluginRuntime.supervisor.resolveMemberMcpView();
+      if (!view || !context) return view;
+      // Thread-scoped plugins (Collective) must prove the current binding. A
+      // missing/unreadable projection stays absent, which narrows exposure.
+      const bindings = await collectiveThreadBindings?.read({
+        ownerUserId: context.userId,
+        catId: context.catId,
+        threadId: context.threadId,
+      });
+      return bindings ? { ...view, threadBindings: bindings } : view;
+    },
 
     agentRegistry,
     registry,
@@ -5939,6 +5954,10 @@ async function initializeApi(
     configuration: pluginManagerRuntime.configuration,
     invocation: pluginRuntime.supervisor,
   });
+  const { createCollectiveThreadBindingReader } = await import(
+    './domains/plugin/host-surface/collective-thread-bindings.js'
+  );
+  collectiveThreadBindings = createCollectiveThreadBindingReader(installedPluginOperations);
   const { createCollectiveAccountabilitySource } = await import(
     './routes/companion-collective-accountability-source.js'
   );

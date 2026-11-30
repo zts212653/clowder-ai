@@ -19,6 +19,7 @@ import type {
   CapabilitiesConfig,
   CapabilityConfigUnreadableCause,
   CapabilityEntry,
+  CapabilitySourceVariant,
   McpServerDescriptor,
 } from '@cat-cafe/shared';
 import { catRegistry } from '@cat-cafe/shared';
@@ -852,36 +853,69 @@ export async function discoverExternalMcpServers(paths: DiscoveryPaths): Promise
   return tagged.map(({ server }) => server);
 }
 
+export interface TaggedMcpSource {
+  discoveredFrom: string;
+  server: McpServerDescriptor;
+}
+
 export interface TaggedMcpServer {
   server: McpServerDescriptor;
   /** Source config label, e.g. "claude", "codex", "gemini", "kimi", "antigravity" */
   discoveredFrom: string;
+  /** Every source config that declared this name, including the winner. */
+  sources: TaggedMcpSource[];
   /** Other labels that also declared this same name; each one is an explicit authorization. */
   alsoDiscoveredFrom?: string[];
 }
 
-/** Copy discovery provenance onto a new capability entry. */
-export function applyDiscoveryProvenance(entry: CapabilityEntry, tagged: TaggedMcpServer): void {
-  entry.discoveredFrom = tagged.discoveredFrom;
-  if (tagged.alsoDiscoveredFrom?.length) entry.discoveredFromAliases = [...tagged.alsoDiscoveredFrom].sort();
+function sourceVariant(source: TaggedMcpSource): CapabilitySourceVariant {
+  const { server } = source;
+  return {
+    discoveredFrom: source.discoveredFrom,
+    enabled: server.enabled !== false,
+    mcpServer: {
+      command: server.command,
+      args: [...(server.args ?? [])],
+      ...(server.transport ? { transport: server.transport } : {}),
+      ...(server.resolver ? { resolver: server.resolver } : {}),
+      ...(server.url ? { url: server.url } : {}),
+      ...(server.headers ? { headers: { ...server.headers } } : {}),
+      ...(server.env ? { env: { ...server.env } } : {}),
+      ...(server.workingDir ? { workingDir: server.workingDir } : {}),
+    },
+  };
 }
 
 /**
- * Merge a later same-name discovery into an existing entry: the extra source
- * config is additional explicit authorization, not a duplicate server.
- * Returns true when the entry changed.
+ * Copy discovery provenance onto a new capability entry, including one launch
+ * config + switch per source so same-name servers never share launch state.
  */
-export function mergeDiscoveryAliases(existing: CapabilityEntry, tagged: TaggedMcpServer): boolean {
-  if (!existing.discoveredFrom || existing.discoveredFrom === tagged.discoveredFrom) return false;
+export function applyDiscoveryProvenance(entry: CapabilityEntry, tagged: TaggedMcpServer): void {
+  entry.discoveredFrom = tagged.discoveredFrom;
+  const aliases = tagged.sources
+    .map((source) => source.discoveredFrom)
+    .filter((label) => label !== tagged.discoveredFrom)
+    .sort();
+  if (aliases.length > 0) entry.discoveredFromAliases = aliases;
+  if (tagged.sources.length > 0) entry.sourceVariants = tagged.sources.map(sourceVariant);
+}
+
+/** Merge a same-name per-source discovery into an existing capability entry. */
+export function mergeDiscoveryProvenance(existing: CapabilityEntry, tagged: TaggedMcpServer): boolean {
+  let changed = false;
   const aliases = new Set(existing.discoveredFromAliases ?? []);
-  const before = aliases.size;
-  aliases.add(tagged.discoveredFrom);
-  for (const alias of tagged.alsoDiscoveredFrom ?? []) {
-    if (alias !== existing.discoveredFrom) aliases.add(alias);
+  const variants = new Map((existing.sourceVariants ?? []).map((variant) => [variant.discoveredFrom, variant]));
+  for (const source of tagged.sources) {
+    if (source.discoveredFrom === existing.discoveredFrom) continue;
+    aliases.add(source.discoveredFrom);
+    variants.set(source.discoveredFrom, sourceVariant(source));
+    changed = true;
   }
-  if (aliases.size === before) return false;
-  existing.discoveredFromAliases = [...aliases].sort();
-  return true;
+  if (changed) {
+    existing.discoveredFromAliases = [...aliases].sort();
+    existing.sourceVariants = [...variants.values()];
+  }
+  return changed;
 }
 
 /**
@@ -905,14 +939,14 @@ export async function discoverExternalMcpServersTagged(paths: DiscoveryPaths): P
     { servers: antigravity, tag: 'antigravity' },
   ];
   const all: TaggedMcpServer[] = [];
-  const tagsByName = new Map<string, Set<string>>();
+  const sourcesByName = new Map<string, Map<string, McpServerDescriptor>>();
   for (const { servers, tag } of batches) {
     for (const server of servers) {
       if (!hasUsableTransport(server)) continue;
-      all.push({ server: { ...server, source: 'external' as const }, discoveredFrom: tag });
-      const tags = tagsByName.get(server.name) ?? new Set<string>();
-      tags.add(tag);
-      tagsByName.set(server.name, tags);
+      all.push({ server: { ...server, source: 'external' as const }, discoveredFrom: tag, sources: [] });
+      const sources = sourcesByName.get(server.name) ?? new Map<string, McpServerDescriptor>();
+      if (!sources.has(tag)) sources.set(tag, { ...server, source: 'external' as const });
+      sourcesByName.set(server.name, sources);
     }
   }
   // Deduplicate using the same enabled-preference logic as deduplicateDiscoveredMcpServers.
@@ -924,13 +958,21 @@ export async function discoverExternalMcpServersTagged(paths: DiscoveryPaths): P
       byName.set(tagged.server.name, tagged);
     }
   }
-  // Name-level dedupe must not erase cross-source authorization: if two CLI
-  // configs both declared the name, both carriers explicitly authorized it.
+  // Name-level dedupe must not erase per-source launch configs or the
+  // authorization each source config gave explicitly.
   return [...byName.values()].map((tagged) => {
-    const aliases = [...(tagsByName.get(tagged.server.name) ?? [])]
-      .filter((tag) => tag !== tagged.discoveredFrom)
+    const sources = [...(sourcesByName.get(tagged.server.name) ?? new Map())].map(
+      ([discoveredFrom, server]): TaggedMcpSource => ({ discoveredFrom, server }),
+    );
+    const aliases = sources
+      .map((source) => source.discoveredFrom)
+      .filter((label) => label !== tagged.discoveredFrom)
       .sort();
-    return aliases.length > 0 ? { ...tagged, alsoDiscoveredFrom: aliases } : tagged;
+    return {
+      ...tagged,
+      sources,
+      ...(aliases.length > 0 ? { alsoDiscoveredFrom: aliases } : {}),
+    };
   });
 }
 
@@ -998,16 +1040,43 @@ const DISCOVERED_FROM_CLIENT_ID: Readonly<Record<string, string>> = {
  * Entries without a proven owner keep the previous behavior.
  */
 export function isExternalMcpServerAllowedForCarrier(
-  cap: Pick<CapabilityEntry, 'source' | 'discoveredFrom' | 'discoveredFromAliases' | 'allowCrossCarrier'>,
+  cap: Pick<
+    CapabilityEntry,
+    'source' | 'discoveredFrom' | 'discoveredFromAliases' | 'sourceVariants' | 'allowCrossCarrier'
+  >,
   clientId: string | undefined,
 ): boolean {
-  if (cap.source !== 'external' || !cap.discoveredFrom) return true;
+  if (cap.source !== 'external') return true;
   if (cap.allowCrossCarrier === true) return true;
-  const owners = [cap.discoveredFrom, ...(cap.discoveredFromAliases ?? [])]
+  const labels = cap.sourceVariants?.length
+    ? cap.sourceVariants.map((variant) => variant.discoveredFrom)
+    : [cap.discoveredFrom, ...(cap.discoveredFromAliases ?? [])].filter(
+        (label): label is string => label !== undefined,
+      );
+  if (labels.length === 0) return true;
+  const owners = labels
     .map((label) => DISCOVERED_FROM_CLIENT_ID[label])
     .filter((owner): owner is string => owner !== undefined);
   if (owners.length === 0 || !clientId) return true;
   return owners.includes(clientId);
+}
+
+/**
+ * Resolve the launch config + switch of the source variant that owns this
+ * carrier. Returns `undefined` when the capability has no per-source variants
+ * (legacy configs) or when cross-carrier sharing was explicitly opted in.
+ */
+export function resolveDiscoveredVariant(
+  cap: Pick<CapabilityEntry, 'source' | 'sourceVariants' | 'allowCrossCarrier'>,
+  clientId: string | undefined,
+): { readonly mcpServer: CapabilitySourceVariant['mcpServer']; readonly enabled: boolean } | undefined {
+  if (cap.source !== 'external' || !cap.sourceVariants?.length) return undefined;
+  if (cap.allowCrossCarrier === true) return undefined;
+  if (!clientId) return undefined;
+  const variant = cap.sourceVariants.find(
+    (candidate) => DISCOVERED_FROM_CLIENT_ID[candidate.discoveredFrom] === clientId,
+  );
+  return variant ? { mcpServer: variant.mcpServer, enabled: variant.enabled } : undefined;
 }
 
 /** Client (carrier) id for a cat, or undefined when the cat is unknown. */
@@ -1782,8 +1851,10 @@ export function resolveServersForCat(
     if (cap.type !== 'mcp') continue;
     if (isRetiredGithubMcpCapability(cap)) continue;
 
-    // Priority: mcpServerOverride > mcpServer
-    const mcpServer = cap.mcpServerOverride ?? cap.mcpServer;
+    // Priority: per-source variant (same-name servers keep their own launch
+    // config) > mcpServerOverride > mcpServer.
+    const variant = resolveDiscoveredVariant(storedCapability, provider);
+    const mcpServer = variant?.mcpServer ?? cap.mcpServerOverride ?? cap.mcpServer;
     if (!mcpServer) continue;
 
     // Per-cat access: single source of truth via isMcpEnabledForCat
@@ -1797,7 +1868,11 @@ export function resolveServersForCat(
     // F286/F333 source isolation: a server discovered from another CLI's config
     // stays bound to that carrier unless the capability explicitly opts in.
     const carrierAllowed = isExternalMcpServerAllowedForCarrier(storedCapability, provider);
-    const enabled = enabledFromConfig && transportSupported && localActivationAvailable && carrierAllowed;
+    // A source variant carries the switch its own CLI config declared; the
+    // base switch still acts as a master off for every carrier.
+    const sourceSwitch = variant?.enabled ?? true;
+    const enabled =
+      enabledFromConfig && sourceSwitch && transportSupported && localActivationAvailable && carrierAllowed;
 
     // MCP server names must not contain colons — Codex uses `mcp:<name>/<tool>`
     // convention, so colons in the name break tool resolution. Plugin capability

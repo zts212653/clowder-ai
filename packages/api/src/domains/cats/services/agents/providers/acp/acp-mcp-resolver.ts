@@ -20,6 +20,7 @@ import {
   resolveBinaryRoot,
   resolveCatCafeNodeCommand,
   resolveClientIdForCat,
+  resolveDiscoveredVariant,
   resolvePencilCommand,
   SENSITIVE_KEY_PATTERNS,
 } from '../../../../../../config/capabilities/capability-orchestrator.js';
@@ -301,6 +302,7 @@ export async function resolveAcpMcpServers(
       )
       .map((cap) => cap.id) ?? [],
   );
+  const memberClientId = memberCatId ? resolveClientIdForCat(memberCatId) : undefined;
 
   // #712: Build effective whitelist.
   // - Non-empty whitelist: use as-is (intersection with enabled project MCPs in Phase 1/2)
@@ -376,11 +378,17 @@ export async function resolveAcpMcpServers(
         const isEnabled = opts?.catId
           ? isMcpEnabledForCat(storedCapability, opts.catId, { accessScope: opts.accessScope })
           : (storedCapability.globalEnabled ?? storedCapability.enabled ?? true);
-        if (!isEnabled) {
-          log.info({ name }, 'Skipping globally disabled external server');
+        // Same-name servers keep a per-source launch config + switch; the ACP
+        // session must launch the variant that belongs to this member's carrier.
+        const sourceVariant = resolveDiscoveredVariant(storedCapability, memberClientId);
+        if (!isEnabled || sourceVariant?.enabled === false) {
+          log.info({ name }, 'Skipping disabled external server');
           continue;
         }
-        const { capability: cap, available } = projectInvocationPluginMcp(storedCapability);
+        const effectiveCapability = sourceVariant?.mcpServer
+          ? { ...storedCapability, mcpServer: sourceVariant.mcpServer }
+          : storedCapability;
+        const { capability: cap, available } = projectInvocationPluginMcp(effectiveCapability);
         if (!available) {
           unavailableLocal.add(name);
           continue;

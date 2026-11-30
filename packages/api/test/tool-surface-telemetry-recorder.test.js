@@ -209,8 +209,8 @@ test('routeKind keeps normal continuation ordinary and only relaunches as recove
 test('provider evidence excludes locally synthesized messages', () => {
   assert.equal(isProviderEvidenceMessage({ type: 'text' }), true);
   assert.equal(isProviderEvidenceMessage({ type: 'tool_use' }), true);
-  assert.equal(isProviderEvidenceMessage({ type: 'session_init' }), true);
-  // Synthetic local end/error/status messages are not provider evidence.
+  // Synthetic local end/error/status/session-init messages are not provider evidence.
+  assert.equal(isProviderEvidenceMessage({ type: 'session_init' }), false);
   assert.equal(isProviderEvidenceMessage({ type: 'done' }), false);
   assert.equal(isProviderEvidenceMessage({ type: 'error' }), false);
   assert.equal(isProviderEvidenceMessage({ type: 'text', metadata: { error: 'prompt_failure' } }), false);

@@ -28,7 +28,7 @@ import {
   type DiscoveryPaths,
   discoverExternalMcpServersTagged,
   healCatCafeMcpTopology,
-  mergeDiscoveryAliases,
+  mergeDiscoveryProvenance,
   readCapabilitiesConfig,
   readCapabilitiesConfigState,
   reconcileMcpRuntimeConfig,
@@ -401,7 +401,7 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
           if (CAT_CAFE_BUILTIN_NAMES.has(server.name)) continue;
           const existing = byId.get(server.name);
           if (existing) {
-            if (mergeDiscoveryAliases(existing, tagged)) configDirty = true;
+            if (mergeDiscoveryProvenance(existing, tagged)) configDirty = true;
             continue;
           }
           const entry = toCapabilityEntry(server);

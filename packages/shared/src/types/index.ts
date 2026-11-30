@@ -225,6 +225,7 @@ export type {
   CapabilityReadEnvelope,
   CapabilityReadScope,
   CapabilitySnapshotResponse,
+  CapabilitySourceVariant,
   CatCapabilityOverride,
   CatFamily,
   DispatchExecutionDigest,

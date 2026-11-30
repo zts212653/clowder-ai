@@ -1,18 +1,52 @@
 import { isAbsolute } from 'node:path';
-import type { CapabilitiesConfig, CapabilityEntry } from '@cat-cafe/shared';
+import type { CapabilitiesConfig, CapabilityEntry, PluginMcpToolIssue } from '@cat-cafe/shared';
 import type { InvocationPluginMcpEntry, InvocationPluginMcpView } from './invocation-plugin-mcp-view.js';
 import { isSameCapabilityRoot } from './invoke-capability-root.js';
 
 /** Supplied only by the trusted invocation or an authorized read-side adapter. */
 export type PluginMcpExposureScope =
-  | { readonly kind: 'member'; readonly projectRoot: string; readonly memberCatId: string }
+  | { readonly kind: 'member'; readonly projectRoot: string; readonly memberCatId: string; readonly threadId?: string }
   | { readonly kind: 'diagnostic'; readonly projectRoot: string };
+
+/**
+ * Plugins whose MCP contributions are scoped to the threads they are actually
+ * bound to. The plugin owns the binding truth; Host only enforces it.
+ */
+const THREAD_SCOPED_PLUGIN_IDS: ReadonlySet<string> = new Set(['official.collective-connector']);
+
+/**
+ * Whether a thread-scoped plugin contribution may be exposed in this invocation.
+ *
+ * - non-thread-scoped plugin: yes.
+ * - no invocation view (console/legacy projection): not a launch surface, so
+ *   do not hide the capability from read-only display.
+ * - diagnostic scope: read-only display, not a launch.
+ * - member scope without a thread: cannot prove the binding → narrow.
+ * - member scope with a thread: only the exact cat/thread binding qualifies.
+ * - bindings unreadable: narrow.
+ */
+export function pluginThreadScopeAvailable(
+  pluginId: string | undefined,
+  view: InvocationPluginMcpView | undefined,
+  scope: PluginMcpExposureScope | undefined,
+  memberCatId: string,
+): boolean {
+  if (!pluginId || !THREAD_SCOPED_PLUGIN_IDS.has(pluginId)) return true;
+  if (!view) return true;
+  if (scope?.kind !== 'member') return true;
+  const threadId = scope.threadId;
+  if (!threadId) return false;
+  return (view.threadBindings ?? []).some((binding) => binding.catId === memberCatId && binding.threadId === threadId);
+}
 
 export interface LocalPluginMcpProjection {
   readonly config: CapabilitiesConfig;
   readonly localCapabilityIds: ReadonlySet<string>;
   readonly sourceRefs: readonly string[];
-  readonly unavailablePolicies?: readonly Omit<CapabilityEntry, 'mcpServer' | 'mcpServerOverride'>[];
+  readonly unavailablePolicies?: readonly {
+    readonly policy: Omit<CapabilityEntry, 'mcpServer' | 'mcpServerOverride'>;
+    readonly reasonCode: PluginMcpToolIssue['reasonCode'];
+  }[];
 }
 
 /** Preserve the canonical ThreadStore project even if native workspace recovery used a fallback. */
@@ -55,7 +89,7 @@ export function projectLocalPluginMcpCapabilities(
   const known = new Set(config.capabilities.map((entry) => entry.id));
   const knownNames = new Set(config.capabilities.map((entry) => entry.id.replaceAll(':', '__')));
   const additions: CapabilitiesConfig['capabilities'] = [];
-  const unavailablePolicies: Omit<CapabilityEntry, 'mcpServer' | 'mcpServerOverride'>[] = [];
+  const unavailablePolicies: NonNullable<LocalPluginMcpProjection['unavailablePolicies']>[number][] = [];
   for (const entry of view.entries) {
     const policy = entry.installationPolicy;
     if (
@@ -72,8 +106,12 @@ export function projectLocalPluginMcpCapabilities(
       !entry.policySourceRef
     )
       continue;
+    if (!pluginThreadScopeAvailable(entry.pluginId, view, scope, memberCatId ?? '')) {
+      unavailablePolicies.push({ policy, reasonCode: 'plugin_thread_scope_unavailable' });
+      continue;
+    }
     if (!entry.isCurrent()) {
-      unavailablePolicies.push(policy);
+      unavailablePolicies.push({ policy, reasonCode: 'plugin_activation_unavailable' });
       continue;
     }
     additions.push({

@@ -285,7 +285,12 @@ export class TranscriptWriter {
         threadId: session.threadId,
         catId: session.catId,
         sessionId: session.sessionId,
-        ...(session.cliSessionId ? { cliSessionId: session.cliSessionId } : {}),
+        // Telemetry events stay under Host session identity only; neither the
+        // live append nor the sealing rebuild may reintroduce the raw provider
+        // session id.
+        ...(session.cliSessionId && entry.event.type !== 'tool_surface_telemetry'
+          ? { cliSessionId: session.cliSessionId }
+          : {}),
         invocationId: entry.invocationId,
         eventNo: entry.eventNo,
         event: entry.event,
@@ -477,7 +482,12 @@ export class TranscriptWriter {
         threadId: session.threadId,
         catId: session.catId,
         sessionId: session.sessionId,
-        ...(session.cliSessionId ? { cliSessionId: session.cliSessionId } : {}),
+        // Telemetry events stay under Host session identity only; neither the
+        // live append nor the sealing rebuild may reintroduce the raw provider
+        // session id.
+        ...(session.cliSessionId && entry.event.type !== 'tool_surface_telemetry'
+          ? { cliSessionId: session.cliSessionId }
+          : {}),
         invocationId: entry.invocationId,
         eventNo: entry.eventNo,
         event: entry.event,
