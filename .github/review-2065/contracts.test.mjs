@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { HEAD, VERSION, validateProducer, validateLegacyAsset, validateMember } from './contracts.mjs';
 
 function fixture() {
-  const run = { id: 46366623617, head_sha: HEAD, event: 'workflow_dispatch',
+  const run = { id: 46481576528, head_sha: HEAD, event: 'workflow_dispatch',
     path: '.github/workflows/build-windows-desktop.yml', status: 'completed', conclusion: 'success',
     repository: { full_name: 'zts212653/clowder-ai' }, run_attempt: 1 };
   const job = { name: 'Windows Installer + Portable', run_id: run.id, run_attempt: 1,

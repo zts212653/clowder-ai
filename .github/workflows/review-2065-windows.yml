@@ -15,11 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [owner-temp]
+        journey: [owner-temp, legacy]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      PRODUCER_RUN: '46366623617'
+      PRODUCER_RUN: '46481576528'
       JOURNEY: ${{ matrix.journey }}
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +43,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Source preservation tests failed' }
           node --test .github/review-2065/resource-click.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Clicked resource identity tests failed' }
+          node --test .github/review-2065/renderer-view.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Visible original message checks failed' }
           node --test .github/desktop-acceptance/renderer-document.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Actual renderer origin readiness tests failed' }
           foreach ($file in Get-ChildItem .github/review-2065 -Filter '*.ps1') {

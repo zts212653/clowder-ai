@@ -1,9 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Drive the installed UI's own dismiss actions. Text behind a scrim is not visible evidence.
-export async function revealOriginalMessage(call, evaluate, nonce) {
+export async function revealOriginalMessage(call, evaluate, nonce, maxAttempts = 90) {
   let state;
-  for (let n = 0; n < 90; n++) {
+  for (let n = 0; n < maxAttempts; n++) {
     state = await evaluate(`(() => {
       if (!document.body) return { visible: false };
       const later = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '稍后再看');
@@ -21,8 +21,12 @@ export async function revealOriginalMessage(call, evaluate, nonce) {
         const x = r.x + Math.min(r.width / 2, 30), y = r.y + r.height / 2;
         const hit = document.elementFromPoint(x, y);
         const style = getComputedStyle(node.parentElement);
+        const messageRoot = node.parentElement.closest('[data-mid]');
+        const textHit = !!hit && (node.parentElement.contains(hit) ||
+          (!!messageRoot && messageRoot.contains(hit) && hit.contains(node.parentElement)));
         return { visible: !guide && r.width > 0 && r.height > 0 && style.visibility === 'visible' &&
-          style.display !== 'none' && !!hit && node.parentElement.contains(hit),
+          style.display !== 'none' && textHit,
+          hitElement: hit?.outerHTML?.slice(0,700), textElement: node.parentElement.outerHTML.slice(0,700),
           guide, messageRect: { x: r.x, y: r.y, width: r.width, height: r.height },
           dismissLater: box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null };
       }
@@ -36,7 +40,7 @@ export async function revealOriginalMessage(call, evaluate, nonce) {
       await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
     } else if (state.visible) return state;
-    await delay(1000);
+    if (n + 1 < maxAttempts) await delay(1000);
   }
   return state;
 }

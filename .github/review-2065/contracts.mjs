@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const HEAD = '999d6b1e358c20c406b9ac458ed7fcf1bd49bb73';
+export const HEAD = '0425e3c4407ff3cc895b5e61808f7721a6e59d7e';
 export const VERSION = '1.14.0';
 export const REPOSITORY = 'zts212653/clowder-ai';
 export const LEGACY_DIGEST = 'sha256:e9022222cedb4fa70f772278399a2c2972e1ca6a9c0b3365c0e335289460db45';
