@@ -262,10 +262,9 @@ interface TrackerLike {
   /** F117 KD-22: the member was stopped by its output timeout — a failure, not a cancellation. */
   isTimedOut?(threadId: string, catId: string): boolean;
   getUserId?(threadId: string, catId: string): string | null;
-  getExecutionId?(threadId: string, catId: string): string | undefined;
+  getExecutionId?(threadId: string, catId: string, options?: { includeCanceled?: boolean }): string | undefined;
   /** F-parallel-cancel: expose a slot's own controller for per-cat cancel isolation. */
   getController?(threadId: string, catId: string): AbortController | undefined;
-  getExecutionId?(threadId: string, catId: string): string | undefined;
   classifyExecutionId?(threadId: string, catId: string, executionId: string): ExecutionOwnerMatch;
   /** F254: exact per-cat cancel tombstone for durable terminal witness derivation. */
   getSlotState?(threadId: string, catId: string): 'active' | 'canceled' | 'absent';
@@ -7182,7 +7181,7 @@ export class QueueProcessor {
                 const childId = pendingWindowsStops.get(catId)?.invocationId ?? terminalInvocationIdByCatId[catId];
                 return (
                   current === admittedControllerByCat.get(catId) &&
-                  invocationTracker.getExecutionId?.(threadId, catId) === invocationId &&
+                  invocationTracker.getExecutionId?.(threadId, catId, { includeCanceled: true }) === parentId &&
                   (!childId || Boolean(invocationTracker.getLifecycleResponseMessageId?.(threadId, catId, childId)))
                 );
               });

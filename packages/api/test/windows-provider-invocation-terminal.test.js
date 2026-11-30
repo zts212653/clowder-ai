@@ -1,5 +1,6 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -11,6 +12,10 @@ import { MEMBER_TIMEOUT_REASON } from '../dist/domains/cats/services/agents/invo
 import { TurnExecutionStartupReconciler } from '../dist/domains/cats/services/agents/invocation/TurnExecutionStartupReconciler.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { DraftStore } from '../dist/domains/cats/services/stores/ports/DraftStore.js';
+import {
+  clearWindowsJobExecutionLink,
+  recordWindowsJobExecutionLink,
+} from '../dist/utils/windows-job-execution-links.js';
 import { createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import { harness, waitFor } from './helpers/issue1371-queue-harness.js';
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/message-from-fixtures.js';
@@ -182,19 +187,25 @@ for (const kind of [
   'replacement-store-retry',
   'foreground-store-retry',
   'foreground-replacement-store-retry',
+  'stop-after-deadline',
 ]) {
   const native = kind.startsWith('native');
   const betweenChecks = kind === 'native-between';
   const foregroundProof = kind.startsWith('foreground');
+  const stopsAfterDeadline = kind === 'stop-after-deadline';
   const replacesOwner = kind.includes('replacement');
   const failsFirstWrite = kind.endsWith('store-retry');
   test(
     `late Windows Job proof settles the original Queue turn (${kind})`,
     { timeout: 85_000, skip: native && process.platform !== 'win32' },
     async (t) => {
-      const h = await harness();
       const turns = new InMemoryTurnExecutionStore();
       const drafts = new DraftStore();
+      const h = await harness({
+        turnExecutionStore: turns,
+        draftStore: drafts,
+        ...(stopsAfterDeadline ? { targetCats: ['opus'] } : {}),
+      });
       const releaseProof = Promise.withResolvers();
       const proofObserved = Promise.withResolvers();
       const firstWriteFailure = Promise.withResolvers();
@@ -229,8 +240,6 @@ for (const kind of [
           return recordTeardown(id, at);
         };
       }
-      h.processor.deps.turnExecutionStore = turns;
-      h.processor.deps.draftStore = drafts;
       const cacheDir = native ? mkdtempSync(join(tmpdir(), 'late-windows-job-')) : undefined;
       const previousCache = process.env.PSModuleAnalysisCachePath;
       if (cacheDir) process.env.PSModuleAnalysisCachePath = join(cacheDir, 'ModuleAnalysisCache');
@@ -264,6 +273,13 @@ for (const kind of [
       };
       createScope = async (options) => {
         if (native) scope = await createWindowsProviderHostScope(options);
+        const link = stopsAfterDeadline
+          ? recordWindowsJobExecutionLink({
+              jobName: `Local\\ClowderProviderJob-${randomUUID()}`,
+              execution: options.execution,
+            })
+          : undefined;
+        if (link) t.after(() => clearWindowsJobExecutionLink(link.path));
         return {
           execution: options.execution,
           async close() {
@@ -282,6 +298,7 @@ for (const kind of [
           },
           clearEvidence() {
             scope?.clearEvidence();
+            if (link) clearWindowsJobExecutionLink(link.path);
           },
         };
       };
@@ -299,41 +316,43 @@ for (const kind of [
       h.routeExecution.mock.mockImplementation(async function* (u, c, th, msg, targets, intent, opt) {
         if (++calls > 1) return yield* fallback(u, c, th, msg, targets, intent, opt);
         const secondCat = 'codex';
-        turns.createRunning({
-          invocationId: 'completed-sibling',
-          parentInvocationId: opt.parentInvocationId,
-          threadId,
-          userId,
-          catId: secondCat,
-          executionKind: 'ordinary',
-          startedAt: Date.now(),
-          outputFence: 'open',
-        });
-        const second = await opt.onLifecycleInvocationStarted({
-          userId,
-          threadId,
-          catId: secondCat,
-          invocationId: 'completed-sibling',
-          parentInvocationId: opt.parentInvocationId,
-          startedAt: Date.now(),
-        });
-        await opt.onPromptMessagesExposed({
-          userId,
-          threadId,
-          catId: secondCat,
-          invocationId: 'completed-sibling',
-          messageIds: [msg],
-          seenAt: Date.now(),
-        });
-        await h.store.commitLifecycleResponseTerminal(second.responseMessageId, {
-          invocationId: 'completed-sibling',
-          status: 'completed',
-          completedAt: Date.now(),
-          content: 'ordinary sibling',
-          mentions: [],
-        });
-        turns.transitionTerminal('completed-sibling', { status: 'succeeded', endedAt: Date.now() });
-        yield { type: 'done', catId: secondCat, invocationId: 'completed-sibling', timestamp: Date.now() };
+        if (targets.includes(secondCat)) {
+          turns.createRunning({
+            invocationId: 'completed-sibling',
+            parentInvocationId: opt.parentInvocationId,
+            threadId,
+            userId,
+            catId: secondCat,
+            executionKind: 'ordinary',
+            startedAt: Date.now(),
+            outputFence: 'open',
+          });
+          const second = await opt.onLifecycleInvocationStarted({
+            userId,
+            threadId,
+            catId: secondCat,
+            invocationId: 'completed-sibling',
+            parentInvocationId: opt.parentInvocationId,
+            startedAt: Date.now(),
+          });
+          await opt.onPromptMessagesExposed({
+            userId,
+            threadId,
+            catId: secondCat,
+            invocationId: 'completed-sibling',
+            messageIds: [msg],
+            seenAt: Date.now(),
+          });
+          await h.store.commitLifecycleResponseTerminal(second.responseMessageId, {
+            invocationId: 'completed-sibling',
+            status: 'completed',
+            completedAt: Date.now(),
+            content: 'ordinary sibling',
+            mentions: [],
+          });
+          turns.transitionTerminal('completed-sibling', { status: 'succeeded', endedAt: Date.now() });
+          yield { type: 'done', catId: secondCat, invocationId: 'completed-sibling', timestamp: Date.now() };
+        }
         const stop = new AbortController();
         for await (const event of invokeSingleCat(
           {
@@ -464,6 +483,24 @@ for (const kind of [
         assert.equal(turns.get(childId).status, 'running');
         if (native) assert.equal(process.kill(providerPid, 0), true);
       }
+      if (stopsAfterDeadline) {
+        const originalController = h.tracker.getController(threadId, catId);
+        const stop = await h.app.inject({
+          method: 'POST',
+          url: `/api/threads/${threadId}/executions/live/inv-1/cancel`,
+          headers: { 'x-cat-cafe-user': userId },
+          payload: { catId, expectedInvocationId: childId },
+        });
+        assert.equal(stop.statusCode, 200, stop.body);
+        assert.equal(stop.json().cancelled, true, stop.body);
+        assert.equal(turns.get(childId).status, 'canceled');
+        assert.equal(turns.get(childId).providerTeardownAt, undefined);
+        assert.equal(h.store.getById(responseId).lifecycle.status, 'canceled');
+        assert.equal(h.tracker.getController(threadId, catId), originalController);
+        assert.equal(h.tracker.getExecutionId(threadId, catId), undefined);
+        assert.equal(h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'), true);
+        assert.equal(calls, 1);
+      }
       if (betweenChecks) assert.ok(negativeChecks > 1, 'foreground checks already returned negative');
       proofMayReturn = true;
       releaseProof.resolve();
@@ -490,11 +527,12 @@ for (const kind of [
         assert.equal((await h.records.get('inv-1')).status, 'running');
         assert.equal(calls, 1);
       } else {
-        assert.equal(h.store.getById(responseId).lifecycle.status, 'completed');
-        assert.equal(turns.get(childId).status, 'succeeded');
+        const finalStatus = stopsAfterDeadline ? 'canceled' : 'succeeded';
+        assert.equal(h.store.getById(responseId).lifecycle.status, stopsAfterDeadline ? 'canceled' : 'completed');
+        assert.equal(turns.get(childId).status, finalStatus);
         await waitFor(() => nextResponseId && h.store.getById(nextResponseId)?.lifecycle.status === 'completed');
         assert.equal(calls, 2);
-        assert.equal((await h.records.get('inv-1')).status, 'succeeded');
+        assert.equal((await h.records.get('inv-1')).status, finalStatus);
         assert.equal(h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'), false);
       }
     },
