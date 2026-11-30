@@ -146,7 +146,7 @@ export function useFileActionController({
       });
   };
   useEffect(() => {
-    if (appearance === 'classic' && visible && link) void refreshInfo();
+    if ((appearance === 'classic' || appearance === 'preview-fallback') && visible && link) void refreshInfo();
   }, [appearance, visible, link]);
   const openMenu = (x: number, y: number, focus = true) => {
     initialFocus.current = null;

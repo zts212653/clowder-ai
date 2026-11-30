@@ -5,7 +5,11 @@ import { apiFetch } from '@/utils/api-client';
 import { WorkspacePluginFilePreview } from '../WorkspacePluginFilePreview';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
-vi.mock('@/components/content-review/FileActions', () => ({ FileActions: () => null }));
+vi.mock('@/components/content-review/FileActions', () => ({
+  FileActions: ({ source, appearance }: { source: { path: string; worktreeId: string }; appearance: string }) => (
+    <span data-file-appearance={appearance} data-file-owner={source.worktreeId} data-file-path={source.path} />
+  ),
+}));
 
 const origin = 'http://editor-00000000000000000000000000000000.localhost:56123';
 
@@ -122,6 +126,9 @@ describe('WorkspacePluginFilePreview', () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
     await renderPreview('docs/report.XLSX', false);
     expect(container.textContent).toContain('此格式暂不支持预览');
+    const actions = container.querySelector('[data-file-appearance="preview-fallback"]');
+    expect(actions?.getAttribute('data-file-owner')).toBe('project');
+    expect(actions?.getAttribute('data-file-path')).toBe('docs/report.XLSX');
     expect(container.textContent).not.toContain('System application fallback');
     expect(container.textContent).not.toContain('可在插件设置中检查预览插件');
   });
@@ -189,5 +196,14 @@ describe('WorkspacePluginFilePreview', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the caller fallback and checks native actions for that file', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await renderPreview('docs/unknown.bin', false);
+    expect(container.textContent).toContain('System application fallback');
+    expect(container.querySelector('[data-file-appearance="preview-fallback"]')?.getAttribute('data-file-path')).toBe(
+      'docs/unknown.bin',
+    );
   });
 });

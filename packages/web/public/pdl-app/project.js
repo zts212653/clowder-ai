@@ -2134,7 +2134,7 @@ function bindProject() {
             if (needsConnection && result.root) {
               dialog({
                 title: tc('workbench.file.needsConnection'),
-                text: tc('workbench.file.newProjectFolderSteps'),
+                text: tc('workbench.file.connectionRequiredHint'),
                 doc: {
                   id: 'workspace-connection-directory',
                   text: result.root,

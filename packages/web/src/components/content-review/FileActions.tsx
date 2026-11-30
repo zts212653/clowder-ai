@@ -74,6 +74,8 @@ export function FileActions(props: FileActionsProps) {
         {notice ? t[notice] : t.copyImage}
       </button>
     );
+  const previewFallback = appearance === 'preview-fallback';
+  const canOpen = info?.local && (info.noDefaultApplication ? info.canOpenWith : info.canOpen);
   const actions = (
     <>
       {appearance === 'classic' ? (
@@ -113,11 +115,12 @@ export function FileActions(props: FileActionsProps) {
           )}
         </>
       ) : null}
-      {appearance === 'classic' && info?.local && info.canOpenWith ? (
+      {info && ((appearance === 'classic' && info.local && info.canOpenWith) || (previewFallback && canOpen)) ? (
         <>
           {info.noDefaultApplication && notice !== 'noDefaultApplication' && <output>{t.noDefaultApplication}</output>}
           <button
             type="button"
+            className={previewFallback ? styles.primaryOpen : undefined}
             disabled={busy}
             onClick={() => fileAction(info.noDefaultApplication ? 'open-with' : 'open')}
           >
@@ -139,7 +142,7 @@ export function FileActions(props: FileActionsProps) {
           <span className={styles.downloadLabel}>{t.download}</span>
         </button>
       ) : null}
-      {!hideTrigger ? (
+      {!hideTrigger && !previewFallback ? (
         <button
           ref={trigger}
           type="button"

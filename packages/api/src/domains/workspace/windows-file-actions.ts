@@ -95,14 +95,25 @@ const encodedShell = Buffer.from(shell, 'utf16le').toString('base64');
 
 async function invoke(action: WindowsFileAction | 'association', target: string) {
   // Paths stay native. PowerShell receives them as data, including spaces and percent signs.
-  const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+  const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const { stdout } = await exec(
     powershell,
     ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encodedShell],
     {
       windowsHide: true,
       timeout: action === 'open-with' ? 0 : 8000,
-      env: { ...process.env, CLOWDER_FILE_SHELL_ACTION: action, CLOWDER_FILE_SHELL_TARGET: target },
+      env: {
+        SystemRoot: systemRoot,
+        WINDIR: systemRoot,
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP,
+        USERPROFILE: process.env.USERPROFILE,
+        APPDATA: process.env.APPDATA,
+        LOCALAPPDATA: process.env.LOCALAPPDATA,
+        CLOWDER_FILE_SHELL_ACTION: action,
+        CLOWDER_FILE_SHELL_TARGET: target,
+      },
     },
   );
   return stdout.trim();

@@ -176,7 +176,8 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         button('重试').click();
         await w.__settled();
         expect(modal()?.textContent).toContain(root);
-        expect(modal()?.textContent).toContain('浏览文件夹');
+        expect(modal()?.textContent).toContain('请先连接下方目录，再打开原文件。');
+        expect(button('连接此目录并打开')).toBeUndefined();
         expect(fileRequests().map(({ args }) => args.p)).toEqual([file, file, file, file]);
         expect(actions.some(({ name }) => name === 'worktree' || name === 'fileOpen')).toBe(false);
       } finally {

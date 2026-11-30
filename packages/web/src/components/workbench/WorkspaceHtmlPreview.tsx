@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { FileActions } from '@/components/content-review/FileActions';
 import { defineShellCopy, useShellCopy } from '@/components/shell/shell-copy';
 import type { FileData } from '@/hooks/useWorkspace';
 import { apiFetch } from '@/utils/api-client';
@@ -9,7 +10,8 @@ const copy = defineShellCopy({
   zh: {
     preview: '网页预览',
     loading: '正在打开网页预览…',
-    failed: '无法在应用内预览。可用默认应用打开。',
+    failed: '无法在应用内预览。',
+    retry: '重试预览',
     missing: '文件不存在。',
     denied: '没有权限读取文件。',
     tooLarge: '文件过大，暂时无法完整渲染。',
@@ -17,7 +19,8 @@ const copy = defineShellCopy({
   en: {
     preview: 'HTML preview',
     loading: 'Opening HTML preview…',
-    failed: 'Preview unavailable. Open the file with its default application.',
+    failed: 'Preview unavailable.',
+    retry: 'Retry preview',
     missing: 'The file does not exist.',
     denied: 'You do not have permission to read this file.',
     tooLarge: 'This file is too large to render in full.',
@@ -66,6 +69,7 @@ export function WorkspaceHtmlPreview({ worktreeId, path }: { worktreeId: string;
   const t = useShellCopy(copy);
   const [page, setPage] = useState<{ worktreeId: string; path: string; document: string } | null>(null);
   const [failure, setFailure] = useState<'failed' | 'missing' | 'denied' | 'tooLarge' | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let id: string | undefined;
@@ -107,12 +111,30 @@ export function WorkspaceHtmlPreview({ worktreeId, path }: { worktreeId: string;
       controller.abort();
       void revoke();
     };
-  }, [worktreeId, path]);
+  }, [worktreeId, path, attempt]);
   if (failure)
     return (
-      <p role="alert" className="p-4 text-sm text-cafe-muted">
-        {t[failure]}
-      </p>
+      <div className="space-y-2 p-4 text-sm text-cafe-muted">
+        <p role="alert">{t[failure]}</p>
+        {(failure === 'failed' || failure === 'tooLarge') && (
+          <div className="flex flex-wrap items-center gap-2">
+            <FileActions
+              source={{ kind: 'workspace', worktreeId, path }}
+              filename={path.split('/').at(-1) || path}
+              appearance="preview-fallback"
+            />
+            {failure === 'failed' && (
+              <button
+                type="button"
+                className="rounded border border-cafe px-2 py-1"
+                onClick={() => setAttempt(attempt + 1)}
+              >
+                {t.retry}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     );
   if (!page || page.worktreeId !== worktreeId || page.path !== path)
     return <p className="p-4 text-sm text-cafe-muted">{t.loading}</p>;
