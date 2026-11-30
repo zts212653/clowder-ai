@@ -7,6 +7,7 @@ import type { AssemblerInput } from '@cat-cafe/shared';
 import { HookRegistry } from '../src/domains/prompt-hooks/HookRegistry.js';
 import { D22Resolver } from '../src/domains/prompt-hooks/resolvers/d22-work-topic.js';
 import { getResolver } from '../src/domains/prompt-hooks/resolvers/index.js';
+import { formatWorkTopicAgentContext } from '../src/domains/work-topics/work-topic-agent-context.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -59,5 +60,17 @@ describe('D22 work topic prompt hook', () => {
     assert.match(block, /双仓交付/);
     assert.match(block, /\/repo\/plugin/);
     assert.match(block, /唯一执行工作目录为 \/repo\/host/);
+  });
+
+  it('never invents a directory when the cwd is not frozen', () => {
+    const block = formatWorkTopicAgentContext({
+      topicId: 'wtopic_test',
+      title: 'legacy',
+      currentThreadWorkingDirectory: null,
+      boundDirectories: [{ label: 'a', path: '/repo/a', isCurrentCwd: false }],
+    });
+    assert.match(block, /未冻结/);
+    assert.doesNotMatch(block, /工作目录：default/);
+    assert.doesNotMatch(block, /唯一执行工作目录为 null/);
   });
 });

@@ -124,8 +124,8 @@ describe('work topic file service', () => {
     const files = new TopicFileService({ store, service, now: () => 7_000, idFactory });
     const topic = await service.createTopic('user-a', { title: 't' });
 
-    const original = store.putDelivery.bind(store);
-    store.putDelivery = async () => {
+    const original = store.claimDelivery.bind(store);
+    store.claimDelivery = async () => {
       throw new Error('ledger down');
     };
     let written: { relativePath: string; sha256: string; size: number } | undefined;
@@ -143,17 +143,29 @@ describe('work topic file service', () => {
       },
     );
     assert.ok(written);
-    store.putDelivery = original;
+    store.claimDelivery = original;
 
-    const registered = await files.saveDelivery('user-a', topic.id, {
-      writtenTarget: written,
-      idempotencyKey: 'idem-pending',
-      title: 'report.html',
-    });
-    assert.equal(registered.delivery.target.kind, 'topic-file');
+    // Two parallel registration retries with the same receipt and key.
+    const attempts = await Promise.all([
+      files.saveDelivery('user-a', topic.id, { writtenTarget: written, idempotencyKey: 'idem-pending' }),
+      files.saveDelivery('user-a', topic.id, { writtenTarget: written, idempotencyKey: 'idem-pending' }),
+    ]);
+    assert.equal(attempts[0]?.delivery.deliveryId, attempts[1]?.delivery.deliveryId);
+    assert.equal(attempts.filter((attempt) => attempt.replayed).length, 1);
+
     const dir = await readdir(join(root, 'topics', topic.id, 'files'));
     assert.deepEqual(dir, ['report.html']);
     assert.equal((await store.listDeliveries(topic.id)).length, 1);
+  });
+
+  it('refuses a new delivery when the topic is archived', async () => {
+    const { service, files } = makeFixture();
+    const topic = await service.createTopic('user-a', { title: 't' });
+    await service.updateTopic('user-a', topic.id, { status: 'archived' });
+    await assert.rejects(
+      () => files.saveDelivery('user-a', topic.id, { relativePath: 'files/a.txt', contentBase64: base64('x') }),
+      (error: unknown) => error instanceof WorkTopicError && error.code === 'TOPIC_ARCHIVED',
+    );
   });
 
   it('rejects path traversal and denylisted files', async () => {

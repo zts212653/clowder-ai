@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -13,11 +13,20 @@ import { WorkTopicError } from '../src/domains/work-topics/work-topic-errors.js'
 import { WorkTopicService } from '../src/domains/work-topics/work-topic-service.js';
 import { createTopicThread, planThreadCreation } from '../src/domains/work-topics/work-topic-thread-create.js';
 import { computeWorkTopicWorksScope, mergeWorkTopicWorks } from '../src/domains/work-topics/work-topic-works.js';
+import { readWorkTopicRecentWorks } from '../src/domains/work-topics/work-topic-works-read.js';
 
 const WORKSPACE = { ok: true as const };
 
-function makeService(threadStore: ThreadStore, workspacePath: string) {
-  const store = new MemoryWorkTopicStore();
+function makeStore(threadStore: ThreadStore) {
+  // Production parity: the store owns the reverse projection (single-threaded in
+  // memory, one Lua change in Redis), so a failure cannot desynchronize them.
+  return new MemoryWorkTopicStore({
+    project: (threadId, workTopicId) => threadStore.updateWorkTopicId(threadId, workTopicId),
+    readProjection: (threadId) => threadStore.get(threadId)?.workTopicId ?? null,
+  });
+}
+
+function makeService(threadStore: ThreadStore, workspacePath: string, store = makeStore(threadStore)) {
   const service = new WorkTopicService({
     store,
     threadStore,
@@ -114,7 +123,9 @@ describe('work topic domain', () => {
     const threadStore = new ThreadStore();
     const { service } = makeService(threadStore, workspace);
     const topic = await service.createTopic('user-a', { title: 't', objective: 'ship it' });
-    const thread = threadStore.create('user-a', 'conversation', '/repo/one');
+    const repo = join(workspace, 'repo-one');
+    await mkdir(repo, { recursive: true });
+    const thread = threadStore.create('user-a', 'conversation', repo);
     await service.attachThread('user-a', topic.id, thread.id);
 
     const attached = await threadStore.get(thread.id);
@@ -122,7 +133,8 @@ describe('work topic domain', () => {
     const context = await service.buildAgentContext('user-a', attached);
     assert.equal(context?.title, 't');
     assert.equal(context?.objective, 'ship it');
-    assert.equal(context?.currentThreadWorkingDirectory, '/repo/one');
+    // The reported cwd is the validated real path, never the stored raw string.
+    assert.equal(context?.currentThreadWorkingDirectory, await realpath(repo));
 
     assert.equal(await service.buildAgentContext('user-b', attached), null);
     await service.updateTopic('user-a', topic.id, { status: 'archived' });
@@ -301,5 +313,141 @@ describe('work topic domain', () => {
     const after = computeWorkTopicWorksScope({ userId: 'u', workTopicId: 'wtopic_1', membershipVersion: 2 });
     assert.notEqual(before, after);
     assert.equal(before, computeWorkTopicWorksScope({ userId: 'u', workTopicId: 'wtopic_1', membershipVersion: 1 }));
+  });
+
+  it('starts the conversation in the binding sub-directory, not the repository root', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const repo = join(workspace, 'repo');
+    const moduleDir = join(repo, 'module');
+    await mkdir(moduleDir, { recursive: true });
+
+    const probed = await service.bindDirectory('user-a', topic.id, { path: repo, subPath: 'module' });
+    assert.equal(probed.canStartThread, true);
+    await service.updateTopic('user-a', topic.id, { defaultBindingId: probed.binding.bindingId });
+    const plan = await planThreadCreation(
+      { userId: 'user-a', workTopicId: topic.id },
+      { service, store, checkStart: async (path) => ({ ok: true, path }) },
+    );
+    assert.equal(plan.projectPath, await realpath(moduleDir));
+  });
+
+  it('keeps the original directory when the idempotency ticket write failed', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const idempotencyKey = '4a1c7b9e-2d3f-4a5b-8c9d-0e1f2a3b4c55';
+
+    const originalPut = store.putThreadCreateTicket.bind(store);
+    store.putThreadCreateTicket = async () => {
+      throw new Error('ticket store down');
+    };
+    await assert.rejects(() =>
+      createTopicThread({ userId: 'user-a', workTopicId: topic.id, idempotencyKey }, { service, store, threadStore }),
+    );
+    store.putThreadCreateTicket = originalPut;
+
+    // A partial commit must not lose the first attempt's directory decision even
+    // if the topic default changes before the retry.
+    const binding = await service.bindDirectory('user-a', topic.id, { path: workspace, label: 'ws' });
+    await service.updateTopic('user-a', topic.id, { defaultBindingId: binding.binding.bindingId });
+
+    const retried = await createTopicThread(
+      { userId: 'user-a', workTopicId: topic.id, idempotencyKey },
+      { service, store, threadStore },
+    );
+    assert.equal(retried.kind, 'created');
+    if (retried.kind !== 'created') return;
+    assert.equal(retried.thread.projectPath, await realpath(join(workspace, 'topics', topic.id)));
+    assert.deepEqual(await store.listMembers('user-a', topic.id), [retried.thread.id]);
+    assert.equal(
+      (await store.getThreadCreateTicket('user-a', idempotencyKey))?.resolvedProjectPath,
+      retried.thread.projectPath,
+    );
+  });
+
+  it('never leaves two ownerships when the projection write fails mid-transfer', async () => {
+    const threadStore = new ThreadStore();
+    let failProjection = false;
+    const store = new MemoryWorkTopicStore({
+      project: (threadId, workTopicId) => {
+        if (failProjection && workTopicId !== null) throw new Error('projection down');
+        threadStore.updateWorkTopicId(threadId, workTopicId);
+      },
+      readProjection: (threadId) => threadStore.get(threadId)?.workTopicId ?? null,
+    });
+    const { service } = makeService(threadStore, workspace, store);
+    const first = await service.createTopic('user-a', { title: 'first' });
+    const second = await service.createTopic('user-a', { title: 'second' });
+    const thread = threadStore.create('user-a', 'conversation');
+    await service.attachThread('user-a', first.id, thread.id);
+
+    failProjection = true;
+    await assert.rejects(
+      () => service.attachThread('user-a', second.id, thread.id, { confirmTransfer: true }),
+      /projection down/,
+    );
+    // Nothing moved: still owned by the first topic in both projections.
+    assert.deepEqual(await store.listMembers('user-a', first.id), [thread.id]);
+    assert.deepEqual(await store.listMembers('user-a', second.id), []);
+    assert.equal((await threadStore.get(thread.id))?.workTopicId, first.id);
+
+    failProjection = false;
+    await service.attachThread('user-a', second.id, thread.id, { confirmTransfer: true });
+    assert.deepEqual(await store.listMembers('user-a', first.id), []);
+    assert.deepEqual(await store.listMembers('user-a', second.id), [thread.id]);
+    assert.equal((await threadStore.get(thread.id))?.workTopicId, second.id);
+  });
+
+  it('rejects a works cursor from a different membership scope', async () => {
+    const threadStore = new ThreadStore();
+    const { store, service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const readRecent = async () => ({ artifacts: [], total: 0, workLineage: 'resolved' as const, complete: true });
+    await assert.rejects(
+      () =>
+        readWorkTopicRecentWorks({
+          userId: 'user-a',
+          workTopicId: topic.id,
+          limit: 3,
+          scope: 'stale-scope',
+          workTopicService: service,
+          workTopicStore: store,
+          readRecent,
+        }),
+      (error: unknown) => error instanceof WorkTopicError && error.code === 'CURSOR_SCOPE_CHANGED',
+    );
+    const scope = computeWorkTopicWorksScope({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      membershipVersion: await store.getMembershipVersion(topic.id),
+    });
+    const ok = await readWorkTopicRecentWorks({
+      userId: 'user-a',
+      workTopicId: topic.id,
+      limit: 3,
+      scope,
+      workTopicService: service,
+      workTopicStore: store,
+      readRecent,
+    });
+    assert.equal(ok.cards.length, 0);
+    assert.equal(ok.scope, scope);
+  });
+
+  it('never renders a projectPath sentinel as the current directory', async () => {
+    const threadStore = new ThreadStore();
+    const { service } = makeService(threadStore, workspace);
+    const topic = await service.createTopic('user-a', { title: 't' });
+    const legacy = threadStore.create('user-a', 'legacy');
+    await service.attachThread('user-a', topic.id, legacy.id);
+    const attached = await threadStore.get(legacy.id);
+    assert.ok(attached);
+    const context = await service.buildAgentContext('user-a', attached);
+    assert.ok(context);
+    assert.notEqual(context.currentThreadWorkingDirectory, 'default');
+    const rendered = formatWorkTopicAgentContext(context);
+    assert.doesNotMatch(rendered, /工作目录：default/);
   });
 });
