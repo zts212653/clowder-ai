@@ -894,15 +894,16 @@ export function useSocket(
       // the server's, not the client's). That proof arrives only here: no response
       // will ever carry it, so this projection is what takes the notice back. Read
       // messages, not Queue, decides a notice exists; the two gates are independent.
-      if (needs('chat.messages', data.threadId)) {
-        settleAdmittedSendNotices(
-          data.threadId,
-          normalizeQueueEntries(data.queue).map((entry) => entry.clientMessageId),
-        );
-      }
+      const admittedQueue = normalizeQueueEntries(data.queue);
+      // Admission is authoritative even when this surface is not projecting
+      // messages; record it before any projection gate can drop the fact.
+      settleAdmittedSendNotices(
+        data.threadId,
+        admittedQueue.map((entry) => entry.clientMessageId),
+      );
       if (!needs('chat.queue', data.threadId)) return;
       const store = useChatStore.getState();
-      const queue = normalizeQueueEntries(data.queue);
+      const queue = admittedQueue;
       const epoch = bumpLiveQueueHydrateEpoch(data.threadId);
       const known = data.threadId === store.currentThreadId ? store.queue : store.getThreadState(data.threadId).queue;
       const projected = queue.map((entry) => {
@@ -1022,13 +1023,15 @@ export function useSocket(
         }>;
       }) => {
         if (needs('sidebar')) void invalidateSidebarProjection();
+        // Delivery is the terminal proof of admission, covering a Queue event this
+        // page missed entirely: the same attempt's notice must not outlive its input.
+        // Record it before the messages projection gate so a later HTTP rejection
+        // cannot republish the notice.
+        settleAdmittedSendNotices(
+          data.threadId,
+          (data.messages ?? []).map((message) => message.clientMessageId),
+        );
         if (needs('chat.messages', data.threadId)) {
-          // Delivery is the terminal proof of admission, covering a Queue event this
-          // page missed entirely: the same attempt's notice must not outlive its input.
-          settleAdmittedSendNotices(
-            data.threadId,
-            (data.messages ?? []).map((message) => message.clientMessageId),
-          );
           useChatStore
             .getState()
             .markMessagesDelivered(data.threadId, data.messageIds, data.deliveredAt, data.messages);

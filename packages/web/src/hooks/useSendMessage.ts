@@ -7,7 +7,7 @@ import { useChatCommands } from '@/hooks/useChatCommands';
 import { type ChatMessage as ChatMessageData, useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { reconcileThreadWithServer } from './queue-reconciliation';
-import { sendErrorNoticeId, settleSendErrorNotice } from './send-error-notice';
+import { isSendAttemptAdmitted, sendErrorNoticeId, settleSendErrorNotice } from './send-error-notice';
 
 export type UploadStatus = 'idle' | 'uploading' | 'failed';
 
@@ -64,6 +64,10 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
 
   const publishError = useCallback(
     (threadId: string, attemptId: string, content: string) => {
+      // A Queue entry or delivery may have proven this exact attempt admitted
+      // while the HTTP request was still pending. Its later rejection must not
+      // resurrect a failure notice; a different attempt is still shown below.
+      if (isSendAttemptAdmitted(threadId, attemptId)) return;
       const id = sendErrorNoticeId(attemptId);
       const message: ChatMessageData = {
         id,

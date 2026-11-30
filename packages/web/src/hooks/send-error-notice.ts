@@ -11,6 +11,36 @@ export function sendErrorNoticeId(attemptId: string): string {
 }
 
 /**
+ * Admission can arrive before the HTTP rejection that would publish a notice
+ * (Queue/delivery Socket events), and a reconnect queue can carry it after the
+ * notice already exists. Keep the authority fact independent of the notice so
+ * either order settles the same attempt and never a different one.
+ *
+ * Bounded per thread: the set only needs to cover attempts still in flight or
+ * recently failed; older keys are irrelevant and must not grow a session map.
+ */
+const MAX_ADMITTED_ATTEMPTS_PER_THREAD = 256;
+const admittedSendAttempts = new Map<string, Set<string>>();
+
+function rememberAdmittedAttempt(threadId: string, attemptId: string): void {
+  let attempts = admittedSendAttempts.get(threadId);
+  if (!attempts) {
+    attempts = new Set();
+    admittedSendAttempts.set(threadId, attempts);
+  }
+  attempts.add(attemptId);
+  if (attempts.size > MAX_ADMITTED_ATTEMPTS_PER_THREAD) {
+    const oldest = attempts.values().next().value;
+    if (oldest !== undefined) attempts.delete(oldest);
+  }
+}
+
+export function isSendAttemptAdmitted(threadId: string, attemptId: string | null | undefined): boolean {
+  if (!attemptId) return false;
+  return admittedSendAttempts.get(threadId)?.has(attemptId) ?? false;
+}
+
+/**
  * The server holds this attempt after all, so its failure notice no longer
  * describes the conversation. Two timelines arrive here:
  *
@@ -42,6 +72,12 @@ export function settleSendErrorNotice(threadId: string, attemptId: string | null
 /** Settle every admitted attempt named by a live projection's attempt keys. */
 export function settleAdmittedSendNotices(threadId: string, attemptIds: Iterable<string | null | undefined>): number {
   let settled = 0;
-  for (const attemptId of attemptIds) if (settleSendErrorNotice(threadId, attemptId)) settled += 1;
+  for (const attemptId of attemptIds) {
+    if (!attemptId) continue;
+    // This entry point is called only for authoritative live projections
+    // (Queue/delivery/reconnect /queue), unlike a direct HTTP success.
+    rememberAdmittedAttempt(threadId, attemptId);
+    if (settleSendErrorNotice(threadId, attemptId)) settled += 1;
+  }
   return settled;
 }

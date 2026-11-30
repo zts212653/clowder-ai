@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useChatStore } from '@/stores/chatStore';
-import { sendErrorNoticeId, settleAdmittedSendNotices, settleSendErrorNotice } from '../send-error-notice';
+import {
+  isSendAttemptAdmitted,
+  sendErrorNoticeId,
+  settleAdmittedSendNotices,
+  settleSendErrorNotice,
+} from '../send-error-notice';
 
 const THREAD = 'thread-1';
 
@@ -79,5 +84,12 @@ describe('settleSendErrorNotice', () => {
 
     expect(settleAdmittedSendNotices(THREAD, ['attempt-a', undefined, 'attempt-b'])).toBe(1);
     expect(noticeIds()).toEqual([sendErrorNoticeId('attempt-c')]);
+  });
+
+  it('records an admission even when the notice has not been published yet', () => {
+    expect(settleAdmittedSendNotices(THREAD, ['early-attempt'])).toBe(0);
+    expect(isSendAttemptAdmitted(THREAD, 'early-attempt')).toBe(true);
+    expect(isSendAttemptAdmitted('other-thread', 'early-attempt')).toBe(false);
+    expect(noticeIds()).toEqual([]);
   });
 });

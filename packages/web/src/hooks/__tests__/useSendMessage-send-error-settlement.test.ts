@@ -50,6 +50,7 @@ vi.mock('@/stores/chatStore', () => {
   };
 });
 
+import { settleAdmittedSendNotices } from '@/hooks/send-error-notice';
 import { useSendMessage } from '@/hooks/useSendMessage';
 import { useChatStore } from '@/stores/chatStore';
 
@@ -137,6 +138,35 @@ describe('a send error notice belongs to the attempt that produced it', () => {
 
     expect(useChatStore.getState().removeThreadMessage).toHaveBeenCalledWith('thread-1', noticeId);
     expect(useChatStore.getState().clearThreadMessageDeletion).toHaveBeenCalledWith('thread-1', noticeId);
+  });
+
+  it('does not publish after an authoritative admission arrived before the HTTP timeout', async () => {
+    settleAdmittedSendNotices('thread-1', ['early-admitted-attempt']);
+    apiFetch.mockRejectedValueOnce(timeout());
+
+    await act(async () => {
+      expect(
+        await send('hello', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+          idempotencyKey: 'early-admitted-attempt',
+        }),
+      ).toBe(false);
+    });
+
+    expect(errorRows()).toHaveLength(0);
+  });
+
+  it('still publishes a different attempt that was not admitted', async () => {
+    settleAdmittedSendNotices('thread-1', ['early-admitted-attempt']);
+    apiFetch.mockRejectedValueOnce(timeout());
+
+    await act(async () => {
+      await send('other', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+        idempotencyKey: 'not-admitted-attempt',
+      });
+    });
+
+    expect(errorRows()).toHaveLength(1);
+    expect(errorRows()[0]!.content).toContain('网络请求超时');
   });
 
   it('keeps the notice when a different attempt succeeds, so a real failure stays visible', async () => {
