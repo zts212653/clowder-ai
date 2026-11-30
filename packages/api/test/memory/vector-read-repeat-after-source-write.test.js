@@ -192,16 +192,28 @@ test('a repeat that outlasts its window is stopped, and the search still answers
   };
 
   const started = Date.now();
-  const found = await f.store.searchWithMeta('nocturne', { mode: 'hybrid', deadlineAt: started + 60_000 });
+  const callerDeadline = started + 60_000;
+  const now = Date.now;
+  let lastClockRead;
+  t.mock.method(Date, 'now', () => (lastClockRead = now()));
+  const attemptRead = f.store.attemptProjectionRead;
+  let repeatWindowMs;
+  t.mock.method(f.store, 'attemptProjectionRead', function (job, options, ...rest) {
+    // The caller computes the absolute deadline immediately before dispatch.
+    if (options.deadlineAt < callerDeadline) repeatWindowMs = options.deadlineAt - lastClockRead;
+    return attemptRead.call(this, job, options, ...rest);
+  });
+
+  const found = await f.store.searchWithMeta('nocturne', { mode: 'hybrid', deadlineAt: callerDeadline });
   const elapsed = Date.now() - started;
 
   assert.deepEqual(outcomes(), ['repeat_stopped']);
   assert.deepEqual([found.meta.degraded, found.meta.effectiveMode], [true, 'lexical']);
-  assert.ok(
-    elapsed >= 1_000 && elapsed < 20_000,
-    `the repeat had its own window, not the caller's 60 s: ${elapsed} ms`,
-  );
-  assert.ok(seen.repeats[0].repeatMs >= 1_000, `${seen.repeats[0].repeatMs} ms`);
+  const { firstAttemptMs, repeatMs } = seen.repeats[0];
+  assert.equal(repeatWindowMs, Math.max(1_000, 2 * firstAttemptMs));
+  assert.ok(elapsed >= 1_000 && elapsed < 20_000, `answered ${elapsed} ms into the caller's 60 s`);
+  // Preparation consumes part of the budget before the attempt timer starts.
+  assert.ok(repeatMs > 0 && repeatMs <= elapsed, `repeat ${repeatMs} ms of ${elapsed} ms`);
   assert.deepEqual(seen.reads, ['search', 'search', 'search']);
 });
 

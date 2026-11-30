@@ -70,6 +70,7 @@ import {
   getThreadDraft,
   hasLegacyThreadDraft,
   hasPendingThreadDraft,
+  persistThreadDraftText,
   readVerifiedLegacyThreadDraft,
   subscribeContextAttachmentDrafts,
   subscribeThreadDrafts,
@@ -114,6 +115,7 @@ import { type ChatData, composerTrigger } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
+import { prepareInterfaceReload } from './interface-reload-guard';
 import {
   createNativeMember,
   pickMemberTemplate,
@@ -190,7 +192,7 @@ import type { ChatPort, ChatUiState, SidebarSnapshot } from './types';
 import { useConsoleCommandBindings } from './useConsoleCommandBindings';
 import { useBrakeBindings } from './useOpsBindings';
 import { useReplyBindings } from './useReplyBindings';
-import { type DraftFile, useServerComposerDraft } from './useServerComposerDraft';
+import { type ComposerDraft, type DraftFile, useServerComposerDraft } from './useServerComposerDraft';
 
 const confirmRouting: RoutingConfirmation = (request) => window.clowderChat.confirm('routingRedirect', request);
 
@@ -312,11 +314,14 @@ export function PdlAppHost() {
   // view (?message=…), or nothing at the latest. A refresh reopens there through the same address jump, which puts
   // that message in the middle again, so the record stays put; writing the address is not itself a jump.
   useEffect(() => {
-    const settle = (event: Event) => {
-      const stream = event.target;
-      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+    const updateAddress = (stream: HTMLElement) => {
+      if (!stream.isConnected) return;
       const url = new URL(window.location.href);
       if (!url.pathname.startsWith('/thread/')) return;
+      if (pendingJump.current?.threadId === getThreadIdFromPathname(url.pathname)) return;
+      const requestedMid = url.searchParams.get('message') ?? url.searchParams.get('messageId');
+      // At a scroll boundary the visible destination can be away from the viewport center.
+      if (requestedMid && requestedMid === window.clowderChat?.messageJumpTarget) return;
       const view = stream.getBoundingClientRect(),
         middle = (view.top + view.bottom) / 2;
       const message =
@@ -334,6 +339,18 @@ export function PdlAppHost() {
       if (next === browserLocation()) return;
       addressJump.current = next;
       window.history.replaceState(window.history.state, '', next);
+    };
+    const settle = (event: Event) => {
+      const stream = event.target;
+      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+      if (!window.clowderChat?.messageJumpPending) {
+        updateAddress(stream);
+        return;
+      }
+      // A message jump can still be correcting the browser's first clamped scroll.
+      requestAnimationFrame(() => {
+        if (!window.clowderChat?.messageJumpPending) updateAddress(stream);
+      });
     };
     document.addEventListener('scrollend', settle, true);
     return () => document.removeEventListener('scrollend', settle, true);
@@ -965,6 +982,53 @@ function ChatBinding({
   replyCurrent.current = replyOutput;
   const current = useRef(data);
   current.current = data;
+  const reloadActivity = useRef(false);
+  reloadActivity.current = preparingImages || Object.keys(sendingThreads).length > 0;
+  useEffect(() => {
+    const subscribe = window.desktopBridge?.onPrepareInterfaceReload;
+    if (!drafting || !subscribe) return;
+    let composing: Element | null = null;
+    const start = (event: CompositionEvent) => {
+      if (event.target instanceof Element) composing = event.target;
+    };
+    const end = (event: Event) => {
+      if (event.target === composing) composing = null;
+    };
+    document.addEventListener('compositionstart', start, true);
+    document.addEventListener('compositionend', end, true);
+    document.addEventListener('focusout', end, true);
+    const locallyHeldFile = () =>
+      [...threadImageDrafts].some(([id, files]) => files.some((file) => id === 'default' || !draftFile.has(file)));
+    const read = (): ComposerDraft => ({
+      text: ui.current.draft!['chat-input'],
+      images: current.current.images.flatMap((file) => draftFile.get(file) ?? []),
+      contexts: current.current.contexts,
+      ...(current.current.reply ? { replyTo: current.current.reply.id } : {}),
+    });
+    const unsubscribe = subscribe(() =>
+      prepareInterfaceReload({
+        document,
+        workbench: () => project.current?.workbench,
+        composing: () => composing,
+        busy: () => reloadActivity.current,
+        locallyHeldFile,
+        readThreadId: () => current.current.threadId,
+        readDraft: read,
+        persist: async (draft) => {
+          const threadId = current.current.threadId;
+          return threadId === 'default'
+            ? persistThreadDraftText(threadId, draft.text)
+            : ((await serverDraft.current?.persistForReload(draft)) ?? false);
+        },
+      }),
+    );
+    return () => {
+      unsubscribe();
+      document.removeEventListener('compositionstart', start, true);
+      document.removeEventListener('compositionend', end, true);
+      document.removeEventListener('focusout', end, true);
+    };
+  }, [drafting]);
   // A send the server took clears the draft of the conversation it came from, wherever the owner is now.
   const clearSentDraft = (sent: string) => {
     if (sent === 'default') {
