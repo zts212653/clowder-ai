@@ -831,11 +831,14 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
           const storedUserMessageId = enqueueResult.message?.id ?? null;
           if (!enqueueResult.deduped && storedUserMessageId) {
             // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission
-            // commits. F333 T6-A (砚砚 P1): schedule off the send path — after
-            // `queue_updated` and the 202 reply — so the sink's SQLite write cannot
-            // delay the message acknowledgement.
+            // commits. F333 T6-A (砚砚 P1): the sink does synchronous Event Memory work,
+            // so the dispatch is bound to the response end — a fixed timer still races
+            // the async receipt/draft bookkeeping that must land before the 202 flushes.
             const telemetryTargets = [...targetCats];
-            setImmediate(() => {
+            let telemetryDispatched = false;
+            const dispatchTelemetryAfterResponse = () => {
+              if (telemetryDispatched) return;
+              telemetryDispatched = true;
               dispatchMagicWordTelemetry(
                 content,
                 resolvedThreadId,
@@ -844,7 +847,12 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
                 userId,
                 opts.magicWordTelemetry,
               );
-            });
+            };
+            // `then` settles when the response is sent; a reset/disconnect rejects it.
+            // Both paths keep the best-effort write for an already-queued message, and
+            // `close` covers transports that drop before `finish`.
+            reply.then(dispatchTelemetryAfterResponse, dispatchTelemetryAfterResponse);
+            reply.raw.once('close', dispatchTelemetryAfterResponse);
           }
 
           const admittedEntries = enqueueResult.entries ?? (enqueueResult.entry ? [enqueueResult.entry] : []);

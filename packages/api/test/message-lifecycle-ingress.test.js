@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { request as httpRequest } from 'node:http';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { isHydratedMessageBundle } from '@cat-cafe/shared';
 import Fastify from 'fastify';
@@ -747,8 +748,111 @@ describe('canonical message lifecycle ingress', () => {
     });
 
     assert.equal(response.statusCode, 202, response.body);
-    assert.equal(order.includes('telemetry'), false, 'telemetry must not run on the request synchronous path');
+    // Response-end timing (the 202 must not wait on the sink) is pinned by the slow
+    // draft-cleanup case below; here we keep the ordering/inline-write regression.
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(order, ['queue_updated', 'telemetry']);
+  });
+  it('dispatches magic-word telemetry only after the response is sent, even when draft cleanup is slow', async () => {
+    await app.close();
+    const order = [];
+    let releaseDraftCleanup;
+    const draftCleanupBlocked = new Promise((resolve) => {
+      releaseDraftCleanup = resolve;
+    });
+    dependencies = createDependencies({
+      magicWordTelemetry: () => {
+        order.push('telemetry');
+      },
+      socketManager: {
+        broadcastAgentMessage: mock.fn(),
+        broadcastToRoom: mock.fn(),
+        emitToUser: mock.fn((_userId, event) => {
+          if (event === 'queue_updated') order.push('queue_updated');
+        }),
+      },
+    });
+    dependencies.messageStore.getOwnerComposerDraft = mock.fn(async () => ({
+      revision: 3,
+      content: '这个方案是脚手架',
+      updatedAt: 0,
+    }));
+    dependencies.messageStore.clearOwnerComposerDraft = mock.fn(async () => {
+      await draftCleanupBlocked;
+      return { kind: 'cleared', revision: 4 };
+    });
+    app = Fastify();
+    await app.register(messagesRoutes, dependencies);
+    await app.ready();
+
+    const pending = app.inject({
+      method: 'POST',
+      url: '/api/messages',
+      headers: { 'x-cat-cafe-user': 'user-1', 'content-type': 'application/json' },
+      payload: { content: '这个方案是脚手架', threadId: 'thread-1', composerDraftRevision: 3 },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(
+      order.includes('telemetry'),
+      false,
+      'the event write must not run while the 202 is still pending behind draft cleanup',
+    );
+
+    releaseDraftCleanup();
+    const response = await pending;
+    assert.equal(response.statusCode, 202, response.body);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order.slice(0, 2), ['queue_updated', 'telemetry']);
+  });
+  it('keeps the best-effort telemetry write when the client disconnects before the response', async () => {
+    await app.close();
+    const order = [];
+    let releaseDraftCleanup;
+    const draftCleanupBlocked = new Promise((resolve) => {
+      releaseDraftCleanup = resolve;
+    });
+    dependencies = createDependencies({
+      magicWordTelemetry: () => {
+        order.push('telemetry');
+      },
+    });
+    dependencies.messageStore.getOwnerComposerDraft = mock.fn(async () => ({
+      revision: 3,
+      content: '这个方案是脚手架',
+      updatedAt: 0,
+    }));
+    dependencies.messageStore.clearOwnerComposerDraft = mock.fn(async () => {
+      await draftCleanupBlocked;
+      return { kind: 'cleared', revision: 4 };
+    });
+    app = Fastify();
+    await app.register(messagesRoutes, dependencies);
+    await app.listen({ port: 0, host: '127.0.0.1' });
+
+    const body = JSON.stringify({ content: '这个方案是脚手架', threadId: 'thread-1', composerDraftRevision: 3 });
+    const request = httpRequest({
+      host: '127.0.0.1',
+      port: app.server.address().port,
+      path: '/api/messages',
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(body),
+        'x-cat-cafe-user': 'user-1',
+      },
+    });
+    request.on('error', () => {});
+    request.end(body);
+
+    // Let the handler reach the blocked draft cleanup, then drop the connection before
+    // the 202 can be written.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    request.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    releaseDraftCleanup();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    assert.deepEqual(order, ['telemetry'], 'the queued message must still reach Event Memory on disconnect');
   });
 });
