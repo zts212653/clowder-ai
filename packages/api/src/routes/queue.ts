@@ -1031,7 +1031,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         continue;
       const pendingJob = pendingWindowsJobLink(child);
       if (pendingJob === 'unknown') throw new Error('windows_abandoned_turn_job_link_unknown');
-      if (pendingJob === 'none') continue;
+      // A confirmed Job can still have a running child while its terminal write is in flight.
+      const hasRecordedStop = child.providerStartedAt !== undefined && child.providerTeardownAt !== undefined;
+      if (pendingJob === 'none' && !hasRecordedStop) continue;
       const ended = await turns.transitionTerminal(child.invocationId, {
         status: 'canceled',
         endedAt: Date.now(),

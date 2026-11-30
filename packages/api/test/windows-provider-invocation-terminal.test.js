@@ -190,6 +190,7 @@ for (const kind of [
   'foreground-replacement-store-retry',
   'stop-after-deadline',
   'success-before-stop-after-deadline',
+  'proof-before-stop-after-deadline',
   'batch-stop-after-deadline',
   'batch-force-reset-after-deadline',
 ]) {
@@ -199,7 +200,8 @@ for (const kind of [
   const forceReset = kind === 'batch-force-reset-after-deadline';
   const stopsAfterDeadline = forceReset || kind.endsWith('stop-after-deadline');
   const successWinsStop = kind === 'success-before-stop-after-deadline';
-  const singleTarget = kind === 'stop-after-deadline' || successWinsStop;
+  const proofBeforeStop = kind === 'proof-before-stop-after-deadline';
+  const singleTarget = kind === 'stop-after-deadline' || successWinsStop || proofBeforeStop;
   const batchStop = stopsAfterDeadline && !singleTarget;
   const stopWins = stopsAfterDeadline && !successWinsStop;
   const replacesOwner = kind.includes('replacement');
@@ -239,14 +241,20 @@ for (const kind of [
       const ownership = { threadId, userId, catId, invocationId: childId };
       const stopWriting = Promise.withResolvers();
       const allowStopWrite = Promise.withResolvers();
+      const successWriting = Promise.withResolvers();
+      const allowSuccessWrite = Promise.withResolvers();
       const replyWriting = Promise.withResolvers();
       const allowReplyWrite = Promise.withResolvers();
       if (singleTarget) {
         const transition = turns.transitionTerminal.bind(turns);
         turns.transitionTerminal = async (id, terminal) => {
-          if (id === childId && terminal.status === 'canceled') {
+          if (id === childId && terminal.status === 'canceled' && !proofBeforeStop) {
             stopWriting.resolve();
             await allowStopWrite.promise;
+          }
+          if (id === childId && terminal.status === 'succeeded' && proofBeforeStop) {
+            successWriting.resolve();
+            await allowSuccessWrite.promise;
           }
           return transition(id, terminal);
         };
@@ -365,6 +373,7 @@ for (const kind of [
         releaseProof.resolve();
         allowRetry.resolve();
         allowStopWrite.resolve();
+        allowSuccessWrite.resolve();
         allowReplyWrite.resolve();
         if (scope && (await scope.close())) scope.clearEvidence();
         if (cacheDir) {
@@ -548,16 +557,22 @@ for (const kind of [
       let exactStopOutcome;
       if (stopsAfterDeadline) {
         const originalController = h.tracker.getController(threadId, catId);
+        if (proofBeforeStop) {
+          releaseProof.resolve();
+          await successWriting.promise;
+          assert.equal(turns.get(childId).status, 'running');
+          assert.ok(turns.get(childId).providerTeardownAt);
+        }
         const stopRequest = h.app.inject({
           method: 'POST',
           url: forceReset
             ? `/api/threads/${threadId}/force-reset`
             : `/api/threads/${threadId}/executions/live/inv-1/cancel`,
           headers: { 'x-cat-cafe-user': userId },
-          ...(forceReset ? {} : { payload: { catId, expectedInvocationId: childId } }),
+          ...(forceReset ? {} : { payload: proofBeforeStop ? { catId } : { catId, expectedInvocationId: childId } }),
         });
         const stopCompletion = stopRequest.then((response) => response);
-        if (singleTarget) await stopWriting.promise;
+        if (singleTarget && !proofBeforeStop) await stopWriting.promise;
         if (successWinsStop) {
           releaseProof.resolve();
           await replyWriting.promise;
@@ -567,7 +582,10 @@ for (const kind of [
         allowStopWrite.resolve();
         const stop = await stopCompletion;
         assert.equal(stop.statusCode, 200, stop.body);
-        if (successWinsStop) {
+        if (proofBeforeStop) {
+          exactStopOutcome = { cancelled: stop.json().cancelled, child: turns.get(childId).status };
+          allowSuccessWrite.resolve();
+        } else if (successWinsStop) {
           exactStopOutcome = { cancelled: stop.json().cancelled, controllerAborted: originalController.signal.aborted };
           allowReplyWrite.resolve();
         } else {
@@ -607,6 +625,16 @@ for (const kind of [
         assert.equal((await h.records.get('inv-1')).status, 'running');
         assert.equal(calls, 1);
       } else {
+        if (proofBeforeStop) {
+          assert.deepEqual(
+            { ...exactStopOutcome, finalChild: turns.get(childId).status },
+            {
+              cancelled: true,
+              child: 'canceled',
+              finalChild: 'canceled',
+            },
+          );
+        }
         const finalStatus = stopWins ? 'canceled' : 'succeeded';
         assert.equal(h.store.getById(responseId).lifecycle.status, stopWins ? 'canceled' : 'completed');
         assert.equal(turns.get(childId).status, finalStatus);
