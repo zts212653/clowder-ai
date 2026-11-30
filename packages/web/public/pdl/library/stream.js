@@ -127,7 +127,7 @@ OWN.stream = unitsOwn(streamNodeKey, {
     return { hadTyping: old.has('typing') || Array.prototype.some.call(live.children, function (c) { return c.dataset.mid === 'typing'; }),
       had: Array.prototype.some.call(next.children, function (n) { const k = streamNodeKey(n); return k && k.indexOf('typing:') !== 0 && old.has(k); }) };
   },
-  kept: function (o) { o.classList.remove('arrive'); },
+  kept: function (o) { if (o.classList.contains('arrive')) o.classList.remove('arrive'); },   /* 没有到达动效的单元不碰（remove 即使没有这个类也会回写 class） */
   added: function (n, o, c) { if (!o && c.had && !UNITS_FILLING && (n.dataset.mid === 'typing' || !c.hadTyping)) n.classList.add('arrive'); }
 });
 /* 消息导航：一格一个单元，按消息 id */

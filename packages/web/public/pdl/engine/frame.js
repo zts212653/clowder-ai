@@ -606,7 +606,14 @@ function popFieldsTake() {
 function popFieldsPut(popVal) {
   Object.keys(popVal).forEach(function (k) { const i = k.indexOf('#'), host = document.querySelector('[data-pop="' + k.slice(0, i) + '"]'), el = host && host.querySelector('#' + CSS.escape(k.slice(i + 1))); if (!el) return; if (el.type === 'checkbox' || el.type === 'radio') el.checked = popVal[k]; else el.value = popVal[k]; });
 }
+/* 整页画一遍。这一遍画到的块记一份，画完拿掉没画到的记录（ctPrune）。画的途中又整页画了一遍（重入）：里外各一份，里面画到的外面也记着；
+   画到一半出错：只拿掉自己这一份（外面正在画的块要弹的是它自己那份），不清理 */
 function renderAll(keep) {
+  const pass = { drawn: new Set(), kept: new Set() }; CT_PASS.push(pass);
+  try { renderPage(keep); } finally { CT_PASS.splice(CT_PASS.indexOf(pass), 1); }
+  ctPrune(pass);
+}
+function renderPage(keep) {
   SETTLE.n++;
   const ae = document.activeElement, fid = ae && ae !== document.body && ae.id ? ae.id : null, fsel = fid && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;   /* 有 id 的元素重画后把焦点还给它（输入框连选区一起） */
   const sc = {}, anchors = {};
@@ -677,6 +684,21 @@ let PROJ_FOCUS = false;
 const CT_PIECE = {};
 const LEAF_ERR = {};   /* 画的时候出过错的块：键 → 错误（同一个错不重复报） */
 const LEAF_DIRTY = new Set();   /* 里面有块出错的外层：这次记下的不算画好，下次重画 */
+/* 记录只留页面上的块。正在画的每一块（和整页这一遍）各开一份：画到了哪些块、哪些整块留用（只交了壳、或出错交回了上一次的，里面的块原样还在页面上）。
+   最外层的一块画成以后，它里面这次没画到、也不在留用块里的记录拿掉（重画后没有它了）；里层画完先不拿——外层要是出错交回上一次的整块，里面的记录都还要。
+   整页画完，这一遍没画到的同样拿掉（弹窗关了、页面换了、层被盖住了）。
+   不拿掉的话：它读过的东西一变，局部重画找不到它的节点，每次都退回整页；它的视图模型也一直留着重算。画出来是空的块照样算画到了 */
+const CT_PASS = [];
+function ctPass(k, kept) { for (let i = 0; i < CT_PASS.length; i++) { CT_PASS[i].drawn.add(k); if (kept) CT_PASS[i].kept.add(k); } }
+function ctPrune(pass, under) {
+  Object.keys(CT_PIECE).forEach(function (k) {
+    const p = CT_PIECE[k];
+    if (pass.drawn.has(k) || (under && !(p && p.up.indexOf(under) >= 0)) || (p && p.up.some(function (u) { return pass.kept.has(u); }))) return;
+    delete CT_PIECE[k]; delete LEAF_ERR[k]; LEAF_DIRTY.delete(k);
+  });
+  /* 第一次画就出错的块没有记录，只有错误。出错的块的外层都要重画（LEAF_DIRTY），它还在页面上的话整页这一遍一定画到它：没画到就是不在了 */
+  if (!under) Object.keys(LEAF_ERR).forEach(function (k) { if (!(k in CT_PIECE) && !pass.drawn.has(k)) delete LEAF_ERR[k]; });
+}
 let RENDER_CHANGED = null, READ_SINK = null;
 /* 正在画的每一层都记下这次读取 */
 function readNote(key) { for (let i = 0; i < READ_SCOPES.length; i++) READ_SCOPES[i].add(key); if (READ_OWN) READ_OWN.add(key); }
@@ -715,26 +737,29 @@ function ctLeaf(k, sig, draw) {
   const was = CT_PIECE[k];
   const back = JSON.stringify([BACK.page, BACK.detail, BACK.placed]);   /* 外层交下来的返回也是这一块的输入：标题行可能取走了它 */
   if (RENDER_CHANGED && was && was.sig === sig && was.back === back && !readsHit(was.reads, RENDER_CHANGED)) {   /* RENDER_CHANGED 为空数组时什么都不用重画 */
+    ctPass(k, true);
     readsReplay(was.reads);
     was.took.forEach(function (r) { BACK[r] = null; });   /* 上次画的时候取走了外层的返回：这次照样取走，外层不再另画一个 */
     if (was.focus) PROJ_FOCUS = true;
     return typeof was.piece === 'string' ? (/^<div class="vw-view/.test(was.piece) ? keptStub(k, was.piece) : was.piece) : Object.assign({}, was.piece, { html: keptStub(k, was.piece.html) });   /* 只交一个壳：比对时原来那棵整个留着（patchEl） */
   }
-  const reads = new Set(), own = new Set(), own0 = READ_OWN, focus0 = PROJ_FOCUS, up = CT_UP.slice(), ctx = { tab: PV.tabKey, region: PV.region, nav: NAV_CTX, back: { page: BACK.page, detail: BACK.detail, placed: BACK.placed } };
-  READ_SCOPES.push(reads); READ_OWN = own; CT_UP.push(k);
+  ctPass(k, false);
+  const reads = new Set(), own = new Set(), own0 = READ_OWN, focus0 = PROJ_FOCUS, up = CT_UP.slice(), ctx = { tab: PV.tabKey, region: PV.region, nav: NAV_CTX, back: { page: BACK.page, detail: BACK.detail, placed: BACK.placed } }, pass = { k: k, drawn: new Set(), kept: new Set() };
+  READ_SCOPES.push(reads); READ_OWN = own; CT_UP.push(k); CT_PASS.push(pass);
   let x;
   try { PROJ_FOCUS = false; x = draw(); delete LEAF_ERR[k]; }
   catch (err) {   /* 这一块画的时候出错（插件这类外部声明和数据）：留着上一次画好的，第一次就出错则空着；同一个错只报一次；别的块照常画。
                      记下的那一块不算画好：下次一定重画，错没了就回来 */
     if (LEAF_ERR[k] !== err.message) { LEAF_ERR[k] = err.message; console.error(err); }
     CT_UP.forEach(function (u) { LEAF_DIRTY.add(u); });
-    READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop(); PROJ_FOCUS = focus0;
+    READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop(); CT_PASS.pop(); PROJ_FOCUS = focus0;
     reads.forEach(function (r) { for (let i = 0; i < READ_SCOPES.length; i++) READ_SCOPES[i].add(r); });
     if (!was) return '';
-    was.sig = null;
+    was.sig = null; ctPass(k, true);   /* 交回的是上一次画好的整块：里面的块照旧在页面上 */
     return typeof was.piece === 'string' ? was.piece : Object.assign({}, was.piece);
   }
-  READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop();
+  READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop(); CT_PASS.pop();
+  if (!CT_PASS.some(function (f) { return f.k; })) ctPrune(pass, k);   /* 外面还有块在画：由最外层画成以后一起清 */
   if (typeof x === 'string' && k.indexOf('view:') === 0) x = x.replace(/^(<[a-zA-Z][^>]*)>/, '$1 data-pv="' + h(k) + '">');   /* 子视图的根带上自己的键：只重画它时按键找到它的节点（有的视图画出来没有视图的外框） */
   const focus = PROJ_FOCUS; PROJ_FOCUS = focus0 || focus;
   reads.forEach(function (r) { for (let i = 0; i < READ_SCOPES.length; i++) READ_SCOPES[i].add(r); });
@@ -790,6 +815,7 @@ function renderLocal(keep, changed) {
   popFieldsPut(fields);
   PAINT_SYNC.forEach(function (f) { f(); });
   scrimSync();
+  popSnap();   /* 这一次画出来的弹窗（浮层、刷新进栈的）：和整页那一遍一样记下打开时的表单值、给默认焦点——离开检查拿它比改没改过 */
   reuseApply(keep0);
   applyTheme();
   treeFlush();
