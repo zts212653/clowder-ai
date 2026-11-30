@@ -428,13 +428,8 @@ export class PluginManagerService {
     }
     if (!isCatalogInstallRequest(request)) {
       const installed = await this.options.installer.install({ request });
-      try {
-        await this.reconcileInstalledConfiguration(installed);
-        return installed;
-      } finally {
-        // The installer has committed a new package. Open consoles must reread its fragment.
-        this.options.operationChanged?.(installed.pluginId);
-      }
+      await this.reconcileInstalledConfiguration(installed);
+      return installed;
     }
 
     const catalog = await this.readCatalog();

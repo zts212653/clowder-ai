@@ -39,7 +39,27 @@
 
 以下步骤适用于使用 `%LOCALAPPDATA%\Clowder AI` 默认布局、且仍能读取旧会话和资源的桌面安装。由原 Windows 用户和 Clowder 所有者确认源实例、目标目录和继续使用的工作区授权。若安装已有 `desktop-data-root.json` 或 `desktop-instance.json`，或旧实例使用自定义 Redis、上传目录或工作区根位置，请先核对现有配置。已有标记的安装用原配置升级，安装器会拒绝冲突的接入参数。
 
-1. 在旧应用打开一条包含工作区图片和上传文档的会话。确认两份都能打开，记录原链接及文件位置。需要核验原字节时，用 PowerShell 的 `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>` 分别记录摘要。完全退出旧应用，等该实例的后台服务退出后再复制。保留旧安装包，记录安装目录下数据根标记的原始状态。本例原先没有标记。
+##### 复制前核对 Redis、端口与安装状态
+
+先在旧应用记录同一条会话的最新消息。打开原图片和上传文档，记录链接、原文件位置和 SHA-256，可用 PowerShell 的 `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>`。请原实例管理员根据 API 的实际 Redis 连接和监听进程核对实例。由有权限的管理员在该实例上查看 Redis 的 `INFO persistence` 以及 `CONFIG GET dir`、`CONFIG GET dbfilename`、`CONFIG GET appendonly`。启用了 AOF 时还要核对追加文件名，以及该版本是否使用包含清单和分段文件的 AOF 目录。逐项确认副本包括生效的持久文件。桌面自行启动的 Redis 默认写入业务目录的 `data\redis`，复用的外部 Redis 可能另有位置。使用自定义持久化或上传位置时，先由实例管理员确认这些文件如何通过目标布局恢复。来源、覆盖范围或一致性无法核实时，继续使用原实例。
+
+普通 `/DesktopDataRoot` 入口使用 Redis 端口 `6399`。复制前在 PowerShell 运行 `Get-NetTCPConnection -State Listen -LocalPort 6399`，记录监听进程 PID 及其归属。目标启动时此端口必须可用；若其他实例需要继续占用，请暂停接入。环境变量 `REDIS_PORT` 无法更改这个入口。`/RedisPort` 只适用于 `/DesktopInstanceRoot` 隔离实例，两种根参数互斥。
+
+在复制前记录安装目录中的 `desktop-data-root.json`、`desktop-instance.json`（包括旧版 `desktop-dist` 下的标记）、`user-state` 目录、`desktop-dist\Clowder AI.exe` 和 Setup 是否识别为已有安装。保留原配置的副本和哈希。
+
+| 实际安装状态 | 支持的操作 |
+| --- | --- |
+| 尚无上述标记，准备首装或升级原有旧安装 | 首次运行本次 Setup 时就传 `/DesktopDataRoot`。 |
+| `desktop-data-root.json` 为 `mode: install`，包括中断后已经写入此配置的安装 | 沿用已保存配置；同目录重跑并传另一根会被拒绝，即使从未启动应用。保留其中的新会话和旧库。 |
+| 已保存外置根 | 不传新根，或传原来同一物理根。其他位置会被拒绝。已有隔离实例按其原配置维护。 |
+
+在旧版**系统托盘选“退出”**。关闭窗口可能仅隐藏应用。核对该实例 API/Web 已停止，再由 Redis 管理员确认最近写入已持久化、复制期间没有写入；复用的 Redis 可能在托盘退出后继续工作。需停机或一致性备份时，按原实例的授权和流程操作。确认源文件可保留后开始复制。
+
+若 Setup 中断，先记录日志、EXE、目录和标记。默认首装若仅留下 `user-state`、没有任何标记或 EXE、Setup 也未识别已有安装，无参数重试会报告 `The installation data directory already exists without a marker`。保留该目录，回到原来可用的安装及资料；管理员核实残留内容和安装识别结果后再决定后续操作。已经写入标记时，按上表和下文的回退步骤处理。
+
+##### 复制并接入
+
+1. 保留旧安装包、源数据和源配置。本例从没有任何标记的默认布局开始。
 2. 由原 Windows 用户准备一个安装目录之外、已存在且仅允许原用户和必要系统管理员访问的空目录，例如 `D:\Clowder-Profile`。确认 Windows 文件属性里的目录所有者是原用户。复制整个 `%LOCALAPPDATA%\Clowder AI` 到 `D:\Clowder-Profile\Clowder AI`，包括 Redis 持久文件、会话和转录、数据库、`uploads` 与项目配置。保留系统盘原副本用于回退，目标盘需预留整份副本的空间。
 3. 将旧业务目录中的 `project\.cat-cafe\workspace\linked-roots.json` **原样复制**到 `D:\Clowder-Profile\.cat-cafe\workspace\linked-roots.json`，保留源文件及业务目录副本里的原路径。复制后核对两份映射的 SHA-256 一致。保留映射里的 ID、别名和授权，原工作区目录与图片继续留在原物理位置。如果旧会话依赖的映射或原文件找不到，或目标映射已经存在且内容不同，请先停下来确认来源和授权。
 4. 从原账号打开普通命令提示符并运行安装包。如需 UAC，按提示授权。把 `/DesktopDataRoot` 指向**外层目录** `D:\Clowder-Profile`。下面的 `/DIR` 为旧应用的实际安装目录示例。安装后确认该安装目录的 `desktop-data-root.json` 记录的是外层目录，业务数据仍在其下的 `Clowder AI` 子目录。
