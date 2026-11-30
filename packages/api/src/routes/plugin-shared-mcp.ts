@@ -12,6 +12,12 @@ import { createSharedPluginActionClient } from './plugin-shared-mcp-client.js';
 export interface PluginSharedMcpOptions extends PluginNativeActionRouteOptions {
   supervisor: Pick<PluginRuntimeCarrierRouter, 'resolveSharedMcp' | 'resolveMemberMcpView'>;
   threadStore: Pick<IThreadStore, 'get'>;
+  /** Thread-binding projection used by the provider launch path (Collective). */
+  readCollectiveThreadBindings?: (input: {
+    readonly ownerUserId: string;
+    readonly catId: string;
+    readonly threadId: string;
+  }) => Promise<readonly { readonly catId: string; readonly threadId: string }[] | undefined>;
   apiBaseUrl: string;
   deploymentId: string;
 }

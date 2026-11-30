@@ -6116,7 +6116,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 : service.invoke(effectivePrompt, options))[Symbol.asyncIterator](),
             localPluginMcpView,
             params.ownerAuthProvenance === 'strict' && exposureProject
-              ? { kind: 'member', projectRoot: exposureProject, memberCatId: catId }
+              ? { kind: 'member', projectRoot: exposureProject, memberCatId: catId, threadId }
               : undefined,
           ),
         windowsHostScope,

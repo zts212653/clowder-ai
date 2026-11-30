@@ -59,6 +59,32 @@ test('queued revocation and configuration refresh reject old results and old dis
     await f.close();
   }
 });
+test('deactivated contribution old tool name is rejected, sibling keeps working', async () => {
+  const f = await sharedPluginFixture();
+  try {
+    const ordinary = await f.path('ordinary');
+    const owner = await f.path('owner');
+    assert.equal((await f.rpc('a', owner, 'tools/call', { name: 'owner', arguments: {} })).status, 200);
+    const before = f.calls.length;
+
+    // Stop only the ordinary contribution (video-analysis analogue), keep the
+    // sibling shared-server contribution (video-generation analogue) running.
+    f.refresh(['owner']);
+    const rejected = await f.rpc('a', ordinary, 'tools/call', { name: 'ordinary', arguments: {} });
+    assert.notEqual(rejected.status, 200, 'the old tool name must be rejected');
+    assert.equal(f.calls.length, before, 'a rejected call must not execute the plugin action');
+
+    const surviving = await f.rpc('a', await f.path('owner'), 'tools/call', {
+      name: 'owner',
+      arguments: {},
+    });
+    assert.equal(surviving.status, 200, 'the sibling contribution stays usable on the shared server');
+    assert.ok(f.calls.length > before);
+  } finally {
+    await f.close();
+  }
+});
+
 test('same request IDs in two contributions cancel independently and release request resources', async () => {
   const f = await sharedPluginFixture();
   try {

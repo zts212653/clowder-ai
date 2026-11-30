@@ -303,6 +303,8 @@ export async function resolveAcpMcpServers(
       .map((cap) => cap.id) ?? [],
   );
   const memberClientId = memberCatId ? resolveClientIdForCat(memberCatId) : undefined;
+  /** Source-config switches that intentionally disable a known server for this carrier. */
+  const sourceDisabledIds = new Set<string>();
 
   // #712: Build effective whitelist.
   // - Non-empty whitelist: use as-is (intersection with enabled project MCPs in Phase 1/2)
@@ -381,29 +383,40 @@ export async function resolveAcpMcpServers(
         // Same-name servers keep a per-source launch config + switch; the ACP
         // session must launch the variant that belongs to this member's carrier.
         const sourceVariant = resolveDiscoveredVariant(storedCapability, memberClientId);
-        if (!isEnabled || sourceVariant?.enabled === false) {
+        if (!isEnabled) {
           log.info({ name }, 'Skipping disabled external server');
           continue;
         }
-        const effectiveCapability = sourceVariant?.mcpServer
-          ? { ...storedCapability, mcpServer: sourceVariant.mcpServer }
-          : storedCapability;
+        if (sourceVariant?.enabled === false) {
+          // Deliberately inactive for this carrier, not "missing": keep the
+          // whitelist from aborting as if the server were absent.
+          sourceDisabledIds.add(name);
+          log.info({ name, catId: opts?.catId }, 'Skipping source-disabled external server');
+          continue;
+        }
+        // Project mcpServerOverride is an explicit replacement and wins over
+        // the per-source CLI launch config.
+        const effectiveCapability =
+          sourceVariant?.mcpServer && !storedCapability.mcpServerOverride
+            ? { ...storedCapability, mcpServer: sourceVariant.mcpServer }
+            : storedCapability;
         const { capability: cap, available } = projectInvocationPluginMcp(effectiveCapability);
         if (!available) {
           unavailableLocal.add(name);
           continue;
         }
-        if (!cap.mcpServer) {
+        const serverConfig = cap.mcpServerOverride ?? cap.mcpServer;
+        if (!serverConfig) {
           missing.push(name);
           continue;
         }
-        if (cap.mcpServer.resolver === SHARED_BROWSER_RESOLVER) {
+        if (serverConfig.resolver === SHARED_BROWSER_RESOLVER) {
           // F333: pinned stdio; the ACP session env nominates it to the shared HTTP route.
           const pinned = sharedBrowserStdioServer();
           servers.push({ name, command: pinned.command, args: pinned.args, env: [] });
           continue;
         }
-        if (cap.mcpServer.resolver === 'pencil') {
+        if (serverConfig.resolver === 'pencil') {
           const resolved = await resolvePencilCommand({ projectRoot });
           if (resolved) {
             servers.push({ name, command: resolved.command, args: resolved.args, env: [] });
@@ -414,7 +427,7 @@ export async function resolveAcpMcpServers(
           continue;
         }
         const serverName = cap.pluginId ? cap.id.replaceAll(':', '__') : name;
-        const server = capabilityEntryToAcpMcpServer(serverName, cap.mcpServer, externalRoot);
+        const server = capabilityEntryToAcpMcpServer(serverName, serverConfig, externalRoot);
         if (server) {
           if (servers.some((current) => current.name === server.name)) {
             log.warn({ name: server.name }, 'Skipping duplicate encoded MCP server name');
@@ -442,7 +455,8 @@ export async function resolveAcpMcpServers(
       disabled?.has(name) ||
       retiredCapabilityIds.has(name) ||
       unavailableLocal.has(name) ||
-      carrierBlockedIds.has(name),
+      carrierBlockedIds.has(name) ||
+      sourceDisabledIds.has(name),
   ).length;
   if (effectiveWhitelist.length > 0 && servers.length === 0 && (inactiveFromWhitelist === 0 || missing.length > 0)) {
     throw new Error(

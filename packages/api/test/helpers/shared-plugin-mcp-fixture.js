@@ -107,11 +107,11 @@ export async function sharedPluginFixture() {
       }));
     return server;
   };
-  const refresh = () =>
+  const refresh = (contributionIds = ['ordinary', 'owner']) =>
     launches.activate(
       admission,
       actions.generation('instance'),
-      ['ordinary', 'owner'].map((id) => ({
+      contributionIds.map((id) => ({
         contributionId: id,
         server: {
           name: id,
@@ -122,10 +122,7 @@ export async function sharedPluginFixture() {
           transport: 'stdio',
         },
       })),
-      new Map([
-        ['ordinary', factory('ordinary')],
-        ['owner', factory('owner')],
-      ]),
+      new Map(contributionIds.map((id) => [id, factory(id)])),
     );
   refresh();
   const app = Fastify();

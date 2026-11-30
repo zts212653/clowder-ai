@@ -906,10 +906,18 @@ export function mergeDiscoveryProvenance(existing: CapabilityEntry, tagged: Tagg
   const aliases = new Set(existing.discoveredFromAliases ?? []);
   const variants = new Map((existing.sourceVariants ?? []).map((variant) => [variant.discoveredFrom, variant]));
   for (const source of tagged.sources) {
-    if (source.discoveredFrom === existing.discoveredFrom) continue;
-    aliases.add(source.discoveredFrom);
-    variants.set(source.discoveredFrom, sourceVariant(source));
-    changed = true;
+    // Include the entry's own base source: an upgrade refresh may be the first
+    // time this entry learns per-source launch configs.
+    const previousAliases = aliases.size;
+    if (source.discoveredFrom !== existing.discoveredFrom) aliases.add(source.discoveredFrom);
+    const variant = sourceVariant(source);
+    const previousVariant = variants.get(source.discoveredFrom);
+    if (!previousVariant || JSON.stringify(previousVariant) !== JSON.stringify(variant)) {
+      variants.set(source.discoveredFrom, variant);
+      changed = true;
+    } else if (aliases.size !== previousAliases) {
+      changed = true;
+    }
   }
   if (changed) {
     existing.discoveredFromAliases = [...aliases].sort();
@@ -1048,11 +1056,13 @@ export function isExternalMcpServerAllowedForCarrier(
 ): boolean {
   if (cap.source !== 'external') return true;
   if (cap.allowCrossCarrier === true) return true;
-  const labels = cap.sourceVariants?.length
-    ? cap.sourceVariants.map((variant) => variant.discoveredFrom)
-    : [cap.discoveredFrom, ...(cap.discoveredFromAliases ?? [])].filter(
-        (label): label is string => label !== undefined,
-      );
+  const labels = [
+    ...new Set([
+      ...(cap.discoveredFrom ? [cap.discoveredFrom] : []),
+      ...(cap.discoveredFromAliases ?? []),
+      ...(cap.sourceVariants?.map((variant) => variant.discoveredFrom) ?? []),
+    ]),
+  ];
   if (labels.length === 0) return true;
   const owners = labels
     .map((label) => DISCOVERED_FROM_CLIENT_ID[label])
@@ -1851,10 +1861,10 @@ export function resolveServersForCat(
     if (cap.type !== 'mcp') continue;
     if (isRetiredGithubMcpCapability(cap)) continue;
 
-    // Priority: per-source variant (same-name servers keep their own launch
-    // config) > mcpServerOverride > mcpServer.
+    // Priority: project mcpServerOverride (explicit per-project replacement) >
+    // per-source variant > base mcpServer.
     const variant = resolveDiscoveredVariant(storedCapability, provider);
-    const mcpServer = variant?.mcpServer ?? cap.mcpServerOverride ?? cap.mcpServer;
+    const mcpServer = cap.mcpServerOverride ?? variant?.mcpServer ?? cap.mcpServer;
     if (!mcpServer) continue;
 
     // Per-cat access: single source of truth via isMcpEnabledForCat

@@ -11,6 +11,7 @@ import {
   healCatCafeMcpTopology,
   isExternalMcpServerAllowedForCarrier,
   isOptionalModuleSplitId,
+  mergeDiscoveryProvenance,
   OPTIONAL_MODULE_SPLIT_IDS,
   resolveServersForCat,
 } from '../dist/config/capabilities/capability-orchestrator.js';
@@ -385,4 +386,70 @@ test('ACP carrier filtering stays consistent with explicit project authorization
     ['node_repl'],
   );
   assert.deepEqual(merged[0].args, ['explicit-local.js']);
+});
+
+test('upgrade refresh keeps the base carrier launch config when only another source is re-read', () => {
+  // Old entry written before per-source variants existed.
+  const legacy = entry({
+    id: 'shared_repl',
+    source: 'external',
+    discoveredFrom: 'claude',
+    mcpServer: { command: 'npx', args: ['-y', 'base-claude'] },
+  });
+  const config = configOf([legacy]);
+  const tagged = {
+    server: { name: 'shared_repl', command: 'npx', args: ['-y', 'codex'], enabled: true, source: 'external' },
+    discoveredFrom: 'codex',
+    sources: [
+      {
+        discoveredFrom: 'codex',
+        server: { name: 'shared_repl', command: 'npx', args: ['-y', 'codex'], enabled: true, source: 'external' },
+      },
+    ],
+  };
+  assert.equal(mergeDiscoveryProvenance(legacy, tagged), true);
+
+  // The base source (claude) is still authorized and falls back to its existing
+  // config even though this refresh only carried the codex variant.
+  const claudeServer = resolveServersForCat(config, 'opus').find((server) => server.name === 'shared_repl');
+  assert.equal(claudeServer?.enabled, true, 'upgrade must not disable the original source');
+  assert.deepEqual(claudeServer?.args, ['-y', 'base-claude']);
+  const codexServer = resolveServersForCat(config, 'codex').find((server) => server.name === 'shared_repl');
+  assert.deepEqual(codexServer?.args, ['-y', 'codex']);
+});
+
+test('a source-disabled whitelist entry is inactive, not missing', async (t) => {
+  const root = await tempRoot(t);
+  const config = configOf([
+    entry({
+      id: 'node_repl',
+      source: 'external',
+      discoveredFrom: 'codex',
+      sourceVariants: [{ discoveredFrom: 'codex', enabled: false, mcpServer: { command: 'node', args: ['repl.js'] } }],
+    }),
+  ]);
+  assert.deepEqual(
+    await resolveAcpMcpServers(root, ['node_repl'], undefined, {
+      mcpSupport: true,
+      catId: 'codex',
+      capabilitiesConfig: config,
+    }),
+    [],
+    'a known but source-disabled server must not abort as if it were absent',
+  );
+});
+
+test('project mcpServerOverride wins over a per-source launch variant', () => {
+  const config = configOf([
+    entry({
+      id: 'shared_repl',
+      source: 'external',
+      discoveredFrom: 'codex',
+      mcpServer: { command: 'npx', args: ['base'] },
+      mcpServerOverride: { command: 'node', args: ['project-override'] },
+      sourceVariants: [{ discoveredFrom: 'codex', enabled: true, mcpServer: { command: 'npx', args: ['variant'] } }],
+    }),
+  ]);
+  const server = resolveServersForCat(config, 'codex').find((candidate) => candidate.name === 'shared_repl');
+  assert.deepEqual(server?.args, ['project-override']);
 });

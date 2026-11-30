@@ -1,5 +1,6 @@
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveServersForCat } from '../config/capabilities/capability-orchestrator.js';
+import { withInvocationPluginMcpView } from '../config/capabilities/invocation-plugin-mcp-view.js';
 import { readInvocationMcpConfig } from '../config/capabilities/invoke-mcp-config.js';
 import {
   pluginMcpExposureProject,
@@ -23,6 +24,12 @@ export async function assertSharedPluginMcpAccess(
   deps: {
     threadStore: Pick<IThreadStore, 'get'>;
     supervisor: Pick<PluginRuntimeCarrierRouter, 'resolveMemberMcpView'>;
+    /** Same thread-binding projection used by the provider launch path. */
+    readCollectiveThreadBindings?: (input: {
+      readonly ownerUserId: string;
+      readonly catId: string;
+      readonly threadId: string;
+    }) => Promise<readonly { readonly catId: string; readonly threadId: string }[] | undefined>;
   },
 ): Promise<string> {
   const deny = () => new NativePluginActionError(403, 'Plugin MCP capability is unavailable');
@@ -36,36 +43,55 @@ export async function assertSharedPluginMcpAccess(
     record.sharedMcpContext.capabilityRoot,
     projectRoot,
   );
-  // Local installation policy only fills absent declarations. An explicit project
-  // declaration is already canonical and must still be read afresh on every check.
-  // Resolving every unrelated activation cannot change that existing target policy.
-  const projected = config?.capabilities.some((capability) => capability.id === target.capabilityId)
-    ? config
-    : projectLocalPluginMcpCapabilities(
-        config ?? { version: 2, capabilities: [] },
-        await deps.supervisor.resolveMemberMcpView(),
-        { kind: 'member', projectRoot, memberCatId: record.catId },
-        record.catId,
-      ).config;
-  const matches = projected.capabilities.filter((c) => c.id === target.capabilityId);
-  const capability = matches.length === 1 ? matches[0] : undefined;
-  if (!capability || capability.pluginId !== target.pluginId || capability.mcpServerOverride) throw deny();
-  const name = target.capabilityId.replaceAll(':', '__');
-  if (!resolveServersForCat(projected, record.catId, { accessScope }).some((s) => s.name === name && s.enabled))
-    throw deny();
-  if (member.carrier === 'acp') {
-    const memberRoot = resolveActiveProjectRoot();
-    const acp = getRegisteredAcpConfig(record.catId, memberRoot);
-    if (!acp) throw deny();
-    const servers = await resolveAcpMcpServers(memberRoot, acp.mcpWhitelist ?? [], undefined, {
-      mcpSupport: true,
-      catId: record.catId,
-      capabilitiesConfig: projected,
-      configSourceRoot,
-      accessScope,
-      disabledServerIds: resolveDisabledServerIds(memberRoot, record.catId, projected, { accessScope }),
-    });
-    if (!servers.some((s) => s.name === name)) throw deny();
-  }
-  return projectRoot;
+  const view = await deps.supervisor.resolveMemberMcpView();
+  const bindings = view
+    ? await deps.readCollectiveThreadBindings?.({
+        ownerUserId: record.userId,
+        catId: record.catId,
+        threadId: record.threadId,
+      })
+    : undefined;
+  const scopedView = view && bindings ? { ...view, threadBindings: bindings } : view;
+  const scope = {
+    kind: 'member' as const,
+    projectRoot,
+    memberCatId: record.catId,
+    threadId: record.threadId,
+  };
+  return withInvocationPluginMcpView(
+    async () => {
+      // Local installation policy only fills absent declarations. An explicit
+      // project declaration is already canonical and must still be read afresh
+      // on every check. Resolving every unrelated activation cannot change that
+      // existing target policy — but the view must still be in scope so
+      // thread-bound plugins are gated on both paths.
+      const projected = config?.capabilities.some((capability) => capability.id === target.capabilityId)
+        ? config
+        : projectLocalPluginMcpCapabilities(config ?? { version: 2, capabilities: [] }, scopedView, scope, record.catId)
+            .config;
+      const matches = projected.capabilities.filter((c) => c.id === target.capabilityId);
+      const capability = matches.length === 1 ? matches[0] : undefined;
+      if (!capability || capability.pluginId !== target.pluginId || capability.mcpServerOverride) throw deny();
+      const name = target.capabilityId.replaceAll(':', '__');
+      if (!resolveServersForCat(projected, record.catId, { accessScope }).some((s) => s.name === name && s.enabled))
+        throw deny();
+      if (member.carrier === 'acp') {
+        const memberRoot = resolveActiveProjectRoot();
+        const acp = getRegisteredAcpConfig(record.catId, memberRoot);
+        if (!acp) throw deny();
+        const servers = await resolveAcpMcpServers(memberRoot, acp.mcpWhitelist ?? [], undefined, {
+          mcpSupport: true,
+          catId: record.catId,
+          capabilitiesConfig: projected,
+          configSourceRoot,
+          accessScope,
+          disabledServerIds: resolveDisabledServerIds(memberRoot, record.catId, projected, { accessScope }),
+        });
+        if (!servers.some((s) => s.name === name)) throw deny();
+      }
+      return projectRoot;
+    },
+    scopedView,
+    scope,
+  );
 }

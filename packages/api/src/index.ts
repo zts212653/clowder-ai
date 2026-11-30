@@ -6007,6 +6007,7 @@ async function initializeApi(
     registry,
     threadStore,
     sources: { messageStore },
+    readCollectiveThreadBindings: (input) => collectiveThreadBindings?.read(input),
     apiBaseUrl: `http://127.0.0.1:${PORT}`,
     deploymentId: sharedMcpDeploymentId(`http://127.0.0.1:${PORT}`),
   });
