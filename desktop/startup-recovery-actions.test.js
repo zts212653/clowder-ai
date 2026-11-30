@@ -356,7 +356,10 @@ test('opening the log folder is auxiliary and returns to the failure dialog', as
   const recovery = createNativeStartupRecovery({
     runtime: { frontendPort: 38851, apiPort: 38852, redisPort: 38853 },
     userDataRoot: '/qa',
-    app: { relaunch: () => assert.fail('log folder must not relaunch'), exit: () => assert.fail('log folder must not exit') },
+    app: {
+      relaunch: () => assert.fail('log folder must not relaunch'),
+      exit: () => assert.fail('log folder must not exit'),
+    },
     shell: {
       openPath: async (target) => {
         opened++;
