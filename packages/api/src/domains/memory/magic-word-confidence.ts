@@ -16,7 +16,10 @@
  *   3. cocreator + @cat mention         → high  a brake directed at a specific cat
  *   4. cocreator, otherwise             → mid   present but ambiguous
  *
- * The 10-word table stays single-sourced in the F192 detector (AC-A5: no dup).
+ * The 10-word table stays single-sourced in the shared detector (AC-A5: no dup).
+ * F333 切片 T6-A: the detector's canonical home is the zero-dependency input
+ * TelemetryPort at `infrastructure/telemetry/magic-word` — memory consumes it,
+ * it does not own it.
  */
 
 import type { EventConfidence } from '@cat-cafe/shared';
@@ -24,7 +27,7 @@ import {
   detectMagicWords,
   MAGIC_WORD_PATTERNS,
   type MagicWordHit,
-} from '../../infrastructure/harness-eval/task-outcome/magic-word-detector.js';
+} from '../../infrastructure/telemetry/magic-word/index.js';
 
 export interface GradedMagicWordHit extends MagicWordHit {
   confidence: EventConfidence;

@@ -1121,8 +1121,10 @@ describe('outbound sync runtime closure', { skip: !isHomeRepo && 'sync manifest 
   it('keeps public magic-word tests on exported governance, independent of private staging', () => {
     const stagingRef = 'cat-cafe-skills/refs/l0-staging-content.md';
     const sharedRulesRef = 'cat-cafe-skills/refs/shared-rules.md';
+    // F333 切片 T6-A: the detector moved to the zero-dependency input TelemetryPort,
+    // so its test lives under test/infrastructure/telemetry/, not harness-eval.
     const magicWordTest = readFileSync(
-      resolve(ROOT, 'packages/api/test/harness-eval/task-outcome-magic-word-detector.test.js'),
+      resolve(ROOT, 'packages/api/test/infrastructure/telemetry/magic-word-detector.test.js'),
       'utf8',
     );
     const eventsRouteTest = readFileSync(resolve(ROOT, 'packages/api/test/events-route.test.js'), 'utf8');

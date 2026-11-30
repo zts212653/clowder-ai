@@ -14,21 +14,23 @@ import { describe, it } from 'node:test';
  *   - cocreator + @cat mention        → high (a brake directed at a cat)
  *   - cocreator, otherwise            → mid  (present but ambiguous)
  *
- * Source of truth for the 10-word table stays in the F192 detector (AC-A5: no dup).
+ * Source of truth for the 10-word table stays in the shared detector (AC-A5: no dup).
+ * F333 切片 T6-A moved that single source into the zero-dependency input telemetry
+ * port, so this test loads it from `infrastructure/telemetry/magic-word`.
  */
 
 const loadMod = () => import('../../dist/domains/memory/magic-word-confidence.js');
-const loadF192 = () => import('../../dist/infrastructure/harness-eval/task-outcome/magic-word-detector.js');
+const loadDetector = () => import('../../dist/infrastructure/telemetry/magic-word/index.js');
 
 describe('F227 PR-2: magic word confidence grading', () => {
-  it('reuses the F192 word table instead of redefining it (AC-A5)', async () => {
+  it('reuses the shared word table instead of redefining it (AC-A5)', async () => {
     const mod = await loadMod();
-    const f192 = await loadF192();
+    const detector = await loadDetector();
     const graded = mod.detectGradedMagicWords('这是脚手架吧 @opus', { authoredByCocreator: true });
     assert.equal(graded.length, 1);
     assert.equal(graded[0].word, '脚手架');
-    // the confidence module must not ship its own table — it reads the F192 one
-    assert.ok(f192.MAGIC_WORD_PATTERNS.includes('脚手架'));
+    // the confidence module must not ship its own table — it reads the shared one
+    assert.ok(detector.MAGIC_WORD_PATTERNS.includes('脚手架'));
     assert.equal(mod.MAGIC_WORD_PATTERNS, undefined, 'confidence module must not redefine the table');
   });
 
@@ -84,9 +86,9 @@ describe('F227 PR-2: magic word confidence grading', () => {
 
   it('gradeMagicWordHits grades pre-detected hits (used by backfill)', async () => {
     const mod = await loadMod();
-    const f192 = await loadF192();
+    const detector = await loadDetector();
     const msg = '补锅匠 @codex 别逐点修补';
-    const hits = f192.detectMagicWords(msg);
+    const hits = detector.detectMagicWords(msg);
     const graded = mod.gradeMagicWordHits(msg, hits, { authoredByCocreator: true });
     assert.equal(graded.length, 1);
     assert.equal(graded[0].word, '补锅匠');

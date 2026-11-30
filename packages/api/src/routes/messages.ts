@@ -60,6 +60,10 @@ import {
   resolveVisibleReplyParent,
 } from '../domains/cats/services/stores/visibility.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
+// F333 插件化波次 1 (切片 T6-A): magic-word detection is the zero-dependency Host
+// input TelemetryPort — the reverse deep import into infrastructure/harness-eval
+// is removed by design (D3-③ of the final pluginization plan).
+import { detectMagicWordTelemetry } from '../infrastructure/telemetry/magic-word/index.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { normalizeJsonUnicode } from '../utils/json-unicode.js';
 import { buildThreadDeepLink } from '../utils/thread-deep-link.js';
@@ -197,13 +201,12 @@ async function tryDetectMagicWords(
     return;
   }
   try {
-    const { detectMagicWords } = await import('../infrastructure/harness-eval/task-outcome/magic-word-detector.js');
-    const hits = detectMagicWords(content);
-    if (hits.length > 0) {
-      // 砚砚 (non-blocking): pass a short excerpt of the triggering message so the
-      // Event summary carries 原话 context, not just the magic word itself.
-      const excerpt = content.length > 200 ? `${content.slice(0, 200)}…` : content;
-      onMagicWordDetected(hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, excerpt);
+    // F333 切片 T6-A: detection runs against the zero-dependency input TelemetryPort
+    // (infrastructure/telemetry/magic-word), not the harness-eval task tree. Pure
+    // function — no dynamic import needed.
+    const detection = detectMagicWordTelemetry(content);
+    if (detection) {
+      onMagicWordDetected(detection.hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, detection.excerpt);
     }
   } catch {
     // Best-effort: the detection/dispatch wrapper must not fail message send. The

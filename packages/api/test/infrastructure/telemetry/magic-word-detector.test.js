@@ -4,11 +4,12 @@ import { describe, it } from 'node:test';
 
 import {
   detectMagicWords,
+  detectMagicWordTelemetry,
   MAGIC_WORD_PATTERNS,
-} from '../../dist/infrastructure/harness-eval/task-outcome/magic-word-detector.js';
+} from '../../../dist/infrastructure/telemetry/magic-word/index.js';
 
-const SHARED_RULES_URL = new URL('../../../../cat-cafe-skills/refs/shared-rules.md', import.meta.url);
-const STAGING_CONTENT_URL = new URL('../../../../cat-cafe-skills/refs/l0-staging-content.md', import.meta.url);
+const SHARED_RULES_URL = new URL('../../../../../cat-cafe-skills/refs/shared-rules.md', import.meta.url);
+const STAGING_CONTENT_URL = new URL('../../../../../cat-cafe-skills/refs/l0-staging-content.md', import.meta.url);
 
 function readSharedRuleMagicWords() {
   const rulesText = readFileSync(SHARED_RULES_URL, 'utf8');
@@ -96,4 +97,50 @@ describe('Magic Word Runtime Detector (F192 Phase G AC-G12)', () => {
       assert.deepEqual(MAGIC_WORD_PATTERNS, sourceWords);
     },
   );
+});
+
+describe('detectMagicWordTelemetry — F333 切片 T6-A zero-dependency input TelemetryPort', () => {
+  it('returns null for a message without magic words', () => {
+    assert.equal(detectMagicWordTelemetry('请帮我看看这个 PR'), null);
+    assert.equal(detectMagicWordTelemetry(''), null);
+    assert.equal(detectMagicWordTelemetry(null), null);
+    assert.equal(detectMagicWordTelemetry(undefined), null);
+  });
+
+  it('returns hits plus a verbatim excerpt for short messages', () => {
+    const content = '这个方案是脚手架，不是终态';
+    const detection = detectMagicWordTelemetry(content);
+    assert.ok(detection);
+    assert.equal(detection.hits[0].word, '脚手架');
+    assert.equal(detection.excerpt, content);
+  });
+
+  it('truncates the excerpt to 200 chars plus ellipsis for long messages', () => {
+    const content = `${'长'.repeat(300)}脚手架`;
+    const detection = detectMagicWordTelemetry(content);
+    assert.ok(detection);
+    assert.equal(detection.excerpt.length, 201);
+    assert.ok(detection.excerpt.endsWith('…'));
+  });
+});
+
+describe('F333 切片 T6-A — the reverse coupling stays removed (D3-③)', () => {
+  const readSrc = (relative) => readFileSync(new URL(relative, import.meta.url), 'utf8');
+  const routesSource = readSrc('../../../src/routes/messages.ts');
+  const confidenceSource = readSrc('../../../src/domains/memory/magic-word-confidence.ts');
+  const portSource = readSrc('../../../src/infrastructure/telemetry/magic-word/index.ts');
+
+  it('message ingestion no longer reaches into the harness-eval task tree', () => {
+    assert.doesNotMatch(routesSource, /from\s+['"][^'"]*harness-eval/);
+    assert.match(routesSource, /from\s+['"][^'"]*telemetry\/magic-word\/index\.js['"]/);
+  });
+
+  it('event-memory grading reads the port, not the eval tree', () => {
+    assert.doesNotMatch(confidenceSource, /from\s+['"][^'"]*harness-eval/);
+    assert.match(confidenceSource, /from\s+['"][^'"]*telemetry\/magic-word\/index\.js['"]/);
+  });
+
+  it('keeps the input telemetry port dependency-free', () => {
+    assert.doesNotMatch(portSource, /^\s*import\s/m);
+  });
 });
