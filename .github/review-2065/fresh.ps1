@@ -7,7 +7,7 @@ try {
   $install = Join-Path $root 'program'
   $profileData = Join-Path $install ('user-state\' + $sid)
   $business = Join-Path $profileData 'Clowder AI'
-  Save-Receipt 'scope' @{ journey='fresh'; target=$install; actualWindowsSid=$sid; ordinaryABandAdminCUac=$false; dataRootOverride=$false; warmup=$false; syntheticDataOnly=$true }
+  Save-Receipt 'scope' @{ journey='fresh'; candidate=$env:CANDIDATE_HEAD; target=$install; actualWindowsSid=$sid; ordinaryABandAdminCUac=$false; dataRootOverride=$false; warmup=$false; syntheticDataOnly=$true }
   [IO.File]::WriteAllBytes((Join-Path $workspace 'original-picture.png'),[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6z9sAAAAASUVORK5CYII='))
   [IO.File]::WriteAllText((Join-Path $workspace 'original-upload.txt'), ('Fresh package document ' + [Guid]::NewGuid().ToString('N')))
   @{ workspace=$workspace; writerVersion='1.14.0' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'scenario.json') -Encoding utf8

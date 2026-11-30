@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { HEAD, VERSION, validateProducer, validateLegacyAsset, validateMember } from './contracts.mjs';
 
 function fixture() {
-  const run = { id: 46347101448, head_sha: HEAD, event: 'workflow_dispatch',
+  const run = { id: 46356019868, head_sha: HEAD, event: 'workflow_dispatch',
     path: '.github/workflows/build-windows-desktop.yml', status: 'completed', conclusion: 'success',
     repository: { full_name: 'zts212653/clowder-ai' }, run_attempt: 1 };
   const job = { name: 'Windows Installer + Portable', run_id: run.id, run_attempt: 1,

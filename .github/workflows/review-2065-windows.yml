@@ -15,11 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [legacy]
+        journey: [fresh]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      PRODUCER_RUN: '46347101448'
+      PRODUCER_RUN: '46356019868'
       JOURNEY: ${{ matrix.journey }}
     steps:
       - uses: actions/checkout@v4

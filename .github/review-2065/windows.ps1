@@ -7,7 +7,7 @@ try {
   Save-Receipt 'volumes' $volumes
   if ($root -notmatch '^D:\\' -or $volumes.Count -ne 2 -or @($volumes.UniqueId | Select-Object -Unique).Count -ne 2) { throw 'Distinct C and D volumes are required' }
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  Save-Receipt 'scope' @{ fixtureAccount=$sid; source='official v0.14.1 Setup'; candidate='03dc49dc52c872209756ee2aa9addadbb570d64b'; ordinaryABandAdminCUac=$false; sourceRoot=$croot; inputRoot=$root; productPortMode='ordinary DesktopDataRoot'; syntheticDataOnly=$true }
+  Save-Receipt 'scope' @{ fixtureAccount=$sid; source='official v0.14.1 Setup'; candidate=$env:CANDIDATE_HEAD; ordinaryABandAdminCUac=$false; sourceRoot=$croot; inputRoot=$root; productPortMode='ordinary DesktopDataRoot'; syntheticDataOnly=$true }
   [IO.File]::WriteAllBytes((Join-Path $workspace 'original-picture.png'),[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6z9sAAAAASUVORK5CYII='))
   [IO.File]::WriteAllText((Join-Path $workspace 'original-upload.txt'), ('Original old-package document ' + [Guid]::NewGuid().ToString('N')))
   @{ workspace=$workspace; writerVersion='0.14.1' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'scenario.json') -Encoding utf8

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
-export const HEAD = '03dc49dc52c872209756ee2aa9addadbb570d64b';
+export const HEAD = 'c6694870db8efd15caeac6601d625f8a8c422fef';
 export const VERSION = '1.14.0';
 export const REPOSITORY = 'zts212653/clowder-ai';
 export const LEGACY_DIGEST = 'sha256:e9022222cedb4fa70f772278399a2c2972e1ca6a9c0b3365c0e335289460db45';

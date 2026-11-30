@@ -17,6 +17,7 @@ const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'pr2065-legacy-')
 const evidence = path.join(root, 'evidence');
 fs.mkdirSync(evidence);
 fs.appendFileSync(process.env.GITHUB_ENV, 'CANDIDATE_ROOT=' + root + '\n');
+fs.appendFileSync(process.env.GITHUB_ENV, 'CANDIDATE_HEAD=' + HEAD + '\n');
 async function gh(endpoint, destination, binary = false) {
   const args = ['api', endpoint, ...(binary ? ['-H', 'Accept: application/octet-stream'] : [])];
   const child = spawn('gh', args, { stdio: ['ignore', 'pipe', 'inherit'], shell: false });
