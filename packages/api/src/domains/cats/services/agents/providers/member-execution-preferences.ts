@@ -23,6 +23,9 @@ export function captureMemberExecutionPreferences(catId: string, config: CatConf
       ? { effortSource: explicitEffort ? ('member' as const) : ('platform_default' as const) }
       : {}),
     nativeAuthentication: usesNativeToolConfiguration(config),
+    ...(config.agentProvider === 'plugin:official.agent-kimi/kimi' && config.executionApproval === 'ask_user'
+      ? { workspaceWriteApproval: 'ask_user' as const }
+      : {}),
   });
 }
 
