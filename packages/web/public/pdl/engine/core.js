@@ -456,18 +456,18 @@ const STREAM_OLDER = { load: null, loading: null };   /* 对话区登记较早�
 /* 落点强调：跳转 / 定位停下来之后，目标闪一下（--dur-emph）。节点上直接加类；期间重画时组件按 landed(key) 照样画上，到时清掉 */
 const LANDED = {};
 function landed(key) { return !!LANDED[key]; }
-function land(el, key, cls) {
+function land(el, key, cls, selector) {
   if (LANDED[key]) clearTimeout(LANDED[key].t);
   el.classList.add(cls);
-  LANDED[key] = { cls: cls, t: setTimeout(function () { delete LANDED[key]; document.querySelectorAll('.' + cls).forEach(function (x) { x.classList.remove(cls); }); }, ms('--dur-emph')) };
+  LANDED[key] = { cls: cls, t: setTimeout(function () { delete LANDED[key]; document.querySelectorAll(':is(' + selector + ').' + cls).forEach(function (x) { x.classList.remove(cls); }); }, ms('--dur-emph')) };   /* 到期只清这个落点；按选择器重找，目标在重画后换了节点也一样 */
 }
 /* 定位一个节点：滚进视口，落点强调（行用 emph-ring）。app 只给属性名和值（data-<attr>="<value>"），不碰页面；at = 'center'（默认）| 'start'，ring: false 只滚不闪 */
 function locateNode(attr, value, o) {
   o = o || {};
-  const el = document.querySelector('[data-' + attr + '="' + CSS.escape(String(value)) + '"]'); if (!el) return false;
+  const selector = '[data-' + attr + '="' + CSS.escape(String(value)) + '"]', el = document.querySelector(selector); if (!el) return false;
   if (ENGINE_PARTS.reveal) ENGINE_PARTS.reveal(el);
   el.scrollIntoView({ block: o.at || 'center' });
-  if (o.ring !== false) land(el, attr + ':' + value, 'emph-ring');
+  if (o.ring !== false) land(el, attr + ':' + value, 'emph-ring', selector);
   return true;
 }
 let JUMP_WAIT = null;   /* 正在滚向的那次跳转：重画后看一眼流 / 目标还在不在 */
@@ -495,7 +495,7 @@ function scrollToMessage(mid, done) {
   jumpDrop();   /* 新的跳转先接替旧的，包括已经在位、无需滚动的落点 */
   const s = document.getElementById('stream'); done = done || function () {};
   /* 只认消息节点（流的直接子项）：按钮、引用这类也带 data-mid，不能当成落点；正在输出的那条用 data-run 标它的消息号 */
-  const el = s && s.querySelector('[data-stream] > [data-mid="' + mid + '"], [data-stream] > [data-run="' + mid + '"]');
+  const selector = '[data-stream] > [data-mid="' + mid + '"], [data-stream] > [data-run="' + mid + '"]', el = s && s.querySelector(selector);
   if (!el && ENGINE_PARTS.unitsAll && ENGINE_PARTS.unitsAll()) { scrollToMessage(mid, done); return; }   /* 目标在数据里但还没画（长列表分批画）：先全画上 */
   if (!el) {
     if (STREAM_OLDER.load) {
@@ -521,7 +521,7 @@ function scrollToMessage(mid, done) {
     done(false); return;
   }
   let live = true;
-  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; JUMP_LANDED = mid; land(el, mid, 'emph'); done(true, el); };
+  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; JUMP_LANDED = mid; land(el, mid, 'emph', selector); done(true, el); };
   /* 滚动途中整页重画换掉了消息流（或目标节点）：旧节点上的 scrollend 不会再来，按 mid 重新找一次再滚 */
   const again = function () { if (!live) return; live = false; JUMP_WAIT = null; scrollToMessage(mid, done); };
   /* 已经在位（或滚不动）时不会有 scrollend：读一下目标和当前的差（只读，不用来定位）。

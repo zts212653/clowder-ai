@@ -32,7 +32,7 @@ function replyRef(r) {
 }
 function msgFrame(o) {
   const n = o.notes || {}, note = function (k) { return n[k] ? ' data-note="' + n[k] + '"' : ''; };
-  if (o.frame === 'day') return '<div class="day">' + h(o.text) + '</div>';
+  if (o.frame === 'day') return '<div class="day" data-k="' + h(o.mid) + '">' + h(o.text) + '</div>';
   if (o.frame === 'bare') return o.body;
   /* 发送者：成员、你、插件、系统同一个 from 结构（没有 from 时用 who） */
   const m = o.side === 'right' ? null : o.from || o.who || null, w = m ? whoInfo(m, o.source) : null;   /* 右边只会是你：不画自己的头像和名字 */
