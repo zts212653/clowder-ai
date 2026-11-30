@@ -18,11 +18,7 @@ import { COMMIT_LIFECYCLE_RESPONSE_WITH_LEDGER_LUA } from './lifecycle-response-
 import { withOwnerUncertaintyIndex } from './owner-uncertainty-lua.js';
 import { readOwnerUncertainty } from './owner-uncertainty-read.js';
 import { recordRedisCompanionAcceptance } from './redis-companion-acceptance.js';
-import {
-  artifactMessageHash,
-  MESSAGE_ARTIFACT_FIELDS,
-  MESSAGE_WORK_LINK_FIELDS,
-} from './redis-message-artifact-fields.js';
+import { artifactMessageHash, MESSAGE_ARTIFACT_FIELDS } from './redis-message-artifact-fields.js';
 import { readArtifactBeforeRange, readArtifactMessagePage } from './redis-message-artifact-page.js';
 import { evidenceMessageHash, MESSAGE_EVIDENCE_FIELDS } from './redis-message-evidence-fields.js';
 import { MESSAGE_RECIPIENT_FIELDS, recipientMessageHash } from './redis-message-recipient-fields.js';
@@ -3431,7 +3427,7 @@ export class RedisMessageStore {
           options?.recipientProjection
             ? { recipientOnly: true, strict: true }
             : options?.artifactProjection
-              ? { artifactOnly: options.artifactProjection, strict: true }
+              ? { artifactOnly: true, strict: true }
               : undefined,
         );
         storageRoundTrips += 1;
@@ -4496,7 +4492,7 @@ return 1`,
       strict?: boolean;
       humanOnly?: true;
       evidenceOnly?: true;
-      artifactOnly?: true | 'with-content';
+      artifactOnly?: true;
       recipientOnly?: true;
     },
   ): Promise<StoredMessage[]> {
@@ -4505,10 +4501,8 @@ return 1`,
       if (options?.humanOnly) pipeline.eval(HUMAN_SOURCE_HASH_LUA, 1, MessageKeys.detail(id));
       else if (options?.evidenceOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_EVIDENCE_FIELDS);
       else if (options?.recipientOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_RECIPIENT_FIELDS);
-      else if (options?.artifactOnly) {
-        const fields = options.artifactOnly === 'with-content' ? MESSAGE_WORK_LINK_FIELDS : MESSAGE_ARTIFACT_FIELDS;
-        pipeline.hmget(MessageKeys.detail(id), ...fields);
-      } else pipeline.hgetall(MessageKeys.detail(id));
+      else if (options?.artifactOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_ARTIFACT_FIELDS);
+      else pipeline.hgetall(MessageKeys.detail(id));
     }
     let span: MessageReadSpan | undefined;
     try {
@@ -4546,7 +4540,7 @@ return 1`,
         const d = options?.recipientOnly
           ? recipientMessageHash(data, ids[index])
           : options?.artifactOnly
-            ? artifactMessageHash(data, options.artifactOnly === 'with-content')
+            ? artifactMessageHash(data)
             : options?.humanOnly
               ? humanSourceHash(data)
               : options?.evidenceOnly

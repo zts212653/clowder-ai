@@ -5,11 +5,7 @@ import type { IMessageStore, StoredMessage } from '../../stores/ports/MessageSto
 import type { ITaskStore } from '../../stores/ports/TaskStore.js';
 import { TaskPageCursorExpiredError } from '../../stores/ports/TaskStoreContract.js';
 import { getTimelineOrderTime } from '../../stores/visibility.js';
-import {
-  aggregateProjectedThreadArtifacts,
-  projectMessageArtifactSlice,
-  type WorkspaceLinkArtifactReader,
-} from './thread-artifacts-aggregator.js';
+import { aggregateProjectedThreadArtifacts, projectMessageWorkSlice } from './thread-artifacts-aggregator.js';
 import { threadWorksPrs } from './thread-works-prs.js';
 
 const positionSchema = z
@@ -62,9 +58,9 @@ function decodeCursor(token: string | undefined, owner: string): Cursor {
   }
 }
 
-const fingerprint = (message: StoredMessage, linked: readonly ThreadArtifactDTO[]) =>
+const fingerprint = (message: StoredMessage) =>
   createHash('sha256')
-    .update(JSON.stringify([message.id, message.timestamp, message.extra, message.contentBlocks, linked]))
+    .update(JSON.stringify([message.id, message.timestamp, message.extra, message.contentBlocks]))
     .digest('hex');
 
 /** No persisted catalogue/session: only positions over original stores, authorized afresh for each HTTP read. */
@@ -75,7 +71,6 @@ export async function readGlobalWorksPage(input: {
   messages?: IMessageStore;
   tasks?: ITaskStore;
   accepted: (threadId: string, messages: readonly StoredMessage[]) => Promise<ThreadArtifactDTO[]>;
-  readLinked?: WorkspaceLinkArtifactReader;
   ownedWorks?: (
     threadId: string,
     after?: string,
@@ -201,7 +196,7 @@ export async function readGlobalWorksPage(input: {
       position.before?.id,
       input.userId,
       remaining,
-      { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
+      { includeQueuedCatMessages: true, artifactProjection: true },
     );
     if (page.scannedCount > remaining || page.scannedCount < 0 || (!page.exhausted && !page.nextCursor))
       throw new WorksPageError('Invalid message page', 503);
@@ -214,14 +209,13 @@ export async function readGlobalWorksPage(input: {
     let split = false;
     for (const message of messages) {
       const offset = position.resume?.offset ?? 0;
-      const linked = (await input.readLinked?.(message)) ?? [];
-      const digest = position.resume ? fingerprint(message, linked) : undefined;
+      const digest = position.resume ? fingerprint(message) : undefined;
       if (position.resume && digest !== position.resume.fingerprint)
         throw new WorksPageError('Work publication changed; reload catalogue', 409);
-      const accepted = [...(await input.accepted(thread.id, [message])), ...linked];
+      const accepted = await input.accepted(thread.id, [message]);
       const room = 512 - artifacts.length;
       const acceptedSlice = accepted.slice(offset, offset + room);
-      const projection = projectMessageArtifactSlice(
+      const projection = projectMessageWorkSlice(
         message,
         Math.max(0, offset - accepted.length),
         room - acceptedSlice.length,
@@ -229,7 +223,7 @@ export async function readGlobalWorksPage(input: {
       append([...acceptedSlice, ...projection.artifacts]);
       const consumed = offset + acceptedSlice.length + projection.artifacts.length;
       if (consumed < accepted.length + projection.total) {
-        position.resume = { id: message.id, offset: consumed, fingerprint: digest ?? fingerprint(message, linked) };
+        position.resume = { id: message.id, offset: consumed, fingerprint: digest ?? fingerprint(message) };
         split = true;
         break;
       }

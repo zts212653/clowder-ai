@@ -77,7 +77,6 @@ test(
           sourceMessageId: 'm',
           type: 'file',
           name: 'result.pdf',
-          mime: 'application/pdf',
           url: '/uploads/result.pdf',
           publicationItem: { kind: 'content-block', index: 2 },
         },
@@ -88,14 +87,6 @@ test(
         assert.ok(fields.includes('contentBlocks') && fields.includes('extra'));
         assert.ok(!fields.some((field) => ['content', 'thinking', 'toolEvents', 'metadata'].includes(field)));
       }
-      const worksPage = await messages.getByThreadBeforeBounded('T', timestamp + 1, 10, undefined, 'alice', 10, {
-        includeQueuedCatMessages: true,
-        artifactProjection: 'with-content',
-      });
-      assert.equal(worksPage.messages[0].content, 'excluded-top-level-canary');
-      const workFields = selectedFields.at(-1);
-      assert.ok(workFields.includes('content'));
-      assert.ok(!workFields.some((field) => ['thinking', 'toolEvents', 'metadata'].includes(field)));
       t.diagnostic(
         JSON.stringify({ retainedTextCodeUnits: text.length, retainedBlockTypes: contentBlocks.map((b) => b.type) }),
       );

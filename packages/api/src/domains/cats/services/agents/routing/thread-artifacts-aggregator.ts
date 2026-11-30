@@ -28,7 +28,6 @@ import { getTimelineOrderTime } from '../../stores/visibility.js';
 const THREAD_SCAN_PAGE = 200;
 
 type ThreadMessageScanStore = Pick<IMessageStore, 'getByThread' | 'getByThreadBefore'>;
-export type WorkspaceLinkArtifactReader = (message: StoredMessage) => Promise<ThreadArtifactDTO[]>;
 
 /** Preserve publication-order cursors and owner visibility for every historical page. */
 async function* readThreadMessagePages(
@@ -36,9 +35,9 @@ async function* readThreadMessagePages(
   threadId: string,
   userId?: string,
   pageSize: number = THREAD_SCAN_PAGE,
-  artifactProjection: boolean | 'with-content' = false,
+  artifactProjection = false,
 ): AsyncGenerator<StoredMessage[]> {
-  const options = { includeQueuedCatMessages: true, ...(artifactProjection ? { artifactProjection } : {}) };
+  const options = { includeQueuedCatMessages: true, ...(artifactProjection ? { artifactProjection: true } : {}) };
   let cursor: { ts: number; id: string } | undefined;
   for (;;) {
     const page = cursor
@@ -73,21 +72,14 @@ export async function collectThreadMessageArtifacts(
   threadId: string,
   userId?: string,
   observePage?: (page: readonly StoredMessage[]) => void,
-  readLinked?: WorkspaceLinkArtifactReader,
+  worksOnly = false,
 ): Promise<ThreadArtifactDTO[]> {
   const artifacts: ThreadArtifactDTO[] = [];
-  for await (const page of readThreadMessagePages(
-    store,
-    threadId,
-    userId,
-    THREAD_SCAN_PAGE,
-    readLinked ? 'with-content' : true,
-  )) {
+  for await (const page of readThreadMessagePages(store, threadId, userId, THREAD_SCAN_PAGE, true)) {
     observePage?.(page);
     // Preserve traversal order: equal-time ref replacement and no-ref ties depend on it.
-    for (const artifact of projectMessageArtifacts(page)) artifacts.push(artifact);
-    if (readLinked) {
-      for (const message of page) artifacts.push(...(await readLinked(message)));
+    for (const artifact of projectMessageArtifacts(page)) {
+      if (!worksOnly || isPublishedMessageWork(artifact)) artifacts.push(artifact);
     }
   }
   return artifacts;
@@ -227,14 +219,19 @@ export function projectMessageArtifacts(messages: readonly AggregatorMessage[]):
 }
 
 /** A single gallery cannot make one catalogue response or one F309 lookup unbounded. */
-export function projectMessageArtifactSlice(message: AggregatorMessage, offset: number, limit: number) {
+export function projectMessageWorkSlice(message: AggregatorMessage, offset: number, limit: number) {
   const artifacts: ThreadArtifactDTO[] = [];
   let total = 0;
   visitMessageArtifacts([message], (artifact) => {
+    if (!isPublishedMessageWork(artifact)) return;
     if (total >= offset && artifacts.length < limit) artifacts.push(artifact);
     total += 1;
   });
   return { artifacts, total };
+}
+
+function isPublishedMessageWork(artifact: ThreadArtifactDTO): boolean {
+  return isRecentWork(artifact) || (artifact.catId !== null && artifact.type === 'audio');
 }
 
 function compareMessageRecentArtifacts(left: ThreadArtifactDTO, right: ThreadArtifactDTO): number {

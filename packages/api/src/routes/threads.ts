@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { type CloudBindingRefusal, catRegistry } from '@cat-cafe/shared';
 import {
   type CloudConversationProvider,
@@ -17,7 +16,7 @@ import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
 
 import type { CatId, GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
 import { catIdSchema, projectThreadWorks } from '@cat-cafe/shared';
-import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 import type { InvocationTracker } from '../domains/cats/services/agents/invocation/InvocationTracker.js';
@@ -76,18 +75,12 @@ import {
 } from '../domains/collaborative-content/works/catalogue.js';
 import { projectThreadRelations } from '../domains/thread-navigation/thread-relation-projection.js';
 import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/video-studio/content-owner/global-artifact-work-lineage.js';
-import { createWorkspaceLinkArtifactReader } from '../domains/workspace/workspace-link-artifacts.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { CHATGPT_CHAT_URL_REGEX } from '../utils/chatgpt-chat-url.js';
 import { migrateStoredProjectPath, validateNewProjectPath } from '../utils/persistent-project-path.js';
-import {
-  resolveDirectLocalAuthorizationUserId,
-  resolveSessionUserId,
-  resolveStrictUserId,
-  resolveUserId,
-} from '../utils/request-identity.js';
+import { resolveStrictUserId, resolveUserId } from '../utils/request-identity.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
 import { readRecentWorksView } from './recent-works-view.js';
 import {
@@ -97,7 +90,6 @@ import {
 } from './sidebar-presence-projection.js';
 import { createSidebarCompositionTimer, sendCanonicalSidebarSnapshot } from './sidebar-snapshot-http.js';
 import { createThreadProjectPathResolver, mapThreadList } from './thread-list-project-migration.js';
-import { workspaceDirectHuman } from './workspace-direct-human.js';
 
 const log = createModuleLogger('routes/threads');
 const WRITE_OPS = new Set(['edit', 'create', 'delete']);
@@ -106,21 +98,6 @@ const recentWorksQuerySchema = z
     view: z.literal('recent-works'),
     projectId: z.string().min(1).max(4096).optional(),
     limit: z.coerce.number().int().min(1).max(12).default(3),
-    cursor: z.string().min(1).max(8192).optional(),
-  })
-  .strict();
-const recentWorksPositionSchema = z
-  .object({
-    scope: z.string().length(64),
-    before: z.union([
-      z.object({ timestamp: z.number().finite().nonnegative(), id: z.string().min(1).max(256).optional() }).strict(),
-      z
-        .object({
-          afterThread: z.string().min(1).max(256).optional(),
-          pending: z.array(z.tuple([z.string().min(1).max(256), z.number().finite().nonnegative()])).max(32),
-        })
-        .strict(),
-    ]),
   })
   .strict();
 const worksQuerySchema = z.object({ view: z.literal('works') }).strict();
@@ -591,14 +568,6 @@ async function projectGlobalArtifactWorkLineage(
 
 function withoutWorkLineage(artifacts: readonly GlobalArtifactDTO[]) {
   return artifacts.map(({ work: _unavailableWork, ...artifact }) => artifact);
-}
-
-function workspaceLinkReader(request: FastifyRequest, userId: string) {
-  const workspaceUser = workspaceDirectHuman(
-    request,
-    (request) => resolveSessionUserId(request) ?? resolveDirectLocalAuthorizationUserId(request),
-  );
-  return workspaceUser === userId ? createWorkspaceLinkArtifactReader(userId) : undefined;
 }
 
 // Accepted-file availability is independent of the F138 work-lineage contract.
@@ -1716,10 +1685,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
               messageStore,
               threadId,
               userId,
-              (page) => {
-                receipts.push(...projectAppliedWorkspaceReceipts(page));
-              },
-              worksView ? workspaceLinkReader(request, userId) : undefined,
+              (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+              worksView,
             ),
           )
         : [];
@@ -1864,33 +1831,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         reply.status(400);
         return { error: 'Invalid recent works query' };
       }
-      const { projectId, cursor } = parsed.data;
-      const scope = createHash('sha256')
-        .update(JSON.stringify([userId, projectId ?? null]))
-        .digest('hex');
-      let before: z.infer<typeof recentWorksPositionSchema>['before'] | undefined;
-      if (cursor) {
-        try {
-          const position = recentWorksPositionSchema.parse(
-            JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')),
-          );
-          if (position.scope !== scope || 'pending' in position.before !== (projectId !== undefined)) {
-            return reply.code(400).send({ error: 'Invalid recent works cursor' });
-          }
-          before = position.before;
-        } catch {
-          return reply.code(400).send({ error: 'Invalid recent works cursor' });
-        }
-      }
-      const { nextScan, ...result } = await readRecentWorksView({
+      return readRecentWorksView({
         userId,
         limit: parsed.data.limit,
-        projectId,
-        cursor: before,
+        projectId: parsed.data.projectId,
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,
-        readLinked: workspaceLinkReader(request, userId),
         resolveLineage: (artifacts) => projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, artifacts),
         readAccepted: (threadId, messages) =>
           readAcceptedWorkspaceArtifacts(
@@ -1900,9 +1847,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             projectAppliedWorkspaceReceipts(messages),
           ),
       });
-      if (nextScan === undefined) return result;
-      const position = Buffer.from(JSON.stringify({ scope, before: nextScan }));
-      return { ...result, nextCursor: position.toString('base64url') };
     }
 
     return withIndependentWorksRead(opts.artifactWorkLineage?.independent, userId, async (independentWorks) => {
@@ -1917,7 +1861,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             threads: await threadStore.list(userId),
             messages: messageStore,
             tasks: taskStore,
-            readLinked: workspaceLinkReader(request, userId),
             accepted: async (threadId, messages) => {
               const result = await readAcceptedWorkspaceArtifacts(
                 opts.acceptedWorkspaceArtifacts,
@@ -1959,7 +1902,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         return reply.code(400).send({ error: 'Invalid works view query' });
 
       const userThreads = await threadStore.list(userId);
-      const readLinked = worksView ? workspaceLinkReader(request, userId) : undefined;
 
       // Bound raw-message reads while retaining the original thread order for equal-time ties.
       const perThread = new Array<GlobalArtifactDTO[]>(userThreads.length);
@@ -1976,10 +1918,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                   messageStore,
                   thread.id,
                   userId,
-                  (page) => {
-                    receipts.push(...projectAppliedWorkspaceReceipts(page));
-                  },
-                  readLinked,
+                  (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+                  worksView,
                 )
               : [];
             const acceptedFiles = await readAcceptedWorkspaceArtifacts(

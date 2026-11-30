@@ -137,76 +137,59 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     app = undefined;
   });
 
-  it('finds a historical workspace delivery from home, all works and its original message', async (t) => {
+  it('keeps structured Markdown and source deliveries while ignoring human files and malformed citations', async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'recent-works-links-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     registerWorktrees([{ id: 'work-delivery', root, branch: 'test', head: 'test' }]);
-    const pdf = '%PDF-1.7';
-    const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG6QAAAAASUVORK5CYII=',
-      'base64',
-    );
-    const html = '<article>Published report</article>';
     const files = [
-      ['report.pdf', pdf],
-      ['chart.png', png],
-      ['demo.html', html],
+      ['cited.pdf', '%PDF-1.7'],
+      ['report.md', '# Published report'],
+      ['example.ts', 'export const result = 42;'],
     ];
     await Promise.all(files.map(([name, body]) => writeFile(join(root, name), body)));
-    const href = (name) => join(root, name).replaceAll('\\', '/');
-    const workspaceUrl = (route, name) =>
-      `/api/workspace/file/${route}?${new URLSearchParams({ worktreeId: 'work-delivery', path: name })}`;
+    const workspaceUrl = (name) =>
+      '/api/workspace/file/raw?' + new URLSearchParams({ worktreeId: 'work-delivery', path: name });
     const delivery = {
       id: 'historical-delivery',
       catId: 'codex',
       timestamp: 2,
       content: [
-        `[report.pdf](<${href('report.pdf')}>)`,
-        `[same report](${workspaceUrl('download', 'report.pdf')})`,
-        `[chart.png](${workspaceUrl('raw', 'chart.png')})`,
-        `[demo.html](${workspaceUrl('download', 'demo.html')})`,
-        `[source citation](<${href('report.pdf')}:7>)`,
-        `[missing](${workspaceUrl('download', 'missing.pdf')})`,
-        `[duplicate locator](${workspaceUrl('raw', 'chart.png')}&path=other.png)`,
-        `[external](https://elsewhere.invalid${workspaceUrl('raw', 'chart.png')})`,
-        `[outside workspace](${workspaceUrl('download', '../private.pdf')})`,
+        `[PDF source](${workspaceUrl('cited.pdf')})`,
+        `[broken citation](<${join(root, 'x'.repeat(300) + '.pdf').replaceAll('\\', '/')}>)`,
       ].join('\n\n'),
+      extra: {
+        rich: {
+          blocks: [{ kind: 'file', v: 1, id: 'report', fileName: 'report.md', url: workspaceUrl('report.md') }],
+        },
+      },
+      contentBlocks: [{ type: 'file', fileName: 'example.ts', url: workspaceUrl('example.ts') }],
     };
     app = await makeApp({
       threads: [{ ...T1, projectPath: 'default' }],
-      threadMessages: { T1: [delivery] },
+      threadMessages: { T1: [delivery, fileMessage('human-material', 3, 'notes.pdf', null)] },
       workspace: true,
     });
-    const paths = [
-      '/api/artifacts?view=recent-works&limit=3',
-      '/api/artifacts?view=recent-works&limit=3&projectId=default',
+    for (const path of [
+      '/api/artifacts?view=recent-works',
+      '/api/artifacts?view=recent-works&projectId=default',
       '/api/artifacts?view=works&read=pages',
+      '/api/artifacts?view=works',
       '/api/threads/T1/artifacts?view=works',
-    ];
-    for (const path of paths) {
+    ]) {
       const response = await app.inject({ url: path, headers: AUTH });
       assert.equal(response.statusCode, 200, response.body);
       const works = response.json().artifacts;
-      assert.deepEqual(works.map((work) => work.name).sort(), ['chart.png', 'demo.html', 'report.pdf']);
+      assert.deepEqual(works.map((work) => work.name).sort(), ['example.ts', 'report.md']);
       assert.ok(works.every((work) => work.sourceMessageId === delivery.id));
       for (const work of works) {
         const opened = await app.inject({ url: work.url, headers: AUTH });
         assert.equal(opened.statusCode, 200, opened.body);
-        assert.deepEqual(opened.rawPayload, Buffer.from(files.find(([name]) => name === work.name)[1]));
-        if (work.name === 'demo.html') {
-          const query = new URL(work.url, 'http://localhost').search;
-          const preview = await app.inject({ url: '/api/workspace/file' + query, headers: AUTH });
-          assert.equal(preview.statusCode, 200, preview.body);
-          assert.equal(preview.json().content, html);
-        }
+        assert.equal(opened.body, files.find(([name]) => name === work.name)[1]);
       }
     }
-    const callback = await app.inject({
-      url: paths[0],
-      headers: { ...AUTH, 'x-invocation-id': 'callback-fixture' },
-    });
-    assert.equal(callback.statusCode, 200, callback.body);
-    assert.deepEqual(callback.json().artifacts, []);
+    const classic = await app.inject({ url: '/api/threads/T1/artifacts', headers: AUTH });
+    assert.equal(classic.statusCode, 200, classic.body);
+    assert.ok(classic.json().artifacts.some((artifact) => artifact.sourceMessageId === 'human-material'));
   });
 
   it('admits a delivered HTML page like a file or image and skips approval widgets', async () => {
@@ -251,59 +234,77 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     assert.equal(widget.json().block.html, '<p>Report</p>');
   });
 
-  it('continues an incomplete lobby or project read past a window with no publications', async () => {
+  it('bounds home to one scan and finds older deliveries through the catalogue cursor after activity changes', async () => {
     const messageReadLog = [];
+    const reactivated = { ...T1, projectPath: 'default', lastActiveAt: 1 };
     app = await makeApp({
       threads: [
-        { ...T1, projectPath: 'default', lastActiveAt: 600 },
-        { ...T2, projectPath: '/other', lastActiveAt: 1 },
-        ...Array.from({ length: 47 }, (_, index) => ({
-          id: `default-${index}`,
+        reactivated,
+        { ...T2, projectPath: '/other', lastActiveAt: 800 },
+        ...Array.from({ length: 32 }, (_, index) => ({
+          id: `thread-${index}`,
           createdBy: 'alice',
           projectPath: 'default',
           lastActiveAt: 620 - index,
         })),
       ],
       threadMessages: {
-        T1: [fileMessage('old-work', 0, 'delivered.pdf'), ...nonWorks(600)],
-        T2: [fileMessage('other-work', 0, 'other-project.pdf')],
+        T1: [fileMessage('old-work', 0, 'delivered.pdf')],
+        'thread-0': nonWorks(600),
       },
       messageReadLog,
     });
 
     for (const scope of ['', '&projectId=default']) {
       messageReadLog.length = 0;
-      const url = '/api/artifacts?view=recent-works&limit=3' + scope;
-      const first = (await app.inject({ url, headers: AUTH })).json();
+      const url = '/api/artifacts?view=recent-works' + scope;
+      const response = await app.inject({ url, headers: AUTH });
+      assert.equal(response.statusCode, 200, response.body);
+      const first = response.json();
       assert.deepEqual(first.artifacts, []);
       assert.equal(first.complete, false);
-      assert.equal(typeof first.nextCursor, 'string');
-      const continuation = '&cursor=' + encodeURIComponent(first.nextCursor);
-      let result = first;
-      const found = [];
-      for (let reads = 0; reads < 4 && !result.complete; reads += 1) {
-        assert.ok(result.nextCursor);
-        result = (
-          await app.inject({ url: url + '&cursor=' + encodeURIComponent(result.nextCursor), headers: AUTH })
-        ).json();
-        found.push(...result.artifacts);
-      }
-      assert.equal(result.complete, true);
-      assert.equal(result.nextCursor, undefined);
-      assert.deepEqual(
-        found.map(({ name }) => name).sort(),
-        scope ? ['delivered.pdf'] : ['delivered.pdf', 'other-project.pdf'],
-      );
+      assert.equal(first.nextCursor, undefined);
+      assert.equal((await app.inject({ url: url + '&cursor=older', headers: AUTH })).statusCode, 400);
       if (scope) {
-        assert.ok(messageReadLog.every((read) => read.kind === 'thread-bounded' && read.threadId !== T2.id));
+        assert.equal(messageReadLog.length, 32);
+        assert.equal(
+          messageReadLog.reduce((total, read) => total + read.limit, 0),
+          512,
+        );
+        assert.ok(
+          messageReadLog.every(
+            (read) => read.kind === 'thread-bounded' && [T1.id, T2.id].every((id) => read.threadId !== id),
+          ),
+        );
+      } else {
+        assert.equal(
+          messageReadLog.reduce((total, read) => total + read.scanLimit, 0),
+          512,
+        );
       }
-      const wrongScope = scope ? '' : '&projectId=default';
-      assert.equal(
-        (await app.inject({ url: '/api/artifacts?view=recent-works' + wrongScope + continuation, headers: AUTH }))
-          .statusCode,
-        400,
-      );
     }
+
+    const directory = '/api/artifacts?view=works&read=pages';
+    let page = (await app.inject({ url: directory, headers: AUTH })).json();
+    assert.equal(page.complete, false);
+    assert.ok(page.nextCursor);
+    assert.deepEqual(page.artifacts, []);
+    reactivated.lastActiveAt = 900;
+    const found = [];
+    for (let reads = 0; page.nextCursor && reads < 20; reads += 1) {
+      const response = await app.inject({
+        url: directory + '&cursor=' + encodeURIComponent(page.nextCursor),
+        headers: AUTH,
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      page = response.json();
+      found.push(...page.artifacts);
+    }
+    assert.equal(page.complete, true);
+    assert.deepEqual(
+      found.map(({ name, sourceMessageId }) => [name, sourceMessageId]),
+      [['delivered.pdf', 'old-work']],
+    );
   });
 
   it('reads the owner-global timeline instead of every thread history and applies the server limit', async () => {

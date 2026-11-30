@@ -1,5 +1,4 @@
 import type { GlobalArtifactsResponse } from '@cat-cafe/shared';
-import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWorksSourceRefresh } from '@/hooks/useThreadArtifacts';
 import type { ChatData } from './chat-models';
@@ -24,41 +23,29 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
     if (!needed || projectId === undefined) return;
     const abort = new AbortController();
     setRead((current) => (current.projectId === projectId ? current : { projectId, load: 'loading', artifacts: [] }));
-    const path = `/api/artifacts?view=recent-works&limit=3${projectId === null ? '' : `&projectId=${encodeURIComponent(projectId)}`}`;
-    void (async () => {
-      let cursor: string | undefined;
-      let lineage: GlobalArtifactsResponse['workLineage'] = 'resolved';
-      const encountered = new Map<string, GlobalArtifactsResponse['artifacts'][number]>();
-      const positions = new Set<string>();
-      do {
-        const page: GlobalArtifactsResponse = await request(
-          path + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''),
-          { signal: abort.signal },
-        );
-        if (abort.signal.aborted) return;
-        if (page.workLineage === 'unavailable') lineage = 'unavailable';
-        for (const work of page.artifacts) encountered.set(workKey(work), work);
-        const artifacts = projectRecentWorks([...encountered.values()], lineage);
-        const next = page.nextCursor;
-        cursor = next && artifacts.length < 3 && !positions.has(next) ? next : undefined;
-        if (cursor) positions.add(cursor);
-        if (artifacts.length || !cursor) {
+    void request<GlobalArtifactsResponse & { complete: boolean }>(
+      `/api/artifacts?view=recent-works&limit=3${projectId === null ? '' : `&projectId=${encodeURIComponent(projectId)}`}`,
+      { signal: abort.signal },
+    ).then(
+      (result) => {
+        if (!abort.signal.aborted)
           setRead({
             projectId,
-            load: artifacts.length ? '' : page.complete ? 'empty' : 'error',
-            artifacts: artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
+            // A bounded read that stopped early still shows what it found; only an empty one cannot claim "none".
+            load: result.artifacts.length ? '' : result.complete ? 'empty' : 'error',
+            artifacts: result.artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
           });
+      },
+      () => {
+        if (!abort.signal.aborted) {
+          setRead((current) =>
+            current.projectId === projectId && current.artifacts.length
+              ? current
+              : { projectId, load: 'error', artifacts: [] },
+          );
         }
-      } while (cursor);
-    })().catch(() => {
-      if (!abort.signal.aborted) {
-        setRead((current) =>
-          current.projectId === projectId && current.artifacts.length
-            ? current
-            : { projectId, load: 'error', artifacts: [] },
-        );
-      }
-    });
+      },
+    );
     return () => abort.abort();
   }, [needed, projectId, attempt]);
   const owners = useMemo(

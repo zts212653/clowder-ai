@@ -93,36 +93,13 @@ it('shows the works a bounded read found even when it could not reach the end of
   expect(hook.result.current.project().recentWorks.rw.load).toBe('');
 });
 
-it('continues across an empty read window and shows an HTML delivery without a manual retry', async () => {
+it('keeps the homepage to one read even if an older server advertises a next cursor', async () => {
   const data = fixtureData();
   data.threadId = 'default';
-  vi.mocked(apiFetch)
-    .mockResolvedValueOnce(
-      Response.json({ artifacts: [], workLineage: 'resolved', complete: false, nextCursor: 'older' }),
-    )
-    .mockResolvedValueOnce(
-      Response.json({
-        artifacts: [
-          {
-            type: 'widget',
-            name: 'Published page',
-            catId: 'codex',
-            createdAt: 1,
-            threadId: 'source',
-            sourceMessageId: 'source-message',
-            threadTitle: 'Source',
-            widgetBlockId: 'page',
-          },
-        ],
-        workLineage: 'resolved',
-        complete: true,
-      }),
-    );
-  const hook = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(data, true), { data }));
-  await waitFor(() => expect(hook.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('Published page'));
-  expect(apiFetch).toHaveBeenLastCalledWith(
-    '/api/artifacts?view=recent-works&limit=3&cursor=older',
-    expect.anything(),
-    undefined,
+  vi.mocked(apiFetch).mockResolvedValue(
+    Response.json({ artifacts: [], workLineage: 'resolved', complete: false, nextCursor: 'older' }),
   );
+  const hook = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(data, true), { data }));
+  await waitFor(() => expect(hook.result.current.project().recentWorks.rw.load).toBe('error'));
+  expect(apiFetch).toHaveBeenCalledTimes(1);
 });

@@ -26,13 +26,10 @@ export const MESSAGE_ARTIFACT_FIELDS = [
   '_tombstone',
 ] as const;
 
-export const MESSAGE_WORK_LINK_FIELDS = [...MESSAGE_ARTIFACT_FIELDS, 'content'] as const;
-
-export function artifactMessageHash(value: unknown, withContent = false): Record<string, string> | undefined {
-  const fields = withContent ? MESSAGE_WORK_LINK_FIELDS : MESSAGE_ARTIFACT_FIELDS;
-  if (!Array.isArray(value) || value.length !== fields.length) return undefined;
+export function artifactMessageHash(value: unknown): Record<string, string> | undefined {
+  if (!Array.isArray(value) || value.length !== MESSAGE_ARTIFACT_FIELDS.length) return undefined;
   const result: Record<string, string> = {};
-  for (const [index, field] of fields.entries()) {
+  for (const [index, field] of MESSAGE_ARTIFACT_FIELDS.entries()) {
     const raw: unknown = value[index];
     if (raw === null) continue;
     if (typeof raw !== 'string') return undefined;
