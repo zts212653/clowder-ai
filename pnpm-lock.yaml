@@ -1308,7 +1308,7 @@ packages:
 
   '@clowder-ai/plugin-memory-contract@file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.24.tgz':
     resolution: {integrity: sha512-++uhcneP6Xm7G4OfVRYoEFjejMgV/eOKoVrNqhTJcZ/RaGr/1rRaN6wXvvPcqDMTl3Oy7U8BerUHZt/q+Ht+dQ==, tarball: file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.24.tgz}
-    version: 0.1.0-candidate.23
+    version: 0.1.0-candidate.24
     engines: {node: '>=20.0.0'}
 
   '@clowder-ai/plugin-sdk@0.1.0-beta.23':
