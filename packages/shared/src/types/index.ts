@@ -1535,6 +1535,8 @@ export type {
 export { REMEMBER_QUIET_TARGETS, REMEMBER_TARGETS, rememberInputSchema, rememberItemSchema } from './remember.js';
 // F299 Phase D: transcript-owned provider request generations.
 export * from './request-generation-envelope.js';
+// MCP tool-surface governance phase 1: declared/provider_sent/invoked telemetry baseline.
+export * from './tool-surface-telemetry.js';
 // Resolution types (F076 Phase 2 — 风险消解)
 export type {
   AnswerResolutionInput,
