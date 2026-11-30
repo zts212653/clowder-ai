@@ -204,7 +204,7 @@ export function createMemberGatewayHandler(
     }
     if (!verified.ok) {
       // Typed reason only — never echo credentials.
-      sendJson(res, 401, { error: verified.reason });
+      sendJson(res, verified.reason === 'startup_recovery_pending' ? 503 : 401, { error: verified.reason });
       return;
     }
     const { context } = verified;

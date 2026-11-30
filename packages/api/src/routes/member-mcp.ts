@@ -20,7 +20,10 @@ import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 
 export { resolveConfiguredMemberMcpFamilies as resolveMemberToolFamiliesForCat } from '../config/capabilities/member-mcp-families.js';
 
-import type { InvocationRecord, VerifyResult } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
+import type {
+  InvocationRecord,
+  InvocationRegistry,
+} from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { toolExecutionPolicyAllowedToolNames } from '../domains/cats/services/agents/invocation/tool-execution-policy.js';
 
 export const MEMBER_MCP_ROUTE_PATH = '/api/member-mcp/mcp';
@@ -44,7 +47,7 @@ function toolsetEnvFromInvocation(record: InvocationRecord): ToolsetEnv {
 }
 
 export interface MemberMcpRouteDeps {
-  registry: { verify(invocationId: string, callbackToken: string): Promise<VerifyResult> };
+  registry: Pick<InvocationRegistry, 'isStartupRecoveryComplete' | 'verifyLatest'>;
   resolveMemberToolFamilies(input: {
     catId: string;
     sharedContext?: SharedInvocationContext;
@@ -58,7 +61,8 @@ export interface MemberMcpRouteDeps {
 export function registerMemberMcpRoutes(app: FastifyInstance, deps: MemberMcpRouteDeps): void {
   const gateway = createMemberGatewayHandler({
     verify: async ({ invocationId, callbackToken }) => {
-      const result = await deps.registry.verify(invocationId, callbackToken);
+      if (!deps.registry.isStartupRecoveryComplete()) return { ok: false, reason: 'startup_recovery_pending' };
+      const result = await deps.registry.verifyLatest(invocationId, callbackToken);
       if (!result.ok) return { ok: false, reason: result.reason };
       const record = result.record;
       if (record.sharedMcpContext && deps.deploymentId && record.sharedMcpContext.deploymentId !== deps.deploymentId)

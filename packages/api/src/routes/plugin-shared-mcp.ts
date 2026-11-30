@@ -19,8 +19,7 @@ export interface PluginSharedMcpOptions extends PluginNativeActionRouteOptions {
 export function registerPluginSharedMcpRoutes(app: FastifyInstance, options: PluginSharedMcpOptions): void {
   const gateway = createMemberGatewayHandler({
     verify: async ({ invocationId, callbackToken }) => {
-      if (options.registry.isStartupRecoveryComplete?.() === false)
-        return { ok: false, reason: 'startup_recovery_pending' };
+      if (!options.registry.isStartupRecoveryComplete()) return { ok: false, reason: 'startup_recovery_pending' };
       const result = await options.registry.verifyLatest(invocationId, callbackToken);
       if (!result.ok) return { ok: false, reason: result.reason };
       const record = result.record;

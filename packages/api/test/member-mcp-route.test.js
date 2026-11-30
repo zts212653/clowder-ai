@@ -15,6 +15,7 @@ import './helpers/setup-cat-registry.js';
 
 const { InvocationRegistry } = await import('../dist/domains/cats/services/agents/invocation/InvocationRegistry.js');
 const { registerMemberMcpRoutes } = await import('../dist/routes/member-mcp.js');
+const { registerPluginSharedMcpRoutes } = await import('../dist/routes/plugin-shared-mcp.js');
 
 const INIT_BODY = {
   jsonrpc: '2.0',
@@ -196,4 +197,83 @@ describe('member-mcp route', () => {
       await app.close();
     }
   });
+});
+
+describe('Host MCP invocation admission', () => {
+  const entryPoints = [
+    {
+      path: '/api/member-mcp/mcp',
+      register: (app, registry, resolveTools) =>
+        registerMemberMcpRoutes(app, { registry, resolveMemberToolFamilies: resolveTools, log: app.log }),
+    },
+    {
+      path: '/api/plugin-mcp/fixture/contribution',
+      register: (app, registry, resolveTools) =>
+        registerPluginSharedMcpRoutes(app, { registry, supervisor: { resolveSharedMcp: resolveTools } }),
+    },
+  ];
+  const headers = { 'x-invocation-id': 'fixture-invocation', 'x-callback-token': 'fixture-token' };
+
+  for (const { path, register } of entryPoints) {
+    it(`${path} returns 503 before looking up credentials or tools during recovery`, async (t) => {
+      const app = Fastify();
+      t.after(() => app.close());
+      const registry = {
+        isStartupRecoveryComplete: () => false,
+        verify: t.mock.fn(async () => ({ ok: false, reason: 'invalid_token' })),
+        verifyLatest: t.mock.fn(async () => ({ ok: false, reason: 'stale_invocation' })),
+      };
+      const resolveTools = t.mock.fn();
+      register(app, registry, resolveTools);
+      const response = await post(app, {
+        path,
+        headers,
+        body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+      });
+      assert.equal(response.statusCode, 503);
+      assert.deepEqual(response.json(), { error: 'startup_recovery_pending' });
+      assert.equal(registry.verify.mock.callCount(), 0);
+      assert.equal(registry.verifyLatest.mock.callCount(), 0);
+      assert.equal(resolveTools.mock.callCount(), 0);
+    });
+
+    it(`${path} uses latest-generation verification before discovery and dispatch after recovery`, async (t) => {
+      const app = Fastify();
+      t.after(() => app.close());
+      const registry = {
+        isStartupRecoveryComplete: t.mock.fn(() => true),
+        verify: t.mock.fn(async () => ({ ok: false, reason: 'invalid_token' })),
+        verifyLatest: t.mock.fn(async (_invocationId, callbackToken) => ({
+          ok: false,
+          reason: callbackToken === headers['x-callback-token'] ? 'stale_invocation' : 'invalid_token',
+        })),
+      };
+      const resolveTools = t.mock.fn();
+      register(app, registry, resolveTools);
+      const stale = await post(app, {
+        path,
+        headers,
+        body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+      });
+      assert.equal(stale.statusCode, 401);
+      assert.deepEqual(stale.json(), { error: 'stale_invocation' });
+      const invalid = await post(app, {
+        path,
+        headers: { ...headers, 'x-callback-token': 'unbound-token' },
+        body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'fixture', arguments: {} } },
+      });
+      assert.equal(invalid.statusCode, 401);
+      assert.deepEqual(invalid.json(), { error: 'invalid_token' });
+      assert.equal(registry.isStartupRecoveryComplete.mock.callCount(), 2);
+      assert.deepEqual(
+        registry.verifyLatest.mock.calls.map(({ arguments: args }) => args),
+        [
+          ['fixture-invocation', 'fixture-token'],
+          ['fixture-invocation', 'unbound-token'],
+        ],
+      );
+      assert.equal(registry.verify.mock.callCount(), 0);
+      assert.equal(resolveTools.mock.callCount(), 0);
+    });
+  }
 });
