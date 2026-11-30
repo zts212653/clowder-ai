@@ -1,7 +1,8 @@
 /** Explicit owner finish removes a checkout after a verified original-only archive. */
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, rmdirSync, statfsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize, sep } from 'node:path';
+import { parseWorktreePorcelain } from './worktree-reaper-core.mjs';
 import { git } from './worktree-reaper-probes.mjs';
 import {
   createReleaseArchive,
@@ -88,7 +89,7 @@ export function removeFinishedWorktree({ repo, root, entry, validate, actor, aut
     error.recovery = { state: 'pending', txn, archivePath, restore };
     throw error;
   }
-  if (entry.path.startsWith(`${root}/`)) {
+  if (entry.path.startsWith(`${root}${sep}`)) {
     try {
       rmdirSync(dirname(entry.path));
     } catch {}
@@ -160,7 +161,10 @@ export function directReleaseReceipt({ repo, root, path, owner, sourceRef }) {
   const r = completedDirectRelease({ repo, root, path });
   if (!r || r.owner !== owner || r.sourceRef !== sourceRef || present(path) || present(r.removedPath)) return null;
   const registration = git(repo, ['worktree', 'list', '--porcelain']);
-  if (!registration.ok || [path, r.removedPath].some((p) => registration.out.split('\n').includes(`worktree ${p}`)))
+  if (
+    !registration.ok ||
+    parseWorktreePorcelain(registration.out).some((row) => [path, r.removedPath].includes(normalize(row.path)))
+  )
     return null;
   const archiveRoot = join(dirname(root), RELEASE_ARCHIVES);
   if (dirname(r.archivePath) !== archiveRoot) throw new Error('release archive outside archive root');

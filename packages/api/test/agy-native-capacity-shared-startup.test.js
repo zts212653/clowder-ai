@@ -78,7 +78,7 @@ async function invoke(f, service, id, signal, observe = () => {}) {
         conversation_id: id,
         init: {
           cwd: launch.cwd,
-          agent: launch.args[launch.args.indexOf('--agent') + 1],
+          agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
           model: f.model,
           permission_mode: 'always-proceed',
           tools: [],

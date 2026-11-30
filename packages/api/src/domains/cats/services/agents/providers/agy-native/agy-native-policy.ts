@@ -110,25 +110,67 @@ function isSafeWorkspaceSkillsJson(root: string, filePath: string): boolean {
   }
 }
 
+function appendNestedPluginManifestPaths(
+  pluginDir: string,
+  children: readonly string[],
+  nestedDirName: string,
+  paths: string[],
+): boolean {
+  for (const matchDir of children.filter((c) => c.toLowerCase() === nestedDirName)) {
+    const dirPath = join(pluginDir, matchDir);
+    const dirStat = lstatSync(dirPath, { throwIfNoEntry: false });
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+    for (const nestedManifest of readdirSync(dirPath).filter((c) => c.toLowerCase() === 'plugin.json')) {
+      paths.push(join(dirPath, nestedManifest));
+    }
+  }
+  return true;
+}
+
+function collectOrderedPluginManifestPaths(pluginDir: string, children: readonly string[]): string[] | null {
+  const paths: string[] = [];
+  for (const nestedDirName of ['.antigravity-plugin', '.gemini-plugin']) {
+    if (!appendNestedPluginManifestPaths(pluginDir, children, nestedDirName, paths)) return null;
+  }
+  for (const rootManifest of children.filter((c) => c.toLowerCase() === 'plugin.json')) {
+    paths.push(join(pluginDir, rootManifest));
+  }
+  return paths;
+}
+
+function readPluginManifestDisabled(pluginDir: string, children: readonly string[]): boolean | 'conflict' | null {
+  const candidatePaths = collectOrderedPluginManifestPaths(pluginDir, children);
+  if (!candidatePaths) return null;
+  const disabledFlags: boolean[] = [];
+  for (const manifestPath of candidatePaths) {
+    const mStat = lstatSync(manifestPath, { throwIfNoEntry: false });
+    if (!mStat || mStat.isSymbolicLink() || !mStat.isFile() || mStat.size > 256 * 1024) return null;
+    const parsed = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    disabledFlags.push((parsed as Record<string, unknown>).disabled === true);
+  }
+  if (disabledFlags.length === 0) return false;
+  if (disabledFlags.some(Boolean) !== disabledFlags.every(Boolean)) return 'conflict';
+  return disabledFlags[0] === true;
+}
+
 function isSafeWorkspacePluginDir(pluginDir: string, allowExecutable: boolean): boolean {
   try {
     const stat = lstatSync(pluginDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
     const children = readdirSync(pluginDir);
-    let disabled = false;
-    const manifestName = children.find((c) => c.toLowerCase() === 'plugin.json');
-    if (manifestName) {
-      const manifestPath = join(pluginDir, manifestName);
-      const mStat = lstatSync(manifestPath);
-      if (mStat.isSymbolicLink() || !mStat.isFile()) return false;
-      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-      disabled = manifest?.disabled === true;
-    }
+    const manifestState = readPluginManifestDisabled(pluginDir, children);
+    if (manifestState === null) return false;
+    const disabled = manifestState === true;
     for (const child of children) {
       const cPath = join(pluginDir, child);
       if (lstatSync(cPath).isSymbolicLink()) return false;
       const cLower = child.toLowerCase();
-      if ((cLower === 'hooks.json' || cLower === 'mcp_config.json') && !disabled && !allowExecutable) {
+      if (
+        (cLower === 'hooks.json' || cLower === 'mcp_config.json' || cLower === 'bin') &&
+        !disabled &&
+        !allowExecutable
+      ) {
         return false;
       }
     }
@@ -211,4 +253,99 @@ export function preflightAgyNativeWorkspace(
     }
   }
   return { ok: true };
+}
+
+function isNonEmptyWorkspaceSkillsJson(filePath: string): boolean {
+  try {
+    const raw = readFileSync(filePath, 'utf8').trim();
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+    const inherits = Array.isArray(parsed.inherits) ? parsed.inherits : [];
+    return entries.length > 0 || inherits.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function isDisabledPluginDir(pluginDir: string): boolean {
+  try {
+    return readPluginManifestDisabled(pluginDir, readdirSync(pluginDir)) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Collect canonical admitted workspace `.agents/` customizations (outside ordinary
+ * `.agents/skills/`, which are materialized into the isolated profile separately).
+ * When any admitted customization is present (opt-in hooks/MCP/plugins.json, active safe
+ * skill-only `.agents/plugins/*`, non-empty `.agents/agents/*`, or non-empty `.agents/skills.json`),
+ * launch retains the named `--agent` + `--add-dir` path so AGY CLI loads those customizations.
+ */
+export function discoverAdmittedWorkspaceCustomizations(
+  workspaceRoot: string,
+  options?: { readonly allowWorkspaceExecutableConfig?: boolean },
+): {
+  readonly hookFiles: string[];
+  readonly pluginEntries: string[];
+  readonly customizationEntries: string[];
+} {
+  const root = realpathSync(workspaceRoot);
+  const allowExecutable = options?.allowWorkspaceExecutableConfig === true;
+  const hookFiles: string[] = [];
+  const pluginEntries: string[] = [];
+  const customizationEntries: string[] = [];
+  for (const entry of readdirSync(root).sort()) {
+    if (entry.toLowerCase() !== '.agents') continue;
+    const agentsDir = join(root, entry);
+    const dirStat = lstatSync(agentsDir, { throwIfNoEntry: false });
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+    for (const child of readdirSync(agentsDir).sort()) {
+      const childPath = join(agentsDir, child);
+      const lower = child.toLowerCase();
+      const childStat = lstatSync(childPath, { throwIfNoEntry: false });
+      if (!childStat || childStat.isSymbolicLink()) continue;
+      if (lower === 'hooks.json' && allowExecutable && childStat.isFile()) {
+        const resolved = realpathSync(childPath);
+        if (withinRoot(root, resolved)) {
+          hookFiles.push(resolved);
+          customizationEntries.push(resolved);
+        }
+      } else if ((lower === 'mcp_config.json' || lower === 'plugins.json') && allowExecutable && childStat.isFile()) {
+        const resolved = realpathSync(childPath);
+        if (withinRoot(root, resolved)) {
+          if (lower === 'plugins.json') pluginEntries.push(resolved);
+          customizationEntries.push(resolved);
+        }
+      } else if (lower === 'plugins' && childStat.isDirectory()) {
+        for (const pluginName of readdirSync(childPath).sort()) {
+          const pluginPath = join(childPath, pluginName);
+          if (!isSafeWorkspacePluginDir(pluginPath, allowExecutable) || isDisabledPluginDir(pluginPath)) continue;
+          const resolved = realpathSync(pluginPath);
+          if (withinRoot(root, resolved)) {
+            pluginEntries.push(resolved);
+            customizationEntries.push(resolved);
+          }
+        }
+      } else if (lower === 'agents' && childStat.isDirectory()) {
+        for (const sub of readdirSync(childPath).sort()) {
+          const subPath = join(childPath, sub);
+          const subStat = lstatSync(subPath, { throwIfNoEntry: false });
+          if (!subStat || subStat.isSymbolicLink()) continue;
+          const resolved = realpathSync(subPath);
+          if (withinRoot(root, resolved)) customizationEntries.push(resolved);
+        }
+      } else if (
+        lower === 'skills.json' &&
+        childStat.isFile() &&
+        isSafeWorkspaceSkillsJson(root, childPath) &&
+        isNonEmptyWorkspaceSkillsJson(childPath)
+      ) {
+        const resolved = realpathSync(childPath);
+        if (withinRoot(root, resolved)) customizationEntries.push(resolved);
+      }
+    }
+  }
+  return { hookFiles, pluginEntries, customizationEntries };
 }

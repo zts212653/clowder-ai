@@ -14,7 +14,7 @@
 - F231 的卡片投影与共享原始 GET 使用不同缓存部分；同步校验 owner、thread、message、block，复制卡片不能借用另一张原卡的授权。终态必须与该用户、该原卡的权威 settled 记录一致。
 - 审批前强制重读并比对证据。F221 的 decisionDigest 继续来自原提议；来源变化、换账号、无效响应或不可证明的结果都不能写入。
 - 逐一核对现有适配器：F128/F221/F231/F321 的提醒阈值为 7 天，F193 为 3 天，F225 为 24 小时，F260 为 14 天。这七种来源只有 canonical `open` 可以越过陈旧阈值；身份、生命周期、版本、坐标、内容凭据等匹配仍执行。其他来源的过期判断保留。
-- 会话摘要与刻度只投影现有 inbox 数据，不另建审批状态。分页等待合并在当前加载上，渲染完成后续接；旧会话的加载结果不能完成新会话的定位。
+- 会话摘要与刻度只投影现有 inbox 数据，不另建审批状态。分页等待由引擎接替当前加载，渲染完成后续接；旧会话的加载结果不能完成新会话的定位。
 
 Architecture cell：既有 PDL 聊天宿主、Approval Hub / 原卡读取；Map delta：none。新增文件仅为 F231 原卡投影的纯读取模块，未增加存储、后台调度器或审批 authority。共享读取器原有 F193/F221/F260 消费者保持原入口，F231 显式复用精确原卡证明。
 
@@ -44,3 +44,14 @@ pnpm exec tsc --noEmit --incremental false
 作者核验结果：10 份单测/绑定测试共 **302 项通过**；原生滚动竞态浏览器测试 **16 项通过**；待决入口浏览器用例覆盖 default/v2 × 桌面/深色窄屏四个场景。TypeScript 检查与 capability-tips 检查通过（后者仍提示公开仓已有未导出来源的警告）。
 
 回归覆盖真实 id/status、已审批结果确认、复制原卡拒绝、换账号、失真 mock 拒绝、陈旧提议与内容变化、并发分页、旧会话分页晚到、部分读取和草稿保留。部署后的真实用户会话验收仍需在合入后的隔离验收环境完成，两个 Issue 在独立审查和验收前保持打开。
+
+
+## 2026-11-30：同步 #2157 的引擎跳转路径
+
+在原分支普通合并 `next@e96e183c26ab2470c26d86cf9c72d9bfc784d7b6`，保留 #2157 的 `engine/core.js#scrollToMessage` 等待与接替机制；应用只注册 `STREAM_OLDER.loading/load`，移除旧 `olderWork/olderWaiters` 队列。会话切换的回归改为从 `scrollToMessage` 观察真实定位结果，不再依赖已删除的队列回调。既有审批身份、原卡坐标、版本及内容证明边界继续沿用。
+
+默认主题的等待刻度原先只有 `wait` 类而没有样式，计算样式回归在旧版本上因等待与普通刻度颜色均为 `rgb(69, 103, 131)` 失败。补上现有 `--warn` 警示色和较粗的标记，计算样式同时验证颜色及形状差异，覆盖桌面浅色和 390px 深色；v2 继续使用既有 semantic-warning 刻度。
+
+本轮已完成：4 项相关运行时回归、9 份审批／读取边界测试共 105 项、19 项 Chromium 滚动／待决入口测试（含双主题四场景）、TypeScript 及改动脚本 Biome（0 error）。回归覆盖加载中点击、目标接替、跨会话旧请求晚到、失败、耗尽、原生滚动接管和流范围增长。完整 runtime 测试曾中断排查耗时，未计为通过；本轮只将上述已完成的 targeted 结果作为证据。原始 302 项记录属于首版，不冒充本次合流验证。
+
+Canonical source: `packages/web/public/pdl/engine/core.js#scrollToMessage`；consumer: `packages/web/public/pdl-app/chat.js#STREAM_OLDER`、`A.msgJump`、`A.streamOlder`。可复核 `rg -n 'STREAM_OLDER|scrollToMessage|olderWork|olderWaiters' packages/web/public/pdl-app/chat.js packages/web/public/pdl/engine/core.js`。没有新增跳转状态 owner 或第二套加载队列。

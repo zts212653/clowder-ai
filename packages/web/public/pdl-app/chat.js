@@ -544,6 +544,7 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');
     if (composer && COMPOSING_FIELDS.has(composer)) composer.remove();
@@ -556,6 +557,12 @@ function chatUpdate(port) {
   chatDataRender();
 }
 window.clowderChat = {
+  get messageJumpPending() {
+    return JUMP_WAIT !== null || !!CS?.pendingMid;
+  },
+  get messageJumpTarget() {
+    return JUMP_LANDED;
+  },
   update: chatUpdate,
   pushSidebar: pushSidebar,
   pushProject: pushProjectData,
@@ -1184,58 +1191,13 @@ window.clowderChat = {
     A.streamLatest = function () {
       streamScrollTo(null);
     };
-    let olderWork = null;
-    let olderWaiters = [];
-    function releasePreviousOlder() {
-      if (olderWork && olderWork.threadId !== chatPort.threadId) {
-        olderWork = null;
-        finishOlder(false);
-      }
-    }
-    function finishOlder(loaded) {
-      const waiters = olderWaiters;
-      olderWaiters = [];
-      waiters.forEach(function (w) {
-        w.done(w.threadId === chatPort.threadId ? loaded : false);
-      });
-    }
-    STREAM_OLDER.load = function (done) {
-      releasePreviousOlder();
-      const state = chatRead('chatPage').older;
-      if (state === 'done') return false;
-      olderWaiters.push({ threadId: chatPort.threadId, done: done });
-      if (state === 'loading' || olderWork) return true;
-      const work = { threadId: chatPort.threadId };
-      olderWork = work;
-      Promise.resolve(chatAction('older')).then(
-        async function (loaded) {
-          if (olderWork !== work) return;
-          await chatDataRender();
-          if (olderWork !== work) return;
-          olderWork = null;
-          finishOlder(loaded);
-        },
-        function () {
-          if (olderWork === work) {
-            olderWork = null;
-            finishOlder(false);
-          }
-        },
-      );
-      return true;
+    STREAM_OLDER.loading = function () {
+      return chatRead('chatPage').older === 'loading';
     };
-    onRender(function () {
-      releasePreviousOlder();
-      if (!olderWork && olderWaiters.length && chatRead('chatPage').older !== 'loading') {
-        const waiters = olderWaiters;
-        olderWaiters = [];
-        queueMicrotask(function () {
-          waiters.forEach(function (w) {
-            w.done(w.threadId === chatPort.threadId ? undefined : false);
-          });
-        });
-      }
-    });
+    STREAM_OLDER.load = function (done) {
+      if (chatRead('chatPage').older !== 'idle') return false;
+      chatAction('older').then(done);
+    };
     A.streamOlder = function () {
       return STREAM_OLDER.load(function () {});
     };
@@ -1621,7 +1583,7 @@ window.clowderChat = {
       },
     });
     onRender(function () {
-      if (CS.pendingMid) {
+      if (CS.pendingMid && document.getElementById('stream')) {
         const mid = CS.pendingMid,
           block = CS.pendingBlock;
         delete CS.pendingMid;

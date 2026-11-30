@@ -117,7 +117,7 @@ export async function runNativeAuthContinuation(mode = 'confirmed', evidence = {
           event: 'init',
           conversation_id: 'same-native',
           init: {
-            agent: launch.args[launch.args.indexOf('--agent') + 1],
+            agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
             cwd: launch.cwd,
             model: 'gemini-3.8-flash-high',
             permission_mode: 'always-proceed',

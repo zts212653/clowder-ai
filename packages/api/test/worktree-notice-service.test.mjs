@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { removeFinishedWorktree } from '../../../scripts/lib/worktree-direct-release.mjs';
@@ -14,6 +14,7 @@ import { createDeliverFn } from '../src/infrastructure/scheduler/delivery.ts';
 import { WorktreeNoticeService } from '../src/infrastructure/worktrees/WorktreeNoticeService.ts';
 import { WorktreeNoticeStartGuard } from '../src/infrastructure/worktrees/WorktreeNoticeStartGuard.ts';
 import { createPersistedQueueFixture } from './helpers/persisted-queue-fixture.ts';
+import { worktreeNoticeQueryEnv as queryEnv } from './helpers/worktree-notice-cli-fixture.mjs';
 
 test('queued retention uses fresh Git truth; renewal cancels old work and a later expiry still dispatches', async () => {
   const f = fixture();
@@ -117,17 +118,6 @@ test('queued retention uses fresh Git truth; renewal cancels old work and a late
   }
 });
 
-function queryEnv(f, head = null) {
-  const bin = join(f.root, 'bin');
-  mkdirSync(bin);
-  const executable = join(bin, 'gh');
-  writeFileSync(
-    executable,
-    `#!/usr/bin/env node\nconst args=process.argv.slice(2);\nconst h=${JSON.stringify(head)};\nif(args[0]==='repo')console.log('fixture/repo');else if(args.some(x=>x.endsWith('/pulls')))console.log('[]');else if(args.includes('--paginate'))console.log(h);else console.log(JSON.stringify({base:{repo:{full_name:'fixture/repo'}},state:'closed',merged:true,head:{sha:h},merge_commit_sha:h,commits:1,html_url:'https://github.com/fixture/repo/pull/42'}));`,
-  );
-  chmodSync(executable, 0o700);
-  return { PATH: `${bin}:${process.env.PATH}`, CAT_CAFE_DATA_DIR: join(f.root, 'data') };
-}
 function expired(f) {
   const p = f.make('expired');
   const head = git(p, 'rev-parse', 'HEAD').trim();
@@ -326,16 +316,14 @@ test('failed atomic Queue admission cannot publish a claim that owner work was q
   }
 });
 
-test('periodic service retires a merged checkout, preserves private originals and keeps its branch', async () => {
+test('periodic service keeps an unverified checkout intact and never queues an owner to remove it', async () => {
   const f = fixture();
   try {
-    const p = f.make('review');
-    const head = git(p, 'rev-parse', 'HEAD').trim();
-    writeFileSync(join(p, '.env.local'), 'PRIVATE_FIXTURE_VALUE=local-only\n');
-    mkdirSync(join(p, 'node_modules'));
-    writeFileSync(join(p, 'node_modules', 'regenerable'), 'dependency');
+    const path = f.make('review');
+    const head = git(path, 'rev-parse', 'HEAD').trim();
+    writeFileSync(join(path, '.env.local'), 'PRIVATE_FIXTURE_VALUE=local-only\n');
     git(
-      p,
+      path,
       'config',
       '--worktree',
       'catcafe.lifecycle.origin',
@@ -346,56 +334,30 @@ test('periodic service retires a merged checkout, preserves private originals an
         role: 'review',
       }),
     );
-    const messages = new MessageStore();
-    const deliverToHistory = createDeliverFn({
-      messageStore: messages,
-      socketManager: { broadcastToRoom() {}, emitToUser() {} },
-    });
-    let failDelivery = true;
-    const deliver = async (opts) => {
-      if (failDelivery) {
-        failDelivery = false;
-        throw new Error('transient History interruption');
-      }
-      return deliverToHistory(opts);
-    };
-    const warnings = [];
+    const delivered = [];
     const service = new WorktreeNoticeService({
       repoRoot: f.repo,
       scriptRoot: resolve('../..'),
       queryEnv: queryEnv(f, head),
+      ownerUserId: 'owner-user',
+      quarantineUserId: 'owner-user',
       isOwnerAvailable: () => true,
       getThread: async () => ({ createdBy: 'owner-user' }),
-      deliver,
-      warn: (m) => warnings.push(m),
+      deliver: async (message) => {
+        delivered.push(message);
+        return 'msg';
+      },
+      warn() {},
     });
     await service.sweep();
-    assert.equal(existsSync(p), false, 'merged idle checkout must actually be removed');
+    assert.equal(existsSync(path), true);
     assert.equal(git(f.repo, 'rev-parse', 'test/review').trim(), head);
-    const lines = readFileSync(join(f.root, '.reaper-quarantine', 'ledger.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
-      .map(JSON.parse);
-    const done = lines.find((row) => row.state === 'done' && row.from === p);
-    assert.equal(done.performedBy, 'worktree-lifecycle');
-    assert.equal(
-      readFileSync(join(done.archivePath, 'files', '.env.local'), 'utf8'),
-      'PRIVATE_FIXTURE_VALUE=local-only\n',
-    );
-    assert.equal(existsSync(join(done.archivePath, 'files', 'node_modules')), false);
-    assert.equal(
-      messages.getByThread('thread_original', 100, 'owner-user').length,
-      0,
-      'first delivery failed after actual removal',
-    );
-    await service.sweep();
-    assert.equal(
-      messages.getByThread('thread_original', 100, 'owner-user')[0].source.meta.worktreeNotice.kind,
-      'merged-removed',
-    );
-    await service.sweep();
-    assert.equal(messages.getByThread('thread_original', 100, 'owner-user').length, 1);
-    assert.equal(warnings.length, 1);
+    assert.equal(readFileSync(join(path, '.env.local'), 'utf8'), 'PRIVATE_FIXTURE_VALUE=local-only\n');
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].source.meta.worktreeNotice.kind, 'merged-unfinished');
+    assert.equal(delivered[0].source.meta.worktreeNotice.reason, 'merge-unverified');
+    assert.equal(delivered[0].targetCatId, undefined);
+    assert.equal(delivered[0].privateContent, undefined);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

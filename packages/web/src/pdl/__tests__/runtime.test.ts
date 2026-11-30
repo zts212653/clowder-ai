@@ -177,20 +177,25 @@ it('does not let an old conversation pagination result complete a newer conversa
     },
   );
   try {
-    w.eval('window.oldPage=[];window.newPage=[];STREAM_OLDER.load(function(v){window.oldPage.push(v)})');
+    w.document.documentElement.dataset.motion = 'reduce';
+    w.HTMLElement.prototype.scrollTo = () => {};
+    w.eval("window.oldPage=[];window.newPage=[];scrollToMessage('old-target',function(v){window.oldPage.push(v)})");
     await vi.waitFor(() => expect(complete).toHaveLength(1));
     data.threadId = port.threadId = 'next-thread';
     data.threads.push({ ...data.threads[0], id: 'next-thread' });
     push();
     await w.__settled();
-    expect(w.oldPage).toEqual([false]);
-    w.eval('STREAM_OLDER.load(function(v){window.newPage.push(v)})');
+    w.eval("scrollToMessage('new-target',function(v){window.newPage.push(v)})");
     await vi.waitFor(() => expect(complete).toHaveLength(2));
     complete[0](false);
     await w.__settled();
     expect(w.newPage).toEqual([]);
+    data.messages.unshift({ ...data.messages[1], id: 'new-target' });
+    push();
+    await w.__settled();
     complete[1](true);
     await vi.waitFor(() => expect(w.newPage).toEqual([true]));
+    expect(w.oldPage).toEqual([]);
   } finally {
     dom.window.close();
   }

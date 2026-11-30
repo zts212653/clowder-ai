@@ -49,6 +49,26 @@ test(
           const target = page.locator('[data-act="msgJump"]').filter({ hasText: 'Review an older taste proposal' });
           await target.click();
           await page.locator('[data-stream] > [data-mid="old-approval"].emph').waitFor({ timeout: 5000 });
+          if (theme === 'sys:1') {
+            const marker = await page
+              .locator('.cafe-tick.wait')
+              .first()
+              .evaluate((tick) => {
+                const pending = getComputedStyle(tick, '::before');
+                const waiting = { color: pending.backgroundColor, height: parseFloat(pending.height) };
+                tick.classList.remove('wait');
+                const ordinary = getComputedStyle(tick, '::before');
+                const normal = { color: ordinary.backgroundColor, height: parseFloat(ordinary.height) };
+                tick.classList.add('wait');
+                return { waiting, normal };
+              });
+            assert.notEqual(
+              marker.waiting.color,
+              marker.normal.color,
+              'pending decisions need a visible warning marker',
+            );
+            assert.ok(marker.waiting.height > marker.normal.height, 'pending markers must also differ in shape');
+          }
           if (process.env.PENDING_SCREENSHOTS) {
             await mkdir(process.env.PENDING_SCREENSHOTS, { recursive: true });
             await page.screenshot({
