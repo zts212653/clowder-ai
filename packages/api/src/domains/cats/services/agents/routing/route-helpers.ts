@@ -72,8 +72,6 @@ import {
   resolveVisibleReplyParent,
 } from '../../stores/visibility.js';
 import type { AgentMessage, AgentRouteIntent, AgentService, ToolExecutionPolicy } from '../../types.js';
-import type { FrozenExecutionWorkspace } from '../invocation/execution-workspace.js';
-import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from '../invocation/execution-workspace.js';
 import type { InvocationDeps } from '../invocation/invoke-single-cat.js';
 import type { OwnerAuthProvenance } from '../invocation/owner-auth-provenance.js';
 import { extractRecentArtifacts, mergeLedger } from './artifact-tracking.js';
@@ -130,35 +128,6 @@ export function computeContextBudget(params: {
 /** Minimal broadcast interface — avoids coupling routing layer to SocketManager concrete class */
 export interface RouteBroadcaster {
   broadcastToRoom(room: string, event: string, data: unknown): void;
-}
-
-/**
- * WorkTopic (v1): freeze this turn's cwd ONCE, for both the prompt and the launch.
- *
- * The value is handed to `invokeSingleCat` as `frozenWorkspace`, so the provider
- * launch reuses it instead of freezing a second time; the D22 snapshot reads the
- * same `workingDirectory`. Provider is passed exactly as the launch resolves it.
- * Any failure returns `null` (explicit unknown) and never invents a directory.
- */
-export async function freezeTopicContextWorkspace(
-  deps: RouteStrategyDeps,
-  threadId: string,
-  userId: string,
-  catId: string,
-  provider?: string,
-): Promise<FrozenExecutionWorkspace | null> {
-  const service = deps.services[catId];
-  try {
-    return await freezeExecutionWorkspace({
-      threadStore: deps.invocationDeps.threadStore,
-      threadId,
-      userId,
-      ...(provider ? { provider } : {}),
-      ...(service ? { requiresAgyWorkspace: requiresAgyThreadWorkspace(service) } : {}),
-    });
-  } catch {
-    return null;
-  }
 }
 
 /** Dependencies shared across route strategies */

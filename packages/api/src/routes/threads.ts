@@ -84,11 +84,7 @@ import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/video-s
 import { isWorkTopicError } from '../domains/work-topics/work-topic-errors.js';
 import { createTopicThread } from '../domains/work-topics/work-topic-thread-create.js';
 import { decodeWorkTopicWorksCursor, encodeWorkTopicWorksCursor } from '../domains/work-topics/work-topic-works.js';
-import {
-  readWorkTopicRecentWorks,
-  readWorkTopicWorksPage,
-  WORK_TOPIC_WORKS_SCAN_LIMIT,
-} from '../domains/work-topics/work-topic-works-read.js';
+import { readWorkTopicRecentWorks, readWorkTopicWorksPage } from '../domains/work-topics/work-topic-works-read.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
@@ -1981,15 +1977,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                 code: WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
               };
             }
-            const lineage = (artifacts: GlobalArtifactDTO[]) =>
-              projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, artifacts);
-            const readAccepted = (threadId: string, messages: readonly StoredMessage[]) =>
-              readAcceptedWorkspaceArtifacts(
-                opts.acceptedWorkspaceArtifacts,
-                userId,
-                threadId,
-                projectAppliedWorkspaceReceipts(messages),
-              );
+            const memberIds = new Set(await opts.workTopicStore.listMembers(userId, query.data.workTopicId));
+            const topicThreads = (await threadStore.list(userId)).filter((thread) => memberIds.has(thread.id));
             let page: Awaited<ReturnType<typeof readWorkTopicWorksPage>>;
             try {
               page = await readWorkTopicWorksPage({
@@ -1997,19 +1986,44 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                 workTopicId: query.data.workTopicId,
                 ...(cursor ? { cursorScope: cursor.scope } : query.data.scope ? { cursorScope: query.data.scope } : {}),
                 ...(cursor?.after ? { after: cursor.after } : {}),
+                ...(cursor?.artifact ? { artifactCursor: cursor.artifact } : {}),
                 workTopicService: opts.workTopicService,
                 workTopicStore: opts.workTopicStore,
-                readRecent: (memberThreadIds) =>
-                  readRecentWorksView({
+                // The bounded global reader advances the history read: the page cursor
+                // carries its cursor, so older works stay reachable.
+                readArtifactPage: async (artifactCursor) => {
+                  const globalPage = await readGlobalWorksPage({
                     userId,
-                    limit: WORK_TOPIC_WORKS_SCAN_LIMIT,
-                    memberThreadIds,
-                    threadStore,
-                    messageStore,
-                    independent: opts.artifactWorkLineage?.independent,
-                    resolveLineage: lineage,
-                    readAccepted,
-                  }),
+                    ...(artifactCursor ? { cursor: artifactCursor } : {}),
+                    threads: topicThreads,
+                    messages: messageStore,
+                    tasks: taskStore,
+                    accepted: async (threadId, messages) => {
+                      const result = await readAcceptedWorkspaceArtifacts(
+                        opts.acceptedWorkspaceArtifacts,
+                        userId,
+                        threadId,
+                        projectAppliedWorkspaceReceipts(messages),
+                      );
+                      if (!result.complete) throw new WorksPageError('Accepted work source unavailable', 503);
+                      return result.artifacts;
+                    },
+                    ...(independentWorks
+                      ? {
+                          ownedWorks: (threadId: string, after?: string, snapshot?: string) =>
+                            independentWorks.readThread({ ownerUserId: userId, threadId, after, snapshot }),
+                        }
+                      : {}),
+                  });
+                  const titled = await readArtifactPrTitles(globalPage.artifacts, opts.prTitleReader);
+                  const projected = await projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, titled);
+                  return {
+                    artifacts: projected.artifacts,
+                    ...(globalPage.nextCursor ? { nextCursor: globalPage.nextCursor } : {}),
+                    complete: globalPage.complete,
+                    workLineage: projected.workLineage,
+                  };
+                },
               });
             } catch (error) {
               if (isWorkTopicError(error) && error.code === WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED) {
@@ -2037,7 +2051,15 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
               deliveries: page.deliveries,
               cards: page.cards,
               workTopicScope: page.scope,
-              ...(page.next ? { nextCursor: encodeWorkTopicWorksCursor({ scope: page.scope, after: page.next }) } : {}),
+              ...(page.next
+                ? {
+                    nextCursor: encodeWorkTopicWorksCursor({
+                      scope: page.scope,
+                      ...(page.next.artifactCursor ? { artifactCursor: page.next.artifactCursor } : {}),
+                      after: page.next.after,
+                    }),
+                  }
+                : {}),
             };
           }
           const threads = await threadStore.list(userId);

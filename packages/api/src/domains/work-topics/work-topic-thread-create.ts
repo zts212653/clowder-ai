@@ -65,6 +65,7 @@ async function assertRequestMatchesPath(
   deps: { store: IWorkTopicStore },
   resolvedProjectPath: string,
   context: { threadId: string; workTopicId: string },
+  snapshot?: { requestedBindingId: string | null },
 ): Promise<void> {
   const conflict = () =>
     new WorkTopicError(
@@ -73,12 +74,15 @@ async function assertRequestMatchesPath(
       context,
     );
   if (input.projectPath !== undefined && !samePath(input.projectPath, resolvedProjectPath)) throw conflict();
-  if (input.directoryBindingId !== undefined) {
-    const binding = await deps.store.getDirectory(topic.id, input.directoryBindingId);
-    if (!binding) throw conflict();
-    const effective = await resolveBindingEffectivePath(binding);
-    if (!effective.ok || !samePath(effective.path, resolvedProjectPath)) throw conflict();
-  }
+  if (input.directoryBindingId === undefined) return;
+  // Compare the FIRST-REQUEST SNAPSHOT first: the same binding id is the same
+  // request even after a reconnect moved that binding to another path (the
+  // frozen path is the durable decision, the binding id is what was asked).
+  if (snapshot?.requestedBindingId !== null && input.directoryBindingId === snapshot?.requestedBindingId) return;
+  const binding = await deps.store.getDirectory(topic.id, input.directoryBindingId);
+  if (!binding) throw conflict();
+  const effective = await resolveBindingEffectivePath(binding);
+  if (!effective.ok || !samePath(effective.path, resolvedProjectPath)) throw conflict();
 }
 
 /** Resolve the binding's effective directory (root + validated subPath), then admit execution. */
@@ -154,10 +158,14 @@ export async function planThreadCreation(
           { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
         );
       }
-      await assertRequestMatchesPath(topic, input, deps, ticket.resolvedProjectPath, {
-        threadId: ticket.threadId,
-        workTopicId: ticket.workTopicId,
-      });
+      await assertRequestMatchesPath(
+        topic,
+        input,
+        deps,
+        ticket.resolvedProjectPath,
+        { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
+        { requestedBindingId: ticket.requestedBindingId },
+      );
       return {
         topic,
         projectPath: ticket.resolvedProjectPath,
@@ -268,8 +276,8 @@ async function writeTicket(
   userId: string,
   idempotencyKey: string,
   ticket: WorkTopicThreadCreateTicket,
-): Promise<void> {
-  await deps.store.putThreadCreateTicket(userId, idempotencyKey, ticket);
+): Promise<boolean> {
+  return deps.store.putThreadCreateTicket(userId, idempotencyKey, ticket);
 }
 
 /**
@@ -299,35 +307,66 @@ export async function createTopicThread(
   const admitted = await admitTopicThread(input, deps, plan);
   if ('replayUnavailable' in admitted) return { kind: 'replay_unavailable' };
   const thread = admitted.thread;
+  const frozen = resolveAdoptedPath(input, plan, thread);
+  if ('conflict' in frozen) return frozen.conflict;
+  return commitCreatedThread(input, deps, plan, thread, frozen);
+}
 
-  let resolvedProjectPath = plan.projectPath;
-  let bindingId = plan.bindingId;
-  if (thread.projectPath !== plan.projectPath) {
-    // Only a thread this topic created for the same idempotency key may be adopted.
-    if (!input.idempotencyKey || thread.workTopicId !== plan.topic.id) {
-      return {
+/**
+ * A thread this topic created for the same key may already carry the frozen path
+ * of an earlier attempt; anything else is a genuine path conflict.
+ */
+function resolveAdoptedPath(
+  input: TopicThreadCreateInput,
+  plan: TopicThreadCreationPlan,
+  thread: Thread,
+): { resolvedProjectPath: string; bindingId: string | null } | { conflict: TopicThreadCreateOutcome } {
+  if (thread.projectPath === plan.projectPath) {
+    return { resolvedProjectPath: plan.projectPath, bindingId: plan.bindingId };
+  }
+  if (!input.idempotencyKey || thread.workTopicId !== plan.topic.id) {
+    return {
+      conflict: {
         kind: 'path_conflict',
         threadId: thread.id,
         projectPath: thread.projectPath,
         expectedProjectPath: plan.projectPath,
-      };
-    }
-    resolvedProjectPath = thread.projectPath;
-    bindingId = input.directoryBindingId ?? null;
+      },
+    };
   }
+  return { resolvedProjectPath: thread.projectPath, bindingId: input.directoryBindingId ?? null };
+}
 
+/** Persist `pending`, then commit membership + `committed` in ONE store change. */
+async function commitCreatedThread(
+  input: TopicThreadCreateInput,
+  deps: TopicThreadCreateDeps,
+  plan: TopicThreadCreationPlan,
+  thread: Thread,
+  frozen: { resolvedProjectPath: string; bindingId: string | null },
+): Promise<TopicThreadCreateOutcome> {
   const ticket: WorkTopicThreadCreateTicket = {
     threadId: thread.id,
     workTopicId: plan.topic.id,
-    requestedBindingId: bindingId,
-    resolvedProjectPath,
+    requestedBindingId: frozen.bindingId,
+    resolvedProjectPath: frozen.resolvedProjectPath,
     state: 'pending',
     requestedTitle: input.title ?? null,
   };
-  // Pending first (so a crash before membership is diagnosable), then membership
-  // and the committed marker in ONE store change.
-  if (input.idempotencyKey) await writeTicket(deps, input.userId, input.idempotencyKey, ticket);
-  await deps.service.registerThreadMembership({
+  if (input.idempotencyKey) {
+    const wrote = await writeTicket(deps, input.userId, input.idempotencyKey, ticket);
+    if (!wrote) {
+      // A concurrent request already committed this key: never reopen it.
+      const committed = await deps.store.getThreadCreateTicket(input.userId, input.idempotencyKey);
+      if (committed?.threadId === thread.id) return { kind: 'replayed', thread };
+      throw new WorkTopicError(
+        WORK_TOPIC_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+        'This idempotency key already created a different conversation',
+        { threadId: committed?.threadId ?? null, workTopicId: plan.topic.id },
+      );
+    }
+  }
+  const membership = await deps.service.registerThreadMembership({
     userId: input.userId,
     topicId: plan.topic.id,
     threadId: thread.id,
@@ -342,9 +381,11 @@ export async function createTopicThread(
         }
       : {}),
   });
+  // A committed ticket is final: the store skipped the member write, so this is
+  // a replay of a completed request, not a fresh membership.
+  if (membership.ok && membership.ticketAlreadyCommitted) return { kind: 'replayed', thread };
   return { kind: 'created', thread };
 }
-
 /** Replay an existing ticket: pending repairs membership, committed is read-only. */
 async function replayTicket(
   input: TopicThreadCreateInput,

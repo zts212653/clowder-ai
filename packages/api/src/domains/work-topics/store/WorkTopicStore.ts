@@ -47,7 +47,14 @@ export type MemberMutationFailureReason =
  * (same version returned); the projection is still guaranteed to be current.
  */
 export type MemberMutationResult =
-  | { readonly ok: true; readonly version: number; readonly changed: boolean; readonly fromVersion?: number }
+  | {
+      readonly ok: true;
+      readonly version: number;
+      readonly changed: boolean;
+      readonly fromVersion?: number;
+      /** The ticket was already committed: membership was NOT mutated (late request). */
+      readonly ticketAlreadyCommitted?: boolean;
+    }
   | {
       readonly ok: false;
       readonly reason: MemberMutationFailureReason;
@@ -111,5 +118,10 @@ export interface IWorkTopicStore {
   ): Promise<{ readonly delivery: WorkTopicDelivery; readonly created: boolean }>;
 
   getThreadCreateTicket(userId: string, idempotencyKey: string): Promise<WorkTopicThreadCreateTicket | null>;
-  putThreadCreateTicket(userId: string, idempotencyKey: string, ticket: WorkTopicThreadCreateTicket): Promise<void>;
+  /**
+   * Persist the creation ticket.
+   *
+   * Returns alse when the write would regress a committed ticket to pending`n   * (a late request after a completed one must never reopen the decision).
+   */
+  putThreadCreateTicket(userId: string, idempotencyKey: string, ticket: WorkTopicThreadCreateTicket): Promise<boolean>;
 }

@@ -84,9 +84,7 @@ export function mergeWorkTopicWorks(
     if (contentRef && claimedContentRefs.has(contentRef)) continue;
     cards.push({ kind: 'thread-work', artifact, createdAt: artifact.createdAt });
   }
-  return cards.sort(
-    (left, right) => right.createdAt - left.createdAt || workTopicCardKey(left).localeCompare(workTopicCardKey(right)),
-  );
+  return cards.sort((left, right) => compareWorkTopicPositions(positionOf(left), positionOf(right)));
 }
 
 /** Stable identity of one card; the same work always yields the same key. */
@@ -104,6 +102,22 @@ export interface WorkTopicWorksPosition {
   readonly key: string;
 }
 
+export function positionOf(card: WorkTopicWorkCard): WorkTopicWorksPosition {
+  return { createdAt: card.createdAt, key: workTopicCardKey(card) };
+}
+
+/**
+ * THE ordering rule for topic cards: newest first, then stable card key ascending.
+ * Sorting, pagination and the cursor comparison all use this one comparator, so a
+ * tie (same timestamp, e.g. `a.pdf` vs `Z.pdf`) can never be dropped by a second,
+ * subtly different rule.
+ */
+export function compareWorkTopicPositions(left: WorkTopicWorksPosition, right: WorkTopicWorksPosition): number {
+  if (left.createdAt !== right.createdAt) return right.createdAt - left.createdAt;
+  if (left.key === right.key) return 0;
+  return left.key < right.key ? -1 : 1;
+}
+
 export interface WorkTopicWorksPage {
   readonly cards: WorkTopicWorkCard[];
   readonly artifacts: GlobalArtifactDTO[];
@@ -115,7 +129,7 @@ export interface WorkTopicWorksPage {
 
 /** Sort position of the last card already delivered, for keyset paging. */
 export function worksPositionOf(card: WorkTopicWorkCard): WorkTopicWorksPosition {
-  return { createdAt: card.createdAt, key: workTopicCardKey(card) };
+  return positionOf(card);
 }
 
 /**
@@ -128,13 +142,7 @@ export function paginateWorkTopicCards(
   after: WorkTopicWorksPosition | undefined,
   pageSize: number,
 ): WorkTopicWorksPage {
-  const remaining = after
-    ? cards.filter(
-        (card) =>
-          card.createdAt < after.createdAt ||
-          (card.createdAt === after.createdAt && workTopicCardKey(card) > after.key),
-      )
-    : [...cards];
+  const remaining = after ? cards.filter((card) => compareWorkTopicPositions(positionOf(card), after) > 0) : [...cards];
   const page = remaining.slice(0, pageSize);
   const artifacts: GlobalArtifactDTO[] = [];
   const deliveries: WorkTopicDelivery[] = [];
@@ -157,39 +165,65 @@ export function paginateWorkTopicCards(
 }
 
 export interface WorkTopicWorksCursor {
-  readonly v: 2;
+  readonly v: 4;
   readonly kind: 'merged';
   /** Membership scope the page was rendered under. */
   readonly scope: string;
+  /**
+   * Underlying artifact-page cursor this page started from. It is what advances
+   * the bounded history read, so deeper (older) works are reachable page by page.
+   */
+  readonly artifact?: string;
   /** Last delivered card; absent on the first page. */
   readonly after?: WorkTopicWorksPosition;
 }
 
 /** Encode the topic page cursor so a membership change invalidates it. */
-export function encodeWorkTopicWorksCursor(input: { scope: string; after?: WorkTopicWorksPosition }): string {
+export function encodeWorkTopicWorksCursor(input: {
+  scope: string;
+  artifactCursor?: string;
+  after?: WorkTopicWorksPosition;
+}): string {
   const payload: WorkTopicWorksCursor = {
-    v: 2,
+    v: 4,
     kind: 'merged',
     scope: input.scope,
+    ...(input.artifactCursor ? { artifact: input.artifactCursor } : {}),
     ...(input.after ? { after: input.after } : {}),
   };
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function decodePosition(raw: unknown): WorkTopicWorksPosition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const position = raw as { createdAt?: unknown; key?: unknown };
+  if (typeof position.createdAt !== 'number' || typeof position.key !== 'string') return null;
+  return { createdAt: position.createdAt, key: position.key };
 }
 
 export function decodeWorkTopicWorksCursor(raw: string): WorkTopicWorksCursor | null {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
     if (!parsed || typeof parsed !== 'object') return null;
-    const candidate = parsed as { v?: unknown; kind?: unknown; scope?: unknown; after?: unknown };
-    if (candidate.v !== 2 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
-    let after: WorkTopicWorksPosition | undefined;
-    if (candidate.after !== undefined) {
-      if (!candidate.after || typeof candidate.after !== 'object') return null;
-      const position = candidate.after as { createdAt?: unknown; key?: unknown };
-      if (typeof position.createdAt !== 'number' || typeof position.key !== 'string') return null;
-      after = { createdAt: position.createdAt, key: position.key };
-    }
-    return { v: 2, kind: 'merged', scope: candidate.scope, ...(after ? { after } : {}) };
+    const candidate = parsed as {
+      v?: unknown;
+      kind?: unknown;
+      scope?: unknown;
+      artifact?: unknown;
+      after?: unknown;
+    };
+    if (candidate.v !== 4 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
+    if (candidate.artifact !== undefined && typeof candidate.artifact !== 'string') return null;
+    const after = candidate.after === undefined ? undefined : decodePosition(candidate.after);
+    if (candidate.after !== undefined && !after) return null;
+    const artifact = typeof candidate.artifact === 'string' && candidate.artifact ? candidate.artifact : undefined;
+    return {
+      v: 4,
+      kind: 'merged',
+      scope: candidate.scope,
+      ...(artifact ? { artifact } : {}),
+      ...(after ? { after } : {}),
+    };
   } catch {
     return null;
   }

@@ -239,7 +239,6 @@ import {
   createRoutingMessageTransform,
   detectContextDegradation,
   explicitPromptForIncrementalContext,
-  freezeTopicContextWorkspace,
   getService,
   getThreadBootcampMemberCount,
   hydrateVisibleA2ATriggerPromptMessage,
@@ -1204,25 +1203,15 @@ export async function* routeSerial(
       }
 
       // WorkTopic (v1): read-only topic snapshot, fail-open; never changes the frozen cwd.
+      // The cwd is the workspace this turn's execution binding already froze for launch.
       let workTopicContext: import('@cat-cafe/shared').WorkTopicAgentContext | undefined;
-      // Frozen ONCE for this turn: the prompt snapshot and the provider launch share it.
-      let frozenTopicWorkspace: import('../invocation/execution-workspace.js').FrozenExecutionWorkspace | undefined;
       if (deps.invocationDeps.workTopicService && routeThread?.workTopicId) {
         try {
-          frozenTopicWorkspace =
-            (await freezeTopicContextWorkspace(
-              deps,
-              threadId,
-              userId,
-              catId as string,
-              catRegistry.tryGet(catId as string)?.config?.clientId,
-            )) ?? undefined;
           workTopicContext =
             (await deps.invocationDeps.workTopicService.buildAgentContext(userId, routeThread, {
-              frozenWorkingDirectory: frozenTopicWorkspace?.workingDirectory ?? null,
+              frozenWorkingDirectory: executionBinding?.workspace.workingDirectory ?? null,
             })) ?? undefined;
         } catch {
-          frozenTopicWorkspace = undefined;
           /* fail-open: an unavailable topic record does not block this turn */
         }
       }
@@ -2017,7 +2006,6 @@ export async function* routeSerial(
       for await (const msg of invokeSingleCat(deps.invocationDeps, {
         toolEventLog: deps.toolEventLog,
         executionBinding,
-        ...(frozenTopicWorkspace ? { frozenWorkspace: frozenTopicWorkspace } : {}),
         ...(options.routingAdmission ? { routingAdmission: options.routingAdmission } : {}),
         onRemoteExecutionDispatched: remoteCancellation.onDispatched,
         ...(options.liveCompanion && index === 0 ? { liveCompanion: options.liveCompanion } : {}),

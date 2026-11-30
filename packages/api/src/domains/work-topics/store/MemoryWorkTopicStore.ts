@@ -116,6 +116,13 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     return this.directories.get(topicId)?.delete(bindingId) ?? false;
   }
 
+  /** A committed ticket is final: a late request must not mutate membership again. */
+  private ticketAlreadyCommitted(commit: WorkTopicTicketCommit | undefined): boolean {
+    if (!commit) return false;
+    const current = this.threadCreateTickets.get(`${commit.userId}:${commit.idempotencyKey}`);
+    return current?.state === 'committed';
+  }
+
   /** Commit the ticket inside the same synchronous change (test parity with Lua). */
   private commitTicket(input: { commitTicket?: WorkTopicTicketCommit }): void {
     const commit = input.commitTicket;
@@ -133,6 +140,9 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
   }): Promise<MemberMutationResult> {
     const topic = this.topics.get(input.topicId);
     if (!topic) return { ok: false, reason: 'topic_missing' };
+    if (this.ticketAlreadyCommitted(input.commitTicket)) {
+      return { ok: true, version: topic.membershipVersion, changed: false, ticketAlreadyCommitted: true };
+    }
     if (input.mode === 'add') {
       const current = this.readProjection?.(input.threadId);
       if (current && current !== input.topicId) return { ok: false, reason: 'thread_conflict' };
@@ -171,6 +181,9 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     if (!target) return { ok: false, reason: 'topic_missing' };
     const from = this.topics.get(input.fromTopicId);
     if (!from) return { ok: false, reason: 'topic_missing' };
+    if (this.ticketAlreadyCommitted(input.commitTicket)) {
+      return { ok: true, version: target.membershipVersion, changed: false, ticketAlreadyCommitted: true };
+    }
     // The claimed source must still own the conversation: two stale transfers must
     // not both succeed and leave it in two topics.
     const current = this.readProjection?.(input.threadId);
@@ -252,7 +265,11 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     userId: string,
     idempotencyKey: string,
     ticket: WorkTopicThreadCreateTicket,
-  ): Promise<void> {
-    this.threadCreateTickets.set(`${userId}:${idempotencyKey}`, this.clone(ticket));
+  ): Promise<boolean> {
+    const key = `${userId}:${idempotencyKey}`;
+    const current = this.threadCreateTickets.get(key);
+    if (current?.state === 'committed' && ticket.state === 'pending') return false;
+    this.threadCreateTickets.set(key, this.clone(ticket));
+    return true;
   }
 }

@@ -140,7 +140,6 @@ import {
   createRoutingMessageTransform,
   detectContextDegradation,
   explicitPromptForIncrementalContext,
-  freezeTopicContextWorkspace,
   getService,
   getThreadBootcampMemberCount,
   hydrateVisibleA2ATriggerPromptMessage,
@@ -718,25 +717,15 @@ async function* routeParallelPrepared(
       }
 
       // WorkTopic (v1): read-only topic snapshot, fail-open; never changes the frozen cwd.
+      // The cwd is the workspace this turn's execution binding already froze for launch.
       let workTopicContext: import('@cat-cafe/shared').WorkTopicAgentContext | undefined;
-      // Frozen ONCE for this turn: the prompt snapshot and the provider launch share it.
-      let frozenTopicWorkspace: import('../invocation/execution-workspace.js').FrozenExecutionWorkspace | undefined;
       if (deps.invocationDeps.workTopicService && routeThread?.workTopicId) {
         try {
-          frozenTopicWorkspace =
-            (await freezeTopicContextWorkspace(
-              deps,
-              threadId,
-              userId,
-              catId as string,
-              catRegistry.tryGet(catId as string)?.config?.clientId,
-            )) ?? undefined;
           workTopicContext =
             (await deps.invocationDeps.workTopicService.buildAgentContext(userId, routeThread, {
-              frozenWorkingDirectory: frozenTopicWorkspace?.workingDirectory ?? null,
+              frozenWorkingDirectory: executionBindings.get(catId as CatId)?.workspace.workingDirectory ?? null,
             })) ?? undefined;
         } catch {
-          frozenTopicWorkspace = undefined;
           /* fail-open: an unavailable topic record does not block this turn */
         }
       }
@@ -1150,7 +1139,6 @@ async function* routeParallelPrepared(
       const remoteCancellation = createRemoteCancellationObserver();
       catRemoteCancellation.set(catId, remoteCancellation);
       const invocationStream = invokeSingleCat(deps.invocationDeps, {
-        ...(frozenTopicWorkspace ? { frozenWorkspace: frozenTopicWorkspace } : {}),
         toolEventLog: deps.toolEventLog,
         executionBinding: executionBindings.get(catId),
         ...(options.routingAdmission ? { routingAdmission: options.routingAdmission } : {}),

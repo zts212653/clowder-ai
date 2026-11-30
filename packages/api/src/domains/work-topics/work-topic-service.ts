@@ -350,7 +350,7 @@ export class WorkTopicService {
     joinedAt: number;
     /** When given, the creation ticket is committed in the same store change. */
     commitTicket?: WorkTopicTicketCommit;
-  }): Promise<void> {
+  }): Promise<MemberMutationResult> {
     const result = await this.store.mutateMember({
       userId: input.userId,
       topicId: input.topicId,
@@ -360,6 +360,7 @@ export class WorkTopicService {
       ...(input.commitTicket ? { commitTicket: input.commitTicket } : {}),
     });
     await this.applyProjection(input.threadId, input.topicId, result, 'add');
+    return result;
   }
 
   /**

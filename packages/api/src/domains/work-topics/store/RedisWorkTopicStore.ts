@@ -28,6 +28,18 @@ if project == '1' and redis.call('EXISTS', KEYS[4]) == 0 then return {-2, 0, 0, 
 if redis.call('EXISTS', KEYS[1]) == 0 then return {-1, 0, 0, ''} end
 if mode == 'transfer' and redis.call('EXISTS', KEYS[5]) == 0 then return {-1, 0, 0, ''} end
 
+-- A committed ticket is final: a late request must not mutate membership again
+-- (otherwise it could re-add a conversation the user already moved out).
+if ARGV[7] ~= '' then
+  local current = redis.call('GET', KEYS[7])
+  if current then
+    local parsed, decoded = pcall(cjson.decode, current)
+    if parsed and type(decoded) == 'table' and decoded.state == 'committed' then
+      return {2, 0, 0, ''}
+    end
+  end
+end
+
 local function projection()
   if project == '1' then return redis.call('HGET', KEYS[4], 'workTopicId') or '' end
   return ''
@@ -97,6 +109,19 @@ return {1, toVersion, fromVersion, ''}
 
 /** Placeholder key used when this instance does not own the thread projection. */
 const NO_PROJECTION_KEY = 'wt:no-thread-projection';
+/** Persist a ticket, refusing to regress a committed one back to pending. */
+const PUT_TICKET = `
+local current = redis.call('GET', KEYS[1])
+if current then
+  local parsed, decoded = pcall(cjson.decode, current)
+  if parsed and type(decoded) == 'table' and decoded.state == 'committed' and ARGV[2] == 'pending' then
+    return 0
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+`;
+
 /** Placeholder key used when this change does not commit a creation ticket. */
 const NO_TICKET_KEY = 'wt:no-thread-ticket';
 
@@ -115,6 +140,7 @@ function mapMemberScriptResult(
   current: unknown,
   mode: 'add' | 'remove' | 'transfer',
 ): MemberMutationResult {
+  if (status === 2) return { ok: true, version, changed: false, ticketAlreadyCommitted: true };
   const failure = FAILURE_BY_STATUS[status];
   if (failure) {
     const currentTopicId = typeof current === 'string' && current.length > 0 ? current : null;
@@ -391,7 +417,14 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
     userId: string,
     idempotencyKey: string,
     ticket: WorkTopicThreadCreateTicket,
-  ): Promise<void> {
-    await this.redis.set(WorkTopicKeys.threadCreateTicket(userId, idempotencyKey), JSON.stringify(ticket));
+  ): Promise<boolean> {
+    const written = await this.redis.eval(
+      PUT_TICKET,
+      1,
+      WorkTopicKeys.threadCreateTicket(userId, idempotencyKey),
+      JSON.stringify(ticket),
+      ticket.state ?? 'committed',
+    );
+    return toNumber(written) === 1;
   }
 }
