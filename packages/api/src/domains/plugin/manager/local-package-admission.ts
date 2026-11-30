@@ -93,6 +93,7 @@ export type LocalPluginPackageAdmissionErrorCode =
 const retainedMemoryPredecessors = new Map([
   ['0.1.0-candidate.23', '0.1.0-candidate.22'],
   ['0.1.0-candidate.25', '0.1.0-candidate.24'],
+  ['0.1.0-candidate.28', '0.1.0-candidate.27'],
 ]);
 
 export class LocalPluginPackageAdmissionError extends Error {

@@ -8,7 +8,7 @@ import { InvocationRegistry } from '../src/domains/cats/services/agents/invocati
 import { SessionMutex } from '../src/domains/cats/services/agents/invocation/SessionMutex.js';
 import { approveProfileUpdate } from '../src/domains/cats/services/profile/approveProfileUpdate.js';
 import { FileProfileRepository } from '../src/domains/cats/services/profile/ProfileRepository.js';
-import type { CapsuleApprovalWriter } from '../src/domains/cats/services/profile/write-capsule-approval-step.js';
+import type { ProfileApprovalWriter } from '../src/domains/cats/services/profile/write-profile-approval-step.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { InMemoryProfileUpdateProposalStore } from '../src/domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
 import { registerCallbackAuthHook } from '../src/routes/callback-auth-prehandler.js';
@@ -71,7 +71,7 @@ async function propose(content: string, owner = 'capsule-owner') {
   });
 }
 // This route fixture represents the provider's CAS. The real archive is exercised separately.
-const approveCapsule: CapsuleApprovalWriter = async (owner, input) => {
+const approveCapsule: ProfileApprovalWriter = async (owner, input) => {
   const saved = store.get(input.proposalId);
   assert.ok(saved);
   assert.equal(owner, saved.createdBy);

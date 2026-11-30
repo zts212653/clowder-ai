@@ -43,6 +43,7 @@ export interface ProfileUpdateDecisionDeps {
   clearL0CacheOwner?: (userId: string) => void;
   refreshProfileCollectionIndex?: (userId: string) => Promise<{ status: string; error?: string }>;
   approveCapsule?: ApproveProfileUpdateDeps['approveCapsule'];
+  approveCorpus?: ApproveProfileUpdateDeps['approveCorpus'];
   approveProfileUpdate?: typeof defaultApproveProfileUpdate;
 }
 
@@ -96,7 +97,7 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
   const clearCommittedProfileCache = (result: ApproveProfileUpdateResult): void => {
     // If anything was written to disk, cache is stale — regardless of result.ok.
     // Partial commits (write OK, checkpoint/provenance failed) must still invalidate.
-    if (!result.proposal || (!result.proposal.writtenPath && (result.ok || !result.capsuleWriteUncertain))) return;
+    if (!result.proposal || (!result.proposal.writtenPath && (result.ok || !result.profileWriteUncertain))) return;
     if (result.proposal.targetLayer !== 'primer') {
       // Corpus is owner-wide: all cats sharing this owner must see the updated pointer.
       clearL0CacheOwner(result.proposal.createdBy);
@@ -127,6 +128,7 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
       lock,
       repository,
       approveCapsule: deps.approveCapsule,
+      approveCorpus: deps.approveCorpus,
     });
     clearCommittedProfileCache(result);
     if (result.ok) {
@@ -160,7 +162,10 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
         reply.status(409);
         return { error: 'Primer changed since propose (optimistic lock); re-propose', status: 'stale' };
       case 'provider_unavailable':
-        return reply.status(503).send({ error: 'capsule_approval_unavailable', recovery: 'retry_same_approval' });
+        return reply.status(503).send({
+          error: `${proposal.targetLayer}_approval_unavailable`,
+          recovery: 'retry_same_approval',
+        });
       case 'claim_lost':
         reply.status(409);
         return { error: 'Proposal status changed concurrently — retry approve', status: proposal.status };

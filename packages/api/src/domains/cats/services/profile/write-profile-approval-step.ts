@@ -1,22 +1,22 @@
 import type { ProfileUpdateProposal } from '@cat-cafe/shared';
-import type { CapsuleApprovalRequest, CapsuleApprovalResult } from '@clowder-ai/plugin-memory-contract/profile';
+import type { CorpusApprovalRequest, ProfileApprovalResult } from '@clowder-ai/plugin-memory-contract/profile';
 import { MemoryProviderCallError } from '../../../plugin/host-surface/memory/memory-plugin-host.js';
 
-export type CapsuleApprovalWriter = (
+export type ProfileApprovalWriter = (
   owner: string,
-  input: CapsuleApprovalRequest['input'],
-) => Promise<CapsuleApprovalResult>;
+  input: CorpusApprovalRequest['input'],
+) => Promise<ProfileApprovalResult>;
 
-export class CapsuleApprovalRefused extends Error {
-  constructor(readonly outcome: Exclude<CapsuleApprovalResult['outcome'], 'written'>) {
+export class ProfileApprovalRefused extends Error {
+  constructor(readonly outcome: Exclude<ProfileApprovalResult['outcome'], 'written'>) {
     super(outcome);
   }
 }
 
-export async function writeCapsuleApprovalStep(
-  writer: CapsuleApprovalWriter | undefined,
+export async function writeProfileApprovalStep(
+  writer: ProfileApprovalWriter | undefined,
   proposal: ProfileUpdateProposal,
-  step: CapsuleApprovalRequest['input']['step'],
+  step: CorpusApprovalRequest['input']['step'],
   recovering: boolean,
 ) {
   if (!writer) throw new MemoryProviderCallError('not_started');
@@ -34,5 +34,5 @@ export async function writeCapsuleApprovalStep(
     expectedRevision: `sha256:${proposal.baseContentHash}`,
     recovering,
   });
-  if (result.outcome !== 'written') throw new CapsuleApprovalRefused(result.outcome);
+  if (result.outcome !== 'written') throw new ProfileApprovalRefused(result.outcome);
 }

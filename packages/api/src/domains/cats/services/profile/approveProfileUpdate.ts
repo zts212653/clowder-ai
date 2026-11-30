@@ -32,14 +32,13 @@ import type { SessionMutex } from '../agents/invocation/SessionMutex.js';
 import type { IProfileUpdateProposalStore } from '../stores/ports/ProfileUpdateProposalStore.js';
 import type { FileProfileRepository } from './ProfileRepository.js';
 import {
-  CapsuleApprovalRefused,
-  type CapsuleApprovalWriter,
-  writeCapsuleApprovalStep,
-} from './write-capsule-approval-step.js';
+  ProfileApprovalRefused,
+  type ProfileApprovalWriter,
+  writeProfileApprovalStep,
+} from './write-profile-approval-step.js';
 import {
   writeProfilePrimer as defaultWritePrimer,
   writeProfileProvenance as defaultWriteProvenance,
-  writeProfileTarget as defaultWriteTarget,
   provenancePathFor,
   StaleProfileUpdateError,
   type WritableProfileUpdate,
@@ -61,24 +60,20 @@ export type ApproveProfileUpdateResult =
       reason: ApproveFailureReason;
       error?: string;
       proposal?: ProfileUpdateProposal;
-      capsuleWriteUncertain?: boolean;
+      profileWriteUncertain?: boolean;
     };
 
 export interface ApproveProfileUpdateDeps {
   store: IProfileUpdateProposalStore;
   lock: SessionMutex;
   repository: FileProfileRepository;
-  approveCapsule?: CapsuleApprovalWriter;
+  approveCapsule?: ProfileApprovalWriter;
+  approveCorpus?: ProfileApprovalWriter;
   /** Injectable for failure-mode tests; default to the real fs writers. */
   writePrimer?: (
     proposal: WritableProfileUpdate,
     profileDir: string,
     relationshipKey: string,
-    options?: WriteProfilePrimerOptions,
-  ) => { writtenPath: string };
-  writeTarget?: (
-    proposal: WritableProfileUpdate,
-    absolutePath: string,
     options?: WriteProfilePrimerOptions,
   ) => { writtenPath: string };
   writeProvenance?: (proposal: WritableProfileUpdate, profileDir: string) => { provenancePath: string };
@@ -92,7 +87,6 @@ export async function approveProfileUpdate(
 ): Promise<ApproveProfileUpdateResult> {
   const { store, lock, repository } = deps;
   const writePrimer = deps.writePrimer ?? defaultWritePrimer;
-  const writeTarget = deps.writeTarget ?? defaultWriteTarget;
   const writeProvenance = deps.writeProvenance ?? defaultWriteProvenance;
 
   // Peek to resolve the lock key (targetPath) and fast-fail terminal states before contending.
@@ -155,16 +149,15 @@ export async function approveProfileUpdate(
     }
 
     // ── Commit pipeline (idempotent; skips already-checkpointed steps — P1-1) ──
+    const providerWriter = proposal.targetLayer === 'capsule' ? deps.approveCapsule : deps.approveCorpus;
     if (!proposal.writtenPath) {
       let writtenPath: string;
       try {
         if (relationshipKey !== undefined) {
           ({ writtenPath } = writePrimer(proposal, profileDir, relationshipKey, { allowAlreadyApplied: recovered }));
-        } else if (proposal.targetLayer === 'capsule') {
-          await writeCapsuleApprovalStep(deps.approveCapsule, proposal, 'content', recovered);
-          writtenPath = lockKey;
         } else {
-          ({ writtenPath } = writeTarget(proposal, lockKey, { allowAlreadyApplied: recovered }));
+          await writeProfileApprovalStep(providerWriter, proposal, 'content', recovered);
+          writtenPath = lockKey;
         }
       } catch (err) {
         // Primer not committed → safe to roll back to pending (ADV-3 / INV-8 stale).
@@ -174,13 +167,13 @@ export async function approveProfileUpdate(
             ok: false,
             reason: 'provider_unavailable',
             proposal,
-            capsuleWriteUncertain: err.effect === 'unknown',
+            profileWriteUncertain: err.effect === 'unknown',
           };
         }
         await store.rollbackClaim(proposalId);
         if (
           err instanceof StaleProfileUpdateError ||
-          (err instanceof CapsuleApprovalRefused && err.outcome === 'stale_revision')
+          (err instanceof ProfileApprovalRefused && err.outcome === 'stale_revision')
         ) {
           return { ok: false, reason: 'stale_hash', error: err.message };
         }
@@ -198,11 +191,11 @@ export async function approveProfileUpdate(
     if (!proposal.provenancePath) {
       let provenancePath: string;
       try {
-        if (proposal.targetLayer === 'capsule') {
-          await writeCapsuleApprovalStep(deps.approveCapsule, proposal, 'provenance', recovered);
-          provenancePath = provenancePathFor(profileDir, proposal);
-        } else {
+        if (relationshipKey !== undefined) {
           ({ provenancePath } = writeProvenance(proposal, profileDir));
+        } else {
+          await writeProfileApprovalStep(providerWriter, proposal, 'provenance', recovered);
+          provenancePath = provenancePathFor(profileDir, proposal);
         }
       } catch (err) {
         if (err instanceof MemoryProviderCallError) return { ok: false, reason: 'provider_unavailable', proposal };

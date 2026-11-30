@@ -20,6 +20,8 @@ import { type MatterDispatchInput, matterOutputSchemas } from '@clowder-ai/plugi
 import {
   CAPSULE_APPROVAL_OPERATION,
   type CapsuleApprovalRequest,
+  CORPUS_APPROVAL_OPERATION,
+  type CorpusApprovalRequest,
   type ProfileDispatchInput,
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
@@ -98,6 +100,7 @@ type MemoryDispatch =
   | MatterDispatchInput
   | ProfileDispatchInput
   | CapsuleApprovalRequest
+  | CorpusApprovalRequest
   | MemoryCueInvocationRequest
   | MemoryRecallAnchorRequest
   | MemoryRecallCandidateRequest
@@ -152,6 +155,7 @@ export class MemoryPluginHost {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
     capsuleApproval: boolean;
+    corpusApproval: boolean;
     projectIndex: boolean;
     ready: boolean;
   };
@@ -191,6 +195,7 @@ export class MemoryPluginHost {
       },
       actions,
       capsuleApproval: offered.operations.includes(CAPSULE_APPROVAL_OPERATION),
+      corpusApproval: offered.operations.includes(CORPUS_APPROVAL_OPERATION),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       ready: false,
     };
@@ -350,6 +355,7 @@ export class MemoryPluginHost {
       !binding?.ready ||
       this.#rollbackDraining ||
       (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval) ||
+      (request.operation === CORPUS_APPROVAL_OPERATION && !binding.corpusApproval) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex)
     ) {
       return Promise.resolve(invocationNotStarted(new Error('memory_unavailable')));
