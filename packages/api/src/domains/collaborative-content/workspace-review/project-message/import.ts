@@ -6,9 +6,9 @@ import {
   deriveGrowingSourceMessageRevision,
   type StoredMessage,
 } from '../../../cats/services/stores/ports/MessageStore.js';
-import type { VideoProjectPrincipal } from '../../../video-studio/project/access.js';
-import type { VideoProjectScreeningService } from '../../../video-studio/project/screening-service.js';
-import type { VideoProjectReadPort } from '../../../video-studio/project/types.js';
+import type { VideoProjectPrincipal } from '../../ports/project-source.js';
+import type { VideoProjectScreeningService } from '../../ports/project-source.js';
+import type { VideoProjectReadPort } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import type { WorkspaceContentReviewStore, WorkspaceReviewMutation } from '../store.js';
 import { VideoProjectReviewService } from '../video-project-review-service.js';

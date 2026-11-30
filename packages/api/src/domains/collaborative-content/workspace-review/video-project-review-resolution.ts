@@ -4,7 +4,7 @@ import type {
   VideoProjectReviewTarget,
   WorkspaceContentAnnotationResolution,
 } from '@cat-cafe/shared';
-import type { VideoProjectSnapshot } from '../../video-studio/project/types.js';
+import type { VideoProjectSnapshot } from '../ports/project-source.js';
 import { momentRangeEvidence } from './result-proof/moment-range.js';
 import { assertProjectReviewTarget } from './video-project-review-anchors.js';
 

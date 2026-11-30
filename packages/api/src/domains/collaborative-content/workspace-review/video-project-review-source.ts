@@ -5,11 +5,8 @@ import type {
   WorkspaceContentReview,
   WorkspaceContentReviewView,
 } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../video-studio/project/access.js';
-import type {
-  VideoProjectReadPort as VideoProjectReviewPort,
-  VideoProjectSnapshot,
-} from '../../video-studio/project/types.js';
+import type { VideoProjectPrincipal } from '../ports/project-source.js';
+import type { VideoProjectReadPort as VideoProjectReviewPort, VideoProjectSnapshot } from '../ports/project-source.js';
 import { WorkspaceContentReviewError } from './errors.js';
 import { visibleProjectReview } from './project-message/audience.js';
 import type { ProjectAnnotationProjection } from './project-message/types.js';
@@ -18,7 +15,7 @@ import { resolveProjectAnchor } from './video-project-review-resolution.js';
 export type {
   VideoProjectReadPort as VideoProjectReviewPort,
   VideoProjectSnapshot,
-} from '../../video-studio/project/types.js';
+} from '../ports/project-source.js';
 
 export function videoProjectLedgerSource(snapshot: VideoProjectSnapshot): VideoProjectReviewSource {
   return {

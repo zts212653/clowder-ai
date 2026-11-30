@@ -1,6 +1,6 @@
 import type { WorkspaceContentAnnotation } from '@cat-cafe/shared';
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
-import type { VideoProjectPrincipal } from '../../../video-studio/project/access.js';
+import type { VideoProjectPrincipal } from '../../ports/project-source.js';
 
 /** Actual MessageStore reads plus current thread/source authority, provided by the authenticated Host. */
 export interface VideoProjectMessageAuthority {

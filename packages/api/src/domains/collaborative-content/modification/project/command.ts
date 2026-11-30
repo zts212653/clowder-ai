@@ -1,6 +1,6 @@
 import type { VideoProjectCommand } from '@cat-cafe/shared';
-import type { VideoProjectSelfReviewService } from '../../../video-studio/project/self-review.js';
-import type { VideoProjectService } from '../../../video-studio/project/service.js';
+import type { VideoProjectSelfReviewService } from '../../ports/project-source.js';
+import type { VideoProjectService } from '../../ports/project-source.js';
 import type { VideoProjectReviewService } from '../../workspace-review/video-project-review-service.js';
 import { ModificationTextError } from '../text/text-store.js';
 import { projectCommandJsonPage } from './json-page.js';

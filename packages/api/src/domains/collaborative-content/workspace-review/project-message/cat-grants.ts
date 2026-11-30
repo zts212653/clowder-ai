@@ -5,7 +5,7 @@ import {
   type StoredMessage,
 } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ITurnExecutionStore } from '../../../cats/services/stores/ports/TurnExecutionStore.js';
-import type { AuthorizeVideoProjectCat, VideoProjectPrincipal } from '../../../video-studio/project/access.js';
+import type { AuthorizeVideoProjectCat, VideoProjectPrincipal } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import type { WorkspaceContentReviewStore } from '../store.js';
 import { projectMessageAttachments } from './import.js';

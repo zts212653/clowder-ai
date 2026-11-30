@@ -3,7 +3,7 @@ import {
   deriveGrowingSourceMessageRevision,
   type StoredMessage,
 } from '../../../cats/services/stores/ports/MessageStore.js';
-import type { VideoProjectPrincipal } from '../../../video-studio/project/access.js';
+import type { VideoProjectPrincipal } from '../../ports/project-source.js';
 import type { VideoProjectMessageAuthority } from './types.js';
 
 export function isDeliveredProjectHuman(message: StoredMessage, ownerUserId: string): boolean {

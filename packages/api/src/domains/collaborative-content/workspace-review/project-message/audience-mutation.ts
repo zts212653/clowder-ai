@@ -1,6 +1,6 @@
 import type { WorkspaceContentReview, WorkspaceContentReviewView } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../../video-studio/project/access.js';
-import type { VideoProjectReadPort } from '../../../video-studio/project/types.js';
+import type { VideoProjectPrincipal } from '../../ports/project-source.js';
+import type { VideoProjectReadPort } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import type { WorkspaceContentReviewStore, WorkspaceReviewMutation, WorkspaceReviewMutationResult } from '../store.js';
 import { validateWorkspaceReviewId } from '../workspace-review-anchors.js';

@@ -14,7 +14,7 @@ import {
 } from '../../growing/EntrustedWorkLifecycleService.js';
 import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
 import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { VideoProjectReadPort } from '../../video-studio/project/types.js';
+import type { VideoProjectReadPort } from '../ports/project-source.js';
 import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
 import { WorkspaceWritebackService } from '../../workspace/writeback/service.js';
 import { reviewModificationBindings } from '../artifact-review/modification-request-reference.js';

@@ -6070,10 +6070,15 @@ async function initializeApi(
         }
       },
     };
-  const collaborativeContent = createCollaborativeContentComposition({
-    dataDir: process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'),
+  // F333 T5-B: the composition root owns the content-owner instance and the video project
+  // composition; collaborative-content receives both through its project-source port.
+  const contentDataDir = process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe');
+  const { ProjectContentOwnerService } = await import('./domains/video-studio/content-owner/service.js');
+  const { createVideoProjectComposition } = await import('./domains/video-studio/project/collaborative-composition.js');
+  const contentOwner = new ProjectContentOwnerService({ dataDir: contentDataDir });
+  const videoProjectComposition = createVideoProjectComposition({
+    owner: contentOwner,
     ownerUserId: privateUserId,
-    plugins: pluginRuntime,
     authorizeVideoProjectCat: async (input) => {
       if (!projectCatGrants) throw new Error('Video project source authority unavailable');
       await projectCatGrants.authorize(input);
@@ -6086,6 +6091,13 @@ async function initializeApi(
         refs: [`message:${witness.sourceMessageId}@${witness.sourceMessageRevision}`, `thread:${witness.threadId}`],
       };
     },
+  });
+  const collaborativeContent = createCollaborativeContentComposition({
+    dataDir: contentDataDir,
+    ownerUserId: privateUserId,
+    owner: contentOwner,
+    projectSources: videoProjectComposition,
+    plugins: pluginRuntime,
   });
   const { videoProjectRoutes } = await import('./routes/video-project-routes.js');
   await app.register(videoProjectRoutes, {

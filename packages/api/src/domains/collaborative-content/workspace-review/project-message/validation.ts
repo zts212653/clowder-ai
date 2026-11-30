@@ -8,7 +8,7 @@ import {
   type VideoProjectScreening,
   type VideoProjectScreeningSelection,
 } from '@cat-cafe/shared';
-import type { VideoProjectSnapshot } from '../../../video-studio/project/types.js';
+import type { VideoProjectSnapshot } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 import { assertProjectReviewTarget, projectReviewAnchor } from '../video-project-review-anchors.js';
 

@@ -7,8 +7,8 @@ import type {
   WorkspaceContentReviewView,
 } from '@cat-cafe/shared';
 import { videoProjectReviewActionSchema } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../video-studio/project/access.js';
-import type { VideoProjectReadPort as VideoProjectReviewPort } from '../../video-studio/project/types.js';
+import type { VideoProjectPrincipal } from '../ports/project-source.js';
+import type { VideoProjectReadPort as VideoProjectReviewPort } from '../ports/project-source.js';
 import { WorkspaceContentReviewError } from './errors.js';
 import { ProjectAudienceConflict, projectAudienceKey, retryProjectAudience } from './project-message/audience.js';
 import type { ProjectReviewMutationInput as MutationInput } from './project-message/audience-mutation.js';

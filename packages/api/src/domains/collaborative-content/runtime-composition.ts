@@ -1,18 +1,6 @@
 import type { DormantPluginRuntimeComposition } from '../plugin/runtime-composition.js';
-import { ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
-import type { AuthorizeVideoProjectCat } from '../video-studio/project/access.js';
-import { VideoProjectAssetIndex } from '../video-studio/project/asset-index.js';
-import { VideoProjectScreeningService } from '../video-studio/project/screening-service.js';
-import type { AuthorizeScreeningCatSource } from '../video-studio/project/screening-types.js';
-import {
-  type AuthorizeVideoProjectSelfReviewSource,
-  VideoProjectSelfReviewService,
-} from '../video-studio/project/self-review.js';
-import { VideoProjectService } from '../video-studio/project/service.js';
-import {
-  createWorkspaceContentSource,
-  resolveWorkspaceContentRoot,
-} from '../workspace/workspace-content-source-factory.js';
+import type { ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
+import type { createWorkspaceContentSource } from '../workspace/workspace-content-source-factory.js';
 import { readWorkspaceOfficeImport } from '../workspace/workspace-office-import.js';
 import { readWorkspacePreviewSnapshot } from '../workspace/workspace-preview-snapshot.js';
 import { EditorBridgeService } from './editor-bridge/service.js';
@@ -21,48 +9,40 @@ import { type ContentInspectionPort, NamedCatContentService } from './named-cat-
 import { CollaborativePatchService, type ContentPatchMaterializerPort } from './patch-service.js';
 import { createPluginEditorAuthority } from './plugin-editor-authority.js';
 import { createPluginEditorWorker } from './plugin-editor-worker.js';
+import type {
+  VideoProjectScreeningService,
+  VideoProjectSelfReviewService,
+  VideoProjectService,
+} from './ports/project-source.js';
 import { OfficeProviderBindingStore } from './provider-binding-store.js';
 import { SemanticOperationStore } from './semantic-operation-store.js';
 import { WorkspaceEditorService } from './workspace-editor-service.js';
 import { WorkspacePreviewService } from './workspace-preview-service.js';
 
+/** F333 T5-B: the video project surface the Host injects through the project-source port. */
+export interface ProjectSources {
+  readonly projects: VideoProjectService;
+  readonly screenings: VideoProjectScreeningService;
+  readonly selfReviews: VideoProjectSelfReviewService;
+  readonly projectMediaSource: ReturnType<typeof createWorkspaceContentSource>;
+}
+
 export function createCollaborativeContentComposition(options: {
   readonly dataDir: string;
   readonly ownerUserId: string;
+  /** Content-owner instance shared with the video project composition (single store owner). */
+  readonly owner: ProjectContentOwnerService;
+  /** Supplied by the video domain's own composition; this module never imports its classes. */
+  readonly projectSources: ProjectSources;
   readonly plugins: Pick<DormantPluginRuntimeComposition, 'inventoryStore' | 'contentEditors' | 'editorWorkers'>;
   readonly materializer?: ContentPatchMaterializerPort;
   readonly inspector?: ContentInspectionPort;
   readonly readSource?: (worktreeId: string, path: string) => Promise<Buffer>;
-  /** Trusted invocation/delegation port; omission deliberately denies Cat project access. */
-  readonly authorizeVideoProjectCat?: AuthorizeVideoProjectCat;
-  /** Separate original-Human-source admission; a generic project grant cannot mint publication authority. */
-  readonly authorizeScreeningCatSource?: AuthorizeScreeningCatSource;
-  readonly authorizeVideoProjectSelfReviewSource?: AuthorizeVideoProjectSelfReviewSource;
 }) {
   const runtime = options.plugins.contentEditors;
   if (!runtime) throw new Error('F202 content editor runtime is required');
-  const owner = new ProjectContentOwnerService({ dataDir: options.dataDir });
-  const projects = new VideoProjectService({
-    owner,
-    ownerUserId: options.ownerUserId,
-    assets: new VideoProjectAssetIndex({ resolveRoot: resolveWorkspaceContentRoot }),
-    ...(options.authorizeVideoProjectCat ? { authorizeCat: options.authorizeVideoProjectCat } : {}),
-  });
-  const projectMediaSource = createWorkspaceContentSource(options.ownerUserId);
-  const screenings = new VideoProjectScreeningService({
-    owner,
-    projects,
-    workspace: projectMediaSource,
-    appendScreening: (input) => projects.appendScreening(input),
-    ...(options.authorizeScreeningCatSource ? { authorizeCatSource: options.authorizeScreeningCatSource } : {}),
-  });
-  const selfReviews = new VideoProjectSelfReviewService({
-    projects,
-    appendSelfReview: (input) => projects.appendSelfReview(input),
-    ...(options.authorizeVideoProjectSelfReviewSource
-      ? { authorizeSource: options.authorizeVideoProjectSelfReviewSource }
-      : {}),
-  });
+  const { owner } = options;
+  const { projects, screenings, selfReviews, projectMediaSource } = options.projectSources;
   const bindings = new OfficeProviderBindingStore({ dataDir: options.dataDir });
   const { authority, surfaces } = createPluginEditorAuthority(runtime);
   const sessions = new EditorSessionService({ dataDir: options.dataDir, owner, bindings, authority });

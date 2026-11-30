@@ -1,5 +1,5 @@
 import type { WorkspaceContentAnnotation, WorkspaceContentReview, WorkspaceContentSource } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../../video-studio/project/access.js';
+import type { VideoProjectPrincipal } from '../../ports/project-source.js';
 import { WorkspaceContentReviewError } from '../errors.js';
 
 export function projectAudienceKey(principal: VideoProjectPrincipal) {

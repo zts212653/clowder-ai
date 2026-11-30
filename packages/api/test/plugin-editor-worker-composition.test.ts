@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { EditorSessionError } from '../src/domains/collaborative-content/editor-session-types.js';
 import { createCollaborativeContentComposition } from '../src/domains/collaborative-content/runtime-composition.js';
+import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { createVideoProjectComposition } from '../src/domains/video-studio/project/collaborative-composition.js';
 import { OfficialPluginPackageInstaller } from '../src/domains/plugin/official-package-installer.js';
 import { createDormantPluginRuntimeComposition } from '../src/domains/plugin/runtime-composition.js';
 import { staticEditorFixture, staticEditorManifest } from './plugin-static-editor.fixture.js';
@@ -44,9 +46,14 @@ test('production composition routes installed editor inspect/edit/reopen through
   const record = (await runtime.inventoryStore.snapshot()).instances[0]!;
   const prepared = await runtime.lifecycle.prepare(installed.pluginInstanceId, record.lifecycleRevision);
   const enabled = await runtime.lifecycle.enable(installed.pluginInstanceId, prepared.lifecycleRevision);
+  const contentDataDir = join(fixture.root, 'content');
+  const owner = new ProjectContentOwnerService({ dataDir: contentDataDir });
+  const projectSources = createVideoProjectComposition({ owner, ownerUserId: 'owner' });
   const content = createCollaborativeContentComposition({
-    dataDir: join(fixture.root, 'content'),
+    dataDir: contentDataDir,
     ownerUserId: 'owner',
+    owner,
+    projectSources,
     plugins: runtime,
     readSource: async () => Buffer.from('original document'),
   });

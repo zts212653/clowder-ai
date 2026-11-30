@@ -1,10 +1,7 @@
 import type { VideoProjectDocumentV1, VideoProjectReviewAnchor, VideoProjectReviewTarget } from '@cat-cafe/shared';
 import { videoProjectReviewAnchorSchema } from '@cat-cafe/shared';
-import type { VideoProjectPrincipal } from '../../video-studio/project/access.js';
-import type {
-  VideoProjectReadPort as VideoProjectReviewPort,
-  VideoProjectSnapshot,
-} from '../../video-studio/project/types.js';
+import type { VideoProjectPrincipal } from '../ports/project-source.js';
+import type { VideoProjectReadPort as VideoProjectReviewPort, VideoProjectSnapshot } from '../ports/project-source.js';
 import { WorkspaceContentReviewError } from './errors.js';
 
 type Segment = VideoProjectDocumentV1['timeline']['segments'][number];
