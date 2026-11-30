@@ -39,18 +39,18 @@ let sequence = 0;
 const network = [];
 const responses = [];
 const failures = [];
-const ownedRequests = new Set();
+const ownedRequests = new Map();
 socket.addEventListener('message', event => {
   const message = JSON.parse(event.data);
   if (message.method === 'Network.requestWillBeSent') {
     const url = message.params.request.url;
     if (url.startsWith(api) || url.startsWith(web)) {
-      ownedRequests.add(message.params.requestId);
-      network.push({ url, type: message.params.type });
+      ownedRequests.set(message.params.requestId, { method: message.params.request.method, type: message.params.type });
+      network.push({ url, method: message.params.request.method, type: message.params.type });
     }
   } else if (message.method === 'Network.responseReceived' && ownedRequests.has(message.params.requestId)) {
     responses.push({ requestId: message.params.requestId, url: message.params.response.url,
-      status: message.params.response.status, complete: false });
+      method: ownedRequests.get(message.params.requestId).method, status: message.params.response.status, complete: false });
   } else if (message.method === 'Network.loadingFinished') {
     const response = responses.findLast(r => r.requestId === message.params.requestId);
     if (response) response.complete = true;
@@ -100,12 +100,12 @@ try {
     assert.equal(link.status, 200, JSON.stringify(link));
     assert.equal(typeof link.body.linked.id, 'string');
     const imageUrl = '/api/workspace/file/raw?worktreeId=' + encodeURIComponent(link.body.linked.id) + '&path=original-picture.png';
-    const thread = await request('/api/threads', { title: 'Windows legacy migration fixture', preferredCats: [], pinned: true });
+    const thread = await request('/api/threads', { title: 'Windows legacy migration fixture', preferredCats: [], pinned: true, projectPath: scenario.workspace });
     assert.ok([200, 201].includes(thread.status), JSON.stringify(thread));
     const threadId = thread.body.id;
     assert.equal(typeof threadId, 'string');
     const nonce = 'old-library-' + randomUUID();
-    const content = nonce + ' [Original workspace image](' + imageUrl + ')';
+    const content = nonce + ' [Original workspace image](file:original-picture.png)';
     const document = fs.readFileSync(path.join(scenario.workspace, 'original-upload.txt'));
     const accepted = await evaluate('(async()=>{const s=await fetch(' + JSON.stringify(api + '/api/session') +
       ',{credentials:"include"});const q=await s.json();const f=new FormData();f.append("threadId",' +

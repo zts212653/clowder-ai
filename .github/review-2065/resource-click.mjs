@@ -16,6 +16,11 @@ export function sameResourceUrl(actual, expected) {
     a.searchParams.get(key) === e.searchParams.get(key));
 }
 
+export function completedResourceResponse(responses, expectedUrl) {
+  return responses.find(response => response.complete && response.method === 'GET' &&
+    sameResourceUrl(response.url, expectedUrl));
+}
+
 // These are evidence probes. A failed locator or missing response is retained, never called a UI pass.
 export async function probeResourceClicks({ call, evaluate, expected, responses, evidence, label }) {
   const results = [];
@@ -47,7 +52,7 @@ export async function probeResourceClicks({ call, evaluate, expected, responses,
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
       result.actualMouseClick = true;
       for (let n = 0; n < 60; n++) {
-        const response = responses.slice(responseStart).find(r => r.complete && sameResourceUrl(r.url, url));
+        const response = completedResourceResponse(responses.slice(responseStart), url);
         if (response) {
           const body = await call('Network.getResponseBody', { requestId: response.requestId });
           const bytes = Buffer.from(body.body, body.base64Encoded ? 'base64' : 'utf8');
