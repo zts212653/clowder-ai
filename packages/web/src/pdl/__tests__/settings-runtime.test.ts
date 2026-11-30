@@ -594,9 +594,19 @@ it.each([
   'failure',
 ] as const)('ignores a late startup inventory %s after a newer read disables a plugin', async (outcome) => {
   const olderManifest = Promise.withResolvers<Response>();
-  const plugin = { pluginId: 'race.toggle', displayName: 'Toggled plugin', artifact: 'installed', intent: 'enabled' };
+  const plugin = {
+    pluginId: 'race.toggle',
+    displayName: 'Toggled plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'enabled',
+    live: 'running',
+    config: 'ready',
+    auth: 'not-required',
+    actions: { install: false, setEnabled: true, uninstall: true, blockingReasons: [] },
+  };
   const healthy = { ...plugin, pluginId: 'race.healthy', displayName: 'Healthy plugin' };
-  const disabled = { ...plugin, intent: 'disabled' };
+  const disabled = { ...plugin, intent: 'disabled', live: 'stopped' };
   const fragment = (id: string, title: string) => ({
     id,
     inserts: [{ id: 'entry', anchor: 'panel.tools', at: 'inside', node: { title, open: { node: id } } }],
@@ -658,6 +668,9 @@ it.each([
     expect(w.eval("plugOn('race.healthy')")).toBe(true);
     expect(w.eval("pdlEntry('plugin:race.healthy/entry')")?.title).toBe(healthy.displayName);
     expect(w.eval('VM.ext().load')).toBe('');
+    expect(
+      w.eval("VM.ext().browserGroups.flatMap((group) => group.items).find((item) => item.key === 'race.toggle').on"),
+    ).toBe(false);
     expect(w.document.querySelector('.nav')).not.toBeNull();
     expect(errors).not.toHaveBeenCalled();
   } finally {
