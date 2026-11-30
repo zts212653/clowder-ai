@@ -55,6 +55,7 @@ interface Deps {
   readOwnerState?: (threadId: string, userId: string, repo: string) => Promise<WorktreeOwnerState | null>;
   repoRoots?: () => Promise<string[]>;
   ownerUserId?: string;
+  quarantineUserId?: string;
   isOwnerAvailable: (id: string) => boolean;
   getEngagementPolicy?: EngagementPolicyReader;
   deliver: (opts: DeliverOpts) => Promise<string>;
@@ -119,28 +120,81 @@ export class WorktreeNoticeService {
         restore: notice.restore,
       };
     }
-    if (notice.kind === 'merged-unfinished' && notice.head) {
-      const receipt = await runWorktreeQuarantine(
-        repo,
-        this.deps.scriptRoot,
-        { ...notice, head: notice.head },
-        () => this.deps.readOwnerState?.(notice.threadId, notice.userId, repo) ?? Promise.resolve(null),
-        signal,
-        this.deps.queryEnv,
+    if (notice.kind !== 'merged-unfinished' || !notice.head) return undefined;
+    const request = { ...notice, head: notice.head };
+    if (notice.userId !== this.deps.ownerUserId || notice.userId !== this.deps.quarantineUserId) {
+      return this.finishMergedWorktree(request, signal, repo);
+    }
+    const receipt = await runWorktreeQuarantine(
+      repo,
+      this.deps.scriptRoot,
+      request,
+      () => this.deps.readOwnerState?.(notice.threadId, notice.userId, repo) ?? Promise.resolve(null),
+      signal,
+      this.deps.queryEnv,
+    );
+    if ('reason' in receipt) return receipt;
+    if (
+      receipt.path !== notice.path ||
+      receipt.head !== notice.head ||
+      receipt.owner !== notice.owner ||
+      receipt.sourceRef !== notice.sourceRef ||
+      receipt.userId !== notice.userId ||
+      receipt.threadId !== notice.threadId
+    )
+      throw new Error('automatic quarantine receipt mismatch');
+    return receipt;
+  }
+
+  private async finishMergedWorktree(
+    notice: z.infer<typeof noticeSchema> & { head: string },
+    signal: AbortSignal,
+    repo: string,
+  ) {
+    if (this.deps.readOwnerState) {
+      const state = await this.deps.readOwnerState(notice.threadId, notice.userId, repo);
+      if (!state?.owned) return { reason: 'different-owner' };
+      if (state.pinned) return { reason: 'owner-pinned' };
+      if (state.working) return { reason: 'active-task' };
+    }
+    try {
+      const { stdout } = await execute(
+        process.execPath,
+        [
+          join(this.deps.scriptRoot, 'scripts/worktree-retire-merged.mjs'),
+          repo,
+          notice.path,
+          notice.head,
+          notice.sourceRef,
+          notice.threadId,
+          notice.userId,
+          notice.owner,
+          notice.key,
+        ],
+        {
+          cwd: this.deps.scriptRoot,
+          timeout: 120000,
+          maxBuffer: 2 * 1024 * 1024,
+          signal,
+          env: { ...process.env, ...this.deps.queryEnv, GIT_OPTIONAL_LOCKS: '0' },
+        },
       );
-      if ('reason' in receipt) return receipt;
+      const receipt = releaseSchema.parse(JSON.parse(stdout));
       if (
         receipt.path !== notice.path ||
         receipt.head !== notice.head ||
         receipt.owner !== notice.owner ||
-        receipt.sourceRef !== notice.sourceRef ||
-        receipt.userId !== notice.userId ||
-        receipt.threadId !== notice.threadId
+        receipt.mergedPr !== notice.sourceRef
       )
-        throw new Error('automatic quarantine receipt mismatch');
+        throw new Error('automatic release receipt mismatch');
       return receipt;
+    } catch (error) {
+      const stderr = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr ?? '') : '';
+      const reason = (stderr.trim() || String(error)).split('\n').at(-1)?.trim().slice(0, 2000);
+      if (reason && routineHolds.has(reason)) return { reason };
+      this.deps.warn(`automatic release not verified (${notice.key}): ${String(error)}`);
+      return { reason: reason || 'automatic release not verified' };
     }
-    return undefined;
   }
 
   private ownerFollowUp(owner: string, needsOwner: boolean): WorktreeNotice['ownerAction'] {
@@ -188,7 +242,7 @@ export class WorktreeNoticeService {
         ? {
             targetCatId: notice.owner,
             sourceCategory: 'scheduled' as const,
-            privateContent: `${formatWorktreeNotice(display)}\n\n这是原工位资产的责任续办。请核对原工位和关联任务，登记仍在使用的原因及保留期限，保全未提交的内容。已合入工位交给可恢复隔离流程，永久清理由用户逐项确认。在原任务记录实际处置结果。`,
+            privateContent: `${formatWorktreeNotice(display)}\n\n这是原工位资产的责任续办。请核对原工位和关联任务，登记仍在使用的原因及保留期限，保全未提交的内容。已合入工位按账号选定的回收方式处理，隔离项的永久清理由用户逐项确认。在原任务记录实际处置结果。`,
           }
         : {}),
       source: {

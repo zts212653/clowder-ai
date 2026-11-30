@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 /** The existing lifecycle sweep may finish a verified merged checkout; it never impersonates its owner. */
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { completedMergedNoticeRelease, mergedNoticeKey, releasedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { validateOrigin } from './lib/worktree-origin.mjs';
 import { parsePrSource, prBaseTrackingRef, readPrTruth, worktreePrBinding } from './lib/worktree-pr.mjs';
+import { quarantineRoot } from './lib/worktree-quarantine.mjs';
 import { isAncestor, lifecycleConfig, safeRealpath } from './lib/worktree-reaper-probes.mjs';
 import { automaticReleasePaused, reconcileAutomaticReleases } from './lib/worktree-release-transactions.mjs';
 import { retentionStatus } from './lib/worktree-retention.mjs';
 import { finishWorktree } from './worktree-finish.mjs';
+import { priorQuarantine } from './worktree-notice-quarantine.mjs';
 import { reconcileWorktreeQuarantines } from './worktree-owner-retention.mjs';
 import { mainRepoFrom } from './worktree-reaper.mjs';
 
@@ -49,6 +52,20 @@ export function retireMergedWorktree({ repo, path, head, sourceRef, threadId, us
     };
   if (automaticReleasePaused(repo, path, head))
     throw new Error('automatic release paused after an interrupted or failed attempt; owner finish required');
+  if (
+    noticeKey &&
+    existsSync(path) &&
+    priorQuarantine(quarantineRoot(dirname(safeRealpath(repo))), {
+      path,
+      head,
+      owner,
+      threadId,
+      userId,
+      sourceRef,
+      key: noticeKey,
+    })
+  )
+    throw new Error('restored-worktree');
   const lifecycle = lifecycleConfig(path, '--worktree');
   let mergedAt;
   const releaseGuard = (entry) => {

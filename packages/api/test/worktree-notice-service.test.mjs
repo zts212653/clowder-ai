@@ -339,6 +339,8 @@ test('periodic service keeps an unverified checkout intact and never queues an o
       repoRoot: f.repo,
       scriptRoot: resolve('../..'),
       queryEnv: queryEnv(f, head),
+      ownerUserId: 'owner-user',
+      quarantineUserId: 'owner-user',
       isOwnerAvailable: () => true,
       getThread: async () => ({ createdBy: 'owner-user' }),
       deliver: async (message) => {

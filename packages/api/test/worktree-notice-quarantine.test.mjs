@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fixture, git } from '../../../scripts/lib/worktree-finish-fixture.mjs';
 import { selectedWorktreeRoots } from '../src/infrastructure/worktrees/managed-worktree-repos.ts';
 import { WorktreeNoticeService } from '../src/infrastructure/worktrees/WorktreeNoticeService.ts';
+import { worktreeNoticeQueryEnv as queryEnv } from './helpers/worktree-notice-cli-fixture.mjs';
 
 test('only an explicit and current directory selection from the current account admits a repo', () => {
   const source = { kind: 'directory-selection' };
@@ -41,7 +43,17 @@ test('the real service checks current owner state for the worker and never queue
     };
     writeFileSync(
       join(scripts, 'worktree-retire-merged.mjs'),
-      'if(process.argv[2]!=="--reconcile") throw Error("automatic removal attempted"); console.log(JSON.stringify({reconciled:0,warnings:[]}));',
+      `const outcome = process.argv[2] === '--reconcile'
+        ? { reconciled: 0, warnings: [] }
+        : ${JSON.stringify({
+          ...notice,
+          state: 'released',
+          storageDisposition: 'removed',
+          mergedPr: notice.sourceRef,
+          archivePath: join(root, 'archive'),
+          restore: 'fixture-restore',
+        })};
+      console.log(JSON.stringify(outcome));`,
     );
     const inventory = { version: 1, notices: [notice], unroutable: [], unknownPrQueries: [] };
     writeFileSync(
@@ -61,6 +73,7 @@ test('the real service checks current owner state for the worker and never queue
       repoRoot: root,
       scriptRoot: root,
       ownerUserId: 'A',
+      quarantineUserId: 'A',
       repoRoots: async () => [root, root],
       getThread: async () => ({ createdBy: 'A' }),
       isOwnerAvailable: () => true,
@@ -79,7 +92,61 @@ test('the real service checks current owner state for the worker and never queue
     assert.equal(await new WorktreeNoticeService({ ...options, ownerUserId: 'B' }).sweep(), 0);
     assert.equal(await new WorktreeNoticeService({ ...options, repoRoots: async () => [] }).sweep(), 0);
     assert.equal(reads, 2);
+    assert.equal(await new WorktreeNoticeService({ ...options, quarantineUserId: 'B' }).sweep(), 1);
+    assert.equal(delivered[0].source.meta.worktreeNotice.kind, 'merged-removed');
+    assert.equal(delivered[0].targetCatId, undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'the default periodic service archives originals and releases rebuildable dependencies',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const f = fixture();
+    try {
+      const path = f.make('default-archive');
+      const head = git(path, 'rev-parse', 'HEAD').trim();
+      const userId = 'owner-user';
+      const threadId = 'thread_original';
+      const sourceRef = 'pr:fixture/repo#42';
+      git(
+        path,
+        'config',
+        '--worktree',
+        'catcafe.lifecycle.origin',
+        JSON.stringify({ threadId, userId, sourceRef, role: 'review' }),
+      );
+      const original = 'PRIVATE_FIXTURE_VALUE=local-only\n';
+      writeFileSync(join(path, '.env.local'), original);
+      mkdirSync(join(path, 'node_modules'));
+      writeFileSync(join(path, 'node_modules', 'rebuildable.txt'), 'cache');
+      const delivered = [];
+      const service = new WorktreeNoticeService({
+        repoRoot: f.repo,
+        scriptRoot: resolve('../..'),
+        queryEnv: queryEnv(f, head),
+        ownerUserId: userId,
+        getThread: async () => ({ createdBy: userId }),
+        readOwnerState: async () => ({ owned: true, pinned: false, working: false }),
+        isOwnerAvailable: () => true,
+        deliver: async (message) => {
+          delivered.push(message);
+          return 'message';
+        },
+        warn() {},
+      });
+      await service.sweep();
+      const [message] = delivered;
+      const notice = message?.source.meta.worktreeNotice;
+      assert.equal(notice?.kind, 'merged-removed');
+      assert.equal(existsSync(path), false);
+      assert.equal(readFileSync(join(notice.archivePath, 'files', '.env.local'), 'utf8'), original);
+      assert.equal(existsSync(join(notice.archivePath, 'files', 'node_modules')), false);
+      assert.equal(message.targetCatId, undefined);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+);

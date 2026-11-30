@@ -26,13 +26,8 @@ export function quarantinedNotices(repo) {
   });
 }
 
-/** Only this PR-bound checkout may move; Git inspection stays off the API event loop. */
-export async function quarantineMergedNotice({ repo, notice, readOwnerState, readPr = readPrTruth, now, cwdProbe }) {
-  const { head, owner, threadId, userId, sourceRef, key } = notice;
-  // Git enumerates the long Windows name even when TEMP or the notice used an 8.3 parent.
-  const path = join(safeRealpath(dirname(notice.path)), basename(notice.path));
-  const root = quarantineRoot(dirname(safeRealpath(repo)));
-  const prior = [...readQuarantineRecords(root, { details: true }).values()].find((r) => {
+export function priorQuarantine(root, { path, head, owner, threadId, userId, sourceRef, key }) {
+  return [...readQuarantineRecords(root, { details: true }).values()].find((r) => {
     const n = r.notice;
     return (
       n?.key === key &&
@@ -44,6 +39,15 @@ export async function quarantineMergedNotice({ repo, notice, readOwnerState, rea
       n.owner === owner
     );
   });
+}
+
+/** Only this PR-bound checkout may move; Git inspection stays off the API event loop. */
+export async function quarantineMergedNotice({ repo, notice, readOwnerState, readPr = readPrTruth, now, cwdProbe }) {
+  const { head, owner, threadId, userId, sourceRef, key } = notice;
+  // Git enumerates the long Windows name even when TEMP or the notice used an 8.3 parent.
+  const path = join(safeRealpath(dirname(notice.path)), basename(notice.path));
+  const root = quarantineRoot(dirname(safeRealpath(repo)));
+  const prior = priorQuarantine(root, { ...notice, path });
   if (prior) {
     if (existsSync(path)) return { reason: 'restored-worktree' };
     if (!existsSync(prior.to)) return { reason: 'quarantine-location-changed' };

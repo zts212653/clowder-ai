@@ -1979,6 +1979,7 @@ async function initializeApi(
   };
   const worktreeNotices = new WorktreeNoticeService({
     ownerUserId: privateUserId,
+    quarantineUserId: process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim(),
     repoRoots: worktreeRepos,
     readOwnerState: readWorktreeOwnerState,
     repoRoot,
