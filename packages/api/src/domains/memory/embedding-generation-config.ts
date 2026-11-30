@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { normalizeLoopbackUrl } from '../services/loopback-url.js';
+import { readEmbeddingDeploymentFile } from '../../config/embedding-deployment.js';
+import { normalizeLoopbackUrl } from '../../infrastructure/service-registry/loopback-url.js';
 import type { EmbedConfig } from './interfaces.js';
 import { type VectorGenerationId, vectorGenerationTables } from './vector-generation-tables.js';
 
@@ -40,14 +40,18 @@ export interface EmbeddingDeployment {
   >;
 }
 
-/** Versioned intent, not an active flag in each database or a build trigger. */
+/**
+ * Versioned intent, not an active flag in each database or a build trigger.
+ *
+ * F333 切片 T5-A: 信封读取在 `config/embedding-deployment`（Host 配置层），本函数
+ * 只补 memory 自己的 generation-table 校验 —— 服务注册表不再反向依赖 memory 域。
+ */
 export function readEmbeddingDeployment(): EmbeddingDeployment {
-  const value = JSON.parse(
-    readFileSync(new URL('../../../runtime/services/embedding-generations.json', import.meta.url), 'utf8'),
-  ) as EmbeddingDeployment;
-  if (value.version !== 1 || !Array.isArray(value.retainedIds)) throw new Error('Invalid embedding deployment');
-  for (const id of [value.activeId, value.buildTargetId, ...value.retainedIds]) vectorGenerationTables(id);
-  return value;
+  const value = readEmbeddingDeploymentFile();
+  // Envelope ids are Host-managed strings; vectorGenerationTables() rejects unknown ids.
+  const generationIds = [value.activeId, value.buildTargetId, ...value.retainedIds] as VectorGenerationId[];
+  for (const id of generationIds) vectorGenerationTables(id);
+  return value as unknown as EmbeddingDeployment;
 }
 
 /** An explicit retained address is independent of the active generation endpoint. */

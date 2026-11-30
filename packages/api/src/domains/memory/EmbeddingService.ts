@@ -4,9 +4,9 @@
 // The actual model runs in scripts/services/embed-api.py (independent Python process on GPU).
 // This service is just an HTTP client, like MlxAudioTtsProvider / WhisperSttProvider.
 
-import { normalizeLoopbackUrl } from '../services/loopback-url.js';
-import { getServiceConfig } from '../services/service-config.js';
-import { getServiceManifest, resolveServiceEndpoint } from '../services/service-manifest.js';
+import { normalizeLoopbackUrl } from '../../infrastructure/service-registry/loopback-url.js';
+import { getServiceConfig } from '../../infrastructure/service-registry/service-config.js';
+import { getServiceManifest, resolveServiceEndpoint } from '../../infrastructure/service-registry/service-manifest.js';
 import type { EmbedConfig, EmbedModelInfo, IEmbeddingService } from './interfaces.js';
 
 interface EmbeddingServiceConfig {

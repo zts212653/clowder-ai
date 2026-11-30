@@ -57,7 +57,7 @@ test('named coordinates neutralize global sidecar provisioning', (t) => {
 test('named coordinates protect actual Host sidecar defaults in every tuple role', (t) => {
   const f = namedAlphaFixture(t);
   const manifest = readFileSync(
-    new URL('../../packages/api/src/domains/services/service-manifest.ts', import.meta.url),
+    new URL('../../packages/api/src/infrastructure/service-registry/service-manifest.ts', import.meta.url),
     'utf8',
   );
   const servicePorts = [
