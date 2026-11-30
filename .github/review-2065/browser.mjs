@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitForRendererDocument } from '../desktop-acceptance/renderer-document.mjs';
 import { revealOriginalMessage } from './renderer-view.mjs';
+import { probeResourceClicks } from './resource-click.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_OS, 'Windows');
@@ -36,6 +37,7 @@ await new Promise((resolve, reject) => {
 });
 let sequence = 0;
 const network = [];
+const responses = [];
 const failures = [];
 const ownedRequests = new Set();
 socket.addEventListener('message', event => {
@@ -46,6 +48,12 @@ socket.addEventListener('message', event => {
       ownedRequests.add(message.params.requestId);
       network.push({ url, type: message.params.type });
     }
+  } else if (message.method === 'Network.responseReceived' && ownedRequests.has(message.params.requestId)) {
+    responses.push({ requestId: message.params.requestId, url: message.params.response.url,
+      status: message.params.response.status, complete: false });
+  } else if (message.method === 'Network.loadingFinished') {
+    const response = responses.findLast(r => r.requestId === message.params.requestId);
+    if (response) response.complete = true;
   } else if (message.method === 'Network.loadingFailed' && ownedRequests.has(message.params.requestId)) {
     failures.push(message.params);
   }
@@ -152,11 +160,13 @@ try {
   fs.writeFileSync(path.join(evidence, label + '-visibility.json'), JSON.stringify(visibility, null, 2));
   const screenshot = await call('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(evidence, label + '.png'), Buffer.from(screenshot.data, 'base64'));
+  const clicks = visible && ['legacy', 'attached-cold', 'rollback', 'fresh-cold'].includes(label)
+    ? await probeResourceClicks({ call, evaluate, expected, responses, evidence, label }) : [];
   fs.writeFileSync(path.join(evidence, label + '-browser.json'), JSON.stringify({
     status: visible ? 'passed' : 'failed', threadId: expected.threadId, originalMessageId: expected.messageId,
     originalMessageVisible: visible, reads, browserCacheDisabled: true, verifierWorkspaceDiscoveryCalled: false,
     observedRendererRequests: network, source: 'real installed Electron renderer, regular browser session',
-    actualResourceControlClick: 'not claimed; original saved URLs fetched in the actual renderer',
+    actualResourceControlClick: clicks,
   }, null, 2));
   assert.ok(visible, 'Original conversation did not render');
   console.log(JSON.stringify({ label, threadId: expected.threadId, originalResources: true, originalMessageVisible: visible }));

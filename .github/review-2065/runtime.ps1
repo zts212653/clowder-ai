@@ -84,13 +84,21 @@ function Record-Redis([string]$Label, [string]$ExpectedBusiness) {
   if ($LASTEXITCODE -ne 0) { throw 'Actual Redis data location/persistence check failed' }
 }
 function Quit-Owned([string]$Label) {
-  Wait-Success (Start-Owned $exe @('--quit-owned-installation') ($Label + '-quit')) 30
+  $elapsed = [Diagnostics.Stopwatch]::StartNew()
+  # The observed cold quit helper entered Electron main at 29.8s, at the old
+  # verifier deadline. Preserve that failure and allow one bounded 60s launch.
+  try { Wait-Success (Start-Owned $exe @('--quit-owned-installation') ($Label + '-quit')) 60 }
+  catch {
+    Save-Receipt ($Label + '-quit-deadline') @{ elapsedMs=$elapsed.ElapsedMilliseconds; helperDeadlineSeconds=60; message=$_.Exception.Message }
+    throw
+  }
+  $helperMs = $elapsed.ElapsedMilliseconds
   $deadline = [DateTime]::UtcNow.AddSeconds(45)
   do {
     $left = @(Owned-Processes)
     if ($left.Count -eq 0) {
       Assert-Free
-      Save-Receipt ($Label + '-normal-exit') @{ allOwnedProcessesStopped=$true; portsReleased=$true; exitEntry='--quit-owned-installation'; trayClick=$false }
+      Save-Receipt ($Label + '-normal-exit') @{ allOwnedProcessesStopped=$true; portsReleased=$true; exitEntry='--quit-owned-installation'; trayClick=$false; helperExitMs=$helperMs; totalExitMs=$elapsed.ElapsedMilliseconds; helperDeadlineSeconds=60 }
       return
     }
     Start-Sleep -Seconds 1
