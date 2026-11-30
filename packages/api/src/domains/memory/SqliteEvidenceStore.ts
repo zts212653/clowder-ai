@@ -5,6 +5,7 @@ import { basename, isAbsolute, relative, resolve } from 'node:path';
 import type { EntityConflictContext, EntityConflictResolutionRequest } from '@cat-cafe/shared';
 import { type ReadRef, readRefFromDrillDown } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
+import type { VectorIndexWriter } from './commit-store-vectors.js';
 import { computeConsumptionPrior } from './consumption-prior.js';
 import { type EntityMentionPassageHit, EntityRegistryStore, normalizeEntityAlias } from './EntityRegistry.js';
 import { EvidenceWriteQueue } from './evidence-write-queue.js';
@@ -205,6 +206,7 @@ export interface EmbedDeps {
 }
 
 export interface SqliteEvidenceStoreOptions {
+  vectorWriter?: VectorIndexWriter;
   sourceRoot?: string;
   sourceRef?: string;
   /** @internal A child opens an existing schema without migrating or recursively dispatching. */
@@ -242,6 +244,7 @@ function deletePassageVectors(db: Database.Database, rows: PassageVectorDeleteRo
 export class SqliteEvidenceStore implements IEvidenceStore {
   private db: Database.Database | null = null;
   private readonly dbPath: string;
+  readonly vectorWriter?: VectorIndexWriter;
   private embedDeps?: EmbedDeps;
   // Standalone stores may own an already prepared corpus. IndexBuilder claims
   // responsibility by invalidating this process-local capability before use.
@@ -260,6 +263,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
 
   constructor(dbPath: string, embedDeps?: EmbedDeps, options?: SqliteEvidenceStoreOptions) {
     this.dbPath = dbPath === ':memory:' ? dbPath : resolve(dbPath);
+    this.vectorWriter = options?.vectorWriter;
     this.workerMode = options?.workerMode;
     this.readDiagnostics = options?.readDiagnostics;
     this.onVectorSearchDegrade = options?.onVectorSearchDegrade ?? publishVectorSearchDegrade;

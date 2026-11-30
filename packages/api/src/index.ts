@@ -1566,7 +1566,7 @@ async function initializeApi(
   const makeMemoryIndexSources = (assertActivation?: () => void) =>
     createMemoryIndexSources({ messageStore, threadStore, ownerUserId: privateUserId, assertActivation });
   const memoryIndexSources = makeMemoryIndexSources();
-  const { createProjectIndexLifecycleProvider, createThreadIndexWriter } = await import(
+  const { createProjectIndexLifecycleProvider, createThreadIndexWriter, createVectorIndexWriter } = await import(
     './domains/plugin/host-surface/memory/project-index-lifecycle-provider.js'
   );
   const projectIndex = createProjectIndexLifecycleProvider(memoryProvider, privateUserId);
@@ -1578,6 +1578,7 @@ async function initializeApi(
     sqlitePath: evidenceDbPath,
     projectIndex,
     threadWriter: createThreadIndexWriter(memoryProvider, privateUserId),
+    vectorWriter: createVectorIndexWriter(memoryProvider, privateUserId),
     publishedProjectRoot,
     docsRoot,
     markersDir,
@@ -2427,20 +2428,21 @@ async function initializeApi(
           const service = memoryServices.embeddingLifecycle.getService();
           const vectors = memoryServices.embeddingLifecycle.getVectorStore();
           if (!service?.isReady() || !vectors) return;
-          const { captureVectorSource, commitVectorSource } = await import('./domains/memory/vector-source-binding.js');
+          const { captureVectorSource } = await import('./domains/memory/vector-source-binding.js');
+          const { commitStoreVectors } = await import('./domains/memory/commit-store-vectors.js');
           const source = captureVectorSource(memoryServices.store.getDb(), 'documents', anchor);
           if (!source || source.text !== text) return;
           const model = structuredClone(service.getModelInfo());
           const [vector] = await service.embed([text]);
-          await memoryServices.store.runExclusive(() => {
-            if (
-              memoryServices.embeddingLifecycle.getService() !== service ||
-              memoryServices.embeddingLifecycle.getVectorStore() !== vectors ||
-              JSON.stringify(service.getModelInfo()) !== JSON.stringify(model)
-            )
-              return;
-            commitVectorSource(memoryServices.store.getDb(), vectors, source, vector, model);
-          });
+          await commitStoreVectors(
+            memoryServices.store,
+            model,
+            [{ source, vector, target: vectors }],
+            () =>
+              memoryServices.embeddingLifecycle.getService() === service &&
+              memoryServices.embeddingLifecycle.getVectorStore() === vectors &&
+              JSON.stringify(service.getModelInfo()) === JSON.stringify(model),
+          );
         },
       });
     } catch (error) {

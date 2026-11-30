@@ -6,6 +6,7 @@ import { mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { type MemoryDataLocations, resolveMemoryDataLocations } from '../../config/memory-data-locations.js';
+import type { VectorIndexWriter } from './commit-store-vectors.js';
 import { loadEntitySeeds, shouldSkipProposalEntity } from './entity-seeds.js';
 import { loadExternalCollections } from './external-collections.js';
 import { GlobalIndexBuilder } from './GlobalIndexBuilder.js';
@@ -104,6 +105,7 @@ export interface MemoryConfig {
   privateUserId?: string;
   projectIndex?: ProjectIndexPort;
   threadWriter?: ThreadIndexWriter;
+  vectorWriter?: VectorIndexWriter;
 }
 
 export function computeChildExcludes(parentRoot: string, children: Array<{ root: string }>): string[] {
@@ -130,7 +132,10 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
   const markersDir = config.markersDir ?? 'docs/markers';
   const embedConfig = resolveEmbedConfig(config.embed);
 
-  const store = new SqliteEvidenceStore(sqlitePath, undefined, { readDiagnostics: config.readDiagnostics });
+  const store = new SqliteEvidenceStore(sqlitePath, undefined, {
+    readDiagnostics: config.readDiagnostics,
+    vectorWriter: config.vectorWriter,
+  });
   await store.initialize();
   const stores = new Map<string, IEvidenceStore>();
   stores.set('project:cat-cafe', store);

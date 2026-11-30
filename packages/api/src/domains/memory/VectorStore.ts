@@ -1,6 +1,7 @@
 // F102 Phase C: VectorStore — vec0 CRUD + embedding_meta version anchor
 // AC-C3 (vec0 operations), AC-C6 (version anchor consistency check)
 
+import { upsertVectorProjection } from '@clowder-ai/plugin-memory-contract/vector-source';
 import type Database from 'better-sqlite3';
 import type { EmbedModelInfo } from './interfaces.js';
 import { generationInvalidationCurrent, generationInvalidationState } from './vector-generation-invalidation.js';
@@ -22,16 +23,7 @@ export class VectorStore {
   readonly tables: VectorGenerationTables;
 
   upsert(anchor: string, embedding: Float32Array): void {
-    // vec0 supports native UPDATE, but not ON CONFLICT. Keep existing slots.
-    this.db.transaction(() => {
-      const updated = this.db
-        .prepare(`UPDATE ${this.tables.documents} SET embedding = ? WHERE anchor = ?`)
-        .run(embedding, anchor);
-      if (!updated.changes)
-        this.db
-          .prepare(`INSERT INTO ${this.tables.documents} (anchor, embedding) VALUES (?, ?)`)
-          .run(anchor, embedding);
-    })();
+    upsertVectorProjection(this.db, this.tables, 'documents', anchor, embedding);
   }
 
   delete(anchor: string): void {

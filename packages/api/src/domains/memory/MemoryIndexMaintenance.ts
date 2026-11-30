@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { setImmediate as yieldToIo } from 'node:timers/promises';
 import { writeThreadPassages, writeThreadSummaryDelta } from '@clowder-ai/plugin-memory-contract/index-writes';
 import type { MemoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { commitStoreVectors } from './commit-store-vectors.js';
 import { mirrorDocAliases } from './doc-alias-mirror.js';
 import { embedCurrentDocuments } from './embed-current-documents.js';
 import { embedPassages } from './embed-utils.js';
@@ -28,12 +29,7 @@ import { SIGNAL_FLAGS } from './summary-config.js';
 import { projectThreadMessageSummary } from './thread-summary-projection.js';
 import type { VectorStore } from './VectorStore.js';
 import { createVectorInvalidator } from './vector-invalidation.js';
-import {
-  captureVectorSource,
-  commitVectorSource,
-  pruneDeletedDocumentProofs,
-  type VectorSourceSnapshot,
-} from './vector-source-binding.js';
+import { captureVectorSource, pruneDeletedDocumentProofs, type VectorSourceSnapshot } from './vector-source-binding.js';
 
 const PASSAGE_EMBED_SCAN_BATCH_SIZE = 256;
 export const PASSAGE_WRITE_BATCH_SIZE = 16;
@@ -267,19 +263,19 @@ export class MemoryIndexMaintenance {
     vectorStore: VectorStore,
     model: EmbedModelInfo,
   ): Promise<boolean> {
-    return this.store.runExclusive(() => {
-      const db = this.store.getDb();
-      if (
-        this.embedDeps?.vectorStore !== vectorStore ||
-        JSON.stringify(this.embedDeps.embedding.getModelInfo()) !== JSON.stringify(model)
-      )
-        return false;
-      const stored = commitVectorSource(db, vectorStore, source, vector, model);
-      if (stored) this.pendingDocumentVectorAnchors.delete(source.key);
-      else if (captureVectorSource(db, 'documents', source.key)) this.pendingDocumentVectorAnchors.add(source.key);
-      else this.pendingDocumentVectorAnchors.delete(source.key);
-      return stored;
-    });
+    const [stored] = await commitStoreVectors(
+      this.store,
+      model,
+      [{ source, vector, target: vectorStore }],
+      () =>
+        this.embedDeps?.vectorStore === vectorStore &&
+        JSON.stringify(this.embedDeps.embedding.getModelInfo()) === JSON.stringify(model),
+    );
+    if (stored) this.pendingDocumentVectorAnchors.delete(source.key);
+    else if (captureVectorSource(this.store.getDb(), 'documents', source.key))
+      this.pendingDocumentVectorAnchors.add(source.key);
+    else this.pendingDocumentVectorAnchors.delete(source.key);
+    return stored;
   }
 
   protected async embedCurrentDocument(anchor: string): Promise<boolean> {
@@ -974,30 +970,22 @@ export class MemoryIndexMaintenance {
           passages: page.passages,
           embedding: deps.embedding,
           passageVectorStore: passageVectors,
-          commitBatch: (batch, vectors) => {
-            // Provider work has returned even if writer admission or its dependency fence retires the commit.
+          commitBatch: async (batch, vectors) => {
             if (observation) observation.returnedBatches++;
-            return this.store.runExclusive(() => {
-              if (
-                this.embedDeps !== deps ||
-                !deps.embedding.isReady() ||
-                JSON.stringify(deps.embedding.getModelInfo()) !== modelSignature
-              ) {
-                observation?.stop('retired', 'dependencies-changed');
-                return;
-              }
-              for (let i = 0; i < batch.length; i++) {
-                const row = batch[i];
-                if (
-                  !row.sourceSnapshot ||
-                  !commitVectorSource(db, passageVectors, row.sourceSnapshot, vectors[i], model)
-                ) {
-                  if (observation) observation.sourceChanged++;
-                  continue;
-                }
-                if (observation) observation.committedVectors++;
-              }
-            });
+            const isCurrent = () =>
+              this.embedDeps === deps &&
+              deps.embedding.isReady() &&
+              JSON.stringify(deps.embedding.getModelInfo()) === modelSignature;
+            const candidates = batch.flatMap((row, i) =>
+              row.sourceSnapshot ? [{ source: row.sourceSnapshot, vector: vectors[i], target: passageVectors }] : [],
+            );
+            const results = await commitStoreVectors(this.store, model, candidates, isCurrent);
+            if (observation) {
+              const committed = results.filter(Boolean).length;
+              observation.committedVectors += committed;
+              observation.sourceChanged += batch.length - committed;
+              if (!isCurrent()) observation.stop('retired', 'dependencies-changed');
+            }
           },
         });
         consecutiveErrors = 0;

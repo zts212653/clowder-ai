@@ -12,7 +12,13 @@ import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-
 import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_THREADS_WRITE,
+  INDEX_VECTORS_COMMIT,
+  INDEX_VECTORS_FINISH,
+  INDEX_VECTORS_PREPARE,
   type MemoryIndexStatusRequest,
+  type MemoryIndexVectorsCommit,
+  type MemoryIndexVectorsFinish,
+  type MemoryIndexVectorsPrepare,
   type MemoryProjectDocuments,
   type MemoryProjectIndexRequest,
   type MemoryThreadIndexWrite,
@@ -107,6 +113,9 @@ type MemoryDispatch =
   | MemoryProjectIndexRequest
   | MemoryProjectDocuments
   | MemoryThreadIndexWrite
+  | MemoryIndexVectorsCommit
+  | MemoryIndexVectorsFinish
+  | MemoryIndexVectorsPrepare
   | MatterDispatchInput
   | ProfileDispatchInput
   | CapsuleApprovalRequest
@@ -127,7 +136,13 @@ export async function callMemoryOwner<T>(
   request: MemoryDispatch,
   schema: z.ZodType<T>,
   userId: string,
-  scope: { threadId?: string; invocationId?: string; privateOwnerAccess?: boolean; signal?: AbortSignal } = {},
+  scope: {
+    threadId?: string;
+    invocationId?: string;
+    privateOwnerAccess?: boolean;
+    signal?: AbortSignal;
+    assertCurrent?: () => void;
+  } = {},
 ): Promise<T> {
   const outcome = await provider.attempt(
     request,
@@ -137,7 +152,10 @@ export async function callMemoryOwner<T>(
       threadId: scope.threadId ?? 'default',
       memoryPrivateOwnerAccess: scope.privateOwnerAccess,
       invocationId: scope.invocationId ?? randomUUID(),
-      assertCurrent: async () => scope.signal?.throwIfAborted(),
+      assertCurrent: async () => {
+        scope.signal?.throwIfAborted();
+        scope.assertCurrent?.();
+      },
     },
     scope.signal,
   );
@@ -172,6 +190,7 @@ export class MemoryPluginHost {
     tasteWrite: boolean;
     projectIndex: boolean;
     threadIndex: boolean;
+    vectorIndex: boolean;
     ready: boolean;
   };
 
@@ -215,6 +234,9 @@ export class MemoryPluginHost {
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
+      vectorIndex: [INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH].every((op) =>
+        offered.operations.includes(op),
+      ),
       ready: false,
     };
   }
@@ -377,7 +399,11 @@ export class MemoryPluginHost {
       (request.operation === PRIMER_APPROVAL_OPERATION && !binding.primerApproval) ||
       (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
-      (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex)
+      (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
+      (!binding.vectorIndex &&
+        (request.operation === INDEX_VECTORS_COMMIT ||
+          request.operation === INDEX_VECTORS_PREPARE ||
+          request.operation === INDEX_VECTORS_FINISH))
     ) {
       return Promise.resolve(invocationNotStarted(new Error('memory_unavailable')));
     }
