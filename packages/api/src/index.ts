@@ -5432,6 +5432,7 @@ async function initializeApi(
   registerProfileUpdateDecisionRoutes(app, {
     approveCapsule: profileMemory.approveCapsule,
     approveCorpus: profileMemory.approveCorpus,
+    approvePrimer: profileMemory.approvePrimer,
     store: profileUpdateProposalStore,
     lock: profileUpdateLock,
     repository: profileRepository,

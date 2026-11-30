@@ -44,6 +44,7 @@ export interface ProfileUpdateDecisionDeps {
   refreshProfileCollectionIndex?: (userId: string) => Promise<{ status: string; error?: string }>;
   approveCapsule?: ApproveProfileUpdateDeps['approveCapsule'];
   approveCorpus?: ApproveProfileUpdateDeps['approveCorpus'];
+  approvePrimer?: ApproveProfileUpdateDeps['approvePrimer'];
   approveProfileUpdate?: typeof defaultApproveProfileUpdate;
 }
 
@@ -129,6 +130,7 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
       repository,
       approveCapsule: deps.approveCapsule,
       approveCorpus: deps.approveCorpus,
+      approvePrimer: deps.approvePrimer,
     });
     clearCommittedProfileCache(result);
     if (result.ok) {

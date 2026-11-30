@@ -3,6 +3,7 @@ import {
   type CapsuleApprovalRequest,
   CORPUS_APPROVAL_OPERATION,
   type CorpusApprovalRequest,
+  PRIMER_APPROVAL_OPERATION,
   type ProfileMemoryOwnerAction,
   profileApprovalResult,
   profileOutputSchemas,
@@ -32,6 +33,13 @@ export function createProfileMemoryProvider(provider: MemoryPluginHost) {
       callMemoryOwner(provider, { operation: CAPSULE_APPROVAL_OPERATION, input }, profileApprovalResult, owner),
     approveCorpus: (owner: string, input: CorpusApprovalRequest['input']) =>
       callMemoryOwner(provider, { operation: CORPUS_APPROVAL_OPERATION, input }, profileApprovalResult, owner),
+    approvePrimer: (owner: string, relationshipKey: string, input: CorpusApprovalRequest['input']) =>
+      callMemoryOwner(
+        provider,
+        { operation: PRIMER_APPROVAL_OPERATION, input: { ...input, relationshipKey } },
+        profileApprovalResult,
+        owner,
+      ),
     list: (owner: string) =>
       callMemoryOwner(provider, { operation: 'profile.list', input: {} }, profileOutputSchemas['profile.list'], owner),
     provenance: (owner: string, memoryId: string, revision: string) =>

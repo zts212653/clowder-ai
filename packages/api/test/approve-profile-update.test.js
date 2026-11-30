@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { testPrimerApprovalWriter } from './helpers/test-primer-approval-writer.js';
 
 // F231 Phase C Task3: approveProfileUpdate service — per-target lock (SessionMutex) +
 // P1-1 crash-recovery commit pipeline (checkpoint skip) + P1-2 optimistic lock state machine.
@@ -55,8 +56,26 @@ describe('approveProfileUpdate service (lock + crash recovery + state machine)',
       ...over,
     });
 
-  const deps = (store, lock, over = {}) => ({ store, lock, repository, ...over });
+  const deps = (store, lock, { writePrimer, writeProvenance, ...over } = {}) => ({
+    store,
+    lock,
+    repository,
+    approvePrimer: testPrimerApprovalWriter(repository, { writePrimer, writeProvenance }),
+    ...over,
+  });
   const primerPath = () => join(profileDir, 'relationship', 'maine-coon-primer.md');
+
+  it('keeps the original Primer and pending approval when its plugin writer is unavailable', async () => {
+    seedPrimer('OLD');
+    const store = new StoreMod.InMemoryProfileUpdateProposalStore();
+    const lock = new MutexMod.SessionMutex();
+    const { proposalId } = makeProposal(store);
+    const result = await mod.approveProfileUpdate(proposalId, 'alice', { store, lock, repository });
+    assert.equal(result.reason, 'provider_unavailable');
+    assert.equal((await store.get(proposalId)).status, 'pending');
+    assert.equal(readFileSync(primerPath(), 'utf8'), 'OLD');
+    assert.equal(existsSync(join(profileDir, 'provenance')), false);
+  });
 
   it('happy path: pending → approved, writes primer (afterContent) + provenance', async () => {
     seedPrimer('OLD');

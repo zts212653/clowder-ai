@@ -662,6 +662,7 @@ for (const [installedVersion, priorVersion] of [
   ['0.1.0-candidate.23', '0.1.0-candidate.22'],
   ['0.1.0-candidate.25', '0.1.0-candidate.24'],
   ['0.1.0-candidate.28', '0.1.0-candidate.27'],
+  ['0.1.0-candidate.29', '0.1.0-candidate.28'],
 ]) {
   test(`confirmed memory rollback ${installedVersion} to ${priorVersion} keeps the same instance`, () =>
     verifyRetainedMemoryRollback(installedVersion, priorVersion));
