@@ -137,7 +137,7 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     app = undefined;
   });
 
-  it('keeps structured Markdown and source deliveries while ignoring human files and malformed citations', async (t) => {
+  it('keeps structured deliveries and human attachments while ignoring body references', async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'recent-works-links-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     registerWorktrees([{ id: 'work-delivery', root, branch: 'test', head: 'test' }]);
@@ -166,12 +166,25 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     };
     app = await makeApp({
       threads: [{ ...T1, projectPath: 'default' }],
-      threadMessages: { T1: [delivery, fileMessage('human-material', 3, 'notes.pdf', null)] },
+      threadMessages: {
+        T1: [
+          delivery,
+          fileMessage('human-material', 3, 'notes.pdf', null),
+          imageMessage('human-image', 4, 'screenshot.png', null),
+        ],
+      },
       workspace: true,
     });
+    /* Home is the pre-existing cat-delivery surface; the Works panel keeps human attachments too. */
+    for (const path of ['/api/artifacts?view=recent-works', '/api/artifacts?view=recent-works&projectId=default']) {
+      const response = await app.inject({ url: path, headers: AUTH });
+      assert.equal(response.statusCode, 200, response.body);
+      const works = response.json().artifacts;
+      assert.deepEqual(works.map((work) => work.name).sort(), ['example.ts', 'report.md']);
+      assert.ok(works.every((work) => work.sourceMessageId === delivery.id));
+      assert.ok(!works.some((work) => work.name === 'cited.pdf'));
+    }
     for (const path of [
-      '/api/artifacts?view=recent-works',
-      '/api/artifacts?view=recent-works&projectId=default',
       '/api/artifacts?view=works&read=pages',
       '/api/artifacts?view=works',
       '/api/threads/T1/artifacts?view=works',
@@ -179,9 +192,18 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
       const response = await app.inject({ url: path, headers: AUTH });
       assert.equal(response.statusCode, 200, response.body);
       const works = response.json().artifacts;
-      assert.deepEqual(works.map((work) => work.name).sort(), ['example.ts', 'report.md']);
-      assert.ok(works.every((work) => work.sourceMessageId === delivery.id));
-      for (const work of works) {
+      assert.deepEqual(works.map((work) => work.name).sort(), [
+        'example.ts',
+        'notes.pdf',
+        'report.md',
+        'screenshot.png',
+      ]);
+      assert.deepEqual(
+        [...new Set(works.map((work) => work.sourceMessageId))].sort(),
+        ['historical-delivery', 'human-image', 'human-material'],
+      );
+      assert.ok(!works.some((work) => work.name === 'cited.pdf'));
+      for (const work of works.filter((candidate) => candidate.sourceMessageId === delivery.id)) {
         const opened = await app.inject({ url: work.url, headers: AUTH });
         assert.equal(opened.statusCode, 200, opened.body);
         assert.equal(opened.body, files.find(([name]) => name === work.name)[1]);
@@ -189,7 +211,9 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     }
     const classic = await app.inject({ url: '/api/threads/T1/artifacts', headers: AUTH });
     assert.equal(classic.statusCode, 200, classic.body);
-    assert.ok(classic.json().artifacts.some((artifact) => artifact.sourceMessageId === 'human-material'));
+    for (const sourceMessageId of ['human-material', 'human-image']) {
+      assert.ok(classic.json().artifacts.some((artifact) => artifact.sourceMessageId === sourceMessageId));
+    }
   });
 
   it('admits a delivered HTML page like a file or image and skips approval widgets', async () => {
