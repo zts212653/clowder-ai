@@ -4,7 +4,11 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireNoDurableConsumers } from './lib/worktree-consumers.mjs';
-import { directReleaseReceipt, removeFinishedWorktree } from './lib/worktree-direct-release.mjs';
+import {
+  directReleaseReceipt,
+  removeFinishedWorktree,
+  requireNoExternalDependencyLinks,
+} from './lib/worktree-direct-release.mjs';
 import { quiesceFsmonitor } from './lib/worktree-fsmonitor.mjs';
 import { closeAdmissions } from './lib/worktree-fsmonitor-lifetime.mjs';
 import { requireVisibleWorktreeIndex } from './lib/worktree-light.mjs';
@@ -178,15 +182,14 @@ function requirePublishedDisposable(entry) {
 }
 
 /**
- * Returns true when the native Windows probe settled occupancy. An unavailable probe blocks a
- * regular checkout; a disposable one has no authored originals to lose, so the non-force Git
- * removal is the guard there and refuses while a file is held.
+ * Returns true when the native Windows probe settled occupancy. An unavailable probe is never
+ * treated as idle: the checkout is retained with a retryable reason.
  */
-function settleNativeWindowsOccupancy(entry, opts, unknownBlocks) {
+function settleNativeWindowsOccupancy(entry, opts) {
   if (process.platform !== 'win32' || opts.cwdProbe) return false;
   const busy = windowsWorktreeBusy(entry.path);
+  if (busy === null) fail('process state unknown; retry after occupancy can be verified');
   if (busy) fail('busy worktree');
-  if (busy === null && unknownBlocks) fail('process state unknown');
   return true;
 }
 
@@ -197,7 +200,7 @@ function checkDisposableRelease(entry, opts) {
   if (entry.lifecycle.origin && entry.lifecycle.origin.sourceRef !== opts.sourceRef)
     fail('disposable checkout source mismatch');
   requirePublishedDisposable(entry);
-  return settleNativeWindowsOccupancy(entry, opts, false);
+  return settleNativeWindowsOccupancy(entry, opts);
 }
 
 function releaseProbe(entry, opts) {
@@ -218,7 +221,7 @@ function releaseProbe(entry, opts) {
     if (checkDisposableRelease(entry, opts)) return;
   } else {
     requireMergedContent(entry, opts);
-    if (settleNativeWindowsOccupancy(entry, opts, true)) return;
+    if (settleNativeWindowsOccupancy(entry, opts)) return;
   }
   const observe = opts.cwdProbe ?? (() => processRefs({ excludePids: [process.pid], observerPid: process.pid }));
   const refs = quiesceFsmonitor(entry, observe(), observe, opts.ipcAdmission);
@@ -327,6 +330,7 @@ export function finishWorktree(input) {
 }
 
 function releaseOwnedWorktree(initial, opts) {
+  requireNoExternalDependencyLinks(initial.path);
   releaseProbe(initial, opts);
   const current = ownedWorktreeFacts(opts);
   releaseProbe(current, opts);

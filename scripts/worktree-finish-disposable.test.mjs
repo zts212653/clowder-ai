@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -169,14 +170,60 @@ test('an external node_modules link is refused before archive or removal', (t) =
 });
 
 test(
-  'Windows disposable finish uses the native occupancy probe when available',
+  'Windows retains a disposable checkout when occupancy cannot be verified',
   { skip: process.platform !== 'win32' },
   (t) => {
-    const { fx, path } = publishedFixture(t, 'disposable-native-occupancy');
+    const { fx, path } = publishedFixture(t, 'disposable-unknown-occupancy');
     git(path, 'push', '-qu', 'published', 'HEAD');
-    if (windowsWorktreeBusy(path) === null) return t.skip('native occupancy probe unavailable');
-    const receipt = fx.finish(path, { cwdProbe: undefined });
-    assert.equal(receipt.storageDisposition, 'removed');
-    assert.equal(existsSync(path), false);
+    const previous = process.env.SystemRoot;
+    process.env.SystemRoot = '';
+    t.after(() => {
+      if (previous === undefined) delete process.env.SystemRoot;
+      else process.env.SystemRoot = previous;
+    });
+
+    assert.throws(() => fx.finish(path, { cwdProbe: undefined }), /process state unknown/);
+    assert.equal(existsSync(path), true);
+    assert.equal(existsSync(join(path, 'README.md')), true);
+    assert.equal(existsSync(join(fx.root, '.worktree-release-archives')), false);
+    assert.equal(existsSync(join(fx.root, '.reaper-quarantine')), false);
+  },
+);
+
+test(
+  'Windows native occupancy keeps a live disposable checkout and releases an idle one',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const { fx, path: busy } = publishedFixture(t, 'disposable-live');
+    const idle = fx.make('disposable-idle', 'disposable');
+    git(busy, 'push', '-qu', 'published', 'HEAD');
+    git(idle, 'push', '-qu', 'published', 'HEAD');
+    const previous = process.env.PSExecutionPolicyPreference;
+    process.env.PSExecutionPolicyPreference = 'Bypass';
+    t.after(() => {
+      if (previous === undefined) delete process.env.PSExecutionPolicyPreference;
+      else process.env.PSExecutionPolicyPreference = previous;
+    });
+    if (windowsWorktreeBusy(busy) === null) return t.skip('native occupancy probe unavailable');
+
+    const code = `const fs=require('node:fs');let fd;process.on('message',m=>{if(m==='exit'){if(fd)fs.closeSync(fd);process.disconnect();return;}if(m.file)fd=fs.openSync(m.file,'r');process.send('ready');});`;
+    const child = spawn(process.execPath, ['-e', code], {
+      cwd: busy,
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    try {
+      const ready = once(child, 'message');
+      child.send({ file: join(busy, 'README.md') });
+      await ready;
+      assert.equal(windowsWorktreeBusy(busy), true);
+      assert.throws(() => fx.finish(busy, { cwdProbe: undefined }), /busy worktree/);
+      assert.equal(existsSync(busy), true);
+    } finally {
+      const exited = once(child, 'exit');
+      child.send('exit');
+      await exited;
+    }
+    assert.equal(fx.finish(busy, { cwdProbe: undefined }).storageDisposition, 'removed');
+    assert.equal(fx.finish(idle, { cwdProbe: undefined }).storageDisposition, 'removed');
   },
 );
