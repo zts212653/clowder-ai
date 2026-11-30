@@ -23,7 +23,7 @@ test('Kimi file creation only writes the exact approved bytes in the current phy
   assert.equal(approve.mock.callCount(), 1);
   await assert.rejects(readFile(join(workspace, input.path)), { code: 'ENOENT' });
 
-  for (const path of ['../outside/qa.txt', 'linked/qa.txt', '.git/qa.txt', 'existing.txt', 'qa.txt:stream']) {
+  for (const path of ['../outside/qa.txt', 'linked/qa.txt', '.git/qa.txt', '.env', 'existing.txt', 'qa.txt:stream']) {
     await assert.rejects(writeKimiWorkspaceFile({ ...input, path }, scope));
   }
   assert.equal(approve.mock.callCount(), 1, 'invalid effects never prompt for approval');

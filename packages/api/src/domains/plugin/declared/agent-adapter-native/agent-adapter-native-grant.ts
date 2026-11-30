@@ -33,7 +33,7 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   if (grant.command === 'kimi' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action)) {
     const workspace = grantKimiWorkspaceAcp(request);
     if (!workspace) return grantAgentAdapterKimiPrint(request);
-    if (workspace.acp && request.action === 'openSession' && request.hostSession?.resumeNativeSessionId)
+    if (workspace.acp && request.action === 'openSession')
       return { ...grantAgentAdapterKimiPrint(request), acp: workspace.acp };
     return workspace;
   }
