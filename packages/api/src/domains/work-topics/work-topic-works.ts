@@ -220,9 +220,9 @@ export function encodeWorkTopicWorksCursor(input: {
     scope: input.scope,
     phase: input.phase,
     ...(input.phase === 'deliveries' && input.deliveryAfter ? { deliveryAfter: input.deliveryAfter } : {}),
+    ...(input.ledgerToken ? { ledger: input.ledgerToken } : {}),
     ...(input.phase === 'works' && input.artifactCursor ? { artifact: input.artifactCursor } : {}),
     ...(input.phase === 'works' && input.offset ? { offset: input.offset } : {}),
-    ...(input.phase === 'works' && input.ledgerToken ? { ledger: input.ledgerToken } : {}),
   };
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
@@ -256,19 +256,33 @@ function decodeDeliveryAfter(raw: unknown): WorkTopicDeliveryPosition | null {
   return { at: position.at, id: position.id };
 }
 
+function ledgerOf(candidate: RawCursor): string | undefined | null {
+  if (candidate.ledger === undefined) return undefined;
+  if (typeof candidate.ledger !== 'string' || candidate.ledger.length === 0) return null;
+  return candidate.ledger;
+}
+
 function deliveriesCursor(base: CursorBase, candidate: RawCursor): WorkTopicWorksCursor | null {
-  if (candidate.deliveryAfter === undefined) return { ...base, phase: 'deliveries' };
-  const deliveryAfter = decodeDeliveryAfter(candidate.deliveryAfter);
-  return deliveryAfter ? { ...base, phase: 'deliveries', deliveryAfter } : null;
+  const ledger = ledgerOf(candidate);
+  if (ledger === null) return null;
+  const deliveryAfter =
+    candidate.deliveryAfter === undefined ? undefined : decodeDeliveryAfter(candidate.deliveryAfter);
+  if (candidate.deliveryAfter !== undefined && !deliveryAfter) return null;
+  return {
+    ...base,
+    phase: 'deliveries',
+    ...(deliveryAfter ? { deliveryAfter } : {}),
+    ...(ledger ? { ledger } : {}),
+  };
 }
 
 function worksCursor(base: CursorBase, candidate: RawCursor): WorkTopicWorksCursor | null {
+  const ledger = ledgerOf(candidate);
+  if (ledger === null) return null;
   const offset = candidate.offset ?? 0;
   if (!isOffset(offset)) return null;
   if (candidate.artifact !== undefined && typeof candidate.artifact !== 'string') return null;
-  if (candidate.ledger !== undefined && typeof candidate.ledger !== 'string') return null;
   const artifact = typeof candidate.artifact === 'string' && candidate.artifact ? candidate.artifact : undefined;
-  const ledger = typeof candidate.ledger === 'string' && candidate.ledger ? candidate.ledger : undefined;
   return {
     ...base,
     phase: 'works',

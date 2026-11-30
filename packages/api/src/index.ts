@@ -282,6 +282,7 @@ import { TtsRegistry } from './domains/cats/services/tts/TtsRegistry.js';
 import { startTtsCacheCleaner } from './domains/cats/services/tts/tts-cache-cleaner.js';
 import { initVoiceBlockSynthesizer } from './domains/cats/services/tts/VoiceBlockSynthesizer.js';
 import type { AgentService, ClaudeCompactionHooksFactory } from './domains/cats/services/types.js';
+import { withIndependentWorksRead } from './domains/collaborative-content/works/catalogue.js';
 import { EntrustedWorkHumanTerminalService } from './domains/growing/EntrustedWorkHumanTerminalService.js';
 import {
   type EntrustedWorkChangeReason,
@@ -630,7 +631,7 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
-import { findSourceWorkCoordinates, projectArtifactWorks } from './routes/work-topic-source-lookup.js';
+import { findSourceWorkAcrossThreads } from './routes/work-topic-source-lookup.js';
 import { workTopicRoutes } from './routes/work-topics.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
@@ -5429,32 +5430,29 @@ async function initializeApi(
     threadStore,
     // A save may name only the contentRef; resolve the original conversation/message
     // jump and the saved version from the topic's own collected works (owner-scoped).
-    resolveSourceWork: async ({ userId: ownerId, topicId, contentRef }) => {
-      const memberIds = new Set(await workTopicStore.listMembers(ownerId, topicId));
-      if (memberIds.size === 0) return null;
-      const recent = await readRecentWorksView({
-        userId: ownerId,
-        limit: 200,
-        memberThreadIds: memberIds,
-        threadStore,
-        messageStore,
-        independent: artifactWorkLineageHolder.independent,
-        // F309 projection is REQUIRED here: a message-origin work only carries
-        // `work.contentRef` after projection, and that is the identity we match.
-        resolveLineage: async (artifacts) => ({
-          artifacts: await projectArtifactWorks(artifactWorkLineageHolder, ownerId, artifacts),
-          workLineage: 'resolved' as const,
-        }),
-        // Accepted-workspace artifacts are not part of the source jump contract here.
-        readAccepted: async () => ({ artifacts: [], complete: true }),
-      });
-      return findSourceWorkCoordinates({
-        holder: artifactWorkLineageHolder,
-        ownerUserId: ownerId,
-        artifacts: recent.artifacts,
-        contentRef,
-      });
-    },
+    resolveSourceWork: ({ userId: ownerId, topicId, contentRef }) =>
+      withIndependentWorksRead(artifactWorkLineageHolder.independent, ownerId, async (catalogue) => {
+        if (!catalogue) return null;
+        const memberIds = new Set(await workTopicStore.listMembers(ownerId, topicId));
+        if (memberIds.size === 0) return null;
+        const threadIds = (await threadStore.list(ownerId))
+          .filter((thread) => memberIds.has(thread.id))
+          .map((thread) => thread.id);
+        // Every member conversation is scanned (paged), so a work older than any
+        // recent window is still resolvable by its contentRef.
+        return findSourceWorkAcrossThreads({
+          threadIds,
+          contentRef,
+          readPage: async (threadId, after) => {
+            const page = await catalogue.readThread({
+              ownerUserId: ownerId,
+              threadId,
+              ...(after ? { after } : {}),
+            });
+            return { artifacts: page.artifacts, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+          },
+        });
+      }),
   });
   await app.register(routingPreviewRoutes, { threadStore, router });
   await app.register(labelsRoutes, { labelStore, threadStore });

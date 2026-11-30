@@ -188,6 +188,8 @@ export async function readWorkTopicWorksPage(input: {
   artifactCursor?: string;
   /** Position inside the current works window. */
   offset?: number;
+  /** Ledger snapshot carried from the first page; a change invalidates the cursor. */
+  ledgerToken?: string;
   pageSize?: number;
   workTopicService: WorkTopicService;
   workTopicStore: IWorkTopicStore;
@@ -206,6 +208,15 @@ export async function readWorkTopicWorksPage(input: {
   const ledger = await input.workTopicStore.listDeliveries(topic.id);
   const ledgerToken = snapshotOf(ledger);
   const pageSize = input.pageSize ?? WORK_TOPIC_WORKS_PAGE_SIZE;
+  // The ledger snapshot is fixed at the FIRST page and carried through BOTH lanes;
+  // any change mid-pagination invalidates the cursor instead of losing cards.
+  if (input.ledgerToken && input.ledgerToken !== ledgerToken) {
+    throw new WorkTopicError(
+      WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
+      'Works ledger changed; reload the first page',
+      { reason: 'ledger_changed' },
+    );
+  }
 
   if ((input.phase ?? 'deliveries') === 'deliveries' && ledger.length > 0) {
     return deliveriesPage(ledger, input.deliveryAfter, pageSize, scope, membershipVersion, ledgerToken);
@@ -245,7 +256,7 @@ function deliveriesPage(
     pageTotal: cards.length,
     next:
       remaining.length > deliveries.length && last
-        ? { phase: 'deliveries', deliveryAfter: { at: last.createdAt, id: last.deliveryId } }
+        ? { phase: 'deliveries', deliveryAfter: { at: last.createdAt, id: last.deliveryId }, ledgerToken }
         : { phase: 'works', offset: 0, ledgerToken },
     workLineage: 'resolved',
     complete: false,
@@ -268,15 +279,6 @@ async function worksPage(
   membershipVersion: number,
   ledgerToken: string,
 ): Promise<WorkTopicWorksPageResponse> {
-  if (input.ledgerToken && input.ledgerToken !== ledgerToken) {
-    // A work saved to the ledger mid-pagination would otherwise vanish from both
-    // lanes; fail the cursor instead of silently losing it.
-    throw new WorkTopicError(
-      WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
-      'Works ledger changed; reload the first page',
-      { reason: 'ledger_changed' },
-    );
-  }
   const startedAt = input.artifactCursor;
   const window = await materializeWindow(startedAt, deliveredContentRefs(ledger), input.readArtifactPage);
   const offset = Math.min(input.offset ?? 0, window.cards.length);
