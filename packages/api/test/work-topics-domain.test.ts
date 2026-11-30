@@ -27,7 +27,7 @@ import {
   readWorkTopicWorksPage,
   type WorkTopicWorksPageResponse,
 } from '../src/domains/work-topics/work-topic-works-read.js';
-import { findSourceWorkAcrossTopic } from '../src/routes/work-topic-source-lookup.js';
+import { findSourceWorkAcrossTopic, projectAllMessageArtifacts } from '../src/routes/work-topic-source-lookup.js';
 
 const WORKSPACE = { ok: true as const };
 
@@ -1221,7 +1221,7 @@ describe('work topic domain', () => {
           };
         },
         readMessagePage: async () => ({ messages: [], exhausted: true }),
-        projectMessages: () => [],
+        projectMessage: () => [],
         projectLineage: async ({ artifacts }) => artifacts,
       },
     );
@@ -1231,43 +1231,40 @@ describe('work topic domain', () => {
     assert.equal(calls[2]?.snapshot, 'snapshot-1');
   });
 
-  it('resolves a message-origin work the catalogue does not own', async () => {
-    const messagePages = new Map<string, number>();
+  it('projects every artifact of one message instead of a fixed small cap', async () => {
+    const project = (_message: StoredMessage, limit: number) => ({
+      artifacts: Array.from({ length: Math.min(limit, 9) }, (_, index) => ({ name: `file-${index}` })),
+      total: 9,
+    });
+    const artifacts = projectAllMessageArtifacts({ id: 'message-9' } as unknown as StoredMessage, 8, project);
+    // The history page shows the 9th file, so the save lookup must see it too.
+    assert.equal(artifacts.length, 9);
+    assert.equal(artifacts.at(-1)?.name, 'file-8');
+  });
+
+  it('keeps the original message anchor when the catalogue card has none', async () => {
     const found = await findSourceWorkAcrossTopic(
       {
-        contentRef: 'work-message',
+        contentRef: 'work-shared',
         threads: [{ threadId: 'thread-msg', title: 'messages' }],
         catalogueThreadIds: ['thread-msg'],
       },
       {
-        readCataloguePage: async () => ({ artifacts: [], snapshot: 'snapshot-1' }),
-        readMessagePage: async ({ threadId }) => {
-          const page = (messagePages.get(threadId) ?? 0) + 1;
-          messagePages.set(threadId, page);
-          if (page === 1) {
-            return {
-              messages: [{ id: 'message-1' } as unknown as StoredMessage],
-              nextCursor: { timestamp: 10, id: 'message-1' },
-              exhausted: false,
-            };
-          }
-          return { messages: [{ id: 'message-old' } as unknown as StoredMessage], exhausted: true };
-        },
-        // The works endpoint's own message -> artifact projection.
-        projectMessages: ({ messages }) =>
-          messages.map((message) => ({
-            sourceMessageId: message.id,
-          })) as unknown as ThreadArtifactDTO[],
-        // F309 lineage adds work.contentRef only for the published artifact.
+        // The catalogue owns the work but carries no message anchor.
+        readCataloguePage: async () => ({
+          artifacts: [{ work: { contentRef: 'work-shared', ownerRevision: 5 } }],
+          snapshot: 'snapshot-1',
+        }),
+        readMessagePage: async () => ({
+          messages: [{ id: 'message-src' } as unknown as StoredMessage],
+          exhausted: true,
+        }),
+        projectMessage: () => [{ sourceMessageId: 'message-src' }] as unknown as ThreadArtifactDTO[],
         projectLineage: async ({ artifacts }) =>
-          artifacts.map((artifact) =>
-            artifact.sourceMessageId === 'message-old'
-              ? { ...artifact, work: { contentRef: 'work-message', ownerRevision: 9 } }
-              : artifact,
-          ),
+          artifacts.map((artifact) => ({ ...artifact, work: { contentRef: 'work-shared', ownerRevision: 5 } })),
       },
     );
-    assert.deepEqual(found, { threadId: 'thread-msg', messageId: 'message-old', ownerRevision: 9 });
+    assert.deepEqual(found, { threadId: 'thread-msg', messageId: 'message-src', ownerRevision: 5 });
   });
 
   it('returns null when no source work matches', async () => {
@@ -1276,7 +1273,7 @@ describe('work topic domain', () => {
       {
         readCataloguePage: async () => ({ artifacts: [], snapshot: 'snapshot-1' }),
         readMessagePage: async () => ({ messages: [], exhausted: true }),
-        projectMessages: () => [],
+        projectMessage: () => [],
         projectLineage: async ({ artifacts }) => artifacts,
       },
     );
