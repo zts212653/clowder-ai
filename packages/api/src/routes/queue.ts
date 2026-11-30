@@ -116,7 +116,12 @@ export interface QueueRoutesOptions {
   /** Durable child turns: the KD-21 ledger, and a running child standing in for an owner no snapshot can verify. */
   turnExecutionStore?: Pick<
     ITurnExecutionStore,
-    'get' | 'listByParent' | 'transitionTerminal' | 'clearResponsePending' | 'listResponsePending'
+    | 'get'
+    | 'listByParent'
+    | 'transitionTerminal'
+    | 'clearResponsePending'
+    | 'listResponsePending'
+    | 'recordUserStopRequested'
   > &
     Partial<Pick<ITurnExecutionStore, 'listRunningByUser'>>;
   /** Existing managed-wake receipt owner; late-bound after delivery composition. */
@@ -1354,22 +1359,26 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         });
       }
       if (candidate.controlSource === 'tracker' && invocationTracker.has(threadId, catId)) {
-        if (candidate.invocationId) {
-          const run = { threadId, userId, catId, executionId, invocationId: candidate.invocationId, request };
+        const turns = opts.turnExecutionStore;
+        const controller = invocationTracker.getController?.(threadId, catId);
+        const projectedChildId = candidate.activeRun?.invocationId;
+        const childId = candidate.invocationId ?? projectedChildId;
+        let abandonedSettled = false;
+        let child: TurnExecutionRecord | undefined;
+        let stopIntentPersistenceUnconfirmed = false;
+        if (turns && childId) {
           try {
-            const settled = await cancelAbandonedWindowsTurns({ ...run, reason: STOP_RESPONSE_REASON.userStop });
-            if (settled) {
-              const record = (await opts.invocationRecordStore?.get(executionId)) ?? null;
-              if (record?.threadId === threadId && record.userId === userId)
-                await terminalizeParentUnlessSiblingActive(run, record, { status: 'canceled' });
-            }
-            if (invocationTracker.getExecutionId?.(threadId, catId) !== executionId)
-              return { cancelled: settled, reconciled: settled };
+            abandonedSettled = await cancelAbandonedWindowsTurns({
+              threadId,
+              userId,
+              catId,
+              executionId,
+              invocationId: childId,
+              request,
+              reason: STOP_RESPONSE_REASON.userStop,
+            });
           } catch (err) {
-            request.log.error(
-              { err, executionId, invocationId: candidate.invocationId },
-              'Windows Stop settlement failed',
-            );
+            request.log.error({ err, executionId, invocationId: childId }, 'Windows Stop settlement failed');
             return {
               cancelled: false,
               controlPlaneUnavailable: true,
@@ -1377,8 +1386,45 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
               code: 'EXECUTION_RESPONSE_SETTLEMENT_FAILED',
             };
           }
+          if (!abandonedSettled) {
+            try {
+              const turn = await turns.get(childId);
+              if (
+                turn?.status === 'running' &&
+                turn.parentInvocationId === executionId &&
+                turn.threadId === threadId &&
+                turn.userId === userId &&
+                turn.catId === catId
+              ) {
+                child = turn;
+                // Record the request before handing it to the provider: teardown can outlive this Host.
+                if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };
+              }
+            } catch (err) {
+              request.log.error({ err, invocationId: childId }, 'could not confirm exact user Stop persistence');
+              stopIntentPersistenceUnconfirmed = true;
+            }
+          }
         }
-        return cancelTrackedInvocation({ threadId, userId, catId, request });
+        // The original child can be settled even if the slot changed during ledger I/O.
+        // Only the originally selected controller and child can receive the live Stop.
+        const activeChildId = invocationTracker.getActiveSlots(threadId).find((slot) => slot.catId === catId)
+          ?.activeRun?.invocationId;
+        if (
+          invocationTracker.getExecutionId?.(threadId, catId) !== executionId ||
+          invocationTracker.getController?.(threadId, catId) !== controller ||
+          (projectedChildId && activeChildId !== projectedChildId) ||
+          (childId && activeChildId && activeChildId !== childId)
+        )
+          return { cancelled: abandonedSettled, reconciled: abandonedSettled };
+        const result = cancelTrackedInvocation({ threadId, userId, catId, request });
+        if (abandonedSettled) return { cancelled: true, reconciled: true };
+        if (!result.cancelled) return result;
+        const receipt = stopIntentPersistenceUnconfirmed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
+        const teardownPending = child ? hasUnconfirmedProviderTeardown(child) : stopIntentPersistenceUnconfirmed;
+        return teardownPending
+          ? { cancelled: false, cancellationRequested: true, ...receipt }
+          : { ...result, ...receipt };
       }
       const snapshot = await retryProcessOwnerSnapshot(request, opts.cliExecutionOwnerService);
       if (!snapshot.complete) {
