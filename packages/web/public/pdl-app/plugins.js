@@ -304,7 +304,7 @@ function bindPluginSpaces() {
       pendingInventoryRead = undefined;
       if (!inventoryRefreshPending) return;
       inventoryRefreshPending = false;
-      settleHold(loadInventory());
+      if (inventoryRetryTimer === undefined) settleHold(loadInventory());
     });
     if (started && recovering) void chatDataRender();
     return pendingInventoryRead;
