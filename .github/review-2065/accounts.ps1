@@ -67,7 +67,31 @@ try {
   $diagnosticBusinesses += $destination
   $phase='elevated-c-setup-a-attach'
   $setup=Expand-Candidate
-  Invoke-Installer $setup 'accounts-new' @("/DesktopDataRoot=$external")
+  # This VM starts Setup directly as administrator C. It must reject A's root;
+  # that is a negative admission check, not the interactive original-A UAC flow.
+  try { Invoke-Installer $setup 'accounts-wrong-c' @("/DesktopDataRoot=$external"); throw 'Setup admitted the wrong original caller' }
+  catch {
+    $rejection=Get-Content -LiteralPath (Join-Path $evidence 'accounts-wrong-c-setup.log') -Raw
+    if ($_.Exception.Message -ne 'Owned command exit 7' -or $rejection -notlike '*owned by the Windows account that started Setup*') { throw }
+    if (Test-Path -LiteralPath (Join-Path $install 'desktop-data-root.json')) { throw 'Rejected caller changed the saved root' }
+    Save-Receipt 'wrong-c-admission-rejected' @{ installerSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ownerSid=$a.sid; rejected=$true; actualOriginalAUac=$false }
+  }
+  # The following is an explicit component fixture for the saved-owner runtime
+  # branch. It does not certify initial /DesktopDataRoot admission or UAC.
+  $phase='saved-owner-component-fixture'
+  $component=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'desktop\scripts\configure-desktop-instance.ps1'
+  $expectedComponentHash='F276DA6FD931E30AAAAA94142AFDBD0AA534B1E5DAD6F692277DF2099EA95121'
+  if ((Get-FileHash -LiteralPath $component -Algorithm SHA256).Hash -ne $expectedComponentHash) { throw 'Configuration component is not the exact reviewed source' }
+  $componentApp=Join-Path $root 'owner-state-component'
+  Set-FixtureAcl $componentApp $a.sid
+  $null=Invoke-ActorCode '& $env:FIXTURE_CONFIG_SCRIPT -AppDir $env:FIXTURE_APP_DIR -DataRoot $env:FIXTURE_PRIVATE_ROOT -ExistingInstallation' 'a-saved-owner-component' @{ FIXTURE_CONFIG_SCRIPT=$component; FIXTURE_APP_DIR=$componentApp; FIXTURE_PRIVATE_ROOT=$external }
+  $componentRecord=Join-Path $componentApp 'desktop-data-root.json'
+  $componentBody=Get-Content -LiteralPath $componentRecord -Raw | ConvertFrom-Json
+  if ($componentBody.ownerSid -ne $a.sid -or $componentBody.dataRoot -ne $external) { throw 'Configuration component did not bind the actual ordinary owner' }
+  Copy-Item -LiteralPath $componentRecord -Destination (Join-Path $install 'desktop-data-root.json')
+  Save-Receipt 'saved-owner-component-fixture' @{ componentSha256=$expectedComponentHash; actualWriterSid=$a.sid; preparedInstallRecord=$true; represents='saved-owner runtime fixture only'; actualInitialDesktopDataRootAdmission=$false; actualUacFlow=$false }
+  $phase='elevated-c-preserve-existing-root'
+  Invoke-Installer $setup 'accounts-new'
   $newVersion=(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
   if ($newVersion -notin @('1.14.0','1.14.0.0')) { throw 'Wrong new executable in account fixture' }
   Save-Receipt 'accounts-new-executable' @{ version=$newVersion; sha256=(Get-FileHash -LiteralPath $exe).Hash }
@@ -99,7 +123,7 @@ try {
   $denial=Invoke-ActorCode 'try { $null=[IO.File]::ReadAllBytes($env:FIXTURE_OTHER_FILE); @{denied=$false} | ConvertTo-Json -Compress } catch { @{denied=$_.Exception.GetBaseException() -is [UnauthorizedAccessException]; errorType=$_.Exception.GetBaseException().GetType().FullName} | ConvertTo-Json -Compress }' 'b-private-a-access' @{ FIXTURE_OTHER_FILE=$mapping }
   Save-Receipt 'actual-b-private-a-access' ($denial | ConvertFrom-Json)
   if (-not ($denial | ConvertFrom-Json).denied) { throw 'Ordinary B was not denied access to A private data' }
-  Save-Receipt 'account-result' @{ status='passed'; actualOrdinarySids=@($actors.sid); samePhysicalInstall=$install; aExternalDataRoot=$external; bOriginalDataRoot=$b.business; actualUacFlow=$false; priorSessionsColdRead=$true }
+  Save-Receipt 'account-result' @{ status='passed'; actualOrdinarySids=@($actors.sid); samePhysicalInstall=$install; aExternalDataRoot=$external; bOriginalDataRoot=$b.business; actualUacFlow=$false; initialDesktopDataRootAdmission=$false; savedOwnerComponentFixture=$true; priorSessionsColdRead=$true }
 } catch {
   Save-Receipt 'failure' @{ phase=$phase; message=$_.Exception.Message; scriptStack=$_.ScriptStackTrace }
   throw

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [fresh]
+        journey: [accounts]
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -26,6 +26,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/review-2065
+            desktop/scripts/configure-desktop-instance.ps1
             .github/desktop-acceptance/renderer-document.mjs
             .github/desktop-acceptance/renderer-document.test.mjs
           sparse-checkout-cone-mode: false
