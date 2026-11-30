@@ -38,7 +38,7 @@ interface Launch {
   thread: string;
   id?: string;
   mcp: Awaited<ReturnType<typeof openKimiWorkspaceMcp>>;
-  turn?: { options: Options; signal: AbortSignal };
+  turn?: { options: Options; signal: AbortSignal; cancelTurn(): void };
 }
 const activations = new WeakMap<
   AbortSignal,
@@ -313,7 +313,8 @@ export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
           (await resolveKimiAdapterAccount(projectRoot, undefined, launch.model)).revision !== launch.accountRevision
         )
           throw new Error('Kimi workspace turn no longer matches the approved session');
-        const active = AbortSignal.any([activation, signal]);
+        const turnAbort = new AbortController();
+        const active = AbortSignal.any([activation, signal, turnAbort.signal]);
         await options.beforeProviderLaunch?.({
           v: 1,
           message: { body: input.prompt },
@@ -323,16 +324,19 @@ export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
           providerNativeVisibility: 'unknown',
         });
         return (async function* () {
-          launch.turn = { options, signal: active };
+          launch.turn = { options, signal: active, cancelTurn: () => turnAbort.abort('provider_cancelled') };
           try {
             yield* await runtime.prompt({ hostSessionId: key, prompt: input.prompt }, active);
           } finally {
+            turnAbort.abort('turn_ended');
             launch.turn = undefined;
           }
         })();
       },
       async cancel(id) {
-        return action === 'cancel' && id === scope.sessionId && runtime.cancel(key);
+        if (action !== 'cancel' || id !== scope.sessionId) return false;
+        launches.get(key)?.turn?.cancelTurn();
+        return runtime.cancel(key);
       },
       async release(id) {
         if (action !== 'release' || id !== scope.sessionId) return;
