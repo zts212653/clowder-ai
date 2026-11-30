@@ -33,39 +33,38 @@ export function requireNoExternalDependencyLinks(root) {
   const stack = [root];
   let seen = 0;
   const inspectLink = (path) => {
+    if (!relative(root, path).split(sep).includes('node_modules')) return;
+    // A link to the checkout root itself is outside the checkout for this guard (fail-closed).
     if (outsideCheckout(root, realRoot, resolve(dirname(path), readlinkSync(path))))
       throw new Error('dependency link outside the checkout; unlink it or retain');
   };
   const entries = (dir) => {
     try {
-      return readdirSync(dir);
+      return readdirSync(dir, { withFileTypes: true });
     } catch {
       throw new Error('dependency link inventory unknown');
     }
   };
   while (stack.length) {
     const dir = stack.pop();
-    for (const name of entries(dir)) {
-      if (++seen > 50000) throw new Error('dependency link inventory unknown');
-      const path = join(dir, name);
-      let entry;
-      try {
-        entry = lstatSync(path);
-      } catch {
-        throw new Error('dependency link inventory unknown');
+    for (const entry of entries(dir)) {
+      const path = join(dir, entry.name);
+      let link = entry.isSymbolicLink();
+      if (!link && entry.isDirectory()) {
+        // Windows junctions can be reported as directories; lstat is authoritative.
+        try {
+          link = lstatSync(path).isSymbolicLink();
+        } catch {
+          throw new Error('dependency link inventory unknown');
+        }
       }
-      if (entry.isSymbolicLink()) {
-        if (!relative(root, path).split(sep).includes('node_modules')) continue;
+      if (link) {
+        if (++seen > 50000) throw new Error('dependency link inventory unknown');
         inspectLink(path);
       } else if (entry.isDirectory()) {
-        if (name === 'node_modules') {
-          // Dependency links live at the boundary; nested trees are inspected at their own boundary.
-          for (const child of entries(path)) {
-            if (++seen > 50000) throw new Error('dependency link inventory unknown');
-            const childPath = join(path, child);
-            if (lstatSync(childPath).isSymbolicLink()) inspectLink(childPath);
-          }
-        } else stack.push(path);
+        // Directory entries only: the scan does not walk regular files.
+        if (++seen > 50000) throw new Error('dependency link inventory unknown');
+        stack.push(path);
       }
     }
   }

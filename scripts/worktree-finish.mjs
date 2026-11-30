@@ -188,7 +188,9 @@ function requirePublishedDisposable(entry) {
 function settleNativeWindowsOccupancy(entry, opts) {
   if (process.platform !== 'win32' || opts.cwdProbe) return false;
   const busy = windowsWorktreeBusy(entry.path);
-  if (busy === null) fail('process state unknown; retry after occupancy can be verified');
+  // Unknown is not idle: fall through to the existing process probe. If that is also
+  // unavailable, releaseProbe retains with `process state unknown`.
+  if (busy === null) return false;
   if (busy) fail('busy worktree');
   return true;
 }
@@ -349,6 +351,7 @@ function releaseOwnedWorktree(initial, opts) {
       mergedPr: opts.mergedPr,
     },
     validate: () => {
+      requireNoExternalDependencyLinks(opts.path);
       const final = ownedWorktreeFacts(opts);
       releaseProbe(final, opts);
       if (final.head !== current.head || JSON.stringify(final.lifecycle) !== JSON.stringify(current.lifecycle))

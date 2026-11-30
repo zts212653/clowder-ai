@@ -5,11 +5,17 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { requireNoExternalDependencyLinks } from './lib/worktree-direct-release.mjs';
 import { fixture, git } from './lib/worktree-finish-fixture.mjs';
 import { classifyEntry, LIFECYCLE_POLICIES } from './lib/worktree-reaper-core.mjs';
+import { processRefs } from './lib/worktree-reaper-probes.mjs';
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 
 const real = (p) => realpathSync.native(p);
+const linkDir = (target, path) => {
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path, process.platform === 'win32' ? 'junction' : 'dir');
+};
 
 function publishedFixture(t, name = 'disposable-proof') {
   const fx = fixture();
@@ -19,6 +25,14 @@ function publishedFixture(t, name = 'disposable-proof') {
   git(fx.root, 'init', '--bare', '-q', remote);
   git(fx.repo, 'remote', 'add', 'published', remote);
   return { fx, path, remote };
+}
+
+function externalSample(fx) {
+  const external = join(fx.root, 'external');
+  mkdirSync(join(external, 'nested'), { recursive: true });
+  writeFileSync(join(external, 'secret.txt'), 'EXTERNAL-DO-NOT-TOUCH\n');
+  writeFileSync(join(external, 'nested', 'keep.txt'), 'EXTERNAL-NESTED-KEEP\n');
+  return external;
 }
 
 test('a disposable checkout requires its live published ref before immediate release', (t) => {
@@ -102,6 +116,133 @@ test('worktree-new refuses to retrofit disposable onto an existing checkout', (t
   assert.throws(run, /disposable policy must be declared when creating a checkout/);
 });
 
+test('external dependency links are refused at every depth without following them', (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  const path = fx.make('guard-unit', 'merged');
+  const external = externalSample(fx);
+
+  const rootLink = join(path, 'node_modules');
+  linkDir(external, rootLink);
+  assert.throws(() => requireNoExternalDependencyLinks(path), /dependency link outside the checkout/);
+  rmSync(rootLink);
+
+  const nested = join(path, 'packages', 'shared', 'node_modules');
+  mkdirSync(nested, { recursive: true });
+  const nestedLink = join(nested, 'external');
+  linkDir(external, nestedLink);
+  assert.throws(() => requireNoExternalDependencyLinks(path), /dependency link outside the checkout/);
+  rmSync(nestedLink);
+
+  const insideTarget = join(path, 'packages', 'shared', 'vendor');
+  mkdirSync(insideTarget, { recursive: true });
+  const insideLink = join(nested, 'inside');
+  linkDir(insideTarget, insideLink);
+  assert.doesNotThrow(() => requireNoExternalDependencyLinks(path));
+
+  const deep = join(nested, '.pnpm', 'pkg@1.0.0', 'node_modules');
+  mkdirSync(deep, { recursive: true });
+  const deepLink = join(deep, 'external');
+  linkDir(external, deepLink);
+  assert.throws(() => requireNoExternalDependencyLinks(path), /dependency link outside the checkout/);
+});
+
+test('an external node_modules link is refused before archive or removal', (t) => {
+  const { fx, path } = publishedFixture(t, 'disposable-external-link');
+  git(path, 'push', '-qu', 'published', 'HEAD');
+  const external = externalSample(fx);
+  const modules = join(path, 'packages', 'shared', 'node_modules');
+  mkdirSync(modules, { recursive: true });
+  const linkPath = join(modules, 'external');
+  linkDir(external, linkPath);
+
+  assert.throws(() => fx.finish(path), /dependency link outside the checkout/);
+  assert.equal(existsSync(path), true);
+  assert.equal(existsSync(join(path, 'README.md')), true);
+  assert.equal(existsSync(linkPath), true);
+  assert.equal(readFileSync(join(external, 'secret.txt'), 'utf8'), 'EXTERNAL-DO-NOT-TOUCH\n');
+  assert.equal(readFileSync(join(external, 'nested', 'keep.txt'), 'utf8'), 'EXTERNAL-NESTED-KEEP\n');
+  assert.equal(existsSync(join(fx.root, '.worktree-release-archives')), false);
+  assert.equal(existsSync(join(fx.root, '.reaper-quarantine', 'ledger.jsonl')), false);
+});
+
+test('a merged checkout also refuses external dependency links before ancestry', (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  const path = fx.make('merged-external', 'merged');
+  const external = externalSample(fx);
+  const modules = join(path, 'packages', 'shared', 'node_modules');
+  mkdirSync(modules, { recursive: true });
+  linkDir(external, join(modules, 'external'));
+
+  assert.throws(() => fx.finish(path), /dependency link outside the checkout/);
+  assert.equal(existsSync(path), true);
+  assert.equal(existsSync(join(path, 'README.md')), true);
+  assert.equal(readFileSync(join(external, 'secret.txt'), 'utf8'), 'EXTERNAL-DO-NOT-TOUCH\n');
+  assert.equal(existsSync(join(fx.root, '.worktree-release-archives')), false);
+  assert.equal(existsSync(join(fx.root, '.reaper-quarantine', 'ledger.jsonl')), false);
+});
+
+test(
+  'Windows retains a disposable checkout when occupancy cannot be verified',
+  { skip: process.platform !== 'win32' },
+  (t) => {
+    const { fx, path } = publishedFixture(t, 'disposable-unknown-occupancy');
+    git(path, 'push', '-qu', 'published', 'HEAD');
+    if (processRefs({}) !== null) return t.skip('existing process probe is available on this host');
+    const previous = process.env.SystemRoot;
+    process.env.SystemRoot = '';
+    t.after(() => {
+      if (previous === undefined) delete process.env.SystemRoot;
+      else process.env.SystemRoot = previous;
+    });
+
+    assert.throws(() => fx.finish(path, { cwdProbe: undefined }), /process state unknown/);
+    assert.equal(existsSync(path), true);
+    assert.equal(existsSync(join(path, 'README.md')), true);
+    assert.equal(existsSync(join(fx.root, '.worktree-release-archives')), false);
+    assert.equal(existsSync(join(fx.root, '.reaper-quarantine', 'ledger.jsonl')), false);
+  },
+);
+
+test(
+  'Windows native occupancy keeps a live disposable checkout and releases an idle one',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const { fx, path: busy } = publishedFixture(t, 'disposable-live');
+    const idle = fx.make('disposable-idle', 'disposable');
+    git(busy, 'push', '-qu', 'published', 'HEAD');
+    git(idle, 'push', '-qu', 'published', 'HEAD');
+    const previous = process.env.PSExecutionPolicyPreference;
+    process.env.PSExecutionPolicyPreference = 'Bypass';
+    t.after(() => {
+      if (previous === undefined) delete process.env.PSExecutionPolicyPreference;
+      else process.env.PSExecutionPolicyPreference = previous;
+    });
+    if (windowsWorktreeBusy(busy) === null) return t.skip('native occupancy probe unavailable');
+
+    const code = `const fs=require('node:fs');let fd;process.on('message',m=>{if(m==='exit'){if(fd)fs.closeSync(fd);process.disconnect();return;}if(m.file)fd=fs.openSync(m.file,'r');process.send('ready');});`;
+    const child = spawn(process.execPath, ['-e', code], {
+      cwd: busy,
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    try {
+      const ready = once(child, 'message');
+      child.send({ file: join(busy, 'README.md') });
+      await ready;
+      assert.equal(windowsWorktreeBusy(busy), true);
+      assert.throws(() => fx.finish(busy, { cwdProbe: undefined }), /busy worktree/);
+      assert.equal(existsSync(busy), true);
+    } finally {
+      const exited = once(child, 'exit');
+      child.send('exit');
+      await exited;
+    }
+    assert.equal(fx.finish(busy, { cwdProbe: undefined }).storageDisposition, 'removed');
+    assert.equal(fx.finish(idle, { cwdProbe: undefined }).storageDisposition, 'removed');
+  },
+);
+
 test(
   'Windows release removes a dangling pnpm junction under a long dependency path',
   { skip: process.platform !== 'win32' },
@@ -144,86 +285,5 @@ test(
     const shortPath = join(shortRoot, basename(path));
     assert.notEqual(shortPath, path);
     assert.equal(fx.finish(shortPath, { mode: 'check' }).state, 'released');
-  },
-);
-
-test('an external node_modules link is refused before archive or removal', (t) => {
-  const { fx, path } = publishedFixture(t, 'disposable-external-link');
-  git(path, 'push', '-qu', 'published', 'HEAD');
-
-  const external = join(fx.root, 'external');
-  mkdirSync(join(external, 'nested'), { recursive: true });
-  writeFileSync(join(external, 'secret.txt'), 'EXTERNAL-DO-NOT-TOUCH\n');
-  writeFileSync(join(external, 'nested', 'keep.txt'), 'EXTERNAL-NESTED-KEEP\n');
-  const linkPath = join(path, 'packages', 'shared', 'node_modules');
-  mkdirSync(dirname(linkPath), { recursive: true });
-  symlinkSync(external, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
-
-  assert.throws(() => fx.finish(path), /dependency link outside the checkout/);
-  assert.equal(existsSync(path), true);
-  assert.equal(existsSync(join(path, 'README.md')), true);
-  assert.equal(existsSync(linkPath), true);
-  assert.equal(readFileSync(join(external, 'secret.txt'), 'utf8'), 'EXTERNAL-DO-NOT-TOUCH\n');
-  assert.equal(readFileSync(join(external, 'nested', 'keep.txt'), 'utf8'), 'EXTERNAL-NESTED-KEEP\n');
-  assert.equal(existsSync(join(fx.root, '.worktree-release-archives')), false);
-  assert.equal(existsSync(join(fx.root, '.reaper-quarantine')), false);
-});
-
-test(
-  'Windows retains a disposable checkout when occupancy cannot be verified',
-  { skip: process.platform !== 'win32' },
-  (t) => {
-    const { fx, path } = publishedFixture(t, 'disposable-unknown-occupancy');
-    git(path, 'push', '-qu', 'published', 'HEAD');
-    const previous = process.env.SystemRoot;
-    process.env.SystemRoot = '';
-    t.after(() => {
-      if (previous === undefined) delete process.env.SystemRoot;
-      else process.env.SystemRoot = previous;
-    });
-
-    assert.throws(() => fx.finish(path, { cwdProbe: undefined }), /process state unknown/);
-    assert.equal(existsSync(path), true);
-    assert.equal(existsSync(join(path, 'README.md')), true);
-    assert.equal(existsSync(join(fx.root, '.worktree-release-archives')), false);
-    assert.equal(existsSync(join(fx.root, '.reaper-quarantine')), false);
-  },
-);
-
-test(
-  'Windows native occupancy keeps a live disposable checkout and releases an idle one',
-  { skip: process.platform !== 'win32' },
-  async (t) => {
-    const { fx, path: busy } = publishedFixture(t, 'disposable-live');
-    const idle = fx.make('disposable-idle', 'disposable');
-    git(busy, 'push', '-qu', 'published', 'HEAD');
-    git(idle, 'push', '-qu', 'published', 'HEAD');
-    const previous = process.env.PSExecutionPolicyPreference;
-    process.env.PSExecutionPolicyPreference = 'Bypass';
-    t.after(() => {
-      if (previous === undefined) delete process.env.PSExecutionPolicyPreference;
-      else process.env.PSExecutionPolicyPreference = previous;
-    });
-    if (windowsWorktreeBusy(busy) === null) return t.skip('native occupancy probe unavailable');
-
-    const code = `const fs=require('node:fs');let fd;process.on('message',m=>{if(m==='exit'){if(fd)fs.closeSync(fd);process.disconnect();return;}if(m.file)fd=fs.openSync(m.file,'r');process.send('ready');});`;
-    const child = spawn(process.execPath, ['-e', code], {
-      cwd: busy,
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    });
-    try {
-      const ready = once(child, 'message');
-      child.send({ file: join(busy, 'README.md') });
-      await ready;
-      assert.equal(windowsWorktreeBusy(busy), true);
-      assert.throws(() => fx.finish(busy, { cwdProbe: undefined }), /busy worktree/);
-      assert.equal(existsSync(busy), true);
-    } finally {
-      const exited = once(child, 'exit');
-      child.send('exit');
-      await exited;
-    }
-    assert.equal(fx.finish(busy, { cwdProbe: undefined }).storageDisposition, 'removed');
-    assert.equal(fx.finish(idle, { cwdProbe: undefined }).storageDisposition, 'removed');
   },
 );
