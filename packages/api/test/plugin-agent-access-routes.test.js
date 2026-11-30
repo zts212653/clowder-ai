@@ -130,7 +130,11 @@ test('member detection keeps the legacy Desktop descriptor while listing only ac
     instance: { pluginId: `official.agent-${id}`, lifecycleState, activationState },
     packageRecord: { provenance },
   });
-  const catalog = (id) => ({ kind: 'catalog', catalogId: `agent-${id}`, packageName: `@clowder-ai/agent-${id}` });
+  const catalog = (id) => ({
+    kind: 'catalog',
+    catalogId: `official.agent-${id}`,
+    packageName: `@clowder-ai/agent-${id}`,
+  });
   f.setState();
   f.setInvoke(async () => ({ candidates: legacyCandidates, partialFailures: [{ id: 'legacy-failure' }] }));
   enabled = false;

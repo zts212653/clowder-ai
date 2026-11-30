@@ -112,7 +112,7 @@ test(
 
     const bytes = await readFile(archive);
     const entry = {
-      catalogId: 'agent-claude-code',
+      catalogId: ref.pluginId,
       packageName: '@clowder-ai/agent-claude-code',
       version: '0.1.0-alpha.1',
       pluginId: ref.pluginId,
@@ -306,7 +306,7 @@ test('only a catalog Claude Code package can obtain a default native grant', () 
       ...detection,
       packageProvenance: {
         kind: 'catalog',
-        catalogId: 'agent-claude-code',
+        catalogId: ref.pluginId,
         packageName: '@clowder-ai/agent-claude-code',
       },
     })?.inspect,
