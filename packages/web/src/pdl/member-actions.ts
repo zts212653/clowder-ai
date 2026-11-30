@@ -266,9 +266,10 @@ export async function runMemberProviderSetup(op: string, body: string) {
 export async function readMemberRuntimeModels(body: string): Promise<MemberCatalog> {
   const target = JSON.parse(body);
   if (target.dshDesktop) {
-    const inspection = await dshSetupRequest<DshInspection>('inspect', { runtimeId: target.runtimeId }).catch(
-      (error: Error) => error,
-    );
+    const inspection = await dshSetupRequest<DshInspection>('inspect', {
+      runtimeId: target.runtimeId,
+      ...(target.savedModel ? { savedModel: target.savedModel } : {}),
+    }).catch((error: Error) => error);
     if (inspection instanceof Error) {
       return {
         status: 'unavailable',
@@ -276,6 +277,7 @@ export async function readMemberRuntimeModels(body: string): Promise<MemberCatal
         message: /^dsh_[a-z_]+$/.test(inspection.message) ? inspection.message : 'default',
       };
     }
+    if (inspection.modelCatalog) return inspection.modelCatalog;
     const models = inspection.providers.flatMap((provider) =>
       provider.credential === 'missing'
         ? []

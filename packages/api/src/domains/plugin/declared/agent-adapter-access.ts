@@ -2,6 +2,7 @@ import { addAbortListener } from 'node:events';
 import {
   AGENT_ADAPTER_OPTIONAL_OPERATIONS,
   type AgentAdapterNativeRuntime,
+  agentAccessModelCatalogSchema,
   parseAgentAdapterDescription,
   parseAgentAdapterDetection,
   parseAgentAdapterQuota,
@@ -23,7 +24,7 @@ import {
   createAgentAdapterSessionProvider,
 } from './agent-adapter-session-provider.js';
 
-type AdapterAction = 'describe' | 'detect' | Parameters<AgentAdapterSessionInvocation>[0] | 'quota';
+type AdapterAction = 'describe' | 'detect' | 'modelCatalog' | Parameters<AgentAdapterSessionInvocation>[0] | 'quota';
 const defaultActionTimeoutMs = 5_000;
 const actionTimeoutMs: Partial<Record<AdapterAction, number>> = {
   detect: 10_000,
@@ -189,6 +190,18 @@ export function createAgentAdapterAccess(
       if (!result.success)
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter returned invalid detection data');
       return { ...result.data, binding: binding(active.instance, active.declaration.id) };
+    },
+    async modelCatalog(
+      ref: { pluginId: string; contributionId: string },
+      input: Readonly<Record<string, unknown>>,
+      options: { catalog: AdapterCatalogIdentity },
+    ) {
+      const active = resolve((await inventory.readCurrentAuthority(ref.pluginId))?.instance);
+      if (!active || active.declaration.id !== ref.contributionId)
+        throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter is not active');
+      if (!active.declaration.operations.includes('modelCatalog')) return undefined;
+      const { response } = await read(ref, 'modelCatalog', input, { ...options, lifetime: active.lifetime });
+      return agentAccessModelCatalogSchema.parse(response);
     },
     async quota(
       ref: { pluginId: string; contributionId: string },

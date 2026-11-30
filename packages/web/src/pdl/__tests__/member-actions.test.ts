@@ -325,6 +325,22 @@ it('saves strategy intent through its owner, validates thresholds once and retur
   await expect(saveMemberStrategy('codex', form)).rejects.toThrow('strategy owner refused');
 });
 
+it('uses the active adapter display labels while preserving the saved ACP route', async () => {
+  const savedModel = ' ["previous", "retired"] ';
+  const catalog = {
+    status: 'configured',
+    models: [],
+    selectedModel: savedModel,
+    selectedModelLabel: 'retired · previous',
+  };
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ providers: [], modelCatalog: catalog }));
+  const input = { runtimeId: 'plugin:official.agent-dsh/dsh', dshDesktop: true, savedModel };
+  expect(await readMemberRuntimeModels(JSON.stringify(input))).toEqual(catalog);
+  expect(vi.mocked(apiFetch).mock.calls.at(-1)?.[1]?.body).toBe(
+    JSON.stringify({ runtimeId: input.runtimeId, savedModel }),
+  );
+});
+
 it('reads Desktop model choices without opening an ACP session', async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({

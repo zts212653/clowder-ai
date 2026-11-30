@@ -3706,6 +3706,7 @@ async function initializeApi(
     nativeRuntimeDiscovery: (...args) => readLegacyNativeRuntimes(...args),
     agentAccessDetection: (...args) => readAgentAccessDetection(...args),
     readDshAdapterDesktop: (...args) => readDshAdapterDesktop(...args),
+    readAdapterModelCatalog: (...args) => pluginRuntime.agentAdapters.modelCatalog(...args),
     runDshConnection: (config, cwd, preferences) => agentAccessDshConnection(config, cwd, preferences),
     runtimeCatalog: {
       modelCatalogGeneration: () => agentAccessModelCatalogGeneration(),

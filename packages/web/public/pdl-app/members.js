@@ -201,7 +201,7 @@ function bindMembers() {
         return {
           id: c.id,
           name: c.nickname || c.displayName,
-          model: memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null).model,
+          model: memberDisplayModel(c.form, c.id, memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null)),
         };
       }),
       preferences: prefs.map(function (p) {
@@ -252,6 +252,7 @@ function bindMembers() {
         })
         .map(function (c) {
           const preferences = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+            dshMember = isDshModelSource(c.form, c.id),
             account =
               meta &&
               meta.accounts.find(function (a) {
@@ -266,8 +267,8 @@ function bindMembers() {
             configurationSource: c.configurationSource,
             name: c.nickname || c.displayName,
             handle: c.mentionPatterns[0],
-            model: preferences.model,
-            modelLabel: preferences.modelLabel,
+            model: memberDisplayModel(c.form, c.id, preferences),
+            modelLabel: dshMember ? dshModelLabel(preferences.modelLabel) : preferences.modelLabel,
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
             on: enabled(c),
@@ -313,6 +314,32 @@ function bindMembers() {
     );
   }
   const officialDshAdapter = 'plugin:official.agent-dsh/dsh';
+  function dshModelLabel(value) {
+    let route = value;
+    if (typeof value === 'string') {
+      if (!value.trimStart().startsWith('[')) return value;
+      try {
+        route = JSON.parse(value);
+      } catch {
+        return tc('memberForm.runtime.savedModel');
+      }
+    }
+    return Array.isArray(route) && route.length === 2 && route.every((part) => typeof part === 'string' && part)
+      ? route[1] + ' · ' + route[0]
+      : value == null ? value : tc('memberForm.runtime.savedModel');
+  }
+  function isDshModelSource(f, id) {
+    return (
+      f.clientId === 'acp' &&
+      f.carrier === 'acp' &&
+      (f.acpAgentProvider === officialDshAdapter || (!f.acpAgentProvider && meta?.dshMembers?.includes(id)))
+    );
+  }
+  function memberDisplayModel(f, id, preferences) {
+    if (isDshModelSource(f, id))
+      return dshModelLabel(preferences.modelLabel || preferences.model);
+    return preferences.model;
+  }
   function selectedRuntime(form) {
     return meta.runtimes.find(function (row) {
       return (
@@ -399,7 +426,7 @@ function bindMembers() {
     if (!f.acpAgentProvider && /^(manual|draft):/.test(runtime?.id)) return null;
     if (!catalogModels.has(f)) commitModel(f);
     const request = desktop
-      ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
+      ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, ...(f.acpAgentProvider === officialDshAdapter && catalogModels.get(f) ? { savedModel: Array.isArray(catalogModels.get(f)) ? JSON.stringify(catalogModels.get(f)) : catalogModels.get(f) } : {}), refresh: false }
       : Object.assign(
           f.acpAgentProvider ? { ref: f.acpAgentProvider } : { runtimeId: runtime.id, catId: id || undefined },
           {
@@ -490,6 +517,7 @@ function bindMembers() {
     const selected = catalog.models.find(function (m) {
       return m.value === f.defaultModel;
     });
+    const savedLabel = catalog.selectedModel === (Array.isArray(f.defaultModel) ? JSON.stringify(f.defaultModel) : f.defaultModel) && catalog.selectedModelLabel;
     const selectedEffort = catalog.selectedEffort !== undefined && catalog.selectedModel === f.defaultModel;
     const efforts = catalog.effortOptions || (selected && selected.efforts);
     const effortOption =
@@ -505,7 +533,7 @@ function bindMembers() {
       selectedModel: selected,
       model: f.defaultModel || catalog.defaultModel,
       effort: f.cliEffort || (selectedEffort ? catalog.selectedEffort : catalog.defaultEffort),
-      modelLabel: selected ? selected.label : f.defaultModel || catalog.defaultModelLabel || catalog.defaultModel,
+      modelLabel: selected ? selected.label : savedLabel || f.defaultModel || catalog.defaultModelLabel || catalog.defaultModel,
       effortLabel: effortOption
         ? effortOption.label
         : f.cliEffort ||
@@ -725,6 +753,11 @@ function bindMembers() {
         return [key, f[memberFields[key]]];
       }),
     );
+    if (f.acpAgentProvider === officialDshAdapter || isDsh) {
+      const selected = catalogState?.value?.models.find((item) => item.value === f.defaultModel);
+      d.modelId = Array.isArray(f.defaultModel) ? JSON.stringify(f.defaultModel) : f.defaultModel;
+      d.model = dshModelLabel(selected?.label || (catalogState?.value?.selectedModel === d.modelId && catalogState.value.selectedModelLabel) || f.defaultModel);
+    }
     d.aliases = splitList(f.mentionPatterns);
     d.tags = splitList(f.strengths);
     d.color = { primary: f.colorPrimary, secondary: f.colorSecondary };
@@ -901,7 +934,7 @@ function bindMembers() {
       name: cat.nickname || cat.displayName,
       handle: cat.mentionPatterns[0],
       breed: cat.name,
-      model: memberForm.cloud ? cat.defaultModel : memberForm.preferences.model,
+      model: memberForm.cloud ? cat.defaultModel : memberDisplayModel(state.form, cat.id, memberForm.preferences),
       modelSource: memberForm.cloud ? undefined : memberForm.preferences.modelSource,
       on: !cat.roster || cat.roster.available,
       is: { ok: !cat.roster || cat.roster.available },
@@ -925,6 +958,9 @@ function bindMembers() {
     const state = draft(),
       key = memberFields[e.target.dataset.k] || e.target.dataset.k;
     if (!state) return;
+    if (
+      key === 'defaultModel' && e.target.dataset.modelId && e.target.value === form().d.model
+    ) return;
     if (key === 'clientId') {
       const f = state.form;
       const fromDsh = !f.acpAgentProvider && isDshDraft(state);

@@ -25,6 +25,8 @@ import { filterRecallEvents } from '@/hooks/recall-tool-events';
 import type { CatData } from '@/hooks/useCatData';
 import type { RoutingPreviewState } from '@/hooks/useRoutingPreview';
 import rawTips from '@/lib/capability-tips.seed.json';
+import { dshModelLabel } from '@/lib/dsh-model-label';
+import { isDshMember } from '@/lib/member-model-display';
 import type { ChatMessage, QueueEntry, Thread, ToolEvent } from '@/stores/chat-types';
 import { type CloudRecoveryBinding, cloudRecoveryView } from './cloud-models';
 import { deliveryView, supplementView } from './delivery-models';
@@ -560,7 +562,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       handle: cat.mentionPatterns[0] ?? '',
       avatarPath: cat.avatar,
       color: cat.color,
-      model: cat.defaultModel,
+      model: isDshMember(cat) ? dshModelLabel(cat.defaultModel) : cat.defaultModel,
       role: cat.roleDescription,
       breed: cat.breedDisplayName ?? '',
     }));

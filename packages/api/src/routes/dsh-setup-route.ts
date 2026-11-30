@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { getResolvedCats } from '../config/resolved-cats.js';
 import { AuditEventTypes, getEventAuditLog } from '../domains/cats/services/orchestration/EventAuditLog.js';
+import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter-access.js';
+import { dshDesktopAdapterRef, officialDshClient } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveDshDesktopHome } from '../utils/dsh-desktop-launch.js';
 import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
@@ -44,7 +46,8 @@ const preferences = z.object({
 const test = preferences.extend({ id: z.string().uuid() }).strict();
 type DshSetupRequest = { request: FastifyRequest; reply: FastifyReply; operator: string };
 
-interface DshSetupRouteOptions {
+export interface DshSetupRouteOptions {
+  readAdapterModelCatalog?: ReturnType<typeof createAgentAdapterAccess>['modelCatalog'];
   resolveLaunch?: (id: string) => DshSetupLaunch | Promise<DshSetupLaunch>;
   resolveDesktopLaunch?: (id: string) => DshDesktopSource | Promise<DshDesktopSource>;
   audit?: (target: string, owner: string) => Promise<unknown>;
@@ -121,11 +124,24 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       }
     });
   }
-  route('inspect', selection, async (data, context) =>
-    data.sourceProfile === undefined
-      ? (await readDshDesktopSetup(await resolveDesktop(data.runtimeId, context))).view
-      : (await readDshSetup(await resolveLaunch(data.runtimeId, context), data.sourceProfile)).view,
-  );
+  const inspect = selection.extend({
+    savedModel: z.union([z.string().max(512), z.tuple([z.string().max(256), z.string().max(512)])]).optional(),
+  });
+  route('inspect', inspect, async (data, context) => {
+    if (data.sourceProfile !== undefined)
+      return (await readDshSetup(await resolveLaunch(data.runtimeId, context), data.sourceProfile)).view;
+    const { view } = await readDshDesktopSetup(await resolveDesktop(data.runtimeId, context));
+    if (data.runtimeId !== dshDesktopAdapterRef || !options.readAdapterModelCatalog) return view;
+    const providers = view.providers
+      .filter(({ credential }) => credential !== 'missing')
+      .map(({ id, models }) => ({ id, models }));
+    const modelCatalog = await options.readAdapterModelCatalog(
+      officialDshClient,
+      { provider: view.provider, model: view.model, providers, savedModel: data.savedModel },
+      { catalog: officialDshClient },
+    );
+    return modelCatalog ? { ...view, modelCatalog } : view;
+  });
   route('prepare', prepare, async (input, context) => {
     await audit('dsh-acp-preparation', context.operator);
     const desktop = input.sourceProfile === undefined ? await resolveDesktop(input.runtimeId, context) : undefined;

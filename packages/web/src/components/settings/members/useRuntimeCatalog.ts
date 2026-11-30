@@ -15,6 +15,7 @@ export interface MemberCatalog {
   defaultModelSource?: 'tool_config' | 'client_report' | 'account_config';
   defaultEffortSource?: 'tool_config' | 'client_report' | 'account_config';
   selectedModel?: string;
+  selectedModelLabel?: string;
   selectedEffort?: string;
   selectedEffortLabel?: string;
   selectedEffortSource?: 'tool_config' | 'client_report' | 'account_config';

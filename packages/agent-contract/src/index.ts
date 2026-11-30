@@ -270,6 +270,7 @@ export const agentAccessModelCatalogSchema = z.object({
   defaultModelSource: agentAccessCatalogSource.optional(),
   defaultEffortSource: agentAccessCatalogSource.optional(),
   selectedModel: z.string().optional(),
+  selectedModelLabel: z.string().optional(),
   selectedEffort: z.string().optional(),
   selectedEffortLabel: z.string().optional(),
   selectedEffortSource: agentAccessCatalogSource.optional(),

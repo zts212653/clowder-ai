@@ -1,6 +1,7 @@
 import { apiFetch } from '@/utils/api-client';
 
 export interface DshInspection {
+  modelCatalog?: import('./useRuntimeCatalog').MemberCatalog;
   revision: string;
   provider?: string;
   model?: string;

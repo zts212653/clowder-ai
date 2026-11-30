@@ -43,10 +43,15 @@ export function memberModelValueLabel(
   const option = models.find((item) => item.value === value);
   if (option && option.label !== value) {
     const duplicate = models.some((item) => item.value !== value && item.label === option.label);
-    return duplicate ? `${option.label} · ${dsh ? dshModelLabel(value) : value}` : reportedLabel || option.label;
+    const label = reportedLabel || option.label;
+    return duplicate
+      ? `${dsh ? dshModelLabel(option.label, english) : option.label} · ${dsh ? dshModelLabel(value, english) : value}`
+      : dsh
+        ? dshModelLabel(label, english)
+        : label;
   }
-  if (reportedLabel && reportedLabel !== value) return reportedLabel;
-  const label = dsh ? dshModelLabel(value) : value;
+  if (reportedLabel && reportedLabel !== value) return dsh ? dshModelLabel(reportedLabel, english) : reportedLabel;
+  const label = dsh ? dshModelLabel(value, english) : value;
   return label !== value ? `${label} · ${english ? 'Model ID' : '模型 ID'}` : value;
 }
 
