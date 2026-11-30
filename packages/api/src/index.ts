@@ -5443,6 +5443,7 @@ async function initializeApi(
   });
   // F231 Phase C: profile-update approve/reject (user-auth; locked critical section in service)
   registerProfileUpdateDecisionRoutes(app, {
+    approveCapsule: profileMemory.approveCapsule,
     store: profileUpdateProposalStore,
     lock: profileUpdateLock,
     repository: profileRepository,

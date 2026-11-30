@@ -15,7 +15,12 @@ import {
   memoryIndexStatusResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { type MatterDispatchInput, matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
-import { type ProfileDispatchInput, profileOutputSchemas } from '@clowder-ai/plugin-memory-contract/profile';
+import {
+  CAPSULE_APPROVAL_OPERATION,
+  type CapsuleApprovalRequest,
+  type ProfileDispatchInput,
+  profileOutputSchemas,
+} from '@clowder-ai/plugin-memory-contract/profile';
 import {
   type MemoryCueInvocationRequest,
   type MemoryRecallAnchorRequest,
@@ -89,6 +94,7 @@ type MemoryDispatch =
   | MemoryProjectIndexRequest
   | MatterDispatchInput
   | ProfileDispatchInput
+  | CapsuleApprovalRequest
   | MemoryCueInvocationRequest
   | MemoryRecallAnchorRequest
   | MemoryRecallCandidateRequest
@@ -141,6 +147,7 @@ export class MemoryPluginHost {
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
+    capsuleApproval: boolean;
     ready: boolean;
   };
 
@@ -178,6 +185,7 @@ export class MemoryPluginHost {
         memoryActivation: ++this.#nextActivation,
       },
       actions,
+      capsuleApproval: offered.operations.includes(CAPSULE_APPROVAL_OPERATION),
       ready: false,
     };
   }
@@ -322,7 +330,11 @@ export class MemoryPluginHost {
     searchSignal?: AbortSignal,
   ): Promise<PluginInvocationOutcome> {
     const binding = this.#binding;
-    if (!binding?.ready || this.#rollbackDraining) {
+    if (
+      !binding?.ready ||
+      this.#rollbackDraining ||
+      (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval)
+    ) {
       return Promise.resolve(invocationNotStarted(new Error('memory_unavailable')));
     }
     const { pluginInstanceId } = binding.identity;

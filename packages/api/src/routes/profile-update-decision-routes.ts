@@ -21,6 +21,7 @@ import {
   clearL0CacheOwner as defaultClearL0CacheOwner,
 } from '../domains/cats/services/agents/providers/l0-compiler.js';
 import {
+  type ApproveProfileUpdateDeps,
   type ApproveProfileUpdateResult,
   approveProfileUpdate as defaultApproveProfileUpdate,
 } from '../domains/cats/services/profile/approveProfileUpdate.js';
@@ -41,6 +42,7 @@ export interface ProfileUpdateDecisionDeps {
   clearL0Cache?: (catId?: string, userId?: string) => void;
   clearL0CacheOwner?: (userId: string) => void;
   refreshProfileCollectionIndex?: (userId: string) => Promise<{ status: string; error?: string }>;
+  approveCapsule?: ApproveProfileUpdateDeps['approveCapsule'];
   approveProfileUpdate?: typeof defaultApproveProfileUpdate;
 }
 
@@ -94,7 +96,7 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
   const clearCommittedProfileCache = (result: ApproveProfileUpdateResult): void => {
     // If anything was written to disk, cache is stale — regardless of result.ok.
     // Partial commits (write OK, checkpoint/provenance failed) must still invalidate.
-    if (!result.proposal?.writtenPath) return;
+    if (!result.proposal || (!result.proposal.writtenPath && (result.ok || !result.capsuleWriteUncertain))) return;
     if (result.proposal.targetLayer !== 'primer') {
       // Corpus is owner-wide: all cats sharing this owner must see the updated pointer.
       clearL0CacheOwner(result.proposal.createdBy);
@@ -120,7 +122,12 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
     const { proposal, userId } = owned;
     await requireAnchoredPublication(store, proposal.proposalId);
 
-    const result = await approveProfileUpdate(proposal.proposalId, userId, { store, lock, repository });
+    const result = await approveProfileUpdate(proposal.proposalId, userId, {
+      store,
+      lock,
+      repository,
+      approveCapsule: deps.approveCapsule,
+    });
     clearCommittedProfileCache(result);
     if (result.ok) {
       // F231 AC-C3 eval counter (KD-10)
@@ -152,6 +159,8 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
       case 'stale_hash':
         reply.status(409);
         return { error: 'Primer changed since propose (optimistic lock); re-propose', status: 'stale' };
+      case 'provider_unavailable':
+        return reply.status(503).send({ error: 'capsule_approval_unavailable', recovery: 'retry_same_approval' });
       case 'claim_lost':
         reply.status(409);
         return { error: 'Proposal status changed concurrently — retry approve', status: proposal.status };

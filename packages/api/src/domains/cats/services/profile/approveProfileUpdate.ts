@@ -26,30 +26,49 @@
  */
 
 import type { ProfileUpdateProposal } from '@cat-cafe/shared';
-import { renderUserCapsuleSection } from '@cat-cafe/shared/profile-contract';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
+import { MemoryProviderCallError } from '../../../plugin/host-surface/memory/memory-plugin-host.js';
 import type { SessionMutex } from '../agents/invocation/SessionMutex.js';
 import type { IProfileUpdateProposalStore } from '../stores/ports/ProfileUpdateProposalStore.js';
 import type { FileProfileRepository } from './ProfileRepository.js';
 import {
+  CapsuleApprovalRefused,
+  type CapsuleApprovalWriter,
+  writeCapsuleApprovalStep,
+} from './write-capsule-approval-step.js';
+import {
   writeProfilePrimer as defaultWritePrimer,
   writeProfileProvenance as defaultWriteProvenance,
   writeProfileTarget as defaultWriteTarget,
+  provenancePathFor,
   StaleProfileUpdateError,
   type WritableProfileUpdate,
   type WriteProfilePrimerOptions,
 } from './writeProfileUpdate.js';
 
-export type ApproveFailureReason = 'not_found' | 'rejected' | 'claim_lost' | 'stale_hash' | 'write_failed';
+export type ApproveFailureReason =
+  | 'not_found'
+  | 'rejected'
+  | 'claim_lost'
+  | 'stale_hash'
+  | 'write_failed'
+  | 'provider_unavailable';
 
 export type ApproveProfileUpdateResult =
   | { ok: true; proposal: ProfileUpdateProposal; recovered: boolean; revision: string; targetLayer: string }
-  | { ok: false; reason: ApproveFailureReason; error?: string; proposal?: ProfileUpdateProposal };
+  | {
+      ok: false;
+      reason: ApproveFailureReason;
+      error?: string;
+      proposal?: ProfileUpdateProposal;
+      capsuleWriteUncertain?: boolean;
+    };
 
 export interface ApproveProfileUpdateDeps {
   store: IProfileUpdateProposalStore;
   lock: SessionMutex;
   repository: FileProfileRepository;
+  approveCapsule?: CapsuleApprovalWriter;
   /** Injectable for failure-mode tests; default to the real fs writers. */
   writePrimer?: (
     proposal: WritableProfileUpdate,
@@ -141,18 +160,28 @@ export async function approveProfileUpdate(
       try {
         if (relationshipKey !== undefined) {
           ({ writtenPath } = writePrimer(proposal, profileDir, relationshipKey, { allowAlreadyApplied: recovered }));
+        } else if (proposal.targetLayer === 'capsule') {
+          await writeCapsuleApprovalStep(deps.approveCapsule, proposal, 'content', recovered);
+          writtenPath = lockKey;
         } else {
-          const capsule = proposal.targetLayer === 'capsule';
-          if (capsule && !renderUserCapsuleSection(proposal.afterContent)) throw new Error('Capsule is empty');
-          ({ writtenPath } = writeTarget(proposal, lockKey, {
-            allowAlreadyApplied: recovered,
-            ...(capsule ? { readCurrentContent: () => repository.readCapsule(peek.createdBy)?.content ?? '' } : {}),
-          }));
+          ({ writtenPath } = writeTarget(proposal, lockKey, { allowAlreadyApplied: recovered }));
         }
       } catch (err) {
         // Primer not committed → safe to roll back to pending (ADV-3 / INV-8 stale).
+        if (err instanceof MemoryProviderCallError) {
+          if (!recovered && err.effect === 'not_started') await store.rollbackClaim(proposalId);
+          return {
+            ok: false,
+            reason: 'provider_unavailable',
+            proposal,
+            capsuleWriteUncertain: err.effect === 'unknown',
+          };
+        }
         await store.rollbackClaim(proposalId);
-        if (err instanceof StaleProfileUpdateError) {
+        if (
+          err instanceof StaleProfileUpdateError ||
+          (err instanceof CapsuleApprovalRefused && err.outcome === 'stale_revision')
+        ) {
           return { ok: false, reason: 'stale_hash', error: err.message };
         }
         return { ok: false, reason: 'write_failed', error: errMessage(err) };
@@ -169,8 +198,14 @@ export async function approveProfileUpdate(
     if (!proposal.provenancePath) {
       let provenancePath: string;
       try {
-        ({ provenancePath } = writeProvenance(proposal, profileDir));
+        if (proposal.targetLayer === 'capsule') {
+          await writeCapsuleApprovalStep(deps.approveCapsule, proposal, 'provenance', recovered);
+          provenancePath = provenancePathFor(profileDir, proposal);
+        } else {
+          ({ provenancePath } = writeProvenance(proposal, profileDir));
+        }
       } catch (err) {
+        if (err instanceof MemoryProviderCallError) return { ok: false, reason: 'provider_unavailable', proposal };
         // Primer already written + checkpointed. Do NOT roll back (would orphan the changed
         // primer); stay `approving` so a later approve resumes provenance via recovery.
         return { ok: false, reason: 'write_failed', error: errMessage(err), proposal };

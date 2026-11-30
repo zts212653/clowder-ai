@@ -1,8 +1,16 @@
-import { type ProfileMemoryOwnerAction, profileOutputSchemas } from '@clowder-ai/plugin-memory-contract/profile';
+import {
+  CAPSULE_APPROVAL_OPERATION,
+  type CapsuleApprovalRequest,
+  capsuleApprovalResult,
+  type ProfileMemoryOwnerAction,
+  profileOutputSchemas,
+} from '@clowder-ai/plugin-memory-contract/profile';
 import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
 
 export function createProfileMemoryProvider(provider: MemoryPluginHost) {
   return {
+    approveCapsule: (owner: string, input: CapsuleApprovalRequest['input']) =>
+      callMemoryOwner(provider, { operation: CAPSULE_APPROVAL_OPERATION, input }, capsuleApprovalResult, owner),
     list: (owner: string) =>
       callMemoryOwner(provider, { operation: 'profile.list', input: {} }, profileOutputSchemas['profile.list'], owner),
     get: (owner: string, memoryId: string) =>
