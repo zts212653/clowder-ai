@@ -165,6 +165,21 @@ async function selectInboxArticles(
   return selected.sort((left, right) => Date.parse(right.fetchedAt) - Date.parse(left.fetchedAt));
 }
 
+function canonicalInboxRecords(records: readonly InboxRecord[]): InboxRecord[] {
+  const newestById = new Map<string, { record: InboxRecord; fetchedAt: number }>();
+  // Pick the indexed copy before filtering mutable state so archiving or
+  // deleting the latest copy cannot expose an older copy.
+  for (const record of records) {
+    const parsedAt = Date.parse(record.fetchedAt);
+    const fetchedAt = Number.isNaN(parsedAt) ? Number.NEGATIVE_INFINITY : parsedAt;
+    const current = newestById.get(record.id);
+    if (!current || fetchedAt > current.fetchedAt) {
+      newestById.set(record.id, { record, fetchedAt });
+    }
+  }
+  return Array.from(newestById.values(), ({ record }) => record);
+}
+
 interface SignalArticleQueryDeps {
   readonly readInboxRecords: typeof readInboxRecordsFromStore;
   readonly readArticleDocument: typeof readArticleDocumentFromStore;
@@ -184,12 +199,16 @@ export class SignalArticleQueryService {
     this.studyMeta = new StudyMetaService();
   }
 
+  private async readCanonicalInboxRecords(date?: string): Promise<readonly InboxRecord[]> {
+    return canonicalInboxRecords(await this.deps.readInboxRecords(this.paths, date));
+  }
+
   async listInbox(options: ListInboxOptions = {}): Promise<readonly SignalArticle[]> {
     const limit = normalizeInboxLimit(options.limit);
     const dateInput = options.date?.trim();
     const date = dateInput && dateInput.length > 0 ? dateInput : undefined;
     if (date) {
-      const records = await this.deps.readInboxRecords(this.paths, date);
+      const records = await this.readCanonicalInboxRecords(date);
       const articles = await selectInboxArticles(records, options, limit, this.deps.readArticleDocument);
       return Promise.all(articles.map((a) => enrichWithStudyMeta(a, this.studyMeta)));
     }
@@ -204,18 +223,23 @@ export class SignalArticleQueryService {
           .slice(0, scanBudget)
       : sampledRecords;
 
-    let selected = await selectInboxArticles(initialRecords, options, limit, this.deps.readArticleDocument);
+    let selected = await selectInboxArticles(
+      canonicalInboxRecords(initialRecords),
+      options,
+      limit,
+      this.deps.readArticleDocument,
+    );
     if (selected.length >= limit || !hasMoreHistory) {
       return Promise.all(selected.map((a) => enrichWithStudyMeta(a, this.studyMeta)));
     }
 
-    const allRecords = await this.deps.readInboxRecords(this.paths, undefined);
+    const allRecords = await this.readCanonicalInboxRecords();
     selected = await selectInboxArticles(allRecords, options, limit, this.deps.readArticleDocument);
     return Promise.all(selected.map((a) => enrichWithStudyMeta(a, this.studyMeta)));
   }
 
   async getArticleById(id: string): Promise<SignalArticleDetail | null> {
-    const records = await this.deps.readInboxRecords(this.paths, undefined);
+    const records = await this.readCanonicalInboxRecords();
     const matched = records.find((record) => record.id === id);
     if (!matched) {
       return null;
@@ -240,7 +264,7 @@ export class SignalArticleQueryService {
     }
 
     const normalized = normalizeArticleUrl(input);
-    const records = await this.deps.readInboxRecords(this.paths, undefined);
+    const records = await this.readCanonicalInboxRecords();
     const matched = records.find((record) => normalizeArticleUrl(record.url) === normalized);
     if (!matched) {
       return null;
@@ -268,7 +292,7 @@ export class SignalArticleQueryService {
       };
     }
 
-    const records = await this.deps.readInboxRecords(this.paths, undefined);
+    const records = await this.readCanonicalInboxRecords();
     const details = await readArticleDetailsSafely(records, this.deps.readArticleDocument);
 
     const matched = details
@@ -301,7 +325,7 @@ export class SignalArticleQueryService {
   }
 
   async updateArticle(id: string, input: UpdateSignalArticleInput): Promise<SignalArticleDetail | null> {
-    const records = await this.deps.readInboxRecords(this.paths, undefined);
+    const records = await this.readCanonicalInboxRecords();
     const matched = records.find((record) => record.id === id);
     if (!matched) {
       return null;
@@ -338,7 +362,7 @@ export class SignalArticleQueryService {
   }
 
   async getStats(now: Date = new Date()): Promise<SignalArticleStats> {
-    const records = await this.deps.readInboxRecords(this.paths, undefined);
+    const records = await this.readCanonicalInboxRecords();
     const details = await readArticleDetailsSafely(records, this.deps.readArticleDocument);
     return computeSignalArticleStats(
       details.filter((detail) => !detail.article.deletedAt).map((detail) => detail.article),

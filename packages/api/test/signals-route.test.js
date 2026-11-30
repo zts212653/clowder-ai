@@ -175,6 +175,65 @@ describe('signals routes', () => {
     assert.ok(ids.includes(oldArticle.id));
   });
 
+  it('uses the latest indexed copy of an article on both inbox and search', async () => {
+    const latest = await new ArticleStoreService({ paths }).store({
+      source: createSource(),
+      article: createRawArticle({ url: oldArticle.url, title: 'Old Anthropic post refreshed' }),
+    });
+    assert.equal(latest.id, oldArticle.id);
+    const inbox = await app.inject({ url: '/api/signals/inbox?limit=10', headers: AUTH_HEADERS });
+    assert.equal(inbox.statusCode, 200);
+    assert.deepEqual(
+      inbox
+        .json()
+        .items.filter(({ id }) => id === latest.id)
+        .map(({ title }) => title),
+      ['Old Anthropic post refreshed'],
+    );
+
+    const search = await app.inject({ url: '/api/signals/search?q=Old%20Anthropic', headers: AUTH_HEADERS });
+    assert.equal(search.statusCode, 200);
+    assert.equal(search.json().total, 1);
+    assert.deepEqual(
+      search.json().items.map(({ id, title }) => [id, title]),
+      [[latest.id, 'Old Anthropic post refreshed']],
+    );
+
+    const stats = await app.inject({ url: '/api/signals/stats', headers: AUTH_HEADERS });
+    assert.equal(stats.statusCode, 200);
+    assert.equal(stats.json().unreadCount, 3);
+  });
+
+  it('does not surface an older active copy after deleting the latest copy', async () => {
+    const latest = await new ArticleStoreService({ paths }).store({
+      source: createSource(),
+      article: createRawArticle({ url: oldArticle.url, title: 'Old Anthropic post refreshed' }),
+    });
+    const update = await app.inject({
+      method: 'PATCH',
+      url: `/api/signals/articles/${latest.id}`,
+      headers: AUTH_HEADERS,
+      payload: { deletedAt: latest.fetchedAt },
+    });
+    assert.equal(update.statusCode, 200);
+    assert.equal(update.json().article.filePath, latest.filePath);
+
+    const inbox = await app.inject({ url: '/api/signals/inbox?status=all', headers: AUTH_HEADERS });
+    assert.equal(inbox.statusCode, 200);
+    assert.equal(
+      inbox.json().items.some(({ id }) => id === latest.id),
+      false,
+    );
+
+    const search = await app.inject({ url: '/api/signals/search?q=Old%20Anthropic', headers: AUTH_HEADERS });
+    assert.equal(search.statusCode, 200);
+    assert.deepEqual(search.json(), { total: 0, items: [] });
+
+    const stats = await app.inject({ url: '/api/signals/stats', headers: AUTH_HEADERS });
+    assert.equal(stats.statusCode, 200);
+    assert.equal(stats.json().unreadCount, 2);
+  });
+
   it('GET /api/signals/articles/:id returns article detail with content', async () => {
     const res = await app.inject({
       method: 'GET',

@@ -70,6 +70,53 @@ describe('SignalArticleQueryService', () => {
     assert.deepEqual(readCalls, ['newest']);
   });
 
+  it('fills the inbox limit with distinct articles and hydrates each identity once', async () => {
+    const recent = { ...createRecord('same', '2026-02-23T12:00:00.000Z'), title: 'Recent copy' };
+    const older = { ...createRecord('same', '2026-02-22T12:00:00.000Z'), title: 'Older copy' };
+    const other = createRecord('other', '2026-02-21T12:00:00.000Z');
+    const readCalls = [];
+    const service = new SignalArticleQueryService({
+      paths: TEST_PATHS,
+      deps: {
+        readInboxRecords: async () => [older, recent, other],
+        readArticleDocument: async (record) => {
+          readCalls.push(record.title);
+          return createParsedDocument(record);
+        },
+      },
+    });
+
+    const items = await service.listInbox({ limit: 2 });
+    assert.deepEqual(
+      items.map(({ id }) => id),
+      ['same', 'other'],
+    );
+    assert.deepEqual(readCalls, ['Recent copy', 'Title other']);
+  });
+
+  it('extends the history scan when repeated index entries fill the probe window', async () => {
+    const recentCopies = Array.from({ length: 201 }, () => createRecord('same', '2026-02-23T12:00:00.000Z'));
+    const older = createRecord('other', '2026-02-22T12:00:00.000Z');
+    const budgets = [];
+    const service = new SignalArticleQueryService({
+      paths: TEST_PATHS,
+      deps: {
+        readInboxRecords: async (_paths, _date, options) => {
+          budgets.push(options?.maxRecords);
+          return options?.maxRecords ? recentCopies : [...recentCopies, older];
+        },
+        readArticleDocument: async (record) => createParsedDocument(record),
+      },
+    });
+
+    const items = await service.listInbox({ limit: 2 });
+    assert.deepEqual(
+      items.map(({ id }) => id),
+      ['same', 'other'],
+    );
+    assert.deepEqual(budgets, [201, undefined]);
+  });
+
   it('listInbox keeps newest probe record when sampled inbox history overflows', async () => {
     const baseTime = Date.parse('2026-02-23T00:00:00.000Z');
     const records = Array.from({ length: 201 }, (_unused, index) =>
