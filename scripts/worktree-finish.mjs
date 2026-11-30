@@ -17,6 +17,7 @@ import {
   isAncestor,
   isContainedIn,
   lifecycleConfig,
+  officialMergeRef,
   processRefs,
   safeRealpath,
   statusFacts,
@@ -137,10 +138,12 @@ function requireMergedContent(entry, opts) {
     if (opts.mergedAt) fail('merged-at requires a merged-policy worktree');
     return;
   }
-  if (opts.mergedAt && isAncestor(opts.repo, opts.mergedAt, 'origin/main') !== true)
-    fail('merged-at must be a commit in origin/main history');
-  if (isContainedIn(opts.repo, entry.head, opts.mergedAt ?? 'origin/main') !== true)
-    fail('not-merged or ancestry unknown; fetch origin/main or retain');
+  const target = officialMergeRef(opts.repo, 'origin/main');
+  if (!target) fail('official Clowder merge target unknown; configure the official remote or retain');
+  if (opts.mergedAt && isAncestor(opts.repo, opts.mergedAt, target) !== true)
+    fail(`merged-at must be a commit in ${target} history`);
+  if (isContainedIn(opts.repo, entry.head, opts.mergedAt ?? target) !== true)
+    fail(`not-merged or ancestry unknown; fetch ${target} or retain`);
 }
 
 function releaseProbe(entry, opts) {

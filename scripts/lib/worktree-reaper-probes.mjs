@@ -159,7 +159,7 @@ export function idleDays(dir, now) {
 }
 
 // The Host and Plugin publish to different branches. A contributor's same-named branch is not merge evidence.
-export function officialMergeRef(repo) {
+export function officialMergeRef(repo, otherRepositoryRef = null) {
   const remotes = git(repo, ['remote', '-v']);
   if (!remotes.ok) return null;
   const refs = remotes.out.split('\n').flatMap((line) => {
@@ -169,7 +169,12 @@ export function officialMergeRef(repo) {
       );
     return match ? [{ repo: match[2].toLowerCase(), remote: match[1] }] : [];
   });
-  if (!refs.length || refs.some((entry) => entry.repo !== refs[0].repo)) return null;
+  if (!refs.length) {
+    // Explicit finish keeps its legacy target for other repositories. A Clowder fork cannot supply it.
+    const clowderFork = /[/:]clowder-ai(?:-plugins)?(?:\.git)?\/?\s+\(fetch\)$/im.test(remotes.out);
+    return clowderFork ? null : otherRepositoryRef;
+  }
+  if (refs.some((entry) => entry.repo !== refs[0].repo)) return null;
   const source =
     refs.find((entry) => entry.remote === 'upstream') ?? refs.find((entry) => entry.remote === 'origin') ?? refs[0];
   return `refs/remotes/${source.remote}${source.repo === 'clowder-ai' ? '/next' : '/main'}`;
