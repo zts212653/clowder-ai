@@ -3,8 +3,8 @@ import type { ThreadAttentionGroup, ThreadAttentionPreferences } from '@cat-cafe
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GroupUndoReceipt } from '@/components/ThreadSidebar/search-group-types';
 import type { ThreadAttentionGroupCommand } from '@/components/ThreadSidebar/use-attention-clusters';
-import type { ThreadLabel } from '@/stores/label-store';
 import { useChatStore } from '@/stores/chatStore';
+import type { ThreadLabel } from '@/stores/label-store';
 import type { SidebarSnapshotRow } from '@/stores/sidebarProjectionStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';

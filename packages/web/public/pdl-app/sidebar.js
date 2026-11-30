@@ -482,7 +482,9 @@ function bindSidebar() {
       unread,
       markAllRead: sidebarData().hasOlderThreads
         ? tc('sidebarHistory.markAllRead')
-        : unread ? tc('chat.sidebar.menu.markAllRead', unread) : '',
+        : unread
+          ? tc('chat.sidebar.menu.markAllRead', unread)
+          : '',
       unclassified: sidebarData().threads.filter(function (t) {
         return !t.deletedAt && !t.systemKind && !(t.labels || []).length;
       }).length,
