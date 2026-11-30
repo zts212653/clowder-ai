@@ -17132,6 +17132,21 @@ pdl:
                 when: $.home
             field:
               - type: component
+                use: v2Each
+                props:
+                  from: $.notices
+                  control:
+                    type: component
+                    use: v2Action
+                    props:
+                      label: "@text"
+                      link: true
+                      act: "@act"
+                      args: {threadId: "@args.threadId"}
+                    when:
+                      of: "@id"
+                      map: {legacy-draft: true}
+              - type: component
                 use: v2Chip
                 props:
                   icon: reply
@@ -21847,6 +21862,10 @@ pdl:
               - type: component
                 use: v2Media
                 props: "@media"
+    dlg.legacyDraftRestore:
+      title: t:chat.legacyDraftRestore.title
+      text: t:chat.legacyDraftRestore.text
+      ok: t:chat.legacyDraftRestore.ok
     dlg.queueRecallAppend:
       title: t:chat.queueRecallAppend.title
       text: t:chat.queueRecallAppend.text
@@ -24816,7 +24835,12 @@ pdl:
       bare: true
     file.body:
       vm: filePage
-      error: t:frame.loadError
+      error:
+        of: $.readError
+        map:
+          missing: t:workbench.file.missing
+          denied: t:workbench.file.denied
+          _: t:frame.loadError
       blocks:
         - type: component
           use: v2Box
@@ -24939,7 +24963,7 @@ pdl:
                         type: component
                         use: v2Copy
                         props:
-                          value: $.path
+                          value: $.copyPath
                           label: t:composerPop.copyPath
                           mono: true
                           tail: true
@@ -24965,7 +24989,7 @@ pdl:
                         args:
                           path: ws.fileMode
                       when:
-                        - $.markdown
+                        - $.textPreview
                         - "!$.editing"
                     - type: component
                       use: v2Grow
@@ -25013,10 +25037,11 @@ pdl:
                     - type: component
                       use: v2Action
                       props:
-                        label: t:workbench.file.openLocal
+                        label: $.actions.openLabel
+                        disabled: $.actions.busy
                         act: fileAction
                         args:
-                          op: open
+                          op: $.actions.openAction
                           worktreeId: $.worktreeId
                           path: $.filePath
                       when: $.actions.canOpen
@@ -25038,13 +25063,20 @@ pdl:
                               map:
                                 "true": t:workbench.file.outsideWorkspace
                                 _: ""
-                          - label: t:control.reveal
+                          - label: $.actions.revealLabel
                             act: fileAction
                             args:
                               op: reveal
                               worktreeId: $.worktreeId
                               path: $.filePath
                             when: $.actions.canReveal
+              - type: notice
+                tone: warn
+                text: $.actions.error
+                when: $.actions.error
+              - type: notice
+                text: t:workbench.file.noDefaultApplication
+                when: $.actions.noDefaultApplication
               - type: component
                 use: v2Pre
                 props:
@@ -25061,6 +25093,7 @@ pdl:
                 when:
                   - "!$.editing"
                   - "!$.binary"
+                  - "!$.htmlPreview"
                   - of: $.markdown
                     map:
                       "true":

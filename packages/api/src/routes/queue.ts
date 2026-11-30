@@ -1004,7 +1004,11 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     reason: string;
   }): Promise<boolean> => {
     const turns = opts.turnExecutionStore;
-    if (!turns || !queueProcessor.hasAbandonedProviderTeardown?.(input.executionId, input.userId)) return false;
+    if (
+      !turns ||
+      !queueProcessor.listAbandonedProviderTeardowns?.(input.threadId, input.userId).includes(input.executionId)
+    )
+      return false;
     const children = input.invocationId
       ? [await turns.get(input.invocationId)]
       : await turns.listByParent(input.executionId);
@@ -1017,10 +1021,12 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         child.userId !== input.userId ||
         child.threadId !== input.threadId ||
         child.catId !== input.catId ||
-        responseProducers.has(child.invocationId) ||
-        pendingWindowsJobLink(child) !== 'linked'
+        responseProducers.has(child.invocationId)
       )
         continue;
+      const pendingJob = pendingWindowsJobLink(child);
+      if (pendingJob === 'unknown') throw new Error('windows_abandoned_turn_job_link_unknown');
+      if (pendingJob === 'none') continue;
       const ended = await turns.transitionTerminal(child.invocationId, {
         status: 'canceled',
         endedAt: Date.now(),
@@ -2772,12 +2778,26 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         canceledRecords++;
       }
     }
-    const lockRelease = releaseAgentSessionLocks(
-      { threadId, userId: guard.userId },
-      request,
-      'force-reset',
-      cancelAllResult.executionIds,
+    // A repeated reset may find no active tracker after ending the logical turn. Its exact
+    // abandoned Jobs still retain their session mutex while physical stop remains unconfirmed.
+    const abandonedExecutions = queueProcessor.listAbandonedProviderTeardowns?.(threadId, guard.userId) ?? [];
+    const awaitingJobStop = await Promise.all(
+      abandonedExecutions.map(async (executionId) => {
+        const children = (await opts.turnExecutionStore?.listByParent(executionId)) ?? [];
+        return children.some(
+          (child) =>
+            child.parentInvocationId === executionId &&
+            child.threadId === threadId &&
+            child.userId === guard.userId &&
+            pendingWindowsJobLink(child) !== 'none',
+        )
+          ? [executionId]
+          : [];
+      }),
     );
+    const lockRelease = releaseAgentSessionLocks({ threadId, userId: guard.userId }, request, 'force-reset', [
+      ...new Set([...cancelAllResult.executionIds, ...awaitingJobStop.flat()]),
+    ]);
     for (const catId of lockRelease.catIds ?? []) slotsToRelease.add(catId);
 
     // QueueProcessor slots are not user-scoped. Re-check ownership at the final cleanup boundary,

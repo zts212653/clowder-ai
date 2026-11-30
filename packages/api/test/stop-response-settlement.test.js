@@ -93,7 +93,8 @@ async function harness() {
     },
   };
   const queueProcessor = {
-    hasAbandonedProviderTeardown: (executionId, userId) => userId === USER && abandoned.has(executionId),
+    listAbandonedProviderTeardowns: (threadId, userId) =>
+      threadId === THREAD && userId === USER ? [...abandoned] : [],
     canReleaseSlotForUser: () => true,
     hasProcessingSlotReservation: (threadId, catId, executionId) =>
       threadId === THREAD &&
@@ -989,6 +990,12 @@ it(
     assert.equal(h.responseOf(responseId).lifecycle.status, 'canceled');
     assert.deepEqual(h.slotReleases, []);
     assert.equal(process.kill(writerPid, 0), true);
+    const repeated = await h.forceReset();
+    assert.equal(repeated.statusCode, 200, repeated.body);
+    assert.deepEqual(h.lockReleases.at(-1).options.preserveHolderExecutionIds, [run.parentId]);
+    assert.deepEqual(h.slotReleases, []);
+    assert.equal(h.lifecycleSnapshots(responseId).length, 1);
+    assert.equal(process.kill(writerPid, 0), true);
 
     // Fixture cleanup obtains real stop evidence and can complete only its own Job.
     assert.equal(await scope.close(), true);
@@ -996,3 +1003,26 @@ it(
     assert.equal(h.turnStore.get(childId).providerTeardownAt, undefined);
   },
 );
+
+it('exact Stop cannot report success for an abandoned Windows turn with unverified link identity', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const run = h.seedRun({ providerLifecycleTracked: true });
+  const { childId, responseId } = run.turns.opus;
+  await h.turnStore.markProviderStarted(childId, Date.now());
+  const link = recordWindowsJobExecutionLink({
+    jobName: 'Local\\ClowderProviderJob-' + randomUUID(),
+    execution: { executionId: run.parentId, invocationId: childId, threadId: THREAD, userId: USER, catId: 'codex' },
+  });
+  t.after(() => clearWindowsJobExecutionLink(link.path));
+  h.slots.set('opus', { executionId: run.parentId, userId: USER });
+  h.reservations.set('opus', run.parentId);
+  h.abandoned.add(run.parentId);
+
+  const response = await h.stopLive(run.parentId, 'opus', childId);
+
+  assert.equal(response.statusCode, 503, response.body);
+  assert.equal(h.turnStore.get(childId).status, 'running');
+  assert.equal(h.responseOf(responseId).lifecycle.status, 'processing');
+  assert.deepEqual(h.slotReleases, []);
+});

@@ -33,7 +33,7 @@ export function git(cwd, args, env = {}) {
 
 export function safeRealpath(p) {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return p;
   }
@@ -156,6 +156,28 @@ export function idleDays(dir, now) {
   const dirMs = mtimeMs(dir);
   if (gitMs === null || dirMs === null) return null;
   return (now - Math.max(gitMs, dirMs)) / 86_400_000;
+}
+
+// The Host and Plugin publish to different branches. A contributor's same-named branch is not merge evidence.
+export function officialMergeRef(repo, otherRepositoryRef = null) {
+  const remotes = git(repo, ['remote', '-v']);
+  if (!remotes.ok) return null;
+  const refs = remotes.out.split('\n').flatMap((line) => {
+    const match =
+      /^(\S+)\s+(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)zts212653\/(clowder-ai(?:-plugins)?)(?:\.git)?\/?\s+\(fetch\)$/i.exec(
+        line.trim(),
+      );
+    return match ? [{ repo: match[2].toLowerCase(), remote: match[1] }] : [];
+  });
+  if (!refs.length) {
+    // Explicit finish keeps its legacy target for other repositories. A Clowder fork cannot supply it.
+    const clowderFork = /[/:]clowder-ai(?:-plugins)?(?:\.git)?\/?\s+\(fetch\)$/im.test(remotes.out);
+    return clowderFork ? null : otherRepositoryRef;
+  }
+  if (refs.some((entry) => entry.repo !== refs[0].repo)) return null;
+  const source =
+    refs.find((entry) => entry.remote === 'upstream') ?? refs.find((entry) => entry.remote === 'origin') ?? refs[0];
+  return `refs/remotes/${source.remote}${source.repo === 'clowder-ai' ? '/next' : '/main'}`;
 }
 
 /** true / false / null for "HEAD is an ancestor of <ref>" in `repo`'s object store. */
