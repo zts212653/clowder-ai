@@ -141,64 +141,69 @@ async function resolveProjectPath(
  * directory. A stale default binding fails loudly instead of silently falling
  * back, so a conversation never lands in a directory the user did not choose.
  */
+async function planFromExistingRequest(
+  input: TopicThreadCreationInput,
+  deps: TopicThreadCreationDeps,
+  topic: WorkTopic,
+): Promise<TopicThreadCreationPlan | null> {
+  if (!input.idempotencyKey) return null;
+  const ticket = await deps.store.getThreadCreateTicket(input.userId, input.idempotencyKey);
+  if (ticket) {
+    if (ticket.workTopicId !== topic.id) {
+      throw new WorkTopicError(
+        WORK_TOPIC_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+        'This idempotency key already created a different conversation',
+        { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
+      );
+    }
+    await assertRequestMatchesPath(
+      topic,
+      input,
+      deps,
+      ticket.resolvedProjectPath,
+      { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
+      { requestedBindingId: ticket.requestedBindingId },
+    );
+    return { topic, projectPath: ticket.resolvedProjectPath, bindingId: ticket.requestedBindingId, replay: ticket };
+  }
+
+  // No ticket: the first attempt may have died after creating the conversation.
+  // The deterministic owned-thread id is durable evidence, so recover without
+  // resolving directories again; the thread also carries the first request's
+  // binding id, so a reconnected binding still matches the same request.
+  const ownedId = ownedThreadFromSeed({
+    userId: input.userId,
+    idempotencyKey: input.idempotencyKey,
+    title: null,
+    participants: [],
+  }).id;
+  const owned = deps.threadStore ? await deps.threadStore.get(ownedId) : null;
+  if (!owned || owned.deletedAt || owned.workTopicId !== topic.id) return null;
+  await assertRequestMatchesPath(
+    topic,
+    input,
+    deps,
+    owned.projectPath,
+    { threadId: owned.id, workTopicId: topic.id },
+    { requestedBindingId: owned.workTopicBindingId ?? null },
+  );
+  return {
+    topic,
+    projectPath: owned.projectPath,
+    bindingId: input.directoryBindingId ?? null,
+    replay: null,
+    recoveredThreadId: owned.id,
+  };
+}
+
 export async function planThreadCreation(
   input: TopicThreadCreationInput,
   deps: TopicThreadCreationDeps,
 ): Promise<TopicThreadCreationPlan> {
   const checkStart = deps.checkStart ?? checkStartThread;
   const topic = await deps.service.requireTopic(input.userId, input.workTopicId);
-
-  if (input.idempotencyKey) {
-    const ticket = await deps.store.getThreadCreateTicket(input.userId, input.idempotencyKey);
-    if (ticket) {
-      if (ticket.workTopicId !== topic.id) {
-        throw new WorkTopicError(
-          WORK_TOPIC_ERROR_CODES.IDEMPOTENCY_CONFLICT,
-          'This idempotency key already created a different conversation',
-          { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
-        );
-      }
-      await assertRequestMatchesPath(
-        topic,
-        input,
-        deps,
-        ticket.resolvedProjectPath,
-        { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
-        { requestedBindingId: ticket.requestedBindingId },
-      );
-      return {
-        topic,
-        projectPath: ticket.resolvedProjectPath,
-        bindingId: ticket.requestedBindingId,
-        replay: ticket,
-      };
-    }
-
-    // No ticket: the first attempt may have died after creating the conversation.
-    // The deterministic owned-thread id is durable evidence, so recover without
-    // resolving directories again (the original binding may be gone by now), and
-    // still refuse a retry whose requested directory is not the frozen one.
-    const ownedId = ownedThreadFromSeed({
-      userId: input.userId,
-      idempotencyKey: input.idempotencyKey,
-      title: null,
-      participants: [],
-    }).id;
-    const owned = deps.threadStore ? await deps.threadStore.get(ownedId) : null;
-    if (owned && !owned.deletedAt && owned.workTopicId === topic.id) {
-      await assertRequestMatchesPath(topic, input, deps, owned.projectPath, {
-        threadId: owned.id,
-        workTopicId: topic.id,
-      });
-      return {
-        topic,
-        projectPath: owned.projectPath,
-        bindingId: input.directoryBindingId ?? null,
-        replay: null,
-        recoveredThreadId: owned.id,
-      };
-    }
-  }
+  const existing = await planFromExistingRequest(input, deps, topic);
+  if (existing) return existing;
 
   const resolved = await resolveProjectPath(topic, input, deps, checkStart);
   if (input.projectPath !== undefined && input.projectPath !== resolved.projectPath) {
@@ -210,7 +215,6 @@ export async function planThreadCreation(
   }
   return { topic, projectPath: resolved.projectPath, bindingId: resolved.bindingId, replay: null };
 }
-
 export interface TopicThreadCreateDeps extends TopicThreadCreationDeps {
   readonly threadStore: IThreadStore;
 }
@@ -248,6 +252,7 @@ async function admitTopicThread(
           participants: [],
           projectPath: plan.projectPath,
           workTopicId: plan.topic.id,
+          ...(plan.bindingId ? { workTopicBindingId: plan.bindingId } : {}),
         }),
       };
     }
@@ -258,7 +263,10 @@ async function admitTopicThread(
       undefined,
       undefined,
       undefined,
-      { workTopicId: plan.topic.id },
+      {
+        workTopicId: plan.topic.id,
+        ...(plan.bindingId ? { workTopicBindingId: plan.bindingId } : {}),
+      },
     );
     if (!input.title && input.temporaryTitle) {
       await deps.threadStore.setAutomaticTitle(thread.id, input.temporaryTitle, 'temporary');

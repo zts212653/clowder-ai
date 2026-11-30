@@ -231,6 +231,12 @@ export interface Thread {
   projectPath: string;
   /** WorkTopic (v1) reverse projection: 0..1 owning topic. Absent = ungrouped legacy thread. */
   workTopicId?: string | null;
+  /**
+   * WorkTopic (v1) first-request snapshot: the binding id explicitly requested when
+   * this conversation was created. Kept with the thread so a replay can recognise
+   * the same request even after that binding was reconnected to another directory.
+   */
+  workTopicBindingId?: string | null;
   title: string | null;
   titleSource?: 'user' | 'temporary' | 'cat';
   titleCatId?: string;
@@ -368,6 +374,8 @@ export interface ThreadCreateOptions {
   pinned?: boolean;
   /** WorkTopic (v1): owning topic written in the same first durable thread write. */
   workTopicId?: string | null;
+  /** WorkTopic (v1): explicit binding id of the first request (replay snapshot). */
+  workTopicBindingId?: string | null;
 }
 
 /**
@@ -1086,6 +1094,7 @@ export class ThreadStore implements IThreadStore {
       createdAt: Date.now(),
       ...(options?.pinned ? { pinned: true, pinnedAt: Date.now() } : {}),
       ...(options?.workTopicId ? { workTopicId: options.workTopicId } : {}),
+      ...(options?.workTopicBindingId ? { workTopicBindingId: options.workTopicBindingId } : {}),
       ...(parentThreadId ? { parentThreadId } : {}),
       ...(proposalAudit
         ? {

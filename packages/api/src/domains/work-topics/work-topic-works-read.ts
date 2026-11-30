@@ -3,19 +3,16 @@ import { WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
 import type { IWorkTopicStore } from './store/WorkTopicStore.js';
 import { WorkTopicError } from './work-topic-errors.js';
 import type { WorkTopicService } from './work-topic-service.js';
-import {
-  compareWorkTopicPositions,
-  computeWorkTopicWorksScope,
-  mergeWorkTopicWorks,
-  positionOf,
-  type WorkTopicWorkCard,
-  type WorkTopicWorksPosition,
-} from './work-topic-works.js';
+import { computeWorkTopicWorksScope, mergeWorkTopicWorks, type WorkTopicWorkCard } from './work-topic-works.js';
 
 /** Cards per topic page (both tracks share this one page unit). */
 export const WORK_TOPIC_WORKS_PAGE_SIZE = 20;
-/** Artifact pages inspected per request while filling one card page. */
-const MAX_ARTIFACT_PAGES_PER_REQUEST = 5;
+/**
+ * Artifact pages materialized into ONE merged window. The window is always read
+ * to this fixed depth (or until history ends), so `(artifactCursor, offset)` is a
+ * deterministic coordinate: a retry rebuilds exactly the same window.
+ */
+const MAX_ARTIFACT_PAGES_PER_WINDOW = 5;
 
 export interface WorkTopicRecentWorksResponse {
   readonly artifacts: GlobalArtifactDTO[];
@@ -37,9 +34,9 @@ export interface WorkTopicArtifactPage {
 }
 
 export interface WorkTopicWorksPageNext {
-  readonly after: WorkTopicWorksPosition;
-  /** Cursor the next request must start its artifact read from. */
   readonly artifactCursor?: string;
+  readonly offset: number;
+  readonly seen: readonly string[];
 }
 
 export interface WorkTopicWorksPageResponse {
@@ -99,10 +96,10 @@ export async function readWorkTopicRecentWorks(input: {
 }
 
 /**
- * Deliveries that may be shown without risking a second card on a later page.
+ * Deliveries that may be shown without risking a second card later.
  *
  * A delivery naming a work that has not been seen yet is HELD: its source work may
- * still appear on a later artifact page, where it belongs to a merged card. Once
+ * still appear in a later artifact batch, where it belongs to a merged card. Once
  * the history is exhausted, every remaining delivery is shown (its source work is
  * genuinely outside the topic's collected works).
  */
@@ -118,63 +115,68 @@ function visibleDeliveries(
   return deliveries.filter((delivery) => !delivery.sourceWorkContentRef || known.has(delivery.sourceWorkContentRef));
 }
 
+interface MergedWindow {
+  readonly cards: WorkTopicWorkCard[];
+  readonly nextArtifactCursor?: string;
+  readonly exhausted: boolean;
+  readonly workLineage: GlobalArtifactsResponse['workLineage'];
+}
+
 /**
- * One page of the merged topic works stream.
+ * Materialize one merged window at a FIXED depth so `(cursor, offset)` is stable.
  *
- * Both tracks are merged by work identity (F309 `contentRef`) BEFORE paging. The
- * cursor carries BOTH the last delivered card position and the artifact-page
- * cursor, so each request advances the bounded history read: page N+1 can reach
- * works older than the first page's window. Ordering, pagination and the cursor
- * comparison share one comparator, so a same-timestamp tie can never be dropped.
+ * Nothing here filters by time: a later batch may legitimately contain newer works
+ * (the underlying scan is not globally time-ordered), and dropping them would lose
+ * cards silently. Ordering and de-duplication are applied to the whole read via
+ * the window offset and the delivered-delivery set.
  */
-async function collectHistoryWindow(
-  input: { after?: WorkTopicWorksPosition; artifactCursor?: string; pageSize: number },
+async function materializeWindow(
+  artifactCursor: string | undefined,
   deliveries: readonly WorkTopicDelivery[],
   readArtifactPage: (cursor?: string) => Promise<WorkTopicArtifactPage>,
-): Promise<{
-  artifacts: GlobalArtifactDTO[];
-  startCursor?: string;
-  nextArtifactCursor?: string;
-  exhausted: boolean;
-  workLineage: GlobalArtifactsResponse['workLineage'];
-  remaining: WorkTopicWorkCard[];
-}> {
-  const startCursor = input.artifactCursor;
-  let cursor = startCursor;
-  let artifacts: GlobalArtifactDTO[] = [];
+): Promise<MergedWindow> {
+  let cursor = artifactCursor;
+  const artifacts: GlobalArtifactDTO[] = [];
   let nextArtifactCursor: string | undefined;
   let exhausted = false;
   let workLineage: GlobalArtifactsResponse['workLineage'] = 'resolved';
-  for (let fetched = 0; fetched < MAX_ARTIFACT_PAGES_PER_REQUEST; fetched++) {
+  for (let fetched = 0; fetched < MAX_ARTIFACT_PAGES_PER_WINDOW; fetched++) {
     const historyPage = await readArtifactPage(cursor);
-    artifacts = [...artifacts, ...historyPage.artifacts];
+    artifacts.push(...historyPage.artifacts);
     workLineage = historyPage.workLineage;
     nextArtifactCursor = historyPage.nextCursor;
     exhausted = !historyPage.nextCursor;
     if (exhausted) break;
-    const candidate = mergeWorkTopicWorks(artifacts, visibleDeliveries(deliveries, artifacts, false));
-    if (after(candidate, input.after).length > input.pageSize) break;
     cursor = historyPage.nextCursor;
   }
-  const merged = mergeWorkTopicWorks(artifacts, visibleDeliveries(deliveries, artifacts, exhausted));
   return {
-    artifacts,
-    ...(startCursor ? { startCursor } : {}),
+    cards: mergeWorkTopicWorks(artifacts, visibleDeliveries(deliveries, artifacts, exhausted)),
     ...(nextArtifactCursor ? { nextArtifactCursor } : {}),
     exhausted,
     workLineage,
-    remaining: after(merged, input.after),
   };
 }
 
+/**
+ * One page of the merged topic works stream.
+ *
+ * The cursor carries the window's artifact-page cursor, the position inside that
+ * window, and the delivery ids already delivered. A window that yields no cards
+ * still advances (empty batches cannot strand the pager), newer works arriving in
+ * a later batch are never time-filtered away, and a delivery merged in one window
+ * is never emitted again as a standalone card in the next.
+ */
 export async function readWorkTopicWorksPage(input: {
   userId: string;
   workTopicId: string;
   /** Scope from the cursor; a mismatch means membership changed under the pager. */
   cursorScope?: string;
-  after?: WorkTopicWorksPosition;
-  /** Artifact-page cursor to start from (empty = newest page). */
+  /** Artifact-page cursor to start the window from (empty = newest page). */
   artifactCursor?: string;
+  /** Position inside the current window. */
+  offset?: number;
+  /** Delivery ids already delivered before this page. */
+  seen?: readonly string[];
   pageSize?: number;
   workTopicService: WorkTopicService;
   workTopicStore: IWorkTopicStore;
@@ -190,39 +192,79 @@ export async function readWorkTopicWorksPage(input: {
   if (input.cursorScope && input.cursorScope !== scope) {
     throw new WorkTopicError(WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED, 'Works cursor scope changed');
   }
-  const deliveries = await input.workTopicStore.listDeliveries(topic.id);
+  const deliveryLedger = await input.workTopicStore.listDeliveries(topic.id);
   const pageSize = input.pageSize ?? WORK_TOPIC_WORKS_PAGE_SIZE;
-  const window = await collectHistoryWindow({ ...input, pageSize }, deliveries, input.readArtifactPage);
-  const page = window.remaining.slice(0, pageSize);
-  const moreBuffered = window.remaining.length > page.length;
-  const hasMore = moreBuffered || !window.exhausted;
-  const last = page.at(-1);
-  const pageArtifacts: GlobalArtifactDTO[] = [];
-  const pageDeliveries: WorkTopicDelivery[] = [];
-  for (const card of page) {
-    if (card.kind === 'thread-work') pageArtifacts.push(card.artifact);
-    else if (card.kind === 'topic-delivery') pageDeliveries.push(card.delivery);
-    else {
-      pageArtifacts.push(card.artifact);
-      pageDeliveries.push(card.delivery);
-    }
-  }
-  const nextArtifactCursor = moreBuffered ? window.startCursor : window.nextArtifactCursor;
+  const startedAt = input.artifactCursor;
+  const seen = new Set(input.seen ?? []);
+  const window = await materializeWindow(startedAt, deliveryLedger, input.readArtifactPage);
+  const { cards, index } = takeCards(window.cards, input.offset ?? 0, pageSize, seen);
+  const windowConsumed = index >= window.cards.length;
+  const hasMore = !windowConsumed || !window.exhausted;
+  const nextSeen = [...seen, ...cards.filter((card) => card.kind !== 'thread-work').map(deliveryIdOf)];
   return {
-    cards: page,
-    artifacts: pageArtifacts,
-    deliveries: pageDeliveries,
-    pageTotal: page.length,
-    ...(last && hasMore
-      ? { next: { after: positionOf(last), ...(nextArtifactCursor ? { artifactCursor: nextArtifactCursor } : {}) } }
-      : {}),
+    ...splitCards(cards),
+    ...(hasMore ? { next: nextOf({ windowConsumed, index, window, startedAt, seen: nextSeen }) } : {}),
     workLineage: window.workLineage,
     complete: !hasMore,
     membershipVersion,
     scope,
   };
 }
-function after(cards: readonly WorkTopicWorkCard[], position: WorkTopicWorksPosition | undefined): WorkTopicWorkCard[] {
-  if (!position) return [...cards];
-  return cards.filter((card) => compareWorkTopicPositions(positionOf(card), position) > 0);
+
+/** Take up to `pageSize` cards from `offset`, skipping deliveries already shown. */
+function takeCards(
+  cards: readonly WorkTopicWorkCard[],
+  offset: number,
+  pageSize: number,
+  seen: ReadonlySet<string>,
+): { cards: WorkTopicWorkCard[]; index: number } {
+  const page: WorkTopicWorkCard[] = [];
+  let index = Math.min(offset, cards.length);
+  while (index < cards.length && page.length < pageSize) {
+    const card = cards[index];
+    index += 1;
+    // A delivery already delivered (merged or standalone) is never shown twice.
+    if (card.kind !== 'thread-work' && seen.has(card.delivery.deliveryId)) continue;
+    page.push(card);
+  }
+  return { cards: page, index };
+}
+
+function nextOf(input: {
+  windowConsumed: boolean;
+  index: number;
+  window: MergedWindow;
+  startedAt?: string;
+  seen: readonly string[];
+}): WorkTopicWorksPageNext {
+  const { windowConsumed, window } = input;
+  return {
+    ...(windowConsumed && window.nextArtifactCursor ? { artifactCursor: window.nextArtifactCursor } : {}),
+    ...(!windowConsumed && input.startedAt ? { artifactCursor: input.startedAt } : {}),
+    offset: windowConsumed ? 0 : input.index,
+    seen: input.seen,
+  };
+}
+
+function splitCards(cards: readonly WorkTopicWorkCard[]): {
+  cards: WorkTopicWorkCard[];
+  artifacts: GlobalArtifactDTO[];
+  deliveries: WorkTopicDelivery[];
+  pageTotal: number;
+} {
+  const artifacts: GlobalArtifactDTO[] = [];
+  const deliveries: WorkTopicDelivery[] = [];
+  for (const card of cards) {
+    if (card.kind === 'thread-work') artifacts.push(card.artifact);
+    else if (card.kind === 'topic-delivery') deliveries.push(card.delivery);
+    else {
+      artifacts.push(card.artifact);
+      deliveries.push(card.delivery);
+    }
+  }
+  return { cards: [...cards], artifacts, deliveries, pageTotal: cards.length };
+}
+
+function deliveryIdOf(card: WorkTopicWorkCard): string {
+  return card.kind === 'thread-work' ? '' : card.delivery.deliveryId;
 }

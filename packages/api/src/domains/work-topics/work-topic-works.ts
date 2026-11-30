@@ -165,40 +165,44 @@ export function paginateWorkTopicCards(
 }
 
 export interface WorkTopicWorksCursor {
-  readonly v: 4;
+  readonly v: 5;
   readonly kind: 'merged';
   /** Membership scope the page was rendered under. */
   readonly scope: string;
   /**
-   * Underlying artifact-page cursor this page started from. It is what advances
-   * the bounded history read, so deeper (older) works are reachable page by page.
+   * Underlying artifact-page cursor this window started from. It advances the
+   * bounded history read, so deeper (older) works are reachable page by page.
    */
   readonly artifact?: string;
-  /** Last delivered card; absent on the first page. */
-  readonly after?: WorkTopicWorksPosition;
+  /** Position inside the current merged window (survives empty artifact batches). */
+  readonly offset: number;
+  /** Delivery ids already delivered; a merged card must never resurface standalone. */
+  readonly seen?: string[];
 }
 
 /** Encode the topic page cursor so a membership change invalidates it. */
 export function encodeWorkTopicWorksCursor(input: {
   scope: string;
   artifactCursor?: string;
-  after?: WorkTopicWorksPosition;
+  offset?: number;
+  seen?: readonly string[];
 }): string {
   const payload: WorkTopicWorksCursor = {
-    v: 4,
+    v: 5,
     kind: 'merged',
     scope: input.scope,
     ...(input.artifactCursor ? { artifact: input.artifactCursor } : {}),
-    ...(input.after ? { after: input.after } : {}),
+    offset: input.offset ?? 0,
+    ...(input.seen && input.seen.length > 0 ? { seen: [...input.seen] } : {}),
   };
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
-function decodePosition(raw: unknown): WorkTopicWorksPosition | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const position = raw as { createdAt?: unknown; key?: unknown };
-  if (typeof position.createdAt !== 'number' || typeof position.key !== 'string') return null;
-  return { createdAt: position.createdAt, key: position.key };
+function decodeSeen(raw: unknown): string[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const ids = raw.filter((entry): entry is string => typeof entry === 'string');
+  return ids.length === raw.length ? [...new Set(ids)] : null;
 }
 
 export function decodeWorkTopicWorksCursor(raw: string): WorkTopicWorksCursor | null {
@@ -210,19 +214,23 @@ export function decodeWorkTopicWorksCursor(raw: string): WorkTopicWorksCursor | 
       kind?: unknown;
       scope?: unknown;
       artifact?: unknown;
-      after?: unknown;
+      offset?: unknown;
+      seen?: unknown;
     };
-    if (candidate.v !== 4 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
+    if (candidate.v !== 5 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
     if (candidate.artifact !== undefined && typeof candidate.artifact !== 'string') return null;
-    const after = candidate.after === undefined ? undefined : decodePosition(candidate.after);
-    if (candidate.after !== undefined && !after) return null;
+    const offset = candidate.offset === undefined ? 0 : candidate.offset;
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return null;
+    const seen = decodeSeen(candidate.seen);
+    if (!seen) return null;
     const artifact = typeof candidate.artifact === 'string' && candidate.artifact ? candidate.artifact : undefined;
     return {
-      v: 4,
+      v: 5,
       kind: 'merged',
       scope: candidate.scope,
       ...(artifact ? { artifact } : {}),
-      ...(after ? { after } : {}),
+      offset,
+      ...(seen.length > 0 ? { seen } : {}),
     };
   } catch {
     return null;

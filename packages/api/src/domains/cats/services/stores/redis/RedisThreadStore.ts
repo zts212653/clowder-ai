@@ -293,6 +293,7 @@ export class RedisThreadStore implements IThreadStore {
       createdAt: now,
       ...(options?.pinned ? { pinned: true, pinnedAt: now } : {}),
       ...(options?.workTopicId ? { workTopicId: options.workTopicId } : {}),
+      ...(options?.workTopicBindingId ? { workTopicBindingId: options.workTopicBindingId } : {}),
       ...(parentThreadId ? { parentThreadId } : {}),
       ...(proposalAudit
         ? {
@@ -1596,6 +1597,9 @@ export class RedisThreadStore implements IThreadStore {
     if (thread.workTopicId) {
       result.workTopicId = thread.workTopicId;
     }
+    if (thread.workTopicBindingId) {
+      result.workTopicBindingId = thread.workTopicBindingId;
+    }
     return result;
   }
 
@@ -1840,6 +1844,9 @@ export class RedisThreadStore implements IThreadStore {
     }
     if (data.workTopicId) {
       result.workTopicId = data.workTopicId;
+    }
+    if (data.workTopicBindingId) {
+      result.workTopicBindingId = data.workTopicBindingId;
     }
     return result;
   }

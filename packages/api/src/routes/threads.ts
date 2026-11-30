@@ -1984,8 +1984,11 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
               page = await readWorkTopicWorksPage({
                 userId,
                 workTopicId: query.data.workTopicId,
-                ...(cursor ? { cursorScope: cursor.scope } : query.data.scope ? { cursorScope: query.data.scope } : {}),
-                ...(cursor?.after ? { after: cursor.after } : {}),
+                ...(cursor
+                  ? { cursorScope: cursor.scope, offset: cursor.offset, seen: cursor.seen }
+                  : query.data.scope
+                    ? { cursorScope: query.data.scope }
+                    : {}),
                 ...(cursor?.artifact ? { artifactCursor: cursor.artifact } : {}),
                 workTopicService: opts.workTopicService,
                 workTopicStore: opts.workTopicStore,
@@ -2056,7 +2059,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                     nextCursor: encodeWorkTopicWorksCursor({
                       scope: page.scope,
                       ...(page.next.artifactCursor ? { artifactCursor: page.next.artifactCursor } : {}),
-                      after: page.next.after,
+                      offset: page.next.offset,
+                      seen: page.next.seen,
                     }),
                   }
                 : {}),
