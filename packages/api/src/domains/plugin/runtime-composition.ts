@@ -104,7 +104,10 @@ import {
   type BuiltinPluginPackageMaterializer,
   FilesystemBuiltinPluginPackageMaterializer,
 } from './manager/package-assets/builtin-package-materializer.js';
-import { HostPluginConfigurationService } from './manager/plugin-manager-configuration.js';
+import {
+  HostPluginConfigurationService,
+  type HostPluginConfigurationServiceOptions,
+} from './manager/plugin-manager-configuration.js';
 import {
   type PluginManagerCatalogCandidate,
   pluginManagerContributionsFromManifest,
@@ -963,6 +966,7 @@ export interface PluginManagerRuntimeCompositionOptions {
   /** Thread ids saved in a plugin's thread configuration fields must exist here. */
   readonly threads: Pick<IThreadStore, 'get'>;
   readonly fetchOfficialArchive?: (entry: OfficialPluginCatalogEntry) => Promise<Uint8Array>;
+  readonly legacyCompanionConfig?: HostPluginConfigurationServiceOptions['legacyCompanionConfig'];
   readonly prepareDesktopComponent?: () => Promise<void>;
   readonly now?: () => number;
   readonly gitBin?: string;
@@ -1088,6 +1092,7 @@ export function createPluginManagerRuntimeComposition(
     projectRoot: options.runtime.projectRoot,
     inventory: options.runtime.inventoryStore,
     threads: options.threads,
+    ...(options.legacyCompanionConfig ? { legacyCompanionConfig: options.legacyCompanionConfig } : {}),
     now,
   });
   const addressedTargets = new PluginAddressedTargets({

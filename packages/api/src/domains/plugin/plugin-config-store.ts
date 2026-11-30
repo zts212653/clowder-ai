@@ -75,11 +75,16 @@ function readRawConfig(projectRoot: string, pluginId: string): StoredDocument {
   }
 }
 
-export function readPluginConfig(projectRoot: string, pluginId: string): Record<string, string> {
+export function readPluginConfig(
+  projectRoot: string,
+  pluginId: string,
+  fallback: Readonly<Record<string, string>> = {},
+): Record<string, string> {
   const raw = readRawConfig(projectRoot, pluginId);
-  const result: Record<string, string> = {};
+  const result = { ...fallback };
   for (const [k, v] of Object.entries(raw)) {
     if (typeof v === 'string') result[k] = v;
+    else if (v === null) delete result[k];
   }
   return result;
 }

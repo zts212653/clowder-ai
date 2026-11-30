@@ -379,7 +379,7 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
       reply.header('Cache-Control', 'no-store');
       const access = requirePluginOwnerLocalAccess(request, 'read');
       if ('error' in access) return reply.code(access.status).send({ error: access.error });
-      const settings = await opts.companionSettings();
+      const settings = await opts.companionSettings(access.operator);
       const config = { ...(await conciergeConfigStore.get(access.operator)), ...settings };
       const transitionInactive =
         !opts.withLiveConfigChange || opts.isLiveConfigChangePending?.(access.operator) === false;

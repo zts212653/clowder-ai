@@ -10,7 +10,7 @@ export async function readCompanionSettingsSource(
   readSettings: ReadCompanionSettings,
   userId: string,
 ) {
-  const config = { ...(await store.get(userId)), ...(await readSettings()) };
+  const config = { ...(await store.get(userId)), ...(await readSettings(userId)) };
   const cats = Object.values(catRegistry.getAllConfigs());
   const availableCats = cats.filter((cat) => isCatAvailable(cat.id));
   const canSelect = (catId: string): boolean => liveSelectable(catId, availableCats);

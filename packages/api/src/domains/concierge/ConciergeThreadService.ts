@@ -129,7 +129,7 @@ export class ConciergeThreadService {
     // duty cat on messages without @mention (standard AgentRouter preferredCats fallback path).
     // Called on every getOrCreate so config changes stay in sync.
     if (this.companionSettings) {
-      const { dutyCatProfileId } = await this.companionSettings();
+      const { dutyCatProfileId } = await this.companionSettings(userId);
       await this.threadStore.updatePreferredCats(threadId, [dutyCatProfileId as CatId]);
     }
 

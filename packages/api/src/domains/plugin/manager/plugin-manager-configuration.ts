@@ -1,6 +1,7 @@
 import { type PluginManagerConfigField, type PluginManagerConfigureRequest } from '@cat-cafe/shared';
 import type { inspectAcpBootstrapDirectory } from '../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
+import { COMPANION_PLUGIN_ID } from '../../concierge/companion-settings.js';
 import { type ExternalPluginLifecycleService, PluginLifecycleError } from '../external-plugin-lifecycle.js';
 import type { VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
@@ -50,6 +51,7 @@ export interface HostPluginConfigurationServiceOptions {
   readonly inspectBootstrapRoot?: typeof inspectAcpBootstrapDirectory;
   readonly bootstrapDirectoryIdentity?: typeof acpBootstrapDirectoryIdentity;
   readonly threads: Pick<IThreadStore, 'get'>;
+  readonly legacyCompanionConfig?: (userId: string) => Promise<Readonly<Record<string, string>>>;
 }
 
 export class HostPluginConfigurationService implements PluginManagerConfigurationPort {
@@ -59,7 +61,15 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
     this.now = options.now ?? Date.now;
   }
 
-  async fields(pluginId: string): Promise<readonly PluginManagerConfigField[] | undefined> {
+  private async readForUser(pluginId: string, userId?: string) {
+    const fallback =
+      pluginId === COMPANION_PLUGIN_ID && userId !== undefined
+        ? await this.options.legacyCompanionConfig?.(userId)
+        : undefined;
+    return readPluginConfig(this.options.projectRoot, pluginId, fallback);
+  }
+
+  async fields(pluginId: string, userId?: string): Promise<readonly PluginManagerConfigField[] | undefined> {
     const authority = await this.options.inventory.readCurrentAuthority(pluginId);
     const instance = authority?.instance;
     if (!instance) return undefined;
@@ -68,7 +78,7 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
       throw new PluginManagerServiceError('CONFIGURATION_UNAVAILABLE', 'Installed plugin package is unavailable');
     }
     if (packageRecord.manifest === null) return [];
-    const stored = readPluginConfig(this.options.projectRoot, pluginId);
+    const stored = await this.readForUser(pluginId, userId);
     const fields = manifestConfiguration(packageRecord);
     const configurationVariants = projectConfigurationVariants(packageRecord.manifest);
     const hostSetup = chromeSetupPolicy(packageRecord);
@@ -88,7 +98,7 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
     ];
   }
 
-  async readActionInput(pluginId: string): Promise<Readonly<Record<string, unknown>>> {
+  async readActionInput(pluginId: string, userId?: string): Promise<Readonly<Record<string, unknown>>> {
     const authority = await this.options.inventory.readCurrentAuthority(pluginId);
     const instance = authority?.instance;
     if (!instance) return {};
@@ -96,7 +106,7 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
     if (!packageRecord) {
       throw new PluginManagerServiceError('CONFIGURATION_UNAVAILABLE', 'Installed plugin package is unavailable');
     }
-    const stored = readPluginConfig(this.options.projectRoot, pluginId);
+    const stored = await this.readForUser(pluginId, userId);
     const values: Record<string, unknown> = {};
     for (const field of manifestConfiguration(packageRecord)) {
       if (field.kind === 'secret') continue;

@@ -2644,7 +2644,10 @@ async function initializeApi(
   const conciergeConfigStoreShared = redis ? new _RCCSEarly(redis) : new _MCCSEarly();
   // 猫猫球's settings are official.companion's plugin configuration (read when used, after plugins compose).
   const { readCompanionSettings } = await import('./domains/concierge/companion-settings.js');
-  const companionSettings = () => readCompanionSettings(pluginManagerRuntime.configuration);
+  const companionSettings = (userId = privateUserId) =>
+    readCompanionSettings({
+      readActionInput: (pluginId) => pluginManagerRuntime.configuration.readActionInput(pluginId, userId),
+    });
 
   // F229 Phase B: TriagePlan store (needed by AgentRouter for reply validator)
   const { RedisConciergeTriagePlanStore: _RTPSEarly, MemoryConciergeTriagePlanStore: _MTPSEarly } = await import(
@@ -5864,6 +5867,7 @@ async function initializeApi(
   const { FilesystemBuiltinPluginPackageMaterializer } = await import(
     './domains/plugin/manager/package-assets/builtin-package-materializer.js'
   );
+  const { readLegacyCompanionConfig } = await import('./domains/concierge/legacy-companion-config.js');
   const pluginManagerRuntime = createPluginManagerRuntimeComposition({
     pluginOperationChanged: (pluginId) =>
       socketManager?.emitToUser(privateUserId, 'plugin_operation_changed', { pluginId }),
@@ -5876,6 +5880,7 @@ async function initializeApi(
     },
     catalogManifests: OFFICIAL_BUNDLED_MANIFESTS,
     threads: threadStore,
+    ...(redis ? { legacyCompanionConfig: (userId) => readLegacyCompanionConfig(redis, userId) } : {}),
   });
   router.addressedPlugins = pluginManagerRuntime.addressedTargets;
   const { AddressedPluginQueueDelivery } = await import(

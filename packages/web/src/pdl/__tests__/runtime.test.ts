@@ -3130,7 +3130,14 @@ describe('unmodified runtime and project chat bindings', () => {
         const original = port.get;
         port.get = async (path) => {
           if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
-          if (path === '/api/plugin-manager/plugins') return { plugins: [structuredClone(plugin)] };
+          if (path === '/api/plugin-manager/plugins') {
+            return {
+              plugins: [
+                { ...structuredClone(plugin), pluginId: 'other-plugin', displayName: 'Other plugin', configFields: [] },
+                structuredClone(plugin),
+              ],
+            };
+          }
           if (path === '/api/plugin-manager/plugins/official.companion') return { plugin: structuredClone(plugin) };
           return original(path);
         };
@@ -3149,7 +3156,7 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       const reopen = async () => {
         w.eval("go('ext')");
-        w.eval(theme === 'pkg:v2' ? "pdlOpenSpec({ref:'v2.concierge'},null)" : "go('extItem', 'official.companion')");
+        w.eval(theme === 'pkg:v2' ? "pdlOpenSpec({ref:'v2.concierge'},null)" : "go('extItem-official.companion')");
         await w.__settled();
       };
       const field = (key: string) => w.document.getElementById('pcf-official-companion-' + key);

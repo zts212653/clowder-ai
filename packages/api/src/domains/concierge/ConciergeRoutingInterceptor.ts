@@ -32,7 +32,7 @@ export async function prepareConciergeContext(
   readSettings: ReadCompanionSettings | undefined,
 ): Promise<ConciergeInvocationContext | Record<string, never>> {
   if (thread?.threadKind !== 'concierge' || !readSettings) return {};
-  return { threadKind: 'concierge', conciergeConfig: await readSettings() };
+  return { threadKind: 'concierge', conciergeConfig: await readSettings(thread.createdBy) };
 }
 
 /**

@@ -17,7 +17,7 @@ export interface CompanionSettings {
   ballSize: number;
 }
 
-export type ReadCompanionSettings = () => Promise<CompanionSettings>;
+export type ReadCompanionSettings = (userId?: string) => Promise<CompanionSettings>;
 
 /** A member field declares no default; until a current member is chosen, the first available member the
  * companion's live selection accepts answers (the same rule the settings view offers members by). */
@@ -36,7 +36,10 @@ export async function readCompanionSettings(
 ): Promise<CompanionSettings> {
   const values = (await configuration.readActionInput(COMPANION_PLUGIN_ID)) as Record<string, string>;
   return {
-    dutyCatProfileId: catRegistry.has(values.dutyCatProfileId) ? values.dutyCatProfileId : defaultMember(),
+    dutyCatProfileId:
+      catRegistry.has(values.dutyCatProfileId) && isCatAvailable(values.dutyCatProfileId)
+        ? values.dutyCatProfileId
+        : defaultMember(),
     displayName: line(values.displayName, 50),
     personaTone: line(values.personaTone, 200),
     proactivePolicy: values.proactivePolicy as CompanionSettings['proactivePolicy'],
