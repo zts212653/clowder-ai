@@ -1,0 +1,51 @@
+name: Review PR 2065 legacy Windows journey
+
+on:
+  push:
+    branches: [test/sol61-2065-legacy-driver]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  legacy-library:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PRODUCER_RUN: '46347101448'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/review-2065
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check review harness contracts and PowerShell syntax
+        shell: pwsh
+        run: |
+          node --test .github/review-2065/contracts.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Input contract tests failed' }
+          foreach ($file in Get-ChildItem .github/review-2065 -Filter '*.ps1') {
+            $tokens = $null; $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | Format-List; throw 'Review driver syntax error' }
+          }
+      - name: Fetch and verify exact candidate and official old Setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/review-2065/download.mjs
+      - name: Old C library to D adoption, cold reads and rollback
+        shell: pwsh
+        run: .github/review-2065/windows.ps1
+      - name: Preserve bounded synthetic evidence
+        if: always() && env.CANDIDATE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr2065-legacy-journey-${{ github.run_attempt }}
+          path: ${{ env.CANDIDATE_ROOT }}/evidence
+          retention-days: 30
+          if-no-files-found: error

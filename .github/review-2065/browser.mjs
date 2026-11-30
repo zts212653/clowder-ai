@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+assert.equal(process.env.GITHUB_ACTIONS, 'true');
+assert.equal(process.env.RUNNER_OS, 'Windows');
+const [phase, label] = process.argv.slice(2);
+assert.ok(['seed', 'read'].includes(phase));
+assert.match(label, /^[a-z-]+$/);
+const root = process.env.CANDIDATE_ROOT;
+const evidence = path.join(root, 'evidence');
+const scenario = JSON.parse(fs.readFileSync(path.join(root, 'scenario.json'), 'utf8').replace(/^\uFEFF/, ''));
+const api = 'http://localhost:3004';
+const web = 'http://localhost:3003';
+const debug = 'http://127.0.0.1:35451';
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+let target;
+for (let n = 0; n < 180; n++) {
+  try {
+    const targets = await (await fetch(debug + '/json/list', { signal: AbortSignal.timeout(3000) })).json();
+    target = targets.find(t => t.type === 'page' && t.url.startsWith(web));
+    if (target) break;
+  } catch {}
+  await delay(1000);
+}
+assert.ok(target, 'No installed Electron renderer');
+const socket = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  const timeout = setTimeout(() => reject(new Error('CDP timeout')), 15000);
+  socket.addEventListener('open', () => { clearTimeout(timeout); resolve(); }, { once: true });
+  socket.addEventListener('error', reject, { once: true });
+});
+let sequence = 0;
+const network = [];
+socket.addEventListener('message', event => {
+  const message = JSON.parse(event.data);
+  if (message.method === 'Network.requestWillBeSent') {
+    const url = message.params.request.url;
+    if (url.startsWith(api) || url.startsWith(web)) network.push({ url, type: message.params.type });
+  }
+});
+function call(method, params = {}) {
+  const id = ++sequence;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { socket.removeEventListener('message', receive); reject(new Error(method + ' timed out')); }, 45000);
+    function receive(event) {
+      const message = JSON.parse(event.data);
+      if (message.id !== id) return;
+      clearTimeout(timer); socket.removeEventListener('message', receive);
+      if (message.error) reject(new Error(JSON.stringify(message.error))); else resolve(message.result);
+    }
+    socket.addEventListener('message', receive);
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const v = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  assert.ok(!v.exceptionDetails, JSON.stringify(v.exceptionDetails));
+  return v.result.value;
+}
+async function request(route, body) {
+  return evaluate('(async()=>{const s=await fetch(' + JSON.stringify(api + '/api/session') +
+    ',{credentials:"include"});if(!s.ok)throw new Error("session "+s.status);const q=await s.json();' +
+    'const o={credentials:"include",headers:{}};if(' + JSON.stringify(body !== undefined) +
+    '){o.method="POST";o.headers["content-type"]="application/json";o.headers["x-csrf-token"]=q.csrfToken;' +
+    'o.body=JSON.stringify(' + JSON.stringify(body ?? null) + ');}const r=await fetch(' +
+    JSON.stringify(api + route) + ',o);return {status:r.status,body:await r.json()};})()');
+}
+const expectedPath = path.join(root, 'expected.json');
+let expected;
+try {
+  await call('Network.enable');
+  for (let n = 0; n < 90; n++) {
+    if (await evaluate('!!document.body && document.readyState!=="loading"')) break;
+    await delay(1000);
+  }
+  if (phase === 'seed') {
+    const link = await request('/api/workspace/linked-roots', { name: 'pr2065-fixture', path: scenario.workspace });
+    assert.equal(link.status, 200, JSON.stringify(link));
+    assert.equal(typeof link.body.linked.id, 'string');
+    const imageUrl = '/api/workspace/file/raw?worktreeId=' + encodeURIComponent(link.body.linked.id) + '&path=original-picture.png';
+    const thread = await request('/api/threads', { title: 'Windows legacy migration fixture', preferredCats: [], pinned: true });
+    assert.ok([200, 201].includes(thread.status), JSON.stringify(thread));
+    const threadId = thread.body.id;
+    assert.equal(typeof threadId, 'string');
+    const nonce = 'old-library-' + randomUUID();
+    const content = nonce + ' [Original workspace image](' + imageUrl + ')';
+    const document = fs.readFileSync(path.join(scenario.workspace, 'original-upload.txt'));
+    const accepted = await evaluate('(async()=>{const s=await fetch(' + JSON.stringify(api + '/api/session') +
+      ',{credentials:"include"});const q=await s.json();const f=new FormData();f.append("threadId",' +
+      JSON.stringify(threadId) + ');f.append("content",' + JSON.stringify(content) +
+      ');f.append("file",new Blob([Uint8Array.from(' + JSON.stringify([...document]) +
+      ')],{type:"text/plain"}),"old-upload.txt");const r=await fetch(' + JSON.stringify(api + '/api/messages') +
+      ',{method:"POST",credentials:"include",headers:{"x-csrf-token":q.csrfToken},body:f});' +
+      'return {status:r.status,body:await r.json()};})()');
+    assert.ok([200, 202].includes(accepted.status), JSON.stringify(accepted));
+    let message;
+    for (let n = 0; n < 60; n++) {
+      const history = await request('/api/messages?threadId=' + encodeURIComponent(threadId) + '&limit=50');
+      assert.equal(history.status, 200);
+      message = history.body.messages.find(m => m.content?.includes(nonce));
+      if (message) break;
+      await delay(500);
+    }
+    assert.ok(message, 'Old package did not persist its user message');
+    const upload = message.contentBlocks?.find(b => b.type === 'file');
+    assert.ok(upload?.url?.startsWith('/uploads/'), 'Old package did not persist the actual upload URL');
+    expected = { threadId, messageId: message.id, nonce, imageUrl, uploadUrl: upload.url,
+      pictureSha256: sha(fs.readFileSync(path.join(scenario.workspace, 'original-picture.png'))),
+      uploadSha256: sha(document), oldPackageGeneratedMessage: true };
+    fs.writeFileSync(expectedPath, JSON.stringify(expected, null, 2));
+  } else expected = JSON.parse(fs.readFileSync(expectedPath, 'utf8'));
+
+  // Read original references first, before the verifier opens any workspace panel/discovery route.
+  const history = await request('/api/messages?threadId=' + encodeURIComponent(expected.threadId) + '&limit=50');
+  assert.equal(history.status, 200, JSON.stringify(history));
+  const stored = history.body.messages.find(m => m.id === expected.messageId);
+  assert.ok(stored?.content?.includes(expected.nonce), 'Original message is missing');
+  const reads = [];
+  for (const [kind, route, hash] of [
+    ['workspace-image', expected.imageUrl, expected.pictureSha256],
+    ['uploaded-document', expected.uploadUrl, expected.uploadSha256],
+  ]) {
+    const response = await evaluate('(async()=>{const r=await fetch(' + JSON.stringify(api + route) +
+      ',{credentials:"include"});return {status:r.status,bytes:Array.from(new Uint8Array(await r.arrayBuffer()))};})()');
+    const digest = sha(Buffer.from(response.bytes));
+    reads.push({ kind, originalUrl: route, status: response.status, sha256: digest, matchesOriginal: digest === hash });
+  }
+  fs.writeFileSync(path.join(evidence, label + '-resource-reads.json'), JSON.stringify(reads, null, 2));
+  assert.ok(reads.every(r => r.status === 200 && r.matchesOriginal), JSON.stringify(reads));
+  await call('Page.navigate', { url: web + '/thread/' + encodeURIComponent(expected.threadId) });
+  let visible = false;
+  for (let n = 0; n < 90; n++) {
+    visible = await evaluate('(()=>{if(!document.body)return false;for(const b of document.querySelectorAll("button"))' +
+      'if(b.textContent.trim()==="稍后再看")b.click();return document.body.innerText.includes(' +
+      JSON.stringify(expected.nonce) + ');})()');
+    if (visible) break;
+    await delay(1000);
+  }
+  const screenshot = await call('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(evidence, label + '.png'), Buffer.from(screenshot.data, 'base64'));
+  fs.writeFileSync(path.join(evidence, label + '-browser.json'), JSON.stringify({
+    status: visible ? 'passed' : 'failed', threadId: expected.threadId, originalMessageId: expected.messageId,
+    originalMessageVisible: visible, reads, verifierWorkspaceDiscoveryCalled: false,
+    observedRendererRequests: network, source: 'real installed Electron renderer, regular browser session',
+    actualResourceControlClick: 'not claimed; original saved URLs fetched in the actual renderer',
+  }, null, 2));
+  assert.ok(visible, 'Original conversation did not render');
+  console.log(JSON.stringify({ label, threadId: expected.threadId, originalResources: true, originalMessageVisible: visible }));
+} finally { socket.close(); }
