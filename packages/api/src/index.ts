@@ -208,6 +208,7 @@ import {
 import { clearL0Cache, clearL0CacheOwner, warmL0Cache } from './domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
 import { createPostCompactContextProjector } from './domains/cats/services/agents/routing/post-compact-context-projector.js';
+import { projectRecentMessageArtifactPage } from './domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import { FreshnessAttentionEventLog } from './domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import { FreshnessInvocationStateStore } from './domains/cats/services/freshness/FreshnessInvocationStateStore.js';
 import { FreshnessOutputCommitCoordinator } from './domains/cats/services/freshness/glass-box/FreshnessOutputCommitCoordinator.js';
@@ -631,7 +632,7 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
-import { findSourceWorkAcrossThreads } from './routes/work-topic-source-lookup.js';
+import { findSourceWorkAcrossTopic } from './routes/work-topic-source-lookup.js';
 import { workTopicRoutes } from './routes/work-topics.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
@@ -5424,6 +5425,8 @@ async function initializeApi(
     workTopicService,
     workTopicStore,
   });
+  const SOURCE_LOOKUP_PAGE_SIZE = 64;
+  const SOURCE_LOOKUP_ARTIFACTS_PER_MESSAGE = 8;
   await app.register(workTopicRoutes, {
     workTopicService,
     topicFileService,
@@ -5432,26 +5435,69 @@ async function initializeApi(
     // jump and the saved version from the topic's own collected works (owner-scoped).
     resolveSourceWork: ({ userId: ownerId, topicId, contentRef }) =>
       withIndependentWorksRead(artifactWorkLineageHolder.independent, ownerId, async (catalogue) => {
-        if (!catalogue) return null;
         const memberIds = new Set(await workTopicStore.listMembers(ownerId, topicId));
         if (memberIds.size === 0) return null;
-        const threadIds = (await threadStore.list(ownerId))
+        const threads = (await threadStore.list(ownerId))
           .filter((thread) => memberIds.has(thread.id))
-          .map((thread) => thread.id);
-        // Every member conversation is scanned (paged), so a work older than any
-        // recent window is still resolvable by its contentRef.
-        return findSourceWorkAcrossThreads({
-          threadIds,
-          contentRef,
-          readPage: async (threadId, after) => {
-            const page = await catalogue.readThread({
-              ownerUserId: ownerId,
-              threadId,
-              ...(after ? { after } : {}),
-            });
-            return { artifacts: page.artifacts, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+          .map((thread) => ({ threadId: thread.id, title: thread.title ?? thread.id }));
+        return findSourceWorkAcrossTopic(
+          {
+            contentRef,
+            threads,
+            catalogueThreadIds: catalogue ? threads.map((thread) => thread.threadId) : [],
           },
-        });
+          {
+            readCataloguePage: async ({ threadId, after, snapshot }) => {
+              if (!catalogue) throw new Error('Independent work catalogue unavailable');
+              const page = await catalogue.readThread({
+                ownerUserId: ownerId,
+                threadId,
+                ...(after ? { after } : {}),
+                ...(snapshot ? { snapshot } : {}),
+              });
+              return {
+                artifacts: page.artifacts,
+                snapshot: page.snapshot,
+                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+              };
+            },
+            readMessagePage: async ({ threadId, before }) => {
+              const page = await messageStore.getByThreadBeforeBounded(
+                threadId,
+                before?.timestamp ?? Number.MAX_SAFE_INTEGER,
+                SOURCE_LOOKUP_PAGE_SIZE,
+                before?.id,
+                ownerId,
+                SOURCE_LOOKUP_PAGE_SIZE,
+                { includeQueuedCatMessages: true, artifactProjection: true },
+              );
+              return {
+                messages: page.messages,
+                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                exhausted: page.exhausted,
+              };
+            },
+            projectMessages: ({ messages, threadId, threadTitle }) =>
+              messages.flatMap((message) =>
+                projectRecentMessageArtifactPage(message, SOURCE_LOOKUP_ARTIFACTS_PER_MESSAGE).artifacts.map(
+                  (artifact) => ({ ...artifact, threadId, threadTitle }),
+                ),
+              ),
+            projectLineage: async ({ artifacts }) => {
+              const resolver = artifactWorkLineageHolder.current;
+              if (!resolver) return artifacts;
+              try {
+                const works = await resolver.resolve({ ownerUserId: ownerId, artifacts });
+                if (works.length !== artifacts.length) throw new Error('Artifact work lineage result length mismatch');
+                return artifacts.map((artifact, index) =>
+                  works[index] ? { ...artifact, work: works[index] } : artifact,
+                );
+              } catch {
+                return artifacts;
+              }
+            },
+          },
+        );
       }),
   });
   await app.register(routingPreviewRoutes, { threadStore, router });
