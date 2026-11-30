@@ -722,7 +722,7 @@ it('ignores a late startup list after a newer install projection disables a plug
   try {
     const console = await boot([], undefined, undefined, {
       owner: result.current,
-      afterStart: async (w) => {
+      afterStart: async () => {
         try {
           expect(lists).toBe(1);
           await result.current.action('settingsPluginInstall', {
