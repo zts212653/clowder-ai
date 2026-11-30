@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ComposerDraft } from '../useServerComposerDraft';
 import { hasUnsavedFileDraft, interfaceReloadBlocker, prepareInterfaceReload } from '../interface-reload-guard';
+import type { ComposerDraft } from '../useServerComposerDraft';
 
 afterEach(() => document.body.replaceChildren());
 
@@ -35,7 +35,10 @@ it('keeps an open collaborative document ahead of the file draft', () => {
   expect(interfaceReloadBlocker(document, workbench({ a: { content: 'x', original: 'y' } }))).toBe('document');
 });
 
-function preparation(workbenchValue: ReturnType<typeof workbench> | undefined, overrides: Record<string, unknown> = {}) {
+function preparation(
+  workbenchValue: ReturnType<typeof workbench> | undefined,
+  overrides: Record<string, unknown> = {},
+) {
   const persist = vi.fn(async () => true);
   return {
     persist,
@@ -54,7 +57,9 @@ function preparation(workbenchValue: ReturnType<typeof workbench> | undefined, o
 }
 
 it('never answers ready while a file draft is unsaved, and does not touch the composer draft', async () => {
-  const { values, persist } = preparation(workbench({ '["wt","note.md"]': { content: 'My draft', original: '# Owner' } }));
+  const { values, persist } = preparation(
+    workbench({ '["wt","note.md"]': { content: 'My draft', original: '# Owner' } }),
+  );
 
   await expect(prepareInterfaceReload(values)).resolves.toBe('file');
   expect(persist).not.toHaveBeenCalled();

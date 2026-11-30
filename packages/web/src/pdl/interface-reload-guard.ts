@@ -1,5 +1,5 @@
-import type { ComposerDraft } from './useServerComposerDraft';
 import { hasOpenWorkspaceDocumentEditor } from './interface-reload-editor';
+import type { ComposerDraft } from './useServerComposerDraft';
 
 /**
  * A file-text draft the workbench keeps per opened file. The PDL page compares each draft with its
@@ -52,9 +52,9 @@ export interface InterfaceReloadPreparation {
  * The renderer half of the tray reload handshake. It answers `ready` only after the composer draft
  * is safe and nothing else is unsaved; a file-text draft stops it before any draft is touched.
  */
-export async function prepareInterfaceReload(input: InterfaceReloadPreparation): Promise<
-  'ready' | 'attachment' | 'draft' | 'busy' | 'document' | 'file'
-> {
+export async function prepareInterfaceReload(
+  input: InterfaceReloadPreparation,
+): Promise<'ready' | 'attachment' | 'draft' | 'busy' | 'document' | 'file'> {
   const blocked = () => interfaceReloadBlocker(input.document, input.workbench());
   const first = blocked();
   if (first) return first;
