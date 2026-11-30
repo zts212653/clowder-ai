@@ -448,7 +448,7 @@ function streamScrollTo(top) {
 /* 跳到某条消息（跳到原文、点引用、补充消息的跳到原文、跨对话落点、查找命中……都走这一个）：
    浏览器原生的滚动（scrollIntoView，超过一屏或减少动态效果时直接到位），停下来之后（scrollend）才回调——强调从这时开始；
    目标还没加载（更早的消息）时先加载再滚。仍然是消息流唯一的滚动所有者：只有这里和 streamScrollTo 改 #stream 的位置 */
-const STREAM_OLDER = { load: null };   /* 对话区登记“加载更早的消息”（返回 false 表示已经没有更早的了） */
+const STREAM_OLDER = { load: null, loading: null };   /* 对话区登记较早消息的读取和加载状态 */
 /* 落点强调：跳转 / 定位停下来之后，目标闪一下（--dur-emph）。节点上直接加类；期间重画时组件按 landed(key) 照样画上，到时清掉 */
 const LANDED = {};
 function landed(key) { return !!LANDED[key]; }
@@ -467,7 +467,9 @@ function locateNode(attr, value, o) {
   return true;
 }
 let JUMP_WAIT = null;   /* 正在滚向的那次跳转：重画后看一眼流 / 目标还在不在 */
+let JUMP_LANDED = null;   /* 最近一次精确落点，直到读者接管滚动 */
 function jumpDrop() {
+  JUMP_LANDED = null;
   if (!JUMP_WAIT) return;
   JUMP_WAIT.drop(); JUMP_WAIT = null;
   const s = document.getElementById('stream');
@@ -476,7 +478,7 @@ function jumpDrop() {
 /* 原生滚动输入立即接管：取消等待读取的回调，也停止浏览器尚未结束的平滑滚动。 */
 ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
   document.addEventListener(type, function (e) {
-    if (!JUMP_WAIT) return;
+    if (!JUMP_WAIT && !JUMP_LANDED) return;
     const s = document.getElementById('stream'); if (!s) return;
     if (type === 'keydown') {
       if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key) || e.target.closest('input, textarea, select, button, [contenteditable]')) return;
@@ -495,18 +497,27 @@ function scrollToMessage(mid, done) {
     if (STREAM_OLDER.load) {
       let pending = true;
       const owner = { check: function () {}, drop: function () { pending = false; } };
+      const retry = function () { if (pending) scrollToMessage(mid, done); };
+      const afterCurrentRead = function () { if (!STREAM_OLDER.loading?.()) queueMicrotask(retry); };
+      const missing = function () {
+        if (STREAM_OLDER.loading?.()) { owner.check = afterCurrentRead; return; }
+        owner.drop(); JUMP_WAIT = null; done(false);
+      };
       JUMP_WAIT = owner;
+      // The stream may have started paging while the destination was being projected.
+      if (STREAM_OLDER.loading?.()) { owner.check = afterCurrentRead; return; }
       if (STREAM_OLDER.load(function (loaded) {
         if (!pending) return;
-        if (loaded === false) { owner.drop(); JUMP_WAIT = null; done(false); }
-        else scrollToMessage(mid, done);
+        if (loaded === false) missing();
+        else retry();
       }) !== false) return;
-      if (JUMP_WAIT === owner) { owner.drop(); JUMP_WAIT = null; }
+      if (JUMP_WAIT === owner) missing();
+      return;
     }
     done(false); return;
   }
   let live = true;
-  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; land(el, mid, 'emph'); done(true, el); };
+  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; JUMP_LANDED = mid; land(el, mid, 'emph'); done(true, el); };
   /* 滚动途中整页重画换掉了消息流（或目标节点）：旧节点上的 scrollend 不会再来，按 mid 重新找一次再滚 */
   const again = function () { if (!live) return; live = false; JUMP_WAIT = null; scrollToMessage(mid, done); };
   /* 已经在位（或滚不动）时不会有 scrollend：读一下目标和当前的差（只读，不用来定位）。
@@ -517,7 +528,17 @@ function scrollToMessage(mid, done) {
   JUMP_WAIT = { check: function () { if (!s.isConnected || !el.isConnected) again(); }, drop: function () { live = false; } };
   if (!distance || motionOff() || Math.abs(distance) > s.clientHeight) {
     /* 先让被取消的原生动画交回这一帧，再落位；旧动画的末帧不能覆盖新的位置。 */
-    requestAnimationFrame(function () { if (live) { el.scrollIntoView({ block: 'center', behavior: 'instant' }); fin(); } });
+    requestAnimationFrame(function () {
+      if (!live) return;
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      // The first scroll can materialize more history and expand the scroll bounds.
+      requestAnimationFrame(function () {
+        if (!live) return;
+        if (!s.isConnected || !el.isConnected) { again(); return; }
+        if (away()) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        fin();
+      });
+    });
     return;
   }
   /* 在文档上（捕获）等 scrollend：流被换掉时也收得到 */
@@ -902,6 +923,10 @@ function liveInput(key, idKey, stateKey) {
   return function (e) { S[stateKey] = e.target.value; render(true); };
 }
 const INPUTS = { dirty: markDirty };   /* 输入时的处理（data-input）：各模块登记 */
+/* IME 组词期间输入框的值归输入法：只记标记，渲染不拿旧状态覆盖（见 frame.js patchEl）。 */
+const COMPOSING_FIELDS = new WeakSet();
+document.addEventListener('compositionstart', function (e) { COMPOSING_FIELDS.add(e.target); });
+document.addEventListener('compositionend', function (e) { COMPOSING_FIELDS.delete(e.target); });
 document.addEventListener('input', function (e) { const k = e.target.dataset && e.target.dataset.input; if (k && INPUTS[k]) INPUTS[k](e); });
 document.addEventListener('change', function (e) {
   const ck = e.target.dataset && e.target.dataset.change; if (ck && CHANGES[ck]) CHANGES[ck](e);

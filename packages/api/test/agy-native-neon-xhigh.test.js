@@ -945,10 +945,11 @@ describe('Gemini 4 Neon + xhigh & Windows AGY Native compatibility', () => {
       }
 
       function spawnNodeScript(launch, script, model, timeoutMs = 15_000) {
+        const agentArg = launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : '';
         return spawnCli({
           ...launch,
           command: process.execPath,
-          args: ['-e', script, launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, model],
+          args: ['-e', script, agentArg, launch.cwd, model],
           timeoutMs,
         });
       }
