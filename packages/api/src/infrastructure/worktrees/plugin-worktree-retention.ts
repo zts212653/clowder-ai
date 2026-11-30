@@ -27,9 +27,7 @@ const message = z.discriminatedUnion('type', [
   z.object({ type: z.literal('owner-state'), threadId: z.string(), userId: z.string(), repo: z.string() }),
 ]);
 type Action = z.infer<typeof command> | { action: 'list' };
-export type WorktreeRetentionPort = {
-  request(rawBody?: string, quarantineDays?: number): Promise<z.infer<typeof result>>;
-};
+export type WorktreeRetentionPort = { request(rawBody?: string): Promise<z.infer<typeof result>> };
 export type WorktreeRetentionFactory = (instanceId: string, current: () => Promise<void>) => WorktreeRetentionPort;
 
 export function createWorktreeRetentionFactory(options: {
@@ -38,7 +36,7 @@ export function createWorktreeRetentionFactory(options: {
   readonly readOwnerState: (threadId: string, userId: string, repo: string) => Promise<WorktreeOwnerState | null>;
 }): WorktreeRetentionFactory {
   return (instanceId, current) => ({
-    async request(rawBody, quarantineDays) {
+    async request(rawBody) {
       const owner = currentPluginOwnerRequestContext(instanceId);
       const identity = owner?.requestIdentity;
       if (
@@ -56,11 +54,6 @@ export function createWorktreeRetentionFactory(options: {
         await owner.assertCurrent();
       };
       await assertCurrent();
-      if (
-        quarantineDays !== undefined &&
-        (!Number.isInteger(quarantineDays) || quarantineDays < 7 || quarantineDays > 90)
-      )
-        return { reason: 'invalid-retention-period' };
       let action: Action = { action: 'list' };
       if (identity.method === 'POST' && owner.operation === 'write') {
         if (
@@ -78,7 +71,7 @@ export function createWorktreeRetentionFactory(options: {
       const repos = await options.repoRoots();
       await assertCurrent();
       const worker = new Worker(join(options.scriptRoot, 'scripts/worktree-owner-retention.mjs'), {
-        workerData: { mode: 'owner-retention', options: { repos, userId: owner.userId, action, quarantineDays } },
+        workerData: { mode: 'owner-retention', options: { repos, userId: owner.userId, action } },
         execArgv: [],
         env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
       });

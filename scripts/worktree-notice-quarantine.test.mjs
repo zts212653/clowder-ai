@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fixture, git, idle, NOW } from './lib/worktree-finish-fixture.mjs';
+import { fixture, git, idle } from './lib/worktree-finish-fixture.mjs';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { quarantineMergedNotice } from './worktree-notice-quarantine.mjs';
@@ -31,7 +31,7 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
     const options = {
       repo: f.repo,
       notice,
-      now: NOW + 9 * 86_400_000,
+      now: Date.now() + 7 * 86_400_000 + 60_000,
       cwdProbe: idle,
       readPr: () => ({ sourceRef, baseRef: 'next', mergedAt: head, state: 'MERGED', commits: [head] }),
       readOwnerState: async () => ({ owned: true, pinned: false, working: false }),
@@ -43,7 +43,7 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
     });
     assert.equal(changed.reason, 'owner-pinned');
     assert.equal(existsSync(path), true);
-    assert.equal((await quarantineMergedNotice({ ...options, now: NOW + 2 * 86_400_000 })).reason, 'recently-active');
+    assert.equal((await quarantineMergedNotice({ ...options, now: options.now - 120_000 })).reason, 'recently-active');
     assert.equal(
       (await quarantineMergedNotice({ ...options, readPr: () => ({ ...options.readPr(), baseRef: 'main' }) })).reason,
       'merge-unverified',

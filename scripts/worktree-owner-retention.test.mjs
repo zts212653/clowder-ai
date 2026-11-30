@@ -60,15 +60,14 @@ test('owner sees only their quarantine and restores or confirms exactly one elig
     const first = list.items.find((i) => i.name === 'first'),
       second = list.items.find((i) => i.name === 'second');
     const purge = { action: 'purge', id: second.id, confirmItemId: second.id };
-    const configured = await call({ action: 'list' }, { quarantineDays: 7 });
-    assert.equal(
-      Date.parse(configured.items.find((i) => i.id === second.id).purgeAfter) - Date.parse(second.quarantinedAt),
-      7 * 86_400_000,
-    );
-    assert.equal((await call(purge, { quarantineDays: 7, now: NOW + 7 * 86_400_000 })).reason, 'in-quarantine');
-    assert.ok((await call({ ...purge, confirmItemId: first.id })).reason);
+    const quarantinedAt = Date.parse(second.quarantinedAt);
+    const eligibleAt = quarantinedAt + 14 * 86_400_000;
+    assert.equal(second.purgeAfter, new Date(eligibleAt).toISOString());
+    assert.deepEqual(await call({ ...purge, confirmItemId: first.id }), { reason: 'confirm-item' });
     assert.ok((await call(purge, { userId: 'stranger' })).reason);
-    assert.ok((await call(purge, { now: NOW + 3 * 86_400_000 })).reason);
+    assert.deepEqual(await call(purge, { now: quarantinedAt + 7 * 86_400_000 }), { reason: 'in-quarantine' });
+    assert.deepEqual(await call(purge, { now: eligibleAt - 1 }), { reason: 'in-quarantine' });
+    assert.equal(existsSync(b), true);
     assert.ok((await call(purge, { readPr: () => ({ ...readPr(), baseRef: 'main' }) })).reason);
     let checks = 0;
     assert.ok((await call(purge, { readOwnerState: async () => ({ ...state, pinned: ++checks >= 2 }) })).reason);
@@ -82,7 +81,7 @@ test('owner sees only their quarantine and restores or confirms exactly one elig
     rmSync(first.originalPath);
     assert.equal((await call({ action: 'restore', id: first.id })).state, 'restored');
     assert.equal(readFileSync(join(first.originalPath, 'README.md'), 'utf8').replaceAll('\r', ''), 'original\n');
-    assert.equal((await call(purge, { quarantineDays: 7, now: NOW + 8 * 86_400_000 })).state, 'purged');
+    assert.equal((await call(purge, { now: eligibleAt })).state, 'purged');
     assert.ok((await call(purge)).reason);
     assert.deepEqual((await call({ action: 'list' })).items, []);
     assert.equal(existsSync(other), true);

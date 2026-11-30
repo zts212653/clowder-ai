@@ -1,7 +1,7 @@
 /** Explicit owner finish removes a checkout after a verified original-only archive. */
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmdirSync, statfsSync } from 'node:fs';
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, readFileSync, rmdirSync, statfsSync } from 'node:fs';
+import { dirname, join, normalize, sep } from 'node:path';
 import { parseWorktreePorcelain } from './worktree-reaper-core.mjs';
 import { git } from './worktree-reaper-probes.mjs';
 import {
@@ -16,36 +16,6 @@ import { appendRelease as append, discardReleaseArchive } from './worktree-relea
 function freeBytes(path) {
   const st = statfsSync(path);
   return st.bavail * st.bsize;
-}
-
-/** Git for Windows can leave a dangling pnpm junction after successfully unregistering the checkout. */
-function removeDanglingDependencyDirectories(root) {
-  const directories = [];
-  function inspect(dir) {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      const entry = lstatSync(path);
-      if (entry.isSymbolicLink()) {
-        const target = resolve(dir, readlinkSync(path));
-        const within = relative(root, target);
-        if (
-          !relative(root, path).split(sep).includes('node_modules') ||
-          !within ||
-          isAbsolute(within) ||
-          within === '..' ||
-          within.startsWith(`..${sep}`) ||
-          existsSync(target)
-        )
-          throw new Error('unexpected link remains after removing disposable worktree');
-        directories.push(path);
-      } else if (entry.isDirectory()) inspect(path);
-      else throw new Error('unexpected file remains after removing disposable worktree');
-    }
-    directories.push(dir);
-  }
-  if (!lstatSync(root).isDirectory()) throw new Error('disposable root changed during removal');
-  inspect(root);
-  for (const dir of directories) rmdirSync(dir);
 }
 
 export function removeFinishedWorktree({ repo, root, entry, validate, actor, authorizationRef, clock = Date.now }) {
@@ -92,10 +62,7 @@ export function removeFinishedWorktree({ repo, root, entry, validate, actor, aut
     validate();
     if (automatic) append(root, { ...base, state: 'pending', phase: 'removing', manifestSha256 }, clock());
     phase = 'removing';
-    const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
-    const result = git(repo, [...longPaths, 'worktree', 'remove', entry.path]);
-    if (result.ok && longPaths.length && entry.lifecycle.policy === 'disposable' && existsSync(entry.path))
-      removeDanglingDependencyDirectories(entry.path);
+    const result = git(repo, ['worktree', 'remove', entry.path]);
     if (!result.ok || existsSync(entry.path)) throw new Error('git worktree remove refused');
     const after = freeBytes(dirname(entry.path));
     done = { ...base, state: 'done', manifestSha256, diskFreeBytesBefore: before, diskFreeBytesAfter: after };

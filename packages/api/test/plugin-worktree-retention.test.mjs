@@ -51,7 +51,6 @@ test('authenticated forwarding binds the real worker to the owner, original byte
       assert.ok(current, 'inactive');
     });
     const digest = (body = '') => createHash('sha256').update(body).digest('hex');
-    let quarantineDays;
     function forward(method, body, submitted = body, userId = 'A', contributionId = 'storage-governance.retention') {
       return withPluginOwnerRequest(
         {
@@ -77,7 +76,7 @@ test('authenticated forwarding binds the real worker to the owner, original byte
             instance,
             false,
             () => {},
-            () => port.request(submitted, quarantineDays),
+            () => port.request(submitted),
           ),
       );
     }
@@ -86,11 +85,6 @@ test('authenticated forwarding binds the real worker to the owner, original byte
     assert.deepEqual((await forward('GET', undefined, undefined, 'B')).items, []);
     const { items } = await forward('GET');
     assert.equal(items.length, 1);
-    quarantineDays = 6;
-    assert.equal((await forward('GET')).reason, 'invalid-retention-period');
-    quarantineDays = 7;
-    const { items: configured } = await forward('GET');
-    assert.equal(Date.parse(configured[0].purgeAfter) - Date.parse(configured[0].quarantinedAt), 7 * 86_400_000);
     const id = items[0].id;
     const restore = JSON.stringify({ action: 'restore', id });
     const purge = JSON.stringify({ action: 'purge', id, confirmItemId: id });
