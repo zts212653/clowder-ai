@@ -317,6 +317,7 @@ function bindMembers() {
   function dshModelLabel(value) {
     let route = value;
     if (typeof value === 'string') {
+      if (value.trimStart().startsWith('{')) return tc('memberForm.runtime.savedModel');
       if (!value.trimStart().startsWith('[')) return value;
       try {
         route = JSON.parse(value);
@@ -324,7 +325,7 @@ function bindMembers() {
         return tc('memberForm.runtime.savedModel');
       }
     }
-    return Array.isArray(route) && route.length === 2 && route.every((part) => typeof part === 'string' && part)
+    return Array.isArray(route) && route.length === 2 && route.every((part) => typeof part === 'string' && part.trim() && !/^[{\[]/.test(part.trimStart()))
       ? route[1] + ' · ' + route[0]
       : value == null ? value : tc('memberForm.runtime.savedModel');
   }
@@ -426,7 +427,7 @@ function bindMembers() {
     if (!f.acpAgentProvider && /^(manual|draft):/.test(runtime?.id)) return null;
     if (!catalogModels.has(f)) commitModel(f);
     const request = desktop
-      ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, ...(f.acpAgentProvider === officialDshAdapter && catalogModels.get(f) ? { savedModel: Array.isArray(catalogModels.get(f)) ? JSON.stringify(catalogModels.get(f)) : catalogModels.get(f) } : {}), refresh: false }
+      ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, ...(f.acpAgentProvider === officialDshAdapter && catalogModels.get(f) ? { savedModel: typeof catalogModels.get(f) === 'string' ? catalogModels.get(f) : JSON.stringify(catalogModels.get(f)) } : {}), refresh: false }
       : Object.assign(
           f.acpAgentProvider ? { ref: f.acpAgentProvider } : { runtimeId: runtime.id, catId: id || undefined },
           {
@@ -755,7 +756,7 @@ function bindMembers() {
     );
     if (f.acpAgentProvider === officialDshAdapter || isDsh) {
       const selected = catalogState?.value?.models.find((item) => item.value === f.defaultModel);
-      d.modelId = Array.isArray(f.defaultModel) ? JSON.stringify(f.defaultModel) : f.defaultModel;
+      d.modelId = typeof f.defaultModel === 'string' ? f.defaultModel : JSON.stringify(f.defaultModel);
       d.model = dshModelLabel(selected?.label || (catalogState?.value?.selectedModel === d.modelId && catalogState.value.selectedModelLabel) || f.defaultModel);
     }
     d.aliases = splitList(f.mentionPatterns);
