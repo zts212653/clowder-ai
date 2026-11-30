@@ -2,6 +2,7 @@ import type { MemoryProjectDocuments } from '@clowder-ai/plugin-memory-contract/
 import { MemoryProviderCallError } from '../plugin/host-surface/memory/memory-plugin-host.js';
 import type { IIndexBuilder, RebuildResult } from './interfaces.js';
 import { MemoryIndexMaintenance, ThreadIndexSourceUnavailableError } from './MemoryIndexMaintenance.js';
+import { projectSourceCoordinates } from './project-source-coordinates.js';
 import type { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 
@@ -20,10 +21,14 @@ export class HostedProjectIndex extends MemoryIndexMaintenance implements IIndex
     },
   ) {
     super(store, undefined, configuration.transcriptDataDir, configuration.threadListFn, configuration.messageListFn);
-    store.setSourceRoot(configuration.sourceRoot, configuration.documents ? 'published:project' : undefined);
+    const root = configuration.documents
+      ? configuration.sourceRoot
+      : projectSourceCoordinates(configuration.sourceRoot).scanRoot;
+    store.setSourceRoot(root, configuration.documents ? 'published:project' : undefined);
   }
 
   async rebuild(options?: Parameters<IIndexBuilder['rebuild']>[0]): Promise<RebuildResult> {
+    const started = Date.now();
     options?.onProgress?.('scanning', 0);
     const documents = await this.call({ kind: 'rebuild', force: options?.force });
     if (!documents) throw new MemoryProviderCallError('unknown');
@@ -36,9 +41,13 @@ export class HostedProjectIndex extends MemoryIndexMaintenance implements IIndex
         if (!(error instanceof ThreadIndexSourceUnavailableError)) throw error;
       }
     }
-    if (!options?.deferDocumentEmbedding) await this.embedMissingDocumentVectors(Boolean(options?.force));
+    if (!options?.deferDocumentEmbedding) {
+      await this.embedMissingDocumentVectors(Boolean(options?.force)).catch(() => {
+        // The plugin's lexical rebuild has committed even if the accelerator is unavailable.
+      });
+    }
     options?.onProgress?.('done', 100);
-    return documents;
+    return { ...documents, durationMs: Date.now() - started };
   }
 
   async incrementalUpdate(paths: string[]): Promise<void> {
