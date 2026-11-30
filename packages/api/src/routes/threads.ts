@@ -1918,11 +1918,17 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             ...(parsed.data.scope ? { scope: parsed.data.scope } : {}),
             workTopicService: opts.workTopicService,
             workTopicStore: opts.workTopicStore,
-            threadStore,
-            messageStore,
-            independent: opts.artifactWorkLineage?.independent,
-            resolveLineage: lineage,
-            readAccepted,
+            readRecent: (memberThreadIds) =>
+              readRecentWorksView({
+                userId,
+                limit: parsed.data.limit,
+                memberThreadIds,
+                threadStore,
+                messageStore,
+                independent: opts.artifactWorkLineage?.independent,
+                resolveLineage: lineage,
+                readAccepted,
+              }),
           });
         } catch (error) {
           if (isWorkTopicError(error)) {
