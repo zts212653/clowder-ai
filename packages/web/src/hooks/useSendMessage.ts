@@ -205,14 +205,12 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
         // whose client had already timed out. Any notice from an earlier try of
         // this same attempt is now out of date.
         settleSendError(threadId, clientMessageId);
-        endSendAttempt(threadId, clientMessageId);
         setUploadStatus('idle');
         setUploadError(null);
         window.dispatchEvent(new CustomEvent('guide:confirm', { detail: { target: 'chat.input' } }));
         return true;
       } catch (error) {
         if (signal?.aborted) {
-          endSendAttempt(threadId, clientMessageId);
           setUploadStatus('idle');
           return false;
         }
@@ -224,8 +222,12 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
           setUploadStatus('idle');
         }
         publishError(threadId, clientMessageId, `Failed to send message: ${errorMessage}`);
-        endSendAttempt(threadId, clientMessageId);
         return false;
+      } finally {
+        // Every exit (success, failure, abort, or a rejected routing confirmation)
+        // releases the in-flight registration; the admission evidence stays for a
+        // same-key retry and ages out through the bounded set.
+        endSendAttempt(threadId, clientMessageId);
       }
     },
     [activeThreadId, confirm, createClientId, processCommand, publishError, settleSendError],

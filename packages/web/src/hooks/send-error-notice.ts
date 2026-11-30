@@ -42,11 +42,14 @@ export function beginSendAttempt(threadId: string, attemptId: string): void {
   }
 }
 
-/** The attempt settled: no later callback will ask whether the server holds it. */
+/**
+ * The request settled: release the in-flight registration only. The admission
+ * evidence stays in the bounded set because a same-key retry still needs it;
+ * eviction removes it once it is neither in flight nor retrievable.
+ */
 export function endSendAttempt(threadId: string, attemptId: string): void {
   const pending = pendingSendAttempts.get(threadId);
   if (pending?.delete(attemptId) && pending.size === 0) pendingSendAttempts.delete(threadId);
-  admittedSendAttempts.get(threadId)?.delete(attemptId);
 }
 
 function isAttemptPending(threadId: string, attemptId: string): boolean {

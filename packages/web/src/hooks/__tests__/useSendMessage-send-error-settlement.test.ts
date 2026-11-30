@@ -190,6 +190,32 @@ describe('a send error notice belongs to the attempt that produced it', () => {
     expect(errorRows()).toHaveLength(0);
   });
 
+  it('keeps a same-key retry admitted after the first timeout released its registration', async () => {
+    // History already proved this attempt was admitted; the request then timed out.
+    settleAdmittedSendNotices('thread-1', ['same-key-attempt']);
+    apiFetch.mockRejectedValueOnce(timeout());
+    await act(async () => {
+      expect(
+        await send('hello', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+          idempotencyKey: 'same-key-attempt',
+        }),
+      ).toBe(false);
+    });
+    expect(errorRows()).toHaveLength(0);
+
+    // The draft is kept and retried under the same key; its timeout must not
+    // republish a notice for a send the server already holds.
+    apiFetch.mockRejectedValueOnce(timeout());
+    await act(async () => {
+      expect(
+        await send('hello', undefined, 'thread-1', undefined, undefined, undefined, undefined, {
+          idempotencyKey: 'same-key-attempt',
+        }),
+      ).toBe(false);
+    });
+    expect(errorRows()).toHaveLength(0);
+  });
+
   it('still publishes a different attempt that was not admitted', async () => {
     settleAdmittedSendNotices('thread-1', ['early-admitted-attempt']);
     apiFetch.mockRejectedValueOnce(timeout());
