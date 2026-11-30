@@ -81,6 +81,7 @@ beforeEach(() => {
   rejectWrite = false;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     const url = String(path);
+    if (url === '/api/agent-access/v1/detect') return new Response(null, { status: 404 });
     if (init?.method && init.method !== 'GET') {
       const body = JSON.parse(String(init.body));
       writes.push({ path: url, body });
@@ -153,9 +154,10 @@ it('projects actual strategy capability and native launch choices without turnin
           },
         ],
       });
-    if (path === '/api/cats/native-runtimes')
+    if (path === '/api/agent-access/v1/detect')
       return Response.json({
-        runtimes: [
+        readiness: { state: 'ready' },
+        candidates: [
           {
             id: adapter,
             label: 'DSH Desktop (Agent Adapter)',
@@ -197,6 +199,15 @@ it('projects actual strategy capability and native launch choices without turnin
     discoveredId: adapter,
     form: { acpAgentProvider: adapter, acpCommand: '/tools/dsh' },
   });
+});
+
+it('keeps the member settings readable without borrowing a native source when Agent Access is unavailable', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) =>
+    path === '/api/agent-access/v1/detect' ? new Response(null, { status: 503 }) : base(path, init),
+  );
+  expect(await readMemberSettings()).toMatchObject({ accounts: profiles, templates: [template] });
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/api/cats/native-runtimes')).toBe(false);
 });
 
 it('saves strategy intent through its owner, validates thresholds once and returns the confirmed capability', async () => {

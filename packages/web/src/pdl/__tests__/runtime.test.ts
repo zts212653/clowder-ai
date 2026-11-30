@@ -6833,18 +6833,22 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
 });
 
 it.each([
-  'native',
+  'legacy native',
   'official adapter',
   'official adapter unavailable',
+  'legacy Host with a saved adapter',
 ])('uses the same DSH source for model choices, save and reopen (%s)', async (source) => {
   const adapter = 'plugin:official.agent-dsh/dsh';
-  const agentProvider = source === 'native' ? undefined : adapter;
-  const adapterReady = source !== 'official adapter unavailable';
+  const legacyHost = source.startsWith('legacy');
+  const agentProvider = source === 'legacy native' ? undefined : adapter;
+  const adapterReady = source === 'official adapter';
   const inspectionTargets: string[] = [];
-  const { readMemberRuntimeModels, saveMember } = await import('../member-actions');
-  const meta = { ...advancedMemberMetadata(), dshMembers: ['codex'] };
+  const { readMemberRuntimeModels, readMemberSettings, saveMember } = await import('../member-actions');
   const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
-  const startupArgs = source === 'native' ? ['--profile', 'acp'] : ['--profile', 'acp', '--patch', 'member.patch.yml'];
+  const bridgeOnly = source === 'legacy Host with a saved adapter';
+  const savedCommand = bridgeOnly ? 'plugin-agent' : command;
+  const startupArgs = bridgeOnly ? [] : ['--profile', 'acp', '--patch', 'member.patch.yml'];
+  const preparedStartupArgs = ['--profile', 'acp', '--patch', 'member-next.patch.yml'];
   const env = { DSH_HOME: 'C:/isolated/member', OTHER: 'kept' };
   const cli = { effort: 'high' as const, serviceTier: 'standard' as const };
   const fleetDefault = { provider: 'deepseek-official', model: 'deepseek-flash' };
@@ -6854,26 +6858,14 @@ it.each([
   const binding = { clientId: 'acp', carrier: 'acp', configurationSource: 'native_tool', accountRef: '' };
   const native = {
     id: 'dsh',
+    label: 'DSH Desktop',
+    clientId: 'acp',
     dshDesktop: true,
     installed: true,
     models: [],
-    form: {
-      ...binding,
-      acpCommand: command,
-      acpStartupArgs: '--profile acp',
-      acpTransport: 'stdio',
-      defaultModel: '',
-    },
+    acp: { command, startupArgs: ['--profile', 'acp'], transport: 'stdio' },
   };
-  meta.runtimes = [native];
-  if (adapterReady) {
-    meta.runtimes.unshift({
-      ...native,
-      id: adapter,
-      acp: { agentProvider: adapter, command },
-      form: { ...native.form, acpAgentProvider: adapter },
-    });
-  }
+  const adapterCandidate = { ...native, id: adapter, acp: { ...native.acp, agentProvider: adapter } };
   const prepared = vi.fn();
   const patched = vi.fn();
   const { dom, w, data } = await boot(
@@ -6886,7 +6878,7 @@ it.each([
         env,
         cli,
         configurationRevision: 'before',
-        acp: { command, startupArgs, transport: 'stdio' },
+        acp: { command: savedCommand, startupArgs, transport: 'stdio' },
       });
     },
     undefined,
@@ -6894,7 +6886,7 @@ it.each([
     (port) => {
       const previous = port.action;
       port.action = (name, args, element) => {
-        if (name === 'membersRead') return meta;
+        if (name === 'membersRead') return readMemberSettings().then((meta) => ({ ...meta, dshMembers: ['codex'] }));
         if (name === 'memberRuntimeModels') return readMemberRuntimeModels(args.value);
         if (name === 'memberSave') return saveMember(JSON.parse(args.value), data.cats[0]!, args.expectedRevision);
         return previous(name, args, element);
@@ -6905,17 +6897,27 @@ it.each([
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/accounts') return Response.json({ providers: [], projectPath: 'isolated' });
     if (path === '/api/cats') return Response.json({ cats: data.cats });
-    if (path === '/api/cats/native-runtimes')
+    if (path === '/api/cat-templates') return Response.json({ templates: [] });
+    if (path === '/api/config') return Response.json({ config: { cli: {} } });
+    if (path === '/api/config/session-strategy') return Response.json({ cats: [] });
+    if (path === '/api/cats/l0-budget') return Response.json({ referenceTokens: 0, members: [] });
+    if (path === '/api/agent-providers')
       return Response.json({
-        runtimes: [
-          { id: 'dsh', dshDesktop: true, installed: true, acp: { command } },
-          ...(adapterReady
-            ? [{ id: adapter, dshDesktop: true, installed: true, acp: { command, agentProvider: adapter } }]
-            : []),
+        libraries: [
+          { pluginId: 'official.agent-dsh', clients: [{ ref: adapter, name: 'DSH', available: adapterReady }] },
         ],
       });
+    if (path === '/api/agent-access/v1/detect') {
+      expect(init?.method).toBe('POST');
+      return legacyHost
+        ? new Response(null, { status: 404 })
+        : Response.json({ readiness: { state: 'ready' }, candidates: adapterReady ? [adapterCandidate] : [native] });
+    }
+    if (path === '/api/cats/native-runtimes') return Response.json({ runtimes: [native] });
     if (path === '/api/cats/dsh-setup/inspect') {
-      inspectionTargets.push(JSON.parse(String(init?.body)).runtimeId);
+      const { runtimeId } = JSON.parse(String(init?.body));
+      inspectionTargets.push(runtimeId);
+      if (runtimeId !== (adapterReady ? adapter : 'dsh')) return new Response(null, { status: 422 });
       return Response.json({
         ...fleetDefault,
         revision: 'desktop',
@@ -6928,7 +6930,13 @@ it.each([
     if (path === '/api/cats/dsh-setup/prepare') {
       const body = JSON.parse(String(init?.body));
       prepared(body);
-      return Response.json({ provider: body.provider, model: body.model, command, startupArgs, env });
+      return Response.json({
+        provider: body.provider,
+        model: body.model,
+        command,
+        startupArgs: preparedStartupArgs,
+        env,
+      });
     }
     expect([path, init?.method]).toEqual(['/api/cats/codex', 'PATCH']);
     const patch = JSON.parse(String(init?.body));
@@ -6944,7 +6952,7 @@ it.each([
     expect(model().value).toBe('devin/swe-2 · magpie-devin');
     model().value = route;
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
-    if (source === 'official adapter unavailable') {
+    if (agentProvider && !adapterReady) {
       expect(inspectionTargets).toEqual([]);
       model().dispatchEvent(new w.Event('change', { bubbles: true }));
       w.document
@@ -6956,7 +6964,13 @@ it.each([
       expect(inspectionTargets).toEqual([]);
       expect(prepared).not.toHaveBeenCalled();
       expect(patched).not.toHaveBeenCalled();
-      expect(data.cats[0]!.defaultModel).toBe(stored);
+      expect(data.cats[0]).toMatchObject({
+        defaultModel: stored,
+        agentProvider,
+        env,
+        cli,
+        acp: { command: savedCommand, startupArgs },
+      });
       return;
     }
     expect(model().value).toBe('Alternate · other-provider');
@@ -6987,8 +7001,19 @@ it.each([
     );
     expect(inspectionTargets).not.toHaveLength(0);
     expect(new Set(inspectionTargets)).toEqual(new Set([agentProvider ?? 'dsh']));
-    expect(patched).toHaveBeenCalledExactlyOnceWith({ defaultModel: route, expectedRevision: 'before' });
-    expect(data.cats[0]).toMatchObject({ defaultModel: route, agentProvider, env, cli, acp: { command, startupArgs } });
+    expect(patched).toHaveBeenCalledExactlyOnceWith({
+      defaultModel: route,
+      expectedRevision: 'before',
+      acp: { command, startupArgs: preparedStartupArgs },
+      ...(!agentProvider ? { agentProvider: null } : {}),
+    });
+    expect(data.cats[0]).toMatchObject({
+      defaultModel: route,
+      agentProvider: agentProvider ?? null,
+      env,
+      cli,
+      acp: { command, startupArgs: preparedStartupArgs },
+    });
 
     w.eval("go('members')");
     await w.__settled();

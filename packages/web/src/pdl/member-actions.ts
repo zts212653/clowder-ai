@@ -44,6 +44,7 @@ import { memberRuntimeTools } from '@/components/settings/members/member-runtime
 import { saveMemberExtras } from '@/components/settings/members/member-save-extras';
 import { saveMemberRecord } from '@/components/settings/members/member-save-record';
 import { prepareNativeMember } from '@/components/settings/members/prepare-native-member';
+import { readMemberRuntimes } from '@/components/settings/members/read-member-runtimes';
 import type { MemberCatalog } from '@/components/settings/members/useRuntimeCatalog';
 import { agentClientConfigurationError } from '@/components/settings/plugin-manager/PluginAgentClientsField';
 import { configurationRequest } from '@/components/settings/plugin-manager/plugin-manager-live-api';
@@ -170,7 +171,7 @@ export async function readMemberSettings() {
     request<{ templates: TemplateCard[] }>('/api/cat-templates'),
     request<{ config: ConfigData }>('/api/config'),
     request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-    request<{ runtimes: RuntimeChoice[] }>('/api/cats/native-runtimes'),
+    readMemberRuntimes().catch(() => []),
     request<{ libraries: AgentClientLibrary[] }>('/api/agent-providers'),
     // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
     request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
@@ -185,13 +186,12 @@ export async function readMemberSettings() {
     codex: toCodexRuntimeSettings(snapshot.config),
     strategies: strategies.cats.map((entry) => ({ id: entry.catId, form: toStrategyForm(entry) })),
     libraries: libraries.libraries,
-    runtimes: memberRuntimeTools(discovered.runtimes, libraries.libraries).map((runtime) => ({
+    runtimes: memberRuntimeTools(discovered, libraries.libraries).map((runtime) => ({
       ...runtime,
       ...(runtime.dshDesktop
         ? {
             discoveredId:
-              runtime.acp?.agentProvider ??
-              discovered.runtimes.find((item) => item.dshDesktop && !item.acp?.agentProvider)?.id,
+              runtime.acp?.agentProvider ?? discovered.find((item) => item.dshDesktop && !item.acp?.agentProvider)?.id,
           }
         : {}),
       acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),

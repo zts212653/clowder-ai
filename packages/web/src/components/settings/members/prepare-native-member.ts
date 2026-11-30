@@ -1,11 +1,11 @@
 import { isDshLauncher } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import { useMemberModelCatalogs } from '@/lib/member-model-display';
-import { apiFetch } from '@/utils/api-client';
 import { serializeCommandArgs } from '../../hub-cat-editor.acp';
 import { type HubCatEditorFormState, initialState, splitCommandArgs } from '../../hub-cat-editor.model';
 import { type DshInspection, dshSetupError, dshSetupRequest, type PreparedDshConnection } from './dsh-setup-client';
 import type { RuntimeChoice } from './member-runtime-draft';
+import { readMemberRuntimes } from './read-member-runtimes';
 
 /** Desktop intent is explicit; an installed Desktop must not adopt another DSH launcher. */
 export function usesDshDesktopSetup(
@@ -17,10 +17,14 @@ export function usesDshDesktopSetup(
     form.configurationSource === 'native_tool' &&
     !form.accountRef &&
     form.carrier === 'acp' &&
-    isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs)) &&
-    (/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(form.acpCommand.replaceAll('\\', '/')) ||
-      runtimes.some((runtime) => runtime.dshDesktop && runtime.acp?.command === form.acpCommand) ||
-      (!editing && form.acpCommand === 'dsh' && form.acpStartupArgs === '--profile acp'))
+    (form.acpAgentProvider
+      ? form.acpAgentProvider === 'plugin:official.agent-dsh/dsh'
+      : isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs)) &&
+        (/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(form.acpCommand.replaceAll('\\', '/')) ||
+          runtimes.some(
+            (runtime) => runtime.dshDesktop && !runtime.acp?.agentProvider && runtime.acp?.command === form.acpCommand,
+          ) ||
+          (!editing && form.acpCommand === 'dsh' && form.acpStartupArgs === '--profile acp')))
   );
 }
 
@@ -28,7 +32,7 @@ export function needsDshPreparation(form: HubCatEditorFormState, baseline?: CatD
   return (
     usesDshDesktopSetup(form, Boolean(baseline), runtime ? [runtime] : undefined) &&
     (!baseline ||
-      (['acpCommand', 'acpStartupArgs', 'defaultModel'] as const).some(
+      (['acpAgentProvider', 'acpCommand', 'acpStartupArgs', 'defaultModel'] as const).some(
         (key) => form[key] !== initialState(baseline)[key],
       ))
   );
@@ -44,9 +48,7 @@ export async function prepareNativeMember(
   return (async () => {
     const runtimeRevision = useMemberModelCatalogs.getState().runtimeRevision + 1;
     useMemberModelCatalogs.setState({ runtimeRevision });
-    const response = await apiFetch('/api/cats/native-runtimes');
-    if (!response.ok) throw Error('dsh_setup_custom_startup');
-    const { runtimes } = (await response.json()) as { runtimes: RuntimeChoice[] };
+    const runtimes = await readMemberRuntimes();
     useMemberModelCatalogs.setState((state) =>
       state.runtimeConfirmedRevision <= runtimeRevision
         ? { runtimes, runtimeConfirmedRevision: runtimeRevision }
@@ -76,11 +78,14 @@ export async function prepareNativeMember(
       explicit ??
       choices.find((choice) => choice.provider === inspection.provider && choice.model === inspection.model);
     if (!selected) throw Error('dsh_setup_credential_missing');
+    const saved = baseline ? initialState(baseline) : undefined;
     const prepared = await dshSetupRequest<PreparedDshConnection>('prepare', {
       runtimeId: source.id,
       revision: inspection.revision,
       ...selected,
-      ...(baseline && baseline.acp?.command === form.acpCommand ? { memberId: baseline.id } : {}),
+      ...(baseline && saved?.acpCommand === form.acpCommand && saved.acpAgentProvider === form.acpAgentProvider
+        ? { memberId: baseline.id }
+        : {}),
     });
     return {
       ...form,
