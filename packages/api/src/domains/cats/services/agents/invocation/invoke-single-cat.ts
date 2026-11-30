@@ -14,6 +14,7 @@ import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { deepFreeze, type FrozenExecutionBinding, freezeExecutionAccountBinding } from './execution-account-binding.js';
+import type { FrozenExecutionWorkspace } from './execution-workspace.js';
 import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
 import { captureHostExecutionBoundary, changedHostExecutionBoundary } from './host-execution-boundary.js';
 import { findSleepInterruption } from './host-sleep/HostSleepEvidence.js';
@@ -1288,6 +1289,13 @@ export interface InvocationDeps {
  */
 export interface InvocationParams {
   readonly toolEventLog?: ToolEventLog;
+  /**
+   * Workspace already frozen by the routing layer for this turn (WorkTopic D22).
+   *
+   * When supplied the launch reuses it instead of freezing a second time, so the
+   * prompt snapshot and the process cwd are the same value by construction.
+   */
+  readonly frozenWorkspace?: FrozenExecutionWorkspace;
   /** Owner-admitted member context; only its declared native MCP and approved prompt are projected. */
   readonly scopedMemberLaunch?: AgentServiceOptions['pluginNativeLaunch'];
   readonly routingAdmission?: import('@cat-cafe/shared').RoutingAdmissionProvenanceV1;
@@ -1466,6 +1474,8 @@ export async function prepareInvocationExecutionBinding(
     ownerAuthProvenance?: InvocationParams['ownerAuthProvenance'];
     toolExecutionPolicy?: AgentServiceOptions['toolExecutionPolicy'];
     liveCompanion?: AgentServiceOptions['liveCompanion'];
+    /** Routing-layer freeze reused by the launch (WorkTopic D22); see InvocationParams. */
+    frozenWorkspace?: FrozenExecutionWorkspace;
   },
 ): Promise<FrozenExecutionBinding> {
   input.signal?.throwIfAborted();
@@ -1492,14 +1502,16 @@ export async function prepareInvocationExecutionBinding(
       : undefined);
   const implementation = implementationSource ? Object.freeze({ ...implementationSource }) : undefined;
   const captureThread = async () => {
-    const workspace = await freezeExecutionWorkspace({
-      threadStore: deps.threadStore,
-      threadId: input.threadId,
-      userId: input.userId,
-      provider: catConfig?.clientId,
-      ...(input.signal ? { signal: input.signal } : {}),
-      requiresAgyWorkspace: Boolean(input.service && requiresAgyThreadWorkspace(input.service)),
-    });
+    const workspace =
+      input.frozenWorkspace ??
+      (await freezeExecutionWorkspace({
+        threadStore: deps.threadStore,
+        threadId: input.threadId,
+        userId: input.userId,
+        provider: catConfig?.clientId,
+        ...(input.signal ? { signal: input.signal } : {}),
+        requiresAgyWorkspace: Boolean(input.service && requiresAgyThreadWorkspace(input.service)),
+      }));
     input.signal?.throwIfAborted();
     const [effort, speed] = await Promise.allSettled([
       preflightRace(

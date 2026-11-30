@@ -4,6 +4,7 @@ import type {
   MemberMutationResult,
   WorkTopicStoreListOptions,
   WorkTopicThreadCreateTicket,
+  WorkTopicTicketCommit,
 } from './WorkTopicStore.js';
 
 /**
@@ -115,12 +116,20 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     return this.directories.get(topicId)?.delete(bindingId) ?? false;
   }
 
+  /** Commit the ticket inside the same synchronous change (test parity with Lua). */
+  private commitTicket(input: { commitTicket?: WorkTopicTicketCommit }): void {
+    const commit = input.commitTicket;
+    if (!commit) return;
+    this.threadCreateTickets.set(`${commit.userId}:${commit.idempotencyKey}`, this.clone(commit.ticket));
+  }
+
   async mutateMember(input: {
     userId: string;
     topicId: string;
     threadId: string;
     at: number;
     mode: 'add' | 'remove';
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<MemberMutationResult> {
     const topic = this.topics.get(input.topicId);
     if (!topic) return { ok: false, reason: 'topic_missing' };
@@ -132,12 +141,22 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     this.project?.(input.threadId, input.mode === 'remove' ? null : input.topicId);
     const map = this.memberMap(input.userId, input.topicId);
     if (input.mode === 'add') {
-      if (map.has(input.threadId)) return { ok: true, version: topic.membershipVersion, changed: false };
+      if (map.has(input.threadId)) {
+        this.commitTicket(input);
+        return { ok: true, version: topic.membershipVersion, changed: false };
+      }
       map.set(input.threadId, input.at);
-      return { ok: true, version: this.bumpMembership(input.topicId, input.at), changed: true };
+      const version = this.bumpMembership(input.topicId, input.at);
+      this.commitTicket(input);
+      return { ok: true, version, changed: true };
     }
-    if (!map.delete(input.threadId)) return { ok: true, version: topic.membershipVersion, changed: false };
-    return { ok: true, version: this.bumpMembership(input.topicId, input.at), changed: true };
+    if (!map.delete(input.threadId)) {
+      this.commitTicket(input);
+      return { ok: true, version: topic.membershipVersion, changed: false };
+    }
+    const version = this.bumpMembership(input.topicId, input.at);
+    this.commitTicket(input);
+    return { ok: true, version, changed: true };
   }
 
   async transferMember(input: {
@@ -146,6 +165,7 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     fromTopicId: string;
     toTopicId: string;
     at: number;
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<MemberMutationResult> {
     const target = this.topics.get(input.toTopicId);
     if (!target) return { ok: false, reason: 'topic_missing' };
@@ -168,6 +188,7 @@ export class MemoryWorkTopicStore implements IWorkTopicStore {
     const fromVersion = this.bumpMembership(input.fromTopicId, input.at);
     this.memberMap(input.userId, input.toTopicId).set(input.threadId, input.at);
     const toVersion = this.bumpMembership(input.toTopicId, input.at);
+    this.commitTicket(input);
     return { ok: true, version: toVersion, changed: true, fromVersion };
   }
 

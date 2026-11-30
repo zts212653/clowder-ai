@@ -12,6 +12,7 @@ import type {
   MemberMutationResult,
   WorkTopicStoreListOptions,
   WorkTopicThreadCreateTicket,
+  WorkTopicTicketCommit,
 } from './WorkTopicStore.js';
 import { WorkTopicKeys } from './work-topic-keys.js';
 
@@ -30,6 +31,12 @@ if mode == 'transfer' and redis.call('EXISTS', KEYS[5]) == 0 then return {-1, 0,
 local function projection()
   if project == '1' then return redis.call('HGET', KEYS[4], 'workTopicId') or '' end
   return ''
+end
+
+-- The creation ticket is committed INSIDE this change, so membership and its
+-- 'committed' marker can never be observed apart.
+local function commitTicket()
+  if ARGV[7] ~= '' then redis.call('SET', KEYS[7], ARGV[7]) end
 end
 
 local function bumpAdd(detailKey, membersKey, topicId)
@@ -55,6 +62,7 @@ if mode == 'add' then
   if project == '1' and current ~= '' and current ~= ARGV[4] then return {-3, 0, 0, current} end
   local version = bumpAdd(KEYS[1], KEYS[2], ARGV[4])
   if project == '1' then redis.call('HSET', KEYS[4], 'workTopicId', ARGV[4]) end
+  commitTicket()
   return {1, version, 0, ''}
 end
 
@@ -64,12 +72,14 @@ if mode == 'remove' then
     if project == '1' and redis.call('HGET', KEYS[4], 'workTopicId') == ARGV[4] then
       redis.call('HDEL', KEYS[4], 'workTopicId')
     end
+    commitTicket()
     return {1, version, 0, ''}
   end
   local version = bumpRemove(KEYS[1])
   if project == '1' and redis.call('HGET', KEYS[4], 'workTopicId') == ARGV[4] then
     redis.call('HDEL', KEYS[4], 'workTopicId')
   end
+  commitTicket()
   return {1, version, 0, ''}
 end
 
@@ -81,11 +91,14 @@ if redis.call('ZREM', KEYS[6], ARGV[2]) == 0 then return {-4, 0, 0, current} end
 local fromVersion = bumpRemove(KEYS[5])
 local toVersion = bumpAdd(KEYS[1], KEYS[2], ARGV[4])
 if project == '1' then redis.call('HSET', KEYS[4], 'workTopicId', ARGV[4]) end
+commitTicket()
 return {1, toVersion, fromVersion, ''}
 `;
 
 /** Placeholder key used when this instance does not own the thread projection. */
 const NO_PROJECTION_KEY = 'wt:no-thread-projection';
+/** Placeholder key used when this change does not commit a creation ticket. */
+const NO_TICKET_KEY = 'wt:no-thread-ticket';
 
 const FAILURE_BY_STATUS: Readonly<Record<number, MemberMutationFailureReason>> = {
   [-1]: 'topic_missing',
@@ -262,24 +275,30 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
     at: number;
     mode: 'add' | 'remove' | 'transfer';
     fromTopicId?: string;
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<MemberMutationResult> {
     const project = this.ownsThreadProjection;
     const threadKey = project ? (this.threadDetailKey?.(input.threadId) ?? NO_PROJECTION_KEY) : NO_PROJECTION_KEY;
+    const ticketKey = input.commitTicket
+      ? WorkTopicKeys.threadCreateTicket(input.commitTicket.userId, input.commitTicket.idempotencyKey)
+      : NO_TICKET_KEY;
     const result = await this.redis.eval(
       MUTATE_MEMBER,
-      6,
+      7,
       WorkTopicKeys.detail(input.topicId),
       WorkTopicKeys.members(input.userId, input.topicId),
       WorkTopicKeys.userList(input.userId),
       threadKey,
       WorkTopicKeys.detail(input.fromTopicId ?? input.topicId),
       WorkTopicKeys.members(input.userId, input.fromTopicId ?? input.topicId),
+      ticketKey,
       input.mode,
       input.threadId,
       String(input.at),
       input.topicId,
       input.fromTopicId ?? '',
       project ? '1' : '0',
+      input.commitTicket ? JSON.stringify(input.commitTicket.ticket) : '',
     );
     const [status, version, fromVersion, current] = Array.isArray(result) ? (result as unknown[]) : [];
     return mapMemberScriptResult(toNumber(status), toNumber(version), toNumber(fromVersion), current, input.mode);
@@ -291,6 +310,7 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
     threadId: string;
     at: number;
     mode: 'add' | 'remove';
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<MemberMutationResult> {
     return this.runMemberScript({ ...input, fromTopicId: input.topicId });
   }
@@ -301,6 +321,7 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
     fromTopicId: string;
     toTopicId: string;
     at: number;
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<MemberMutationResult> {
     return this.runMemberScript({
       userId: input.userId,
@@ -309,6 +330,7 @@ export class RedisWorkTopicStore implements IWorkTopicStore {
       at: input.at,
       mode: 'transfer',
       fromTopicId: input.fromTopicId,
+      ...(input.commitTicket ? { commitTicket: input.commitTicket } : {}),
     });
   }
 

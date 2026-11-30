@@ -18,6 +18,19 @@ export interface WorkTopicThreadCreateTicket {
   readonly requestedTitle?: string | null;
 }
 
+/**
+ * Ticket commit carried BY the membership change.
+ *
+ * Membership + the `committed` marker must land together: a crash between the two
+ * would leave a `pending` ticket whose replay could re-add a conversation the user
+ * has already moved out.
+ */
+export interface WorkTopicTicketCommit {
+  readonly userId: string;
+  readonly idempotencyKey: string;
+  readonly ticket: WorkTopicThreadCreateTicket;
+}
+
 export interface WorkTopicStoreListOptions {
   readonly status?: WorkTopicStatus | 'all';
 }
@@ -74,6 +87,8 @@ export interface IWorkTopicStore {
     threadId: string;
     at: number;
     mode: 'add' | 'remove';
+    /** Committed together with this membership change, never as a second write. */
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<MemberMutationResult>;
 
   transferMember(input: {
@@ -82,6 +97,7 @@ export interface IWorkTopicStore {
     fromTopicId: string;
     toTopicId: string;
     at: number;
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<MemberMutationResult>;
 
   listMembers(userId: string, topicId: string): Promise<string[]>;

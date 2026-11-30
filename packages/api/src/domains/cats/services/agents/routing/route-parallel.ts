@@ -719,16 +719,24 @@ async function* routeParallelPrepared(
 
       // WorkTopic (v1): read-only topic snapshot, fail-open; never changes the frozen cwd.
       let workTopicContext: import('@cat-cafe/shared').WorkTopicAgentContext | undefined;
+      // Frozen ONCE for this turn: the prompt snapshot and the provider launch share it.
+      let frozenTopicWorkspace: import('../invocation/execution-workspace.js').FrozenExecutionWorkspace | undefined;
       if (deps.invocationDeps.workTopicService && routeThread?.workTopicId) {
         try {
-          // Same freeze the provider launch uses, so the injected cwd is the value
-          // the process will actually run in (never an independent re-derivation).
-          const frozenWorkingDirectory = await freezeTopicContextWorkspace(deps, threadId, userId, catId as string);
+          frozenTopicWorkspace =
+            (await freezeTopicContextWorkspace(
+              deps,
+              threadId,
+              userId,
+              catId as string,
+              catRegistry.tryGet(catId as string)?.config?.clientId,
+            )) ?? undefined;
           workTopicContext =
             (await deps.invocationDeps.workTopicService.buildAgentContext(userId, routeThread, {
-              frozenWorkingDirectory,
+              frozenWorkingDirectory: frozenTopicWorkspace?.workingDirectory ?? null,
             })) ?? undefined;
         } catch {
+          frozenTopicWorkspace = undefined;
           /* fail-open: an unavailable topic record does not block this turn */
         }
       }
@@ -1142,6 +1150,7 @@ async function* routeParallelPrepared(
       const remoteCancellation = createRemoteCancellationObserver();
       catRemoteCancellation.set(catId, remoteCancellation);
       const invocationStream = invokeSingleCat(deps.invocationDeps, {
+        ...(frozenTopicWorkspace ? { frozenWorkspace: frozenTopicWorkspace } : {}),
         toolEventLog: deps.toolEventLog,
         executionBinding: executionBindings.get(catId),
         ...(options.routingAdmission ? { routingAdmission: options.routingAdmission } : {}),

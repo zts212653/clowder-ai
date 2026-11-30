@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { findMonorepoRoot } from './monorepo-root.js';
 
 /**
@@ -70,9 +70,27 @@ async function topicPrivateRoots(env: NodeJS.ProcessEnv): Promise<TopicPrivateRo
   return cachedRoots;
 }
 
-/** Cheap, filesystem-free pre-check for the configured topic subtree. */
+/**
+ * Only a real topic directory is private.
+ *
+ * `topics/<topicId>/` uses the WorkTopic id space (`wtopic_...`); an ordinary
+ * pre-existing directory such as `topics/legacy-project/` keeps its normal
+ * workspace access. The pattern is the durable id shape, so the guard never
+ * depends on a store read (and cannot be widened by a missing record).
+ */
+const TOPIC_DIR_SEGMENT = /^wtopic_[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+
+function insideTopicDir(root: string, candidate: string): boolean {
+  if (!isWithinPath(root, candidate)) return false;
+  const rel = relative(comparable(root), comparable(candidate));
+  if (!rel) return false;
+  const first = rel.split(sep)[0] ?? '';
+  return TOPIC_DIR_SEGMENT.test(first);
+}
+
+/** Cheap, filesystem-free pre-check for one topic private directory. */
 export function isTopicPrivatePathLexical(candidate: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  return resolveTopicPrivateRoots(env).some((root) => isWithinPath(root, candidate));
+  return resolveTopicPrivateRoots(env).some((root) => insideTopicDir(root, candidate));
 }
 
 /** Canonical check for callers that already resolved the real path. */
@@ -81,7 +99,7 @@ export async function isTopicPrivateCanonicalPath(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<boolean> {
   const roots = await topicPrivateRoots(env);
-  return roots.canonical.some((root) => isWithinPath(root, canonicalCandidate));
+  return roots.canonical.some((root) => insideTopicDir(root, canonicalCandidate));
 }
 
 /** Full check: lexical first, then canonical (catches a symlink into the subtree). */

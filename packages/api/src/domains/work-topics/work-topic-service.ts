@@ -12,7 +12,12 @@ import type {
 } from '@cat-cafe/shared';
 import { WORK_TOPIC_ERROR_CODES, WORK_TOPIC_MAX_DIRECTORIES, WORK_TOPIC_MAX_MEMBERS } from '@cat-cafe/shared';
 import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
-import type { IWorkTopicStore, MemberMutationResult, WorkTopicStoreListOptions } from './store/WorkTopicStore.js';
+import type {
+  IWorkTopicStore,
+  MemberMutationResult,
+  WorkTopicStoreListOptions,
+  WorkTopicTicketCommit,
+} from './store/WorkTopicStore.js';
 import { buildAgentContextSnapshot } from './work-topic-agent-context.js';
 import {
   defaultWorkspaceRoot,
@@ -343,6 +348,8 @@ export class WorkTopicService {
     topicId: string;
     threadId: string;
     joinedAt: number;
+    /** When given, the creation ticket is committed in the same store change. */
+    commitTicket?: WorkTopicTicketCommit;
   }): Promise<void> {
     const result = await this.store.mutateMember({
       userId: input.userId,
@@ -350,6 +357,7 @@ export class WorkTopicService {
       threadId: input.threadId,
       at: input.joinedAt,
       mode: 'add',
+      ...(input.commitTicket ? { commitTicket: input.commitTicket } : {}),
     });
     await this.applyProjection(input.threadId, input.topicId, result, 'add');
   }

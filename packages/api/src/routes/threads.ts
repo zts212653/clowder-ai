@@ -83,13 +83,12 @@ import { projectThreadRelations } from '../domains/thread-navigation/thread-rela
 import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/video-studio/content-owner/global-artifact-work-lineage.js';
 import { isWorkTopicError } from '../domains/work-topics/work-topic-errors.js';
 import { createTopicThread } from '../domains/work-topics/work-topic-thread-create.js';
+import { decodeWorkTopicWorksCursor, encodeWorkTopicWorksCursor } from '../domains/work-topics/work-topic-works.js';
 import {
-  computeWorkTopicWorksScope,
-  decodeWorkTopicWorksCursor,
-  encodeWorkTopicWorksCursor,
-  projectWorkTopicWorksPage,
-} from '../domains/work-topics/work-topic-works.js';
-import { readWorkTopicRecentWorks } from '../domains/work-topics/work-topic-works-read.js';
+  readWorkTopicRecentWorks,
+  readWorkTopicWorksPage,
+  WORK_TOPIC_WORKS_SCAN_LIMIT,
+} from '../domains/work-topics/work-topic-works-read.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
@@ -1967,55 +1966,84 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         if (!query.success) return reply.code(400).send({ error: 'Invalid paged works query' });
         const started = performance.now();
         try {
-          // WorkTopic (v1): pages may be scoped to member conversations; a membership
-          // change invalidates the previous cursor scope instead of skipping entries.
-          let threads = await threadStore.list(userId);
-          let workTopicScope: string | undefined;
-          let artifactCursor = query.data.cursor;
-          let workTopicDeliveries: WorkTopicDelivery[] = [];
-          // Deliveries belong to the first page of a topic paging session only.
-          const includeDeliveries = query.data.workTopicId !== undefined && query.data.cursor === undefined;
+          // WorkTopic (v1): one merged page over both tracks, keyed by work identity.
+          // A cursor whose membership scope changed is refused instead of skipping.
           if (query.data.workTopicId) {
             if (!opts.workTopicService || !opts.workTopicStore) {
               reply.status(503);
               return { error: 'Work topics are unavailable on this Host' };
             }
-            const topic = await opts.workTopicService.requireTopic(userId, query.data.workTopicId, {
-              allowArchived: true,
-            });
-            const membershipVersion = await opts.workTopicStore.getMembershipVersion(topic.id);
-            workTopicScope = computeWorkTopicWorksScope({
-              userId,
-              workTopicId: topic.id,
-              membershipVersion,
-            });
-            if (query.data.scope && query.data.scope !== workTopicScope) {
+            const cursor = query.data.cursor ? decodeWorkTopicWorksCursor(query.data.cursor) : null;
+            if (query.data.cursor && !cursor) {
               reply.status(409);
               return {
                 error: 'Works cursor scope changed; reload the first page',
                 code: WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
-                scope: workTopicScope,
               };
             }
-            if (query.data.cursor) {
-              const decoded = decodeWorkTopicWorksCursor(query.data.cursor);
-              if (!decoded || decoded.scope !== workTopicScope) {
+            const lineage = (artifacts: GlobalArtifactDTO[]) =>
+              projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, artifacts);
+            const readAccepted = (threadId: string, messages: readonly StoredMessage[]) =>
+              readAcceptedWorkspaceArtifacts(
+                opts.acceptedWorkspaceArtifacts,
+                userId,
+                threadId,
+                projectAppliedWorkspaceReceipts(messages),
+              );
+            let page: Awaited<ReturnType<typeof readWorkTopicWorksPage>>;
+            try {
+              page = await readWorkTopicWorksPage({
+                userId,
+                workTopicId: query.data.workTopicId,
+                ...(cursor ? { cursorScope: cursor.scope } : query.data.scope ? { cursorScope: query.data.scope } : {}),
+                ...(cursor?.after ? { after: cursor.after } : {}),
+                workTopicService: opts.workTopicService,
+                workTopicStore: opts.workTopicStore,
+                readRecent: (memberThreadIds) =>
+                  readRecentWorksView({
+                    userId,
+                    limit: WORK_TOPIC_WORKS_SCAN_LIMIT,
+                    memberThreadIds,
+                    threadStore,
+                    messageStore,
+                    independent: opts.artifactWorkLineage?.independent,
+                    resolveLineage: lineage,
+                    readAccepted,
+                  }),
+              });
+            } catch (error) {
+              if (isWorkTopicError(error) && error.code === WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED) {
                 reply.status(409);
-                return {
-                  error: 'Works cursor scope changed; reload the first page',
-                  code: WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
-                  scope: workTopicScope,
-                };
+                return { error: 'Works cursor scope changed; reload the first page', code: error.code };
               }
-              artifactCursor = decoded.cursor;
+              throw error;
             }
-            const members = new Set(await opts.workTopicStore.listMembers(userId, topic.id));
-            threads = threads.filter((thread) => members.has(thread.id));
-            if (includeDeliveries) workTopicDeliveries = await opts.workTopicStore.listDeliveries(topic.id);
+            request.log.info(
+              {
+                worksPage: {
+                  workTopicId: query.data.workTopicId,
+                  durationMs: performance.now() - started,
+                  complete: page.complete,
+                },
+              },
+              'Merged work topic works page',
+            );
+            return {
+              artifacts: page.artifacts,
+              workLineage: page.workLineage,
+              pageTotal: page.pageTotal,
+              view: 'works',
+              complete: page.complete,
+              deliveries: page.deliveries,
+              cards: page.cards,
+              workTopicScope: page.scope,
+              ...(page.next ? { nextCursor: encodeWorkTopicWorksCursor({ scope: page.scope, after: page.next }) } : {}),
+            };
           }
+          const threads = await threadStore.list(userId);
           const page = await readGlobalWorksPage({
             userId,
-            cursor: artifactCursor,
+            ...(query.data.cursor ? { cursor: query.data.cursor } : {}),
             threads,
             messages: messageStore,
             tasks: taskStore,
@@ -2042,35 +2070,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             { worksPage: { ...page.cost, durationMs: performance.now() - started, complete: page.complete } },
             'Bounded global works page',
           );
-          const topicPage = workTopicScope
-            ? projectWorkTopicWorksPage({
-                artifacts: projected.artifacts,
-                deliveries: workTopicDeliveries,
-                includeDeliveries,
-              })
-            : undefined;
+          const topicPage = undefined;
           return {
             artifacts: projected.artifacts,
             workLineage: projected.workLineage,
-            pageTotal: topicPage ? topicPage.pageTotal : projected.artifacts.length,
+            pageTotal: projected.artifacts.length,
             view: 'works',
             complete: page.complete,
-            ...(topicPage
-              ? {
-                  // Deliveries appear on the first page only; each card has a stable
-                  // identity so the artifact pages plus that first page never overlap.
-                  deliveries: topicPage.deliveries,
-                  cards: topicPage.cards,
-                  workTopicScope,
-                }
-              : {}),
-            ...(page.nextCursor
-              ? {
-                  nextCursor: workTopicScope
-                    ? encodeWorkTopicWorksCursor({ scope: workTopicScope, cursor: page.nextCursor })
-                    : page.nextCursor,
-                }
-              : {}),
+            ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
           };
         } catch (error) {
           if (error instanceof WorksPageError) return reply.code(error.statusCode).send({ error: error.message });

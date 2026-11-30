@@ -47,23 +47,38 @@ function unavailable(reason: string, path: string): WorkTopicError {
   );
 }
 
-function replayFromTicket(
+/** Windows path comparisons are case-insensitive; the durable decision is a path. */
+function samePath(left: string, right: string): boolean {
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/**
+ * Validate a retry against the directory decision the first attempt actually made.
+ *
+ * The durable decision is the resolved PATH, not a binding id: a key is allowed to
+ * arrive with a different binding that still resolves to the same frozen directory,
+ * and a binding that now resolves elsewhere is a conflict instead of a silent 200.
+ */
+async function assertRequestMatchesPath(
   topic: WorkTopic,
   input: TopicThreadCreationInput,
-  ticket: WorkTopicThreadCreateTicket,
-): TopicThreadCreationPlan {
-  const conflicts =
-    ticket.workTopicId !== topic.id ||
-    (input.directoryBindingId !== undefined && input.directoryBindingId !== ticket.requestedBindingId) ||
-    (input.projectPath !== undefined && input.projectPath !== ticket.resolvedProjectPath);
-  if (conflicts) {
-    throw new WorkTopicError(
+  deps: { store: IWorkTopicStore },
+  resolvedProjectPath: string,
+  context: { threadId: string; workTopicId: string },
+): Promise<void> {
+  const conflict = () =>
+    new WorkTopicError(
       WORK_TOPIC_ERROR_CODES.IDEMPOTENCY_CONFLICT,
       'This idempotency key already created a different conversation',
-      { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
+      context,
     );
+  if (input.projectPath !== undefined && !samePath(input.projectPath, resolvedProjectPath)) throw conflict();
+  if (input.directoryBindingId !== undefined) {
+    const binding = await deps.store.getDirectory(topic.id, input.directoryBindingId);
+    if (!binding) throw conflict();
+    const effective = await resolveBindingEffectivePath(binding);
+    if (!effective.ok || !samePath(effective.path, resolvedProjectPath)) throw conflict();
   }
-  return { topic, projectPath: ticket.resolvedProjectPath, bindingId: ticket.requestedBindingId, replay: ticket };
 }
 
 /** Resolve the binding's effective directory (root + validated subPath), then admit execution. */
@@ -131,11 +146,30 @@ export async function planThreadCreation(
 
   if (input.idempotencyKey) {
     const ticket = await deps.store.getThreadCreateTicket(input.userId, input.idempotencyKey);
-    if (ticket) return replayFromTicket(topic, input, ticket);
+    if (ticket) {
+      if (ticket.workTopicId !== topic.id) {
+        throw new WorkTopicError(
+          WORK_TOPIC_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+          'This idempotency key already created a different conversation',
+          { threadId: ticket.threadId, workTopicId: ticket.workTopicId },
+        );
+      }
+      await assertRequestMatchesPath(topic, input, deps, ticket.resolvedProjectPath, {
+        threadId: ticket.threadId,
+        workTopicId: ticket.workTopicId,
+      });
+      return {
+        topic,
+        projectPath: ticket.resolvedProjectPath,
+        bindingId: ticket.requestedBindingId,
+        replay: ticket,
+      };
+    }
 
     // No ticket: the first attempt may have died after creating the conversation.
     // The deterministic owned-thread id is durable evidence, so recover without
-    // resolving directories again (the original binding may be gone by now).
+    // resolving directories again (the original binding may be gone by now), and
+    // still refuse a retry whose requested directory is not the frozen one.
     const ownedId = ownedThreadFromSeed({
       userId: input.userId,
       idempotencyKey: input.idempotencyKey,
@@ -144,6 +178,10 @@ export async function planThreadCreation(
     }).id;
     const owned = deps.threadStore ? await deps.threadStore.get(ownedId) : null;
     if (owned && !owned.deletedAt && owned.workTopicId === topic.id) {
+      await assertRequestMatchesPath(topic, input, deps, owned.projectPath, {
+        threadId: owned.id,
+        workTopicId: topic.id,
+      });
       return {
         topic,
         projectPath: owned.projectPath,
@@ -286,15 +324,24 @@ export async function createTopicThread(
     state: 'pending',
     requestedTitle: input.title ?? null,
   };
+  // Pending first (so a crash before membership is diagnosable), then membership
+  // and the committed marker in ONE store change.
   if (input.idempotencyKey) await writeTicket(deps, input.userId, input.idempotencyKey, ticket);
   await deps.service.registerThreadMembership({
     userId: input.userId,
     topicId: plan.topic.id,
     threadId: thread.id,
     joinedAt: Date.now(),
+    ...(input.idempotencyKey
+      ? {
+          commitTicket: {
+            userId: input.userId,
+            idempotencyKey: input.idempotencyKey,
+            ticket: { ...ticket, state: 'committed' as const },
+          },
+        }
+      : {}),
   });
-  if (input.idempotencyKey)
-    await writeTicket(deps, input.userId, input.idempotencyKey, { ...ticket, state: 'committed' });
   return { kind: 'created', thread };
 }
 
@@ -313,8 +360,16 @@ async function replayTicket(
     topicId: plan.topic.id,
     threadId: existing.id,
     joinedAt: Date.now(),
+    ...(input.idempotencyKey
+      ? {
+          commitTicket: {
+            userId: input.userId,
+            idempotencyKey: input.idempotencyKey,
+            ticket: { ...plan.replay, state: 'committed' as const },
+          },
+        }
+      : {}),
   });
-  await writeTicket(deps, input.userId, input.idempotencyKey ?? '', { ...plan.replay, state: 'committed' });
   return { kind: 'replayed', thread: existing };
 }
 
@@ -332,16 +387,22 @@ async function recoverOwnedThread(
     topicId: plan.topic.id,
     threadId: existing.id,
     joinedAt: Date.now(),
+    ...(input.idempotencyKey
+      ? {
+          commitTicket: {
+            userId: input.userId,
+            idempotencyKey: input.idempotencyKey,
+            ticket: {
+              threadId: existing.id,
+              workTopicId: plan.topic.id,
+              requestedBindingId: plan.bindingId,
+              resolvedProjectPath: existing.projectPath,
+              state: 'committed' as const,
+              requestedTitle: input.title ?? null,
+            },
+          },
+        }
+      : {}),
   });
-  if (input.idempotencyKey) {
-    await writeTicket(deps, input.userId, input.idempotencyKey, {
-      threadId: existing.id,
-      workTopicId: plan.topic.id,
-      requestedBindingId: plan.bindingId,
-      resolvedProjectPath: existing.projectPath,
-      state: 'committed',
-      requestedTitle: input.title ?? null,
-    });
-  }
   return { kind: 'replayed', thread: existing };
 }

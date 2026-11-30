@@ -43,87 +43,135 @@ function latestWorkByContentRef(artifacts: readonly GlobalArtifactDTO[]): Map<st
 /**
  * Merge track A (conversation works) with track B (explicit delivery ledger).
  *
- * A delivery that names the same F309 `contentRef` as a collected work becomes a
- * single card, while same-named files from different repositories/conversations
- * stay distinct because identity is the contentRef / delivery id, never the name.
+ * Identity is the F309 `contentRef`, never the name or the source: a delivery that
+ * names a collected work becomes ONE card, and two deliveries naming the same work
+ * (different idempotency keys) also collapse to that single card. Same-named files
+ * from different repositories/conversations stay distinct because they have
+ * different contentRefs.
  */
 export function mergeWorkTopicWorks(
   artifacts: readonly GlobalArtifactDTO[],
   deliveries: readonly WorkTopicDelivery[],
 ): WorkTopicWorkCard[] {
   const byContentRef = latestWorkByContentRef(artifacts);
-  const cards: WorkTopicWorkCard[] = [];
-  const mergedContentRefs = new Set<string>();
+  const deliveryByContentRef = new Map<string, WorkTopicDelivery>();
+  const standalone: WorkTopicDelivery[] = [];
   for (const delivery of deliveries) {
     const contentRef = delivery.sourceWorkContentRef;
-    const artifact = contentRef ? byContentRef.get(contentRef) : undefined;
-    if (!artifact || !contentRef) {
+    if (!contentRef) {
+      standalone.push(delivery);
+      continue;
+    }
+    const current = deliveryByContentRef.get(contentRef);
+    if (!current || delivery.createdAt > current.createdAt) deliveryByContentRef.set(contentRef, delivery);
+  }
+
+  const cards: WorkTopicWorkCard[] = [];
+  for (const [contentRef, delivery] of deliveryByContentRef) {
+    const artifact = byContentRef.get(contentRef);
+    if (!artifact) {
       cards.push({ kind: 'topic-delivery', delivery, createdAt: delivery.createdAt });
       continue;
     }
-    mergedContentRefs.add(contentRef);
     cards.push({ kind: 'merged', artifact, delivery, createdAt: Math.max(artifact.createdAt, delivery.createdAt) });
   }
+  for (const delivery of standalone) {
+    cards.push({ kind: 'topic-delivery', delivery, createdAt: delivery.createdAt });
+  }
+  const claimedContentRefs = new Set([...deliveryByContentRef.keys()]);
   for (const artifact of artifacts) {
     const contentRef = artifact.work?.contentRef;
-    if (contentRef && mergedContentRefs.has(contentRef)) continue;
+    if (contentRef && claimedContentRefs.has(contentRef)) continue;
     cards.push({ kind: 'thread-work', artifact, createdAt: artifact.createdAt });
   }
-  return cards.sort((left, right) => right.createdAt - left.createdAt || cardKey(left).localeCompare(cardKey(right)));
+  return cards.sort(
+    (left, right) => right.createdAt - left.createdAt || workTopicCardKey(left).localeCompare(workTopicCardKey(right)),
+  );
 }
 
-function cardKey(card: WorkTopicWorkCard): string {
-  if (card.kind === 'thread-work') return `a:${card.artifact.threadId}`;
+/** Stable identity of one card; the same work always yields the same key. */
+export function workTopicCardKey(card: WorkTopicWorkCard): string {
   if (card.kind === 'topic-delivery') return `d:${card.delivery.deliveryId}`;
-  return `m:${card.delivery.deliveryId}`;
+  const contentRef = card.artifact.work?.contentRef;
+  if (contentRef) return `c:${contentRef}`;
+  // Works without a contentRef fall back to their own coordinates (a thread can
+  // hold several such works, so the thread id alone is not an identity).
+  return `a:${card.artifact.threadId}:${card.artifact.createdAt}:${card.artifact.name ?? ''}`;
+}
+
+export interface WorkTopicWorksPosition {
+  readonly createdAt: number;
+  readonly key: string;
 }
 
 export interface WorkTopicWorksPage {
   readonly cards: WorkTopicWorkCard[];
-  /** Deliveries are part of the first page only, so they are never duplicated across pages. */
+  readonly artifacts: GlobalArtifactDTO[];
   readonly deliveries: WorkTopicDelivery[];
   /** Page-local card count; the same unit the artifact page reports as `pageTotal`. */
   readonly pageTotal: number;
+  readonly next?: WorkTopicWorksPosition;
+}
+
+/** Sort position of the last card already delivered, for keyset paging. */
+export function worksPositionOf(card: WorkTopicWorkCard): WorkTopicWorksPosition {
+  return { createdAt: card.createdAt, key: workTopicCardKey(card) };
 }
 
 /**
- * One topic page.
- *
- * Deliveries are emitted on the FIRST page of a topic paging session only. That
- * keeps every card in exactly one page (no duplicates on page 2) and makes
- * `pageTotal` the page's own card count instead of a second, conflicting total.
+ * One page of the merged stream. Cards are ordered by (createdAt desc, key asc);
+ * the cursor is the last delivered position, so a page never repeats a card even
+ * when a delivery and its source work would otherwise land on different pages.
  */
-export function projectWorkTopicWorksPage(input: {
-  artifacts: readonly GlobalArtifactDTO[];
-  deliveries: readonly WorkTopicDelivery[];
-  includeDeliveries: boolean;
-}): WorkTopicWorksPage {
-  if (!input.includeDeliveries) {
-    const cards: WorkTopicWorkCard[] = input.artifacts.map((artifact) => ({
-      kind: 'thread-work',
-      artifact,
-      createdAt: artifact.createdAt,
-    }));
-    return { cards, deliveries: [], pageTotal: cards.length };
+export function paginateWorkTopicCards(
+  cards: readonly WorkTopicWorkCard[],
+  after: WorkTopicWorksPosition | undefined,
+  pageSize: number,
+): WorkTopicWorksPage {
+  const remaining = after
+    ? cards.filter(
+        (card) =>
+          card.createdAt < after.createdAt ||
+          (card.createdAt === after.createdAt && workTopicCardKey(card) > after.key),
+      )
+    : [...cards];
+  const page = remaining.slice(0, pageSize);
+  const artifacts: GlobalArtifactDTO[] = [];
+  const deliveries: WorkTopicDelivery[] = [];
+  for (const card of page) {
+    if (card.kind === 'thread-work') artifacts.push(card.artifact);
+    else if (card.kind === 'topic-delivery') deliveries.push(card.delivery);
+    else {
+      artifacts.push(card.artifact);
+      deliveries.push(card.delivery);
+    }
   }
-  const cards = mergeWorkTopicWorks(input.artifacts, input.deliveries);
-  return { cards, deliveries: [...input.deliveries], pageTotal: cards.length };
+  const last = page.at(-1);
+  return {
+    cards: page,
+    artifacts,
+    deliveries,
+    pageTotal: page.length,
+    ...(last && remaining.length > page.length ? { next: worksPositionOf(last) } : {}),
+  };
 }
 
 export interface WorkTopicWorksCursor {
-  readonly v: 1;
+  readonly v: 2;
+  readonly kind: 'merged';
   /** Membership scope the page was rendered under. */
   readonly scope: string;
-  /** Wrapped artifact-page cursor; absent when the artifact page is exhausted. */
-  readonly cursor?: string;
+  /** Last delivered card; absent on the first page. */
+  readonly after?: WorkTopicWorksPosition;
 }
 
 /** Encode the topic page cursor so a membership change invalidates it. */
-export function encodeWorkTopicWorksCursor(input: { scope: string; cursor?: string }): string {
+export function encodeWorkTopicWorksCursor(input: { scope: string; after?: WorkTopicWorksPosition }): string {
   const payload: WorkTopicWorksCursor = {
-    v: 1,
+    v: 2,
+    kind: 'merged',
     scope: input.scope,
-    ...(input.cursor ? { cursor: input.cursor } : {}),
+    ...(input.after ? { after: input.after } : {}),
   };
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
@@ -132,14 +180,16 @@ export function decodeWorkTopicWorksCursor(raw: string): WorkTopicWorksCursor | 
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
     if (!parsed || typeof parsed !== 'object') return null;
-    const candidate = parsed as { v?: unknown; scope?: unknown; cursor?: unknown };
-    if (candidate.v !== 1 || typeof candidate.scope !== 'string') return null;
-    if (candidate.cursor !== undefined && typeof candidate.cursor !== 'string') return null;
-    return {
-      v: 1,
-      scope: candidate.scope,
-      ...(typeof candidate.cursor === 'string' && candidate.cursor ? { cursor: candidate.cursor } : {}),
-    };
+    const candidate = parsed as { v?: unknown; kind?: unknown; scope?: unknown; after?: unknown };
+    if (candidate.v !== 2 || candidate.kind !== 'merged' || typeof candidate.scope !== 'string') return null;
+    let after: WorkTopicWorksPosition | undefined;
+    if (candidate.after !== undefined) {
+      if (!candidate.after || typeof candidate.after !== 'object') return null;
+      const position = candidate.after as { createdAt?: unknown; key?: unknown };
+      if (typeof position.createdAt !== 'number' || typeof position.key !== 'string') return null;
+      after = { createdAt: position.createdAt, key: position.key };
+    }
+    return { v: 2, kind: 'merged', scope: candidate.scope, ...(after ? { after } : {}) };
   } catch {
     return null;
   }

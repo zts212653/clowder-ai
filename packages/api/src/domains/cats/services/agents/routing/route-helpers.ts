@@ -72,6 +72,7 @@ import {
   resolveVisibleReplyParent,
 } from '../../stores/visibility.js';
 import type { AgentMessage, AgentRouteIntent, AgentService, ToolExecutionPolicy } from '../../types.js';
+import type { FrozenExecutionWorkspace } from '../invocation/execution-workspace.js';
 import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from '../invocation/execution-workspace.js';
 import type { InvocationDeps } from '../invocation/invoke-single-cat.js';
 import type { OwnerAuthProvenance } from '../invocation/owner-auth-provenance.js';
@@ -132,27 +133,29 @@ export interface RouteBroadcaster {
 }
 
 /**
- * WorkTopic (v1): the cwd a provider launch actually freezes for this turn.
+ * WorkTopic (v1): freeze this turn's cwd ONCE, for both the prompt and the launch.
  *
- * Both the serial and parallel routes use it for the D22 context snapshot, so the
- * injected directory is the frozen value rather than an independent guess. Any
- * failure is reported as `null` (explicit unknown) and never invented.
+ * The value is handed to `invokeSingleCat` as `frozenWorkspace`, so the provider
+ * launch reuses it instead of freezing a second time; the D22 snapshot reads the
+ * same `workingDirectory`. Provider is passed exactly as the launch resolves it.
+ * Any failure returns `null` (explicit unknown) and never invents a directory.
  */
 export async function freezeTopicContextWorkspace(
   deps: RouteStrategyDeps,
   threadId: string,
   userId: string,
   catId: string,
-): Promise<string | null> {
+  provider?: string,
+): Promise<FrozenExecutionWorkspace | null> {
   const service = deps.services[catId];
   try {
-    const frozen = await freezeExecutionWorkspace({
+    return await freezeExecutionWorkspace({
       threadStore: deps.invocationDeps.threadStore,
       threadId,
       userId,
+      ...(provider ? { provider } : {}),
       ...(service ? { requiresAgyWorkspace: requiresAgyThreadWorkspace(service) } : {}),
     });
-    return frozen.workingDirectory ?? null;
   } catch {
     return null;
   }
