@@ -14,6 +14,7 @@ import { resolveCurationProvider } from './domains/memory/curation-provider.js';
 import { type CurationProvider, createLunaCurationClient } from './domains/memory/LunaCurationClient.js';
 import { ensureMemoryOperationsThread } from './domains/memory/MemoryOperationsThread.js';
 import { createSummaryCompactionTaskSpec } from './domains/memory/SummaryCompactionTaskSpec.js';
+import type { SummaryProjectionWriter } from './domains/memory/summary-compaction-effects.js';
 import { reconcileSummaryPendingInput } from './domains/memory/summary-pending-input.js';
 import type { TaskRunnerV2 } from './infrastructure/scheduler/TaskRunnerV2.js';
 import type { DeliverOpts } from './infrastructure/scheduler/types.js';
@@ -23,6 +24,7 @@ export async function registerLunaCuration(deps: {
   app: FastifyInstance;
   db: Database.Database;
   runExclusive?: <T>(fn: () => T) => Promise<T>;
+  summaryWriter?: () => SummaryProjectionWriter | undefined;
   projectRoot: string;
   ownerUserId: string;
   householdTimeZone: string;
@@ -91,6 +93,7 @@ export async function registerLunaCuration(deps: {
   deps.taskRunner.register(
     createSummaryCompactionTaskSpec({
       db,
+      summaryWriter: deps.summaryWriter,
       runExclusive: deps.runExclusive,
       enabled: () => preference().enabled,
       curation: {

@@ -187,6 +187,91 @@ export function commitSummaryProjection(
   return tx.immediate();
 }
 
+export interface SummaryCommitPayload {
+  threadId: string;
+  cursor: string;
+  now: string;
+  mergedSummary: string;
+  totalTokens: number;
+  expectedSummary: string | null;
+  expectedWatermark: string | null;
+  fence: { preparedCount: number; committedEpoch: string };
+  retained: { messageCount: number; tokenCount: number; signalFlags: number; carryOver: number };
+  segments: Array<{
+    summary: string;
+    topicKey: string;
+    topicLabel: string;
+    boundaryReason: string;
+    boundaryConfidence: 'high' | 'medium' | 'low';
+    fromMessageId: string;
+    toMessageId: string;
+    messageCount: number;
+    relatedSegmentIds?: string[];
+  }>;
+  modelId: string;
+  promptVersion: string;
+  curationState: import('./curation/LunaCurationState.js').LunaCurationState | null;
+}
+
+/** The installed writer owns the projection; the Host only reads the CAS inputs. */
+export type SummaryProjectionWriter = (input: SummaryCommitPayload) => Promise<boolean>;
+
+export async function commitSummaryProjectionThrough(
+  deps: Pick<SummaryCompactionDeps, 'db'>,
+  writer: SummaryProjectionWriter,
+  input: SummaryProjectionInput,
+): Promise<boolean> {
+  const {
+    threadId,
+    lastMessageId,
+    result,
+    now,
+    mergedSummary,
+    totalTokens,
+    suppressionFence,
+    processedMessages,
+    pendingMessages,
+    expectedSummary,
+    settlement,
+  } = input;
+  const pending = deps.db
+    .prepare(
+      'SELECT last_summarized_message_id, pending_message_count, pending_token_count, pending_signal_flags FROM summary_state WHERE thread_id = ?',
+    )
+    .get(threadId) as
+    | {
+        last_summarized_message_id: string | null;
+        pending_message_count: number;
+        pending_token_count: number;
+        pending_signal_flags: number;
+      }
+    | undefined;
+  if (!pending) return false;
+  const retained = settlement
+    ? retainSummaryInputCounters(pending, settlement.processed, settlement.pending)
+    : retainUnprocessedCounters(pending, processedMessages, pendingMessages);
+  return writer({
+    threadId,
+    cursor: lastMessageId,
+    now,
+    mergedSummary,
+    totalTokens,
+    expectedSummary: expectedSummary ?? null,
+    expectedWatermark: pending.last_summarized_message_id,
+    fence: { preparedCount: suppressionFence.preparedCount, committedEpoch: suppressionFence.committedEpoch },
+    retained: {
+      messageCount: retained.count,
+      tokenCount: retained.tokens,
+      signalFlags: retained.flags,
+      carryOver: Number(retained.carryOver),
+    },
+    segments: result.segments.map((segment) => ({ ...segment })),
+    modelId: result.modelId ?? 'unknown',
+    promptVersion: result.promptVersion ?? 'g2-thread-abstract-v2',
+    curationState: result.curationState ?? null,
+  });
+}
+
 export async function reEmbedSummary(
   deps: SummaryCompactionDeps,
   threadId: string,

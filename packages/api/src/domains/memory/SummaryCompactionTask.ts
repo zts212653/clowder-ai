@@ -2,11 +2,13 @@ import type Database from 'better-sqlite3';
 import type { AbstractiveMessage, SummaryAttempt, SummaryGenerationUsage } from './abstractive-summary-types.js';
 import {
   commitSummaryProjection,
+  commitSummaryProjectionThrough,
   countCoveredSummaryMessages,
   readRecallSuppressionFence,
   reEmbedSummary,
   refreshSummaryBacklog,
   reportSummaryAttempt,
+  type SummaryProjectionWriter,
 } from './summary-compaction-effects.js';
 import { SUMMARY_CONFIG } from './summary-config.js';
 import { isSummaryEligible } from './summary-eligibility.js';
@@ -34,6 +36,8 @@ interface ThreadLastActivity {
 export interface SummaryCompactionDeps {
   /** SQLite database (evidence.sqlite) */
   db: Database.Database;
+  /** The installed memory writer owns the projection; the Host only reads its CAS inputs. */
+  summaryWriter?: () => SummaryProjectionWriter | undefined;
   /** Share the append delta writer's queue; never hold it while calling the model. */
   runExclusive?: <T>(fn: () => T) => Promise<T>;
   /** Feature flag check */
@@ -179,23 +183,27 @@ export async function processThread(
     const now = new Date().toISOString();
     const mergedSummary = result.segments.map((s) => s.summary).join('\n\n');
     const totalTokens = mergedSummary.length / 4;
+    const projection = {
+      threadId: state.thread_id,
+      lastMessageId: settlement.lastMessageId,
+      settlement,
+      result,
+      now,
+      mergedSummary,
+      totalTokens,
+      suppressionFence,
+      expectedSummary: evidenceRow?.summary ?? null,
+      processedMessages: messages.slice(0, coveredCount),
+      pendingMessages: messages.slice(coveredCount),
+    };
+    const writer = deps.summaryWriter?.();
     const commit = () => {
       signal?.throwIfAborted();
-      return commitSummaryProjection(deps, {
-        threadId: state.thread_id,
-        lastMessageId: settlement.lastMessageId,
-        settlement,
-        result,
-        now,
-        mergedSummary,
-        totalTokens,
-        suppressionFence,
-        expectedSummary: evidenceRow?.summary ?? null,
-        processedMessages: messages.slice(0, coveredCount),
-        pendingMessages: messages.slice(coveredCount),
-      });
+      return writer
+        ? commitSummaryProjectionThrough(deps, writer, projection)
+        : commitSummaryProjection(deps, projection);
     };
-    committed = deps.runExclusive ? await deps.runExclusive(commit) : commit();
+    committed = writer ? await commit() : deps.runExclusive ? await deps.runExclusive(commit) : await commit();
     if (!committed) return false;
 
     // The watermark is now canonical. Derived embedding and backlog refresh must

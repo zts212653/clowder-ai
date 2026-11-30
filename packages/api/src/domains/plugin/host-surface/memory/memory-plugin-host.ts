@@ -11,12 +11,14 @@ import { type EntityDispatchInput, entityOutputSchemas } from '@clowder-ai/plugi
 import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
 import {
   INDEX_PROJECT_DOCUMENTS,
+  INDEX_SUMMARY_COMMIT,
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
   INDEX_VECTORS_FINISH,
   INDEX_VECTORS_MAINTAIN,
   INDEX_VECTORS_PREPARE,
   type MemoryIndexStatusRequest,
+  type MemoryIndexSummaryCommit,
   type MemoryIndexVectorsCommit,
   type MemoryIndexVectorsFinish,
   type MemoryIndexVectorsMaintain,
@@ -25,6 +27,7 @@ import {
   type MemoryProjectIndexRequest,
   type MemoryThreadIndexWrite,
   memoryIndexStatusResult,
+  memoryIndexSummaryCommitResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { type MatterDispatchInput, matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import {
@@ -112,6 +115,7 @@ type MemoryDispatch =
   | EntityDispatchInput
   | EventDispatchInput
   | MemoryIndexStatusRequest
+  | MemoryIndexSummaryCommit
   | MemoryProjectIndexRequest
   | MemoryProjectDocuments
   | MemoryThreadIndexWrite
@@ -193,6 +197,7 @@ export class MemoryPluginHost {
     tasteWrite: boolean;
     projectIndex: boolean;
     threadIndex: boolean;
+    summaryCommit: boolean;
     vectorIndex: boolean;
     vectorMaintenance: boolean;
     ready: boolean;
@@ -238,6 +243,7 @@ export class MemoryPluginHost {
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
+      summaryCommit: offered.operations.includes(INDEX_SUMMARY_COMMIT),
       vectorMaintenance: offered.operations.includes(INDEX_VECTORS_MAINTAIN),
       vectorIndex: [INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH].every((op) =>
         offered.operations.includes(op),
@@ -270,6 +276,10 @@ export class MemoryPluginHost {
 
   canMaintainVectors() {
     return this.#binding?.ready === true && this.#binding.vectorMaintenance && !this.#rollbackDraining;
+  }
+
+  canCommitSummary() {
+    return this.#binding?.ready === true && this.#binding.summaryCommit && !this.#rollbackDraining;
   }
 
   searchDocuments(input: SearchInput, userId: string, signal?: AbortSignal) {
@@ -409,6 +419,7 @@ export class MemoryPluginHost {
       (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
       (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
+      (request.operation === INDEX_SUMMARY_COMMIT && !binding.summaryCommit) ||
       (request.operation === INDEX_VECTORS_MAINTAIN && !binding.vectorMaintenance) ||
       (!binding.vectorIndex &&
         (request.operation === INDEX_VECTORS_COMMIT ||
