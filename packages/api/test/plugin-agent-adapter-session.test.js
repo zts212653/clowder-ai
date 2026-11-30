@@ -205,3 +205,55 @@ test(
     ]);
   },
 );
+
+test('adapter turn publishes only the native binding verified for that Host turn', async () => {
+  const { createAgentAdapterSessionProvider } = await import(
+    '../dist/domains/plugin/declared/agent-adapter-session-provider.js'
+  );
+  const signal = new AbortController().signal;
+  const verified = {
+    v: 1,
+    carrier: 'agy_stream_json',
+    cliSessionId: 'proved-native',
+    agentName: 'cat-cafe-host-fixture-readonly',
+    profileHome: '/profile',
+    workspaceRoot: '/work',
+    model: 'fixture-model',
+    l0Hash: 'fixture-proof',
+    permissionMode: 'request-review',
+  };
+  const provider = createAgentAdapterSessionProvider((action, input, _signal, scope) => {
+    if (action === 'openSession') return Promise.resolve({ ok: true, binding: { state: 'pending_first_input' } });
+    return Promise.resolve(
+      (async function* () {
+        scope.recordNativeBinding(verified);
+        if (input.prompt !== 'continue') {
+          yield { type: 'native_bound', nativeSessionId: input.prompt === 'wrong' ? 'different' : 'proved-native' };
+        }
+        yield { type: 'output', text: 'result' };
+        yield { type: 'done', outcome: 'completed' };
+      })(),
+    );
+  }, signal);
+  const opts = { instructions: 'identity', cwd: '/work' };
+  const open = (sessionId) => provider.openSession({ ...opts, sessionId }, signal);
+  const turn = (sessionId, text) =>
+    provider.startTurn(
+      sessionId,
+      {
+        invocation: { invocationId: text, callbackEnv: {}, mcpServers: [] },
+        prompt: { kind: 'frozen', text },
+      },
+      signal,
+    );
+  assert.equal((await open('host-a')).ok, true);
+  const first = await turn('host-a', 'first');
+  const events = await Array.fromAsync(first.events);
+  assert.equal(events[0].type, 'native_bound');
+  assert.deepEqual(events[0].nativeSessionBinding, verified);
+  const next = await turn('host-a', 'continue');
+  assert.deepEqual((await Array.fromAsync(next.events))[0].nativeSessionBinding, verified);
+  assert.equal((await open('host-b')).ok, true);
+  const wrong = await turn('host-b', 'wrong');
+  await assert.rejects(wrong.events[Symbol.asyncIterator]().next(), /Invalid Agent adapter session data/);
+});

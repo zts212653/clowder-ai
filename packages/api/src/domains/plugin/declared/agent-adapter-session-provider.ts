@@ -58,9 +58,11 @@ export function createAgentAdapterSessionProvider(
     stream: AsyncIterable<unknown>,
     sessionId: string,
     turn: TurnRef,
+    readVerifiedBinding: () => NativeSessionBinding | undefined,
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
+    let publishedTurnBinding = false;
     if (admitted)
       yield {
         type: 'native_bound',
@@ -75,21 +77,42 @@ export function createAgentAdapterSessionProvider(
       const result = agentAdapterEventSchema.safeParse(value);
       if (!result.success) protocolError();
       const event = result.data;
-      seq += 1;
-      if (event.type !== 'native_bound') {
-        yield { ...event, scope: 'turn', sessionId, turn, seq };
-        if (event.type === 'done') return;
+      const verified = readVerifiedBinding();
+      const prior = bindings.get(sessionId);
+      if (event.type === 'native_bound') {
+        if (
+          !prior ||
+          prior.rejectedNativeId === event.nativeSessionId ||
+          (prior.nativeId !== undefined && prior.nativeId !== event.nativeSessionId) ||
+          (verified && verified.cliSessionId !== event.nativeSessionId)
+        )
+          protocolError();
+        prior.nativeId = event.nativeSessionId;
+        yield {
+          ...event,
+          ...(verified ? { nativeSessionBinding: verified } : {}),
+          scope: 'session',
+          sessionId,
+          seq: ++seq,
+        };
+        if (verified) publishedTurnBinding = true;
         continue;
       }
-      const prior = bindings.get(sessionId);
-      if (
-        !prior ||
-        prior.rejectedNativeId === event.nativeSessionId ||
-        (prior.nativeId !== undefined && prior.nativeId !== event.nativeSessionId)
-      )
-        protocolError();
-      prior.nativeId = event.nativeSessionId;
-      yield { ...event, scope: 'session', sessionId, seq };
+      // Warm/resumed adapters can omit a redundant native_bound Worker event.
+      if (verified && !publishedTurnBinding) {
+        if (prior?.nativeId !== verified.cliSessionId) protocolError();
+        yield {
+          type: 'native_bound',
+          nativeSessionId: verified.cliSessionId,
+          nativeSessionBinding: verified,
+          scope: 'session',
+          sessionId,
+          seq: ++seq,
+        };
+        publishedTurnBinding = true;
+      }
+      yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
+      if (event.type === 'done') return;
     }
   }
   return {
@@ -163,19 +186,24 @@ export function createAgentAdapterSessionProvider(
       if (input.prompt.kind !== 'frozen')
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
+      let verifiedBinding: NativeSessionBinding | undefined;
       const stream = await invoke(
         'startTurn',
         { sessionId, invocationId: turn.invocationId, prompt: input.prompt.text },
         signal,
         {
           ...binding.scope,
+          recordNativeBinding(nativeBinding) {
+            if (verifiedBinding && verifiedBinding.cliSessionId !== nativeBinding.cliSessionId) protocolError();
+            verifiedBinding = nativeBinding;
+          },
           ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
           ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
           prompt: input.prompt.text,
         },
       );
       if (!isEventStream(stream)) protocolError();
-      return { ok: true, turn, events: readEvents(stream, sessionId, turn) };
+      return { ok: true, turn, events: readEvents(stream, sessionId, turn, () => verifiedBinding) };
     },
     async cancelTurn(sessionId, expected, reason) {
       const result = agentAdapterCancelResultSchema.safeParse(

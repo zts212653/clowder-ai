@@ -240,6 +240,7 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
                   mode: 0o600,
                 });
                 state.native = { ...plan.binding, cliSessionId: bound };
+                scope.recordNativeBinding?.(state.native);
               } else if (record.event === 'result') verifyAgyNativeResult(record, bound ?? null);
             }
             yield frame;

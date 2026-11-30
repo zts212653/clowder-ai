@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { type CatConfig, createCatId } from '@cat-cafe/shared';
+import { type CatConfig, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
 import { encodeAgyStreamJsonUserMessage } from '@clowder-ai/agent-access/runtime/agy/agy-stream-json-parser';
 import { agyOAuthFile, prepareAgyAccount } from '../src/config/agy-account.js';
 import { writeCatalogAccount } from '../src/config/catalog-accounts.js';
@@ -166,11 +166,17 @@ test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with
       signal,
     );
   };
+  const verifiedBindings: NativeSessionBinding[] = [];
   const start = async (prompt: string, id?: string, turnSignal = signal) => {
     const run = grant({
       ...initial,
       action: 'startTurn',
-      hostSession: { ...session, prompt, nativeSessionId: id },
+      hostSession: {
+        ...session,
+        prompt,
+        nativeSessionId: id,
+        recordNativeBinding: (binding) => verifiedBindings.push(binding),
+      },
     })?.run;
     assert.ok(run);
     return run(
@@ -198,6 +204,11 @@ test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with
   const first = [];
   for await (const frame of await start('fixture hello')) first.push(frame);
   assert.deepEqual(first.at(-1), { kind: 'exit', code: 0 });
+  assert.equal(verifiedBindings.length, 1);
+  assert.equal(verifiedBindings[0]?.cliSessionId, 'fixture-agy-id');
+  assert.equal(verifiedBindings[0]?.workspaceRoot, cwd);
+  assert.equal(verifiedBindings[0]?.agentName, 'cat-cafe-host-agy-test-readonly');
+  assert.equal(verifiedBindings[0]?.permissionMode, 'request-review');
   assert.deepEqual(first[1], {
     kind: 'record',
     value: { event: 'result', result: { conversation_id: 'fixture-agy-id' } },
