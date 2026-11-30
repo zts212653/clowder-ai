@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readServiceConfigFile, resolveServiceConfigPath } from '../../../runtime/services/service-config-core.mjs';
-import { readEmbeddingDeploymentFile } from '../../config/embedding-deployment.js';
+import { type EmbeddingDeploymentFile, readEmbeddingDeploymentFile } from '../../config/embedding-deployment.js';
 import type { ServiceConfig } from './service-manifest.js';
 
 function resolveConfigPath(): string {
@@ -87,15 +87,25 @@ function save(data: ServiceConfigMap): void {
   cache = data;
 }
 
+/**
+ * F333 切片 T5-A: overlay the active generation recipe model onto the persisted
+ * embedding config. Exported so the overlay can be exercised with deployment fixtures
+ * (the shipped deployment has an active g0 with `recipe: null`).
+ */
+export function overlayEmbeddingGenerationModel(
+  persisted: ServiceConfig | undefined,
+  deployment: EmbeddingDeploymentFile,
+): ServiceConfig | undefined {
+  const entry = deployment.generations[deployment.activeId];
+  if (!entry) throw new Error('Invalid embedding deployment');
+  const recipe = entry.recipe;
+  if (!recipe) return persisted;
+  return { ...persisted, selectedModel: recipe.modelId } as ServiceConfig;
+}
+
 export function getServiceConfig(id: string): ServiceConfig | undefined {
   const all = load();
-  if (id === 'embedding-model') {
-    const deployment = readEmbeddingDeploymentFile();
-    const entry = deployment.generations[deployment.activeId];
-    if (!entry) throw new Error('Invalid embedding deployment');
-    const recipe = entry.recipe;
-    if (recipe) return { ...all[id], selectedModel: recipe.modelId } as ServiceConfig;
-  }
+  if (id === 'embedding-model') return overlayEmbeddingGenerationModel(all[id], readEmbeddingDeploymentFile());
   return all[id];
 }
 

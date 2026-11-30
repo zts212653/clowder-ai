@@ -12,6 +12,15 @@
 
 import { readFileSync } from 'node:fs';
 
+/**
+ * Allowed physical generation ids — the shared configuration boundary owns this
+ * list (砚砚 review: unknown active/retained/build-target ids must be rejected
+ * here, not by whichever domain happens to read the file). The physical table
+ * mapping stays in memory (`domains/memory/vector-generation-tables`).
+ */
+export const EMBEDDING_GENERATION_IDS = ['g0', 'g1'] as const;
+export type EmbeddingGenerationId = (typeof EMBEDDING_GENERATION_IDS)[number];
+
 export interface EmbeddingDeploymentRecipeFile {
   modelId: string;
   [field: string]: unknown;
@@ -24,17 +33,30 @@ export interface EmbeddingDeploymentGenerationFile {
 
 export interface EmbeddingDeploymentFile {
   version: 1;
-  activeId: string;
-  retainedIds: string[];
-  buildTargetId: string;
-  generations: Record<string, EmbeddingDeploymentGenerationFile>;
+  activeId: EmbeddingGenerationId;
+  retainedIds: EmbeddingGenerationId[];
+  buildTargetId: EmbeddingGenerationId;
+  generations: Record<EmbeddingGenerationId, EmbeddingDeploymentGenerationFile>;
 }
 
-/** Read + parse the Host-owned deployment envelope (no generation-domain validation). */
-export function readEmbeddingDeploymentFile(): EmbeddingDeploymentFile {
-  const value = JSON.parse(
-    readFileSync(new URL('../../runtime/services/embedding-generations.json', import.meta.url), 'utf8'),
-  ) as EmbeddingDeploymentFile;
+function knownGenerationId(id: unknown): id is EmbeddingGenerationId {
+  return typeof id === 'string' && (EMBEDDING_GENERATION_IDS as readonly string[]).includes(id);
+}
+
+/**
+ * Read + parse the Host-owned deployment envelope.
+ *
+ * Validates that every referenced generation id (active / retained / build target)
+ * is one this Host can address; physical table mapping remains a memory concern.
+ * `source` is injectable for fixture tests only — production callers omit it.
+ */
+export function readEmbeddingDeploymentFile(
+  source: string | URL = new URL('../../runtime/services/embedding-generations.json', import.meta.url),
+): EmbeddingDeploymentFile {
+  const value = JSON.parse(readFileSync(source, 'utf8')) as EmbeddingDeploymentFile;
   if (value.version !== 1 || !Array.isArray(value.retainedIds)) throw new Error('Invalid embedding deployment');
+  if (!knownGenerationId(value.activeId)) throw new Error('Invalid embedding deployment');
+  if (!knownGenerationId(value.buildTargetId)) throw new Error('Invalid embedding deployment');
+  if (!value.retainedIds.every(knownGenerationId)) throw new Error('Invalid embedding deployment');
   return value;
 }

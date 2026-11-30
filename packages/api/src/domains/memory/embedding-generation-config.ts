@@ -43,15 +43,13 @@ export interface EmbeddingDeployment {
 /**
  * Versioned intent, not an active flag in each database or a build trigger.
  *
- * F333 切片 T5-A: 信封读取在 `config/embedding-deployment`（Host 配置层），本函数
- * 只补 memory 自己的 generation-table 校验 —— 服务注册表不再反向依赖 memory 域。
+ * F333 切片 T5-A: the envelope reader and the allowed-generation-id validation live
+ * at the shared configuration boundary (`config/embedding-deployment`); this wrapper
+ * only presents the typed, memory-side view. Physical table mapping stays in
+ * `vector-generation-tables` (used by `generationEmbedConfig` below).
  */
 export function readEmbeddingDeployment(): EmbeddingDeployment {
-  const value = readEmbeddingDeploymentFile();
-  // Envelope ids are Host-managed strings; vectorGenerationTables() rejects unknown ids.
-  const generationIds = [value.activeId, value.buildTargetId, ...value.retainedIds] as VectorGenerationId[];
-  for (const id of generationIds) vectorGenerationTables(id);
-  return value as unknown as EmbeddingDeployment;
+  return readEmbeddingDeploymentFile() as unknown as EmbeddingDeployment;
 }
 
 /** An explicit retained address is independent of the active generation endpoint. */

@@ -1,7 +1,9 @@
 import type Database from 'better-sqlite3';
+import { EMBEDDING_GENERATION_IDS, type EmbeddingGenerationId } from '../../config/embedding-deployment.js';
 import { installGenerationVectorTriggers } from './vector-generation-invalidation.js';
 
-export type VectorGenerationId = 'g0' | 'g1';
+/** Generation ids are owned by the shared configuration boundary; memory maps them to tables. */
+export type VectorGenerationId = EmbeddingGenerationId;
 
 /** Physical names are host-owned and never renamed, including on rollback. */
 export interface VectorGenerationTables {
@@ -15,7 +17,7 @@ export interface VectorGenerationTables {
 
 const TABLES = Object.freeze(
   Object.fromEntries(
-    (['g0', 'g1'] as const).map((generationId) => {
+    EMBEDDING_GENERATION_IDS.map((generationId) => {
       const suffix = generationId === 'g0' ? '' : '_g1';
       return [
         generationId,
@@ -33,7 +35,7 @@ const TABLES = Object.freeze(
 ) as Readonly<Record<VectorGenerationId, VectorGenerationTables>>;
 
 export function vectorGenerationTables(id: VectorGenerationId = 'g0'): VectorGenerationTables {
-  if (id !== 'g0' && id !== 'g1') throw new Error('Unknown vector generation');
+  if (!(EMBEDDING_GENERATION_IDS as readonly string[]).includes(id)) throw new Error('Unknown vector generation');
   return TABLES[id];
 }
 

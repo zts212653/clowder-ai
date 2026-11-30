@@ -1527,7 +1527,7 @@ async function initializeApi(
   //   2. Otherwise, an explicit EMBED_MODE env wins.
   //   3. Otherwise, default 'off' (service disabled in console, no env → no
   //      embedding services wired up).
-  const { getServiceConfig: getEmbedSvcCfg } = await import('./domains/services/service-config.js');
+  const { getServiceConfig: getEmbedSvcCfg } = await import('./infrastructure/service-registry/service-config.js');
   const embedSvcEnabled = getEmbedSvcCfg('embedding-model')?.enabled ?? false;
   const resolvedEmbedMode: 'off' | 'shadow' | 'on' = (() => {
     const envMode = process.env.EMBED_MODE;

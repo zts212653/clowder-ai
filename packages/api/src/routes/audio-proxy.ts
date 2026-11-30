@@ -7,8 +7,8 @@
 
 import { randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
-import { getServiceConfig } from '../domains/services/service-config.js';
-import { getServiceManifest, resolveServiceEndpoint } from '../domains/services/service-manifest.js';
+import { getServiceConfig } from '../infrastructure/service-registry/service-config.js';
+import { getServiceManifest, resolveServiceEndpoint } from '../infrastructure/service-registry/service-manifest.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { guardedAudioStopError } from './audio-capture-target.js';
 import { AudioCaptureController, audioCaptureFinalized, CONTROLLER_LEASE_TTL_S } from './audio-controller-lease.js';
