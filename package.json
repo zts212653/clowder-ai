@@ -43,6 +43,7 @@
     "process:doctor": "node ./scripts/cleanup-stale-dev-processes.mjs",
     "process:cleanup": "node ./scripts/cleanup-stale-dev-processes.mjs --run",
     "worktree:new": "node ./scripts/worktree-new.mjs",
+    "worktree:deps": "pnpm install --frozen-lockfile --prefer-offline --verify-store-integrity --package-import-method=auto",
     "worktree:assets": "node ./scripts/worktree-assets.mjs",
     "worktree:trim": "node ./scripts/worktree-trim.mjs",
     "worktree:reap": "node ./scripts/worktree-reaper.mjs",

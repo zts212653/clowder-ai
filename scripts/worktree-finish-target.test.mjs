@@ -1,8 +1,39 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, git } from './lib/worktree-finish-fixture.mjs';
+
+test('a disposable checkout requires its live published ref before immediate release', (t) => {
+  const fx = fixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  const path = fx.make('disposable-proof', 'disposable');
+  const remote = join(fx.root, 'published.git');
+  git(fx.root, 'init', '--bare', '-q', remote);
+  git(fx.repo, 'remote', 'add', 'published', remote);
+  assert.throws(() => fx.finish(path), /published upstream/);
+  git(path, 'push', '-qu', 'published', 'HEAD');
+  writeFileSync(join(path, 'README.md'), 'dirty\n');
+  assert.throws(() => fx.finish(path), /dirty worktree/);
+  git(path, 'restore', 'README.md');
+  git(path, 'commit', '--allow-empty', '-qm', 'unpublished');
+  assert.throws(() => fx.finish(path), /published upstream/);
+  git(path, 'push', '-q');
+  git(fx.root, '--git-dir', remote, 'update-ref', '-d', 'refs/heads/test/disposable-proof');
+  assert.throws(() => fx.finish(path), /published upstream/);
+  git(path, 'push', '-q');
+  assert.throws(() => fx.finish(path, { cwdProbe: () => ({ cwds: [path], argv: [] }) }), /busy worktree/);
+  if (process.platform === 'win32') {
+    const modules = join(path, 'node_modules');
+    const destination = join(modules, '.pnpm', 'typescript@5.9.3', 'node_modules', 'typescript');
+    const deep = join(destination, 'lib', 'fixtures'.repeat(15));
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, 'index.d.ts'), 'export {};');
+    symlinkSync(destination, join(modules, 'typescript'), 'junction');
+  }
+  assert.equal(fx.finish(path).storageDisposition, 'removed');
+  assert.equal(existsSync(path), false);
+});
 
 for (const [repo, target, other] of [
   ['clowder-ai', 'next', 'main'],

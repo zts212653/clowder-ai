@@ -36,7 +36,7 @@ export const DEFAULT_POLICY = Object.freeze({
   quarantineDays: 14,
 });
 
-export const LIFECYCLE_POLICIES = Object.freeze(['merged', 'ttl', 'never']);
+export const LIFECYCLE_POLICIES = Object.freeze(['merged', 'ttl', 'never', 'disposable']);
 
 const keep = (reason) => ({ verdict: 'keep', reason });
 const review = (reason) => ({ verdict: 'review', reason });
@@ -102,6 +102,7 @@ function classifyDeclared(e, policy, now) {
   if (retention) return retention === 'retained-until' ? keep(retention) : review(retention);
   const { policy: declared, expiresAt } = e.lifecycle;
   if (declared === 'never') return keep('policy-never');
+  if (declared === 'disposable') return keep('explicit-finish-required');
   if (declared === 'ttl') {
     if (now < Date.parse(expiresAt)) return keep('ttl-active');
     return dirtyGuard(e) ?? quarantine('ttl-expired');

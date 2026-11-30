@@ -22,7 +22,10 @@ import {
   safeRealpath,
   statusFacts,
 } from './lib/worktree-reaper-probes.mjs';
+import { reflogOnlyCommits, worktreeGitState } from './lib/worktree-reaper-risk.mjs';
+import { ignoredOriginals } from './lib/worktree-release-archive.mjs';
 import { MAX_RETENTION_MS, retentionStatus } from './lib/worktree-retention.mjs';
+import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { mainRepoFrom } from './worktree-reaper.mjs';
 
 const fail = (reason) => {
@@ -146,6 +149,33 @@ function requireMergedContent(entry, opts) {
     fail(`not-merged or ancestry unknown; fetch ${target} or retain`);
 }
 
+function requirePublishedDisposable(entry) {
+  const info = entry.branch
+    ? git(entry.path, [
+        'for-each-ref',
+        '--format=%(upstream:remotename)%09%(upstream:remoteref)',
+        `refs/heads/${entry.branch}`,
+      ])
+    : null;
+  const [remote, ref] = info?.ok ? info.out.trim().split('\t') : [];
+  if (!remote || remote === '.' || !ref?.startsWith('refs/heads/'))
+    fail('disposable finish needs a published upstream');
+  const advertised = git(entry.path, ['ls-remote', '--exit-code', '--refs', '--', remote, ref], {
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'Never',
+  });
+  const [head, name] = advertised.out.trim().split('\t');
+  if (
+    !advertised.ok ||
+    name !== ref ||
+    !/^[a-f0-9]{40,64}$/.test(head) ||
+    isAncestor(entry.path, entry.head, head) !== true
+  )
+    fail('published upstream does not prove the disposable HEAD is recoverable');
+  if (reflogOnlyCommits(entry.path) !== 0 || worktreeGitState(entry.path) !== 0 || ignoredOriginals(entry.path).length)
+    fail('disposable checkout holds local-only history, Git state, or ignored originals');
+}
+
 function releaseProbe(entry, opts) {
   if (opts.expectedHead !== undefined && entry.head !== opts.expectedHead) fail('checkout HEAD changed');
   opts.releaseGuard?.(entry);
@@ -160,7 +190,19 @@ function releaseProbe(entry, opts) {
   requireNoDurableConsumers(opts);
   requireVisibleWorktreeIndex(entry.path);
   requireCleanTarget(entry.path);
-  requireMergedContent(entry, opts);
+  if (entry.lifecycle.policy === 'disposable') {
+    if (opts.actor === 'worktree-lifecycle' || opts.mergedAt || opts.mergedPr)
+      fail('disposable checkout requires explicit owner finish');
+    if (entry.lifecycle.origin && entry.lifecycle.origin.sourceRef !== opts.sourceRef)
+      fail('disposable checkout source mismatch');
+    requirePublishedDisposable(entry);
+    if (process.platform === 'win32' && !opts.cwdProbe) {
+      const busy = windowsWorktreeBusy(entry.path);
+      if (busy === null) fail('process state unknown');
+      if (busy) fail('busy worktree');
+      return;
+    }
+  } else requireMergedContent(entry, opts);
   const observe = opts.cwdProbe ?? (() => processRefs({ excludePids: [process.pid], observerPid: process.pid }));
   const refs = quiesceFsmonitor(entry, observe(), observe, opts.ipcAdmission);
   const busy = busyProcess(entry.path, refs);

@@ -101,6 +101,7 @@ export async function ownerWorktreeRetention({
   userId,
   action,
   readOwnerState,
+  quarantineDays = DEFAULT_POLICY.quarantineDays,
   now = Date.now(),
   cwdProbe,
   readPr = readPrTruth,
@@ -120,7 +121,7 @@ export async function ownerWorktreeRetention({
         name: basename(record.from),
         originalPath: record.from,
         quarantinedAt: record.at,
-        purgeAfter: new Date(Date.parse(record.at) + DEFAULT_POLICY.quarantineDays * 86_400_000).toISOString(),
+        purgeAfter: new Date(Date.parse(record.at) + quarantineDays * 86_400_000).toISOString(),
       });
     }
     return { items };
@@ -147,7 +148,7 @@ export async function ownerWorktreeRetention({
   )
     return { reason: 'item-unavailable' };
   if (action.action === 'purge') {
-    const verdict = classifyQuarantined({ ...facts, busy }, DEFAULT_POLICY, now);
+    const verdict = classifyQuarantined({ ...facts, busy }, { ...DEFAULT_POLICY, quarantineDays }, now);
     if (verdict.verdict !== 'purge') return { reason: verdict.reason };
   } else if (
     safeRealpath(dirname(record.from)) !== dirname(record.from) ||
