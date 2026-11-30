@@ -43,6 +43,12 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > 3. 私有目录保护范围收窄：只有 `topics/wtopic_<id>/` 是主题私有目录，普通目录（如存量 `topics/legacy-project/`）保持原有 Workspace 访问与树展示。
 > 另修 P2：本轮 cwd 只冻结一次——路由用与启动相同的 provider 交由 `freezeExecutionWorkspace` 冻结，随 `frozenWorkspace` 传入 invoke 直接复用，D22 读取同一份 `workingDirectory`（OpenCode 默认工作区不再出现「启动有目录、prompt 为 null」）。
 >
+>
+> **Round 4（砚砚）**：2 项 P1，已按定稿修复：
+> 1. 分页能推进底层历史读取：主题分页游标同时携带「最后一张卡的位置」与「底层作品页游标」，每次请求从该作品页继续，更早的作品逐页可达；排序、分页过滤与游标比较共用**同一个比较器**（`createdAt desc, 卡键升序`，码元比较），同时间戳的 `a.pdf`/`Z.pdf` 不会在翻页处丢项。交付若来源作品尚未出现则**暂不单独出卡**（等作品页到达后合并），历史读完后仍未匹配的交付再以独立卡出现——单卡、可达、可见三者同时成立。
+> 2. 幂等重放不再拒绝原请求，也不能撤销用户操作：按**首次请求快照**比对（同一 `bindingId` 即同一请求，目录重连后仍重放冻结路径；绑定 id 不同才按解析路径比对）；票据写入在 Store 内单调——`committed` 不得回退为 `pending`，且带着已提交票据的成员写入直接跳过（迟到请求不会把用户已移出的会话加回），返回 `replayed` 而不是 `created`。
+> 另修 P2：D22 直接取本次调用 `executionBinding.workspace.workingDirectory`，删除路由侧第二次冻结与 `frozenWorkspace` 透传。
+>
 > 两项尚未关闭：真实 Host 端到端（AC-1-16）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。
@@ -84,8 +90,8 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 - [x] AC-1-11: D22 对旧会话的 `default`/虚拟 projectPath 不渲染成具体目录；无法冻结时明确写「未冻结」
 - [x] AC-1-12: 通用 Workspace 文件授权与树遍历只拒绝主题目录 `<workspace>/topics/wtopic_<id>/**`（共享根覆盖、回退到 monorepo 根时同样成立）；普通 `topics/*` 目录保持原有访问
 - [x] AC-1-13: 两笔基于同一原归属的转移只有一笔成功（`transfer_stale`）；旧主题快照保存不会回滚 `membershipVersion`
-- [x] AC-1-14: 成员写入与票据 `committed` 标记同一次提交；`committed` 重放只读（不撤销用户后来的移出）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404；换绑到别处再重试返回 `IDEMPOTENCY_CONFLICT`
-- [x] AC-1-15: 主题作品分页先按 `contentRef` 合并两轨再分页，来源作品落到后页时合并卡只出现一次，`pageTotal` 为当页卡片数，keyset 游标不重复不跳项
+- [x] AC-1-14: 成员写入与票据 `committed` 标记同一次提交；`committed` 单调不可回退、迟到请求跳过成员写入；重放按首次请求快照比对（同一 bindingId 在重连后仍重放冻结路径）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404
+- [x] AC-1-15: 主题作品分页先按 `contentRef` 合并两轨再分页，游标同时推进底层作品页（更早作品可达）与卡位置，排序/过滤/游标共用同一比较器，同时间戳不丢项，`pageTotal` 为当页卡片数
 - [ ] AC-1-16: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
 
 ### Phase 2（默认界面与 PDL）
