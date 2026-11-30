@@ -1,3 +1,6 @@
+import type { CatConfig } from '@cat-cafe/shared';
+import type { SessionImplementationRef } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import { resolveMemberSessionRef } from '../../cats/services/agents/session-contract/plugin-agent-provider.js';
 import type { PluginPackageProvenance } from '../host-inventory/types.js';
 
 export const officialDshClient = {
@@ -10,6 +13,16 @@ export const officialDshClient = {
 export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
 export const kimiAdapter = { pluginId: 'official.agent-kimi', contributionId: 'kimi' } as const;
 export const kimiAdapterRef = `plugin:${kimiAdapter.pluginId}/${kimiAdapter.contributionId}` as const;
+/** The native Kimi carrier now belongs to its adapter. The saved member is unchanged. */
+export function resolveRuntimeMemberSessionRef(
+  member: Pick<CatConfig, 'clientId' | 'carrier' | 'agentProvider'>,
+  legacy?: SessionImplementationRef,
+  nested?: unknown,
+): SessionImplementationRef | undefined {
+  const saved = resolveMemberSessionRef(member.agentProvider, legacy, nested);
+  return saved ?? (member.clientId === 'kimi' && member.carrier !== 'acp' ? kimiAdapter : undefined);
+}
+
 export const agyAdapterRef = 'plugin:official.agent-agy/agy';
 // This one reviewed archive can use the local Owner installation path before its catalog release.
 const approvedDshDesktopArchiveDigest =

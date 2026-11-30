@@ -106,7 +106,7 @@ test('syncAgentRegistry uses the tested selector with the existing ACP/client ro
 
 test('native Kimi members select the official adapter without changing their saved identity', async () => {
   const { resolveRuntimeMemberSessionRef } = await import(
-    '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js'
+    '../../dist/domains/plugin/declared/agent-adapter-official-clients.js'
   );
   const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
   const cat = Object.freeze({ id: 'old-kimi', clientId: 'kimi', carrier: 'cli', accountRef: 'known-profile' });

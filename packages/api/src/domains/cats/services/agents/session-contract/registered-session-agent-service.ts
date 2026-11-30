@@ -207,9 +207,10 @@ export class RegisteredSessionAgentService implements AgentService {
     else if (!provider) code = 'session_host_service_unavailable';
     else if (
       options?.toolExecutionPolicy &&
-      (binding.service?.supportsToolExecutionPolicy ?? this.input.nativePreparation?.supportsToolExecutionPolicy)?.(
-        options.toolExecutionPolicy,
-      ) !== true
+      (
+        binding.service?.supportsToolExecutionPolicy?.bind(binding.service) ??
+        this.input.nativePreparation?.supportsToolExecutionPolicy
+      )?.(options.toolExecutionPolicy) !== true
     )
       code = 'read_only_tool_policy_unavailable';
     else if (!options?.hostSessionId) code = 'host_session_unavailable';

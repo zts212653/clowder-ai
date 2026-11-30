@@ -37,13 +37,13 @@ import {
   agyAdapterRef,
   kimiAdapter,
   kimiAdapterRef,
+  resolveRuntimeMemberSessionRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import {
   captureMemberExecutionPreferences,
   type MemberExecutionPreferences,
 } from '../providers/member-execution-preferences.js';
-import { resolveRuntimeMemberSessionRef } from '../session-contract/plugin-agent-provider.js';
 import { captureExecutionEnvironment } from './execution-environment.js';
 import type { FrozenExecutionWorkspace } from './execution-workspace.js';
 
