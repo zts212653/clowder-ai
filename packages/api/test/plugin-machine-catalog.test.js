@@ -140,6 +140,53 @@ test('projects the Host bundle locally without starting remote catalog discovery
   );
 });
 
+test('uses a newer same-package registry release for an opted-in bundle and keeps the offline bootstrap', async () => {
+  const upstream = rawCatalog();
+  const plugin = upstream.plugins[0];
+  const release = plugin.versions[0];
+  const bundled = {
+    catalogId: plugin.pluginId,
+    pluginId: plugin.pluginId,
+    packageName: release.artifact.packageName,
+    version: '0.1.0-alpha.0',
+    distribution: 'bundled',
+    archiveUrl: 'builtin://example',
+    packageDigest: digest,
+    presentation: { displayName: plugin.name, publisher: plugin.publisher.name },
+  };
+  plugin.versions = [
+    {
+      ...release,
+      version: '0.1.0-alpha.1',
+      artifact: {
+        ...release.artifact,
+        version: '0.1.0-alpha.1',
+        integrity: `sha512-${Buffer.alloc(64, 8).toString('base64')}`,
+      },
+    },
+  ];
+  const makeProvider = (catalog, registryUpgradeIds = [bundled.pluginId]) =>
+    new MachineOfficialPluginCatalog({
+      loadCatalog: async () => catalog,
+      validateCatalog: canonicalValidator,
+      bundledEntries: [bundled],
+      registryUpgradeIds,
+    });
+
+  const provider = makeProvider(upstream);
+  assert.deepEqual(provider.localSnapshot().entries, [bundled]);
+  const snapshot = await provider.snapshot();
+  assert.equal(snapshot.entries.length, 1);
+  assert.equal(snapshot.entries[0].distribution, 'registry');
+  assert.equal(snapshot.entries[0].version, '0.1.0-alpha.1');
+  assert.deepEqual((await makeProvider(upstream, []).snapshot()).entries, [bundled]);
+
+  const otherPackage = structuredClone(upstream);
+  otherPackage.plugins[0].versions[0].artifact.packageName = '@clowder-ai/other';
+  assert.deepEqual((await makeProvider(otherPackage).snapshot()).entries, [bundled]);
+  assert.deepEqual((await makeProvider(rawCatalog()).snapshot()).entries, [bundled]);
+});
+
 test('selects the newest validated release independently of catalog array order', async () => {
   const catalog = rawCatalog();
   catalog.plugins[0].versions = [
