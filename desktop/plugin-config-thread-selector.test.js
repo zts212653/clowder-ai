@@ -125,7 +125,10 @@ test('thread selector expansion discipline (issue #2124 / review P2)', async (t)
     vm.runInContext(`pcfSet('i1', 't1', 'old-33')`, h.sandbox);
     const row = vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
     const threadRow = row.rows.find((r) => r.kind === 'thread');
-    assert.ok(threadRow.options.some((o) => o.value === 'old-33'), 'expanded list exposes old-33');
+    assert.ok(
+      threadRow.options.some((o) => o.value === 'old-33'),
+      'expanded list exposes old-33',
+    );
     assert.equal(threadRow.value, 'old-33', 'draft selection made during the request survives');
     assert.equal(h.state.requests, 1, 'complete snapshot no longer requests');
   });
