@@ -1,3 +1,4 @@
+import type { SaveWorkTopicDeliveryInput } from '@cat-cafe/shared';
 import { request, write } from './owner-api';
 import type { WorkTopicActionResult } from './work-topic-models';
 import { workTopicErrorResult } from './work-topic-models';
@@ -24,6 +25,12 @@ const MISSING_THREAD: WorkTopicActionResult = { ok: false, message: '缺少主�
 const MISSING_BINDING: WorkTopicActionResult = { ok: false, message: '缺少主题或目录绑定 ID' };
 
 const topicPath = (topicId: string): string => `/api/work-topics/${encodeURIComponent(topicId)}`;
+
+function retryableFailure(error: unknown, args: ActionArgs): WorkTopicActionResult {
+  const result = workTopicErrorResult(error);
+  const status = (error as { status?: number } | null)?.status;
+  return status === undefined || status >= 500 ? { ...result, retry: args } : result;
+}
 
 async function createTopic(args: ActionArgs, ctx: WorkTopicActionContext): Promise<WorkTopicActionResult> {
   const title = arg(args, 'title');
@@ -134,15 +141,19 @@ async function createThread(
   ctx: WorkTopicActionContext,
 ): Promise<WorkTopicActionResult> {
   if (!topicId) return MISSING_TOPIC;
-  const created = await write<{ id?: string; thread?: { id?: string } }>('/api/threads', {
+  const payload = {
     workTopicId: topicId,
-    ...(arg(args, 'directoryBindingId') ? { directoryBindingId: arg(args, 'directoryBindingId') } : {}),
-    ...(arg(args, 'title') ? { title: arg(args, 'title') } : {}),
+    directoryBindingId: arg(args, 'directoryBindingId'),
+    title: arg(args, 'title'),
     idempotencyKey: arg(args, 'idempotencyKey') ?? crypto.randomUUID(),
-  });
-  await ctx.refresh();
-  const threadId = created?.thread?.id ?? created?.id;
-  return { ok: true, ...(threadId ? { details: { threadId } } : {}) };
+  };
+  try {
+    const thread = await write<{ id: string; projectPath: string }>('/api/threads', payload);
+    await ctx.refresh();
+    return { ok: true, details: { threadId: thread.id, projectPath: thread.projectPath } };
+  } catch (error) {
+    return retryableFailure(error, payload);
+  }
 }
 
 async function attachThread(
@@ -191,18 +202,33 @@ async function createFromGroup(args: ActionArgs, ctx: WorkTopicActionContext): P
 
 async function saveDelivery(args: ActionArgs, topicId: string | null): Promise<WorkTopicActionResult> {
   if (!topicId) return MISSING_TOPIC;
-  const delivery = await write(`${topicPath(topicId)}/deliveries`, {
-    ...(arg(args, 'contentBase64') ? { contentBase64: arg(args, 'contentBase64') } : {}),
-    ...(arg(args, 'relativePath') ? { relativePath: arg(args, 'relativePath') } : {}),
-    ...(args.writtenTarget ? { writtenTarget: args.writtenTarget } : {}),
-    ...(arg(args, 'sourceWorkContentRef') ? { sourceWorkContentRef: arg(args, 'sourceWorkContentRef') } : {}),
-    ...(arg(args, 'sourceThreadId') ? { sourceThreadId: arg(args, 'sourceThreadId') } : {}),
-    ...(arg(args, 'sourceMessageId') ? { sourceMessageId: arg(args, 'sourceMessageId') } : {}),
-    ...(arg(args, 'title') ? { title: arg(args, 'title') } : {}),
-    ...(arg(args, 'mime') ? { mime: arg(args, 'mime') } : {}),
+  const writtenTarget = args.writtenTarget as SaveWorkTopicDeliveryInput['writtenTarget'];
+  const payload = {
+    contentBase64: writtenTarget === undefined ? arg(args, 'contentBase64') : undefined,
+    relativePath: writtenTarget === undefined ? arg(args, 'relativePath') : undefined,
+    writtenTarget,
+    sourceWorkContentRef: arg(args, 'sourceWorkContentRef'),
+    sourceThreadId: arg(args, 'sourceThreadId'),
+    sourceMessageId: arg(args, 'sourceMessageId'),
+    title: arg(args, 'title'),
+    mime: arg(args, 'mime'),
     idempotencyKey: arg(args, 'idempotencyKey') ?? crypto.randomUUID(),
-  });
-  return { ok: true, details: delivery as Record<string, unknown> };
+  } satisfies SaveWorkTopicDeliveryInput;
+  try {
+    const delivery = await write(`${topicPath(topicId)}/deliveries`, payload);
+    return { ok: true, details: delivery };
+  } catch (error) {
+    const retry = { ...payload, workTopicId: topicId };
+    const result = retryableFailure(error, retry);
+    const receipt = result.details?.writtenTarget;
+    if (result.code === 'DELIVERY_REGISTRATION_PENDING' && receipt) {
+      return {
+        ...result,
+        retry: { ...retry, contentBase64: undefined, relativePath: undefined, writtenTarget: receipt },
+      };
+    }
+    return result;
+  }
 }
 
 /** One dispatch table keeps the hook thin while each action stays reviewable. */
@@ -211,7 +237,7 @@ export async function runWorkTopicAction(
   args: ActionArgs,
   ctx: WorkTopicActionContext,
 ): Promise<WorkTopicActionResult> {
-  const topicId = arg(args, 'topicId') ?? ctx.activeTopicId;
+  const topicId = arg(args, 'workTopicId') ?? arg(args, 'topicId') ?? ctx.activeTopicId;
   try {
     switch (name) {
       case 'wtRead':

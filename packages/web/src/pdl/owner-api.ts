@@ -35,6 +35,7 @@ export async function request<T = Record<string, unknown>>(
       throw Object.assign(new Error(message ?? `请求失败 (${response.status})`), {
         status: response.status,
         code: detail.code ?? (error && typeof error === 'object' ? error.code : undefined),
+        details: detail.details,
       });
     }
     return body as T;

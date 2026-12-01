@@ -1,6 +1,6 @@
 'use client';
 import type { WorkTopicDetailResponse, WorkTopicsResponse } from '@cat-cafe/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from './owner-api';
 import { runWorkTopicAction } from './work-topic-actions';
 import {
@@ -136,28 +136,10 @@ export function useWorkTopicBindings(needed: boolean | number = false, options: 
   const action = (name: string, args: Record<string, unknown> = {}): Promise<WorkTopicActionResult> =>
     runWorkTopicAction(name, args, { activeTopicId, loadList, loadDetail, refresh });
 
+  const data = useMemo(() => ({ list, detail, activeTopicId }), [list, detail, activeTopicId]);
   return {
-    data: { list, detail, activeTopicId },
+    data,
     owners: list.topics,
     action,
   };
-}
-
-/**
- * Resolve the linked topic (`#topic/<id>` or `/topics/<id>`) after hydration.
- * SSR and the first render return null, so no component touches `window` early.
- */
-export function useLinkedWorkTopicId(): string | null {
-  const [topicId, setTopicId] = useState<string | null>(null);
-  useEffect(() => {
-    const read = () => setTopicId(readWorkTopicRoute(window.location.hash, window.location.pathname));
-    read();
-    window.addEventListener('hashchange', read);
-    window.addEventListener('popstate', read);
-    return () => {
-      window.removeEventListener('hashchange', read);
-      window.removeEventListener('popstate', read);
-    };
-  }, []);
-  return topicId;
 }

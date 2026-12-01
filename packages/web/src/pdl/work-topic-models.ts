@@ -28,6 +28,7 @@ const AVAILABILITY_LABELS: Readonly<Record<string, string>> = {
   denied_root: '不在授权根内',
   runtime_read_only: '当前只读',
   not_directory: '不是目录',
+  invalid_sub_path: '绑定的子目录无效',
   io_error: '读取失败',
 };
 
@@ -38,6 +39,7 @@ export function availabilityLabel(reason: string): string {
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   TOPIC_ARCHIVED: '主题已归档，请先恢复再操作',
   TOPIC_NOT_FOUND: '主题不存在或无权访问',
+  DIRECTORY_NOT_FOUND: '目录已解绑，请选择其他目录',
   TRANSFER_CONFIRMATION_REQUIRED: '该会话已属于另一个主题，确认后才能转移',
   FILE_EXISTS: '主题目录中已有同名文件',
   DELIVERY_REGISTRATION_PENDING: '文件已落盘，台账登记待重试',
@@ -163,6 +165,8 @@ export interface WorkTopicActionResult {
   readonly code?: string;
   readonly message?: string;
   readonly details?: Record<string, unknown>;
+  /** Pass these arguments back to the same action when the user chooses Retry. */
+  readonly retry?: Readonly<Record<string, unknown>>;
 }
 
 export function workTopicErrorResult(error: unknown): WorkTopicActionResult {
@@ -173,10 +177,14 @@ export function workTopicErrorResult(error: unknown): WorkTopicActionResult {
       ? ((error as { details?: Record<string, unknown> }).details ?? undefined)
       : undefined;
   const fallback = error instanceof Error ? error.message : String(error);
+  const directoryUnavailable = code === 'DIRECTORY_UNAVAILABLE' || code === 'DEFAULT_DIRECTORY_UNAVAILABLE';
+  const reason = details?.reason;
   return {
     ok: false,
     ...(code ? { code } : {}),
-    message: workTopicErrorMessage(code, fallback),
+    message: directoryUnavailable
+      ? `${typeof reason === 'string' ? availabilityLabel(reason) : '目录不可用'}，请重连或选择其他目录`
+      : workTopicErrorMessage(code, fallback),
     ...(details ? { details } : {}),
   };
 }
