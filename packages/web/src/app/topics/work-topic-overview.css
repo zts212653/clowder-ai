@@ -1,0 +1,44 @@
+/* Layout only: colors and typography stay with the active console theme. */
+.wt-overview {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.wt-overview > header {
+  grid-column: 1 / -1;
+}
+
+.wt-overview h1 {
+  margin: 0 0 8px;
+}
+
+.wt-overview h2 {
+  margin: 0 0 12px;
+  font-size: 1.05em;
+}
+
+.wt-overview section {
+  min-width: 0;
+}
+
+.wt-overview ul {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+
+.wt-overview li + li {
+  margin-top: 4px;
+}
+
+.wt-overview__state {
+  opacity: 0.7;
+}
+
+.wt-overview__meta {
+  font-size: 13px;
+  opacity: 0.7;
+}

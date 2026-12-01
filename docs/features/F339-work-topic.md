@@ -110,7 +110,9 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > - `useRecentWorks` 扩展主题作用域：按 `workTopicId` 走 `view=works&read=pages` 并支持 `cafeRwMore` 游标续页；保留 `read.projectId` 字段以兼容现有默认 UI 投影；`public/pdl-app/workbench-data.js` 的 `recentWorksModels` 用 `#topic/<id>` 计算同一 scope key。
 > - 测试：vitest（models / bindings / recent-works 主题续页）供 CI；沙箱内以 `node:test` 镜像 `test/work-topic-models.node.test.ts`（4/4 通过）。`tsc` 与 Biome 对新增文件 0 error / 0 warn。
 >
-> **待完成**：默认侧栏“工作主题”入口、主题详情/概览页（会话 · 目录 · 作品三栏）与稳定深链的前端挂载；随后进入 Slice 3（`themes/dsh-system`）。
+> **已接入默认 UI（独立页面，不依赖任何外观主题）**：`/topics/<topicId>` 路由与 `WorkTopicOverview` 三栏概览（会话 / 目录 / 作品 + 加载更多），只经 PDL 绑定层读写；`#topic/<id>` 仍为规范深链，主题层可直接挂载。该页位于 `(chat)` 分组之外，因此 DSH 未安装或切回默认主题时仍可用。
+>
+> **待完成**：主题包内的侧栏“工作主题”入口（默认 UI 的导航视图由主题包 `pkg:v2` 渲染，需与 Slice 3 的 DSH 主题同源落地）；以及 Slice 3（`themes/dsh-system`）。
 > 两项尚未关闭：真实 Host 端到端（AC-1-18）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。

@@ -29,15 +29,21 @@ type ReadState = {
 const EMPTY_READ: ReadState = { projectId: null, load: 'loading', artifacts: [], complete: true };
 
 /** The same recent-works reader feeds the new-conversation page and workbench home. */
-export function useRecentWorks(data: ChatData, needed: boolean | number = false, options: RecentWorksOptions = {}) {
+export function useRecentWorks(
+  data: ChatData | null,
+  needed: boolean | number = false,
+  options: RecentWorksOptions = {},
+) {
   const topicId = options.workTopicId ?? null;
   // One scope key covers both modes so a topic switch never shows the previous
   // project's cards while the new read is in flight.
   const scopeKey = topicId
     ? `topic:${topicId}`
-    : data.threadId === 'default'
-      ? data.newProjectId || null
-      : data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
+    : data === null
+      ? null
+      : data.threadId === 'default'
+        ? data.newProjectId || null
+        : data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
   const readRef = useRef<() => void>(() => {});
   const sourceChanged = useCallback(() => readRef.current(), []);
   useWorksSourceRefresh(undefined, Boolean(needed), sourceChanged);
