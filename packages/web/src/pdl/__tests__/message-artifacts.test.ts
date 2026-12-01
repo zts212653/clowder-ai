@@ -39,6 +39,17 @@ function renderer() {
   };
 }
 describe('message artifact references', () => {
+  it('recognizes PR shorthand without whitespace', () => {
+    const root = renderer().render('PR#2142');
+    expect(root.querySelector('a.artifact-inline--pr')?.getAttribute('href')).toBe(
+      'https://github.com/acme/project/pull/2142',
+    );
+  });
+  it('retains authored commit link text while abbreviating its dock destination', () => {
+    const root = renderer().render('[修复空列表](https://github.com/acme/project/commit/' + 'a'.repeat(40) + ')');
+    expect(root.querySelector('a.artifact-inline--commit')?.textContent).toBe('修复空列表');
+    expect(root.querySelector('[data-artifact-dock] .artifact-segment--commit')?.textContent).toBe('aaaaaaa');
+  });
   it('keeps inline GitHub destinations clickable and preserves comment anchors', () => {
     const root = renderer().render('PR #12 [Comment](https://github.com/acme/project/issues/13#issuecomment-42)');
     expect(root.querySelector('a.artifact-inline--pr')?.getAttribute('href')).toBe(

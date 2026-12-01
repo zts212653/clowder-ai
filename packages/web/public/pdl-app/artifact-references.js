@@ -91,7 +91,7 @@ function artifactReferenceSpans(text, repository) {
     add(urlMatch.index, urlMatch.index + value.length, artifactUrlReference(value));
     urls.push({ start: urlMatch.index, end: urlMatch.index + value.length });
   }
-  scan(/\b(?:PR|pull request)\s+(?:([a-z\d][a-z\d-]*\/[a-z\d_.-]+))?#([1-9]\d*)\b/gi, function (m) {
+  scan(/\b(?:PR|pull request)\b\s*(?:([a-z\d][a-z\d-]*\/[a-z\d_.-]+))?#([1-9]\d*)\b/gi, function (m) {
     return artifactReference('pr', m[1] || repository, m[2]);
   });
   scan(/\b([a-z\d][a-z\d-]*\/[a-z\d_.-]+)#([1-9]\d*)\b/gi, function (m) {

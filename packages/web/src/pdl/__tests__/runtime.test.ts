@@ -78,8 +78,25 @@ it.each([
       }
     },
     undefined,
-    {},
+    { workbenchState: { wt: 'other-worktree' } },
     (port) => {
+      port.post = async () => ({
+        groups: [
+          {
+            threadId: 'pdl-test',
+            results: [
+              {
+                reference: 'docs/bug-report/pending-decisions-host/verification.md',
+                target: {
+                  kind: 'file',
+                  worktreeId: 'thread-worktree',
+                  path: 'docs/bug-report/pending-decisions-host/verification.md',
+                },
+              },
+            ],
+          },
+        ],
+      });
       const get = port.get;
       port.get = async (path, params) => {
         if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
@@ -101,10 +118,27 @@ it.each([
     expect(message.querySelector('.artifact-inline--commit').textContent).toBe(sha.slice(0, 7));
     const file = dock.querySelector('[data-act="fileOpen"]');
     expect(file.dataset.v).toBe('docs/bug-report/pending-decisions-host/verification.md');
-    file.click();
-    await w.__settled();
-    expect(action).toHaveBeenCalledWith('fileOpen', expect.objectContaining({ p: file.dataset.v }), undefined);
+    for (const target of [message.querySelector('button.artifact-inline--file'), file]) {
+      target.click();
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith('fileOpen', { p: file.dataset.v, w: 'thread-worktree' }, undefined),
+      );
+      action.mockClear();
+    }
   } finally {
+    dom.window.close();
+  }
+});
+it('does not open an unresolved message artifact in the currently selected worktree', async () => {
+  const { dom, w, action } = await boot(undefined, (data) => {
+    data.messages[1].content = '`docs/missing.md`';
+  });
+  try {
+    w.document.querySelector('[data-mid="reply-1"] button.artifact-inline--file').click();
+    await vi.waitFor(() => expect(w.eval('TOAST_LOG.length')).toBe(1));
+    expect(action).not.toHaveBeenCalledWith('fileOpen', expect.anything(), expect.anything());
+  } finally {
+    await w.__settled();
     dom.window.close();
   }
 });
@@ -898,11 +932,14 @@ describe('unmodified runtime and project chat bindings', () => {
         },
       ];
     });
+    const hostClock = vi.spyOn(Date, 'now');
     try {
       // Keep elapsed-run ticks out of assertions about owner-arrival render coalescing.
       const now = w.Date.now();
+      // chatModels executes in the host realm; freezing only the iframe clock leaves runner.seconds live.
+      hostClock.mockReturnValue(now);
       w.Date.now = () => now;
-      w.eval('CS.clock=Math.floor(Date.now()/30000)*30000');
+      w.eval('CS.clock=Math.floor(Date.now()/30000)*30000;render(true)');
       await w.__settled();
       const user = w.document.querySelector('[data-stream] > [data-mid="user-1"]'),
         reply = w.document.querySelector('[data-stream] > [data-mid="reply-1"]');
@@ -948,6 +985,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('drawn')).toBe(1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      hostClock.mockRestore();
       await w.__settled();
       dom.window.close();
     }

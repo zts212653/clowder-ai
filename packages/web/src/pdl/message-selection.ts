@@ -3,26 +3,22 @@ import {
   type MessageBundleSelectionItem,
   projectMarkdownReadableText,
 } from '@cat-cafe/shared';
-import { projectDomSelectionOffsets, readableSelectionText } from '@cat-cafe/ui';
+import { projectDomSelectionOffsets, readableElementText, readableSelectionText } from '@cat-cafe/ui';
 import { isWholeMessageSelected, wholeMessageSelection } from '@/components/message-part-selection';
 import type { ChatMessage } from '@/stores/chat-types';
 import type { ChatUiState } from './types';
 
 export type MessageQuoteSelection = Extract<MessageBundleSelectionItem, { kind: 'quote' }>;
 
-function renderedQuoteOccurrences(row: HTMLElement, text: string, restoreLabels = false) {
+function renderedQuoteOccurrences(row: HTMLElement, text: string) {
   if (row.querySelector('[data-artifact-dock]')) {
     row = row.cloneNode(true) as HTMLElement;
     row.querySelectorAll('[data-artifact-dock]').forEach((dock) => {
       dock.remove();
     });
-    if (restoreLabels)
-      row.querySelectorAll<HTMLElement>('[data-quote-source-text]').forEach((label) => {
-        label.textContent = label.getAttribute('data-quote-source-text');
-      });
   }
   const normalize = (s: string) => s.replace(/\s+/g, ' ').trim();
-  const rendered = normalize(row.innerText ?? row.textContent ?? ''),
+  const rendered = normalize(readableElementText(row) ?? ''),
     needle = normalize(text);
   let count = 0;
   for (let at = rendered.indexOf(needle); at !== -1; at = rendered.indexOf(needle, at + 1)) count++;
@@ -59,7 +55,7 @@ export function messageQuoteSelection(
     kind: 'quote',
     messageId: message.id,
     text,
-    renderedOccurrences: renderedQuoteOccurrences(body.closest<HTMLElement>('[data-mid]')!, rawText),
+    renderedOccurrences: renderedQuoteOccurrences(body.closest<HTMLElement>('[data-mid]')!, text),
     ...(!abbreviated && offsets ? { selectionStart: offsets.start, selectionEnd: offsets.end } : {}),
   };
 }
@@ -94,7 +90,7 @@ export function selectedItems(messages: ChatMessage[], picked: ChatUiState['pick
           (el) => el.dataset.mid === message.id,
         );
         if (!row || !text) throw new Error('正文还未加载，请回到消息处重试');
-        const renderedOccurrences = renderedQuoteOccurrences(row, text, true);
+        const renderedOccurrences = renderedQuoteOccurrences(row, text);
         if (renderedOccurrences !== 1) throw new Error('正文与卡片存在重复内容，请选择整条消息或只选卡片');
         parts.push({ kind: 'quote', messageId: message.id, text, renderedOccurrences });
       }

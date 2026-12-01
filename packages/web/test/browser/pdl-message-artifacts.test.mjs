@@ -11,9 +11,10 @@ test(
   'ordinary messages and hold notices share compact artifact links in both themes and open native file preview',
   { timeout: 60000 },
   async () => {
-    const app = await startArtifactPreview(),
-      browser = await chromium.launch({ headless: true });
+    const app = await startArtifactPreview();
+    let browser;
     try {
+      browser = await chromium.launch({ headless: true });
       for (const theme of ['sys:1', 'pkg:v2'])
         for (const mobile of [false, true]) {
           const page = await browser.newPage({
@@ -104,11 +105,77 @@ test(
             await fileInline.click();
             await page.waitForFunction(() => window.artifactOpenedPath === 'docs/SOP.md');
             await page.getByText('Clowder AI 开发 SOP', { exact: false }).first().waitFor({ timeout: 5000 });
+            await page.waitForFunction(() => window.artifactOpenedFiles.length === 1);
+            const opened = await page.evaluate(() => window.artifactOpenedFiles);
+            // Return to the conversation with workbench B selected before testing the second entry.
+            await page.reload();
+            await page.waitForFunction(() => window.artifactFixtureReady);
+            await dock.locator('button').click();
+            await page.waitForFunction(() => window.artifactOpenedFiles.length === 1);
+            opened.push(...(await page.evaluate(() => window.artifactOpenedFiles)));
+            assert.deepEqual(
+              opened.map((file) => [file.worktreeId, file.path]),
+              [
+                ['thread-fixture', 'docs/SOP.md'],
+                ['thread-fixture', 'docs/SOP.md'],
+              ],
+            );
+            assert.ok(
+              opened.every((file) => file.content.startsWith('# Conversation A\n')),
+              JSON.stringify(opened),
+            );
             assert.deepEqual(errors, []);
           } finally {
             await page.close();
           }
         }
+      for (const theme of ['sys:1', 'pkg:v2']) {
+        const page = await browser.newPage();
+        try {
+          const evidence = [];
+          for (const [quoteCase, selector] of [
+            ['paths', '.artifact-prose button'],
+            ['paragraphs', '.artifact-prose'],
+            ['repeated', '.artifact-prose button'],
+          ]) {
+            await page.goto(app.url + '/?theme=' + theme + '&quote-case=' + quoteCase);
+            await page.waitForFunction(() => window.artifactFixtureReady);
+            const result = await page.evaluate(async (selector) => {
+              const row = document.querySelector('[data-mid="reply-1"]');
+              const target = row.querySelector(selector),
+                range = document.createRange(),
+                selection = window.getSelection();
+              range.selectNodeContents(target);
+              selection.removeAllRanges();
+              selection.addRange(range);
+              const quote = window.artifactReadSelection('reply-1');
+              selection.removeAllRanges();
+              const admission = await window.artifactAdmitQuote(quote);
+              return {
+                text: quote.text,
+                count: quote.renderedOccurrences,
+                status: admission.status,
+                reason: admission.reason,
+              };
+            }, selector);
+            evidence.push(result);
+          }
+          console.log(theme, 'quote admission evidence', JSON.stringify(evidence));
+          assert.deepEqual(
+            evidence.map((item) => [item.count, item.status]),
+            [
+              [1, 'resolved'],
+              [1, 'resolved'],
+              [2, 'invalid'],
+            ],
+          );
+          assert.equal(evidence[0].text, 'docs/api/index.md');
+          assert.match(evidence[1].text, /First paragraph\s+Second paragraph PR #12/);
+          assert.equal(evidence[2].reason, 'ambiguous_quote');
+        } finally {
+          await page.close();
+        }
+      }
       for (const theme of ['sys:1', 'pkg:v2']) {
         const page = await browser.newPage();
         try {
@@ -138,7 +205,7 @@ test(
         }
       }
     } finally {
-      await browser.close();
+      await browser?.close();
       await app.close();
     }
   },

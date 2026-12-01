@@ -2177,6 +2177,25 @@ function bindProject() {
     });
   };
   A.fileOpen = function (d) {
+    if (d.artifactFile) {
+      const path = d.v || d.p,
+        threadId = chatPort.threadId;
+      return api
+        .post('/api/workspace/chat-references', {}, { groups: [{ threadId: threadId, references: [path] }] })
+        .then(function (result) {
+          const group = result?.groups?.find(function (g) {
+            return g.threadId === threadId;
+          });
+          const target = group?.results?.find(function (r) {
+            return r.reference === path;
+          })?.target;
+          if (target?.kind !== 'file' || !target.worktreeId || !target.path) {
+            toast(tc('workbench.file.unreadable'));
+            return false;
+          }
+          return A.wsFile({ p: target.path, w: target.worktreeId });
+        });
+    }
     return A.wsFile({ p: d.v || d.p, w: d.w });
   };
   REGION_TABS.panel.afterSwitch = function (key) {

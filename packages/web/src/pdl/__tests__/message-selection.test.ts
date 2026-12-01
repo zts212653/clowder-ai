@@ -3,6 +3,49 @@ import { cliQuoteSelection, messageQuoteSelection, selectedItems, wholeSelection
 import { fixtureData } from './chat-fixture';
 
 describe('message parts retain server block identities', () => {
+  it.each([
+    [
+      'distinct paths',
+      '<p><button data-quote-source-text="docs/api/index.md">index.md</button> and <button data-quote-source-text="docs/web/index.md">index.md</button></p>',
+      'button',
+      'docs/api/index.md',
+      1,
+    ],
+    [
+      'paragraphs',
+      '<p>First paragraph</p><p>Second paragraph <a data-quote-source-text="PR #12">PR #12</a></p>',
+      '.artifact-prose',
+      'First paragraph\n\nSecond paragraph PR #12',
+      1,
+    ],
+    [
+      'repeated source',
+      '<p><button data-quote-source-text="docs/api/index.md">index.md</button> and <button data-quote-source-text="docs/api/index.md">index.md</button></p>',
+      'button',
+      'docs/api/index.md',
+      2,
+    ],
+  ])('counts %s on the same restored readable plane as the selected quote', (_name, html, selector, text, count) => {
+    const row = document.createElement('div');
+    row.dataset.mid = 'reply-1';
+    row.innerHTML =
+      '<div class="artifact-prose">' + html + '</div><nav data-artifact-dock data-quote-exclude>index.md PR #12</nav>';
+    document.body.append(row);
+    const selection = window.getSelection()!,
+      range = document.createRange();
+    try {
+      range.selectNodeContents(row.querySelector(selector)!);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      expect(messageQuoteSelection(fixtureData().messages[1], row, selection)).toMatchObject({
+        text,
+        renderedOccurrences: count,
+      });
+    } finally {
+      selection.removeAllRanges();
+      row.remove();
+    }
+  });
   it('restores a fully selected shortened value and excludes destination chrome from quote evidence', () => {
     const sha = 'a'.repeat(40),
       row = document.createElement('div');

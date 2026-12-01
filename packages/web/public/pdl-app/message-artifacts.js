@@ -32,6 +32,7 @@ function artifactDestination(ref) {
   if (ref.kind === 'file') {
     link.type = 'button';
     link.dataset.act = 'fileOpen';
+    link.dataset.artifactFile = 'true';
     link.dataset.v = ref.path;
   } else {
     link.href = ref.url;
@@ -151,6 +152,7 @@ function messageArtifactHtml(html, repository) {
   linked.forEach(function (entry) {
     const label = entry.element.textContent;
     const token = artifactInline(canonical(entry.ref), label, label);
+    if (entry.ref.kind === 'commit' && label !== entry.element.getAttribute('href')) token.textContent = label;
     if (entry.element.tagName === 'A' && entry.ref.kind !== 'file') token.href = entry.element.getAttribute('href');
     if (entry.ref.kind === 'file' && label !== entry.ref.path) token.textContent = label;
     entry.element.replaceWith(token);

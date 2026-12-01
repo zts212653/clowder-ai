@@ -7,7 +7,9 @@ declare global {
   interface Window {
     artifactFixtureReady: boolean;
     artifactOpenedPath: string;
-    artifactReadSelection: () => ReturnType<typeof messageQuoteSelection>;
+    artifactOpenedFiles: Array<{ worktreeId: string; path: string; content: string }>;
+    artifactReadSelection: (id?: string) => ReturnType<typeof messageQuoteSelection>;
+    artifactAdmitQuote: (quote: ReturnType<typeof messageQuoteSelection>) => Promise<unknown>;
   }
 }
 
@@ -19,7 +21,12 @@ const report =
   sha +
   '`），验证说明见 `docs/SOP.md`。当前等待 CI 与独立审查。';
 data.threads[0].title = '交付物引用与持球通知';
-data.messages[1].content = report;
+const quoteCases: Record<string, string> = {
+  paths: '`docs/api/index.md` and `docs/web/index.md`',
+  paragraphs: 'First paragraph\n\nSecond paragraph PR #12',
+  repeated: '`docs/api/index.md` and `docs/api/index.md`',
+};
+data.messages[1].content = quoteCases[new URLSearchParams(location.search).get('quote-case') || ''] || report;
 data.messages.push({
   ...data.messages[1],
   id: 'hold-notice',
@@ -30,7 +37,7 @@ data.messages.push({
 });
 state.draft = { 'chat-input': '草稿保持原样' };
 state.workspace = {
-  workbench: { fileMode: 'render', wt: 'fixture', pane: 'mine', wk: {} },
+  workbench: { fileMode: 'render', wt: 'other-fixture', pane: 'mine', wk: {} },
   preview: {},
   reviews: { works: {}, text: { mode: 'render' } },
 };
@@ -54,8 +61,11 @@ const workbench = {
   recall: { threadId: data.threadId, load: '', page: { readStatus: 'ready', nextCursor: null }, events: [] },
   fileSearch: { results: [], loading: false, error: null },
   workspace: {
-    worktreeId: 'fixture',
-    worktrees: [{ id: 'fixture', name: 'Fixture' }],
+    worktreeId: 'other-fixture',
+    worktrees: [
+      { id: 'thread-fixture', name: 'Conversation A' },
+      { id: 'other-fixture', name: 'Workbench B' },
+    ],
     tree: [],
     loading: false,
     error: null,
@@ -98,18 +108,30 @@ const port = {
     if (path === '/api/plugin-manager/pdl') return { fragments: {} };
     return {};
   },
-  async post() {
-    return {};
+  async post(path: string, _params: unknown, body: unknown) {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error('Fixture request failed: ' + response.status);
+    return response.json();
   },
   async action(name: string, args: Record<string, string>) {
     if (name === 'fileOpen') {
       window.artifactOpenedPath = args.p;
-      const { content } = await fetch('/fixture-doc').then((r) => r.json());
+      const worktreeId = args.w;
+      const response = await fetch('/api/workspace/file?' + new URLSearchParams({ worktreeId, path: args.p }));
+      const file = await response.json();
+      if (!response.ok) throw new Error('File preview failed: ' + JSON.stringify(file));
+      const { content } = file;
+      window.artifactOpenedFiles.push({ worktreeId, path: args.p, content });
       workbench.opened = {
-        worktreeId: 'fixture',
+        worktreeId,
         file: { path: args.p, content, binary: false, mime: 'text/markdown' },
       };
-      workbench.fileInfo = { scope: JSON.stringify(['fixture', args.p]), load: '' };
+      workbench.fileInfo = { scope: JSON.stringify([worktreeId, args.p]), load: '' };
+      workbench.workspace.worktreeId = worktreeId;
       port.data = { ...input, project: { ...input.project, workbench: structuredClone(workbench) } };
       window.clowderChat.update(port as never);
       return true;
@@ -117,8 +139,10 @@ const port = {
   },
 };
 await mountChat(port as never);
+window.artifactOpenedFiles = [];
 window.artifactFixtureReady = true;
-window.artifactReadSelection = () => {
-  const row = document.querySelector<HTMLElement>('[data-stream] > [data-mid="hold-notice"]')!;
-  return messageQuoteSelection(data.messages[2], row, window.getSelection()!);
+window.artifactReadSelection = (id = 'hold-notice') => {
+  const row = document.querySelector<HTMLElement>('[data-stream] > [data-mid="' + id + '"]')!;
+  return messageQuoteSelection(data.messages.find((message) => message.id === id)!, row, window.getSelection()!);
 };
+window.artifactAdmitQuote = (quote) => port.post('/fixture-quote', {}, { content: data.messages[1].content, quote });

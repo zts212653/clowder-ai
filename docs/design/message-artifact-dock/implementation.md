@@ -15,6 +15,10 @@ updated: 2026-12-01
 
 简写 `PR #12`、`#123` 和 SHA 使用当前会话项目的 GitHub `origin`，例如 `acme/app`。宿主异步读取项目仓库，不阻塞首屏；项目缓存最多 64 项、60 秒有效，同项目复用读取。首次未读到或项目无 GitHub 仓库时，这些简写保持普通原文，绝不绑定到预设仓库。完整 GitHub URL、显式 `owner/repo#N` 和相对文件引用仍可识别。切换项目或异步读到仓库后，即使 Markdown 未变，也会重新计算消息展示。
 
+默认目标仓就是 `origin`，不猜测 `upstream` 或 PR 的合入目标。当 `origin` 指向个人 fork 时，裸编号也指向该 fork；引用上游 PR 应使用完整 URL 或 `PR upstream-owner/repository#12`。支持无空格的 `PR#12`。作者为提交链接写的说明文字原样保留，末尾分段条仍用短 SHA。
+
+文件点击时，通过既有 `/api/workspace/chat-references` 按会话归属和项目解析路径，将返回的 `worktreeId` 与路径一起交给原生预览；切换工作台工作树不改变消息中文件的来源。解析失败时提示不可读，不回退到当前工作台的同名文件。
+
 跨仓库编号保持独立；同仓库的编号已明确为 PR 时，不重复列作 Issue。完整 SHA 与无歧义的短 SHA 合并。代码块、行内命令、公式和普通网页链接保持原用途。文件识别不证明文件存在，实际读取沿用工作台权限与准入检查。
 
 ## 宿主边界
@@ -27,19 +31,22 @@ Why：仓库目标是宿主数据语义，不能由主题或固定仓库字符�
 - `GET /api/workspace/chat-repository?threadId=…` 只接受会话 ID。与现有聊天引用读取一样，先核对直接人类身份和会话归属，再用 `resolveChatProject` / `chatRepository` 校验已注册工作区、项目根和 Git `origin`。只返回 `repository`，不返回本机路径；拒绝调用者传入 `projectPath`，无 GitHub 远端时返回 null。
 - 识别器本身无网络、存储或文件访问；独立的上下文读取负责异步项目缓存。消息缓存同时比较正文和仓库，避免旧目标残留。
 - 行内链接使用安全的新标签属性，样式无常驻蓝色下划线。文件按钮明确允许文本选中，缩略值沿用 `data-quote-source-text`；跨胶囊拖拽仍恢复完整原文。有缩略值时不提交失真的 DOM 字符偏移。末尾控件不参与正文引用计数，原卡片内容歧义保护仍保留。
+- 选段与出现次数共用 UI 的可读文本投影：保留段落边界、还原完整路径及 SHA，再计算出现次数。不同目录的同名标签互不混淆；真正重复的原文仍由浏览器计数及服务端校验拒绝。
 - 不改写两套 Markdown 引擎，不增加第三方依赖，不修改运行配置或用户数据。
 
-Canonical source：`packages/api/src/domains/workspace/chat-reference-project.ts#resolveChatProject` / `chatRepository` 与 `pull-request-changes.ts#repositoryFromRemote`。
-Consumer evidence：`rg -n 'registerWorkspaceChatReferences|chat-repository|messageArtifactRepository' packages/api/src/routes packages/web/public/pdl-app` 可重跑注册、授权和前端消费链；仓库公开检出不包含 convention-graph workspace，图命令返回 `No projects matched`，不把它当成功覆盖。
-Claim guard：`workspace-chat-repository.test.ts` 保护会话归属、调用身份、输入范围与未知远端；`runtime.test.ts` 的异步项目上下文用例保护读取去重、首屏和缓存重算。
+Canonical source：`chat-reference-project.ts#resolveChatProject` / `chatRepository`、`chat-reference-reader.ts#readChatReference`、`pull-request-changes.ts#repositoryFromRemote` 和 UI 的 `text-selection-readable.ts`。
+Consumer evidence：`rg -n 'registerWorkspaceChatReferences|chat-repository|messageArtifactRepository|artifactFile|readableElementText' packages/api/src/routes packages/web/public/pdl-app packages/web/src/pdl/message-selection.ts packages/ui/src` 可重跑注册、授权、文件点击和选文消费链；仓库公开检出不包含 convention-graph workspace，图命令返回 `No projects matched`，不把它当成功覆盖。
+Claim guard：`workspace-chat-repository.test.ts` 保护会话归属、调用身份、输入范围与未知远端；`runtime.test.ts` 保护异步缓存、跨工作树点击及解析失败不回退；Chromium 旅程使用真实 Workspace 路由和 `MessageSelectionResolver` 验证文件内容与选文准入。
 
 ## 验证与复现
 
 先红后绿覆盖行内目标与只读仓库接口；解析/选文覆盖未知仓库、跨仓库、完整锚点、路径与源码恢复。运行时覆盖 default/v2 普通消息/持球通知、仓库迟到与项目切换。后端使用隔离临时 Git 仓库，未连接运行实例数据。
 
-本轮 6 份前端回归共 226 项、10 项后端工作区测试通过；API 与 web 类型检查、JS/TS Biome、capability tips 和差异检查通过。图查询在该公开检出不可用的情况如上记录，不冒充已验证。
+上游复核指出的跨工作树文件、同名路径与跨段选文、无空格 PR、自定义提交链接文字问题均已修正。6 份前端回归增加到 232 项，连续两轮全过；工作区与选文准入后端 21 项通过，Web 类型与全仓 Biome 检查通过。图查询在该公开检出不可用的情况如上记录，不冒充已验证。
 
-浏览器一项旅程覆盖 6 个场景：default/v2 × 桌面/390px 深色窄屏的 4 个场景，以及 default/v2 无仓库的 2 个场景。使用生产 PDL 脚本、模型和主题包；消息及仓库接口回执是隔离夹具，GitHub 导航通过浏览器拦截核对，不访问或写入真实单据。文件预览读取当前 checkout 的实际 `docs/SOP.md`。
+渲染次数用例原先只冻结 iframe 的 `Date.now`，宿主 `chatModels.ts` 仍按真实时间计算运行秒数。宿主时钟推进一秒可稳定复现同一条“预期 1、实际 2”断言；现在同时冻结两处时钟并恢复 spy，产品渲染调度没有改动。旧选择计数代码的浏览器反证也能复现两个有效选段计数为 2 和 0；修正后均为 1，真正重复原文仍计为 2 并由服务端拒绝。
+
+浏览器保留原 6 个场景：default/v2 × 桌面/390px 深色窄屏，以及双主题无仓库；另增加双主题 × 同名路径、跨段选文和真正重复原文，共 6 个准入场景。消息与 GitHub 仓库回执是合成夹具，导航通过浏览器拦截核对。文件解析和预览走真实 Workspace 路由，A、B 两个隔离临时目录均放置内容不同的 `docs/SOP.md`，正文与末尾入口分别在工作台选中 B 时验证实际读取 A；选文载荷送入真实 `MessageSelectionResolver`。全程不连接运行实例数据或写入真实单据。
 
 浏览器核对正文与末尾点击、新标签完整锚点、短 SHA 恢复、真实鼠标跨文件胶囊拖拽、原生文件预览、无常驻下划线、可选中文件按钮和布局边界。截图为本轮真实渲染：
 
@@ -55,10 +62,12 @@ Claim guard：`workspace-chat-repository.test.ts` 保护会话归属、调用身
 
 ```sh
 node packages/web/scripts/run-with-node-env-test.mjs pnpm --filter @cat-cafe/web exec vitest run src/pdl/__tests__/message-artifacts.test.ts src/pdl/__tests__/message-selection.test.ts src/pdl/__tests__/runtime.test.ts src/pdl/__tests__/plugin-raw-contract.test.ts src/pdl/__tests__/appearance-default.test.ts src/pdl/__tests__/composer-notice-typing.test.ts
-pnpm --filter @cat-cafe/api exec node --import tsx --test test/workspace-chat-repository.test.ts test/workspace-chat-references.test.ts
-node packages/web/scripts/run-with-node-env-test.mjs node --test packages/web/test/browser/pdl-message-artifacts.test.mjs
+pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --import tsx --test test/workspace-chat-repository.test.ts test/workspace-chat-references.test.ts test/message-selection-resolver.test.js
+pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node ../web/scripts/run-with-node-env-test.mjs node --test ../web/test/browser/pdl-message-artifacts.test.mjs
 pnpm --filter @cat-cafe/api exec tsc
 pnpm --filter @cat-cafe/web exec tsc --noEmit --incremental false
 ```
+
+浏览器命令运行前，把 `PLAYWRIGHT_BROWSERS_PATH` 指向本机已安装的浏览器缓存，以便隔离 HOME 后复用同一份 Chromium。
 
 2026-12-01 已按用户确认同步 `next@77ed9e9a937c3812cb3418d5dc2e32eecc33a6a8`，保留主干新分页与定位逻辑。PR #2134 仍为 Draft，供上游维护者确认范围及 Feature Doc；本文不自行分配 F 编号。旧托管预览已经到期，不承诺在线预览。尚未合入或部署。

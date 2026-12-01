@@ -1,17 +1,59 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import Fastify from 'fastify';
+import { MessageSelectionResolver } from '../../../../api/src/domains/cats/services/context/MessageSelectionResolver.js';
 import {
   assetMimes,
   listPackages,
   readPackage,
   themeRoots,
 } from '../../../../api/src/domains/console-themes/packages.js';
+import { registerWorktrees } from '../../../../api/src/domains/workspace/workspace-security.js';
+import { workspaceRoutes } from '../../../../api/src/routes/workspace.js';
+import { canonicalTestMessageInput } from '../../../../api/test/helpers/message-from-fixtures.js';
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export async function startArtifactPreview(port = 0) {
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'artifact-browser-')));
+  const rootsById = { 'thread-fixture': path.join(directory, 'a'), 'other-fixture': path.join(directory, 'b') };
+  const document = await readFile(path.join(web, '../../docs/SOP.md'), 'utf8');
+  for (const [id, root] of Object.entries(rootsById)) {
+    await mkdir(path.join(root, 'docs'), { recursive: true });
+    await writeFile(
+      path.join(root, 'docs/SOP.md'),
+      '# ' + (id === 'thread-fixture' ? 'Conversation A' : 'Wrong workbench B') + '\n\n' + document,
+    );
+  }
+  registerWorktrees(Object.entries(rootsById).map(([id, root]) => ({ id, root, branch: 'fixture', head: '' })));
+  const owner = 'fixture-owner';
+  const thread = { id: 'pdl-test', createdBy: owner, projectPath: rootsById['thread-fixture'] };
+  const api = Fastify();
+  await api.register(workspaceRoutes, {
+    auditLog: {} as never,
+    threadStore: { get: (id: string) => (id === thread.id ? (thread as never) : null), list: () => [] },
+  });
+  api.post('/fixture-quote', async (request) => {
+    const { content, quote } = request.body as { content: string; quote: never };
+    const message = canonicalTestMessageInput({
+      id: 'reply-1',
+      threadId: thread.id,
+      userId: owner,
+      catId: 'codex',
+      content,
+      mentions: [],
+      timestamp: 1,
+    });
+    const resolver = new MessageSelectionResolver({
+      threadStore: { get: async () => thread as never },
+      messageStore: { getById: async () => message, getByThreadAfter: async () => [message] },
+    });
+    return resolver.resolveForAdmission({ sourceThreadId: thread.id, items: [quote] }, { userId: owner });
+  });
+  await api.ready();
   const bundle = await build({
     entryPoints: [path.join(web, 'test/browser/fixtures/message-artifacts-client.ts')],
     tsconfig: path.join(web, 'tsconfig.json'),
@@ -33,9 +75,17 @@ export async function startArtifactPreview(port = 0) {
       } else if (url.pathname === '/fixture.js') {
         res.setHeader('content-type', 'text/javascript');
         res.end(bundle.outputFiles[0].contents);
-      } else if (url.pathname === '/fixture-doc') {
-        res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ content: await readFile(path.join(web, '../../docs/SOP.md'), 'utf8') }));
+      } else if (url.pathname.startsWith('/api/workspace/') || url.pathname === '/fixture-quote') {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const response = await api.inject({
+          method: req.method as 'GET' | 'POST',
+          url: url.pathname + url.search,
+          headers: { 'x-cat-cafe-user': owner, ...(chunks.length ? { 'content-type': 'application/json' } : {}) },
+          ...(chunks.length ? { payload: Buffer.concat(chunks).toString() } : {}),
+        });
+        res.writeHead(response.statusCode, { 'content-type': 'application/json' });
+        res.end(response.body);
       } else if (url.pathname === '/api/console-themes/packages') {
         res.setHeader('content-type', 'application/json');
         res.end(JSON.stringify({ packages: await listPackages(roots) }));
@@ -78,11 +128,14 @@ export async function startArtifactPreview(port = 0) {
   const address = server.address() as { port: number };
   return {
     url: 'http://127.0.0.1:' + address.port,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async () => {
+      await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         server.closeAllConnections();
-      }),
+      });
+      await api.close();
+      await rm(directory, { recursive: true, force: true });
+    },
   };
 }
 if (process.argv.includes('--serve')) {
