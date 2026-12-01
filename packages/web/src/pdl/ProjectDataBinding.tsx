@@ -32,6 +32,7 @@ import { useWorkbenchBindings } from './useWorkbenchBindings';
 
 export interface ProjectBindings {
   data: Record<string, unknown>;
+  workbench: ReturnType<typeof useWorkbenchBindings>;
   sidebarData: SidebarSource;
   sidebarError: unknown;
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => Promise<unknown>;
@@ -180,6 +181,7 @@ export function ProjectDataBinding({
       get data() {
         return collect();
       },
+      workbench,
       sidebarData: sidebarError ? { ...sidebar.data, owner: null } : sidebar.data,
       sidebarError,
       action: async (name, args, element) => {

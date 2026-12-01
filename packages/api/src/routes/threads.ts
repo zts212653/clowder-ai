@@ -1680,9 +1680,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       const receipts: AppliedWorkspaceReceiptMessage[] = [];
       const messageArtifacts = messageStore
         ? await measure('messages', () =>
-            collectThreadMessageArtifacts(messageStore, threadId, userId, (page) => {
-              receipts.push(...projectAppliedWorkspaceReceipts(page));
-            }),
+            collectThreadMessageArtifacts(
+              messageStore,
+              threadId,
+              userId,
+              (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+              worksView,
+            ),
           )
         : [];
       const allTasks = taskStore ? await measure('tasks', () => taskStore.listByThread(threadId)) : [];
@@ -1909,9 +1913,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           try {
             const receipts: AppliedWorkspaceReceiptMessage[] = [];
             const messageArtifacts = messageStore
-              ? await collectThreadMessageArtifacts(messageStore, thread.id, userId, (page) => {
-                  receipts.push(...projectAppliedWorkspaceReceipts(page));
-                })
+              ? await collectThreadMessageArtifacts(
+                  messageStore,
+                  thread.id,
+                  userId,
+                  (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+                  worksView,
+                )
               : [];
             const acceptedFiles = await readAcceptedWorkspaceArtifacts(
               opts.acceptedWorkspaceArtifacts,

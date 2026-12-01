@@ -60,6 +60,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @cat-cafe/shared build
       - run: pnpm --filter @cat-cafe/api build
+      - name: Recoverable merged worktree retention and historical notices
+        run: |
+          node --test scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --import tsx --test --test-concurrency=1 --test-timeout=60000 test/worktree-notice-quarantine.test.mjs test/plugin-worktree-retention.test.mjs test/worktree-notice-service.test.mjs test/worktree-notice-release.test.mjs
       - name: Codex final environment and account consumers
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs

@@ -1,10 +1,6 @@
 /**
- * Report-only risk notes for the reaper ledger.
- *
- * These probes are NOT part of any deletion proof (design review: "this directory holds no
- * user state" is an open enumeration). Quarantine keeps everything restorable, so these columns exist
- * to tell a human what a quarantined or reviewed directory still carries before the purge window ends.
- * Each returns a count, or null when it could not be determined.
+ * Git state omitted by a normal status report. Nonzero or unknown results hold automatic
+ * quarantine and permanent deletion for inspection. Each probe returns a count or null.
  */
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -105,11 +101,11 @@ export function reflogOnlyCommits(dir) {
 }
 
 /** All risk notes as `name=count` (or `name=?`), only the non-zero ones, for the ledger. */
-export function riskNotes(dir) {
+export function riskNotes(dir, linkedWorktree = true) {
   const notes = {
     ignored: ignoredContent(dir),
     hiddenIndex: hiddenIndexState(dir),
-    gitState: worktreeGitState(dir),
+    ...(linkedWorktree && { gitState: worktreeGitState(dir) }),
     reflogOnly: reflogOnlyCommits(dir),
   };
   return Object.entries(notes)

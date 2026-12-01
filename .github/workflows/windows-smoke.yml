@@ -34,6 +34,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Worktree quarantine, private archive and restore on Windows
+        run: >-
+          node --test --test-timeout=120000
+          scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
+          scripts/worktree-finish-target.test.mjs scripts/worktree-finish-windows.test.mjs
       - name: Windows temporary roots and test cleanup (#1912)
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
@@ -233,6 +238,8 @@ jobs:
           "ISCC_EXE=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           & $iscc /? | Select-Object -First 1
       - name: Native installer preparation and menu behavior
+        env:
+          CAT_CAFE_NATIVE_INSTALLER_CROSS_ACCOUNT: '1'
         run: >-
           node --test
           desktop/installer-preparation-log.test.js
@@ -245,13 +252,17 @@ jobs:
         run: |
           where.exe tar
           tar --version
+      - name: Frozen Dot archive offline installation
+        run: node --test packages/api/test/f202-dot-delivery-archive.test.js
+        env:
+          NODE_ENV: test
+          LOG_DIR: ${{ runner.temp }}/plugin-staging-logs
       - name: Real tar package authority and published Companion installation
         run: >-
           node --test
           packages/api/test/plugin-package-staging-diagnostics.test.js
           packages/api/test/plugin-external-runtime-package.test.js
           packages/api/test/plugin-official-package-installer.test.js
-          packages/api/test/f202-dot-delivery-archive.test.js
           packages/api/test/plugin-companion-registry.smoke.mjs
         env:
           NODE_ENV: test
@@ -363,6 +374,10 @@ jobs:
           packages/api/test/managed-runner-windows.test.js
       - name: Desktop config behavioral tests (PowerShell)
         run: node --test desktop/generate-desktop-config-behavior.test.js
+
+      - name: Windows release artifact plan
+        shell: pwsh
+        run: ./scripts/windows-release-artifact-plan.test.ps1 -ScratchRoot $env:RUNNER_TEMP
 
   # #1542 final acceptance: package the artifact (pnpm deploy, the same
   # self-contained layout the desktop installer ships), stage the install

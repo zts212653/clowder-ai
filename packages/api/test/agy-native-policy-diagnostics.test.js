@@ -58,7 +58,7 @@ for (const [error, expectedReason, expectedText, stderr = true] of [
             conversation_id: 'policy-session',
             init: {
               cwd: launch.cwd,
-              agent: launch.args[launch.args.indexOf('--agent') + 1],
+              agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
               model: 'gemini-3.8-flash-high',
               permission_mode: 'always-proceed',
             },

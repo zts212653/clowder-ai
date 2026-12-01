@@ -60,6 +60,19 @@
   outline: 2px solid var(--cafe-accent);
   outline-offset: 2px;
 }
+.primaryOpen {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--cafe-accent);
+  color: var(--cafe-accent-foreground);
+  font-size: var(--console-font-xs);
+}
+.primaryOpen:enabled:hover {
+  background: var(--cafe-accent-hover);
+}
+.primaryOpen:disabled {
+  opacity: 0.55;
+}
 .menu {
   user-select: none;
   --file-menu-width: min(300px, calc(100vw - 16px));

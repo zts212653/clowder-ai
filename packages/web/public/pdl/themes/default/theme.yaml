@@ -27221,7 +27221,12 @@ pdl:
       blocks: []
     file.body:
       vm: filePage
-      error: t:frame.loadError
+      error:
+        of: $.readError
+        map:
+          missing: t:workbench.file.missing
+          denied: t:workbench.file.denied
+          _: t:frame.loadError
       blocks:
         - type: box
           key: work-content
@@ -27316,7 +27321,7 @@ pdl:
               title:
                 - control:
                     type: copy
-                    value: $.path
+                    value: $.copyPath
                     label: t:composerPop.copyPath
                     mono: true
                     tail: true
@@ -27337,7 +27342,7 @@ pdl:
                   args:
                     path: ws.fileMode
                   when:
-                    - $.markdown
+                    - $.textPreview
                     - "!$.editing"
                 - type: grow
                 - type: button
@@ -27373,10 +27378,11 @@ pdl:
                     name: $.actions.name
                   when: $.actions.canDownload
                 - type: button
-                  label: t:workbench.file.openLocal
+                  label: $.actions.openLabel
+                  disabled: $.actions.busy
                   act: fileAction
                   args:
-                    op: open
+                    op: $.actions.openAction
                     worktreeId: $.worktreeId
                     path: $.filePath
                   when: $.actions.canOpen
@@ -27396,13 +27402,20 @@ pdl:
                         map:
                           "true": t:workbench.file.outsideWorkspace
                           _: ""
-                    - label: t:control.reveal
+                    - label: $.actions.revealLabel
                       act: fileAction
                       args:
                         op: reveal
                         worktreeId: $.worktreeId
                         path: $.filePath
                       when: $.actions.canReveal
+            - type: notice
+              tone: warn
+              text: $.actions.error
+              when: $.actions.error
+            - type: notice
+              text: t:workbench.file.noDefaultApplication
+              when: $.actions.noDefaultApplication
             - type: pre
               text:
                 of: $.hasBody
@@ -27417,6 +27430,7 @@ pdl:
               when:
                 - "!$.editing"
                 - "!$.binary"
+                - "!$.htmlPreview"
                 - of: $.markdown
                   map:
                     "true":
@@ -27455,11 +27469,11 @@ pdl:
                 - type: button
                   label: t:workbench.file.collabEdit
                   act: fileOffice
-                  when: "!$.documentFrame"
+                  when: "!$.documentEditing"
                 - type: button
                   label: t:common.back
                   act: fileOffice
-                  when: $.documentFrame
+                  when: $.documentEditing
             - type: frame
               title: $.name
               key: $.documentFrame
@@ -27803,8 +27817,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
+              on:
+                enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -27909,6 +27928,7 @@ pdl:
               next:
                 key: works-panel
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -27933,6 +27953,7 @@ pdl:
                 next:
                   key: works-panel
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -27978,6 +27999,7 @@ pdl:
                   "true":
                     key: works-panel
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -28006,6 +28028,7 @@ pdl:
                     "true":
                       key: works-panel
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
@@ -28021,6 +28044,41 @@ pdl:
           variant: meta
           text: t:works.paging.loading
           when: $.loadingMore
+        - type: notice
+          tone: info
+          text:
+            t: works.find.progress
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
+        - type: notice
+          tone: info
+          text:
+            t: works.find.partial
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findPartial
+          action:
+            type: button
+            label: t:works.find.continue
+            act: worksFindContinue
+        - type: notice
+          tone: info
+          text:
+            t: works.find.miss
+            args:
+              - $.find.term
+          when:
+            of: $.findStatus
+            map:
+              miss: true
+              _: false
         - type: notice
           tone: warn
           text: t:works.paging.stale
@@ -28069,8 +28127,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
+              on:
+                enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -28175,6 +28238,7 @@ pdl:
               next:
                 key: works-page
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -28199,6 +28263,7 @@ pdl:
                 next:
                   key: works-page
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -28244,6 +28309,7 @@ pdl:
                   "true":
                     key: works-page
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -28272,6 +28338,7 @@ pdl:
                     "true":
                       key: works-page
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
@@ -28287,6 +28354,41 @@ pdl:
           variant: meta
           text: t:works.paging.loading
           when: $.loadingMore
+        - type: notice
+          tone: info
+          text:
+            t: works.find.progress
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
+        - type: notice
+          tone: info
+          text:
+            t: works.find.partial
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findPartial
+          action:
+            type: button
+            label: t:works.find.continue
+            act: worksFindContinue
+        - type: notice
+          tone: info
+          text:
+            t: works.find.miss
+            args:
+              - $.find.term
+          when:
+            of: $.findStatus
+            map:
+              miss: true
+              _: false
         - type: notice
           tone: warn
           text: t:works.paging.stale

@@ -170,6 +170,7 @@ export interface DormantPluginRuntimeCompositionOptions {
   ) => Promise<DeliveryPresentationContext>;
   readonly taskStore?: ITaskStore;
   readonly members?: PluginMembersServices;
+  readonly worktreeRetention?: import('../../infrastructure/worktrees/plugin-worktree-retention.js').WorktreeRetentionFactory;
   readonly runtimeInfo?: () => import('./host-surface/plugin-neutral-host.js').PluginRuntimeInfo;
   readonly memberSessions?: (
     scope: import('./member-sessions/types.js').MemberSessionScope,
@@ -579,6 +580,7 @@ export function createDormantPluginRuntimeComposition(
             }
           : {}),
         ...(options.members ? { members: options.members } : {}),
+        ...(options.worktreeRetention ? { worktreeRetention: options.worktreeRetention } : {}),
         ...(options.runtimeInfo ? { runtimeInfo: options.runtimeInfo } : {}),
         ...(options.memberSessions && options.threadOwnerUserId
           ? {

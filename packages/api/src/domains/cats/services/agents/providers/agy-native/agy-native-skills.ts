@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { resolveInvokeCapabilityRoot } from '../../../../../../config/capabilities/invoke-capability-root.js';
 import { isValidSkillName } from '../../../../../../config/governance/skill-sync.js';
 import { readEffectiveMountRules } from '../../../../../../config/mount/mount-rules-store.js';
@@ -101,6 +101,8 @@ export async function materializeAgyNativeSkills(input: {
   userHome?: string;
   /** A run owns config/skills; the account data directory must not gain a run-specific alias. */
   canonicalOnly?: boolean;
+  /** Also mount safe workspace-local `.agents/skills` when `--add-dir workspace` is omitted. */
+  includeWorkspaceAgentsSkills?: boolean;
 }): Promise<string[]> {
   const mainRoot = await resolveInvokeCapabilityRoot(input.runtimeRoot);
   const rules = await readEffectiveMountRules(input.workspace, mainRoot);
@@ -118,6 +120,24 @@ export async function materializeAgyNativeSkills(input: {
       if (!existsSync(source) || !statSync(source).isDirectory()) continue;
       if (name !== SHARED_SKILL_REFS_ALIAS && !existsSync(join(source, 'SKILL.md'))) continue;
       links[name] = realpathSync(source);
+    }
+  }
+  if (input.includeWorkspaceAgentsSkills) {
+    const wsRoot = realpathSync(input.workspace);
+    const wsAgentsSkills = join(wsRoot, '.agents', 'skills');
+    const wsDirStat = existsSync(wsAgentsSkills) ? lstatSync(wsAgentsSkills) : null;
+    if (wsDirStat && !wsDirStat.isSymbolicLink() && wsDirStat.isDirectory()) {
+      for (const name of readdirSync(wsAgentsSkills)) {
+        if (!isValidSkillName(name) || links[name]) continue;
+        const source = join(wsAgentsSkills, name);
+        const sourceStat = lstatSync(source, { throwIfNoEntry: false });
+        if (!sourceStat || sourceStat.isSymbolicLink() || !sourceStat.isDirectory()) continue;
+        const resolvedSource = realpathSync(source);
+        const rel = relative(wsRoot, resolvedSource);
+        if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) continue;
+        if (!existsSync(join(resolvedSource, 'SKILL.md'))) continue;
+        links[name] = resolvedSource;
+      }
     }
   }
   // CLI 1.3.5 migrates its documented legacy skills path into config/skills

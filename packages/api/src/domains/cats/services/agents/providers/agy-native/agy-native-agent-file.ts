@@ -17,6 +17,8 @@ export interface AgyNativeAgentFileInput {
   readonly autoApprove?: boolean;
   readonly readOnly?: boolean;
   readonly scopedMember?: boolean;
+  readonly defaultAgent?: boolean;
+  readonly workspaceRoot?: string;
   readonly tools?: readonly string[];
 }
 
@@ -85,11 +87,12 @@ function writeAgentFile(filePath: string, agentName: string, markdown: string): 
   }
 }
 
-function buildHostSourceContractBody(catId: string): string {
+function buildHostSourceContractBody(catId: string, workspaceRoot?: string): string {
   return [
     `# ${deploymentDefaults.brand.displayName} Native Host Contract (${catId})`,
     '',
     `This conversation belongs to ${deploymentDefaults.brand.displayName} member \`${catId}\`.`,
+    ...(workspaceRoot ? [`Primary workspace root: \`${workspaceRoot}\`.`] : []),
     'Live member identity, nickname, persona, role boundaries, house governance, owner capsule, teammate roster, and capability guidance are compiled and refreshed on every turn via the host-owned `cat-cafe-l0-*` rules in `<user_rules>` and supersede any mutable text from earlier turns.',
     'Tool, workspace, secret, and sanctuary boundaries are enforced per turn by the host runtime.',
   ].join('\n');
@@ -120,6 +123,24 @@ export function materializeAgyNativeAgentFile(input: AgyNativeAgentFileInput): {
   if (!canonicalBody) throw new Error('AGY native L0 must not be empty');
 
   const l0Hash = createHash('sha256').update(canonicalBody).digest('hex');
+  if (input.defaultAgent && !input.scopedMember && !input.readOnly) {
+    const agentName = hostAgyNativeAgentName(input.catId, 'default');
+    const hostHeader = buildHostSourceContractBody(input.catId, input.workspaceRoot);
+    const rules = materializeAgyNativeL0Rules({
+      profileHome: home,
+      catId: input.catId,
+      systemPrompt: `${hostHeader}\n\n${canonicalBody}`,
+      readOnly: false,
+    });
+    return {
+      agentName,
+      filePath: '',
+      rulePaths: rules.rulePaths,
+      nativeInstructionBody: rules.renderedRules,
+      l0Hash,
+      volatileL0Context: '',
+    };
+  }
   const autoApprove = input.autoApprove === true;
   const defaultTools = autoApprove ? AGY_NATIVE_TOOLS : AGY_NATIVE_READ_TOOLS;
   const tools = deduplicateAgyNativeFileTools(input.tools ?? defaultTools);

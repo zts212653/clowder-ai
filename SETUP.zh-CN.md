@@ -27,6 +27,69 @@
 
 启动桌面应用后，进入 **Hub → 系统配置 → 账号配置**，连接 provider API key 和 CLI 账号。安装包负责准备本地运行时，但不会替你完成第三方 provider 登录。
 
+### Windows 桌面数据目录
+
+使用支持自定义数据位置的 Windows 安装包时，按下面的情形选择操作。
+
+- **普通新装**：在向导中选择安装目录，Clowder 管理的 Redis、会话、转录、附件和桌面状态将写入该目录下的 `user-state\<Windows 用户 SID>`。Windows 的临时文件、系统记录和原生客户端的登录数据可能仍在系统盘。
+- **同目录升级**：继续使用现有数据位置。原来使用 Windows 默认用户目录的安装保持原位，已配置外置数据根的安装沿用原配置。
+- **换目录重装**：原数据保留在旧位置。需要继续使用同一份旧会话时，请先确认下面的手动接入条件。
+
+#### 手动接入旧数据
+
+以下步骤适用于使用 `%LOCALAPPDATA%\Clowder AI` 默认布局、且仍能读取旧会话和资源的桌面安装。由原 Windows 用户和 Clowder 所有者确认源实例、目标目录和继续使用的工作区授权。若安装已有 `desktop-data-root.json` 或 `desktop-instance.json`，或旧实例使用自定义 Redis、上传目录或工作区根位置，请先核对现有配置。已有标记的安装用原配置升级，安装器会拒绝冲突的接入参数。
+
+##### 复制前核对 Redis、端口与安装状态
+
+先在旧应用记录同一条会话的最新消息。打开原图片和上传文档，记录链接、原文件位置和 SHA-256，可用 PowerShell 的 `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>`。请原实例管理员根据 API 的实际 Redis 连接和监听进程核对实例。由有权限的管理员在该实例上查看 Redis 的 `INFO persistence` 以及 `CONFIG GET dir`、`CONFIG GET dbfilename`、`CONFIG GET appendonly`。启用了 AOF 时还要核对追加文件名，以及该版本是否使用包含清单和分段文件的 AOF 目录。逐项确认副本包括生效的持久文件。桌面自行启动的 Redis 默认写入业务目录的 `data\redis`，复用的外部 Redis 可能另有位置。使用自定义持久化或上传位置时，先由实例管理员确认这些文件如何通过目标布局恢复。来源、覆盖范围或一致性无法核实时，继续使用原实例。
+
+普通 `/DesktopDataRoot` 入口使用 Redis 端口 `6399`。复制前在 PowerShell 运行 `Get-NetTCPConnection -State Listen -LocalPort 6399`，记录监听进程 PID 及其归属。目标启动时此端口必须可用；若其他实例需要继续占用，请暂停接入。环境变量 `REDIS_PORT` 无法更改这个入口。`/RedisPort` 只适用于 `/DesktopInstanceRoot` 隔离实例，两种根参数互斥。
+
+在复制前记录安装目录中的 `desktop-data-root.json`、`desktop-instance.json`（包括旧版 `desktop-dist` 下的标记）、`user-state` 目录、`desktop-dist\Clowder AI.exe` 和 Setup 是否识别为已有安装。保留原配置的副本和哈希。
+
+| 实际安装状态 | 支持的操作 |
+| --- | --- |
+| 尚无上述标记，准备首装或升级原有旧安装 | 首次运行本次 Setup 时就传 `/DesktopDataRoot`。 |
+| `desktop-data-root.json` 为 `mode: install`，包括中断后已经写入此配置的安装 | 沿用已保存配置；同目录重跑并传另一根会被拒绝，即使从未启动应用。保留其中的新会话和旧库。 |
+| 已保存外置根 | 不传新根，或传原来同一物理根。其他位置会被拒绝。已有隔离实例按其原配置维护。 |
+
+在旧版**系统托盘选“退出”**。关闭窗口可能仅隐藏应用。核对该实例 API/Web 已停止，再由 Redis 管理员确认最近写入已持久化、复制期间没有写入；复用的 Redis 可能在托盘退出后继续工作。需停机或一致性备份时，按原实例的授权和流程操作。确认源文件可保留后开始复制。
+
+若 Setup 中断，先记录日志、EXE、目录和标记。默认首装若仅留下 `user-state`、没有任何标记或 EXE、Setup 也未识别已有安装，无参数重试会报告 `The installation data directory already exists without a marker`。保留该目录，回到原来可用的安装及资料；管理员核实残留内容和安装识别结果后再决定后续操作。已经写入标记时，按上表和下文的回退步骤处理。
+
+##### 复制并接入
+
+1. 保留旧安装包、源数据和源配置。本例从没有任何标记的默认布局开始。
+2. 由原 Windows 用户准备一个安装目录之外、已存在且仅允许原用户和必要系统管理员访问的空目录，例如 `D:\Clowder-Profile`。确认 Windows 文件属性里的目录所有者是原用户。复制整个 `%LOCALAPPDATA%\Clowder AI` 到 `D:\Clowder-Profile\Clowder AI`，包括 Redis 持久文件、会话和转录、数据库、`uploads` 与项目配置。保留系统盘原副本用于回退，目标盘需预留整份副本的空间。
+3. 将旧业务目录中的 `project\.cat-cafe\workspace\linked-roots.json` **原样复制**到 `D:\Clowder-Profile\.cat-cafe\workspace\linked-roots.json`，保留源文件及业务目录副本里的原路径。复制后核对两份映射的 SHA-256 一致。保留映射里的 ID、别名和授权，原工作区目录与图片继续留在原物理位置。如果旧会话依赖的映射或原文件找不到，或目标映射已经存在且内容不同，请先停下来确认来源和授权。
+4. 从原账号打开普通命令提示符并运行安装包。如需 UAC，按提示授权。把 `/DesktopDataRoot` 指向**外层目录** `D:\Clowder-Profile`。下面的 `/DIR` 为旧应用的实际安装目录示例。安装后确认该安装目录的 `desktop-data-root.json` 记录的是外层目录，业务数据仍在其下的 `Clowder AI` 子目录。
+
+   ```cmd
+   "ClowderAI-Setup.exe" /DIR="C:\Program Files\ClowderAI" /DesktopDataRoot="D:\Clowder-Profile"
+   ```
+
+5. 用原账号打开同一条会话，直接点击原工作区图片和原上传文档。将两份文件另存到核对目录，用同一条 `Get-FileHash` 命令与原摘要比较。完全退出应用后重启，先回到原会话复查这两个链接，再打开工作区列表或进行目录登记。确认前暂停日常写入，以便切回源库时保留接入前的历史。
+
+外置目录只会由已绑定的 Windows 账号使用。同机其他账号启动同一套程序时继续读自己的旧资料目录。旧版标记只记录路径时，拥有该目录的 Windows 账号仍可使用这份外置配置。
+
+#### 安装程序无法确认外置目录归属时
+
+安装程序会在准备阶段停止，程序文件尚未替换。界面会提示「外置数据目录必须由启动安装程序的 Windows 账号拥有且可访问」。原账号和通过 UAC 提升权限的安装程序必须解析到同一个目录，且目录所有者必须是原账号。即使原账号属于 `Administrators` 组，目录所有者显示为该组也过不了校验。
+
+用原账号打开普通 PowerShell，比较第一条命令显示的用户 SID 和第二条显示的目录所有者 SID。两条命令都只读取信息。`Administrators` 组的 SID 是 `S-1-5-32-544`。
+
+```powershell
+whoami /user
+(Get-Acl -LiteralPath 'D:\Clowder-Profile').GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+```
+
+- **旧默认布局首次接入，安装原先没有标记。** 保留原数据和已复制的资料。由原账号用资源管理器在自己可写的位置新建一个安装目录之外的空目录，例如 `D:\Clowder-Profile-User`。确认所有者 SID 与原账号一致，并且只有原账号和必要的系统管理员可访问。用已知可正常读取的源数据按上文复制、核对，安装命令中用 `/DesktopDataRoot="D:\Clowder-Profile-User"`。无法准备符合条件的目录时，继续使用原数据位置。
+- **安装已有标记。** 安装程序会拒绝用不同的 `/DesktopDataRoot` 覆盖现有配置。保留现有目录及其副本，按下文回到上一次已知可用的配置。如果没有可恢复的原配置，保留标记和所有数据副本，由原账号持有人和管理员核对。
+
+#### 回退到原数据目录
+
+接入失败时先完全退出应用并等其后台服务关闭。归属校验本身不改动标记。如果安装仍处于上一次可用的标记状态，保持原样。如果某次接入已生成或改写 `desktop-data-root.json`，请有安装目录权限的管理员先备份该文件。原先使用无标记的默认布局时，将新标记移到安装目录之外。接入前已有可用标记时，从备份恢复原文件。保留两套业务数据，再以原账号启动并核对原会话、图片和上传文档。恢复标记只切回数据目录，恢复旧版程序需另外使用已保留的旧安装包。
+
 如果你要开发 Clowder、运行指定分支，或者你的平台暂时没有桌面安装包，再走下面的源码安装。
 
 ### 源码安装
@@ -45,53 +108,63 @@ pnpm build
 # 4. 配置基础设施（API key 在启动后通过前端 UI 添加）
 cp .env.example .env
 
-# 5. 启动
+# 5. 启动（从当前目录启动，读取上面的 .env）
 pnpm start
-# 如果报 "target path exists" 错误，改用：
-#   pnpm start:direct
 ```
 
 如果要给记忆系统开启本地语义 rerank，请在 Console 设置里安装并启用 **Embedding** 服务。安装器会在 `~/.cat-cafe/embed-venv` 创建与你平台匹配的后端（Apple Silicon 用 MLX，其它平台用 fastembed/ONNX 或 `sentence-transformers`）。在 Windows 上，当 Console 记录该服务已安装且已启用后，`pnpm start` / `pnpm start:direct` 会自动拉起 `scripts/services/embed-server.ps1`；如果你在 Console 里卸载或禁用该服务，就不会自动启动。
 
-`pnpm start` 使用**运行时 worktree** 架构：首次运行时自动创建隔离的 `../cat-cafe-runtime` worktree，同步到 `origin/main`，构建，启动 Redis，然后启动前端（端口 3003）+ API（端口 3004）。这样你的开发目录保持干净。
+在全新 clone 中，`pnpm start` 直接在当前目录启动，读取这里的 `.env`：构建，启动 Redis，然后启动前端（端口 3003）+ API（端口 3004）。它运行的就是你检出的代码 —— 不会切换到 `origin/main`，也不会另建 worktree。（如果这个目录已经有旧版本的运行时 worktree，请看[启动命令](#启动命令)下方的升级说明。）
 
-> **提示：** 如果 `pnpm start` 因为 `../cat-cafe-runtime` 已存在而失败，改用 `pnpm start:direct` — 直接在当前目录启动，不创建 worktree。也可以自定义路径：`CAT_CAFE_RUNTIME_DIR=../my-runtime pnpm start`。
+> **可选：** 如果你想要一个始终跟踪 `origin/main` 的独立运行实例，用 `pnpm runtime:start` —— 见[可选：独立运行时 Worktree](#可选独立运行时-worktreepnpm-runtimestart)。
 
 打开 `http://localhost:3003`，开始和你的团队对话。
 
 > **替代方案 — 一键安装（Linux）：** `bash scripts/install.sh` 一步搞定 Node、pnpm、Redis、依赖、`.env` 和首次启动。**Windows** 用户请使用 `scripts/install.ps1`，然后 `scripts/start-windows.ps1`。
 
-## `pnpm start` 的工作原理（运行时 Worktree）
+## 启动命令
 
-Clowder 使用**运行时 worktree** 保持开发目录干净：
+| 命令 | 作用 |
+|------|------|
+| `pnpm start` | 构建 → 从当前目录启动 Redis + API + 前端（读取这里的 `.env`） |
+| `pnpm start --memory` | 同上，但跳过 Redis（纯内存，重启数据丢失） |
+| `pnpm start --quick` | 同上，但跳过重编译（用已有 `dist/`） |
+| `pnpm start --daemon` | 同上，但后台运行（日志输出到 `cat-cafe-daemon.log`） |
+| `pnpm start:status` | 查看 `pnpm start` 所用的后台 daemon |
+| `pnpm stop` | 停止从当前目录启动的后台 daemon（运行时 worktree 用 `pnpm runtime:stop` 停止） |
+| `pnpm start:direct` | 始终直接从当前目录启动，即使已有运行时 worktree —— 固定版本时用它 |
+
+没有自带 `.git` 的发布包（例如解压后的离线包）仍按运行时入口原地启动。
+
+> **从旧版本升级？** 如果这个目录已经有 `../cat-cafe-runtime` worktree，`pnpm start` 和 `pnpm start:status` 会继续使用它，你在那里配置的成员和设置保持生效；停止它请用 `pnpm runtime:stop`。运行时参数（`--dir`、`--branch`、`--remote`、`--sync`、`--no-sync`、`--no-install`、`--expected-target-sha`）以及 `CAT_CAFE_RUNTIME_DIR` / `CAT_CAFE_RUNTIME_BRANCH` / `CAT_CAFE_RUNTIME_REMOTE` 环境变量，同样会让 `pnpm start` 继续走运行时。`pnpm start:direct` 则改为从当前目录启动，使用这里自己的 `.cat-cafe/`、`.env` / `.env.local`、`packages/api/uploads` 和 `data/` —— 不会从运行时复制任何东西。
+
+## 可选：独立运行时 Worktree（`pnpm runtime:start`）
+
+如果你希望运行实例和你编辑的目录分开，可以选择使用**运行时 worktree**：
 
 ```
 your-projects/
 ├── clowder-ai/             # 你的开发目录（feature 分支、编辑）
-└── cat-cafe-runtime/       # 自动创建的运行时 worktree（跟踪 origin/main）
+└── cat-cafe-runtime/       # 由 pnpm runtime:start 创建（跟踪 origin/main）
 ```
 
 | 命令 | 作用 |
 |------|------|
-| `pnpm start` | 初始化（首次）→ 同步到 origin/main → 构建 → 启动 Redis + API + 前端 |
-| `pnpm start --memory` | 同上，但跳过 Redis（纯内存，重启数据丢失） |
-| `pnpm start --quick` | 同上，但跳过重编译（用已有 `dist/`） |
-| `pnpm start --daemon` | 同上，但后台运行（日志输出到 `cat-cafe-daemon.log`） |
-| `pnpm start:direct` | 跳过 worktree — 从当前 checkout 启动，不自动更新（[详情](#运行指定版本不自动更新)） |
-| `pnpm stop` | 停止后台 daemon |
-| `pnpm start:status` | 查看 daemon 是否在运行 |
-| `pnpm runtime:init` | 只创建运行时 worktree（不启动） |
+| `pnpm runtime:start` | 初始化（首次）→ 同步到 origin/main → 构建 → 从 `../cat-cafe-runtime` 启动 Redis + API + 前端 |
+| `pnpm runtime:restart` | 同步到最新的 origin/main 并重启运行时 |
 | `pnpm runtime:status` | 显示 worktree 路径、分支、HEAD、ahead/behind |
+| `pnpm runtime:stop` | 停止运行时 daemon |
+| `pnpm runtime:init` | 只创建运行时 worktree（不启动） |
 
-> 运行时契约（ADR-039 被动冻结）：`pnpm start` 是单一入口，sync+build+restart 一次完成。已移除独立 sync 命令以防止 stale-dist 崩溃（详见 ADR-039）。
+运行时 worktree 运行的是 `origin/main`，而不是你的本地分支。它读取 `../cat-cafe-runtime` 里自己的 `.env`；创建时只会从你的目录复制 `.cat-cafe/cat-catalog.json`、`accounts.json` 和 `credentials.json`。
 
-首次运行自动创建 `../cat-cafe-runtime`。后续运行做 fast-forward 同步后启动。
+> 运行时契约（ADR-039 被动冻结）：`pnpm runtime:start` 是单一入口，sync+build+restart 一次完成。已移除独立 sync 命令以防止 stale-dist 崩溃（详见 ADR-039）。
 
-> **自定义运行时路径：** 设置 `CAT_CAFE_RUNTIME_DIR` 使用不同位置：`CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm start`
+> **自定义运行时路径：** 设置 `CAT_CAFE_RUNTIME_DIR` 使用不同位置：`CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm runtime:start`
 
 ## 运行指定版本（不自动更新）
 
-默认情况下，`pnpm start` 会自动同步到最新的 `origin/main`。如果你想**停留在某个特定版本** — 为了稳定性、可复现性，或者暂时不想更新 — 请使用 `pnpm start:direct`。
+如果你想**停留在某个特定版本** — 为了稳定性、可复现性，或者暂时不想更新 — checkout 过去后用 `pnpm start:direct` 启动：它始终运行检出的那个 commit，从不自动更新。（在全新 clone 中 `pnpm start` 也是如此；但如果目录里还留着运行时 worktree，`pnpm start` 会继续运行那个跟随 `origin/main` 的运行时。）
 
 ### 方式一：Checkout 到某个 Release Tag
 
@@ -112,7 +185,7 @@ pnpm build
 # 4. 配置基础设施（API key 在启动后通过 UI 添加）
 cp .env.example .env
 
-# 5. 直接启动（跳过 worktree，不会自动更新）
+# 5. 启动检出的版本（不会自动更新）
 pnpm start:direct
 
 # 不需要 Redis？用内存模式
@@ -121,19 +194,20 @@ pnpm start:direct -- --memory
 
 ### 方式二：停留在当前 commit
 
-如果你已经 clone 好了并且对当前版本满意，只需用 `pnpm start:direct` 代替 `pnpm start`：
+如果你已经 clone 好了并且对当前版本满意，用 `pnpm start:direct` —— 它始终运行你当前的 checkout：
 
 ```bash
 pnpm start:direct            # 从当前 checkout 启动，不同步
 pnpm start:direct -- --quick # 也跳过重编译
 ```
 
-### 为什么用 `pnpm start:direct`？
+### `pnpm start`、`pnpm start:direct` 和 `pnpm runtime:start` 的区别
 
 | 命令 | 自动同步到最新？ | 创建 worktree？ | 适用场景 |
 |------|----------------|----------------|---------|
-| `pnpm start` | **是** — 同步到 `origin/main` | 是 | 始终运行最新版本 |
-| `pnpm start:direct` | **否** — 从当前 checkout 运行 | 否 | 固定在特定版本或分支 |
+| `pnpm start` | 全新 clone 中**否**（运行你的 checkout）；已有运行时 worktree 则继续用它 | 否 | 日常使用 |
+| `pnpm start:direct` | **否** — 始终运行你当前的 checkout | 否 | 固定在特定版本或分支 |
+| `pnpm runtime:start` | **是** — 同步到 `origin/main` | 是（`../cat-cafe-runtime`） | 始终运行最新 main 的独立实例 |
 
 > **后续更新：** 准备好更新时，执行 `git fetch && git checkout v0.5.0`（或者新版本 tag），然后 `pnpm install && pnpm build && pnpm start:direct` 即可。
 
@@ -160,6 +234,8 @@ pnpm stop
 ```
 
 Daemon 模式将日志输出到项目根目录（或运行时 worktree 根目录）的 `cat-cafe-daemon.log`。PID 文件（`~/.cat-cafe/daemon.pid`）用于追踪运行中的进程。
+
+`pnpm start:status` 显示 `pnpm start` 所用的 daemon。`pnpm stop` 停止从当前目录启动的 daemon；如果 `pnpm start` 正在使用已有的运行时 worktree，请用 `pnpm runtime:stop` 停止。
 
 > **其他后台运行方式**（如果你不想用 `--daemon`）：
 > - **tmux / screen**：`tmux new -s cat-cafe` → `pnpm start` → 按 `Ctrl+B D` 脱离
@@ -489,21 +565,22 @@ Windows 通过 PowerShell 脚本完整支持。
 
 ```bash
 # === 启动 ===
-pnpm start              # 启动全部（Redis + API + 前端），通过运行时 worktree
+pnpm start              # 从当前目录启动全部（Redis + API + 前端）
 pnpm start --memory     # 无 Redis，纯内存模式
 pnpm start --quick      # 跳过重编译，用已有 dist/
 pnpm start --daemon     # 后台运行（daemon 模式）
-pnpm start:direct       # 直接启动 dev server（跳过 worktree）
+pnpm start:direct       # 始终直接从当前目录启动（即使已有运行时 worktree）
 
 # === Daemon 管理 ===
-pnpm stop               # 停止后台 daemon
-pnpm start:status       # 查看 daemon 是否在运行
+pnpm stop               # 停止从当前目录启动的后台 daemon
+pnpm start:status       # 查看 pnpm start 所用的 daemon
                         # 查看日志: tail -f cat-cafe-daemon.log
 
-# === 运行时 Worktree (ADR-039 被动冻结) ===
+# === 运行时 Worktree（可选，ADR-039 被动冻结） ===
 pnpm runtime:init       # 创建运行时 worktree（仅首次）
 pnpm runtime:start      # 单一入口：sync + build + start（无独立 sync）
 pnpm runtime:status     # 查看 worktree 状态
+pnpm runtime:stop       # 停止运行时 daemon
 
 # === 构建和测试 ===
 pnpm build              # 构建所有包
@@ -602,10 +679,10 @@ CORS_ALLOW_PRIVATE_NETWORK=true
 
 ## 常见问题
 
-**`pnpm start` 报 "target path exists" 错误？**
+**`pnpm runtime:start` 报 "target path exists" 错误？**
 - 运行时 worktree 路径 `../cat-cafe-runtime` 已被其他项目或目录占用
-- **快速解决：** 改用 `pnpm start:direct`，跳过 worktree 直接在当前目录启动
-- **替代方案：** 自定义运行时路径：`CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm start`
+- **快速解决：** 改用 `pnpm start:direct`，不使用运行时 worktree，直接在当前目录启动
+- **替代方案：** 自定义运行时路径：`CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm runtime:start`
 - 不需要 Redis 的话：`pnpm start:direct -- --memory`
 
 **Redis 启动不了？**
