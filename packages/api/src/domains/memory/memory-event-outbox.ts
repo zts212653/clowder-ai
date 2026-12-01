@@ -18,7 +18,8 @@ export class MemoryEventOutbox {
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS memory_event_outbox (
       id TEXT PRIMARY KEY, payload TEXT NOT NULL, attempted_at INTEGER NOT NULL DEFAULT 0
-    )`);
+    );
+    CREATE INDEX IF NOT EXISTS memory_event_outbox_due ON memory_event_outbox(attempted_at)`);
   }
 
   enqueue(intent: Intent): void {
