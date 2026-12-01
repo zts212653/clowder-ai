@@ -370,7 +370,7 @@ const PROPOSED_ACTION_EXECUTABLE_CONTRACT_DESCRIPTION =
   'The executable proposed action is implement + implementer + task_done with subject:task:<taskId>. Local cat review uses an ordinary durable handoff with localReviewVerdict + reviewedHeadSha + accepted-source fields.';
 
 const LOCAL_REVIEW_MESSAGE_USAGE_DESCRIPTION =
-  'Only a completed local review result uses localReviewVerdict, reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision and clientMessageId together. Route it to @author without action, proposedAction or coordination. Put review requests and their PR, exact HEAD and accepted source in content. ';
+  'Only a completed local review result uses localReviewVerdict, reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision and clientMessageId together. It needs no action lease. Route it to @author without action, proposedAction or coordination. Put review requests and their PR, exact HEAD and accepted source in content. ';
 
 const IMPLEMENTATION_REVIEW_ANCHOR_ERROR =
   'acceptedSourceRef/acceptedRevision require localReviewVerdict; they are not implementation authorization. ' +
