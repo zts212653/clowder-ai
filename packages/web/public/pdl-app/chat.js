@@ -547,6 +547,7 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    projectFileOpenRequest++;
     jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');

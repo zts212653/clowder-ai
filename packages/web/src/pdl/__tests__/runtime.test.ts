@@ -142,6 +142,87 @@ it('does not open an unresolved message artifact in the currently selected workt
     dom.window.close();
   }
 });
+it.each([
+  'artifact',
+  'workbench',
+  'file-tab',
+  'thread',
+  'round-trip',
+  'unavailable',
+] as const)('ignores a late artifact file resolution after %s replaces its opening context', async (replacement) => {
+  let resolve!: (value: unknown) => void;
+  const { dom, w, action, data, port } = await boot(
+    undefined,
+    (data) => data.threads.push({ ...data.threads[0], id: 'other-thread' }),
+    undefined,
+    {},
+    (port) => {
+      port.post = () =>
+        new Promise((done) => {
+          resolve = done;
+        });
+    },
+  );
+  try {
+    const pending = w.eval("A.fileOpen({v:'docs/SOP.md',artifactFile:true})");
+    const firstResolve = resolve;
+    if (replacement === 'thread' || replacement === 'round-trip') {
+      for (const threadId of replacement === 'round-trip' ? ['other-thread', 'pdl-test'] : ['other-thread']) {
+        data.threadId = threadId;
+        port.threadId = threadId;
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      }
+    } else if (replacement === 'workbench') {
+      await w.eval("A.wsFile({p:'docs/Latest.md',w:'thread-worktree'})");
+    } else if (replacement === 'file-tab') {
+      w.eval("REGION_TABS.panel.afterSwitch(projectFileKey({p:'docs/Latest.md',w:'thread-worktree'}))");
+      await w.__settled();
+    } else {
+      const latest = w.eval("A.fileOpen({v:'docs/Latest.md',artifactFile:true})");
+      const latestResolve = resolve;
+      // Keep both real requests pending, and deliver the second response first.
+      latestResolve({
+        groups: [
+          {
+            threadId: 'pdl-test',
+            results: [
+              {
+                reference: 'docs/Latest.md',
+                target: { kind: 'file', worktreeId: 'thread-worktree', path: 'docs/Latest.md' },
+              },
+            ],
+          },
+        ],
+      });
+      await latest;
+    }
+    action.mockClear();
+    firstResolve({
+      groups: [
+        {
+          threadId: 'pdl-test',
+          results:
+            replacement === 'unavailable'
+              ? []
+              : [
+                  {
+                    reference: 'docs/SOP.md',
+                    target: { kind: 'file', worktreeId: 'thread-worktree', path: 'docs/SOP.md' },
+                  },
+                ],
+        },
+      ],
+    });
+    expect(await pending).toBe(false);
+    expect(action).not.toHaveBeenCalledWith('fileOpen', expect.anything(), expect.anything());
+    expect(w.eval('TOAST_LOG.length')).toBe(0);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
 it('recomputes unchanged Markdown when asynchronous project repository context arrives and changes', async () => {
   const pending: Array<(v: { repository: string | null }) => void> = [];
   const { dom, w, data, port } = await boot(

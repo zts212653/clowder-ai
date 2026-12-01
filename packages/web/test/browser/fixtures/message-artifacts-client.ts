@@ -21,7 +21,9 @@ const report =
   sha +
   '`），验证说明见 `docs/SOP.md`。当前等待 CI 与独立审查。';
 data.threads[0].title = '交付物引用与持球通知';
+data.threads.push({ ...data.threads[0], id: 'other-thread', title: 'Conversation B' });
 const quoteCases: Record<string, string> = {
+  files: '`docs/SOP.md` and `docs/Latest.md`',
   paths: '`docs/api/index.md` and `docs/web/index.md`',
   paragraphs: 'First paragraph\n\nSecond paragraph PR #12',
   repeated: '`docs/api/index.md` and `docs/api/index.md`',
@@ -35,6 +37,7 @@ data.messages.push({
   content: '等待中：' + report,
   source: { connector: 'hold-ball', label: '持球通知', icon: 'clock' },
 });
+const conversationMessages = structuredClone(data.messages);
 state.draft = { 'chat-input': '草稿保持原样' };
 state.workspace = {
   workbench: { fileMode: 'render', wt: 'other-fixture', pane: 'mine', wk: {} },
@@ -118,6 +121,19 @@ const port = {
     return response.json();
   },
   async action(name: string, args: Record<string, string>) {
+    if (name === 'thread') {
+      data.threadId = args.id;
+      data.messages =
+        args.id === 'other-thread'
+          ? [{ ...conversationMessages[1], content: 'Conversation B current body' }]
+          : conversationMessages;
+      port.threadId = data.threadId;
+      const next = fixtureInput(data);
+      port.data = { ...next, project: { ...next.project, workbench: structuredClone(workbench) } };
+      port.sidebarData = fixtureSidebar(data);
+      window.clowderChat.update(port as never);
+      return true;
+    }
     if (name === 'fileOpen') {
       window.artifactOpenedPath = args.p;
       const worktreeId = args.w;
@@ -132,7 +148,8 @@ const port = {
       };
       workbench.fileInfo = { scope: JSON.stringify([worktreeId, args.p]), load: '' };
       workbench.workspace.worktreeId = worktreeId;
-      port.data = { ...input, project: { ...input.project, workbench: structuredClone(workbench) } };
+      const next = fixtureInput(data);
+      port.data = { ...next, project: { ...next.project, workbench: structuredClone(workbench) } };
       window.clowderChat.update(port as never);
       return true;
     }

@@ -2,6 +2,8 @@
 'use strict';
 const projectFiles = {};
 const projectWorks = {};
+// A pending message file lookup belongs to the latest file intent in this conversation.
+let projectFileOpenRequest = 0;
 function projectData(owner) {
   const project = chatDataSnapshot.project;
   return project && project[owner];
@@ -2116,6 +2118,7 @@ function bindProject() {
   };
 
   A.wsFile = function (d) {
+    projectFileOpenRequest++;
     editingOfficeFile = null;
     const data = { p: String(d.p).replace(/:\d+(-\d+)?$/, ''), w: d.w || S.ws.wt };
     if (data.p && data.p.startsWith('/')) {
@@ -2179,10 +2182,12 @@ function bindProject() {
   A.fileOpen = function (d) {
     if (d.artifactFile) {
       const path = d.v || d.p,
-        threadId = chatPort.threadId;
+        threadId = chatPort.threadId,
+        request = ++projectFileOpenRequest;
       return api
         .post('/api/workspace/chat-references', {}, { groups: [{ threadId: threadId, references: [path] }] })
         .then(function (result) {
+          if (request !== projectFileOpenRequest || threadId !== chatPort.threadId) return false;
           const group = result?.groups?.find(function (g) {
             return g.threadId === threadId;
           });
@@ -2202,7 +2207,10 @@ function bindProject() {
     if (!panelScoped(key)) S.lastPanel = key;
     const data = projectFiles[key],
       model = data && workbenchModels().filePage;
-    if (data && (!model || model.filePath !== data.p || model.worktreeId !== data.w)) chatAction('fileOpen', data);
+    if (data) {
+      projectFileOpenRequest++;
+      if (!model || model.filePath !== data.p || model.worktreeId !== data.w) chatAction('fileOpen', data);
+    }
   };
   REGION_TABS.panel.restore = function (key) {
     if (projectFiles[key]) projectFileKey(projectFiles[key]);

@@ -8,6 +8,87 @@ register();
 const { startArtifactPreview } = await import('./fixtures/message-artifacts-server.mts');
 
 test(
+  'late message file responses respect newer file requests and conversation switches',
+  { timeout: 60000 },
+  async (t) => {
+    const app = await startArtifactPreview();
+    const browser = await chromium.launch({ headless: true });
+    try {
+      for (const theme of ['sys:1', 'pkg:v2'])
+        for (const replacement of ['artifact', 'workbench', 'thread', 'round-trip']) {
+          await t.test(theme + ' / ' + replacement, async () => {
+            const page = await browser.newPage();
+            let release;
+            const released = new Promise((resolve) => {
+              release = resolve;
+            });
+            let received;
+            const firstResponse = new Promise((resolve) => {
+              received = resolve;
+            });
+            try {
+              await page.route('**/api/workspace/chat-references', async (route) => {
+                const response = await route.fetch();
+                if (route.request().postDataJSON().groups[0].references[0] === 'docs/SOP.md') {
+                  received();
+                  await released;
+                }
+                await route.fulfill({ response });
+              });
+              await page.goto(app.url + '/?theme=' + theme + '&quote-case=files');
+              await page.waitForFunction(() => window.artifactFixtureReady);
+              await page.evaluate(() => {
+                window.artifactOpenRequests = [];
+                const open = A.fileOpen;
+                A.fileOpen = (args) => {
+                  const request = open(args);
+                  window.artifactOpenRequests.push(request);
+                  return request;
+                };
+              });
+              const row = page.locator('[data-stream] > [data-mid="reply-1"]');
+              const entry = replacement === 'thread' ? '[data-artifact-dock]' : '.artifact-prose';
+              await row.locator(entry + ' button[data-v="docs/SOP.md"]').click();
+              await firstResponse;
+              if (replacement === 'artifact') {
+                await row.locator('.artifact-prose button[data-v="docs/Latest.md"]').click();
+                await page.getByText('Latest file', { exact: false }).first().waitFor();
+              } else if (replacement === 'workbench') {
+                await page.evaluate(() => A.wsFile({ p: 'docs/Latest.md', w: 'thread-fixture' }));
+                await page.getByText('Latest file', { exact: false }).first().waitFor();
+              } else {
+                await page.locator('[data-act="thread"][data-id="other-thread"]').first().click();
+                await page.getByText('Conversation B current body', { exact: false }).waitFor();
+                if (replacement === 'round-trip') {
+                  await page.locator('[data-act="thread"][data-id="pdl-test"]').first().click();
+                  await row.locator('.artifact-prose button[data-v="docs/Latest.md"]').waitFor();
+                }
+              }
+              release();
+              const result = await page.evaluate(() => window.artifactOpenRequests[0]);
+              const opened = await page.evaluate(() => window.artifactOpenedFiles.map((file) => file.path));
+              assert.deepEqual(
+                opened,
+                replacement === 'artifact' || replacement === 'workbench' ? ['docs/Latest.md'] : [],
+              );
+              assert.equal(result, false);
+              if (replacement === 'thread')
+                assert.ok(await page.getByText('Conversation B current body', { exact: false }).isVisible());
+              console.log(theme, replacement, 'late response ignored; opened:', opened);
+            } finally {
+              release();
+              await page.close();
+            }
+          });
+        }
+    } finally {
+      await browser.close();
+      await app.close();
+    }
+  },
+);
+
+test(
   'ordinary messages and hold notices share compact artifact links in both themes and open native file preview',
   { timeout: 60000 },
   async () => {

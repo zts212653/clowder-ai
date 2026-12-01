@@ -27,6 +27,7 @@ export async function startArtifactPreview(port = 0) {
       path.join(root, 'docs/SOP.md'),
       '# ' + (id === 'thread-fixture' ? 'Conversation A' : 'Wrong workbench B') + '\n\n' + document,
     );
+    await writeFile(path.join(root, 'docs/Latest.md'), '# Latest file\n');
   }
   registerWorktrees(Object.entries(rootsById).map(([id, root]) => ({ id, root, branch: 'fixture', head: '' })));
   const owner = 'fixture-owner';
