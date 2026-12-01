@@ -4396,7 +4396,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     };
 
     const processMessage = async (msg: AgentMessage): Promise<AgentMessage[]> => {
-      if (msg.type === 'done' && msg.metadata?.usage && hostExecutionBoundary && hostExecutionBoundary.carrier !== 'undeclared') {
+      if (
+        msg.type === 'done' &&
+        msg.metadata?.usage &&
+        hostExecutionBoundary &&
+        hostExecutionBoundary.carrier !== 'undeclared'
+      ) {
         msg = { ...msg, metadata: { ...msg.metadata, usageCarrier: hostExecutionBoundary.carrier } };
       }
       msg = redactClaudeLaunchToken(msg, resolvedAccount?.claude ? accountEnv?.CLAUDE_CODE_OAUTH_TOKEN : undefined);

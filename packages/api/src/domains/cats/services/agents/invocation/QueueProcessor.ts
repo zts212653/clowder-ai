@@ -89,6 +89,7 @@ import {
 import type { IThreadStore } from '../../stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../stores/ports/TurnExecutionStore.js';
 import { canViewMessage, getTimelineOrderTime, resolveDeliveryTimelineScore } from '../../stores/visibility.js';
+import { classifyTool } from '../../tool-usage/classify.js';
 import {
   type AgentClientActiveRunDispatcher,
   type AgentMessage,
@@ -96,7 +97,6 @@ import {
   type TokenUsage,
   type ToolExecutionPolicy,
 } from '../../types.js';
-import { classifyTool } from '../../tool-usage/classify.js';
 import { extractImagePaths } from '../providers/image-paths.js';
 import { appendContextAttachmentsToPrompt } from '../routing/context-attachment-prompt.js';
 import { userFacingSystemInfoNoticeContent } from '../routing/persist-system-info-warnings.js';
@@ -7001,10 +7001,13 @@ export class QueueProcessor {
         if (msg.type === 'done' && msg.catId) {
           const metadata = (msg as Partial<AgentMessage>).metadata;
           if (metadata?.usage) {
-            collectedUsage.set(msg.catId, mergeTokenUsage(collectedUsage.get(msg.catId), {
-              ...metadata.usage,
-              ...(metadata.executionAccount ? { executionAccount: metadata.executionAccount } : {}),
-            }));
+            collectedUsage.set(
+              msg.catId,
+              mergeTokenUsage(collectedUsage.get(msg.catId), {
+                ...metadata.usage,
+                ...(metadata.executionAccount ? { executionAccount: metadata.executionAccount } : {}),
+              }),
+            );
             if (!toolCounts.has(msg.catId)) toolCounts.set(msg.catId, { native: 0, mcp: 0, skill: 0 });
             const carrier = metadata.usageCarrier;
             usageIdentities.set(msg.catId, {

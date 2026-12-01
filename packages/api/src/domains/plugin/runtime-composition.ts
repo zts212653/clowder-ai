@@ -83,9 +83,9 @@ import { pluginDataDirectoryParent } from './host-surface/plugin-data-directory.
 import { PluginMediaReadService } from './host-surface/plugin-media-host.js';
 import type { PluginMembersServices } from './host-surface/plugin-members-host.js';
 import { createPluginNeutralHost } from './host-surface/plugin-neutral-host.js';
-import { createPluginUsageHost } from './host-surface/plugin-usage-host.js';
 import { createPluginOwnerChatHost } from './host-surface/plugin-owner-chat.js';
 import { type PluginPrivateStoragePort, RedisPluginPrivateStorage } from './host-surface/plugin-private-storage.js';
+import { createPluginUsageHost } from './host-surface/plugin-usage-host.js';
 import { PluginAddressedTargets } from './manager/addressing/plugin-addressed-targets.js';
 import { connectorPermissionsProjection } from './manager/connector-settings.js';
 import { GitPluginPackageAdmission } from './manager/git-package-admission.js';

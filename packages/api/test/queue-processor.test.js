@@ -227,7 +227,9 @@ it('persists only per-cat tool totals and verified usage identity from an ordina
       yield { ...event, toolName: 'Skill' };
       yield { ...event, type: 'tool_result', toolName: 'Read', toolUseId: 'read-1' };
       yield {
-        ...event, type: 'done', isFinal: true,
+        ...event,
+        type: 'done',
+        isFinal: true,
         metadata: {
           provider: 'fixture-provider',
           model: 'fixture-model',
@@ -238,7 +240,8 @@ it('persists only per-cat tool totals and verified usage identity from an ordina
     },
   });
   await admitMessage(harness, { targetCats: ['opus'] });
-  const succeeded = () => [...harness.invocationRecordStore.records.values()].find(({ status }) => status === 'succeeded');
+  const succeeded = () =>
+    [...harness.invocationRecordStore.records.values()].find(({ status }) => status === 'succeeded');
   await waitFor(succeeded);
   assert.deepEqual(succeeded().toolCounts, { opus: { native: 2, mcp: 1, skill: 1 } });
   assert.deepEqual(succeeded().usageIdentityByCat, {
