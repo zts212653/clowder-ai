@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { waitForNativeReady } from './native-team-startup-ready.mjs';
 
 const archiveHeaderBytes = 128;
-// One active segment, four archives, and four extra header probes at the writer's defaults.
+// Bound the contents read for one launch. Older retained archives are skipped by mtime.
 const launchLogByteBudget = 5 * 32 * 1024 * 1024 + 4 * archiveHeaderBytes;
 
 async function matchesSegmentId(handle, { name, id }, size, reserve) {

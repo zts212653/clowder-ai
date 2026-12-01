@@ -9,6 +9,46 @@ const SEGMENT_RECORD = new RegExp(
 );
 const ARCHIVE_SUFFIX = new RegExp(`^([1-9]\\d{0,14})\\.(${UUID})\\.log$`);
 const RETRY_DELAY_MS = 5_000;
+const DESKTOP_LOG_RETENTION_DAYS = Object.freeze([7, 10, 30, 90]);
+const DEFAULT_RETENTION_DAYS = DESKTOP_LOG_RETENTION_DAYS[0];
+const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * CLEANUP_INTERVAL_MS;
+
+function createDesktopLogRetentionPreference(userDataRoot, reportDiagnostic) {
+  const filename = path.join(userDataRoot, 'desktop-log-retention.json');
+  let days;
+  return {
+    getDays() {
+      if (days !== undefined) return days;
+      days = DEFAULT_RETENTION_DAYS;
+      try {
+        const saved = JSON.parse(fs.readFileSync(filename, 'utf8'));
+        if (DESKTOP_LOG_RETENTION_DAYS.includes(saved)) days = saved;
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          reportDiagnostic(`Warning: desktop log retention preference unreadable (${error.code ?? error.message})`);
+        }
+      }
+      return days;
+    },
+    setDays(value) {
+      if (!DESKTOP_LOG_RETENTION_DAYS.includes(value)) return false;
+      const temporary = `${filename}.${randomUUID()}.tmp`;
+      try {
+        fs.writeFileSync(temporary, `${value}\n`, { flag: 'wx' });
+        fs.renameSync(temporary, filename);
+        days = value;
+        return true;
+      } catch (error) {
+        try {
+          fs.unlinkSync(temporary);
+        } catch {}
+        reportDiagnostic(`Warning: desktop log retention preference not saved (${error.code ?? error.message})`);
+        return false;
+      }
+    },
+  };
+}
 
 function readSegmentId(filename) {
   const buffer = Buffer.alloc(128);
@@ -21,15 +61,29 @@ function readSegmentId(filename) {
   }
 }
 
+function removeExpiredArchive(candidate, id, cutoff) {
+  const archive = fs.lstatSync(candidate, { throwIfNoEntry: false });
+  // Use the last write, so recent records inside an older segment are retained.
+  if (archive?.isFile() && archive.nlink === 1 && archive.mtimeMs < cutoff && readSegmentId(candidate) === id) {
+    fs.unlinkSync(candidate);
+  }
+}
+
 function createDesktopLogWriter(
   filename,
-  { maxBytes = 32 * 1024 * 1024, archiveCount = 4, reportDiagnostic = console.error } = {},
+  {
+    maxBytes = 32 * 1024 * 1024,
+    getRetentionDays = () => DEFAULT_RETENTION_DAYS,
+    reportDiagnostic = console.error,
+  } = {},
 ) {
   const directory = path.dirname(filename);
   const archivePrefix = `${path.basename(filename)}.`;
   let retryAt = 0;
   let rotationIssue;
   let writeIssue;
+  let lastRetentionDays;
+  let nextCleanupAt = 0;
   const listArchives = () =>
     fs
       .readdirSync(directory, { withFileTypes: true })
@@ -40,21 +94,25 @@ function createDesktopLogWriter(
       })
       .sort((a, b) => b.sequence - a.sequence);
 
-  const pruneArchives = (archives) => {
+  const pruneArchivesIfDue = (now, archives) => {
+    const days = getRetentionDays();
+    if (days === lastRetentionDays && now < nextCleanupAt) return;
+    lastRetentionDays = days;
+    nextCleanupAt = now + CLEANUP_INTERVAL_MS;
+    const cutoff = now - days * DAY_MS;
+    let cleanupIssue;
     try {
-      let retained = 0;
       for (const { name, id } of archives ?? listArchives()) {
-        const candidate = path.join(directory, name);
         try {
-          // A filename alone never makes a file eligible for retention cleanup.
-          if (readSegmentId(candidate) === id && retained++ >= archiveCount) fs.unlinkSync(candidate);
+          removeExpiredArchive(path.join(directory, name), id, cutoff);
         } catch (error) {
-          reportDiagnostic(`Warning: desktop.log archive cleanup deferred (${error.code ?? error.message})`);
+          cleanupIssue ??= error.code ?? error.message;
         }
       }
     } catch (error) {
-      reportDiagnostic(`Warning: desktop.log archive cleanup deferred (${error.code ?? error.message})`);
+      cleanupIssue ??= error.code ?? error.message;
     }
+    if (cleanupIssue) reportDiagnostic(`Warning: desktop.log archive cleanup deferred (${cleanupIssue})`);
   };
 
   const prepareNewSegment = (line, now, deferRotation) => {
@@ -102,12 +160,12 @@ function createDesktopLogWriter(
       writeIssue = reason;
       return;
     }
-    if (!segment) return;
-    retryAt = 0;
-    rotationIssue = undefined;
-
-    pruneArchives(segment.archives);
+    if (segment) {
+      retryAt = 0;
+      rotationIssue = undefined;
+    }
+    pruneArchivesIfDue(now, segment?.archives);
   };
 }
 
-module.exports = { createDesktopLogWriter };
+module.exports = { createDesktopLogWriter, createDesktopLogRetentionPreference, DESKTOP_LOG_RETENTION_DAYS };

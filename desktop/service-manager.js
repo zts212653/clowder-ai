@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { createDesktopLogger, resolveDesktopRuntime } = require('./runtime-config');
-const { createDesktopLogWriter } = require('./desktop-log-writer');
+const { createDesktopLogRetentionPreference, createDesktopLogWriter } = require('./desktop-log-writer');
 const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
 const { waitForProjectMirrors } = require('./project-mirror-readiness');
@@ -93,8 +93,15 @@ try {
   fs.mkdirSync(LOG_DIR_DESKTOP, { recursive: true });
 } catch {}
 const LOG_FILE = path.join(LOG_DIR_DESKTOP, 'desktop.log');
+const reportLogDiagnostic = IS_WIN ? createDesktopLogger(USER_DATA_DIR) : undefined;
+const logRetentionPreference = IS_WIN
+  ? createDesktopLogRetentionPreference(USER_DATA_DIR, reportLogDiagnostic)
+  : undefined;
 const appendLogFile = IS_WIN
-  ? createDesktopLogWriter(LOG_FILE, { reportDiagnostic: createDesktopLogger(USER_DATA_DIR) })
+  ? createDesktopLogWriter(LOG_FILE, {
+      getRetentionDays: logRetentionPreference.getDays,
+      reportDiagnostic: reportLogDiagnostic,
+    })
   : (line) => fs.appendFileSync(LOG_FILE, line);
 function log(msg) {
   const line = `[${new Date().toISOString()}] ${msg}\n`;
@@ -1057,4 +1064,14 @@ class ServiceManager {
 
 // Expose data root for main.js — single source of truth for userData path.
 ServiceManager.USER_DATA_DIR = USER_DATA_DIR;
+if (logRetentionPreference) {
+  ServiceManager.desktopLogRetention = {
+    getDays: logRetentionPreference.getDays,
+    setDays(days) {
+      if (!logRetentionPreference.setDays(days)) return false;
+      log(`[desktop] Log retention set to ${days} days`);
+      return true;
+    },
+  };
+}
 module.exports = ServiceManager;
