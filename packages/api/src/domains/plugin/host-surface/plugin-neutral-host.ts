@@ -1,10 +1,14 @@
 import type { CollectiveMaterialSourcePort } from '@cat-cafe/shared';
+import { randomUUID } from 'node:crypto';
 import type {
   WorktreeRetentionFactory,
   WorktreeRetentionPort,
 } from '../../../infrastructure/worktrees/plugin-worktree-retention.js';
 import type { CollectiveArtifactOwnerPort } from '../../collaborative-content/collective-artifact/owner-port.js';
-import { currentPluginOwnerRequestContext } from '../carrier/plugin-owner-request-context.js';
+import {
+  currentPluginOwnerRequestContext,
+  withoutPluginOwnerRequestContext,
+} from '../carrier/plugin-owner-request-context.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInstanceRecord, PluginPackageRecord } from '../host-inventory/types.js';
@@ -13,7 +17,14 @@ import {
   type CollectiveMaterialSourceHolder,
   createCollectiveMaterialSourceProxy,
 } from './collective-material-source.js';
+import type { ConversationStorageSources } from './conversation-storage-sources.js';
 import { createPluginMembersHost, type PluginMembersHost, type PluginMembersServices } from './plugin-members-host.js';
+
+type StorageRead = { state: 'idle' | 'running' | 'error' } | { state: 'ready'; sources: ConversationStorageSources };
+
+export type ConversationStorageReader = ((signal: AbortSignal) => Promise<ConversationStorageSources>) & {
+  registration?: ConversationStorageSources['roots'];
+};
 
 export interface PluginRuntimeInfo {
   readonly version: string;
@@ -25,6 +36,15 @@ export interface PluginRuntimeInfo {
 }
 export interface PluginNeutralHost {
   readonly worktreeRetention?: WorktreeRetentionPort;
+  readonly conversationStorage?: {
+    startRead(): Promise<ConversationStorageSources>;
+    beginRead(): Promise<{ state: 'running' }>;
+    getRead(): Promise<StorageRead>;
+    cancelRead(): Promise<void>;
+    beginJob(): Promise<string>;
+    getJob(id: string): Promise<StorageRead>;
+    registration(): Promise<ConversationStorageSources['roots']>;
+  };
   readonly ownerChat?: import('./plugin-owner-chat.js').PluginOwnerChatHost;
   readonly runtimeInfo?: { get(): Promise<PluginRuntimeInfo> };
   readonly memberSessions?: import('../member-sessions/host.js').PluginMemberSessionsHost;
@@ -34,6 +54,8 @@ export interface PluginNeutralHost {
 }
 interface Deps {
   readonly worktreeRetention?: WorktreeRetentionFactory;
+  readonly conversationStorage?: ConversationStorageReader;
+  readonly conversationStorageOwnerUserId?: string;
   readonly ownerChat?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['ownerChat'];
   readonly runtimeInfo?: () => PluginRuntimeInfo;
   readonly memberSessions?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['memberSessions'];
@@ -81,10 +103,13 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
     );
   }
   const collective = pkg.pluginId === 'official.collective-connector' && instance.pluginId === pkg.pluginId;
+  const storage = pkg.pluginId === 'official.storage-governance' && instance.pluginId === pkg.pluginId;
+  const conversationStorage = storage ? conversationStorageFor(deps, current) : undefined;
   return Object.freeze({
-    ...(pkg.pluginId === 'official.storage-governance' && instance.pluginId === pkg.pluginId && deps.worktreeRetention
+    ...(storage && deps.worktreeRetention
       ? { worktreeRetention: deps.worktreeRetention(deps.pluginInstanceId, current) }
       : {}),
+    ...(conversationStorage ? { conversationStorage } : {}),
     ...(deps.ownerChat ? { ownerChat: deps.ownerChat(current) } : {}),
     ...(deps.runtimeInfo
       ? {
@@ -122,5 +147,87 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
           }),
         }
       : {}),
+  });
+}
+
+function conversationStorageFor(deps: Deps, assertCurrent: () => Promise<void>) {
+  const read = deps.conversationStorage;
+  const ownerUserId = deps.conversationStorageOwnerUserId;
+  if (!read || !ownerUserId) return undefined;
+  let scan: StorageRead = { state: 'idle' };
+  let controller: AbortController | undefined;
+  let jobId: string | undefined;
+  async function authorize(method: 'GET' | 'POST', path = 'scan') {
+    const owner = currentPluginOwnerRequestContext(deps.pluginInstanceId);
+    if (
+      !owner ||
+      owner.userId !== ownerUserId ||
+      owner.requestIdentity?.method !== method ||
+      owner.requestIdentity.declaredPath !== path ||
+      owner.requestIdentity.path !== path
+    ) {
+      refuse('Conversation storage requires an authenticated owner scan request');
+    }
+    await assertCurrent();
+    await owner.assertCurrent();
+    return owner;
+  }
+  async function begin() {
+    await authorize('POST');
+    if (scan.state === 'running' && jobId) return jobId;
+    jobId = randomUUID();
+    scan = { state: 'running' };
+    controller = new AbortController();
+    const signal = deps.activationSignal
+      ? AbortSignal.any([deps.activationSignal, controller.signal])
+      : controller.signal;
+    void withoutPluginOwnerRequestContext(async () => {
+      const sources = await read(signal);
+      signal.throwIfAborted();
+      await assertCurrent();
+      return sources;
+    }).then(
+      (sources) => {
+        if (!signal.aborted) scan = { state: 'ready', sources };
+      },
+      () => {
+        if (!signal.aborted) scan = { state: 'error' };
+      },
+    );
+    return jobId;
+  }
+  return Object.freeze({
+    async startRead() {
+      const owner = await authorize('POST');
+      const sources = await read(owner.signal);
+      await owner.assertCurrent();
+      await assertCurrent();
+      return sources;
+    },
+    async beginRead() {
+      await begin();
+      return { state: 'running' as const };
+    },
+    async getRead() {
+      await authorize('GET');
+      return scan;
+    },
+    async registration() {
+      await authorize('GET', 'overview');
+      return read.registration ?? [];
+    },
+    beginJob: begin,
+    async getJob(id: string) {
+      await assertCurrent();
+      if (!id || id !== jobId) refuse('Conversation storage job no longer exists');
+      return scan;
+    },
+    async cancelRead() {
+      await authorize('POST');
+      controller?.abort();
+      controller = undefined;
+      jobId = undefined;
+      scan = { state: 'idle' };
+    },
   });
 }
