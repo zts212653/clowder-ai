@@ -2,7 +2,6 @@ import type {
   MessageSearchAnswerAttachmentRequest,
   MessageSearchAnswerView,
   MessageSearchInput,
-  MessageSearchResponse,
   SelectedMessageSource,
 } from '@cat-cafe/shared';
 import {
@@ -75,48 +74,38 @@ export class MessageSearchAnswerPublicationService {
       acceptedUseRef: input.acceptedUseRef,
       ...(input.selections ? { selections: input.selections } : {}),
     });
-    const existing = this.store.forOperation(principal.userId, input.producer, input.operationId);
-    if (existing && existing.request_digest !== requestDigest) throw new Error('ANSWER_OPERATION_CONFLICT');
-    if (!existing && !input.selections)
-      throw new MessageSelectionError('Select source quotations before preparing a new answer');
-    // A mistyped/ambiguous quote has not yet produced a card. Let the cat correct
-    // its input before claiming the one durable operation for this invocation.
-    let selected: MessageSearchResponse | undefined;
-    if (!existing && input.selections) {
+    let record = this.store.forOperation(principal.userId, input.producer, input.operationId);
+    if (!record) {
+      // An invalid quote has not claimed the one durable operation for this invocation.
+      if (!input.selections) throw new MessageSelectionError('Select source quotations before preparing a new answer');
       await execution.authorizeAcceptedUse?.();
-      selected = await this.search.selectAnswer(
+      const selected = await this.search.selectAnswer(
         input.input.query,
         input.selections,
         input.producer.catId,
         principal,
         execution,
       );
-    }
-    const claimed = existing
-      ? { created: false, record: existing }
-      : await this.store.claim({
-          ownerUserId: principal.userId,
-          producer: input.producer,
-          operationId: input.operationId,
-          targetThreadId: input.targetThreadId,
-          requestDigest,
-        });
-    const ref = claimed.record.publication_ref;
-    if (claimed.record.request_digest !== requestDigest) throw new Error('ANSWER_OPERATION_CONFLICT');
-    if (claimed.created) {
+      const claim = {
+        ownerUserId: principal.userId,
+        producer: input.producer,
+        operationId: input.operationId,
+        targetThreadId: input.targetThreadId,
+        requestDigest,
+      };
       try {
-        if (!selected) throw new MessageSelectionError('Select source quotations before preparing a new answer');
         execution.signal?.throwIfAborted();
         await assertAnswerDestination(this.threads, principal.userId, input.targetThreadId);
         execution.signal?.throwIfAborted();
-        // Reserve the fixed receipt envelope inside the original 24k transport budget.
-        await this.store.complete(ref, boundMessageSearchResponse(selected, 23000));
       } catch (error) {
-        await this.store.fail(ref);
+        if (this.store.canWrite()) await this.store.claim({ ...claim, initial: { state: 'failed' } });
         throw error;
       }
+      // Reserve the receipt envelope and write the snapshot with its operation claim.
+      record = (await this.store.claimPrepared(claim, boundMessageSearchResponse(selected, 23000))).record;
     }
-    const record = this.store.get(ref)!;
+    const ref = record.publication_ref;
+    if (record.request_digest !== requestDigest) throw new Error('ANSWER_OPERATION_CONFLICT');
     if (record.state !== 'prepared')
       return { status: record.state === 'searching' ? 'pending' : 'failed', publicationRef: ref };
     if (this.store.canWrite()) await this.recoverResponse(record);

@@ -1307,7 +1307,7 @@ packages:
     engines: {node: '>=20.0.0'}
 
   '@clowder-ai/plugin-memory-contract@file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.34.tgz':
-    resolution: {integrity: sha512-FDjQe0acCkB/4i4QDBZUV1ciYDBIOx7G/Mfy7BI8A21u8qv2YvAHL0pce53z6H1GP5FfrmDEaKW9maLlQcnNug==, tarball: file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.34.tgz}
+    resolution: {integrity: sha512-En6FWsc8fPFfAtlex4nSfzHsEdzASms366tQooxdhp/PvFR9xeO1UcRKq//0iD98AdZJOnpD8WUq7lcH/oL0aA==, tarball: file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.34.tgz}
     version: 0.1.0-candidate.34
     engines: {node: '>=20.0.0'}
 

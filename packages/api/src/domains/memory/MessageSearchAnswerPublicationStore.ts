@@ -109,13 +109,7 @@ export class MessageSearchAnswerPublicationStore {
       return null;
     }
   }
-  async claim(input: {
-    ownerUserId: string;
-    producer: AnswerProducer;
-    operationId: string;
-    targetThreadId: string;
-    requestDigest: string;
-  }) {
+  async claim(input: Omit<Extract<SearchAnswerWrite['input'], { kind: 'claim' }>, 'kind'> & { ownerUserId: string }) {
     const { ownerUserId, ...claim } = input;
     const outcome = await this.writer.write(ownerUserId, { kind: 'claim', ...claim });
     if (outcome.status === 'invocation_conflict') throw new Error('ANSWER_INVOCATION_ALREADY_PREPARED');
@@ -124,10 +118,21 @@ export class MessageSearchAnswerPublicationStore {
     return { created: outcome.created, record };
   }
 
+  claimPrepared(
+    input: Omit<Parameters<MessageSearchAnswerPublicationStore['claim']>[0], 'initial'>,
+    response: MessageSearchResponse,
+  ) {
+    return this.claim({ ...input, initial: { state: 'prepared', responseJson: this.serializeResponse(response) } });
+  }
+
+  private serializeResponse(response: MessageSearchResponse): string {
+    const json = JSON.stringify(messageSearchResponseSchema.parse(response));
+    if (json.length > 24000) throw new Error('ANSWER_RESPONSE_OVERSIZED');
+    return json;
+  }
+
   async complete(ref: string, response: MessageSearchResponse): Promise<void> {
-    const validated = messageSearchResponseSchema.parse(response);
-    const responseJson = JSON.stringify(validated);
-    if (responseJson.length > 24000) throw new Error('ANSWER_RESPONSE_OVERSIZED');
+    const responseJson = this.serializeResponse(response);
     const record = this.get(ref);
     if (!record || !(await this.write(record.owner_user_id, { kind: 'complete', ref, responseJson }))) {
       throw new Error('ANSWER_PREPARATION_CONFLICT');
