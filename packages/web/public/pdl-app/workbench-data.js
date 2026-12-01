@@ -941,8 +941,15 @@ function homeModels() {
 function recentWorksModels() {
   const read = projectData('recentWorks'),
     data = projectChatData(),
-    projectId =
-      data.threadId === 'default'
+    // WorkTopic (v1): the deep link (#topic/<id>) scopes this reader to the topic,
+    // matching the scope key useRecentWorks writes.
+    topicId = (function () {
+      const match = /^#topic\/([^/?#]+)/.exec((typeof location !== 'undefined' && location.hash) || '');
+      return match ? decodeURIComponent(match[1]) : null;
+    })(),
+    projectId = topicId
+      ? 'topic:' + topicId
+      : data.threadId === 'default'
         ? data.newProjectId || null
         : data.threads.find(function (t) {
             return t.id === data.threadId;

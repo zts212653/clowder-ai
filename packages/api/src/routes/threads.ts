@@ -1979,6 +1979,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             }
             const memberIds = new Set(await opts.workTopicStore.listMembers(userId, query.data.workTopicId));
             const topicThreads = (await threadStore.list(userId)).filter((thread) => memberIds.has(thread.id));
+            const projectPaths = new Map(topicThreads.map((thread) => [thread.id, thread.projectPath]));
             let page: Awaited<ReturnType<typeof readWorkTopicWorksPage>>;
             try {
               page = await readWorkTopicWorksPage({
@@ -2027,7 +2028,10 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                   const titled = await readArtifactPrTitles(globalPage.artifacts, opts.prTitleReader);
                   const projected = await projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, titled);
                   return {
-                    artifacts: projected.artifacts,
+                    artifacts: projected.artifacts.map((artifact) => {
+                      const sourceProjectPath = projectPaths.get(artifact.threadId);
+                      return sourceProjectPath ? { ...artifact, sourceProjectPath } : artifact;
+                    }),
                     ...(globalPage.nextCursor ? { nextCursor: globalPage.nextCursor } : {}),
                     complete: globalPage.complete,
                     workLineage: projected.workLineage,

@@ -29,6 +29,7 @@ import { useTerminalBindings } from './useTerminalBindings';
 import { useTrashBindings } from './useTrashBindings';
 import { useVoiceBindings } from './useVoiceBindings';
 import { useWorkbenchBindings } from './useWorkbenchBindings';
+import { useWorkTopicBindings } from './useWorkTopicBindings';
 
 export interface ProjectBindings {
   data: Record<string, unknown>;
@@ -68,7 +69,11 @@ export function ProjectDataBinding({
   });
   const terminal = useTerminalBindings(workspace.worktreeId, workbench.state, need('project.terminal'));
   const home = useHomeBindings(data, workbench.state, need('project.home'));
-  const recentWorks = useRecentWorks(data, need('project.recentWorks'));
+  // A #topic/<id> deep link scopes the shared recent-works source to that topic.
+  const workTopics = useWorkTopicBindings(need('project.workTopics'));
+  const recentWorks = useRecentWorks(data, need('project.recentWorks'), {
+    workTopicId: workTopics.data.activeTopicId,
+  });
   const desktop = useDesktopUpdateBindings();
   const sidebar = useSidebarBindings(data, need('sidebar'));
   const sources = useMessageSourceBindings(data, need('project.sources'));
@@ -115,6 +120,7 @@ export function ProjectDataBinding({
     terminal,
     home,
     recentWorks,
+    workTopics,
     desktop,
     sidebar,
     sources,
@@ -183,7 +189,9 @@ export function ProjectDataBinding({
       sidebarData: sidebarError ? { ...sidebar.data, owner: null } : sidebar.data,
       sidebarError,
       action: async (name, args, element) => {
+        if (name.startsWith('wt')) return bindingRefs.current.workTopics.action(name, args);
         for (const [owner, binding] of Object.entries(bindingRefs.current)) {
+          if (owner === 'workTopics') continue;
           if (!('action' in binding)) continue;
           try {
             const result = await binding.action(name, args, element);
