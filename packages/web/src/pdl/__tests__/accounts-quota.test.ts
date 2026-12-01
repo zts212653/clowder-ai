@@ -210,3 +210,103 @@ it("draws a family's bar from its accounts in use, over windows not yet reset, a
   // "week" already reset, and "5h" reset an hour after a reading two hours old: only "day" is current.
   expect(bar('kimi')).toMatchObject({ left: 60, low: false });
 });
+
+it('groups confirmed Codex sources after a native A to B switch without merging workspace or quota owners', async () => {
+  const native = {
+    id: 'codex',
+    displayName: 'Codex App',
+    clientId: 'openai',
+    authType: 'oauth',
+    builtin: true,
+    models: [],
+    codexLoginStatus: 'ready',
+    nativeLogin: { home: '/native', identity: { userId: 'A', workspaceId: 'one', email: 'a@example.test' } },
+  };
+  const identity = { userId: 'B', workspaceId: 'one', email: 'b@example.test' };
+  const managed = {
+    id: 'managed-b',
+    displayName: 'Managed B',
+    clientId: 'openai',
+    authType: 'oauth',
+    models: [],
+    codex: { status: 'ready', identity, credentialHome: '/managed' },
+    quota: {
+      status: 'unavailable',
+      observedAt: NOW,
+      items: [],
+      owner: { accountRef: 'managed-b', userId: 'B', workspaceId: 'one' },
+      failure: { kind: 'renewal_required' },
+      lastSuccess: { observedAt: NOW - 60000, items: [{ label: 'week', usedPercent: 98 }] },
+    },
+  };
+  const otherWorkspace = {
+    ...managed,
+    id: 'managed-other',
+    quota: undefined,
+    codex: { ...managed.codex, identity: { ...identity, workspaceId: 'two' } },
+  };
+  const unknown = {
+    ...managed,
+    id: 'managed-unknown',
+    quota: undefined,
+    codex: { ...managed.codex, status: 'identity_changed' },
+  };
+  const providers = [native, managed, otherWorkspace, unknown];
+  const chosen = { accountRef: managed.id, members: [{ id: 'one', available: true, accountRef: managed.id }] };
+  const post = vi.fn().mockResolvedValue({});
+  const { context, read } = bindAccounts(providers, post, (path) =>
+    path === '/api/accounts' ? { providers } : { selection: chosen },
+  );
+  await read();
+  expect(rows(context)).toHaveLength(4);
+  Object.assign(native.nativeLogin, { identity });
+  await read();
+  const items = rows(context);
+  expect(items).toHaveLength(3);
+  const group = items.find((item: { sources?: unknown[] }) => item.sources);
+  expect(group.name).toBe(identity.email);
+  expect(group.sources.map((source: { id: string }) => source.id).sort()).toEqual(['codex', 'managed-b']);
+  expect(group.selectedSource.id).toBe('managed-b');
+  expect(group.selectedSource.quotaData.fail).toBe('renewal_required');
+  expect(group.selectedSource.quotaData.items[0].left).toBe(2);
+  expect(items.find((item: { id: string }) => item.id === unknown.id)).toMatchObject({
+    state: 'identity_changed',
+    managed: true,
+    canSwitch: false,
+  });
+  chosen.members.push({ id: 'two', available: true, accountRef: 'codex' });
+  await read();
+  expect(rows(context).find((item: { sources?: unknown[] }) => item.sources).selectedSource).toBeUndefined();
+  await runInContext('A.accRelogin({ id: "managed-unknown" })', context);
+  expect(post).toHaveBeenCalledWith('/api/accounts/managed-unknown/codex/login/start');
+});
+
+it('drops a native quota response for A after the desktop login moves to B during refresh', async () => {
+  const A = { userId: 'A', workspaceId: 'one' };
+  const B = { userId: 'B', workspaceId: 'one' };
+  const native = {
+    id: 'codex',
+    displayName: 'Codex App',
+    clientId: 'openai',
+    authType: 'oauth',
+    builtin: true,
+    models: [],
+    codexLoginStatus: 'ready',
+    nativeLogin: { home: '/native', identity: A },
+  };
+  const post = vi.fn(async () => {
+    native.nativeLogin.identity = B;
+    return {
+      quota: {
+        owner: { accountRef: native.id, ...A },
+        status: 'ok',
+        observedAt: NOW,
+        items: [{ label: 'week', usedPercent: 20 }],
+      },
+    };
+  });
+  const { context, read } = bindAccounts([native], post);
+  await read();
+  await runInContext('A.accQuota({ k: "codex" })', context);
+  expect(rows(context)[0]).toMatchObject({ quotaIdentityChanged: true, quotaData: null });
+});

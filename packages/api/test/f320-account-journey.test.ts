@@ -208,7 +208,9 @@ test('real account routes persist login, note, quota and atomically switch a loc
     assert.equal(catRegistry.getOrThrow('local-a').config.accountRef, profile.id);
     assert.equal(catRegistry.getOrThrow('local-b').config.accountRef, profile.id);
     assert.equal(startedConfig.accountRef, 'codex', 'accepted invocation/Realtime config remains A');
-    const after = await invoke('after-binding');
+    releaseStarted();
+    const completed = await inFlight;
+    const after = await invoke('before-binding');
     assert.equal(launches[1].codexAccountLaunch?.accountRef, profile.id);
     assert.equal(launches[1].executionAccount?.accountRef, profile.id);
     assert.equal(
@@ -220,8 +222,6 @@ test('real account routes persist login, note, quota and atomically switch a loc
       'codex',
       'remembered Realtime/control options keep original A',
     );
-    releaseStarted();
-    const completed = await inFlight;
     assert.equal(
       completed.find((message) => message.type === 'metadata')?.metadata?.executionAccount?.accountRef,
       'codex',
