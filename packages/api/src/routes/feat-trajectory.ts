@@ -19,14 +19,14 @@
  * 内部观测数据，不对未鉴权暴露。
  */
 
-import type { FeatTrajectoryProjection, FeatTrajectorySource } from '@cat-cafe/shared';
+import type { FeatTrajectorySource } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import type { IFeatTrajectoryStore } from '../domains/feat-trajectory/FeatTrajectoryStore.js';
+import type { createFeatTrajectoryReader } from '../domains/feat-trajectory/feat-trajectory-reader.js';
 import type { AgentKeyAuthRegistry, CallbackAuthRegistry } from './callback-auth-prehandler.js';
 import { registerCallbackAuthHook } from './callback-auth-prehandler.js';
 
 export interface FeatTrajectoryRoutesOptions {
-  featTrajectoryStore: IFeatTrajectoryStore;
+  reader: ReturnType<typeof createFeatTrajectoryReader>;
   /**
    * Cloud round 3 P2 fix: register callback auth in THIS plugin scope so MCP
    * callbackPost (X-Invocation-Id / X-Callback-Token) headers decorate
@@ -48,7 +48,7 @@ function isAuthenticated(request: FastifyRequest): boolean {
 }
 
 export const featTrajectoryRoutes: FastifyPluginAsync<FeatTrajectoryRoutesOptions> = async (app, opts) => {
-  const { featTrajectoryStore } = opts;
+  const { reader } = opts;
 
   // Cloud round 3 P2 fix: register callback auth in THIS plugin's scope so MCP
   // callbackPost (X-Invocation-Id/X-Callback-Token) headers actually decorate
@@ -62,24 +62,7 @@ export const featTrajectoryRoutes: FastifyPluginAsync<FeatTrajectoryRoutesOption
     if (!isAuthenticated(req)) {
       return reply.code(401).send({ error: 'unauthorized' });
     }
-    const feats = await featTrajectoryStore.listFeatIds();
-    // 稳定排序（F### 数字序），便于前端 picker + 测试 deterministic
-    feats.sort((a, b) => {
-      const an = Number(a.replace(/^[Ff]/, ''));
-      const bn = Number(b.replace(/^[Ff]/, ''));
-      return an - bn;
-    });
-
-    // Cloud round 2 P2 fix: read collector tick observation time directly from
-    // store (written by scheduler on every tick). Previously this scanned
-    // `max(projection.updatedAt)` which reflected max **event** time
-    // (headCommitAt / PR / stale threshold) — NOT collector observation time.
-    // Repeated cron ticks in the same stale bucket bumped payload.detectedAt
-    // but not projection.updatedAt → UI showed stale "last collected" even when
-    // collector was running fine.
-    const lastCollectedAt = await featTrajectoryStore.getLastCollectorTickAt();
-
-    return reply.send({ feats, total: feats.length, lastCollectedAt });
+    return reply.send(await reader.readCatalog());
   });
 
   app.get<{ Params: { featId: string } }>('/api/feat-trajectory/:featId', async (req, reply) => {
@@ -95,13 +78,12 @@ export const featTrajectoryRoutes: FastifyPluginAsync<FeatTrajectoryRoutesOption
     // Normalize case: URL `f188` / `F188` / `f1` / `F0001` → uppercase `F###`
     const featId = `F${featIdRaw.replace(/^[Ff]/, '')}`;
 
-    const projection = await featTrajectoryStore.get(featId);
+    const projection = await reader.readProjection(featId);
     if (!projection) {
       return reply.code(404).send({ error: 'not_found', featId });
     }
 
-    const typed: FeatTrajectoryProjection = projection;
-    return reply.send(typed);
+    return reply.send(projection);
   });
 };
 

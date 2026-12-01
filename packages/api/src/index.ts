@@ -7142,8 +7142,9 @@ async function initializeApi(
   // get request.callbackPrincipal populated (Fastify encapsulation: sibling
   // plugin hooks don't reach us; events.ts / eval-hub / schedule all follow
   // this same pattern).
+  const { createFeatTrajectoryReader } = await import('./domains/feat-trajectory/feat-trajectory-reader.js');
   await app.register(featTrajectoryRoutes, {
-    featTrajectoryStore,
+    reader: createFeatTrajectoryReader(featTrajectoryStore),
     callbackRegistry: registry,
     agentKeyRegistry,
   });

@@ -18,10 +18,13 @@ import Fastify from 'fastify';
 
 describe('FeatTrajectoryRoutes', () => {
   let featTrajectoryStore;
+  let reader;
 
   beforeEach(async () => {
     const { InMemoryFeatTrajectoryStore } = await import('../dist/domains/feat-trajectory/FeatTrajectoryStore.js');
+    const { createFeatTrajectoryReader } = await import('../dist/domains/feat-trajectory/feat-trajectory-reader.js');
     featTrajectoryStore = new InMemoryFeatTrajectoryStore();
+    reader = createFeatTrajectoryReader(featTrajectoryStore);
   });
 
   /**
@@ -41,7 +44,7 @@ describe('FeatTrajectoryRoutes', () => {
         done();
       });
     }
-    await app.register(featTrajectoryRoutes, { featTrajectoryStore });
+    await app.register(featTrajectoryRoutes, { reader });
     return app;
   }
 
@@ -86,6 +89,19 @@ describe('FeatTrajectoryRoutes', () => {
       assert.equal(body.total, 3);
     });
 
+    test('sorts the catalog without mutating or loading projections from the retained index', async (t) => {
+      const retained = ['F999', 'F188', 'F233'];
+      featTrajectoryStore.listFeatIds = async () => retained;
+      featTrajectoryStore.get = async () => assert.fail('catalog must not load any individual projection');
+      const app = await createApp();
+      t.after(() => app.close());
+
+      const response = await app.inject({ url: '/api/feat-trajectory/feats' });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), { feats: ['F188', 'F233', 'F999'], total: 3, lastCollectedAt: null });
+      assert.deepEqual(retained, ['F999', 'F188', 'F233']);
+    });
+
     test('lastCollectedAt = collector tick observation time (not max event time)', async () => {
       // Cloud round 2 P2 regression: lastCollectedAt now reflects collector
       // observation time (written by scheduler.setLastCollectorTickAt), NOT
@@ -126,48 +142,34 @@ describe('FeatTrajectoryRoutes', () => {
       // App without session fake hook
       const { featTrajectoryRoutes } = await import('../dist/routes/feat-trajectory.js');
       const app = Fastify();
-      await app.register(featTrajectoryRoutes, { featTrajectoryStore });
+      await app.register(featTrajectoryRoutes, { reader });
       const response = await app.inject({ method: 'GET', url: '/api/feat-trajectory/feats' });
       assert.equal(response.statusCode, 401);
       assert.equal(response.json().error, 'unauthorized');
     });
 
-    test('cloud round 3 P2: callbackRegistry option installs auth hook in plugin scope', async () => {
-      // Before fix: feat-trajectory plugin didn't install registerCallbackAuthHook
-      // → MCP/callback paths (X-Invocation-Id / X-Callback-Token) couldn't
-      // decorate request.callbackPrincipal → every callback path got 401.
-      // After fix: plugin accepts callbackRegistry/agentKeyRegistry and
-      // installs the hook in its own scope (Fastify encapsulation contract).
-      //
-      // Verify wiring: when callbackRegistry is passed + request carries valid
-      // callback principal (simulated via stub preHandler), request reaches
-      // the route handler with auth pass.
+    test('admits valid invocation headers in its own plugin scope', async (t) => {
       await featTrajectoryStore.save(makeProjection('F188'));
+      const { InvocationRegistry } = await import(
+        '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js'
+      );
       const { featTrajectoryRoutes } = await import('../dist/routes/feat-trajectory.js');
+      const registry = new InvocationRegistry();
+      const { invocationId, callbackToken } = await registry.create('callback-user-id', 'opus', 'fixture-thread');
       const app = Fastify();
-      // Stub callbackRegistry — has the right shape for type contract; the actual
-      // auth happens via the simulated principal we attach below in preHandler.
-      const stubCallbackRegistry = {
-        verify: async () => null,
-        invalidate: async () => {},
-      };
-      // Simulate the global callback-auth-prehandler decorating request.callbackPrincipal
-      app.addHook('preHandler', (req, _reply, done) => {
-        req.callbackPrincipal = { userId: 'callback-user-id' };
-        done();
-      });
-      await app.register(featTrajectoryRoutes, {
-        featTrajectoryStore,
-        callbackRegistry: stubCallbackRegistry,
-      });
-      const response = await app.inject({ method: 'GET', url: '/api/feat-trajectory/feats' });
-      // Auth-pass via callbackPrincipal (not session) — verifies isAuthenticated
-      // recognizes callbackPrincipal as a valid auth source.
-      assert.equal(response.statusCode, 200, 'callbackPrincipal-only auth → 200, not 401');
-      assert.equal(response.json().total, 1);
+      t.after(() => app.close());
+      await app.register(featTrajectoryRoutes, { reader, callbackRegistry: registry });
+
+      const headers = { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken };
+      const catalog = await app.inject({ url: '/api/feat-trajectory/feats', headers });
+      assert.equal(catalog.statusCode, 200);
+      assert.deepEqual(catalog.json(), { feats: ['F188'], total: 1, lastCollectedAt: null });
+
+      const detail = await app.inject({ url: '/api/feat-trajectory/f188', headers });
+      assert.equal(detail.statusCode, 200);
+      assert.equal(detail.json().featId, 'F188');
     });
   });
-
   // ── GET /api/feat-trajectory/:featId ─────────────────────────────────────
   describe('GET /api/feat-trajectory/:featId', () => {
     test('existing feat → 200 with FeatTrajectoryProjection shape', async () => {
@@ -227,7 +229,7 @@ describe('FeatTrajectoryRoutes', () => {
       await featTrajectoryStore.save(makeProjection('F188'));
       const { featTrajectoryRoutes } = await import('../dist/routes/feat-trajectory.js');
       const app = Fastify();
-      await app.register(featTrajectoryRoutes, { featTrajectoryStore });
+      await app.register(featTrajectoryRoutes, { reader });
       const response = await app.inject({ method: 'GET', url: '/api/feat-trajectory/F188' });
       assert.equal(response.statusCode, 401);
     });
