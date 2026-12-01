@@ -16,6 +16,8 @@ function harness({ threads, hasOlderThreads }) {
     renders: 0,
     resolveAs: true,
     rejects: false,
+    defer: false,
+    deferred: [],
   };
   const api = { post: async () => ({}) };
   const sandbox = {
@@ -24,6 +26,11 @@ function harness({ threads, hasOlderThreads }) {
     sidebarData: () => ({ threads, hasOlderThreads }),
     chatAction: () => {
       state.requests += 1;
+      if (state.defer) {
+        return new Promise((resolve, reject) => {
+          state.deferred.push({ resolve, reject });
+        });
+      }
       return state.rejects ? Promise.reject(new Error('boom')) : Promise.resolve(state.resolveAs);
     },
     render: () => {
@@ -36,7 +43,9 @@ function harness({ threads, hasOlderThreads }) {
     CHANGES: {},
     ACTIONS: {},
     FORMS: {},
-    formDraft: () => {},
+    formDraft: (name, hooks) => {
+      sandbox.__pcfDrop = hooks.drop;
+    },
     focusField: () => {},
     A: {},
     widget: () => '',
@@ -124,7 +133,7 @@ test('thread selector expansion discipline (issue #2124 / review P2)', async (t)
     assert.equal(h.state.requests, 1);
     // Leaving the form (draft drop) ends the opening lifecycle; reopening retries once.
     h.state.rejects = false;
-    vm.runInContext(`S.pcf = {}; Object.keys(pcfThreadExpandFailed).forEach(function(k){ delete pcfThreadExpandFailed[k]; })`, h.sandbox);
+    h.sandbox.__pcfDrop();
     vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
     assert.equal(h.state.requests, 2, 'reopening after drop unlocks exactly one retry');
   });
@@ -168,6 +177,72 @@ test('thread selector expansion discipline (issue #2124 / review P2)', async (t)
     vm.runInContext(`pcfSet('i1', 't1', 't-3')`, h.sandbox);
     vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
     assert.equal(h.state.requests, 2, 'edit on the failed instance unlocks one retry');
+  });
+
+  await t.test('late failure after close-and-reopen does not block the reopened form', async () => {
+    const h = harness({ threads: recent, hasOlderThreads: true });
+    h.state.defer = true;
+    // Form opens; first request goes in-flight.
+    vm.runInContext(
+      `pcfModel('i1', { plugin:'plug', installed:true, revision:'r1', fields:[{key:'t1',kind:'thread',label:'T1'}] })`,
+      h.sandbox,
+    );
+    assert.equal(h.state.requests, 1);
+    assert.equal(h.state.deferred.length, 1);
+    // User closes the form while the request is in flight (real leave/drop lifecycle).
+    h.sandbox.__pcfDrop();
+    // The old request fails AFTER the form closed — its failure belongs to the closed opening.
+    h.state.deferred[0].resolve(false);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.state.renders, 0, 'late failure must not re-render');
+    // Reopened form must get a fresh read; the late failure must not block it.
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 2, 'reopened form is not blocked by the late failure');
+    // The retried request succeeds; exactly one re-render for success.
+    h.state.deferred[1].resolve(true);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.state.renders, 1);
+    // Host now serves the expanded list (load-earlier landed); passive re-render adds no requests.
+    h.sandbox.sidebarData = () => ({ threads: recent, hasOlderThreads: false });
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 2);
+  });
+
+  await t.test('late failure arriving after reopen does not block either — first request only', async () => {
+    const h = harness({ threads: recent, hasOlderThreads: true });
+    h.state.defer = true;
+    vm.runInContext(
+      `pcfModel('i1', { plugin:'plug', installed:true, revision:'r1', fields:[{key:'t1',kind:'thread',label:'T1'}] })`,
+      h.sandbox,
+    );
+    assert.equal(h.state.requests, 1);
+    h.sandbox.__pcfDrop();
+    // Reopen BEFORE the old request settles.
+    vm.runInContext(
+      `pcfModel('i1', { plugin:'plug', installed:true, revision:'r1', fields:[{key:'t1',kind:'thread',label:'T1'}] })`,
+      h.sandbox,
+    );
+    // Concurrent evaluation shares the single in-flight request — the reopen must NOT fire a duplicate.
+    assert.equal(h.state.requests, 1, 'reopen shares the in-flight request (dedupe)');
+    // Old request fails now — after the form closed. It is stale and must not record a failure.
+    h.state.deferred[0].resolve(false);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.state.renders, 0, 'late failure must not re-render');
+    // The settled request gives the current opening its one fresh read on the next evaluation.
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 2, 'current opening gets one read after the old request settles');
+    // This fresh request fails too — its failure is valid (same opening epoch).
+    h.state.deferred[1].resolve(false);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.state.renders, 0, 'failure must not re-render');
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 2, 'passive re-render after failure stays at 0 new requests');
+    // Explicit retry through user edit unlocks exactly one more request.
+    vm.runInContext(`pcfSet('i1', 't1', 't-3')`, h.sandbox);
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 3, 'edit unlocks exactly one retry after the valid failure');
+    h.state.deferred[2].resolve(true);
+    await new Promise((r) => setTimeout(r, 20));
   });
 
   await t.test('successful expansion re-renders once and options expose older threads', async () => {

@@ -22,31 +22,36 @@ const PCF_SRC = {}; /* 表单实例 → 数据来源 { plugin, fields, steps, te
 /* 对话选择器的选项不能停在启动子集上：打开这类字段时先把更早的会话补进侧栏投影，
    补完后重绘一行，选项就落到完整列表上。读取失败（包括该动作按约定返回 false）不重绘、
    失败只记在那次打开它的表单实例上：用户动了任一字段（显式重试）或这个表单重新打开
-   才放行下一次请求，换到别的插件表单不受牵连；否则聊天时钟之类的被动重绘会反复发请求。 */
+   才放行下一次请求，换到别的插件表单不受牵连；否则聊天时钟之类的被动重绘会反复发请求。
+   失败还绑定发起那次打开的代次：表单离开（drop）换代次并清失败，在途旧请求随后
+   无论成败都按已结束的那次打开处理——迟到的失败不会写回挡住重新打开的表单，
+   旧请求一落地，当前打开下一次求值就有一次新的读取机会。 */
 let pcfThreadsExpand = null;
 const pcfThreadExpandFailed = {};
+let pcfThreadExpandEpoch = 0;
 function pcfExpandThreadOptions(inst) {
   if (!sidebarData().hasOlderThreads) return;
   if (pcfThreadExpandFailed[inst]) return;
   if (pcfThreadsExpand) return;
   const pending = inst;
+  const epoch = pcfThreadExpandEpoch;
   pcfThreadsExpand = chatAction('sidebarLoadEarlier')
     .then(function (loaded) {
       pcfThreadsExpand = null;
       if (loaded === false) {
-        pcfThreadExpandFailed[pending] = true;
+        if (epoch === pcfThreadExpandEpoch) pcfThreadExpandFailed[pending] = true;
         return;
       }
       render(true);
     })
     .catch(function () {
       pcfThreadsExpand = null;
-      pcfThreadExpandFailed[pending] = true;
+      if (epoch === pcfThreadExpandEpoch) pcfThreadExpandFailed[pending] = true;
     });
-} /* 正在读或这个实例已失败时都不再发请求 */
+} /* 正在读或这个实例已失败时都不再发请求；迟到的结果先核代次 */
 function pcfRetryThreadOptions(inst) {
   delete pcfThreadExpandFailed[inst];
-} /* 用户动了表单、或这个表单重新打开，都是显式重试 */
+} /* 用户动了表单是显式重试：清掉这个实例的失败记录 */
 
 async function pcfCheckRecord(root) {
   try {
@@ -827,6 +832,7 @@ formDraft('pcf', {
   },
   drop: function () {
     S.pcf = {};
+    pcfThreadExpandEpoch += 1;
     Object.keys(pcfThreadExpandFailed).forEach(function (inst) {
       delete pcfThreadExpandFailed[inst];
     });
