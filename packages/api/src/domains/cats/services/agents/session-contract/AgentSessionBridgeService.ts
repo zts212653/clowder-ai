@@ -351,9 +351,8 @@ export class AgentSessionBridgeService implements Service.AgentService {
         yield message;
       }
     } catch (error) {
-      const failure = signal.aborted && this.cancelled(error, signal)
-        ? new SessionFailure('cancelled')
-        : this.failure(error);
+      const failure =
+        signal.aborted && this.cancelled(error, signal) ? new SessionFailure('cancelled') : this.failure(error);
       terminal = this.message('done', metadata, {
         errorCode: failure.code,
         ...(startMayHaveAccepted ? { providerTeardown: 'unconfirmed' as const } : {}),
