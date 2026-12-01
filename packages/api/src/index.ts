@@ -2562,7 +2562,6 @@ async function initializeApi(
   const PREVIEW_GATEWAY_PORT = Number.parseInt(process.env.PREVIEW_GATEWAY_PORT ?? '4100', 10);
   const runtimePorts = collectRuntimePorts();
   const previewGateway = new PreviewGateway({ port: PREVIEW_GATEWAY_PORT, runtimePorts });
-  const portDiscovery = new PortDiscoveryService();
   if (PREVIEW_GATEWAY_ENABLED) {
     try {
       await previewGateway.start();
@@ -2573,6 +2572,9 @@ async function initializeApi(
   } else {
     app.log.info('[preview] Gateway disabled (PREVIEW_GATEWAY_ENABLED=0)');
   }
+  const previewGatewayPort = PREVIEW_GATEWAY_ENABLED ? previewGateway.actualPort || PREVIEW_GATEWAY_PORT : 0;
+  const portDiscovery = new PortDiscoveryService({ portPolicy: { gatewaySelfPort: previewGatewayPort, runtimePorts } });
+
   // Port discovery → Socket.IO push to worktree-scoped room
   portDiscovery.onDiscovered((port) => {
     if (socketManager) {
@@ -7422,7 +7424,7 @@ async function initializeApi(
   });
   await app.register(previewRoutes, {
     portDiscovery,
-    gatewayPort: PREVIEW_GATEWAY_ENABLED ? previewGateway.actualPort || PREVIEW_GATEWAY_PORT : 0,
+    gatewayPort: previewGatewayPort,
     runtimePorts,
     socketEmit: (event, data, room) => {
       socketManager?.broadcastToRoom(room, event, data);

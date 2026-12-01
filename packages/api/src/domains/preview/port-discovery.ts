@@ -1,5 +1,5 @@
 import { validatePort } from './port-validator.js';
-import type { DiscoveredPort } from './types.js';
+import type { DiscoveredPort, PortValidationOptions } from './types.js';
 
 export type FrameworkHint = 'vite' | 'next' | 'webpack' | 'unknown';
 
@@ -18,12 +18,17 @@ export function detectFramework(text: string): FrameworkHint {
   return 'unknown';
 }
 
-export function parsePortFromStdout(line: string): { port: number; framework: FrameworkHint } | null {
+type DiscoveryPortPolicy = Pick<PortValidationOptions, 'gatewaySelfPort' | 'runtimePorts'>;
+
+export function parsePortFromStdout(
+  line: string,
+  portPolicy?: DiscoveryPortPolicy,
+): { port: number; framework: FrameworkHint } | null {
   const match = LOCALHOST_URL_RE.exec(line);
   if (!match) return null;
 
   const port = Number.parseInt(match[1], 10);
-  const validation = validatePort(port);
+  const validation = validatePort(port, portPolicy);
   if (!validation.allowed) return null;
 
   const framework = detectFramework(line);
@@ -58,9 +63,14 @@ export class PortDiscoveryService {
   private inFlight = new Set<string>();
   private listeners: Array<(port: DiscoveredPort) => void> = [];
   private probeFn: (port: number, host?: string) => Promise<boolean>;
+  private readonly portPolicy?: DiscoveryPortPolicy;
 
-  constructor(opts?: { probeFn?: (port: number, host?: string) => Promise<boolean> }) {
+  constructor(opts?: {
+    probeFn?: (port: number, host?: string) => Promise<boolean>;
+    portPolicy?: DiscoveryPortPolicy;
+  }) {
     this.probeFn = opts?.probeFn ?? probePort;
+    this.portPolicy = opts?.portPolicy;
   }
 
   onDiscovered(fn: (port: DiscoveredPort) => void): () => void {
@@ -71,7 +81,7 @@ export class PortDiscoveryService {
   }
 
   async feedStdout(worktreeId: string, paneId: string, line: string): Promise<void> {
-    const parsed = parsePortFromStdout(line);
+    const parsed = parsePortFromStdout(line, this.portPolicy);
     if (!parsed) return;
 
     const key = `${worktreeId}:${parsed.port}`;

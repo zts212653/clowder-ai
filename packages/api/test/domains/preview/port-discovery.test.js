@@ -73,6 +73,30 @@ describe('parsePortFromStdout', () => {
 });
 
 describe('PortDiscoveryService', () => {
+  it('excludes Host runtime and gateway ports before probing or announcing them', async () => {
+    const probed = [];
+    const announced = [];
+    const service = new PortDiscoveryService({
+      portPolicy: { runtimePorts: [42121], gatewaySelfPort: 42122 },
+      probeFn: async (port) => {
+        probed.push(port);
+        return true;
+      },
+    });
+    service.onDiscovered(({ port }) => announced.push(port));
+
+    await service.feedStdout('wt-1', 'pane-1', 'http://localhost:42121/');
+    await service.feedStdout('wt-1', 'pane-1', 'http://localhost:42122/');
+    await service.feedStdout('wt-1', 'pane-1', 'http://localhost:42123/');
+
+    assert.deepEqual(probed, [42123]);
+    assert.deepEqual(announced, [42123]);
+    assert.deepEqual(
+      service.getDiscoveredPorts('wt-1').map(({ port }) => port),
+      [42123],
+    );
+  });
+
   it('emits discovered event for reachable port', async () => {
     const service = new PortDiscoveryService();
     const discovered = [];
