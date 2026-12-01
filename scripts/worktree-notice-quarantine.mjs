@@ -49,6 +49,7 @@ export async function quarantineMergedNotice({
   readPr = readPrTruth,
   now = Date.now(),
   cwdProbe,
+  inspectOnly = false,
 }) {
   const { head, owner, threadId, userId, sourceRef, key } = notice;
   // Git enumerates the long Windows name even when TEMP or the notice used an 8.3 parent.
@@ -131,6 +132,12 @@ export async function quarantineMergedNotice({
   if (currentHold) return { reason: currentHold };
   const final = classifyEntry({ ...checked, ownerState }, undefined, now);
   if (final.verdict !== 'quarantine') return { reason: final.reason };
+  if (inspectOnly) {
+    return {
+      eligible: true,
+      lastActivityAt: Math.max(now - checked.idleDays * 86_400_000, ownerState?.lastActiveAt ?? 0),
+    };
+  }
   const to = moveToQuarantine({
     repo,
     root,

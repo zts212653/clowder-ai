@@ -53,7 +53,12 @@ interface Deps {
   repoRoot: string;
   scriptRoot: string;
   getThread: (id: string) => Promise<{ createdBy: string; deletedAt?: number | null } | null>;
-  readOwnerState?: (threadId: string, userId: string, repo: string, path?: string) => Promise<WorktreeOwnerState | null>;
+  readOwnerState?: (
+    threadId: string,
+    userId: string,
+    repo: string,
+    path?: string,
+  ) => Promise<WorktreeOwnerState | null>;
   repoRoots?: () => Promise<string[]>;
   ownerUserId?: string;
   quarantineUserId?: string;

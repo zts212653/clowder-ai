@@ -335,12 +335,12 @@ import { TasteMemoryProjectionWriter } from './domains/memory/taste/TasteMemoryP
 import { importTasteTakeawayCandidates } from './domains/memory/taste/TasteTakeawayCandidateImporter.js';
 import { tasteDocumentAnchor } from './domains/memory/taste/taste-memory-identity.js';
 import { createOwnerRoomNotifier, type OwnerRoomThreads } from './domains/messaging/owner-room/owner-room-notifier.js';
-import { publicParticipantAvatar } from './domains/plugin/host-surface/public-participant-avatar.js';
 import {
   configuredNativeStorageHomes,
   conversationStorageTempDir,
   createConversationStorageSourceReader,
 } from './domains/plugin/host-surface/conversation-storage-sources.js';
+import { publicParticipantAvatar } from './domains/plugin/host-surface/public-participant-avatar.js';
 import { PortDiscoveryService } from './domains/preview/port-discovery.js';
 import { collectRuntimePorts } from './domains/preview/port-validator.js';
 import { PreviewGateway } from './domains/preview/preview-gateway.js';
@@ -1991,7 +1991,7 @@ async function initializeApi(
       queued.length > 0 ||
       runs.length > 0 ||
       invocationTracker.getActiveSlots(threadId).length > 0;
-    const pathKey = (path: string) => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+    const pathKey = (path: string) => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
     const shared = worktreePath
       ? [...active, ...deleted].some(
           (other) =>
@@ -5840,7 +5840,10 @@ async function initializeApi(
       databasePaths: [
         process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite'),
         process.env.GLOBAL_KNOWLEDGE_DB ??
-          join(process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'), 'global_knowledge.sqlite'),
+          join(
+            process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'),
+            'global_knowledge.sqlite',
+          ),
       ],
       cliArchiveDir: resolve(process.env.CLI_RAW_ARCHIVE_DIR ?? './data/cli-raw-archive'),
       tempDir: conversationStorageTempDir(),

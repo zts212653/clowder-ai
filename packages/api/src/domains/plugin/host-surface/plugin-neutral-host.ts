@@ -1,5 +1,5 @@
-import type { CollectiveMaterialSourcePort } from '@cat-cafe/shared';
 import { randomUUID } from 'node:crypto';
+import type { CollectiveMaterialSourcePort } from '@cat-cafe/shared';
 import type {
   WorktreeRetentionFactory,
   WorktreeRetentionPort,

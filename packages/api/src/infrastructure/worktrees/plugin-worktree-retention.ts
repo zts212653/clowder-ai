@@ -9,6 +9,7 @@ const id = z.string().uuid();
 const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('restore'), id }).strict(),
   z.object({ action: z.literal('purge'), id, confirmItemId: id }).strict(),
+  z.object({ action: z.literal('preview'), retain: z.number().int().min(0).max(1000) }).strict(),
 ]);
 const item = z.object({
   id,
@@ -21,10 +22,33 @@ const result = z.union([
   z.object({ items: z.array(item) }),
   z.object({ state: z.enum(['restored', 'purged']) }),
   z.object({ reason: z.string() }),
+  z.object({
+    retain: z.number(),
+    projects: z.array(
+      z.object({
+        projectPath: z.string(),
+        decisions: z.array(
+          z.object({
+            path: z.string(),
+            name: z.string(),
+            decision: z.enum(['missing', 'verify', 'keep', 'isolate']),
+            reason: z.string(),
+            lastActivityAt: z.number().optional(),
+          }),
+        ),
+      }),
+    ),
+  }),
 ]);
 const message = z.discriminatedUnion('type', [
   z.object({ type: z.literal('result'), result }),
-  z.object({ type: z.literal('owner-state'), threadId: z.string(), userId: z.string(), repo: z.string() }),
+  z.object({
+    type: z.literal('owner-state'),
+    threadId: z.string(),
+    userId: z.string(),
+    repo: z.string(),
+    path: z.string().optional(),
+  }),
 ]);
 type Action = z.infer<typeof command> | { action: 'list' };
 export type WorktreeRetentionPort = { request(rawBody?: string): Promise<z.infer<typeof result>> };
@@ -33,7 +57,12 @@ export type WorktreeRetentionFactory = (instanceId: string, current: () => Promi
 export function createWorktreeRetentionFactory(options: {
   readonly scriptRoot: string;
   readonly repoRoots: () => Promise<string[]>;
-  readonly readOwnerState: (threadId: string, userId: string, repo: string) => Promise<WorktreeOwnerState | null>;
+  readonly readOwnerState: (
+    threadId: string,
+    userId: string,
+    repo: string,
+    path?: string,
+  ) => Promise<WorktreeOwnerState | null>;
 }): WorktreeRetentionFactory {
   return (instanceId, current) => ({
     async request(rawBody) {
@@ -86,7 +115,7 @@ export function createWorktreeRetentionFactory(options: {
             }
             const state =
               next.userId === owner.userId && repos.includes(next.repo)
-                ? await options.readOwnerState(next.threadId, owner.userId, next.repo)
+                ? await options.readOwnerState(next.threadId, owner.userId, next.repo, next.path)
                 : null;
             await assertCurrent();
             worker.postMessage(state && { ...state, userId: owner.userId });

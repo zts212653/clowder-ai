@@ -3,6 +3,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
+import { previewWorktreePolicy } from './lib/worktree-policy-preview.mjs';
 import { parsePrSource, readPrTruth, worktreePrBinding } from './lib/worktree-pr.mjs';
 import {
   actOnRegisteredQuarantine,
@@ -105,6 +106,17 @@ export async function ownerWorktreeRetention({
   cwdProbe,
   readPr = readPrTruth,
 }) {
+  if (action.action === 'preview') {
+    return previewWorktreePolicy({
+      repos,
+      userId,
+      retain: action.retain,
+      readOwnerState,
+      now,
+      cwdProbe,
+      ...(readPr === readPrTruth ? {} : { readPr }),
+    });
+  }
   const rows = repos.flatMap((repo) => currentRows(repo, userId, action));
   const owned = async ({ repo, record }) => {
     const state = await readOwnerState(record.notice.threadId, userId, repo);
@@ -161,9 +173,9 @@ export async function ownerWorktreeRetention({
 }
 
 if (parentPort && workerData?.mode === 'owner-retention') {
-  const readOwnerState = async (threadId, userId, repo) => {
+  const readOwnerState = async (threadId, userId, repo, path) => {
     const reply = once(parentPort, 'message');
-    parentPort.postMessage({ type: 'owner-state', threadId, userId, repo });
+    parentPort.postMessage({ type: 'owner-state', threadId, userId, repo, path });
     return (await reply)[0];
   };
   const result = await ownerWorktreeRetention({ ...workerData.options, readOwnerState });

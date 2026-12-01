@@ -1,0 +1,52 @@
+import { basename } from 'node:path';
+import { quarantineMergedNotice } from '../worktree-notice-quarantine.mjs';
+import { worktreeInventory } from './worktree-inventory.mjs';
+import { mergedWorktreeNotices } from './worktree-merged-notices.mjs';
+
+export async function previewWorktreePolicy({ repos, userId, retain, readOwnerState, now, cwdProbe, readPr }) {
+  const projects = [];
+  for (const repo of repos) {
+    const owned = worktreeInventory(repo, { now }).filter((row) => row.lifecycle?.origin?.userId === userId);
+    const { notices, unknown } = mergedWorktreeNotices(repo, owned, { now, readPr, all: true });
+    const byPath = new Map(notices.map((notice) => [notice.path, notice]));
+    const failed = new Set(unknown.map(({ path }) => path));
+    const decisions = [];
+    for (const row of owned) {
+      const path = row.path;
+      const name = basename(path);
+      const notice = byPath.get(path);
+      if (!notice || failed.has(path)) {
+        decisions.push({
+          path,
+          name,
+          decision: row.prunable ? 'missing' : 'verify',
+          reason: row.prunable ? 'worktree-missing' : (row.retentionStatus ?? 'merge-unverified'),
+        });
+        continue;
+      }
+      const result = await quarantineMergedNotice({
+        repo,
+        notice,
+        now,
+        cwdProbe,
+        readPr,
+        inspectOnly: true,
+        readOwnerState: () => readOwnerState(notice.threadId, userId, repo, path),
+      });
+      decisions.push(
+        result.eligible
+          ? { path, name, decision: 'eligible', lastActivityAt: result.lastActivityAt, reason: 'merged-idle' }
+          : { path, name, decision: 'keep', reason: result.reason ?? 'already-isolated' },
+      );
+    }
+    const eligible = decisions
+      .filter(({ decision }) => decision === 'eligible')
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.path.localeCompare(b.path));
+    eligible.forEach((row, index) => {
+      row.decision = index < retain ? 'keep' : 'isolate';
+      if (index < retain) row.reason = 'retained-by-count';
+    });
+    projects.push({ projectPath: repo, decisions });
+  }
+  return { retain, projects };
+}

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, git, idle } from './lib/worktree-finish-fixture.mjs';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
+import { previewWorktreePolicy } from './lib/worktree-policy-preview.mjs';
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { quarantineMergedNotice } from './worktree-notice-quarantine.mjs';
 
@@ -73,6 +74,21 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
       (await quarantineMergedNotice({ ...options, notice: { ...notice, userId: 'other' } })).reason,
       'origin-changed',
     );
+    const preview = (retain, readOwnerState = options.readOwnerState) =>
+      previewWorktreePolicy({
+        ...options,
+        repos: [f.repo],
+        userId: 'owner',
+        retain,
+        readOwnerState,
+      });
+    assert.equal((await preview(15)).projects[0].decisions[0].reason, 'retained-by-count');
+    assert.equal((await preview(0)).projects[0].decisions[0].decision, 'isolate');
+    assert.equal(
+      (await preview(0, async () => ({ ...ownerState, shared: true }))).projects[0].decisions[0].reason,
+      'shared-worktree',
+    );
+    assert.equal(existsSync(path), true);
     const done = await quarantineMergedNotice({
       ...options,
       cwdProbe: process.platform === 'win32' ? undefined : idle,
