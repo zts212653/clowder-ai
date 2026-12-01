@@ -172,7 +172,7 @@ function conversationStorageFor(deps: Deps, assertCurrent: () => Promise<void>) 
     await owner.assertCurrent();
     return owner;
   }
-  async function begin() {
+  const begin = async () => {
     await authorize('POST');
     if (scan.state === 'running' && jobId) return jobId;
     jobId = randomUUID();
@@ -195,7 +195,7 @@ function conversationStorageFor(deps: Deps, assertCurrent: () => Promise<void>) 
       },
     );
     return jobId;
-  }
+  };
   return Object.freeze({
     async startRead() {
       const owner = await authorize('POST');
