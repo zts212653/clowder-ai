@@ -61,3 +61,14 @@ it('keeps different sources separate and never shares preparation writes', async
   await Promise.all([1, 2].map(() => dshSetupRequest('prepare', { runtimeId: 'first', revision: 'r' })));
   expect(fetch).toHaveBeenCalledTimes(4);
 });
+
+it.each(['inspect', 'prepare'] as const)('lets DSH %s finish the Host desktop setup steps', async (action) => {
+  const fetch = vi.fn(async () => Response.json({ revision: 'r' }));
+  vi.stubGlobal('fetch', fetch);
+
+  await dshSetupRequest(action, { runtimeId: 'plugin:official.agent-dsh/dsh' });
+
+  expect(fetch).toHaveBeenCalledWith('/api/cats/dsh-setup/' + action, expect.objectContaining({ method: 'POST' }), {
+    mutationTimeoutMs: 45_000,
+  });
+});
