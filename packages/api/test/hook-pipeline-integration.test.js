@@ -113,7 +113,7 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const templatesDir = join(root, 'assets', 'prompt-templates');
     registry = new registryMod.HookRegistry(hooksDir, templatesDir);
     const manifests = registry.scan();
-    assert.equal(manifests.length, 44, `Expected 44 hooks, got ${manifests.length}`);
+    assert.equal(manifests.length, 45, `Expected 45 hooks, got ${manifests.length}`);
   });
 
   it('retired recent-speaker injection has no hook, resolver or fallback output', () => {
@@ -174,8 +174,10 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const input = makeRichInput();
     const result = pipeline.executeStage('per-turn', input);
 
-    // D12 and D20 are retired; the 22 remaining hooks produce trace events.
-    assert.equal(result.events.length, 22, `Expected 22 events, got ${result.events.length}`);
+    // D22 produces a trace event even when the conversation has no topic.
+    assert.equal(result.events.length, 23, `Expected 23 events, got ${result.events.length}`);
+    assert.equal(result.events.find((event) => event.hookId === 'D22')?.status, 'skipped');
+    assert.ok(result.patches.every((patch) => patch.hookId !== 'D22'));
 
     const firedIds = result.events.filter((e) => e.status === 'fired').map((e) => e.hookId);
 
