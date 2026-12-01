@@ -49,6 +49,12 @@
     }
   },
   "chat": {
+    "threadStorageTrash": {
+      "title": "Move to Trash",
+      "recovery": "You can restore the conversation and its messages from Trash.",
+      "transcript": "Host-managed execution records move with the conversation and can be restored with it.",
+      "worktrees": "Linked worktrees are handled separately in Worktree Management."
+    },
     "legacyDraftRestore": {
       "title": "Restore a local draft",
       "text": "Your account owns this conversation. Restore the draft only if you wrote it. The original copy stays on this device.",

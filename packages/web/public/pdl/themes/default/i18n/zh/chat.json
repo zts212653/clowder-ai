@@ -561,6 +561,12 @@
     },
     "threadRef": "thread_{0}",
     "pastedImageName": "粘贴的图片.png",
+    "threadStorageTrash": {
+      "title": "移至回收站",
+      "recovery": "可从回收站恢复会话和聊天记录。",
+      "transcript": "该会话的宿主执行记录会一并移入，可随会话恢复。",
+      "worktrees": "关联工位继续在工位管理中单独处置。"
+    },
     "legacyDraftRestore": {
       "title": "恢复本机旧草稿",
       "text": "当前账号是此会话的所有者。只有确定旧草稿由你写入时才恢复。旧副本会继续保留在本机。",

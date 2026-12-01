@@ -221,4 +221,40 @@ test('moves the owned transcript with the thread, preserves a restore conflict, 
   );
   assert.deepEqual(await service.restoreLinked(thread.id, 'a', 'a'), {});
   assert.equal(await readFile(join(original, 'events.ndjson'), 'utf8'), 'original');
+
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(threadsRoutes, {
+    threadStore: threads,
+    threadStorageLifecycle: service,
+    threadStorageLifecycleOwner: 'a',
+  });
+  const host = (payload, owner = 'a') =>
+    app.inject({
+      method: 'POST',
+      url: '/api/threads/storage-lifecycle',
+      headers: { 'x-cat-cafe-user': owner },
+      payload,
+    });
+  const sidebarIntent = { action: 'plan', threadId: thread.id, intent: 'trash' };
+  assert.equal((await host(sidebarIntent, 'b')).statusCode, 403);
+  const preview = await host(sidebarIntent);
+  assert.equal(preview.statusCode, 200, preview.body);
+  assert.equal(preview.json().transcript, true);
+  assert.ok(existsSync(original));
+  const planId = preview.json().planId;
+  const sidebarApply = { action: 'apply', planId, operationId: planId, selectedIds: [] };
+  assert.deepEqual(await service(sidebarApply, scope), { reason: 'plan-unavailable' });
+  const sidebarReceipt = await host(sidebarApply);
+  assert.equal(sidebarReceipt.statusCode, 200, sidebarReceipt.body);
+  assert.equal(sidebarReceipt.json().state, 'applied');
+  assert.equal((await host(sidebarApply)).body, sidebarReceipt.body);
+  assert.ok(!existsSync(original));
+  const sidebarRestore = await app.inject({
+    method: 'POST',
+    url: `/api/threads/${thread.id}/restore`,
+    headers: { 'x-cat-cafe-user': 'a' },
+  });
+  assert.equal(sidebarRestore.statusCode, 200, sidebarRestore.body);
+  assert.equal(await readFile(join(original, 'events.ndjson'), 'utf8'), 'original');
 });

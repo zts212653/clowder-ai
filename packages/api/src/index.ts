@@ -5463,7 +5463,7 @@ async function initializeApi(
       userId === privateUserId &&
       Boolean(threadStorageLifecycle) &&
       (await storageGovernanceEnabled('conversation-lifecycle')),
-    ...(threadStorageLifecycle ? { threadStorageLifecycle } : {}),
+    ...(threadStorageLifecycle ? { threadStorageLifecycle, threadStorageLifecycleOwner: privateUserId } : {}),
     presenceSource: sidebarPresenceSource,
     messageStore,
     taskStore,

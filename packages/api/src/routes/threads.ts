@@ -489,10 +489,8 @@ export interface ThreadsRoutesOptions {
   prTitleReader?: PrTitleReader;
   threadStore: IThreadStore;
   archiveAvailable?: (userId: string) => Promise<boolean>;
-  threadStorageLifecycle?: Pick<
-    import('../domains/cats/services/stores/thread-storage-lifecycle.js').ThreadStorageLifecycle,
-    'restoreLinked'
-  >;
+  threadStorageLifecycle?: import('../domains/cats/services/stores/thread-storage-lifecycle.js').ThreadStorageLifecycle;
+  threadStorageLifecycleOwner?: string;
   /**
    * F297 Phase B: batched active-execution presence for the Sidebar snapshot (C10).
    *
@@ -1559,6 +1557,29 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     await threadStore.updateCloudCatBinding(id, catId as CatId, chatUrl);
     const bindings = await threadStore.getCloudCatBindings(id);
     return { bindings };
+  });
+
+  app.post('/api/threads/storage-lifecycle', async (request, reply) => {
+    const owner = resolveStrictUserId(request);
+    if (!owner || SYSTEM_USER_IDS.has(owner)) return reply.code(401).send({ error: 'Authentication required' });
+    if (!opts.threadStorageLifecycle) {
+      return reply.code(404).send({ error: 'Conversation storage lifecycle unavailable' });
+    }
+    if (owner !== opts.threadStorageLifecycleOwner) {
+      return reply.code(403).send({ error: 'Conversation storage lifecycle unavailable for this account' });
+    }
+    const result = await opts.threadStorageLifecycle(request.body, {
+      owner,
+      instanceId: 'host-thread-route',
+      assertCurrent: async () => {},
+    });
+    if ('reason' in result && result.reason) {
+      return reply.code(result.reason === 'invalid-request' ? 400 : 409).send({
+        error: 'Cannot complete conversation storage operation',
+        code: result.reason,
+      });
+    }
+    return result;
   });
 
   // DELETE /api/threads/:id - 删除对话 (with cascade delete)
