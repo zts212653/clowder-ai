@@ -221,7 +221,7 @@ it('persists only per-cat tool totals and verified usage identity from an ordina
       const catId = args[4][0];
       const event = { type: 'tool_use', catId, timestamp: Date.now(), turnInvocationId: 'turn-usage-counts' };
       yield { ...event, toolName: 'Read', toolUseId: 'read-1', toolInput: { path: 'private-path' } };
-      yield { ...event, toolName: 'Read', toolUseId: 'read-1' };
+      yield { type: 'tool_use', catId, timestamp: event.timestamp, toolName: 'Read', toolUseId: 'read-1' };
       yield { ...event, toolName: 'Read', toolUseId: 'read-2' };
       yield { ...event, toolName: 'mcp:fixture/example' };
       yield { ...event, toolName: 'Skill' };

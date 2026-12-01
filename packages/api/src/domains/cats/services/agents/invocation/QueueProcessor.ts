@@ -6989,7 +6989,8 @@ export class QueueProcessor {
         // RouterLike.routeExecution yields an opaque record type, so narrow metadata via local cast.
         if (msg.catId && msg.type === 'tool_use') {
           const facts = msg as Partial<AgentMessage>;
-          const call = facts.toolUseId && JSON.stringify([msg.catId, facts.turnInvocationId, facts.toolUseId]);
+          // Providers without a call ID are counted once per observed tool_use event.
+          const call = facts.toolUseId && JSON.stringify([msg.catId, facts.toolUseId]);
           if (!call || !seenToolCalls.has(call)) {
             if (call) seenToolCalls.add(call);
             const counts = toolCounts.get(msg.catId) ?? { native: 0, mcp: 0, skill: 0 };
