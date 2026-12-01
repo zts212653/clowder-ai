@@ -125,3 +125,28 @@ it('reads the active topic works page and appends the next page', async () => {
     undefined,
   );
 });
+it('shows a saved delivery card even when the works lane returns no artifacts', async () => {
+  // The Host returns saved deliveries through `cards`; artifacts can be empty.
+  vi.mocked(apiFetch).mockResolvedValue(
+    Response.json({
+      artifacts: [],
+      cards: [
+        {
+          kind: 'topic-delivery',
+          delivery: {
+            deliveryId: 'wtdel_1',
+            title: 'report.pdf',
+            sourceThreadId: 'member',
+            sourceMessageId: 'member-message',
+          },
+        },
+      ],
+      complete: false,
+    }),
+  );
+  const hook = renderHook(() => useRecentWorks(fixtureData(), true, { workTopicId: 'wtopic_1' }));
+  await waitFor(() => expect(hook.result.current.data.cards[0]?.name).toBe('report.pdf'));
+  expect(hook.result.current.data.load).toBe('');
+  expect(hook.result.current.data.cards[0]?.kind).toBe('delivery');
+  expect(hook.result.current.data.cards[0]?.sourceMessageId).toBe('member-message');
+});

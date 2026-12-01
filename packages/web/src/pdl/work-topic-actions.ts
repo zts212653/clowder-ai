@@ -28,12 +28,13 @@ const topicPath = (topicId: string): string => `/api/work-topics/${encodeURIComp
 async function createTopic(args: ActionArgs, ctx: WorkTopicActionContext): Promise<WorkTopicActionResult> {
   const title = arg(args, 'title');
   if (!title) return { ok: false, message: '缺少主题名称' };
-  const created = await write<{ topic?: { id?: string } }>('/api/work-topics', {
+  // The Host answers POST /api/work-topics with the WorkTopic itself.
+  const created = await write<{ id?: string; topic?: { id?: string } }>('/api/work-topics', {
     title,
     ...(arg(args, 'objective') ? { objective: arg(args, 'objective') } : {}),
   });
   await ctx.loadList();
-  const newId = created?.topic?.id;
+  const newId = created?.id ?? created?.topic?.id;
   if (newId) await ctx.loadDetail(newId);
   return { ok: true, ...(newId ? { details: { topicId: newId } } : {}) };
 }

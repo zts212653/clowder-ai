@@ -16,10 +16,15 @@ export function WorkTopicOverview({ topicId, data = null }: { topicId: string; d
   const bindings = useWorkTopicBindings(true, { activeTopicId: topicId });
   const detail = bindings.data.detail.detail;
   const recent = useRecentWorks(data, true, { workTopicId: topicId });
-  const works = useMemo(
-    () => (recent.owners as { name?: string; threadTitle?: string; navigationId?: string }[]) ?? [],
-    [recent.owners],
-  );
+  // The Host returns saved deliveries as cards; `artifacts` alone would show an
+  // empty section for a topic whose only cards are deliveries.
+  const works = useMemo(() => {
+    if (recent.data.cards.length > 0) return recent.data.cards.map((card) => ({ id: card.id, name: card.name }));
+    return recent.owners.map((owner) => ({
+      id: owner.navigationId,
+      name: owner.name ?? '未命名作品',
+    }));
+  }, [recent.data.cards, recent.owners]);
 
   if (bindings.data.detail.load === 'loading') return <p className="wt-overview__state">正在载入主题…</p>;
   if (bindings.data.detail.load === 'error') {
@@ -79,7 +84,7 @@ export function WorkTopicOverview({ topicId, data = null }: { topicId: string; d
         {works.length === 0 ? <p className="wt-overview__state">还没有作品。</p> : null}
         <ul>
           {works.map((work) => (
-            <li key={work.navigationId ?? work.name}>{work.name ?? '未命名作品'}</li>
+            <li key={work.id}>{work.name}</li>
           ))}
         </ul>
         {recent.data.cursor ? (

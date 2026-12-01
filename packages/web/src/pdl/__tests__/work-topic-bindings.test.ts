@@ -45,7 +45,7 @@ const detailBody = {
 function route(url: string): unknown {
   if (url === '/api/work-topics?status=all') return listBody;
   if (url === '/api/work-topics/wtopic_1') return detailBody;
-  if (url === '/api/work-topics' || url.startsWith('/api/work-topics?')) return { topic: { id: 'wtopic_new' } };
+  if (url === '/api/work-topics' || url.startsWith('/api/work-topics?')) return { id: 'wtopic_new' };
   if (url.endsWith('/threads')) return {};
   if (url.includes('/threads/')) return {};
   if (url.startsWith('/api/work-topics/wtopic_1/deliveries')) {
@@ -76,6 +76,8 @@ describe('useWorkTopicBindings', () => {
 
     const created = await act(() => hook.result.current.action('wtCreate', { title: '新主题' }));
     expect(created.ok).toBe(true);
+    // The Host returns the WorkTopic itself; the PDL must surface its id.
+    expect(created.details).toEqual({ topicId: 'wtopic_new' });
     const createCall = vi
       .mocked(apiFetch)
       .mock.calls.find(([url, init]) => url === '/api/work-topics' && (init as RequestInit)?.method === 'POST');
