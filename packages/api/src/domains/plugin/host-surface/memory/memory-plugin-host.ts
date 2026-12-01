@@ -59,6 +59,7 @@ import {
   memoryRecallStatsResult,
   memoryRecallTimelineResult,
 } from '@clowder-ai/plugin-memory-contract/recall';
+import { SEARCH_ANSWER_WRITE, type SearchAnswerWrite } from '@clowder-ai/plugin-memory-contract/search-answer';
 import {
   type TasteBrowseDispatchInput,
   type TasteWriteDispatchInput,
@@ -141,6 +142,7 @@ type MemoryDispatch =
   | MemoryRecallPersistRequest
   | MemoryRecallStatsRequest
   | MemoryRecallTimelineRequest
+  | SearchAnswerWrite
   | TasteBrowseDispatchInput
   | TasteWriteDispatchInput;
 
@@ -195,6 +197,7 @@ export class MemoryPluginHost {
   #rollbackDraining = false;
   #recallStopPending?: string;
   #projectIndexReady?: () => void;
+  #searchAnswerWriterReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
@@ -202,6 +205,7 @@ export class MemoryPluginHost {
     corpusApproval: boolean;
     primerApproval: boolean;
     tasteWrite: boolean;
+    searchAnswerWrite: boolean;
     projectIndex: boolean;
     threadIndex: boolean;
     threadRecall: boolean;
@@ -250,6 +254,7 @@ export class MemoryPluginHost {
       primerApproval: offered.operations.includes(PRIMER_APPROVAL_OPERATION),
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
+      searchAnswerWrite: offered.operations.includes(SEARCH_ANSWER_WRITE),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
       threadRecall: offered.operations.includes(INDEX_THREADS_RECALL),
       summaryCommit: [INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN].every((op) => offered.operations.includes(op)),
@@ -267,6 +272,7 @@ export class MemoryPluginHost {
     binding.ready = true;
     this.logger?.info(binding.identity, 'Memory plugin activated');
     if (binding.projectIndex && !this.#rollbackDraining) this.#projectIndexReady?.();
+    if (this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
   }
 
   deactivate(instanceId: string) {
@@ -287,6 +293,14 @@ export class MemoryPluginHost {
 
   onProjectIndexReady(listener: () => void): void {
     this.#projectIndexReady = listener;
+  }
+
+  onSearchAnswerWriterReady(listener: () => void): void {
+    this.#searchAnswerWriterReady = listener;
+  }
+
+  canWriteSearchAnswers() {
+    return this.#binding?.ready === true && this.#binding.searchAnswerWrite && !this.#rollbackDraining;
   }
 
   isReady() {
@@ -428,6 +442,7 @@ export class MemoryPluginHost {
       this.#rollbackDraining = false;
       if (this.#binding !== previousBinding && this.#binding?.ready && this.#binding.projectIndex)
         this.#projectIndexReady?.();
+      if (this.#binding !== previousBinding && this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
     }
   }
 
@@ -447,6 +462,7 @@ export class MemoryPluginHost {
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
       (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
       (request.operation === INDEX_THREADS_RECALL && !binding.threadRecall) ||
+      (request.operation === SEARCH_ANSWER_WRITE && !binding.searchAnswerWrite) ||
       ((request.operation === INDEX_SUMMARY_COMMIT || request.operation === INDEX_SUMMARY_MAINTAIN) &&
         !binding.summaryCommit) ||
       (request.operation === INDEX_VECTORS_MAINTAIN && !binding.vectorMaintenance) ||

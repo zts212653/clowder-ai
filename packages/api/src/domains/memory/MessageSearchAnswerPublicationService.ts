@@ -92,13 +92,15 @@ export class MessageSearchAnswerPublicationService {
         execution,
       );
     }
-    const claimed = await this.store.claim({
-      ownerUserId: principal.userId,
-      producer: input.producer,
-      operationId: input.operationId,
-      targetThreadId: input.targetThreadId,
-      requestDigest,
-    });
+    const claimed = existing
+      ? { created: false, record: existing }
+      : await this.store.claim({
+          ownerUserId: principal.userId,
+          producer: input.producer,
+          operationId: input.operationId,
+          targetThreadId: input.targetThreadId,
+          requestDigest,
+        });
     const ref = claimed.record.publication_ref;
     if (claimed.record.request_digest !== requestDigest) throw new Error('ANSWER_OPERATION_CONFLICT');
     if (claimed.created) {
@@ -117,7 +119,7 @@ export class MessageSearchAnswerPublicationService {
     const record = this.store.get(ref)!;
     if (record.state !== 'prepared')
       return { status: record.state === 'searching' ? 'pending' : 'failed', publicationRef: ref };
-    await this.recoverResponse(record);
+    if (this.store.canWrite()) await this.recoverResponse(record);
     const actual = this.store.get(ref)!;
     const saved = this.store.response(actual);
     if (!saved) return { status: 'unavailable', publicationRef: ref };
@@ -150,6 +152,7 @@ export class MessageSearchAnswerPublicationService {
     const record = this.store.get(request.publicationRef);
     if (!record || record.owner_user_id !== userId || record.state !== 'prepared' || !this.store.response(record))
       return null;
+    if (!request.source && !this.store.canWrite() && !record.bound_message_id) return null;
     if (request.source) {
       const source = await this.read(request.source.messageId, request.source.blockId, {
         userId,
@@ -245,6 +248,10 @@ export class MessageSearchAnswerPublicationService {
     });
     if (response.results.length && !view.response.results.length) return null;
     const blockId = `search-answer-${record.publication_ref.slice(-32)}`;
+    if (!this.store.canWrite()) {
+      const binding = answerBinding(record);
+      return binding && matchesMessageSearchAnswer(message, binding) ? message : null;
+    }
     if (!(await this.store.claimBinding(ref, messageId, blockId))) return null;
     const claimed = this.store.get(ref)!;
     const attached = await this.messages.attachMessageSearchAnswer(messageId, {
@@ -288,6 +295,7 @@ export class MessageSearchAnswerPublicationService {
   }
   /** Reconcile only already committed original R coordinates; never rerun a search after restart. */
   async recoverPreparedResponses() {
+    if (!this.store.canWrite()) return { scanned: 0, deferred: 0, hasMore: false };
     const pass = this.store.recoveryPass();
     let scanned = 0,
       deferred = 0;
@@ -304,7 +312,7 @@ export class MessageSearchAnswerPublicationService {
         }
         // Persist progress even for still-pending/failed attempts; the next boot starts with unseen rows.
         // A concurrent successful binding has set NULL and cannot be re-enqueued by this update.
-        await this.store.deferRecovery(record.publication_ref, pass);
+        await this.store.deferRecovery(record, pass);
       }
       if (page.length < 100) return { scanned, deferred, hasMore: false };
     }

@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { MessageSearchAnswerPublicationStore } from '../../dist/domains/memory/MessageSearchAnswerPublicationStore.js';
 import { applyMigrations, CURRENT_SCHEMA_VERSION } from '../../dist/domains/memory/schema.js';
-import { fixture, seedHistoricalAnswer } from '../helpers/message-search-answer-fixture.js';
+import { fixture, fixturePublicationStore, seedHistoricalAnswer } from '../helpers/message-search-answer-fixture.js';
 
 test('answer publication upgrades the existing memory database idempotently, retaining earlier user records', () => {
   const db = new Database(':memory:');
@@ -50,7 +49,7 @@ test('V71 prepared response and reserved coordinates survive the V72 recovery-on
     ).run(...Object.values(before));
     applyMigrations(db);
     applyMigrations(db);
-    const store = new MessageSearchAnswerPublicationStore(db);
+    const store = fixturePublicationStore(db);
     const { recovery_order, ...after } = store.get(saved.publicationRef);
     assert.deepEqual(after, before, 'migration does not rewrite the sole response, provenance or reserved binding');
     assert.equal(recovery_order, 0, 'reserved coordinates are still eligible; they do not prove reconciliation');

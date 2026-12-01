@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { MessageSearchAnswerPublicationStore } from '../../dist/domains/memory/MessageSearchAnswerPublicationStore.js';
 import {
   claimHistoricalOperation,
   fixture,
+  fixturePublicationStore,
   human,
   post,
   producer,
@@ -263,7 +263,7 @@ test('the sole response snapshot survives database reopen without TTL, with no s
     f.db.close();
     const db = new Database(file);
     try {
-      const store = new MessageSearchAnswerPublicationStore(db),
+      const store = fixturePublicationStore(db),
         record = store.get(prepared.publicationRef);
       assert.equal(record.response_digest, digest);
       assert.equal(record.state, 'prepared');

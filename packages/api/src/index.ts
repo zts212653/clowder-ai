@@ -1609,18 +1609,21 @@ async function initializeApi(
       ? (await import('./domains/memory/message-selected-read-fence.js')).redisSelectedSourceReadFence(redis)
       : undefined,
   });
+  const { createSearchAnswerWriter } = await import('./domains/plugin/host-surface/memory/search-answer-writer.js');
   const messageSearchAnswerService = new MessageSearchAnswerPublicationService(
-    new MessageSearchAnswerPublicationStore(memoryServices.store.getDb(), (work) =>
-      memoryServices.store.runExclusive(work),
-    ),
+    new MessageSearchAnswerPublicationStore(memoryServices.store.getDb(), createSearchAnswerWriter(memoryProvider)),
     messageSearchService,
     messageStore,
     threadStore,
   );
-  app.log.info(
-    { messageSearchAnswerRecovery: await messageSearchAnswerService.recoverPreparedResponses() },
-    'Existing search answer bindings reconciled',
-  );
+  memoryProvider.onSearchAnswerWriterReady(() => {
+    void messageSearchAnswerService
+      .recoverPreparedResponses()
+      .then((result) =>
+        app.log.info({ messageSearchAnswerRecovery: result }, 'Existing search answer bindings reconciled'),
+      )
+      .catch((error) => app.log.warn({ err: error }, 'Search answer binding recovery interrupted'));
+  });
   const { registerMessageSearchAnswerRoute } = await import('./routes/message-search-answer-route.js');
   registerMessageSearchAnswerRoute(app, messageSearchAnswerService);
   const profileMemorySourceReaders = { threadStore, messageStore };
