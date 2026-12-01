@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ManagedTranscriptTrash } from './managed-transcript-trash.js';
-import { DEFAULT_THREAD_ID, type IThreadStore } from './ports/ThreadStore.js';
+import { DEFAULT_THREAD_ID, type IThreadStore, type Thread } from './ports/ThreadStore.js';
 
 const threadId = z.string().min(1).max(200);
 const identity = z.string().uuid();
@@ -60,7 +60,7 @@ export function createThreadStorageLifecycle(
   recycle?: {
     transcripts: ManagedTranscriptTrash;
     guard(threadId: string, userId: string): Promise<(() => void) | undefined>;
-    onTrashed?(threadId: string, owner: string): void;
+    onTrashed?(thread: Thread, owner: string, operationId: string): void;
   },
   now = Date.now,
 ) {
@@ -120,12 +120,27 @@ export function createThreadStorageLifecycle(
     if (moves && !recycle) return { reason: 'lifecycle-unavailable' };
     const trash = moves ? await journal.get(namespace, trashKey(scope.owner, thread.id)) : undefined;
     const previous = trash ? trashSchema.parse(trash.value) : undefined;
-    if (previous?.phase === 'staging' || previous?.phase === 'restoring') {
+    const undoInterruptedTrash = previous?.phase === 'staging' && action.intent === 'restore';
+    if (!undoInterruptedTrash && (previous?.phase === 'staging' || previous?.phase === 'restoring')) {
       const resuming = action.intent === (previous.phase === 'staging' ? 'trash' : 'restore');
-      if (!resuming || previous.instanceId !== scope.instanceId) return { reason: 'operation-running' };
+      if (!resuming) return { reason: 'operation-running' };
+      let planId = previous.planId;
+      if (previous.instanceId !== scope.instanceId) {
+        const priorScope = { ...scope, instanceId: previous.instanceId };
+        const prior = planSchema.safeParse((await journal.get(namespace, scopeKey(priorScope, 'plan', planId)))?.value);
+        if (!prior.success) return { reason: 'plan-unavailable' };
+        planId = randomUUID();
+        await scope.assertCurrent();
+        const saved = await journal.compareAndSet(namespace, scopeKey(scope, 'plan', planId), null, {
+          ...prior.data,
+          instanceId: scope.instanceId,
+          lease: scope.lease,
+        });
+        if (!saved.applied) return { reason: 'plan-unavailable' };
+      }
       await scope.assertCurrent();
       return {
-        planId: previous.planId,
+        planId,
         operationId: previous.operationId,
         title: thread.title,
         intent: action.intent,
@@ -134,11 +149,12 @@ export function createThreadStorageLifecycle(
         worktrees: thread.threadMetadata?.worktrees ?? [],
       };
     }
-    if (Boolean(thread.deletedAt) !== (action.intent === 'restore')) return { reason: 'thread-unavailable' };
+    if (!undoInterruptedTrash && Boolean(thread.deletedAt) !== (action.intent === 'restore'))
+      return { reason: 'thread-unavailable' };
     const transcript =
       action.intent === 'trash'
         ? await recycle?.transcripts.inspect(thread.id)
-        : previous?.phase === 'trashed'
+        : previous?.phase === 'trashed' || undoInterruptedTrash
           ? previous.transcriptIdentity
           : null;
     if (transcript === false) return { reason: 'transcript-unavailable' };
@@ -208,7 +224,10 @@ export function createThreadStorageLifecycle(
       const trash = moves ? await journal.get(namespace, trashAddress) : undefined;
       const marking = trash ? trashSchema.parse(trash.value) : undefined;
       const resumed = moves
-        ? marking?.operationId === action.operationId
+        ? marking?.operationId === action.operationId &&
+          (plan.intent === 'trash'
+            ? marking.phase === 'staging' || marking.phase === 'trashed'
+            : marking.phase === 'restoring' || marking.phase === 'restored')
         : old?.operationId === action.operationId && old.at === archivedAt;
       if (!resumed && plan.expiresAt <= now()) return { reason: 'plan-expired' };
       if (!resumed && plan.lease !== scope.lease) return { reason: 'plan-revoked' };
@@ -331,12 +350,19 @@ export function createThreadStorageLifecycle(
         phase: completed,
       });
       if (!finished.applied) return { reason: 'operation-running' };
-      if (trashing) managed.onTrashed?.(thread.id, scope.owner);
+      if (trashing) managed.onTrashed?.(thread, scope.owner, action.operationId);
     }
     return { deletedAt };
   }
 
   return Object.assign(run, {
+    async retainedTranscriptPath(owner: string, threadId: string) {
+      const entry = await journal.get(namespace, trashKey(owner, threadId));
+      if (!entry || !recycle) return undefined;
+      const item = trashSchema.parse(entry.value);
+      if (item.phase === 'restored' || !item.transcriptIdentity) return undefined;
+      return recycle.transcripts.lookup(item.archiveId, item.transcriptIdentity);
+    },
     async restoreLinked(threadId: string, owner: string, requester: string) {
       const stored = await journal.get(namespace, trashKey(owner, threadId));
       if (!stored) return null;

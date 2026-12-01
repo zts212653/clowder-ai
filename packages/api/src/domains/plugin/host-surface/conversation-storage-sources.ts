@@ -43,6 +43,7 @@ interface SourcesInput {
   sessions: Pick<ISessionChainStore, 'getChainByThread'>;
   transcriptDir: string;
   transcriptQuarantineDir?: string;
+  retainedTranscriptPath?(owner: string, threadId: string): Promise<string | undefined>;
   uploadDir: string;
   connectorMediaDir: string;
   dataDir: string;
@@ -158,10 +159,12 @@ export function createConversationStorageSourceReader(input: SourcesInput) {
       if (directoryName(threadId))
         roots.push({ path: join(transcripts, threadId), category: 'transcript', threadId, optional: true });
 
-      const [sessions, artifacts] = await Promise.all([
+      const [sessions, artifacts, archived] = await Promise.all([
         input.sessions.getChainByThread(threadId, { signal }),
         collectThreadMessageArtifacts(input.messages, threadId, input.ownerUserId, () => signal.throwIfAborted()),
+        input.retainedTranscriptPath?.(input.ownerUserId, threadId),
       ]);
+      if (archived) roots.push({ path: archived, category: 'transcript', threadId, optional: true });
       for (const session of sessions) {
         if (session.userId !== input.ownerUserId) continue;
         if (session.cliSessionId) nativeSessions.push({ id: session.cliSessionId, threadId });
@@ -170,7 +173,7 @@ export function createConversationStorageSourceReader(input: SourcesInput) {
           addNativeHome(native.clientId, native.accountStateRoot);
         if ([threadId, session.catId, session.id].every(directoryName)) {
           roots.push({
-            path: join(transcripts, threadId, session.catId, 'sessions', session.id),
+            path: join(archived ?? join(transcripts, threadId), session.catId, 'sessions', session.id),
             category: 'transcript',
             threadId,
             session: { threadId, catId: session.catId, sessionId: session.id },

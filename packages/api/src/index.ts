@@ -596,6 +596,7 @@ import {
   tasksRoutes,
   threadBranchRoutes,
   threadCatsRoutes,
+  recordThreadSoftDelete,
   threadsRoutes,
   tipTelemetryRoutes,
   toolUsageRoutes,
@@ -1998,20 +1999,21 @@ async function initializeApi(
           }
           return guard.release;
         },
-        onTrashed(threadId, owner) {
-          socketManager?.emitToUser(owner, 'entrusted_work_projection_invalidated', {
-            ownerUserId: owner,
-            threadId,
-            reason: 'access_revoked',
-          });
-          void guideSessionStore.delete(threadId).catch(() => {});
+        onTrashed(thread, owner, operationId) {
+          recordThreadSoftDelete(
+            { socketManager: socketManager ?? undefined, guideSessionStore },
+            thread.id,
+            thread,
+            owner,
+            operationId,
+          );
         },
       })
     : undefined;
   const worktreePolicy = redis
     ? createWorktreePolicyStore(new RedisPluginPrivateStorage(redis, 'worktree-governance:v1'))
     : undefined;
-  let storageGovernanceEnabled = async () => false;
+  let storageGovernanceEnabled = async (_capability: 'worktree-policy' | 'conversation-lifecycle') => false;
   const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
   const quarantineUserId =
     process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim() === privateUserId ? privateUserId : undefined;
@@ -2053,11 +2055,13 @@ async function initializeApi(
     readOwnerState: readWorktreeOwnerState,
     isolationPolicy: async () => {
       const policy = await worktreePolicy?.get(privateUserId);
-      if (policy?.revision == null) return undefined;
+      if (!policy) return undefined;
+      const active = await storageGovernanceEnabled('worktree-policy');
+      if (!active && policy.revision == null) return undefined;
       return {
         ...policy.value,
-        revision: policy.revision,
-        automatic: policy.value.automatic && (await storageGovernanceEnabled()),
+        revision: policy.revision ?? 0,
+        automatic: active && policy.value.automatic,
       };
     },
     repoRoot,
@@ -5455,6 +5459,10 @@ async function initializeApi(
 
   await app.register(threadsRoutes, {
     threadStore,
+    archiveAvailable: async (userId) =>
+      userId === privateUserId &&
+      Boolean(threadStorageLifecycle) &&
+      (await storageGovernanceEnabled('conversation-lifecycle')),
     ...(threadStorageLifecycle ? { threadStorageLifecycle } : {}),
     presenceSource: sidebarPresenceSource,
     messageStore,
@@ -5884,6 +5892,7 @@ async function initializeApi(
       sessions: sessionChainStore,
       transcriptDir: transcriptDataDir,
       transcriptQuarantineDir: transcriptTrash.quarantineRoot,
+      ...(threadStorageLifecycle ? { retainedTranscriptPath: threadStorageLifecycle.retainedTranscriptPath } : {}),
       uploadDir: getDefaultUploadDir(process.env.UPLOAD_DIR),
       connectorMediaDir: getDefaultConnectorMediaDir(process.env.CONNECTOR_MEDIA_DIR),
       dataDir: process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'),
@@ -5925,14 +5934,16 @@ async function initializeApi(
       },
     },
   });
-  storageGovernanceEnabled = async () => {
-    const authority = await pluginRuntime.inventoryStore.readCurrentAuthority('official.storage-governance');
+  storageGovernanceEnabled = async (capability) => {
+    const authority = await pluginRuntime.inventoryStore
+      .readCurrentAuthority('official.storage-governance')
+      .catch(() => undefined);
     return Boolean(
       authority?.instance.lifecycleState === 'installed' &&
         authority.instance.activationState === 'enabled' &&
         authority.instance.configReadiness === 'ready' &&
         authority.packageRecord?.manifest?.contributions?.some(
-          (item) => item.type === 'webhook' && item.id === 'storage-governance.worktree-policy',
+          (item) => item.type === 'webhook' && item.id === `storage-governance.${capability}`,
         ),
     );
   };

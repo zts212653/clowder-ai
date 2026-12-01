@@ -1,12 +1,46 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import Fastify from 'fastify';
 import { createManagedTranscriptTrash } from '../src/domains/cats/services/stores/managed-transcript-trash.ts';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.ts';
 import { createThreadStorageLifecycle } from '../src/domains/cats/services/stores/thread-storage-lifecycle.ts';
+import { threadsRoutes } from '../src/routes/threads.ts';
+
+test('archived threads stay reachable through the Host sidebar if the plugin is unavailable', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const threads = new ThreadStore();
+  const archived = await threads.create('a', 'archived');
+  const normal = await threads.create('a', 'normal');
+  await threads.atomicMergeThreadMetadata(archived.id, {
+    storageArchive: { at: Date.now(), operationId: randomUUID() },
+  });
+  let enabled = true;
+  app.decorateRequest('sessionUserId', 'a');
+  await app.register(threadsRoutes, {
+    threadStore: threads,
+    presenceSource: {
+      async getPresence() {
+        return new Map();
+      },
+    },
+    archiveAvailable: async (userId) => userId === 'a' && enabled,
+  });
+  const list = async () => {
+    const response = await app.inject('/api/threads?view=sidebar');
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().threads.map(({ id }) => id);
+  };
+  assert.ok((await list()).includes(normal.id));
+  assert.ok(!(await list()).includes(archived.id));
+  enabled = false;
+  assert.ok((await list()).includes(archived.id));
+});
 
 test('archive plans are owner-scoped, preserve legacy trash, and replay their receipt', async () => {
   const threads = new ThreadStore();
@@ -108,4 +142,44 @@ test('moves the owned transcript with the thread, preserves a restore conflict, 
 
   assert.equal(await threads.softDelete(thread.id), true);
   assert.equal(await service.restoreLinked(thread.id, 'a', 'a'), null);
+  assert.equal(await threads.restore(thread.id), true);
+
+  let revoked = false;
+  const dropping = {
+    ...scope,
+    lease: randomUUID(),
+    assertCurrent: async () => {
+      if (revoked && !existsSync(original)) throw new Error('fixture-revoked-after-rename');
+    },
+  };
+  const beforeRestart = await service({ action: 'plan', threadId: thread.id, intent: 'trash' }, dropping);
+  const interrupted = { ...apply, planId: beforeRestart.planId, operationId: beforeRestart.planId };
+  revoked = true;
+  await assert.rejects(service(interrupted, dropping), /fixture-revoked-after-rename/);
+  assert.equal((await threads.get(thread.id)).deletedAt ?? null, null);
+  assert.equal(await service.retainedTranscriptPath('b', thread.id), undefined);
+  assert.equal(
+    await service.retainedTranscriptPath('a', thread.id),
+    join(transcripts.quarantineRoot, interrupted.operationId),
+  );
+  const replacement = { ...scope, instanceId: 'fresh-install', lease: randomUUID() };
+  const resumed = await service({ action: 'plan', threadId: thread.id, intent: 'trash' }, replacement);
+  assert.notEqual(resumed.planId, interrupted.planId);
+  assert.equal(resumed.operationId, interrupted.operationId);
+  const retry = { ...interrupted, planId: resumed.planId };
+  const replies = await Promise.all([service(retry, replacement), service(retry, replacement)]);
+  assert.equal(replies.filter((reply) => reply.state === 'applied').length, 1);
+  assert.equal(replies.filter((reply) => reply.reason === 'operation-running').length, 1);
+  assert.deepEqual(await service.restoreLinked(thread.id, 'a', 'a'), {});
+  assert.equal(await readFile(join(original, 'events.ndjson'), 'utf8'), 'original');
+
+  revoked = false;
+  const pending = await service({ action: 'plan', threadId: thread.id, intent: 'trash' }, dropping);
+  revoked = true;
+  await assert.rejects(
+    service({ ...apply, planId: pending.planId, operationId: pending.planId }, dropping),
+    /fixture-revoked-after-rename/,
+  );
+  assert.deepEqual(await service.restoreLinked(thread.id, 'a', 'a'), {});
+  assert.equal(await readFile(join(original, 'events.ndjson'), 'utf8'), 'original');
 });

@@ -22,6 +22,16 @@ export function createManagedTranscriptTrash(dataDir: string, owner: string) {
   }
   return {
     quarantineRoot: vault,
+    async lookup(archiveId: string, identity: string) {
+      if (
+        !/^[a-f0-9-]{36}$/i.test(archiveId) ||
+        (await directory(storage)) === false ||
+        (await directory(vault)) === false
+      )
+        return undefined;
+      const path = join(vault, archiveId);
+      return (await directory(path)) === identity ? path : undefined;
+    },
     async inspect(threadId: string) {
       const path = source(threadId);
       if (!path || (await directory(threads)) === false) return false;

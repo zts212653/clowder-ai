@@ -488,6 +488,7 @@ export interface ThreadsRoutesOptions {
   /** Presentation metadata for already owner-scoped, formally attached PR works. */
   prTitleReader?: PrTitleReader;
   threadStore: IThreadStore;
+  archiveAvailable?: (userId: string) => Promise<boolean>;
   threadStorageLifecycle?: Pick<
     import('../domains/cats/services/stores/thread-storage-lifecycle.js').ThreadStorageLifecycle,
     'restoreLinked'
@@ -901,6 +902,37 @@ const updateThreadSchema = z
     },
   );
 
+export function recordThreadSoftDelete(
+  opts: Pick<ThreadsRoutesOptions, 'socketManager' | 'guideSessionStore'>,
+  id: string,
+  thread: Pick<Thread, 'createdBy' | 'title' | 'projectPath'> | null,
+  userId: string | null,
+  operationId?: string,
+) {
+  const ownerUserId = thread && !SYSTEM_USER_IDS.has(thread.createdBy) ? thread.createdBy : userId;
+  if (ownerUserId) {
+    opts.socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', {
+      ownerUserId,
+      threadId: id,
+      reason: 'access_revoked',
+    });
+  }
+  void opts.guideSessionStore?.delete(id).catch(() => {});
+  void getEventAuditLog()
+    .append({
+      threadId: id,
+      type: AuditEventTypes.THREAD_DELETED,
+      data: {
+        deletedBy: userId ?? 'unknown',
+        threadTitle: thread?.title ?? null,
+        projectPath: thread?.projectPath ?? null,
+        softDelete: true,
+        ...(operationId ? { operationId } : {}),
+      },
+    })
+    .catch((err) => log.warn({ err, threadId: id }, 'Audit log warning'));
+}
+
 export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (app, opts) => {
   const { threadStore, messageStore, taskProgressStore, taskStore } = opts;
 
@@ -1106,7 +1138,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threads.push(canonical);
     }
     sidebarTiming?.mark('conciergeAttachMs');
-    if (view === 'sidebar') threads = threads.filter((thread) => !thread.threadMetadata?.storageArchive?.at);
+    if (
+      view === 'sidebar' &&
+      threads.some((thread) => thread.threadMetadata?.storageArchive?.at) &&
+      (await opts.archiveAvailable?.(userId))
+    ) {
+      threads = threads.filter((thread) => !thread.threadMetadata?.storageArchive?.at);
+    }
     threads = await mapThreadList(threads, async (thread) =>
       sanitizeThreadForResponse(await migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath), userId),
     );
@@ -1569,33 +1607,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         return { error: 'Cannot delete this thread' };
       }
 
-      const ownerUserId = thread && !SYSTEM_USER_IDS.has(thread.createdBy) ? thread.createdBy : userId;
-      if (ownerUserId) {
-        opts.socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', {
-          ownerUserId,
-          threadId: id,
-          reason: 'access_revoked',
-        });
-      }
-
-      // B-4: Cascade delete guide session to prevent stale sessions on deleted threads
-      void opts.guideSessionStore?.delete(id).catch(() => {});
-
-      // I-2: Audit thread deletion for traceability (best-effort, don't block response)
-      void getEventAuditLog()
-        .append({
-          threadId: id,
-          type: AuditEventTypes.THREAD_DELETED,
-          data: {
-            deletedBy: userId ?? 'unknown',
-            threadTitle: thread?.title ?? null,
-            projectPath: thread?.projectPath ?? null,
-            softDelete: true,
-          },
-        })
-        .catch((err) => {
-          log.warn({ err, threadId: id }, 'Audit log warning');
-        });
+      recordThreadSoftDelete(opts, id, thread, userId);
 
       reply.status(204);
       return;

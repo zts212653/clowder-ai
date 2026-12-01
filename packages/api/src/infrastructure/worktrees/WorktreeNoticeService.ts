@@ -219,7 +219,12 @@ export class WorktreeNoticeService {
       : 'unavailable';
   }
 
-  private async deliver(notice: z.infer<typeof noticeSchema>, signal: AbortSignal, repo: string): Promise<number> {
+  private async deliver(
+    notice: z.infer<typeof noticeSchema>,
+    signal: AbortSignal,
+    repo: string,
+    announceOnly = false,
+  ): Promise<number> {
     if (this.deps.ownerUserId && notice.userId !== this.deps.ownerUserId) return 0;
     const thread = await this.deps.getThread(notice.threadId);
     if (this.stopped) return 0;
@@ -227,11 +232,12 @@ export class WorktreeNoticeService {
       this.deps.warn(`worktree notice origin mismatch: ${notice.key}`);
       return 0;
     }
-    const outcome = await this.release(notice, signal, repo);
+    const outcome = announceOnly ? undefined : await this.release(notice, signal, repo);
     if (outcome && 'reason' in outcome && outcome.reason && routineHolds.has(outcome.reason)) return 0;
     const release = outcome && 'archivePath' in outcome ? outcome : undefined;
     if (this.stopped) return 0;
     const defaultFollowUp =
+      !announceOnly &&
       !this.usesQuarantine(notice.userId) &&
       (notice.kind === 'merged-unfinished' || notice.kind === 'merged-retirement-blocked');
     const needsOwner = !release && (notice.kind.startsWith('retention-') || defaultFollowUp);
@@ -335,6 +341,7 @@ export class WorktreeNoticeService {
       );
     let delivered = 0;
     const policy = await this.deps.isolationPolicy?.();
+    const isolatedPaths = new Set<string>();
     if (policy?.automatic && this.deps.ownerUserId && this.deps.readOwnerState) {
       const completed = await runOwnerWorktreeRetention({
         scriptRoot: this.deps.scriptRoot,
@@ -352,7 +359,10 @@ export class WorktreeNoticeService {
       if ('completed' in completed) {
         for (const receipt of completed.completed) {
           const parsed = noticeSchema.safeParse(receipt);
-          if (parsed.success) delivered += await this.deliver(parsed.data, signal, repo);
+          if (parsed.success) {
+            isolatedPaths.add(parsed.data.path);
+            delivered += await this.deliver(parsed.data, signal, repo);
+          }
         }
       }
     }
@@ -363,10 +373,11 @@ export class WorktreeNoticeService {
         continue;
       }
       const notice = parsed.data;
-      if (policy && notice.kind === 'merged-unfinished') continue;
+      const announceOnly = Boolean(policy && notice.kind === 'merged-unfinished');
+      if (announceOnly && isolatedPaths.has(notice.path)) continue;
       if (this.stopped) break;
       try {
-        delivered += await this.deliver(notice, signal, repo);
+        delivered += await this.deliver(notice, signal, repo, announceOnly);
       } catch (error) {
         this.deps.warn(`worktree notice delivery failed (${notice.key}): ${String(error)}`);
       }
