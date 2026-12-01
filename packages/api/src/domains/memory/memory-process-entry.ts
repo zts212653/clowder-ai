@@ -98,15 +98,16 @@ async function execute(
   }
   if (job.kind === 'publish-entity-approval') {
     started();
-    const db = new Database(job.dbPath, { fileMustExist: true });
+    const { kind: _kind, dbPath, ...input } = job;
+    const db = new Database(dbPath, { fileMustExist: true });
     try {
       db.pragma('busy_timeout = 5000');
       db.pragma('foreign_keys = ON');
       prepareGenerationInvalidationConnection(db);
       const entities = new EntityRegistryStore(db);
-      await publishEntityMentions(db, job.dbPath, job, () => {
-        if (job.operation === 'entities') entities.upsert(job.entities, job.context);
-        else entities.resolveConflict(job.incoming, job.resolution, job.context);
+      await publishEntityMentions(db, dbPath, input, () => {
+        if (input.operation === 'entities') entities.upsert(input.entities, input.context);
+        else entities.resolveConflict(input.incoming, input.resolution, input.context);
       });
     } finally {
       db.close();

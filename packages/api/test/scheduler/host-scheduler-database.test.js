@@ -32,7 +32,10 @@ test('a held evidence write lock does not delay scheduler recording or the API t
   const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-lock-'));
   const evidencePath = join(dir, 'evidence.sqlite');
   const scheduler = await openHostSchedulerDatabase(evidencePath);
+  const store = new SqliteEvidenceStore(evidencePath);
+  await store.initialize();
   t.after(async () => {
+    store.close();
     scheduler.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -53,7 +56,27 @@ test('a held evidence write lock does not delay scheduler recording or the API t
   const timer = new Promise((resolve) => setTimeout(() => resolve(performance.now() - start), 25));
   recordRun(new RunLedger(scheduler), 'during-evidence-rebuild');
   const recordMs = performance.now() - start;
+  const approved = store.publishEntityApproval({
+    operation: 'entities',
+    context: { source: 'system' },
+    entities: [
+      {
+        entityId: 'concept:isolated-approval',
+        type: 'concept',
+        canonicalName: 'Isolated approval',
+        aliases: ['isolated approval'],
+        provenance: [],
+        stance: 'endorsed',
+        visibilityScope: 'workspace',
+        status: 'active',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ],
+  });
   const elapsed = await timer;
+  await approved;
+  assert.equal((await store.getEntity('concept:isolated-approval'))?.canonicalName, 'Isolated approval');
   await exit;
   t.diagnostic(`scheduler record ${recordMs.toFixed(1)} ms, API timer ${elapsed.toFixed(1)} ms`);
   assert.ok(elapsed < 800, `evidence lock delayed API timer by ${elapsed.toFixed(1)} ms`);
@@ -140,6 +163,24 @@ test('stopped Host rollback restores scheduler changes and reupgrade imports new
     );
   } finally {
     upgraded.close();
+  }
+});
+
+test('a scheduler already split by the first candidate can still restore to a stopped legacy Host', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-marker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'evidence.sqlite');
+  const firstCandidate = await openHostSchedulerDatabase(path);
+  recordRun(new RunLedger(firstCandidate), 'first-candidate');
+  firstCandidate.exec('ALTER TABLE host_scheduler_layout DROP COLUMN transfer_id');
+  firstCandidate.close();
+
+  assert.equal(restoreLegacySchedulerDatabase(path), true);
+  const legacy = new Database(path, { readonly: true });
+  try {
+    assert.equal(new RunLedger(legacy).query('ordinary-task', 1)[0].subject_key, 'first-candidate');
+  } finally {
+    legacy.close();
   }
 });
 

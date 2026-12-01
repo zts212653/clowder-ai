@@ -74,6 +74,7 @@ export async function openHostSchedulerDatabase(evidencePath: string): Promise<D
     db.exec(
       'CREATE TABLE IF NOT EXISTS host_scheduler_layout (id INTEGER PRIMARY KEY CHECK (id = 1), transfer_id TEXT NOT NULL)',
     );
+    ensureSchedulerTransferId(db);
     if (db.prepare('SELECT 1 FROM host_scheduler_layout WHERE id = 1').get()) return db;
 
     const legacy = new Database(evidencePath, { readonly: true, fileMustExist: true });
@@ -93,6 +94,14 @@ export async function openHostSchedulerDatabase(evidencePath: string): Promise<D
     db.close();
     throw error;
   }
+}
+
+function ensureSchedulerTransferId(db: Database.Database): void {
+  if (db.prepare("SELECT 1 FROM pragma_table_info('host_scheduler_layout') WHERE name = 'transfer_id'").get()) return;
+  db.transaction(() => {
+    db.exec('ALTER TABLE host_scheduler_layout ADD COLUMN transfer_id TEXT');
+    db.prepare('UPDATE host_scheduler_layout SET transfer_id = ? WHERE id = 1').run(randomUUID());
+  }).immediate();
 }
 
 function copySchedulerTables(source: Database.Database, target: Database.Database): void {
@@ -126,6 +135,7 @@ function copySchedulerTables(source: Database.Database, target: Database.Databas
 export function restoreLegacySchedulerDatabase(evidencePath: string): boolean {
   const scheduler = new Database(`${evidencePath}.scheduler.sqlite`, { fileMustExist: true });
   try {
+    ensureSchedulerTransferId(scheduler);
     return scheduler
       .transaction(() => {
         const transfer = scheduler.prepare('SELECT transfer_id FROM host_scheduler_layout WHERE id = 1').pluck().get();
