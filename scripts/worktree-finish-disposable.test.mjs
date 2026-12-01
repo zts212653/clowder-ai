@@ -91,6 +91,12 @@ test('macOS netstat identifies the same socket owners in both supported layouts'
       pid: 123,
     });
   }
+  const legacy = `${header} ${layouts[0][0]}\n${row} ${layouts[0][1]}`;
+  assert.equal(parseUnixConnections(`${legacy}\nunexpected kind 32 which 0xf`).size, 1);
+  assert.throws(
+    () => parseUnixConnections(`${legacy}\nSome stream sockets may have been deleted.`),
+    /connection identity unknown/,
+  );
   assert.throws(
     () => parseUnixConnections(`${header} ${columns} owner ${suffix}\n${row}`),
     /connection format unknown/,

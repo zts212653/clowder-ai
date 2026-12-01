@@ -8,23 +8,18 @@ const pcb = (value) => {
   if (typeof value !== 'string' || !/^(?:0x)?[0-9a-f]+$/i.test(value)) return null;
   return value.toLowerCase().replace(/^0x/, '').replace(/^0+/, '') || '0';
 };
-const CHANGED_SNAPSHOT = /^Some (?:stream|dgram) sockets may have been (?:created|deleted|created or deleted)\.?$/m;
 
 function unixConnections() {
   if (process.platform !== 'darwin') fail('Unix connection observations unsupported');
-  // A changed kernel generation makes the whole table incomplete.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const result = spawnSync('/usr/sbin/netstat', ['-anv', '-f', 'unix'], {
-      encoding: 'utf8',
-      timeout: 5000,
-      maxBuffer: 256 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (result.error || result.signal || result.status !== 0 || result.stderr?.trim())
-      fail('Unix connection observations unknown');
-    if (!CHANGED_SNAPSHOT.test(result.stdout)) return parseUnixConnections(result.stdout);
-  }
-  fail('Unix connection snapshot changed during observation');
+  const result = spawnSync('/usr/sbin/netstat', ['-anv', '-f', 'unix'], {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.error || result.signal || result.status !== 0 || result.stderr?.trim())
+    fail('Unix connection observations unknown');
+  return parseUnixConnections(result.stdout);
 }
 
 export function parseUnixConnections(output) {
@@ -35,21 +30,18 @@ export function parseUnixConnections(output) {
       lines.shift() ?? '',
     );
   if (title !== 'Active LOCAL (UNIX) domain sockets' || !header) fail('Unix connection format unknown');
-  const ownerPattern =
-    header[1] === 'process:pid' ? /^.*?:(\d+)\s+[0-9a-f]+\s+[0-9a-f]+\s/i : /^(\d+)\s+\d+\s+[0-9a-f]+\s+[0-9a-f]+\s/i;
+  const legacy = header[1] !== 'process:pid';
+  const ownerPattern = legacy ? /^(\d+)\s+\d+\s+[0-9a-f]+\s+[0-9a-f]+\s/i : /^.*?:(\d+)\s+[0-9a-f]+\s+[0-9a-f]+\s/i;
   const rows = new Map();
   for (const line of lines) {
+    // Older netstat prints optional kernel record kinds separately from complete socket rows.
+    if (legacy && /^unexpected kind \d+ which 0x[0-9a-f]+$/i.test(line)) continue;
     const fields = line.trim().split(/\s+/);
     // These first twelve columns are numeric except for the socket type. Names may contain spaces.
     const owner = fields.slice(12).join(' ').match(ownerPattern);
     const address = pcb(fields[0]);
     const peer = pcb(fields[5]);
-    if (/^got \d+ twice$/.test(line)) fail('Unix socket observation contains duplicate fields');
-    if (/^unexpected kind /.test(line)) fail('Unix socket observation has an unknown structure');
-    if (!address) fail('Unix connection identity unknown (invalid socket address)');
-    if (address === '0') fail('Unix connection identity unknown (zero socket address)');
-    if (!peer || !owner) fail('Unix connection identity unknown (peer or owner)');
-    if (rows.has(address)) fail('Unix connection identity unknown (duplicate socket address)');
+    if (!address || address === '0' || !peer || !owner || rows.has(address)) fail('Unix connection identity unknown');
     rows.set(address, { address, peer, pid: Number(owner[1]) });
   }
   return rows;
