@@ -1418,6 +1418,7 @@ describe('main process update-schedule lifecycle', () => {
     assert.equal(installerId, DESKTOP_APP_ID, 'Inno shortcuts must use the runtime AppUserModelID');
     assert.ok(pkg.build.files.includes('app-identity.js'), 'the runtime identity module must be packaged');
     for (const runtimeModule of [
+      'desktop-log-writer.js',
       'desktop-update-menu.js',
       'desktop-update-runtime.js',
       'mac-install-location.js',

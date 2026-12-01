@@ -76,6 +76,7 @@
       "renderer-link-policy.js",
       "renderer-navigation.js",
       "service-manager.js",
+      "desktop-log-writer.js",
       "windows-user-path.js",
       "service-failure-handler.js",
       "project-mirrors.js",

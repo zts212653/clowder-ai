@@ -238,6 +238,12 @@ pnpm desktop:installer
 - **Windows**：`%LOCALAPPDATA%\Clowder AI\data\logs\` (`main.log` / `desktop.log` / `api\api.log`)
 - **macOS**：`~/Library/Application Support/Clowder AI/data/logs/` (`main.log` / `desktop.log` / `api/api.log`)
 
+Windows 的活动日志仍用 `desktop.log`。新段首行是一条带时间戳的桌面日志记录，注明该段的标识。通常每段最多 32 MiB，最近 4 个归档与活动日志同目录，命名为 `desktop.log.<序号>.<标识>.log`。只有首行标识与文件名吻合的归档才参与清理。单条超限记录完整保留。文件被占用时继续向活动段写入并记录轮转延后告警，解占后自动重试；活动段写入失败时，诊断写到 `main.log`。
+
+已有未纳管的 `desktop.log` 会继续追加。要启用轮转，在约定的停写窗口保全原件并确认归档可读，然后移走原件，让下一次启动创建新文件。窗口内已备份并腾空的活动文件也可从零字节开始纳管。把未纳管的历史放回活动路径会保留原内容，超限时在同一文件记录延后告警。
+
+反馈诊断现有的 15 分钟采样仍从 `main.log` 和活动 `desktop.log` 各读取最多 128 KiB。轮转前的故障或启动标记可能在上一个归档段。切换日用版本前，在隔离实例验证反馈采样和启动标记的跨段读取。手动排查跨段故障时，从活动日志开始，按归档序号从新到旧读尾部。
+
 ## 故障排查
 
 | 问题 | 可能原因 | 解决方式 |

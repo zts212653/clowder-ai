@@ -8,7 +8,8 @@ const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { resolveDesktopRuntime } = require('./runtime-config');
+const { createDesktopLogger, resolveDesktopRuntime } = require('./runtime-config');
+const { createDesktopLogWriter } = require('./desktop-log-writer');
 const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
 const { waitForProjectMirrors } = require('./project-mirror-readiness');
@@ -92,11 +93,14 @@ try {
   fs.mkdirSync(LOG_DIR_DESKTOP, { recursive: true });
 } catch {}
 const LOG_FILE = path.join(LOG_DIR_DESKTOP, 'desktop.log');
+const appendLogFile = IS_WIN
+  ? createDesktopLogWriter(LOG_FILE, { reportDiagnostic: createDesktopLogger(USER_DATA_DIR) })
+  : (line) => fs.appendFileSync(LOG_FILE, line);
 function log(msg) {
   const line = `[${new Date().toISOString()}] ${msg}\n`;
   process.stdout.write(line);
   try {
-    fs.appendFileSync(LOG_FILE, line);
+    appendLogFile(line);
   } catch {}
 }
 
