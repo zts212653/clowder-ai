@@ -213,6 +213,40 @@ it('mixed plugin/member queue recipients each take their own execution path', as
   assert.deepEqual(deliveries, ['pi_test']);
 });
 
+it('persists only per-cat tool totals and verified usage identity from an ordinary Queue execution', async () => {
+  const harness = createHarness({
+    autoDrain: true,
+    async *routeExecution(...args) {
+      await startLifecycle(args, 'turn-usage-counts');
+      const catId = args[4][0];
+      const event = { type: 'tool_use', catId, timestamp: Date.now(), turnInvocationId: 'turn-usage-counts' };
+      yield { ...event, toolName: 'Read', toolUseId: 'read-1', toolInput: { path: 'private-path' } };
+      yield { ...event, toolName: 'Read', toolUseId: 'read-1' };
+      yield { ...event, toolName: 'Read', toolUseId: 'read-2' };
+      yield { ...event, toolName: 'mcp:fixture/example' };
+      yield { ...event, toolName: 'Skill' };
+      yield { ...event, type: 'tool_result', toolName: 'Read', toolUseId: 'read-1' };
+      yield {
+        ...event, type: 'done', isFinal: true,
+        metadata: {
+          provider: 'fixture-provider',
+          model: 'fixture-model',
+          usageCarrier: 'fixture-carrier',
+          usage: { outputTokens: 11 },
+        },
+      };
+    },
+  });
+  await admitMessage(harness, { targetCats: ['opus'] });
+  const succeeded = () => [...harness.invocationRecordStore.records.values()].find(({ status }) => status === 'succeeded');
+  await waitFor(succeeded);
+  assert.deepEqual(succeeded().toolCounts, { opus: { native: 2, mcp: 1, skill: 1 } });
+  assert.deepEqual(succeeded().usageIdentityByCat, {
+    opus: { provider: 'fixture-provider', model: 'fixture-model', carrier: 'fixture-carrier' },
+  });
+  assert.deepEqual(succeeded().usageByCat, { opus: { outputTokens: 11 } });
+});
+
 /** Records and ends the child turn the way invoke-single-cat does, entering the response-pending ledger. */
 async function endChildTurn(turns, args, invocationId, terminal, catId = args[4][0]) {
   const [userId, , threadId, , , , options] = args;

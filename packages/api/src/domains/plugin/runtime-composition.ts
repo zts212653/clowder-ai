@@ -83,6 +83,7 @@ import { pluginDataDirectoryParent } from './host-surface/plugin-data-directory.
 import { PluginMediaReadService } from './host-surface/plugin-media-host.js';
 import type { PluginMembersServices } from './host-surface/plugin-members-host.js';
 import { createPluginNeutralHost } from './host-surface/plugin-neutral-host.js';
+import { createPluginUsageHost } from './host-surface/plugin-usage-host.js';
 import { createPluginOwnerChatHost } from './host-surface/plugin-owner-chat.js';
 import { type PluginPrivateStoragePort, RedisPluginPrivateStorage } from './host-surface/plugin-private-storage.js';
 import { PluginAddressedTargets } from './manager/addressing/plugin-addressed-targets.js';
@@ -145,6 +146,10 @@ export interface PluginRuntimePersistencePaths {
 }
 
 export interface DormantPluginRuntimeCompositionOptions {
+  readonly invocationRecordStore?: Pick<
+    import('../cats/services/stores/redis/RedisInvocationRecordStore.js').RedisInvocationRecordStore,
+    'usageIndex'
+  >;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -532,6 +537,7 @@ export function createDormantPluginRuntimeComposition(
     options.threadStore && options.threadOwnerUserId
       ? { threads: options.threadStore, ownerUserId: options.threadOwnerUserId }
       : undefined;
+  const usageIndex = options.invocationRecordStore?.usageIndex;
   const moduleRuntime = new ModulePluginRuntime({
     ...(options.taskArtifactReader ? { taskArtifactReader: options.taskArtifactReader } : {}),
     ...(options.onTaskDataChanged ? { onTaskDataChanged: options.onTaskDataChanged } : {}),
@@ -548,6 +554,18 @@ export function createDormantPluginRuntimeComposition(
       }),
     neutral: (pluginInstanceId, packageDigest, assertActivation, activationSignal) =>
       createPluginNeutralHost({
+        ...(ownerChatSource && usageIndex
+          ? {
+              usage: (assertCurrent: () => Promise<void>) =>
+                createPluginUsageHost({
+                  pluginInstanceId,
+                  ownerUserId: ownerChatSource.ownerUserId,
+                  threadStore: ownerChatSource.threads,
+                  index: usageIndex,
+                  assertCurrent,
+                }),
+            }
+          : {}),
         ...(options.collectiveMaterialSource ? { collectiveMaterialSource: options.collectiveMaterialSource } : {}),
         ...(options.collectiveArtifactOwner ? { collectiveArtifactOwner: options.collectiveArtifactOwner } : {}),
         ...(activationSignal ? { activationSignal } : {}),

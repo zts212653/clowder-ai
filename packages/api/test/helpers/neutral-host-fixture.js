@@ -25,7 +25,7 @@ export async function neutralFixture(t, options = {}) {
   const eventsFile = join(root, 'module-events.jsonl');
   await writeFile(eventsFile, '');
   const manifest = {
-    pluginId: 'dev.clowder.neutral-host',
+    pluginId: options.pluginId ?? 'dev.clowder.neutral-host',
     name: 'Neutral Host fixture',
     version: '1.0.0',
     contractVersion: '0.1.0',
@@ -84,6 +84,7 @@ export async function neutralFixture(t, options = {}) {
     projectRoot: root,
     threadOwnerUserId: owner,
     messageStore: messages,
+    ...(options.invocationRecordStore ? { invocationRecordStore: options.invocationRecordStore } : {}),
     ...(options.taskStore ? { taskStore: options.taskStore } : {}),
     threadStore: threads,
     ...(options.threadProjections ? { threadProjections: options.threadProjections } : {}),
@@ -173,7 +174,7 @@ export async function neutralFixture(t, options = {}) {
     http: (service, method, value) =>
       app.inject({
         method: 'POST',
-        url: '/api/plugins/dev.clowder.neutral-host/owner',
+        url: `/api/plugins/${manifest.pluginId}/owner`,
         headers: { origin: 'http://localhost:5173' },
         payload: { service, method, ...(value === undefined ? {} : { value }) },
       }),
@@ -181,7 +182,7 @@ export async function neutralFixture(t, options = {}) {
       app.inject({
         method: 'GET',
         url:
-          '/api/plugins/dev.clowder.neutral-host/owner?input=' +
+          `/api/plugins/${manifest.pluginId}/owner?input=` +
           encodeURIComponent(JSON.stringify({ service, method, value })),
         headers: { origin: 'http://localhost:5173' },
       }),
