@@ -66,7 +66,7 @@ test('a disposable checkout requires its live published ref before immediate rel
   git(path, 'push', '-q');
 
   // In-use always wins over the disposable policy.
-  assert.throws(() => fx.finish(path, { cwdProbe: () => ({ cwds: [path], argv: [] }) }), /busy worktree/);
+  assert.throws(() => fx.finish(path, { cwdProbe: () => ({ cwds: [real(path)], argv: [] }) }), /busy worktree/);
 
   const receipt = fx.finish(path);
   assert.equal(receipt.storageDisposition, 'removed');

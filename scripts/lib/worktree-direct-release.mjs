@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmdirSync, statfsSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { parseWorktreePorcelain } from './worktree-reaper-core.mjs';
-import { git, safeRealpath } from './worktree-reaper-probes.mjs';
+import { git, realpathThroughMissing, safeRealpath } from './worktree-reaper-probes.mjs';
 import {
   createReleaseArchive,
   RELEASE_ARCHIVES,
@@ -18,8 +18,7 @@ function freeBytes(path) {
   return st.bavail * st.bsize;
 }
 
-function outsideCheckout(root, realRoot, path) {
-  const target = safeRealpath(resolve(path));
+function outsideCheckout(realRoot, target) {
   const within = relative(realRoot, target);
   return !within || isAbsolute(within) || within === '..' || within.startsWith(`..${sep}`);
 }
@@ -35,7 +34,7 @@ export function requireNoExternalDependencyLinks(root) {
   const inspectLink = (path) => {
     if (!relative(root, path).split(sep).includes('node_modules')) return;
     // A link to the checkout root itself is outside the checkout for this guard (fail-closed).
-    if (outsideCheckout(root, realRoot, resolve(dirname(path), readlinkSync(path))))
+    if (outsideCheckout(realRoot, realpathThroughMissing(resolve(dirname(path), readlinkSync(path)))))
       throw new Error('dependency link outside the checkout; unlink it or retain');
   };
   const entries = (dir) => {
@@ -78,14 +77,10 @@ function removeDanglingDependencyDirectories(root) {
       const path = join(dir, name);
       const entry = lstatSync(path);
       if (entry.isSymbolicLink()) {
-        const target = safeRealpath(resolve(dir, readlinkSync(path)));
-        const within = relative(root, target);
+        const target = realpathThroughMissing(resolve(dir, readlinkSync(path)));
         if (
           !relative(root, path).split(sep).includes('node_modules') ||
-          !within ||
-          isAbsolute(within) ||
-          within === '..' ||
-          within.startsWith(`..${sep}`) ||
+          outsideCheckout(root, target) ||
           existsSync(target)
         )
           throw new Error('unexpected link remains after removing disposable worktree');
