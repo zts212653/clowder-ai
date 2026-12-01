@@ -1,5 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   ALWAYS_VISIBLE_TOOL_NAMES,
   buildAudioTools,
@@ -10,7 +13,7 @@ import {
   buildSignalTools,
   CANONICAL_TOOL_REGISTRY,
   EXPLICIT_TOOL_ANNOTATIONS,
-  projectSchemaDeliveryMeta,
+  registerSessionToolset,
 } from '../src/server-toolsets.js';
 
 /**
@@ -27,16 +30,23 @@ import {
  */
 
 describe('F247 R8 P1-1: EXPLICIT_TOOL_ANNOTATIONS regression guard', () => {
-  it('projects only the registry core to Anthropic alwaysLoad metadata', () => {
-    const alwaysLoaded = CANONICAL_TOOL_REGISTRY.filter((definition) => {
-      const metadata = projectSchemaDeliveryMeta(definition);
-      if (metadata) assert.deepEqual(metadata, { 'anthropic/alwaysLoad': true });
-      return metadata !== undefined;
-    });
-    assert.deepEqual(
-      alwaysLoaded.map((definition) => definition.name),
-      [...ALWAYS_VISIBLE_TOOL_NAMES],
-    );
+  it('leaves Claude native tool discovery in control with or without the DSH core projection', async () => {
+    for (const env of [{}, { visibleToolNames: ALWAYS_VISIBLE_TOOL_NAMES }]) {
+      const server = new McpServer({ name: 'tool-delivery-test', version: '1' });
+      const client = new Client({ name: 'tool-delivery-test-client', version: '1' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      registerSessionToolset(server, ['collab', 'memory'], env);
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      try {
+        const { tools } = await client.listTools();
+        assert.ok(tools.some((tool) => tool.name === 'cat_cafe_post_message'));
+        for (const tool of tools) assert.equal(tool._meta?.['anthropic/alwaysLoad'], undefined, tool.name);
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    }
   });
 
   it('derives every SDK annotation from the canonical governance contract', () => {

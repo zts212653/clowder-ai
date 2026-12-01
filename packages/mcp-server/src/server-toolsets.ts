@@ -25,7 +25,7 @@ export { CANONICAL_TOOL_REGISTRY } from './canonical-server-tools.js';
 
 type ToolDef = FamilyToolDefinition;
 
-/** Preserve the canonical registry order for stable model-facing tool lists. */
+/** Preserve registry order for the opt-in DSH projection. Claude keeps native tool discovery. */
 export const ALWAYS_VISIBLE_TOOL_NAMES = Object.freeze(
   CANONICAL_TOOL_REGISTRY.filter((tool) => tool.policy.schemaDelivery.policy === 'always-visible').map(
     (tool) => tool.name,
@@ -213,12 +213,7 @@ type RegisterToolConfig = {
     destructiveHint: boolean;
     openWorldHint: boolean;
   };
-  _meta?: Record<string, unknown>;
 };
-
-export function projectSchemaDeliveryMeta(definition: Pick<ToolDef, 'policy'>): Record<string, unknown> | undefined {
-  return definition.policy.schemaDelivery.policy === 'always-visible' ? { 'anthropic/alwaysLoad': true } : undefined;
-}
 
 function resolvePostMessageRegistrationPrincipal(env: ToolsetEnv): PostMessageRegistrationPrincipal {
   if (process.env.CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE) return 'invocation';
@@ -248,7 +243,6 @@ function registerTools(server: McpServer, tools: readonly ToolDef[], env: Toolse
     // Phase-3 visibility is a separate, shrink-only projection.
     if (visibleToolNames && !visibleToolNames.has(tool.name)) continue;
     const annotations = tool.annotations;
-    const deliveryMeta = projectSchemaDeliveryMeta(tool);
     const registered = registerExplicit(
       tool.name,
       {
@@ -256,7 +250,6 @@ function registerTools(server: McpServer, tools: readonly ToolDef[], env: Toolse
           ? searchEvidenceWatcherContract
           : projectRegistrationContract(tool, principal)),
         annotations,
-        ...(deliveryMeta ? { _meta: deliveryMeta } : {}),
       },
       async (args: never, extra: { signal: AbortSignal; _meta?: unknown; requestId?: string | number }) => {
         const scopedSignal = resolveInvocationRequestSignal();
