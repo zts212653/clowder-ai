@@ -154,6 +154,7 @@ import {
   PerCatTerminalDispositionCollector,
 } from './PerCatTerminalDispositionCollector.js';
 import type { OwnedQueueProgress } from './PersistedQueueCarrier.js';
+import { pendingAcpStops } from './pending-acp-stops.js';
 import { persistStreamedInteractiveBlock } from './persist-streamed-interactive-block.js';
 import { queueEntryId } from './queue-ledger/QueueLedger.js';
 import {
@@ -5231,6 +5232,7 @@ export class QueueProcessor {
     let undeliverableFailureWake: string | undefined;
     let lifecycleAdmissionUnknown = false;
     const unconfirmedProviderCats = new Set<string>();
+    const lateAcpStops = new Map<string, NonNullable<ReturnType<typeof pendingAcpStops.get>>>();
     let lifecycleQueueTargetsRetired = false;
     const lifecycleRetiredTargets = new Set<string>();
     const preAdmissionFailedTargets = new Set<string>();
@@ -6851,6 +6853,8 @@ export class QueueProcessor {
       )) {
         if (msg.providerTeardown === 'unconfirmed' && typeof msg.catId === 'string' && targetCats.includes(msg.catId)) {
           unconfirmedProviderCats.add(msg.catId);
+          const lateAcpStop = pendingAcpStops.get(msg);
+          if (lateAcpStop) lateAcpStops.set(msg.catId, lateAcpStop);
           socketManager.broadcastAgentMessage(
             {
               ...msg,
@@ -7116,6 +7120,40 @@ export class QueueProcessor {
         }
       }
 
+      if (lateAcpStops.size > 0) {
+        const getParent = invocationRecordStore.get?.bind(invocationRecordStore);
+        await Promise.all(
+          [...lateAcpStops].map(async ([catId, settlement]) => {
+            const child = await settlement;
+            if (!child || child.parentInvocationId !== invocationId || child.catId !== catId) return;
+            try {
+              await settleResponseFromDraft(
+                {
+                  messageStore,
+                  draftStore: this.deps.draftStore,
+                  turnStore: this.deps.turnExecutionStore,
+                  ...(getParent ? { invocationRecords: { get: getParent } } : {}),
+                  emit: (recipient, message) => this.emitLifecycleMessageUpdated(recipient, message),
+                },
+                {
+                  userId,
+                  threadId,
+                  invocationId: child.invocationId,
+                  status: 'canceled',
+                  reason: 'user_cancel',
+                  endedAt: child.endedAt ?? Date.now(),
+                },
+              );
+              unconfirmedProviderCats.delete(catId);
+            } catch (err) {
+              log.warn(
+                { err, threadId, invocationId, catId },
+                '[QueueProcessor] Late ACP Stop response remains pending',
+              );
+            }
+          }),
+        );
+      }
       if (unconfirmedProviderCats.size > 0) {
         const result = executionResult('failed');
         result.primarySettlementIncomplete = true;

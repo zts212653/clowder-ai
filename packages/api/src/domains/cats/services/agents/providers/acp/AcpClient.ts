@@ -37,7 +37,7 @@ import {
   parseDshTurnInputState,
   parseDshTurnSteerResult,
 } from './dsh/dsh-turn-protocol.js';
-import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import { type AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -1121,6 +1121,10 @@ export class AcpClient {
 
   get isAlive(): boolean {
     return this.child !== null && !this.child.killed && !this.closed && !this.exited;
+  }
+
+  ownsShutdownTimeout(error: AcpChildExitTimeout): boolean {
+    return this.child === error.child;
   }
 
   /**

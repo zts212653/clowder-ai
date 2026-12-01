@@ -153,6 +153,17 @@ describe('F117 KD-21 settleResponseFromDraft', () => {
     assert.equal(stored.content, 'own body\n\n执行控制面不可用');
   });
 
+  for (const status of ['failed', 'interrupted']) {
+    test(`a textless response explains its terminal outcome: ${status}`, async () => {
+      const store = new MessageStore();
+      const response = await appendProcessingResponse(store, 'empty-turn');
+      await settle(store, new DraftStore(), [], { invocationId: 'empty-turn', status });
+      const ended = await store.getById(response.id);
+      assert.equal(ended.lifecycle.status, status);
+      assert.match(ended.content, /execution_owner_lost/);
+    });
+  }
+
   test('an R that is already terminal keeps its body and only sheds the leftover draft', async () => {
     const store = new MessageStore();
     const drafts = new DraftStore();

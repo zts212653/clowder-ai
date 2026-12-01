@@ -41,10 +41,16 @@ local teardown = redis.call('HGET', KEYS[1], 'providerTeardownAt')
 if ARGV[1] == 'succeeded' and tracked == '1' and dispatched and dispatched ~= '' and
   (not teardown or teardown == '') and (not ARGV[5] or ARGV[5] == '') then return -2 end
 
+local status = ARGV[1]
+local reason = ARGV[3]
+if status == 'interrupted' and reason == 'process_restart' and redis.call('HEXISTS', KEYS[1], 'userStopRequestedAt') == 1 then
+  status = 'canceled'
+  reason = 'user_cancel'
+end
 redis.call('HSET', KEYS[1],
-  'status', ARGV[1],
+  'status', status,
   'endedAt', ARGV[2],
-  'terminalReason', ARGV[3])
+  'terminalReason', reason)
 if ARGV[5] and ARGV[5] ~= '' then redis.call('HSET', KEYS[1], 'providerTeardownAt', ARGV[5]) end
 redis.call('SREM', KEYS[2], ARGV[4])
 redis.call('SADD', KEYS[3], ARGV[4])

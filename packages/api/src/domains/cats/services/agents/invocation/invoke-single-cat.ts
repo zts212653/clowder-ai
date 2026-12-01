@@ -23,6 +23,7 @@ import {
   NATIVE_AUTH_CONTINUATION_PROMPT,
   type NativeAuthContinuation,
 } from './native-auth-continuation.js';
+import { pendingAcpStops } from './pending-acp-stops.js';
 import { isContinuationMessage } from './restart-continuation/RestartContinuation.js';
 import { protectNativeProviderResult } from './secret-provider-result.js';
 import { HOST_CUT, HOST_SLEEP_TERMINAL_REASON, type HostCutKind } from './stop-reason-wording.js';
@@ -2429,15 +2430,80 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let providerTeardownUnconfirmed = false;
   // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
   let windowsHostScope: WindowsProviderHostScope | undefined;
-  const unconfirmedTeardownMessage = () => ({
-    type: 'status' as const,
-    catId,
-    invocationId,
-    providerTeardown: 'unconfirmed' as const,
-    content: '停止尚未确认，执行绑定仍被占用',
-    timestamp: Date.now(),
-  });
+  const lateAcpExits = new WeakMap<
+    AsyncIterator<AgentMessage>,
+    Parameters<NonNullable<AgentServiceOptions['onAcpCarrierLateExit']>>[0]
+  >();
+  const unconfirmedTeardownMessage = () => {
+    const message = {
+      type: 'status' as const,
+      catId,
+      invocationId,
+      providerTeardown: 'unconfirmed' as const,
+      content: '停止尚未确认，执行绑定仍被占用',
+      timestamp: Date.now(),
+    };
+    const turnStore = deps.turnExecutionStore;
+    const [iterator] = unclosedServiceIterators;
+    const lateExit = !windowsHostScope && unclosedServiceIterators.size === 1 && iterator && lateAcpExits.get(iterator);
+    if (
+      turnStore &&
+      ownsTurnExecution &&
+      lateExit &&
+      (callerSignal?.reason === 'user_cancel' || callerSignal?.reason === 'cancel_all')
+    ) {
+      const settlement = lateExit
+        .then(async ({ exitedAt, code, signal }) => {
+          const child = await turnStore.get(invocationId);
+          if (
+            child?.invocationId !== invocationId ||
+            child.parentInvocationId !== executionParentInvocationId ||
+            child.threadId !== threadId ||
+            child.userId !== userId ||
+            child.catId !== catId ||
+            child.providerStartedAt === undefined
+          )
+            return null;
+          await turnStore.recordProviderTeardown(invocationId, exitedAt);
+          const result = await turnStore.transitionTerminal(invocationId, {
+            status: 'canceled',
+            terminalReason: 'user_cancel',
+            endedAt: Date.now(),
+          });
+          if (
+            result.record?.status !== 'canceled' ||
+            result.record.terminalReason !== 'user_cancel' ||
+            result.record.providerTeardownAt === undefined
+          )
+            return null;
+          log.info({ invocationId, exitedAt, code, signal }, 'Confirmed late ACP carrier exit for user Stop');
+          for (const release of sessionMutexReleases.reverse()) release();
+          await finishOrdinaryTasks();
+          return result.record;
+        })
+        .catch((err: unknown) => {
+          log.error({ invocationId, err }, 'Late ACP carrier exit settlement failed');
+          return null;
+        });
+      pendingAcpStops.set(message, settlement);
+    }
+    return message;
+  };
   let ordinaryTaskExecutionId: string | undefined;
+  const finishOrdinaryTasks = async () => {
+    if (ordinaryTaskExecutionId) {
+      try {
+        await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
+      } catch (err) {
+        log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
+      }
+    }
+    try {
+      await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
+    } catch (err) {
+      log.error({ invocationId, err }, 'Created Task execution release remains pending');
+    }
+  };
   let presentationDelivery: { confirm(): Promise<AgentMessage[]>; release(reason: string): Promise<void> } | undefined;
   let currentPresentationAttempt: ProviderPresentationAttempt<InvocationPresentationReceipt> | undefined;
   let requestGenerationRecorder: ReturnType<typeof createRequestGenerationRecorder> | undefined;
@@ -5820,6 +5886,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ...(sessionId ? { sessionId } : {}),
         ...baseOptions,
         onRecallInputUpdate,
+        onAcpCarrierLateExit: (exit) => lateAcpExits.set(serviceIter, exit),
         ...(params.liveCompanion
           ? {
               onLiveInputOutcome: async (receipt: import('../../types.js').LiveProviderInputOutcome) => {
@@ -7117,18 +7184,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // never manufacture lifecycle truth from logs or the auth registry.
         log.error({ invocationId, terminal, err }, 'Turn execution terminal transition failed');
       }
-      if (ordinaryTaskExecutionId) {
-        try {
-          await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
-        } catch (err) {
-          log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
-        }
-      }
-      try {
-        await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
-      } catch (err) {
-        log.error({ invocationId, err }, 'Created Task execution release remains pending');
-      }
+      await finishOrdinaryTasks();
     }
 
     // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived
