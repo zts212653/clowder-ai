@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { captureVectorSource } from '@clowder-ai/plugin-memory-contract/vector-source';
 import Database from 'better-sqlite3';
+import { inspectCohortRecovery } from '../../dist/domains/memory/embedding-cohort-recovery.js';
+import {
+  initializeVectorBackend,
+  prepareLifecycleBindings,
+} from '../../dist/domains/memory/embedding-lifecycle-backend.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 import { CURRENT_SCHEMA_VERSION, FTS_TRIGGER_STATEMENTS, SCHEMA_V1 } from '../../dist/domains/memory/schema.js';
 import { MemoryPluginHost } from '../../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
@@ -349,12 +356,19 @@ test('a failed legacy migration can resume without replacing the original backup
   }
 });
 
-test('a deployment without a selected plugin publishes vectors through the embedded writer', async () => {
-  const store = new SqliteEvidenceStore(':memory:');
+test('a deployment without a selected plugin publishes vectors through the embedded writer', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-embedded-vectors-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const jobs = new Set();
+  const diagnostics = channel('cat-cafe.memory-process');
+  const record = ({ kind }) => jobs.add(kind);
+  diagnostics.subscribe(record);
+  t.after(() => diagnostics.unsubscribe(record));
+  const provider = new MemoryPluginHost();
+  const writer = createVectorIndexWriter(provider, 'owner', () => store);
+  const store = new SqliteEvidenceStore(join(dir, 'evidence.sqlite'), undefined, { vectorWriter: writer });
   await store.initialize();
   try {
-    const provider = new MemoryPluginHost();
-    const writer = createVectorIndexWriter(provider, 'owner', () => store);
     const model = { modelId: 'test-model', modelRev: 'test-rev', dim: 4, generationId: 'g0' };
     const db = store.getDb();
     assert.equal(await writer.maintain({ kind: 'initialize-active', model }, () => true), true);
@@ -367,6 +381,25 @@ test('a deployment without a selected plugin publishes vectors through the embed
     assert.deepEqual(await write(stale), [false]);
     assert.deepEqual(await write(current), [true]);
     assert.equal(db.prepare('SELECT revision_hash FROM document_vector_sources').pluck().get(), current.revisionHash);
+    const deadline = new AbortController();
+    const timeout = delay(7000, 'deadlocked', { signal: deadline.signal });
+    try {
+      const recover = inspectCohortRecovery([store], model, false, () => true, false);
+      assert.equal(await Promise.race([recover, timeout]), 'ready');
+      const bind = prepareLifecycleBindings(
+        [store],
+        model,
+        initializeVectorBackend,
+        () => true,
+        () => [store],
+        false,
+      );
+      assert.ok((await Promise.race([bind, timeout]))?.has(store));
+      assert.ok(jobs.has('vector-generation-reconcile'));
+      assert.ok(jobs.has('vector-repack'));
+    } finally {
+      deadline.abort();
+    }
   } finally {
     store.close();
   }

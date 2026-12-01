@@ -95,11 +95,16 @@ export async function prepareLifecycleBindings(
     );
   };
   for (const store of stores) {
-    if (typeof store.getDb === 'function')
-      await store.runExclusive(async () => {
-        if (!store.vectorWriter) prepareGenerationInvalidationConnection(store.getDb());
+    if (typeof store.getDb === 'function') {
+      if (store.vectorWriter) {
         await reconcileStoreVectorGeneration(store, model, lifetime);
-      });
+      } else {
+        await store.runExclusive(async () => {
+          prepareGenerationInvalidationConnection(store.getDb());
+          await reconcileStoreVectorGeneration(store, model, lifetime);
+        });
+      }
+    }
     if (!isCurrent()) return;
     if (coverageRequired) {
       proofs.set(store, await inspect(store));

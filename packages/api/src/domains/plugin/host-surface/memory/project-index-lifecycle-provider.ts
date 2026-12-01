@@ -27,6 +27,7 @@ import { z } from 'zod';
 import type { VectorIndexWriter } from '../../../memory/commit-store-vectors.js';
 import type { ProjectIndexPort } from '../../../memory/HostedProjectIndex.js';
 import type { ThreadIndexWriter, ThreadRecallWriter } from '../../../memory/MemoryIndexMaintenance.js';
+import { runMemoryVectorGenerationReconcile, runMemoryVectorRepack } from '../../../memory/MemoryProcess.js';
 import type { SqliteEvidenceStore } from '../../../memory/SqliteEvidenceStore.js';
 import type { SummaryWriter } from '../../../memory/summary-compaction-effects.js';
 import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
@@ -116,7 +117,7 @@ export function createVectorIndexWriter(
 ): VectorIndexWriter {
   const embedded = <T>(
     isCurrent: () => boolean,
-    write: (db: ReturnType<SqliteEvidenceStore['getDb']>) => T,
+    write: (db: ReturnType<SqliteEvidenceStore['getDb']>, store: SqliteEvidenceStore) => T | Promise<T>,
     needsVec = true,
   ) =>
     provider.runHostMemory(() => {
@@ -125,7 +126,7 @@ export function createVectorIndexWriter(
         if (!isCurrent()) throw new Error('vector_projection_retired');
         const db = store.getDb();
         if (needsVec && !db.prepare("SELECT 1 FROM pragma_module_list WHERE name='vec0'").get()) sqliteVec.load(db);
-        return write(db);
+        return write(db, store);
       });
     });
   const scope = (isCurrent: () => boolean) => ({
@@ -156,7 +157,21 @@ export function createVectorIndexWriter(
           ),
     maintain: (input, isCurrent) =>
       embeddedStore && provider.canUseHostMemory()
-        ? embedded(isCurrent, (db) => maintainIndexVectors(db, input))
+        ? embedded(isCurrent, async (db, store) => {
+            if (store.usesIsolatedProcesses()) {
+              if (input.kind === 'repack') {
+                await runMemoryVectorRepack(db.name, { generationId: input.generationId });
+                return true;
+              }
+              if (input.kind === 'reconcile') {
+                await runMemoryVectorGenerationReconcile(db.name, input.generationId, {
+                  deadlineAt: Date.now() + 15_000,
+                });
+                return true;
+              }
+            }
+            return maintainIndexVectors(db, input);
+          })
         : callMemoryOwner(provider, { operation: INDEX_VECTORS_MAINTAIN, input }, z.boolean(), owner, scope(isCurrent)),
     finish: (input, isCurrent) =>
       embeddedStore && provider.canUseHostMemory()
