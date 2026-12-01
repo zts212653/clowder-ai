@@ -9,12 +9,14 @@ import {
   workTopicDetailRequest,
   workTopicErrorMessage,
   workTopicListRequest,
+  workTopicPageLink,
   workTopicWorksPageRequest,
 } from '../src/pdl/work-topic-models.js';
 
 describe('work topic PDL models', () => {
   it('builds and reads the stable deep link', () => {
     assert.equal(workTopicDeepLink('wtopic_1'), '#topic/wtopic_1');
+    assert.equal(workTopicPageLink('wtopic/1'), '/topics/wtopic%2F1');
     assert.equal(readWorkTopicRoute('#topic/wtopic_1'), 'wtopic_1');
     assert.equal(readWorkTopicRoute('', '/topics/wtopic_9'), 'wtopic_9');
     assert.equal(readWorkTopicRoute('#inbox', '/thread/abc'), null);

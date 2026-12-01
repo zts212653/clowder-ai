@@ -7,6 +7,11 @@ export function workTopicDeepLink(topicId: string): string {
   return `${WORK_TOPIC_HASH_PREFIX}${encodeURIComponent(topicId)}`;
 }
 
+/** Theme-independent overview page for a topic (the hash link stays canonical). */
+export function workTopicPageLink(topicId: string): string {
+  return `/topics/${encodeURIComponent(topicId)}`;
+}
+
 /** Accept the canonical hash and the `/topics/<id>` path form. */
 export function readWorkTopicRoute(hash: string, pathname = ''): string | null {
   const fromHash = hash.startsWith(WORK_TOPIC_HASH_PREFIX)

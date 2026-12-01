@@ -29,6 +29,7 @@ import { useTerminalBindings } from './useTerminalBindings';
 import { useTrashBindings } from './useTrashBindings';
 import { useVoiceBindings } from './useVoiceBindings';
 import { useWorkbenchBindings } from './useWorkbenchBindings';
+import { readWorkTopicRoute } from './work-topic-models';
 
 export interface ProjectBindings {
   data: Record<string, unknown>;
@@ -68,7 +69,9 @@ export function ProjectDataBinding({
   });
   const terminal = useTerminalBindings(workspace.worktreeId, workbench.state, need('project.terminal'));
   const home = useHomeBindings(data, workbench.state, need('project.home'));
-  const recentWorks = useRecentWorks(data, need('project.recentWorks'));
+  // A #topic/<id> deep link scopes the shared recent-works source to that topic.
+  const linkedTopicId = readWorkTopicRoute(window.location.hash, window.location.pathname);
+  const recentWorks = useRecentWorks(data, need('project.recentWorks'), { workTopicId: linkedTopicId });
   const desktop = useDesktopUpdateBindings();
   const sidebar = useSidebarBindings(data, need('sidebar'));
   const sources = useMessageSourceBindings(data, need('project.sources'));

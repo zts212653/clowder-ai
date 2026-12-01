@@ -61,12 +61,12 @@ describe('useWorkTopicBindings', () => {
     await waitFor(() => expect(hook.result.current.data.list.load).toBe('ready'));
     await waitFor(() => expect(hook.result.current.data.detail.detail?.title).toBe('主题一'));
     expect(hook.result.current.owners[0]?.href).toBe('#topic/wtopic_1');
-    expect(vi.mocked(apiFetch)).toHaveBeenCalledWith(
-      '/api/work-topics?status=all',
-      expect.anything(),
-      expect.anything(),
-    );
-    expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/api/work-topics/wtopic_1', expect.anything(), expect.anything());
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/api/work-topics?status=all', undefined, {
+      afterCurrentGet: true,
+    });
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/api/work-topics/wtopic_1', undefined, {
+      afterCurrentGet: true,
+    });
   });
 
   it('creates a topic, attaches and detaches a thread, then archives', async () => {

@@ -110,7 +110,7 @@ it('reads the active topic works page and appends the next page', async () => {
   await waitFor(() =>
     expect(vi.mocked(apiFetch)).toHaveBeenCalledWith(
       '/api/artifacts?view=works&read=pages&workTopicId=wtopic_1',
-      expect.anything(),
+      expect.objectContaining({ signal: expect.anything() }),
       undefined,
     ),
   );
@@ -121,7 +121,7 @@ it('reads the active topic works page and appends the next page', async () => {
   await waitFor(() => expect(hook.result.current.owners.map((owner) => owner.name)).toEqual(['topic.png', 'next.png']));
   expect(vi.mocked(apiFetch)).toHaveBeenLastCalledWith(
     '/api/artifacts?view=works&read=pages&workTopicId=wtopic_1&cursor=page-2',
-    expect.anything(),
+    undefined,
     undefined,
   );
 });
