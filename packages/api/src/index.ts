@@ -4572,7 +4572,9 @@ async function initializeApi(
         )
       ).createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
-        programReader: evolutionProgramService,
+        programReader: (
+          await import('./infrastructure/capability-evolution/eval-evidence-adapter.js')
+        ).createEvalEvidenceProgramReader(evolutionProgramService),
         gitPublisher: capabilityEvolutionMeasurementGitPublisher,
       })
     : undefined;

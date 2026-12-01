@@ -64,7 +64,7 @@ it('issues from origin/main when owner inputs precede the manifest and rejects u
     );
     const issuer = createCapabilityEvolutionMeasurementIssuer({
       repoRoot,
-      programReader: { get: async () => program() },
+      programReader: { get: async () => program().program },
       gitPublisher: {
         publishOnIsolatedWorktree: async (options) => {
           assert.equal(options.sourceBase, manifestRevision);
@@ -150,7 +150,7 @@ it('issues from origin/main when owner inputs precede the manifest and rejects u
     let publications = 0;
     const rejected = await createCapabilityEvolutionMeasurementIssuer({
       repoRoot,
-      programReader: { get: async () => program() },
+      programReader: { get: async () => program().program },
       gitPublisher: {
         publishOnIsolatedWorktree: async () => {
           publications += 1;

@@ -3,9 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse, stringify } from 'yaml';
 
 import type {
-  MeasurementConstitutionResolution,
-  MeasurementConstitutionResolver,
-} from '../../../capability-evolution/program-evaluation-contract.js';
+  EvalEvidenceConstitutionResolution as MeasurementConstitutionResolution,
+  EvalEvidenceConstitutionResolver as MeasurementConstitutionResolver,
+} from '../../../eval-evidence/eval-evidence-port.js';
 import { digest } from '../measurement-decision-proof-files.js';
 import { MeasurementDecisionProofOwnerObjectSchema } from '../measurement-decision-proof-owner-object.js';
 import { MeasurementDecisionProofRecordSchema } from '../measurement-decision-proof-schema.js';
@@ -117,7 +117,7 @@ async function readPublicationContext(
     throw new Error('published proof identity mismatch');
   }
 
-  const sourceArtifactRef = capabilityEvolutionMeasurementSourceArtifactRef(input.program.program.programId);
+  const sourceArtifactRef = capabilityEvolutionMeasurementSourceArtifactRef(input.program.programId);
   const sourceRef = capabilityEvolutionMeasurementSourceRef(input.program);
   if (
     attestation.artifactRef !== sourceArtifactRef ||
@@ -139,7 +139,7 @@ async function readPublicationContext(
   const manifest = rawManifest as CapabilityEvolutionMeasurementSource;
   validateCapabilityEvolutionMeasurementSource({
     manifest,
-    projection: input.program,
+    program: input.program,
     ownerUserId: input.ownerUserId,
   });
   const sourceVerification = await verifyCapabilityEvolutionMeasurementSourceFromGit({

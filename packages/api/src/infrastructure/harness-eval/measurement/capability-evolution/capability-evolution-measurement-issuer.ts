@@ -1,7 +1,7 @@
 import type { OwnerTruthRefV1 } from '@cat-cafe/shared';
 import { parse } from 'yaml';
 
-import type { EvolutionProgramProjectionV1 } from '../../../capability-evolution/read-model/program-projection.js';
+import type { EvalEvidenceProgramReader } from '../../../eval-evidence/eval-evidence-port.js';
 import type { GitPublisher } from '../../publish-verdict/types.js';
 import { persistImmutableMeasurementArtifact } from '../measurement-artifact-files.js';
 import { digest, readContainedFile } from '../measurement-decision-proof-files.js';
@@ -96,13 +96,9 @@ export interface CapabilityEvolutionMeasurementIssueInput {
   clientMessageId: string;
 }
 
-interface ProgramReader {
-  get(programId: string): Promise<EvolutionProgramProjectionV1>;
-}
-
 export interface CapabilityEvolutionMeasurementIssuerOptions {
   repoRoot: string;
-  programReader: ProgramReader;
+  programReader: EvalEvidenceProgramReader;
   gitPublisher?: GitPublisher;
   sourceStore?: CapabilityEvolutionMeasurementSourceStore;
   evalCatId?: string;
@@ -139,17 +135,17 @@ async function prepareMeasurementSource(
   sourceStore: CapabilityEvolutionMeasurementSourceStore,
   input: CapabilityEvolutionMeasurementIssueInput,
 ): Promise<PreparedMeasurementSource | InsufficientCapabilityEvolutionMeasurementIssuance> {
-  let projection: EvolutionProgramProjectionV1;
+  let program: Awaited<ReturnType<EvalEvidenceProgramReader['get']>>;
   try {
-    projection = await options.programReader.get(input.programId);
+    program = await options.programReader.get(input.programId);
   } catch {
     return insufficient('program_not_found');
   }
-  const sourceRef = capabilityEvolutionMeasurementSourceRef(projection);
-  if (projection.program.workspaceId !== `user:${input.ownerUserId}`) {
+  const sourceRef = capabilityEvolutionMeasurementSourceRef(program);
+  if (program.workspaceId !== `user:${input.ownerUserId}`) {
     return insufficient('program_owner_mismatch', sourceRef);
   }
-  if (projection.program.lifecycle !== 'active') return insufficient('program_not_active', sourceRef);
+  if (program.lifecycle !== 'active') return insufficient('program_not_active', sourceRef);
 
   const artifactRef = capabilityEvolutionMeasurementSourceArtifactRef(input.programId);
   const source = await sourceStore.readOnMain(artifactRef);
@@ -172,7 +168,7 @@ async function prepareMeasurementSource(
     const manifest = rawManifest as CapabilityEvolutionMeasurementSource;
     validateCapabilityEvolutionMeasurementSource({
       manifest,
-      projection,
+      program,
       ownerUserId: input.ownerUserId,
     });
     const revision = await sourceStore.verifySourceRevision({

@@ -45,7 +45,7 @@ export async function measurementBindingGitFixture(t) {
   await git('update-ref', 'refs/remotes/origin/main', manifestRevision);
   const issuer = createCapabilityEvolutionMeasurementIssuer({
     repoRoot,
-    programReader: { get: async () => program() },
+    programReader: { get: async () => program().program },
     sourceStore: createGitCapabilityEvolutionMeasurementSourceStore({ repoRoot, mainRef: 'HEAD', fetchMain: false }),
     gitPublisher: {
       async publishOnIsolatedWorktree(options) {

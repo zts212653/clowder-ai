@@ -135,7 +135,7 @@ async function measurementRebindEvent(
   }
   const resolution = await deps.measurementConstitutionResolver.resolveMeasurementConstitution({
     ownerUserId: input.ownerUserId,
-    program: projection,
+    program: projection.program,
     evidenceProofRef: input.evidenceProofRef,
   });
   if (resolution.status !== 'ready') {

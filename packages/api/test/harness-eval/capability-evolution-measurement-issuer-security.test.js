@@ -32,7 +32,7 @@ async function issueFrom(repoRoot, manifest, publisher, sourceOptions = {}) {
   return createCapabilityEvolutionMeasurementIssuer({
     repoRoot,
     sourceStore: fileSourceStore(repoRoot),
-    programReader: { get: async () => program(sourceOptions) },
+    programReader: { get: async () => program(sourceOptions).program },
     gitPublisher: { publishOnIsolatedWorktree: publisher },
   }).issue({
     programId,

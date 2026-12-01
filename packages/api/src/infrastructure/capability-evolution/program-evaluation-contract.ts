@@ -4,6 +4,11 @@ import type {
   EvolutionProgramEventV1,
   OwnerTruthRefV1,
 } from '@cat-cafe/shared';
+import type {
+  EvalEvidenceConstitutionBinding,
+  EvalEvidenceConstitutionResolution,
+  EvalEvidenceConstitutionResolver,
+} from '../eval-evidence/eval-evidence-port.js';
 import type { AttributionGateView, OwnerHeldInterventionCardRefs } from './change/intervention-gate.js';
 import type { EvolutionProgramServiceResult } from './program-command-contract.js';
 import type {
@@ -90,29 +95,10 @@ export interface EvaluationOwnerResolver {
   }): Promise<OwnerMeasurementResolution>;
 }
 
-export interface MeasurementConstitutionBinding {
-  sourceRef: OwnerTruthRefV1;
-  measurementCertificateRef: OwnerTruthRefV1;
-  measurementRoleRefs: {
-    observer: OwnerTruthRefV1;
-    domainOwner: OwnerTruthRefV1;
-    consumer: OwnerTruthRefV1;
-    calibrator: OwnerTruthRefV1;
-    overlapJustification?: string;
-  };
-}
-
-export type MeasurementConstitutionResolution =
-  | { status: 'ready'; binding: MeasurementConstitutionBinding }
-  | { status: 'unavailable'; reason: string };
-
-export interface MeasurementConstitutionResolver {
-  resolveMeasurementConstitution(input: {
-    ownerUserId: string;
-    program: EvolutionProgramProjectionV1;
-    evidenceProofRef: OwnerTruthRefV1;
-  }): Promise<MeasurementConstitutionResolution>;
-}
+/** F333 T6-B: the evaluation contract re-uses the Host evidence port types. */
+export type MeasurementConstitutionBinding = EvalEvidenceConstitutionBinding;
+export type MeasurementConstitutionResolution = EvalEvidenceConstitutionResolution;
+export type MeasurementConstitutionResolver = EvalEvidenceConstitutionResolver;
 
 export interface ProgramMeasurementConstitutionRebindInput extends ProgramEvaluationLinkBase {
   ownerUserId: string;

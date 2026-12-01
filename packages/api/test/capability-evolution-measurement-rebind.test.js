@@ -128,7 +128,7 @@ describe('F311 measurement constitution rebind', () => {
       measurement: binding.measurementCertificateRef,
     });
     assert.deepEqual(result.projection.program.measurementRoleRefs, binding.measurementRoleRefs);
-    assert.deepEqual(requests, [{ ownerUserId: 'operator', program: before, evidenceProofRef }]);
+    assert.deepEqual(requests, [{ ownerUserId: 'operator', program: before.program, evidenceProofRef }]);
 
     const events = await eventLog.read(programId);
     assert.deepEqual(events.at(-1).event, {

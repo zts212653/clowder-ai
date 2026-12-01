@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { OwnerTruthRefV1 } from '@cat-cafe/shared';
 import { stringify } from 'yaml';
 
-import type { EvolutionProgramProjectionV1 } from '../../../capability-evolution/read-model/program-projection.js';
+import type { EvalEvidenceProgramRef } from '../../../eval-evidence/eval-evidence-port.js';
 import { validateMeasurementBundleResult } from '../measurement-bundle-validation.js';
 import { assessMeasurementDecisionProofCandidate } from '../measurement-decision-proof.js';
 import { digest } from '../measurement-decision-proof-files.js';
@@ -31,10 +31,10 @@ export function capabilityEvolutionMeasurementSourceArtifactRef(programId: strin
   return `${CAPABILITY_EVOLUTION_MEASUREMENT_SOURCE_ROOT}/${capabilityEvolutionMeasurementSourceId(programId)}.yaml`;
 }
 
-export function capabilityEvolutionMeasurementSourceRef(projection: EvolutionProgramProjectionV1): OwnerTruthRefV1 {
+export function capabilityEvolutionMeasurementSourceRef(program: EvalEvidenceProgramRef): OwnerTruthRefV1 {
   return {
-    ownerFeatureId: projection.program.objectRef.ownerFeatureId,
-    ownerStateRef: `capability-evolution-measurement-source:${capabilityEvolutionMeasurementSourceId(projection.program.programId)}`,
+    ownerFeatureId: program.objectRef.ownerFeatureId,
+    ownerStateRef: `capability-evolution-measurement-source:${capabilityEvolutionMeasurementSourceId(program.programId)}`,
   };
 }
 
@@ -53,28 +53,28 @@ function requirePath(ref: string, root: string, id: string): void {
 
 interface SourceValidationInput {
   manifest: CapabilityEvolutionMeasurementSource;
-  projection: EvolutionProgramProjectionV1;
+  program: EvalEvidenceProgramRef;
   ownerUserId: string;
 }
 
 function validateSourceIdentity(input: SourceValidationInput): void {
-  const { manifest, projection } = input;
-  if (manifest.sourceId !== capabilityEvolutionMeasurementSourceId(projection.program.programId)) {
+  const { manifest, program } = input;
+  if (manifest.sourceId !== capabilityEvolutionMeasurementSourceId(program.programId)) {
     throw new Error('source id mismatch');
   }
   if (manifest.ownerUserId !== input.ownerUserId) throw new Error('source owner user mismatch');
-  if (projection.program.workspaceId !== `user:${input.ownerUserId}`) {
+  if (program.workspaceId !== `user:${input.ownerUserId}`) {
     throw new Error('Program value owner mismatch');
   }
-  if (manifest.ownerFeatureId !== projection.program.objectRef.ownerFeatureId) {
+  if (manifest.ownerFeatureId !== program.objectRef.ownerFeatureId) {
     throw new Error('source owner feature mismatch');
   }
   if (!FULL_REVISION.test(manifest.sourceRevision)) throw new Error('source revision mismatch');
   if (
-    manifest.program.programId !== projection.program.programId ||
-    manifest.program.expectedSequence !== projection.program.sequence ||
-    !sameRef(manifest.program.targetRef, projection.program.objectRef) ||
-    !sameRef(manifest.program.claimRef, projection.program.claimRef)
+    manifest.program.programId !== program.programId ||
+    manifest.program.expectedSequence !== program.sequence ||
+    !sameRef(manifest.program.targetRef, program.objectRef) ||
+    !sameRef(manifest.program.claimRef, program.claimRef)
   ) {
     throw new Error('source Program binding mismatch');
   }
@@ -85,7 +85,7 @@ function canonicalValueOwnerRef(input: SourceValidationInput): OwnerTruthRefV1 {
     ownerFeatureId: 'F311',
     ownerStateRef: `user:${input.ownerUserId}`,
   } satisfies OwnerTruthRefV1;
-  const actual = input.projection.program.valueOwnerRef;
+  const actual = input.program.valueOwnerRef;
   if (!actual) throw new Error('Program value owner missing');
   if (!sameRef(actual, expected)) {
     throw new Error('Program value owner mismatch');
@@ -103,7 +103,7 @@ function certificateNamedConsumerRef(
 }
 
 function validateCertificateAndRoles(input: SourceValidationInput): void {
-  const { manifest, projection } = input;
+  const { manifest, program } = input;
   const { certificate, result } = manifest;
   if (certificate.domainId !== 'eval:capability-evolution' || certificate.provenance.featureId !== 'F267') {
     throw new Error('certificate domain or owner mismatch');
@@ -113,7 +113,7 @@ function validateCertificateAndRoles(input: SourceValidationInput): void {
   if (certificate.decision.consumerFeatureId !== manifest.roles.consumer.ownerFeatureId) {
     throw new Error('certificate consumer mismatch');
   }
-  const targetId = `${projection.program.objectRef.ownerFeatureId}/${projection.program.objectRef.ownerStateRef}`;
+  const targetId = `${program.objectRef.ownerFeatureId}/${program.objectRef.ownerStateRef}`;
   if (certificate.measurementTarget.id !== targetId) throw new Error('certificate target mismatch');
   const valueOwnerRef = canonicalValueOwnerRef(input);
   const namedConsumerRef = certificateNamedConsumerRef(certificate);

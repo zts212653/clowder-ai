@@ -106,7 +106,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       programReader: {
         get: async () => {
           programReads += 1;
-          return program();
+          return program().program;
         },
       },
       gitPublisher: {
@@ -136,7 +136,7 @@ describe('F267 capability-evolution measurement issuer', () => {
     const issuer = createCapabilityEvolutionMeasurementIssuer({
       repoRoot: '/definitely/not/a/repository',
       sourceStore: fileSourceStore('/definitely/not/a/repository'),
-      programReader: { get: async () => program() },
+      programReader: { get: async () => program().program },
       gitPublisher: {
         publishOnIsolatedWorktree: async () => {
           publications += 1;
@@ -188,7 +188,7 @@ describe('F267 capability-evolution measurement issuer', () => {
         }),
         verifySourceRevision: async () => ({ status: 'verified' }),
       },
-      programReader: { get: async () => projection },
+      programReader: { get: async () => projection.program },
       gitPublisher: {
         publishOnIsolatedWorktree: async () => {
           publications += 1;
@@ -224,7 +224,7 @@ describe('F267 capability-evolution measurement issuer', () => {
         programReader: {
           get: async (programId) => {
             calls.push(programId);
-            return program();
+            return program().program;
           },
         },
         gitPublisher: {
@@ -339,7 +339,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const issuer = createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
         sourceStore: fileSourceStore(repoRoot, { status: 'verified' }, manifestRevision),
-        programReader: { get: async () => program(sourceOptions) },
+        programReader: { get: async () => program(sourceOptions).program },
         gitPublisher: {
           publishOnIsolatedWorktree: async (options) => {
             assert.equal(options.sourceBase, manifestRevision);
@@ -417,7 +417,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const issued = await createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
         sourceStore: fileSourceStore(repoRoot, { status: 'verified' }, manifestRevision),
-        programReader: { get: async () => program() },
+        programReader: { get: async () => program().program },
         gitPublisher: {
           publishOnIsolatedWorktree: async (options) => {
             const stage = await options.stage(repoRoot);
@@ -451,7 +451,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const resolver = createGitCapabilityEvolutionMeasurementBindingResolver({ repoRoot });
       const resolution = await resolver.resolveMeasurementConstitution({
         ownerUserId: 'operator',
-        program: program(),
+        program: program().program,
         evidenceProofRef: issued.evidenceProofRef,
       });
       assert.deepEqual(resolution, {
@@ -476,7 +476,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       assert.deepEqual(
         await resolver.resolveMeasurementConstitution({
           ownerUserId: 'operator',
-          program: program(),
+          program: program().program,
           evidenceProofRef: issued.evidenceProofRef,
         }),
         { status: 'unavailable', reason: 'published role artifact mismatch: consumer' },
@@ -498,7 +498,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const issuer = createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
         sourceStore: fileSourceStore(repoRoot, { status: 'verified' }, manifestRevision),
-        programReader: { get: async () => program() },
+        programReader: { get: async () => program().program },
         gitPublisher: {
           publishOnIsolatedWorktree: async (options) => {
             publications += 1;
@@ -547,7 +547,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const first = await createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
         sourceStore: fileSourceStore(repoRoot, { status: 'verified' }, manifestRevision),
-        programReader: { get: async () => program() },
+        programReader: { get: async () => program().program },
         gitPublisher: {
           publishOnIsolatedWorktree: async (options) => {
             await options.stage(repoRoot);
@@ -561,7 +561,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const retry = await createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
         sourceStore: fileSourceStore(repoRoot, { status: 'verified' }, manifestRevision),
-        programReader: { get: async () => program() },
+        programReader: { get: async () => program().program },
         gitPublisher: {
           publishOnIsolatedWorktree: async () => assert.fail('an exact published retry must not republish'),
           resolvePublishedOnIsolatedWorktree: async (options) => {
@@ -598,7 +598,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const issuer = createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
         sourceStore: fileSourceStore(repoRoot, { status: 'verified' }, manifestRevision),
-        programReader: { get: async () => program() },
+        programReader: { get: async () => program().program },
         gitPublisher: {
           publishOnIsolatedWorktree: async (options) => {
             await options.stage(repoRoot);
@@ -640,7 +640,7 @@ describe('F267 capability-evolution measurement issuer', () => {
       const issued = await createCapabilityEvolutionMeasurementIssuer({
         repoRoot,
         sourceStore: fileSourceStore(repoRoot, { status: 'verified' }, manifestRevision),
-        programReader: { get: async () => program() },
+        programReader: { get: async () => program().program },
         gitPublisher: {
           publishOnIsolatedWorktree: async (options) => {
             await options.stage(repoRoot);

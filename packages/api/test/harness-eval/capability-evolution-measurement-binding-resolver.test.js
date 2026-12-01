@@ -16,7 +16,7 @@ describe('F267 trusted-main measurement constitution binding', () => {
     const fixture = await measurementBindingGitFixture(t);
     const result = await resolverFor(fixture, fixture.publication.commitSha).resolveMeasurementConstitution({
       ownerUserId: 'operator',
-      program: fixture.projection,
+      program: fixture.projection.program,
       evidenceProofRef,
     });
     assert.equal(result.status, 'ready', JSON.stringify(result));
@@ -40,7 +40,7 @@ describe('F267 trusted-main measurement constitution binding', () => {
       (
         await resolver.resolveMeasurementConstitution({
           ownerUserId: 'someone-else',
-          program: fixture.projection,
+          program: fixture.projection.program,
           evidenceProofRef,
         })
       ).status,
@@ -49,7 +49,7 @@ describe('F267 trusted-main measurement constitution binding', () => {
     assert.deepEqual(
       await resolver.resolveMeasurementConstitution({
         ownerUserId: 'operator',
-        program: fixture.projection,
+        program: fixture.projection.program,
         evidenceProofRef: { ownerFeatureId: 'F267', ownerStateRef: 'measurement-proof:missing-v2' },
       }),
       {
@@ -66,7 +66,7 @@ describe('F267 trusted-main measurement constitution binding', () => {
     await fixture.commit('fixture source superseded after publication');
     const result = await resolverFor(fixture).resolveMeasurementConstitution({
       ownerUserId: 'operator',
-      program: fixture.projection,
+      program: fixture.projection.program,
       evidenceProofRef,
     });
     assert.equal(result.status, 'unavailable', JSON.stringify(result));

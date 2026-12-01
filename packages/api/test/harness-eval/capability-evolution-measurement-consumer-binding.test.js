@@ -52,7 +52,7 @@ describe('F267 capability-evolution consumer and value-owner binding', () => {
 
     CapabilityEvolutionMeasurementSourceSchema.parse(manifest);
     assert.doesNotThrow(() =>
-      validateCapabilityEvolutionMeasurementSource({ manifest, projection, ownerUserId: 'operator' }),
+      validateCapabilityEvolutionMeasurementSource({ manifest, program: projection.program, ownerUserId: 'operator' }),
     );
   });
 
@@ -70,7 +70,7 @@ describe('F267 capability-evolution consumer and value-owner binding', () => {
       () =>
         validateCapabilityEvolutionMeasurementSource({
           manifest: forged.manifest,
-          projection: forged.projection,
+          program: forged.projection.program,
           ownerUserId: 'operator',
         }),
       /named consumer role mismatch/,
@@ -85,7 +85,12 @@ describe('F267 capability-evolution consumer and value-owner binding', () => {
     CapabilityEvolutionMeasurementSourceSchema.parse(manifest);
 
     assert.throws(
-      () => validateCapabilityEvolutionMeasurementSource({ manifest, projection, ownerUserId: 'operator' }),
+      () =>
+        validateCapabilityEvolutionMeasurementSource({
+          manifest,
+          program: projection.program,
+          ownerUserId: 'operator',
+        }),
       /value owner mismatch/,
     );
   });
@@ -98,8 +103,33 @@ describe('F267 capability-evolution consumer and value-owner binding', () => {
     CapabilityEvolutionMeasurementSourceSchema.parse(manifest);
 
     assert.throws(
-      () => validateCapabilityEvolutionMeasurementSource({ manifest, projection, ownerUserId: 'operator' }),
+      () =>
+        validateCapabilityEvolutionMeasurementSource({
+          manifest,
+          program: projection.program,
+          ownerUserId: 'operator',
+        }),
       /value owner missing/,
+    );
+  });
+
+  it('rejects a Program object reference whose version drifted', async () => {
+    const [{ CapabilityEvolutionMeasurementSourceSchema }, { validateCapabilityEvolutionMeasurementSource }] =
+      await loadValidators();
+    const { manifest, projection } = await distinctConsumerFixture();
+    // `objectRef` keeps the full shared reference: sameRef compares `version`, so a drifted
+    // version must fail the source binding check instead of passing on identity alone.
+    projection.program.objectRef = { ...projection.program.objectRef, version: 'rev-2' };
+    CapabilityEvolutionMeasurementSourceSchema.parse(manifest);
+
+    assert.throws(
+      () =>
+        validateCapabilityEvolutionMeasurementSource({
+          manifest,
+          program: projection.program,
+          ownerUserId: 'operator',
+        }),
+      /source Program binding mismatch/,
     );
   });
 });
