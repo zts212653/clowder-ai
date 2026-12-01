@@ -95,6 +95,12 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > 1. 预算随成员数扩展：主题支持 500 个成员，查询保证**每个成员的第一页**都会被扫描，再额外给 1000 页续页额度（硬上限 5000 页），不再在 200 页时静默停下。
 > 2. 额度耗尽时明确返回「未完成」：查询结果三态 `found / missing / incomplete`；`incomplete` 时保存**拒绝登记交付**并返回 `503 SOURCE_LOOKUP_INCOMPLETE`，台账不写入、原作品卡保持可见，绝不写出无出处的台账卡。
 >
+>
+> **Round 14（砚砚）**：P1 扫描顺序与未完成判定，已修：
+> 1. 两阶段扫描：先读**每个成员的首屏**（深层会话不能抢占额度把后面的成员饿死），再统一消耗每个来源 1000 页续页额度。
+> 2. 未完成的优先：目录无锚点命中不再盖过「消息查询未完成」；消息扫描未完成时返回 `incomplete` → `503 SOURCE_LOOKUP_INCOMPLETE`，台账不写、原作品保留。扫描完成且确实没有原消息时，仍使用目录坐标。
+> 3. 富化挪进路由 `try`，新错误走 `work-topics.ts` 统一响应映射；新增 Fastify `inject` 路由级回归：`503 SOURCE_LOOKUP_INCOMPLETE` 且文件服务未被调用、完成时 `201` 且来源坐标写入台账参数。
+>
 > 两项尚未关闭：真实 Host 端到端（AC-1-18）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。
@@ -138,7 +144,7 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 - [x] AC-1-13: 两笔基于同一原归属的转移只有一笔成功（`transfer_stale`）；旧主题快照保存不会回滚 `membershipVersion`
 - [x] AC-1-14: 成员写入与票据 `committed` 标记同一次提交；`committed` 单调不可回退、迟到请求跳过成员写入；首次请求的绑定 id 与冻结路径随会话持久化，重放/恢复都按该快照比对（同一 bindingId 重连后仍重放冻结路径）；票据缺失但 owned 会话已创建时从会话恢复并补票，原目录解绑后重试不返回 404
 - [x] AC-1-15: 主题作品分页分两车道：交付台账按 keyset 先分页；作品车道压制已交付作品（同一作品只出现一次，以台账卡为准）；台账快照自首个交付页固定、贯穿两个阶段，台账变化时旧游标 409 失效而非静默丢卡，`pageTotal` 为当页卡片数
-- [x] AC-1-16: 无票据恢复保留用户的移出决定（不可变 `workTopicOriginId` 识别首次请求，移出后只补票据不写成员）\n- [x] AC-1-19: 只凭 `sourceWorkContentRef` 保存时，台账卡仍带经鉴权的原会话/消息跳转与保存版本（`sourceWorkOwnerRevision`）；来源解析遍历主题全部成员会话并逐页查找（不受近期窗口限制，全局 1000 页安全上限），同时覆盖独立作品目录与消息来源作品（每条消息按 `total` 完整投影）；预算随成员数扩展（每个成员第一页必扫，续页额度 1000，硬上限 5000），耗尽时返回未完成并拒绝写台账（`503 SOURCE_LOOKUP_INCOMPLETE`），覆盖历史分页里已展示的作品\n- [x] AC-1-17: 主题私有目录的规范化目标必须等于 `<workspace>/topics/<topicId>`（逐字符 realpath 比较，不跨平台忽略大小写），且身份验证在写盘之前完成；符号链接重定向/spec 篡改不会成为授权根\n- [ ] AC-1-18: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
+- [x] AC-1-16: 无票据恢复保留用户的移出决定（不可变 `workTopicOriginId` 识别首次请求，移出后只补票据不写成员）\n- [x] AC-1-19: 只凭 `sourceWorkContentRef` 保存时，台账卡仍带经鉴权的原会话/消息跳转与保存版本（`sourceWorkOwnerRevision`）；来源解析遍历主题全部成员会话并逐页查找（不受近期窗口限制，全局 1000 页安全上限），同时覆盖独立作品目录与消息来源作品（每条消息按 `total` 完整投影）；预算分两阶段（每个成员首屏必扫，再消耗续页额度 1000），耗尽时返回未完成并拒绝写台账（`503 SOURCE_LOOKUP_INCOMPLETE`）；目录无锚点命中不遮蔽未完成，覆盖历史分页里已展示的作品\n- [x] AC-1-17: 主题私有目录的规范化目标必须等于 `<workspace>/topics/<topicId>`（逐字符 realpath 比较，不跨平台忽略大小写），且身份验证在写盘之前完成；符号链接重定向/spec 篡改不会成为授权根\n- [ ] AC-1-18: 真实 Host 实例上跑通 AC-01/02/03/09 的端到端操作（需隔离验收工位，Slice 2 后联合进行）
 
 ### Phase 2（默认界面与 PDL）
 - [ ] AC-2-1: 无 DSH 时建题、绑目录、开会话、存作品、续接历史全流程可用
