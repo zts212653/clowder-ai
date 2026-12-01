@@ -237,13 +237,17 @@ test('an explicit legacy marker fails closed when the external drive is unavaila
   }
 });
 
-test('desktop startup shows a recovery prompt before loading services for a broken data binding', () => {
+test('desktop startup shows a recovery prompt before loading services for a broken data binding', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-data-root-startup-'));
   try {
     const marker = path.join(root, 'desktop-data-root.json');
     const program = path.join(root, 'desktop-dist', 'Clowder AI.exe');
     const source = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+    const startup = runInNewContext(`(function(require, __dirname) {${source}\n})`, { process });
     const exited = new Error('desktop exited');
+    const exit = t.mock.method(process, 'exit', () => {
+      throw exited;
+    });
     const dataRoot = path.join(root, 'unavailable');
     const invalid = [
       '{"dataRoot":',
@@ -254,16 +258,6 @@ test('desktop startup shows a recovery prompt before loading services for a brok
     for (const contents of invalid) {
       fs.writeFileSync(marker, contents);
       const dialogs = [];
-      const exitCodes = [];
-      const startup = runInNewContext(`(function(require, __dirname) {${source}\n})`, {
-        process: {
-          platform: process.platform,
-          exit(code) {
-            exitCodes.push(code);
-            throw exited;
-          },
-        },
-      });
       const launch = () =>
         startup((id) => {
           if (id === 'electron') {
@@ -276,7 +270,11 @@ test('desktop startup shows a recovery prompt before loading services for a brok
             };
           }
           if (id === './runtime-config') {
-            return { ...require(id), resolveDesktopRuntime: () => resolveDesktopRuntime({}, program) };
+            const runtime = require(id);
+            return {
+              ...runtime,
+              prepareDesktopStorage: (app, dialog) => runtime.prepareDesktopStorage(app, dialog, {}, program),
+            };
           }
           assert.notEqual(id, './service-manager', 'must not load profile and Redis services');
           return require(id);
@@ -285,7 +283,9 @@ test('desktop startup shows a recovery prompt before loading services for a brok
       assert.equal(dialogs.length, 1);
       assert.match(dialogs[0], /Reconnect the original drive/);
       assert.match(dialogs[0], /desktop-data-root\.json/);
-      assert.deepEqual(exitCodes, [1]);
+      assert.equal(exit.mock.callCount(), 1);
+      assert.deepEqual(exit.mock.calls[0].arguments, [1]);
+      exit.mock.resetCalls();
       assert.equal(fs.readFileSync(marker, 'utf8'), contents);
     }
   } finally {

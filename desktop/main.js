@@ -8,13 +8,7 @@ const { createStartupReporter, showStartupFailure } = require('./startup-state')
 const { createStartupTimeline } = require('./startup-timing');
 const { createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
-const {
-  DesktopDataRootError,
-  resolveDesktopRuntime,
-  initializeDesktopInstance,
-  createDesktopLogger,
-  prepareDesktopInstance,
-} = require('./runtime-config');
+const { initializeDesktopInstance, createDesktopLogger, prepareDesktopStorage } = require('./runtime-config');
 const {
   createRendererLinkOrigins,
   createVersionedRendererUrl,
@@ -41,22 +35,7 @@ if (process.platform === 'win32') {
   app.setAppUserModelId(DESKTOP_APP_ID);
 }
 const PROJECT_ROOT = resolveProjectRootFromDir(__dirname);
-let desktopRuntime;
-try {
-  desktopRuntime = resolveDesktopRuntime();
-  prepareDesktopInstance(app, desktopRuntime);
-} catch (error) {
-  if (!(error instanceof DesktopDataRootError) && !desktopRuntime?.dataRoot) throw error;
-  dialog.showErrorBox(
-    'Clowder AI 无法打开已配置的数据目录',
-    [
-      error.message,
-      '请重新连接原数据盘，确认原 Windows 账号可以访问原目录，然后重新启动。若权限或配置需要修复，请保留 desktop-data-root.json 和原数据，参照 SETUP.zh-CN.md 的外置数据根恢复步骤。',
-      'Reconnect the original drive and relaunch from the original Windows account. If the binding needs repair, keep desktop-data-root.json and the data directory, and follow SETUP.md.',
-    ].join('\n\n'),
-  );
-  process.exit(1);
-}
+const desktopRuntime = prepareDesktopStorage(app, dialog);
 // Loading ServiceManager resolves the profile and creates its log directory.
 const ServiceManager = require('./service-manager');
 const FRONTEND_PORT = desktopRuntime.frontendPort;

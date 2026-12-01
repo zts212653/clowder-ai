@@ -336,6 +336,25 @@ function prepareDesktopInstance(app, config) {
   fs.mkdirSync(userData, { recursive: true });
   app.setPath('userData', userData);
 }
+function prepareDesktopStorage(app, dialog, env, executable) {
+  let config;
+  try {
+    config = resolveDesktopRuntime(env, executable);
+    prepareDesktopInstance(app, config);
+    return config;
+  } catch (error) {
+    if (!(error instanceof DesktopDataRootError) && !config?.dataRoot) throw error;
+    dialog.showErrorBox(
+      'Clowder AI 无法打开已配置的数据目录',
+      [
+        error.message,
+        '请重新连接原数据盘，确认原 Windows 账号可以访问原目录，然后重新启动。若权限或配置需要修复，请保留 desktop-data-root.json 和原数据，参照 SETUP.zh-CN.md 的外置数据根恢复步骤。',
+        'Reconnect the original drive and relaunch from the original Windows account. If the binding needs repair, keep desktop-data-root.json and the data directory, and follow SETUP.md.',
+      ].join('\n\n'),
+    );
+    process.exit(1);
+  }
+}
 function initializeDesktopInstance(session, config, projectRoot) {
   if (!config.instanceRoot) return;
   config.packagedApiPort = readPackagedApiPort(projectRoot);
@@ -362,13 +381,13 @@ function createDesktopLogger(userDataRoot) {
   };
 }
 module.exports = {
-  DesktopDataRootError,
   canonicalWithMissingSuffix,
   resolveDesktopRuntime,
   rewriteDesktopLoopbackUrl,
   readPackagedApiPort,
   desktopRedirectPorts,
   prepareDesktopInstance,
+  prepareDesktopStorage,
   initializeDesktopInstance,
   createDesktopLogger,
 };
