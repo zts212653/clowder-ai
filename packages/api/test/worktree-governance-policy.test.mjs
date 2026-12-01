@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   withPluginOwnerRequest,
@@ -9,7 +10,20 @@ import {
 import {
   createWorktreePolicyStore,
   createWorktreeRetentionFactory,
+  runOwnerWorktreeRetention,
 } from '../src/infrastructure/worktrees/plugin-worktree-retention.ts';
+
+test('returns the worker receipt even when the process exits during owner revalidation', async () => {
+  const preview = () => runOwnerWorktreeRetention({
+    scriptRoot: fileURLToPath(new URL('../../../', import.meta.url)),
+    repos: [],
+    userId: 'owner',
+    action: { action: 'preview', retain: 15 },
+    readOwnerState: async () => null,
+    assertCurrent: () => delay(50),
+  });
+  assert.deepEqual(await preview(), { retain: 15, manual: [], projects: [] });
+});
 
 test('automatic isolation settings default off and require the current owner preview and revision', async () => {
   const entries = new Map();

@@ -130,14 +130,17 @@ export function runOwnerWorktreeRetention(input: {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
   });
   return new Promise<z.infer<typeof result>>((resolve, reject) => {
+    let receiptReceived = false;
     worker.on('message', async (raw: unknown) => {
       try {
         const next = message.parse(raw);
-        await assertCurrent();
         if (next.type === 'result') {
+          receiptReceived = true;
+          await assertCurrent();
           resolve(next.result);
           return;
         }
+        await assertCurrent();
         const state =
           next.userId === userId && repos.includes(next.repo)
             ? await readOwnerState(next.threadId, userId, next.repo, next.path)
@@ -150,7 +153,9 @@ export function runOwnerWorktreeRetention(input: {
       }
     });
     worker.once('error', reject);
-    worker.once('exit', () => reject(new Error('Worktree inspection stopped before its receipt')));
+    worker.once('exit', () => {
+      if (!receiptReceived) reject(new Error('Worktree inspection stopped before its receipt'));
+    });
   });
 }
 
