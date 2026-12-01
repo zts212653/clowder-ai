@@ -1302,6 +1302,82 @@ describe('work topic domain', () => {
     });
   });
 
+  it('reads every member first page before spending continuation allowance', async () => {
+    // Reviewer counterexample: the first conversation yields endless message pages,
+    // the second holds the work on its very first page.
+    const found = await findSourceWorkAcrossTopic(
+      {
+        contentRef: 'work-second',
+        threads: [
+          { threadId: 'thread-deep', title: 'deep' },
+          { threadId: 'thread-second', title: 'second' },
+        ],
+        catalogueThreadIds: [],
+      },
+      {
+        readCataloguePage: async () => ({ artifacts: [], snapshot: 'snapshot-1' }),
+        readMessagePage: async ({ threadId }) =>
+          threadId === 'thread-deep'
+            ? { messages: [], nextCursor: { timestamp: 1, id: 'cursor' }, exhausted: false }
+            : {
+                messages: [{ id: 'message-second' } as unknown as StoredMessage],
+                exhausted: true,
+              },
+        projectMessage: () => [{ sourceMessageId: 'message-second' }] as unknown as ThreadArtifactDTO[],
+        projectLineage: async ({ artifacts }) =>
+          artifacts.map((artifact) => ({ ...artifact, work: { contentRef: 'work-second', ownerRevision: 4 } })),
+      },
+    );
+    assert.deepEqual(found, {
+      status: 'found',
+      coordinates: { threadId: 'thread-second', messageId: 'message-second', ownerRevision: 4 },
+    });
+  });
+
+  it('prefers an unfinished message scan over an unanchored catalogue card', async () => {
+    const incomplete = await findSourceWorkAcrossTopic(
+      {
+        contentRef: 'work-shared',
+        threads: [{ threadId: 'thread-msg', title: 'messages' }],
+        catalogueThreadIds: ['thread-msg'],
+      },
+      {
+        // The catalogue card has no message anchor (workCardArtifact shape).
+        readCataloguePage: async () => ({
+          artifacts: [{ work: { contentRef: 'work-shared', ownerRevision: 5 } }],
+          snapshot: 'snapshot-1',
+        }),
+        // The message scan can never finish.
+        readMessagePage: async () => ({ messages: [], nextCursor: { timestamp: 1, id: 'c' }, exhausted: false }),
+        projectMessage: () => [],
+        projectLineage: async ({ artifacts }) => artifacts,
+      },
+    );
+    assert.deepEqual(incomplete, { status: 'incomplete' });
+
+    // When the message scan DOES finish with no anchor, the catalogue coordinates
+    // remain usable.
+    const fallback = await findSourceWorkAcrossTopic(
+      {
+        contentRef: 'work-shared',
+        threads: [{ threadId: 'thread-msg', title: 'messages' }],
+        catalogueThreadIds: ['thread-msg'],
+      },
+      {
+        readCataloguePage: async () => ({
+          artifacts: [{ work: { contentRef: 'work-shared', ownerRevision: 5 } }],
+          snapshot: 'snapshot-1',
+        }),
+        readMessagePage: async () => ({ messages: [], exhausted: true }),
+        projectMessage: () => [],
+        projectLineage: async ({ artifacts }) => artifacts,
+      },
+    );
+    assert.deepEqual(fallback, {
+      status: 'found',
+      coordinates: { threadId: 'thread-msg', ownerRevision: 5 },
+    });
+  });
   it('reports an unfinished scan instead of a silent missing source', async () => {
     const threads = Array.from({ length: 40 }, (_, index) => ({
       threadId: `thread-${index}`,
