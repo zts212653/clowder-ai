@@ -140,7 +140,6 @@ export function buildEvalRepairApprovalCard(input: {
   };
 }
 
-export { classifyDrift, snapshot } from '../eval-evidence/eval-repair-approval-port.js';
 export function deriveProposalId(action: EvalRepairCaseAction, owner: EvalRepairApprovalSnapshot): string {
   return `eval-repair-v1-${digest([
     action.caseId,
@@ -257,4 +256,26 @@ export function approvalEnvelopeRef(envelope: ApprovalEnvelope): OwnerTruthRefV1
     ownerFeatureId: 'F246',
     ownerStateRef: `approval-envelope:F266:${envelope.canonicalProposalId}`,
   });
+}
+
+/** Validates and freezes one approval request snapshot. */
+export function snapshot(input: EvalRepairApprovalSnapshot): EvalRepairApprovalSnapshot {
+  return {
+    ownerRef: ownerTruthRefV1Schema.parse(input.ownerRef),
+    ownerAuthorizationRef: ownerTruthRefV1Schema.parse(input.ownerAuthorizationRef),
+    targetVersionRef: exactAssetVersionRefV1Schema.parse(input.targetVersionRef),
+    dispatchRef: ownerTruthRefV1Schema.parse(input.dispatchRef),
+  };
+}
+
+/** `dispatchRef` drift classifies as `owner`, matching the F266 rule. */
+export function classifyDrift(
+  prior: EvalRepairApprovalSnapshot,
+  current: EvalRepairApprovalSnapshot,
+): 'owner' | 'authorization' | 'target' | undefined {
+  if (refIdentity(prior.ownerRef) !== refIdentity(current.ownerRef)) return 'owner';
+  if (refIdentity(prior.ownerAuthorizationRef) !== refIdentity(current.ownerAuthorizationRef)) return 'authorization';
+  if (refIdentity(prior.targetVersionRef) !== refIdentity(current.targetVersionRef)) return 'target';
+  if (refIdentity(prior.dispatchRef) !== refIdentity(current.dispatchRef)) return 'owner';
+  return undefined;
 }

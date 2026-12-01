@@ -27,10 +27,9 @@ export function createEvalRepairApprovalPort(eventLog: IReevalClosureEventLog): 
       const { record } = located;
       return {
         caseId: located.caseId,
-        expectedSequence: located.expectedSequence,
         proposal: projectEvalRepairApprovalRecord(record),
         lifecycle: record.lifecycle,
-        publication: record.publication,
+        publicationState: record.publication.state,
         ...(record.approvalRef ? { approvalRef: record.approvalRef } : {}),
         ...(record.decidedAt ? { decidedAt: record.decidedAt } : {}),
         ...(record.supersededByCaseActionRef ? { supersededByCaseActionRef: record.supersededByCaseActionRef } : {}),

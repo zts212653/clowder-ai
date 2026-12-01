@@ -16,7 +16,6 @@ import type {
   ExactAssetVersionRefV1,
   OwnerTruthRefV1,
 } from '@cat-cafe/shared';
-import { exactAssetVersionRefV1Schema, ownerTruthRefV1Schema, refIdentity } from '@cat-cafe/shared';
 
 /** F266 审批请求快照；同时是 `snapshot` / `classifyDrift` 的比较输入。 */
 export interface EvalRepairApprovalSnapshot {
@@ -121,10 +120,9 @@ export interface EvalRepairMaterializationView {
 
 export interface EvalRepairApprovalLookup {
   readonly caseId: string;
-  readonly expectedSequence: number;
   readonly proposal: EvalRepairProposalView;
   readonly lifecycle: ApprovalLifecycleProjection;
-  readonly publication: ApprovalPublication;
+  readonly publicationState: ApprovalPublication['state'];
   readonly approvalRef?: OwnerTruthRefV1;
   readonly decidedAt?: string;
   readonly supersededByCaseActionRef?: string;
@@ -138,32 +136,6 @@ export interface EvalRepairApprovalLookup {
 /** 漂移维度；`dispatchRef` 漂移按 F266 现有规则归入 `owner`。 */
 export type EvalRepairDriftKind = 'owner' | 'authorization' | 'target' | undefined;
 
-/** Validates and freezes one approval request snapshot; single implementation for both domains. */
-export function snapshot(input: EvalRepairApprovalSnapshot): EvalRepairApprovalSnapshot {
-  return {
-    ownerRef: ownerTruthRefV1Schema.parse(input.ownerRef),
-    ownerAuthorizationRef: ownerTruthRefV1Schema.parse(input.ownerAuthorizationRef),
-    targetVersionRef: exactAssetVersionRefV1Schema.parse(input.targetVersionRef),
-    dispatchRef: ownerTruthRefV1Schema.parse(input.dispatchRef),
-  };
-}
-
-/** dispatchRef drift classifies as owner, matching the F266 rule. */
-export function classifyDrift(
-  prior: EvalRepairApprovalSnapshot,
-  current: EvalRepairApprovalSnapshot,
-): EvalRepairDriftKind {
-  if (refIdentity(prior.ownerRef) !== refIdentity(current.ownerRef)) return 'owner';
-  if (refIdentity(prior.ownerAuthorizationRef) !== refIdentity(current.ownerAuthorizationRef)) return 'authorization';
-  if (refIdentity(prior.targetVersionRef) !== refIdentity(current.targetVersionRef)) return 'target';
-  if (refIdentity(prior.dispatchRef) !== refIdentity(current.dispatchRef)) return 'owner';
-  return undefined;
-}
-
-/**
- * 函数属性声明（非方法），让 `index.ts` 的生产注入按严格检查；
- * 无持久化时 `locate` 返回 null，调用方沿用现有 fail-closed 分支。
- */
 export interface EvalRepairApprovalPort {
   readonly locate: (proposalId: string) => Promise<EvalRepairApprovalLookup | null>;
   readonly snapshot: (input: EvalRepairApprovalSnapshot) => EvalRepairApprovalSnapshot;

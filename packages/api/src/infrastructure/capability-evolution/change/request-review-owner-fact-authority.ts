@@ -54,7 +54,7 @@ export class RequestReviewOwnerFactAuthority {
   constructor(
     private readonly options: {
       eventLog: IReevalClosureEventLog;
-      approvalPort?: EvalRepairApprovalPort;
+      approvalPort: EvalRepairApprovalPort;
       taskStore: Pick<ITaskStore, 'get'>;
       leaseStore: { get(leaseId: string): Promise<Lease | null> };
       invocationRegistry: { peekRecord(invocationId: string): Promise<InvocationRecord | null> };
@@ -63,7 +63,7 @@ export class RequestReviewOwnerFactAuthority {
   ) {}
 
   async authorize(input: { proposalId: string; principal: InvocationRecord }): Promise<AuthorityResult> {
-    const located = await this.options.approvalPort?.locate(input.proposalId);
+    const located = await this.options.approvalPort.locate(input.proposalId);
     if (
       !located ||
       located.lifecycle.resolution !== 'accepted' ||

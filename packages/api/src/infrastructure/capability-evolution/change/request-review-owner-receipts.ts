@@ -20,7 +20,7 @@ import { boundRefs, digest, ownerRef, sameRef, validTime } from './request-revie
 
 interface ReceiptServiceOptions {
   eventLog: IReevalClosureEventLog;
-  approvalPort?: EvalRepairApprovalPort;
+  approvalPort: EvalRepairApprovalPort;
   ledger: RequestReviewOwnerLedger;
   lineageBindingResolver: Pick<RequestReviewLineageBindingResolver, 'resolveProposalScope'>;
   versionVerifier: {
@@ -49,7 +49,7 @@ export class RequestReviewOwnerReceiptService {
   }
 
   private async binding(proposalId: string): Promise<{ located: Located; refs: EvalRepairBoundRefs } | Blocked> {
-    const located = await this.options.approvalPort?.locate(proposalId);
+    const located = await this.options.approvalPort.locate(proposalId);
     if (!located) return { status: 'blocked', reason: 'proposal_not_found' };
     if (located.lifecycle.resolution !== 'accepted') {
       return { status: 'blocked', reason: 'approval_not_accepted' };

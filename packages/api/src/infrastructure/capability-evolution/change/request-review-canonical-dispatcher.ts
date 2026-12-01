@@ -3,11 +3,9 @@ import type { ITaskStore } from '../../../domains/cats/services/stores/ports/Tas
 import {
   type CanonicalRepairDispatchInput,
   type CanonicalRepairDispatchOutcome,
-  classifyDrift,
   type EvalRepairApprovalLookup,
   type EvalRepairApprovalPort,
   type EvalRepairOwnerResolution,
-  snapshot,
 } from '../../eval-evidence/eval-repair-approval-port.js';
 import type { IReevalClosureEventLog } from '../../harness-eval/reeval-closure-event-log.js';
 import type { EvalLifecycleEvent } from '../../harness-eval/reeval-closure-schema.js';
@@ -38,7 +36,7 @@ interface DispatchLease {
 
 interface DispatcherOptions {
   eventLog: IReevalClosureEventLog;
-  approvalPort?: EvalRepairApprovalPort;
+  approvalPort: EvalRepairApprovalPort;
   ledger: RequestReviewOwnerLedger;
   taskStore: Pick<ITaskStore, 'get'>;
   leaseStore: { get(leaseId: string): Promise<DispatchLease | null> };
@@ -90,7 +88,11 @@ function findResponsibility(events: readonly EvalLifecycleEvent[], verdictId: st
   );
 }
 
-function exactApprovalInput(input: CanonicalRepairDispatchInput, located: EvalRepairApprovalLookup): boolean {
+function exactApprovalInput(
+  input: CanonicalRepairDispatchInput,
+  located: EvalRepairApprovalLookup,
+  port: EvalRepairApprovalPort,
+): boolean {
   const record = located;
   return Boolean(
     record.lifecycle.resolution === 'accepted' &&
@@ -106,7 +108,7 @@ function exactApprovalInput(input: CanonicalRepairDispatchInput, located: EvalRe
         ownerStateRef: `eval-repair-proposal:${record.proposal.proposalId}`,
       }) &&
       sameRef(input.approvalRef, record.approvalRef) &&
-      sameRef(snapshot(input), record.materializationAttempt?.dispatchSnapshot),
+      sameRef(port.snapshot(input), record.materializationAttempt?.dispatchSnapshot),
   );
 }
 
@@ -121,8 +123,8 @@ export class RequestReviewCanonicalRepairDispatcher {
     if (!isRequestReviewAssetVersionRef(input.targetVersionRef)) return blocked(input.dispatchId);
     const proposalId = proposalIdFrom(input.proposalRef);
     if (!proposalId) return blocked(input.dispatchId);
-    const located = await this.options.approvalPort?.locate(proposalId);
-    if (!located || !exactApprovalInput(input, located)) return blocked(input.dispatchId);
+    const located = await this.options.approvalPort.locate(proposalId);
+    if (!located || !exactApprovalInput(input, located, this.options.approvalPort)) return blocked(input.dispatchId);
     const scope = await this.options.lineageBindingResolver.resolveProposalScope({
       caseId: located.caseId,
       proposal: located.proposal,
@@ -140,11 +142,14 @@ export class RequestReviewCanonicalRepairDispatcher {
 
     const current = await this.options.resolveCurrentSnapshot();
     if (current.status === 'blocked') return current;
-    const drift = classifyDrift(snapshot(input), snapshot(current));
+    const drift = this.options.approvalPort.classifyDrift(
+      this.options.approvalPort.snapshot(input),
+      this.options.approvalPort.snapshot(current),
+    );
     if (drift) {
       return {
         status: 'stale',
-        currentSnapshot: snapshot(current),
+        currentSnapshot: this.options.approvalPort.snapshot(current),
         rejectionRef: blockerRef(input.dispatchId, 'rejected'),
       };
     }

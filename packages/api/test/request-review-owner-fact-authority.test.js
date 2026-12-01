@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { RequestReviewOwnerFactAuthority } from '../dist/infrastructure/capability-evolution/change/request-review-owner-fact-authority.js';
+import { createEvalRepairApprovalPort } from '../dist/infrastructure/harness-eval/eval-repair-approval-port-adapter.js';
 import {
   actionRef,
   caseAction,
@@ -119,6 +120,7 @@ describe('request-review owner-fact custody authority', () => {
     ]);
     const authority = new RequestReviewOwnerFactAuthority({
       eventLog: approval.eventLog,
+      approvalPort: createEvalRepairApprovalPort(approval.eventLog),
       taskStore: { get: async (id) => (id === task.id ? task : null) },
       leaseStore: { get: async (id) => (id === lease.leaseId ? lease : null) },
       invocationRegistry: { peekRecord: async (id) => records.get(id) ?? null },

@@ -4,6 +4,7 @@ import { MemoryRequestReviewOwnerLedger } from '../dist/infrastructure/capabilit
 import { createRequestReviewDecisionOwner } from '../dist/infrastructure/capability-evolution/change/request-review-decision-owner.js';
 import { RequestReviewLineageBindingResolver } from '../dist/infrastructure/capability-evolution/change/request-review-lineage-binding-resolver.js';
 import { RequestReviewOwnerReceiptService } from '../dist/infrastructure/capability-evolution/change/request-review-owner-receipts.js';
+import { createEvalRepairApprovalPort } from '../dist/infrastructure/harness-eval/eval-repair-approval-port-adapter.js';
 import { actionRef, caseAction, fixture, principal, ref } from './harness-eval/eval-repair-approval-fixtures.js';
 
 const targetVersionRef = {
@@ -91,6 +92,7 @@ async function approvedContext({
   });
   const receipts = new RequestReviewOwnerReceiptService({
     eventLog: approval.eventLog,
+    approvalPort: createEvalRepairApprovalPort(approval.eventLog),
     ledger,
     lineageBindingResolver,
     versionVerifier: {
@@ -264,6 +266,7 @@ describe('F100 request-review owner receipts', () => {
 
     const decisionOwner = createRequestReviewDecisionOwner({
       eventLog: ctx.approval.eventLog,
+      approvalPort: createEvalRepairApprovalPort(ctx.approval.eventLog),
       ledger: ctx.ledger,
       lineageBindingResolver: ctx.lineageBindingResolver,
     });
@@ -283,6 +286,7 @@ describe('F100 request-review owner receipts', () => {
     };
     const blockedDecisionOwner = createRequestReviewDecisionOwner({
       eventLog: ctx.approval.eventLog,
+      approvalPort: createEvalRepairApprovalPort(ctx.approval.eventLog),
       ledger: ctx.ledger,
       lineageBindingResolver: {
         resolveProposalScope: async () => ({ status: 'blocked', reason: 'lineage_mismatch' }),

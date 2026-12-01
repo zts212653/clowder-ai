@@ -5,6 +5,7 @@ import { MemoryRequestReviewOwnerLedger } from '../dist/infrastructure/capabilit
 import { projectRequestReviewVersionFacts } from '../dist/infrastructure/capability-evolution/adapters/request-review/request-review-owner-projection.js';
 import { RequestReviewLineageBindingResolver } from '../dist/infrastructure/capability-evolution/change/request-review-lineage-binding-resolver.js';
 import { RequestReviewOwnerFactAuthority } from '../dist/infrastructure/capability-evolution/change/request-review-owner-fact-authority.js';
+import { createEvalRepairApprovalPort } from '../dist/infrastructure/harness-eval/eval-repair-approval-port-adapter.js';
 import { registerCallbackRequestReviewOwnerRoutes } from '../dist/routes/callback-request-review-owner-routes.js';
 import { actionRef, caseAction, fixture, principal, ref } from './harness-eval/eval-repair-approval-fixtures.js';
 
@@ -116,6 +117,7 @@ async function exerciseForeignEvidence({ ownerLineage, repairTarget }) {
   };
   const authority = new RequestReviewOwnerFactAuthority({
     eventLog: approval.eventLog,
+    approvalPort: createEvalRepairApprovalPort(approval.eventLog),
     taskStore: { get: async (id) => (id === task.id ? task : null) },
     leaseStore: { get: async (id) => (id === lease.leaseId ? lease : null) },
     invocationRegistry: { peekRecord: async (id) => (id === principal.invocationId ? invocation : null) },

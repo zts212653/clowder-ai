@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MemoryRequestReviewOwnerLedger } from '../dist/infrastructure/capability-evolution/adapters/request-review/request-review-owner-ledger.js';
 import { RequestReviewCanonicalRepairDispatcher } from '../dist/infrastructure/capability-evolution/change/request-review-canonical-dispatcher.js';
+import { createEvalRepairApprovalPort } from '../dist/infrastructure/harness-eval/eval-repair-approval-port-adapter.js';
 import {
   actionRef,
   caseAction,
@@ -70,6 +71,7 @@ function custodyFixture(
   const reads = { task: 0, lease: 0 };
   const dispatcher = new RequestReviewCanonicalRepairDispatcher({
     eventLog,
+    approvalPort: createEvalRepairApprovalPort(eventLog),
     ledger,
     taskStore: {
       async get(taskId) {

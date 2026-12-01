@@ -98,12 +98,21 @@ describe('F311 Microduck canonical F266/F246 governance resolvers', () => {
       occurredAt: '2026-09-04T02:00:00.000Z',
     });
     assert.equal(superseded.status, 'superseded');
-    assert.deepEqual(
-      await createMicroduckProposalResolver(createEvalRepairApprovalPort(context.approval.eventLog)).resolve({
-        proposalRef: context.proposalRef,
-      }),
-      { status: 'blocked', code: 'approval_missing' },
-    );
+    const port = createEvalRepairApprovalPort(context.approval.eventLog);
+    // Audit: the superseded proposal is still locatable by its original proposalId even
+    // though it can no longer authorize a dispatch (old Task/lease stay at zero).
+    const audit = await port.locate(context.proposalId);
+    assert.ok(audit);
+    assert.equal(audit.caseId, caseId);
+    assert.ok(audit.supersededByCaseActionRef);
+    assert.deepEqual(await createMicroduckProposalResolver(port).resolve({ proposalRef: context.proposalRef }), {
+      status: 'blocked',
+      code: 'approval_missing',
+    });
+    assert.deepEqual(await createMicroduckApprovalResolver(port).resolve({ proposalRef: context.proposalRef }), {
+      status: 'blocked',
+      code: 'approval_missing',
+    });
   });
 
   it('fails closed when canonical lifecycle persistence is unavailable', async () => {

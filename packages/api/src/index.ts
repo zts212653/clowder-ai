@@ -4437,10 +4437,10 @@ async function initializeApi(
       })
     : undefined;
   const requestReviewOwnerReceipts =
-    requestReviewOwnerLedger && reevalClosureEventLog && requestReviewLineage
+    requestReviewOwnerLedger && reevalClosureEventLog && evalRepairApprovalPort && requestReviewLineage
       ? new RequestReviewOwnerReceiptService({
           eventLog: reevalClosureEventLog,
-          ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
+          approvalPort: evalRepairApprovalPort,
           ledger: requestReviewOwnerLedger,
           lineageBindingResolver: requestReviewLineage,
           versionVerifier: createRequestReviewCommitVersionVerifier(requestReviewOwnerPort),
@@ -4448,10 +4448,10 @@ async function initializeApi(
         })
       : undefined;
   const requestReviewOwnerFactAuthority =
-    reevalClosureEventLog && actionSuccessorLeaseStore && requestReviewLineage
+    reevalClosureEventLog && evalRepairApprovalPort && actionSuccessorLeaseStore && requestReviewLineage
       ? new RequestReviewOwnerFactAuthority({
           eventLog: reevalClosureEventLog,
-          ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
+          approvalPort: evalRepairApprovalPort,
           taskStore,
           leaseStore: actionSuccessorLeaseStore,
           invocationRegistry: registry,
@@ -6157,6 +6157,7 @@ async function initializeApi(
   if (
     evolutionProgramService &&
     reevalClosureEventLog &&
+    evalRepairApprovalPort &&
     requestReviewOwnerLedger &&
     requestReviewOwnerReceipts &&
     actionSuccessorLeaseStore &&
@@ -6169,7 +6170,7 @@ async function initializeApi(
     };
     const requestReviewDispatcher = new RequestReviewCanonicalRepairDispatcher({
       eventLog: reevalClosureEventLog,
-      ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
+      approvalPort: evalRepairApprovalPort,
       ledger: requestReviewOwnerLedger,
       taskStore,
       leaseStore: actionSuccessorLeaseStore,
@@ -6197,7 +6198,7 @@ async function initializeApi(
         },
         decisionOwner: createRequestReviewDecisionOwner({
           eventLog: reevalClosureEventLog,
-          ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
+          approvalPort: evalRepairApprovalPort,
           ledger: requestReviewOwnerLedger,
           lineageBindingResolver: requestReviewLineage,
         }),

@@ -35,7 +35,7 @@ export function createMicroduckProposalResolver(eventLog?: EventLog): MicroduckP
       if (
         !located ||
         located.record.lifecycle.resolution !== 'open' ||
-        located.record.publication.state !== 'anchored' ||
+        located.record.publicationState !== 'anchored' ||
         located.record.supersededByCaseActionRef
       ) {
         return unavailable();
