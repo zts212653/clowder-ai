@@ -80,7 +80,18 @@ test('macOS releases a disposable checkout with its native fsmonitor', { skip: p
   try {
     git(path, 'fsmonitor--daemon', 'start');
     const gitDir = git(path, 'rev-parse', '--absolute-git-dir').trim();
-    assert.ok(lstatSync(join(gitDir, 'fsmonitor--daemon.ipc')).isSocket());
+    const socket = join(gitDir, 'fsmonitor--daemon.ipc');
+    assert.ok(lstatSync(socket).isSocket());
+    const original = join(gitDir, 'fsmonitor--daemon', 'cookies', 'preserve.txt');
+    writeFileSync(original, 'unexpected original');
+    assert.throws(
+      () => fx.finish(path, { cwdProbe: undefined }),
+      /local-only history, Git state, or ignored originals/,
+    );
+    assert.equal(readFileSync(original, 'utf8'), 'unexpected original');
+    assert.ok(lstatSync(socket).isSocket());
+    rmSync(original);
+
     assert.equal(fx.finish(path, { cwdProbe: undefined }).storageDisposition, 'removed');
     assert.equal(existsSync(path), false);
     assert.equal(fx.finish(path, { mode: 'check' }).state, 'released');
