@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type OwnerTruthRefV1, ownerTruthRefV1Schema, refIdentity } from '@cat-cafe/shared';
-import { locateEvalRepairApproval } from '../../harness-eval/eval-repair-approval-contracts.js';
+import type { EvalRepairApprovalPort } from '../../eval-evidence/eval-repair-approval-port.js';
 import type { EvalRepairOwnerRuntimeBindings } from '../../harness-eval/eval-repair-owner-runtime.js';
 import type { IReevalClosureEventLog } from '../../harness-eval/reeval-closure-event-log.js';
 import type {
@@ -48,6 +48,7 @@ type DecisionOwner = EvalRepairOwnerRuntimeBindings['decisionOwner'];
 type DecisionInput = Parameters<DecisionOwner['execute']>[0];
 type DecisionOptions = {
   eventLog: IReevalClosureEventLog;
+  approvalPort?: EvalRepairApprovalPort;
   ledger: RequestReviewOwnerLedger;
   lineageBindingResolver: Pick<RequestReviewLineageBindingResolver, 'resolveProposalScope'>;
 };
@@ -56,13 +57,13 @@ async function resolveDecisionContext(options: DecisionOptions, input: DecisionI
   const proposalId =
     input.proposalRef.ownerFeatureId === 'F266' ? proposalIdFrom(input.proposalRef.ownerStateRef) : undefined;
   if (!proposalId) return { status: 'blocked' as const, reason: 'proposal_mismatch' as const };
-  const located = await locateEvalRepairApproval(options.eventLog, proposalId);
-  if (!located?.record.materialization || located.record.supersededByCaseActionRef) {
+  const located = await options.approvalPort?.locate(proposalId);
+  if (!located?.materialization || located.supersededByCaseActionRef) {
     return { status: 'blocked' as const, reason: 'approval_not_materialized' as const };
   }
   const scope = await options.lineageBindingResolver.resolveProposalScope({
     caseId: located.caseId,
-    proposal: located.record.proposal,
+    proposal: located.proposal,
   });
   if (scope.status === 'blocked') return { status: 'blocked' as const, reason: 'proposal_mismatch' as const };
   const events = await options.ledger.read();
@@ -131,6 +132,7 @@ async function commitDecision(
 
 export function createRequestReviewDecisionOwner(options: {
   eventLog: IReevalClosureEventLog;
+  approvalPort?: EvalRepairApprovalPort;
   ledger: RequestReviewOwnerLedger;
   lineageBindingResolver: Pick<RequestReviewLineageBindingResolver, 'resolveProposalScope'>;
   now?: () => string;

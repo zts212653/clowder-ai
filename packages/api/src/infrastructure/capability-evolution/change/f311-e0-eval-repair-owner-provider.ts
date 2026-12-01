@@ -1,6 +1,6 @@
 import { type OwnerTruthRefV1, ownerTruthRefV1Schema, refIdentity } from '@cat-cafe/shared';
 import type { InvocationRecord } from '../../../domains/cats/services/agents/invocation/InvocationRegistry.js';
-import type { EvalRepairAuthenticatedPrincipal } from '../../harness-eval/eval-repair-approval-contracts.js';
+import type { EvalRepairAuthenticatedPrincipal } from '../../eval-evidence/eval-repair-approval-port.js';
 import type {
   EvalRepairOwnerRuntimeBindingProvider,
   EvalRepairOwnerRuntimeBindings,

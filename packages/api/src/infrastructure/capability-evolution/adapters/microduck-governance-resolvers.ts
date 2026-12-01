@@ -1,27 +1,26 @@
 import type { OwnerTruthRefV1 } from '@cat-cafe/shared';
-import { locateEvalRepairApproval } from '../../harness-eval/eval-repair-approval-contracts.js';
+import type { EvalRepairApprovalPort } from '../../eval-evidence/eval-repair-approval-port.js';
 import { proposalIdFromRef } from '../../harness-eval/eval-repair-evolution-owner-projection.js';
 import { evalRepairProposalRef } from '../../harness-eval/eval-repair-outcome-refs.js';
-import type { IReevalClosureEventLog } from '../../harness-eval/reeval-closure-event-log.js';
 import type {
   MicroduckApprovalResolver,
   MicroduckBlocked,
   MicroduckProposalResolver,
 } from './microduck-owner-contract.js';
 
-type EventLog = IReevalClosureEventLog;
+type EventLog = EvalRepairApprovalPort;
 
 const unavailable = (): MicroduckBlocked => ({ status: 'blocked', code: 'approval_missing' });
 
 async function locate(eventLog: EventLog | undefined, proposalRef: OwnerTruthRefV1) {
   const proposalId = proposalIdFromRef(proposalRef);
   if (!eventLog || !proposalId) return undefined;
-  const located = await locateEvalRepairApproval(eventLog, proposalId);
-  if (!located || !located.record.proposal.ownerLineage) return undefined;
+  const located = await eventLog.locate(proposalId);
+  if (!located || !located.proposal.ownerLineage) return undefined;
   return {
-    record: located.record,
-    proposalRef: evalRepairProposalRef(located.record.proposal.proposalId),
-    lineage: located.record.proposal.ownerLineage,
+    record: located,
+    proposalRef: evalRepairProposalRef(located.proposal.proposalId),
+    lineage: located.proposal.ownerLineage,
   };
 }
 

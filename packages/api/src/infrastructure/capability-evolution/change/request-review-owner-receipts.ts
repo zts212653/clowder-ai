@@ -1,6 +1,9 @@
 import { type ExactAssetVersionRefV1, type OwnerTruthRefV1 } from '@cat-cafe/shared';
+import type {
+  EvalRepairApprovalLookup,
+  EvalRepairApprovalPort,
+} from '../../eval-evidence/eval-repair-approval-port.js';
 import type { EvalReleaseTruthResolver } from '../../harness-eval/eval-release-truth-resolver.js';
-import { locateEvalRepairApproval } from '../../harness-eval/eval-repair-approval-contracts.js';
 import type {
   EvalRepairBoundRefs,
   EvalRepairFreshOutcomeReceipt,
@@ -17,6 +20,7 @@ import { boundRefs, digest, ownerRef, sameRef, validTime } from './request-revie
 
 interface ReceiptServiceOptions {
   eventLog: IReevalClosureEventLog;
+  approvalPort?: EvalRepairApprovalPort;
   ledger: RequestReviewOwnerLedger;
   lineageBindingResolver: Pick<RequestReviewLineageBindingResolver, 'resolveProposalScope'>;
   versionVerifier: {
@@ -35,7 +39,7 @@ interface ReceiptServiceOptions {
 type Blocked = { status: 'blocked'; reason: string };
 type Recorded = { status: 'recorded' | 'duplicate'; receiptRef: OwnerTruthRefV1 };
 
-type Located = NonNullable<Awaited<ReturnType<typeof locateEvalRepairApproval>>>;
+type Located = EvalRepairApprovalLookup;
 
 export class RequestReviewOwnerReceiptService {
   private readonly now: () => string;
@@ -45,16 +49,16 @@ export class RequestReviewOwnerReceiptService {
   }
 
   private async binding(proposalId: string): Promise<{ located: Located; refs: EvalRepairBoundRefs } | Blocked> {
-    const located = await locateEvalRepairApproval(this.options.eventLog, proposalId);
+    const located = await this.options.approvalPort?.locate(proposalId);
     if (!located) return { status: 'blocked', reason: 'proposal_not_found' };
-    if (located.record.lifecycle.resolution !== 'accepted') {
+    if (located.lifecycle.resolution !== 'accepted') {
       return { status: 'blocked', reason: 'approval_not_accepted' };
     }
-    if (located.record.supersededByCaseActionRef) return { status: 'blocked', reason: 'approval_superseded' };
-    if (!located.record.materialization) return { status: 'blocked', reason: 'approval_not_materialized' };
+    if (located.supersededByCaseActionRef) return { status: 'blocked', reason: 'approval_superseded' };
+    if (!located.materialization) return { status: 'blocked', reason: 'approval_not_materialized' };
     const scope = await this.options.lineageBindingResolver.resolveProposalScope({
       caseId: located.caseId,
-      proposal: located.record.proposal,
+      proposal: located.proposal,
     });
     if (scope.status === 'blocked') return { status: 'blocked', reason: 'binding_missing' };
     const refs = boundRefs(located);
@@ -118,7 +122,7 @@ export class RequestReviewOwnerReceiptService {
     ) {
       return { status: 'blocked', reason: 'asset_transition_unverified' };
     }
-    const decisionAt = validTime(binding.located.record.decidedAt ?? '');
+    const decisionAt = validTime(binding.located.decidedAt ?? '');
     const changedAt = validTime(input.changedAt);
     const loadedAt = validTime(input.loadedAt);
     if (!decisionAt || !changedAt || !loadedAt || changedAt < decisionAt || loadedAt < changedAt) {
@@ -156,7 +160,7 @@ export class RequestReviewOwnerReceiptService {
     if ('status' in binding) return binding;
     const recordedAt = validTime(input.recordedAt);
     const nextEvalAt = validTime(input.nextEvalAt);
-    const decisionAt = validTime(binding.located.record.decidedAt ?? '');
+    const decisionAt = validTime(binding.located.decidedAt ?? '');
     if (!decisionAt || !recordedAt || !nextEvalAt || recordedAt < decisionAt || nextEvalAt <= recordedAt) {
       return { status: 'blocked', reason: 'invalid_receipt_time' };
     }

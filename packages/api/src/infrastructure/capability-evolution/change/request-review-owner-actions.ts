@@ -3,7 +3,7 @@ import { exactAssetVersionRefV1Schema, ownerTruthRefV1Schema, refIdentity } from
 import type {
   CanonicalRepairDispatchInput,
   EvalRepairOwnerResolution,
-} from '../../harness-eval/eval-repair-approval-contracts.js';
+} from '../../eval-evidence/eval-repair-approval-port.js';
 import type { RequestReviewOwnerActions } from '../adapters/request-review/request-review-owner-adapter.js';
 import type { RequestReviewCanonicalRepairDispatcher } from './request-review-canonical-dispatcher.js';
 import type { RequestReviewOwnerReceiptService } from './request-review-owner-receipts.js';

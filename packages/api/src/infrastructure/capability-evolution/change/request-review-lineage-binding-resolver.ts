@@ -3,8 +3,8 @@ import { refIdentity } from '@cat-cafe/shared';
 import type {
   EvalRepairCaseAction,
   EvalRepairOwnerLineage,
-} from '../../harness-eval/eval-repair-approval-contracts.js';
-import type { EvalRepairApprovalRecord } from '../../harness-eval/eval-repair-approval-projection.js';
+  EvalRepairProposalView,
+} from '../../eval-evidence/eval-repair-approval-port.js';
 import {
   isRequestReviewAssetVersionRef,
   REQUEST_REVIEW_EVOLUTION_PROGRAM_ID,
@@ -32,10 +32,7 @@ type Resolution =
 
 export interface RequestReviewProposalScope {
   caseId: string;
-  proposal: Pick<
-    EvalRepairApprovalRecord['proposal'],
-    'caseActionRef' | 'verdictId' | 'requestSnapshot' | 'ownerLineage'
-  >;
+  proposal: Pick<EvalRepairProposalView, 'caseActionRef' | 'verdictId' | 'requestSnapshot' | 'ownerLineage'>;
 }
 
 function sameRef(left: unknown, right: unknown): boolean {

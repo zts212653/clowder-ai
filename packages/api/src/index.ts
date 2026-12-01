@@ -3906,6 +3906,12 @@ async function initializeApi(
   const reevalClosureEventLog = redis
     ? new (await import('./infrastructure/harness-eval/reeval-closure-event-log.js')).RedisReevalClosureEventLog(redis)
     : undefined;
+  // T6-C: one Host approval port over the same F266 event log; absent without Redis.
+  const evalRepairApprovalPort = reevalClosureEventLog
+    ? (await import('./infrastructure/harness-eval/eval-repair-approval-port-adapter.js')).createEvalRepairApprovalPort(
+        reevalClosureEventLog,
+      )
+    : undefined;
   // F278: one durable disposition ledger shared by every projection and writer.
   // Without Redis, the routes remain visible but fail closed with 503 instead
   // of acknowledging non-durable review state.
@@ -4374,8 +4380,8 @@ async function initializeApi(
   registerMicroduckLocalOwnerRuntime({ repoRoot: findMonorepoRoot(process.cwd()) });
   const evolutionProgramAdapterRegistry = new ProgramAdapterRegistry();
   const microduckRuntimeAdapter = createMicroduckRuntimeAdapter({
-    proposalResolver: createMicroduckProposalResolver(reevalClosureEventLog),
-    approvalResolver: createMicroduckApprovalResolver(reevalClosureEventLog),
+    proposalResolver: createMicroduckProposalResolver(evalRepairApprovalPort),
+    approvalResolver: createMicroduckApprovalResolver(evalRepairApprovalPort),
   });
   evolutionProgramAdapterRegistry.register(microduckRuntimeAdapter);
   evolutionProgramAdapterRegistry.register(
@@ -4434,6 +4440,7 @@ async function initializeApi(
     requestReviewOwnerLedger && reevalClosureEventLog && requestReviewLineage
       ? new RequestReviewOwnerReceiptService({
           eventLog: reevalClosureEventLog,
+          ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
           ledger: requestReviewOwnerLedger,
           lineageBindingResolver: requestReviewLineage,
           versionVerifier: createRequestReviewCommitVersionVerifier(requestReviewOwnerPort),
@@ -4444,6 +4451,7 @@ async function initializeApi(
     reevalClosureEventLog && actionSuccessorLeaseStore && requestReviewLineage
       ? new RequestReviewOwnerFactAuthority({
           eventLog: reevalClosureEventLog,
+          ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
           taskStore,
           leaseStore: actionSuccessorLeaseStore,
           invocationRegistry: registry,
@@ -6161,6 +6169,7 @@ async function initializeApi(
     };
     const requestReviewDispatcher = new RequestReviewCanonicalRepairDispatcher({
       eventLog: reevalClosureEventLog,
+      ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
       ledger: requestReviewOwnerLedger,
       taskStore,
       leaseStore: actionSuccessorLeaseStore,
@@ -6188,6 +6197,7 @@ async function initializeApi(
         },
         decisionOwner: createRequestReviewDecisionOwner({
           eventLog: reevalClosureEventLog,
+          ...(evalRepairApprovalPort ? { approvalPort: evalRepairApprovalPort } : {}),
           ledger: requestReviewOwnerLedger,
           lineageBindingResolver: requestReviewLineage,
         }),

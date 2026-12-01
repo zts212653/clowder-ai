@@ -6,7 +6,7 @@ import type {
   EvalRepairAuthenticatedPrincipal,
   EvalRepairOwnerLineage,
   EvalRepairOwnerResolution,
-} from '../../harness-eval/eval-repair-approval-contracts.js';
+} from '../../eval-evidence/eval-repair-approval-port.js';
 import type {
   EvalRepairFreshOutcomeReceipt,
   EvalRepairInterventionReceipt,

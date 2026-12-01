@@ -1,6 +1,6 @@
 import type { InvocationRecord } from '../../../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { ITaskStore } from '../../../domains/cats/services/stores/ports/TaskStore.js';
-import { locateEvalRepairApproval } from '../../harness-eval/eval-repair-approval-contracts.js';
+import type { EvalRepairApprovalPort } from '../../eval-evidence/eval-repair-approval-port.js';
 import type { IReevalClosureEventLog } from '../../harness-eval/reeval-closure-event-log.js';
 import type { EvalLifecycleEvent } from '../../harness-eval/reeval-closure-schema.js';
 import type { RequestReviewLineageBindingResolver } from './request-review-lineage-binding-resolver.js';
@@ -54,6 +54,7 @@ export class RequestReviewOwnerFactAuthority {
   constructor(
     private readonly options: {
       eventLog: IReevalClosureEventLog;
+      approvalPort?: EvalRepairApprovalPort;
       taskStore: Pick<ITaskStore, 'get'>;
       leaseStore: { get(leaseId: string): Promise<Lease | null> };
       invocationRegistry: { peekRecord(invocationId: string): Promise<InvocationRecord | null> };
@@ -62,26 +63,26 @@ export class RequestReviewOwnerFactAuthority {
   ) {}
 
   async authorize(input: { proposalId: string; principal: InvocationRecord }): Promise<AuthorityResult> {
-    const located = await locateEvalRepairApproval(this.options.eventLog, input.proposalId);
+    const located = await this.options.approvalPort?.locate(input.proposalId);
     if (
       !located ||
-      located.record.lifecycle.resolution !== 'accepted' ||
-      !located.record.materialization ||
-      located.record.supersededByCaseActionRef
+      located.lifecycle.resolution !== 'accepted' ||
+      !located.materialization ||
+      located.supersededByCaseActionRef
     ) {
       return { status: 'blocked', reason: 'owner_custody_missing' };
     }
     const scope = await this.options.lineageBindingResolver.resolveProposalScope({
       caseId: located.caseId,
-      proposal: located.record.proposal,
+      proposal: located.proposal,
     });
     if (scope.status === 'blocked') {
       return { status: 'blocked', reason: 'owner_scope_mismatch' };
     }
-    const materialized = located.record.materialization;
+    const materialized = located.materialization;
     const responsibility = responsibilityFor(
       await this.options.eventLog.read(located.caseId),
-      located.record.proposal.verdictId,
+      located.proposal.verdictId,
       materialized.taskRef.ownerStateRef,
       materialized.leaseRef.ownerStateRef,
     );

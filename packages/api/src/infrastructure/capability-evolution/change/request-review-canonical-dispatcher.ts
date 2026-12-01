@@ -4,10 +4,11 @@ import {
   type CanonicalRepairDispatchInput,
   type CanonicalRepairDispatchOutcome,
   classifyDrift,
+  type EvalRepairApprovalLookup,
+  type EvalRepairApprovalPort,
   type EvalRepairOwnerResolution,
-  locateEvalRepairApproval,
   snapshot,
-} from '../../harness-eval/eval-repair-approval-contracts.js';
+} from '../../eval-evidence/eval-repair-approval-port.js';
 import type { IReevalClosureEventLog } from '../../harness-eval/reeval-closure-event-log.js';
 import type { EvalLifecycleEvent } from '../../harness-eval/reeval-closure-schema.js';
 import {
@@ -37,6 +38,7 @@ interface DispatchLease {
 
 interface DispatcherOptions {
   eventLog: IReevalClosureEventLog;
+  approvalPort?: EvalRepairApprovalPort;
   ledger: RequestReviewOwnerLedger;
   taskStore: Pick<ITaskStore, 'get'>;
   leaseStore: { get(leaseId: string): Promise<DispatchLease | null> };
@@ -88,11 +90,8 @@ function findResponsibility(events: readonly EvalLifecycleEvent[], verdictId: st
   );
 }
 
-function exactApprovalInput(
-  input: CanonicalRepairDispatchInput,
-  located: NonNullable<Awaited<ReturnType<typeof locateEvalRepairApproval>>>,
-): boolean {
-  const record = located.record;
+function exactApprovalInput(input: CanonicalRepairDispatchInput, located: EvalRepairApprovalLookup): boolean {
+  const record = located;
   return Boolean(
     record.lifecycle.resolution === 'accepted' &&
       record.approvalRef &&
@@ -122,11 +121,11 @@ export class RequestReviewCanonicalRepairDispatcher {
     if (!isRequestReviewAssetVersionRef(input.targetVersionRef)) return blocked(input.dispatchId);
     const proposalId = proposalIdFrom(input.proposalRef);
     if (!proposalId) return blocked(input.dispatchId);
-    const located = await locateEvalRepairApproval(this.options.eventLog, proposalId);
+    const located = await this.options.approvalPort?.locate(proposalId);
     if (!located || !exactApprovalInput(input, located)) return blocked(input.dispatchId);
     const scope = await this.options.lineageBindingResolver.resolveProposalScope({
       caseId: located.caseId,
-      proposal: located.record.proposal,
+      proposal: located.proposal,
     });
     if (scope.status === 'blocked') return blocked(input.dispatchId);
 
@@ -136,7 +135,7 @@ export class RequestReviewCanonicalRepairDispatcher {
       if (existing.proposalId !== proposalId || !sameRef(existing.assetVersionRef, input.targetVersionRef)) {
         throw new Error('request-review dispatch idempotency collision');
       }
-      return this.resolveReceipt(located.caseId, located.record.proposal.verdictId, false);
+      return this.resolveReceipt(located.caseId, located.proposal.verdictId, false);
     }
 
     const current = await this.options.resolveCurrentSnapshot();
@@ -149,7 +148,7 @@ export class RequestReviewCanonicalRepairDispatcher {
         rejectionRef: blockerRef(input.dispatchId, 'rejected'),
       };
     }
-    const custody = await this.resolveReceipt(located.caseId, located.record.proposal.verdictId, true);
+    const custody = await this.resolveReceipt(located.caseId, located.proposal.verdictId, true);
     if (custody.status !== 'materialized') return custody;
     const appended = await this.options.ledger.append({
       schemaVersion: 1,

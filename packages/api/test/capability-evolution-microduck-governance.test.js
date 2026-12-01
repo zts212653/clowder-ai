@@ -4,6 +4,7 @@ import {
   createMicroduckApprovalResolver,
   createMicroduckProposalResolver,
 } from '../dist/infrastructure/capability-evolution/adapters/microduck-governance-resolvers.js';
+import { createEvalRepairApprovalPort } from '../dist/infrastructure/harness-eval/eval-repair-approval-port-adapter.js';
 import { evalRepairProposalRef } from '../dist/infrastructure/harness-eval/eval-repair-outcome-refs.js';
 import { supersedeEvalRepairApproval } from '../dist/infrastructure/harness-eval/eval-repair-supersession.js';
 import {
@@ -39,7 +40,7 @@ async function proposed() {
 describe('F311 Microduck canonical F266/F246 governance resolvers', () => {
   it('projects only an anchored, open proposal with exact F311 owner lineage', async () => {
     const context = await proposed();
-    const resolver = createMicroduckProposalResolver(context.approval.eventLog);
+    const resolver = createMicroduckProposalResolver(createEvalRepairApprovalPort(context.approval.eventLog));
 
     assert.deepEqual(await resolver.resolve({ proposalRef: context.proposalRef }), {
       status: 'pending',
@@ -69,7 +70,7 @@ describe('F311 Microduck canonical F266/F246 governance resolvers', () => {
       decidedByUserId: principal.userId,
     });
     assert.equal(accepted.status, 'accepted');
-    const resolver = createMicroduckApprovalResolver(context.approval.eventLog);
+    const resolver = createMicroduckApprovalResolver(createEvalRepairApprovalPort(context.approval.eventLog));
     const resolved = await resolver.resolve({ proposalRef: context.proposalRef });
 
     assert.equal(resolved.status, 'approved');
@@ -98,7 +99,7 @@ describe('F311 Microduck canonical F266/F246 governance resolvers', () => {
     });
     assert.equal(superseded.status, 'superseded');
     assert.deepEqual(
-      await createMicroduckProposalResolver(context.approval.eventLog).resolve({
+      await createMicroduckProposalResolver(createEvalRepairApprovalPort(context.approval.eventLog)).resolve({
         proposalRef: context.proposalRef,
       }),
       { status: 'blocked', code: 'approval_missing' },

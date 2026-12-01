@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { type OwnerTruthRefV1, ownerTruthRefV1Schema, refIdentity } from '@cat-cafe/shared';
-import { locateEvalRepairApproval } from '../../harness-eval/eval-repair-approval-contracts.js';
+import type { EvalRepairApprovalLookup } from '../../eval-evidence/eval-repair-approval-port.js';
 import type { EvalRepairBoundRefs } from '../../harness-eval/eval-repair-outcome-contracts.js';
 import { evalRepairCaseRef, evalRepairProposalRef } from '../../harness-eval/eval-repair-outcome-refs.js';
 import { REQUEST_REVIEW_OWNER_FEATURE_ID } from '../adapters/request-review/request-review-owner-identity.js';
 
-type Located = NonNullable<Awaited<ReturnType<typeof locateEvalRepairApproval>>>;
+type Located = EvalRepairApprovalLookup;
 
 export function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -32,7 +32,7 @@ export function validTime(value: string): number | undefined {
 }
 
 export function boundRefs(located: Located): EvalRepairBoundRefs | null {
-  const record = located.record;
+  const record = located;
   if (!record.approvalRef || !record.proposal.ownerLineage) return null;
   return {
     caseRef: evalRepairCaseRef(located.caseId, record.proposal.verdictId),

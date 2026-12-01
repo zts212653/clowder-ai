@@ -34,6 +34,14 @@ export function createEvalRepairApprovalPort(eventLog: IReevalClosureEventLog): 
         ...(record.approvalRef ? { approvalRef: record.approvalRef } : {}),
         ...(record.decidedAt ? { decidedAt: record.decidedAt } : {}),
         ...(record.supersededByCaseActionRef ? { supersededByCaseActionRef: record.supersededByCaseActionRef } : {}),
+        ...(record.materializationAttempt
+          ? {
+              materializationAttempt: {
+                dispatchId: record.materializationAttempt.dispatchId,
+                dispatchSnapshot: record.materializationAttempt.dispatchSnapshot,
+              },
+            }
+          : {}),
         ...(record.materialization
           ? {
               materialization: {
