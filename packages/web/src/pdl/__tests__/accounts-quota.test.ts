@@ -285,9 +285,9 @@ it('groups confirmed Codex sources after a native A to B switch without merging 
   await runInContext('A.accRelogin({ id: "managed-unknown" })', context);
   expect(post).toHaveBeenCalledWith('/api/accounts/managed-unknown/codex/login/start');
 
-  const preview = vi.fn(async (_path: string, _options: unknown, _body: unknown) => {
-    throw Object.assign(new Error('native identity changed'), { status: 409 });
-  });
+  const preview = vi
+    .fn<(...args: [string, unknown, unknown]) => Promise<never>>()
+    .mockRejectedValue(Object.assign(new Error('native identity changed'), { status: 409 }));
   context.api.post = preview;
   context.dialog = vi.fn();
   await runInContext('A.accSwitch({ k: "codex" })', context);
