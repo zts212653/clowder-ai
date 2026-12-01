@@ -35,7 +35,7 @@ async function until(predicate) {
 
 async function settlingQueue(
   t,
-  { pauseBeforeChild = false, pauseAfterRegistration = false, sibling, queuePreparationTimeoutMs, providerError } = {},
+  { pauseBeforeChild = false, pauseAfterRegistration = false, sibling, providerError } = {},
 ) {
   const threadId = 'settlement-thread';
   const userId = 'settlement-user';
@@ -134,20 +134,17 @@ async function settlingQueue(
       if (!preparing && !providerError) await pauseProducer();
     },
   };
-  const processor = new QueueProcessor(
-    {
-      queue,
-      invocationTracker,
-      invocationRecordStore,
-      turnExecutionStore,
-      messageStore,
-      draftStore,
-      router,
-      socketManager,
-      log,
-    },
-    { queuePreparationTimeoutMs },
-  );
+  const processor = new QueueProcessor({
+    queue,
+    invocationTracker,
+    invocationRecordStore,
+    turnExecutionStore,
+    messageStore,
+    draftStore,
+    router,
+    socketManager,
+    log,
+  });
   const thread = { id: threadId, title: 'Settlement', projectPath: '/project/settlement', createdBy: userId };
   const sessionLocks = { forceReleaseByScope: mock.fn(() => ({ releasedHolders: 0, rejectedWaiters: 0, catIds: [] })) };
   const app = Fastify();
@@ -267,12 +264,18 @@ function queueOwnerReaper(h, overrides) {
   });
 }
 
-it('owner sweep keeps a slow Codex queue preparation so the reply can complete', async (t) => {
+it('keeps a Codex preparation beyond two minutes while its exact owner is still active', async (t) => {
+  const schedule = t.mock.method(globalThis, 'setTimeout');
   const h = await settlingQueue(t, { pauseBeforeChild: true });
+  assert.equal(
+    schedule.mock.calls.some(({ arguments: [, delayMs] }) => delayMs === 120_000),
+    false,
+    'preparation must not schedule an automatic two-minute Stop',
+  );
   assert.equal(h.processor.listStaleProcessingLeases()[0]?.executionId, h.parentId);
   assert.deepEqual(await h.turnExecutionStore.listByParent(h.parentId), []);
 
-  const sweep = await queueOwnerReaper(h).runOnce();
+  const sweep = await queueOwnerReaper(h, { now: () => Date.now() + 121_000 }).runOnce();
   assert.equal((await h.invocationRecordStore.get(h.parentId)).status, 'running');
   assert.equal(sweep.keptActive, 1);
   await assertSuccessfulSettlement(h);
@@ -292,34 +295,8 @@ it('exposes the claimed row as processing without offering append', async (t) =>
   await assertSuccessfulSettlement(h);
 });
 
-it('requeues a preparation that does not resume and fences its late child from a replacement', async (t) => {
-  const h = await settlingQueue(t, { pauseBeforeChild: true, queuePreparationTimeoutMs: 1_000 });
-  const entry = h.queue.list(h.threadId, h.userId)[0];
-
-  await until(() => !h.processor.hasProcessingSlotReservation(h.threadId, h.catId));
-  assert.equal((await h.invocationRecordStore.get(h.parentId)).error, 'queue_preparation_timeout');
-  assert.equal(h.invocationTracker.has(h.threadId, h.catId), false);
-  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id)?.status, 'queued');
-  assert.equal((await queueOwnerReaper(h).runOnce()).reaped, 0);
-
-  const replacement = h.invocationTracker.tryStartThread(h.threadId, h.catId, h.userId, [], 'replacement-parent');
-  assert.ok(replacement);
-  h.resumeProducer();
-  await until(() => h.turnExecutionStore.get('settlement-child'));
-  assert.match((await h.lateAdmissionRejected).message, /queue_preparation_timeout|Lifecycle ActiveRun owner mismatch/);
-  assert.equal(h.invocationTracker.getExecutionId(h.threadId, h.catId), 'replacement-parent');
-  assert.equal(h.queue.getEntrySnapshot(h.threadId, h.userId, entry.id)?.status, 'queued');
-  const source = await h.messageStore.getById(entry.payload.messageId);
-  assert.equal(source.deliveryStatus, 'queued');
-  assert.deepEqual(source.lifecycle.dispatchRefs, []);
-  assert.equal(
-    h.messageStore.getRecent(10, h.userId).some((row) => row.lifecycle?.kind === 'response'),
-    false,
-  );
-});
-
 it('stops a preparing entry from the Stop route without starting a provider', async (t) => {
-  const h = await settlingQueue(t, { pauseBeforeChild: true, queuePreparationTimeoutMs: 60_000 });
+  const h = await settlingQueue(t, { pauseBeforeChild: true });
   const entry = h.queue.list(h.threadId, h.userId)[0];
 
   const stop = await h.app.inject({

@@ -716,22 +716,22 @@ async function* readQueueRouteDuringPreparation<T>(
   isPreparing: () => boolean,
 ): AsyncIterable<T> {
   const iterator = route[Symbol.asyncIterator]();
-  let onTimeout!: () => void;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    onTimeout = () => reject(signal.reason);
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
   });
-  signal.addEventListener('abort', onTimeout, { once: true });
+  signal.addEventListener('abort', onAbort, { once: true });
   try {
     while (true) {
       const next = iterator.next();
-      const event = isPreparing() ? await Promise.race([next, deadline]) : await next;
+      const event = isPreparing() ? await Promise.race([next, aborted]) : await next;
       if (event.done) return;
       yield event.value;
     }
   } finally {
-    signal.removeEventListener('abort', onTimeout);
+    signal.removeEventListener('abort', onAbort);
     // A route stuck before its first child may also never answer return().
-    // It cannot get past the expired admission fence when it resumes.
+    // Its abort signal also fences admission when it resumes.
     if (signal.aborted) void iterator.return?.().catch(() => {});
     else await iterator.return?.();
   }
@@ -780,7 +780,6 @@ export class QueueProcessor {
   >();
   /** F118: age threshold for explicit owner-reaper candidacy (default 75min). */
   private processingSlotTtlMs: number;
-  private readonly queuePreparationTimeoutMs: number;
   private readonly sessionContinuationCoordinator?: SessionContinuationCoordinatorLike;
   /** #502 PR2: bounded auto-continuation guard, in-memory per process. */
   private continuationWindows = new Map<string, number[]>();
@@ -798,7 +797,6 @@ export class QueueProcessor {
     deps: QueueProcessorDeps,
     opts?: {
       processingSlotTtlMs?: number;
-      queuePreparationTimeoutMs?: number;
       callerDispatchProcessStart?: { processGenerationId: string };
       retryDeferral?: QueueRetryDeferralOptions;
     },
@@ -810,7 +808,6 @@ export class QueueProcessor {
       );
     }, opts?.retryDeferral);
     this.processingSlotTtlMs = opts?.processingSlotTtlMs ?? DEFAULT_PRESTART_RESERVATION_TTL_MS;
-    this.queuePreparationTimeoutMs = opts?.queuePreparationTimeoutMs ?? 2 * 60_000;
     this.sessionContinuationCoordinator =
       deps.sessionContinuationCoordinator ?? QueueProcessor.createSessionContinuationCoordinator(deps.threadStore);
     this.callerDispatchObservations = deps.callerDispatchObservationRegistry ?? new CallerDispatchObservationRegistry();
@@ -5306,7 +5303,6 @@ export class QueueProcessor {
     let prestartAdmissionDeferred = false;
     let prestartClaimRestored = false;
     let lifecycleTransferStarted = false;
-    let queuePreparationDeadline: ReturnType<typeof setTimeout> | undefined;
     const stoppedPreparingTargets = new Set<string>();
     let lifecycleReceiverPersisted = false;
     let preAdmissionSettlementAttempted = false;
@@ -6375,6 +6371,7 @@ export class QueueProcessor {
 
       routePreparationStartedAt = performance.now();
       const queuePreparation = new AbortController();
+      const canStopDuringPreparation = isPublicQueueEntry(entry);
       let awaitingFirstChild = true;
       const abortPreparation = (reason: string, target?: string) => {
         const error = new Error(reason);
@@ -6388,13 +6385,7 @@ export class QueueProcessor {
         // race needs the distinguishable reason.
         controller?.abort(reason === PREPARATION_STOPPED ? 'user_cancel' : error);
       };
-      if (isPublicQueueEntry(entry)) {
-        queuePreparationDeadline = setTimeout(() => {
-          const error = new Error('queue_preparation_timeout');
-          queuePreparation.abort(error);
-          controller?.abort(error);
-        }, this.queuePreparationTimeoutMs);
-        queuePreparationDeadline.unref();
+      if (canStopDuringPreparation) {
         for (const target of targetCats) {
           this.activePreparations.set(preparationStopKey(threadId, target, userId), {
             entryId: entry.id,
@@ -6594,7 +6585,6 @@ export class QueueProcessor {
               throw new Error('Lifecycle ActiveRun owner mismatch: ' + input.invocationId);
             }
             awaitingFirstChild = false;
-            clearTimeout(queuePreparationDeadline);
             this.activePreparations.delete(preparationStopKey(threadId, input.catId, userId));
             const responseAdmissionStartedAt = performance.now();
             let interruptLifecycleResponse: ((reason: string) => Promise<void>) | undefined;
@@ -6979,7 +6969,7 @@ export class QueueProcessor {
             : {}),
         },
       );
-      const routeEvents = queuePreparationDeadline
+      const routeEvents = canStopDuringPreparation
         ? readQueueRouteDuringPreparation(route, queuePreparation.signal, () => awaitingFirstChild)
         : route;
       for await (const msg of routeEvents) {
@@ -7569,7 +7559,7 @@ export class QueueProcessor {
               {
                 type: 'error',
                 catId: targetCats[0] ?? 'system',
-                error: errMsg === 'queue_preparation_timeout' ? '准备发送超时，消息仍保留在队列中。' : errMsg,
+                error: errMsg,
                 isFinal: true,
                 timestamp: Date.now(),
               },
@@ -7646,7 +7636,6 @@ export class QueueProcessor {
       // drain cannot race this durable retirement of the user-Stop snapshot.
       await pendingPrivateStop.settle();
       await liveCall?.stop();
-      clearTimeout(queuePreparationDeadline);
       for (const target of targetCats) {
         const key = preparationStopKey(threadId, target, userId);
         if (this.activePreparations.get(key)?.executionId === invocationId) this.activePreparations.delete(key);
