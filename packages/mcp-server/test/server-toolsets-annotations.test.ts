@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import {
+  ALWAYS_VISIBLE_TOOL_NAMES,
   buildAudioTools,
   buildCollabTools,
   buildFinanceTools,
@@ -26,25 +27,15 @@ import {
  */
 
 describe('F247 R8 P1-1: EXPLICIT_TOOL_ANNOTATIONS regression guard', () => {
-  it('projects only accepted always-visible delivery policy to Anthropic metadata', () => {
-    for (const definition of CANONICAL_TOOL_REGISTRY) {
-      assert.equal(
-        projectSchemaDeliveryMeta(definition),
-        undefined,
-        `${definition.name} must not become always-visible before an accepted pilot`,
-      );
-    }
-
-    const fixture = CANONICAL_TOOL_REGISTRY[0];
+  it('projects only the registry core to Anthropic alwaysLoad metadata', () => {
+    const alwaysLoaded = CANONICAL_TOOL_REGISTRY.filter((definition) => {
+      const metadata = projectSchemaDeliveryMeta(definition);
+      if (metadata) assert.deepEqual(metadata, { 'anthropic/alwaysLoad': true });
+      return metadata !== undefined;
+    });
     assert.deepEqual(
-      projectSchemaDeliveryMeta({
-        ...fixture,
-        policy: {
-          ...fixture.policy,
-          schemaDelivery: { policy: 'always-visible', evidenceRef: fixture.policy.schemaDelivery.evidenceRef },
-        },
-      }),
-      { 'anthropic/alwaysLoad': true },
+      alwaysLoaded.map((definition) => definition.name),
+      [...ALWAYS_VISIBLE_TOOL_NAMES],
     );
   });
 

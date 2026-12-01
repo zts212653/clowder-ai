@@ -15,7 +15,7 @@ import {
   type MemberToolFamily,
   type ToolsetEnv,
 } from '@cat-cafe/mcp-server/dist/member-gateway.js';
-import { resolveSessionToolSurface } from '@cat-cafe/mcp-server/dist/session-tool-surface.js';
+import { ALWAYS_VISIBLE_TOOL_NAMES } from '@cat-cafe/mcp-server/dist/server-toolsets.js';
 import type { SharedInvocationContext } from '@cat-cafe/mcp-server/dist/shared-invocation-context.js';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 
@@ -37,11 +37,10 @@ export const MEMBER_MCP_ROUTE_PATH = '/api/member-mcp/mcp';
  */
 export function toolsetEnvFromInvocation(record: InvocationRecord): ToolsetEnv {
   const allowedToolNames = toolExecutionPolicyAllowedToolNames(record.toolExecutionPolicy);
-  // Phase-3 pilot knob: isolated deployments can serve the deterministic
-  // 11-tool core. Production leaves this unset and keeps the full member surface.
+  // Explicit pilot activation preserves the normal surface for other members.
   const visibleToolNames =
-    process.env.CAT_CAFE_MEMBER_TOOL_SURFACE === 'core-11'
-      ? resolveSessionToolSurface({ authorizedToolNames: allowedToolNames ?? undefined }).visibleToolNames
+    process.env.CAT_CAFE_MEMBER_TOOL_SURFACE === 'core'
+      ? ALWAYS_VISIBLE_TOOL_NAMES.filter((name) => allowedToolNames?.includes(name) ?? true)
       : undefined;
   return {
     watcher: record.toolExecutionPolicy?.mode === 'watcher',

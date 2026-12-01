@@ -221,7 +221,7 @@ export const ENV_DEFINITIONS_8: readonly EnvDefinition[] = [
     name: 'CAT_CAFE_MEMBER_TOOL_SURFACE',
     defaultValue: '(未设置 → 全量成员工具面)',
     description:
-      '成员 MCP 网关的工具面试点开关：设为 "core-11" 时只广告 11 工具研发协作核；' +
+      '成员 MCP 网关的工具面试点开关：设为 "core" 时只广告 canonical registry 的常驻工具；' +
       '仍需与 invocation durable policy 求交，未设置时行为不变。',
     category: 'antigravity',
     sensitive: false,

@@ -1,7 +1,7 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { CORE_11_TOOL_NAMES } from '@cat-cafe/mcp-server/dist/session-tool-surface.js';
+import { ALWAYS_VISIBLE_TOOL_NAMES } from '@cat-cafe/mcp-server/dist/server-toolsets.js';
 import { toolsetEnvFromInvocation } from '../dist/routes/member-mcp.js';
 
 const saved = new Map();
@@ -20,14 +20,14 @@ afterEach(() => {
 
 const record = (toolExecutionPolicy) => ({ toolExecutionPolicy });
 
-test('core-11 pilot knob exposes exactly the locked core in order', () => {
-  setEnv('CAT_CAFE_MEMBER_TOOL_SURFACE', 'core-11');
+test('core pilot knob exposes the registry core in order', () => {
+  setEnv('CAT_CAFE_MEMBER_TOOL_SURFACE', 'core');
   const env = toolsetEnvFromInvocation(record(undefined));
-  assert.deepEqual(env.visibleToolNames, [...CORE_11_TOOL_NAMES]);
+  assert.deepEqual(env.visibleToolNames, [...ALWAYS_VISIBLE_TOOL_NAMES]);
 });
 
 test('pilot visibility still respects the durable allowlist and read_only denial', () => {
-  setEnv('CAT_CAFE_MEMBER_TOOL_SURFACE', 'core-11');
+  setEnv('CAT_CAFE_MEMBER_TOOL_SURFACE', 'core');
   const scoped = toolsetEnvFromInvocation(
     record({
       mode: 'watcher',

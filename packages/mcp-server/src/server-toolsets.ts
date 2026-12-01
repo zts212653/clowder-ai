@@ -25,6 +25,13 @@ export { CANONICAL_TOOL_REGISTRY } from './canonical-server-tools.js';
 
 type ToolDef = FamilyToolDefinition;
 
+/** Preserve the canonical registry order for stable model-facing tool lists. */
+export const ALWAYS_VISIBLE_TOOL_NAMES = Object.freeze(
+  CANONICAL_TOOL_REGISTRY.filter((tool) => tool.policy.schemaDelivery.policy === 'always-visible').map(
+    (tool) => tool.name,
+  ),
+);
+
 /** Compatibility exports. Their contents are projections, never independent allowlists. */
 export const READONLY_ALLOWED_TOOLS = derivedProfileSet(CANONICAL_TOOL_REGISTRY, 'readonly');
 export const AGENT_KEY_TOOLS = derivedProfileSet(CANONICAL_TOOL_REGISTRY, 'agent-key');
@@ -56,7 +63,7 @@ export interface ToolsetEnv {
    */
   allowedToolNames?: readonly string[];
   /**
-   * Phase-3 visibility projection for ordinary members (e.g. the 11-tool core).
+   * Visibility projection for the opt-in core pilot.
    * Shrink-only: registration intersects it with the profile/durable policy; it
    * can never widen what the member is authorized to call.
    */
@@ -323,10 +330,7 @@ const SESSION_FAMILY_BUILDERS: Record<SessionToolFamily, (env?: ToolsetEnv) => r
 /**
  * Register one already-authorized family set into a single MCP server.
  *
- * When a phase-3 visibility projection is present, tools are emitted in that
- * projection's exact order (core 11 locked order, then bundles), not the
- * canonical registry's alphabetical order. This is the delivery boundary that
- * keeps the tool prefix stable for prompt-cache reuse.
+ * Emit filtered tools in the projection order to keep the tool prefix stable for prompt-cache reuse.
  */
 export function registerSessionToolset(
   server: McpServer,
