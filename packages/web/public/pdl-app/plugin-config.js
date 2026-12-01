@@ -19,6 +19,23 @@ const PCF_TERMINAL = ['denied', 'error', 'expired'];
 if (!S.pcf) S.pcf = {};
 const PCF_SRC = {}; /* 表单实例 → 数据来源 { plugin, fields, steps, testable }（动作要回到同一份字段上改） */
 
+/* 对话选择器的选项不能停在启动子集上：打开这类字段时先把更早的会话补进侧栏投影，
+   补完后重绘一行，选项就落到完整列表上；失败不重试轰炸，用户再操作自然会再走一次。 */
+let pcfThreadsExpand = null;
+function pcfExpandThreadOptions() {
+  if (!sidebarData().hasOlderThreads) return;
+  if (!pcfThreadsExpand) {
+    pcfThreadsExpand = chatAction('sidebarLoadEarlier')
+      .then(function () {
+        render(true);
+      })
+      .catch(function () {})
+      .finally(function () {
+        pcfThreadsExpand = null;
+      });
+  }
+}
+
 async function pcfCheckRecord(root) {
   try {
     const result = await api.post('/api/agent-providers/bootstrap-check', {}, { root: root });
@@ -711,7 +728,8 @@ function pcfModel(inst, src) {
         return Object.assign(row, { value: value, options: f.options || [] });
       }
       if (f.kind === 'boolean') return Object.assign(row, { value: pcfEffective(f, d) === 'true' });
-      if (f.kind === 'member' || f.kind === 'thread')
+      if (f.kind === 'member' || f.kind === 'thread') {
+        if (f.kind === 'thread') pcfExpandThreadOptions();
         return Object.assign(row, {
           multiple: !!f.multiple,
           value: f.multiple ? pcfList(pcfEffective(f, d)) || [] : pcfEffective(f, d),
@@ -725,7 +743,8 @@ function pcfModel(inst, src) {
               : sidebarData().threads.map(function (t) {
                   return { value: t.id, label: t.title };
                 }),
-        }); /* 成员 / 对话：选项是主机的成员 / 对话列表，multiple 可多选 */
+        });
+      } /* 成员 / 对话：选项是主机的成员 / 对话列表，multiple 可多选 */
       if (f.kind === 'list')
         return Object.assign(row, {
           items: pcfList(d[f.key] !== undefined ? d[f.key] : f.currentValue || pcfDefault(f) || '[]') || [],
