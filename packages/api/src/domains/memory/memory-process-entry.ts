@@ -3,6 +3,7 @@ import * as sqliteVec from 'sqlite-vec';
 import { createSqliteReadDiagnostics } from '../../infrastructure/sqlite-read-diagnostics.js';
 import { CatCafeScanner } from './CatCafeScanner.js';
 import { checkpointMemoryDatabase } from './checkpoint-memory-database.js';
+import { EntityRegistryStore } from './EntityRegistry.js';
 import { type FileVectorReadWindowSnapshot, prepareFileVectorReadWindow } from './file-vector-read-window.js';
 import { GenericRepoScanner } from './GenericRepoScanner.js';
 import type { EmbedModelInfo, IEmbeddingService } from './interfaces.js';
@@ -18,10 +19,12 @@ import type { MemoryReadDiagnostic } from './memory-read-execution.js';
 import { describePassageVectorRead } from './native-vector-read-context.js';
 import { openVectorGeneration } from './open-vector-generation.js';
 import { projectEntityMentions } from './project-entity-mentions.js';
+import { publishEntityMentions } from './publish-entity-mentions.js';
 import { reconcileVectorGenerationDatabase } from './reconcile-vector-generation.js';
 import { repackPassageVectorDatabase } from './repack-passage-vectors.js';
 import { lookupShadowRanking, SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 import { readTastePullRecallRows } from './taste/taste-pull-recall-rows.js';
+import { prepareGenerationInvalidationConnection } from './vector-generation-invalidation.js';
 import { readPendingVectorSources } from './vector-generation-pending.js';
 import { inspectVectorGeneration } from './vector-generation-readiness.js';
 import { describeVectorSearchFailure } from './vector-search-degrade-report.js';
@@ -92,6 +95,23 @@ async function execute(
   if (job.kind === 'checkpoint') {
     started();
     return checkpointMemoryDatabase(job.dbPath);
+  }
+  if (job.kind === 'publish-entity-approval') {
+    started();
+    const db = new Database(job.dbPath, { fileMustExist: true });
+    try {
+      db.pragma('busy_timeout = 5000');
+      db.pragma('foreign_keys = ON');
+      prepareGenerationInvalidationConnection(db);
+      const entities = new EntityRegistryStore(db);
+      await publishEntityMentions(db, job.dbPath, job, () => {
+        if (job.operation === 'entities') entities.upsert(job.entities, job.context);
+        else entities.resolveConflict(job.incoming, job.resolution, job.context);
+      });
+    } finally {
+      db.close();
+    }
+    return;
   }
   if (job.kind === 'vector-repack') {
     started();

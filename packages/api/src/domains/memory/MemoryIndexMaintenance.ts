@@ -635,7 +635,7 @@ export class MemoryIndexMaintenance {
    * Called at append time with actual new message content (not rebuilt summary).
    * P1 fix (砚砚 review): accumulate from delta, not from flushed summary snapshot.
    */
-  accumulateSummaryDelta(threadId: string, messageContent: string): void {
+  accumulateSummaryDelta(threadId: string, messageContent: string): Promise<void> {
     const tokenEstimate = Math.ceil(messageContent.length / 4);
 
     let signalFlags = 0;
@@ -649,9 +649,11 @@ export class MemoryIndexMaintenance {
       : this.store.runExclusive(() =>
           writeThreadSummaryDelta(this.store.getDb(), threadId, tokenEstimate, signalFlags),
         );
-    void write.catch(() => {
-      /* Summary scheduling is best-effort; the original message remains durable. */
-    });
+    return write
+      .then(() => undefined)
+      .catch(() => {
+        /* Summary scheduling is best-effort; the original message remains durable. */
+      });
   }
 
   /** Flush dirty threads: re-index only the threads that have been marked dirty. */

@@ -194,6 +194,9 @@ export function isAdmittedMemoryPackage(record: PluginPackageRecord): boolean {
 export class MemoryPluginHost {
   #nextActivation = 0;
   #pendingCalls = new Set<Promise<PluginInvocationOutcome>>();
+  #hostCalls = new Set<Promise<unknown>>();
+  #startingMemory?: string;
+  #selectedMemory = false;
   #rollbackDraining = false;
   #recallStopPending?: string;
   #projectIndexReady?: () => void;
@@ -270,6 +273,7 @@ export class MemoryPluginHost {
     const binding = this.#binding;
     if (binding?.identity.pluginInstanceId !== instanceId || binding.ready) return;
     binding.ready = true;
+    this.#selectedMemory = true;
     this.logger?.info(binding.identity, 'Memory plugin activated');
     if (binding.projectIndex && !this.#rollbackDraining) this.#projectIndexReady?.();
     if (this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
@@ -307,6 +311,31 @@ export class MemoryPluginHost {
     return this.#binding?.ready === true;
   }
 
+  hasProjectIndexWriter() {
+    return this.#binding?.ready === true && this.#binding.projectIndex && !this.#rollbackDraining;
+  }
+
+  canUseHostMemory() {
+    return !this.#selectedMemory && !this.#startingMemory && !this.#recallStopPending && !this.#rollbackDraining;
+  }
+
+  beginMemoryStart(admission: PluginRuntimeAdmission) {
+    if (!isAdmittedMemoryPackage(admission.packageRecord)) return undefined;
+    this.#startingMemory = admission.instance.pluginInstanceId;
+    return Promise.allSettled([...this.#hostCalls]);
+  }
+
+  finishMemoryStart(instanceId: string): void {
+    if (this.#startingMemory === instanceId) this.#startingMemory = undefined;
+  }
+
+  runHostMemory<T>(work: () => T | Promise<T>): Promise<T> {
+    if (!this.canUseHostMemory()) return Promise.reject(new MemoryProviderCallError('not_started'));
+    const call = Promise.resolve().then(work);
+    this.#hostCalls.add(call);
+    return call.finally(() => this.#hostCalls.delete(call));
+  }
+
   canMaintainVectors() {
     return this.#binding?.ready === true && this.#binding.vectorMaintenance && !this.#rollbackDraining;
   }
@@ -318,6 +347,7 @@ export class MemoryPluginHost {
   usesLegacyRecallProtection() {
     return (
       !this.#rollbackDraining &&
+      this.#startingMemory === undefined &&
       this.#recallStopPending === undefined &&
       (!this.#binding || (this.#binding.ready && !this.#binding.threadRecall))
     );

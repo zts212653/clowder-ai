@@ -30,6 +30,51 @@ const admission = {
   },
 };
 
+test('first Memory activation drains the embedded writer and stop retains only the recall fence', async () => {
+  const provider = new MemoryPluginHost();
+  assert.equal(provider.canUseHostMemory(), true);
+  const inFlight = Promise.withResolvers();
+  const embedded = provider.runHostMemory(() => inFlight.promise);
+  let drained = false;
+  const switching = provider.beginMemoryStart(admission).then(() => {
+    drained = true;
+  });
+  await assert.rejects(
+    provider.runHostMemory(() => assert.fail('new embedded writer was admitted')),
+    {
+      effect: 'not_started',
+    },
+  );
+  assert.equal(provider.usesLegacyRecallProtection(), false);
+  assert.equal(drained, false);
+  inFlight.resolve('written');
+  assert.equal(await embedded, 'written');
+  await switching;
+
+  provider.finishMemoryStart(pluginInstanceId);
+  assert.equal(provider.canUseHostMemory(), true, 'failed start returns to the original owner');
+  await provider.beginMemoryStart(admission);
+  await provider.admit(admission, {
+    exposes: async () => true,
+    async attempt() {
+      return { status: 'returned', value: supportedDescriptor() };
+    },
+  });
+  provider.markReady(pluginInstanceId);
+  provider.finishMemoryStart(pluginInstanceId);
+  assert.equal(provider.canUseHostMemory(), false);
+  provider.beginStop(pluginInstanceId);
+  assert.equal(provider.usesLegacyRecallProtection(), false);
+  provider.finishStop(pluginInstanceId);
+  assert.equal(provider.usesLegacyRecallProtection(), true);
+  await assert.rejects(
+    provider.runHostMemory(() => assert.fail('stopped plugin reopened an embedded writer')),
+    {
+      effect: 'not_started',
+    },
+  );
+});
+
 test('memory rollback drains admitted dispatch before stopping and refuses new calls', async () => {
   const provider = new MemoryPluginHost();
   const response = Promise.withResolvers();

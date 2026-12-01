@@ -29,7 +29,7 @@ export { dossierObservationRoutes } from './dossier-observations.js';
 export { registerEntrustedWorkReadRoutes } from './entrusted-work-read-routes.js';
 export { evalHubRoutes } from './eval-hub.js';
 export { eventsRoutes } from './events.js';
-export { evidenceRoutes } from './evidence.js';
+export { evidenceRoutes, readEmbeddedIndexStatus } from './evidence.js';
 export { executionDigestRoutes } from './execution-digests.js';
 export { exportRoutes } from './export.js';
 export { externalProjectRoutes } from './external-projects.js';

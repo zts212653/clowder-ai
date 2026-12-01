@@ -67,7 +67,10 @@ class MemoryProcess {
     this.pending++;
     const execution = job.kind === 'message-search' ? new MemoryReadExecution(job.kind) : undefined;
     const ownsNativeWrite =
-      job.kind === 'checkpoint' || job.kind === 'vector-repack' || job.kind === 'vector-generation-reconcile';
+      job.kind === 'checkpoint' ||
+      job.kind === 'vector-repack' ||
+      job.kind === 'vector-generation-reconcile' ||
+      job.kind === 'publish-entity-approval';
     return new Promise<T>((resolve, reject) => {
       const controller = new AbortController();
       let settled = false;
@@ -284,6 +287,11 @@ export function runMemoryRead<T>(
 }
 export function runMemoryProjection<T>(job: Extract<MemoryProcessJob, { kind: 'project-mentions' }>): Promise<T> {
   return projections.run<T>(job);
+}
+export function runMemoryEntityApproval(
+  job: Extract<MemoryProcessJob, { kind: 'publish-entity-approval' }>,
+): Promise<void> {
+  return projections.run<void>(job);
 }
 export function runMemoryCheckpoint(
   dbPath: string,

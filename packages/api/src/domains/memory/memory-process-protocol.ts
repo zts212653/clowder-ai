@@ -30,6 +30,7 @@ export type MemoryProcessJob =
       flags: Record<string, string>;
     }
   | ({ kind: 'project-mentions'; dbPath: string; stagingPath: string } & MentionProjectionInput)
+  | ({ kind: 'publish-entity-approval'; dbPath: string } & EntityApprovalPublication)
   | { kind: 'checkpoint'; dbPath: string }
   | { kind: 'taste-recall-read'; dbPath: string }
   | { kind: 'vector-repack'; dbPath: string; generationId?: import('./vector-generation-tables.js').VectorGenerationId }
@@ -91,6 +92,7 @@ export type MentionProjectionInput =
       context: EntityMutationContext;
     }
   | { operation: 'mentions'; docAnchors?: string[] };
+export type EntityApprovalPublication = Exclude<MentionProjectionInput, { operation: 'mentions' }>;
 export interface MentionProjectionResult {
   sourceRevision: number;
   entityIds?: string[];

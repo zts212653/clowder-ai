@@ -2,8 +2,11 @@ import { memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/
 import type { ProjectIndexStatePort } from '../../../memory/IndexStateManager.js';
 import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
 
-export function createProjectIndexProvider(provider: MemoryPluginHost): ProjectIndexStatePort {
-  return {
+export function createProjectIndexProvider(
+  provider: MemoryPluginHost,
+  legacy?: ProjectIndexStatePort,
+): ProjectIndexStatePort {
+  const plugin: ProjectIndexStatePort = {
     getState: (projectPath, fingerprint, owner) =>
       callMemoryOwner(
         provider,
@@ -40,6 +43,36 @@ export function createProjectIndexProvider(provider: MemoryPluginHost): ProjectI
         { operation: 'index.project.snooze', input: { projectPath } },
         memoryProjectIndexResponses['index.project.snooze'],
         owner,
+      ),
+  };
+  if (!legacy) return plugin;
+  const run = <T>(local: () => T | Promise<T>, remote: () => T | Promise<T>) =>
+    provider.canUseHostMemory() ? provider.runHostMemory(local) : remote();
+  return {
+    getState: (...args) =>
+      run(
+        () => legacy.getState(...args),
+        () => plugin.getState(...args),
+      ),
+    claim: (...args) =>
+      run(
+        () => legacy.claim(...args),
+        () => plugin.claim(...args),
+      ),
+    markReady: (...args) =>
+      run(
+        () => legacy.markReady(...args),
+        () => plugin.markReady(...args),
+      ),
+    markFailed: (...args) =>
+      run(
+        () => legacy.markFailed(...args),
+        () => plugin.markFailed(...args),
+      ),
+    snoozeForOwner: (...args) =>
+      run(
+        () => legacy.snoozeForOwner(...args),
+        () => plugin.snoozeForOwner(...args),
       ),
   };
 }

@@ -219,6 +219,7 @@ export interface DormantPluginRuntimeCompositionOptions {
     readonly getSearchEmbedding?: () => IEmbeddingService | undefined;
     readonly data?: MemoryDataLocations;
     readonly ephemeral?: boolean;
+    readonly kvBacking?: import('./host-surface/memory/memory-thread-kv.js').MemoryThreadKvPort;
     readonly onMatterChanged?: (ownerUserId: string) => void;
     readonly indexSources?: (
       assertActivation: () => void,
@@ -554,11 +555,12 @@ export function createDormantPluginRuntimeComposition(
       ? { threads: options.threadStore, ownerUserId: options.threadOwnerUserId }
       : undefined;
   const memoryKvBacking = options.memory
-    ? options.redis
-      ? redisMemoryThreadKvBacking(options.redis)
-      : options.memory.ephemeral
-        ? transientMemoryThreadKvBacking()
-        : undefined
+    ? (options.memory.kvBacking ??
+      (options.redis
+        ? redisMemoryThreadKvBacking(options.redis)
+        : options.memory.ephemeral
+          ? transientMemoryThreadKvBacking()
+          : undefined))
     : undefined;
   const moduleRuntime = new ModulePluginRuntime({
     memoryHost: (record, pluginInstanceId, assertActivation) => {

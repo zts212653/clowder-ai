@@ -151,7 +151,8 @@ export interface EvidenceRoutesOptions {
   /** F256 Phase C: repo root for L0 convention graph adapter (reads compiler file) */
   repoRoot?: string;
   evidenceStore: IEvidenceStore;
-  readIndexStatus?: () => Promise<MemoryIndexStatusResult>;
+  readIndexStatus?: () => Promise<MemoryIndexStatusResult | undefined>;
+  isProjectIndexAvailable?: () => boolean;
   embeddingService?: Pick<IEmbeddingService, 'isReady'>;
   getEmbeddingService?: () => Pick<IEmbeddingService, 'isReady'> | undefined;
   getEmbeddingGenerationStatus?: () => { desired: string; effective?: string; building: boolean };
@@ -167,7 +168,7 @@ export interface EvidenceRoutesOptions {
 }
 
 // Embedders with a local-only store can still register this route without a plugin runtime.
-function readEmbeddedIndexStatus(evidenceStore: IEvidenceStore): MemoryIndexStatusResult | undefined {
+export function readEmbeddedIndexStatus(evidenceStore: IEvidenceStore): MemoryIndexStatusResult | undefined {
   const db = (evidenceStore as { getDb?: () => unknown }).getDb?.() as
     | { prepare: (sql: string) => { get: () => Record<string, unknown> } }
     | undefined;
@@ -427,6 +428,9 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         .filter(Boolean);
       const requestUserId = resolveDirectLocalAuthorizationUserId(request);
       const requestedCollectionIds = new Set(parsedCollections ?? []);
+      const searchesProject =
+        dimension !== 'global' && (dimension !== 'collection' || requestedCollectionIds.has('project:cat-cafe'));
+      const indexAvailable = !searchesProject || opts.isProjectIndexAvailable?.() !== false;
       const authorizedCollections = opts.catalog
         ?.list()
         .filter(
@@ -462,6 +466,8 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       const resolveResult = await resolver.resolve(q, searchOpts);
       const retrievedItems = resolveResult.results;
       searchMeta = resolveResult.meta ?? missingResolverMeta(searchOpts);
+      const projectIndexUnavailable =
+        searchesProject && (!indexAvailable || opts.isProjectIndexAvailable?.() === false);
       // F263 R11: threadId is a hard result boundary, not a best-effort hint to
       // whichever resolver/provider happens to execute the query. Enforce the
       // invariant again at the common response boundary so an unfiltered
@@ -612,8 +618,10 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         itemCount: g.items.length,
         durationMs: g.durationMs,
       }));
+      const degraded = searchMeta.degraded || projectIndexUnavailable;
+      const degradeReason = projectIndexUnavailable ? 'project_index_unavailable' : searchMeta.degradeReason;
       const filterOutcome: NonNullable<EvidenceSearchResponse['filterExecution']>['outcome'] =
-        results.length > 0 ? 'matched' : searchMeta.degraded ? 'degraded_empty' : 'authoritative_empty';
+        results.length > 0 ? 'matched' : degraded ? 'degraded_empty' : 'authoritative_empty';
       const filterExecution = threadId
         ? {
             requestedThreadId: threadId,
@@ -625,9 +633,9 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       return boundTopkSearchResponse({
         results,
         ...(opts.publishedDocuments ? { sourceProjection: opts.publishedDocuments.getStatus() } : {}),
-        degraded: searchMeta.degraded,
+        degraded,
         variantId,
-        ...(searchMeta.degradeReason ? { degradeReason: searchMeta.degradeReason } : {}),
+        ...(degradeReason ? { degradeReason } : {}),
         ...(searchMeta.effectiveMode ? { effectiveMode: searchMeta.effectiveMode } : {}),
         ...(injectionSources && injectionSources.length > 0 ? { injectionSources } : {}),
         ...(responseGroups && responseGroups.length > 0 ? { collectionGroups: responseGroups } : {}),

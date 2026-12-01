@@ -107,6 +107,7 @@ export interface MemoryConfig {
   threadWriter?: ThreadIndexWriter;
   recallWriter?: ThreadRecallWriter;
   vectorWriter?: VectorIndexWriter;
+  hostFallback?: NonNullable<HostedProjectIndex['configuration']['legacy']>['owner'];
 }
 
 export function computeChildExcludes(parentRoot: string, children: Array<{ root: string }>): string[] {
@@ -196,6 +197,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
     transcriptDataDir: config.transcriptDataDir,
     threadListFn: config.threadListFn,
     messageListFn: config.messageListFn,
+    legacy: config.hostFallback ? { owner: config.hostFallback, excludes: childExcludes } : undefined,
   });
   const embeddingLifecycle = new MemoryEmbeddingLifecycle(store, indexBuilder, embedConfig, {
     requireLegacyConsumer: true,

@@ -15,10 +15,12 @@ import {
   memoryProjectDocumentsResult,
   memoryThreadIndexWriteResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { maintainSummaryProjection, writeSummaryProjection } from '@clowder-ai/plugin-memory-contract/summary-writes';
 import { z } from 'zod';
 import type { VectorIndexWriter } from '../../../memory/commit-store-vectors.js';
 import type { ProjectIndexPort } from '../../../memory/HostedProjectIndex.js';
 import type { ThreadIndexWriter, ThreadRecallWriter } from '../../../memory/MemoryIndexMaintenance.js';
+import type { SqliteEvidenceStore } from '../../../memory/SqliteEvidenceStore.js';
 import type { SummaryWriter } from '../../../memory/summary-compaction-effects.js';
 import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
 
@@ -43,11 +45,27 @@ export function createThreadRecallWriter(provider: MemoryPluginHost, owner: stri
         });
 }
 
-export function createSummaryWriter(provider: MemoryPluginHost, owner: string): SummaryWriter {
+export function createSummaryWriter(
+  provider: MemoryPluginHost,
+  owner: string,
+  legacy?: SqliteEvidenceStore,
+): SummaryWriter {
+  const runLocal = <T>(store: SqliteEvidenceStore, work: () => T, signal?: AbortSignal) =>
+    provider.runHostMemory(() =>
+      store.runExclusive(() => {
+        signal?.throwIfAborted();
+        return work();
+      }),
+    );
   return {
-    available: () => provider.canCommitSummary(),
-    commit: async (input, signal) =>
-      (
+    available: () => Boolean(legacy && provider.canUseHostMemory()) || provider.canCommitSummary(),
+    commit: async (input, signal) => {
+      if (legacy && provider.canUseHostMemory()) {
+        if (input.curationState && input.curationState.ownerUserId !== owner)
+          throw new Error('summary_commit_owner_required');
+        return runLocal(legacy, () => writeSummaryProjection(legacy.getDb(), owner, input).committed, signal);
+      }
+      return (
         await callMemoryOwner(
           provider,
           { operation: INDEX_SUMMARY_COMMIT, input },
@@ -55,20 +73,32 @@ export function createSummaryWriter(provider: MemoryPluginHost, owner: string): 
           owner,
           { threadId: input.threadId, signal },
         )
-      ).committed,
+      ).committed;
+    },
     maintain: (input, signal) =>
-      callMemoryOwner(provider, { operation: INDEX_SUMMARY_MAINTAIN, input }, z.boolean(), owner, {
-        threadId: 'threadId' in input ? input.threadId : undefined,
-        signal,
-      }),
+      legacy && provider.canUseHostMemory()
+        ? runLocal(legacy, () => z.boolean().parse(maintainSummaryProjection(legacy.getDb(), owner, input)), signal)
+        : callMemoryOwner(provider, { operation: INDEX_SUMMARY_MAINTAIN, input }, z.boolean(), owner, {
+            threadId: 'threadId' in input ? input.threadId : undefined,
+            signal,
+          }),
     takeSession: (threadId, signal) =>
-      callMemoryOwner(
-        provider,
-        { operation: INDEX_SUMMARY_MAINTAIN, input: { kind: 'take-session', threadId } },
-        memoryIndexSummarySessionResult,
-        owner,
-        { threadId, signal },
-      ),
+      legacy && provider.canUseHostMemory()
+        ? runLocal(
+            legacy,
+            () =>
+              memoryIndexSummarySessionResult.parse(
+                maintainSummaryProjection(legacy.getDb(), owner, { kind: 'take-session', threadId }),
+              ),
+            signal,
+          )
+        : callMemoryOwner(
+            provider,
+            { operation: INDEX_SUMMARY_MAINTAIN, input: { kind: 'take-session', threadId } },
+            memoryIndexSummarySessionResult,
+            owner,
+            { threadId, signal },
+          ),
   };
 }
 

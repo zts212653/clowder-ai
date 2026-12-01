@@ -175,8 +175,8 @@ const log = createModuleLogger('routes/messages');
 
 /**
  * F192 Phase G AC-G12: detect magic words in user message content.
- * Best-effort, fire-and-forget — failures are silently swallowed.
- * Called only after the durable Queue source record exists.
+ * Called after the durable Queue source record exists. Await the Host outbox,
+ * not plugin delivery, before acknowledging the message.
  */
 async function tryDetectMagicWords(
   content: string | null | undefined,
@@ -205,10 +205,8 @@ async function tryDetectMagicWords(
       const excerpt = content.length > 200 ? `${content.slice(0, 200)}…` : content;
       await onMagicWordDetected(hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, excerpt);
     }
-  } catch {
-    // Best-effort: the detection/dispatch wrapper must not fail message send. The
-    // Event-write fail-loud policy lives inside onMagicWordDetected itself (it logs
-    // + observes rather than throwing), so it is not swallowed here.
+  } catch (error) {
+    log.error({ err: error, threadId, messageId }, 'could not persist the committed message event intent');
   }
 }
 
@@ -822,7 +820,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
           const storedUserMessageId = enqueueResult.message?.id ?? null;
           if (!enqueueResult.deduped && storedUserMessageId) {
             // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission commits.
-            void tryDetectMagicWords(
+            await tryDetectMagicWords(
               content,
               resolvedThreadId,
               targetCats,

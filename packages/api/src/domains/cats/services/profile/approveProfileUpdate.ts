@@ -25,9 +25,15 @@
  * multi-process deployment would need a distributed lock (out of AC-C1 scope).
  */
 
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { ProfileUpdateProposal } from '@cat-cafe/shared';
+import { renderUserCapsuleSection } from '@cat-cafe/shared/profile-contract';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
-import { MemoryProviderCallError } from '../../../plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../../../plugin/host-surface/memory/memory-plugin-host.js';
 import type { SessionMutex } from '../agents/invocation/SessionMutex.js';
 import type { IProfileUpdateProposalStore } from '../stores/ports/ProfileUpdateProposalStore.js';
 import type { FileProfileRepository } from './ProfileRepository.js';
@@ -36,7 +42,14 @@ import {
   type ProfileApprovalWriter,
   writeProfileApprovalStep,
 } from './write-profile-approval-step.js';
-import { provenancePathFor } from './writeProfileUpdate.js';
+import {
+  atomicWriteUtf8,
+  hashContent,
+  provenancePathFor,
+  StaleProfileUpdateError,
+  writeProfileProvenance,
+  writeProfileTarget,
+} from './writeProfileUpdate.js';
 
 export type ApproveFailureReason =
   | 'not_found'
@@ -60,6 +73,7 @@ export interface ApproveProfileUpdateDeps {
   store: IProfileUpdateProposalStore;
   lock: SessionMutex;
   repository: FileProfileRepository;
+  hostMemory?: Pick<MemoryPluginHost, 'canUseHostMemory' | 'runHostMemory'>;
   approveCapsule?: ProfileApprovalWriter;
   approveCorpus?: ProfileApprovalWriter;
   approvePrimer?: (
@@ -138,11 +152,35 @@ export async function approveProfileUpdate(
       recovered = true; // status === 'approving' → resuming a prior partial commit
     }
 
+    const writeStep = (current: ProfileUpdateProposal, step: 'content' | 'provenance') => {
+      const host = deps.hostMemory;
+      if (!host?.canUseHostMemory()) return writeProfileApprovalStep(providerWriter, current, step, recovered);
+      return host.runHostMemory(() => {
+        if (step === 'provenance') {
+          writeProfileProvenance(current, profileDir);
+          return;
+        }
+        if (current.targetLayer !== 'capsule') {
+          writeProfileTarget(current, lockKey, { allowAlreadyApplied: recovered });
+          return;
+        }
+        if (!renderUserCapsuleSection(current.afterContent)) throw new ProfileApprovalRefused('invalid_content');
+        const body = repository.readCapsule(current.createdBy)?.content ?? '';
+        if (hashContent(body) !== current.baseContentHash) {
+          if (recovered && body === current.afterContent) return;
+          throw new ProfileApprovalRefused('stale_revision');
+        }
+        const target = repository.capsuleWritePath(current.createdBy);
+        mkdirSync(dirname(target), { recursive: true });
+        atomicWriteUtf8(target, current.afterContent);
+      });
+    };
+
     // ── Commit pipeline (idempotent; skips already-checkpointed steps — P1-1) ──
     if (!proposal.writtenPath) {
       let writtenPath = lockKey;
       try {
-        await writeProfileApprovalStep(providerWriter, proposal, 'content', recovered);
+        await writeStep(proposal, 'content');
         if (proposal.targetLayer === 'capsule') writtenPath = repository.capsuleWritePath(proposal.createdBy);
       } catch (err) {
         // Primer not committed → safe to roll back to pending (ADV-3 / INV-8 stale).
@@ -156,7 +194,10 @@ export async function approveProfileUpdate(
           };
         }
         await store.rollbackClaim(proposalId);
-        if (err instanceof ProfileApprovalRefused && err.outcome === 'stale_revision') {
+        if (
+          err instanceof StaleProfileUpdateError ||
+          (err instanceof ProfileApprovalRefused && err.outcome === 'stale_revision')
+        ) {
           return { ok: false, reason: 'stale_hash', error: err.message };
         }
         return { ok: false, reason: 'write_failed', error: errMessage(err) };
@@ -173,7 +214,7 @@ export async function approveProfileUpdate(
     if (!proposal.provenancePath) {
       const provenancePath = provenancePathFor(profileDir, proposal);
       try {
-        await writeProfileApprovalStep(providerWriter, proposal, 'provenance', recovered);
+        await writeStep(proposal, 'provenance');
       } catch (err) {
         if (err instanceof MemoryProviderCallError) return { ok: false, reason: 'provider_unavailable', proposal };
         // Primer already written + checkpointed. Do NOT roll back (would orphan the changed

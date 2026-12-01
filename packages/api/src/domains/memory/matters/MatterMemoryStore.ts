@@ -120,7 +120,9 @@ export class MatterMemoryStore {
                 snapshot: matterWriteSnapshot(input, matter, this.entries(matter.matterId), sources, before, writer),
               };
         this.db
-          .prepare('INSERT INTO memory_matter_requests VALUES (?, ?, ?, ?, ?, ?)')
+          .prepare(
+            'INSERT INTO memory_matter_requests (owner_user_id, actor_key, request_id, fingerprint, matter_id, result_json) VALUES (?, ?, ?, ?, ?, ?)',
+          )
           .run(ownerUserId, actorKey, input.requestId, matterDigest(input), matter.matterId, JSON.stringify(stored));
         return receipt;
       })
@@ -196,7 +198,7 @@ export class MatterMemoryStore {
           )
           .run(ownerUserId, matter.matterId);
         this.db
-          .prepare('INSERT INTO memory_matter_forget_fences VALUES (?, ?, ?)')
+          .prepare('INSERT INTO memory_matter_forget_fences (owner_user_id, matter_id, forgotten_at) VALUES (?, ?, ?)')
           .run(ownerUserId, matter.matterId, now);
         this.db.prepare('DELETE FROM memory_matter_entries WHERE matter_id = ?').run(matter.matterId);
         this.db

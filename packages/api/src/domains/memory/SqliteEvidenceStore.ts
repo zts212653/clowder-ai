@@ -32,8 +32,8 @@ import {
   rankLexicalBackfillRows,
   splitLexicalBackfillWords,
 } from './lexical-backfill.js';
-import { runMemoryRead, runMemoryVectorRepack } from './MemoryProcess.js';
-import type { EmbeddingSnapshot, MemoryProcessJob } from './memory-process-protocol.js';
+import { runMemoryEntityApproval, runMemoryRead, runMemoryVectorRepack } from './MemoryProcess.js';
+import type { EmbeddingSnapshot, EntityApprovalPublication, MemoryProcessJob } from './memory-process-protocol.js';
 import { searchMessagePassages } from './message-passage-search.js';
 import type { MessagePassageSearchExecution, MessagePassageSearchOptions } from './message-passage-search-types.js';
 import { readMessagePassageState } from './message-passage-state.js';
@@ -46,7 +46,7 @@ import { publishEntityMentions, recoverEntityMentionProjections } from './publis
 import { applyPullOnlyDownrank } from './pull-only-ranking.js';
 import { computeRecencyDecay } from './recency-decay.js';
 import { repackPassageVectors, type VectorRepackResult } from './repack-passage-vectors.js';
-import { applyMigrations } from './schema.js';
+import { applyMigrations, CURRENT_SCHEMA_VERSION } from './schema.js';
 import { createSearchEmbeddingCapability, type SearchEmbeddingCapability } from './search-embedding-capability.js';
 import type { VectorStore } from './VectorStore.js';
 import { vectorIdentityMatches } from './vector-generation-identity.js';
@@ -387,7 +387,9 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     if (!this.workerMode) {
       // Existing source triggers can run during schema repair itself.
       prepareGenerationInvalidationConnection(this.db);
-      applyMigrations(this.db);
+      const schema = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'schema_version'").get();
+      const version = schema ? Number(this.db.prepare('SELECT MAX(version) FROM schema_version').pluck().get()) : 0;
+      if (version <= CURRENT_SCHEMA_VERSION) applyMigrations(this.db);
       prepareGenerationInvalidationConnection(this.db);
       try {
         this.detachReadDiagnostics = this.readDiagnostics?.(this.db);
@@ -427,6 +429,17 @@ export class SqliteEvidenceStore implements IEvidenceStore {
   ): Promise<string | null> {
     this.ensureOpen();
     return this.entityRegistry?.proposalEffectProof(entityId, proposalId, ownerUserId) ?? null;
+  }
+
+  async publishEntityApproval(input: EntityApprovalPublication): Promise<void> {
+    if (this.usesIsolatedProcesses()) {
+      return this.writeQueue.enqueue(() =>
+        runMemoryEntityApproval({ kind: 'publish-entity-approval', dbPath: this.dbPath, ...input }),
+      );
+    }
+    return input.operation === 'entities'
+      ? this.upsertEntities(input.entities, input.context)
+      : this.resolveEntityConflict(input.incoming, input.resolution, input.context);
   }
 
   async getEntity(entityId: string): Promise<EntityRecord | null> {

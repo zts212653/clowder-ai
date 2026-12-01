@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
@@ -12,6 +12,7 @@ import { CURRENT_SCHEMA_VERSION, FTS_TRIGGER_STATEMENTS, SCHEMA_V1 } from '../..
 import {
   openHostSchedulerDatabase,
   prepareLegacyEvidenceDatabase,
+  restoreLegacySchedulerDatabase,
 } from '../../dist/infrastructure/scheduler/host-scheduler-database.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 
@@ -104,6 +105,44 @@ test('Host scheduler imports existing rows once and writes to a separate SQLite 
   }
 });
 
+test('stopped Host rollback restores scheduler changes and reupgrade imports new legacy writes', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-downgrade-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'evidence.sqlite');
+  const legacy = await prepareLegacyEvidenceDatabase(path);
+  recordRun(new RunLedger(legacy), 'legacy');
+  legacy
+    .prepare(`INSERT INTO evidence_docs (anchor, kind, status, title, updated_at)
+    VALUES ('test:stored', 'lesson', 'active', 'Stored evidence', '2026-12-01T00:00:00.000Z')`)
+    .run();
+  legacy.close();
+  const scheduler = await openHostSchedulerDatabase(path);
+  recordRun(new RunLedger(scheduler), 'split');
+  scheduler.exec('UPDATE scheduler_global_control SET enabled = 0 WHERE id = 1');
+  scheduler.close();
+
+  assert.equal(restoreLegacySchedulerDatabase(path), true);
+  const oldHost = await prepareLegacyEvidenceDatabase(path);
+  assert.equal(new RunLedger(oldHost).stats('ordinary-task').total, 2);
+  assert.equal(oldHost.prepare('SELECT enabled FROM scheduler_global_control').pluck().get(), 0);
+  assert.equal(
+    oldHost.prepare("SELECT title FROM evidence_docs WHERE anchor = 'test:stored'").pluck().get(),
+    'Stored evidence',
+  );
+  recordRun(new RunLedger(oldHost), 'rollback');
+  oldHost.close();
+  assert.equal(restoreLegacySchedulerDatabase(path), false);
+  const upgraded = await openHostSchedulerDatabase(path);
+  try {
+    assert.deepEqual(
+      new RunLedger(upgraded).query('ordinary-task', 5).map((row) => row.subject_key),
+      ['rollback', 'split', 'legacy'],
+    );
+  } finally {
+    upgraded.close();
+  }
+});
+
 test('Host scheduler refuses a future legacy database without applying migrations', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-unknown-db-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -136,6 +175,36 @@ test('a current marker does not hide an incomplete shared layout', async (t) => 
   seed.close();
 
   await assert.rejects(openHostSchedulerDatabase(dbPath), /no such table: evidence_docs/);
+});
+
+test('starts and preserves an additive schema 88 evidence database and its authored matter history', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-schema88-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'evidence.sqlite');
+  const data = await prepareLegacyEvidenceDatabase(path);
+  data.exec(`ALTER TABLE memory_matter_requests ADD COLUMN later_metadata TEXT;
+    INSERT INTO schema_version (version, applied_at) VALUES (88, '2026-12-01');
+    INSERT INTO memory_matters (matter_id, owner_user_id, title, description, revision, status, created_at, updated_at,
+      description_author_json) VALUES ('old', 'owner', 'Synthetic title', 'Synthetic history', 1, 'active', 1, 1,
+      '{"type":"cat","catId":"maine-coon"}');`);
+  const before = data.prepare('SELECT * FROM memory_matters').all();
+  data.close();
+  const scheduler = await openHostSchedulerDatabase(path);
+  scheduler.close();
+  const evidence = new SqliteEvidenceStore(path);
+  await evidence.initialize();
+  try {
+    assert.equal(evidence.getDb().prepare('SELECT MAX(version) FROM schema_version').pluck().get(), 88);
+    assert.deepEqual(evidence.getDb().prepare('SELECT * FROM memory_matters').all(), before);
+    assert.ok(
+      evidence
+        .getDb()
+        .prepare("SELECT 1 FROM pragma_table_info('memory_matter_requests') WHERE name = 'later_metadata'")
+        .get(),
+    );
+  } finally {
+    evidence.close();
+  }
 });
 
 test('legacy preparation backs up the original schema and records before migrating', async (t) => {

@@ -45,6 +45,7 @@ export interface ProfileUpdateDecisionDeps {
   approveCapsule?: ApproveProfileUpdateDeps['approveCapsule'];
   approveCorpus?: ApproveProfileUpdateDeps['approveCorpus'];
   approvePrimer?: ApproveProfileUpdateDeps['approvePrimer'];
+  hostMemory?: ApproveProfileUpdateDeps['hostMemory'];
   approveProfileUpdate?: typeof defaultApproveProfileUpdate;
 }
 
@@ -131,6 +132,7 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
       approveCapsule: deps.approveCapsule,
       approveCorpus: deps.approveCorpus,
       approvePrimer: deps.approvePrimer,
+      hostMemory: deps.hostMemory,
     });
     clearCommittedProfileCache(result);
     if (result.ok) {

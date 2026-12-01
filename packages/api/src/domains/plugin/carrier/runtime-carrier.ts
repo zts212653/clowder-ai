@@ -170,6 +170,8 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
         this.#nativeMcpLaunches.activate(admission, generation, launches, shared.factories, shared.unavailable);
       })());
     try {
+      const hostMemoryDrain = this.#memoryProvider?.beginMemoryStart(admission);
+      if (hostMemoryDrain) await hostMemoryDrain;
       const result = await carrier.start(pluginInstanceId, admitContributions, async () => {
         if (this.nativeActions.generation(pluginInstanceId) !== generation) return;
         // The generation fence invalidates captured views immediately. Keep the MCP
@@ -191,6 +193,8 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
         throw error;
       }
       await this.#rollbackStartedRuntime(error, carrier, admission, previousSkillPolicy);
+    } finally {
+      this.#memoryProvider?.finishMemoryStart(pluginInstanceId);
     }
   }
 

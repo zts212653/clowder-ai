@@ -1,4 +1,5 @@
 import type { DispatchInput } from '@clowder-ai/plugin-memory-contract';
+import type { ThreadKvOperations } from '@clowder-ai/plugin-memory-contract/thread-kv';
 import { z } from 'zod';
 import {
   type MemoryPluginHost,
@@ -14,7 +15,10 @@ const memoryEntry = z.object({
   updatedAt: z.number(),
 });
 
-export function createMemoryRouteProvider(provider: MemoryPluginHost): MemoryRoutesOptions['memoryStore'] {
+export function createMemoryRouteProvider(
+  provider: MemoryPluginHost,
+  legacy?: ThreadKvOperations,
+): MemoryRoutesOptions['memoryStore'] {
   return ({ userId, threadId, request, reply }) => {
     const caller = {
       catId: 'user',
@@ -25,6 +29,20 @@ export function createMemoryRouteProvider(provider: MemoryPluginHost): MemoryRou
         if (reply.raw.destroyed) throw new Error('memory_request_closed');
       },
     };
+    if (legacy && provider.canUseHostMemory()) {
+      return {
+        set: ({ threadId: threadRef, key, value, updatedBy }) =>
+          provider.runHostMemory(async () => {
+            await caller.assertCurrent();
+            return memoryEntry.parse(await legacy.put({ threadRef, key, value, updatedBy }));
+          }),
+        get: (threadRef, key) =>
+          provider.runHostMemory(async () => memoryEntry.nullable().parse(await legacy.get({ threadRef, key }))),
+        list: (threadRef) =>
+          provider.runHostMemory(async () => memoryEntry.array().parse(await legacy.list({ threadRef }))),
+        delete: (threadRef, key) => provider.runHostMemory(() => legacy.delete({ threadRef, key })),
+      };
+    }
     async function invoke<T>(input: DispatchInput, schema: z.ZodType<T>): Promise<T> {
       const outcome = await provider.attempt(input, caller);
       if (outcome.status === 'failed') throw new MemoryProviderCallError(outcome.effect);
