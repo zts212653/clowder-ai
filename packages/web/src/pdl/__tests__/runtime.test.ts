@@ -255,8 +255,16 @@ async function boot(
   };
   w.document.getAnimations = () => [];
   w.document.fonts = { ready: Promise.resolve() };
+  const context = dom.getInternalVMContext();
+  const appendToHead = w.document.head.appendChild.bind(w.document.head);
+  w.document.head.appendChild = (node: Node) => {
+    if (node.nodeName === 'STYLE') return node; // jsdom cannot parse the theme's browser CSS.
+    const appended = appendToHead(node);
+    if (node.nodeName === 'SCRIPT' && node.textContent) runInContext(node.textContent, context);
+    return appended;
+  };
   for (const source of scriptSources)
-    runInContext(readFileSync(path.join(process.cwd(), 'public', source), 'utf8'), dom.getInternalVMContext(), {
+    runInContext(readFileSync(path.join(process.cwd(), 'public', source), 'utf8'), context, {
       filename: source,
     });
   const terminals = new Map<
@@ -4446,7 +4454,14 @@ describe('unmodified runtime and project chat bindings', () => {
         },
       });
       await w.__settled();
-      expect(page().querySelector('iframe')).toBeNull();
+      expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=owner.docx',
+      );
+      page().querySelector('[data-act="fileOffice"]').click();
+      await w.__settled();
+      expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=owner.docx&mode=edit',
+      );
       page().querySelector('[data-act="fileOffice"]').click();
       await w.__settled();
       expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
@@ -4633,7 +4648,9 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(card.textContent).toContain('Owner role');
       expect(card.querySelector('[role="dialog"]').getAttribute('aria-label')).toBe('Owner nickname');
       card.querySelector('[data-act="mention"]').click();
-      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: '@owner-handle ', pos: '14' }));
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith('compose', { v: '@owner-handle ', pos: '14', composing: '0' }),
+      );
       expect(ui.memberCard).toBeNull();
       expect(w.document.querySelector('[data-pop="memberCard"]')).toBeNull();
       await w.eval("A.memberCard({ who:'codex'})");
@@ -6259,12 +6276,71 @@ describe('unmodified runtime and project chat bindings', () => {
       input.focus();
       input.value = '真实输入';
       input.dispatchEvent(new w.Event('input', { bubbles: true }));
-      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: '真实输入', pos: '4' }));
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith('compose', { v: '真实输入', pos: '4', composing: '0' }),
+      );
       data.input = '真实输入';
       w.clowderChat.update();
       expect(w.document.getElementById('chat-input')).toBe(input);
       input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       await vi.waitFor(() => expect(action.mock.calls.some((args) => args[0] === 'send')).toBe(true));
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps IME composition in the textarea and commits the composed text once', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      const input = w.document.getElementById('chat-input');
+      input.focus();
+      input.value = 'ni';
+      input.dispatchEvent(new w.CompositionEvent('compositionstart', { bubbles: true }));
+      input.dispatchEvent(new w.InputEvent('input', { bubbles: true, data: 'ni', isComposing: true }));
+      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: 'ni', pos: '2', composing: '1' }));
+
+      // A render carrying the old draft must not replace the composing textarea.
+      w.eval("CS.draft['chat-input'] = ''");
+      w.eval('render(true)');
+      expect(w.document.getElementById('chat-input')).toBe(input);
+      expect(input.value).toBe('ni');
+
+      input.value = '你';
+      input.dispatchEvent(new w.CompositionEvent('compositionend', { bubbles: true, data: '你' }));
+      input.dispatchEvent(new w.InputEvent('input', { bubbles: true, data: '你', isComposing: false }));
+      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: '你', pos: '1', composing: '0' }));
+      w.eval("CS.draft['chat-input'] = '你'");
+      w.eval('render(true)');
+      expect(input.value).toBe('你');
+      await w.__settled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('replaces a composing textarea when the conversation changes without compositionend', async () => {
+    const { dom, w, data, ui, port, action } = await boot(undefined, (data) => {
+      data.threads.push({ ...data.threads[0], id: 'thread-after-composition' });
+    });
+    try {
+      const input = w.document.getElementById('chat-input');
+      input.focus();
+      input.value = 'ni';
+      input.dispatchEvent(new w.CompositionEvent('compositionstart', { bubbles: true }));
+      input.dispatchEvent(new w.InputEvent('input', { bubbles: true, data: 'ni', isComposing: true }));
+      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: 'ni', pos: '2', composing: '1' }));
+
+      ui.draft = { 'chat-input': '新会话的草稿' };
+      data.threadId = 'thread-after-composition';
+      port.threadId = data.threadId;
+      port.data = { ...port.data, chat: fixtureInput(data).chat };
+      port.sidebarData = fixtureSidebar(data);
+      w.clowderChat.update(port);
+      await w.__settled();
+      const incoming = w.document.getElementById('chat-input');
+      expect(input.isConnected).toBe(false);
+      expect(incoming.value).toBe('新会话的草稿');
+      expect(action.mock.calls.filter(([name]) => name === 'compose')).toHaveLength(1);
     } finally {
       dom.window.close();
     }
@@ -6611,6 +6687,206 @@ it('keeps context policy and reference audio in the current member draft until t
     expect(w.document.querySelector('#ms-voice')?.textContent).toContain('/uploads/reference.wav');
     await w.eval('FORMS.member()');
     expect(JSON.parse(memberWrites.at(-1)!.value).voiceRefAudio).toBe('/uploads/reference.wav');
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved binding in %s', async (theme) => {
+  const meta = {
+    ...advancedMemberMetadata(),
+    dshMembers: ['codex'],
+  };
+  const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
+  const savedArgs = ['--profile', 'acp', '--patch', 'member.patch.yml'];
+  const savedEnv = { DSH_HOME: 'C:/isolated/member', OTHER: 'kept' };
+  const model = JSON.stringify(['deepseek-official', 'deepseek-flash']);
+  const calls = vi.fn<FixtureApi['action']>();
+  const partner = {
+    id: 'dsh',
+    selected: true,
+    selectable: true,
+    creationRequestKey: 'new-dsh',
+    runtime: { id: 'dsh', dshDesktop: true, installed: true, label: 'DSH Desktop' },
+    form: { ...initialState(), clientId: 'acp', carrier: 'acp', acpCommand: command },
+  };
+  meta.runtimes = [
+    {
+      id: 'dsh',
+      label: 'DSH Desktop',
+      dshDesktop: true,
+      dshSetupSupported: true,
+      installed: true,
+      models: [],
+      form: {
+        clientId: 'acp',
+        carrier: 'acp',
+        configurationSource: 'native_tool',
+        accountRef: '',
+        acpCommand: command,
+        acpStartupArgs: '--profile acp',
+        acpTransport: 'stdio',
+        defaultModel: '',
+        cliEffort: '',
+      },
+    },
+  ];
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        clientId: 'acp',
+        carrier: 'acp',
+        configurationSource: 'native_tool',
+        accountRef: '',
+        defaultModel: model,
+        env: savedEnv,
+        acp: { command, startupArgs: savedArgs, transport: 'stdio' },
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const { action, get } = port;
+      port.get = async (path) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/accounts') return { providers: [] };
+        if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+        return get(path);
+      };
+      port.action = (name, args, element) => {
+        calls(name, args, element);
+        if (name === 'membersRead') return meta;
+        if (name === 'nativeDetect') return [structuredClone(partner)];
+        if (name === 'nativePrepare') return partner.form;
+        if (name === 'nativeCreate') return { id: 'new-dsh' };
+        if (name === 'memberRuntimeModels') return { status: 'configured', models: [{ value: model, label: 'Flash' }] };
+        if (name === 'memberDshRead') return { state: 'unchecked' };
+        if (name === 'memberDshCheck') return { state: 'passed' };
+        if (name === 'memberSave') return { id: args.id, configurationRevision: 'saved', form: JSON.parse(args.value) };
+        return action(name, args, element);
+      };
+    },
+  );
+  try {
+    expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
+    w.eval("go('memberNew')");
+    await w.__settled();
+    const client = () => w.document.getElementById('f-client') as HTMLSelectElement;
+    expect([...client().options].map((option) => option.textContent)).toEqual(
+      expect.arrayContaining(['DeepSeek Harness（DSH Desktop）', 'ACP Client']),
+    );
+    client().value = 'dsh';
+    client().dispatchEvent(new w.Event('change', { bubbles: true }));
+    await w.__settled();
+    expect(client().value).toBe('dsh');
+    expect(w.eval('VM.memberNew().form.d.acpArgs')).toBe('--profile acp');
+    client().value = 'acp';
+    client().dispatchEvent(new w.Event('change', { bubbles: true }));
+    expect(client().value).toBe('acp');
+    expect(w.eval('VM.memberNew().form.d.acpArgs')).toBe('');
+
+    w.eval("go('member-codex')");
+    await w.__settled();
+    expect(client().value).toBe('dsh');
+    expect(w.eval('VM.member().form.d.acpArgs')).toBe(savedArgs.join(' '));
+    client().value = 'acp';
+    client().dispatchEvent(new w.Event('change', { bubbles: true }));
+    expect(w.eval('VM.member().form.d.acpArgs')).toBe('');
+    client().value = 'dsh';
+    client().dispatchEvent(new w.Event('change', { bubbles: true }));
+    expect(w.eval('VM.member().form.d.acpArgs')).toBe(savedArgs.join(' '));
+    const check = w.document.querySelector('[data-act="memberDshCheck"]') as HTMLButtonElement;
+    expect(check).not.toBeNull();
+    const runtimeSection = () => w.document.getElementById('ms-runtime')?.textContent;
+    expect(runtimeSection()).toContain(w.eval("tc('runtime.dshCheck.unchecked')"));
+    check.click();
+    await w.__settled();
+    expect(calls.mock.calls.find(([name]) => name === 'memberDshCheck')?.[1]).toMatchObject({ id: 'codex' });
+    expect(runtimeSection()).toContain(w.eval("tc('runtime.dshCheck.passed')"));
+    w.eval("INPUTS.md({type:'input',target:{dataset:{k:'name'},value:'Renamed DSH'}})");
+    await w.eval('FORMS.member()');
+    const save = calls.mock.calls.find(([name]) => name === 'memberSave')?.[1];
+    expect(save?.id).toBe('codex');
+    expect(JSON.parse(save?.value ?? '{}')).toMatchObject({
+      nickname: 'Renamed DSH',
+      clientId: 'acp',
+      carrier: 'acp',
+      acpCommand: command,
+      acpStartupArgs: savedArgs.join(' '),
+      defaultModel: model,
+      env: savedEnv,
+    });
+
+    w.eval("go('members')");
+    await w.__settled();
+    const detect = [...w.document.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('探测可用 Client'),
+    );
+    expect(detect).toBeDefined();
+    detect?.click();
+    await w.__settled();
+    expect(calls.mock.calls.some(([name]) => name === 'nativeDetect')).toBe(true);
+    const create = w.document.querySelector('[data-act="nativeCreate"]') as HTMLButtonElement;
+    expect(create).not.toBeNull();
+    expect(create.disabled).toBe(false);
+    create.click();
+    await w.__settled();
+    const creation = calls.mock.calls.find(([name]) => name === 'nativeCreate')?.[1];
+    expect(JSON.parse(creation?.value ?? '{}').creationForm).toMatchObject({ clientId: 'acp', acpCommand: command });
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each(['desktop error', 'CLI only'])('keeps DSH member setup usable with %s', async (scenario) => {
+  const meta = advancedMemberMetadata();
+  const cli = scenario === 'CLI only';
+  const command = cli ? 'dsh' : 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
+  const form = {
+    clientId: 'acp',
+    carrier: 'acp',
+    configurationSource: 'native_tool',
+    accountRef: '',
+    acpCommand: command,
+    acpStartupArgs: '--profile acp',
+    acpTransport: 'stdio',
+    cliConfigArgs: [],
+  };
+  const desktop = { id: 'dsh', label: 'DSH Desktop', dshDesktop: true, installed: !cli, models: [], form };
+  const runtime = cli ? { id: 'acp:dsh-cli', label: 'DSH CLI', installed: true, models: [], form } : desktop;
+  meta.runtimes = cli
+    ? [
+        { ...runtime, dshSetupSupported: true },
+        { ...desktop, form: { ...form, acpCommand: '' } },
+      ]
+    : [desktop];
+  const reads = vi.fn();
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const previous = port.action;
+    port.action = (name, args, element) => {
+      if (name === 'membersRead') return meta;
+      if (name === 'memberRuntimeModels') {
+        reads(JSON.parse(args.value));
+        return { status: 'unavailable', models: [], message: 'dsh_setup_unavailable' };
+      }
+      return previous(name, args, element);
+    };
+  });
+  try {
+    w.eval("go('memberNew')");
+    await w.__settled();
+    w.eval(`CHANGES.memberRuntime({target:{value:${JSON.stringify(runtime.id)}}})`);
+    await w.__settled();
+    if (cli) {
+      expect(w.document.getElementById('f-client').value).toBe('acp');
+      expect(w.document.querySelector('#ms-model [data-k="dsh-provider"]')).not.toBeNull();
+      expect(reads).toHaveBeenCalledWith(expect.objectContaining({ runtimeId: 'acp:dsh-cli' }));
+    } else {
+      const text = w.document.querySelector('#ms-model')?.textContent;
+      expect(text).toContain(w.eval("tc('runtime.dshSetupError.default')"));
+      expect(text).not.toContain('runtime.dshSetupError.');
+    }
   } finally {
     dom.window.close();
   }

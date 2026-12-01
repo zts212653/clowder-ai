@@ -60,8 +60,8 @@ export function reportApiConnectionFailure(error: unknown): boolean {
 }
 
 export interface ApiFetchOptions {
-  /** Longer bounded wait for mutations that prepare plugin packages. GET deadlines stay unchanged. */
-  mutationTimeoutMs?: number;
+  /** Mutation transport deadline. Use null only for native UI that waits for the user. */
+  mutationTimeoutMs?: number | null;
   /** Suppress the global connection-failure notice for a non-critical mutation. */
   notifyFailure?: boolean;
   /**
@@ -117,7 +117,7 @@ function notifySessionFailure() {
  * Every physical exchange with the API, session bootstrap and refresh included, goes through
  * here so that whichever response completes first can reveal a runtime deploy (F294).
  */
-async function apiTransport(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+async function apiTransport(path: string, init: RequestInit, timeoutMs: number | null): Promise<Response> {
   const res = await diagnosticFetch(API_URL, path, init, timeoutMs);
   observeDeploymentRevisionHeader(res);
   return res;
@@ -251,7 +251,7 @@ function exactGetKey(path: string, init?: RequestInit): string {
 async function performApiFetch(
   path: string,
   init?: RequestInit,
-  timeoutMs = API_REQUEST_TIMEOUT_MS,
+  timeoutMs: number | null = API_REQUEST_TIMEOUT_MS,
   notifyFailure = true,
 ): Promise<Response> {
   try {
@@ -283,7 +283,7 @@ async function performApiFetch(
 async function performSessionRequest(
   path: string,
   init?: RequestInit,
-  timeoutMs = API_REQUEST_TIMEOUT_MS,
+  timeoutMs: number | null = API_REQUEST_TIMEOUT_MS,
   notifyFailure = true,
 ): Promise<Response> {
   const initialSessionGate = ensureSession();
@@ -435,7 +435,7 @@ async function coordinatedGet(
  *
  * @param path - API path starting with '/' (e.g. '/api/messages')
  * @param init - Standard RequestInit options
- * @param options - GET generation coordination or a bounded mutation timeout
+ * @param options - GET generation coordination or a mutation transport deadline
  */
 export async function apiFetch(path: string, init?: RequestInit, options?: ApiFetchOptions): Promise<Response> {
   init = tagSaveRequest(init);

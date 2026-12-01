@@ -2300,7 +2300,7 @@ export interface IMessageStore {
     limit: number,
     beforeId: string | undefined,
     scanLimit: number,
-    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages'>,
+    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): BoundedOwnerMessagePage | Promise<BoundedOwnerMessagePage>;
   getByThread(
     threadId: string,
@@ -3419,7 +3419,7 @@ export class MessageStore {
     limit: number,
     beforeId: string | undefined,
     scanLimit: number,
-    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages'>,
+    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): BoundedOwnerMessagePage {
     const rawLimit = Math.min(Math.max(0, Math.floor(limit)), Math.max(0, Math.floor(scanLimit)));
     const ownerIndex = this.messages

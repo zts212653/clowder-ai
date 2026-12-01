@@ -2511,7 +2511,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // is guaranteed by the finally block, even on generator early abort.
     activeInvocations.add(1, { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke' });
     if (sharedMcpContext) {
-      const prepared = prepareSessionCredentialFile('invocation-mcp-turn', callbackEnv);
+      const prepared = await prepareSessionCredentialFile('invocation-mcp-turn', callbackEnv);
       if (!prepared) throw new Error('Shared MCP launch credentials unavailable');
       invocationMcpCredentialFile = prepared.path;
       callbackEnv.CAT_CAFE_CREDENTIAL_FILE = prepared.path;
@@ -3121,7 +3121,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         if (!isScopedMember && threadId !== DEFAULT_THREAD_ID && !thread.systemKind) {
           if (thread.titleSource === 'temporary') {
             firstReplyNamingInstruction =
-              '这条对话尚未起名。首次回话时，请调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。';
+              '这条对话尚未起名。如果只是寒暄，或还看不出用户要做什么，保留临时标题，直接回复，无需为了起名查找或调用工具。' +
+              '等到任务明确的那一轮，再调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。' +
+              '本轮还有必要的工具调用时，把起名和它们放在同一批发出。若要先查找命名工具，把查找和本来就要发出的调用一起做。' +
+              '默认命名只执行一次，用户自己填过或改过的名字会受保护。';
           } else if (thread.titleSource === 'cat') {
             firstReplyNamingInstruction =
               '这条对话由猫猫起名。任务阶段、关联 issue/PR 或重点实质变化时，可用 cat_cafe_set_thread_metadata 的 title 和 titleIntent=update 更新标题。';

@@ -54,6 +54,7 @@ interface ActivePackage {
   readonly connection: BuiltinBrokerConnection;
   readonly servers: Map<string, StaticSurfaceServer>;
   timer?: ReturnType<typeof setTimeout>;
+  verifyingPackage?: boolean;
   closing?: Promise<void>;
   ready: boolean;
   failure?: EditorRuntimeFailureReport;
@@ -173,6 +174,8 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
       });
       signal.throwIfAborted();
       await connection.ready({ bindingNonce: binding.bindingNonce });
+      // The Broker lease starts here, before feature activation and package verification finish.
+      this.scheduleHeartbeat(id, run);
       for (const feature of pkg.manifest.features) {
         if ((await this.options.brokerStore.read.staticFeatures.getPreference(id, feature.id))?.enabled === false)
           continue;
@@ -202,8 +205,8 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
       }
       signal.throwIfAborted();
       await pkg.verifyIntegrity();
+      signal.throwIfAborted();
       run.ready = true;
-      this.scheduleHeartbeat(id, run);
     } catch (error) {
       if (this.active.has(id)) await this.close(id, 'static_editor_start_failed');
       else {
@@ -220,10 +223,16 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
     run.timer = setTimeout(() => {
       const diagnostics = new EditorHeartbeatDiagnostics((this.options.now ?? Date.now)() - dueAt);
       void (async () => {
-        if (this.active.get(id) !== run) return;
-        await diagnostics.measure('package-verification', () => this.verifySurfacePackage(run));
+        if (this.active.get(id) !== run || run.closing) return;
         await diagnostics.measure('lease-renew', () => run.connection.renewRuntimeLease());
-        if (this.active.get(id) === run) this.scheduleHeartbeat(id, run);
+        if (this.active.get(id) !== run || run.closing) return;
+        this.scheduleHeartbeat(id, run);
+        // Keep renewing during a slow disk check. Feature use still verifies the package independently.
+        if (run.ready && !run.verifyingPackage) {
+          run.verifyingPackage = true;
+          await diagnostics.measure('package-verification', () => this.verifySurfacePackage(run));
+          run.verifyingPackage = false;
+        }
       })()
         .catch((error) => this.fail(id, run, diagnostics.failure(error)))
         .catch(() => undefined);

@@ -6,6 +6,7 @@ import {
   chmodSync,
   closeSync,
   constants,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -14,11 +15,11 @@ import {
   readFileSync,
   readlinkSync,
   readSync,
-  realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { requireVisibleWorktreeIndex } from './worktree-light.mjs';
+import { requirePrivateArchiveRoot, windowsRestoreCommand } from './worktree-private-archive.mjs';
 import { git, safeRealpath } from './worktree-reaper-probes.mjs';
 
 export const RELEASE_ARCHIVES = '.worktree-release-archives';
@@ -69,12 +70,8 @@ function fingerprint(path) {
 function safeChild(root, path) {
   const abs = resolve(root, path);
   const rel = relative(root, abs);
-  if (
-    !rel ||
-    rel.startsWith('..') ||
-    (!safeRealpath(dirname(abs)).startsWith(`${safeRealpath(root)}/`) &&
-      safeRealpath(dirname(abs)) !== safeRealpath(root))
-  )
+  const parent = relative(safeRealpath(root), safeRealpath(dirname(abs)));
+  if (!rel || [rel, parent].some((part) => isAbsolute(part) || part === '..' || part.startsWith(`..${sep}`)))
     throw new Error('archive original path escapes root');
   return abs;
 }
@@ -107,7 +104,9 @@ function copyOriginal(fromRoot, toRoot, name) {
   const to = safeChild(toRoot, name);
   const before = fingerprint(from);
   mkdirSync(dirname(to), { recursive: true });
-  execFileSync('cp', ['-a', '--', from, to], { stdio: ['ignore', 'pipe', 'pipe'] });
+  if (process.platform === 'win32')
+    cpSync(from, to, { errorOnExist: true, force: false, preserveTimestamps: true, verbatimSymlinks: true });
+  else execFileSync('cp', ['-a', '--', from, to], { stdio: ['ignore', 'pipe', 'pipe'] });
   const copied = fingerprint(to);
   if (JSON.stringify(before) !== JSON.stringify(copied) || JSON.stringify(before) !== JSON.stringify(fingerprint(from)))
     throw new Error('archive original changed or verification failed');
@@ -128,7 +127,7 @@ function metadataFiles(root, prefix = '') {
 function directoryModes(root, names) {
   const dirs = new Set(['']);
   for (const name of names) {
-    for (let parent = dirname(name); parent !== '.'; parent = dirname(parent)) dirs.add(parent);
+    for (let parent = dirname(normalize(name)); parent !== '.'; parent = dirname(parent)) dirs.add(parent);
   }
   return [...dirs].sort().map((path) => ({ path, mode: lstatSync(path ? safeChild(root, path) : root).mode & 0o777 }));
 }
@@ -140,10 +139,7 @@ function applyDirectoryModes(root, modes) {
 export function createReleaseArchive({ repo, entry, archivePath, txn }) {
   requireVisibleWorktreeIndex(entry.path);
   const root = dirname(archivePath);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  if (realpathSync(root) !== root) throw new Error('archive root is a symlink');
-  if (lstatSync(root).uid !== process.getuid?.()) throw new Error('archive root owner mismatch');
-  chmodSync(root, 0o700);
+  requirePrivateArchiveRoot(root, true);
   mkdirSync(archivePath, { mode: 0o700 });
   mkdirSync(join(archivePath, 'files'));
   mkdirSync(join(archivePath, 'git-metadata'));
@@ -157,7 +153,7 @@ export function createReleaseArchive({ repo, entry, archivePath, txn }) {
   applyDirectoryModes(join(archivePath, 'files'), originalDirectories);
   const gitDir = mustGit(entry.path, ['rev-parse', '--absolute-git-dir']);
   const common = safeRealpath(mustGit(entry.path, ['rev-parse', '--git-common-dir']));
-  if (gitDir === common || !safeRealpath(gitDir).startsWith(`${common}/worktrees/`))
+  if (dirname(safeRealpath(gitDir)) !== join(common, 'worktrees'))
     throw new Error('archive private Git metadata boundary unknown');
   const metadata = metadataFiles(gitDir).map((name) => copyOriginal(gitDir, join(archivePath, 'git-metadata'), name));
   const metadataDirectories = directoryModes(
@@ -203,6 +199,7 @@ export function createReleaseArchive({ repo, entry, archivePath, txn }) {
 }
 
 export function verifyReleaseArchive(archivePath, expectedSha256, expectedRepo) {
+  requirePrivateArchiveRoot(dirname(archivePath));
   if (safeRealpath(archivePath) !== archivePath || !existsSync(join(archivePath, 'manifest.json')))
     throw new Error('release archive missing or relocated');
   if (hashFile(join(archivePath, 'manifest.json')) !== expectedSha256)
@@ -250,6 +247,7 @@ export function verifySourceOriginals(entry, manifest) {
 
 export function releaseRestoreCommand(repo, entry, archivePath) {
   const path = entry.originalPath ?? entry.path;
+  if (process.platform === 'win32') return windowsRestoreCommand(repo, path, entry.head, archivePath);
   const config = join(archivePath, 'git-metadata/config.worktree');
   const sparse = join(archivePath, 'git-metadata/info/sparse-checkout');
   const gitPath = (name) => `"$(git -C ${quote(path)} rev-parse --git-path ${name})"`;

@@ -88,16 +88,16 @@ describe('counterexample 1: quarantine never authorises deleting work added afte
     );
     return { at, dir: fx.plan().find((e) => e.name === name).path };
   };
-  const purgeAfterWindow = (at) => {
+  const purgeAfterWindow = (at, confirmedPath) => {
     const late = fx.opts({ now: at + 15 * DAY });
-    return purgeReap(planReap(collectEntries(late), undefined, late.now), late);
+    return purgeReap(planReap(collectEntries(late), undefined, late.now), { ...late, confirmedPath });
   };
 
   it('keeps an untracked file written inside quarantine', () => {
     const { at, dir } = quarantineOne('cat-cafe-q-untracked');
     writeFileSync(join(dir, 'new-work-after-quarantine.txt'), 'mine\n');
     assert.equal(fx.verdictOf('cat-cafe-q-untracked', { now: at + 15 * DAY }), 'review:changed-in-quarantine');
-    assert.deepEqual(purgeAfterWindow(at), []);
+    assert.deepEqual(purgeAfterWindow(at, dir), []);
     assert.equal(readFileSync(join(dir, 'new-work-after-quarantine.txt'), 'utf8'), 'mine\n');
   });
 
@@ -111,14 +111,14 @@ describe('counterexample 1: quarantine never authorises deleting work added afte
     });
     assert.equal(git(dir, 'status', '--porcelain'), '');
     assert.equal(fx.verdictOf('cat-cafe-q-commit', { now: at + 15 * DAY }), 'review:changed-in-quarantine');
-    assert.deepEqual(purgeAfterWindow(at), []);
+    assert.deepEqual(purgeAfterWindow(at, dir), []);
     assert.equal(existsSync(join(dir, 'late.txt')), true);
   });
 
   it('still purges an untouched quarantine entry after the window (control)', () => {
     const { at, dir } = quarantineOne('cat-cafe-q-clean');
     assert.deepEqual(
-      purgeAfterWindow(at).map((r) => `${r.name}:${r.outcome}`),
+      purgeAfterWindow(at, dir).map((r) => `${r.name}:${r.outcome}`),
       ['cat-cafe-q-clean:purged'],
     );
     assert.equal(existsSync(dir), false);
@@ -286,9 +286,9 @@ describe('review round 2: owner intent survives quarantine; probes never write t
   it('an explicit policy=never declared after quarantine blocks purge (P1-1)', () => {
     const { at, path } = quarantineTtl('cat-cafe-retain');
     declareLifecycle(path, { owner: 'opus5', policy: 'never', now: at + DAY });
-    const late = fx.opts({ now: at + 15 * DAY });
+    const late = fx.opts({ now: at + 15 * DAY, confirmedPath: path });
     assert.equal(fx.verdictOf('cat-cafe-retain', { now: late.now }), 'keep:policy-never');
-    assert.deepEqual(purgeReap(planReap(collectEntries(late), undefined, late.now), late), []);
+    assert.deepEqual(purgeReap(fx.plan(late), late), []);
     assert.equal(existsSync(join(path, 'README.md')), true);
   });
 
@@ -303,9 +303,9 @@ describe('review round 2: owner intent survives quarantine; probes never write t
       const name = `cat-cafe-broken-${label.replace(/\W+/g, '-')}`;
       const { at, path } = quarantineTtl(name);
       git(path, 'config', '--worktree', ...edit);
-      const late = fx.opts({ now: at + 15 * DAY });
+      const late = fx.opts({ now: at + 15 * DAY, confirmedPath: path });
       assert.equal(fx.verdictOf(name, { now: late.now }), 'review:declaration-incomplete');
-      assert.deepEqual(purgeReap(planReap(collectEntries(late), undefined, late.now), late), []);
+      assert.deepEqual(purgeReap(fx.plan(late), late), []);
       assert.equal(existsSync(join(path, 'README.md')), true);
     });
   }
@@ -313,8 +313,14 @@ describe('review round 2: owner intent survives quarantine; probes never write t
   it('an untouched valid ttl declaration is still purged after the window (control)', () => {
     const { at, path } = quarantineTtl('cat-cafe-ttl-control');
     const late = fx.opts({ now: at + 15 * DAY });
+    const plan = planReap(collectEntries(late), undefined, late.now);
+    assert.deepEqual(purgeReap(plan, late), [], 'age alone cannot authorize deletion');
+    assert.equal(existsSync(path), true);
+    assert.deepEqual(purgeReap(plan, { ...late, confirmedPath: join(path, 'README.md') }), []);
+    assert.equal(existsSync(path), true);
+    assert.deepEqual(purgeReap(plan, { ...late, automatic: true, confirmedPath: path }), []);
     assert.deepEqual(
-      purgeReap(planReap(collectEntries(late), undefined, late.now), late).map((r) => r.outcome),
+      purgeReap(plan, { ...late, confirmedPath: path }).map((r) => r.outcome),
       ['purged'],
     );
     assert.equal(existsSync(path), false);

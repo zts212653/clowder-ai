@@ -242,6 +242,15 @@ export const ENV_DEFINITIONS_1: readonly EnvDefinition[] = [
     sensitive: false,
   },
   {
+    name: 'CAT_CAFE_WORKTREE_QUARANTINE_USER_ID',
+    defaultValue: '(未设置 = 默认归档原件并释放空间)',
+    description: '明确选择整目录隔离的当前 Host 账号 ID。只在匹配当前账号时生效，适用于满足隔离条件的已合入工位。',
+    category: 'server',
+    sensitive: false,
+    runtimeEditable: false,
+    restartRequired: true,
+  },
+  {
     name: 'CAT_CAFE_F255_AWAKENED_LEASE_MS',
     defaultValue: '5400000',
     description: 'F255 Present loop 醒来租约时长（毫秒，默认 90 分钟；启动时读取）',

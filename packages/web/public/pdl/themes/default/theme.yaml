@@ -6010,7 +6010,7 @@ pdl:
                 control:
                   type: select
                   id: f-client
-                  value: $.form.d.client
+                  value: $.form.clientChoice
                   change: md
                   args:
                     k: client
@@ -6106,6 +6106,7 @@ pdl:
                   gte: 2
               - kind: field
                 label: t:memberForm.fields.account
+                when: "!$.form.dsh"
                 id: f-acc
                 control:
                   type: select
@@ -6425,6 +6426,9 @@ pdl:
                             $frag: MEMBER_MODEL_SOURCE
                         - $.form.preferences.catalog.defaultModelLabel
                     when: $.form.preferences.catalog.defaultModelLabel
+                  - text: $.form.dshSetupError
+                    tone: danger
+                    when: $.form.dshSetupError
               - kind: field
                 label: t:memberForm.fields.collaborationTools
                 help: t:memberForm.fields.collaborationHelp
@@ -6597,71 +6601,9 @@ pdl:
         title: t:wsSessions.runtime
         keep: true
         blocks:
-          - type: box
-            when: $.form.runtime.savedCheck
-            blocks:
-              - type: status
-                text:
-                  of: $.form.runtime.savedCheck.state
-                  map:
-                    unchecked: t:runtime.dshCheck.unchecked
-                    checking: t:runtime.dshCheck.checking
-                    passed: t:runtime.dshCheck.passed
-                    partial: t:runtime.dshCheck.partial
-                    failed: t:runtime.dshCheck.failed
-                    unknown: t:runtime.dshCheck.unknown
-                    stale: t:runtime.dshCheck.stale
-                tone:
-                  of: $.form.runtime.savedCheck.state
-                  map:
-                    passed: ok
-                    failed: danger
-                    partial: warn
-                    stale: warn
-                    _: info
-              - type: text
-                variant: meta
-                when: $.form.runtime.savedCheck.reasonCode
-                text:
-                  of: $.form.runtime.savedCheck.reasonCode
-                  map:
-                    tool_schema_rejected: t:runtime.dshCheck.tool_schema_rejected
-                    dsh_setup_auth_refresh_required: t:runtime.dshSetupError.dsh_setup_auth_refresh_required
-                    dsh_setup_credential_missing: t:runtime.dshSetupError.dsh_setup_credential_missing
-                    dsh_setup_credential_invalid: t:runtime.dshSetupError.dsh_setup_credential_invalid
-                    dsh_setup_custom_startup: t:runtime.dshSetupError.dsh_setup_custom_startup
-                    session_configuration_unavailable: t:runtime.dshCheck.session_configuration_unavailable
-                    check_timed_out: t:runtime.dshCheck.check_timed_out
-                    check_store_unavailable: t:runtime.dshCheck.check_store_unavailable
-                    model_reply_unconfirmed: t:runtime.dshCheck.model_reply_unconfirmed
-                    _: t:runtime.dshCheck.unknown
-              - type: list
-                from: $.form.runtime.savedCheck.toolIssues
-                optional: true
-                row:
-                  layout: two
-                  title: "@pluginId"
-                  sub:
-                    of: "@reasonCode"
-                    map:
-                      plugin_activation_unavailable: t:runtime.dshCheck.plugin_activation_unavailable
-                      _: t:runtime.dshCheck.invalidTool
-              - type: toolbar
-                items:
-                  - type: button
-                    label: t:runtime.dshCheck.refresh
-                    act: memberDshRefresh
-                    busy: $.form.runtime.checkBusy
-                  - type: button
-                    label: t:runtime.dshCheck.check
-                    tip: t:runtime.dshCheck.cost
-                    act: memberDshCheck
-                    busy: $.form.runtime.checkBusy
-                    when:
-                      of: $.form.runtime.savedCheck.state
-                      map:
-                        checking: false
-                        _: true
+          - type: view
+            id: member.runtime.dsh-check
+            data: $.form.runtime
           - type: settings
             rows:
               - label: t:runtime.hooks.label
@@ -16722,11 +16664,10 @@ pdl:
                             lost: cafe-att lost
                             _: cafe-att
                         x:
-                          act: listOp
+                          act: remove
                           args:
-                            path: cs.att
-                            op: del
-                            i: "@index"
+                            entity: att
+                            id: "@index"
                           label:
                             t: chip.remove
                             args:
@@ -22869,6 +22810,10 @@ pdl:
             - type: component
               use: media
               props: "@media"
+    dlg.legacyDraftRestore:
+      title: t:chat.legacyDraftRestore.title
+      text: t:chat.legacyDraftRestore.text
+      ok: t:chat.legacyDraftRestore.ok
     dlg.queueRecallAppend:
       title: t:chat.queueRecallAppend.title
       text: t:chat.queueRecallAppend.text
@@ -25824,6 +25769,73 @@ pdl:
           note: "1"
           help: t:mcpNew.desc
         - $frag: MCP_FORM
+    member.runtime.dsh-check:
+      blocks:
+        - type: box
+          when: $.savedCheck
+          blocks:
+            - type: status
+              text:
+                of: $.savedCheck.state
+                map:
+                  unchecked: t:runtime.dshCheck.unchecked
+                  checking: t:runtime.dshCheck.checking
+                  passed: t:runtime.dshCheck.passed
+                  partial: t:runtime.dshCheck.partial
+                  failed: t:runtime.dshCheck.failed
+                  unknown: t:runtime.dshCheck.unknown
+                  stale: t:runtime.dshCheck.stale
+              tone:
+                of: $.savedCheck.state
+                map:
+                  passed: ok
+                  failed: danger
+                  partial: warn
+                  stale: warn
+                  _: info
+            - type: text
+              variant: meta
+              when: $.savedCheck.reasonCode
+              text:
+                of: $.savedCheck.reasonCode
+                map:
+                  tool_schema_rejected: t:runtime.dshCheck.tool_schema_rejected
+                  dsh_setup_auth_refresh_required: t:runtime.dshSetupError.dsh_setup_auth_refresh_required
+                  dsh_setup_credential_missing: t:runtime.dshSetupError.dsh_setup_credential_missing
+                  dsh_setup_credential_invalid: t:runtime.dshSetupError.dsh_setup_credential_invalid
+                  dsh_setup_custom_startup: t:runtime.dshSetupError.dsh_setup_custom_startup
+                  session_configuration_unavailable: t:runtime.dshCheck.session_configuration_unavailable
+                  check_timed_out: t:runtime.dshCheck.check_timed_out
+                  check_store_unavailable: t:runtime.dshCheck.check_store_unavailable
+                  model_reply_unconfirmed: t:runtime.dshCheck.model_reply_unconfirmed
+                  _: t:runtime.dshCheck.unknown
+            - type: list
+              from: $.savedCheck.toolIssues
+              optional: true
+              row:
+                layout: two
+                title: "@pluginId"
+                sub:
+                  of: "@reasonCode"
+                  map:
+                    plugin_activation_unavailable: t:runtime.dshCheck.plugin_activation_unavailable
+                    _: t:runtime.dshCheck.invalidTool
+            - type: toolbar
+              items:
+                - type: button
+                  label: t:runtime.dshCheck.refresh
+                  act: memberDshRefresh
+                  busy: $.checkBusy
+                - type: button
+                  label: t:runtime.dshCheck.check
+                  tip: t:runtime.dshCheck.cost
+                  act: memberDshCheck
+                  busy: $.checkBusy
+                  when:
+                    of: $.savedCheck.state
+                    map:
+                      checking: false
+                      _: true
     page.member:
       error: t:runtime.readError
       retry:
@@ -27112,7 +27124,12 @@ pdl:
       blocks: []
     file.body:
       vm: filePage
-      error: t:frame.loadError
+      error:
+        of: $.readError
+        map:
+          missing: t:workbench.file.missing
+          denied: t:workbench.file.denied
+          _: t:frame.loadError
       blocks:
         - type: box
           key: work-content
@@ -27207,7 +27224,7 @@ pdl:
               title:
                 - control:
                     type: copy
-                    value: $.path
+                    value: $.copyPath
                     label: t:composerPop.copyPath
                     mono: true
                     tail: true
@@ -27228,7 +27245,7 @@ pdl:
                   args:
                     path: ws.fileMode
                   when:
-                    - $.markdown
+                    - $.textPreview
                     - "!$.editing"
                 - type: grow
                 - type: button
@@ -27264,10 +27281,11 @@ pdl:
                     name: $.actions.name
                   when: $.actions.canDownload
                 - type: button
-                  label: t:workbench.file.openLocal
+                  label: $.actions.openLabel
+                  disabled: $.actions.busy
                   act: fileAction
                   args:
-                    op: open
+                    op: $.actions.openAction
                     worktreeId: $.worktreeId
                     path: $.filePath
                   when: $.actions.canOpen
@@ -27287,13 +27305,20 @@ pdl:
                         map:
                           "true": t:workbench.file.outsideWorkspace
                           _: ""
-                    - label: t:control.reveal
+                    - label: $.actions.revealLabel
                       act: fileAction
                       args:
                         op: reveal
                         worktreeId: $.worktreeId
                         path: $.filePath
                       when: $.actions.canReveal
+            - type: notice
+              tone: warn
+              text: $.actions.error
+              when: $.actions.error
+            - type: notice
+              text: t:workbench.file.noDefaultApplication
+              when: $.actions.noDefaultApplication
             - type: pre
               text:
                 of: $.hasBody
@@ -27308,6 +27333,7 @@ pdl:
               when:
                 - "!$.editing"
                 - "!$.binary"
+                - "!$.htmlPreview"
                 - of: $.markdown
                   map:
                     "true":
@@ -27346,11 +27372,11 @@ pdl:
                 - type: button
                   label: t:workbench.file.collabEdit
                   act: fileOffice
-                  when: "!$.documentFrame"
+                  when: "!$.documentEditing"
                 - type: button
                   label: t:common.back
                   act: fileOffice
-                  when: $.documentFrame
+                  when: $.documentEditing
             - type: frame
               title: $.name
               key: $.documentFrame
@@ -27694,8 +27720,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
+              on:
+                enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -27800,6 +27831,7 @@ pdl:
               next:
                 key: works-panel
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -27824,6 +27856,7 @@ pdl:
                 next:
                   key: works-panel
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -27869,6 +27902,7 @@ pdl:
                   "true":
                     key: works-panel
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -27897,6 +27931,7 @@ pdl:
                     "true":
                       key: works-panel
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
@@ -27912,6 +27947,41 @@ pdl:
           variant: meta
           text: t:works.paging.loading
           when: $.loadingMore
+        - type: notice
+          tone: info
+          text:
+            t: works.find.progress
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
+        - type: notice
+          tone: info
+          text:
+            t: works.find.partial
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findPartial
+          action:
+            type: button
+            label: t:works.find.continue
+            act: worksFindContinue
+        - type: notice
+          tone: info
+          text:
+            t: works.find.miss
+            args:
+              - $.find.term
+          when:
+            of: $.findStatus
+            map:
+              miss: true
+              _: false
         - type: notice
           tone: warn
           text: t:works.paging.stale
@@ -27960,8 +28030,13 @@ pdl:
             - type: search
               id: wk-q
               placeholder: t:works.searchPlaceholder
+              label: t:works.searchPlaceholder
               value: $.q
               input: wkQ
+              form: worksFind
+              on:
+                enter: worksFind
+                esc: worksFindCancel
             - type: seg
               value: $.layout
               options:
@@ -28066,6 +28141,7 @@ pdl:
               next:
                 key: works-page
                 act: worksMore
+                auto: "!$.q"
                 when:
                   - $.hasMore
                   - "!$.stale"
@@ -28090,6 +28166,7 @@ pdl:
                 next:
                   key: works-page
                   act: worksMore
+                  auto: "!$.q"
                   when:
                     - $.hasMore
                     - "!$.stale"
@@ -28135,6 +28212,7 @@ pdl:
                   "true":
                     key: works-page
                     act: worksMore
+                    auto: "!$.q"
                     when:
                       - $.hasMore
                       - "!$.stale"
@@ -28163,6 +28241,7 @@ pdl:
                     "true":
                       key: works-page
                       act: worksMore
+                      auto: "!$.q"
                       when:
                         - $.hasMore
                         - "!$.stale"
@@ -28178,6 +28257,41 @@ pdl:
           variant: meta
           text: t:works.paging.loading
           when: $.loadingMore
+        - type: notice
+          tone: info
+          text:
+            t: works.find.progress
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findBusy
+          action:
+            type: button
+            label: t:common.cancel
+            act: worksFindCancel
+        - type: notice
+          tone: info
+          text:
+            t: works.find.partial
+            args:
+              - $.find.term
+              - $.find.pages
+          when: $.findPartial
+          action:
+            type: button
+            label: t:works.find.continue
+            act: worksFindContinue
+        - type: notice
+          tone: info
+          text:
+            t: works.find.miss
+            args:
+              - $.find.term
+          when:
+            of: $.findStatus
+            map:
+              miss: true
+              _: false
         - type: notice
           tone: warn
           text: t:works.paging.stale

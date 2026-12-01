@@ -6158,6 +6158,9 @@ pdl:
               title: t:wsSessions.runtime
               keep: true
               blocks:
+                - type: view
+                  id: member.runtime.dsh-check
+                  data: $.form.runtime
                 - type: component
                   use: v2SettingsFields
                   props:
@@ -6495,6 +6498,9 @@ pdl:
               title: t:wsSessions.runtime
               keep: true
               blocks:
+                - type: view
+                  id: member.runtime.dsh-check
+                  data: $.form.runtime
                 - type: component
                   use: v2SettingsFields
                   props:
@@ -7440,7 +7446,7 @@ pdl:
           use: v2Select
           props:
             id: f-client
-            value: $.form.d.client
+            value: $.form.clientChoice
             change: md
             args:
               k: client
@@ -7538,6 +7544,7 @@ pdl:
           gte: 2
       - kind: field
         label: t:memberForm.fields.account
+        when: "!$.form.dsh"
         id: f-acc
         control:
           type: component
@@ -7905,6 +7912,9 @@ pdl:
                     account_config: t:memberForm.runtime.source.account_config
                 - $.form.preferences.catalog.defaultModelLabel
             when: $.form.preferences.catalog.defaultModelLabel
+          - text: $.form.dshSetupError
+            tone: danger
+            when: $.form.dshSetupError
       - kind: field
         label: t:memberForm.fields.collaborationTools
         help: t:memberForm.fields.collaborationHelp
@@ -17122,6 +17132,21 @@ pdl:
                 when: $.home
             field:
               - type: component
+                use: v2Each
+                props:
+                  from: $.notices
+                  control:
+                    type: component
+                    use: v2Action
+                    props:
+                      label: "@text"
+                      link: true
+                      act: "@act"
+                      args: {threadId: "@args.threadId"}
+                    when:
+                      of: "@id"
+                      map: {legacy-draft: true}
+              - type: component
                 use: v2Chip
                 props:
                   icon: reply
@@ -17155,8 +17180,8 @@ pdl:
                               map: {image: draftAttachment, _: ""}
                             args: "@preview"
                             x:
-                              act: listOp
-                              args: {path: cs.att, op: del, i: "@index"}
+                              act: remove
+                              args: {entity: att, id: "@index"}
                               label: t:common.remove
                 when: $.input.draft.att
               - type: component
@@ -21837,6 +21862,10 @@ pdl:
               - type: component
                 use: v2Media
                 props: "@media"
+    dlg.legacyDraftRestore:
+      title: t:chat.legacyDraftRestore.title
+      text: t:chat.legacyDraftRestore.text
+      ok: t:chat.legacyDraftRestore.ok
     dlg.queueRecallAppend:
       title: t:chat.queueRecallAppend.title
       text: t:chat.queueRecallAppend.text
@@ -22585,6 +22614,8 @@ pdl:
                 use: v2MemberListPage
                 props:
                   heading:
+                    - type: slot
+                      slot: members.actions
                     - type: component
                       use: v2SettingsButton
                       props:
@@ -24804,7 +24835,12 @@ pdl:
       bare: true
     file.body:
       vm: filePage
-      error: t:frame.loadError
+      error:
+        of: $.readError
+        map:
+          missing: t:workbench.file.missing
+          denied: t:workbench.file.denied
+          _: t:frame.loadError
       blocks:
         - type: component
           use: v2Box
@@ -24927,7 +24963,7 @@ pdl:
                         type: component
                         use: v2Copy
                         props:
-                          value: $.path
+                          value: $.copyPath
                           label: t:composerPop.copyPath
                           mono: true
                           tail: true
@@ -24953,7 +24989,7 @@ pdl:
                         args:
                           path: ws.fileMode
                       when:
-                        - $.markdown
+                        - $.textPreview
                         - "!$.editing"
                     - type: component
                       use: v2Grow
@@ -25001,10 +25037,11 @@ pdl:
                     - type: component
                       use: v2Action
                       props:
-                        label: t:workbench.file.openLocal
+                        label: $.actions.openLabel
+                        disabled: $.actions.busy
                         act: fileAction
                         args:
-                          op: open
+                          op: $.actions.openAction
                           worktreeId: $.worktreeId
                           path: $.filePath
                       when: $.actions.canOpen
@@ -25026,13 +25063,20 @@ pdl:
                               map:
                                 "true": t:workbench.file.outsideWorkspace
                                 _: ""
-                          - label: t:control.reveal
+                          - label: $.actions.revealLabel
                             act: fileAction
                             args:
                               op: reveal
                               worktreeId: $.worktreeId
                               path: $.filePath
                             when: $.actions.canReveal
+              - type: notice
+                tone: warn
+                text: $.actions.error
+                when: $.actions.error
+              - type: notice
+                text: t:workbench.file.noDefaultApplication
+                when: $.actions.noDefaultApplication
               - type: component
                 use: v2Pre
                 props:
@@ -25049,6 +25093,7 @@ pdl:
                 when:
                   - "!$.editing"
                   - "!$.binary"
+                  - "!$.htmlPreview"
                   - of: $.markdown
                     map:
                       "true":
@@ -25092,7 +25137,7 @@ pdl:
                   act: fileOffice
                 when:
                   - $.documentEditor
-                  - "!$.documentFrame"
+                  - "!$.documentEditing"
               - type: component
                 use: v2Action
                 props:
@@ -25100,7 +25145,7 @@ pdl:
                   act: fileOffice
                 when:
                   - $.documentEditor
-                  - $.documentFrame
+                  - $.documentEditing
               - type: frame
                 title: $.name
                 key: $.documentFrame
@@ -25555,6 +25600,9 @@ pdl:
               label: t:v2g.works.search
               value: $.q
               input: wkQ
+              on:
+                enter: worksFind
+                esc: worksFindCancel
             filter:
               label: t:v2g.works.type
               from: $.chips
@@ -25604,6 +25652,48 @@ pdl:
                 props:
                   text: t:v2g.works.incomplete
                 when: $.stale
+              - type: component
+                use: v2StatusText
+                props:
+                  text:
+                    t: v2g.works.findProgress
+                    args:
+                      - $.find.term
+                      - $.find.pages
+                when: $.findBusy
+              - type: component
+                use: v2Action
+                props:
+                  label: t:common.cancel
+                  act: worksFindCancel
+                when: $.findBusy
+              - type: component
+                use: v2StatusText
+                props:
+                  text:
+                    t: v2g.works.findPartial
+                    args:
+                      - $.find.term
+                      - $.find.pages
+                when: $.findPartial
+              - type: component
+                use: v2StatusText
+                props:
+                  text:
+                    t: v2g.works.findMiss
+                    args:
+                      - $.find.term
+                when:
+                  of: $.findStatus
+                  map:
+                    miss: true
+                    _: false
+              - type: component
+                use: v2Action
+                props:
+                  label: t:v2g.works.findContinue
+                  act: worksFindContinue
+                when: $.findPartial
               - type: component
                 use: v2Action
                 props:

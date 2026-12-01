@@ -233,7 +233,14 @@ function createTrackingSpawnFn(eventsFn, onLaunch) {
         proc,
         eventsFn(calls.length).map((event) =>
           event.event === 'init'
-            ? { ...event, init: { ...event.init, agent: _args[_args.indexOf('--agent') + 1], cwd: options.cwd } }
+            ? {
+                ...event,
+                init: {
+                  ...event.init,
+                  agent: _args.includes('--agent') ? _args[_args.indexOf('--agent') + 1] : undefined,
+                  cwd: options.cwd,
+                },
+              }
             : event,
         ),
       );

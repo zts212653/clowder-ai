@@ -4,7 +4,7 @@ import { AGY_NATIVE_PROTOCOL_TOOLS } from './agy-native-tools.js';
 
 export interface ExpectedNativeInit {
   readonly sessionId?: string;
-  readonly agentName: string;
+  readonly agentName?: string;
   readonly spawnCwd: string;
   readonly model: string;
   readonly permissionMode?: AgyNativePermissionMode;
@@ -28,12 +28,16 @@ export function verifiedInitSessionId(
   seen: boolean,
 ): string {
   const init = asRecord(record.init);
+  const agentMatches =
+    expected.agentName !== undefined
+      ? init?.agent === expected.agentName
+      : init?.agent === undefined || init?.agent === '';
   if (
     seen ||
-    init?.agent !== expected.agentName ||
-    init.cwd !== expected.spawnCwd ||
-    init.permission_mode !== (expected.permissionMode ?? 'request-review') ||
-    init.model !== expected.model
+    !agentMatches ||
+    init?.cwd !== expected.spawnCwd ||
+    init?.permission_mode !== (expected.permissionMode ?? 'request-review') ||
+    init?.model !== expected.model
   ) {
     throw new Error('AGY native init disagrees with the host-owned agent, spawn cwd, model, or permission mode');
   }
