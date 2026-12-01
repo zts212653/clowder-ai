@@ -131,3 +131,18 @@ describe('useWorkTopicBindings', () => {
     expect(result.message).toContain('未写入台账');
   });
 });
+it('creates a conversation through the topic binding so the Host owns the directory', async () => {
+  const hook = renderHook(() => useWorkTopicBindings(true, { activeTopicId: 'wtopic_1' }));
+  await waitFor(() => expect(hook.result.current.data.detail.detail?.title).toBe('主题一'));
+  await act(() =>
+    hook.result.current.action('wtCreateThread', { topicId: 'wtopic_1', directoryBindingId: 'wtbind_1' }),
+  );
+  const call = vi
+    .mocked(apiFetch)
+    .mock.calls.find((entry) => String(entry[0]) === '/api/threads' && entry[1]?.method === 'POST');
+  expect(call).toBeTruthy();
+  const body = JSON.parse(String(call?.[1]?.body ?? '{}')) as Record<string, unknown>;
+  expect(body.workTopicId).toBe('wtopic_1');
+  expect(body.directoryBindingId).toBe('wtbind_1');
+  expect(typeof body.idempotencyKey).toBe('string');
+});

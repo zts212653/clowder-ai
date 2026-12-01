@@ -138,6 +138,7 @@ it('shows a saved delivery card even when the works lane returns no artifacts', 
             title: 'report.pdf',
             sourceThreadId: 'member',
             sourceMessageId: 'member-message',
+            target: { kind: 'topic-file', relativePath: 'files/report.pdf' },
           },
         },
       ],
@@ -149,6 +150,7 @@ it('shows a saved delivery card even when the works lane returns no artifacts', 
   expect(hook.result.current.data.load).toBe('');
   expect(hook.result.current.data.cards[0]?.kind).toBe('delivery');
   expect(hook.result.current.data.cards[0]?.sourceMessageId).toBe('member-message');
+  expect(hook.result.current.data.cards[0]?.deliveryPath).toBe('files/report.pdf');
 });
 it('refreshes the first page when the next-page cursor is rejected', async () => {
   let page = 0;

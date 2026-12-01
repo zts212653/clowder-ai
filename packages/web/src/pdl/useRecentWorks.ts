@@ -17,17 +17,36 @@ export interface RecentWorksCard {
   readonly name: string;
   readonly kind: 'work' | 'delivery' | 'merged';
   readonly threadId?: string;
+  readonly threadTitle?: string;
   readonly sourceMessageId?: string;
+  /** Original artifact URL, when the Host exposes one. */
+  readonly url?: string;
+  /** Dedupe/ref key (`org/repo#123`, file path, …) that tells same-name works apart. */
+  readonly ref?: string;
+  /** Topic-relative path of an explicitly saved delivery. */
+  readonly deliveryPath?: string;
+  readonly createdAt?: number;
 }
 
 interface RawWorksCard {
   readonly kind: 'thread-work' | 'topic-delivery' | 'merged';
-  readonly artifact?: { readonly name?: string; readonly sourceMessageId?: string | null } & Record<string, unknown>;
+  readonly artifact?: {
+    readonly name?: string;
+    readonly sourceMessageId?: string | null;
+    readonly threadId?: string;
+    readonly threadTitle?: string;
+    readonly url?: string;
+    readonly ref?: string;
+    readonly createdAt?: number;
+  } & Record<string, unknown>;
   readonly delivery?: {
     readonly deliveryId: string;
     readonly title?: string;
+    readonly mime?: string;
     readonly sourceThreadId?: string;
     readonly sourceMessageId?: string;
+    readonly createdAt?: number;
+    readonly target?: { readonly kind?: string; readonly relativePath?: string };
   };
 }
 
@@ -69,6 +88,8 @@ function deliveryCard(delivery: NonNullable<RawWorksCard['delivery']>): RecentWo
       kind: 'delivery',
       ...(delivery.sourceThreadId ? { threadId: delivery.sourceThreadId } : {}),
       ...(delivery.sourceMessageId ? { sourceMessageId: delivery.sourceMessageId } : {}),
+      ...(delivery.target?.relativePath ? { deliveryPath: delivery.target.relativePath } : {}),
+      ...(delivery.createdAt ? { createdAt: delivery.createdAt } : {}),
     },
   ];
 }
@@ -82,7 +103,12 @@ function artifactCard(
       id: workKey(artifact as never),
       name: artifact.name ?? '未命名作品',
       kind: kind === 'merged' ? 'merged' : 'work',
+      ...(artifact.threadId ? { threadId: artifact.threadId } : {}),
+      ...(artifact.threadTitle ? { threadTitle: artifact.threadTitle } : {}),
       ...(artifact.sourceMessageId ? { sourceMessageId: artifact.sourceMessageId } : {}),
+      ...(artifact.url ? { url: artifact.url } : {}),
+      ...(artifact.ref ? { ref: artifact.ref } : {}),
+      ...(artifact.createdAt ? { createdAt: artifact.createdAt } : {}),
     },
   ];
 }
