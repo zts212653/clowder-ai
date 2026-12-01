@@ -81,6 +81,45 @@ test('archive plans are owner-scoped, preserve legacy trash, and replay their re
   assert.equal((await service({ action: 'list-archived' }, owner)).archived.length, 0);
 });
 
+test('archive filters apply to all owned rows before paging', async () => {
+  const archive = { storageArchive: { at: 1, operationId: randomUUID() } };
+  const rows = [
+    ...Array.from({ length: 50 }, (_, i) => ({
+      id: 'recent-' + i,
+      createdBy: 'a',
+      title: 'Search target',
+      projectPath: 'fixture/recent',
+      threadMetadata: archive,
+    })),
+    { id: 'older', createdBy: 'a', title: 'Search target', projectPath: 'fixture/older', threadMetadata: archive },
+    { id: 'foreign', createdBy: 'b', title: 'Search target', projectPath: 'fixture/older', threadMetadata: archive },
+    { id: 'active', createdBy: 'a', title: 'Search target', projectPath: 'fixture/older' },
+  ];
+  const service = createThreadStorageLifecycle(
+    { list: async () => rows },
+    {
+      async get() {
+        assert.fail('archive read touched the operation journal');
+      },
+    },
+  );
+  const owner = { owner: 'a', instanceId: 'test', assertCurrent: async () => {} };
+  const list = (fields = {}) => service({ action: 'list-archived', ...fields }, owner);
+  const first = await list();
+  assert.equal(first.archived.length, 50);
+  assert.equal(first.nextOffset, 50);
+  assert.deepEqual(
+    (await list({ offset: 50 })).archived.map(({ threadId }) => threadId),
+    ['older'],
+  );
+  const filtered = await list({ query: '  TARGET ', project: 'OLDER' });
+  assert.deepEqual(
+    filtered.archived.map(({ threadId }) => threadId),
+    ['older'],
+  );
+  assert.equal(filtered.nextOffset, null);
+});
+
 test('moves the owned transcript with the thread, preserves a restore conflict, and resumes through the legacy route', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'storage-lifecycle-'));
   t.after(() => rm(root, { recursive: true, force: true }));

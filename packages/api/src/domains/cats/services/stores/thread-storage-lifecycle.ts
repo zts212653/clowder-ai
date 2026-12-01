@@ -7,7 +7,14 @@ const threadId = z.string().min(1).max(200);
 const identity = z.string().uuid();
 const intent = z.enum(['archive', 'unarchive', 'trash', 'restore']);
 const request = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('list-archived') }).strict(),
+  z
+    .object({
+      action: z.literal('list-archived'),
+      query: z.string().trim().max(200).optional(),
+      project: z.string().trim().max(500).optional(),
+      offset: z.number().int().nonnegative().optional(),
+    })
+    .strict(),
   z.object({ action: z.literal('list-trash') }).strict(),
   z.object({ action: z.literal('plan'), threadId, intent }).strict(),
   z.object({ action: z.literal('apply'), planId: identity, operationId: identity, selectedIds: z.tuple([]) }).strict(),
@@ -89,11 +96,22 @@ export function createThreadStorageLifecycle(
     if (action.action === 'list-archived') {
       const rows = await threads.list(scope.owner);
       await scope.assertCurrent();
+      const query = action.query?.toLowerCase() ?? '';
+      const project = action.project?.toLowerCase() ?? '';
+      const offset = action.offset ?? 0;
+      const archived = rows.filter(
+        (thread) =>
+          thread.createdBy === scope.owner &&
+          thread.threadMetadata?.storageArchive?.at &&
+          (thread.title ?? '').toLowerCase().includes(query) &&
+          thread.projectPath.toLowerCase().includes(project),
+      );
+      const end = offset + 50;
       return {
-        archived: rows
-          .filter((thread) => thread.createdBy === scope.owner && thread.threadMetadata?.storageArchive?.at)
-          .slice(0, 50)
-          .map((thread) => ({ threadId: thread.id, title: thread.title })),
+        archived: archived
+          .slice(offset, end)
+          .map((thread) => ({ threadId: thread.id, title: thread.title, projectPath: thread.projectPath })),
+        nextOffset: end < archived.length ? end : null,
       };
     }
     return action.action === 'plan' ? prepare(action, scope) : apply(action, scope);
