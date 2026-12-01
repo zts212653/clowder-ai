@@ -652,9 +652,7 @@ function bindSidebar() {
   ENT.proj.remove = async function (project) {
     const ids = sidebarData()
       .threads.filter(function (t) {
-        return (
-          t.projectPath === project.id && t.id !== 'default' && !t.systemKind && !t.connectorHubState && !t.deletedAt
-        );
+        return t.projectPath === project.id && t.id !== 'default' && !t.systemKind && !t.deletedAt;
       })
       .map(function (t) {
         return t.id;
