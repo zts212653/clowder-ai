@@ -198,8 +198,8 @@ ActivityBar (bell icon + badge count)
 - `WorkspaceTabBar` — responsive tab bar with three modes (full/overflow/icon-only) driven by ResizeObserver
 - `ApprovalItemCard` (per-item: ordinary inline approve/reject, recovery, jump, or a feature-owned explicit decision surface)
 - `EntityConflictResolutionPanel` — F260 before/after or surface-candidate comparison; submits merge/replace/correction/transfer/polysemy and preserves typed stale/error context in place
-- Stale detection: client-side `expiresAt < Date.now()` (pure projection, no store mutation)
-- The producer catalog owns `decisionSurface`. `approval_hub` producers use their feature decision endpoint; F306 is `origin_card` with no Hub endpoint. Its TTL=0 projection has no `expiresAt`, and terminal/invalidated records leave `listPending`, so the Hub never fabricates a stale-clear mutation or a second settled-history row.
+- Stale detection vs hard expiry: adapters publish advisory reminder thresholds in `staleAt` (client-side `staleAt < Date.now()` pure projection, no store mutation; open decisions remain approvable/rejectable while labelled older/stale) and reserve `expiresAt` strictly for hard producer deadlines (`matchHostedApproval` rejects `expiresAt < now` as `expired`).
+- The producer catalog owns `decisionSurface`. `approval_hub` producers use their feature decision endpoint; F306 is `origin_card` with no Hub endpoint. Its TTL=0 projection sets neither `staleAt` nor `expiresAt`, and terminal/invalidated records leave `listPending`, so the Hub never fabricates a stale-clear mutation or a second settled-history row.
 - Bell icon in ActivityBar: badge count always visible, click opens workspace→approval tab (toggle: re-click closes workspace)
 
 ### F193 Dispatch (Phase B)

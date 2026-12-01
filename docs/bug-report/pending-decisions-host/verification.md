@@ -13,7 +13,7 @@
 - F221/F231 按真实公开 GET `{ proposalId, status }` 读取；不扩大 API 字段，尤其不暴露服务器的写入路径。F231 展示原卡中已有的 diff，结合认证用户、统一待办的精确原卡发布证明与 Approval Hub 的同版记录恢复操作。
 - F231 的卡片投影与共享原始 GET 使用不同缓存部分；同步校验 owner、thread、message、block，复制卡片不能借用另一张原卡的授权。终态必须与该用户、该原卡的权威 settled 记录一致。
 - 审批前强制重读并比对证据。F221 的 decisionDigest 继续来自原提议；来源变化、换账号、无效响应或不可证明的结果都不能写入。
-- 逐一核对现有适配器：F128/F221/F231/F321 的提醒阈值为 7 天，F193 为 3 天，F225 为 24 小时，F260 为 14 天。这七种来源只有 canonical `open` 可以越过陈旧阈值；身份、生命周期、版本、坐标、内容凭据等匹配仍执行。其他来源的过期判断保留。
+- 陈旧阈值与产品行为变化（详见下方 2026-12-01 记录）：#1982 之前旧界面的 `useApprovalItemActions.tsx` 与 `rich/DomainApprovalCard.tsx` 按 `expiresAt < now` 判定 `isStale`，隐藏批准并将拒绝改为“清除”（与 F246 KD-5 一致）；PDL 改版丢失“清除”出口后才形成既不能批也不能清的死路。本 PR 按 #2130 验收条款（并与 PDL 中本就无时间限制的 F128/F225 原卡对齐），将 7 个适配器的时间阈值（F128/F221/F231/F321 7 天、F193 3 天、F225 24 小时、F260 14 天）显式拆到 `staleAt`，使超过阈值的 `open` 提议仍可批准/拒绝并在会话内单条摘要与多条菜单中标注「较早的待决项」，身份、生命周期、版本、坐标与内容凭据校验保留，真正硬过期保留在 `expiresAt`。
 - 会话摘要与刻度只投影现有 inbox 数据，不另建审批状态。分页等待由引擎接替当前加载，渲染完成后续接；旧会话的加载结果不能完成新会话的定位。
 
 Architecture cell：既有 PDL 聊天宿主、Approval Hub / 原卡读取；Map delta：none。新增文件仅为 F231 原卡投影的纯读取模块，未增加存储、后台调度器或审批 authority。共享读取器原有 F193/F221/F260 消费者保持原入口，F231 显式复用精确原卡证明。
@@ -56,15 +56,16 @@ pnpm exec tsc --noEmit --incremental false
 
 Canonical source: `packages/web/public/pdl/engine/core.js#scrollToMessage`；consumer: `packages/web/public/pdl-app/chat.js#STREAM_OLDER`、`A.msgJump`、`A.streamOlder`。可复核 `rg -n 'STREAM_OLDER|scrollToMessage|olderWork|olderWaiters' packages/web/public/pdl-app/chat.js packages/web/public/pdl/engine/core.js`。没有新增跳转状态 owner 或第二套加载队列。
 
-## 2026-12-01：契约层根治（`staleAt` 与 `expiresAt` 显式拆分 + 词条迁回宿主 `pdl-app/`）
+## 2026-12-01：契约层根治（`staleAt` 与 `expiresAt` 显式拆分 + 行为变化声明 + 单条陈旧提示 + 词条宿主化）
 
-按 co-creator 根治要求，彻底消除此前在前端 `approval-match.ts` 中靠 Feature ID 白名单 `staleReminderProducers` 绕过陈旧阈值误拦的止血做法，从后端/共享契约层根除语义混用：
+按 co-creator 根治要求与独立审查意见，彻底移除此前在前端 `approval-match.ts` 中靠 Feature ID 白名单 `staleReminderProducers` 绕过拦截的止血方案，并在契约层、文档层与前端宿主层统一收敛：
 
-- **共享契约层（`@cat-cafe/shared`）**：在 `ApprovalItem` / `ApprovalHubItem` 与 `unifiedAttentionApprovalsSourceSchema` 中显式区分 `staleAt?: number`（仅陈旧提醒阈值，不使 `open` 决策过期）与 `expiresAt?: number`（producer 硬过期截止时间，严格越过后不可再操作）。
-- **后端适配器层（`@cat-cafe/api`）**：将 7 个仅发布陈旧提醒阈值的适配器（`F128` / `F221` / `F231` / `F321` 7 天、`F193` 3 天、`F225` 24 小时、`F260` 14 天）全部从 `expiresAt` 迁至 `staleAt`，不再混填硬过期字段；同步更新 6 份既有适配器单测并新增 `f321-approval-adapter.test.js`，均断言 `staleAt` 与 `expiresAt === undefined`。
-- **前端宿主公共层（`@cat-cafe/web`）**：删除 `approval-match.ts` 中的 `staleReminderProducers` 硬编码白名单；`expiryCheck` 仅按 `expiresAt < now` 判硬过期，`versionCheck` 同步校验 `staleAt` 与 `expiresAt` 的一致性与可读性；`public/pdl-app/inbox.js` 改用 `staleAt` 渲染陈旧提示，并通过 `defineI18nPack('pendingDecisions', ...)` 将待决词条收拢到宿主目录，还原上游 `public/pdl/themes/default/i18n/` 零 diff。
+- **历史根因与明确的产品行为变化**：#1982 之前旧界面的 `useApprovalItemActions.tsx` 与 `rich/DomainApprovalCard.tsx` 以 `expiresAt < now` 判 `isStale`，隐藏批准按钮并将拒绝改为“清除”（与 F246 KD-5 一致）；PDL 改版丢失“清除”路径后，才导致超过阈值的 `open` 项变成既不可批也不可清的死路。本 PR 有意识地将规则调整为**“超过陈旧阈值后仍可批准/拒绝，同时明确标注「较早的待决项」”**（影响 F193 / F221 / F260 原卡、F231（本 PR 起）、F321（记忆页）及待办内联项），依据为 #2130 验收条款以及 PDL 中 F128 / F225 原卡本就不经匹配器、无时间限制；最终由维护者在 PR 中确认取舍。
+- **共享契约层与设计文档（`@cat-cafe/shared` / `docs/`）**：在 `ApprovalItem` / `ApprovalHubItem` 与 `unifiedAttentionApprovalsSourceSchema` 中显式拆分 `staleAt?: number`（陈旧提醒阈值，不使 `open` 决策失效）与 `expiresAt?: number`（仅保留给将来存在硬过期期限的 producer，注释标明当前无内置适配器写入、不可当死代码删除）；同步更新 `docs/architecture/ownership/cells/approval-index.md`，并在 `docs/features/F246-approval-hub.md` 第 292 行处补充 2026-12-01 契约更新说明（保留 KD-5 历史原文不动）。
+- **后端适配器层（`@cat-cafe/api`）**：将 7 个使用陈旧阈值的适配器（`F128` / `F221` / `F231` / `F321` 7 天、`F193` 3 天、`F225` 24 小时、`F260` 14 天）全部从 `expiresAt` 迁至 `staleAt`；同步更新 6 份既有适配器单测并新增 `f321-approval-adapter.test.js`，均断言 `staleAt` 与 `expiresAt === undefined`。
+- **前端宿主公共层（`@cat-cafe/web`）**：删除 `approval-match.ts` 中的 `staleReminderProducers` 硬编码白名单；`expiryCheck` 仅按硬过期 `expiresAt < now` 拦截，`versionCheck` 同步校验 `staleAt` 与 `expiresAt` 的一致性与可读性；`public/pdl-app/inbox.js` 改用 `staleAt` 在**单条待决摘要与多条待决菜单**中均标注「较早的待决项」，并通过 `defineI18nPack('pendingDecisions', ...)` 将词条收拢到宿主目录，还原上游 `public/pdl/themes/default/i18n/` 零 diff。
 
 本轮验证（作者：Neo / `gemini-4-neon-high`）：
 - `@cat-cafe/shared` 构建与契约单测 42/42 通过；
 - `@cat-cafe/api` 全量构建与 11 份审批/统一待办测试共 111/111 通过（含新增 `f321-approval-adapter.test.js`）；
-- `@cat-cafe/web` 10 份审批/邮箱/PDL 绑定单测共 183/183 通过、`runtime.test.ts` 相关 14 项通过、Chromium 真实浏览器测试 19/19 通过（覆盖 default/v2 × 桌面/390px 深色），以及全量 TypeScript 与全仓 Biome 0 error。
+- `@cat-cafe/web` 10 份审批/邮箱/PDL 绑定单测共 183/183 通过、`runtime.test.ts` 相关 15 项（含新增单条陈旧/新鲜摘要回归）通过、Chromium 真实浏览器测试 19/19 通过（覆盖 default/v2 × 桌面/390px 深色），以及全量 TypeScript、受追踪 13,255 文件 Biome 0 error、`git diff --check origin/next` 与 `check-no-new-ui-emoji` 全过。

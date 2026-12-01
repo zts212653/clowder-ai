@@ -130,6 +130,70 @@ it.each([
   }
 });
 
+it('labels a single stale pending decision in the conversation notice while omitting the stale label when fresh', async () => {
+  let rows = [
+    {
+      decisionRef: 'old-approval',
+      summary: 'Review old-approval',
+      approval: {
+        proposalId: 'old-approval',
+        sourceFeatureId: 'F221',
+        resolution: 'open',
+        createdAt: 1,
+        staleAt: 2,
+        navigation: { state: 'anchored', approvalCardRef: { threadId: 'pdl-test', messageId: 'old-approval' } },
+      },
+      originalApprovalCard: { cardRef: { threadId: 'pdl-test', messageId: 'old-approval', blockId: 'taste-old' } },
+    },
+  ];
+  const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = async (path, params) => {
+      if (path === '/api/config/console-themes') return { themes: { active: 'sys:1', customs: [] } };
+      if (path === '/api/accounts') return { providers: [] };
+      if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+      if (path === '/api/concierge/work/decisions')
+        return {
+          identity: { ownerUserId: 'owner' },
+          status: 'available',
+          attentionCount: rows.length,
+          page: { offset: 0, limit: 20, hasMore: false },
+          items: params?.mentionPeriod === 'handled' ? [] : rows,
+        };
+      return get(path, params);
+    };
+  });
+  try {
+    const staleLabel = w.eval("tc('pendingDecisions.stale')");
+    const entry = w.document.querySelector('.typing-scope [data-act="pendingDecisions"]') as HTMLElement;
+    expect(entry).not.toBeNull();
+    expect(entry.textContent).toContain(staleLabel);
+    expect(entry.textContent).toContain(w.eval("tc('pendingDecisions.go')"));
+    action.mockClear();
+    entry.click();
+    await w.__settled();
+    expect(action).toHaveBeenCalledWith(
+      'jump',
+      expect.objectContaining({ t: 'pdl-test', mid: 'old-approval' }),
+      undefined,
+    );
+    rows = [
+      {
+        ...rows[0],
+        approval: { ...rows[0].approval, staleAt: Date.now() + 86_400_000 },
+      },
+    ];
+    await w.clowderChat.emit('cat-cafe:proposal-updated', {});
+    await w.__settled();
+    const freshEntry = w.document.querySelector('.typing-scope [data-act="pendingDecisions"]') as HTMLElement;
+    expect(freshEntry).not.toBeNull();
+    expect(freshEntry.textContent).not.toContain(staleLabel);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('keeps a history jump pending while another page is loading and resumes it after rendering', async () => {
   const { dom, w, data, push, action } = await boot(undefined, (data) => {
     data.hasMore = true;

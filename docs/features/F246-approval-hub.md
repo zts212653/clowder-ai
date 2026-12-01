@@ -290,6 +290,7 @@ dispatcher 与 production migration receipt，因此 registry/projection 可读�
 - **一致性契约**：v1 = **at-read-time consistency**（每次 Hub 加载直接查 canonical stores，无 cache/index 中间层，数据天然一致）。不存在 index drift / phantom item / stale read 问题
 - **就地审批**：`inlineApprovable=true` 且 `inlineMinFields` 校验通过时，Hub 内直接 approve/reject。**F128 特殊**：就地审批必须支持全量 approve-time overrides（`title`/`parentThreadId`/`preferredCats`/`initialMessage`/`projectPath`/`reportingMode`），否则强制跳转（AC-A4）
 - **过期提醒**：`expiresAt` 到期 → Hub 标记 stale + 徽标提醒，不自动 reject
+  - **2026-12-01 契约更新（#2131 / #2130）**：为区分“陈旧提醒阈值”与“硬过期截止时间”，`ApprovalItem` / `ApprovalHubItem` 拆出 `staleAt?: number`（陈旧提醒阈值；F128/F193/F221/F225/F231/F260/F321 适配器改发 `staleAt`）与 `expiresAt?: number`（仅保留给真正的硬过期截止时间，当前无内置适配器写入）。超过 `staleAt` 的 `open` 提议保持可批准/拒绝，在会话内摘要与菜单中标注「较早的待决项」，不再因 `expiryCheck` 降级为「暂不可用」；仅硬过期 `expiresAt < now` 触发拦截（AC-A6 对应按 `staleAt` 标记 stale 且不自动 reject；上文 KD-5 历史决策原文保留不动）。
 
 - [x] **AC-A1**: F128 adapter 查 ThreadProposal store → pending proposals 在 Hub 可见
 - [x] **AC-A2**: F225 adapter 查 HandoffProposal store → pending proposals 在 Hub 可见

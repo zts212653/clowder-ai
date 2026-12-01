@@ -95,7 +95,11 @@ export interface ApprovalItem {
   decisionMode?: LegacyApprovalDecisionMode;
   /** Advisory reminder threshold: past this time the UI may label an open item as older/stale without expiring it. */
   staleAt?: number;
-  /** Hard producer deadline: strictly after this time the decision is expired and no longer actionable. */
+  /**
+   * Hard producer deadline: strictly after this time the decision is expired and no longer actionable
+   * (enforced by matchHostedApproval's expiryCheck). No built-in adapter currently sets this field;
+   * reserved for future producers with a true hard deadline — do not remove as dead code.
+   */
   expiresAt?: number;
   createdAt: number;
   entrustedWorkTaskRef?: EntrustedWorkTaskRefV1;
@@ -114,7 +118,11 @@ export interface ApprovalHubItem
   decisionMode?: ApprovalDecisionMode;
   /** Advisory reminder threshold; does not expire an open decision. */
   staleAt?: number;
-  /** Hard producer deadline; strictly past this timestamp the decision is expired. */
+  /**
+   * Hard producer deadline: strictly past this timestamp the decision is expired
+   * (checked by matchHostedApproval's expiryCheck). No built-in adapter currently populates this field;
+   * kept for future hard-expiring producers — do not remove as dead code.
+   */
   expiresAt?: number;
 }
 

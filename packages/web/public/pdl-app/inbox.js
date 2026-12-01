@@ -49,18 +49,26 @@ function inboxPendingItems(threadId) {
 function inboxPendingLabel(threadId) {
   return tc(inboxPendingComplete ? 'pendingDecisions.count' : 'pendingDecisions.known', inboxPendingCount(threadId));
 }
+function isPendingItemStale(item) {
+  return !!item && typeof item.staleAt === 'number' && item.staleAt < Date.now();
+}
 function inboxDecisionNotices(threadId) {
-  return inboxPendingCount(threadId)
-    ? [
-        {
-          id: 'pending-decisions',
-          tone: 'warn',
-          text: inboxPendingLabel(threadId) + ' · ' + tc('pendingDecisions.go'),
-          act: 'pendingDecisions',
-          args: { t: threadId },
-        },
-      ]
-    : [];
+  const items = inboxPendingItems(threadId);
+  if (!inboxPendingCount(threadId)) return [];
+  const singleStale = items.length === 1 && isPendingItemStale(items[0]);
+  return [
+    {
+      id: 'pending-decisions',
+      tone: 'warn',
+      text:
+        inboxPendingLabel(threadId) +
+        (singleStale ? ' · ' + tc('pendingDecisions.stale') : '') +
+        ' · ' +
+        tc('pendingDecisions.go'),
+      act: 'pendingDecisions',
+      args: { t: threadId },
+    },
+  ];
 }
 function bindInbox() {
   inboxPendingCounts = {};
@@ -243,7 +251,7 @@ function bindInbox() {
       {
         menu: menuLive(
           items.map(function (item) {
-            const stale = typeof item.staleAt === 'number' && item.staleAt < Date.now();
+            const stale = isPendingItemStale(item);
             return {
               label:
                 (item.summary || tc('pendingDecisions.item')) +
