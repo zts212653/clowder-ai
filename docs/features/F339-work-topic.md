@@ -101,6 +101,16 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > 2. 未完成的优先：目录无锚点命中不再盖过「消息查询未完成」；消息扫描未完成时返回 `incomplete` → `503 SOURCE_LOOKUP_INCOMPLETE`，台账不写、原作品保留。扫描完成且确实没有原消息时，仍使用目录坐标。
 > 3. 富化挪进路由 `try`，新错误走 `work-topics.ts` 统一响应映射；新增 Fastify `inject` 路由级回归：`503 SOURCE_LOOKUP_INCOMPLETE` 且文件服务未被调用、完成时 `201` 且来源坐标写入台账参数。
 >
+>
+> ## Slice 2 · 默认 UI + PDL 公共绑定层（进行中）
+>
+> **已完成（契约层）**：
+> - `packages/web/src/pdl/work-topic-models.ts`：稳定深链（`#topic/<id>`，兼容 `/topics/<id>`）、owner-scoped REST 路径构造、目录双态/归档/错误码 → 可读文案、列表与详情视图模型。
+> - `packages/web/src/pdl/work-topic-actions.ts` + `useWorkTopicBindings.ts`：规范 §9.2 的 14 个统一动作（`wtRead/wtCreate/wtUpdate/wtArchive/wtRestore/wtBindDir/wtReconnectDir/wtUnbindDir/wtSetDefaultDir/wtCreateThread/wtAttachThread/wtDetachThread/wtCreateFromGroup/wtSaveDelivery`），读取 `GET /api/work-topics?status=all` 与活动主题详情，失败按类型返回（含 `SOURCE_LOOKUP_INCOMPLETE` 可读提示）。
+> - `useRecentWorks` 扩展主题作用域：按 `workTopicId` 走 `view=works&read=pages` 并支持 `cafeRwMore` 游标续页；保留 `read.projectId` 字段以兼容现有默认 UI 投影；`public/pdl-app/workbench-data.js` 的 `recentWorksModels` 用 `#topic/<id>` 计算同一 scope key。
+> - 测试：vitest（models / bindings / recent-works 主题续页）供 CI；沙箱内以 `node:test` 镜像 `test/work-topic-models.node.test.ts`（4/4 通过）。`tsc` 与 Biome 对新增文件 0 error / 0 warn。
+>
+> **待完成**：默认侧栏“工作主题”入口、主题详情/概览页（会话 · 目录 · 作品三栏）与稳定深链的前端挂载；随后进入 Slice 3（`themes/dsh-system`）。
 > 两项尚未关闭：真实 Host 端到端（AC-1-18）与 Slice 2/3。
 
 - **共享契约**：`packages/shared/src/types/work-topic.ts` + `schemas/work-topic.schema.ts`（fail-closed）。

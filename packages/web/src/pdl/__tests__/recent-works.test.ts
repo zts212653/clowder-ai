@@ -92,3 +92,36 @@ it('shows the works a bounded read found even when it could not reach the end of
   await waitFor(() => expect(hook.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('found.png'));
   expect(hook.result.current.project().recentWorks.rw.load).toBe('');
 });
+it('reads the active topic works page and appends the next page', async () => {
+  const work = (name: string) => ({
+    type: 'image',
+    name,
+    ref: 'content:topic',
+    catId: 'codex',
+    createdAt: 1,
+    threadId: 'member',
+    sourceMessageId: 'member-message',
+    threadTitle: 'Member',
+  });
+  vi.mocked(apiFetch).mockResolvedValueOnce(
+    Response.json({ artifacts: [work('topic.png')], nextCursor: 'page-2', complete: false }),
+  );
+  const hook = renderHook(() => useRecentWorks(fixtureData(), true, { workTopicId: 'wtopic_1' }));
+  await waitFor(() =>
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledWith(
+      '/api/artifacts?view=works&read=pages&workTopicId=wtopic_1',
+      expect.anything(),
+      undefined,
+    ),
+  );
+  await waitFor(() => expect(hook.result.current.owners[0]?.name).toBe('topic.png'));
+
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ artifacts: [work('next.png')], complete: true }));
+  await act(() => hook.result.current.action('cafeRwMore'));
+  await waitFor(() => expect(hook.result.current.owners.map((owner) => owner.name)).toEqual(['topic.png', 'next.png']));
+  expect(vi.mocked(apiFetch)).toHaveBeenLastCalledWith(
+    '/api/artifacts?view=works&read=pages&workTopicId=wtopic_1&cursor=page-2',
+    expect.anything(),
+    undefined,
+  );
+});

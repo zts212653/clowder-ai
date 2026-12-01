@@ -1,58 +1,111 @@
 import type { GlobalArtifactsResponse } from '@cat-cafe/shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useWorksSourceRefresh } from '@/hooks/useThreadArtifacts';
 import type { ChatData } from './chat-models';
 import { request } from './owner-api';
 import { workKey } from './useReviewBindings';
+import { workTopicWorksPageRequest } from './work-topic-models';
+
+export interface RecentWorksOptions {
+  /** WorkTopic (v1): read the topic's dual-track works instead of a project's. */
+  readonly workTopicId?: string | null;
+}
+
+interface WorksPageResponse {
+  readonly artifacts: GlobalArtifactsResponse['artifacts'];
+  readonly nextCursor?: string;
+  readonly workTopicScope?: string;
+}
+
+type ReadState = {
+  /** Kept as projectId for the existing default-UI model contract. */
+  projectId: string | null;
+  load: string;
+  artifacts: (GlobalArtifactsResponse['artifacts'][number] & { navigationId: string })[];
+  cursor?: string;
+  complete: boolean;
+};
+
+const EMPTY_READ: ReadState = { projectId: null, load: 'loading', artifacts: [], complete: true };
 
 /** The same recent-works reader feeds the new-conversation page and workbench home. */
-export function useRecentWorks(data: ChatData, needed: boolean | number = false) {
-  const projectId =
-    data.threadId === 'default'
+export function useRecentWorks(data: ChatData, needed: boolean | number = false, options: RecentWorksOptions = {}) {
+  const topicId = options.workTopicId ?? null;
+  // One scope key covers both modes so a topic switch never shows the previous
+  // project's cards while the new read is in flight.
+  const scopeKey = topicId
+    ? `topic:${topicId}`
+    : data.threadId === 'default'
       ? data.newProjectId || null
       : data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
-  const [attempt, retry] = useState(0);
-  const sourceChanged = useCallback(() => retry((n) => n + 1), []);
+  const readRef = useRef<() => void>(() => {});
+  const sourceChanged = useCallback(() => readRef.current(), []);
   useWorksSourceRefresh(undefined, Boolean(needed), sourceChanged);
-  const [read, setRead] = useState<{
-    projectId: string | null;
-    load: string;
-    artifacts: (GlobalArtifactsResponse['artifacts'][number] & { navigationId: string })[];
-  }>({ projectId: null, load: 'loading', artifacts: [] });
-  useEffect(() => {
-    if (!needed || projectId === undefined) return;
+  const [read, setRead] = useState<ReadState>(EMPTY_READ);
+
+  const runRead = useCallback((): (() => void) => {
+    if (!needed || scopeKey === undefined) return () => {};
     const abort = new AbortController();
-    setRead((current) => (current.projectId === projectId ? current : { projectId, load: 'loading', artifacts: [] }));
-    void request<GlobalArtifactsResponse & { complete: boolean }>(
-      `/api/artifacts?view=recent-works&limit=3${projectId === null ? '' : `&projectId=${encodeURIComponent(projectId)}`}`,
-      { signal: abort.signal },
-    ).then(
+    const scope = topicId ?? scopeKey;
+    setRead((current) =>
+      current.projectId === scopeKey
+        ? current
+        : { projectId: scopeKey, load: 'loading', artifacts: [], complete: true },
+    );
+    const url = topicId
+      ? workTopicWorksPageRequest(topicId)
+      : `/api/artifacts?view=recent-works&limit=3${scope === null ? '' : `&projectId=${encodeURIComponent(scope)}`}`;
+    void request<GlobalArtifactsResponse & WorksPageResponse>(url, { signal: abort.signal }).then(
       (result) => {
-        if (!abort.signal.aborted)
-          setRead({
-            projectId,
-            // A bounded read that stopped early still shows what it found; only an empty one cannot claim "none".
-            load: result.artifacts.length ? '' : result.complete ? 'empty' : 'error',
-            artifacts: result.artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
-          });
+        if (abort.signal.aborted) return;
+        setRead({
+          projectId: scopeKey,
+          // A bounded read that stopped early still shows what it found; only an empty one cannot claim "none".
+          load: result.artifacts.length || result.nextCursor ? '' : result.complete === true ? 'empty' : 'error',
+          artifacts: result.artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
+          ...(result.nextCursor ? { cursor: result.nextCursor } : {}),
+          complete: result.complete === true,
+        });
       },
       () => {
-        if (!abort.signal.aborted) setRead({ projectId, load: 'error', artifacts: [] });
+        if (!abort.signal.aborted) setRead({ projectId: scopeKey, load: 'error', artifacts: [], complete: true });
       },
     );
     return () => abort.abort();
-  }, [needed, projectId, attempt]);
+  }, [needed, scopeKey, topicId]);
+
+  readRef.current = () => {
+    runRead();
+  };
+  useEffect(() => runRead(), [runRead]);
+
   const owners = useMemo(
-    () => (read.projectId === projectId && read.load === '' ? read.artifacts : []),
-    [read, projectId],
+    () => (read.projectId === scopeKey && read.load === '' ? read.artifacts : []),
+    [read, scopeKey],
   );
   return {
     data: read,
     owners,
     action: async (name: string) => {
-      if (name !== 'cafeRwRetry') return false;
-      retry((n) => n + 1);
-      return true;
+      if (name === 'cafeRwRetry') {
+        runRead();
+        return true;
+      }
+      if (name === 'cafeRwMore') {
+        if (!topicId || !read.cursor) return false;
+        const next = await request<WorksPageResponse>(workTopicWorksPageRequest(topicId, read.cursor));
+        setRead((current) => ({
+          ...current,
+          artifacts: [
+            ...current.artifacts,
+            ...next.artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
+          ],
+          ...(next.nextCursor ? { cursor: next.nextCursor } : { cursor: undefined }),
+          complete: next.nextCursor === undefined,
+        }));
+        return true;
+      }
+      return false;
     },
   };
 }
