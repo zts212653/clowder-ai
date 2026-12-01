@@ -377,8 +377,10 @@ async function boot(
     }),
     models: buildModels,
     action: action as FixtureApi['action'],
-    get: vi.fn<FixtureApi['get']>(async (path: string) =>
-      path === '/api/config/env-summary?surface=system'
+    get: vi.fn<FixtureApi['get']>(async (path: string) => {
+      if (path === '/api/accounts') return { providers: [] };
+      if (/^\/api\/accounts\/(codex|claude|agy)\/members$/.test(path)) return { selection: { members: [] } };
+      return path === '/api/config/env-summary?surface=system'
         ? systemSummaryFixture()
         : path === '/api/config/env-summary'
           ? environmentSummaryFixture()
@@ -422,8 +424,8 @@ async function boot(
                                         },
                                         errorHints: [],
                                       }
-                                    : undefined,
-    ),
+                                    : undefined;
+    }),
     post: vi.fn(async () => undefined),
     file: (s: string) => (s ? new URL(s, 'https://api.test').href : ''),
     richRender: vi.fn(richRenderer ?? (async () => '<math><mi>x</mi></math>')),
@@ -504,7 +506,8 @@ it.each([
 ])('starts with the built-in theme when the active package is $label', async ({ status, missing }) => {
   const preferencesPath = '/api/config/console-themes';
   const packagesPath = '/api/console-themes/packages';
-  const id = 'retired-fixture';
+  const id = 'v2';
+  let readStatus = status;
   const selected = 'pkg:' + id;
   const customs = [{ id: 'saved-custom', name: 'Saved custom', full: {}, base: { v: 4, views: {}, slots: {} } }];
   let saved = { active: selected, customs };
@@ -513,11 +516,11 @@ it.each([
     const { get, post } = port;
     port.get = async (pathname, params) => {
       if (pathname === preferencesPath) return { themes: saved };
-      if (pathname === packagesPath && status !== null) {
-        return { packages: [...(await builtinThemes.list()), { id, name: 'Extra theme', version: '1' }] };
+      if (pathname === packagesPath && status === null) {
+        return { packages: (await builtinThemes.list()).filter((pkg) => pkg.id !== id) };
       }
-      if (pathname === packagesPath + '/' + id) {
-        throw Object.assign(new Error('Theme package unavailable'), { status });
+      if (pathname === packagesPath + '/' + id && readStatus !== null) {
+        throw Object.assign(new Error('Theme package unavailable'), { status: readStatus });
       }
       return get(pathname, params);
     };
@@ -539,6 +542,8 @@ it.each([
     await Promise.resolve();
     expect(reload).not.toHaveBeenCalled();
     expect(first.w.eval('PACK_LOADED')).toBeNull();
+    expect(first.w.eval('PDL_THEME.id')).toBe('default');
+    expect(first.w.eval('PACK_LIST.map((pkg) => pkg.id)').includes(id)).toBe(!missing);
     expect(first.w.eval('pdlThemes().active')).toBe(missing ? 'sys:1' : selected);
     expect(saved).toEqual({ active: missing ? 'sys:1' : selected, customs });
     expect(writes).toHaveBeenCalledTimes(missing ? 1 : 0);
@@ -546,14 +551,14 @@ it.each([
     first.dom.window.close();
   }
 
-  if (missing) {
-    const restarted = await open();
-    try {
-      expect(restarted.w.eval('pdlThemes().active')).toBe('sys:1');
-      expect(writes).toHaveBeenCalledTimes(1);
-    } finally {
-      restarted.dom.window.close();
-    }
+  readStatus = null;
+  const restarted = await open();
+  try {
+    expect(restarted.w.eval('pdlThemes().active')).toBe(missing ? 'sys:1' : selected);
+    expect(restarted.w.eval('PDL_THEME.id')).toBe(missing ? 'default' : id);
+    expect(writes).toHaveBeenCalledTimes(missing ? 1 : 0);
+  } finally {
+    restarted.dom.window.close();
   }
 });
 
@@ -824,7 +829,15 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async () => {
+  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async ({
+    onTestFinished,
+  }) => {
+    // Elapsed time is visible independently of the source updates this test measures.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
     const { dom, w, data, port, errors } = await boot(undefined, (data) => {
       data.messages[1].content = 'Plain reply';
       data.messages[1].toolEvents = [
