@@ -114,7 +114,7 @@ function toItem(p: EntityProposal, conflict?: EntityConflictContext | null): App
     navigation,
     // F260 T0: Hub frontend now routes per sourceFeatureId (approvalHubStore.ts).
     inlineApprovable: true,
-    expiresAt: p.createdAt + F260_STALE_MS,
+    staleAt: p.createdAt + F260_STALE_MS,
     createdAt: p.createdAt,
   };
 }

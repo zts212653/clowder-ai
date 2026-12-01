@@ -53,7 +53,7 @@ it('hosts a profile card through the real id/status read and canonical publicati
     ownerUserId: 'owner',
     requesterCatId: 'codex',
     inlineApprovable: false,
-    expiresAt: 1,
+    staleAt: 1,
     detail: { rationale: 'Owner proposal', targetPath: 'primer.md' },
     navigation: {
       state: 'anchored',

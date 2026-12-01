@@ -99,7 +99,7 @@ function toItem(p: ThreadProposal): ApprovalItem | null {
     },
     navigation,
     inlineApprovable: false,
-    expiresAt: p.createdAt + F128_STALE_MS,
+    staleAt: p.createdAt + F128_STALE_MS,
     createdAt: p.createdAt,
   };
 }

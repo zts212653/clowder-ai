@@ -93,6 +93,9 @@ export interface ApprovalItem {
   navigation: ApprovalNavigation;
   inlineApprovable: boolean;
   decisionMode?: LegacyApprovalDecisionMode;
+  /** Advisory reminder threshold: past this time the UI may label an open item as older/stale without expiring it. */
+  staleAt?: number;
+  /** Hard producer deadline: strictly after this time the decision is expired and no longer actionable. */
   expiresAt?: number;
   createdAt: number;
   entrustedWorkTaskRef?: EntrustedWorkTaskRefV1;
@@ -106,9 +109,12 @@ export interface ApprovalItem {
 
 /** Canonical renderer DTO. Legacy producer status words stop at the API registry boundary. */
 export interface ApprovalHubItem
-  extends Omit<ApprovalItem, 'status' | 'expiresAt' | 'decisionMode'>,
+  extends Omit<ApprovalItem, 'status' | 'staleAt' | 'expiresAt' | 'decisionMode'>,
     ApprovalLifecycleProjection {
   decisionMode?: ApprovalDecisionMode;
+  /** Advisory reminder threshold; does not expire an open decision. */
+  staleAt?: number;
+  /** Hard producer deadline; strictly past this timestamp the decision is expired. */
   expiresAt?: number;
 }
 
@@ -121,7 +127,8 @@ export type SettledStatus =
   | 'expired'
   | 'closed_without_decision';
 
-export interface SettledApprovalItem extends Omit<ApprovalItem, 'status' | 'expiresAt' | 'inlineApprovable'> {
+export interface SettledApprovalItem
+  extends Omit<ApprovalItem, 'status' | 'staleAt' | 'expiresAt' | 'inlineApprovable'> {
   status: SettledStatus;
   decidedAt: number;
   decidedBy: string;

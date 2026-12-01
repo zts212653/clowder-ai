@@ -65,13 +65,14 @@ describe('F260ApprovalAdapter', () => {
     assert.equal(items[0].navigation.state, 'anchored');
   });
 
-  it('computes expiresAt as createdAt + 14 days', async () => {
+  it('computes staleAt as createdAt + 14 days and leaves hard expiresAt unset', async () => {
     const store = new InMemoryEntityProposalStore();
     const p = await createProposal(store);
 
     const adapter = new F260ApprovalAdapter(store);
     const [item] = await adapter.listPending('user-1');
-    assert.equal(item.expiresAt, p.createdAt + 14 * 24 * 60 * 60 * 1000);
+    assert.equal(item.staleAt, p.createdAt + 14 * 24 * 60 * 60 * 1000);
+    assert.equal(item.expiresAt, undefined);
   });
 
   it('returns empty for user with no pending proposals', async () => {

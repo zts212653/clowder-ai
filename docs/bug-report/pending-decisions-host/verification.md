@@ -55,3 +55,16 @@ pnpm exec tsc --noEmit --incremental false
 本轮已完成：4 项相关运行时回归、9 份审批／读取边界测试共 105 项、19 项 Chromium 滚动／待决入口测试（含双主题四场景）、TypeScript 及改动脚本 Biome（0 error）。回归覆盖加载中点击、目标接替、跨会话旧请求晚到、失败、耗尽、原生滚动接管和流范围增长。完整 runtime 测试曾中断排查耗时，未计为通过；本轮只将上述已完成的 targeted 结果作为证据。原始 302 项记录属于首版，不冒充本次合流验证。
 
 Canonical source: `packages/web/public/pdl/engine/core.js#scrollToMessage`；consumer: `packages/web/public/pdl-app/chat.js#STREAM_OLDER`、`A.msgJump`、`A.streamOlder`。可复核 `rg -n 'STREAM_OLDER|scrollToMessage|olderWork|olderWaiters' packages/web/public/pdl-app/chat.js packages/web/public/pdl/engine/core.js`。没有新增跳转状态 owner 或第二套加载队列。
+
+## 2026-12-01：契约层根治（`staleAt` 与 `expiresAt` 显式拆分 + 词条迁回宿主 `pdl-app/`）
+
+按 co-creator 根治要求，彻底消除此前在前端 `approval-match.ts` 中靠 Feature ID 白名单 `staleReminderProducers` 绕过陈旧阈值误拦的止血做法，从后端/共享契约层根除语义混用：
+
+- **共享契约层（`@cat-cafe/shared`）**：在 `ApprovalItem` / `ApprovalHubItem` 与 `unifiedAttentionApprovalsSourceSchema` 中显式区分 `staleAt?: number`（仅陈旧提醒阈值，不使 `open` 决策过期）与 `expiresAt?: number`（producer 硬过期截止时间，严格越过后不可再操作）。
+- **后端适配器层（`@cat-cafe/api`）**：将 7 个仅发布陈旧提醒阈值的适配器（`F128` / `F221` / `F231` / `F321` 7 天、`F193` 3 天、`F225` 24 小时、`F260` 14 天）全部从 `expiresAt` 迁至 `staleAt`，不再混填硬过期字段；同步更新 6 份既有适配器单测并新增 `f321-approval-adapter.test.js`，均断言 `staleAt` 与 `expiresAt === undefined`。
+- **前端宿主公共层（`@cat-cafe/web`）**：删除 `approval-match.ts` 中的 `staleReminderProducers` 硬编码白名单；`expiryCheck` 仅按 `expiresAt < now` 判硬过期，`versionCheck` 同步校验 `staleAt` 与 `expiresAt` 的一致性与可读性；`public/pdl-app/inbox.js` 改用 `staleAt` 渲染陈旧提示，并通过 `defineI18nPack('pendingDecisions', ...)` 将待决词条收拢到宿主目录，还原上游 `public/pdl/themes/default/i18n/` 零 diff。
+
+本轮验证（作者：Neo / `gemini-4-neon-high`）：
+- `@cat-cafe/shared` 构建与契约单测 42/42 通过；
+- `@cat-cafe/api` 全量构建与 11 份审批/统一待办测试共 111/111 通过（含新增 `f321-approval-adapter.test.js`）；
+- `@cat-cafe/web` 10 份审批/邮箱/PDL 绑定单测共 183/183 通过、`runtime.test.ts` 相关 14 项通过、Chromium 真实浏览器测试 19/19 通过（覆盖 default/v2 × 桌面/390px 深色），以及全量 TypeScript 与全仓 Biome 0 error。

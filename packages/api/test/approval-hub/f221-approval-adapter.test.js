@@ -65,10 +65,11 @@ describe('F221ApprovalAdapter', () => {
     assert.equal(items[0].status, 'pending');
   });
 
-  it('computes expiresAt as createdAt + 7 days', async () => {
+  it('computes staleAt as createdAt + 7 days and leaves hard expiresAt unset', async () => {
     const p = createAnchored();
     const [item] = await adapter.listPending('user-1');
-    assert.equal(item.expiresAt, p.createdAt + 7 * 24 * 60 * 60 * 1000);
+    assert.equal(item.staleAt, p.createdAt + 7 * 24 * 60 * 60 * 1000);
+    assert.equal(item.expiresAt, undefined);
   });
 
   it('returns empty for user with no pending proposals', async () => {

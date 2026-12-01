@@ -70,7 +70,7 @@ function toItem(p: ProfileUpdateProposal): ApprovalItem | null {
     },
     navigation,
     inlineApprovable: false,
-    expiresAt: p.createdAt + F231_STALE_MS,
+    staleAt: p.createdAt + F231_STALE_MS,
     createdAt: p.createdAt,
   };
 }

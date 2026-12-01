@@ -20,7 +20,7 @@ export type ApprovalMismatch =
   | { reason: 'identity'; field: 'createdAt' | 'sourceFeatureId' | 'requesterCatId' }
   | { reason: 'capability'; field: 'decisionMode' | 'inlineApprovable' }
   | { reason: 'lifecycle'; field: 'resolution' | 'materialization' }
-  | { reason: 'version'; field: 'expiresAt' | 'summary' }
+  | { reason: 'version'; field: 'expiresAt' | 'staleAt' | 'summary' }
   | { reason: 'expired' }
   | { reason: 'credentials'; field: string };
 
@@ -165,24 +165,26 @@ const lifecycleCheck: Check = (read, store) => {
     : null;
 };
 
-const expiryReadable = (value: unknown) => value === undefined || isTime(value);
+const optionalTimeReadable = (value: unknown) => value === undefined || isTime(value);
 
 const versionCheck: Check = (read, store) => {
-  if (!expiryReadable(store.expiresAt) || !expiryReadable(read.expiresAt) || store.expiresAt !== read.expiresAt) {
+  if (
+    !optionalTimeReadable(store.expiresAt) ||
+    !optionalTimeReadable(read.expiresAt) ||
+    store.expiresAt !== read.expiresAt
+  ) {
     return { reason: 'version', field: 'expiresAt' };
+  }
+  if (!optionalTimeReadable(store.staleAt) || !optionalTimeReadable(read.staleAt) || store.staleAt !== read.staleAt) {
+    return { reason: 'version', field: 'staleAt' };
   }
   return store.summary === read.summary ? null : { reason: 'version', field: 'summary' };
 };
 
-// These adapters publish expiresAt as a stale reminder, not as a producer decision deadline.
-// The canonical resolution and the producer's fresh status still determine whether a decision is open.
-const staleReminderProducers = new Set(['F128', 'F193', 'F221', 'F225', 'F231', 'F260', 'F321']);
+// The card itself says "expired" only strictly after expiresAt; the instant of expiry is still decidable.
+// Advisory stale reminder thresholds travel in staleAt and never expire an open decision.
 const expiryCheck: Check = (_read, store, { now }) =>
-  store.expiresAt !== undefined &&
-  store.expiresAt < now &&
-  !(store.resolution === 'open' && staleReminderProducers.has(store.sourceFeatureId))
-    ? { reason: 'expired' }
-    : null;
+  store.expiresAt !== undefined && store.expiresAt < now ? { reason: 'expired' } : null;
 
 // The card reads its detail whatever the producer, so a copy without a detail object is not one it can be shown.
 const credentialsCheck: Check = (read, store) => {

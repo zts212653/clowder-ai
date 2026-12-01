@@ -1,5 +1,23 @@
 /* Real owner inbox; the floating shell and row declarations are unchanged. */
 'use strict';
+if (typeof defineI18nPack === 'function') {
+  defineI18nPack('pendingDecisions', {
+    zh: {
+      count: '{0} 项等你决定',
+      known: '已知 {0} 项待核对',
+      go: '去决定',
+      stale: '较早的待决项',
+      item: '待决事项',
+    },
+    en: {
+      count: '{0} decisions waiting',
+      known: '{0} known decisions to check',
+      go: 'Review decisions',
+      stale: 'Older pending decision',
+      item: 'Pending decision',
+    },
+  });
+}
 const MODAL_INIT = {};
 const MODALS = {};
 let inboxPendingCounts = {};
@@ -88,7 +106,7 @@ function bindInbox() {
         (byThread[tid] || (byThread[tid] = [])).push({
           summary: r.summary,
           createdAt: r.approval?.createdAt,
-          expiresAt: r.approval?.expiresAt,
+          staleAt: r.approval?.staleAt,
           t: tid,
           mid: ref?.messageId || '',
         });
@@ -225,7 +243,7 @@ function bindInbox() {
       {
         menu: menuLive(
           items.map(function (item) {
-            const stale = typeof item.expiresAt === 'number' && item.expiresAt < Date.now();
+            const stale = typeof item.staleAt === 'number' && item.staleAt < Date.now();
             return {
               label:
                 (item.summary || tc('pendingDecisions.item')) +

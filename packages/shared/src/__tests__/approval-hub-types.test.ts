@@ -276,11 +276,22 @@ describe('unified attention preserves the canonical approval renderer contract',
     },
     { materialization: { state: 'succeeded' } },
     { materialization: { state: 'succeeded', effectProofRef: 'proof:one' } },
+    { staleAt: 'tomorrow' },
   ])('rejects malformed canonical approval facts: %j', (delta) => {
     assert.equal(
       unifiedAttentionApprovalsSourceSchema.safeParse({ items: [{ ...approval, ...delta }] }).success,
       false,
     );
+  });
+
+  it('preserves advisory staleAt separately from hard expiresAt', () => {
+    const staleOnly: ApprovalHubItem = {
+      ...approval,
+      staleAt: 604_800_001,
+    };
+    const parsed = unifiedAttentionApprovalsSourceSchema.parse({ items: [staleOnly] }).items[0];
+    assert.equal(parsed?.staleAt, 604_800_001);
+    assert.equal(parsed?.expiresAt, undefined);
   });
 
   it('keeps original anchored navigation and materialization proof intact', () => {

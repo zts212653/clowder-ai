@@ -55,6 +55,7 @@ const approvalSourceItemSchema: z.ZodType<UnifiedAttentionApproval> = z
     resolution: approvalResolutionSchema,
     materialization: approvalMaterializationSchema,
     createdAt: z.number(),
+    staleAt: z.number().optional(),
     expiresAt: z.number().optional(),
     entrustedWorkTaskRef: z.object({ subjectRef: z.string(), observedRevision: z.number() }).optional(),
     needsMeDecisionRefs: z.array(unifiedAttentionDecisionCoordinateSchema).optional(),

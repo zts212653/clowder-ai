@@ -69,7 +69,7 @@ it.each([
       sourceFeatureId: 'F221',
       resolution: 'open',
       createdAt: 1,
-      expiresAt: 2,
+      staleAt: 2,
       navigation: { state: 'anchored', approvalCardRef: { threadId: 'pdl-test', messageId: mid } },
     },
     originalApprovalCard: { cardRef: { threadId: 'pdl-test', messageId: mid, blockId: 'taste-' + mid } },

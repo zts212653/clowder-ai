@@ -54,7 +54,7 @@ function toItem(proposal: EventMemoryCorrectionProposal): ApprovalItem | null {
     navigation,
     inlineApprovable: true,
     decisionMode: proposal.status === 'approving' ? 'resume-only' : 'approve-reject',
-    expiresAt: proposal.createdAt + STALE_MS,
+    staleAt: proposal.createdAt + STALE_MS,
     createdAt: proposal.createdAt,
   };
 }

@@ -26,7 +26,7 @@ const rows = ['old-approval', 'reply-1'].map((mid) => ({
     sourceFeatureId: 'F221',
     resolution: 'open',
     createdAt: Date.now() - 9 * 86400000,
-    expiresAt: Date.now() - 2 * 86400000,
+    staleAt: Date.now() - 2 * 86400000,
     navigation: { state: 'anchored', approvalCardRef: { threadId: data.threadId, messageId: mid } },
   },
   originalApprovalCard: { cardRef: { threadId: data.threadId, messageId: mid, blockId: 'taste-' + mid } },

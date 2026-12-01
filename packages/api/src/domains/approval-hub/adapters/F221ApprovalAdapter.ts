@@ -88,7 +88,7 @@ function toItem(p: TasteProposal): ApprovalItem | null {
     navigation,
     inlineApprovable: true,
     decisionMode: p.status === 'approving' ? 'resume-only' : 'approve-reject',
-    expiresAt: p.createdAt + F221_STALE_MS,
+    staleAt: p.createdAt + F221_STALE_MS,
     createdAt: p.createdAt,
   };
 }
