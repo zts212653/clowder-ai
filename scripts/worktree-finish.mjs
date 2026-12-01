@@ -177,7 +177,11 @@ function requirePublishedDisposable(entry) {
     isAncestor(entry.path, entry.head, head) !== true
   )
     fail('published upstream does not prove the disposable HEAD is recoverable');
-  if (reflogOnlyCommits(entry.path) !== 0 || worktreeGitState(entry.path) !== 0 || ignoredOriginals(entry.path).length)
+  if (
+    reflogOnlyCommits(entry.path) !== 0 ||
+    worktreeGitState(entry.path, { managedFsmonitor: process.platform === 'darwin' }) !== 0 ||
+    ignoredOriginals(entry.path).length
+  )
     fail('disposable checkout holds local-only history, Git state, or ignored originals');
 }
 

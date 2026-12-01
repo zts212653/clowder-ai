@@ -32,6 +32,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Release a disposable worktree with its native Git monitor
+        env:
+          TMPDIR: /tmp
+        run: >-
+          node --test --test-timeout=120000 --test-name-pattern="macOS releases a disposable checkout"
+          scripts/worktree-finish-disposable.test.mjs
       - name: Install native lifecycle prerequisites in stable executable directories
         run: |
           # launchd intentionally excludes unrelated project node_modules/.bin.

@@ -39,6 +39,7 @@ jobs:
           node --test --test-timeout=120000
           scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
           scripts/worktree-finish-target.test.mjs scripts/worktree-finish-windows.test.mjs
+          scripts/worktree-finish-disposable.test.mjs
       - name: Windows temporary roots and test cleanup (#1912)
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build

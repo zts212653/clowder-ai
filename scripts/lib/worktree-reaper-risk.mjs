@@ -53,12 +53,17 @@ function normalizeMessage(s) {
 }
 
 /** Per-worktree git state beyond the usual set: in-progress ops, worktree refs, unsent commit draft. */
-export function worktreeGitState(dir) {
+export function worktreeGitState(dir, { managedFsmonitor = false } = {}) {
   const gd = git(dir, ['rev-parse', '--absolute-git-dir']);
   if (!gd.ok) return null;
   const gitdir = gd.out.trim();
   try {
-    let n = readdirSync(gitdir).filter((name) => !KNOWN_GITDIR.has(name)).length;
+    // Explicit macOS finish validates these two entries through quiesceFsmonitor.
+    let n = readdirSync(gitdir).filter(
+      (name) =>
+        !KNOWN_GITDIR.has(name) &&
+        !(managedFsmonitor && (name === 'fsmonitor--daemon.ipc' || name === 'fsmonitor--daemon.ipc.lock')),
+    ).length;
     const logs = join(gitdir, 'logs');
     if (lstatSync(logs, { throwIfNoEntry: false })) n += readdirSync(logs).filter((x) => x !== 'HEAD').length;
     const refs = join(gitdir, 'refs');

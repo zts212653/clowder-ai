@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +71,22 @@ test('a disposable checkout requires its live published ref before immediate rel
   assert.equal(receipt.storageDisposition, 'removed');
   assert.equal(existsSync(path), false);
   assert.equal(fx.finish(path, { mode: 'check' }).state, 'released');
+});
+
+test('macOS releases a disposable checkout with its native fsmonitor', { skip: process.platform !== 'darwin' }, (t) => {
+  const { fx, path } = publishedFixture(t, 'disposable-fsmonitor');
+  git(path, 'push', '-qu', 'published', 'HEAD');
+  git(path, 'config', '--worktree', 'core.fsmonitor', 'true');
+  try {
+    git(path, 'fsmonitor--daemon', 'start');
+    const gitDir = git(path, 'rev-parse', '--absolute-git-dir').trim();
+    assert.ok(lstatSync(join(gitDir, 'fsmonitor--daemon.ipc')).isSocket());
+    assert.equal(fx.finish(path, { cwdProbe: undefined }).storageDisposition, 'removed');
+    assert.equal(existsSync(path), false);
+    assert.equal(fx.finish(path, { mode: 'check' }).state, 'released');
+  } finally {
+    if (existsSync(path)) spawnSync('git', ['-C', path, 'fsmonitor--daemon', 'stop']);
+  }
 });
 
 test('a disposable checkout keeps local-only history, Git state, and ignored originals', (t) => {
