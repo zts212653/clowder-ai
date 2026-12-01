@@ -20,21 +20,29 @@ if (!S.pcf) S.pcf = {};
 const PCF_SRC = {}; /* 表单实例 → 数据来源 { plugin, fields, steps, testable }（动作要回到同一份字段上改） */
 
 /* 对话选择器的选项不能停在启动子集上：打开这类字段时先把更早的会话补进侧栏投影，
-   补完后重绘一行，选项就落到完整列表上；失败不重试轰炸，用户再操作自然会再走一次。 */
+   补完后重绘一行，选项就落到完整列表上。读取失败（包括该动作按约定返回 false）不重绘、
+   把这次打开记死，直到用户动了任一字段（等于显式重试）或表单重新打开才放行下一次请求，
+   否则聊天时钟之类的被动重绘会反复发请求。 */
 let pcfThreadsExpand = null;
 function pcfExpandThreadOptions() {
   if (!sidebarData().hasOlderThreads) return;
-  if (!pcfThreadsExpand) {
-    pcfThreadsExpand = chatAction('sidebarLoadEarlier')
-      .then(function () {
-        render(true);
-      })
-      .catch(function () {})
-      .finally(function () {
-        pcfThreadsExpand = null;
-      });
-  }
-}
+  if (pcfThreadsExpand) return;
+  pcfThreadsExpand = chatAction('sidebarLoadEarlier')
+    .then(function (loaded) {
+      if (loaded === false) {
+        pcfThreadsExpand = 'failed';
+        return;
+      }
+      pcfThreadsExpand = null;
+      render(true);
+    })
+    .catch(function () {
+      pcfThreadsExpand = 'failed';
+    });
+} /* 正在读或已失败时都不再发请求 */
+function pcfRetryThreadOptions() {
+  if (pcfThreadsExpand === 'failed') pcfThreadsExpand = null;
+} /* 用户动了表单就是显式重试 */
 
 async function pcfCheckRecord(root) {
   try {
@@ -843,6 +851,7 @@ function pcfSet(inst, key, v) {
   const st = pcfState(inst);
   st.draft[key] = v;
   delete st.errors[key];
+  pcfRetryThreadOptions();
 }
 // On a plugin's configuration page (a source that saves itself), switches, dropdowns and multi-picks save at once,
 // only that field; text inputs keep the save bar. Inside a member form the member's save owns them.
