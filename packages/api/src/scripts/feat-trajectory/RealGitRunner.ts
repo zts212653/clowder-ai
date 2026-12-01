@@ -16,7 +16,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import type { GitBranchRef, GitCommitMeta, GitRunner } from './GitRefSnapshotCollector.js';
+import type { GitBranchRef, GitCommitMeta, GitRunner } from '../../domains/feat-trajectory/GitRefSnapshotCollector.js';
 
 /** 注入式 git 命令执行器 — 返回 stdout 字符串，非零退出抛错。 */
 export type GitCmdRunner = (args: readonly string[], cwd: string) => Promise<string>;

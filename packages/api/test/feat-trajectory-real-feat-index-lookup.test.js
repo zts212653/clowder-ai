@@ -10,7 +10,7 @@ import { describe, test } from 'node:test';
 describe('RealFeatIndexLookup', () => {
   describe('findByBranch — extract from feat doc Timeline branch references', () => {
     test('finds featId from F188 doc mentioning fix/f188-phase-k branch', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           return ['F188-cat-config.md'];
@@ -32,7 +32,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('finds multiple featIds when same branch appears in multiple feat docs', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           return ['F188-cat-config.md', 'F233-ball-custody.md'];
@@ -55,7 +55,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('branch not in any feat doc → empty array', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           return ['F188-x.md'];
@@ -70,7 +70,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('empty branchName → empty array (no scan)', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       let called = false;
       const stub = {
         async listFeatDocs() {
@@ -88,7 +88,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('directory does not exist → empty cache, graceful degrade', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           throw new Error('ENOENT: no such file or directory');
@@ -103,7 +103,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('single file read failure does not poison the whole cache', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           return ['F100-broken.md', 'F200-ok.md'];
@@ -119,7 +119,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('skips non-feat-doc filenames', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           return ['README.md', 'TEMPLATE.md', 'F188-real.md'];
@@ -139,7 +139,7 @@ describe('RealFeatIndexLookup', () => {
       // the regex required `[Ff]\\d{2,4}` in the branch path — defeating
       // feat_index's design intent (catch branches heuristic join misses).
       // Backtick convention indicates branch reference, no F### required.
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           return ['F188-cat-config.md'];
@@ -166,7 +166,7 @@ describe('RealFeatIndexLookup', () => {
     test('cloud round 3 P2: F-less branches in prose (no backticks) NOT indexed (precision guard)', async () => {
       // Without backticks, F-less branches still NOT matched — precision guard
       // prevents false positives like "use feat/care" being read as a branch.
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const stub = {
         async listFeatDocs() {
           return ['F188-cat-config.md'];
@@ -185,7 +185,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('extracts hotfix / chore / docs / refactor / test / style branch prefixes', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       const content = [
         'hotfix/F123-urgent',
         'chore/f456-cleanup',
@@ -214,7 +214,7 @@ describe('RealFeatIndexLookup', () => {
 
   describe('cache behavior', () => {
     test('caches across calls — listFeatDocs only called once', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       let listCalls = 0;
       const stub = {
         async listFeatDocs() {
@@ -233,7 +233,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('invalidateCache forces re-scan', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       let listCalls = 0;
       const stub = {
         async listFeatDocs() {
@@ -252,7 +252,7 @@ describe('RealFeatIndexLookup', () => {
     });
 
     test('concurrent calls coalesce to single scan (not N parallel scans)', async () => {
-      const { RealFeatIndexLookup } = await import('../dist/domains/feat-trajectory/RealFeatIndexLookup.js');
+      const { RealFeatIndexLookup } = await import('../dist/scripts/feat-trajectory/RealFeatIndexLookup.js');
       let listCalls = 0;
       const stub = {
         async listFeatDocs() {

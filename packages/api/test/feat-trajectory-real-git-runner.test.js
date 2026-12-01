@@ -10,7 +10,7 @@ import { describe, test } from 'node:test';
 describe('RealGitRunner', () => {
   describe('lsRemote — refs parsing + pattern filtering', () => {
     test('parses ls-remote output into branch refs', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const stubOutput = [
         '1fbd96adb88b98e1c915ba4f1356942f6965f0ca\trefs/heads/main',
         '9135d7117abc1234567890abc1234567890abc12\trefs/heads/feat/f233-phase-c-closing',
@@ -28,7 +28,7 @@ describe('RealGitRunner', () => {
     });
 
     test('empty patterns → empty result (no useless git call)', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       let called = false;
       const stub = async () => {
         called = true;
@@ -41,7 +41,7 @@ describe('RealGitRunner', () => {
     });
 
     test('skips non-heads refs and blank lines', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const stubOutput = [
         '',
         'abcdef\trefs/tags/v1.0', // tag, not branch
@@ -56,7 +56,7 @@ describe('RealGitRunner', () => {
     });
 
     test('glob escape: pattern with special regex chars treated literally', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const stubOutput = [
         'aaa\trefs/heads/test.branch',
         'bbb\trefs/heads/testXbranch', // would match if . wasn't escaped
@@ -71,7 +71,7 @@ describe('RealGitRunner', () => {
 
   describe('getCommitMeta — show + log parsing', () => {
     test('parses commit timestamp (s → ms) + author + recent messages', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const showOutput = '1700000000|noreply@anthropic.com|Claude Opus 4.7\n';
       const logOutput = ['F188: implement fix', 'F188: tests', 'wip'].join('\n');
       const calls = [];
@@ -104,7 +104,7 @@ describe('RealGitRunner', () => {
     test('砚砚 re-review P1 regression: getCommitMeta uses SHA in git log, NOT bare branchName', async () => {
       // Explicit regression: even if branchName looks valid, git log must use SHA
       // because branchName may not exist as local ref after fetch.
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const calls = [];
       const stub = async (args) => {
         calls.push(args);
@@ -123,7 +123,7 @@ describe('RealGitRunner', () => {
     test('cloud round 1 P1 regression: getCommitMeta excludes main-reachable commits via ^origin/main', async () => {
       // Explicit regression: a bare `git log <sha>` walks reachable history including
       // main's commits. We need `^origin/main` to scope to branch-only commits.
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const calls = [];
       const stub = async (args) => {
         calls.push(args);
@@ -145,7 +145,7 @@ describe('RealGitRunner', () => {
     });
 
     test('extracts cat handle from email when matches known pattern', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const showOutput = '1700000000|opus-47@bot.cat-cafe.local|Opus 47\n';
       const stub = async (args) => (args[0] === 'show' ? showOutput : '');
       const runner = new RealGitRunner('/fake/repo', stub);
@@ -154,7 +154,7 @@ describe('RealGitRunner', () => {
     });
 
     test('falls back to display name when email has no recognizable handle', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const showOutput = '1700000000|contributor@example.invalid|you\n';
       const stub = async (args) => (args[0] === 'show' ? showOutput : '');
       const runner = new RealGitRunner('/fake/repo', stub);
@@ -163,14 +163,14 @@ describe('RealGitRunner', () => {
     });
 
     test('throws on invalid timestamp (corrupted git output)', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const stub = async () => 'invalid|x@y|z\n';
       const runner = new RealGitRunner('/fake/repo', stub);
       await assert.rejects(() => runner.getCommitMeta('sha', 'b'), /invalid timestamp/);
     });
 
     test('empty log output (new branch with 0 commits) → empty messages array', async () => {
-      const { RealGitRunner } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { RealGitRunner } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const stub = async (args) => {
         if (args[0] === 'show') return '1700000000|opus-47@x|opus-47\n';
         return ''; // log empty
@@ -183,7 +183,7 @@ describe('RealGitRunner', () => {
 
   describe('__internal.extractCatHandle — cat handle extraction', () => {
     test('matches known cat patterns from email', async () => {
-      const { __internal } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { __internal } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const { extractCatHandle } = __internal;
       assert.strictEqual(extractCatHandle('foo+opus-47@anthropic.com'), 'opus-47');
       assert.strictEqual(extractCatHandle('opus-48@x.y'), 'opus-48');
@@ -196,7 +196,7 @@ describe('RealGitRunner', () => {
     });
 
     test('null when email matches no known cat handle', async () => {
-      const { __internal } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { __internal } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const { extractCatHandle } = __internal;
       assert.strictEqual(extractCatHandle('contributor@example.invalid'), null);
       assert.strictEqual(extractCatHandle('user@example.com'), null);
@@ -206,7 +206,7 @@ describe('RealGitRunner', () => {
 
   describe('__internal.compileGlobPattern — glob → regex', () => {
     test('* expands to .*; full-match anchored', async () => {
-      const { __internal } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { __internal } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const re = __internal.compileGlobPattern('fix/*');
       assert.strictEqual(re.test('fix/anything'), true);
       assert.strictEqual(re.test('fix/'), true);
@@ -215,7 +215,7 @@ describe('RealGitRunner', () => {
     });
 
     test('escapes regex special chars', async () => {
-      const { __internal } = await import('../dist/domains/feat-trajectory/RealGitRunner.js');
+      const { __internal } = await import('../dist/scripts/feat-trajectory/RealGitRunner.js');
       const re = __internal.compileGlobPattern('feat/F.233-x');
       assert.strictEqual(re.test('feat/F.233-x'), true, 'literal dot');
       assert.strictEqual(re.test('feat/F1233-x'), false, '. is escaped, not regex any-char');

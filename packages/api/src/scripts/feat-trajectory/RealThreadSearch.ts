@@ -20,7 +20,7 @@
  * plan: docs/plans/2026-06-18-f233-phase-c-euthanasia-trajectory.md §C2b
  */
 
-import type { ThreadMatch, ThreadSearch } from './GitRefSnapshotCollector.js';
+import type { ThreadMatch, ThreadSearch } from '../../domains/feat-trajectory/GitRefSnapshotCollector.js';
 
 /** 抽象 thread 查询 — 生产 wraps IThreadStore, tests stub. */
 export interface ThreadSearchAdapter {

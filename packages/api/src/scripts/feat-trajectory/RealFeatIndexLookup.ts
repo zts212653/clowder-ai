@@ -25,7 +25,7 @@
 
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { FeatIndexLookup } from './GitRefSnapshotCollector.js';
+import type { FeatIndexLookup } from '../../domains/feat-trajectory/GitRefSnapshotCollector.js';
 
 /** 注入式文件系统 adapter（生产用 node:fs，tests stub）。 */
 export interface FeatIndexFsAdapter {
