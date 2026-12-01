@@ -8,6 +8,7 @@ import type {
 import { useRef } from 'react';
 import { mutationRequestOptions } from '@/components/settings/plugin-manager/plugin-manager-mutation-options';
 import { request, write } from './owner-api';
+import { readPluginSpaces } from './plugin-spaces';
 
 interface EnvironmentSummary {
   categories: Record<string, string>;
@@ -105,6 +106,7 @@ export function useSettingsBindings() {
     envPending: [] as string[],
     follows: {} as Record<string, { state: string; accountRef?: string }>,
     plugins: null as PluginManagerListResponse | null,
+    pluginFragments: {} as Record<string, unknown>,
     pluginDetails: {} as Record<string, PluginManagerDetailResponse['plugin']>,
     pluginDocumentation: {} as Record<string, PluginManagerDocumentationResponse>,
     pluginTools: {} as Record<string, PluginManagerContributionToolsResponse['tools']>,
