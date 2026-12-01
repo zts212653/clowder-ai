@@ -260,6 +260,7 @@ function bindAccounts() {
       builtin: !!p.builtin,
       managed: !!p.codex,
       sourceKind: p.codex ? 'managed' : p.nativeLogin ? 'native' : '',
+      nativeIdentity: p.nativeLogin ? codexIdentity(p) : undefined,
       identityUnconfirmed: codexSource && !codexIdentity(p),
       renaming: S.renaming && S.renaming.entity === 'account' && S.renaming.id === p.id,
       agy: !!p.agy,
@@ -411,6 +412,7 @@ function bindAccounts() {
         return {
           id: entry[0],
           name: p ? p.displayName : entry[0],
+          nativeIdentity: p?.nativeLogin ? codexIdentity(p) : undefined,
           count: entry[1],
           using: Object.values(selections).some(function (selection) {
             return selection.accountRef === entry[0];
@@ -832,7 +834,7 @@ function bindAccounts() {
   }
   A.accSwitch = function (d) {
     const previous = d.retry && st.accountSwitch?.id === d.k ? st.accountSwitch : undefined;
-    return preview(d.k, previous?.includeOverrides ?? false, previous?.nativeIdentity);
+    return preview(d.k, previous?.includeOverrides ?? false, previous?.nativeIdentity ?? d.nativeIdentity);
   };
   const toggle = A.toggle;
   A.toggle = function (d) {

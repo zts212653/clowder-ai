@@ -2743,6 +2743,7 @@ pdl:
                             act: accSwitch
                             args:
                               k: "@id"
+                              nativeIdentity: "@nativeIdentity"
                             why:
                               of: "@using"
                               map:
@@ -2777,6 +2778,7 @@ pdl:
                       act: accSwitch
                       args:
                         k: "@id"
+                        nativeIdentity: "@nativeIdentity"
                     when: "@canSwitch"
                   - type: component
                     use: v2Action

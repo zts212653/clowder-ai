@@ -290,13 +290,17 @@ it('groups confirmed Codex sources after a native A to B switch without merging 
     .mockRejectedValue(Object.assign(new Error('native identity changed'), { status: 409 }));
   context.api.post = preview;
   context.dialog = vi.fn();
+  context.displayedSourceIdentity = rows(context)
+    .find((item: { sources?: unknown[] }) => item.sources)
+    .sources.find((source: { id: string }) => source.id === 'codex').nativeIdentity;
   await runInContext('A.accSwitch({ k: "codex" })', context);
   Object.assign(native.nativeLogin, { identity: { ...identity, workspaceId: 'two' } });
   await read();
   await runInContext('A.accSwitch({ k: "codex", retry: true })', context);
+  await runInContext('A.accSwitch({ k: "codex", nativeIdentity: displayedSourceIdentity })', context);
   await runInContext('A.accSwitch({ k: "codex" })', context);
   expect(preview.mock.calls.map(([, , body]) => body)).toEqual(
-    ['one', 'one', 'two'].map((workspaceId) => ({
+    ['one', 'one', 'one', 'two'].map((workspaceId) => ({
       scope: 'local',
       includeOverrides: false,
       expectedNativeIdentity: { userId: 'B', workspaceId },

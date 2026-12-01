@@ -5221,6 +5221,7 @@ pdl:
           act: accSwitch
           args:
             k: "@id"
+            nativeIdentity: "@nativeIdentity"
           why:
             of: "@using"
             map:
@@ -35152,6 +35153,7 @@ pdl:
                   act: accSwitch
                   args:
                     k: "@id"
+                    nativeIdentity: "@nativeIdentity"
                   when: "@canSwitch"
                 - type: button
                   label: t:accounts.resolve
