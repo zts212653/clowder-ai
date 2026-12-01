@@ -1,18 +1,60 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { recordApprovedAgyCommand, recordPostToolUseAgyCommand } from '../../../scripts/agy-native-task-ledger.mjs';
-import { AgyNativeAgentService } from '../src/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
+import { AgyNativeAgentService } from '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
 
-// Structure from 2026-12-01: long-lived run_command has ACTIVE only, while
-// its native task launch receipt is already bound by the production hook ledger.
+// Captured native stream shape, plus either a previously hydrated ledger binding
+// or the CLI's direct transcript receipt (no PostToolUse for an ACTIVE command).
 const session = 'background-receipt-session';
 const command = 'python3 -m http.server 4188 --bind 127.0.0.1';
 
+function writeTranscriptFixture(root, profileHome, variant, executedCommand) {
+  const logs = join(profileHome, '.gemini/antigravity-cli/brain', session, '.system_generated/logs');
+  mkdirSync(logs, { recursive: true });
+  const receipt = {
+    step_index: variant === 'transcript-wrong-step' ? 2 : 1,
+    type: variant === 'transcript-user-input' ? 'USER_INPUT' : 'GENERIC',
+    source: variant === 'transcript-user-source' ? 'USER' : 'MODEL',
+    status: variant === 'transcript-done' ? 'DONE' : 'RUNNING',
+    content: `Tool is running as a background task with task id: ${variant === 'transcript-foreign-task' ? 'foreign' : session}/task-1\nTask Description: ${variant === 'transcript-wrong-command' ? 'echo spoof' : executedCommand}\nTask logs are available at: file:///unused`,
+  };
+  let contents = `${JSON.stringify(receipt)}\n`;
+  if (variant === 'transcript-ambiguous')
+    contents += `${JSON.stringify({ ...receipt, content: receipt.content.replace('/task-1', '/task-2') })}\n`;
+  if (variant === 'transcript-partial') contents = `not-json\n${contents}{"unfinished":`;
+  const transcript = join(logs, 'transcript.jsonl');
+  if (variant === 'transcript-oversized') contents += ' '.repeat(16 * 1024 * 1024);
+  writeFileSync(transcript, contents);
+  if (variant === 'transcript-symlink') {
+    const target = join(root, 'redirected-transcript');
+    writeFileSync(target, contents);
+    rmSync(transcript);
+    symlinkSync(target, transcript);
+  }
+  if (variant === 'transcript-redirected-directory') {
+    const target = join(root, 'redirected-logs');
+    mkdirSync(target);
+    writeFileSync(join(target, 'transcript.jsonl'), contents);
+    rmSync(logs, { recursive: true });
+    symlinkSync(target, logs);
+  }
+}
+
+function assertUnbound(ledger) {
+  const db = new DatabaseSync(ledger, { readOnly: true });
+  try {
+    assert.equal(db.prepare('SELECT task_id FROM approved_commands').get().task_id, null);
+  } finally {
+    db.close();
+  }
+}
+
 async function replay(t, variant = 'matched', multiTurn = false) {
-  const root = mkdtempSync(join(tmpdir(), 'agy-background-receipt-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-background-receipt-')));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -23,6 +65,7 @@ async function replay(t, variant = 'matched', multiTurn = false) {
     l0CompilerFn: async () => '# Identity\nFixture cat.',
   });
   const messages = [];
+  let unhydratedLedger;
   for await (const message of service.invoke('fixture', {
     workingDirectory: workspace,
     ...(multiTurn ? { activeRunDispatch: { invocationId: 'background-fixture', register: () => () => {} } } : {}),
@@ -56,13 +99,25 @@ async function replay(t, variant = 'matched', multiTurn = false) {
           stepIdx: variant === 'foreign-step' ? 2 : 1,
           toolCall: { id: 'fixture-call', name: 'run_command', args: { CommandLine: command } },
         };
-        recordApprovedAgyCommand(payload, workspace, variant === 'different-command' ? 'echo other' : command, {
-          profileHome,
-        });
-        recordPostToolUseAgyCommand(
-          { ...payload, output: `task id: ${variant === 'foreign-task' ? 'other-session' : session}/task-1` },
+        const executedCommand = variant === 'transcript-wrapped' ? `cd '${workspace}' && ${command}` : command;
+        recordApprovedAgyCommand(
+          payload,
+          workspace,
+          variant === 'different-command' ? 'echo other' : command,
           { profileHome },
+          executedCommand,
         );
+        if (variant.startsWith('transcript')) {
+          writeTranscriptFixture(root, profileHome, variant, executedCommand);
+          unhydratedLedger = join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite');
+          assertUnbound(unhydratedLedger);
+        } else {
+          // Models a ledger hydrated by a later completed run_command hook.
+          recordPostToolUseAgyCommand(
+            { ...payload, output: `task id: ${variant === 'foreign-task' ? 'other-session' : session}/task-1` },
+            { profileHome },
+          );
+        }
       }
       if (variant === 'unreadable')
         writeFileSync(join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite'), 'unreadable receipt');
@@ -117,6 +172,7 @@ async function replay(t, variant = 'matched', multiTurn = false) {
     },
   }))
     messages.push(message);
+  if (unhydratedLedger) assertUnbound(unhydratedLedger);
   assert.ok(
     messages.some((message) => message.type === 'tool_result'),
     JSON.stringify(messages),
@@ -149,6 +205,26 @@ test('continuous native input preserves one background result across result and 
   assert.equal(diagnostic.backgroundCommands[0].taskId, `${session}/task-1`);
 });
 
+for (const variant of ['transcript', 'transcript-wrapped', 'transcript-partial']) {
+  test(`${variant} launch receipt works when no PostToolUse hook has run`, async (t) => {
+    const { messages, result, diagnostic } = await replay(t, variant);
+    assert.equal(result.toolResultStatus, 'unknown');
+    assert.equal(diagnostic.backgroundCommands[0].taskId, `${session}/task-1`);
+    assert.equal(diagnostic.toolResultsConfirmed, false);
+    assert.equal(
+      messages.filter((m) => m.semanticEvent?.message?.includes('Native tool results unconfirmed')).length,
+      0,
+    );
+  });
+}
+
+test('continuous native input also reads unhydrated transcript receipts', async (t) => {
+  const { messages, result, diagnostic } = await replay(t, 'transcript', true);
+  assert.equal(result.toolResultStatus, 'unknown');
+  assert.equal(messages.filter((m) => m.type === 'tool_result').length, 1);
+  assert.equal(diagnostic.toolResultsConfirmed, false);
+});
+
 for (const variant of [
   'missing',
   'foreign-session',
@@ -158,6 +234,16 @@ for (const variant of [
   'unreadable',
   'unknown-state',
   'malformed',
+  'transcript-wrong-command',
+  'transcript-user-input',
+  'transcript-user-source',
+  'transcript-done',
+  'transcript-wrong-step',
+  'transcript-foreign-task',
+  'transcript-ambiguous',
+  'transcript-symlink',
+  'transcript-redirected-directory',
+  'transcript-oversized',
 ]) {
   test(`${variant} receipt cannot suppress an actually unconfirmed command`, async (t) => {
     const { messages, result, diagnostic } = await replay(t, variant);
