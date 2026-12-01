@@ -9,6 +9,7 @@ import { ProjectContentOwnerStore } from '../../video-studio/content-owner/store
 import { readGitWorktreeList } from '../../workspace/git-worktree-probe.js';
 
 type Category =
+  | 'installation'
   | 'transcript'
   | 'attachment'
   | 'work'
@@ -44,6 +45,7 @@ interface SourcesInput {
   uploadDir: string;
   connectorMediaDir: string;
   dataDir: string;
+  installationDir?: string;
   workspaceRoot?: string;
   logDir: string;
   nativeHomes: Partial<Record<NativeProvider, string>>;
@@ -68,6 +70,9 @@ export function createConversationStorageSourceReader(input: SourcesInput) {
     { path: join(input.dataDir, 'redis-backups'), category: 'archive', optional: true },
     { path: join(input.dataDir, 'native-sessions'), category: 'archive', optional: true },
   ];
+  if (input.installationDir && isDirectoryBelowRoot(input.installationDir)) {
+    baseRoots.unshift({ path: input.installationDir, category: 'installation', optional: true });
+  }
   if (input.cliArchiveDir) baseRoots.push({ path: input.cliArchiveDir, category: 'archive', optional: true });
   const registration: StorageSource[] = [
     { path: transcripts, category: 'transcript' },

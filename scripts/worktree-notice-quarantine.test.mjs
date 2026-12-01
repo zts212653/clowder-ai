@@ -43,6 +43,27 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
     });
     assert.equal(changed.reason, 'owner-pinned');
     assert.equal(existsSync(path), true);
+    const ownerState = await options.readOwnerState();
+    const sevenDaysAgo = options.now - 7 * 86_400_000;
+    assert.equal(
+      (
+        await quarantineMergedNotice({
+          ...options,
+          readOwnerState: async () => ({ ...ownerState, lastActiveAt: sevenDaysAgo }),
+        })
+      ).reason,
+      'recently-active',
+    );
+    assert.equal(
+      (
+        await quarantineMergedNotice({
+          ...options,
+          readOwnerState: async () => ({ ...ownerState, shared: true }),
+        })
+      ).reason,
+      'shared-worktree',
+    );
+    assert.equal(existsSync(path), true);
     assert.equal((await quarantineMergedNotice({ ...options, now: options.now - 120_000 })).reason, 'recently-active');
     assert.equal(
       (await quarantineMergedNotice({ ...options, readPr: () => ({ ...options.readPr(), baseRef: 'main' }) })).reason,

@@ -1975,21 +1975,31 @@ async function initializeApi(
   const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
   const quarantineUserId =
     process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim() === privateUserId ? privateUserId : undefined;
-  const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string) => {
+  const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string, worktreePath?: string) => {
     if (userId !== privateUserId || !(await worktreeRepos()).includes(repo)) return null;
     const thread = await threadStore.get(threadId);
     if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
-    const [tasks, queued, runs] = await Promise.all([
+    const [tasks, queued, runs, active, deleted] = await Promise.all([
       taskStore.listByThread(threadId),
       invocationQueue.listAllDurable(threadId),
       invocationRecordStore.listRunningByThread(threadId, userId),
+      worktreePath ? threadStore.list(userId) : [],
+      worktreePath ? threadStore.listDeleted(userId) : [],
     ]);
     const working =
       tasks.some((task) => task.status !== 'done') ||
       queued.length > 0 ||
       runs.length > 0 ||
       invocationTracker.getActiveSlots(threadId).length > 0;
-    return { owned: true, pinned: thread.pinned ?? false, working };
+    const pathKey = (path: string) => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+    const shared = worktreePath
+      ? [...active, ...deleted].some(
+          (other) =>
+            other.id !== threadId &&
+            other.threadMetadata?.worktrees?.some((path) => pathKey(path) === pathKey(worktreePath)),
+        )
+      : false;
+    return { owned: true, pinned: thread.pinned ?? false, working, lastActiveAt: thread.lastActiveAt, shared };
   };
   const worktreeNotices = new WorktreeNoticeService({
     ownerUserId: privateUserId,
@@ -5820,6 +5830,9 @@ async function initializeApi(
       uploadDir: getDefaultUploadDir(process.env.UPLOAD_DIR),
       connectorMediaDir: getDefaultConnectorMediaDir(process.env.CONNECTOR_MEDIA_DIR),
       dataDir: process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'),
+      ...(process.env.CAT_CAFE_DESKTOP_STARTUP_ID && process.env.CAT_CAFE_RUNTIME_ROOT
+        ? { installationDir: join(process.env.CAT_CAFE_RUNTIME_ROOT, 'desktop-dist') }
+        : {}),
       workspaceRoot: resolveActiveProjectRoot(),
       logDir: LOG_DIR_PATH,
       nativeHomes: configuredNativeStorageHomes(),
