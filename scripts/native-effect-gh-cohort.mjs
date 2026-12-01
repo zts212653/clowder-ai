@@ -63,6 +63,9 @@ const DEFAULTS = 'packages/shared/src/deployment-defaults.ts';
 const DEFAULTS_EQUIVALENT = new Map([
   ['52d58ca050c96d62785b72d7904fe371424fdf2bd016c323bd858ba27bf088e2', 'deployment-defaults-v1'],
   ['70215c672330b88b45e21aa4a922e83c278ac5c6bb14cd736dfa57c71755031e', 'deployment-defaults-v1'],
+  // Works panel policy: the reviewed source and prepare-secret-runtime's ES2022 output.
+  ['0c59c9d4440dda4694311311e6bad2fbb40108f841fc3b125dac9ba5dbbb9a79', 'deployment-defaults-v2'],
+  ['46f2fc8fa88d54e882bb447f81d6ce247da58457f4f7991cb8d09cf67f5d637c', 'deployment-defaults-v2'],
 ]);
 const HOST_MODULES = [
   'packages/api/dist/config/platform-authentication.js',
