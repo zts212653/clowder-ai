@@ -10,12 +10,7 @@ import type { ApprovalPublicationStore } from '../../domains/approval-hub/ports/
 import type { IReevalClosureEventLog } from './reeval-closure-event-log.js';
 import type { EvalLifecycleEvent } from './reeval-closure-schema.js';
 
-export interface EvalRepairApprovalSnapshot {
-  ownerRef: OwnerTruthRefV1;
-  ownerAuthorizationRef: OwnerTruthRefV1;
-  targetVersionRef: ExactAssetVersionRefV1;
-  dispatchRef: OwnerTruthRefV1;
-}
+export type { EvalRepairApprovalSnapshot } from '../eval-evidence/eval-repair-approval-port.js';
 
 type ProposedEvent = Extract<EvalLifecycleEvent, { type: 'approval_proposed' }>;
 type DecidedEvent = Extract<EvalLifecycleEvent, { type: 'approval_decided' }>;

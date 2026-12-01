@@ -11,87 +11,33 @@ import {
 } from '@cat-cafe/shared';
 import type { ApprovalIngress } from '../../domains/approval-hub/ApprovalIngress.js';
 import type { ApprovalEpochAuthorization } from '../../domains/approval-hub/ApprovalLifecycleEpochAuthority.js';
-import type { EvalRepairApprovalRecord, EvalRepairApprovalSnapshot } from './eval-repair-approval-projection.js';
+import type {
+  CanonicalRepairDispatchInput,
+  CanonicalRepairDispatchOutcome,
+  CanonicalRepairDispatchReceipt,
+  EvalRepairApprovalSnapshot,
+  EvalRepairAuthenticatedPrincipal,
+  EvalRepairCaseAction,
+  EvalRepairOwnerBlockReason,
+  EvalRepairOwnerLineage,
+  EvalRepairOwnerResolution,
+} from '../eval-evidence/eval-repair-approval-port.js';
+import type { EvalRepairApprovalRecord } from './eval-repair-approval-projection.js';
 import { projectEvalRepairApprovals } from './eval-repair-approval-projection.js';
 import type { IReevalClosureEventLog } from './reeval-closure-event-log.js';
 import type { EvalLifecycleEvent } from './reeval-closure-schema.js';
 
-export type EvalRepairOwnerBlockReason =
-  | 'owner_unresolved'
-  | 'owner_ambiguous'
-  | 'owner_authorization_missing'
-  | 'owner_authorization_unreadable'
-  | 'owner_authorization_expired'
-  | 'owner_authorization_target_mismatch'
-  | 'target_version_mismatch';
-
-export type EvalRepairOwnerResolution =
-  | ({ status: 'resolved' } & EvalRepairApprovalSnapshot)
-  | { status: 'blocked'; reason: EvalRepairOwnerBlockReason; blockerRef: OwnerTruthRefV1 };
-
-export interface EvalRepairCaseAction {
-  caseId: string;
-  verdictId: string;
-  domainId: string;
-  findingKey: string;
-  analysisDisposition: 'repair' | 'no_repair' | 'observe' | 'insufficient';
-  approvalRequirement:
-    | { kind: 'required'; reason: 'repair' | 'accept_no_change' | 'extend_budget' | 'change_scope' | 'change_owner' }
-    | { kind: 'not_required' };
-  findingArtifactRef: string;
-  repairTarget: { featureId: string; componentId?: string; version: string };
-  expectedChange: string;
-  costAndRollback: string;
-  withdrawalCondition: string;
-  decisionExplanation?: EvalRepairDecisionExplanationV1;
-  supersedesProposalId?: string;
-}
-
-export interface EvalRepairAuthenticatedPrincipal {
-  invocationId: string;
-  userId: string;
-  catId: string;
-  threadId: string;
-  originMessageId: string;
-}
-
-export interface EvalRepairOwnerLineage {
-  programRef: OwnerTruthRefV1;
-  cycleRef: OwnerTruthRefV1;
-  interventionRef: OwnerTruthRefV1;
-}
-
-export interface CanonicalRepairDispatchInput extends EvalRepairApprovalSnapshot {
-  dispatchId: string;
-  caseRef: OwnerTruthRefV1;
-  proposalRef: OwnerTruthRefV1;
-  approvalRef: OwnerTruthRefV1;
-}
-
-export interface CanonicalRepairDispatchReceipt {
-  taskRef: OwnerTruthRefV1;
-  leaseRef: OwnerTruthRefV1;
-  custodyReceiptRef: OwnerTruthRefV1;
-}
-
-/**
- * The canonical repair owner is the atomic authorization boundary. It must
- * compare the supplied opaque refs with its current owner/target truth in the
- * same transaction that upserts custody. A stale result proves zero Task/lease
- * side effects for this stable dispatchId.
- */
-export type CanonicalRepairDispatchOutcome =
-  | { status: 'materialized'; receipt: CanonicalRepairDispatchReceipt }
-  | {
-      status: 'stale';
-      currentSnapshot: EvalRepairApprovalSnapshot;
-      rejectionRef: OwnerTruthRefV1;
-    }
-  | {
-      status: 'blocked';
-      reason: EvalRepairOwnerBlockReason;
-      blockerRef: OwnerTruthRefV1;
-    };
+export type {
+  CanonicalRepairDispatchInput,
+  CanonicalRepairDispatchOutcome,
+  CanonicalRepairDispatchReceipt,
+  EvalRepairApprovalSnapshot,
+  EvalRepairAuthenticatedPrincipal,
+  EvalRepairCaseAction,
+  EvalRepairOwnerBlockReason,
+  EvalRepairOwnerLineage,
+  EvalRepairOwnerResolution,
+} from '../eval-evidence/eval-repair-approval-port.js';
 
 export interface EvalRepairApprovalServiceOptions {
   eventLog: IReevalClosureEventLog;
