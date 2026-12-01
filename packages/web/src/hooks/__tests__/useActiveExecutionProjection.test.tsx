@@ -4,6 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { activeExecutionKey, useActiveExecutionStore } from '@/stores/activeExecutionStore';
 import { type SidebarSnapshotRow, useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 
+import { useToastStore } from '@/stores/toastStore';
+
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(async (path: string, init?: RequestInit) => {
     void path;
@@ -279,6 +281,32 @@ describe('F295 canonical execution hydration', () => {
     });
     expect(useActiveExecutionStore.getState().executionsByKey).toEqual({});
     expect(useActiveExecutionStore.getState().cancelPendingByKey).toEqual({});
+  });
+
+  it('warns when a local Stop could not be recorded for restart', async () => {
+    const execution = liveExecution();
+    const store = useActiveExecutionStore.getState();
+    store.applySnapshot('thread-a', store.beginHydration('thread-a', '/project/cafe'), {
+      projectPath: '/project/cafe',
+      executions: [execution],
+    });
+    useToastStore.setState({ toasts: [] });
+    mocks.apiFetch.mockImplementation(async (url: string) =>
+      url.endsWith('/cancel')
+        ? new Response(JSON.stringify({ cancellationRequested: true, stopIntentPersistence: 'unconfirmed' }), {
+            status: 202,
+          })
+        : new Response(JSON.stringify({ projectPath: '/project/cafe', executions: [execution] }), { status: 200 }),
+    );
+
+    await cancelProjectedExecution(execution);
+
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ threadId: 'thread-a', message: expect.stringContaining('重启') }),
+    ]);
+    expect(useActiveExecutionStore.getState().executionsByKey[activeExecutionKey(execution)]).toEqual(execution);
+    expect(useActiveExecutionStore.getState().cancelPendingByKey).toEqual({});
+    useToastStore.setState({ toasts: [] });
   });
 
   it('sends both exact cancel targets when parallel cats share a parent execution', async () => {

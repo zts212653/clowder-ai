@@ -22,7 +22,7 @@ export function callPluginOperation(id: string, operation: string, action: strin
 }
 
 export function readPluginSpaces(): Promise<PluginPdlResponse> {
-  return request<PluginPdlResponse>('/api/plugin-manager/pdl');
+  return request<PluginPdlResponse>('/api/plugin-manager/pdl', undefined, { afterCurrentGet: true });
 }
 
 export function readPluginIndex(id: string): Promise<{ fragment: PluginPdlFragment | null }> {

@@ -7,13 +7,17 @@ import { runInContext } from 'node:vm';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
+import { apiFetch } from '@/utils/api-client';
 import { chatModels } from '../chat-models';
 import { scriptSources } from '../runtime';
 import type { ChatPort } from '../types';
+import { useSettingsBindings } from '../useSettingsBindings';
 import { builtinThemes, defaultThemePdl } from './builtin-theme';
 import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from './chat-fixture';
 import { fixtureWorkbenchSource } from './owner-console';
 import { environmentSummaryFixture, ownerData, settingsInput, systemSummaryFixture } from './owner-fixtures';
+
+vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the jsdom window is loaded untyped
 function declaredMenu(w: any, action: string, scope = '') {
@@ -35,7 +39,11 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
-  pluginRead?: (url: string) => Promise<unknown> | undefined,
+  readPluginManifest = () => ({ fragments: {} }),
+  inventory?: {
+    owner: ReturnType<typeof useSettingsBindings>;
+    afterStart: (console: typeof window) => Promise<void>;
+  },
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -74,8 +82,6 @@ async function boot(
     voiceState = ui.voice;
   Object.assign(data.cats[0], { clientId: 'openai', carrier: 'app_server' });
   const get = vi.fn<(name: string, params?: Record<string, unknown>) => Promise<unknown>>(async (name) => {
-    const override = pluginRead?.(name);
-    if (override) return override;
     if (name === '/api/config/env-summary?surface=system') return systemSummaryFixture();
     if (name === '/api/config/env-summary') return environmentSummaryFixture();
     if (name === '/api/config/console-themes') return { themes: { active: 'sys:1', customs: [] } };
@@ -85,7 +91,7 @@ async function boot(
     if (name === '/api/config/chat-background') return { threads: {} };
     if (name === '/api/config/chat-background/images') return { images: [] };
     if (name === '/api/plugin-manager/plugins') return { plugins };
-    if (name.startsWith('/api/plugin-manager/pdl/') && name.endsWith('/index')) return { fragment: null };
+    if (name === '/api/plugin-manager/pdl') return readPluginManifest();
     if (name === '/api/dossier') return { meta: { dossierCoverage: 0, totalCats: 0, totalModels: 0 }, modelGroups: [] };
     if (name === '/api/capabilities') return { skills: [], mcps: [] };
     if (name === '/api/skills') return { skills: [] };
@@ -161,11 +167,21 @@ async function boot(
         return true;
       }
       if (args[0] === 'settingsPluginsRead') {
-        const plugins = await get('/api/plugin-manager/plugins');
+        if (inventory) {
+          const handled = await inventory.owner.action(args[0], args[1]);
+          const project = port.data.project as Record<string, object>;
+          port.data = {
+            ...port.data,
+            project: { ...project, settings: { ...project.settings, ...inventory.owner.data } },
+          };
+          return handled || undefined;
+        }
+        const plugins = await get('/api/plugin-manager/plugins'),
+          pdl = (await get('/api/plugin-manager/pdl')) as { fragments: object };
         const project = port.data.project as Record<string, object>;
         port.data = {
           ...port.data,
-          project: { ...project, settings: { ...project.settings, plugins } },
+          project: { ...project, settings: { ...project.settings, plugins, pluginFragments: pdl.fragments } },
         };
         return true;
       }
@@ -199,6 +215,7 @@ async function boot(
     }
   };
   await w.clowderChat.start(port, chatModels);
+  await inventory?.afterStart(w);
   await w.__settled();
   action.mockClear();
   return { dom, w, data, voiceState, get, post, action, errors, port };
@@ -406,7 +423,7 @@ it('publishes plugin receipts into the held snapshot during startup before the f
   });
   try {
     expect(get).toHaveBeenCalledWith('/api/plugin-manager/plugins');
-    expect(get).not.toHaveBeenCalledWith('/api/plugin-manager/pdl');
+    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl');
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins')).toEqual([plugin]);
     expect(w.eval('S.plugins["startup.plugin"]')).toEqual({ installed: true, on: true });
     expect(port.models).not.toHaveBeenCalled();
@@ -469,91 +486,269 @@ it('updates visible plugin metadata through the held settings push without a ful
   }
 });
 
-it('skips unchanged inventory refreshes and projects changes to plugin state and registered entries', async () => {
-  const id = 'fixture.inventory';
-  const initial = {
-    pluginId: id,
-    displayName: 'Inventory',
-    intent: 'enabled',
-    artifact: 'installed',
-    packageDigest: 'v1',
-  };
-  const plugins = [initial];
+it('skips three identical inventory redraws and redraws when a theme entry changes', async () => {
+  const plugin = { pluginId: 'dev.inventory', displayName: 'Inventory test', artifact: 'installed', intent: 'enabled' };
+  const plugins = [plugin];
   let title = 'Initial entry';
-  const { dom, w, get } = await boot(plugins, undefined, (url) =>
-    url === '/api/plugin-manager/pdl/' + id + '/index'
-      ? Promise.resolve({
-          fragment: {
-            id,
+  const { dom, w, get, errors } = await boot(plugins, undefined, () => ({
+    fragments: plugins.length
+      ? {
+          [plugin.pluginId]: {
+            id: 'inventory-test',
             inserts: [
               {
                 id: 'inventory',
                 anchor: 'panel.tools',
                 at: 'inside',
-                node: { title, open: { node: 'fixture.frame' } },
+                node: { title, open: { node: 'test.inventory' } },
               },
             ],
-            views: { 'fixture.frame': { type: 'frame', src: 'https://tool.test/inventory/' } },
+            views: { 'test.inventory': { type: 'frame', src: 'https://tool.test/inventory/' } },
           },
-        })
-      : undefined,
-  );
+        }
+      : {},
+  }));
+  const render = vi.spyOn(w, 'render');
+  const redraws = () => render.mock.calls.filter(([keep]) => !keep).length;
+  const entry = () => w.eval("pdlEntry('plugin:dev.inventory/inventory')");
   const refresh = async () => {
     w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
     await w.__settled();
   };
-  const entry = () => w.eval("pdlEntry('plugin:fixture.inventory/inventory')");
   try {
     expect(entry()?.title).toBe(title);
     get.mockClear();
-    const schedule = vi.spyOn(w, 'chatDataRender');
     await refresh();
     await refresh();
     await refresh();
-    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/plugins')).toHaveLength(3);
-    expect(schedule).not.toHaveBeenCalled();
-    title = 'Revised entry';
-    plugins[0] = { ...initial, packageDigest: 'v2' };
+    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/pdl')).toHaveLength(3);
+    expect(redraws()).toBe(0);
+
+    title = 'Updated entry';
     await refresh();
     expect(entry()?.title).toBe(title);
-    plugins[0] = { ...plugins[0], intent: 'disabled' };
-    await refresh();
-    expect(w.eval("plugOn('fixture.inventory')")).toBe(false);
-    plugins[0] = { ...plugins[0], intent: 'enabled' };
-    await refresh();
-    expect(w.eval("plugOn('fixture.inventory')")).toBe(true);
-    plugins[0] = { ...plugins[0], artifact: 'absent' };
+    expect(redraws()).toBe(1);
+
+    plugins.pop();
     await refresh();
     expect(entry()).toBeNull();
-    plugins[0] = initial;
+    expect(redraws()).toBe(2);
+
+    plugins.push(plugin);
     await refresh();
     expect(entry()?.title).toBe(title);
+    expect(redraws()).toBe(3);
+
+    plugins[0] = { ...plugin, intent: 'disabled' };
+    await refresh();
+    expect(w.eval("plugOn('dev.inventory')")).toBe(false);
+    expect(redraws()).toBe(4);
+    plugins[0] = { ...plugin, intent: 'enabled' };
+    await refresh();
+    expect(w.eval("plugOn('dev.inventory')")).toBe(true);
+    expect(redraws()).toBe(5);
+
+    plugins[0] = { ...plugin, artifact: 'absent' };
+    await refresh();
+    expect(w.eval("S.plugins['dev.inventory'].installed")).toBe(false);
+    expect(redraws()).toBe(6);
+    expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
   }
 });
 
-it('recovers from the first inventory failure and retains a usable inventory across later read failures', async () => {
+it('redraws failed and recovered inventory while keeping repeated failures quiet', async () => {
   let failed = true;
-  const { dom, w } = await boot([], undefined, (url) =>
-    url === '/api/plugin-manager/plugins' && failed ? Promise.reject(new Error('inventory unavailable')) : undefined,
-  );
+  const { dom, w } = await boot([], undefined, () => {
+    if (failed) throw new Error('manifest unavailable');
+    return { fragments: {} };
+  });
+  w.eval("go('ext')");
+  await w.__settled();
+  const render = vi.spyOn(w, 'render');
+  const redraws = () => render.mock.calls.filter(([keep]) => !keep).length;
   const refresh = async () => {
     w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
     await w.__settled();
   };
   try {
-    w.eval("go('ext')");
-    await w.__settled();
     expect(w.eval('VM.ext().load')).toBe('error');
+    await refresh();
+    expect(redraws()).toBe(0);
     failed = false;
     await refresh();
     expect(w.eval('VM.ext().load')).toBe('');
+    expect(redraws()).toBe(1);
     failed = true;
     await refresh();
-    expect(w.eval('VM.ext().load')).toBe('');
+    expect(w.eval('VM.ext().load')).toBe('error');
+    expect(redraws()).toBe(2);
   } finally {
     dom.window.close();
+  }
+});
+
+it.each([
+  'success',
+  'failure',
+] as const)('ignores a late startup inventory %s after a newer read disables a plugin', async (outcome) => {
+  const olderManifest = Promise.withResolvers<Response>();
+  const plugin = {
+    pluginId: 'race.toggle',
+    displayName: 'Toggled plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'enabled',
+    live: 'running',
+    config: 'ready',
+    auth: 'not-required',
+    actions: { install: false, setEnabled: true, uninstall: true, blockingReasons: [] },
+  };
+  const healthy = { ...plugin, pluginId: 'race.healthy', displayName: 'Healthy plugin' };
+  const disabled = { ...plugin, intent: 'disabled', live: 'stopped' };
+  const fragment = (id: string, title: string) => ({
+    id,
+    inserts: [{ id: 'entry', anchor: 'panel.tools', at: 'inside', node: { title, open: { node: id } } }],
+    views: { [id]: { type: 'frame', src: 'https://tool.test/example/' } },
+  });
+  const keptFragments = { [healthy.pluginId]: fragment('healthy', healthy.displayName) };
+  let lists = 0;
+  let manifests = 0;
+  vi.mocked(apiFetch).mockImplementation(async (url) => {
+    if (url === '/api/plugin-manager/plugins') {
+      return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
+    }
+    if (url === '/api/plugin-manager/pdl') {
+      return ++manifests === 1 ? olderManifest.promise : Response.json({ fragments: keptFragments });
+    }
+    throw new Error(`Unexpected inventory URL: ${url}`);
+  });
+  const hookDom = new JSDOM('<!doctype html>');
+  vi.stubGlobal('window', hookDom.window);
+  vi.stubGlobal('document', hookDom.window.document);
+  const { cleanup, renderHook } = await import('./hook-host');
+  const { result } = renderHook(useSettingsBindings);
+  let dom: Awaited<ReturnType<typeof boot>>['dom'] | undefined;
+  try {
+    const console = await boot([], undefined, undefined, {
+      owner: result.current,
+      afterStart: async (w) => {
+        try {
+          expect(lists).toBe(1);
+          expect(manifests).toBe(1);
+          expect(w.document.querySelector('.nav')).not.toBeNull();
+          expect(w.document.querySelector('.app.no-nav')).toBeNull();
+          w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+          await vi.waitFor(() => {
+            expect(w.eval("pdlEntry('plugin:race.healthy/entry')")?.title).toBe(healthy.displayName);
+            expect(w.eval("plugOn('race.toggle')")).toBe(false);
+            expect(result.current.data.plugins?.plugins[0].intent).toBe('disabled');
+          });
+        } finally {
+          olderManifest.resolve(
+            outcome === 'success'
+              ? Response.json({
+                  fragments: { ...keptFragments, [plugin.pluginId]: fragment('toggled', plugin.displayName) },
+                })
+              : Response.json({ error: 'old startup manifest failed' }, { status: 503 }),
+          );
+        }
+      },
+    });
+    dom = console.dom;
+    const { w, errors } = console;
+    expect(lists).toBe(2);
+    expect(manifests).toBe(2);
+    expect(result.current.data.plugins?.plugins.map(({ intent }) => intent)).toEqual(['disabled', 'enabled']);
+    expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins[0].intent')).toBe('disabled');
+    expect(w.eval('chatDataSnapshot.project.settings.pluginFragments')).toEqual(keptFragments);
+    expect(w.eval("plugOn('race.toggle')")).toBe(false);
+    expect(w.eval("pdlEntry('plugin:race.toggle/entry')")).toBeNull();
+    expect(w.eval("plugOn('race.healthy')")).toBe(true);
+    expect(w.eval("pdlEntry('plugin:race.healthy/entry')")?.title).toBe(healthy.displayName);
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(
+      w.eval("VM.ext().browserGroups.flatMap((group) => group.items).find((item) => item.key === 'race.toggle').on"),
+    ).toBe(false);
+    expect(w.document.querySelector('.nav')).not.toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom?.window.close();
+    await cleanup();
+    hookDom.window.close();
+    vi.unstubAllGlobals();
+    vi.mocked(apiFetch).mockReset();
+  }
+});
+
+it('ignores a late startup list after a newer install projection disables a plugin', async () => {
+  const olderList = Promise.withResolvers<Response>();
+  const plugin = {
+    pluginId: 'race.install',
+    displayName: 'Installed plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'enabled',
+    live: 'running',
+    config: 'ready',
+    auth: 'not-required',
+    actions: { install: false, setEnabled: true, uninstall: true, blockingReasons: [] },
+  };
+  const healthy = { ...plugin, pluginId: 'race.install.healthy', displayName: 'Healthy plugin' };
+  const disabled = { ...plugin, intent: 'disabled', live: 'stopped' };
+  const fragment = (id: string, title: string) => ({
+    id,
+    inserts: [{ id: 'entry', anchor: 'panel.tools', at: 'inside', node: { title, open: { node: id } } }],
+    views: { [id]: { type: 'frame', src: 'https://tool.test/example/' } },
+  });
+  const keptFragments = { [healthy.pluginId]: fragment('healthy-install', healthy.displayName) };
+  let lists = 0;
+  vi.mocked(apiFetch).mockImplementation(async (url) => {
+    if (url === '/api/plugin-manager/plugins') {
+      lists += 1;
+      return lists === 1 ? olderList.promise : Response.json({ plugins: [disabled, healthy] });
+    }
+    if (url === '/api/plugin-manager/plugins/install') return Response.json({});
+    if (url === '/api/plugin-manager/pdl') return Response.json({ fragments: keptFragments });
+    throw new Error(`Unexpected inventory URL: ${url}`);
+  });
+  const hookDom = new JSDOM('<!doctype html>');
+  vi.stubGlobal('window', hookDom.window);
+  vi.stubGlobal('document', hookDom.window.document);
+  const { cleanup, renderHook } = await import('./hook-host');
+  const { result } = renderHook(useSettingsBindings);
+  let dom: Awaited<ReturnType<typeof boot>>['dom'] | undefined;
+  try {
+    const console = await boot([], undefined, undefined, {
+      owner: result.current,
+      afterStart: async () => {
+        try {
+          expect(lists).toBe(1);
+          await result.current.action('settingsPluginInstall', {
+            value: JSON.stringify({ source: { kind: 'catalog', catalogId: 'race.install' } }),
+          });
+          await vi.waitFor(() => {
+            expect(result.current.data.plugins?.plugins[0].intent).toBe('disabled');
+          });
+        } finally {
+          olderList.resolve(Response.json({ plugins: [plugin, healthy] }));
+        }
+      },
+    });
+    dom = console.dom;
+    const { w, errors } = console;
+    expect(result.current.data.plugins?.plugins.map(({ intent }) => intent)).toEqual(['disabled', 'enabled']);
+    expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins[0].intent')).toBe('disabled');
+    expect(w.eval("plugOn('race.install')")).toBe(false);
+    expect(w.eval("pdlEntry('plugin:race.install/entry')")).toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom?.window.close();
+    await cleanup();
+    hookDom.window.close();
+    vi.unstubAllGlobals();
+    vi.mocked(apiFetch).mockReset();
   }
 });
 

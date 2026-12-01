@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { collectRecentGlobalWorkCandidates } = await import(
+const { collectRecentGlobalWorkCandidates, hasRecentWorkPublication } = await import(
   '../dist/domains/cats/services/agents/routing/recent-global-work-reader.js'
 );
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+
+test('invalidates recent works only on the explicit publication, without inspecting prose links', () => {
+  const url = '/api/workspace/file/raw?worktreeId=project&path=artifacts%2Freport.md';
+  const message = { catId: 'codex-sol', content: `[report](${url})` };
+  const publication = {
+    ...message,
+    extra: { rich: { blocks: [{ kind: 'file', v: 1, id: 'yes', fileName: 'report.md', url }] } },
+  };
+  assert.equal(hasRecentWorkPublication(message), false);
+  assert.equal(hasRecentWorkPublication(publication), true);
+  assert.equal(hasRecentWorkPublication({ ...publication, catId: null }), false);
+});
 
 test('artifact ceiling bounds a huge gallery and makes an exhausted message scan honestly incomplete', async () => {
   const store = new MessageStore();
