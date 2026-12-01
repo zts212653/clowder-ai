@@ -39,7 +39,9 @@ export function parseUnixConnections(output) {
     const owner = fields.slice(12).join(' ').match(ownerPattern);
     const address = pcb(fields[0]);
     const peer = pcb(fields[5]);
-    if (!address || address === '0' || !peer || !owner || rows.has(address)) fail('Unix connection identity unknown');
+    if (!address || address === '0') fail('Unix connection identity unknown (socket address)');
+    if (!peer || !owner) fail('Unix connection identity unknown (peer or owner)');
+    if (rows.has(address)) fail('Unix connection identity unknown (duplicate socket address)');
     rows.set(address, { address, peer, pid: Number(owner[1]) });
   }
   return rows;
