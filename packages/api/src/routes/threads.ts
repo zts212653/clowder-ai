@@ -1619,10 +1619,17 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
   // F095 Phase D: POST /api/threads/:id/restore — restore a soft-deleted thread
   app.post<{ Params: { id: string } }>('/api/threads/:id/restore', async (request, reply) => {
     const { id } = request.params;
+    const restoreUserId = resolveStrictUserId(request);
+    if (!restoreUserId || SYSTEM_USER_IDS.has(restoreUserId)) {
+      return reply.code(401).send({ error: 'Authentication required' });
+    }
     const thread = await threadStore.get(id);
     if (!thread) {
       reply.status(404);
       return { error: 'Thread not found' };
+    }
+    if (thread.createdBy !== restoreUserId) {
+      return reply.code(403).send({ error: 'Only the thread owner can restore it' });
     }
 
     if (isConciergeThread(thread)) {
@@ -1632,7 +1639,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       };
     }
 
-    const restoreUserId = resolveUserId(request, { defaultUserId: 'default-user' }) ?? 'default-user';
     const linked = await opts.threadStorageLifecycle?.restoreLinked(id, thread.createdBy, restoreUserId);
     if (linked?.reason) {
       reply.status(linked.reason === 'thread-unavailable' ? 403 : 409);
