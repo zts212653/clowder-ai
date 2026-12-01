@@ -23616,6 +23616,7 @@ pdl:
         act: accSwitch
         args:
           k: $.id
+          retry: true
       blocks:
         - type: component
           use: v2List

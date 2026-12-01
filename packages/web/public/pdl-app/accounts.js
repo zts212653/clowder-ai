@@ -139,7 +139,7 @@ function bindAccounts() {
         })
         .filter(Boolean),
       at: at,
-      hasAt: true,
+      hasAt: ok || !!o.lastSuccess,
       out:
         ok &&
         items.some(function (x) {
@@ -249,6 +249,7 @@ function bindAccounts() {
       busy = attempt && ['preparing', 'queued', 'waiting'].indexOf(attempt.state) >= 0,
       kind = p.authType === 'api_key' ? 'key' : p.authType;
     const quotaData = quotaDataOf(p);
+    const codexSource = !!(p.codex || p.nativeLogin);
     return {
       id: p.id,
       name: p.displayName,
@@ -259,7 +260,7 @@ function bindAccounts() {
       builtin: !!p.builtin,
       managed: !!p.codex,
       sourceKind: p.codex ? 'managed' : p.nativeLogin ? 'native' : '',
-      identityUnconfirmed: !!(p.codex || p.nativeLogin) && !codexIdentity(p),
+      identityUnconfirmed: codexSource && !codexIdentity(p),
       renaming: S.renaming && S.renaming.entity === 'account' && S.renaming.id === p.id,
       agy: !!p.agy,
       agyState: p.agyLoginStatus,
@@ -304,9 +305,9 @@ function bindAccounts() {
           (codexIdentity(p) || (p.quota && p.quota.status === 'unavailable') || !!st.quota[p.id])),
       quotaBusy: !!(st.quota[p.id] && st.quota[p.id].busy),
       quotaIdentityChanged:
-        !!(st.quota[p.id] && st.quota[p.id].identityChanged) || (!!p.quota && !quotaMatches(p, p.quota)),
+        (!codexSource || !quotaData) && (!!st.quota[p.id]?.identityChanged || (!!p.quota && !quotaMatches(p, p.quota))),
       quotaData,
-      hideInlineQuota: !!((p.codex || p.nativeLogin) && quotaData?.fail),
+      hideInlineQuota: codexSource && !!quotaData?.fail,
       canSwitch:
         ((p.clientId === 'openai' && ((!p.codex && !p.nativeLogin) || !!codexIdentity(p))) ||
           p.clientId === 'anthropic' ||
@@ -563,10 +564,10 @@ function bindAccounts() {
           ? { items: [], resets: [], fail: fail }
           : null;
     }
-    const observation = (st.quota[p.id] && st.quota[p.id].observation) || p.quota;
-    return observation && quotaMatches(p, observation) && !(st.quota[p.id] && st.quota[p.id].identityChanged)
-      ? accountQuotaData(observation)
-      : null;
+    const state = st.quota[p.id];
+    const local = !state?.identityChanged && state?.observation;
+    const observation = local && quotaMatches(p, local) ? local : p.quota;
+    return observation && quotaMatches(p, observation) ? accountQuotaData(observation) : null;
   }
   // Members on a built-in login use the account its selection names; others the account set on the member.
   function memberAccountRef(id, own) {
@@ -788,20 +789,30 @@ function bindAccounts() {
   A.accConflict = function (d) {
     return login(account(d.k), d.v === 'keep' ? 'create-new' : 'cancel');
   };
-  async function preview(id, overrides) {
+  async function preview(id, overrides, previousNativeIdentity) {
     const p = account(id),
       tool = accountTool(p);
+    const nativeIdentity = previousNativeIdentity ?? (p.nativeLogin && codexIdentity(p));
+    const binding = {
+      scope: 'local',
+      includeOverrides: overrides,
+      ...(nativeIdentity && {
+        expectedNativeIdentity: { userId: nativeIdentity.userId, workspaceId: nativeIdentity.workspaceId },
+      }),
+    };
     const state = (st.accountSwitch = {
       id: id,
       tool: tool,
       includeOverrides: overrides,
+      nativeIdentity,
+      binding,
       load: 'loading',
       busy: false,
     });
     // The dialog's OK commits this preview; a failed commit reopens it with the reason.
     dialog({
       kind: 'runtimeAccountSwitch',
-      args: { name: p.displayName },
+      args: { name: nativeIdentity?.email ? p.displayName + ' · ' + nativeIdentity.email : p.displayName },
       on: function () {
         return commit(state);
       },
@@ -810,21 +821,23 @@ function bindAccounts() {
       state.preview = await api.post(
         '/api/accounts/' + encodeURIComponent(id) + '/' + tool + '/binding/preview',
         {},
-        { scope: 'local', includeOverrides: overrides },
+        binding,
       );
       state.load = '';
-    } catch {
+    } catch (error) {
       state.load = 'error';
+      if (nativeIdentity && error.status === 409) await read();
     }
     render(true);
   }
   A.accSwitch = function (d) {
-    return preview(d.k, false);
+    const previous = d.retry && st.accountSwitch?.id === d.k ? st.accountSwitch : undefined;
+    return preview(d.k, previous?.includeOverrides ?? false, previous?.nativeIdentity);
   };
   const toggle = A.toggle;
   A.toggle = function (d) {
     if (d.path === 'ss.accountSwitch.includeOverrides')
-      return preview(st.accountSwitch.id, !st.accountSwitch.includeOverrides);
+      return preview(st.accountSwitch.id, !st.accountSwitch.includeOverrides, st.accountSwitch.nativeIdentity);
     return toggle(d);
   };
   VM.accountSwitch = function () {
@@ -852,7 +865,7 @@ function bindAccounts() {
       await api.post(
         '/api/accounts/' + encodeURIComponent(s.id) + '/' + s.tool + '/binding/commit',
         {},
-        { scope: 'local', includeOverrides: s.includeOverrides, previewToken: s.preview.previewToken },
+        { ...s.binding, previewToken: s.preview.previewToken },
       );
       await chatPort.action('membersRead', {});
       await read();

@@ -269,6 +269,11 @@ it('groups confirmed Codex sources after a native A to B switch without merging 
   expect(group.selectedSource.id).toBe('managed-b');
   expect(group.selectedSource.quotaData.fail).toBe('renewal_required');
   expect(group.selectedSource.quotaData.items[0].left).toBe(2);
+  Object.assign(managed.quota, { lastSuccess: undefined });
+  await read();
+  expect(rows(context).find((item: { sources?: unknown[] }) => item.sources).selectedSource.quotaData.hasAt).toBe(
+    false,
+  );
   expect(items.find((item: { id: string }) => item.id === unknown.id)).toMatchObject({
     state: 'identity_changed',
     managed: true,
@@ -279,6 +284,24 @@ it('groups confirmed Codex sources after a native A to B switch without merging 
   expect(rows(context).find((item: { sources?: unknown[] }) => item.sources).selectedSource).toBeUndefined();
   await runInContext('A.accRelogin({ id: "managed-unknown" })', context);
   expect(post).toHaveBeenCalledWith('/api/accounts/managed-unknown/codex/login/start');
+
+  const preview = vi.fn(async (_path: string, _options: unknown, _body: unknown) => {
+    throw Object.assign(new Error('native identity changed'), { status: 409 });
+  });
+  context.api.post = preview;
+  context.dialog = vi.fn();
+  await runInContext('A.accSwitch({ k: "codex" })', context);
+  Object.assign(native.nativeLogin, { identity: { ...identity, workspaceId: 'two' } });
+  await read();
+  await runInContext('A.accSwitch({ k: "codex", retry: true })', context);
+  await runInContext('A.accSwitch({ k: "codex" })', context);
+  expect(preview.mock.calls.map(([, , body]) => body)).toEqual(
+    ['one', 'one', 'two'].map((workspaceId) => ({
+      scope: 'local',
+      includeOverrides: false,
+      expectedNativeIdentity: { userId: 'B', workspaceId },
+    })),
+  );
 });
 
 it('drops a native quota response for A after the desktop login moves to B during refresh', async () => {
@@ -309,4 +332,14 @@ it('drops a native quota response for A after the desktop login moves to B durin
   await read();
   await runInContext('A.accQuota({ k: "codex" })', context);
   expect(rows(context)[0]).toMatchObject({ quotaIdentityChanged: true, quotaData: null });
+  Object.assign(native, {
+    quota: {
+      owner: { accountRef: native.id, ...B },
+      status: 'ok',
+      observedAt: NOW + 1,
+      items: [{ label: 'week', usedPercent: 40 }],
+    },
+  });
+  await read();
+  expect(rows(context)[0]).toMatchObject({ quotaIdentityChanged: false, quotaData: { items: [{ left: 60 }] } });
 });

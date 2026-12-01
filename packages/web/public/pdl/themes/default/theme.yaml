@@ -25969,6 +25969,7 @@ pdl:
         act: accSwitch
         args:
           k: $.id
+          retry: true
       blocks:
         - type: list
           label: t:runtime.affected
