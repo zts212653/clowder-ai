@@ -35,10 +35,14 @@ export async function previewWorktreePolicy({ repos, userId, retain, readOwnerSt
         inspectOnly: true,
         readOwnerState: () => readOwnerState(notice.threadId, userId, repo, path),
       });
+      const activity =
+        result.lastActivityAt === undefined
+          ? {}
+          : { lastActivityAt: result.lastActivityAt, activitySource: result.activitySource };
       decisions.push(
         result.eligible
-          ? { path, name, decision: 'eligible', lastActivityAt: result.lastActivityAt, reason: 'merged-idle' }
-          : { path, name, decision: 'keep', reason: result.reason ?? 'already-isolated' },
+          ? { path, name, decision: 'eligible', ...activity, reason: 'merged-idle' }
+          : { path, name, decision: 'keep', ...activity, reason: result.reason ?? 'already-isolated' },
       );
     }
     const eligible = decisions

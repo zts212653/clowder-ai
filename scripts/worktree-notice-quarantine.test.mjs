@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, git, idle } from './lib/worktree-finish-fixture.mjs';
@@ -83,6 +83,17 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
         retain,
         readOwnerState,
       });
+    // Writing back the same bytes can leave both git status and the directory mtime unchanged.
+    const written = new Date(sevenDaysAgo);
+    utimesSync(join(path, 'README.md'), written, written);
+    assert.equal(git(path, 'status', '--porcelain').trim(), '');
+    const protectedWrite = (await preview(0)).projects[0].decisions[0];
+    assert.equal(protectedWrite.reason, 'recently-active');
+    assert.equal(protectedWrite.lastActivityAt, sevenDaysAgo);
+    assert.equal(protectedWrite.activitySource, 'worktree-file');
+    assert.equal((await quarantineMergedNotice(options)).reason, 'recently-active');
+    const outsideWindow = new Date(sevenDaysAgo - 1_000);
+    utimesSync(join(path, 'README.md'), outsideWindow, outsideWindow);
     assert.equal((await preview(15)).projects[0].decisions[0].reason, 'retained-by-count');
     const selection = await preview(0);
     assert.equal(selection.projects[0].decisions[0].decision, 'isolate');

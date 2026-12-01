@@ -8,7 +8,7 @@ import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { parsePrSource, readPrTruth, worktreePrBinding } from './lib/worktree-pr.mjs';
 import { moveToQuarantine, quarantineRoot, readQuarantineRecords } from './lib/worktree-quarantine.mjs';
 import { classifyEntry, DEFAULT_POLICY } from './lib/worktree-reaper-core.mjs';
-import { isAncestor, officialMergeRef, safeRealpath } from './lib/worktree-reaper-probes.mjs';
+import { isAncestor, latestTrackedWriteMs, officialMergeRef, safeRealpath } from './lib/worktree-reaper-probes.mjs';
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { planReapEntry } from './worktree-reaper.mjs';
 
@@ -73,16 +73,16 @@ export async function quarantineMergedNotice({
     repository === 'zts212653/clowder-ai' ? 'next' : repository === 'zts212653/clowder-ai-plugins' ? 'main' : null;
   if (!target || !official?.endsWith(`/${target}`)) return { reason: 'merge-unverified' };
   const protectOwnerActivity = (ownerState) => {
-    if (ownerState?.shared) return 'shared-worktree';
+    if (ownerState?.shared) return { reason: 'shared-worktree' };
     if (
       Number.isFinite(ownerState?.lastActiveAt) &&
       now - ownerState.lastActiveAt <= DEFAULT_POLICY.mergedIdleDays * 86400000
     )
-      return 'recently-active';
+      return { reason: 'recently-active', lastActivityAt: ownerState.lastActiveAt, activitySource: 'conversation' };
   };
   const state = await readOwnerState();
   const held = protectOwnerActivity(state);
-  if (held) return { reason: held };
+  if (held) return held;
   const nativeWindows = process.platform === 'win32' && !cwdProbe;
   const opts = {
     repo,
@@ -129,14 +129,21 @@ export async function quarantineMergedNotice({
     return { reason: 'origin-changed' };
   const ownerState = await readOwnerState();
   const currentHold = protectOwnerActivity(ownerState);
-  if (currentHold) return { reason: currentHold };
+  if (currentHold) return currentHold;
   const final = classifyEntry({ ...checked, ownerState }, undefined, now);
   if (final.verdict !== 'quarantine') return { reason: final.reason };
+  const writtenAt = latestTrackedWriteMs(path);
+  if (writtenAt === null) return { reason: 'idle-unknown' };
+  if (writtenAt && now - writtenAt <= DEFAULT_POLICY.mergedIdleDays * 86_400_000) {
+    return { reason: 'recently-active', lastActivityAt: writtenAt, activitySource: 'worktree-file' };
+  }
   if (inspectOnly) {
-    return {
-      eligible: true,
-      lastActivityAt: Math.max(now - checked.idleDays * 86_400_000, ownerState?.lastActiveAt ?? 0),
-    };
+    const activity = [
+      { lastActivityAt: now - checked.idleDays * 86_400_000, activitySource: 'checkout' },
+      { lastActivityAt: writtenAt, activitySource: 'worktree-file' },
+      { lastActivityAt: ownerState?.lastActiveAt ?? 0, activitySource: 'conversation' },
+    ].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
+    return { eligible: true, ...activity };
   }
   const to = moveToQuarantine({
     repo,

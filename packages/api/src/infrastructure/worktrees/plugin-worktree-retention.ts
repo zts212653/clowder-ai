@@ -85,6 +85,7 @@ const result = z.union([
             decision: z.enum(['missing', 'verify', 'keep', 'isolate']),
             reason: z.string(),
             lastActivityAt: z.number().optional(),
+            activitySource: z.enum(['checkout', 'worktree-file', 'conversation']).optional(),
             isolationId: isolationId.optional(),
           }),
         ),

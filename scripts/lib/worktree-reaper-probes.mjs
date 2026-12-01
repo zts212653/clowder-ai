@@ -158,6 +158,23 @@ export function idleDays(dir, now) {
   return (now - Math.max(gitMs, dirMs)) / 86_400_000;
 }
 
+/** A same-content write can leave Git and the checkout directory timestamps unchanged. */
+export function latestTrackedWriteMs(dir) {
+  const tracked = git(dir, ['ls-files', '--stage', '-z']);
+  if (!tracked.ok) return null;
+  let latest = 0;
+  try {
+    for (const entry of tracked.out.split('\0')) {
+      if (!entry.startsWith('100')) continue; // Skip symlinks and submodules.
+      const stat = lstatSync(join(dir, entry.slice(entry.indexOf('\t') + 1)), { throwIfNoEntry: false });
+      if (stat?.isFile()) latest = Math.max(latest, Math.trunc(stat.mtimeMs));
+    }
+  } catch {
+    return null;
+  }
+  return latest;
+}
+
 // The Host and Plugin publish to different branches. A contributor's same-named branch is not merge evidence.
 export function officialMergeRef(repo, otherRepositoryRef = null) {
   const remotes = git(repo, ['remote', '-v']);
