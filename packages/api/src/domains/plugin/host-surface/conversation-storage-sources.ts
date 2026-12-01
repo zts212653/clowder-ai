@@ -42,6 +42,7 @@ interface SourcesInput {
   messages: Pick<IMessageStore, 'getByThread' | 'getByThreadBefore'>;
   sessions: Pick<ISessionChainStore, 'getChainByThread'>;
   transcriptDir: string;
+  transcriptQuarantineDir?: string;
   uploadDir: string;
   connectorMediaDir: string;
   dataDir: string;
@@ -70,6 +71,8 @@ export function createConversationStorageSourceReader(input: SourcesInput) {
     { path: join(input.dataDir, 'redis-backups'), category: 'archive', optional: true },
     { path: join(input.dataDir, 'native-sessions'), category: 'archive', optional: true },
   ];
+  if (input.transcriptQuarantineDir)
+    baseRoots.push({ path: input.transcriptQuarantineDir, category: 'transcript', optional: true });
   if (input.installationDir && isDirectoryBelowRoot(input.installationDir)) {
     baseRoots.unshift({ path: input.installationDir, category: 'installation', optional: true });
   }

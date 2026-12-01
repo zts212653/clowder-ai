@@ -158,6 +158,7 @@ function conversationStorageFor(deps: Deps, assertCurrent: () => Promise<void>) 
   const ownerUserId = deps.conversationStorageOwnerUserId;
   const lifecycle = deps.threadStorageLifecycle;
   if (!read || !ownerUserId) return undefined;
+  const lease = randomUUID();
   let scan: StorageRead = { state: 'idle' };
   let controller: AbortController | undefined;
   let jobId: string | undefined;
@@ -216,6 +217,7 @@ function conversationStorageFor(deps: Deps, assertCurrent: () => Promise<void>) 
             return lifecycle(JSON.parse(raw), {
               owner: owner.userId,
               instanceId: deps.pluginInstanceId,
+              lease,
               async assertCurrent() {
                 await assertCurrent();
                 await owner.assertCurrent();

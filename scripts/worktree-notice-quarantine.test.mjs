@@ -84,7 +84,8 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
         readOwnerState,
       });
     assert.equal((await preview(15)).projects[0].decisions[0].reason, 'retained-by-count');
-    assert.equal((await preview(0)).projects[0].decisions[0].decision, 'isolate');
+    const selection = await preview(0);
+    assert.equal(selection.projects[0].decisions[0].decision, 'isolate');
     assert.equal(
       (await preview(0, async () => ({ ...ownerState, shared: true }))).projects[0].decisions[0].reason,
       'shared-worktree',
@@ -104,10 +105,12 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
     assert.equal(done.kind, 'merged-quarantined');
     assert.equal(existsSync(path), false);
     assert.equal(readFileSync(join(done.archivePath, 'README.md'), 'utf8'), original);
-    assert.equal((await quarantineMergedNotice(options)).archivePath, done.archivePath);
+    const selectedNotice = { ...options, notice: selection.manual[0].notice };
+    const replay = await quarantineMergedNotice(selectedNotice);
+    assert.equal(replay.archivePath, done.archivePath, JSON.stringify(replay));
     git(f.repo, 'worktree', 'move', done.archivePath, path);
     assert.equal(readFileSync(join(path, 'README.md'), 'utf8'), original);
-    assert.equal((await quarantineMergedNotice(options)).reason, 'restored-worktree');
+    assert.equal((await quarantineMergedNotice(selectedNotice)).reason, 'restored-worktree');
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

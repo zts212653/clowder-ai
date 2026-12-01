@@ -488,6 +488,10 @@ export interface ThreadsRoutesOptions {
   /** Presentation metadata for already owner-scoped, formally attached PR works. */
   prTitleReader?: PrTitleReader;
   threadStore: IThreadStore;
+  threadStorageLifecycle?: Pick<
+    import('../domains/cats/services/stores/thread-storage-lifecycle.js').ThreadStorageLifecycle,
+    'restoreLinked'
+  >;
   /**
    * F297 Phase B: batched active-execution presence for the Sidebar snapshot (C10).
    *
@@ -1616,7 +1620,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       };
     }
 
-    const restored = await threadStore.restore(id);
+    const restoreUserId = resolveUserId(request, { defaultUserId: 'default-user' }) ?? 'default-user';
+    const linked = await opts.threadStorageLifecycle?.restoreLinked(id, thread.createdBy, restoreUserId);
+    if (linked?.reason) {
+      reply.status(linked.reason === 'thread-unavailable' ? 403 : 409);
+      return { error: 'Cannot restore linked conversation storage', code: linked.reason };
+    }
+    const restored = linked || (await threadStore.restore(id));
     if (!restored) {
       reply.status(400);
       return { error: 'Thread is not deleted' };
@@ -1624,7 +1634,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     const updated = await threadStore.get(id);
     if (!updated) return { error: 'Thread not found after restore' };
-    const restoreUserId = resolveUserId(request, { defaultUserId: 'default-user' }) ?? 'default-user';
     return sanitizeThreadForResponse(updated, restoreUserId);
   });
 

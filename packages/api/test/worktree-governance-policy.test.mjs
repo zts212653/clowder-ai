@@ -14,14 +14,15 @@ import {
 } from '../src/infrastructure/worktrees/plugin-worktree-retention.ts';
 
 test('returns the worker receipt even when the process exits during owner revalidation', async () => {
-  const preview = () => runOwnerWorktreeRetention({
-    scriptRoot: fileURLToPath(new URL('../../../', import.meta.url)),
-    repos: [],
-    userId: 'owner',
-    action: { action: 'preview', retain: 15 },
-    readOwnerState: async () => null,
-    assertCurrent: () => delay(50),
-  });
+  const preview = () =>
+    runOwnerWorktreeRetention({
+      scriptRoot: fileURLToPath(new URL('../../../', import.meta.url)),
+      repos: [],
+      userId: 'owner',
+      action: { action: 'preview', retain: 15 },
+      readOwnerState: async () => null,
+      assertCurrent: () => delay(50),
+    });
   assert.deepEqual(await preview(), { retain: 15, manual: [], projects: [] });
 });
 
