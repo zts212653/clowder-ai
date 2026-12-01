@@ -276,7 +276,7 @@ export function configuredNativeStorageHomes() {
     dsh: process.env.DSH_HOME || join(homedir(), '.dsh'),
     kimi: process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code'),
     pi: process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'),
-    gemini: homedir(),
+    gemini: process.env.GEMINI_CLI_HOME || homedir(),
   };
 }
 

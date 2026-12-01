@@ -515,6 +515,7 @@ export interface ThreadMetadataV1 {
   notes?: Record<string, string>;
   /** F277: owner-created Sidebar Group membership. Absent means the default ungrouped list. */
   attentionGroup?: ThreadAttentionGroupMembershipV1;
+  storageArchive?: { at: number | null; operationId: string };
 }
 
 /** F277: typed per-thread membership written only by an explicit owner organize action. */
@@ -539,6 +540,7 @@ export type ThreadMetadataPatch = {
   notes?: Record<string, string | null>;
   /** F277: set or clear this thread's explicit Group membership. */
   attentionGroup?: ThreadAttentionGroupMembershipV1 | null;
+  storageArchive?: ThreadMetadataV1['storageArchive'];
   removeWorktrees?: string[];
   removePrs?: Array<{ repo: string; number: number }>;
   removeIssues?: Array<{ repo: string; number: number }>;
@@ -612,6 +614,7 @@ export function mergeThreadMetadata(
     if (patch.attentionGroup === null) delete base.attentionGroup;
     else base.attentionGroup = { ...patch.attentionGroup };
   }
+  if (patch.storageArchive) base.storageArchive = { ...patch.storageArchive };
 
   return base;
 }
@@ -675,6 +678,15 @@ export function parseThreadMetadataJson(raw: string): ThreadMetadataV1 | null {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
     if (parsed.roadmap !== undefined && !threadRoadmapSchema.safeParse(parsed.roadmap).success) return null;
+    const archive = parsed.storageArchive as Record<string, unknown> | null | undefined;
+    if (
+      archive !== undefined &&
+      (!archive ||
+        typeof archive !== 'object' ||
+        (archive.at !== null && (!Number.isSafeInteger(archive.at) || Number(archive.at) <= 0)) ||
+        typeof archive.operationId !== 'string')
+    )
+      return null;
 
     // Shape validation — reject malformed v1 to prevent merge corruption
     if (parsed.worktrees !== undefined) {

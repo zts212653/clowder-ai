@@ -1102,6 +1102,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threads.push(canonical);
     }
     sidebarTiming?.mark('conciergeAttachMs');
+    if (view === 'sidebar') threads = threads.filter((thread) => !thread.threadMetadata?.storageArchive?.at);
     threads = await mapThreadList(threads, async (thread) =>
       sanitizeThreadForResponse(await migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath), userId),
     );

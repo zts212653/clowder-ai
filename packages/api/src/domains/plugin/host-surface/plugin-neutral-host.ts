@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { CollectiveMaterialSourcePort } from '@cat-cafe/shared';
 import type {
   WorktreeRetentionFactory,
   WorktreeRetentionPort,
 } from '../../../infrastructure/worktrees/plugin-worktree-retention.js';
+import type { ThreadStorageLifecycle } from '../../cats/services/stores/thread-storage-lifecycle.js';
 import type { CollectiveArtifactOwnerPort } from '../../collaborative-content/collective-artifact/owner-port.js';
 import {
   currentPluginOwnerRequestContext,
@@ -44,6 +45,7 @@ export interface PluginNeutralHost {
     beginJob(): Promise<string>;
     getJob(id: string): Promise<StorageRead>;
     registration(): Promise<ConversationStorageSources['roots']>;
+    lifecycle?(raw: string): Promise<object>;
   };
   readonly ownerChat?: import('./plugin-owner-chat.js').PluginOwnerChatHost;
   readonly runtimeInfo?: { get(): Promise<PluginRuntimeInfo> };
@@ -56,6 +58,7 @@ interface Deps {
   readonly worktreeRetention?: WorktreeRetentionFactory;
   readonly conversationStorage?: ConversationStorageReader;
   readonly conversationStorageOwnerUserId?: string;
+  readonly threadStorageLifecycle?: ThreadStorageLifecycle;
   readonly ownerChat?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['ownerChat'];
   readonly runtimeInfo?: () => PluginRuntimeInfo;
   readonly memberSessions?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['memberSessions'];
@@ -153,6 +156,7 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
 function conversationStorageFor(deps: Deps, assertCurrent: () => Promise<void>) {
   const read = deps.conversationStorage;
   const ownerUserId = deps.conversationStorageOwnerUserId;
+  const lifecycle = deps.threadStorageLifecycle;
   if (!read || !ownerUserId) return undefined;
   let scan: StorageRead = { state: 'idle' };
   let controller: AbortController | undefined;
@@ -197,6 +201,29 @@ function conversationStorageFor(deps: Deps, assertCurrent: () => Promise<void>) 
     return jobId;
   };
   return Object.freeze({
+    ...(lifecycle
+      ? {
+          async lifecycle(raw: string) {
+            const owner = await authorize('POST', 'conversation-lifecycle');
+            if (
+              owner.requestIdentity?.contributionId !== 'storage-governance.conversation-lifecycle' ||
+              typeof raw !== 'string' ||
+              Buffer.byteLength(raw) > 4096 ||
+              createHash('sha256').update(raw).digest('hex') !== owner.requestIdentity.bodyDigest
+            ) {
+              return { reason: 'invalid-request' };
+            }
+            return lifecycle(JSON.parse(raw), {
+              owner: owner.userId,
+              instanceId: deps.pluginInstanceId,
+              async assertCurrent() {
+                await assertCurrent();
+                await owner.assertCurrent();
+              },
+            });
+          },
+        }
+      : {}),
     async startRead() {
       const owner = await authorize('POST');
       const sources = await read(owner.signal);

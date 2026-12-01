@@ -1971,7 +1971,15 @@ async function initializeApi(
   const { WorktreeNoticeService } = await import('./infrastructure/worktrees/WorktreeNoticeService.js');
   const { WorktreeNoticeStartGuard } = await import('./infrastructure/worktrees/WorktreeNoticeStartGuard.js');
   const { managedWorktreeRepos } = await import('./infrastructure/worktrees/managed-worktree-repos.js');
-  const { createWorktreeRetentionFactory } = await import('./infrastructure/worktrees/plugin-worktree-retention.js');
+  const { createWorktreePolicyStore, createWorktreeRetentionFactory } = await import(
+    './infrastructure/worktrees/plugin-worktree-retention.js'
+  );
+  const { RedisPluginPrivateStorage } = await import('./domains/plugin/host-surface/plugin-private-storage.js');
+  const { createThreadStorageLifecycle } = await import('./domains/cats/services/stores/thread-storage-lifecycle.js');
+  const worktreePolicy = redis
+    ? createWorktreePolicyStore(new RedisPluginPrivateStorage(redis, 'worktree-governance:v1'))
+    : undefined;
+  let storageGovernanceEnabled = async () => false;
   const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
   const quarantineUserId =
     process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim() === privateUserId ? privateUserId : undefined;
@@ -1992,13 +2000,18 @@ async function initializeApi(
       runs.length > 0 ||
       invocationTracker.getActiveSlots(threadId).length > 0;
     const pathKey = (path: string) => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
-    const shared = worktreePath
-      ? [...active, ...deleted].some(
-          (other) =>
-            other.id !== threadId &&
-            other.threadMetadata?.worktrees?.some((path) => pathKey(path) === pathKey(worktreePath)),
-        )
-      : false;
+    const references = [...active, ...deleted].flatMap((other) =>
+      other.id === threadId ? [] : other.threadMetadata?.worktrees ?? [],
+    );
+    let shared = worktreePath ? references.some((path) => pathKey(path) === pathKey(worktreePath)) : false;
+    if (worktreePath && !shared && references.length && process.platform === 'win32') {
+      const { realpath } = await import('node:fs/promises');
+      const paths = [...new Set([worktreePath, ...references])];
+      const [target, ...candidates] = await Promise.all(
+        paths.map((path) => realpath(path).then(pathKey, () => pathKey(path))),
+      );
+      shared = candidates.includes(target);
+    }
     return { owned: true, pinned: thread.pinned ?? false, working, lastActiveAt: thread.lastActiveAt, shared };
   };
   const worktreeNotices = new WorktreeNoticeService({
@@ -2006,6 +2019,15 @@ async function initializeApi(
     quarantineUserId,
     repoRoots: worktreeRepos,
     readOwnerState: readWorktreeOwnerState,
+    isolationPolicy: async () => {
+      const policy = await worktreePolicy?.get(privateUserId);
+      if (policy?.revision == null) return undefined;
+      return {
+        ...policy.value,
+        revision: policy.revision,
+        automatic: policy.value.automatic && (await storageGovernanceEnabled()),
+      };
+    },
     repoRoot,
     scriptRoot: runtimeEntrypointRoot,
     getThread: async (id) => threadStore.get(id),
@@ -5820,6 +5842,7 @@ async function initializeApi(
       scriptRoot: runtimeEntrypointRoot,
       repoRoots: worktreeRepos,
       readOwnerState: readWorktreeOwnerState,
+      ...(worktreePolicy ? { policy: worktreePolicy, policyUserId: privateUserId } : {}),
     }),
     conversationStorage: createConversationStorageSourceReader({
       ownerUserId: privateUserId,
@@ -5848,6 +5871,14 @@ async function initializeApi(
       cliArchiveDir: resolve(process.env.CLI_RAW_ARCHIVE_DIR ?? './data/cli-raw-archive'),
       tempDir: conversationStorageTempDir(),
     }),
+    ...(redis
+      ? {
+          threadStorageLifecycle: createThreadStorageLifecycle(
+            threadStore,
+            new RedisPluginPrivateStorage(redis, 'thread-storage-lifecycle:v1'),
+          ),
+        }
+      : {}),
     runtimeInfo: () => ({
       version: runtimeDeploymentRevision ?? 'unknown',
       platform: platform(),
@@ -5867,6 +5898,17 @@ async function initializeApi(
       },
     },
   });
+  storageGovernanceEnabled = async () => {
+    const authority = await pluginRuntime.inventoryStore.readCurrentAuthority('official.storage-governance');
+    return Boolean(
+      authority?.instance.lifecycleState === 'installed' &&
+        authority.instance.activationState === 'enabled' &&
+        authority.instance.configReadiness === 'ready' &&
+        authority.packageRecord?.manifest?.contributions?.some(
+          (item) => item.type === 'webhook' && item.id === 'storage-governance.worktree-policy',
+        ),
+    );
+  };
   if (pluginRuntime.sharedExtension) {
     const { pluginSharedExtensionRoutes } = await import('./routes/plugin/plugin-shared-extension-routes.js');
     await app.register(pluginSharedExtensionRoutes, { service: pluginRuntime.sharedExtension });

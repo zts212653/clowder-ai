@@ -5,6 +5,8 @@ import { mergedWorktreeNotices } from './worktree-merged-notices.mjs';
 
 export async function previewWorktreePolicy({ repos, userId, retain, readOwnerState, now, cwdProbe, readPr }) {
   const projects = [];
+  const selected = [];
+  const manual = [];
   for (const repo of repos) {
     const owned = worktreeInventory(repo, { now }).filter((row) => row.lifecycle?.origin?.userId === userId);
     const { notices, unknown } = mergedWorktreeNotices(repo, owned, { now, readPr, all: true });
@@ -43,10 +45,15 @@ export async function previewWorktreePolicy({ repos, userId, retain, readOwnerSt
       .filter(({ decision }) => decision === 'eligible')
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.path.localeCompare(b.path));
     eligible.forEach((row, index) => {
+      const notice = byPath.get(row.path);
+      const candidate = { repo, itemId: notice.key, notice };
+      row.isolationId = notice.key;
+      manual.push(candidate);
       row.decision = index < retain ? 'keep' : 'isolate';
       if (index < retain) row.reason = 'retained-by-count';
+      else selected.push(candidate);
     });
     projects.push({ projectPath: repo, decisions });
   }
-  return { retain, projects };
+  return { retain, projects, selected, manual };
 }

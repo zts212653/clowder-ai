@@ -10,6 +10,7 @@ import {
 } from '../../domains/routing-context/ScarceSeatNotificationPolicy.js';
 import { pathsEqual } from '../../utils/project-path.js';
 import type { DeliverOpts } from '../scheduler/types.js';
+import { runOwnerWorktreeRetention } from './plugin-worktree-retention.js';
 import { runWorktreeQuarantine, type WorktreeOwnerState } from './run-worktree-quarantine.js';
 
 const execute = promisify(execFile);
@@ -67,6 +68,7 @@ interface Deps {
   deliver: (opts: DeliverOpts) => Promise<string>;
   warn: (message: string) => void;
   queryEnv?: NodeJS.ProcessEnv;
+  isolationPolicy?: () => Promise<{ retain: number; automatic: boolean; revision: number } | undefined>;
 }
 
 export class WorktreeNoticeService {
@@ -332,6 +334,28 @@ export class WorktreeNoticeService {
         `${result.unroutable.length} worktree expiry facts lack verified thread provenance; inventory retains the paths for maintenance`,
       );
     let delivered = 0;
+    const policy = await this.deps.isolationPolicy?.();
+    if (policy?.automatic && this.deps.ownerUserId && this.deps.readOwnerState) {
+      const completed = await runOwnerWorktreeRetention({
+        scriptRoot: this.deps.scriptRoot,
+        repos: [repo],
+        userId: this.deps.ownerUserId,
+        action: { action: 'isolate-eligible', retain: policy.retain },
+        readOwnerState: this.deps.readOwnerState,
+        assertCurrent: async () => {
+          signal.throwIfAborted();
+          const current = await this.deps.isolationPolicy?.();
+          if (!current?.automatic || current.revision !== policy.revision)
+            throw new Error('Worktree isolation policy changed');
+        },
+      });
+      if ('completed' in completed) {
+        for (const receipt of completed.completed) {
+          const parsed = noticeSchema.safeParse(receipt);
+          if (parsed.success) delivered += await this.deliver(parsed.data, signal, repo);
+        }
+      }
+    }
     for (const raw of result.notices) {
       const parsed = noticeSchema.safeParse(raw);
       if (!parsed.success) {
@@ -339,6 +363,7 @@ export class WorktreeNoticeService {
         continue;
       }
       const notice = parsed.data;
+      if (policy && notice.kind === 'merged-unfinished') continue;
       if (this.stopped) break;
       try {
         delivered += await this.deliver(notice, signal, repo);

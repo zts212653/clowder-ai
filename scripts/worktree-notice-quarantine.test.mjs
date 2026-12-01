@@ -9,6 +9,7 @@ import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { previewWorktreePolicy } from './lib/worktree-policy-preview.mjs';
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { quarantineMergedNotice } from './worktree-notice-quarantine.mjs';
+import { ownerWorktreeRetention } from './worktree-owner-retention.mjs';
 
 test('a scheduled merged notice holds a new pin and moves only a proven old checkout with a restore receipt', async () => {
   const f = fixture();
@@ -89,10 +90,17 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
       'shared-worktree',
     );
     assert.equal(existsSync(path), true);
-    const done = await quarantineMergedNotice({
-      ...options,
-      cwdProbe: process.platform === 'win32' ? undefined : idle,
-    });
+    const automatic = (retain) =>
+      ownerWorktreeRetention({
+        ...options,
+        repos: [f.repo],
+        userId: 'owner',
+        action: { action: 'isolate-eligible', retain },
+        cwdProbe: process.platform === 'win32' ? undefined : idle,
+      });
+    assert.deepEqual((await automatic(15)).completed, []);
+    assert.equal(existsSync(path), true);
+    const [done] = (await automatic(0)).completed;
     assert.equal(done.kind, 'merged-quarantined');
     assert.equal(existsSync(path), false);
     assert.equal(readFileSync(join(done.archivePath, 'README.md'), 'utf8'), original);
