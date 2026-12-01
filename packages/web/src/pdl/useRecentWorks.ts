@@ -47,9 +47,18 @@ type ReadState = {
   cards: RecentWorksCard[];
   cursor?: string;
   complete: boolean;
+  /** Last user-visible recovery hint (e.g. a refreshed cursor). */
+  notice: string;
 };
 
-const EMPTY_READ: ReadState = { projectId: null, load: 'loading', artifacts: [], cards: [], complete: true };
+const EMPTY_READ: ReadState = {
+  projectId: null,
+  load: 'loading',
+  artifacts: [],
+  cards: [],
+  complete: true,
+  notice: '',
+};
 
 /** The Host returns `cards` (works + saved deliveries); `artifacts` may be empty. */
 function deliveryCard(delivery: NonNullable<RawWorksCard['delivery']>): RecentWorksCard[] {
@@ -86,6 +95,47 @@ function projectCards(cards: readonly RawWorksCard[] | undefined): RecentWorksCa
   });
 }
 
+const STALE_CURSOR_NOTICE = '主题成员或交付已变化，已刷新第一页，请重新加载更多。';
+
+function appendWorksPage(current: ReadState, next: WorksPageResponse): ReadState {
+  return {
+    ...current,
+    artifacts: [...current.artifacts, ...next.artifacts.map((work) => ({ ...work, navigationId: workKey(work) }))],
+    cards: [...current.cards, ...projectCards(next.cards)],
+    ...(next.nextCursor ? { cursor: next.nextCursor } : { cursor: undefined }),
+    complete: next.nextCursor === undefined,
+    notice: '',
+  };
+}
+
+function staleCursorRecovery(current: ReadState): ReadState {
+  return { ...current, cursor: undefined, notice: STALE_CURSOR_NOTICE };
+}
+
+function loadMoreErrorNotice(current: ReadState, error: unknown): ReadState {
+  return { ...current, notice: error instanceof Error ? error.message : '加载更多失败' };
+}
+async function loadMore(input: {
+  topicId: string | null;
+  cursor?: string;
+  setRead: (update: (current: ReadState) => ReadState) => void;
+  refresh: () => void;
+}): Promise<boolean> {
+  if (!input.topicId || !input.cursor) return false;
+  input.setRead((current) => ({ ...current, notice: '' }));
+  try {
+    const next = await request<WorksPageResponse>(workTopicWorksPageRequest(input.topicId, input.cursor));
+    input.setRead((current) => appendWorksPage(current, next));
+    return true;
+  } catch (error) {
+    // A stale cursor (membership or delivery ledger changed) is recoverable:
+    // refresh the first page instead of leaving the user on a dead cursor.
+    const stale = error && typeof error === 'object' && 'code' in error && error.code === 'CURSOR_SCOPE_CHANGED';
+    input.setRead((current) => (stale ? staleCursorRecovery(current) : loadMoreErrorNotice(current, error)));
+    if (stale) input.refresh();
+    return false;
+  }
+}
 /** The same recent-works reader feeds the new-conversation page and workbench home. */
 export function useRecentWorks(
   data: ChatData | null,
@@ -117,7 +167,7 @@ export function useRecentWorks(
         ? retryTick > 0
           ? { ...current, load: 'loading' }
           : current
-        : { projectId: scopeKey, load: 'loading', artifacts: [], cards: [], complete: true },
+        : { projectId: scopeKey, load: 'loading', artifacts: [], cards: [], complete: true, notice: '' },
     );
     const url = topicId
       ? workTopicWorksPageRequest(topicId)
@@ -127,7 +177,7 @@ export function useRecentWorks(
         if (abort.signal.aborted) return;
         const artifacts = result.artifacts.map((work) => ({ ...work, navigationId: workKey(work) }));
         const cards = projectCards(result.cards);
-        setRead({
+        setRead((current) => ({
           projectId: scopeKey,
           // A bounded read that stopped early still shows what it found; only an empty one cannot claim "none".
           load:
@@ -136,11 +186,21 @@ export function useRecentWorks(
           cards,
           ...(result.nextCursor ? { cursor: result.nextCursor } : {}),
           complete: result.complete === true,
-        });
+          // A recovery notice survives this automatic refresh; the next user
+          // action clears it, so the reason for the reset stays visible.
+          notice: current.notice,
+        }));
       },
       () => {
         if (!abort.signal.aborted)
-          setRead({ projectId: scopeKey, load: 'error', artifacts: [], cards: [], complete: true });
+          setRead((current) => ({
+            projectId: scopeKey,
+            load: 'error',
+            artifacts: [],
+            cards: [],
+            complete: true,
+            notice: current.notice,
+          }));
       },
     );
     return () => abort.abort();
@@ -162,23 +222,19 @@ export function useRecentWorks(
       if (name === 'cafeRwRetry') {
         // A state bump re-renders first, so the retry sees the CURRENT project or
         // topic even when the caller mutated its data object in place.
+        setRead((current) => ({ ...current, notice: '' }));
         setRetryTick((tick) => tick + 1);
         return true;
       }
       if (name === 'cafeRwMore') {
-        if (!topicId || !read.cursor) return false;
-        const next = await request<WorksPageResponse>(workTopicWorksPageRequest(topicId, read.cursor));
-        setRead((current) => ({
-          ...current,
-          artifacts: [
-            ...current.artifacts,
-            ...next.artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
-          ],
-          cards: [...current.cards, ...projectCards(next.cards)],
-          ...(next.nextCursor ? { cursor: next.nextCursor } : { cursor: undefined }),
-          complete: next.nextCursor === undefined,
-        }));
-        return true;
+        return loadMore({
+          topicId,
+          ...(read.cursor ? { cursor: read.cursor } : {}),
+          setRead,
+          refresh: () => {
+            runRead();
+          },
+        });
       }
       return false;
     },

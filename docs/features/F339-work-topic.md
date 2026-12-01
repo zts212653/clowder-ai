@@ -115,6 +115,7 @@ tips_exempt: Slice 1 ships Host contract/store/service/REST only; the first user
 > - `AppShell` 在 PDL 框架之外提供固定「工作主题」入口 → `/topics`，卸载 DSH 或切回默认主题仍可达；
 > - `ProjectDataBinding` 在 `#topic/<id>` 深链时把共享 works 源切到该主题（`useRecentWorks` 主题作用域）；
 > - `/topics/<id>` 页面位于 `(chat)` 分组之外；`#topic/<id>` 仍是规范深链，DSH 侧栏链接改为可用的 `/topics/<id>`。
+> - 路由状态在 SSR 与首次 hydration 安全（window 只在 effect 中读取）；cafeRwMore 遇到 CURSOR_SCOPE_CHANGED 自动刷新第一页并给出提示，不再把 409 抛给界面。
 >
 > **待完成**：主题包内的侧栏“工作主题”入口（默认 UI 的导航视图由主题包 `pkg:v2` 渲染，需与 Slice 3 的 DSH 主题同源落地）；以及 Slice 3（`themes/dsh-system`）。
 > 两项尚未关闭：真实 Host 端到端（AC-1-18）与 Slice 2/3。

@@ -180,6 +180,7 @@ function WorksSection({
   run,
   works,
   cursor,
+  notice,
   more,
   saved,
 }: {
@@ -188,6 +189,7 @@ function WorksSection({
   run: RunAction;
   works: readonly { id: string; name: string }[];
   cursor?: string;
+  notice?: string;
   more: () => void;
   saved: () => void;
 }) {
@@ -227,6 +229,7 @@ function WorksSection({
           加载更多
         </button>
       ) : null}
+      {notice ? <output className="wt-overview__state">{notice}</output> : null}
       {detail.archived ? null : (
         <form
           onSubmit={(event) => {
@@ -304,6 +307,7 @@ export function WorkTopicOverview({ topicId, data = null }: { topicId: string; d
         run={run}
         works={works}
         {...(recent.data.cursor ? { cursor: recent.data.cursor } : {})}
+        {...(recent.data.notice ? { notice: recent.data.notice } : {})}
         more={() => void recent.action('cafeRwMore')}
         saved={() => void recent.action('cafeRwRetry')}
       />

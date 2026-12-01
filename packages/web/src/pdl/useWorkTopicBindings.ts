@@ -51,9 +51,7 @@ export function useWorkTopicBindings(needed: boolean | number = false, options: 
   const sequence = useRef(0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  const [routeTopicId, setRouteTopicId] = useState<string | null>(
-    () => options.activeTopicId ?? readWorkTopicRoute(window.location.hash, window.location.pathname),
-  );
+  const [routeTopicId, setRouteTopicId] = useState<string | null>(options.activeTopicId ?? null);
   const activeTopicId = options.activeTopicId ?? routeTopicId;
 
   const loadList = useCallback(async () => {
@@ -106,6 +104,8 @@ export function useWorkTopicBindings(needed: boolean | number = false, options: 
       if (optionsRef.current.activeTopicId !== undefined) return;
       setRouteTopicId(readWorkTopicRoute(window.location.hash, window.location.pathname));
     };
+    // Resolve the deep link after hydration: SSR has no `window`.
+    onRoute();
     window.addEventListener('hashchange', onRoute);
     window.addEventListener('popstate', onRoute);
     return () => {
@@ -141,4 +141,23 @@ export function useWorkTopicBindings(needed: boolean | number = false, options: 
     owners: list.topics,
     action,
   };
+}
+
+/**
+ * Resolve the linked topic (`#topic/<id>` or `/topics/<id>`) after hydration.
+ * SSR and the first render return null, so no component touches `window` early.
+ */
+export function useLinkedWorkTopicId(): string | null {
+  const [topicId, setTopicId] = useState<string | null>(null);
+  useEffect(() => {
+    const read = () => setTopicId(readWorkTopicRoute(window.location.hash, window.location.pathname));
+    read();
+    window.addEventListener('hashchange', read);
+    window.addEventListener('popstate', read);
+    return () => {
+      window.removeEventListener('hashchange', read);
+      window.removeEventListener('popstate', read);
+    };
+  }, []);
+  return topicId;
 }

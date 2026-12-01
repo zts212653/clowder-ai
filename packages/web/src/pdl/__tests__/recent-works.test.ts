@@ -150,3 +150,31 @@ it('shows a saved delivery card even when the works lane returns no artifacts', 
   expect(hook.result.current.data.cards[0]?.kind).toBe('delivery');
   expect(hook.result.current.data.cards[0]?.sourceMessageId).toBe('member-message');
 });
+it('refreshes the first page when the next-page cursor is rejected', async () => {
+  let page = 0;
+  vi.mocked(apiFetch).mockImplementation(async (url: string) => {
+    if (String(url).includes('cursor=')) {
+      return Response.json({ error: 'Works ledger changed', code: 'CURSOR_SCOPE_CHANGED' }, { status: 409 });
+    }
+    page += 1;
+    const name = page === 1 ? 'first.png' : 'refreshed.png';
+    return Response.json({
+      artifacts: [],
+      cards: [{ kind: 'thread-work', artifact: { name, ref: `content:${name}` } }],
+      nextCursor: page === 1 ? 'page-2' : undefined,
+      complete: page !== 1,
+    });
+  });
+  const hook = renderHook(() => useRecentWorks(fixtureData(), true, { workTopicId: 'wtopic_1' }));
+  await waitFor(() => expect(hook.result.current.data.cards[0]?.name).toBe('first.png'));
+  const more = await act(() => hook.result.current.action('cafeRwMore'));
+  expect(more).toBe(false);
+  expect(hook.result.current.data.notice).toContain('刷新第一页');
+  // The dead cursor is dropped and the first page is re-read.
+  await waitFor(() => expect(hook.result.current.data.cards[0]?.name).toBe('refreshed.png'));
+  expect(hook.result.current.data.cursor).toBeUndefined();
+  // The reason for the reset stays visible until the next user action.
+  expect(hook.result.current.data.notice).toContain('刷新第一页');
+  await act(() => hook.result.current.action('cafeRwRetry'));
+  expect(hook.result.current.data.notice).toBe('');
+});
