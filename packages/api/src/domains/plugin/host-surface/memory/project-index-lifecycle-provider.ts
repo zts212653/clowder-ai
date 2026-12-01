@@ -16,6 +16,13 @@ import {
   memoryThreadIndexWriteResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { maintainSummaryProjection, writeSummaryProjection } from '@clowder-ai/plugin-memory-contract/summary-writes';
+import {
+  commitIndexVectors,
+  finishIndexVectors,
+  maintainIndexVectors,
+  prepareIndexVectors,
+} from '@clowder-ai/plugin-memory-contract/vector-writes';
+import * as sqliteVec from 'sqlite-vec';
 import { z } from 'zod';
 import type { VectorIndexWriter } from '../../../memory/commit-store-vectors.js';
 import type { ProjectIndexPort } from '../../../memory/HostedProjectIndex.js';
@@ -102,7 +109,25 @@ export function createSummaryWriter(
   };
 }
 
-export function createVectorIndexWriter(provider: MemoryPluginHost, owner: string): VectorIndexWriter {
+export function createVectorIndexWriter(
+  provider: MemoryPluginHost,
+  owner: string,
+  embeddedStore?: () => SqliteEvidenceStore,
+): VectorIndexWriter {
+  const embedded = <T>(
+    isCurrent: () => boolean,
+    write: (db: ReturnType<SqliteEvidenceStore['getDb']>) => T,
+    needsVec = true,
+  ) =>
+    provider.runHostMemory(() => {
+      const store = embeddedStore!();
+      return store.runExclusive(() => {
+        if (!isCurrent()) throw new Error('vector_projection_retired');
+        const db = store.getDb();
+        if (needsVec && !db.prepare("SELECT 1 FROM pragma_module_list WHERE name='vec0'").get()) sqliteVec.load(db);
+        return write(db);
+      });
+    });
   const scope = (isCurrent: () => boolean) => ({
     assertCurrent: () => {
       if (!isCurrent()) throw new Error('vector_projection_retired');
@@ -110,24 +135,32 @@ export function createVectorIndexWriter(provider: MemoryPluginHost, owner: strin
   });
   return {
     commit: (input, isCurrent) =>
-      callMemoryOwner(
-        provider,
-        { operation: INDEX_VECTORS_COMMIT, input },
-        memoryIndexVectorsCommitResult,
-        owner,
-        scope(isCurrent),
-      ),
+      embeddedStore && provider.canUseHostMemory()
+        ? embedded(isCurrent, (db) => commitIndexVectors(db, input))
+        : callMemoryOwner(
+            provider,
+            { operation: INDEX_VECTORS_COMMIT, input },
+            memoryIndexVectorsCommitResult,
+            owner,
+            scope(isCurrent),
+          ),
     prepare: (input, isCurrent) =>
-      callMemoryOwner(
-        provider,
-        { operation: INDEX_VECTORS_PREPARE, input },
-        memoryIndexVectorsPrepareResult,
-        owner,
-        scope(isCurrent),
-      ),
+      embeddedStore && provider.canUseHostMemory()
+        ? embedded(isCurrent, (db) => prepareIndexVectors(db, input))
+        : callMemoryOwner(
+            provider,
+            { operation: INDEX_VECTORS_PREPARE, input },
+            memoryIndexVectorsPrepareResult,
+            owner,
+            scope(isCurrent),
+          ),
     maintain: (input, isCurrent) =>
-      callMemoryOwner(provider, { operation: INDEX_VECTORS_MAINTAIN, input }, z.boolean(), owner, scope(isCurrent)),
+      embeddedStore && provider.canUseHostMemory()
+        ? embedded(isCurrent, (db) => maintainIndexVectors(db, input))
+        : callMemoryOwner(provider, { operation: INDEX_VECTORS_MAINTAIN, input }, z.boolean(), owner, scope(isCurrent)),
     finish: (input, isCurrent) =>
-      callMemoryOwner(provider, { operation: INDEX_VECTORS_FINISH, input }, z.boolean(), owner, scope(isCurrent)),
+      embeddedStore && provider.canUseHostMemory()
+        ? embedded(isCurrent, (db) => finishIndexVectors(db, input), false)
+        : callMemoryOwner(provider, { operation: INDEX_VECTORS_FINISH, input }, z.boolean(), owner, scope(isCurrent)),
   };
 }

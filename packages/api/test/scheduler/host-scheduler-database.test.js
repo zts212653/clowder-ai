@@ -6,9 +6,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { captureVectorSource } from '@clowder-ai/plugin-memory-contract/vector-source';
 import Database from 'better-sqlite3';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 import { CURRENT_SCHEMA_VERSION, FTS_TRIGGER_STATEMENTS, SCHEMA_V1 } from '../../dist/domains/memory/schema.js';
+import { MemoryPluginHost } from '../../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
+import { createVectorIndexWriter } from '../../dist/domains/plugin/host-surface/memory/project-index-lifecycle-provider.js';
 import {
   openHostSchedulerDatabase,
   prepareLegacyEvidenceDatabase,
@@ -343,5 +346,28 @@ test('a failed legacy migration can resume without replacing the original backup
   } finally {
     backup.close();
     recovered.close();
+  }
+});
+
+test('a deployment without a selected plugin publishes vectors through the embedded writer', async () => {
+  const store = new SqliteEvidenceStore(':memory:');
+  await store.initialize();
+  try {
+    const provider = new MemoryPluginHost();
+    const writer = createVectorIndexWriter(provider, 'owner', () => store);
+    const model = { modelId: 'test-model', modelRev: 'test-rev', dim: 4, generationId: 'g0' };
+    const db = store.getDb();
+    assert.equal(await writer.maintain({ kind: 'initialize-active', model }, () => true), true);
+    db.exec(`INSERT INTO evidence_docs(anchor, kind, status, title, summary, source_hash, updated_at)
+      VALUES ('fixture:vector', 'doc', 'active', 'New local document', 'Text', 'first', '2026-12-01')`);
+    const { text: _text, ...stale } = captureVectorSource(db, 'documents', 'fixture:vector');
+    db.exec("UPDATE evidence_docs SET summary='Revised', source_hash='second' WHERE anchor='fixture:vector'");
+    const { text: _updated, ...current } = captureVectorSource(db, 'documents', 'fixture:vector');
+    const write = (stamp) => writer.commit({ model, vectors: [{ ...stamp, vector: [1, 0, 0, 0] }] }, () => true);
+    assert.deepEqual(await write(stale), [false]);
+    assert.deepEqual(await write(current), [true]);
+    assert.equal(db.prepare('SELECT revision_hash FROM document_vector_sources').pluck().get(), current.revisionHash);
+  } finally {
+    store.close();
   }
 });

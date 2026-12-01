@@ -1594,7 +1594,7 @@ async function initializeApi(
     hostFallback: memoryProvider,
     threadWriter: createThreadIndexWriter(memoryProvider, privateUserId),
     recallWriter: createThreadRecallWriter(memoryProvider, privateUserId),
-    vectorWriter: createVectorIndexWriter(memoryProvider, privateUserId),
+    vectorWriter: createVectorIndexWriter(memoryProvider, privateUserId, () => memoryServices.store),
     publishedProjectRoot,
     docsRoot,
     markersDir,
@@ -1852,10 +1852,9 @@ async function initializeApi(
 
   let pendingEmbeddingActivation: { mode: 'shadow' | 'on'; rebuildLegacyModel?: string } | undefined =
     resolvedEmbedMode === 'off' ? undefined : { mode: resolvedEmbedMode };
-  memoryProvider.onProjectIndexReady(() => {
-    void memoryServices.publishedDocuments?.stop();
+  const startMemoryEmbedding = () => {
     const pending = pendingEmbeddingActivation;
-    if (pending && memoryProvider.canMaintainVectors()) {
+    if (pending && (memoryProvider.canMaintainVectors() || memoryProvider.canUseHostMemory())) {
       pendingEmbeddingActivation = undefined;
       void memoryServices.embeddingLifecycle
         .activate(pending.mode, { rebuildLegacyModel: pending.rebuildLegacyModel })
@@ -1864,6 +1863,10 @@ async function initializeApi(
           app.log.warn({ err: error }, '[memory] embedding startup catch-up failed');
         });
     }
+  };
+  memoryProvider.onProjectIndexReady(() => {
+    void memoryServices.publishedDocuments?.stop();
+    startMemoryEmbedding();
     void projectIndex({ kind: 'start' }).catch((error) => {
       app.log.warn({ err: error }, '[memory] could not notify the project index activation');
     });
@@ -1879,6 +1882,7 @@ async function initializeApi(
         app.log.warn({ err: error }, '[memory] Host project index startup failed');
       }
       if (indexBuilder.canRebuildOnHost()) {
+        startMemoryEmbedding();
         publishedDocuments?.start(() =>
           indexBuilder.canRebuildOnHost() ? indexBuilder.refreshHostPublication() : Promise.resolve(),
         );
@@ -7369,7 +7373,7 @@ async function initializeApi(
       onServiceReady: async ({ service, operator, reason, configuredModel }) => {
         if (service.id !== 'embedding-model' || !memoryServices.indexBuilder) return;
         const activationMode = resolvedEmbedMode === 'shadow' ? 'shadow' : 'on';
-        if (!memoryProvider.canMaintainVectors()) {
+        if (!memoryProvider.canMaintainVectors() && !memoryProvider.canUseHostMemory()) {
           pendingEmbeddingActivation = { mode: activationMode, rebuildLegacyModel: configuredModel };
           return;
         }
