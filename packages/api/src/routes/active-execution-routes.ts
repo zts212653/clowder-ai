@@ -77,6 +77,7 @@ export interface ActiveExecutionRouteDeps {
     catId: string;
     executionId: string;
     candidate: LiveExecutionCandidate;
+    providerFinalizing: boolean;
     request: FastifyRequest;
   }) =>
     | {
@@ -221,26 +222,21 @@ function projectLiveExecution(
     ...(finalizing ? { phase: 'finalizing' as const } : {}),
     ...(canControl && candidate.executionKind ? { executionKind: candidate.executionKind } : {}),
     startedAt: candidate.startedAt,
-    cancelability:
-      canControl && finalizing
-        ? { state: 'not_cancelable', reason: 'terminalizing' }
-        : canControl
-          ? {
-              state: 'cancelable',
-              target: {
-                kind: 'live_invocation',
-                threadId: thread.id,
-                catId: candidate.catId,
-                executionId: realExecutionId,
-              },
-            }
-          : {
-              state: 'not_cancelable',
-              reason: 'foreign_principal',
-            },
-    ...(canControl && !finalizing && candidate.inputCapabilities
-      ? { inputCapabilities: candidate.inputCapabilities }
-      : {}),
+    cancelability: canControl
+      ? {
+          state: 'cancelable',
+          target: {
+            kind: 'live_invocation',
+            threadId: thread.id,
+            catId: candidate.catId,
+            executionId: realExecutionId,
+          },
+        }
+      : {
+          state: 'not_cancelable',
+          reason: 'foreign_principal',
+        },
+    ...(canControl && candidate.inputCapabilities ? { inputCapabilities: candidate.inputCapabilities } : {}),
   };
 }
 
@@ -641,15 +637,13 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
       )
         return reply.code(409).send({ error: '运行槽已被新的执行替代', code: 'EXECUTION_REPLACED' });
 
-      if (isFinalizingLiveExecution(threadId, access.userId, candidate))
-        return reply.code(409).send({ error: '执行正在收尾', code: 'EXECUTION_TERMINALIZING' });
-
       const result = await deps.cancelExactLiveInvocation({
         threadId,
         userId: access.userId,
         catId,
         executionId: candidate.executionId ?? executionId,
         candidate,
+        providerFinalizing: isFinalizingLiveExecution(threadId, access.userId, candidate),
         request,
       });
       if (result.controlPlaneUnavailable) {

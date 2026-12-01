@@ -7098,11 +7098,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // every one of them is verifiably closed; otherwise the turn keeps its stop protection.
         const turnStore = deps.turnExecutionStore;
         const commitTerminal = async (providerTeardownAt?: number) => {
-          if (providerTeardownAt !== undefined) {
-            terminal = { ...terminal, providerTeardownAt };
-            await turnStore.recordProviderTeardown?.(invocationId, providerTeardownAt);
+          if (providerTeardownAt === undefined) return turnStore.transitionTerminal(invocationId, terminal);
+          await turnStore.recordProviderTeardown?.(invocationId, providerTeardownAt);
+          // Read Stop intent after evidence persistence, which may have yielded to the exact Stop route.
+          if (
+            scope &&
+            terminal.status === 'succeeded' &&
+            (await turnStore.get(invocationId))?.userStopRequestedAt !== undefined
+          ) {
+            terminal = { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
           }
-          return turnStore.transitionTerminal(invocationId, terminal);
+          return turnStore.transitionTerminal(invocationId, { ...terminal, providerTeardownAt });
         };
         let result: Awaited<ReturnType<typeof commitTerminal>> | undefined;
         // An unconfirmed provider status alone does not establish a turn outcome.
@@ -7145,11 +7151,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 const verifiedAt = Date.now();
                 // If persistence fails, hand the existing proof to the same Queue consumer
                 // used after the deadline. Never start another Job query to repair a write.
-                pendingVerification = async () => verifiedAt;
-                result = await commitTerminal(verifiedAt).catch((err) => {
+                const persistence = commitTerminal(verifiedAt).catch((err) => {
                   log.warn({ invocationId, err }, 'Verified Windows provider stop will be settled by the Queue');
                   return undefined;
                 });
+                pendingVerification = async () => {
+                  await persistence;
+                  return verifiedAt;
+                };
+                result = await persistence;
               },
             },
           );
@@ -7175,9 +7185,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   current.catId !== catId
                 )
                   return undefined;
-                if (terminal.status === 'succeeded' && current.userStopRequestedAt !== undefined) {
-                  terminal = { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
-                }
                 const settled = (await commitTerminal(verifiedAt)).record;
                 if (!settled || settled.status === 'running' || settled.providerTeardownAt === undefined)
                   return undefined;

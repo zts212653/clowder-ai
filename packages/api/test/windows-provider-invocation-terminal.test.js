@@ -188,22 +188,26 @@ for (const kind of [
   'replacement-store-retry',
   'foreground-store-retry',
   'foreground-replacement-store-retry',
+  'foreground-stop',
+  'foreground-stop-during-proof-write',
   'stop-after-deadline',
   'success-before-stop-after-deadline',
   'proof-before-stop-after-deadline',
   'batch-stop-after-deadline',
   'batch-force-reset-after-deadline',
 ]) {
-  const native = kind.startsWith('native');
+  const stopDuringProofWrite = kind === 'foreground-stop-during-proof-write';
+  const foregroundStop = kind === 'foreground-stop' || stopDuringProofWrite;
+  const native = kind.startsWith('native') || (kind === 'foreground-stop' && process.platform === 'win32');
   const betweenChecks = kind === 'native-between';
-  const foregroundProof = kind.startsWith('foreground');
+  const foregroundProof = kind.startsWith('foreground') && !foregroundStop;
   const forceReset = kind === 'batch-force-reset-after-deadline';
   const stopsAfterDeadline = forceReset || kind.endsWith('stop-after-deadline');
   const successWinsStop = kind === 'success-before-stop-after-deadline';
   const proofBeforeStop = kind === 'proof-before-stop-after-deadline';
   const singleTarget = kind === 'stop-after-deadline' || successWinsStop || proofBeforeStop;
   const batchStop = stopsAfterDeadline && !singleTarget;
-  const stopWins = stopsAfterDeadline && !successWinsStop;
+  const stopWins = (stopsAfterDeadline && !successWinsStop) || foregroundStop;
   const replacesOwner = kind.includes('replacement');
   const failsFirstWrite = kind.endsWith('store-retry');
   test(
@@ -215,7 +219,7 @@ for (const kind of [
       const h = await harness({
         turnExecutionStore: turns,
         draftStore: drafts,
-        ...(singleTarget ? { targetCats: ['opus'] } : {}),
+        ...(singleTarget || foregroundStop ? { targetCats: ['opus'] } : {}),
       });
       const releaseProof = Promise.withResolvers();
       const proofObserved = Promise.withResolvers();
@@ -243,6 +247,8 @@ for (const kind of [
       const allowStopWrite = Promise.withResolvers();
       const successWriting = Promise.withResolvers();
       const allowSuccessWrite = Promise.withResolvers();
+      const proofWriting = Promise.withResolvers();
+      const allowProofWrite = Promise.withResolvers();
       const replyWriting = Promise.withResolvers();
       const allowReplyWrite = Promise.withResolvers();
       if (singleTarget) {
@@ -269,8 +275,16 @@ for (const kind of [
           return commitReply(id, patch);
         };
       }
+      if (stopDuringProofWrite) {
+        const recordTeardown = turns.recordProviderTeardown.bind(turns);
+        turns.recordProviderTeardown = async (id, at) => {
+          recordTeardown(id, at);
+          proofWriting.resolve();
+          await allowProofWrite.promise;
+        };
+      }
       const subscriptionEvents = [];
-      if (stopsAfterDeadline) {
+      if (stopsAfterDeadline || foregroundStop) {
         h.processor.setStreamingHook(
           createLifecycleDelivery({
             subscribers: () => [{ subscriberId: 'fixture-subscriber', method: 'fixture.lifecycle', wire: false }],
@@ -374,6 +388,7 @@ for (const kind of [
         allowRetry.resolve();
         allowStopWrite.resolve();
         allowSuccessWrite.resolve();
+        allowProofWrite.resolve();
         allowReplyWrite.resolve();
         if (scope && (await scope.close())) scope.clearEvidence();
         if (cacheDir) {
@@ -447,7 +462,7 @@ for (const kind of [
             parentInvocationId: opt.parentInvocationId,
             prompt: 'fixture',
             isLastCat: true,
-            signal: stop.signal,
+            signal: foregroundStop ? opt.signalForCat(catId) : stop.signal,
             onLifecycleInvocationStarted: async (input) => {
               const admitted = await opt.onLifecycleInvocationStarted(input);
               responseId = admitted.responseMessageId;
@@ -507,7 +522,7 @@ for (const kind of [
         targetCats: [catId],
         intent: 'execute',
       });
-      await h.queue.send(
+      const successor = await h.queue.send(
         h.store,
         canonicalTestMessageInput({
           threadId,
@@ -521,13 +536,36 @@ for (const kind of [
         }),
         queued,
       );
+      if (foregroundStop) {
+        await waitFor(() => verificationStartedAt !== undefined);
+        if (stopDuringProofWrite) {
+          releaseProof.resolve();
+          await proofWriting.promise;
+        }
+        const stop = await h.app.inject({
+          method: 'POST',
+          url: `/api/threads/${threadId}/executions/live/inv-1/cancel`,
+          headers: { 'x-cat-cafe-user': userId },
+          payload: { catId, expectedInvocationId: childId },
+        });
+        assert.equal(stop.statusCode, 202, stop.body);
+        assert.equal(stop.json().cancellationRequested, true);
+        assert.equal(stop.json().cancelled, false);
+        assert.ok(turns.get(childId).userStopRequestedAt);
+        assert.equal(h.tracker.getController(threadId, catId).signal.aborted, false);
+        assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
+        assert.equal(h.processor.hasProcessingSlotReservation(threadId, catId, 'inv-1'), true);
+        await h.processor.requestDrain(threadId);
+        assert.equal(h.queue.getEntrySnapshot(threadId, userId, successor.entry.id)?.status, 'queued');
+        assert.equal(calls, 1);
+      }
       if (foregroundProof) releaseProof.resolve();
       await status.promise;
       const elapsed = performance.now() - verificationStartedAt;
-      assert.ok(foregroundProof ? elapsed < 29_900 : elapsed >= 29_900);
+      assert.ok(foregroundProof || foregroundStop ? elapsed < 29_900 : elapsed >= 29_900);
       await waitFor(() => h.processor.listAbandonedProviderTeardowns(threadId, userId).includes('inv-1'));
       assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
-      assert.equal(turns.get(childId).providerTeardownAt, undefined);
+      assert.equal(turns.get(childId).providerTeardownAt !== undefined, stopDuringProofWrite);
       assert.equal(calls, 1);
       let replacement;
       const replaceOwner = () => {
@@ -599,6 +637,7 @@ for (const kind of [
           assert.equal(calls, 1);
         }
       }
+      allowProofWrite.resolve();
       if (betweenChecks) assert.ok(negativeChecks > 1, 'foreground checks already returned negative');
       proofMayReturn = true;
       releaseProof.resolve();
@@ -645,7 +684,7 @@ for (const kind of [
           await waitFor(() => nextResponseId && h.store.getById(nextResponseId)?.lifecycle.status === 'completed');
           assert.equal(calls, 2);
         }
-        const parentStatus = forceReset || (singleTarget && stopWins) ? 'canceled' : 'succeeded';
+        const parentStatus = forceReset || foregroundStop || (singleTarget && stopWins) ? 'canceled' : 'succeeded';
         const actualParentStatus = (await h.records.get('inv-1')).status;
         if (successWinsStop) {
           assert.deepEqual(
@@ -659,7 +698,7 @@ for (const kind of [
         } else {
           assert.equal(actualParentStatus, parentStatus);
         }
-        if (stopsAfterDeadline) {
+        if (stopsAfterDeadline || foregroundStop) {
           const settled = () =>
             subscriptionEvents.filter(
               ({ executionId, state }) => executionId === lifecycleIdFor('inv-1') && state === 'settled',

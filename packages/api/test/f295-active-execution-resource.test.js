@@ -87,7 +87,11 @@ describe('F295 user/project active execution resource', () => {
     await app?.close();
   });
 
-  it('keeps a finalizing turn occupied without exposing Stop or changing another execution', async () => {
+  it('shows finalizing without hiding exact Stop or changing another execution', async () => {
+    deps.cancelExactLiveInvocation.mock.mockImplementation(async () => ({
+      cancelled: false,
+      cancellationRequested: true,
+    }));
     const execution = {
       executionId: 'inv-a',
       invocationId: 'child-inv-a',
@@ -104,7 +108,10 @@ describe('F295 user/project active execution resource', () => {
       const response = await inject(app, '/project/cafe');
       const [first, second] = response.json().executions;
       assert.equal(first.phase, 'finalizing');
-      assert.deepEqual(first.cancelability, { state: 'not_cancelable', reason: 'terminalizing' });
+      assert.deepEqual(first.cancelability, {
+        state: 'cancelable',
+        target: { kind: 'live_invocation', threadId: 'thread-a', catId: 'codex-sol', executionId: 'inv-a' },
+      });
       assert.equal(second.phase, undefined);
       const stop = await app.inject({
         method: 'POST',
@@ -112,9 +119,10 @@ describe('F295 user/project active execution resource', () => {
         payload: { catId: 'codex-sol', expectedInvocationId: 'child-inv-a' },
         headers: { 'x-cat-cafe-user': USER_ID },
       });
-      assert.equal(stop.statusCode, 409);
-      assert.equal(stop.json().code, 'EXECUTION_TERMINALIZING');
-      assert.equal(deps.cancelExactLiveInvocation.mock.callCount(), 0);
+      assert.equal(stop.statusCode, 202);
+      assert.equal(stop.json().cancellationRequested, true);
+      assert.equal(deps.cancelExactLiveInvocation.mock.callCount(), 1);
+      assert.equal(deps.cancelExactLiveInvocation.mock.calls[0].arguments[0].candidate.invocationId, 'child-inv-a');
     } finally {
       confirm(true);
       await completed;

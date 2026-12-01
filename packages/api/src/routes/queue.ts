@@ -74,6 +74,7 @@ import {
   projectPublicQueueEntry,
 } from '../utils/queue-enrichment.js';
 import { resolveUserId } from '../utils/request-identity.js';
+import { requestWindowsProviderFinalizationStop } from '../utils/windows-provider-host.js';
 import { type LiveExecutionCandidate, registerActiveExecutionRoutes } from './active-execution-routes.js';
 import { commitRecoveredFailedResponse } from './callback-a2a-trigger.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
@@ -1348,7 +1349,15 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     resolveLiveExecutions: resolveAndRepairLiveExecutions,
     isLiveExecutionControlPlaneComplete: async (request) =>
       (await processOwnerSnapshotForRequest(request, opts.cliExecutionOwnerService)).complete,
-    cancelExactLiveInvocation: async ({ threadId, userId, catId, executionId, candidate, request }) => {
+    cancelExactLiveInvocation: async ({
+      threadId,
+      userId,
+      catId,
+      executionId,
+      candidate,
+      providerFinalizing,
+      request,
+    }) => {
       if (candidate.controlSource === 'process_owner' && opts.cliExecutionOwnerService && candidate.invocationId) {
         return cancelProcessOwnedInvocation({
           threadId,
@@ -1422,10 +1431,22 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
             activeChildId !== childId)
         )
           return { cancelled: abandonedSettled, reconciled: abandonedSettled };
+        const receipt = stopIntentPersistenceUnconfirmed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
+        if (providerFinalizing && !abandonedSettled) {
+          if (!child) return { cancelled: false, controlPlaneUnavailable: true };
+          // The original finalizer still owns its response, session, and Queue reservation.
+          requestWindowsProviderFinalizationStop({
+            executionId,
+            invocationId: child.invocationId,
+            threadId,
+            userId,
+            catId,
+          });
+          return { cancelled: false, cancellationRequested: true, ...receipt };
+        }
         const result = cancelTrackedInvocation({ threadId, userId, catId, request });
         if (abandonedSettled) return { cancelled: true, reconciled: true };
         if (!result.cancelled) return result;
-        const receipt = stopIntentPersistenceUnconfirmed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
         const teardownPending = child ? hasUnconfirmedProviderTeardown(child) : stopIntentPersistenceUnconfirmed;
         return teardownPending
           ? { cancelled: false, cancellationRequested: true, ...receipt }
