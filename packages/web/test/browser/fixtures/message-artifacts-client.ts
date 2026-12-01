@@ -15,7 +15,7 @@ const data = fixtureData(),
   state = fixtureUi();
 const sha = 'f4212a2d84adf58e18fdd04968e988bdab586b02';
 const report =
-  '已针对 #2128 与 #2130 提交宿主全局修复 [PR #2131](https://github.com/zts212653/clowder-ai/pull/2131)（HEAD `' +
+  '已针对 #2128 与 #2130 提交宿主全局修复 [PR #2131](https://github.com/acme/app/pull/2131#issuecomment-42)（HEAD `' +
   sha +
   '`），验证说明见 `docs/SOP.md`。当前等待 CI 与独立审查。';
 data.threads[0].title = '交付物引用与持球通知';
@@ -74,6 +74,8 @@ const port = {
   navResize: { width: () => 240, min: 160, max: () => 400 },
   richRender: async () => '<math><mi>x</mi></math>',
   async get(path: string) {
+    if (path === '/api/workspace/chat-repository')
+      return { repository: new URLSearchParams(location.search).get('repo') === 'none' ? null : 'acme/app' };
     if (path === '/api/config/console-themes')
       return { themes: { active: new URLSearchParams(location.search).get('theme') || 'sys:1', customs: [] } };
     if (path.startsWith('/api/console-themes/packages')) return fetch(path).then((r) => r.json());

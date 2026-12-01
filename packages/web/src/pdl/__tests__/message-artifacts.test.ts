@@ -10,14 +10,15 @@ function renderer() {
     NodeFilter,
     URL,
     tc: (key: string) => key,
+    defineI18nPack() {},
     treeIn() {},
     MD_REF: { resolve: null },
     WHO_DATA: { handleWho: () => null },
   });
   const core = readFileSync('public/pdl/engine/core.js', 'utf8');
   runInContext(core.match(/^function h\(.*$/m)![0], context);
-  for (const file of ['markdown', 'artifact-references', 'message-artifacts'])
-    runInContext(readFileSync('public/pdl/library/' + file + '.js', 'utf8'), context);
+  for (const file of ['pdl/library/markdown', 'pdl-app/artifact-references', 'pdl-app/message-artifacts'])
+    runInContext(readFileSync('public/' + file + '.js', 'utf8'), context);
   const spans = runInContext('artifactReferenceSpans', context) as (
     text: string,
     repo: string,
@@ -25,19 +26,42 @@ function renderer() {
   const groups = runInContext('artifactReferenceGroups', context) as (
     refs: Ref[],
   ) => Array<{ kind: string; items: Ref[] }>;
-  const decorate = runInContext('messageArtifactHtml', context) as (html: string, repo: string) => string;
+  const decorate = runInContext('messageArtifactHtml', context) as (html: string, repo: string | null) => string;
   const markdown = runInContext('mdLite', context) as (text: string) => string;
   return {
     parse: (text: string) => groups(spans(text, 'acme/project').map((x) => x.ref)),
-    render: (text: string) => {
+    render: (text: string, repo: string | null = 'acme/project') => {
       const root = document.createElement('div');
-      root.innerHTML = decorate(markdown(text), 'acme/project');
+      root.innerHTML = decorate(markdown(text), repo);
       return root;
     },
     decorate,
   };
 }
 describe('message artifact references', () => {
+  it('keeps inline GitHub destinations clickable and preserves comment anchors', () => {
+    const root = renderer().render('PR #12 [Comment](https://github.com/acme/project/issues/13#issuecomment-42)');
+    expect(root.querySelector('a.artifact-inline--pr')?.getAttribute('href')).toBe(
+      'https://github.com/acme/project/pull/12',
+    );
+    const comment = root.querySelector('a.artifact-inline--issue')!;
+    expect(comment.getAttribute('href')).toBe('https://github.com/acme/project/issues/13#issuecomment-42');
+    expect(comment.getAttribute('target')).toBe('_blank');
+    expect(comment.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+  it('keeps unknown-repository shorthand literal while recognizing explicit references and files', () => {
+    const root = renderer().render(
+      'PR #12 #123 HEAD ' + 'a'.repeat(40) + ' other/repo#42 https://github.com/acme/app/pull/7 `docs/report.md`',
+      null,
+    );
+    expect(root.querySelector('.artifact-prose')?.textContent).toContain('PR #12 #123 HEAD ' + 'a'.repeat(40));
+    expect(root.querySelector('.artifact-inline--commit')).toBeNull();
+    expect(Array.from(root.querySelectorAll('[data-artifact-dock] a'), (a) => a.getAttribute('href'))).toEqual([
+      'https://github.com/acme/app/pull/7',
+      'https://github.com/other/repo/issues/42',
+    ]);
+    expect(root.querySelector('button.artifact-inline--file')?.getAttribute('data-v')).toBe('docs/report.md');
+  });
   it('deduplicates by repository and identity and keeps different repositories separate', () => {
     const { parse } = renderer();
     const groups = parse('PR #12 https://github.com/acme/project/pull/12 #12 / #13 other/repo#12 Issue #13');
@@ -75,7 +99,7 @@ describe('message artifact references', () => {
     expect(root.querySelectorAll('[data-artifact-dock]')).toHaveLength(1);
     expect(root.querySelector('.artifact-inline--pr')?.textContent).toBe('修复说明');
     expect(root.querySelector('.md')?.textContent).toContain('，普通');
-    expect(root.querySelector('.md a')?.getAttribute('href')).toBe('https://example.com');
+    expect(root.querySelector('a[href="https://example.com"]')?.getAttribute('href')).toBe('https://example.com');
     expect(root.querySelectorAll('[data-artifact-dock] a')).toHaveLength(3);
     expect(root.querySelectorAll('[data-artifact-dock] svg')).toHaveLength(2);
   });

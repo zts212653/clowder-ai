@@ -1,5 +1,17 @@
 /* Message artifact values and their single compact destination dock. */
-.artifact-inline {
+.artifact-prose a.artifact-inline, .artifact-prose button.artifact-inline {
+  display: inline;
+  appearance: none;
+  border: 0;
+  width: auto;
+  height: auto;
+  line-height: inherit;
+  text-align: inherit;
+  vertical-align: baseline;
+  user-select: text;
+  -webkit-user-select: text;
+  text-decoration: none;
+  cursor: pointer;
   font-family: var(--font-mono);
   font-size: .88em;
   font-weight: 500;
@@ -9,7 +21,9 @@
   background: color-mix(in srgb, var(--fg-strong) 5.5%, transparent);
   overflow-wrap: anywhere;
 }
-.artifact-inline--pr { color: var(--accent-fg); background: color-mix(in srgb, var(--accent-fg) 8%, transparent); font-weight: 600; }
+.artifact-prose a.artifact-inline--pr { color: var(--accent-fg); background: color-mix(in srgb, var(--accent-fg) 8%, transparent); font-weight: 600; }
+.artifact-prose .artifact-inline:hover { text-decoration: underline; text-underline-offset: 2px; }
+.artifact-prose .artifact-inline:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: 2px; }
 code:has(> .artifact-inline) { padding: 0 !important; background: none !important; }
 .artifact-dock {
   display: inline-flex;

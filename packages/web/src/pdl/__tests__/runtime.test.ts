@@ -83,6 +83,7 @@ it.each([
       const get = port.get;
       port.get = async (path, params) => {
         if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/workspace/chat-repository') return { repository: 'zts212653/clowder-ai' };
         if (path === '/api/accounts') return { providers: [] };
         if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
         return get(path, params);
@@ -96,13 +97,56 @@ it.each([
     expect(dock.querySelectorAll('a')).toHaveLength(4);
     expect(dock.querySelector('a').href).toBe('https://github.com/zts212653/clowder-ai/pull/2131');
     expect(dock.querySelector('svg').getAttribute('viewBox')).toBe('0 0 16 16');
-    expect(message.querySelectorAll('.artifact-inline a')).toHaveLength(0);
+    expect(message.querySelectorAll('a.artifact-inline')).toHaveLength(4);
     expect(message.querySelector('.artifact-inline--commit').textContent).toBe(sha.slice(0, 7));
     const file = dock.querySelector('[data-act="fileOpen"]');
     expect(file.dataset.v).toBe('docs/bug-report/pending-decisions-host/verification.md');
     file.click();
     await w.__settled();
     expect(action).toHaveBeenCalledWith('fileOpen', expect.objectContaining({ p: file.dataset.v }), undefined);
+  } finally {
+    dom.window.close();
+  }
+});
+it('recomputes unchanged Markdown when asynchronous project repository context arrives and changes', async () => {
+  const pending: Array<(v: { repository: string | null }) => void> = [];
+  const { dom, w, data, port } = await boot(
+    undefined,
+    (data) => {
+      data.messages[1].content = 'PR #12 HEAD abc1234';
+    },
+    undefined,
+    {},
+    (port) => {
+      const get = port.get;
+      port.get = (path, params) =>
+        path === '/api/workspace/chat-repository'
+          ? new Promise((resolve) => {
+              pending.push(resolve);
+            })
+          : get(path, params);
+    },
+  );
+  const destination = () => w.document.querySelector('[data-mid="reply-1"] a.artifact-inline--pr');
+  try {
+    expect(destination()).toBeNull();
+    expect(pending).toHaveLength(1);
+    pending[0]({ repository: 'acme/app' });
+    await vi.waitFor(() => expect(destination()?.getAttribute('href')).toBe('https://github.com/acme/app/pull/12'));
+    w.eval('render(true)');
+    expect(pending).toHaveLength(1);
+    data.threads[0].projectPath = '/other-project';
+    port.sidebarData = fixtureSidebar(data);
+    w.clowderChat.pushSidebar(port.sidebarData);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(destination()).toBeNull();
+    pending[1]({ repository: 'other/repo' });
+    await vi.waitFor(() => expect(destination()?.getAttribute('href')).toBe('https://github.com/other/repo/pull/12'));
+    data.threads[0].projectPath = '/project';
+    port.sidebarData = fixtureSidebar(data);
+    w.clowderChat.pushSidebar(port.sidebarData);
+    await vi.waitFor(() => expect(destination()?.getAttribute('href')).toBe('https://github.com/acme/app/pull/12'));
+    expect(pending).toHaveLength(2);
   } finally {
     dom.window.close();
   }

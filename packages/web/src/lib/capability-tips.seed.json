@@ -4,7 +4,7 @@
     "kind": "capability",
     "sourceRef": { "path": "docs/design/message-artifact-dock/implementation.md", "anchor": "消息里的交付物入口" },
     "structureSource": {
-      "path": "packages/web/public/pdl/library/message-artifacts.js",
+      "path": "packages/web/public/pdl-app/message-artifacts.js",
       "anchor": "messageArtifactHtml"
     },
     "bodySource": { "path": "docs/design/message-artifact-dock/implementation.md", "anchor": "消息里的交付物入口" },
