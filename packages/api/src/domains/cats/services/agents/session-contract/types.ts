@@ -23,6 +23,7 @@ export interface AgentSessionCapabilities {
 }
 
 export interface AgentSessionProvider {
+  readonly usesExecutionPreferences?: boolean;
   openSession(input: OpenSessionInput, signal: AbortSignal): Promise<OpenSessionResult>;
   startTurn(sessionId: HostSessionId, input: TurnInput, signal: AbortSignal): Promise<StartTurnResult>;
   input(sessionId: HostSessionId, expected: TurnRef, message: SupplementInput): Promise<InputResult>;

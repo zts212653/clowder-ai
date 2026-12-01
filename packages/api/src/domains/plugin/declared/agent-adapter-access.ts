@@ -1,0 +1,141 @@
+import { createHash } from 'node:crypto';
+import { addAbortListener } from 'node:events';
+import { join } from 'node:path';
+import {
+  type SessionImplementationRegistry,
+  sessionImplementationKey,
+} from '../../cats/services/agents/session-contract/implementation-registry.js';
+import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
+import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
+import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import type { PluginInventoryStore } from '../host-inventory/ports.js';
+import {
+  type AgentAdapterOperation,
+  agentAdapterAccount,
+  agentAdapterDescription,
+  agentAdapterDetection,
+  agentAdapterOptions,
+} from './agent-adapter-contract.js';
+import { createAgentAdapterSessionProvider } from './agent-adapter-session-provider.js';
+
+type Ref = { pluginId: string; contributionId: string };
+type AccountSlot = { operator: string; ref: string; dataRoot: string };
+type CallOptions = { lifetime?: AbortSignal; signal?: AbortSignal };
+
+export function createAgentAdapterAccess(
+  inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
+  runtime: Pick<ModulePluginRuntime, 'agentAdapter' | 'invoke' | 'operationActivationSignal'>,
+) {
+  async function active(ref: Ref) {
+    const authority = await inventory.readCurrentAuthority(ref.pluginId);
+    const instance = authority?.instance;
+    if (
+      instance?.lifecycleState !== 'installed' ||
+      instance.activationState !== 'enabled' ||
+      instance.runtimeState !== 'healthy'
+    )
+      return;
+    const declaration = runtime.agentAdapter(instance.pluginInstanceId, instance.packageDigest);
+    const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
+    if (declaration?.id === ref.contributionId && lifetime && !lifetime.aborted)
+      return { instance, declaration, lifetime };
+  }
+  function accountContext(ref: Ref, slot: AccountSlot) {
+    const key = createHash('sha256')
+      .update(JSON.stringify([slot.operator, sessionImplementationKey(ref), slot.ref]))
+      .digest('hex');
+    return { accountRef: slot.ref, accountHome: join(slot.dataRoot, 'agent-adapter-accounts', key) };
+  }
+  async function invoke(
+    ref: Ref,
+    action: AgentAdapterOperation,
+    params: Record<string, unknown>,
+    options?: CallOptions,
+  ) {
+    const current = await active(ref);
+    if (!current || (options?.lifetime && options.lifetime !== current.lifetime))
+      throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
+    if (!current.declaration.operations.includes(action))
+      throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare this operation');
+    const signals = [
+      current.lifetime,
+      AbortSignal.timeout(action === 'openSession' || action === 'release' ? 60_000 : 10_000),
+    ];
+    if (options?.signal && action !== 'startTurn') signals.push(options.signal);
+    const signal = AbortSignal.any(signals);
+    signal.throwIfAborted();
+    let subscription: ReturnType<typeof addAbortListener> | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      subscription = addAbortListener(signal, () => reject(signal.reason));
+    });
+    const response = await Promise.race([
+      runtime.invoke(
+        current.instance.pluginInstanceId,
+        action,
+        params,
+        action === 'startTurn' ? current.lifetime : signal,
+      ),
+      aborted,
+    ]).finally(() => subscription?.[Symbol.dispose]());
+    signal.throwIfAborted();
+    const latest = await active(ref);
+    if (
+      latest?.lifetime !== current.lifetime ||
+      latest.instance.lifecycleRevision !== current.instance.lifecycleRevision
+    )
+      throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
+    return response;
+  }
+  return {
+    declaration: runtime.agentAdapter.bind(runtime),
+    registerSession(admission: PluginRuntimeAdmission, registry: SessionImplementationRegistry) {
+      const instance = admission.instance;
+      const declaration = runtime.agentAdapter(instance.pluginInstanceId, instance.packageDigest);
+      const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
+      if (!declaration || !lifetime || lifetime.aborted) return;
+      const ref = { pluginId: instance.pluginId, contributionId: declaration.id };
+      const providers = new Map<string, ReturnType<typeof createAgentAdapterSessionProvider>>();
+      return registry.register(
+        ref,
+        ({ catId }) => {
+          const provider =
+            providers.get(catId) ??
+            createAgentAdapterSessionProvider(
+              (action, params, signal) => invoke(ref, action, params, { signal, lifetime }),
+              lifetime,
+            );
+          providers.set(catId, provider);
+          return provider;
+        },
+        JSON.stringify([sessionImplementationKey(ref), declaration.protocolVersion]),
+      );
+    },
+    async describe(ref: Ref, signal?: AbortSignal) {
+      return agentAdapterDescription.parse(await invoke(ref, 'describe', {}, { signal }));
+    },
+    async detect(ref: Ref, signal?: AbortSignal) {
+      return agentAdapterDetection.parse(await invoke(ref, 'detect', {}, { signal }));
+    },
+    async options(ref: Ref, input: { model?: string; refresh?: boolean; account?: AccountSlot }, signal?: AbortSignal) {
+      const current = await active(ref);
+      if (!current || !current.declaration.operations.includes('options')) return;
+      return agentAdapterOptions.parse(
+        await invoke(
+          ref,
+          'options',
+          {
+            model: input.model,
+            fresh: input.refresh ?? false,
+            ...(input.account ? { account: accountContext(ref, input.account) } : {}),
+          },
+          { signal, lifetime: current.lifetime },
+        ),
+      );
+    },
+    async account(ref: Ref, slot: AccountSlot, signal?: AbortSignal) {
+      const context = accountContext(ref, slot);
+      const plan = agentAdapterAccount.parse(await invoke(ref, 'account', context, { signal }));
+      return { ...context, ...plan };
+    },
+  };
+}
