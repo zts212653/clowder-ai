@@ -55,8 +55,6 @@ export interface SourceScanDeps {
 /** Extra continuation pages beyond the guaranteed first page of every member. */
 const CATALOGUE_CONTINUATION_PAGES = 1_000;
 const MESSAGE_CONTINUATION_PAGES = 1_000;
-/** Hard cap so one pathological save cannot scan forever. */
-const MAX_TOTAL_PAGES = 5_000;
 
 /**
  * Project every artifact of one message.
@@ -100,17 +98,24 @@ export async function findSourceWorkAcrossTopic(
   deps: SourceScanDeps,
 ): Promise<SourceLookupResult> {
   const catalogue = await scanCatalogue(input.contentRef, input.catalogueThreadIds, deps);
-  if (catalogue.status === 'found' && catalogue.coordinates.messageId) return catalogue;
+  const catalogueHit = catalogue.status === 'found' ? catalogue.coordinates : undefined;
+  // Only a catalogue card that already carries a message anchor is a complete
+  // answer; an unanchored card must not shortcut the message scan.
+  if (catalogueHit?.messageId) return { status: 'found', coordinates: catalogueHit };
   const messages = await scanMessages(input.contentRef, input.threads, deps);
-  if (catalogue.status === 'found' && messages.status === 'found') {
-    return { status: 'found', coordinates: mergeHits(catalogue.coordinates, messages.coordinates) };
+  if (messages.status === 'found') {
+    return {
+      status: 'found',
+      coordinates: catalogueHit ? mergeHits(catalogueHit, messages.coordinates) : messages.coordinates,
+    };
   }
-  if (messages.status === 'found') return messages;
-  if (catalogue.status === 'found') return catalogue;
-  if (catalogue.status === 'incomplete' || messages.status === 'incomplete') return { status: 'incomplete' };
+  // An unfinished message scan cannot prove "there is no message anchor", so an
+  // unanchored catalogue card must NOT be returned as if it were complete.
+  if (messages.status === 'incomplete') return { status: 'incomplete' };
+  if (catalogueHit) return { status: 'found', coordinates: catalogueHit };
+  if (catalogue.status === 'incomplete') return { status: 'incomplete' };
   return { status: 'missing' };
 }
-
 function mergeHits(catalogue: SourceWorkCoordinates, messages: SourceWorkCoordinates): SourceWorkCoordinates {
   return {
     threadId: messages.threadId ?? catalogue.threadId,
@@ -135,31 +140,37 @@ async function scanCatalogue(
   threadIds: readonly string[],
   deps: SourceScanDeps,
 ): Promise<SourceLookupResult> {
-  const budget = { pages: Math.min(threadIds.length + CATALOGUE_CONTINUATION_PAGES, MAX_TOTAL_PAGES) };
+  // Phase 1: the first page of EVERY member, so one deep conversation cannot
+  // starve the rest.
+  const pending: Array<{ threadId: string; after: string; snapshot: string }> = [];
   for (const threadId of threadIds) {
-    const hit = await findInCatalogue(threadId, contentRef, deps, budget);
-    if (hit.status !== 'missing') return hit;
+    const page = await deps.readCataloguePage({ threadId });
+    const hit = page.artifacts.find((artifact) => artifact.work?.contentRef === contentRef);
+    if (hit) return { status: 'found', coordinates: coordinates(threadId, hit) };
+    if (page.nextCursor) pending.push({ threadId, after: page.nextCursor, snapshot: page.snapshot });
   }
-  return budget.pages <= 0 ? { status: 'incomplete' } : { status: 'missing' };
+  // Phase 2: continuation pages spend the shared allowance.
+  const budget = { pages: CATALOGUE_CONTINUATION_PAGES };
+  for (const entry of pending) {
+    const result = await drainCatalogue(entry, contentRef, deps, budget);
+    if (result.status !== 'missing') return result;
+  }
+  return { status: 'missing' };
 }
 
-async function findInCatalogue(
-  threadId: string,
+async function drainCatalogue(
+  entry: { threadId: string; after: string; snapshot: string },
   contentRef: string,
   deps: SourceScanDeps,
   budget: { pages: number },
 ): Promise<SourceLookupResult> {
-  let after: string | undefined;
-  let snapshot: string | undefined;
+  let after = entry.after;
+  let snapshot = entry.snapshot;
   while (budget.pages > 0) {
     budget.pages -= 1;
-    const page = await deps.readCataloguePage({
-      threadId,
-      ...(after ? { after } : {}),
-      ...(snapshot ? { snapshot } : {}),
-    });
+    const page = await deps.readCataloguePage({ threadId: entry.threadId, after, snapshot });
     const hit = page.artifacts.find((artifact) => artifact.work?.contentRef === contentRef);
-    if (hit) return { status: 'found', coordinates: coordinates(threadId, hit) };
+    if (hit) return { status: 'found', coordinates: coordinates(entry.threadId, hit) };
     if (!page.nextCursor) return { status: 'missing' };
     after = page.nextCursor;
     snapshot = page.snapshot;
@@ -172,34 +183,69 @@ async function scanMessages(
   threads: readonly { readonly threadId: string; readonly title: string }[],
   deps: SourceScanDeps,
 ): Promise<SourceLookupResult> {
-  const budget = { pages: Math.min(threads.length + MESSAGE_CONTINUATION_PAGES, MAX_TOTAL_PAGES) };
+  // Phase 1: the first page of EVERY member, so one endless conversation cannot
+  // consume the allowance before the others are even looked at.
+  const pending: Array<{ threadId: string; title: string; before: { timestamp: number; id: string } }> = [];
   for (const thread of threads) {
-    const hit = await findInMessages(thread.threadId, thread.title, contentRef, deps, budget);
-    if (hit.status !== 'missing') return hit;
+    const page = await deps.readMessagePage({ threadId: thread.threadId });
+    const hit = await findInMessages(page, thread.threadId, thread.title, contentRef, deps);
+    if (hit) return { status: 'found', coordinates: hit };
+    if (!page.exhausted && page.nextCursor) {
+      pending.push({
+        threadId: thread.threadId,
+        title: thread.title,
+        before: { timestamp: page.nextCursor.timestamp, id: page.nextCursor.id },
+      });
+    }
   }
-  return budget.pages <= 0 ? { status: 'incomplete' } : { status: 'missing' };
+  // Phase 2: continuation pages spend the shared allowance.
+  const budget = { pages: MESSAGE_CONTINUATION_PAGES };
+  for (const entry of pending) {
+    const result = await drainMessages(entry, contentRef, deps, budget);
+    if (result.status !== 'missing') return result;
+  }
+  return { status: 'missing' };
 }
 
 async function findInMessages(
+  page: MessageSourcePage,
   threadId: string,
   threadTitle: string,
   contentRef: string,
   deps: SourceScanDeps,
+): Promise<SourceWorkCoordinates | null> {
+  const projected = await projectMessages(page.messages, threadId, threadTitle, deps);
+  const hit = projected.find((artifact) => artifact.work?.contentRef === contentRef);
+  return hit ? coordinates(threadId, hit) : null;
+}
+
+async function projectMessages(
+  messages: readonly StoredMessage[],
+  threadId: string,
+  threadTitle: string,
+  deps: SourceScanDeps,
+): Promise<GlobalArtifactDTO[]> {
+  return deps.projectLineage({
+    artifacts: messages.flatMap((message) =>
+      deps
+        .projectMessage({ message, threadId, threadTitle })
+        .map((artifact) => ({ ...artifact, threadId, threadTitle })),
+    ),
+  });
+}
+
+async function drainMessages(
+  entry: { threadId: string; title: string; before: { timestamp: number; id: string } },
+  contentRef: string,
+  deps: SourceScanDeps,
   budget: { pages: number },
 ): Promise<SourceLookupResult> {
-  let before: { timestamp: number; id?: string } | undefined;
+  let before: { timestamp: number; id: string } | undefined = entry.before;
   while (budget.pages > 0) {
     budget.pages -= 1;
-    const page = await deps.readMessagePage({ threadId, ...(before ? { before } : {}) });
-    const projected = await deps.projectLineage({
-      artifacts: page.messages.flatMap((message) =>
-        deps
-          .projectMessage({ message, threadId, threadTitle })
-          .map((artifact) => ({ ...artifact, threadId, threadTitle })),
-      ),
-    });
-    const hit = projected.find((artifact) => artifact.work?.contentRef === contentRef);
-    if (hit) return { status: 'found', coordinates: coordinates(threadId, hit) };
+    const page = await deps.readMessagePage({ threadId: entry.threadId, ...(before ? { before } : {}) });
+    const hit = await findInMessages(page, entry.threadId, entry.title, contentRef, deps);
+    if (hit) return { status: 'found', coordinates: hit };
     if (page.exhausted || !page.nextCursor) return { status: 'missing' };
     before = { timestamp: page.nextCursor.timestamp, id: page.nextCursor.id };
   }

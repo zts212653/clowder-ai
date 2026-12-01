@@ -303,12 +303,14 @@ export const workTopicRoutes: FastifyPluginAsync<WorkTopicRoutesOptions> = async
     }
     const userId = currentUser(request);
     const input: SaveWorkTopicDeliveryInput = parsed.data;
-    const enriched = await enrichDeliverySource(input, (contentRef) =>
-      opts.resolveSourceWork
-        ? opts.resolveSourceWork({ userId, topicId: id, contentRef })
-        : Promise.resolve({ status: 'missing' as const }),
-    );
     try {
+      // Enrichment can fail (SOURCE_LOOKUP_INCOMPLETE); it stays inside the same
+      // try so the route's uniform error mapping answers it.
+      const enriched = await enrichDeliverySource(input, (contentRef) =>
+        opts.resolveSourceWork
+          ? opts.resolveSourceWork({ userId, topicId: id, contentRef })
+          : Promise.resolve({ status: 'missing' as const }),
+      );
       const result = await topicFileService.saveDelivery(userId, id, enriched);
       reply.status(result.replayed ? 200 : 201);
       return result;
