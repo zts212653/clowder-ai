@@ -25,7 +25,8 @@ function collectTypeScriptFiles(directory, files = []) {
   return files;
 }
 
-const SPECIFIER = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"`]([^'"`]+)['"`]/g;
+// Covers `from '...'`, bare side-effect `import '...'`, `import('...')` and `require('...')`.
+const SPECIFIER = /(?:from\s+|import\s*\(\s*|import\s+|require\s*\(\s*)['"`]([^'"`]+)['"`]/g;
 
 function specifiersOf(text) {
   return [...text.matchAll(SPECIFIER)].map((match) => match[1]);
@@ -53,6 +54,7 @@ describe('F333 T6-B: harness-eval must not import the evolution domain', () => {
   it('detects static, dynamic, template and require forms', () => {
     const samples = [
       "import type { X } from '../../../capability-evolution/read-model/program-projection.js';",
+      "import '../../../capability-evolution/read-model/program-projection.js';",
       "const m = await import('../../../capability-evolution/read-model/program-projection.js');",
       'const m = await import(`../../../capability-evolution/read-model/program-projection.js`);',
       "const m = require('../../../capability-evolution/read-model/program-projection.js');",
