@@ -83,6 +83,25 @@ begin
     Log('Could not grant read-only access to the preparation helper: ' + FileName);
 end;
 
+procedure LogExternalInspectionFailure(Started: Boolean; ExitCode: Integer; const Output: TExecOutput);
+var
+  I, NativeCode: Integer;
+  NativeCodePrefix: String;
+begin
+  NativeCodePrefix := 'CLOWDER_EXTERNAL_ROOT_NATIVE_CODE=';
+  Log('External data root inspection failed: started=' + IntToStr(Ord(Started)) +
+      ', exit=' + IntToStr(ExitCode) + ', captureError=' + IntToStr(Ord(Output.Error)) +
+      ', stdoutLines=' + IntToStr(GetArrayLength(Output.StdOut)) +
+      ', stderrLines=' + IntToStr(GetArrayLength(Output.StdErr)));
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do begin
+    if Pos(NativeCodePrefix, Output.StdErr[I]) = 1 then begin
+      NativeCode := StrToIntDef(Copy(Output.StdErr[I], Length(NativeCodePrefix) + 1, Length(Output.StdErr[I])), 0);
+      if NativeCode > 0 then
+        Log('External data root inspection native error: ' + IntToStr(NativeCode));
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ExitCode: Integer;
@@ -111,16 +130,30 @@ begin
     Result := CustomMessage('SetupHelperFailed');
     exit;
   end;
+  if not ExtractPreparationHelper('resolve-install-path.ps1', 'path-resolver-extract', 'SetupLoadIdentity') or
+     not MakePreparationHelperReadable('resolve-install-path.ps1') then begin
+    Result := CustomMessage('SetupHelperFailed');
+    exit;
+  end;
   Cmd := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}') +
          '\configure-desktop-instance.ps1" -AppDir "' + AppDir + '"';
   PowerShellPath := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
   if DataRoot <> '' then begin
     Cmd := Cmd + ' -DataRoot "' + DataRoot + '"';
-    Started := ExecAndCaptureOutput(
-      PowerShellPath, Cmd + ' -InspectExternalRoot', '', SW_HIDE, ewWaitUntilTerminated, ExitCode, ExternalRootInfo);
+    Started := False;
+    ExitCode := 0;
+    try
+      Started := ExecAndCaptureOutput(
+        PowerShellPath, Cmd + ' -InspectExternalRoot', '', SW_HIDE, ewWaitUntilTerminated, ExitCode, ExternalRootInfo);
+    except
+      Log('External data root inspection could not set up output capture');
+    end;
     if (not Started) or (ExitCode <> 0) or ExternalRootInfo.Error or (GetArrayLength(ExternalRootInfo.StdOut) <> 3) then begin
-      Log('External data root inspection failed: exit=' + IntToStr(ExitCode));
-      Result := CustomMessage('SetupExternalOwnerFailed');
+      LogExternalInspectionFailure(Started, ExitCode, ExternalRootInfo);
+      if Started and ((ExitCode = 72) or (ExitCode = 73)) then
+        Result := CustomMessage('SetupExternalOwnerFailed')
+      else
+        Result := CustomMessage('SetupExternalInspectionFailed');
       exit;
     end;
     Cmd := Cmd + ' -ExpectedExternalRootKey "' + ExternalRootInfo.StdOut[0] + '"' +
@@ -150,7 +183,6 @@ begin
   end;
   ShowPreparationBody(WizardForm.PreparingLabel, 'SetupCheckIdentity');
   Log('Setup stage identity-check: started');
-  Log('Identity helper command: ' + Cmd);
   StartedAt := GetTickCount;
   Started := ExecAndLogOutput(
     PowerShellPath, Cmd, '', SW_HIDE, ewWaitUntilTerminated, ExitCode, @ExtractionOutput);

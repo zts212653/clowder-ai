@@ -31,7 +31,13 @@ const installDelete = installerSource.split('[InstallDelete]')[1].split('[Uninst
 
 // Use real Inno execution and test-only PowerShell helper payloads.
 async function writeProbe(root, { createAppDir = false, privileges = 'lowest', helpers }) {
-  const helperSources = helpers
+  const helperSources = [
+    ...helpers,
+    {
+      name: 'resolve-install-path.ps1',
+      body: fs.readFileSync(path.join(__dirname, 'scripts/resolve-install-path.ps1'), 'utf8'),
+    },
+  ]
     .map(({ name, body }) => {
       const helper = path.join(root, name);
       fs.writeFileSync(helper, body, 'utf8');
@@ -134,6 +140,7 @@ test('native Setup checks the requesting account before marking an external data
     assert.match(attached.recorded, /External data owner check: started=1, exit=0/);
     const marker = JSON.parse(fs.readFileSync(path.join(app, 'desktop-data-root.json'), 'utf8'));
     assert.deepEqual(marker, { dataRoot: fs.realpathSync.native(own), ownerSid: sid });
+    assert.equal(attached.recorded.includes(Buffer.from(marker.dataRoot).toString('base64')), false);
 
     const groupOwned = path.join(root, 'administrators-owned');
     fs.mkdirSync(groupOwned);
@@ -146,6 +153,33 @@ test('native Setup checks the requesting account before marking an external data
     assert.match(group.recorded, /External data owner check: started=1, exit=0/);
     const groupMarker = JSON.parse(fs.readFileSync(path.join(groupApp, 'desktop-data-root.json'), 'utf8'));
     assert.deepEqual(groupMarker, { dataRoot: fs.realpathSync.native(groupOwned), ownerSid: sid });
+  });
+});
+
+test('native Setup reports a stable external-root helper failure without logging its raw output', native, async () => {
+  await withTempRoot('setup-external-inspect-error-', async (root) => {
+    const app = path.join(root, 'program');
+    await writeProbe(root, {
+      createAppDir: true,
+      helpers: [
+        configureHelper(
+          [
+            "'PRIVATE_STDOUT'",
+            "[Console]::Error.WriteLine('PRIVATE_STDERR')",
+            "[Console]::Error.WriteLine('CLOWDER_EXTERNAL_ROOT_NATIVE_CODE=1314')",
+            'exit 71',
+          ].join('\n'),
+        ),
+        stopHelper,
+      ],
+    });
+    const { installed, recorded } = await runProbe(root, [`/DesktopDataRoot=${path.join(root, 'external')}`]);
+    assert.equal(installed.status, 7, recorded);
+    assert.match(recorded, /inspection failed: started=1, exit=71, captureError=0, stdoutLines=1, stderrLines=2/);
+    assert.match(recorded, /inspection native error: 1314/);
+    assert.match(recorded, /could not complete the external data folder check/i);
+    assert.doesNotMatch(recorded, /PRIVATE_STDOUT|PRIVATE_STDERR|External data owner check:/);
+    assert.equal(fs.existsSync(path.join(app, 'desktop-data-root.json')), false);
   });
 });
 
@@ -269,6 +303,7 @@ test('native Setup keeps identity-helper stderr in the setup log even when the h
     const completed = [...recorded.matchAll(/Setup stage ([\w-]+): finished, elapsedMs=\d+/g)].map((match) => match[1]);
     assert.deepEqual(completed, [
       'identity-extract',
+      'path-resolver-extract',
       'identity-check',
       'shutdown-extract',
       'shutdown',

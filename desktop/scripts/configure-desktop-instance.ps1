@@ -13,31 +13,18 @@ param(
   [string]$RedisPort
 )
 $ErrorActionPreference = 'Stop'
-# Resolve existing ancestors by handle so junctions and short paths cannot hide
-# data inside payloads. Missing suffixes are checked before creating any files.
-Add-Type -TypeDefinition @'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-public static class DesktopBoundaryPath {
-  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-  static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
-  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-  static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder result, uint size, uint flags);
-  public static string Resolve(string path) {
-    using (var handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
-      if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception();
-      var text = new StringBuilder(32768);
-      uint count = GetFinalPathNameByHandle(handle, text, (uint)text.Capacity, 0);
-      if (count == 0 || count >= text.Capacity) throw new System.ComponentModel.Win32Exception();
-      var final = text.ToString();
-      if (final.StartsWith(@"\\?\UNC\")) return @"\\" + final.Substring(8);
-      return final.StartsWith(@"\\?\") ? final.Substring(4) : final;
-    }
+# Setup uses these phase codes with both tokens. Never include paths or SIDs.
+$externalCheckExit = 71 # Native path resolver initialization
+trap {
+  if (-not ($InspectExternalRoot -or $ValidateExternalOwner)) { break }
+  $cause = $_.Exception
+  while ($cause.InnerException) { $cause = $cause.InnerException }
+  if ($cause -is [ComponentModel.Win32Exception]) {
+    [Console]::Error.WriteLine("CLOWDER_EXTERNAL_ROOT_NATIVE_CODE=$($cause.NativeErrorCode)")
   }
+  exit $externalCheckExit
 }
-'@
+. (Join-Path $PSScriptRoot 'resolve-install-path.ps1')
 function Resolve-BoundaryPath([string]$path) {
   $existing = [IO.Path]::GetFullPath($path)
   $suffix = @()
@@ -48,7 +35,7 @@ function Resolve-BoundaryPath([string]$path) {
     $existing = $parent
   }
   try {
-    $canonical = [DesktopBoundaryPath]::Resolve($existing)
+    $canonical = Resolve-InstallPath $existing
   } catch {
     # A junction created by the installer (scripts\node_modules) may reject a
     # direct directory handle on some Windows builds. Resolve its target with
@@ -117,7 +104,9 @@ function Get-DataRootKey([string]$root) {
   [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($root))
 }
 if ($InspectExternalRoot -or $ValidateExternalOwner) {
+  $externalCheckExit = 72 # Canonical path and installation boundary
   $actualRoot = Resolve-DataRoot $DataRoot
+  $externalCheckExit = 73 # Owner and private ACL
   $actual = Get-ExternalDataBinding $actualRoot
   if ($InspectExternalRoot) {
     Get-DataRootKey $actualRoot
@@ -127,6 +116,7 @@ if ($InspectExternalRoot -or $ValidateExternalOwner) {
   }
   # Compare the original user's view with the elevated Setup's view. A
   # per-user drive mapping may resolve the same input to a different root.
+  $externalCheckExit = 74 # Original account binding
   $originalSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   if ((Get-DataRootKey $actualRoot) -cne $ExpectedExternalRootKey -or $actual.Owner -ne $ExpectedExternalOwner -or
       $actual.Sid -ne $ExpectedExternalBindingSid -or $actual.Sid -ne $originalSid) {

@@ -71,6 +71,7 @@ SetupCheckFilesInUse=Checking for files in use…
 SetupReplacePayload=Checking and removing previous program files…
 SetupHelperFailed=Unable to load an installation helper. See the Setup log.
 SetupIdentityFailed=Unable to preserve the target installation identity. See setup log.
+SetupExternalInspectionFailed=Setup could not complete the external data folder check. See the setup log for the failure stage.
 SetupExternalOwnerFailed=Start Setup normally from the original Windows account and confirm it can access the external data folder. An Administrators-owned folder must grant private access to that account. See SETUP.md.
 SetupShutdownFailed=Unable to stop the target installation safely.
 chinese_simplified.SetupExistingInstallation=本次升级将原位更新现有程序目录：%1。如需更换安装位置，请先在 Windows 设置中卸载 Clowder AI，再重新安装。本次升级会继续使用原有数据目录。
@@ -84,6 +85,7 @@ chinese_simplified.SetupCheckFilesInUse=正在检查文件占用…
 chinese_simplified.SetupReplacePayload=正在检查并移除旧版程序文件…
 chinese_simplified.SetupHelperFailed=无法加载安装辅助脚本。请查看安装日志。
 chinese_simplified.SetupIdentityFailed=无法保留目标安装实例的身份信息。请查看安装日志。
+chinese_simplified.SetupExternalInspectionFailed=安装程序未能完成外置数据目录检查。请查看安装日志中的失败阶段。
 chinese_simplified.SetupExternalOwnerFailed=请用原 Windows 账号正常启动安装程序，确认该账号能访问原外置数据目录。若目录由 Administrators 组拥有，请确认原账号有专属权限，详见 SETUP.zh-CN.md。
 chinese_simplified.SetupShutdownFailed=无法安全退出目标安装实例。
 
@@ -99,6 +101,7 @@ Name: "{app}\node"
 [Files]
 ; PrepareToInstall extracts these before any bulk payload is needed.
 Source: "..\scripts\configure-desktop-instance.ps1"; Flags: dontcopy
+Source: "..\scripts\resolve-install-path.ps1"; Flags: dontcopy
 Source: "..\scripts\stop-installed-desktop.ps1"; Flags: dontcopy
 
 ; ── Bulk archives ─────────────────────────────────────────────────────
@@ -165,6 +168,7 @@ Source: "..\..\guides\*";                          DestDir: "{app}\guides"; \
 ; Desktop scripts (post-install config generation)
 Source: "..\scripts\post-install-offline.ps1";   DestDir: "{app}\scripts"
 Source: "..\scripts\configure-desktop-instance.ps1"; DestDir: "{app}\scripts"
+Source: "..\scripts\resolve-install-path.ps1"; DestDir: "{app}\scripts"
 Source: "..\scripts\stop-installed-desktop.ps1"; DestDir: "{app}\scripts"
 Source: "..\scripts\generate-desktop-config.ps1"; DestDir: "{app}\scripts"
 Source: "..\scripts\sync-agent-hooks-offline.mjs"; DestDir: "{app}\scripts"

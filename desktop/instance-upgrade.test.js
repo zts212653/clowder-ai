@@ -13,13 +13,53 @@ const saved = {
   API_SERVER_PORT: '3158',
   REDIS_PORT: '6367',
 };
-function configure(root, args = []) {
+function configure(root, args = [], scriptPath = script) {
   return execFileSync(
     'powershell.exe',
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-AppDir', root, ...args],
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-AppDir', root, ...args],
     { encoding: 'utf8', timeout: 60000, stdio: 'pipe' },
   );
 }
+
+test(
+  'external root inspection reports the native setup error without paths or account data',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'external-inspection-error-'));
+    try {
+      const failingScript = path.join(root, 'failed-helper.ps1');
+      const source = fs.readFileSync(script, 'utf8');
+      fs.writeFileSync(
+        failingScript,
+        source.replace(
+          ". (Join-Path $PSScriptRoot 'resolve-install-path.ps1')",
+          'throw [ComponentModel.Win32Exception]::new(1314)',
+        ),
+      );
+      const inspectArgs = ['-DataRoot', path.join(root, 'private-root'), '-InspectExternalRoot'];
+      assert.throws(
+        () => configure(root, inspectArgs, failingScript),
+        (error) => {
+          assert.equal(error.status, 71);
+          assert.equal(error.stdout, '');
+          assert.equal(error.stderr.trim(), 'CLOWDER_EXTERNAL_ROOT_NATIVE_CODE=1314');
+          return true;
+        },
+      );
+      assert.throws(
+        () => configure(root, inspectArgs),
+        (error) => {
+          assert.equal(error.status, 72);
+          assert.equal(error.stdout, '');
+          assert.equal(error.stderr, '');
+          return true;
+        },
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 function currentSid() {
   return execFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
@@ -27,6 +67,55 @@ function currentSid() {
     windowsHide: true,
   }).match(/,"(S-1-\d+(?:-\d+)+)"/)?.[1];
 }
+
+test(
+  'Windows installation helpers resolve real paths when runtime compilation is unavailable',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-no-compiler-'));
+    const app = path.join(root, 'app');
+    const data = path.join(root, 'data');
+    try {
+      fs.mkdirSync(app);
+      fs.mkdirSync(data);
+      const sid = currentSid();
+      execFileSync('icacls.exe', [data, '/setowner', `*${sid}`], { stdio: 'pipe' });
+      const wrapper = path.join(root, 'no-compiler.ps1');
+      fs.writeFileSync(
+        wrapper,
+        [
+          'param([string]$AppDir, [string]$DataRoot, [string]$ConfigureScript, [string]$StopScript)',
+          "$ErrorActionPreference = 'Stop'",
+          'function global:Add-Type { throw [ComponentModel.Win32Exception]::new(1314) }',
+          'function global:Get-Process {}',
+          '& $ConfigureScript -AppDir $AppDir -DataRoot $DataRoot -InspectExternalRoot',
+          'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
+          '& $StopScript -AppDir $AppDir -InspectOnly',
+          'exit $LASTEXITCODE',
+        ].join('\n'),
+      );
+      const stdout = configure(
+        app,
+        [
+          '-DataRoot',
+          data,
+          '-ConfigureScript',
+          script,
+          '-StopScript',
+          path.join(__dirname, 'scripts/stop-installed-desktop.ps1'),
+        ],
+        wrapper,
+      );
+      assert.deepEqual(stdout.trim().split(/\r?\n/), [
+        Buffer.from(fs.realpathSync.native(data)).toString('base64'),
+        sid,
+        sid,
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 function profilePowerShell(target, script, extraEnv = {}) {
   const systemRoot = process.env.SystemRoot || 'C:\\Windows';
@@ -411,7 +500,7 @@ test('setup configures and preserves an external persistent data root', { skip: 
     ];
     assert.throws(
       () => configure(app, [...verify, Buffer.from(other).toString('base64')]),
-      /must resolve to the same directory/,
+      (error) => error.status === 74 && error.stderr === '',
     );
     configure(app, [...verify, Buffer.from(fs.realpathSync.native(data)).toString('base64')]);
     assert.equal(fs.existsSync(marker), false);
@@ -496,7 +585,7 @@ test(
       assert.throws(
         () =>
           configure(app, [...inspect, '-ValidateExternalOwner', ...bindingArgs, '-ExpectedExternalBindingSid', other]),
-        /same directory assigned/,
+        (error) => error.status === 74 && error.stderr === '',
       );
       const verified = [...inspect, ...bindingArgs, '-ExpectedExternalBindingSid', binding];
       configure(app, [...verified, '-ValidateExternalOwner']);
