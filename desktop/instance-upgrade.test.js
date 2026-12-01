@@ -14,10 +14,10 @@ const saved = {
   REDIS_PORT: '6367',
 };
 function configure(root, args = []) {
-  execFileSync(
+  return execFileSync(
     'powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-AppDir', root, ...args],
-    { timeout: 60000, stdio: 'pipe' },
+    { encoding: 'utf8', timeout: 60000, stdio: 'pipe' },
   );
 }
 
@@ -452,3 +452,61 @@ test('setup configures and preserves an external persistent data root', { skip: 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'Windows Setup and runtime resolve an Administrators-owned legacy directory to its single account',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'persistent-administrators-install-'));
+    const app = path.join(root, 'app');
+    const parent = path.join(root, 'profiles');
+    const data = path.join(parent, 'external');
+    const marker = path.join(app, 'desktop-data-root.json');
+    const icacls = path.join(process.env.SystemRoot, 'System32', 'icacls.exe');
+    const admins = 'S-1-5-32-544';
+    const other = 'S-1-5-32-545';
+    try {
+      const sid = currentSid();
+      fs.mkdirSync(app);
+      fs.mkdirSync(parent);
+      setProfileDacl(parent, `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${sid})`);
+      fs.mkdirSync(data);
+      execFileSync(icacls, [data, '/setowner', `*${admins}`], { stdio: 'pipe' });
+      execFileSync(icacls, [data, '/grant', `*${other}:(RA)`], { stdio: 'pipe' });
+      const originalAcl = aclFor(data);
+      assert.equal(originalAcl.owner, admins);
+      assert.equal(originalAcl.protected, false);
+      assert.ok(originalAcl.fullGrants.includes(sid));
+      const canonical = fs.realpathSync.native(data);
+      const contents = JSON.stringify({ dataRoot: canonical });
+      const witness = path.join(data, 'test-conversation');
+      fs.writeFileSync(marker, contents);
+      fs.writeFileSync(witness, 'synthetic history');
+      const program = path.join(app, 'desktop-dist', 'Clowder AI.exe');
+      assert.equal(resolveDesktopRuntime({}, program).dataRoot, canonical);
+      assert.equal(fs.readFileSync(marker, 'utf8'), contents);
+      const inspect = ['-DataRoot', data];
+      const [key, owner, binding] = configure(app, [...inspect, '-InspectExternalRoot'])
+        .trim()
+        .split(/\r?\n/);
+      assert.equal(key, Buffer.from(canonical).toString('base64'));
+      assert.equal(owner, admins);
+      assert.equal(binding, sid);
+      const bindingArgs = ['-ExpectedExternalRootKey', key, '-ExpectedExternalOwner', owner];
+      assert.throws(
+        () =>
+          configure(app, [...inspect, '-ValidateExternalOwner', ...bindingArgs, '-ExpectedExternalBindingSid', other]),
+        /same directory assigned/,
+      );
+      const verified = [...inspect, ...bindingArgs, '-ExpectedExternalBindingSid', binding];
+      configure(app, [...verified, '-ValidateExternalOwner']);
+      configure(app, verified);
+      assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), { dataRoot: canonical, ownerSid: sid });
+      assert.equal(resolveDesktopRuntime({}, program).dataRoot, canonical);
+      assert.deepEqual(aclFor(data), originalAcl);
+      assert.equal(fs.readFileSync(witness, 'utf8'), 'synthetic history');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

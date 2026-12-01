@@ -6,6 +6,7 @@ param(
   [switch]$ValidateExternalOwner,
   [string]$ExpectedExternalRootKey,
   [string]$ExpectedExternalOwner,
+  [string]$ExpectedExternalBindingSid = $ExpectedExternalOwner,
   [switch]$ExistingInstallation,
   [string]$FrontendPort,
   [string]$ApiPort,
@@ -87,9 +88,29 @@ function Resolve-DataRoot([string]$root) {
   }
   return $canonical
 }
-function Get-DataRootOwner([string]$root) {
-  $acl = ([IO.DirectoryInfo]$root).GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
-  $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+function Get-ExternalDataBinding([string]$root) {
+  $sidType = [Security.Principal.SecurityIdentifier]
+  $acl = ([IO.DirectoryInfo]$root).GetAccessControl([Security.AccessControl.AccessControlSections]'Owner, Access')
+  $owner = $acl.GetOwner($sidType).Value
+  if ($owner -ne 'S-1-5-32-544') { return @{ Owner = $owner; Sid = $owner } }
+  # A group owner only identifies the binding when the ACL grants one account private access.
+  $rules = $acl.GetAccessRules($true, $true, $sidType)
+  $attributes = [Security.AccessControl.FileSystemRights]::ReadAttributes
+  $accountRules = @($rules | Where-Object {
+    $_.IdentityReference.Value -notin @('S-1-5-18', $owner) -and
+    -not ($_.AccessControlType -eq 'Allow' -and $_.FileSystemRights -eq $attributes -and $_.InheritanceFlags -eq 'None')
+  })
+  $accounts = @($accountRules | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)
+  $full = [Security.AccessControl.FileSystemRights]::FullControl
+  $children = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+  if ($accounts.Count -ne 1 -or
+      @($rules | Where-Object { $_.AccessControlType -ne 'Allow' }).Count -gt 0 -or
+      @($accountRules | Where-Object {
+        ($_.FileSystemRights -band $full) -eq $full -and $_.InheritanceFlags -eq $children -and $_.PropagationFlags -eq 'None'
+      }).Count -eq 0) {
+    throw 'Administrators-owned desktop data root must grant private access to the attached account'
+  }
+  return @{ Owner = $owner; Sid = $accounts[0] }
 }
 function Get-DataRootKey([string]$root) {
   # Keep the canonical path round-trip independent of the console code page.
@@ -97,17 +118,19 @@ function Get-DataRootKey([string]$root) {
 }
 if ($InspectExternalRoot -or $ValidateExternalOwner) {
   $actualRoot = Resolve-DataRoot $DataRoot
-  $actualOwner = Get-DataRootOwner $actualRoot
+  $actual = Get-ExternalDataBinding $actualRoot
   if ($InspectExternalRoot) {
     Get-DataRootKey $actualRoot
-    $actualOwner
+    $actual.Owner
+    $actual.Sid
     exit 0
   }
   # Compare the original user's view with the elevated Setup's view. A
   # per-user drive mapping may resolve the same input to a different root.
   $originalSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  if ((Get-DataRootKey $actualRoot) -cne $ExpectedExternalRootKey -or $actualOwner -ne $ExpectedExternalOwner -or $actualOwner -ne $originalSid) {
-    throw 'The external desktop data root must resolve to the same directory owned by the Windows account that started Setup'
+  if ((Get-DataRootKey $actualRoot) -cne $ExpectedExternalRootKey -or $actual.Owner -ne $ExpectedExternalOwner -or
+      $actual.Sid -ne $ExpectedExternalBindingSid -or $actual.Sid -ne $originalSid) {
+    throw 'The external desktop data root must resolve to the same directory assigned to the Windows account that started Setup'
   }
   exit 0
 }
@@ -137,6 +160,9 @@ if (($hasDataMarker -or $DataRoot) -and ($existing -or $InstanceRoot)) {
 if ($hasDataMarker) {
   $savedData = [IO.File]::ReadAllText($dataMarker, [Text.Encoding]::UTF8) | ConvertFrom-Json
   if ($savedData.mode -eq 'install') {
+    if ($savedData.PSObject.Properties['dataRoot'] -or $savedData.PSObject.Properties['ownerSid']) {
+      throw 'Conflicting desktop data root marker'
+    }
     if ($DataRoot) { throw 'Explicit desktop data root conflicts with existing installation' }
     if (-not (Test-Path -LiteralPath $installDataDirectory -PathType Container) -or
         (Resolve-BoundaryPath $installDataDirectory) -ne (Join-Path (Resolve-BoundaryPath $AppDir) 'user-state')) {
@@ -144,8 +170,10 @@ if ($hasDataMarker) {
     }
   } else {
     if ($savedData.dataRoot -isnot [string]) { throw 'Invalid desktop data root marker' }
+    if ($savedData.PSObject.Properties['mode'] -and $savedData.mode -cne 'external') { throw 'Invalid desktop data root mode' }
     if ($savedData.PSObject.Properties['ownerSid'] -and
-        ($savedData.ownerSid -isnot [string] -or $savedData.ownerSid -notmatch '^S-1-\d+(?:-\d+)+$')) {
+        ($savedData.ownerSid -isnot [string] -or $savedData.ownerSid -notmatch '^S-1-\d+(?:-\d+)+$' -or
+          $savedData.ownerSid.StartsWith('S-1-5-32-'))) {
       throw 'Invalid external desktop data owner'
     }
     $savedDataRoot = Resolve-DataRoot $savedData.dataRoot
@@ -156,12 +184,13 @@ if ($DataRoot) {
   if ($savedDataRoot -and $requestedDataRoot -ne $savedDataRoot) {
     throw 'Explicit desktop data root conflicts with existing installation'
   }
-  $requestedDataOwner = Get-DataRootOwner $requestedDataRoot
+  $binding = Get-ExternalDataBinding $requestedDataRoot
   if ($ExpectedExternalOwner -and
-      ((Get-DataRootKey $requestedDataRoot) -cne $ExpectedExternalRootKey -or $requestedDataOwner -ne $ExpectedExternalOwner)) {
+      ((Get-DataRootKey $requestedDataRoot) -cne $ExpectedExternalRootKey -or
+        $binding.Owner -ne $ExpectedExternalOwner -or $binding.Sid -ne $ExpectedExternalBindingSid)) {
     throw 'The external desktop data root changed after the owner check'
   }
-  if ($savedData.ownerSid -and $savedData.ownerSid -ne $requestedDataOwner) {
+  if ($savedData.ownerSid -and $savedData.ownerSid -ne $binding.Sid) {
     throw 'The external desktop data root owner has changed'
   }
 }
@@ -219,7 +248,7 @@ Write-DefaultClientHomes $InstanceRoot
 $replaceLegacyMarker = $DataRoot -and $hasDataMarker -and -not $savedData.ownerSid
 if ($DataRoot -and (-not $hasDataMarker -or $replaceLegacyMarker)) {
   $marker = $dataMarker
-  $body = @{ dataRoot = $requestedDataRoot; ownerSid = $requestedDataOwner } | ConvertTo-Json -Compress
+  $body = @{ dataRoot = $requestedDataRoot; ownerSid = $binding.Sid } | ConvertTo-Json -Compress
 } elseif (-not ($hasDataMarker -or $existing -or $InstanceRoot -or $ExistingInstallation) -and
           -not (Test-Path -LiteralPath (Join-Path $AppDir 'desktop-dist\Clowder AI.exe') -PathType Leaf)) {
   if (Test-Path -LiteralPath $installDataDirectory) { throw 'The installation data directory already exists without a marker' }

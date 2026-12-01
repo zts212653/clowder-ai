@@ -118,18 +118,19 @@ begin
     Cmd := Cmd + ' -DataRoot "' + DataRoot + '"';
     Started := ExecAndCaptureOutput(
       PowerShellPath, Cmd + ' -InspectExternalRoot', '', SW_HIDE, ewWaitUntilTerminated, ExitCode, ExternalRootInfo);
-    if (not Started) or (ExitCode <> 0) or ExternalRootInfo.Error or (GetArrayLength(ExternalRootInfo.StdOut) <> 2) then begin
+    if (not Started) or (ExitCode <> 0) or ExternalRootInfo.Error or (GetArrayLength(ExternalRootInfo.StdOut) <> 3) then begin
       Log('External data root inspection failed: exit=' + IntToStr(ExitCode));
       Result := CustomMessage('SetupExternalOwnerFailed');
       exit;
     end;
     Cmd := Cmd + ' -ExpectedExternalRootKey "' + ExternalRootInfo.StdOut[0] + '"' +
-                 ' -ExpectedExternalOwner "' + ExternalRootInfo.StdOut[1] + '"';
+                 ' -ExpectedExternalOwner "' + ExternalRootInfo.StdOut[1] + '"' +
+                 ' -ExpectedExternalBindingSid "' + ExternalRootInfo.StdOut[2] + '"';
     if not MakePreparationHelperReadable('configure-desktop-instance.ps1') then begin
       Result := CustomMessage('SetupHelperFailed');
       exit;
     end;
-    // Verify the same root and owner with the original account's token.
+    // Verify the same root, owner and access binding with the original account's token.
     Started := ExecAsOriginalUser(
       PowerShellPath, Cmd + ' -ValidateExternalOwner', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
     Log('External data owner check: started=' + IntToStr(Ord(Started)) + ', exit=' + IntToStr(ExitCode));

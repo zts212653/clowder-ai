@@ -125,7 +125,7 @@ test('native Setup checks the requesting account before marking an external data
     const denied = path.join(root, 'denied');
     const rejected = await runProbe(root, [`/DIR=${denied}`, `/DesktopDataRoot=${foreign}`]);
     assert.equal(rejected.installed.status, 7, rejected.recorded);
-    assert.match(rejected.recorded, /external data folder must be accessible and owned/i);
+    assert.match(rejected.recorded, /confirm it can access the external data folder/i);
     assert.equal(fs.existsSync(path.join(denied, 'desktop-data-root.json')), false);
 
     const app = path.join(root, 'install');
@@ -134,6 +134,18 @@ test('native Setup checks the requesting account before marking an external data
     assert.match(attached.recorded, /External data owner check: started=1, exit=0/);
     const marker = JSON.parse(fs.readFileSync(path.join(app, 'desktop-data-root.json'), 'utf8'));
     assert.deepEqual(marker, { dataRoot: fs.realpathSync.native(own), ownerSid: sid });
+
+    const groupOwned = path.join(root, 'administrators-owned');
+    fs.mkdirSync(groupOwned);
+    execFileSync(icacls, [groupOwned, '/setowner', '*S-1-5-32-544'], { stdio: 'pipe' });
+    execFileSync(icacls, [groupOwned, '/grant:r', `*${sid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F'], { stdio: 'pipe' });
+    execFileSync(icacls, [groupOwned, '/inheritance:r'], { stdio: 'pipe' });
+    const groupApp = path.join(root, 'group-install');
+    const group = await runProbe(root, [`/DIR=${groupApp}`, `/DesktopDataRoot=${groupOwned}`]);
+    assert.equal(group.installed.status, 0, group.recorded);
+    assert.match(group.recorded, /External data owner check: started=1, exit=0/);
+    const groupMarker = JSON.parse(fs.readFileSync(path.join(groupApp, 'desktop-data-root.json'), 'utf8'));
+    assert.deepEqual(groupMarker, { dataRoot: fs.realpathSync.native(groupOwned), ownerSid: sid });
   });
 });
 
@@ -150,7 +162,7 @@ test(
         privileges: 'admin',
         helpers: [
           configureHelper(
-            "if ($args -contains '-InspectExternalRoot') { 'YQ=='; [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }\nexit 0\n",
+            "if ($args -contains '-InspectExternalRoot') { 'YQ=='; $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $sid; $sid }\nexit 0\n",
           ),
           {
             ...stopHelper,

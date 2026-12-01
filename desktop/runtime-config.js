@@ -3,8 +3,15 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 
 let windowsUserSid;
+const WINDOWS_ADMINISTRATORS_SID = 'S-1-5-32-544';
 const validatedInstallRoots = new Set();
-const externalRootOwners = new Map();
+const externalRootAccess = new Map();
+
+class DesktopDataRootError extends Error {
+  constructor(cause) {
+    super(cause.message, { cause });
+  }
+}
 
 function currentWindowsUserSid() {
   windowsUserSid ??= execFileSync(
@@ -40,7 +47,7 @@ function assertPrivateInstallProfile(dataRoot, sid) {
     throw new Error('Install data directory must be a directory without reparse points');
   }
   const acl = readInstallProfileAcl(dataRoot);
-  const trusted = [sid, 'S-1-5-18', 'S-1-5-32-544'];
+  const trusted = [sid, 'S-1-5-18', WINDOWS_ADMINISTRATORS_SID];
   if (!trusted.includes(acl.owner)) throw new Error('Install data directory is owned by another account');
   if (!created && isPrivateInstallProfileAcl(acl, sid, trusted)) return;
   setPrivateProfileAcl(dataRoot, sid);
@@ -88,11 +95,13 @@ function readInstallProfileAcl(dataRoot) {
     '$acl = Get-Acl -LiteralPath $item.FullName',
     '$owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value',
     '$full = [System.Security.AccessControl.FileSystemRights]::FullControl',
+    '$attributes = [System.Security.AccessControl.FileSystemRights]::ReadAttributes',
     '$children = [System.Security.AccessControl.InheritanceFlags]"ContainerInherit,ObjectInherit"',
     '$rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object {',
     '  $allow = $_.AccessControlType -eq "Allow"',
     '  $fullProfileAccess = $allow -and ($_.FileSystemRights -band $full) -eq $full -and $_.InheritanceFlags -eq $children -and $_.PropagationFlags -eq "None"',
-    '  [pscustomobject]@{sid=$_.IdentityReference.Value; allow=$allow; fullProfileAccess=$fullProfileAccess}',
+    '  $attributesOnly = $allow -and $_.FileSystemRights -eq $attributes -and $_.InheritanceFlags -eq "None"',
+    '  [pscustomobject]@{sid=$_.IdentityReference.Value; allow=$allow; fullProfileAccess=$fullProfileAccess; attributesOnly=$attributesOnly}',
     '})',
     '[pscustomobject]@{owner=$owner; protected=$acl.AreAccessRulesProtected; rules=$rules} | ConvertTo-Json -Depth 4 -Compress',
   ].join('\n');
@@ -163,9 +172,6 @@ function assertDesktopDataBoundary(instanceRoot, installRoot) {
 }
 
 function canonicalExternalDataRoot(installRoot, dataRoot) {
-  if (typeof dataRoot !== 'string' || !path.isAbsolute(dataRoot)) {
-    throw new Error('Desktop data root must be absolute');
-  }
   let canonicalRoot;
   try {
     canonicalRoot = fs.realpathSync.native(dataRoot);
@@ -181,39 +187,79 @@ function canonicalExternalDataRoot(installRoot, dataRoot) {
   return canonicalRoot;
 }
 
-function readExternalDataRootOwner(dataRoot) {
-  if (externalRootOwners.has(dataRoot)) return externalRootOwners.get(dataRoot);
+function readExternalDataRootAccess(dataRoot) {
+  if (externalRootAccess.has(dataRoot)) return externalRootAccess.get(dataRoot);
   try {
     const owner = windowsPowerShell(
       '$ErrorActionPreference = "Stop"; ([IO.DirectoryInfo]$env:CLOWDER_EXTERNAL_ROOT).GetAccessControl("Owner").GetOwner([System.Security.Principal.SecurityIdentifier]).Value',
       { CLOWDER_EXTERNAL_ROOT: dataRoot },
     ).trim();
-    externalRootOwners.set(dataRoot, owner);
-    return owner;
+    const access = {
+      owner,
+      acl: owner === WINDOWS_ADMINISTRATORS_SID ? readInstallProfileAcl(dataRoot) : undefined,
+    };
+    externalRootAccess.set(dataRoot, access);
+    return access;
   } catch {
     return undefined;
   }
 }
 
 function resolveExternalDataRoot(installRoot, dataRoot, ownerSid) {
-  if (ownerSid !== undefined && (typeof ownerSid !== 'string' || !/^S-1-\d+(?:-\d+)+$/.test(ownerSid))) {
+  if (typeof dataRoot !== 'string' || !path.isAbsolute(dataRoot)) {
+    throw new Error('Desktop data root must be absolute');
+  }
+  if (
+    ownerSid !== undefined &&
+    (typeof ownerSid !== 'string' || !/^S-1-\d+(?:-\d+)+$/.test(ownerSid) || ownerSid.startsWith('S-1-5-32-'))
+  ) {
     throw new Error('Invalid external desktop data owner');
   }
-  const sid = currentWindowsUserSid();
   // An unattached account keeps its original profile and must not reuse a
   // Redis server left on the shared desktop port by the attached account.
-  const unattached = { rejectExistingRedis: true };
-  if (ownerSid !== undefined && ownerSid !== sid) return unattached;
+  if (ownerSid !== undefined && ownerSid !== currentWindowsUserSid()) return { rejectExistingRedis: true };
 
   const canonicalRoot = canonicalExternalDataRoot(installRoot, dataRoot);
-  const owner = canonicalRoot && readExternalDataRootOwner(canonicalRoot);
-  if (owner === sid) return { dataRoot: canonicalRoot };
-  // Legacy markers have no recorded SID. Only a verified owner can use one.
-  if (ownerSid === undefined) return unattached;
   if (!canonicalRoot)
     throw new Error('Desktop data root must be an existing directory readable by the attached account');
-  if (!owner) throw new Error('Desktop data root owner could not be verified');
-  throw new Error('Desktop data root is owned by another account');
+  const sid = currentWindowsUserSid();
+  const access = readExternalDataRootAccess(canonicalRoot);
+  if (!access?.owner) throw new Error('Desktop data root owner could not be verified');
+  if (access.owner === WINDOWS_ADMINISTRATORS_SID) {
+    const trusted = [sid, 'S-1-5-18', WINDOWS_ADMINISTRATORS_SID];
+    const { rules } = access.acl;
+    // A root-only attribute probe does not authorize reading or writing profile data.
+    if (
+      !rules.every((rule) => rule.allow && (trusted.includes(rule.sid) || rule.attributesOnly)) ||
+      !rules.some((rule) => rule.sid === sid && rule.fullProfileAccess)
+    ) {
+      throw new Error('Administrators-owned desktop data root must grant private access to the attached account');
+    }
+  } else if (access.owner !== sid) {
+    throw new Error('Desktop data root is owned by another account');
+  }
+  return { dataRoot: canonicalRoot };
+}
+
+function readPackagedDesktopDataRoot(installRoot, hasIsolatedIdentity) {
+  const marker = path.join(installRoot, 'desktop-data-root.json');
+  try {
+    if (!fs.lstatSync(marker, { throwIfNoEntry: false })) return undefined;
+    if (hasIsolatedIdentity) throw new Error('Choose either isolated instance or persistent data root');
+    const saved = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+      throw new Error('Invalid desktop data root marker');
+    }
+    const { dataRoot, mode, ownerSid } = saved;
+    if (mode === 'install') {
+      if (dataRoot !== undefined || ownerSid !== undefined) throw new Error('Conflicting desktop data root marker');
+      return { dataRoot: resolveInstallDataRoot(installRoot), useInstallDataRoot: true };
+    }
+    if (mode !== undefined && mode !== 'external') throw new Error('Invalid desktop data root mode');
+    return resolveExternalDataRoot(installRoot, dataRoot, ownerSid);
+  } catch (error) {
+    throw new DesktopDataRootError(error);
+  }
 }
 
 /** Resolve the install-owned profile, explicit data root, or isolated desktop identity. */
@@ -226,10 +272,14 @@ function resolveDesktopRuntime(env = process.env, executable = process.execPath)
   const persistent = path.join(installRoot, 'desktop-instance.json');
   const marker = packaged && fs.existsSync(persistent) ? persistent : legacy;
   const hasInstanceMarker = fs.existsSync(marker);
-  const dataMarker = path.join(installRoot, 'desktop-data-root.json');
-  const hasDataMarker = packaged && fs.existsSync(dataMarker);
-  if (hasDataMarker && (hasInstanceMarker || env.CAT_CAFE_DESKTOP_INSTANCE_ROOT !== undefined))
-    throw new Error('Choose either isolated instance or persistent data root');
+  const ordinary = { frontendPort: 3003, apiPort: 3004, redisPort: 6399, instanceRoot: null };
+  if (packaged) {
+    const saved = readPackagedDesktopDataRoot(
+      installRoot,
+      hasInstanceMarker || env.CAT_CAFE_DESKTOP_INSTANCE_ROOT !== undefined,
+    );
+    if (saved) return { ...ordinary, ...saved };
+  }
   if (env.CAT_CAFE_DESKTOP_INSTANCE_ROOT === undefined && hasInstanceMarker) {
     const saved = JSON.parse(fs.readFileSync(marker, 'utf8'));
     if (typeof saved.CAT_CAFE_DESKTOP_INSTANCE_ROOT !== 'string' || !saved.CAT_CAFE_DESKTOP_INSTANCE_ROOT)
@@ -237,15 +287,7 @@ function resolveDesktopRuntime(env = process.env, executable = process.execPath)
     env = { ...env, ...saved };
   }
   const instanceRoot = env.CAT_CAFE_DESKTOP_INSTANCE_ROOT;
-  if (instanceRoot === undefined) {
-    const config = { frontendPort: 3003, apiPort: 3004, redisPort: 6399, instanceRoot: null };
-    if (!hasDataMarker) return config;
-    const { dataRoot, mode, ownerSid } = JSON.parse(fs.readFileSync(dataMarker, 'utf8'));
-    if (mode === 'install') {
-      return { ...config, dataRoot: resolveInstallDataRoot(installRoot), useInstallDataRoot: true };
-    }
-    return { ...config, ...resolveExternalDataRoot(installRoot, dataRoot, ownerSid) };
-  }
+  if (instanceRoot === undefined) return ordinary;
   if (!instanceRoot || !path.isAbsolute(instanceRoot)) throw new Error('Desktop instance root must be absolute');
   assertDesktopDataBoundary(instanceRoot, installRoot);
   const port = (key) => {
@@ -320,6 +362,7 @@ function createDesktopLogger(userDataRoot) {
   };
 }
 module.exports = {
+  DesktopDataRootError,
   canonicalWithMissingSuffix,
   resolveDesktopRuntime,
   rewriteDesktopLoopbackUrl,
