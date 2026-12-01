@@ -3,10 +3,16 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 import { CURRENT_SCHEMA_VERSION, FTS_TRIGGER_STATEMENTS, SCHEMA_V1 } from '../../dist/domains/memory/schema.js';
-import { openHostSchedulerDatabase } from '../../dist/infrastructure/scheduler/host-scheduler-database.js';
+import {
+  openHostSchedulerDatabase,
+  prepareLegacyEvidenceDatabase,
+} from '../../dist/infrastructure/scheduler/host-scheduler-database.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 
 function recordRun(ledger, subject) {
@@ -21,10 +27,45 @@ function recordRun(ledger, subject) {
   });
 }
 
-test('Host scheduler owns its connection before and after the memory store runs', async (t) => {
+test('a held evidence write lock does not delay scheduler recording or the API timer', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-lock-'));
+  const evidencePath = join(dir, 'evidence.sqlite');
+  const scheduler = await openHostSchedulerDatabase(evidencePath);
+  t.after(async () => {
+    scheduler.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const worker = new Worker(
+    `const { parentPort, workerData } = require('node:worker_threads');
+     const Database = require(workerData.binding);
+     const db = new Database(workerData.evidencePath);
+     db.exec('BEGIN IMMEDIATE');
+     parentPort.postMessage('locked');
+     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+     db.exec('ROLLBACK');
+     db.close();`,
+    { eval: true, workerData: { evidencePath, binding: fileURLToPath(import.meta.resolve('better-sqlite3')) } },
+  );
+  const exit = once(worker, 'exit');
+  await once(worker, 'message');
+  const start = performance.now();
+  const timer = new Promise((resolve) => setTimeout(() => resolve(performance.now() - start), 25));
+  recordRun(new RunLedger(scheduler), 'during-evidence-rebuild');
+  const recordMs = performance.now() - start;
+  const elapsed = await timer;
+  await exit;
+  t.diagnostic(`scheduler record ${recordMs.toFixed(1)} ms, API timer ${elapsed.toFixed(1)} ms`);
+  assert.ok(elapsed < 800, `evidence lock delayed API timer by ${elapsed.toFixed(1)} ms`);
+  assert.equal(new RunLedger(scheduler).stats('ordinary-task').total, 1);
+});
+
+test('Host scheduler imports existing rows once and writes to a separate SQLite file', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-db-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const dbPath = join(dir, 'evidence.sqlite');
+  const legacy = await prepareLegacyEvidenceDatabase(dbPath);
+  recordRun(new RunLedger(legacy), 'legacy');
+  legacy.close();
 
   const schedulerDb = await openHostSchedulerDatabase(dbPath);
   try {
@@ -34,7 +75,8 @@ test('Host scheduler owns its connection before and after the memory store runs'
     const memory = new SqliteEvidenceStore(dbPath);
     await memory.initialize();
     try {
-      assert.notEqual(memory.getDb(), schedulerDb);
+      assert.notEqual(memory.getDb().name, schedulerDb.name);
+      assert.equal(schedulerDb.prepare("SELECT name FROM sqlite_schema WHERE name = 'evidence_docs'").get(), undefined);
       assert.deepEqual(new RunLedger(memory.getDb()).stats('ordinary-task'), {
         total: 1,
         delivered: 1,
@@ -48,7 +90,7 @@ test('Host scheduler owns its connection before and after the memory store runs'
     recordRun(scheduler, 'after-memory');
     assert.deepEqual(
       scheduler.query('ordinary-task', 5).map((row) => row.subject_key),
-      ['after-memory', 'before-memory'],
+      ['after-memory', 'before-memory', 'legacy'],
     );
   } finally {
     schedulerDb.close();
@@ -56,7 +98,7 @@ test('Host scheduler owns its connection before and after the memory store runs'
 
   const reopened = await openHostSchedulerDatabase(dbPath);
   try {
-    assert.equal(new RunLedger(reopened).stats('ordinary-task').total, 2);
+    assert.equal(new RunLedger(reopened).stats('ordinary-task').total, 3);
   } finally {
     reopened.close();
   }
@@ -110,7 +152,7 @@ test('legacy preparation backs up the original schema and records before migrati
   `);
   seed.close();
 
-  const db = await openHostSchedulerDatabase(dbPath);
+  const db = await prepareLegacyEvidenceDatabase(dbPath);
   try {
     assert.equal(db.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), CURRENT_SCHEMA_VERSION);
     assert.equal(
@@ -140,7 +182,7 @@ test('a failed legacy migration can resume without replacing the original backup
   const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-legacy-retry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const dbPath = join(dir, 'evidence.sqlite');
-  const seed = await openHostSchedulerDatabase(dbPath);
+  const seed = await prepareLegacyEvidenceDatabase(dbPath);
   try {
     recordRun(new RunLedger(seed), 'before-failed-migration');
     seed.exec(`
@@ -173,7 +215,7 @@ test('a failed legacy migration can resume without replacing the original backup
     interrupted.close();
   }
 
-  const recovered = await openHostSchedulerDatabase(dbPath);
+  const recovered = await prepareLegacyEvidenceDatabase(dbPath);
   const backup = new Database(join(dir, originalBackup, 'evidence.sqlite'), { readonly: true, fileMustExist: true });
   try {
     assert.equal(recovered.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), CURRENT_SCHEMA_VERSION);
