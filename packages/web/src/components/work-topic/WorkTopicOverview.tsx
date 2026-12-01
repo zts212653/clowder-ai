@@ -84,15 +84,7 @@ function ConversationsSection({ detail, busy, run }: { detail: WorkTopicDetailMo
       </ul>
       {detail.archived ? null : (
         <>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={async () => {
-              const result = await run('wtCreateThread');
-              const created = typeof result.details?.threadId === 'string' ? result.details.threadId : '';
-              if (created) window.location.assign(`/thread/${encodeURIComponent(created)}`);
-            }}
-          >
+          <button type="button" disabled={busy} onClick={() => void run('wtCreateThread')}>
             用默认目录开会话
           </button>
           <form
@@ -135,14 +127,6 @@ function DirectoryRow({
 }) {
   const [reconnectPath, setReconnectPath] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
-  const start = async () => {
-    // The Host creates the conversation AS a topic member with this binding, so
-    // topic, directory and thread stay aligned in one request. A stale binding is
-    // reported by the Host; we never silently pick another directory.
-    const result = await run('wtCreateThread', { directoryBindingId: directory.bindingId });
-    const created = typeof result.details?.threadId === 'string' ? result.details.threadId : '';
-    if (created) window.location.assign(`/thread/${encodeURIComponent(created)}`);
-  };
   return (
     <li>
       <span>{directory.label}</span>
@@ -154,7 +138,11 @@ function DirectoryRow({
         <>
           {directory.canStartThread ? (
             <>
-              <button type="button" disabled={busy} onClick={() => void start()}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run('wtCreateThread', { directoryBindingId: directory.bindingId })}
+              >
                 在此开会话
               </button>
               {directory.isDefault ? null : (
@@ -176,7 +164,11 @@ function DirectoryRow({
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                void run('wtReconnectDir', { bindingId: directory.bindingId, path: reconnectPath.trim() });
+                void run('wtReconnectDir', {
+                  bindingId: directory.bindingId,
+                  path: reconnectPath.trim(),
+                  subPath: null,
+                });
                 setReconnecting(false);
               }}
             >
@@ -263,6 +255,7 @@ function WorkCardRow({ card, topicId }: { card: RecentWorksCard; topicId: string
       <span>{card.name}</span>
       <span className="wt-overview__meta"> · {card.kind === 'delivery' ? '已保存交付' : '作品'}</span>
       {card.threadTitle ? <span className="wt-overview__meta"> · {card.threadTitle}</span> : null}
+      {card.sourceProjectPath ? <span className="wt-overview__meta"> · {card.sourceProjectPath}</span> : null}
       {card.deliveryPath ? <span className="wt-overview__meta"> · {card.deliveryPath}</span> : null}
       {card.ref && card.ref !== card.deliveryPath ? <span className="wt-overview__meta"> · {card.ref}</span> : null}
       {card.deliveryPath ? (
@@ -279,9 +272,9 @@ function WorkCardRow({ card, topicId }: { card: RecentWorksCard; topicId: string
   );
 }
 
-function DeliveryForm({ busy, run, saved }: { busy: boolean; run: RunAction; saved: () => void }) {
+function DeliveryForm({ busy, run, cards }: { busy: boolean; run: RunAction; cards: readonly RecentWorksCard[] }) {
   const [deliveryPath, setDeliveryPath] = useState('');
-  const [sourceRef, setSourceRef] = useState('');
+  const [sourceId, setSourceId] = useState('');
   const [missingFile, setMissingFile] = useState(false);
   return (
     <>
@@ -295,17 +288,17 @@ function DeliveryForm({ busy, run, saved }: { busy: boolean; run: RunAction; sav
             return;
           }
           setMissingFile(false);
+          const source = cards.find((card) => card.id === sourceId);
           const result = await run('wtSaveDelivery', {
             contentBase64: await readBase64(file),
             relativePath: deliveryPath.trim() || `files/${file.name}`,
             title: file.name,
             mime: file.type || 'application/octet-stream',
-            ...(sourceRef.trim() ? { sourceWorkContentRef: sourceRef.trim() } : {}),
+            ...(source?.sourceWorkContentRef ? { sourceWorkContentRef: source.sourceWorkContentRef } : {}),
+            ...(source?.threadId ? { sourceThreadId: source.threadId } : {}),
+            ...(source?.sourceMessageId ? { sourceMessageId: source.sourceMessageId } : {}),
           });
-          if (result.ok) {
-            form.reset();
-            saved();
-          }
+          if (result.ok) form.reset();
         }}
       >
         <input
@@ -314,12 +307,16 @@ function DeliveryForm({ busy, run, saved }: { busy: boolean; run: RunAction; sav
           value={deliveryPath}
           onChange={(event) => setDeliveryPath(event.target.value)}
         />
-        <input
-          aria-label="来源作品 contentRef"
-          placeholder="来源作品 contentRef（可选）"
-          value={sourceRef}
-          onChange={(event) => setSourceRef(event.target.value)}
-        />
+        <select aria-label="来源作品" value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
+          <option value="">选择来源作品（可选）</option>
+          {cards
+            .filter((card) => card.kind === 'work' && card.sourceMessageId)
+            .map((card) => (
+              <option value={card.id} key={card.id}>
+                {card.name} · {card.sourceProjectPath ?? card.threadTitle ?? card.threadId}
+              </option>
+            ))}
+        </select>
         <input name="file" type="file" aria-label="要保存的文件" />
         <button type="submit" disabled={busy}>
           保存到主题
@@ -339,7 +336,6 @@ function WorksSection({
   cursor,
   notice,
   more,
-  saved,
 }: {
   detail: WorkTopicDetailModel;
   busy: boolean;
@@ -349,7 +345,6 @@ function WorksSection({
   cursor?: string;
   notice?: string;
   more: () => void;
-  saved: () => void;
 }) {
   return (
     <section aria-label="作品">
@@ -366,7 +361,7 @@ function WorksSection({
         </button>
       ) : null}
       {notice ? <output className="wt-overview__state">{notice}</output> : null}
-      {detail.archived ? null : <DeliveryForm busy={busy} run={run} saved={saved} />}
+      {detail.archived ? null : <DeliveryForm busy={busy} run={run} cards={cards} />}
     </section>
   );
 }
@@ -382,6 +377,10 @@ export function WorkTopicOverview({ topicId, data = null }: { topicId: string; d
   const recent = useRecentWorks(data, true, { workTopicId: topicId });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<WorkTopicActionResult | null>(null);
+  const [pending, setPending] = useState<{
+    name: 'wtCreateThread' | 'wtSaveDelivery';
+    args: NonNullable<WorkTopicActionResult['retry']>;
+  } | null>(null);
 
   // The Host returns saved deliveries as cards; `artifacts` alone would show an
   // empty section for a topic whose only cards are deliveries.
@@ -400,9 +399,16 @@ export function WorkTopicOverview({ topicId, data = null }: { topicId: string; d
   const run: RunAction = async (name, args = {}) => {
     setBusy(true);
     setNotice(null);
-    const result = await bindings.action(name, { topicId, ...args });
+    const result = await bindings.action(name, { workTopicId: topicId, ...args });
     setBusy(false);
     setNotice(result);
+    if (name === 'wtCreateThread' || name === 'wtSaveDelivery') {
+      setPending(result.retry ? { name, args: result.retry } : null);
+    }
+    if (result.ok && name === 'wtSaveDelivery') void recent.action('cafeRwRetry');
+    if (result.ok && name === 'wtCreateThread' && typeof result.details?.threadId === 'string') {
+      window.location.assign(`/thread/${encodeURIComponent(result.details.threadId)}`);
+    }
     return result;
   };
 
@@ -419,6 +425,11 @@ export function WorkTopicOverview({ topicId, data = null }: { topicId: string; d
   return (
     <main className="wt-overview" aria-label={`工作主题 ${detail.title}`}>
       <HeaderSection detail={detail} busy={busy} notice={notice} run={run} />
+      {pending ? (
+        <button type="button" disabled={busy} onClick={() => void run(pending.name, pending.args)}>
+          {pending.name === 'wtCreateThread' ? '重试开会话' : '重试保存作品'}
+        </button>
+      ) : null}
       <ConversationsSection detail={detail} busy={busy} run={run} />
       <DirectoriesSection detail={detail} busy={busy} run={run} />
       <WorksSection
@@ -430,7 +441,6 @@ export function WorkTopicOverview({ topicId, data = null }: { topicId: string; d
         {...(recent.data.cursor ? { cursor: recent.data.cursor } : {})}
         {...(recent.data.notice ? { notice: recent.data.notice } : {})}
         more={() => void recent.action('cafeRwMore')}
-        saved={() => void recent.action('cafeRwRetry')}
       />
     </main>
   );

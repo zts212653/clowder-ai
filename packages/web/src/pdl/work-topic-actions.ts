@@ -104,7 +104,7 @@ async function reconnectDirectory(
     {
       ...(arg(args, 'path') !== undefined ? { path: arg(args, 'path') } : {}),
       ...(arg(args, 'label') !== undefined ? { label: arg(args, 'label') } : {}),
-      ...(arg(args, 'subPath') !== undefined ? { subPath: arg(args, 'subPath') } : {}),
+      subPath: args.subPath === null ? null : arg(args, 'subPath'),
     },
     'PATCH',
   );
@@ -152,7 +152,11 @@ async function createThread(
     await ctx.refresh();
     return { ok: true, details: { threadId: thread.id, projectPath: thread.projectPath } };
   } catch (error) {
-    return retryableFailure(error, payload);
+    const failure = retryableFailure(error, payload);
+    if (failure.code === 'DIRECTORY_UNAVAILABLE' || failure.code === 'DEFAULT_DIRECTORY_UNAVAILABLE') {
+      await ctx.refresh();
+    }
+    return failure;
   }
 }
 

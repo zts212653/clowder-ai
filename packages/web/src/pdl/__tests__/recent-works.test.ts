@@ -180,3 +180,29 @@ it('refreshes the first page when the next-page cursor is rejected', async () =>
   await act(() => hook.result.current.action('cafeRwRetry'));
   expect(hook.result.current.data.notice).toBe('');
 });
+
+it('keeps the originating directories and messages for two same-name topic works', async () => {
+  const directories = ['G:/isolated/host', 'G:/isolated/plugins'];
+  vi.mocked(apiFetch).mockResolvedValueOnce(
+    Response.json({
+      artifacts: [],
+      cards: directories.map((sourceProjectPath, index) => ({
+        kind: 'thread-work',
+        artifact: {
+          threadId: `thread-${index}`,
+          threadTitle: 'Same title',
+          name: 'report.html',
+          url: `/uploads/report-${index}.html`,
+          sourceProjectPath,
+          sourceMessageId: `message-${index}`,
+        },
+      })),
+    }),
+  );
+  const hook = renderHook(() => useRecentWorks(fixtureData(), true, { workTopicId: 'wtopic_1' }));
+  await waitFor(() => expect(hook.result.current.data.cards).toHaveLength(2));
+  const cards = hook.result.current.data.cards;
+  expect(cards.map((card) => card.sourceProjectPath)).toEqual(directories);
+  expect(cards.map((card) => card.sourceMessageId)).toEqual(['message-0', 'message-1']);
+  expect(cards[0]?.id).not.toBe(cards[1]?.id);
+});

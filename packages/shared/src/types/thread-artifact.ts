@@ -68,6 +68,8 @@ export interface GlobalArtifactDTO extends ThreadArtifactDTO {
   threadId: string;
   /** thread 标题（用于分组标签 / 上下文显示） */
   threadTitle: string;
+  /** Frozen conversation directory on WorkTopic pages, where same-name files may come from different repos. */
+  sourceProjectPath?: string;
 }
 
 export interface GlobalArtifactWork {

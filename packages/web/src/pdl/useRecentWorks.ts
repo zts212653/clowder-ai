@@ -18,7 +18,9 @@ export interface RecentWorksCard {
   readonly kind: 'work' | 'delivery' | 'merged';
   readonly threadId?: string;
   readonly threadTitle?: string;
+  readonly sourceProjectPath?: string;
   readonly sourceMessageId?: string;
+  readonly sourceWorkContentRef?: string;
   /** Original artifact URL, when the Host exposes one. */
   readonly url?: string;
   /** Dedupe/ref key (`org/repo#123`, file path, …) that tells same-name works apart. */
@@ -35,6 +37,8 @@ interface RawWorksCard {
     readonly sourceMessageId?: string | null;
     readonly threadId?: string;
     readonly threadTitle?: string;
+    readonly sourceProjectPath?: string;
+    readonly work?: { readonly contentRef: string };
     readonly url?: string;
     readonly ref?: string;
     readonly createdAt?: number;
@@ -105,6 +109,8 @@ function artifactCard(
       kind: kind === 'merged' ? 'merged' : 'work',
       ...(artifact.threadId ? { threadId: artifact.threadId } : {}),
       ...(artifact.threadTitle ? { threadTitle: artifact.threadTitle } : {}),
+      ...(artifact.sourceProjectPath ? { sourceProjectPath: artifact.sourceProjectPath } : {}),
+      ...(artifact.work?.contentRef ? { sourceWorkContentRef: artifact.work.contentRef } : {}),
       ...(artifact.sourceMessageId ? { sourceMessageId: artifact.sourceMessageId } : {}),
       ...(artifact.url ? { url: artifact.url } : {}),
       ...(artifact.ref ? { ref: artifact.ref } : {}),

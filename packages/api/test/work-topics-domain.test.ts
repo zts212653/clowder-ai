@@ -11,6 +11,7 @@ import {
   buildAgentContextSnapshot,
   formatWorkTopicAgentContext,
 } from '../src/domains/work-topics/work-topic-agent-context.js';
+import { checkStartThread } from '../src/domains/work-topics/work-topic-directory-probe.js';
 import { WorkTopicError } from '../src/domains/work-topics/work-topic-errors.js';
 import { WorkTopicService } from '../src/domains/work-topics/work-topic-service.js';
 import { enrichDeliverySource } from '../src/domains/work-topics/work-topic-source-work.js';
@@ -205,6 +206,28 @@ function makeService(threadStore: ThreadStore, workspacePath: string, store = ma
 }
 
 describe('work topic domain', () => {
+  it('refuses a topic-selected runtime directory instead of redirecting to a different cwd', async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'wt-no-remap-'));
+    const runtime = join(root, 'runtime');
+    const workspace = join(root, 'workspace');
+    await Promise.all([mkdir(runtime), mkdir(workspace)]);
+    const env = {
+      CAT_CAFE_RUNTIME_ROOT: runtime,
+      CAT_CAFE_WORKSPACE_ROOT: workspace,
+      PROJECT_ALLOWED_ROOTS: workspace,
+    };
+    const previous = Object.keys(env).map((key) => [key, process.env[key]] as const);
+    t.after(async () => {
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(root, { recursive: true, force: true });
+    });
+    Object.assign(process.env, env);
+    assert.deepEqual(await checkStartThread(runtime), { ok: false, reason: 'runtime_read_only' });
+    assert.deepEqual(await checkStartThread(workspace), { ok: true, path: await realpath(workspace) });
+  });
   let workspace = '';
 
   before(async () => {

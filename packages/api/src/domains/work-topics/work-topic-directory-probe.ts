@@ -69,6 +69,8 @@ export async function checkStartThread(path: string): Promise<StartThreadCheck> 
   if (!validated.ok) {
     return { ok: false, reason: START_REASON_BY_PERSISTENT[validated.reason] ?? 'io_error' };
   }
+  // A topic binding is explicit. The ordinary project redirect would launch in a different directory.
+  if (validated.remappedFrom) return { ok: false, reason: 'runtime_read_only' };
   const restriction = await classifyProjectSelection(validated.path);
   if (restriction) return { ok: false, reason: START_REASON_BY_PERSISTENT[restriction] ?? 'denied_root' };
   return { ok: true, path: validated.path };
