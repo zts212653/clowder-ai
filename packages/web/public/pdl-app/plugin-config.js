@@ -21,28 +21,32 @@ const PCF_SRC = {}; /* 表单实例 → 数据来源 { plugin, fields, steps, te
 
 /* 对话选择器的选项不能停在启动子集上：打开这类字段时先把更早的会话补进侧栏投影，
    补完后重绘一行，选项就落到完整列表上。读取失败（包括该动作按约定返回 false）不重绘、
-   把这次打开记死，直到用户动了任一字段（等于显式重试）或表单重新打开才放行下一次请求，
-   否则聊天时钟之类的被动重绘会反复发请求。 */
+   失败只记在那次打开它的表单实例上：用户动了任一字段（显式重试）或这个表单重新打开
+   才放行下一次请求，换到别的插件表单不受牵连；否则聊天时钟之类的被动重绘会反复发请求。 */
 let pcfThreadsExpand = null;
-function pcfExpandThreadOptions() {
+const pcfThreadExpandFailed = {};
+function pcfExpandThreadOptions(inst) {
   if (!sidebarData().hasOlderThreads) return;
+  if (pcfThreadExpandFailed[inst]) return;
   if (pcfThreadsExpand) return;
+  const pending = inst;
   pcfThreadsExpand = chatAction('sidebarLoadEarlier')
     .then(function (loaded) {
+      pcfThreadsExpand = null;
       if (loaded === false) {
-        pcfThreadsExpand = 'failed';
+        pcfThreadExpandFailed[pending] = true;
         return;
       }
-      pcfThreadsExpand = null;
       render(true);
     })
     .catch(function () {
-      pcfThreadsExpand = 'failed';
+      pcfThreadsExpand = null;
+      pcfThreadExpandFailed[pending] = true;
     });
-} /* 正在读或已失败时都不再发请求 */
-function pcfRetryThreadOptions() {
-  if (pcfThreadsExpand === 'failed') pcfThreadsExpand = null;
-} /* 用户动了表单就是显式重试 */
+} /* 正在读或这个实例已失败时都不再发请求 */
+function pcfRetryThreadOptions(inst) {
+  delete pcfThreadExpandFailed[inst];
+} /* 用户动了表单、或这个表单重新打开，都是显式重试 */
 
 async function pcfCheckRecord(root) {
   try {
@@ -737,7 +741,7 @@ function pcfModel(inst, src) {
       }
       if (f.kind === 'boolean') return Object.assign(row, { value: pcfEffective(f, d) === 'true' });
       if (f.kind === 'member' || f.kind === 'thread') {
-        if (f.kind === 'thread') pcfExpandThreadOptions();
+        if (f.kind === 'thread') pcfExpandThreadOptions(inst);
         return Object.assign(row, {
           multiple: !!f.multiple,
           value: f.multiple ? pcfList(pcfEffective(f, d)) || [] : pcfEffective(f, d),
@@ -823,8 +827,11 @@ formDraft('pcf', {
   },
   drop: function () {
     S.pcf = {};
+    Object.keys(pcfThreadExpandFailed).forEach(function (inst) {
+      delete pcfThreadExpandFailed[inst];
+    });
   },
-}); /* 离开时放弃 = 草稿清掉，所以有草稿的就是正在改的那一份 */
+}); /* 离开时放弃 = 草稿清掉，所以有草稿的就是正在改的那一份；对话补读的失败标记同属这次打开，一并复位 */
 async function pcfSave(inst) {
   const st = pcfState(inst),
     bad = pcfValidate(inst);
@@ -851,7 +858,7 @@ function pcfSet(inst, key, v) {
   const st = pcfState(inst);
   st.draft[key] = v;
   delete st.errors[key];
-  pcfRetryThreadOptions();
+  pcfRetryThreadOptions(inst);
 }
 // On a plugin's configuration page (a source that saves itself), switches, dropdowns and multi-picks save at once,
 // only that field; text inputs keep the save bar. Inside a member form the member's save owns them.

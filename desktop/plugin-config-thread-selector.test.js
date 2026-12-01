@@ -109,6 +109,67 @@ test('thread selector expansion discipline (issue #2124 / review P2)', async (t)
     assert.equal(h.state.requests, 2, 'user edit must unlock one retry');
   });
 
+  await t.test('closing and reopening the form after failure retries exactly once', async () => {
+    const h = harness({ threads: recent, hasOlderThreads: true });
+    h.state.rejects = true;
+    vm.runInContext(
+      `pcfModel('i1', { plugin:'plug', installed:true, revision:'r1', fields:[{key:'t1',kind:'thread',label:'T1'}] })`,
+      h.sandbox,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.state.requests, 1);
+    assert.equal(h.state.renders, 0);
+    // A passive re-render of the still-open form must not retry.
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 1);
+    // Leaving the form (draft drop) ends the opening lifecycle; reopening retries once.
+    h.state.rejects = false;
+    vm.runInContext(`S.pcf = {}; Object.keys(pcfThreadExpandFailed).forEach(function(k){ delete pcfThreadExpandFailed[k]; })`, h.sandbox);
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 2, 'reopening after drop unlocks exactly one retry');
+  });
+
+  await t.test('failure marks are per-instance: another plugin form is unaffected', async () => {
+    const h = harness({ threads: recent, hasOlderThreads: true });
+    h.state.rejects = true;
+    vm.runInContext(
+      `pcfModel('i1', { plugin:'plug', installed:true, revision:'r1', fields:[{key:'t1',kind:'thread',label:'T1'}] })`,
+      h.sandbox,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.state.requests, 1);
+    // i1 failed; opening another plugin's form must still attempt its own expansion.
+    vm.runInContext(
+      `pcfModel('plug2', { plugin:'plug2', installed:true, revision:'r1', fields:[{key:'t1',kind:'thread',label:'T1'}] })`,
+      h.sandbox,
+    );
+    assert.equal(h.state.requests, 2, 'another plugin form is not blocked by i1 failure');
+    await new Promise((r) => setTimeout(r, 20));
+    // Both are now failed; neither passive re-render fires.
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1']); pcfModel('plug2', PCF_SRC['plug2'])`, h.sandbox);
+    assert.equal(h.state.requests, 2, 'passive re-renders of failed instances add no requests');
+  });
+
+  await t.test('failure marks are per-instance: edit on other instance does not unblock the failed one', async () => {
+    const h = harness({ threads: recent, hasOlderThreads: true });
+    h.state.rejects = true;
+    vm.runInContext(
+      `pcfModel('i1', { plugin:'plug', installed:true, revision:'r1', fields:[{key:'t1',kind:'thread',label:'T1'}] })`,
+      h.sandbox,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.state.requests, 1);
+    // Edit on a different instance must not unlock i1's failed mark.
+    h.state.rejects = false;
+    vm.runInContext(`pcfSet('other', 't1', 't-3')`, h.sandbox);
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 1, 'edits on another instance must not unlock i1');
+    // Edit on i1 itself unlocks exactly one retry.
+    vm.runInContext(`pcfSet('i1', 't1', 't-3')`, h.sandbox);
+    vm.runInContext(`pcfModel('i1', PCF_SRC['i1'])`, h.sandbox);
+    assert.equal(h.state.requests, 2, 'edit on the failed instance unlocks one retry');
+  });
+
   await t.test('successful expansion re-renders once and options expose older threads', async () => {
     const h = harness({ threads: recent, hasOlderThreads: true });
     vm.runInContext(
