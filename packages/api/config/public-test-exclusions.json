@@ -460,6 +460,31 @@
         "matchedFileCount": 4,
         "matchedFilesHash": "833af3f13f539eda977ee38929611b285dafeecc461489eb34a02813d49b7fce"
       }
+    },
+    {
+      "id": "watcher-memory-role-redis-resource-contract",
+      "match": "^test/watcher-memory-role-redis\\.test\\.js$",
+      "category": "resource_contract",
+      "reason": "This exact watcher presentation persistence test uses original Redis profile and taste stores and requires the native isolated Redis runner (test:redis). Public shard children deliberately deny Redis on port 0 and provision no Redis service. Keep its isolated-Redis execution as separate evidence; portable watcher presentation and approval contracts remain selected.",
+      "owner": "@codex61-sol",
+      "introducedBy": "Task1362: observed isolated-Redis guard failure in the complete public remaining-file preflight",
+      "expiresOn": "2026-12-31",
+      "audit": {
+        "reviewedOn": "2026-11-29",
+        "sourceHead": "62df9af4c3a9f91e170d2d232daca300d473a941",
+        "publicHead": "cd1eef48f8d49e3b30c008aca924360de1a02cda",
+        "status": "resource_contract",
+        "matchedFileCount": 1,
+        "matchedFilesHash": "1a03bbee3c36e85578805cf2af1c5e42400499e7fbc12ec2c6cfcd7e9e5282c6"
+      },
+      "publicAudit": {
+        "reviewedOn": "2026-11-29",
+        "sourceHead": "62df9af4c3a9f91e170d2d232daca300d473a941",
+        "publicHead": "cd1eef48f8d49e3b30c008aca924360de1a02cda",
+        "status": "resource_contract",
+        "matchedFileCount": 1,
+        "matchedFilesHash": "1a03bbee3c36e85578805cf2af1c5e42400499e7fbc12ec2c6cfcd7e9e5282c6"
+      }
     }
   ]
 }

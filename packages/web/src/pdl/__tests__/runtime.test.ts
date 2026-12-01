@@ -949,7 +949,12 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async () => {
+  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async ({
+    onTestFinished,
+  }) => {
+    // Arrival coalescing counts DOM changes; a wall-clock second must not change the runner label during its awaits.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 1, 11));
+    onTestFinished(() => clock.mockRestore());
     const { dom, w, data, port, errors } = await boot(undefined, (data) => {
       data.messages[1].content = 'Plain reply';
       data.messages[1].toolEvents = [
@@ -4848,7 +4853,7 @@ describe('unmodified runtime and project chat bindings', () => {
       });
       await w.__settled();
       expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
-        '/workspace-document?worktreeId=wt&path=owner.pptx',
+        '/workspace-document?worktreeId=wt&path=owner.pptx&embedded=1',
       );
       expect(page().textContent).toContain(w.eval("tc('workbench.fileInfoField.size')"));
       expect(page().textContent).toContain(w.eval("tc('workbench.fileInfoField.slides')"));
@@ -4870,11 +4875,18 @@ describe('unmodified runtime and project chat bindings', () => {
         },
       });
       await w.__settled();
-      expect(page().querySelector('iframe')).toBeNull();
+      expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=owner.docx&embedded=1',
+      );
       page().querySelector('[data-act="fileOffice"]').click();
       await w.__settled();
       expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
-        '/workspace-document?worktreeId=wt&path=owner.docx',
+        '/workspace-document?worktreeId=wt&path=owner.docx&embedded=1&mode=edit',
+      );
+      page().querySelector('[data-act="fileOffice"]').click();
+      await w.__settled();
+      expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=owner.docx&embedded=1',
       );
       expect(errors).not.toHaveBeenCalled();
     } finally {
@@ -8708,8 +8720,13 @@ describe('W2 handler coverage', () => {
       };
       w.clowderChat.update(port);
       w.eval("A.msgJump({ mid: 'receipt' })");
-      await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith('reply-1'));
-      expect(w.eval("S.folds['memo:reply-1']")).toBe(true);
+      await vi.waitFor(() => {
+        expect(scroll).toHaveBeenCalledWith('reply-1');
+        expect(w.eval("S.folds['memo:reply-1']")).toBe(true);
+        expect(w.clowderChat.messageJumpTarget).toBe('receipt');
+      });
+      await w.__settled();
+      expect(w.clowderChat.messageJumpTarget).toBe('receipt');
     } finally {
       await w.__settled();
       dom.window.close();

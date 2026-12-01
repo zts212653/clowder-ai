@@ -46,6 +46,7 @@ import {
 } from './preview-auto-open-delivery';
 import { hasStaleActiveThreadPresentation } from './queue-active-invocation-reconciliation';
 import { bumpLiveQueueHydrateEpoch, getLiveQueueHydrateEpoch, reconcileThreadWithServer } from './queue-reconciliation';
+import { settleOwnedSendNotices } from './send-error-notice';
 import { useThreadHistoryReconciliation } from './thread-history-watermark';
 
 export { reconcileThreadWithServer } from './queue-reconciliation';
@@ -956,6 +957,7 @@ export function useSocket(
         refreshActiveExecutionForThread(data.threadId);
       }
       const queue = normalizeQueueEntries(data.queue);
+      settleOwnedSendNotices(data.threadId, queue);
       observeQueuedSendAttempts(data.threadId, queue);
       if (!needs('chat.queue', data.threadId)) return;
       const store = useChatStore.getState();
@@ -1079,6 +1081,7 @@ export function useSocket(
         }>;
       }) => {
         if (needs('sidebar')) void invalidateSidebarProjection();
+        settleOwnedSendNotices(data.threadId, data.messages ?? []);
         observeDeliveredSendAttempts(data.threadId, data.messages ?? []);
         if (needs('chat.messages', data.threadId))
           useChatStore

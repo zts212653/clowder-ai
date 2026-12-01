@@ -76,6 +76,7 @@ import {
   getThreadDraft,
   hasLegacyThreadDraft,
   hasPendingThreadDraft,
+  persistThreadDraftText,
   readVerifiedLegacyThreadDraft,
   subscribeContextAttachmentDrafts,
   subscribeThreadDrafts,
@@ -112,6 +113,7 @@ import { useToastStore } from '@/stores/toastStore';
 import { API_URL, apiFetch } from '@/utils/api-client';
 import { type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
 import { parseChatGptConversationUrl } from '@/utils/chatgpt-chat-url';
+import { readComposerSendAttempt, writeComposerSendAttempt } from '@/utils/composer-send-attempt';
 import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
 import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
@@ -132,6 +134,7 @@ import {
 } from './default-composer-draft';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
+import { createInterfaceReloadSession } from './interface-reload-guard';
 import {
   createNativeMember,
   pickMemberTemplate,
@@ -291,19 +294,6 @@ function subscribeDraftOwner(onChange: () => void): () => void {
   };
 }
 
-/** The last send attempt per conversation (its key and what was sent), kept with the draft across a reload. */
-type SendAttempt = { key: string; signature: string };
-const SEND_ATTEMPTS = 'pdl-send-attempts';
-function readSendAttempt(threadId: string): SendAttempt | undefined {
-  return (JSON.parse(sessionStorage.getItem(SEND_ATTEMPTS) || '{}') as Record<string, SendAttempt>)[threadId];
-}
-function writeSendAttempt(threadId: string, attempt: SendAttempt | null) {
-  const all = JSON.parse(sessionStorage.getItem(SEND_ATTEMPTS) || '{}') as Record<string, SendAttempt>;
-  if (attempt) all[threadId] = attempt;
-  else delete all[threadId];
-  sessionStorage.setItem(SEND_ATTEMPTS, JSON.stringify(all));
-}
-
 /**
  * Sends one conversation's draft. The draft stays where it is until the server takes it: `hold` locks that
  * conversation's input meanwhile, a refused or failed send changes nothing, and sending the same content
@@ -319,14 +309,13 @@ export async function sendHeldDraft(input: {
   hold: (on: boolean) => void;
   clear: () => void;
 }): Promise<boolean> {
-  const attemptScope = JSON.stringify([input.owner, input.threadId]);
-  const prior = readSendAttempt(attemptScope);
+  const prior = readComposerSendAttempt(input.threadId, input.owner);
   const key = input.recoveredAttemptKey ?? (prior?.signature === input.signature ? prior.key : crypto.randomUUID());
-  if (input.keyed) writeSendAttempt(attemptScope, { key, signature: input.signature });
+  if (input.keyed) writeComposerSendAttempt(input.threadId, input.owner, { key, signature: input.signature });
   input.hold(true);
   try {
     if ((await input.send(key)) === false) return false;
-    writeSendAttempt(attemptScope, null);
+    writeComposerSendAttempt(input.threadId, input.owner, null);
     input.clear();
     return true;
   } finally {
@@ -342,14 +331,15 @@ export function PdlAppHost() {
     () => true,
     () => false,
   );
-  const exportAddress = readThreadExportAddress(new URL(browserPath, 'https://pdl.invalid'));
+  const address = new URL(browserPath, 'https://pdl.invalid');
+  const exportAddress = readThreadExportAddress(address);
   const threadId = exportAddress?.threadId ?? getThreadIdFromPathname(browserPath);
   const pendingJump = useRef<PendingThreadJump | null>(null);
   // An address that names a message (/thread/:id?message=…&block=… — links in messages, matter sources) opens that
   // thread at that message, and at that card part when it names one, through the same jump as an in-app link. Each
   // address is taken once.
   const addressJump = useRef('');
-  const addressQuery = new URL(browserPath, 'https://pdl.invalid').searchParams;
+  const addressQuery = address.searchParams;
   const addressMid = addressQuery.get('message') ?? addressQuery.get('messageId');
   const addressBlock = addressQuery.get('block');
   if (addressMid && addressJump.current !== browserPath) {
@@ -360,11 +350,14 @@ export function PdlAppHost() {
   // view (?message=…), or nothing at the latest. A refresh reopens there through the same address jump, which puts
   // that message in the middle again, so the record stays put; writing the address is not itself a jump.
   useEffect(() => {
-    const settle = (event: Event) => {
-      const stream = event.target;
-      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+    const updateAddress = (stream: HTMLElement) => {
+      if (!stream.isConnected) return;
       const url = new URL(window.location.href);
       if (!url.pathname.startsWith('/thread/')) return;
+      if (pendingJump.current?.threadId === getThreadIdFromPathname(url.pathname)) return;
+      const requestedMid = url.searchParams.get('message') ?? url.searchParams.get('messageId');
+      // At a scroll boundary the visible destination can be away from the viewport center.
+      if (requestedMid && requestedMid === window.clowderChat?.messageJumpTarget) return;
       const view = stream.getBoundingClientRect(),
         middle = (view.top + view.bottom) / 2;
       const message =
@@ -383,6 +376,18 @@ export function PdlAppHost() {
       addressJump.current = next;
       window.history.replaceState(window.history.state, '', next);
     };
+    const settle = (event: Event) => {
+      const stream = event.target;
+      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+      if (!window.clowderChat?.messageJumpPending) {
+        updateAddress(stream);
+        return;
+      }
+      // A message jump can still be correcting the browser's first clamped scroll.
+      requestAnimationFrame(() => {
+        if (!window.clowderChat?.messageJumpPending) updateAddress(stream);
+      });
+    };
     document.addEventListener('scrollend', settle, true);
     return () => document.removeEventListener('scrollend', settle, true);
   }, []);
@@ -399,7 +404,7 @@ export function PdlAppHost() {
       <div id="app" />
       {inBrowser && (
         <ChatBinding
-          key={browserPath.includes('#export-') ? browserPath : 'console'}
+          key={exportAddress ? `export:${exportAddress.threadId}${address.search}` : 'console'}
           threadId={threadId}
           pendingJump={pendingJump}
           needed={needed}
@@ -1076,6 +1081,53 @@ function ChatBinding({
   replyCurrent.current = replyOutput;
   const current = useRef(data);
   current.current = data;
+  const reloadActivity = useRef(false);
+  reloadActivity.current = preparingImages || Object.keys(sendingThreads).length > 0;
+  useEffect(() => {
+    const subscribe = window.desktopBridge?.onPrepareInterfaceReload;
+    if (!drafting || !subscribe) return;
+    let composing: Element | null = null;
+    const start = (event: CompositionEvent) => {
+      if (event.target instanceof Element) composing = event.target;
+    };
+    const end = (event: Event) => {
+      if (event.target === composing) composing = null;
+    };
+    document.addEventListener('compositionstart', start, true);
+    document.addEventListener('compositionend', end, true);
+    document.addEventListener('focusout', end, true);
+    const locallyHeldFile = () =>
+      [...threadImageDrafts].some(([id, files]) => files.some((file) => id === 'default' || !draftFile.has(file)));
+    const read = (): ComposerDraft => ({
+      text: ui.current.draft!['chat-input'],
+      images: current.current.images.flatMap((file) => draftFile.get(file) ?? []),
+      contexts: current.current.contexts,
+      ...(current.current.reply ? { replyTo: current.current.reply.id } : {}),
+    });
+    const reload = createInterfaceReloadSession({
+      document,
+      workbench: () => project.current?.workbench,
+      composing: () => composing,
+      busy: () => reloadActivity.current,
+      locallyHeldFile,
+      readThreadId: () => current.current.threadId,
+      readDraft: read,
+      persist: async (draft) => {
+        const threadId = current.current.threadId;
+        return threadId === 'default'
+          ? persistThreadDraftText(threadId, draft.text)
+          : ((await serverDraft.current?.persistForReload(draft)) ?? false);
+      },
+    });
+    const unsubscribe = subscribe(reload.prepare, reload.release);
+    return () => {
+      unsubscribe();
+      reload.release();
+      document.removeEventListener('compositionstart', start, true);
+      document.removeEventListener('compositionend', end, true);
+      document.removeEventListener('focusout', end, true);
+    };
+  }, [drafting]);
   // Only the part that went out is removed from the local composer.
   const clearSentDraft = (sent: string, snapshot: ComposerAdmissionSnapshot): ComposerDraft => {
     if (sent === 'default') {
@@ -1113,6 +1165,10 @@ function ChatBinding({
       syncContextAttachmentDraftToStorage(sent, remainingContexts);
       syncReplyDraftToStorage(sent, replyTo);
     }
+    store.setThreadHasDraft(
+      sent,
+      Boolean(text.trim() || remainingImages.length || remainingContexts.length || replyTo),
+    );
     return persistedDraft({ text, images: remainingImages, contextAttachments: remainingContexts, replyTo });
   };
   const playback = useRef({ state: speech.state, messageId: speech.activeMessageId });
@@ -2799,7 +2855,7 @@ export function ComposerInputBinding({
       ui.current.target,
       ui.current.whisper ? ui.current.whisperTo : undefined,
     ),
-    onRecoveryEdit: (id) => writeSendAttempt(JSON.stringify([session.ownerUserId, id]), null),
+    onRecoveryEdit: (id) => writeComposerSendAttempt(id, session.ownerUserId, null),
   });
   useLayoutEffect(() => {
     serverDraft.current = draft;

@@ -84,6 +84,15 @@ export function readPluginConfig(projectRoot: string, pluginId: string): Record<
   return result;
 }
 
+/** Preserves explicit clear tombstones for compatibility reads; operation metadata stays private. */
+export function readPluginConfigEntries(projectRoot: string, pluginId: string): Record<string, string | null> {
+  const result: Record<string, string | null> = {};
+  for (const [key, value] of Object.entries(readRawConfig(projectRoot, pluginId))) {
+    if (typeof value === 'string' || value === null) result[key] = value;
+  }
+  return result;
+}
+
 function operationState(value: unknown): OperationState | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;

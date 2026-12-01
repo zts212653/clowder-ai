@@ -249,7 +249,7 @@ if(args[0]==='repo')console.log('fixture/repo');else if(args.includes('--paginat
   }
 });
 
-test('a native refusal after originals disappear keeps the sole recovery copy and pauses retries', () => {
+test('a refusal after originals disappear keeps the sole recovery copy and pauses retries', () => {
   const f = fixture();
   try {
     const path = f.make('partial-removal');
@@ -276,7 +276,7 @@ test('a native refusal after originals disappear keeps the sole recovery copy an
             }
           },
         }),
-      /git worktree remove refused/,
+      /original.*changed before removal/,
     );
     const [r] = automaticReleaseTransactions(f.repo);
     assert.equal(r.state, 'interrupted');

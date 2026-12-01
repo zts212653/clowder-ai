@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { type GlobalArtifactDTO, matchesWorkType, type ThreadArtifactDTO, type WorkTypeFilter } from '@cat-cafe/shared';
+import {
+  type GlobalArtifactDTO,
+  isWorksCatalogueArtifact,
+  matchesWorkType,
+  resolveWorksPanelPolicy,
+  type ThreadArtifactDTO,
+  type WorksPanelPolicy,
+  type WorkTypeFilter,
+} from '@cat-cafe/shared';
 import { z } from 'zod';
 import type { IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
 import { getTimelineOrderTime, isThreadMessageVisibleToViewer } from '../../stores/visibility.js';
@@ -57,6 +65,7 @@ export async function readWorksMessageChunk(input: {
   threads: ReadonlyMap<string, string>;
   filter: WorkTypeFilter;
   home: boolean;
+  policy?: WorksPanelPolicy;
   limit: number;
   rawBudget: number;
   accepted(threadId: string, messages: readonly StoredMessage[]): Promise<ThreadArtifactDTO[]>;
@@ -64,8 +73,9 @@ export async function readWorksMessageChunk(input: {
   let { before, resume } = input.position;
   let remaining = input.rawBudget;
   const rows: WorkRow<MessagePosition>[] = [];
+  const policy = input.policy ?? resolveWorksPanelPolicy();
   const matches = (item: ThreadArtifactDTO) =>
-    item.shelf !== undefined && matchesWorkType(item, input.filter) && (!input.home || item.shelf === 'work');
+    isWorksCatalogueArtifact(item, input.home, policy) && matchesWorkType(item, input.filter);
   while (remaining > 0) {
     const rawLimit = Math.min(128, remaining);
     const page = await input.store.getOwnerBeforeBounded(

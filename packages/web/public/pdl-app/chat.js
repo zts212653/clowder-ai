@@ -665,6 +665,7 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');
     if (composer && COMPOSING_FIELDS.has(composer)) composer.remove();
@@ -677,6 +678,12 @@ function chatUpdate(port) {
   chatDataRender();
 }
 window.clowderChat = {
+  get messageJumpPending() {
+    return JUMP_WAIT !== null || !!CS?.pendingMid;
+  },
+  get messageJumpTarget() {
+    return JUMP_LANDED;
+  },
   update: chatUpdate,
   pushSidebar: pushSidebar,
   pushProject: pushProjectData,
@@ -1302,6 +1309,9 @@ window.clowderChat = {
     A.streamLatest = function () {
       streamScrollTo(null);
     };
+    STREAM_OLDER.loading = function () {
+      return chatRead('chatPage').older === 'loading';
+    };
     STREAM_OLDER.load = function (done) {
       if (chatRead('chatPage').older !== 'idle') return false;
       chatAction('older').then(done);
@@ -1698,7 +1708,7 @@ window.clowderChat = {
       },
     });
     onRender(function () {
-      if (CS.pendingMid) {
+      if (CS.pendingMid && document.getElementById('stream')) {
         const target = CS.pendingMid,
           block = CS.pendingBlock;
         delete CS.pendingMid;
@@ -1714,7 +1724,7 @@ window.clowderChat = {
               if (S.folds[carrier.memoFold.key]) return;
               S.folds[carrier.memoFold.key] = true;
               render(true);
-              scrollToMessage(carrier.mid);
+              scrollToMessage(target);
               return;
             }
             // A jump that names a card lands on that card part of the message.
@@ -1724,7 +1734,7 @@ window.clowderChat = {
       }
     });
     bindAppearance();
-    bindPluginSpaces();
+    const pluginsReady = bindPluginSpaces();
     bindPluginRequests();
     bindOwnerProjections();
     bindProject();
@@ -1753,16 +1763,21 @@ window.clowderChat = {
       applyAssets();
       // the address after # reopens the page it names (settings, member, plugin…); the thread itself is in the path
       const address = (location.hash || '').replace('#', '');
-      if (chatPort.exportMids === undefined && address && !/^(chat|home|export)(-|$)/.test(address))
-        go(address, { address: true });
-      else
-        go(
-          chatPort.exportMids === undefined
-            ? chatPort.threadId === 'default'
-              ? 'home'
-              : 'chat'
-            : 'export-' + chatPort.threadId,
-        );
+      const threadPage = chatPort.threadId === 'default' ? 'home' : 'chat';
+      if (chatPort.exportMids !== undefined) go('export-' + chatPort.threadId);
+      else if (address && !/^(chat|home|export)(-|$)/.test(address)) {
+        const options = { address: true, deferMissing: true };
+        if (go(address, options) === false) {
+          go(threadPage);
+          const fallbackUrl = location.href;
+          const fallbackNavigationRevision = navigationRevision;
+          // The user can navigate away and return to this URL before the plugin is ready.
+          void pluginsReady().then(function () {
+            if (navigationRevision === fallbackNavigationRevision && location.href === fallbackUrl)
+              go(address, options);
+          });
+        }
+      } else go(threadPage);
       bootDone();
     });
     // React loads these classic scripts after the native event; the engine runs its own startup phases.

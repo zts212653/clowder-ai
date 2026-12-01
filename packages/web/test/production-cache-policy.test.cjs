@@ -16,6 +16,7 @@ const WEB_ROOT = path.resolve(__dirname, '..');
 const SERVICE_WORKER_PATH = path.join(WEB_ROOT, 'public', 'sw.js');
 const PRERENDER_MANIFEST_PATH = path.join(WEB_ROOT, '.next', 'prerender-manifest.json');
 const CHAT_DOCUMENT_ROUTES = ['/', '/thread/pwa-cache-policy-probe'];
+const IMAGE_EXPORT_DOCUMENT = '/thread-image-export/pwa-cache-policy-probe';
 
 function readProductionArtifacts() {
   assert.ok(fs.existsSync(SERVICE_WORKER_PATH), 'run the production Web build before this test (missing public/sw.js)');
@@ -40,6 +41,25 @@ function findHashedChunkUrl(serviceWorker) {
   const match = serviceWorker.match(/url:"(\/_next\/static\/chunks\/[^"?]+\.[a-f0-9]{8,}\.js)"/);
   assert.ok(match, 'the generated service worker must retain content-hashed JavaScript chunks');
   return match[1];
+}
+
+async function readPdlDocument(origin, route) {
+  const response = await fetch(`${origin}${route}`);
+  assert.equal(response.status, 200, route);
+  const html = await response.text();
+  assert.match(html, /<div id="app"/, `${route} must mount the PDL host`);
+  for (const [link] of html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/g)) {
+    const href = link.match(/\bhref="([^"]+)"/)?.[1];
+    if (!href?.startsWith('/_next/static/css/')) continue;
+    const stylesheet = await fetch(`${origin}${href}`);
+    assert.equal(stylesheet.status, 200, href);
+    assert.doesNotMatch(
+      await stylesheet.text(),
+      /\[data-message-action-unavailable\]|\.w-chip-avatars\b|(?:^|[},])\s*\.work-gallery-open::?after\b/,
+      `${route} must keep the classic global styles out (${href})`,
+    );
+  }
+  return html;
 }
 
 describe('production PWA cache policy', () => {
@@ -133,7 +153,7 @@ describe('production PWA cache policy', () => {
   });
 
   it('serves documents as non-cacheable while keeping hashed assets immutable', async () => {
-    for (const route of CHAT_DOCUMENT_ROUTES) {
+    for (const route of [...CHAT_DOCUMENT_ROUTES, IMAGE_EXPORT_DOCUMENT]) {
       const response = await fetch(`${origin}${route}`);
       assert.equal(response.status, 200, route);
       const cacheControl = readCacheControl(response);
@@ -156,27 +176,15 @@ describe('production PWA cache policy', () => {
     assert.ok(chunkCacheControl.has('immutable'));
   });
 
-  it('keeps the classic global styles out of PDL chat documents', async () => {
+  it('keeps the classic global styles out of PDL chat and image-export documents', async () => {
     const previousDeployment = process.env.CAT_CAFE_DEPLOYMENT_ID;
-    process.env.CAT_CAFE_DEPLOYMENT_ID = 'alpha';
     try {
-      for (const route of CHAT_DOCUMENT_ROUTES) {
-        const response = await fetch(`${origin}${route}`);
-        assert.equal(response.status, 200, route);
-        const html = await response.text();
-        assert.match(html, /data-cat-cafe-web-shell="pdl"/, route);
-        for (const [link] of html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/g)) {
-          const href = link.match(/\bhref="([^"]+)"/)?.[1];
-          if (!href?.startsWith('/_next/static/css/')) continue;
-          const stylesheet = await fetch(`${origin}${href}`);
-          assert.equal(stylesheet.status, 200, href);
-          assert.doesNotMatch(
-            await stylesheet.text(),
-            /\[data-message-action-unavailable\]|\.w-chip-avatars\b|(?:^|[},])\s*\.work-gallery-open::?after\b/,
-            `${route} must keep the classic global styles out (${href})`,
-          );
-        }
+      process.env.CAT_CAFE_DEPLOYMENT_ID = 'alpha';
+      for (const route of [...CHAT_DOCUMENT_ROUTES, IMAGE_EXPORT_DOCUMENT]) {
+        assert.match(await readPdlDocument(origin, route), /data-cat-cafe-web-shell="pdl"/, route);
       }
+      process.env.CAT_CAFE_DEPLOYMENT_ID = 'development';
+      await readPdlDocument(origin, IMAGE_EXPORT_DOCUMENT);
     } finally {
       if (previousDeployment === undefined) delete process.env.CAT_CAFE_DEPLOYMENT_ID;
       else process.env.CAT_CAFE_DEPLOYMENT_ID = previousDeployment;

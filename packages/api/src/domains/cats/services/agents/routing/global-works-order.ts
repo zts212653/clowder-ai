@@ -1,6 +1,7 @@
 import {
   artifactCatalogueTime,
   type GlobalArtifactDTO,
+  resolveWorksPanelPolicy,
   type ThreadArtifactDTO,
   type WorkTypeFilter,
 } from '@cat-cafe/shared';
@@ -90,7 +91,13 @@ export function startOrderedWorks(input: {
   accepted(threadId: string, messages: readonly StoredMessage[]): Promise<ThreadArtifactDTO[]>;
   measure?: ArtifactReadMeasure;
 }) {
-  const scope = JSON.stringify([input.filter, input.home, 'shelves-kd10']);
+  const policy = resolveWorksPanelPolicy();
+  const scope = JSON.stringify([
+    input.filter,
+    input.home,
+    'shelves-kd10',
+    ...(policy === 'split-shelves' ? [] : [policy]),
+  ]);
   const state: Cursor = input.cursor
     ? readCursor(input.cursor, input.userId, scope)
     : {
@@ -115,6 +122,7 @@ export function startOrderedWorks(input: {
     const read = () =>
       readWorksMessageChunk({
         ...input,
+        policy,
         indexOwner,
         viewer: input.userId,
         startedAt: state.startedAt,

@@ -35,6 +35,7 @@ import type { TaskItem } from '@/stores/taskStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { currentRecoveryGeneration, isDecidedByRead } from '@/stores/thread-recovery';
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 import {
   CHAT_LAYOUT_CHANGED_EVENT,
   isChatReadingCaptureRequest,
@@ -108,6 +109,7 @@ import {
 } from '@/utils/teleport';
 import { type HistoryPageRange, historyRangeAfterRead } from './history-page-range';
 import { hydrateQueueActiveInvocationSlots, type QueueActiveInvocationSlot } from './queue-active-invocation-hydration';
+import { settleOwnedSendNotices } from './send-error-notice';
 import { acknowledgeThreadHistoryWatermark, readThreadHistoryWatermark } from './thread-history-watermark';
 import { useSendAttempts } from './useSendAttempts';
 import { useViewportMessageTimeline } from './useViewportMessageTimeline';
@@ -1620,6 +1622,7 @@ export function useChatHistory(
       const controller = abortRef.current;
       if (!controller) return;
       const fetchForThread = threadId; // capture at call time
+      const fetchSession = apiSessionIdentity.getSnapshot();
 
       loadingRef.current = true;
       setThreadLoadingHistory(fetchForThread, true);
@@ -1755,6 +1758,20 @@ export function useChatHistory(
               !message.extra?.semanticEvent ||
               resolveProviderSemanticMessage(message.extra.semanticEvent).action !== 'suppress',
           );
+        const store = useChatStore.getState();
+        const activeConversation =
+          store.currentThreadId === fetchForThread ||
+          (store.viewMode === 'split' && store.splitPaneThreadIds.includes(fetchForThread));
+        if (
+          activeConversation &&
+          (fetchSession.ownerUserId === null || fetchSession === apiSessionIdentity.getSnapshot()) &&
+          (!data.threadId || data.threadId === fetchForThread)
+        ) {
+          settleOwnedSendNotices(
+            fetchForThread,
+            historyMsgs.filter((message: ChatMessageData) => message.type === 'user'),
+          );
+        }
         if (options?.replace) {
           // Merge only against the captured Thread's projection, then replace that
           // projection atomically. The flat compatibility view may already point at

@@ -93,8 +93,8 @@ async function coldProcess(dbPath, configPath, primary) {
       { embedMode:'on', embedModel:'fixture-old', embedDim:4, embedUrl:primary, embedTimeoutMs:1000, maxModelMemMb:32 },
       { getDeployment:()=>deployment, requireLegacyConsumer:true });
     const result = await lifecycle.activate('on');
-    console.log(JSON.stringify({ ...result, desired:deployment.activeId, effective:lifecycle.getGenerationStatus().effective,
-      legacy:lifecycle.getLegacyConsumerService()?.getModelInfo(), primary:lifecycle.getService()?.getModelInfo() }));
+    process.stdout.write('RETAINED_VECTOR_RESULT ' + JSON.stringify({ ...result, desired:deployment.activeId, effective:lifecycle.getGenerationStatus().effective,
+      legacy:lifecycle.getLegacyConsumerService()?.getModelInfo(), primary:lifecycle.getService()?.getModelInfo() }) + '\\n');
     lifecycle.deactivate();store.close();`;
   const env = { ...process.env };
   delete env.EMBED_G0_URL;
@@ -116,7 +116,12 @@ async function coldProcess(dbPath, configPath, primary) {
     child.on('close', (code) => {
       clearTimeout(timeout);
       if (code !== 0) reject(new Error(`cold fixture failed: ${stderr}`));
-      else resolve(JSON.parse(stdout.trim().split('\n').at(-1)));
+      else {
+        const prefix = 'RETAINED_VECTOR_RESULT ';
+        const resultLine = stdout.split('\n').find((line) => line.startsWith(prefix));
+        if (!resultLine) reject(new Error('cold fixture omitted its structured result'));
+        else resolve(JSON.parse(resultLine.slice(prefix.length)));
+      }
     });
   });
 }

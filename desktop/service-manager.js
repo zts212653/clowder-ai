@@ -22,7 +22,7 @@ const {
   stopOwnedStartupProcess,
 } = require('./startup-services');
 const { resolveExternalNodeEntry } = require('./subprocess-entry');
-const { readClientHomes, resolveDefaultClientHomes } = require('./client-homes');
+const { CLIENT_HOME_ENV_KEYS, readClientHomes, resolveDefaultClientHomes } = require('./client-homes');
 const windowsUserPath = require('./windows-user-path');
 const {
   consumeMemoryFallbackConsent,
@@ -35,6 +35,55 @@ const MAX_WAIT_MS = 120_000;
 const REDIS_FALLBACK_PORT_CHECK_MS = 5_000;
 const startupIds = new WeakMap();
 const startupPaths = { API: '/health', Web: '/' };
+
+// Selected profiles own app-managed output. Filter the inherited names before
+// rebuilding HOME/state paths; Windows env keys remain case-insensitive after
+// process.env has been copied into an ordinary JavaScript object.
+// Native-client bindings, authorized workspace inputs and provider options are
+// separate inputs and remain available to the existing binding logic below.
+const SELECTED_ROOT_ENV_KEYS = new Set([
+  'HOME',
+  'USERPROFILE',
+  'LOCALAPPDATA',
+  'CAT_CAFE_DATA_DIR',
+  'CAT_CAFE_WORKSPACE_ROOT',
+  'CAT_CAFE_RUNTIME_ROOT',
+  'CAT_CAFE_CONFIG_ROOT',
+  'CAT_CAFE_GLOBAL_CONFIG_ROOT',
+  'ALLOWED_WORKSPACE_DIRS',
+  'WORLD_DB',
+  'TASK_OUTCOME_DB',
+  'GLOBAL_KNOWLEDGE_DB',
+  'EVENT_MEMORY_DB',
+  'LISTEN_MODE_DB',
+  'ANNOTATION_DATA_DIR',
+  'SIGNALS_ROOT_DIR',
+  'TRANSCRIPT_DIR',
+  'CAT_CAFE_WATCHER_BACKFILL_MANIFEST_PATH',
+  'CAT_CAFE_MCP_CREDS_DIR',
+  'CAT_CAFE_AGY_PROFILE_ROOT',
+  'CAT_CAFE_AGY_CWD_ROOT',
+  'EVIDENCE_DB',
+  'TRANSCRIPT_DATA_DIR',
+  'UPLOAD_DIR',
+  'LOG_DIR',
+  'CONNECTOR_MEDIA_DIR',
+  'TTS_CACHE_DIR',
+  'AUDIT_LOG_DIR',
+  'CLI_RAW_ARCHIVE_DIR',
+  'MEMORY_STORE',
+  'CAT_CAFE_INVOCATION_REGISTRY',
+  'REDIS_URL',
+  'NODE_PATH',
+]);
+
+function removeEnvironmentKeys(env, keys) {
+  const names = new Set(Array.from(keys, (key) => key.toUpperCase()));
+  for (const key of Object.keys(env)) {
+    if (names.has(key.toUpperCase())) delete env[key];
+  }
+  return env;
+}
 
 // Ordinary installs must fail closed when Redis is unavailable: running the API
 // on an in-memory store silently makes history and queued work non-durable.
@@ -68,7 +117,7 @@ const ARCH_SEG = process.arch === 'arm64' ? 'arm64' : 'x64';
 // Reads brand name from electron-builder config — single source of truth
 // shared with main.js (which imports USER_DATA_DIR from this module).
 function resolveUserDataDir() {
-  const { instanceRoot } = resolveDesktopRuntime();
+  const { instanceRoot, dataRoot } = resolveDesktopRuntime();
   if (instanceRoot) return instanceRoot;
   let brandName;
   try {
@@ -76,9 +125,11 @@ function resolveUserDataDir() {
   } catch {
     brandName = 'Clowder AI';
   }
-  const base = IS_MAC
-    ? path.join(process.env.HOME || os.homedir(), 'Library', 'Application Support')
-    : process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local');
+  const base =
+    dataRoot ??
+    (IS_MAC
+      ? path.join(process.env.HOME || os.homedir(), 'Library', 'Application Support')
+      : process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local'));
   return path.join(base, brandName);
 }
 
@@ -197,8 +248,9 @@ class ServiceManager {
       }),
     );
     if (occupied.some(Boolean)) throw occupiedDesktopPorts(occupied.filter(Boolean).join('、'));
-    if (resolveDesktopRuntime().instanceRoot && (await this._isPortOpen(this.redisPort))) {
-      throw new Error(`Isolated desktop port ${this.redisPort} is already occupied`);
+    const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
+    if ((instanceRoot || dataRoot || rejectExistingRedis) && (await this._isPortOpen(this.redisPort))) {
+      throw new Error(`${instanceRoot ? 'Isolated' : 'Persistent'} desktop port ${this.redisPort} is already occupied`);
     }
 
     // ---- Pre-flight checks ----
@@ -474,13 +526,15 @@ class ServiceManager {
 
   _buildApiEnv(userDataDir) {
     const salt = this._getOrCreateTelemetrySalt(userDataDir);
+    const { instanceRoot, dataRoot } = resolveDesktopRuntime();
     return {
       // Binary lookup and runtime-path redirection are one API contract.
       // Keep writable project data outside the installation and respect an
       // ordinary deployment's existing explicit workspace selection.
       CAT_CAFE_RUNTIME_ROOT: this.root,
-      CAT_CAFE_WORKSPACE_ROOT: process.env.CAT_CAFE_WORKSPACE_ROOT?.trim() || path.join(userDataDir, 'project'),
-      ...(resolveDesktopRuntime().instanceRoot
+      CAT_CAFE_WORKSPACE_ROOT:
+        (!dataRoot && process.env.CAT_CAFE_WORKSPACE_ROOT?.trim()) || path.join(userDataDir, 'project'),
+      ...(instanceRoot
         ? {
             CAT_CAFE_CONFIG_ROOT: path.join(userDataDir, 'project'),
             CAT_CAFE_WORKSPACE_ROOT: path.join(userDataDir, 'project'),
@@ -534,12 +588,14 @@ class ServiceManager {
     const portableRedis = path.join(redisDir, `redis-server${EXE_SUFFIX}`);
     // An isolated instance can never degrade, so its failures must not advertise
     // the one-launch memory choice the dialog would otherwise offer.
-    const isolated = Boolean(resolveDesktopRuntime().instanceRoot);
+    const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
+    const isolated = Boolean(instanceRoot);
     const fail = (reason) => new RedisUnavailableError(reason, this.redisPort, { allowMemoryOnce: !isolated });
 
     // Already running — verify it is actually Redis
     if (await this._isPortOpen(this.redisPort)) {
-      if (isolated) throw new Error(`Isolated Redis port ${this.redisPort} is already occupied`);
+      if (isolated || dataRoot || rejectExistingRedis)
+        throw new Error(`${isolated ? 'Isolated' : 'Persistent'} Redis port ${this.redisPort} is already occupied`);
       const isRedis = await this._verifyRedisPing(this.redisPort);
       if (isRedis) {
         this.onStatus(`Redis already running on ${this.redisPort}`);
@@ -696,7 +752,7 @@ class ServiceManager {
 
   _startProcess(name, cmd, args, opts = {}) {
     this.startupAbort?.signal.throwIfAborted();
-    const { instanceRoot } = resolveDesktopRuntime();
+    const { instanceRoot, dataRoot, useInstallDataRoot } = resolveDesktopRuntime();
     const inherited = instanceRoot
       ? Object.fromEntries(
           Object.entries(process.env).filter(([key]) =>
@@ -714,7 +770,9 @@ class ServiceManager {
             ].includes(key.toUpperCase()),
           ),
         )
-      : process.env;
+      : dataRoot
+        ? removeEnvironmentKeys({ ...process.env }, SELECTED_ROOT_ENV_KEYS)
+        : process.env;
     const env = {
       ...inherited,
       ...(instanceRoot
@@ -734,6 +792,14 @@ class ServiceManager {
             REDIS_PORT: String(this.redisPort),
             API_SERVER_HOST: '127.0.0.1',
             NODE_ENV: 'production',
+          }
+        : {}),
+      ...(dataRoot
+        ? {
+            HOME: dataRoot,
+            USERPROFILE: dataRoot,
+            LOCALAPPDATA: dataRoot,
+            CAT_CAFE_DATA_DIR: path.join(dataRoot, '.cat-cafe'),
           }
         : {}),
       API_SERVER_PORT: String(this.apiPort),
@@ -776,12 +842,12 @@ class ServiceManager {
       }
     }
 
+    removeEnvironmentKeys(env, ['REDIS_URL']);
     if (this.memoryMode) {
       env.MEMORY_STORE = '1';
       // InvocationRegistry deliberately fails closed without Redis unless
       // the degraded mode is explicit. Keep the fallback self-consistent.
       env.CAT_CAFE_INVOCATION_REGISTRY = 'memory';
-      delete env.REDIS_URL;
     } else {
       env.REDIS_URL = `redis://localhost:${this.redisPort}`;
     }
@@ -791,21 +857,15 @@ class ServiceManager {
       Object.assign(env, opts.envOverrides);
     }
     if (name === 'api') {
-      // Ordinary launches respect explicit client bindings. Only an isolated
-      // instance replaces them with its own authorized client-homes mapping.
-      if (instanceRoot) {
-        for (const key of [
-          'CLAUDE_CONFIG_DIR',
-          'CODEX_HOME',
-          'DSH_HOME',
-          'KIMI_CODE_HOME',
-          'PI_CODING_AGENT_DIR',
-          'npm_config_cache',
-        ]) {
-          delete env[key];
-        }
+      // Install-owned profiles use their configured native client bindings.
+      if (instanceRoot || dataRoot) {
+        removeEnvironmentKeys(env, CLIENT_HOME_ENV_KEYS);
       }
-      Object.assign(env, instanceRoot ? readClientHomes(instanceRoot) : resolveDefaultClientHomes(env));
+      const profileRoot = instanceRoot ?? dataRoot;
+      if (!profileRoot || useInstallDataRoot) {
+        Object.assign(env, resolveDefaultClientHomes(useInstallDataRoot ? process.env : env));
+      }
+      if (profileRoot) Object.assign(env, readClientHomes(profileRoot));
     }
 
     log(`[${name}] spawn: ${cmd} ${args.join(' ')}`);

@@ -265,11 +265,7 @@ export {
   richBlockRulesInputSchema,
   richBlockRulesTools,
 } from './rich-block-rules-tool.js';
-export {
-  handleRequestUserInput,
-  requestUserInputInputSchema,
-  runtimeInteractionTools,
-} from './runtime-interaction-tools.js';
+export { runtimeInteractionTools } from './runtime-interaction-tools.js';
 export {
   handleListScheduleTemplates,
   handlePreviewScheduledTask,

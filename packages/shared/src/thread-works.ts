@@ -1,3 +1,5 @@
+import { isWorksPanelArtifact } from './artifact-shelf.js';
+import type { WorksPanelPolicy } from './deployment-defaults.js';
 import { messageMediaItemKey } from './types/media-publication-source.js';
 import type { ThreadArtifactDTO, ThreadArtifactType } from './types/thread-artifact.js';
 
@@ -17,16 +19,17 @@ export function matchesWorkType(artifact: { type: ThreadArtifactType }, type: Wo
 export function projectThreadWorks<T extends ThreadArtifactDTO>(
   artifacts: readonly T[],
   lineageResolved: boolean,
+  policy?: WorksPanelPolicy,
 ): T[] {
   const families = new Map<string, T>();
   const ungrouped: T[] = [];
   for (const artifact of artifacts) {
-    if (artifact.shelf !== 'work') continue;
-    const work = lineageResolved ? artifact.work : undefined;
+    if (!isWorksPanelArtifact(artifact, policy)) continue;
+    const work = lineageResolved && artifact.shelf === 'work' ? artifact.work : undefined;
     const key =
       work && Number.isSafeInteger(work.ownerRevision) && work.ownerRevision > 0
         ? `work:${work.contentRef}`
-        : artifact.ref
+        : artifact.shelf === 'work' && artifact.ref
           ? JSON.stringify([artifact.type, 'threadId' in artifact ? artifact.threadId : null, artifact.ref])
           : artifact.sourceMessageId && artifact.publicationItem
             ? JSON.stringify([artifact.sourceMessageId, messageMediaItemKey(artifact.publicationItem)])

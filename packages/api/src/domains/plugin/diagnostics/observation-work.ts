@@ -1,3 +1,4 @@
+import type { StateWorkSummary } from './state-work-records.js';
 /** Private Host diagnostics only; no package/renderer authority or public bridge fields. */
 export type SealCaller = 'observer' | 'presence' | 'other';
 export interface SealSlotRelease {
@@ -46,6 +47,7 @@ export interface ClockPoint {
 }
 export interface ObservationWorkSummary {
   readonly caller: SealCaller;
+  readonly state?: StateWorkSummary;
   readonly snapshot?: Readonly<Record<'queueMs' | 'readMs' | 'parseMs' | 'cloneMs', number>>;
   readonly seal?: SealReadSummary;
   readonly clock?: {

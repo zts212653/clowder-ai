@@ -20,6 +20,7 @@ import { WorkspaceContentReviewSurface } from './content-review/WorkspaceContent
 import { useF307ExperienceWorkbenchStore } from './experience-workbench-store';
 import { createFilesSurface, resolveFileTarget } from './real-surface-adapters';
 import { useWorkspaceFileViewport } from './useWorkspaceFileViewport';
+import { WorkspacePluginFilePreview } from './WorkspacePluginFilePreview';
 import { promoteWorkspacePreview } from './WorkspacePreviewIntent';
 import { useWorkspaceSurfaceVisibility } from './WorkspaceSurfaceVisibility';
 
@@ -275,6 +276,7 @@ export function F307FileOwnerSurface({
   onReturnToNavigationOrigin?: (origin: WorkspaceFileNavigationOrigin) => void;
   focusMode?: boolean;
 }) {
+  const visible = useWorkspaceSurfaceVisibility();
   const target = resolveFileTarget(surface);
   const [officeEditing, setOfficeEditing] = useState<string | null>(null);
   const officeTarget = JSON.stringify([target?.worktreeId, target?.path, surface.rootSelection]);
@@ -311,7 +313,8 @@ export function F307FileOwnerSurface({
       : onReturnToNavigationOrigin
         ? onReturnToNavigationOrigin(surface.navigationOrigin ?? { kind: 'file-tree' })
         : onRequestDetach();
-  if (/\.docx$/i.test(target.path) && officeEditing === officeTarget)
+  const isDocx = /\.docx$/i.test(target.path);
+  if (isDocx && officeEditing === officeTarget)
     return (
       <WorkspaceOfficeSurface
         key={`${target.worktreeId}:${target.path}`}
@@ -326,9 +329,9 @@ export function F307FileOwnerSurface({
         onBack={() => setOfficeEditing(null)}
       />
     );
-  return (
+  const fileSurface = (
     <ResolvedFileOwnerSurface
-      onOfficeEdit={/\.docx$/i.test(target.path) ? () => setOfficeEditing(officeTarget) : undefined}
+      onOfficeEdit={isDocx ? () => setOfficeEditing(officeTarget) : undefined}
       surfaceId={surface.id}
       key={`${target.worktreeId}:${target.path}`}
       target={target}
@@ -339,4 +342,19 @@ export function F307FileOwnerSurface({
       focusMode={focusMode}
     />
   );
+  if (/\.(?:pdf|pptx|docx)$/i.test(target.path)) {
+    if (!visible) return null;
+    return (
+      <WorkspacePluginFilePreview
+        key={`${target.worktreeId}:${target.path}`}
+        target={target}
+        onBack={onBack}
+        onOpenOfficeEditor={isDocx ? () => setOfficeEditing(officeTarget) : undefined}
+        showPluginSettings={false}
+        fallback={fileSurface}
+        fallbackOwnsChrome
+      />
+    );
+  }
+  return fileSurface;
 }

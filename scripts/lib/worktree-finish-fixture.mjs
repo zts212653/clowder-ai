@@ -3,8 +3,17 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getRepositoryCoordinates } from '../brand-dictionary-helper.mjs';
 import { finishWorktree } from '../worktree-finish.mjs';
 import { createWorktree } from '../worktree-new.mjs';
+
+export function worktreeRepositoryTargets() {
+  const { home, public: host } = getRepositoryCoordinates();
+  return [
+    { repository: host, remote: 'upstream', baseRef: 'next' },
+    { repository: home, remote: 'origin', baseRef: home === host ? 'next' : 'main' },
+  ];
+}
 
 export const git = (cwd, ...args) =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', ...args], {

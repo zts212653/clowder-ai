@@ -9,12 +9,15 @@ import {
   sealCaller,
   workMs,
 } from '../diagnostics/observation-work.js';
+import { stateDiagnostic } from '../diagnostics/state-work-context.js';
+import { StateWorkTrace } from '../diagnostics/state-work-records.js';
 
 const point = (wall: number): ClockPoint => ({ wallMs: Math.round(wall), monotonicMs: Math.round(performance.now()) });
 const signedMs = (value: number) => Math.max(-MAX_WORK_MS, Math.min(MAX_WORK_MS, value));
 
 /** One Host call owns these fixed summaries. Successful calls leave no retained history. */
 export class ObservationCosts {
+  readonly state = new StateWorkTrace();
   private readonly caller: SealCaller;
   private readonly reads = { queueMs: 0, readMs: 0, parseMs: 0, cloneMs: 0 };
   private readObserved = false;
@@ -70,6 +73,7 @@ export class ObservationCosts {
   }
 
   snapshot(): ObservationWorkSummary {
+    const state = stateDiagnostic(() => this.state.snapshot());
     const received = this.received;
     const published = this.published;
     const wallElapsed = received && published ? published.wallMs - received.wallMs : 0;
@@ -77,6 +81,7 @@ export class ObservationCosts {
     const drift = wallElapsed - monotonicElapsed;
     return structuredClone({
       caller: this.caller,
+      ...(state ? { state } : {}),
       ...(this.readObserved ? { snapshot: this.reads } : {}),
       ...(this.seal ? { seal: this.seal } : {}),
       ...(received && published

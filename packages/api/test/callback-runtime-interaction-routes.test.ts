@@ -11,7 +11,7 @@ const payload = {
   ],
 };
 
-describe('retired Default-mode question callback', () => {
+describe('conversation decision management callbacks', () => {
   let app: ReturnType<typeof Fastify>;
   let headers: Record<string, string>;
   let taskReads: number;
@@ -67,34 +67,18 @@ describe('retired Default-mode question callback', () => {
     await app.close();
   });
 
-  it('returns retirement without a card, Task lookup, waiter, or approval', async () => {
+  it('no longer exposes the legacy question callback', async () => {
     const response = await app.inject({ method: 'POST', url: '/api/callbacks/request-user-input', headers, payload });
-    assert.equal(response.statusCode, 410);
-    const notice = response.json();
-    assert.equal(notice.status, 'retired');
-    assert.equal(notice.approvalGranted, false);
-    assert.equal(notice.questionCreated, false);
-    assert.equal(notice.response, undefined);
+    assert.equal(response.statusCode, 404);
     assert.equal(interactionRequests, 0);
     assert.equal(taskReads, 0);
-  });
-
-  it('does not need obsolete question fields to explain the retired route', async () => {
-    const response = await app.inject({
-      method: 'POST',
-      url: '/api/callbacks/request-user-input',
-      headers,
-      payload: {},
-    });
-    assert.equal(response.statusCode, 410);
-    assert.equal(interactionRequests, 0);
   });
 
   it('still rejects unauthenticated and invalid-token callers', async () => {
     for (const auth of [{}, { ...headers, 'x-callback-token': 'incorrect' }]) {
       const response = await app.inject({
         method: 'POST',
-        url: '/api/callbacks/request-user-input',
+        url: '/api/callbacks/runtime-interactions/conversation/manage',
         headers: auth,
         payload,
       });

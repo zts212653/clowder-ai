@@ -27,6 +27,69 @@ For most non-developer users, start with the desktop installer when a release as
 
 After launching the desktop app, go to **Hub → System Settings → Account Configuration** to connect provider API keys and CLI accounts. The installer prepares the local runtime; it does not complete your third-party provider login for you.
 
+### Windows desktop data location
+
+With a Windows installer that supports custom data locations, choose the procedure that matches your installation.
+
+- **Fresh install:** Choose the program directory in Setup. Clowder-managed Redis data, conversations, transcripts, uploads, and desktop state go under `user-state\<Windows user SID>` in that directory. Windows temporary files, system records, and native client logins may still be stored on the system drive.
+- **In-place upgrade:** Existing installations keep their current data location, including a legacy Windows user directory or an explicitly configured external root.
+- **Reinstall in a different directory:** Your old data stays where it was. Use the procedure below if you need to attach a copy of that data.
+
+#### Attach a copy of legacy data
+
+These steps apply to a desktop install using the default `%LOCALAPPDATA%\Clowder AI` layout with readable old conversations and resources. Have the original Windows user and Clowder owner confirm the source instance, destination, and workspace access being carried forward. Check your current configuration first if the installation already has `desktop-data-root.json` or `desktop-instance.json`, or uses custom Redis, upload, or workspace locations. Upgrade an already configured installation with its existing settings. Setup rejects conflicting settings.
+
+##### Check Redis, the target port, and the installation before copying
+
+In the old app, record the latest message in the conversation. Open the original image and uploaded document. Record the links, source paths, and SHA-256 hashes using PowerShell's `Get-FileHash -Algorithm SHA256 -LiteralPath <file path>`. Ask the source instance administrator to identify the Redis server used by the API from its actual connection and listening process. On that server, an authorized administrator can inspect `INFO persistence`, `CONFIG GET dir`, `CONFIG GET dbfilename`, and `CONFIG GET appendonly`. With AOF enabled, check the configured append filename and whether this Redis version uses a directory containing a manifest and segments. Verify that the copy covers the active persistence files. Redis started by the desktop normally writes to `data\redis` inside its app data directory. A reused external Redis may write elsewhere. For custom persistence or upload paths, confirm with the administrator how the destination layout can restore those files. Keep using the original instance if the source, coverage, or consistency cannot be verified.
+
+The ordinary `/DesktopDataRoot` installation uses Redis port `6399`. Before copying, run `Get-NetTCPConnection -State Listen -LocalPort 6399` in PowerShell and identify the owner of any listening PID. The port must be available when the destination starts. Pause the attachment if another instance needs to keep it. The `REDIS_PORT` environment variable cannot override this path. Setup accepts `/RedisPort` only with `/DesktopInstanceRoot`, which cannot be combined with `/DesktopDataRoot`.
+
+Before copying, record whether the install directory contains `desktop-data-root.json`, `desktop-instance.json` (including the older marker under `desktop-dist`), the `user-state` directory, or `desktop-dist\Clowder AI.exe`, and whether Setup recognizes an existing installation. Save a copy and hash of the working configuration.
+
+| Installation state | Supported action |
+| --- | --- |
+| No such markers, either on first install or during an upgrade of an unmarked legacy install | Pass `/DesktopDataRoot` on the first run of this Setup. |
+| `desktop-data-root.json` already contains `mode: install`, including a marker written before an interrupted installation | Keep the saved configuration. Running Setup in the same directory with a different root is rejected even before the first app launch. Preserve any newly created conversations and the old data. |
+| An external root is already saved | Omit the argument or specify the same physical root. A different root is rejected. Maintain an isolated installation using its original instance settings. |
+
+Choose **Quit from the old desktop app's system tray**. Closing a window can leave the app running. Confirm the source API and web services have stopped. Have the Redis administrator verify that recent writes are durable and that the source will have no writers during the copy. A reused Redis server may keep running after Quit. Any shutdown or consistent backup must follow that instance's ownership and operating procedure. Preserve the source files before copying.
+
+If Setup stops, record its log and the actual executable, directories, and markers. If an ordinary fresh install leaves only `user-state`, with no marker or executable and no recognized existing installation, retrying with no arguments reports `The installation data directory already exists without a marker`. Keep that directory and use the previously working installation and data until the administrator has identified the contents and installation state. If Setup already wrote a marker, follow the table above and the rollback steps below.
+
+##### Copy and attach the data
+
+1. Keep the old installer, source data, and original configuration. This example starts from an unmarked default installation.
+2. As the original Windows user, prepare an empty, existing directory outside the installation, such as `D:\Clowder-Profile`. Keep it accessible only to that user and the necessary system administrators. In the Windows folder properties, check that the original user owns the directory. Copy the full `%LOCALAPPDATA%\Clowder AI` directory to `D:\Clowder-Profile\Clowder AI`, including Redis persistence, conversations, transcripts, databases, `uploads`, and project settings. Keep the original system-drive copy for rollback and allow space for the full copy on the target drive.
+3. Copy the old app data directory's `project\.cat-cafe\workspace\linked-roots.json` **without editing it** to `D:\Clowder-Profile\.cat-cafe\workspace\linked-roots.json`. Keep the source file and the copy already in the app data directory. Verify both mappings have the same SHA-256. Keep the existing root IDs, aliases, and grants. Leave the original workspaces and image files at their original physical paths. Stop and check the source and authorization if a mapping or file is missing or if the new mapping location already contains different bytes.
+4. Run Setup from a regular Command Prompt under the original account and approve UAC if prompted. Set `/DesktopDataRoot` to the **outer directory**, `D:\Clowder-Profile`. Substitute your actual old installation directory for `/DIR` in this example. After installation, check that `desktop-data-root.json` in the install directory records the outer directory, with the app data in its `Clowder AI` subdirectory.
+
+   ```cmd
+   "ClowderAI-Setup.exe" /DIR="C:\Program Files\ClowderAI" /DesktopDataRoot="D:\Clowder-Profile"
+   ```
+
+5. As the original user, open the same conversation and follow its original image and upload links. Save both files to a separate verification directory and compare their hashes using the same `Get-FileHash` command. Quit and restart the app, then check both links again before opening the workspace list or registering a directory. Pause everyday writes until verification has passed so you can return to the pre-attachment history.
+
+Only the Windows account bound to the external data directory uses it. Other accounts launching the same installation keep their own legacy data location. If an older marker records only the path, the attachment works for the Windows account that owns that directory.
+
+#### If Setup cannot verify the external folder owner
+
+During preparation, Setup stops before replacing the program files and reports “The external data folder must be accessible and owned by the Windows account that started Setup.” Both the original account and the elevated Setup process must resolve the path to the same folder. The owner must be the original account. An `Administrators` group owner, even when your account belongs to that group, fails this check.
+
+From a regular PowerShell window under the original account, compare the user SID from the first command with the folder owner SID from the second. These commands only read the settings. The `Administrators` group SID is `S-1-5-32-544`.
+
+```powershell
+whoami /user
+(Get-Acl -LiteralPath 'D:\Clowder-Profile').GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+```
+
+- **First attachment from the default legacy layout, with no existing install marker.** Keep the original data and any copy already made. From File Explorer running as the original account, create a new empty folder outside the install directory in a location that account can write to, for example `D:\Clowder-Profile-User`. Check that its owner SID matches the original user and that access is limited to that user and necessary system administrators. Repeat the copy and verification steps above from the known-good source. In the Setup command, use `/DesktopDataRoot="D:\Clowder-Profile-User"`. If you cannot prepare a folder that meets these conditions, keep using the original data location.
+- **Installation already has a marker.** Setup rejects a different `/DesktopDataRoot` for this installation. Keep the existing folder and its copies, and use the rollback steps below to return to the last known working configuration. If you have no working original configuration to restore, preserve the marker and all data copies while the original account owner and administrator check the setup.
+
+#### Restore the original data location
+
+If attachment fails, quit the app and wait for its services to stop. The ownership check leaves the marker as it was. If the installation already has the last working marker state, leave it in place. If an attachment attempt created or changed `desktop-data-root.json`, have an administrator with access to the install directory back up that file. To restore an originally unmarked default installation, move the new marker outside the install directory. If a working marker was already present before the attachment, restore its original file from your backup. Keep both data copies. Relaunch as the original user and verify the same conversation, image, and upload. Restoring the marker only changes the data location. Restore the old program separately with the old installer if needed.
+
 Use the source setup below if you want to develop Clowder, run from a specific branch, or no desktop installer is available for your platform.
 
 ### Source Setup
@@ -45,53 +108,63 @@ pnpm build
 # 4. Configure infrastructure (API keys are added via UI after launch)
 cp .env.example .env
 
-# 5. Run
+# 5. Run (from this checkout, using the .env above)
 pnpm start
-# If this fails with "target path exists", use:
-#   pnpm start:direct
 ```
 
 To enable local semantic rerank for the memory system, install the **Embedding** service from Console settings — the installer creates `~/.cat-cafe/embed-venv` with the right backend for your platform (MLX on Apple Silicon, fastembed/ONNX or sentence-transformers elsewhere). On Windows, `pnpm start` / `pnpm start:direct` then auto-launches `scripts/services/embed-server.ps1` when Console reports the service as installed + enabled. Uninstalling or disabling via Console will skip the autostart.
 
-`pnpm start` uses the **runtime worktree** architecture: it creates an isolated `../cat-cafe-runtime` worktree (on first run), syncs it to `origin/main`, builds, starts Redis, and launches Frontend (port 3003) + API (port 3004). This keeps your development checkout clean.
+In a fresh clone, `pnpm start` runs from your current checkout and reads its `.env`: it builds, starts Redis, and launches Frontend (port 3003) + API (port 3004). It runs exactly the code you have checked out — it does not switch to `origin/main` or create another worktree. (Upgrading a checkout that already has a runtime worktree? See the note under [Start Commands](#start-commands).)
 
-> **Tip:** If `pnpm start` fails because `../cat-cafe-runtime` already exists, use `pnpm start:direct` instead — it runs directly in your current checkout without creating a worktree. You can also set a custom path: `CAT_CAFE_RUNTIME_DIR=../my-runtime pnpm start`.
+> **Optional:** if you want a separate runtime that always tracks `origin/main`, use `pnpm runtime:start` — see [Optional: Isolated Runtime Worktree](#optional-isolated-runtime-worktree-pnpm-runtimestart).
 
 Open `http://localhost:3003` and start talking to your team.
 
 > **Alternative — One-line installer (Linux):** `bash scripts/install.sh` handles Node, pnpm, Redis, dependencies, `.env`, and first launch in one step. On **Windows**, use `scripts/install.ps1` then `scripts/start-windows.ps1`.
 
-## How `pnpm start` Works (Runtime Worktree)
+## Start Commands
 
-Clowder uses a **runtime worktree** to keep your dev checkout clean:
+| Command | What it does |
+|---------|-------------|
+| `pnpm start` | Build → start Redis + API + Frontend from the current checkout (reads its `.env`) |
+| `pnpm start --memory` | Same, but skip Redis (in-memory store, data lost on restart) |
+| `pnpm start --quick` | Same, but skip rebuild (use existing `dist/`) |
+| `pnpm start --daemon` | Same, but run in background (logs to `cat-cafe-daemon.log`) |
+| `pnpm start:status` | Check the background daemon that `pnpm start` uses |
+| `pnpm stop` | Stop a background daemon started from this checkout (stop a runtime worktree with `pnpm runtime:stop`) |
+| `pnpm start:direct` | Always start the current checkout directly, even if a runtime worktree exists — use this to pin a version |
+
+A release archive without its own `.git` (for example an unpacked offline bundle) keeps starting in place through the runtime entry.
+
+> **Upgrading from an earlier version?** If this checkout already has a `../cat-cafe-runtime` worktree, `pnpm start` and `pnpm start:status` keep using it, so the members and settings you configured there stay in effect; stop it with `pnpm runtime:stop`. Runtime options (`--dir`, `--branch`, `--remote`, `--sync`, `--no-sync`, `--no-install`, `--expected-target-sha`) and the `CAT_CAFE_RUNTIME_DIR` / `CAT_CAFE_RUNTIME_BRANCH` / `CAT_CAFE_RUNTIME_REMOTE` variables also keep `pnpm start` on the runtime. `pnpm start:direct` starts this checkout instead and uses its own `.cat-cafe/`, `.env` / `.env.local`, `packages/api/uploads` and `data/` — nothing is copied over from the runtime.
+
+## Optional: Isolated Runtime Worktree (`pnpm runtime:start`)
+
+If you want the running instance to stay separate from the checkout you edit, opt into a **runtime worktree**:
 
 ```
 your-projects/
 ├── clowder-ai/             # Your development checkout (feature branches, edits)
-└── cat-cafe-runtime/       # Auto-created runtime worktree (tracks origin/main)
+└── cat-cafe-runtime/       # Created by pnpm runtime:start (tracks origin/main)
 ```
 
 | Command | What it does |
 |---------|-------------|
-| `pnpm start` | Init (first time) → sync to origin/main → build → start Redis + API + Frontend |
-| `pnpm start --memory` | Same, but skip Redis (in-memory store, data lost on restart) |
-| `pnpm start --quick` | Same, but skip rebuild (use existing `dist/`) |
-| `pnpm start --daemon` | Same, but run in background (logs to `cat-cafe-daemon.log`) |
-| `pnpm start:direct` | Bypass worktree — start from current checkout without auto-update ([details](#running-a-specific-version-without-auto-update)) |
-| `pnpm stop` | Stop background daemon |
-| `pnpm start:status` | Check if daemon is running |
-| `pnpm runtime:init` | Only create the runtime worktree (no start) |
+| `pnpm runtime:start` | Init (first time) → sync to origin/main → build → start Redis + API + Frontend from `../cat-cafe-runtime` |
+| `pnpm runtime:restart` | Sync to the latest origin/main and restart the runtime |
 | `pnpm runtime:status` | Show worktree path, branch, HEAD, ahead/behind |
+| `pnpm runtime:stop` | Stop the runtime daemon |
+| `pnpm runtime:init` | Only create the runtime worktree (no start) |
 
-> Runtime contract (ADR-039 passive frozen): `pnpm start` is the single entry; sync+build+restart are folded into one command. There is no standalone sync — that was removed to prevent stale-dist crashes (see ADR-039).
+The runtime worktree runs `origin/main`, not your local branch. It reads its own `.env` inside `../cat-cafe-runtime`; only `.cat-cafe/cat-catalog.json`, `accounts.json` and `credentials.json` are copied from your checkout when the worktree is created.
 
-First run creates `../cat-cafe-runtime` automatically. Subsequent runs do a fast-forward sync then start.
+> Runtime contract (ADR-039 passive frozen): `pnpm runtime:start` is the single entry; sync+build+restart are folded into one command. There is no standalone sync — that was removed to prevent stale-dist crashes (see ADR-039).
 
-> **Custom runtime path:** Set `CAT_CAFE_RUNTIME_DIR` to use a different location: `CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm start`
+> **Custom runtime path:** Set `CAT_CAFE_RUNTIME_DIR` to use a different location: `CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm runtime:start`
 
 ## Running a Specific Version (Without Auto-Update)
 
-By default, `pnpm start` auto-syncs to the latest `origin/main`. If you want to **stay on a specific release** — for stability, reproducibility, or because you're not ready to update — use `pnpm start:direct` instead.
+To **stay on a specific release** — for stability, reproducibility, or because you're not ready to update — check it out and start it with `pnpm start:direct`: it always runs the checked-out commit and never auto-updates. (In a fresh clone `pnpm start` behaves the same, but a checkout that still has a runtime worktree keeps running that runtime, which follows `origin/main`.)
 
 ### Option 1: Checkout a Release Tag
 
@@ -112,7 +185,7 @@ pnpm build
 # 4. Configure infrastructure (API keys are added via UI after launch)
 cp .env.example .env
 
-# 5. Start directly (bypasses worktree, won't auto-update)
+# 5. Start the checked-out version (no auto-update)
 pnpm start:direct
 
 # No Redis? Use in-memory mode
@@ -121,19 +194,20 @@ pnpm start:direct -- --memory
 
 ### Option 2: Stay on Your Current Commit
 
-If you've already cloned and are happy with the current version, just use `pnpm start:direct` instead of `pnpm start`:
+If you've already cloned and are happy with the current version, use `pnpm start:direct` — it always runs your current checkout:
 
 ```bash
 pnpm start:direct            # Runs from current checkout, no sync
 pnpm start:direct -- --quick # Skip rebuild too
 ```
 
-### Why `pnpm start:direct`?
+### `pnpm start`, `pnpm start:direct` and `pnpm runtime:start`
 
 | Command | Auto-syncs to latest? | Creates worktree? | Use case |
 |---------|----------------------|-------------------|----------|
-| `pnpm start` | **Yes** — syncs to `origin/main` | Yes | Always run the latest version |
-| `pnpm start:direct` | **No** — runs from current checkout | No | Pin to a specific version or branch |
+| `pnpm start` | **No** in a fresh clone (runs your checkout); keeps an existing runtime worktree | No | Everyday use |
+| `pnpm start:direct` | **No** — always runs your current checkout | No | Pin to a specific version or branch |
+| `pnpm runtime:start` | **Yes** — syncs to `origin/main` | Yes (`../cat-cafe-runtime`) | A separate runtime that always runs the latest main |
 
 > **Updating later:** When you're ready to update, simply `git fetch && git checkout v0.5.0` (or whichever new tag), then `pnpm install && pnpm build && pnpm start:direct`.
 
@@ -160,6 +234,8 @@ pnpm stop
 ```
 
 The daemon writes logs to `cat-cafe-daemon.log` in the project root (or runtime worktree root). A PID file (`~/.cat-cafe/daemon.pid`) tracks the running process.
+
+`pnpm start:status` reports the daemon that `pnpm start` uses. `pnpm stop` stops a daemon started from this checkout; if `pnpm start` is using an existing runtime worktree, stop it with `pnpm runtime:stop`.
 
 > **Alternative approaches** (if you prefer not to use `--daemon`):
 > - **tmux / screen**: `tmux new -s cat-cafe` → `pnpm start` → detach with `Ctrl+B D`
@@ -489,21 +565,22 @@ Full Windows support is available via PowerShell scripts.
 
 ```bash
 # === Startup ===
-pnpm start              # Start everything (Redis + API + Frontend) via runtime worktree
+pnpm start              # Start everything (Redis + API + Frontend) from this checkout
 pnpm start --memory     # No Redis, in-memory mode
 pnpm start --quick      # Skip rebuild, use existing dist/
 pnpm start --daemon     # Start in background (daemon mode)
-pnpm start:direct       # Start dev server directly (bypasses worktree)
+pnpm start:direct       # Always start this checkout directly (even if a runtime worktree exists)
 
 # === Daemon Management ===
-pnpm stop               # Stop background daemon
-pnpm start:status       # Check if daemon is running
+pnpm stop               # Stop the background daemon started from this checkout
+pnpm start:status       # Check the daemon pnpm start uses
                         # View logs: tail -f cat-cafe-daemon.log
 
-# === Runtime Worktree (ADR-039 passive frozen) ===
+# === Runtime Worktree (optional, ADR-039 passive frozen) ===
 pnpm runtime:init       # Create runtime worktree (first time only)
 pnpm runtime:start      # Single entry: sync + build + start (no standalone sync)
 pnpm runtime:status     # Show worktree status
+pnpm runtime:stop       # Stop the runtime daemon
 
 # === Build & Test ===
 pnpm build              # Build all packages
@@ -613,10 +690,10 @@ Local (localhost) deployments do **not** need this — all privileged writes wor
 
 ## Troubleshooting
 
-**`pnpm start` fails with "target path exists"?**
+**`pnpm runtime:start` fails with "target path exists"?**
 - The runtime worktree path `../cat-cafe-runtime` is already occupied by another project or directory
-- **Quick fix:** Use `pnpm start:direct` to bypass the worktree and run directly in your checkout
-- **Alternative:** Set a custom runtime path: `CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm start`
+- **Quick fix:** Use `pnpm start:direct` to run directly in your checkout without a runtime worktree
+- **Alternative:** Set a custom runtime path: `CAT_CAFE_RUNTIME_DIR=../my-clowder-runtime pnpm runtime:start`
 - If you don't need Redis: `pnpm start:direct -- --memory`
 
 **Redis won't start?**

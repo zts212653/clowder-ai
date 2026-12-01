@@ -20,6 +20,8 @@ vi.mock('@/hooks/useChatCommands', () => ({
 vi.mock('@/stores/chatStore', () => {
   const state = () => ({
     addMessageToThread: mockAddMessageToThread,
+    patchThreadMessage: vi.fn(),
+    getThreadState: () => ({ messages: [] }),
     currentThreadId: storeCurrentThreadId,
   });
   return {

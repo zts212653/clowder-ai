@@ -48,21 +48,27 @@ function line(value: string, max: number): string {
 /** The roster member the companion's plugin configuration names, if any; otherwise the saved record decides. */
 function pluginDutyMember(values: Readonly<Record<string, unknown>>): string | undefined {
   const duty = values.dutyCatProfileId;
+  if (duty === null) return defaultMember();
   return typeof duty === 'string' && catRegistry.has(duty) ? duty : undefined;
 }
 
 /** Whether the plugin configuration, not the saved record, decides the duty member right now. */
 export async function pluginNamesDutyMember(
   configuration: Pick<HostPluginConfigurationService, 'readActionInput'>,
+  readerUserId?: string,
 ): Promise<boolean> {
-  return pluginDutyMember(await configuration.readActionInput(COMPANION_PLUGIN_ID)) !== undefined;
+  return (
+    pluginDutyMember(await configuration.readActionInput(COMPANION_PLUGIN_ID, readerUserId, 'plugin-configuration')) !==
+    undefined
+  );
 }
 
 export async function readCompanionSettings(
   configuration: Pick<HostPluginConfigurationService, 'readActionInput'>,
   saved: ConciergeConfig = { ...CONCIERGE_CONFIG_DEFAULTS, dutyCatProfileId: defaultMember() },
+  readerUserId?: string,
 ): Promise<CompanionSettings> {
-  const values = await configuration.readActionInput(COMPANION_PLUGIN_ID);
+  const values = await configuration.readActionInput(COMPANION_PLUGIN_ID, readerUserId, 'companion-settings');
   return {
     dutyCatProfileId: pluginDutyMember(values) ?? saved.dutyCatProfileId,
     displayName: typeof values.displayName === 'string' ? line(values.displayName, 50) : saved.displayName,

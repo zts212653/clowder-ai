@@ -1,7 +1,7 @@
 /** Exact PR truth through the repository's canonical gh transport. No branch-name inference. */
 import { execFileSync } from 'node:child_process';
 import { validateOrigin } from './worktree-origin.mjs';
-import { prRepositoryRemote } from './worktree-pr-remote.mjs';
+import { prRepositoryRemoteIdentity } from './worktree-pr-remote.mjs';
 import { git } from './worktree-reaper-probes.mjs';
 import { retentionStatus } from './worktree-retention.mjs';
 
@@ -12,11 +12,25 @@ export function parsePrSource(sourceRef) {
   return { repository: match[1], number: match[2] };
 }
 
-export function prBaseTrackingRef(repo, truth) {
+function prTrackingLocation(repo, truth, requestedRemote) {
   if (typeof truth.baseRef !== 'string' || !git(repo, ['check-ref-format', `refs/heads/${truth.baseRef}`]).ok)
     throw new Error('PR base ref unavailable or invalid');
   const { repository } = parsePrSource(truth.sourceRef);
-  return `refs/remotes/${prRepositoryRemote(repo, repository)}/${truth.baseRef}`;
+  const remote = prRepositoryRemoteIdentity(repo, repository, requestedRemote);
+  return { ref: `refs/remotes/${remote.name}/${truth.baseRef}`, remote };
+}
+
+export function prBaseTrackingRef(repo, truth, requestedRemote) {
+  return prTrackingLocation(repo, truth, requestedRemote).ref;
+}
+
+/** Capture the selected identity and base commit; each destructive probe rereads them. */
+export function prBaseTrackingEvidence(repo, truth, requestedRemote) {
+  const location = prTrackingLocation(repo, truth, requestedRemote);
+  const head = git(repo, ['rev-parse', '--verify', `${location.ref}^{commit}`]);
+  if (!head.ok || !/^[0-9a-f]{40}$/.test(head.out.trim()))
+    throw new Error('PR base history unavailable; fetch the actual PR base before finishing');
+  return { ...location, head: head.out.trim() };
 }
 
 /** PR membership is content evidence. Only worktree-local intent establishes responsibility. */

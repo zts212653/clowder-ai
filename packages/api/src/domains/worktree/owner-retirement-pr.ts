@@ -6,7 +6,7 @@ import type { RetirementEntry, RetirementEvidence } from './owner-retirement-adm
 
 const exec = promisify(execFile);
 const run = async (root: string, args: string[]) =>
-  (await exec('gh', args, { cwd: root, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 })).stdout.trim();
+  (await exec('gh', args, { cwd: root, windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 })).stdout.trim();
 export async function retirementRepository(root: string) {
   const repository = await run(root, ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new Error('repository identity unavailable');

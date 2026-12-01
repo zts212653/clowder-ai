@@ -15,7 +15,13 @@ import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
  */
 
 import type { CatId, GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
-import { catIdSchema, matchesWorkType, projectThreadWorks, WORK_TYPE_FILTERS } from '@cat-cafe/shared';
+import {
+  catIdSchema,
+  isWorksCatalogueArtifact,
+  matchesWorkType,
+  projectThreadWorks,
+  WORK_TYPE_FILTERS,
+} from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
@@ -1842,16 +1848,17 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           artifacts.map((artifact) => ({ ...artifact, threadId, threadTitle: thread.title ?? '' })),
         ),
       );
+      const catalogue = worksView
+        ? projected.artifacts.filter((item) => isWorksCatalogueArtifact(item, false))
+        : projected.artifacts;
       return {
         threadId,
-        artifacts: projected.artifacts.map(
-          ({ threadId: _threadId, threadTitle: _threadTitle, ...artifact }) => artifact,
-        ),
+        artifacts: catalogue.map(({ threadId: _threadId, threadTitle: _threadTitle, ...artifact }) => artifact),
         workLineage: projected.workLineage,
         ...(worksView
           ? {
               view: 'works',
-              total: projectThreadWorks(projected.artifacts, projected.workLineage === 'resolved').length,
+              total: projectThreadWorks(catalogue, projected.workLineage === 'resolved').length,
               complete: !!messageStore && !!taskStore && acceptedFiles.complete,
             }
           : {}),
@@ -2021,8 +2028,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
                       }),
                     );
                     const matching = page.artifacts.filter(
-                      (item) =>
-                        item.shelf !== undefined && matchesWorkType(item, type) && (!home || item.shelf === 'work'),
+                      (item) => isWorksCatalogueArtifact(item, home) && matchesWorkType(item, type),
                     );
                     return { ...page, ...(await project(matching)) };
                   },
@@ -2126,11 +2132,15 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         worksView ? (opts.prTitleReader ?? pluginPrTitleReader(app, request)) : undefined,
       );
       const projected = await projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, titled);
+      const catalogue = worksView
+        ? projected.artifacts.filter((item) => isWorksCatalogueArtifact(item, false))
+        : projected.artifacts;
       return worksView
         ? {
             ...projected,
+            artifacts: catalogue,
             view: 'works',
-            total: projectThreadWorks(projected.artifacts, projected.workLineage === 'resolved').length,
+            total: projectThreadWorks(catalogue, projected.workLineage === 'resolved').length,
             complete: worksComplete,
           }
         : projected;

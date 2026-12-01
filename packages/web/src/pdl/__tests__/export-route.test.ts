@@ -2,6 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { readThreadExportAddress } from '../export-route';
 
 describe('engine export address parameters', () => {
+  it('uses the capture page path as the thread owner regardless of the fragment', () => {
+    expect(
+      readThreadExportAddress(
+        new URL('https://cafe.test/thread-image-export/thread%2Fopaque?messageId=one#export-other'),
+      ),
+    ).toEqual({ threadId: 'thread/opaque', mids: ['one'] });
+    expect(readThreadExportAddress(new URL('https://cafe.test/thread-image-export/thread-1'))).toEqual({
+      threadId: 'thread-1',
+      mids: null,
+    });
+    expect(readThreadExportAddress(new URL('https://cafe.test/thread/thread-1?messageId=one'))).toBeNull();
+  });
+
   it('binds the hash owner and distinguishes all messages from an exact selection', () => {
     expect(readThreadExportAddress({ hash: '#export-thread%2Fopaque', search: '' })).toEqual({
       threadId: 'thread/opaque',

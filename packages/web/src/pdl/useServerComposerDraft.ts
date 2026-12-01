@@ -226,6 +226,33 @@ export function useServerComposerDraft(input: {
       const attempt = readEdit(scope, id)?.submission?.attempt;
       return attempt?.signature === signature ? attempt.key : undefined;
     },
+    /** Before a tray reload: writes what is still waiting and answers whether nothing typed here would be lost. */
+    async persistForReload(expected: ComposerDraft): Promise<boolean> {
+      if (!enabled) return isEmpty(expected);
+      const expectedSignature = JSON.stringify(expected);
+      const stillCurrent = () =>
+        currentSession(scope) &&
+        latest.current.threadId === threadId &&
+        !latest.current.holdWrites &&
+        !scope.sends.has(threadId) &&
+        JSON.stringify(latest.current.draft) === expectedSignature;
+      if (!stillCurrent()) return false;
+      await waitForDraftWrites(scope, threadId);
+      if (!stillCurrent()) return false;
+      const known = scope.known.get(threadId);
+      if (!known) return isEmpty(expected) && !readEdit(scope, threadId);
+      if (shown.current !== threadId) return false;
+      // Visible words the server does not have yet are written now. An empty input writes only a clear that is
+      // already waiting: a draft deliberately left on the server after a send is never overwritten from here.
+      if (!isEmpty(expected) && known.signature !== expectedSignature) scope.pending.set(threadId, expected);
+      if (scope.pending.has(threadId)) {
+        flush(scope, show);
+        await waitForDraftWrites(scope, threadId);
+        if (!stillCurrent()) return false;
+      }
+      if (isEmpty(expected)) return !scope.pending.has(threadId) && !readEdit(scope, threadId)?.draft.text.trim();
+      return scope.known.get(threadId)?.signature === expectedSignature;
+    },
     holdRecoveredDraft: (draft: ComposerDraft): boolean => {
       if (!enabled || !scope.session.ownerUserId || !currentSession(scope) || latest.current.holdWrites) return false;
       if (!isEmpty(latest.current.draft) || scope.sends.has(threadId) || readEdit(scope, threadId)) return false;

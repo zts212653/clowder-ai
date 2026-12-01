@@ -43,7 +43,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       },
       messageStore: store,
       acceptedWorkspaceArtifacts,
-      taskStore: { listByThread: async () => [] },
+      taskStore: { listByThread: async () => [], listByThreadPage: async () => ({ tasks: [] }) },
       artifactWorkLineage: {
         current: artifactWorkLineage ?? { resolve: async ({ artifacts }) => artifacts.map(() => undefined) },
         independent: {
@@ -136,6 +136,71 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       },
     });
   };
+
+  it('recovers structured Markdown and HTML beyond the homepage budget only through the paged catalogue', async () => {
+    const time = Date.now() - 1000;
+    const html = await store.append({
+      userId: OWNER,
+      threadId: THREADS[0].id,
+      from: { kind: 'agent', catId: 'codex61-sol' },
+      content: 'Here are the published page and report',
+      mentions: [],
+      timestamp: time,
+      extra: {
+        rich: {
+          v: 1,
+          blocks: [
+            { kind: 'html_widget', v: 1, id: 'older-page', title: 'Delivered page', html: '<p>Delivered</p>' },
+            { kind: 'file', v: 1, id: 'older-report', fileName: 'published.md', url: '/uploads/published.md' },
+          ],
+        },
+      },
+    });
+    for (let index = 1; index <= 600; index += 1) {
+      await store.append({
+        userId: OWNER,
+        threadId: THREADS[0].id,
+        from: { kind: 'agent', catId: 'codex61-sol' },
+        content: 'ordinary reply',
+        mentions: [],
+        timestamp: time + index,
+      });
+    }
+    for (const scope of ['', '&projectId=%2Ftarget']) {
+      hydratedRawMessages = 0;
+      const first = await read(scope);
+      assert.equal(first.complete, false);
+      assert.deepEqual(first.artifacts, []);
+      assert.equal(first.nextCursor, undefined);
+      assert.equal(hydratedRawMessages, 512);
+    }
+
+    const found = [];
+    let cursor;
+    let complete = false;
+    for (let page = 0; page < 8 && !complete; page += 1) {
+      hydratedRawMessages = 0;
+      const response = await app.inject({
+        url: '/api/artifacts?view=works&read=pages' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
+        headers: AUTH,
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      const body = response.json();
+      found.push(...body.artifacts);
+      cursor = body.nextCursor;
+      complete = body.complete;
+      assert.ok(hydratedRawMessages <= 128);
+    }
+    assert.equal(complete, true);
+    assert.deepEqual(found.map((artifact) => artifact.name).sort(), ['Delivered page', 'published.md']);
+    assert.ok(found.every((artifact) => artifact.sourceMessageId === html.id));
+    const opened = await app.inject({
+      url: `/api/threads/${THREADS[0].id}/artifacts/${html.id}/blocks/older-page`,
+      headers: AUTH,
+    });
+    assert.equal(opened.statusCode, 200);
+    assert.equal(opened.json().block.html, '<p>Delivered</p>');
+  });
 
   it('late rich publication invalidates material projections while prose and thinking updates do not', async () => {
     const message = await store.append({

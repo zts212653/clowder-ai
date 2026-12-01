@@ -13,7 +13,9 @@ type Preview = {
   mediaType: string;
   bytesBase64: string;
 };
+const SLOW_OPEN_HINT_MS = 3_000;
 const SYSTEM_APP_OFFICE_FORMATS = new Set(['doc', 'ppt', 'xls', 'xlsx']);
+const DOCX_PREVIEW_UNAVAILABLE = '当前没有可用的 DOCX 只读预览。已安装的编辑插件可通过「协作编辑」打开文档。';
 const PREVIEW_RESPONSE_STATE = { 204: 'unavailable', 413: 'too-large' } as const;
 const PREVIEW_FALLBACK_MESSAGE = {
   'too-large': '文件超过 32 MiB，暂不支持预览。可用默认应用打开。',
@@ -53,22 +55,45 @@ function parsePreview(input: unknown): Preview {
   return { rendererOrigin, entrypointPath, bridgeVersion, fileName, mediaType, bytesBase64 };
 }
 
+function PreviewWaiting({ slow }: { slow: boolean }) {
+  return (
+    <output className="p-4 text-xs text-cafe-muted">
+      正在打开预览…
+      {slow && <div className="pt-1">预览仍在准备，完成后会自动显示，无需重新打开。</div>}
+    </output>
+  );
+}
+
 export function WorkspacePluginFilePreview({
   target,
   onBack,
   showPluginSettings,
   fallback,
+  fallbackOwnsChrome = false,
+  embedded = false,
+  onOpenOfficeEditor,
 }: {
   target: { worktreeId: string; path: string };
   onBack?: () => void;
   showPluginSettings: boolean;
   fallback: ReactNode;
+  fallbackOwnsChrome?: boolean;
+  embedded?: boolean;
+  onOpenOfficeEditor?: () => void;
 }) {
   const [state, setState] = useState<PreviewState>('loading');
+  const [wait, setWait] = useState<'opening' | 'slow' | 'ready'>('opening');
   const frame = useRef<HTMLIFrameElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const payload = useRef<ArrayBuffer | null>(null);
   const { worktreeId, path } = target;
   useEffect(() => {
+    setState('loading');
+    setWait('opening');
+    const slowTimer = window.setTimeout(
+      () => setWait((current) => (current === 'opening' ? 'slow' : current)),
+      SLOW_OPEN_HINT_MS,
+    );
     const controller = new AbortController();
     void apiFetch('/api/workspace/content-preview', {
       method: 'POST',
@@ -97,6 +122,7 @@ export function WorkspacePluginFilePreview({
         if (!controller.signal.aborted) setState('failed');
       });
     return () => {
+      window.clearTimeout(slowTimer);
       controller.abort();
       payload.current = null;
     };
@@ -138,6 +164,7 @@ export function WorkspacePluginFilePreview({
         [bytes],
       );
       port1.close();
+      setWait('ready');
     };
     window.addEventListener('message', receiveReady);
     const timer = window.setTimeout(() => {
@@ -152,20 +179,43 @@ export function WorkspacePluginFilePreview({
     };
   }, [state]);
 
-  let content: ReactNode;
-  if (state === 'loading') {
-    content = <output className="p-4 text-xs text-cafe-muted">正在打开预览…</output>;
-  } else if (typeof state === 'string') {
-    const unsupported = state === 'unavailable' && SYSTEM_APP_OFFICE_FORMATS.has(contentFileExtension(path));
-    if (state === 'unavailable' && !showPluginSettings && !unsupported) return fallback;
-    const message = unsupported ? '此格式暂不支持预览。可用默认应用打开。' : PREVIEW_FALLBACK_MESSAGE[state];
+  // A complete file reader already owns its filename, navigation and actions.
+  if (state === 'unavailable' && fallbackOwnsChrome) return <>{fallback}</>;
+
+  const title = path.split('/').at(-1) || path;
+  const extension = contentFileExtension(path);
+  const isDocx = extension === 'docx';
+  let content: ReactNode = null;
+  if (typeof state === 'string' && state !== 'loading') {
+    const systemAppOnly = SYSTEM_APP_OFFICE_FORMATS.has(extension) && (extension !== 'xlsx' || !showPluginSettings);
+    const unsupported = state === 'unavailable' && systemAppOnly;
+    const useFallback = state === 'unavailable' && !showPluginSettings && !unsupported;
+    const message = unsupported
+      ? '此格式暂不支持预览。可用默认应用打开。'
+      : state === 'unavailable' && isDocx
+        ? DOCX_PREVIEW_UNAVAILABLE
+        : PREVIEW_FALLBACK_MESSAGE[state];
+    // A failed preview stays in place: its reason (or the caller's fallback) and an explicit open action.
     content = (
-      <output className="shrink-0 px-3 py-2 text-xs text-cafe-muted">
-        {message}
-        {showPluginSettings && state === 'unavailable' && !unsupported && ' 可在插件设置中检查预览插件。'}
-      </output>
+      <>
+        {useFallback ? (
+          fallback
+        ) : (
+          <output className="shrink-0 px-3 py-2 text-xs text-cafe-muted">
+            {message}
+            {showPluginSettings && state === 'unavailable' && !unsupported && ' 可在插件设置中检查预览插件。'}
+          </output>
+        )}
+        <div className="px-3">
+          <FileActions
+            source={{ kind: 'workspace', worktreeId, path }}
+            filename={title}
+            appearance="preview-fallback"
+          />
+        </div>
+      </>
     );
-  } else {
+  } else if (typeof state !== 'string') {
     content = (
       <iframe
         ref={frame}
@@ -180,18 +230,44 @@ export function WorkspacePluginFilePreview({
       />
     );
   }
-  const title = path.split('/').at(-1) || path;
+  // A failed open shows only its reason; the waiting lines cover loading and handshake.
+  const waiting = wait !== 'ready' && (state === 'loading' || typeof state !== 'string');
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
-        <h2 className="truncate text-sm font-semibold">{title}</h2>
-        <FileActions source={{ kind: 'workspace', worktreeId, path }} filename={title} appearance="toolbar" />
-        {onBack && (
-          <button type="button" onClick={onBack}>
-            返回
-          </button>
-        )}
-      </div>
+      {!embedded && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2">
+          <h2 ref={titleRef} className="min-w-[8rem] flex-1 truncate text-sm font-semibold" title={title}>
+            {title}
+          </h2>
+          {isDocx && onOpenOfficeEditor && typeof state !== 'string' && (
+            <button
+              type="button"
+              className="shrink-0 text-xs text-cafe-accent hover:underline"
+              onClick={onOpenOfficeEditor}
+            >
+              协作编辑
+            </button>
+          )}
+          <FileActions
+            source={{ kind: 'workspace', worktreeId, path }}
+            filename={title}
+            contextRef={titleRef}
+            copyName
+            appearance="toolbar"
+          />
+          {onBack && (
+            <button type="button" onClick={onBack}>
+              返回
+            </button>
+          )}
+        </div>
+      )}
+      {isDocx && (state === 'loading' || typeof state !== 'string') && (
+        <p className="shrink-0 px-3 py-1 text-xs text-cafe-muted">
+          工作区原文件的只读预览（原文件快照）。协作版本单独保存，可点「协作编辑」查看。
+        </p>
+      )}
+      {waiting && <PreviewWaiting slow={wait === 'slow'} />}
       {content}
     </div>
   );

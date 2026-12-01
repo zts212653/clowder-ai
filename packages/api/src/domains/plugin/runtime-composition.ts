@@ -104,7 +104,10 @@ import {
   type BuiltinPluginPackageMaterializer,
   FilesystemBuiltinPluginPackageMaterializer,
 } from './manager/package-assets/builtin-package-materializer.js';
-import { HostPluginConfigurationService } from './manager/plugin-manager-configuration.js';
+import {
+  HostPluginConfigurationService,
+  type HostPluginConfigurationServiceOptions,
+} from './manager/plugin-manager-configuration.js';
 import {
   type PluginManagerCatalogCandidate,
   pluginManagerContributionsFromManifest,
@@ -167,6 +170,7 @@ export interface DormantPluginRuntimeCompositionOptions {
   ) => Promise<DeliveryPresentationContext>;
   readonly taskStore?: ITaskStore;
   readonly members?: PluginMembersServices;
+  readonly worktreeRetention?: import('../../infrastructure/worktrees/plugin-worktree-retention.js').WorktreeRetentionFactory;
   readonly runtimeInfo?: () => import('./host-surface/plugin-neutral-host.js').PluginRuntimeInfo;
   readonly memberSessions?: (
     scope: import('./member-sessions/types.js').MemberSessionScope,
@@ -183,6 +187,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   /** Injectable so dependency-bearing builtin packages can be tested without network installs. */
   readonly builtinPackages?: BuiltinPluginPackageMaterializer;
   readonly contract?: PackageAdmissionContractRuntime;
+  /** Optional prewarmed client so startup can overlap the worker's module load with route setup. */
+  readonly stateClient?: PluginStateClient;
   readonly now?: () => number;
   /** F202 W2-6b: told of each failed runtime start; defaults to the Host's `plugin/lifecycle` error log. */
   readonly onPluginStartFailure?: PluginStartFailureObserver;
@@ -320,7 +326,7 @@ export function createDormantPluginRuntimeComposition(
   const paths = options.paths
     ? normalizePaths(options.paths)
     : resolvePluginRuntimePersistencePaths(options.projectRoot);
-  const stateClient = new PluginStateClient();
+  const stateClient = options.stateClient ?? new PluginStateClient();
   const inventoryStore = new SqlitePluginInventoryStore(paths.inventorySnapshotPath, {
     client: stateClient,
     ...(options.contract === undefined ? {} : { contract: options.contract }),
@@ -569,6 +575,7 @@ export function createDormantPluginRuntimeComposition(
             }
           : {}),
         ...(options.members ? { members: options.members } : {}),
+        ...(options.worktreeRetention ? { worktreeRetention: options.worktreeRetention } : {}),
         ...(options.runtimeInfo ? { runtimeInfo: options.runtimeInfo } : {}),
         ...(options.memberSessions && options.threadOwnerUserId
           ? {
@@ -955,6 +962,7 @@ export class InventoryPluginManagerInstalledPackages implements PluginManagerIns
 }
 
 export interface PluginManagerRuntimeCompositionOptions {
+  readonly companionPreferences?: HostPluginConfigurationServiceOptions['companionPreferences'];
   readonly additionalStateProjection?: PluginManagerStateProjectionPort;
   /** Told when a plugin's install / update / uninstall starts or ends. */
   readonly pluginOperationChanged?: (pluginId: string) => void;
@@ -1086,6 +1094,7 @@ export function createPluginManagerRuntimeComposition(
 
   const installedPackages = new InventoryPluginManagerInstalledPackages(options.runtime.inventoryStore);
   const configuration = new HostPluginConfigurationService({
+    ...(options.companionPreferences ? { companionPreferences: options.companionPreferences } : {}),
     packages: options.runtime.packages,
     lifecycle: options.runtime.lifecycle,
     projectRoot: options.runtime.projectRoot,

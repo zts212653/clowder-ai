@@ -10,7 +10,9 @@ import { dispatchTargetStoppingEvent } from '@/lib/target-stop-event';
 import { useActiveExecutionStore } from '@/stores/activeExecutionStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
+import { useToastStore } from '@/stores/toastStore';
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 
 const ACTIVE_EXECUTION_REFRESH_MS = 4_000;
 
@@ -33,8 +35,36 @@ async function postLiveExecutionCancel(target: {
   );
 }
 
-async function requireCancelConvergence(response: Response): Promise<void> {
-  if (response.ok || response.status === 409) return;
+function stopNoticeView() {
+  return {
+    threadId: useChatStore.getState().currentThreadId,
+    sessionGeneration: apiSessionIdentity.getSnapshot().generation,
+  };
+}
+
+async function requireCancelConvergence(
+  response: Response,
+  stopView?: ReturnType<typeof stopNoticeView>,
+): Promise<void> {
+  if (response.ok) {
+    if (stopView) {
+      const receipt = (await response.json().catch(() => null)) as { stopIntentPersistence?: 'unconfirmed' } | null;
+      if (
+        receipt?.stopIntentPersistence === 'unconfirmed' &&
+        apiSessionIdentity.getSnapshot().generation === stopView.sessionGeneration
+      ) {
+        useToastStore.getState().addToast({
+          type: 'info',
+          title: '已请求停止',
+          message: '未能确认停止记录已保存，若此时重启，原回合仍可能被自动续接。',
+          threadId: stopView.threadId,
+          duration: 8000,
+        });
+      }
+    }
+    return;
+  }
+  if (response.status === 409) return;
   const detail = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;
   throw new Error(detail?.error ?? `Cancel failed (${response.status})`);
 }
@@ -86,12 +116,13 @@ export async function cancelProjectedExecution(
   const executionStore = useActiveExecutionStore.getState();
   if (!executionStore.beginCancellation(execution)) return;
   const target = execution.cancelability.target;
+  const stopView = target.kind === 'live_invocation' ? stopNoticeView() : undefined;
   try {
     const response =
       target.kind === 'live_invocation'
         ? await postLiveExecutionCancel(target)
         : await deleteHold(target.taskId, execution, withFeedback);
-    await requireCancelConvergence(response);
+    await requireCancelConvergence(response, stopView);
     if (target.kind === 'live_invocation') {
       dispatchTargetStoppingEvent(target.threadId, target.catId);
     }
@@ -128,8 +159,9 @@ export async function cancelUnverifiedLegacyExecution(target: {
   catId: string;
   executionId: string;
 }): Promise<void> {
+  const stopView = stopNoticeView();
   const response = await postLiveExecutionCancel(target);
-  await requireCancelConvergence(response);
+  await requireCancelConvergence(response, stopView);
   const projectPath = useActiveExecutionStore.getState().projectPath;
   await refreshActiveExecutionProjection(target.threadId, projectPath);
   const replacement = Object.values(useActiveExecutionStore.getState().executionsByKey).find(

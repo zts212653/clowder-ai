@@ -16,6 +16,8 @@ export interface ThreadExportRoutesOptions {
 export const threadExportRoutes: FastifyPluginAsync<ThreadExportRoutesOptions> = async (fastify, opts) => {
   const { messageStore, threadStore } = opts;
   const selectionResolver = new MessageSelectionResolver({ messageStore, threadStore });
+  const exportPageUrl = (threadId: string) =>
+    `${resolveFrontendBaseUrl(process.env, fastify.log)}/thread-image-export/${encodeURIComponent(threadId)}`;
 
   // Plugin-scoped singleton ImageExporter for browser reuse across requests
   let sharedExporter: ImageExporter | null = null;
@@ -58,10 +60,7 @@ export const threadExportRoutes: FastifyPluginAsync<ThreadExportRoutesOptions> =
     }
 
     try {
-      // Construct frontend URL
-      const env = process.env;
-      const frontendUrl = resolveFrontendBaseUrl(env, fastify.log);
-      const url = `${frontendUrl}/#export-${encodeURIComponent(threadId)}`;
+      const url = exportPageUrl(threadId);
 
       fastify.log.info(`Exporting thread ${threadId} to image from ${url}`);
 
@@ -104,10 +103,8 @@ export const threadExportRoutes: FastifyPluginAsync<ThreadExportRoutesOptions> =
       }
 
       try {
-        const frontendUrl = resolveFrontendBaseUrl(process.env, fastify.log);
-        const url = `${frontendUrl}/#export-${encodeURIComponent(threadId)}`;
         const exporter = sharedExporter ?? (sharedExporter = new ImageExporter());
-        const imageBuffer = await exporter.capture(url, userId, {
+        const imageBuffer = await exporter.capture(exportPageUrl(threadId), userId, {
           selectionMessageIds: [...new Set(resolution.carrier.items.map((item) => item.messageId))],
           ...(resolution.items.some((item) => item.kind !== 'message') ? { selectionItems: resolution.items } : {}),
         });

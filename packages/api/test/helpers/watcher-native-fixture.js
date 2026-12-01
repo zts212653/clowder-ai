@@ -20,6 +20,10 @@ export async function watcherNativeFixture(w, fixtureOptions = {}) {
   const requests = [],
     enqueues = [];
   const app = Fastify();
+  const nativeSessions = new Set();
+  app.addHook('onClose', async () => {
+    await Promise.all([...nativeSessions].map((session) => session.close()));
+  });
   const state = { tools: 0, mode: 'normal', quiet: false, entered: undefined };
   let received;
   const hang = new Promise((resolve) => {
@@ -233,6 +237,12 @@ export async function watcherNativeFixture(w, fixtureOptions = {}) {
                   }
                 : undefined,
             });
+            // The provider and fixture await the same close, including an
+            // already-started shutdown after a failed native resume.
+            const close = wire.close.bind(wire);
+            let closing;
+            wire.close = () => (closing ??= close());
+            nativeSessions.add(wire);
             state.nativeSupervisorPid = wire.pid;
             (state.nativeLaunchPids ??= []).push(wire.pid);
             return wire;

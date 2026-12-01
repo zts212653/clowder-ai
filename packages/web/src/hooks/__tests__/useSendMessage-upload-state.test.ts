@@ -22,6 +22,7 @@ vi.mock('@/stores/chatStore', () => ({
     (selector?: (state: Record<string, unknown>) => unknown) => {
       const state = {
         addMessageToThread: mockAddMessageToThread,
+        patchThreadMessage: vi.fn(),
         setThreadLoading: mockSetThreadLoading,
         setThreadHasActiveInvocation: mockSetThreadHasActiveInvocation,
         currentThreadId: 'thread-stale',
@@ -29,7 +30,7 @@ vi.mock('@/stores/chatStore', () => ({
       return selector ? selector(state) : state;
     },
     {
-      getState: () => ({ currentThreadId: 'thread-stale' }),
+      getState: () => ({ currentThreadId: 'thread-stale', getThreadState: () => ({ messages: [] }) }),
     },
   ),
 }));

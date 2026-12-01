@@ -44,6 +44,32 @@ function unambiguousLegacyRelease(root, path, txn) {
     });
 }
 
+function matchesReleaseNoticeKey(repo, subject, release, mergedAt, birth) {
+  const createdAt = Date.parse(birth);
+  if (!Number.isFinite(subject.observedAt) || !Number.isFinite(createdAt) || createdAt > subject.observedAt)
+    return false;
+  const exact = mergedNoticeKey(repo, release.from, release.head, release.owner, subject.sourceRef, mergedAt, birth);
+  if (subject.key === exact) return true;
+  const legacy = mergedNoticeKey(repo, release.from, release.head, release.owner, subject.sourceRef, mergedAt);
+  return subject.key === legacy && unambiguousLegacyRelease(releaseRoot(repo), release.from, release.txn);
+}
+
+/** The checkout can already be gone while its exact release is still the original owner's responsibility. */
+export function pendingMergedNoticeRelease(repo, subject) {
+  return automaticReleaseTransactions(repo).some(
+    (r) =>
+      r.state === 'pending' &&
+      r.from === subject.path &&
+      r.owner === subject.owner &&
+      r.mergedPr === subject.sourceRef &&
+      prRef(r.mergedPr) &&
+      r.mergedAt &&
+      r.origin?.threadId === subject.threadId &&
+      r.origin?.userId === subject.userId &&
+      matchesReleaseNoticeKey(repo, subject, r, r.mergedAt, r.lifecycle?.createdAt),
+  );
+}
+
 /** Resolve one old merged reminder against the existing release owner, never against path absence alone. */
 export function completedMergedNoticeRelease(repo, subject, { readPr = readPrTruth } = {}) {
   const root = releaseRoot(repo);
@@ -75,9 +101,6 @@ export function completedMergedNoticeRelease(repo, subject, { readPr = readPrTru
     return result.out.trim();
   };
   const birth = read('createdAt');
-  const createdAt = Date.parse(birth);
-  if (!Number.isFinite(subject.observedAt) || !Number.isFinite(createdAt) || createdAt > subject.observedAt)
-    return null;
   const origin = JSON.parse(read('origin'));
   if (
     read('owner') !== subject.owner ||
@@ -92,10 +115,7 @@ export function completedMergedNoticeRelease(repo, subject, { readPr = readPrTru
     if (pr.sourceRef !== subject.sourceRef || pr.state !== 'MERGED' || !pr.commits.includes(r.head)) return null;
     mergedAt = pr.mergedAt;
   }
-  const exact = mergedNoticeKey(repo, r.from, r.head, r.owner, subject.sourceRef, mergedAt, birth);
-  const legacy = mergedNoticeKey(repo, r.from, r.head, r.owner, subject.sourceRef, mergedAt);
-  if (subject.key !== exact && (subject.key !== legacy || !unambiguousLegacyRelease(root, r.from, r.txn))) return null;
-  return receipt;
+  return matchesReleaseNoticeKey(repo, subject, r, mergedAt, birth) ? receipt : null;
 }
 
 /** Replay normal completions and explicit interrupted/aborted outcomes through the same History delivery. */

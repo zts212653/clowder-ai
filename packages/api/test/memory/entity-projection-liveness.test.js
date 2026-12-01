@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { channel } from 'node:diagnostics_channel';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +11,7 @@ import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceSto
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import { registerEntityProposalDecisionRoutes } from '../../dist/routes/entity-proposal-decision-routes.js';
 import { anchorApproval } from '../approval-hub/helpers.js';
+import { closeEntityProjectionFixture } from '../helpers/entity-projection-fixture.js';
 import { createIndexWriterDiagnostics } from '../helpers/index-writer-diagnostics.js';
 
 // The earlier child-writer design fails this case: RunLedger.record on the API
@@ -22,10 +23,22 @@ test(
     const root = mkdtempSync(join(tmpdir(), 'entity-publish-scale-'));
     const store = new SqliteEvidenceStore(join(root, 'evidence.sqlite'));
     await store.initialize();
-    t.after(() => {
-      store.close();
-      rmSync(root, { recursive: true, force: true });
-    });
+    let app;
+    let probe;
+    let request;
+    let running = false;
+    t.after(() =>
+      closeEntityProjectionFixture({
+        store,
+        root,
+        app,
+        probe,
+        request,
+        stopProbe: () => {
+          running = false;
+        },
+      }),
+    );
     const db = store.getDb();
     await store.upsert([
       { anchor: 'thread-scale', kind: 'thread', status: 'active', title: 'Fixture', updatedAt: '2026-01-01' },
@@ -61,7 +74,7 @@ test(
       threadId: 'fixture',
       createdAt: proposal.createdAt,
     });
-    const app = Fastify();
+    app = Fastify();
     app.get('/health', async () => 'ok');
     registerEntityProposalDecisionRoutes(app, {
       store: proposals,
@@ -71,7 +84,6 @@ test(
       socketManager: { emitToUser() {} },
     });
     await app.listen({ port: 0, host: '127.0.0.1' });
-    t.after(() => app.close());
     const address = app.server.address();
     assert.ok(address && typeof address !== 'string');
     const url = `http://127.0.0.1:${address.port}/health`;
@@ -102,8 +114,8 @@ test(
     const onCheckpoint = (result) => checkpoints.push(result);
     checkpointTelemetry.subscribe(onCheckpoint);
     t.after(() => checkpointTelemetry.unsubscribe(onCheckpoint));
-    let running = true;
-    const probe = (async () => {
+    running = true;
+    probe = (async () => {
       while (running) {
         const healthPhase = phase;
         const healthRows = stagedRows;
@@ -153,11 +165,12 @@ test(
     // Awaited below after the request settles; do not emit an earlier unhandled rejection.
     void probe.catch(() => {});
     try {
-      const response = await fetch(
-        `http://127.0.0.1:${address.port}/api/entity-proposals/${proposal.proposalId}/approve`,
-        { method: 'POST', headers: { 'x-cat-cafe-user': 'fixture' } },
-      );
-      assert.equal(response.status, 200, await response.text());
+      request = fetch(`http://127.0.0.1:${address.port}/api/entity-proposals/${proposal.proposalId}/approve`, {
+        method: 'POST',
+        headers: { 'x-cat-cafe-user': 'fixture' },
+      }).then(async (response) => ({ response, body: await response.text() }));
+      const { response, body } = await request;
+      assert.equal(response.status, 200, body);
       assert.equal(proposals.get(proposal.proposalId).status, 'approved');
     } finally {
       running = false;
@@ -182,6 +195,7 @@ test(
         );
       }
     }
+    t.signal.throwIfAborted();
     assert.equal(
       db.prepare('SELECT count(*) AS n FROM entity_mentions WHERE entity_id=?').get('person:scale').n,
       400_000,

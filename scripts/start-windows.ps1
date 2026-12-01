@@ -509,6 +509,9 @@ try {
         CAT_CAFE_RUNTIME_ROOT = $runtimeRootMarker
         CAT_CAFE_WORKSPACE_ROOT = $workspaceRootMarker
     }
+    # Without Redis the API refuses to boot unless the degraded registry is explicit. Give it to
+    # the API job only: written into $env it would outlive this run in an interactive session.
+    if ($Memory) { $runtimeEnvOverrides["CAT_CAFE_INVOCATION_REGISTRY"] = "memory" }
 
     # Embedding sidecar (and other Clowder AI ML services) are reconciled by the
     # API startup lifecycle after it starts, per .cat-cafe/services.json. No

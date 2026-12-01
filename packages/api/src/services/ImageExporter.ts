@@ -133,6 +133,8 @@ export class ImageExporter {
       await page.goto(buildImageExportUrl(url, userId, options), { waitUntil: 'networkidle2', timeout: 30000 });
       // The data binding starts this view only after its authoritative history is loaded.
       await page.waitForSelector(EXPORT_STREAM, { timeout: 20000 });
+      // Keep the export scroll edges visible through viewport changes and redraws.
+      await page.addStyleTag({ content: `.scroll:has(${EXPORT_VIEW}) { mask-image: none; }` });
       const operation = createHtmlWidgetExportOperation();
       const deadline = operation.deadlineAt;
       await this.waitForSettled(page, operation);

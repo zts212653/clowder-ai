@@ -8,6 +8,8 @@ const { aggregateThreadArtifacts, projectMessageArtifacts, projectRecentMessageA
 const { workCardArtifact } = await import('../src/domains/collaborative-content/works/work-card-artifact.ts');
 const { projectRecentWorks } = await import('../../shared/src/recent-works.ts');
 const { projectThreadWorks } = await import('../../shared/src/thread-works.ts');
+const { resolveWorksPanelPolicy } = await import('../../shared/src/deployment-defaults.ts');
+const publicPolicy = resolveWorksPanelPolicy() === 'include-human-attachments';
 
 function message(id, catId, block) {
   return { id, catId, timestamp: 20, extra: { rich: { blocks: [{ v: 1, id: `${id}-block`, ...block }] } } };
@@ -149,7 +151,11 @@ test('KD-10 materials do not acquire work-family folding even if lineage is avai
     work: { contentRef: 'same-family', ownerRevision: 1, currentOwnerRevision: 2 },
   };
   const rows = [material, { ...material, sourceMessageId: 'second', createdAt: 2 }];
-  assert.deepEqual(projectThreadWorks(rows, true), [], 'work projector consumes shelf instead of inferring delivery');
+  assert.deepEqual(
+    projectThreadWorks(rows, true, 'split-shelves'),
+    [],
+    'work projector consumes shelf instead of inferring delivery',
+  );
 });
 
 test('KD-10 thread, global pages and both home readers consume the same shelves with unavailable lineage', async (t) => {
@@ -215,9 +221,19 @@ test('KD-10 thread, global pages and both home readers consume the same shelves 
   const workRows = threadRead.artifacts.filter((item) => item.shelf === 'work');
   const materialRows = threadRead.artifacts.filter((item) => item.shelf === 'material');
   assert.equal(threadRead.workLineage, 'unavailable');
-  assert.equal(threadRead.total, workRows.length);
+  assert.equal(threadRead.total, workRows.length + (publicPolicy ? 3 : 0));
   assert.equal(workRows.length, 6, 'cat image/video/file/html, generated image and human Work');
-  assert.equal(materialRows.length, 5, 'two human attachments, audio, diff and interactive');
+  assert.equal(
+    materialRows.length,
+    publicPolicy ? 3 : 5,
+    'public admits human attachments/audio while split shelves retain all materials',
+  );
+  if (publicPolicy)
+    assert.ok(
+      threadRead.artifacts.every(
+        (item) => item.type !== 'code' && !(item.type === 'widget' && item.shelf === 'material'),
+      ),
+    );
   for (const url of [
     '/api/artifacts?view=works&read=pages',
     '/api/artifacts?view=works&read=pages&surface=home',
@@ -250,6 +266,20 @@ test('KD-10 thread, global pages and both home readers consume the same shelves 
     const current = first.refreshCursor;
     assert.ok(current.startsWith('w2.'));
     const state = JSON.parse(Buffer.from(current.slice(3), 'base64url').toString());
+    const otherPolicy = structuredClone(state);
+    otherPolicy.scope = JSON.stringify([
+      'all',
+      true,
+      'shelves-kd10',
+      ...(publicPolicy ? [] : ['include-human-attachments']),
+    ]);
+    for (const parameter of ['cursor', 'refresh']) {
+      const rejected = await app.inject({
+        url: `${url}&${parameter}=${encodeURIComponent(`w2.${Buffer.from(JSON.stringify(otherPolicy)).toString('base64url')}`)}`,
+        headers: { 'x-cat-cafe-user': thread.createdBy },
+      });
+      assert.equal(rejected.statusCode, 400, 'cursor must belong to its deployment policy');
+    }
     state.scope = JSON.stringify(['all', true]); // The real pre-KD-10 admission scope.
     const old = `w2.${Buffer.from(JSON.stringify(state)).toString('base64url')}`;
     for (const parameter of ['cursor', 'refresh']) {

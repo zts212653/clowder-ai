@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +35,12 @@ const require = createRequire(import.meta.url);
 const { fixture: windowFixture, input } = require('../../../desktop/plugin-window/window-motion-fixture.cjs');
 const { createManagedWindow } = require('../../../desktop/plugin-window/window.cjs');
 
-async function fixture(t: TestContext, includeFenceRead = true) {
+async function fixture(
+  t: TestContext,
+  includeFenceRead = true,
+  initial?: Record<string, string | boolean | number | null>,
+  companionContract?: '0.3.3-candidate.3' | '0.4.0-candidate.0',
+) {
   const isolated = createIsolatedTemplateRoot(fileURLToPath(new URL('../../../cat-template.json', import.meta.url)));
   t.after(isolated.cleanup);
   const template = loadCatConfig(isolated.templatePath);
@@ -49,7 +55,11 @@ async function fixture(t: TestContext, includeFenceRead = true) {
   const app = Fastify();
   const store = new MemoryConciergeConfigStore();
   const sessions = new LiveCompanionSessions();
-  const companion = companionConfigurationFixture({ dutyCatProfileId: carrier.id, behaviorEnabled: true });
+  const companion = companionConfigurationFixture(initial ?? { dutyCatProfileId: carrier.id, behaviorEnabled: true }, {
+    ownerUserId: owner,
+    store,
+  });
+  t.after(() => rmSync(companion.projectRoot, { recursive: true, force: true }));
   await app.register(cookie);
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute, { ownerUserId: owner });
@@ -85,6 +95,7 @@ async function fixture(t: TestContext, includeFenceRead = true) {
     ownerUserId: owner,
     origin: 'http://localhost:5102',
     publicCompanionV2: true,
+    ...(companionContract ? { companionContract } : {}),
     assertCurrent: async () => {},
     openConversation: async () => false,
   });
@@ -96,12 +107,13 @@ async function fixture(t: TestContext, includeFenceRead = true) {
     else process.env.DEFAULT_OWNER_USER_ID = oldOwner;
   });
   const f = windowFixture();
-  const managed = await createManagedWindow(f.electron, input, {
+  const launch = companionContract ? { ...input, publicCompanionV2: true, companionContract } : input;
+  const managed = await createManagedWindow(f.electron, launch, {
     validate: () => true,
     request: (command: unknown) => bridge.request(command),
   });
   t.after(() => managed.close());
-  return { app, store, companion, owner, bridge, f, managed };
+  return { app, store, companion, owner, carrier, bridge, f, managed };
 }
 
 test('actual Host state drives persisted native movement while the alpha.13 renderer keeps beta.21/20 replies', async (t) => {
@@ -136,9 +148,9 @@ test('a configured write transition without its status reader cannot prove nativ
   assert.equal(f.managed.motionLease(), null);
 });
 
-test('an unsaved behavior preference uses the plugin manifest default', async (t) => {
+test('an explicitly cleared behavior preference uses the plugin manifest default', async (t) => {
   const f = await fixture(t);
-  // An older owner record still says off; the installed package now declares the setting, so its default decides.
+  // An explicit clear returns to the manifest default even while the older owner record still says off.
   await f.store.put(f.owner, { ...(await f.store.getSaved(f.owner)), behaviorEnabled: false });
   f.companion.set({ behaviorEnabled: null });
   const login = await f.app.inject({ url: '/api/session' });
@@ -158,6 +170,52 @@ test('an unsaved behavior preference uses the plugin manifest default', async (t
     'reading a default does not backfill storage',
   );
 });
+
+for (const contract of ['0.3.3-candidate.3', '0.4.0-candidate.0'] as const) {
+  test(`${contract} carries real legacy fields through owner HTTP, Bridge and native window preferences`, async (t) => {
+    const f = await fixture(t, true, {}, contract);
+    await f.store.put(f.owner, {
+      ...(await f.store.getSaved(f.owner)),
+      dutyCatProfileId: f.carrier.id,
+      displayName: '原来的猫',
+      personaTone: '原来的一句话',
+      skin: 'ragdoll-v1',
+      ballSize: 89,
+      proactivePolicy: 'ambient',
+      behaviorEnabled: false,
+    });
+    const fields = await f.companion.configuration.fields('official.companion', f.owner);
+    assert.ok(fields);
+    assert.equal(fields.find((field) => field.key === 'ballSize')?.currentValue, '89');
+    assert.equal(fields.find((field) => field.key === 'dutyCatProfileId')?.currentValue, f.carrier.id);
+    const login = await f.app.inject({ url: '/api/session' });
+    const cookie = String(login.headers['set-cookie']).split(';')[0];
+    assert.ok(cookie);
+    const headers = { cookie, origin: 'http://localhost:5102' };
+    const native = await f.app.inject({ url: '/api/concierge/config?view=native', headers });
+    assert.equal(native.statusCode, 200, native.payload);
+    assert.equal(native.json().config.ballSize, 89);
+    assert.equal(native.json().config.skin, 'ragdoll-v1');
+    assert.equal(native.json().behaviorEnabled, false);
+    const settings = await f.f.request({ kind: 'settings.read' });
+    assert.equal(settings.status, 'available');
+    assert.equal(settings.values.dutyCatProfileId, f.carrier.id);
+    assert.equal(settings.values.ballSize, 89);
+    assert.equal(settings.values.skin, 'ragdoll-v1');
+    assert.equal(settings.values.behaviorEnabled, false);
+    assert.equal(validateHostCompanionReply(settings, contract), true);
+    assert.equal((await f.f.request({ kind: 'view.layout', panel: 'none', width: 120, height: 130 })).kind, 'layout');
+    assert.deepEqual([f.f.win.getBounds().width, f.f.win.getBounds().height], [213, 190]);
+    const state = await f.f.request({ kind: 'state' });
+    assert.equal(state.duty.catId, f.carrier.id);
+    assert.equal(state.behaviorEnabled, false);
+    assert.equal(f.managed.motionLease(), null);
+    assert.deepEqual(readPluginConfig(f.companion.projectRoot, 'official.companion'), {});
+    f.companion.set({ skin: 'yanyan-codex' });
+    assert.equal((await f.f.request({ kind: 'settings.read' })).values.skin, 'yanyan-codex');
+    assert.deepEqual(readPluginConfig(f.companion.projectRoot, 'official.companion'), { skin: 'yanyan-codex' });
+  });
+}
 
 test('an unconfirmed write cannot re-arm native movement from its old persisted value', async (t) => {
   const f = await fixture(t);

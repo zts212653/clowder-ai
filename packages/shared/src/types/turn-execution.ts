@@ -64,6 +64,8 @@ export interface TurnExecutionRecord extends CreateTurnExecutionInput {
   /** Written only after the exact provider iterator has actually closed; a cancel receipt is insufficient. */
   providerStartedAt?: number;
   providerTeardownAt?: number;
+  /** Explicit Stop for this exact turn. It is independent of provider exit and terminal state. */
+  userStopRequestedAt?: number;
   /** Output settlement belongs to this child, independently of the parent route. */
   responseSettlement?: TurnResponseSettlement;
   /** Output may commit before a parallel provider iterator has finished teardown. */

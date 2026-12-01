@@ -302,7 +302,7 @@ function inputRecord(input: unknown): Record<string, unknown> | null {
  * decisions already show. A message that then says 「请批准上面那张卡」 needs no second mention.
  */
 export function opensOwnerDecision(toolName: string, toolInput: unknown): boolean {
-  if (/cat_cafe_propose_|cat_cafe_register_scheduled_task|cat_cafe_request_user_input/.test(toolName)) return true;
+  if (/cat_cafe_propose_|cat_cafe_register_scheduled_task/.test(toolName)) return true;
   const input = inputRecord(toolInput);
   if (toolName.includes('cat_cafe_create_rich_block')) return Boolean(input?.awaitResponseV1);
   if (toolName.includes('cat_cafe_cross_post_message')) return input?.effectClass === 'assign_work';

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -69,6 +70,57 @@ async function countMagentaPixels(png) {
   }
   return matches;
 }
+
+test('stitched PNG preserves content across a fading scroll edge after redraw', { timeout: 20_000 }, async () => {
+  const scrollStyles = await readFile(path.join(WEB_ROOT, 'public/pdl/library/css/stream.css'), 'utf8');
+  const markerWidth = 192;
+  const markerHeight = 24;
+  const markerTop = 4000 - markerHeight / 2;
+  const server = createHttpServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end(`<!doctype html>
+      <style>${scrollStyles}</style>
+      <style>
+        body { margin: 0; background: white; }
+        .scroll { --sp-m: 12px; height: 100vh; scrollbar-width: none; }
+      </style>
+      <div class="scroll">
+        <main data-view="thread.export"><div data-stream>
+          <article data-mid="seam-fixture">
+            <div style="height:${markerTop}px"></div>
+            <div style="width:${markerWidth}px;height:${markerHeight}px;background:#ff00ff"></div>
+            <div style="height:1000px"></div>
+          </article>
+        </div></main>
+      </div>
+      <script>
+        let previousHeight = innerHeight;
+        window.__settled = async () => {
+          if (innerHeight === previousHeight) return;
+          previousHeight = innerHeight;
+          // The export view redraw reconciles its scroll container's attributes.
+          document.querySelector('.scroll').removeAttribute('style');
+        };
+      </script>`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const exporter = new ImageExporter();
+  try {
+    const png = await exporter.capture(`http://127.0.0.1:${address.port}`, 'browser-test-user');
+    const marker = await sharp(png)
+      .extract({ left: 0, top: markerTop, width: markerWidth, height: markerHeight })
+      .png()
+      .toBuffer();
+    assert.equal(await countMagentaPixels(marker), markerWidth * markerHeight, 'both halves retain the marker pixels');
+  } finally {
+    await exporter.close();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 test(
   'selective PNG expands a real long ChatMessage and captures its bottom sentinel',

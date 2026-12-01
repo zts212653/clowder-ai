@@ -137,23 +137,24 @@ describe('finished worktrees reclaim working copies and preserve originals', () 
     assert.throws(() => fx.finish(path, { mode: 'check' }), /archive|original/);
   });
 
-  it('refuses an original changed after archiving and leaves the checkout intact', () => {
-    const path = fx.make();
-    mkdirSync(join(path, '.cat-cafe'));
-    writeFileSync(join(path, '.cat-cafe/proof.txt'), 'original');
-    let probes = 0;
-    assert.throws(
-      () =>
-        fx.finish(path, {
-          cwdProbe: () => {
-            if (++probes === 3) writeFileSync(join(path, '.cat-cafe/proof.txt'), 'new original');
-            return idle();
-          },
-        }),
-      /changed|original/,
-    );
-    assert.equal(readFileSync(join(path, '.cat-cafe/proof.txt'), 'utf8'), 'new original');
-  });
+  for (const duringProbe of [3, 4])
+    it(`refuses an original changed after archiving during probe ${duringProbe} and leaves the checkout intact`, () => {
+      const path = fx.make();
+      mkdirSync(join(path, '.cat-cafe'));
+      writeFileSync(join(path, '.cat-cafe/proof.txt'), 'original');
+      let probes = 0;
+      assert.throws(
+        () =>
+          fx.finish(path, {
+            cwdProbe: () => {
+              if (++probes === duringProbe) writeFileSync(join(path, '.cat-cafe/proof.txt'), 'new original');
+              return idle();
+            },
+          }),
+        /changed|original/,
+      );
+      assert.equal(readFileSync(join(path, '.cat-cafe/proof.txt'), 'utf8'), 'new original');
+    });
 
   it('preserves ignored symlinks without following or deleting their external originals', () => {
     const path = fx.make();

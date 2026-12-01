@@ -10,12 +10,16 @@
  * they stay in `git worktree list` and can be moved back; standalone clones move with rename (same volume).
  */
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
-import { git } from './worktree-reaper-probes.mjs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join, parse, relative, sep, toNamespacedPath } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { verifyOriginalsState } from './worktree-original-state.mjs';
+import { git, safeRealpath } from './worktree-reaper-probes.mjs';
+import { riskNotes } from './worktree-reaper-risk.mjs';
 
 export const QUARANTINE_DIRNAME = '.reaper-quarantine';
-const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+const escapedApostrophe = process.platform === 'win32' ? "''" : "'\\''";
+const shellQuote = (value) => `'${value.replaceAll("'", escapedApostrophe)}'`;
 
 export function quarantineRoot(parent) {
   return join(parent, QUARANTINE_DIRNAME);
@@ -38,23 +42,44 @@ function appendLedger(root, record, now) {
   appendFileSync(ledgerFile(root), `${JSON.stringify({ at: new Date(now).toISOString(), ...record })}\n`);
 }
 
+function foldOwnerAction(move, audit) {
+  if (move?.doneAt == null || move.terminal || move.txn !== audit.txn) return;
+  if (move.record.notice?.userId !== audit.userId || move.record.from !== audit.from) return;
+  if (audit.state === 'pending') {
+    move.pendingAction = audit;
+    return;
+  }
+  const intent = move.pendingAction;
+  if (intent?.action !== audit.action || intent.attemptId !== audit.attemptId) return;
+  if (audit.state === 'done') move.terminal = true;
+  if (audit.state === 'aborted' || move.terminal) delete move.pendingAction;
+}
+
+export function registeredGitDirectory(path) {
+  const result = git(path, ['rev-parse', '--absolute-git-dir']);
+  return result.ok ? safeRealpath(result.out.trim()) : null;
+}
+
+function registeredRestoreCommand(repo, to, from) {
+  return `git -C ${shellQuote(repo)} worktree move ${shellQuote(to)} ${shellQuote(from)}`;
+}
+
 /**
  * The only source of truth for "when was this quarantined". The ledger is folded per destination path in
  * log order, and the LATEST record for a destination decides its state:
- * - `pending` opens a transaction (txn id); a later `done` counts only if it carries that same txn;
+ * - `pending` opens a transaction (txn id); the first `done` for that txn sets its completion time;
  * - any newer `pending`/`aborted` for the destination supersedes an older `done` (review round 6);
  * - a `done` with no matching open pending (forged, corrupted, reordered) authorises nothing.
  * Returns destination → epoch ms of its completed move, only for destinations whose latest state is a
- * matched `done`. Unparseable lines are skipped, which can only shrink the purgeable set.
+ * matched `done`. Reconciliation alone can request pending intents in the detailed view.
  */
-export function readQuarantineRecords(root) {
+export function readQuarantineRecords(root, { details = false, activeOnly = false, includePending = false } = {}) {
   let text = '';
   try {
     text = readFileSync(ledgerFile(root), 'utf8');
   } catch {
     return new Map();
   }
-  /** @type {Map<string, {txn: string, doneAt: number|null}|null>} */
   const state = new Map();
   for (const line of text.split('\n')) {
     let rec;
@@ -63,20 +88,39 @@ export function readQuarantineRecords(root) {
     } catch {
       continue;
     }
+    if (activeOnly && (rec?.action === 'restore' || rec?.action === 'purge')) {
+      foldOwnerAction(state.get(rec.to), rec);
+      continue;
+    }
     if (rec?.action !== 'quarantine' || typeof rec.to !== 'string') continue;
     const at = Date.parse(rec.at ?? '');
     const open = state.get(rec.to);
     if (rec.state === 'pending' && typeof rec.txn === 'string' && rec.txn !== '') {
-      state.set(rec.to, { txn: rec.txn, doneAt: null });
-    } else if (rec.state === 'done' && open && open.doneAt === null && open.txn === rec.txn && Number.isFinite(at)) {
-      state.set(rec.to, { txn: open.txn, doneAt: at });
+      state.set(rec.to, { txn: rec.txn, doneAt: null, record: rec });
+    } else if (rec.state === 'done' && open && open.txn === rec.txn && Number.isFinite(at)) {
+      // A worker and restart reconciliation can both record the same move. Keep the first receipt.
+      if (open.doneAt === null) state.set(rec.to, { txn: open.txn, doneAt: at, record: rec });
     } else {
       state.set(rec.to, null); // aborted, unmatched done, or malformed: nothing authorised for this destination
     }
   }
-  const done = new Map();
-  for (const [to, s] of state) if (s?.doneAt != null) done.set(to, s.doneAt);
-  return done;
+  const records = new Map();
+  for (const [to, s] of state) {
+    if (!s || s.terminal || (s.doneAt === null && !(includePending && details))) continue;
+    if (s.pendingAction && !includePending) continue;
+    const record = s.pendingAction ? { ...s.record, pendingAction: s.pendingAction } : s.record;
+    records.set(to, details ? record : s.doneAt);
+  }
+  return records;
+}
+
+/** Record a move that reconciliation verified in Git while its original intent is still open. */
+export function completeRecoveredQuarantine(root, record) {
+  const current = readQuarantineRecords(root, { details: true, activeOnly: true, includePending: true }).get(record.to);
+  if (current?.state !== 'pending' || current.txn !== record.txn) return false;
+  const { at: _pendingAt, ...intent } = current;
+  appendLedger(root, { ...intent, state: 'done' }, Date.now());
+  return true;
 }
 
 /**
@@ -100,16 +144,22 @@ export function moveToQuarantine({ repo, root, entry, clock = Date.now }) {
   const startedAt = clock();
   const dest = freshDestination(root, entry.name, startedAt, txn);
   const restore = entry.registered
-    ? `git -C ${shellQuote(repo)} worktree move ${shellQuote(dest)} ${shellQuote(entry.path)}`
-    : `mv ${shellQuote(dest)} ${shellQuote(entry.path)}`;
+    ? registeredRestoreCommand(repo, dest, entry.path)
+    : process.platform === 'win32'
+      ? `Move-Item -LiteralPath ${shellQuote(dest)} -Destination ${shellQuote(entry.path)}`
+      : `mv ${shellQuote(dest)} ${shellQuote(entry.path)}`;
+  const gitDir = entry.notice && entry.registered ? registeredGitDirectory(entry.path) : null;
+  if (entry.notice && entry.registered && !gitDir) throw new Error('worktree registration unavailable');
   const base = {
     action: 'quarantine',
     txn,
     from: entry.path,
     to: dest,
+    ...(gitDir && { repo: safeRealpath(repo), gitDir }),
     kind: entry.kind,
     reason: entry.reason,
     restore,
+    ...(entry.notice && { notice: entry.notice }),
     ...(entry.finishSourceRef
       ? { owner: entry.lifecycle.owner, head: entry.head, sourceRef: entry.finishSourceRef }
       : {}),
@@ -144,7 +194,7 @@ export function moveToQuarantine({ repo, root, entry, clock = Date.now }) {
 /** Permanently delete one quarantined entry. The only deleting path; confined to the quarantine root. */
 export function purgeQuarantined({ repo, root, entry }) {
   const rel = relative(root, entry.path);
-  if (rel === '' || rel.startsWith('..') || rel.split('/').length < 2) {
+  if (rel === '' || isAbsolute(rel) || rel.startsWith('..') || rel.split(sep).length < 2) {
     throw new Error(`refusing to purge outside quarantine: ${entry.path}`);
   }
   if (entry.registered) {
@@ -157,4 +207,142 @@ export function purgeQuarantined({ repo, root, entry }) {
   try {
     rmdirSync(dirname(entry.path)); // drop the day directory once empty
   } catch {}
+}
+
+// Git and its two audit appends are a single owner action. An OS-held SQLite lock is
+// released if a worker exits; the JSONL ledger remains the only source of receipts.
+function tryOwnerActionLock(root) {
+  const lock = new DatabaseSync(join(root, 'owner-actions.mutex.sqlite'));
+  try {
+    lock.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
+    return lock;
+  } catch (error) {
+    lock.close();
+    if (error.code === 'ERR_SQLITE_ERROR' && error.errcode === 5) return null;
+    throw error;
+  }
+}
+
+function legacyRestoreRepo({ restore, to, from }) {
+  if (typeof restore !== 'string' || typeof to !== 'string' || typeof from !== 'string') return null;
+  const prefix = "git -C '";
+  const suffix = `' worktree move ${shellQuote(to)} ${shellQuote(from)}`;
+  if (!restore.startsWith(prefix) || !restore.endsWith(suffix)) return null;
+  // Only decode our quoted -C argument. Both move operands and the complete command must round-trip.
+  const savedRepo = restore.slice(prefix.length, -suffix.length).replaceAll(escapedApostrophe, "'");
+  return registeredRestoreCommand(savedRepo, to, from) === restore ? savedRepo : null;
+}
+
+function pathRoot(path) {
+  // win32.parse stops at the UNC namespace marker in an extended-length share path.
+  const extendedShare = sep === '\\' && /^[\\/]{2}\?[\\/]UNC[\\/][^\\/]+[\\/][^\\/]+[\\/]?/i.exec(path);
+  return extendedShare ? extendedShare[0] : parse(path).root;
+}
+
+function pathUsesDirectoryLink(path) {
+  const start = pathRoot(path).length;
+  const components = sep === '\\' ? /[^\\/]+/g : /[^/]+/g;
+  // Inspect the original prefixes: a trailing separator dereferences a link, and '..' may traverse one.
+  for (const component of path.slice(start).matchAll(components)) {
+    const end = start + component.index + component[0].length;
+    if (lstatSync(path.slice(0, end)).isSymbolicLink()) return true;
+  }
+  return false;
+}
+
+/** Legacy moves recorded the owning repository in their literal restore command. */
+export function belongsToQuarantineRepo(record, repo) {
+  const canonicalRepo = safeRealpath(repo);
+  if (record.repo) return record.repo === canonicalRepo;
+  const savedRepo = legacyRestoreRepo(record);
+  if (savedRepo === null) return false;
+  if (savedRepo === canonicalRepo) return true;
+  if (!isAbsolute(savedRepo)) return savedRepo === repo;
+  // Probe only Windows volumes/shares already identified by the caller or its physical repository.
+  if (sep === '\\') {
+    const volume = (path) =>
+      pathRoot(toNamespacedPath(path))
+        .replace(/[\\/]+$/, '')
+        .toLowerCase();
+    const savedVolume = volume(savedRepo);
+    if (savedVolume !== volume(repo) && savedVolume !== volume(canonicalRepo)) return false;
+  }
+  if (safeRealpath(savedRepo) !== canonicalRepo) return false;
+  try {
+    // A directory link can be retargeted after the move. Corroborate its current identity with Git.
+    if (!pathUsesDirectoryLink(savedRepo)) return true;
+    const gitDir =
+      record.pendingAction?.gitDir ??
+      record.gitDir ??
+      registeredGitDirectory(record.to) ??
+      registeredGitDirectory(record.from);
+    const mainGitDir = registeredGitDirectory(canonicalRepo);
+    return typeof gitDir === 'string' && !!mainGitDir && dirname(gitDir) === join(mainGitDir, 'worktrees');
+  } catch {
+    return false;
+  }
+}
+
+export function reconcileOwnerQuarantineAction(root, record, observe) {
+  const lock = tryOwnerActionLock(root);
+  if (!lock) return false;
+  try {
+    const current = readQuarantineRecords(root, { details: true, activeOnly: true, includePending: true }).get(
+      record.to,
+    );
+    if (current?.txn !== record.txn || !current.pendingAction) return false;
+    const state = observe(current);
+    if (!state) return false;
+    const { at: _intentAt, ...audit } = current.pendingAction;
+    appendLedger(root, { ...audit, state, reconciled: true }, Date.now());
+    return true;
+  } finally {
+    lock.close();
+  }
+}
+
+/** A completed account-owned move grants one reversible or individually confirmed registered action. */
+export async function actOnRegisteredQuarantine({ repo, root, record, userId, action, validate }) {
+  const lock = tryOwnerActionLock(root);
+  if (!lock) return { reason: 'item-busy' };
+  try {
+    const current = readQuarantineRecords(root, { details: true, activeOnly: true }).get(record.to);
+    if (current?.txn !== record.txn || current.notice?.userId !== userId) return { reason: 'item-unavailable' };
+    const permission = await validate();
+    if (permission.reason) return permission;
+    const head = git(record.to, ['rev-parse', 'HEAD']);
+    if (!head.ok || head.out.trim() !== current.notice.head) return { reason: 'item-unavailable' };
+    const gitDir = registeredGitDirectory(record.to);
+    if (!gitDir || (current.gitDir && current.gitDir !== gitDir)) return { reason: 'item-unavailable' };
+    const audit = {
+      action,
+      txn: record.txn,
+      attemptId: randomUUID(),
+      userId,
+      from: record.from,
+      to: record.to,
+      gitDir,
+    };
+    appendLedger(root, { ...audit, state: 'pending' }, Date.now());
+    const args =
+      action === 'restore' ? ['worktree', 'move', record.to, record.from] : ['worktree', 'remove', record.to];
+    if (action === 'purge') {
+      let reason;
+      try {
+        if (riskNotes(record.to) !== '') reason = 'preserved-git-state';
+        else verifyOriginalsState(permission.originals);
+      } catch {
+        reason = 'original-state-changed';
+      }
+      if (reason) {
+        appendLedger(root, { ...audit, state: 'aborted', reason }, Date.now());
+        return { reason };
+      }
+    }
+    const result = git(repo, args);
+    appendLedger(root, { ...audit, state: result.ok ? 'done' : 'aborted' }, Date.now());
+    return result.ok ? { state: action === 'restore' ? 'restored' : 'purged' } : { reason: 'git-refused' };
+  } finally {
+    lock.close();
+  }
 }

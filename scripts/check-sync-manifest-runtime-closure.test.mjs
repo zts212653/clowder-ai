@@ -702,6 +702,23 @@ describe('outbound sync runtime closure', { skip: !isHomeRepo && 'sync manifest 
     }
   });
 
+  it('exports the public worktree test inputs and Windows occupancy probe resources', () => {
+    const { scripts } = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));
+    const tests = scripts['check:worktree-reaper'].split(/\s+/).filter((arg) => arg.endsWith('.test.mjs'));
+    assert.ok(tests.length > 0, 'check:worktree-reaper must exercise worktree tests');
+    const coverage = loadPublicExportCoverage(ROOT);
+    for (const path of [
+      ...tests,
+      'scripts/lib/worktree-windows-occupancy.ps1',
+      'scripts/lib/worktree-windows-probe.cs',
+    ]) {
+      assert.ok(
+        existsSync(resolve(ROOT, path)) && isCoveredByPublicExport(path, coverage),
+        `missing public worktree input: ${path}`,
+      );
+    }
+  });
+
   it('exports static relative dependencies of public runtime, build configuration and selected tests', async () => {
     const coverage = loadPublicExportCoverage(ROOT);
     const { selectedFiles } = await resolvePublicTestFiles();

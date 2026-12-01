@@ -82,7 +82,7 @@ export interface PluginManagerQuarantinePort {
 
 /** Typed detail contribution, deliberately separate from the six generic management operations. */
 export interface PluginManagerConfigurationPort {
-  fields(pluginId: string): Promise<readonly PluginManagerConfigField[] | undefined>;
+  fields(pluginId: string, readerUserId?: string): Promise<readonly PluginManagerConfigField[] | undefined>;
   /** Reconcile static defaults/no-required-fields immediately after idempotent admission. */
   reconcile?(pluginId: string, pluginInstanceId: string): Promise<void>;
   configure(pluginId: string, pluginInstanceId: string, request: PluginManagerConfigureRequest): Promise<void>;
@@ -346,14 +346,14 @@ export class PluginManagerService {
     return (await this.project(query, await this.readLocalCatalog())).response;
   }
 
-  async get(pluginId: string): Promise<PluginManagerDetailResponse> {
+  async get(pluginId: string, readerUserId?: string): Promise<PluginManagerDetailResponse> {
     const result = await this.project();
-    return this.detailFromProjection(pluginId, result);
+    return this.detailFromProjection(pluginId, result, readerUserId);
   }
 
-  async getLocal(pluginId: string): Promise<PluginManagerDetailResponse> {
+  async getLocal(pluginId: string, readerUserId?: string): Promise<PluginManagerDetailResponse> {
     const result = await this.project(undefined, await this.readLocalCatalog());
-    return this.detailFromProjection(pluginId, result);
+    return this.detailFromProjection(pluginId, result, readerUserId);
   }
 
   private async readLocalCatalog(): Promise<PluginManagerCatalogSnapshot> {
@@ -363,6 +363,7 @@ export class PluginManagerService {
   private async detailFromProjection(
     pluginId: string,
     result: Awaited<ReturnType<PluginManagerService['project']>>,
+    readerUserId?: string,
   ): Promise<PluginManagerDetailResponse> {
     const projected = result.entries.find((candidate) => candidate.plugin.pluginId === pluginId);
     if (!projected) throw new PluginManagerServiceError('PLUGIN_NOT_FOUND', `Unknown plugin ${pluginId}`);
@@ -376,7 +377,7 @@ export class PluginManagerService {
         revision: target.addressRevision,
         ...(target.icon ? { icon: target.icon } : {}),
       };
-    const configurationFields = await this.options.configuration?.fields(pluginId);
+    const configurationFields = await this.options.configuration?.fields(pluginId, readerUserId);
     return {
       plugin:
         configurationFields === undefined

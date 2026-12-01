@@ -7225,7 +7225,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/runtime-interaction-tools.js#handleManageConversationDecision",
-      "protectedImplementationDigest": "sha256:a1804eac66fc4b33836df16bf88c6179b0d751d8ccd1890247b914b2bb76eb91"
+      "protectedImplementationDigest": "sha256:9ff2e7be89c05a8d31e7613a0311aa2689ba70c051567bae498242264bcafc40"
     },
     {
       "name": "cat_cafe_meeting_attach",
@@ -16486,100 +16486,6 @@
       },
       "implementationRef": "module:./tools/schedule-tools.js#handleRemoveScheduledTask",
       "protectedImplementationDigest": "sha256:3a9d380906230d941d659baa318967c34e776c2e284d66a993f1a60838921c9e"
-    },
-    {
-      "name": "cat_cafe_request_user_input",
-      "serverFamily": "collab",
-      "resourceFamily": "runtime-interaction",
-      "actions": [
-        "request"
-      ],
-      "activeState": "canonical",
-      "description": "Retired blocking question entry; returns an immediate compatibility notice. Use when: an older cached caller references this tool name and needs retirement guidance. NOT for asking questions, permission approval, routine work, or waiting for an owner answer. Output: a retired notice with no card, no waiter, and no approval. Continue already-authorized work; genuine owner decisions or new authorization belong in the existing feature-owned decision surface or current conversation. GOTCHA: do not retry this tool or treat its response as consent. Restricted cloud profiles remain excluded.",
-      "descriptionDigest": "sha256:d817f2d531dcae1dd3cbb273a84ceddd391207369da7e1501c52553353ef62bb",
-      "descriptionCharacters": 591,
-      "descriptionTokensCl100kBase": 107,
-      "inputSchema": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "properties": {
-          "questions": {
-            "description": "Legacy input retained for cached callers; questions are not published.",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "header": {
-                  "description": "Short header shown above the question (max 12 chars).",
-                  "maxLength": 12,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "options": {
-                  "description": "Two or three mutually exclusive user-facing choices for this question.",
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "description": {
-                        "description": "One sentence explaining the option impact or tradeoff.",
-                        "maxLength": 300,
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "label": {
-                        "description": "Short user-facing option label.",
-                        "maxLength": 80,
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "label"
-                    ],
-                    "type": "object"
-                  },
-                  "maxItems": 3,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "question": {
-                  "description": "The user-facing question.",
-                  "maxLength": 500,
-                  "minLength": 1,
-                  "type": "string"
-                }
-              },
-              "required": [
-                "header",
-                "question",
-                "options"
-              ],
-              "type": "object"
-            },
-            "maxItems": 3,
-            "minItems": 1,
-            "type": "array"
-          }
-        },
-        "required": [
-          "questions"
-        ],
-        "type": "object"
-      },
-      "inputSchemaDigest": "sha256:7d8fa13b2534dec44dd2e19c75313be1d88c63ac7a541ac0872e4a12b5d9f4d1",
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "runtimeProfiles": [
-        "full"
-      ],
-      "schemaDelivery": {
-        "evidenceRef": "file:packages/mcp-server/src/tools/runtime-interaction-tools.ts",
-        "policy": "host-default"
-      },
-      "implementationRef": "module:./tools/runtime-interaction-tools.js#handleRequestUserInput",
-      "protectedImplementationDigest": "sha256:a1804eac66fc4b33836df16bf88c6179b0d751d8ccd1890247b914b2bb76eb91"
     },
     {
       "name": "cat_cafe_resolve_development_work",

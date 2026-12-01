@@ -67,11 +67,17 @@ export type StateOperation =
     };
 export interface StateRequest {
   readonly id: number;
-  readonly operation: StateOperation;
+  readonly operation: StateOperation | { readonly op: 'ping' };
+  readonly diagnostics?: true;
+}
+export interface StateWorkerTiming {
+  readonly started: number;
+  readonly finished: number;
 }
 export type StateResponse =
-  | { readonly id: number; readonly value: unknown }
+  | { readonly id: number; readonly value: unknown; readonly timing?: StateWorkerTiming }
   | {
       readonly id: number;
       readonly error: { readonly name: string; readonly message: string; readonly code?: string };
+      readonly timing?: StateWorkerTiming;
     };

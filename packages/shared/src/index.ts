@@ -110,7 +110,6 @@ export * from './recent-since.js';
 // Export registry (CatRegistry, catIdSchema, assertKnownCatId)
 export * from './registry/index.js';
 export * from './runtime-interaction-result.js';
-export * from './runtime-question-retirement.js';
 // Export all schemas
 export * from './schemas/index.js';
 export { richBlockSchema } from './schemas/rich-block.schema.js';

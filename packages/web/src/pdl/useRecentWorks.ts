@@ -37,7 +37,13 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
           });
       },
       () => {
-        if (!abort.signal.aborted) setRead({ projectId, load: 'error', artifacts: [] });
+        if (!abort.signal.aborted) {
+          setRead((current) =>
+            current.projectId === projectId && current.artifacts.length
+              ? current
+              : { projectId, load: 'error', artifacts: [] },
+          );
+        }
       },
     );
     return () => abort.abort();

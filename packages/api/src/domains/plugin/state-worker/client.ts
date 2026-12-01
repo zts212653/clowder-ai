@@ -1,9 +1,16 @@
 import { Worker } from 'node:worker_threads';
+import { stateRequest } from '../diagnostics/state-work-context.js';
 import { HostBrokerError } from '../host-broker/types.js';
 import { PluginInventoryError } from '../host-inventory/types.js';
-import type { StateDomain, StateOperation, StateRequest, StateResponse } from './protocol.js';
+import type { StateDomain, StateRequest, StateResponse } from './protocol.js';
 
 export class PluginStateWorkerExit extends Error {}
+
+function responseError({ name, message, code }: Extract<StateResponse, { error: unknown }>['error']): Error {
+  if (name === 'PluginInventoryError') return new PluginInventoryError(code as PluginInventoryError['code'], message);
+  if (name === 'HostBrokerError') return new HostBrokerError(code as HostBrokerError['code'], message);
+  return Object.assign(new Error(message), { name, ...(code ? { code } : {}) });
+}
 
 /** One lazy worker per Host composition. Pending work keeps it alive; idle state does not. */
 export class PluginStateClient {
@@ -23,19 +30,36 @@ export class PluginStateClient {
     }
     return pending;
   }
+  /** Load the worker's module graph without opening a database or importing legacy state. */
+  async warm(): Promise<void> {
+    return this.request<void>({ op: 'ping' });
+  }
   private closed = false;
-  private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  private readonly pending = new Map<
+    number,
+    {
+      resolve(value: unknown): void;
+      reject(error: Error): void;
+      diagnostic?: ReturnType<typeof stateRequest>;
+    }
+  >();
 
-  request<T>(operation: StateOperation): Promise<T> {
+  request<T>(operation: StateRequest['operation']): Promise<T> {
     if (this.closed) return Promise.reject(new Error('Plugin state worker is closed'));
     const worker = this.worker ?? this.start();
     const id = ++this.sequence;
+    const diagnostic = operation.op === 'ping' ? undefined : stateRequest(operation);
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject });
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, diagnostic });
       worker.ref();
       try {
-        worker.postMessage({ id, operation } satisfies StateRequest);
+        worker.postMessage({
+          id,
+          operation,
+          ...(diagnostic ? { diagnostics: true as const } : {}),
+        } satisfies StateRequest);
       } catch (error) {
+        diagnostic?.finish('post-failed');
         this.pending.delete(id);
         if (!this.pending.size) worker.unref();
         reject(error);
@@ -57,15 +81,9 @@ export class PluginStateClient {
       const callback = this.pending.get(response.id);
       if (!callback) return;
       this.pending.delete(response.id);
+      callback.diagnostic?.finish('error' in response ? 'error' : 'ok', response.timing);
       if ('error' in response) {
-        const { name, message, code } = response.error;
-        const error =
-          name === 'PluginInventoryError'
-            ? new PluginInventoryError(code as PluginInventoryError['code'], message)
-            : name === 'HostBrokerError'
-              ? new HostBrokerError(code as HostBrokerError['code'], message)
-              : Object.assign(new Error(message), { name, ...(code ? { code } : {}) });
-        callback.reject(error);
+        callback.reject(responseError(response.error));
       } else callback.resolve(response.value);
       if (!this.pending.size) worker.unref();
     });
@@ -83,7 +101,10 @@ export class PluginStateClient {
   }
 
   private fail(error: Error): void {
-    for (const callback of this.pending.values()) callback.reject(error);
+    for (const callback of this.pending.values()) {
+      callback.diagnostic?.finish('worker-exit');
+      callback.reject(error);
+    }
     this.pending.clear();
   }
 }

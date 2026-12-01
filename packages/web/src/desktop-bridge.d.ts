@@ -45,7 +45,11 @@ interface DesktopUpdateSettings {
   autoCheck: boolean;
 }
 
+type DesktopInterfaceReloadStatus = 'ready' | 'attachment' | 'draft' | 'busy' | 'document' | 'file';
+
 interface DesktopBridge {
+  /** `release` fires when the desktop keeps the page after it was asked to prepare. */
+  onPrepareInterfaceReload?: (prepare: () => Promise<DesktopInterfaceReloadStatus>, release: () => void) => () => void;
   onStatus(callback: (message: string) => void): () => void;
   onUpdatePrompt(callback: (prompt: DesktopUpdatePromptPayload) => void): () => void;
   onUpdateProgress(callback: (progress: DesktopUpdateProgressPayload | null) => void): () => void;

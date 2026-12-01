@@ -1713,6 +1713,8 @@ setup_storage() {
         echo -e "${YELLOW}  ⚡ 内存模式 (--memory)，重启丢数据${NC}"
         unset REDIS_URL
         export MEMORY_STORE=1
+        # Without Redis the API refuses to boot unless the degraded registry is explicit.
+        export CAT_CAFE_INVOCATION_REGISTRY=memory
         return
     fi
 

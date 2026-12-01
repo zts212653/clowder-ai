@@ -1,6 +1,12 @@
 'use client';
 
-import { type GlobalArtifactDTO, matchesWorkType, projectThreadWorks, type ThreadArtifactDTO } from '@cat-cafe/shared';
+import {
+  type GlobalArtifactDTO,
+  isMaterialShelfArtifact,
+  matchesWorkType,
+  projectThreadWorks,
+  type ThreadArtifactDTO,
+} from '@cat-cafe/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useArtifactLightbox } from '@/components/content-review/useArtifactLightbox';
 import { messageFindReturnHref, requestMessageFindReturn } from '@/components/message-search/message-find-events';
@@ -73,8 +79,8 @@ export function ThreadWorksPanelV2({ threadId, width, onClose, onSelectArtifact,
     [global.artifacts, global.workLineage],
   );
   const workShelf: Work[] = scope === 'global' ? globalWorks : thread.works;
-  const materials = (scope === 'global' ? global.artifacts : thread.artifacts).filter(
-    (item) => item.shelf === 'material',
+  const materials = (scope === 'global' ? global.artifacts : thread.artifacts).filter((item) =>
+    isMaterialShelfArtifact(item),
   );
   const works: Work[] = shelf === 'material' ? materials : workShelf;
   const catalogueComplete = scope === 'global' ? global.complete && !global.incompleteSources : thread.materialComplete;

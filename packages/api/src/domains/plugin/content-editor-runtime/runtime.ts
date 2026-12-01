@@ -54,6 +54,7 @@ interface ActivePackage {
   readonly connection: BuiltinBrokerConnection;
   readonly servers: Map<string, StaticSurfaceServer>;
   timer?: ReturnType<typeof setTimeout>;
+  verifyingPackage?: boolean;
   closing?: Promise<void>;
   ready: boolean;
   failure?: EditorRuntimeFailureReport;
@@ -224,11 +225,16 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
     run.timer = setTimeout(() => {
       const diagnostics = new EditorHeartbeatDiagnostics((this.options.now ?? Date.now)() - dueAt);
       void (async () => {
-        if (this.active.get(id) !== run) return;
-        // Activation verifies the bytes and keeps the surface unavailable until it is ready.
-        if (run.ready) await diagnostics.measure('package-verification', () => this.verifySurfacePackage(run));
+        if (this.active.get(id) !== run || run.closing) return;
         await diagnostics.measure('lease-renew', () => run.connection.renewRuntimeLease());
-        if (this.active.get(id) === run) this.scheduleHeartbeat(id, run);
+        if (this.active.get(id) !== run || run.closing) return;
+        this.scheduleHeartbeat(id, run);
+        // Keep renewing during a slow disk check. Feature use still verifies the package independently.
+        if (run.ready && !run.verifyingPackage) {
+          run.verifyingPackage = true;
+          await diagnostics.measure('package-verification', () => this.verifySurfacePackage(run));
+          run.verifyingPackage = false;
+        }
       })()
         .catch((error) => this.fail(id, run, diagnostics.failure(error)))
         .catch(() => undefined);

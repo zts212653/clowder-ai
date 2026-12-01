@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Explicitly finish one owned checkout: reversible release or bounded named retention. */
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireNoDurableConsumers } from './lib/worktree-consumers.mjs';
 import { directReleaseReceipt, removeFinishedWorktree } from './lib/worktree-direct-release.mjs';
@@ -9,7 +9,8 @@ import { quiesceFsmonitor } from './lib/worktree-fsmonitor.mjs';
 import { closeAdmissions } from './lib/worktree-fsmonitor-lifetime.mjs';
 import { requireVisibleWorktreeIndex } from './lib/worktree-light.mjs';
 import { ownerCancellationFields, requireOwnerCancellation } from './lib/worktree-owner-cancellation.mjs';
-import { parsePrSource, prBaseTrackingRef, readPrTruth } from './lib/worktree-pr.mjs';
+import { parsePrSource, prBaseTrackingEvidence, readPrTruth } from './lib/worktree-pr.mjs';
+import { worktreeMergeTarget } from './lib/worktree-pr-remote.mjs';
 import { quarantineRoot, readQuarantineRecords } from './lib/worktree-quarantine.mjs';
 import { isProtected, LIFECYCLE_POLICIES, parseWorktreePorcelain } from './lib/worktree-reaper-core.mjs';
 import {
@@ -44,7 +45,7 @@ export function ownedWorktreeFacts(opts) {
   )
     fail('protected/main worktree');
   const root = quarantineRoot(dirname(safeRealpath(records[0].path)));
-  if (opts.path.startsWith(`${root}/`)) fail('target is already in quarantine');
+  if (opts.path.startsWith(`${root}${sep}`)) fail('target is already in quarantine');
   const lifecycle = lifecycleConfig(opts.path, '--worktree');
   const validDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s));
   if (
@@ -131,8 +132,11 @@ function requireMergedContent(entry, opts) {
   if (requireOwnerCancellation(entry, opts)) return;
   if (opts.prTruth) {
     if (!opts.prTruth.commits.includes(entry.head)) fail('PR does not contain the exact checkout HEAD');
-    if (prBaseTrackingRef(opts.repo, opts.prTruth) !== opts.prBaseTrackingRef)
-      fail('PR repository remote changed before finishing');
+    if (
+      JSON.stringify(prBaseTrackingEvidence(opts.repo, opts.prTruth, opts.prRemote)) !==
+      JSON.stringify(opts.prBaseEvidence)
+    )
+      fail('PR repository remote or base changed before finishing');
     if (isAncestor(opts.repo, opts.mergedAt, opts.prBaseTrackingRef) !== true)
       fail(`PR merge commit must be in ${opts.prBaseTrackingRef} history; fetch the actual PR base before finishing`);
     return;
@@ -141,28 +145,35 @@ function requireMergedContent(entry, opts) {
     if (opts.mergedAt) fail('merged-at requires a merged-policy worktree');
     return;
   }
-  if (opts.mergedAt && isAncestor(opts.repo, opts.mergedAt, 'origin/main') !== true)
-    fail('merged-at must be a commit in origin/main history');
-  if (isContainedIn(opts.repo, entry.head, opts.mergedAt ?? 'origin/main') !== true)
+  const target = worktreeMergeTarget(opts.repo, 'origin/main')?.ref;
+  if (!target) fail('official Clowder merge target unknown; configure the official remote or retain');
+  if (opts.mergedAt && isAncestor(opts.repo, opts.mergedAt, target) !== true)
+    fail(`merged-at must be a commit in ${target} history`);
+  if (isContainedIn(opts.repo, entry.head, opts.mergedAt ?? target) !== true)
     fail(
-      'not-merged or ancestry unknown; fetch origin/main or retain; stopped unused versions use the authenticated cat_cafe_retire_worktree owner entry',
+      `not-merged or ancestry unknown; fetch ${target} or retain; stopped unused versions use the authenticated cat_cafe_retire_worktree owner entry`,
     );
 }
 
-function releaseProbe(entry, opts) {
+function requireReleaseFacts(entry, opts) {
   if (opts.expectedHead !== undefined && entry.head !== opts.expectedHead) fail('checkout HEAD changed');
-  opts.releaseGuard?.(entry);
   if (entry.locked) fail('locked worktree');
   if (entry.lifecycle.policy === 'never') fail('policy-never: change owner intent explicitly first');
   if (retentionStatus(entry.lifecycle, opts.now) === 'retention-invalid') fail('invalid owner retention');
   if (entry.lifecycle.retention && entry.lifecycle.retention.sourceRef !== opts.sourceRef)
     fail('retention source mismatch');
   const cwd = safeRealpath(process.cwd());
-  if (cwd === entry.path || cwd.startsWith(`${entry.path}/`)) fail('busy: run finish from outside the target worktree');
+  if (cwd === entry.path || cwd.startsWith(`${entry.path}${sep}`))
+    fail('busy: run finish from outside the target worktree');
   requireNoDurableConsumers(opts);
   requireVisibleWorktreeIndex(entry.path);
   requireCleanTarget(entry.path);
   requireMergedContent(entry, opts);
+}
+
+function releaseProbe(entry, opts) {
+  opts.releaseGuard?.(entry);
+  requireReleaseFacts(entry, opts);
   const observe = opts.cwdProbe ?? (() => processRefs({ excludePids: [process.pid], observerPid: process.pid }));
   const refs = quiesceFsmonitor(entry, observe(), observe, opts.ipcAdmission);
   const busy = busyProcess(entry.path, refs);
@@ -171,6 +182,12 @@ function releaseProbe(entry, opts) {
     fail(
       `busy worktree: ${busy.kind} pid=${busy.pid ?? 'unknown'}${busy.executable ? ` executable=${busy.executable}` : ''}`,
     );
+  // Process observation can take time (including fsmonitor quiescence). Re-read
+  // ownership, contents and PR evidence after it, before admitting removal.
+  const refreshed = ownedWorktreeFacts(opts);
+  if (refreshed.head !== entry.head || JSON.stringify(refreshed.lifecycle) !== JSON.stringify(entry.lifecycle))
+    fail('worktree changed during process check');
+  requireReleaseFacts(refreshed, opts);
 }
 
 function retainWorktree(initial, opts) {
@@ -193,6 +210,8 @@ function retainWorktree(initial, opts) {
 }
 
 function resolveMergedPr(opts) {
+  if (opts.prRemote !== undefined && (opts.mergedPr === undefined || opts.mode !== 'release'))
+    fail('pr-remote requires merged-pr release');
   if (opts.mergedPr !== undefined) {
     parsePrSource(opts.mergedPr);
     if (opts.mode !== 'release' || opts.mergedAt !== undefined)
@@ -209,7 +228,8 @@ function resolveMergedPr(opts) {
       fail('merged PR truth unavailable or invalid');
     opts.prTruth = truth;
     opts.mergedAt = truth.mergedAt;
-    opts.prBaseTrackingRef = prBaseTrackingRef(opts.repo, truth);
+    opts.prBaseEvidence = prBaseTrackingEvidence(opts.repo, truth, opts.prRemote);
+    opts.prBaseTrackingRef = opts.prBaseEvidence.ref;
   }
 }
 
@@ -219,7 +239,7 @@ function checkedPath(input) {
   const missing = [];
   for (;;) {
     try {
-      return join(realpathSync(current), ...missing);
+      return join(realpathSync.native(current), ...missing);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
       // A dangling link is an existing filesystem object, not a removed checkout.
@@ -320,6 +340,7 @@ export function parseFinishArgs(argv, env = process.env) {
     '--until': 'until',
     '--merged-at': 'mergedAt',
     '--merged-pr': 'mergedPr',
+    '--pr-remote': 'prRemote',
   };
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
@@ -327,10 +348,13 @@ export function parseFinishArgs(argv, env = process.env) {
       if (opts.mode !== 'release') fail('choose one disposition mode');
       opts.mode = flag === '--retain' ? 'retain' : 'check';
     } else {
+      if (flag === '--pr-remote' && opts.prRemote !== undefined) fail('choose one PR remote');
       Object.assign(opts, optionValue(flags, flag, argv[++i]));
     }
   }
   if (env.CAT_CAFE_CAT_ID && opts.owner !== env.CAT_CAFE_CAT_ID) fail('owner differs from runtime identity');
+  if (opts.prRemote !== undefined && (opts.mergedPr === undefined || opts.mode !== 'release'))
+    fail('pr-remote requires merged-pr release');
   return opts;
 }
 

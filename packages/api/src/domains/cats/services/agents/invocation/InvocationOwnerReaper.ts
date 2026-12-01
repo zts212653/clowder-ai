@@ -40,7 +40,10 @@ export interface InvocationOwnerReaperOptions extends ExitedChildRecovery {
   listRunningRecords?: () => InvocationRecord[] | Promise<InvocationRecord[]>;
   queueProcessor?: Pick<
     QueueProcessor,
-    'hasLiveDispatchPreparation' | 'listStaleProcessingLeases' | 'reapStalePrestartReservations'
+    | 'hasLiveDispatchPreparation'
+    | 'hasActiveQueueProducer'
+    | 'listStaleProcessingLeases'
+    | 'reapStalePrestartReservations'
   >;
   ownerLeaseTtlMs?: number;
   healthSlaMs?: number;
@@ -219,6 +222,34 @@ export class InvocationOwnerReaper {
           return;
         }
       }
+      await this.recordActiveCandidate(candidate, probe, now, result);
+      return;
+    }
+
+    // The exact Queue producer owns a completed child through parent and reply settlement.
+    const parentStatus = probe.record?.status;
+    if (
+      probe.verdict === 'terminal' &&
+      probe.children.some(
+        ({ status }) =>
+          (status === 'succeeded' || status === 'failed') && (parentStatus === 'running' || parentStatus === status),
+      ) &&
+      // Parent reconciliation can fail after the exact child retirement was durably recorded.
+      !probe.children.some(
+        (child) =>
+          child.status === 'interrupted' &&
+          child.terminalReason === 'provider_exited_without_terminal' &&
+          Number.isFinite(child.providerTeardownAt),
+      ) &&
+      [...candidate.targetCats].some((catId) =>
+        this.options.queueProcessor?.hasActiveQueueProducer(
+          candidate.threadId,
+          candidate.userId,
+          catId,
+          candidate.executionId,
+        ),
+      )
+    ) {
       await this.recordActiveCandidate(candidate, probe, now, result);
       return;
     }

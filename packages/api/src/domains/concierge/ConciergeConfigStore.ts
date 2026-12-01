@@ -56,6 +56,8 @@ export interface IConciergeConfigStore {
   /** Settings must show the saved selection even if the profile was removed.
    * Older adapters without this read capability cannot claim that projection. */
   getSaved?(userId: string): Promise<ConciergeConfig>;
+  /** Actual stored fields only: absent records and missing fields never become defaults. */
+  getPersisted?(userId: string): Promise<Readonly<Record<string, unknown>> | undefined>;
   /** 覆盖写入用户配置（TTL=0，持久化） */
   put(userId: string, config: ConciergeConfig): Promise<void>;
   /** Atomic partial update used by the original settings route. */
@@ -147,6 +149,15 @@ export class RedisConciergeConfigStore implements IConciergeConfigStore {
     return { appAssistEnabled: false, ...JSON.parse(raw) } as ConciergeConfig;
   }
 
+  async getPersisted(userId: string): Promise<Readonly<Record<string, unknown>> | undefined> {
+    const raw = await this.redis.get(ConciergeKeys.config(userId));
+    if (!raw) return undefined;
+    const value: unknown = JSON.parse(raw);
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Readonly<Record<string, unknown>>)
+      : undefined;
+  }
+
   async put(userId: string, config: ConciergeConfig): Promise<void> {
     // TTL=0 意味着"不设置 EXPIRE" = 持久化（铁律 5 LL-048）
     await writeConciergeConfig(this.redis, userId, config);
@@ -234,6 +245,11 @@ export class MemoryConciergeConfigStore implements IConciergeConfigStore {
       };
     }
     return { appAssistEnabled: false, ...entry };
+  }
+
+  async getPersisted(userId: string): Promise<Readonly<Record<string, unknown>> | undefined> {
+    const entry = this.store.get(userId);
+    return entry === undefined ? undefined : structuredClone({ ...entry });
   }
 
   async put(userId: string, config: ConciergeConfig): Promise<void> {

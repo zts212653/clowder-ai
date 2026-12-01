@@ -76,8 +76,9 @@ export type DraftSendRevision = number | 'current';
 export type Show = (threadId: string, merged: ComposerDraft) => void;
 
 export const currentSession = (scope: Scope) => apiSessionIdentity.getSnapshot() === scope.session;
-const editKey = (scope: Scope, threadId: string) =>
-  'cat-cafe:composer-edit:' + encodeURIComponent(scope.session.ownerUserId ?? '') + ':' + encodeURIComponent(threadId);
+const storedEditKey = (ownerUserId: string | null, threadId: string) =>
+  'cat-cafe:composer-edit:' + encodeURIComponent(ownerUserId ?? '') + ':' + encodeURIComponent(threadId);
+const editKey = (scope: Scope, threadId: string) => storedEditKey(scope.session.ownerUserId, threadId);
 
 function isStoredDraft(value: unknown): value is ComposerDraft {
   if (!value || typeof value !== 'object') return false;
@@ -90,11 +91,9 @@ function isStoredDraft(value: unknown): value is ComposerDraft {
   );
 }
 
-export function readEdit(scope: Scope, threadId: string): Edit | undefined {
-  const held = scope.edits.get(threadId);
-  if (held) return held;
+function readStoredEdit(ownerUserId: string | null, threadId: string): Edit | undefined {
   try {
-    const raw = localStorage.getItem(editKey(scope, threadId));
+    const raw = localStorage.getItem(storedEditKey(ownerUserId, threadId));
     if (!raw) return undefined;
     const edit = JSON.parse(raw) as Partial<Edit> | null;
     if (edit && isStoredDraft(edit.draft) && (edit.base === undefined || isStoredDraft(edit.base))) {
@@ -117,6 +116,15 @@ export function readEdit(scope: Scope, threadId: string): Edit | undefined {
     // Browser storage can be unavailable. The edit remains usable in this page.
   }
   return undefined;
+}
+
+export function readEdit(scope: Scope, threadId: string): Edit | undefined {
+  return scope.edits.get(threadId) ?? readStoredEdit(scope.session.ownerUserId, threadId);
+}
+
+/** The persisted operation can be recovered before its key is in this tab's send state. */
+export function readStoredComposerAttemptKey(ownerUserId: string | null, threadId: string): string | undefined {
+  return readStoredEdit(ownerUserId, threadId)?.submission?.attempt?.key;
 }
 
 export function rememberEdit(scope: Scope, threadId: string, edit?: Edit, previous?: Edit): void {

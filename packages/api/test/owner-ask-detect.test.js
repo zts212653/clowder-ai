@@ -181,6 +181,7 @@ describe('opensOwnerDecision', () => {
     assert.equal(opensOwnerDecision('cat_cafe_create_rich_block', { block: { kind: 'interactive' } }), false);
     assert.equal(opensOwnerDecision('cat_cafe_cross_post_message', { effectClass: 'coordinate' }), false);
     assert.equal(opensOwnerDecision('cat_cafe_hold_ball', {}), false);
+    assert.equal(opensOwnerDecision('cat_cafe_request_user_input', {}), false); // mcp-cutover-negative-reference: rejection
     assert.equal(opensOwnerDecision('Bash', { command: 'ls' }), false);
   });
 });

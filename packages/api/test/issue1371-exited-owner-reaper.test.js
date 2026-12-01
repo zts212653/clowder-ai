@@ -16,7 +16,10 @@ const { createExitedCliExecutionRecovery } = await import(
   '../dist/domains/cats/services/agents/invocation/ExitedCliExecutionRecovery.js'
 );
 
-async function nativeFixture(mode, store = new InMemoryTurnExecutionStore()) {
+async function nativeFixture(
+  mode,
+  { store = new InMemoryTurnExecutionStore(), queueProcessor, failFirstReconciliation = false } = {},
+) {
   const suffix = randomUUID();
   const scope = {
     threadId: `t-${suffix}`,
@@ -58,9 +61,13 @@ async function nativeFixture(mode, store = new InMemoryTurnExecutionStore()) {
     },
     turnExecutionStore: store,
     ...createExitedCliExecutionRecovery(tracker),
+    queueProcessor,
     getProviderLifecycle: () => undefined,
     reconcileZombie: async () => {
       calls.push('reconcile');
+      if (failFirstReconciliation && calls.length === 1) {
+        return { reconciled: 0, alreadyTerminal: 0, errors: 1 };
+      }
       return { reconciled: 1, alreadyTerminal: 0, errors: 0 };
     },
     releaseExactOwner: () => {
@@ -81,6 +88,39 @@ test('production native observer → exact fence → durable child → parent re
   assert.equal(h.store.get(h.scope.invocationId).terminalReason, 'provider_exited_without_terminal');
   assert.ok(h.store.get(h.scope.invocationId).providerTeardownAt >= 1);
   assert.deepEqual(h.calls, ['reconcile', 'release']);
+});
+
+test('confirmed CLI exit retries parent recovery even with an in-flight Queue producer and a completed child', async () => {
+  const h = await nativeFixture('exited', {
+    failFirstReconciliation: true,
+    queueProcessor: {
+      hasLiveDispatchPreparation: () => false,
+      hasActiveQueueProducer: () => true,
+      listStaleProcessingLeases: () => [],
+      reapStalePrestartReservations: () => 0,
+    },
+  });
+  const completedId = `${h.scope.invocationId}-completed`;
+  await h.store.createRunning({
+    ...h.scope,
+    invocationId: completedId,
+    executionKind: 'ordinary',
+    startedAt: 1,
+  });
+  await h.store.transitionTerminal(completedId, { status: 'succeeded', endedAt: 2 });
+
+  const firstSweep = await h.reaper.runOnce();
+
+  assert.equal(h.controller.signal.aborted, true);
+  assert.equal(h.store.get(completedId).status, 'succeeded');
+  assert.equal(h.store.get(h.scope.invocationId).terminalReason, 'provider_exited_without_terminal');
+  assert.equal(firstSweep.releasedTerminal, 0);
+  assert.deepEqual(h.calls, ['reconcile']);
+
+  const secondSweep = await h.reaper.runOnce();
+
+  assert.equal(secondSweep.releasedTerminal, 1);
+  assert.deepEqual(h.calls, ['reconcile', 'reconcile', 'release']);
 });
 
 for (const mode of ['unknown', 'foreign', 'live', 'new-process', 'new-child', 'replacement', 'grace']) {
@@ -115,7 +155,7 @@ test(
     const redis = createRedisClient({ url: process.env.REDIS_URL, keyPrefix: `issue1371:${randomUUID()}:` });
     try {
       const store = new RedisTurnExecutionStore(redis);
-      const h = await nativeFixture('exited', store);
+      const h = await nativeFixture('exited', { store });
       assert.equal((await h.reaper.runOnce()).releasedTerminal, 1);
       const restarted = new RedisTurnExecutionStore(redis);
       const saved = await restarted.get(h.scope.invocationId);

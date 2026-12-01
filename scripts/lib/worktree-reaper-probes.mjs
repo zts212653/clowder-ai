@@ -33,7 +33,7 @@ export function git(cwd, args, env = {}) {
 
 export function safeRealpath(p) {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return p;
   }

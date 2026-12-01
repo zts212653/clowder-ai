@@ -225,6 +225,27 @@ describe('member gateway', () => {
     }
   });
 
+  it('omits the retired question entry and rejects a cached HTTP call', async () => {
+    const names = await listTools(port);
+    assert(!names.includes('cat_cafe_request_user_input')); // mcp-cutover-negative-reference: absence
+    assert(names.includes('cat_cafe_manage_conversation_decision'));
+    const response = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 91,
+        method: 'tools/call',
+        params: {
+          name: 'cat_cafe_request_user_input', // mcp-cutover-negative-reference: rejection
+          arguments: {},
+        },
+      },
+      VALID_HEADERS,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(response.json?.result?.isError, true);
+    assert.match(response.json.result.content[0].text, /not found/i);
+  });
+
   it('registers only the exact durable-policy allowlist', async () => {
     const restricted = await startGatewayServer(
       makeDeps({

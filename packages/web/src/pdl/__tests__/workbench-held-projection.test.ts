@@ -191,11 +191,13 @@ it('projects an explicit DOCX editor target and local plugin preview URLs', () =
   open('doc & notes.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
   expect(read('workbenchModels().filePage.documentEditor')).toBe(true);
   expect(read('workbenchModels().filePage.documentFrame')).toBe(
-    '/workspace-document?worktreeId=wt&path=doc+%26+notes.docx',
+    '/workspace-document?worktreeId=wt&path=doc+%26+notes.docx&embedded=1',
   );
 
   open('example.pdf', 'application/pdf');
-  expect(read('workbenchModels().filePage.documentFrame')).toBe('/workspace-document?worktreeId=wt&path=example.pdf');
+  expect(read('workbenchModels().filePage.documentFrame')).toBe(
+    '/workspace-document?worktreeId=wt&path=example.pdf&embedded=1',
+  );
   open('image.png', 'image/png');
   expect(read('workbenchModels().filePage.documentFrame')).toBeNull();
 });

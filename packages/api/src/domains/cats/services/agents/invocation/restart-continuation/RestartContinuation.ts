@@ -72,9 +72,11 @@ export interface RestartContinuationResult {
    * reply anyway. `interrupted_again`: the cut-off turn was itself a continuation; a cat whose work
    * keeps taking the runtime down must not be woken into the same crash again. `superseded`: the cat
    * already has a newer turn in that thread — it ran again, finished, or was stopped by a person, and
-   * that newer fact wins over this older automatic wake.
+   * that newer fact wins over this older automatic wake. Exact user Stop concludes its own continuation.
    */
-  readonly skipped: Array<ContinuationRef & { readonly reason: 'queued_work' | 'interrupted_again' | 'superseded' }>;
+  readonly skipped: Array<
+    ContinuationRef & { readonly reason: 'queued_work' | 'interrupted_again' | 'superseded' | 'user_stopped' }
+  >;
   readonly failed: Array<ContinuationRef & { readonly error: string }>;
   /** Folded into a newer cut-off turn of the same member in the same thread, in this same call. */
   readonly coalesced: string[];
@@ -110,7 +112,7 @@ export async function continueInterruptedCats(
   const read = await latestTurnPerCat(deps, interruptedInvocationIds);
   const result: RestartContinuationResult = {
     delivered: [],
-    skipped: [],
+    skipped: read.stopped,
     failed: [],
     coalesced: read.coalesced,
     missing: read.missing,
@@ -160,11 +162,13 @@ async function latestTurnPerCat(
   invocationIds: readonly string[],
 ): Promise<{
   latest: TurnExecutionRecord[];
+  stopped: RestartContinuationResult['skipped'];
   coalesced: string[];
   missing: string[];
   unreadable: Array<{ interruptedInvocationId: string; error: string }>;
 }> {
   const latest = new Map<string, TurnExecutionRecord>();
+  const stopped: RestartContinuationResult['skipped'] = [];
   const coalesced: string[] = [];
   const missing: string[] = [];
   const unreadable: Array<{ interruptedInvocationId: string; error: string }> = [];
@@ -182,6 +186,15 @@ async function latestTurnPerCat(
       missing.push(invocationId);
       continue;
     }
+    if (turn.userStopRequestedAt !== undefined) {
+      stopped.push({
+        threadId: turn.threadId,
+        catId: turn.catId,
+        interruptedInvocationId: turn.invocationId,
+        reason: 'user_stopped',
+      });
+      continue;
+    }
     const key = JSON.stringify([turn.userId, turn.threadId, turn.catId]);
     const seen = latest.get(key);
     if (!seen) {
@@ -193,7 +206,7 @@ async function latestTurnPerCat(
       coalesced.push(turn.invocationId);
     }
   }
-  return { latest: [...latest.values()], coalesced, missing, unreadable };
+  return { latest: [...latest.values()], stopped, coalesced, missing, unreadable };
 }
 
 /** True when this message is a restart or sleep continuation (they share one connector). */

@@ -127,8 +127,20 @@ test('actual SQLite/NN worker distinguishes entering the native pool from fallin
     lastObservedSql,
     nativeVectorRead,
     candidateAudit,
+    timings,
     ...value
-  }) => value;
+  }) => ({
+    ...value,
+    // Compare provider work and the timing protocol across separate executions;
+    // each execution has its own measured durations and RPC correlation IDs.
+    timingProtocol: {
+      parentClock: timings.parentClock,
+      workerClock: timings.workerClock,
+      embeddingCalls: timings.embeddingCalls.map(({ method, outcome }) => ({ method, outcome })),
+      embeddingCallLimit: timings.embeddingCallLimit,
+      embeddingCallsTruncated: timings.embeddingCallsTruncated,
+    },
+  });
   const plainSnapshots = [];
   await f.store.searchMessagePassages('needle', {
     ...options,

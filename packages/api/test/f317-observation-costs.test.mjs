@@ -15,6 +15,15 @@ test('actual observer and overlapping owner presence share the seal budget but r
   assert.deepEqual(seal.callers, ['observer', 'presence']);
   assert.ok(seal.lstatCalls > 0 && seal.readdirCalls > 0);
   assert.ok(seal.ioPeak > 0 && seal.ioPeak <= 4);
+  const state = observation.costs.state;
+  assert.ok(state, 'the original observer failure must include its real Store/worker timing');
+  // Renewal also has a Broker transaction; the nested inventory belongs to
+  // the later authority transaction, not whichever Broker record came first.
+  const inventory = state.transactions.find((tx) => tx.domain === 'inventory' && tx.parent !== undefined);
+  const broker = state.transactions.find((tx) => tx.domain === 'broker' && tx.index === inventory?.parent);
+  assert.ok(broker && inventory, 'nested inventory timing must name its enclosing Broker transaction');
+  assert.ok(state.requests.some((request) => request.domain === 'broker'));
+  assert.ok(state.requests.some((request) => request.domain === 'inventory'));
 });
 
 test('actual received and rejected publication clocks distinguish wall drift from elapsed work', async (t) => {

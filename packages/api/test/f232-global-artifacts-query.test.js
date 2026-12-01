@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { resolveWorksPanelPolicy } from '../../shared/src/deployment-defaults.ts';
 
 const { threadsRoutes } = await import('../dist/routes/threads.js');
 
@@ -129,7 +130,10 @@ describe('GET /api/artifacts — server-side query params (F232 Phase B)', () =>
     assert.equal(works.view, 'works');
     assert.equal(works.complete, true);
     assert.equal(works.total, 2);
-    assert.equal(works.artifacts.filter((item) => item.shelf === 'material').length, 1);
+    assert.equal(
+      works.artifacts.filter((item) => item.shelf === 'material').length,
+      resolveWorksPanelPolicy() === 'include-human-attachments' ? 0 : 1,
+    );
     assert.equal(
       works.artifacts.every((item) => item.threadId === T1.id),
       true,

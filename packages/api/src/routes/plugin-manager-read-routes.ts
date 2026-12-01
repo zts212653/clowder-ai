@@ -83,7 +83,10 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
     const parsedId = pluginIdSchema.safeParse(request.params.pluginId);
     if (!parsedId.success) return invalidRequest(reply);
     try {
-      const detail = await options.manager.getLocal(parsedId.data);
+      const detail = await options.manager.getLocal(
+        parsedId.data,
+        request.callbackPrincipal?.userId ?? access.operator,
+      );
       if (options.bindings && detail.plugin.artifact === 'installed') {
         const owner = request.callbackPrincipal?.userId ?? access.operator;
         detail.plugin = { ...detail.plugin, bindings: await options.bindings.list(parsedId.data, owner) };
@@ -170,7 +173,7 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
     const parsedId = pluginIdSchema.safeParse(request.params.pluginId);
     if (!parsedId.success) return invalidRequest(reply);
     try {
-      const detail = await options.manager.get(parsedId.data);
+      const detail = await options.manager.get(parsedId.data, request.callbackPrincipal?.userId ?? access.operator);
       if (options.bindings && detail.plugin.artifact === 'installed') {
         const owner = request.callbackPrincipal?.userId ?? access.operator;
         detail.plugin = { ...detail.plugin, bindings: await options.bindings.list(parsedId.data, owner) };

@@ -1,6 +1,10 @@
 import { type PluginManagerConfigField, type PluginManagerConfigureRequest } from '@cat-cafe/shared';
 import type { inspectAcpBootstrapDirectory } from '../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
+import {
+  type CompanionPreferencesSource,
+  companionStoredConfiguration,
+} from '../../concierge/companion-legacy-configuration.js';
 import { type ExternalPluginLifecycleService, PluginLifecycleError } from '../external-plugin-lifecycle.js';
 import type { VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
@@ -9,6 +13,7 @@ import type { OperationState } from '../operations/operation-state-machine.js';
 import { assertOperationCommit, type PluginOperationCommitFence } from '../operations/plugin-operation-fence.js';
 import {
   readPluginConfig,
+  readPluginConfigEntries,
   readPluginConfigText,
   readPluginOperationState,
   restorePluginConfigText,
@@ -21,7 +26,7 @@ import {
 } from './acp-bootstrap/acp-bootstrap-config-recovery.js';
 import type { acpBootstrapDirectoryIdentity } from './acp-bootstrap/acp-bootstrap-directory-identity.js';
 import { chromeSetupPolicy } from './chrome-setup/personal-chrome-setup-policy.js';
-import { effectivePluginConfigurationValue } from './plugin-configuration-values.js';
+import { type PluginConfigurationReadPurpose, resolvePluginActionInput } from './plugin-configuration-input.js';
 import {
   assertConfigurationFence,
   configError,
@@ -42,6 +47,7 @@ import {
 import { type PluginManagerConfigurationPort, PluginManagerServiceError } from './plugin-manager-service.js';
 
 export interface HostPluginConfigurationServiceOptions {
+  readonly companionPreferences?: CompanionPreferencesSource;
   readonly projectRoot: string;
   readonly inventory: PluginInventoryStore;
   readonly now?: () => number;
@@ -59,7 +65,7 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
     this.now = options.now ?? Date.now;
   }
 
-  async fields(pluginId: string): Promise<readonly PluginManagerConfigField[] | undefined> {
+  async fields(pluginId: string, readerUserId?: string): Promise<readonly PluginManagerConfigField[] | undefined> {
     const authority = await this.options.inventory.readCurrentAuthority(pluginId);
     const instance = authority?.instance;
     if (!instance) return undefined;
@@ -68,8 +74,14 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
       throw new PluginManagerServiceError('CONFIGURATION_UNAVAILABLE', 'Installed plugin package is unavailable');
     }
     if (packageRecord.manifest === null) return [];
-    const stored = readPluginConfig(this.options.projectRoot, pluginId);
     const fields = manifestConfiguration(packageRecord);
+    const stored = await companionStoredConfiguration(
+      pluginId,
+      fields,
+      readPluginConfigEntries(this.options.projectRoot, pluginId),
+      this.options.companionPreferences,
+      readerUserId,
+    );
     const configurationVariants = projectConfigurationVariants(packageRecord.manifest);
     const hostSetup = chromeSetupPolicy(packageRecord);
     return [
@@ -88,7 +100,11 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
     ];
   }
 
-  async readActionInput(pluginId: string): Promise<Readonly<Record<string, unknown>>> {
+  async readActionInput(
+    pluginId: string,
+    readerUserId?: string,
+    purpose?: PluginConfigurationReadPurpose,
+  ): Promise<Readonly<Record<string, unknown>>> {
     const authority = await this.options.inventory.readCurrentAuthority(pluginId);
     const instance = authority?.instance;
     if (!instance) return {};
@@ -96,14 +112,14 @@ export class HostPluginConfigurationService implements PluginManagerConfiguratio
     if (!packageRecord) {
       throw new PluginManagerServiceError('CONFIGURATION_UNAVAILABLE', 'Installed plugin package is unavailable');
     }
-    const stored = readPluginConfig(this.options.projectRoot, pluginId);
-    const values: Record<string, unknown> = {};
-    for (const field of manifestConfiguration(packageRecord)) {
-      if (field.kind === 'secret') continue;
-      const value = effectivePluginConfigurationValue(field, stored[field.key]);
-      if (value !== undefined) values[field.key] = value;
-    }
-    return values;
+    return resolvePluginActionInput(
+      pluginId,
+      manifestConfiguration(packageRecord),
+      readPluginConfigEntries(this.options.projectRoot, pluginId),
+      this.options.companionPreferences,
+      readerUserId,
+      purpose,
+    );
   }
 
   async readOperationState(pluginId: string, operationKey: string): Promise<OperationState | undefined> {

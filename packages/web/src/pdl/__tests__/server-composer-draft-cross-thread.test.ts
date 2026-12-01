@@ -1,10 +1,16 @@
 // Regression adapted from Sonnet's independent PR7520/62f8f72a counterexamples.
 // A late send receipt for conversation t1 must not drop the unsent edit being typed in conversation t2.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { settleOwnedSendNotices } from '@/hooks/send-error-notice';
+import { useSendMessage } from '@/hooks/useSendMessage';
+import { sendHeldDraft } from '@/pdl/PdlAppHost';
+import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { type ComposerDraft, useServerComposerDraft as candidate } from '../useServerComposerDraft';
-import { cleanup, renderHook, waitFor } from './hook-host';
+import { act, cleanup, renderHook, waitFor } from './hook-host';
+
+vi.mock('@/hooks/useChatCommands', () => ({ useChatCommands: () => ({ processCommand: async () => false }) }));
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 
@@ -453,5 +459,79 @@ describe('cross-conversation admission and pending edits', () => {
       contentBlocks: [newFile, { type: 'context_attachment', attachment: newQuote }],
       replyTo: 'new-reply',
     });
+  });
+
+  it('preserves admission for a recovered draft after six older history pages', async () => {
+    sessionStorage.clear();
+    const owner = 'sonnet-review-owner';
+    const threadId = 't1';
+    const attempt = { key: '41f76e76-36ac-4f80-9eb6-7ed0c6aa556b', signature: 'old-message-signature' };
+    const submitted = words('old message');
+    localStorage.setItem(
+      'cat-cafe:composer-edit:sonnet-review-owner:t1',
+      JSON.stringify({
+        draft: submitted,
+        submission: { draft: submitted, attempt },
+      }),
+    );
+    server.set('t1', { text: 'newer draft from another tab', revision: 5 });
+    const { hook, state } = mount();
+    await hook.result.current.whenDraftReady(threadId);
+    await flushed();
+    expect(state.draft.text).toBe(submitted.text);
+    const recovered = hook.result.current.recoveredAttemptKey(threadId, attempt.signature);
+    expect(recovered).toBe(attempt.key);
+    useChatStore.setState({ currentThreadId: threadId, messages: [], queue: [], threadStates: {} });
+    const sender = renderHook(() => useSendMessage(threadId));
+    const from = { kind: 'user' as const, userId: owner };
+    settleOwnedSendNotices(threadId, [{ clientMessageId: attempt.key, from }]);
+    for (let page = 0; page < 6; page += 1) {
+      settleOwnedSendNotices(
+        threadId,
+        Array.from({ length: 50 }, (_, i) => ({
+          clientMessageId: `recovered-paging-${page}-${i}`,
+          from,
+        })),
+      );
+    }
+    const existingFetch = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation((path, init, options) => {
+      if (String(path) === '/api/messages') return Promise.reject(new Error('network timeout'));
+      return existingFetch(path, init, options);
+    });
+    const keys: string[] = [];
+    await act(async () => {
+      expect(
+        await sendHeldDraft({
+          owner,
+          threadId,
+          signature: attempt.signature,
+          keyed: true,
+          recoveredAttemptKey: recovered,
+          send: (key) => {
+            keys.push(key);
+            return sender.result.current.handleSend(
+              submitted.text,
+              undefined,
+              threadId,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              { idempotencyKey: key },
+            );
+          },
+          hold: () => {},
+          clear: () => {},
+        }),
+      ).toBe(false);
+    });
+    expect(keys).toEqual([attempt.key]);
+    expect(
+      useChatStore
+        .getState()
+        .getThreadState(threadId)
+        .messages.filter((row) => row.variant === 'error'),
+    ).toEqual([]);
   });
 });

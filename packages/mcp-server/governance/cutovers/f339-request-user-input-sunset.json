@@ -1,0 +1,62 @@
+{
+  "resource": { "kind": "family", "resourceFamily": "runtime-interaction" },
+  "retiredNames": ["cat_cafe_request_user_input"],
+  "canonicalNames": [],
+  "expectedProfiles": {},
+  "rollbackRevision": "5625fae61661c0aa523fc12f5499d3da28095758",
+  "layers": {
+    "mcp-definition": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/src/tools/runtime-interaction-tools.ts",
+        "packages/mcp-server/src/tools/index.ts",
+        "packages/api/src/routes/callback-runtime-interaction-routes.ts",
+        "packages/shared/src/index.ts",
+        "docs/features/F306-codex-app-capability-parity.md"
+      ]
+    },
+    "runtime-catalog-profile": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/src/canonical-server-tools.ts",
+        "packages/mcp-server/src/server-toolsets.ts",
+        "packages/mcp-server/src/member-gateway.ts",
+        "packages/api/src/domains/concierge/live/live-mcp-config.ts",
+        "packages/mcp-server/governance/mcp-surface-baseline.json"
+      ]
+    },
+    "prompt-l0": {
+      "status": "not-applicable",
+      "rationale": "The fixed-root prompt census contains no remaining reference; this entry was already retired before its registry removal.",
+      "absenceEvidence": ["cat_cafe_request_user_input"]
+    },
+    "skill-convention": {
+      "status": "not-applicable",
+      "rationale": "No current skill or convention calls the retired compatibility entry; verify with the fixed-root scan.",
+      "absenceEvidence": ["cat_cafe_request_user_input"]
+    },
+    "fixture-test": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/test/request-user-input-sunset.test.js",
+        "packages/mcp-server/test/member-gateway.test.js",
+        "packages/api/test/callback-runtime-interaction-routes.test.ts",
+        "packages/api/test/owner-ask-detect.test.js",
+        "packages/api/test/runtime-interaction-routes.test.ts",
+        "packages/web/src/components/rich/__tests__/RuntimeInteractionQuestionForm.test.tsx"
+      ]
+    },
+    "eval": {
+      "status": "not-applicable",
+      "rationale": "No named eval consumes this already inert entry; this delivery verifies the deterministic removal contract.",
+      "absenceEvidence": ["cat_cafe_request_user_input"]
+    },
+    "observability": {
+      "status": "covered",
+      "consumers": [
+        "packages/api/src/domains/cats/services/agents/routing/owner-ask-detect.ts",
+        "docs/evidence/2026-12-01-f339-request-input-sunset/README.md"
+      ]
+    }
+  }
+}

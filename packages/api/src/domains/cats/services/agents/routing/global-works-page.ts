@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { GlobalArtifactDTO, ThreadArtifactDTO } from '@cat-cafe/shared';
+import { isWorksCatalogueArtifact } from '@cat-cafe/shared';
 import { z } from 'zod';
 import type { IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../stores/ports/TaskStore.js';
@@ -219,6 +220,7 @@ export async function readGlobalWorksPage(input: {
         message,
         Math.max(0, offset - accepted.length),
         room - acceptedSlice.length,
+        (item) => isWorksCatalogueArtifact(item, false),
       );
       append([...acceptedSlice, ...projection.artifacts]);
       const consumed = offset + acceptedSlice.length + projection.artifacts.length;

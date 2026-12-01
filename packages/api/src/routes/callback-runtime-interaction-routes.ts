@@ -1,4 +1,3 @@
-import { RUNTIME_QUESTION_RETIREMENT } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -74,7 +73,7 @@ function conversationManagementError(error: unknown, reply: import('fastify').Fa
   return { error: error.message, ...(error.reasonCode ? { reasonCode: error.reasonCode } : {}) };
 }
 
-/** Cached MCP clients receive guidance without creating a transient question. */
+/** Requester-owned lifecycle transitions for durable conversation decisions. */
 export const callbackRuntimeInteractionRoutes: FastifyPluginAsync<CallbackRuntimeInteractionRoutesOptions> = async (
   app,
   options,
@@ -82,11 +81,6 @@ export const callbackRuntimeInteractionRoutes: FastifyPluginAsync<CallbackRuntim
   registerCallbackAuthHook(app, options.registry, {
     ...(options.callbackAuthNotifier ? { notifier: options.callbackAuthNotifier } : {}),
   });
-  app.post('/api/callbacks/request-user-input', async (request, reply) => {
-    if (!requireCallbackAuth(request, reply)) return;
-    return reply.code(410).send(RUNTIME_QUESTION_RETIREMENT);
-  });
-
   app.post('/api/callbacks/runtime-interactions/conversation/manage', async (request, reply) => {
     const record = requireCallbackAuth(request, reply);
     if (!record) return;

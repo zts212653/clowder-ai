@@ -1,5 +1,6 @@
 import type { ObservationWorkSummary, SealCaller } from '../diagnostics/observation-work.js';
 import { type SafeErrorProjection, safeErrorProjection } from '../diagnostics/safe-error-projection.js';
+import { withStateWork } from '../diagnostics/state-work-context.js';
 import type { StaticFeatureRunDiagnostics, StaticFeatureRunStage } from '../host-broker/static-feature-authority.js';
 import { HostBrokerError } from '../host-broker/types.js';
 import { ObservationCosts } from './observation-costs.js';
@@ -130,7 +131,7 @@ export class ObservationDiagnostics implements StaticFeatureRunDiagnostics {
     const entry: { started: number; result?: ObservationStage } = { started: performance.now() };
     this.stages.set(stage, entry);
     try {
-      const value = await operation();
+      const value = await withStateWork(this.costs.state, operation);
       entry.result = { stage, elapsedMs: duration(entry.started), status: 'ok' };
       return value;
     } catch (error) {

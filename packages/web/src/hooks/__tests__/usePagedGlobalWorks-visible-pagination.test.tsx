@@ -67,7 +67,14 @@ it('reads past four sparse pages by itself and stops at the first displayable ba
 });
 
 it('KD-10 reads past work-only pages to find materials, then rejects a late response after switching shelf', async () => {
-  const material = { ...artifact(2), shelf: 'material' as const, name: 'Human screenshot' };
+  const material = {
+    ...artifact(2),
+    shelf: 'material' as const,
+    type: 'code' as const,
+    catId: 'codex',
+    name: 'Reference diff',
+    url: undefined,
+  };
   fetch.mockResolvedValueOnce(page([artifact(1)], 'material-page')).mockResolvedValueOnce(page([material], 'later'));
   await act(async () => root.render(<Probe shelf="material" />));
   expect(fetch).toHaveBeenCalledTimes(2);

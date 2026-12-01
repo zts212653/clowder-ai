@@ -28,7 +28,7 @@ function commands(f, s) {
     const real = resolve('../../scripts', name);
     writeFileSync(
       join(scriptRoot, 'scripts', name),
-      `import{execFileSync}from'node:child_process';import{readFileSync}from'node:fs';const a=process.argv.slice(2);console.log(${name === 'worktree-inventory.mjs' ? "!a.includes('--released-notice')?readFileSync(new URL('../inventory.json',import.meta.url),'utf8'):" : ''}execFileSync(process.execPath,[${JSON.stringify(real)},...a],{encoding:'utf8'}));\n`,
+      `import{execFileSync}from'node:child_process';import{readFileSync}from'node:fs';const a=process.argv.slice(2);console.log(${name === 'worktree-inventory.mjs' ? "a.includes('--notices')?readFileSync(new URL('../inventory.json',import.meta.url),'utf8'):" : ''}execFileSync(process.execPath,[${JSON.stringify(real)},...a],{encoding:'utf8'}));\n`,
     );
   }
   return {

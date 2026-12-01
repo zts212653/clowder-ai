@@ -1,4 +1,5 @@
 import { clampBallSize } from '@cat-cafe/shared';
+import { validateCompanionReply as validateConsoleReply } from '@clowder-ai/plugin-contract';
 import { validateCompanionReply as validateDeskReply } from '@clowder-ai/plugin-contract-033c0';
 import {
   type CompanionCommand as LivingBodyCommand,
@@ -37,6 +38,7 @@ const SETTINGS_REPLIES: Partial<Record<CompanionContract, (value: unknown) => va
   '0.1.0-beta.29': validateAppAssistReply,
   '0.3.3-candidate.0': validateDeskReply,
   '0.3.3-candidate.3': validateLivingBodyReply,
+  '0.4.0-candidate.0': validateConsoleReply,
 };
 
 function publishedBallSize(size: number | null | undefined, contract: CompanionArchiveContract['contract']) {

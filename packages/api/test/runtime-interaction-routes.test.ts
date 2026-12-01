@@ -151,7 +151,7 @@ describe('runtime interaction routes', () => {
       interactionId: 'route-question',
       kind: 'question',
       owner: request.owner,
-      provider: { ...request.provider, method: 'cat_cafe_request_user_input', requestId: 'rpc-question' },
+      provider: { ...request.provider, method: 'item/tool/requestUserInput', requestId: 'rpc-question' },
       createdAt: request.createdAt,
       title: 'Choose an outcome',
       questions: [{ id: 'q1', header: 'Choice', question: 'Choose one?', options: [{ label: 'A' }] }],

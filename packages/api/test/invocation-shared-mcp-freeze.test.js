@@ -83,7 +83,8 @@ for (const laterSource of ['changed', 'unreadable']) {
       contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
       registry: {
         create: (...args) => {
-          registeredContext = args.at(-1);
+          // Shared MCP context precedes trigger-source and cancellation metadata.
+          registeredContext = args[9];
           return { invocationId: 'shared-mcp-frozen-invocation', callbackToken: 'fixture-only' };
         },
         verify: async () => ({ ok: false }),

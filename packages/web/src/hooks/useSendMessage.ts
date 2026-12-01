@@ -25,6 +25,13 @@ import { apiFetch } from '@/utils/api-client';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { type SendAttempt, saveSendAttempt } from '@/utils/send-attempt-db';
 import { reconcileThreadWithServer } from './queue-reconciliation';
+import {
+  beginSendAttempt,
+  endSendAttempt,
+  isSendAttemptAdmitted,
+  sendErrorNoticeId,
+  settleSendErrorNotice,
+} from './send-error-notice';
 
 export type UploadStatus = 'idle' | 'uploading' | 'failed';
 
@@ -75,6 +82,7 @@ export type RoutingConfirmation = (
 export function useSendMessage(activeThreadId?: string, confirmRouting?: RoutingConfirmation) {
   const confirm = useOptionalConfirm();
   const addMessageToThread = useChatStore((state) => state.addMessageToThread);
+  const patchThreadMessage = useChatStore((state) => state.patchThreadMessage);
   const { processCommand } = useChatCommands();
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>('idle');
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -95,17 +103,20 @@ export function useSendMessage(activeThreadId?: string, confirmRouting?: Routing
   }, []);
 
   const publishError = useCallback(
-    (threadId: string, content: string) => {
+    (threadId: string, attemptId: string, content: string) => {
+      if (isSendAttemptAdmitted(threadId, attemptId)) return;
+      const id = sendErrorNoticeId(attemptId);
       const message: ChatMessageData = {
-        id: `err-${Date.now()}`,
+        id,
         type: 'system',
         variant: 'error',
         content,
         timestamp: Date.now(),
       };
+      patchThreadMessage(threadId, id, { content, timestamp: message.timestamp });
       addMessageToThread(threadId, message);
     },
-    [addMessageToThread],
+    [addMessageToThread, patchThreadMessage],
   );
 
   const handleSend = useCallback(
@@ -157,6 +168,8 @@ export function useSendMessage(activeThreadId?: string, confirmRouting?: Routing
       }
 
       const clientMessageId = admissionOptions?.idempotencyKey ?? createClientId();
+      const stillOwnsNotice = () => !ownerUserId || apiSessionIdentity.getSnapshot().ownerUserId === ownerUserId;
+      if (!localAttempt) beginSendAttempt(threadId, clientMessageId);
       let attempt: SendAttempt | undefined = localAttempt
         ? {
             ...existing,
@@ -328,6 +341,7 @@ export function useSendMessage(activeThreadId?: string, confirmRouting?: Routing
         // A successful send must remain visible even if its Queue socket event was
         // missed. Reuse the same fenced server snapshot as reconnect, not a local bubble.
         if (admission.status === 'queued') void reconcileThreadWithServer(threadId, () => false, 'SendAdmission');
+        if (!localAttempt && stillOwnsNotice()) settleSendErrorNotice(threadId, clientMessageId);
         setUploadStatus('idle');
         setUploadError(null);
         window.dispatchEvent(new CustomEvent('guide:confirm', { detail: { target: 'chat.input' } }));
@@ -364,8 +378,10 @@ export function useSendMessage(activeThreadId?: string, confirmRouting?: Routing
         } else {
           setUploadStatus('idle');
         }
-        publishError(threadId, `Failed to send message: ${errorMessage}`);
+        if (stillOwnsNotice()) publishError(threadId, clientMessageId, `Failed to send message: ${errorMessage}`);
         return false;
+      } finally {
+        if (!localAttempt && stillOwnsNotice()) endSendAttempt(threadId, clientMessageId);
       }
     },
     [activeThreadId, confirm, confirmRouting, createClientId, processCommand, publishError],

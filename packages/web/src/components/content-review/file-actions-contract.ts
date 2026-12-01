@@ -21,7 +21,7 @@ export type FileActionsProps = {
   showDownload?: boolean;
   openOnHover?: boolean;
   hideTrigger?: boolean;
-  appearance?: 'menu' | 'classic' | 'copy' | 'toolbar';
+  appearance?: 'menu' | 'classic' | 'copy' | 'toolbar' | 'preview-fallback';
   viewport?: Pick<ReturnType<typeof useArtworkViewport>, 'renderedScale' | 'fit' | 'actual'>;
   wholeWorkAction?: ReactNode;
   onHistory?: (() => void) | null;

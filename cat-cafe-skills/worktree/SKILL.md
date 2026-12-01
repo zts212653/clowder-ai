@@ -1,6 +1,6 @@
 ---
 name: worktree
-tips_exempt: "Renewed 2026-11-20: owner-only canceled-checkout retirement is an internal lifecycle operation documented below; no Hub/user configuration flow is added."
+tips_exempt: "Internal worktree lifecycle guidance, including owner-only retirement and single-call PR remote selection; no Hub/user configuration flow is added."
 description: "Use when: 创建代码/脚本/API工位或收尾。Not for: docs直推、代清其他owner。Output: 隔离worktree（Redis6398）、实际移除工位的released回执或具名retained回执。"
 triggers:
   - "开始开发"
@@ -246,13 +246,23 @@ pnpm worktree:finish {精确工位路径} --source-ref {回执finishSourceRef} -
 ```
 
 `--merged-pr` 从 GitHub 核真实目标分支（含 `next`）、落地 commit 与 exact HEAD 成员；
-先更新相应 `origin/{PR目标分支}`。它不把普通 `--merged-at` 改成任意目标，也不伪造 `origin/main`。
+先更新对应仓库 remote 的 `{PR目标分支}`。默认优先匹配的 `origin`，否则须唯一匹配。
+同仓登记了多个 remote 时，原 owner 可在这一次收尾显式选择：
+
+```bash
+pnpm worktree:finish {精确工位路径} --source-ref {原来源ref} --merged-pr pr:{OWNER}/{REPO}#{PR_NUMBER} --pr-remote {已登记remote名}
+pnpm worktree:finish {精确工位路径} --source-ref {同一ref} --check
+```
+
+所选 remote 的所有配置 URL 必须属于该 PR 仓库；base 仍取真实 PR，引用须已包含合入 commit。
+工具逐次核对 remote 身份、base、工位 HEAD 与来源，漂移或旧引用会拒绝，不自动 fetch 或换选。
+`--pr-remote` 仅与 `--merged-pr` 的 release 配合使用，不改共享 remote、出生记录或自动收尾默认。
 
 只读普查用 `pnpm worktree:inventory`，包含 legacy 与非标准路径；capacity 只回答名额，不是完整库存。
 API 每五分钟扫描本部署仓库的续留及已合入未收尾事实，每轮最多四个 PR subject 轮转。
 工位须有明确的本地 PR 来源证据（`bind-pr`、原 PR 来源或同 HEAD 的有效保留来源）；相同 HEAD 只证明提交成员，不能证明责任。
 已登记且本地 PR 来源、thread/user 核对通过、PR 已合入并包含当前 exact HEAD、没有有效续留的工位，
-扫描会调用原生收尾：再次核对干净状态、进程与持久任务、保护名单及 Git 可见 index，
+扫描默认调用原生收尾：再次核对干净状态、进程与持久任务、保护名单及 Git 可见 index，
 保全被忽略的本地数据/环境配置和私有 Git metadata，再用无 force 的 Git remove 释放目录、保留分支。
 常驻目录、Alpha、policy=never、locked、未提交改动和仍有消费者的工位保留。
 结果/恢复入口用已有幂等消息回原 thread，投递中断从原收尾账本补投，不唤醒模型或创建 Queue 任务。
@@ -274,9 +284,11 @@ pnpm worktree:finish ../cat-cafe-{feature-name} --source-ref {同一ref} --check
 ```
 
 只有工具核实工位实际移除、恢复归档验证通过、ledger 有匹配的完成记录，才返回 `state=released` / exit 0。
-它核 owner、保护名单、锁、进程和目标状态；`merged` 还核内容已在 `origin/main`（含 squash）。
+它核 owner、保护名单、锁、进程和目标状态。普通任务的 `merged` 收尾核对家内 `origin/main`、公共 Host 的 `next` 或官方 Plugin 的 `main`（含 squash）。只有个人 fork 时须保留工位或补配官方 remote。其他仓继续使用 `origin/main`。
 这是 owner 显式收尾，不再等 7 天闲置或 14 天隔离窗：工具先验证归档独有 ignored 原件、工位私有 Git metadata，并保住 HEAD reflog 对象，然后用无 force 的 Git 命令移除工位。分支与源码留在共享 Git；依赖、构建与浏览器测试缓存直接回收，不复制进归档。未知 ignored 内容默认保留，真实 tracked/untracked 源文件仍阻塞释放。
 新回执为 `storageDisposition: removed`，包含归档位置、恢复命令和删除前后可用空间读数。归档里的用户原件持久保留，不自动过期。恢复时重建依赖和构建缓存；不要把全部目录移动到隔离区当作磁盘清理。
+Windows 在 PowerShell 中执行回执的恢复命令。命令先核对归档根的所有者和访问权限，再创建私有的原路径并恢复文件。
+若报出 `Restore file copy did not finish`，部分恢复的链接工位及随后写入的内容仍在原路径。解除占用后，用 `git -C $repo worktree list --porcelain` 核对回执打印的路径和 HEAD。核对一致后，用 `git -C $repo worktree move -- $root $backup` 将该工位保留到同盘、尚不存在的私有路径，再重跑原回执。在两个路径下核对恢复的原件和后来写入的内容，保留工位副本与归档。身份无法核对或 Git 拒绝移动时，保留现场并从归档核对所需文件。
 旧隔离回执的 `storageDisposition: quarantined` 只证明离开活跃库存，目录仍占磁盘；不用于声明空间已回收。
 
 ### 已取消、未合入的旧版本
@@ -315,7 +327,12 @@ reaper 尊重有效续留，过期或损坏的续留只报告 review，不能静
 将实际 JSON 回执留在原 Task/PR；`blocked`、merge 成功或单纯命令退出都不替代工位处置。
 
 创建不受登记数量阻挡，也不触发同步清理。已合入工位由上述周期扫描收尾；
-既有 `reap --apply`/`--purge` 仍是单独授权的显式动作。原始未登记旧目录仍只报告。
+对没有账号隔离回执、由本地 reaper 管理的隔离项，从报告中选中一项，将其绝对路径传给 `worktree:reap --purge <绝对路径>`。`--automatic` 可检查合入并空闲超过七天的登记工位；缺少当前账号的归属、置顶或活动回执时，保留工位等待核实。原始未登记旧目录仍只报告。
+
+需要整目录隔离时，可在该账号的 Host 启动环境中设置 `CAT_CAFE_WORKTREE_QUARANTINE_USER_ID` 为该实例的 `CAT_CAFE_USER_ID`（单用户默认 `default-user`），然后重启 Host。账号必须精确匹配；删除此设置后恢复默认归档和空间释放。选择隔离的工位在成功移动后仍占用磁盘。
+Host 在部署仓定时处理普通 `merged` 工位，并复核线程归属、置顶、任务和进程占用。默认归档独有原件并释放可重建内容；归档受阻时按原规则交回负责人，续办开始前复核原工位与当前合入凭证。显式选择隔离的账号，在已合入工位达到七天闲置门槛后进入可恢复隔离。
+
+隔离通知带原路径和恢复命令。恢复后，同一笔旧通知在任一回收方式下均失效。部署仓和已连接仓的既有隔离项均可从账号清单核对与恢复。账号工位从移入隔离起保留十四天。要恢复或永久清理，请打开可选的存储治理插件 →「我的隔离工位」，按原路径选中一项。恢复会移回原位。到达该项显示的可清理日期后，逐项确认永久清理；Host 会复核账号、置顶、活动、占用与合入凭证。
 
 ## 异常：想保留、收尾受阻、要恢复
 
@@ -389,7 +406,7 @@ Thread-Context: threadId=[thread-id] invocationId=0001780508313338 catId=codex
 - [ ] 验证目标 URL 已明确；若是 `3003/3004`，你知道自己在打 runtime，而不是当前 worktree 的本地改动
 
 清理前：
-- [ ] 分支已合入 main（`git branch --merged main`）
+- [ ] 核对官方仓的合入目标，家内以自身 `origin/main` 为准，公共 Host 为 `next`，Plugin 为 `main`；其他仓按 `origin/main` 核对
 - [ ] 不是 `cat-cafe-runtime`（永远不删）
 
 ## Next Step

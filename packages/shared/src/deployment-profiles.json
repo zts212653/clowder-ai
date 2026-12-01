@@ -17,6 +17,7 @@
       },
       "repositoryFullName": "zts212653/clowder-ai",
       "l0Projections": ["owner", "public", "scoped-member"],
+      "worksPanelPolicy": "include-human-attachments",
       "promptPolicy": {
         "coCreatorRole": "co-creator",
         "decisionRole": "operator",

@@ -1,11 +1,22 @@
 import { parentPort } from 'node:worker_threads';
+import { stateClock } from '../diagnostics/state-work-records.js';
 import { verifyPackageAdmission } from '../host-inventory/manifest-verifier.js';
 import { PluginStateDatabase, readCommittedOutcome } from './database.js';
 import type { StateDomain, StateRequest, StateResponse } from './protocol.js';
 import { cachedContract } from './records.js';
 
 const databases = new Map<StateDomain, PluginStateDatabase>();
-parentPort?.on('message', ({ id, operation }: StateRequest) => {
+function respond(response: StateResponse, started?: number): void {
+  if (started === undefined) {
+    parentPort?.postMessage(response);
+    return;
+  }
+  const finished = stateClock();
+  const timing = finished === undefined ? {} : { timing: { started, finished } };
+  parentPort?.postMessage({ ...response, ...timing });
+}
+parentPort?.on('message', ({ id, operation, diagnostics }: StateRequest) => {
+  const started = diagnostics ? stateClock() : undefined;
   try {
     let value: unknown;
     if (operation.op === 'outcome') {
@@ -15,6 +26,8 @@ parentPort?.on('message', ({ id, operation }: StateRequest) => {
         throw new Error('Plugin state domain already belongs to another path');
       if (!databases.has(operation.domain))
         databases.set(operation.domain, new PluginStateDatabase(operation.domain, operation.path));
+    } else if (operation.op === 'ping') {
+      value = true;
     } else {
       const db = databases.get(operation.domain);
       if (!db) throw new Error('Plugin state database is not open');
@@ -65,12 +78,15 @@ parentPort?.on('message', ({ id, operation }: StateRequest) => {
           break;
       }
     }
-    parentPort?.postMessage({ id, value } satisfies StateResponse);
+    respond({ id, value }, started);
   } catch (caught) {
     const error = caught instanceof Error ? caught : new Error(String(caught));
-    parentPort?.postMessage({
-      id,
-      error: { name: error.name, message: error.message, ...('code' in error ? { code: String(error.code) } : {}) },
-    } satisfies StateResponse);
+    respond(
+      {
+        id,
+        error: { name: error.name, message: error.message, ...('code' in error ? { code: String(error.code) } : {}) },
+      },
+      started,
+    );
   }
 });

@@ -2,7 +2,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeExecutionKey, useActiveExecutionStore } from '@/stores/activeExecutionStore';
+import { useChatStore } from '@/stores/chatStore';
 import { type SidebarSnapshotRow, useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
+
+import { useToastStore } from '@/stores/toastStore';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(async (path: string, init?: RequestInit) => {
@@ -274,6 +278,57 @@ describe('F295 canonical execution hydration', () => {
     });
     expect(useActiveExecutionStore.getState().executionsByKey).toEqual({});
     expect(useActiveExecutionStore.getState().cancelPendingByKey).toEqual({});
+  });
+
+  it('warns in the initiating workspace when an exact Stop could not be recorded for restart', async () => {
+    const execution = liveExecution();
+    const store = useActiveExecutionStore.getState();
+    store.applySnapshot('thread-b', store.beginHydration('thread-b', '/project/cafe'), {
+      projectPath: '/project/cafe',
+      executions: [execution],
+    });
+    useChatStore.setState({ currentThreadId: 'thread-b' });
+    useToastStore.setState({ toasts: [] });
+    mocks.apiFetch.mockImplementation(async (url: string) =>
+      url.endsWith('/cancel')
+        ? new Response(JSON.stringify({ cancellationRequested: true, stopIntentPersistence: 'unconfirmed' }), {
+            status: 202,
+          })
+        : new Response(JSON.stringify({ projectPath: '/project/cafe', executions: [execution] }), { status: 200 }),
+    );
+
+    await cancelProjectedExecution(execution);
+
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('重启') }),
+    ]);
+    expect(useToastStore.getState().toasts[0]?.threadId).toBe('thread-b');
+    expect(useActiveExecutionStore.getState().executionsByKey[activeExecutionKey(execution)]).toEqual(execution);
+    expect(useActiveExecutionStore.getState().cancelPendingByKey).toEqual({});
+    useToastStore.setState({ toasts: [] });
+  });
+
+  it('discards a late Stop receipt after the API account changes', async () => {
+    const execution = liveExecution();
+    const store = useActiveExecutionStore.getState();
+    store.applySnapshot('thread-b', store.beginHydration('thread-b', '/project/cafe'), {
+      projectPath: '/project/cafe',
+      executions: [execution],
+    });
+    observeApiSessionOwner('stop-owner-a');
+    useToastStore.setState({ toasts: [] });
+    mocks.apiFetch.mockImplementationOnce(async () => {
+      observeApiSessionOwner('stop-owner-b');
+      return Response.json({ cancellationRequested: true, stopIntentPersistence: 'unconfirmed' }, { status: 202 });
+    });
+
+    try {
+      await cancelProjectedExecution(execution);
+      expect(useToastStore.getState().toasts).toEqual([]);
+    } finally {
+      observeApiSessionOwner(null);
+      useToastStore.setState({ toasts: [] });
+    }
   });
 
   it('sends both exact cancel targets when parallel cats share a parent execution', async () => {

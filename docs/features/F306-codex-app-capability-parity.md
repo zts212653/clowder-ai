@@ -20,11 +20,6 @@ mcp_admission_claims:
     boundaryKind: resource-entry
     decision: accepted
   - ref: "file:docs/features/F306-codex-app-capability-parity.md"
-    toolName: cat_cafe_request_user_input
-    resourceFamily: runtime-interaction
-    boundaryKind: resource-entry
-    decision: accepted
-  - ref: "file:docs/features/F306-codex-app-capability-parity.md"
     toolName: cat_cafe_realtime_companion_start
     resourceFamily: audio
     boundaryKind: resource-entry
@@ -113,6 +108,8 @@ Canonical source: `CodexSubexecutionTracker.ts`, `CodexSubexecutionIdentity.ts`,
 Claim guard: `codex-app-server-interaction.test.js` 的 root→child→root callback/final sequence、foreign terminal、bounded hydration、opaque-ID collision；`codex-app-server-transport.test.js` 的 accepted turn identity；`f306-semantic-message-roundtrip.test.js` 的 Redis recovery/fail-closed。
 
 ### Blocking MCP question retirement（2026-09-14）
+
+2026-12-01 续记：F339 首包 [PR #7642](https://github.com/zts212653/clowder-ai/pull/7642) 撤除该旧名字、410 回调及独占的 shared notice；当前缺失/拒绝验证见 `request-user-input-sunset.test.js` 与 `callback-runtime-interaction-routes.test.ts`。下文保留 2026-09-14 的历史实现记录。
 
 operator source `[thread-id]#private-source-id` 选择停用或调用即说明的方向，避免未接入审批的入口反复挂住猫并留下失效卡。T0 `cli-raw-internal-archive/2026-09-13/cae77c5e-695b-428f-81b1-14a1a6a4b473.ndjson` 中，`cat_cafe_request_user_input` 于 `1789358573251` 请求三项产品选择，于 `1789358873032` 收到 provider `tools/call after 300s` timeout；socket timeout 为零并不能消除外层 MCP deadline。
 

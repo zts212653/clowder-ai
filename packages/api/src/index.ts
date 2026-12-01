@@ -968,6 +968,12 @@ async function initializeApi(
     );
   }
 
+  // With Redis, prewarm only after acquiring the API namespace lease.
+  // SQLite open and legacy import stay in recoverAfterRestart.
+  const { PluginStateClient } = await import('./domains/plugin/state-worker/client.js');
+  const pluginStateClient = new PluginStateClient();
+  void pluginStateClient.warm().catch(() => {});
+
   if (declaredRuntimeRoot && declaredDeploymentId) {
     try {
       const dataRoot = process.env.CAT_CAFE_DATA_DIR ?? join(homedir(), '.cat-cafe');
@@ -2022,8 +2028,37 @@ async function initializeApi(
   const schedulerDeliver = createDeliverFn({ messageStore, socketManager, persistedQueueDelivery });
   const { WorktreeNoticeService } = await import('./infrastructure/worktrees/WorktreeNoticeService.js');
   const { WorktreeNoticeStartGuard } = await import('./infrastructure/worktrees/WorktreeNoticeStartGuard.js');
+  const { deploymentWorktreeRepo, managedWorktreeRepos } = await import(
+    './infrastructure/worktrees/managed-worktree-repos.js'
+  );
+  const { createWorktreeRetentionFactory } = await import('./infrastructure/worktrees/plugin-worktree-retention.js');
+  const worktreeDeployment = await deploymentWorktreeRepo(repoRoot);
+  const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot, (message) => app.log.warn(message));
+  const quarantineUserId =
+    process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim() === privateUserId ? privateUserId : undefined;
+  const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string) => {
+    if (userId !== privateUserId || (repo !== worktreeDeployment && !(await worktreeRepos()).includes(repo)))
+      return null;
+    const thread = await threadStore.get(threadId);
+    if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
+    const [tasks, queued, runs] = await Promise.all([
+      taskStore.listByThread(threadId),
+      invocationQueue.listAllDurable(threadId),
+      invocationRecordStore.listRunningByThread(threadId, userId),
+    ]);
+    const working =
+      tasks.some((task) => task.status !== 'done') ||
+      queued.length > 0 ||
+      runs.length > 0 ||
+      invocationTracker.getActiveSlots(threadId).length > 0;
+    return { owned: true, pinned: thread.pinned ?? false, working };
+  };
   const worktreeNotices = new WorktreeNoticeService({
-    repoRoot,
+    ownerUserId: privateUserId,
+    quarantineUserId,
+    repoRoots: worktreeRepos,
+    readOwnerState: readWorktreeOwnerState,
+    repoRoot: worktreeDeployment ?? null,
     scriptRoot: runtimeEntrypointRoot,
     getThread: async (id) => threadStore.get(id),
     isOwnerAvailable: (id) => catRegistry.has(id) && isCatAvailable(id),
@@ -2710,7 +2745,7 @@ async function initializeApi(
   // 猫猫球's settings are official.companion's plugin configuration (read when used, after plugins compose).
   const { readCompanionSettings } = await import('./domains/concierge/companion-settings.js');
   const companionSettings = async (userId = privateUserId) =>
-    readCompanionSettings(pluginManagerRuntime.configuration, await conciergeConfigStoreShared.get(userId));
+    readCompanionSettings(pluginManagerRuntime.configuration, await conciergeConfigStoreShared.get(userId), userId);
 
   // F229 Phase B: TriagePlan store (needed by AgentRouter for reply validator)
   const { RedisConciergeTriagePlanStore: _RTPSEarly, MemoryConciergeTriagePlanStore: _MTPSEarly } = await import(
@@ -3212,7 +3247,8 @@ async function initializeApi(
       invocationTracker,
       deploymentWaitStartGuard,
       worktreeNoticeStartGuard: new WorktreeNoticeStartGuard({
-        repoRoot,
+        repoRoot: worktreeDeployment ?? repoRoot,
+        quarantineUserId,
         scriptRoot: runtimeEntrypointRoot,
         messageStore,
         getThread: async (id) => threadStore.get(id),
@@ -4781,7 +4817,7 @@ async function initializeApi(
       store: conciergeConfigStoreShared,
       sessions: liveCompanionSessions,
       ownerUserId: privateUserId,
-      pluginNamesDuty: async () => pluginNamesDutyMember(pluginManagerRuntime.configuration),
+      pluginNamesDuty: async (userId) => pluginNamesDutyMember(pluginManagerRuntime.configuration, userId),
       revokeMedia: async () => {
         await pluginRuntime.desktopWindows?.revokeMedia();
       },
@@ -5723,6 +5759,7 @@ async function initializeApi(
       unregister: (taskId) => taskRunnerV2.unregister(taskId),
     },
     projectRoot: pluginProjectRoot,
+    stateClient: pluginStateClient,
     capabilityProjectRoot: pluginCapabilityRoot,
     binaryProjectRoot: runtimeEntrypointRoot,
     externalRequestLoopbackOrigin: `http://127.0.0.1:${PORT}`,
@@ -5913,6 +5950,11 @@ async function initializeApi(
       isCatAvailable,
     },
     threadDeepLinkUrl: createThreadDeepLinkUrl(frontendBaseUrl),
+    worktreeRetention: createWorktreeRetentionFactory({
+      scriptRoot: runtimeEntrypointRoot,
+      repoRoots: worktreeRepos,
+      readOwnerState: readWorktreeOwnerState,
+    }),
     runtimeInfo: () => ({
       version: runtimeDeploymentRevision ?? 'unknown',
       platform: platform(),
@@ -6013,6 +6055,10 @@ async function initializeApi(
     './domains/plugin/manager/package-assets/builtin-package-materializer.js'
   );
   const pluginManagerRuntime = createPluginManagerRuntimeComposition({
+    companionPreferences: {
+      ownerUserId: privateUserId,
+      read: () => conciergeConfigStoreShared.getPersisted(privateUserId),
+    },
     pluginOperationChanged: (pluginId) =>
       socketManager?.emitToUser(privateUserId, 'plugin_operation_changed', { pluginId }),
     runtime: pluginRuntime,

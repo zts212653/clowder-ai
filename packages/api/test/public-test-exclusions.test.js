@@ -12,6 +12,7 @@ const resolverModuleUrl = pathToFileURL(resolve(packageRoot, 'scripts/resolve-pu
 const RECONCILED_EXCLUSIONS = [
   '^test/look-at-media(?:-audio-timeline|-bucket|-wiring)?\\.test\\.js$',
   '^test/send-attempt-correlation-redis\\.test\\.js$',
+  '^test/watcher-memory-role-redis\\.test\\.js$',
   '^test/(?:person-memory-owner-(?:deferred-invalidation|maintenance)|remember-(?:group-retry|original-entrypoints))\\.test\\.js$',
   '^test/alpha-managed-(?:lifecycle|materialization|scheduler|sleep)-integration\\.test\\.js$',
   '^test/alpha-browser-template-source\\.test\\.js$',

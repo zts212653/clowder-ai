@@ -40,11 +40,19 @@ export const COMPANION_DEFAULTS = Object.fromEntries(
 );
 
 /** The real Host configuration service over an installed official.companion with its declared fields. */
-export function companionConfigurationFixture(initial = {}) {
+export function companionConfigurationFixture(initial = {}, ownerPreferences) {
   const projectRoot = mkdtempSync(join(tmpdir(), 'companion-configuration-'));
   const record = { packageDigest: 'digest', manifest: { configuration: COMPANION_CONFIGURATION } };
   const configuration = new HostPluginConfigurationService({
     projectRoot,
+    ...(ownerPreferences
+      ? {
+          companionPreferences: {
+            ownerUserId: ownerPreferences.ownerUserId,
+            read: () => ownerPreferences.store.getPersisted(ownerPreferences.ownerUserId),
+          },
+        }
+      : {}),
     threads: { get: async () => null },
     inventory: {
       readCurrentAuthority: async (pluginId) =>
@@ -72,7 +80,11 @@ export function companionConfigurationFixture(initial = {}) {
     projectRoot,
     configuration,
     set,
-    read: () => readCompanionSettings(configuration),
+    read: async (readerUserId) => {
+      const userId = readerUserId ?? ownerPreferences?.ownerUserId;
+      const saved = ownerPreferences ? await ownerPreferences.store.get(userId) : undefined;
+      return readCompanionSettings(configuration, saved, userId);
+    },
     /** The plugin manager detail and configuration save the config page uses, validated per declared field. */
     register(app) {
       const path = `/api/plugin-manager/plugins/${COMPANION_PLUGIN_ID}`;

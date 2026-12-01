@@ -18,9 +18,11 @@ export interface DeploymentProfile {
   repositoryFullName: string;
   promptPolicy?: DeploymentPromptPolicy;
   l0Projections?: L0Projection[];
+  worksPanelPolicy?: WorksPanelPolicy;
 }
 
 export type L0Projection = 'owner' | 'public' | 'collective-work' | 'scoped-member';
+export type WorksPanelPolicy = 'split-shelves' | 'include-human-attachments';
 
 export interface DeploymentPromptPolicy {
   coCreatorRole: string;
@@ -129,6 +131,9 @@ function selectProfile(input: unknown, requested?: string): { name: string; prof
       brand: brand(selected.brand),
       repositoryFullName: repository(selected.repositoryFullName),
       ...(selected.l0Projections === undefined ? {} : { l0Projections: l0Projections(selected.l0Projections) }),
+      ...(selected.worksPanelPolicy === undefined
+        ? {}
+        : { worksPanelPolicy: worksPanelPolicy(selected.worksPanelPolicy) }),
     },
   };
 }
@@ -148,6 +153,17 @@ function l0Projections(value: unknown): L0Projection[] {
 /** Projection support is edition data, separate from vocabulary and user settings. */
 export function resolveL0Projections(input: unknown = profiles): L0Projection[] {
   return selectProfile(input).profile.l0Projections ?? ['owner', 'public'];
+}
+
+function worksPanelPolicy(value: unknown): WorksPanelPolicy {
+  if (value !== 'split-shelves' && value !== 'include-human-attachments')
+    throw new Error('Invalid deployment configuration: worksPanelPolicy must be a supported policy');
+  return value;
+}
+
+/** Catalogue admission is edition data; source shelf provenance does not change. */
+export function resolveWorksPanelPolicy(input: unknown = profiles): WorksPanelPolicy {
+  return selectProfile(input).profile.worksPanelPolicy ?? 'split-shelves';
 }
 
 function promptPolicy(value: unknown): DeploymentPromptPolicy {
