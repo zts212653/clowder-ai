@@ -580,6 +580,7 @@ function go(to, o) {
   if (fk) { const fr = PDL_VIEWS[fk], f = pdlNodeOpen(fk); navReset(); navReplace(f.target || ctPages(), 'node:' + fk, to === fr.route ? {} : { p: to.slice(fr.route.length + 1) }); navAfter(); return; }   /* 开到哪：打开它的入口（引用）说了算 */   /* 从地址进来就是这一层本身（换掉，不压栈） */
   const args = param != null ? { p: param } : {}, decl = pdlPageDecl(route);
   if (decl) { const d = pdlOpenOf(decl); if (d && d.target && d.target !== ctPages()) { pdlOpenNode(Object.assign({}, d, { args: Object.assign({}, d.args, args) }), ACT_FROM, decl); return; } }   /* 程序里的打开也是引用：真声明开在别处时照它开 */
+  if (o && o.deferMissing && !PAGES[route]) return false;
   pagesOpen(route, args, ACT_FROM, o);
 }
 /* 开一个页面到页面容器（go、页面的打开声明、开到页面容器的入口都走这里）：已经在这儿就回到顶；从内容里打开另一个空间的页面时盖在原处（带 ✕ / Esc）；

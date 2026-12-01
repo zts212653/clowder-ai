@@ -22,7 +22,7 @@ export function callPluginOperation(id: string, operation: string, action: strin
 }
 
 export function readPluginSpaces(): Promise<PluginPdlResponse> {
-  return request<PluginPdlResponse>('/api/plugin-manager/pdl');
+  return request<PluginPdlResponse>('/api/plugin-manager/pdl', undefined, { afterCurrentGet: true });
 }
 
 /** Read one plugin's subtree when its nodes are first projected (its components load in the engine, E22). */
