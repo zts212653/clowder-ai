@@ -18,6 +18,7 @@ import { requireNoExternalDependencyLinks } from './lib/worktree-direct-release.
 import { fixture, git } from './lib/worktree-finish-fixture.mjs';
 import { classifyEntry, LIFECYCLE_POLICIES } from './lib/worktree-reaper-core.mjs';
 import { processRefs } from './lib/worktree-reaper-probes.mjs';
+import { parseUnixConnections } from './lib/worktree-unix-consumers.mjs';
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 
 const real = (p) => realpathSync.native(p);
@@ -71,6 +72,33 @@ test('a disposable checkout requires its live published ref before immediate rel
   assert.equal(receipt.storageDisposition, 'removed');
   assert.equal(existsSync(path), false);
   assert.equal(fx.finish(path, { mode: 'check' }).state, 'released');
+});
+
+test('macOS netstat identifies the same socket owners in both supported layouts', () => {
+  const header = 'Active LOCAL (UNIX) domain sockets\nAddress Type Recv-Q Send-Q Inode Conn Refs Nextref';
+  const columns = 'rxbytes txbytes rhiwat shiwat';
+  const suffix = 'state options gencnt flags flags1 usecnt rtncnt fltrs Addr';
+  const row = 'abc stream 0 0 0 def 0 0 0 0 32768 32768';
+  const stats = '00000 00000000 0000000000000100 00000000 00000000 1 0 000000';
+  const layouts = [
+    [`${columns} pid epid ${suffix}`, `123 0 ${stats}`],
+    [`${columns} process:pid ${suffix}`, `Git Monitor:123 ${stats}`],
+  ];
+  for (const [fields, owner] of layouts) {
+    assert.deepEqual(parseUnixConnections(`${header} ${fields}\n${row} ${owner}`).get('abc'), {
+      address: 'abc',
+      peer: 'def',
+      pid: 123,
+    });
+  }
+  assert.throws(
+    () => parseUnixConnections(`${header} ${columns} owner ${suffix}\n${row}`),
+    /connection format unknown/,
+  );
+  assert.throws(
+    () => parseUnixConnections(`${header} ${layouts[0][0]}\n${row} unknown 0 ${stats}`),
+    /connection identity unknown/,
+  );
 });
 
 test('macOS releases a disposable checkout with its native fsmonitor', { skip: process.platform !== 'darwin' }, (t) => {
