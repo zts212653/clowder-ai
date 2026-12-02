@@ -1,5 +1,5 @@
 import { createCatId, type ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { QueueEntry } from '@/stores/chat-types';
 import { chatModels, composerTrigger, evidenceMessageCards, memberRunners } from '../chat-models';
 import { fixtureData, fixtureUi } from './chat-fixture';
@@ -20,6 +20,33 @@ describe('chat contract projections', () => {
 
     data.messages[1] = { ...data.messages[1], timestamp: reply.timestamp + 1000 };
     expect(markers()[1]).toMatchObject({ mid: reply.id, time: reply.timestamp + 1000 });
+  });
+
+  it('reads the member catalog once per marker projection and refreshes it for the next snapshot', () => {
+    const data = fixtureData();
+    let cats = data.cats;
+    const readCatalog = vi.fn(() => cats);
+    Object.defineProperty(data, 'cats', { get: readCatalog });
+    const reply = data.messages[1];
+    data.messages.push({ ...reply, id: 'earlier-member-reply', catId: 'earlier-member' });
+
+    const model = chatModels(data, fixtureUi());
+    const before = model.chatTicksParts;
+    expect(before.item(0, false).name).toBe(data.me.name);
+    expect(readCatalog).not.toHaveBeenCalled();
+    expect(before.item(1, false).name).toBe('Codex');
+    expect(before.item(2, false).name).toBe('earlier-member');
+    expect(readCatalog).toHaveBeenCalledTimes(1);
+
+    cats = cats.map((cat) => ({ ...cat, displayName: 'Renamed member' }));
+    const timestamp = reply.timestamp + 1000;
+    data.messages[1] = { ...reply, timestamp };
+    data.messages.push({ ...reply, id: 'appended-reply', timestamp: timestamp + 1000 });
+    const after = model.chatTicksParts;
+    expect(after.ids.at(-1)).toBe('appended-reply');
+    expect(after.item(1, false)).toMatchObject({ mid: reply.id, time: timestamp, name: 'Renamed member' });
+    expect(after.item(3, false)).toMatchObject({ mid: 'appended-reply', name: 'Renamed member' });
+    expect(readCatalog).toHaveBeenCalledTimes(2);
   });
 
   it('provides raw composer preferences, connection and admission state for both theme contracts', () => {

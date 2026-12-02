@@ -1337,6 +1337,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     },
     get chatTicksParts() {
       const rows = sourceMessages();
+      let catalog: ReturnType<typeof members> | undefined;
       return {
         older: data.loading ? 'loading' : !data.hasMore ? 'done' : 'idle',
         ids: rows.map((item) => item.id),
@@ -1348,7 +1349,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             source: item.source,
             kind: item.type === 'user' ? 'user' : 'cat',
             time: item.timestamp,
-            name: item.catId ? members().find((m) => m.id === item.catId)?.name : data.me.name,
+            name: item.catId ? (catalog ??= members()).find((m) => m.id === item.catId)?.name : data.me.name,
             ...(includeExcerpt ? { excerpt: text(item).md } : {}),
           };
         },
