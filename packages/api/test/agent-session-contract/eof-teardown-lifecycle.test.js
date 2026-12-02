@@ -7,6 +7,8 @@ import { routeParallel } from '../../dist/domains/cats/services/agents/routing/r
 import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
+import { createAgentAdapterNativeProcess } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 import { isolateAccountAuthEnvironment } from '../helpers/account-auth-environment.js';
 import { routingJourneyDeps } from '../helpers/routing-journey-deps.js';
 import { collect, FakeSessionProvider } from './fake-session-provider.js';
@@ -71,3 +73,53 @@ for (const route of [routeSerial, routeParallel]) {
     });
   }
 }
+
+test('a Host Kimi account denial before spawn ends the durable turn and releases its seat', async (t) => {
+  t.after(isolateAccountAuthEnvironment());
+  const catId = 'kimi-pre-spawn';
+  const threadId = 'owned-kimi-pre-spawn';
+  const all = catRegistry.getAllConfigs();
+  catRegistry.register(catId, {
+    ...all.codex,
+    id: catId,
+    mcpSupport: false,
+    configurationSource: 'native_tool',
+    accountRef: undefined,
+  });
+  t.after(() => {
+    catRegistry.reset();
+    Object.entries(all).forEach(([id, config]) => catRegistry.register(id, config));
+    agentSessionMutex.forceReleaseByScope({ threadId, userId: 'owner', catId });
+  });
+  let approvals = 0;
+  let launchPath;
+  const provider = createAgentAdapterSessionProvider(async (action, input, signal, scope) => {
+    if (action === 'openSession') return { ok: true, binding: { state: 'pending_first_input' } };
+    assert.equal(action, 'startTurn');
+    const reason = 'Kimi account is unavailable or changed';
+    if (launchPath === 'worker-only') throw new Error(reason);
+    const run = createAgentAdapterNativeProcess(async () => {
+      approvals++;
+      scope.recordNativeLaunchRejected?.(reason);
+      throw new Error(reason);
+    });
+    const request = { hostSessionId: input.sessionId, args: [] };
+    if (launchPath === 'direct') return run(request, signal);
+    return (async function* () {
+      yield* await run(request, signal);
+    })();
+  }, new AbortController().signal);
+  const bridge = new AgentSessionBridgeService({ catId, provider, resolveHostSession: () => ({ sessionId: 'host' }) });
+  const { deps } = routingJourneyDeps(undefined, undefined, bridge);
+  deps.services = { [catId]: bridge };
+  for (const [index, path] of ['direct', 'stream', 'worker-only'].entries()) {
+    launchPath = path;
+    const events = await collect(routeSerial(deps, [catId], path, 'owner', threadId, { thinkingMode: 'play' }));
+    assert.ok(events.some((item) => item.error?.includes('Kimi account is unavailable or changed')));
+    const record = await deps.invocationDeps.turnExecutionStore.get(`journey-${index + 1}`);
+    assert.ok(record.providerStartedAt !== undefined);
+    assert.equal(record.status, path === 'worker-only' ? 'running' : 'failed');
+    assert.equal(record.providerTeardownAt !== undefined, path !== 'worker-only');
+  }
+  assert.equal(approvals, 2);
+});

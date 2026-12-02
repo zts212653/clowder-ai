@@ -336,6 +336,15 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
     return;
 
   let launched = false;
+  const readLaunchAccount = async () => {
+    const current = await readAccount();
+    if (current.revision !== session.accountRevision) throw new Error('Kimi account is unavailable or changed');
+    return current;
+  };
+  const rejectAccountLaunch = (error: unknown): never => {
+    scope.recordNativeLaunchRejected?.(error instanceof Error ? error.message : String(error));
+    throw error;
+  };
   let mcpLease: KimiMcpLease | undefined;
   const run = createAgentAdapterNativeProcess(async ({ hostSessionId, args, stdin }) => {
     const launch = {
@@ -357,8 +366,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
     launched = true;
     const command = resolveCliCommand('kimi');
     if (!command) throw new Error('Kimi executable is unavailable');
-    const current = await readAccount();
-    if (current.revision !== session.accountRevision) throw new Error('Kimi account is unavailable or changed');
+    const current = await readLaunchAccount().catch(rejectAccountLaunch);
     if (current.authType === 'oauth' && current.credentialVersion !== session.oauthCredentialVersion)
       throw new Error('kimi_managed_oauth_credential_changed');
     const images = mcpPlan
@@ -458,7 +466,12 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
     async run(input, signal) {
       const lifetime = AbortSignal.any([signal, request.activationSignal]);
       return (async function* () {
-        const current = await readAccount();
+        const current = await readLaunchAccount().catch((error: unknown) => {
+          if (launched) throw error;
+          // Deny the turn's remaining launch authority before reporting that no provider started.
+          launched = true;
+          return rejectAccountLaunch(error);
+        });
         const release =
           current.authType === 'oauth' ? await acquireKimiOAuthRefreshLease(current.oauthHome, lifetime) : undefined;
         let observed = resume;

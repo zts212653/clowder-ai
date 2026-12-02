@@ -69,9 +69,8 @@ test('installs native workspace hooks before taking the Kimi session account rev
   });
 
   const scope = { sessionId: 'host-fixture', cwd: root, model: '', instructions: 'fixture role' };
-  const grant = grantAgentAdapterKimiPrint({
+  const request = {
     catId: 'fixture',
-    action: 'openSession',
     activationSignal: activation.signal,
     hostSession: {
       ...scope,
@@ -81,7 +80,8 @@ test('installs native workspace hooks before taking the Kimi session account rev
         frozenKimiMcpConfig: { nativeDirectory: home, denialLayers: [] },
       },
     },
-  });
+  };
+  const grant = grantAgentAdapterKimiPrint({ ...request, action: 'openSession' });
   const before = await resolveKimiAdapterAccount(root, undefined, '', home);
   const result = await grant.prepare(
     { hostSessionId: scope.sessionId, instructions: scope.instructions },
@@ -93,4 +93,22 @@ test('installs native workspace hooks before taking the Kimi session account rev
   assert.notEqual(prepared.revision, before.revision);
   await grant.prepare({ hostSessionId: scope.sessionId, instructions: scope.instructions }, activation.signal);
   assert.equal((await resolveKimiAdapterAccount(root, undefined, '', home)).revision, prepared.revision);
+
+  const rejected = [];
+  const turn = grantAgentAdapterKimiPrint({
+    ...request,
+    action: 'startTurn',
+    hostSession: {
+      ...request.hostSession,
+      prompt: 'isolated prompt',
+      recordNativeLaunchRejected: (reason) => rejected.push(reason),
+    },
+  });
+  await writeFile(config, `${await readFile(config, 'utf8')}\n# independent account change\n`);
+  const run = () => turn.run({ hostSessionId: scope.sessionId, args: [] }, activation.signal);
+  assert.deepEqual(rejected, []);
+  await assert.rejects(async () => Array.fromAsync(await run()), /Kimi account is unavailable or changed/);
+  assert.deepEqual(rejected, ['Kimi account is unavailable or changed']);
+  await assert.rejects(async () => Array.fromAsync(await run()), /Kimi account is unavailable or changed/);
+  assert.deepEqual(rejected, ['Kimi account is unavailable or changed']);
 });

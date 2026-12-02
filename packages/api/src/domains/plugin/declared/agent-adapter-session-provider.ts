@@ -1,4 +1,4 @@
-﻿import type { NativeSessionBinding } from '@cat-cafe/shared';
+import type { NativeSessionBinding } from '@cat-cafe/shared';
 import {
   agentAdapterCancelResultSchema,
   agentAdapterEventSchema,
@@ -11,6 +11,7 @@ import type {
   OpenSessionInput,
   TurnRef,
 } from '../../cats/services/agents/session-contract/types.js';
+import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 
 type SessionAction = 'openSession' | 'startTurn' | 'cancel' | 'release';
@@ -21,6 +22,7 @@ export type AgentAdapterSessionScope = Readonly<
     'sessionId' | 'cwd' | 'config' | 'executionAccount' | 'instructions' | 'model' | 'hostOptions'
   > & {
     recordNativeBinding?(binding: NativeSessionBinding): void;
+    recordNativeLaunchRejected?(reason: string): void;
     resumeNativeSessionId?: string;
     nativeSessionId?: string;
     prompt?: string;
@@ -187,6 +189,7 @@ export function createAgentAdapterSessionProvider(
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
       let verifiedBinding: NativeSessionBinding | undefined;
+      const launch: { rejection?: HostProviderLaunchRejected } = {};
       const stream = await invoke(
         'startTurn',
         { sessionId, invocationId: turn.invocationId, prompt: input.prompt.text },
@@ -197,13 +200,34 @@ export function createAgentAdapterSessionProvider(
             if (verifiedBinding && verifiedBinding.cliSessionId !== nativeBinding.cliSessionId) protocolError();
             verifiedBinding = nativeBinding;
           },
+          recordNativeLaunchRejected(reason) {
+            launch.rejection = new HostProviderLaunchRejected(reason);
+          },
           ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
           ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
           prompt: input.prompt.text,
         },
-      );
+      ).catch((error: unknown) => {
+        throw launch.rejection ?? error;
+      });
+      if (launch.rejection) throw launch.rejection;
       if (!isEventStream(stream)) protocolError();
-      return { ok: true, turn, events: readEvents(stream, sessionId, turn, () => verifiedBinding) };
+      const events = readEvents(stream, sessionId, turn, () => verifiedBinding);
+      return {
+        ok: true,
+        turn,
+        events: (async function* () {
+          try {
+            for await (const event of events) {
+              if (launch.rejection) throw launch.rejection;
+              yield event;
+            }
+          } catch (error) {
+            throw launch.rejection ?? error;
+          }
+          if (launch.rejection) throw launch.rejection;
+        })(),
+      };
     },
     async cancelTurn(sessionId, expected, reason) {
       const result = agentAdapterCancelResultSchema.safeParse(

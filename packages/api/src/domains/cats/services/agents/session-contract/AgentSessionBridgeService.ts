@@ -5,6 +5,7 @@ import type * as Service from '../../types.js';
 import type { AgentMessage, AgentServiceOptions as InvokeOptions, MessageMetadata } from '../../types.js';
 import { projectSessionEvent } from './event-projection.js';
 import type * as Contract from './types.js';
+import { HostProviderLaunchRejected } from './types.js';
 
 export interface BridgeHostSession {
   sessionId: string;
@@ -355,7 +356,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
         signal.aborted && this.cancelled(error, signal) ? new SessionFailure('cancelled') : this.failure(error);
       terminal = this.message('done', metadata, {
         errorCode: failure.code,
-        ...(startMayHaveAccepted ? { providerTeardown: 'unconfirmed' as const } : {}),
+        ...(startMayHaveAccepted && !(error instanceof HostProviderLaunchRejected)
+          ? { providerTeardown: 'unconfirmed' as const }
+          : {}),
       });
       if (!signal.aborted) yield this.message('error', metadata, { errorCode: failure.code, error: failure.message });
     } finally {
