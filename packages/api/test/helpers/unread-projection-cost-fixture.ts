@@ -18,7 +18,7 @@ export function unreadProjectionFixture(count: number, failBatch?: number, onBat
     if (index === undefined) throw new Error('Unexpected fixture field read');
     const hash: Record<string, string> = {
       userId: 'owner',
-      catId: 'codex61-sol',
+      catId: `agent-${index}`,
       mentionsUser: index % 333 === 0 ? '1' : '0',
       deliveryStatus: 'delivered',
       threadId,

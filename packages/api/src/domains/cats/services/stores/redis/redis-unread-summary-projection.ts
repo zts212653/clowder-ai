@@ -17,6 +17,7 @@ import {
 import { safeParseConnectorSource, safeParseExtra, safeParseMessageFrom } from './redis-message-parsers.js';
 
 type PipelineResults = Array<[Error | null, unknown]> | null;
+type UnreadFields = Array<string | null>;
 
 const UNREAD_FIELDS = [
   'userId',
@@ -29,6 +30,67 @@ const UNREAD_FIELDS = [
   'origin',
   'threadId',
 ] as const;
+
+const UNREAD_BATCH_SIZE = 1000;
+const COMPACT_UNREAD_BATCH_SIZE = 512;
+
+// A null row is the first tuple repeated verbatim. Redis reads all hashes in
+// the current batch and never decides visibility or reuses an earlier result.
+const COMPACT_UNREAD_FIELDS_LUA = `
+local first = redis.call('HMGET', KEYS[1], unpack(ARGV))
+local tail = {}
+for i = 2, #KEYS do
+  local row = redis.call('HMGET', KEYS[i], unpack(ARGV))
+  local same = true
+  for field = 1, #ARGV do
+    if row[field] ~= first[field] then
+      same = false
+      break
+    end
+  end
+  if same then tail[i - 1] = false else tail[i - 1] = row end
+end
+return {first, tail}
+`;
+
+async function readUnreadFields(
+  redis: RedisClient,
+  batch: readonly string[],
+  compact: boolean,
+  options?: StoreReadOptions,
+): Promise<UnreadFields[]> {
+  if (compact) {
+    const value = await awaitStoreRead(
+      redis.eval(COMPACT_UNREAD_FIELDS_LUA, batch.length, ...batch.map(MessageKeys.detail), ...UNREAD_FIELDS),
+      options,
+    );
+    if (!Array.isArray(value) || value.length !== 2) throw new Error('Unread compact batch returned an invalid result');
+    const [first, tail] = value as [UnreadFields, (UnreadFields | null)[]];
+    if (
+      !Array.isArray(first) ||
+      first.length !== UNREAD_FIELDS.length ||
+      !Array.isArray(tail) ||
+      tail.length !== batch.length - 1
+    ) {
+      throw new Error('Unread compact batch returned an invalid row or length');
+    }
+    return [
+      first,
+      ...tail.map((fields) => {
+        if (fields === null) return first;
+        if (!Array.isArray(fields) || fields.length !== UNREAD_FIELDS.length) {
+          throw new Error('Unread compact batch returned an invalid row');
+        }
+        return fields;
+      }),
+    ];
+  }
+
+  const pipeline = redis.pipeline();
+  for (const messageId of batch) pipeline.hmget(MessageKeys.detail(messageId), ...UNREAD_FIELDS);
+  const results = (await awaitStoreRead(pipeline.exec(), options)) as PipelineResults;
+  return batch.map((_, index) => readPipelineValue<UnreadFields>(results, index, 'Unread hash'));
+}
 
 function readPipelineValue<T>(results: PipelineResults, index: number, label: string): T {
   if (!results) throw new Error(`${label} pipeline returned no results`);
@@ -187,15 +249,12 @@ async function projectMessageIds(
 async function foldUnreadFieldBatch(
   redis: RedisClient,
   batch: readonly string[],
-  results: PipelineResults,
+  fieldsByMessage: UnreadFields[],
   userId: string,
   threadIdsByMessage: ReadonlyMap<string, string[]>,
   summaries: ReadonlyMap<string, ThreadUnreadMessageProjection>,
   options?: StoreReadOptions,
 ): Promise<void> {
-  const fieldsByMessage = batch.map((_, index) =>
-    readPipelineValue<Array<string | null>>(results, index, 'Unread hash'),
-  );
   const holdOffsets = fieldsByMessage.flatMap(([owner, catId, from, source, , , , , threadId], index) => {
     if (owner !== userId || !source) return [];
     const message = {
@@ -217,10 +276,15 @@ async function foldUnreadFieldBatch(
       fieldsByMessage[index] = readPipelineValue<Array<string | null>>(holds, offset, 'Unread managed-hold hash');
     });
   }
+  let firstProjection: ReturnType<typeof isProjectedUnread> | undefined;
   for (let index = 0; index < batch.length; index += 1) {
     const messageId = batch[index];
     if (!messageId) throw new Error(`Unread hash batch missing message ${index}`);
-    const projected = isProjectedUnread(fieldsByMessage[index]!, userId);
+    const fields = fieldsByMessage[index]!;
+    const projected =
+      fields === fieldsByMessage[0]
+        ? (firstProjection ??= isProjectedUnread(fields, userId))
+        : isProjectedUnread(fields, userId);
     if (!projected.unread) continue;
     for (const threadId of threadIdsByMessage.get(messageId) ?? []) {
       const summary = summaries.get(threadId);
@@ -248,17 +312,28 @@ async function summarizeMessageFields(
     }
   }
   const uniqueIds = [...threadIdsByMessage.keys()];
-  const batchSize = 1000;
-  for (let offset = 0; offset < uniqueIds.length; offset += batchSize) {
+  let tryCompact = uniqueIds.length >= 4 * UNREAD_BATCH_SIZE;
+  let compact = false;
+  for (let offset = 0; offset < uniqueIds.length; ) {
     throwIfStoreReadAborted(options);
+    const batchSize = compact ? COMPACT_UNREAD_BATCH_SIZE : UNREAD_BATCH_SIZE;
     const batch = uniqueIds.slice(offset, offset + batchSize);
-    const pipeline = redis.pipeline();
-    for (const messageId of batch) {
-      pipeline.hmget(MessageKeys.detail(messageId), ...UNREAD_FIELDS);
-    }
-    const results = (await awaitStoreRead(pipeline.exec(), options)) as PipelineResults;
+    offset += batch.length;
+    const fields = await readUnreadFields(redis, batch, compact, options);
     throwIfStoreReadAborted(options);
-    await foldUnreadFieldBatch(redis, batch, results, userId, threadIdsByMessage, summaries, options);
+    if (tryCompact && uniqueIds.length - offset >= COMPACT_UNREAD_BATCH_SIZE) {
+      const first = fields[0];
+      // Prefer batches with strong exact repetition, and leave owner connector
+      // batches on the ordinary path where per-message extra reads are common.
+      const repetitive =
+        first &&
+        (first[0] !== userId || !first[3]) &&
+        fields.filter((row) => row === first || row.every((value, index) => value === first[index])).length * 8 >=
+          fields.length * 7;
+      if (compact && !repetitive) tryCompact = false;
+      compact = !!repetitive;
+    }
+    await foldUnreadFieldBatch(redis, batch, fields, userId, threadIdsByMessage, summaries, options);
   }
   // Keep only counts across awaits, releasing raw metadata before the next batch.
   return summaries;
