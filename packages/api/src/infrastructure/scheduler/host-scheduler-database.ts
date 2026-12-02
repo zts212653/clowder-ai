@@ -16,12 +16,14 @@ import { prepareGenerationInvalidationConnection } from '../../domains/memory/ve
 function normalizeMatterAuthorRoles(db: Database.Database): void {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('memory_matters') WHERE name = 'description_author_role'").get()) return;
   if (!db.prepare("SELECT 1 FROM pragma_table_info('memory_matters') WHERE name = 'description_author_json'").get()) return;
+  // json_patch merges: every pre-existing key in description_author_json survives, with legacyRole
+  // added beside it. json_patch with a NULL base yields NULL, so rows without an author object are
+  // seeded first; rows that already carry legacyRole keep their original annotation untouched.
   db.exec(`
     UPDATE memory_matters
-    SET description_author_json = json_object(
-      'kind', 'agent',
-      'catId', COALESCE(json_extract(description_author_json, '$.catId'), 'unknown'),
-      'legacyRole', description_author_role
+    SET description_author_json = json_patch(
+      COALESCE(description_author_json, json_object('kind', 'agent', 'catId', 'unknown')),
+      json_object('legacyRole', description_author_role)
     )
     WHERE description_author_role IS NOT NULL
       AND (description_author_json IS NULL OR json_extract(description_author_json, '$.legacyRole') IS NULL);

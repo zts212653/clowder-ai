@@ -105,7 +105,8 @@ test('V88 matter author roles are folded into the canonical JSON before either s
       ALTER TABLE memory_matters ADD COLUMN description_author_role TEXT;
       INSERT INTO memory_matters(matter_id, owner_user_id, title, description, revision, status, created_at, updated_at)
         VALUES ('m-v88', 'owner', 'V88 matter', 'Legacy copy', 1, 'active', 1, 1);
-      UPDATE memory_matters SET description_author_role = 'watcher' WHERE matter_id = 'm-v88';`);
+      UPDATE memory_matters SET description_author_role = 'watcher' WHERE matter_id = 'm-v88';
+      UPDATE memory_matters SET description_author_json = json_object('kind','agent','catId','original-cat','custom','keep-me') WHERE matter_id = 'm-v88';`);
   } finally {
     legacy.close();
   }
@@ -117,7 +118,12 @@ test('V88 matter author roles are folded into the canonical JSON before either s
       undefined,
     );
     const authorJson = prepared.prepare("SELECT description_author_json FROM memory_matters WHERE matter_id = 'm-v88'").pluck().get();
-    assert.equal(JSON.parse(authorJson).legacyRole, 'watcher');
+    const parsed = JSON.parse(authorJson);
+    assert.equal(parsed.legacyRole, 'watcher');
+    // Lossless merge contract: keys already present in the author object survive normalization.
+    // json_patch merges beside them; a json_object rebuild would drop them and pass legacyRole alone.
+    assert.equal(parsed.custom, 'keep-me');
+    assert.equal(parsed.catId, 'original-cat');
     assert.equal(prepared.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), 88);
   } finally {
     prepared.close();
