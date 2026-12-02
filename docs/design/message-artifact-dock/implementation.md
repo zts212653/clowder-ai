@@ -125,6 +125,14 @@ Claim guard：`workspace-chat-repository.test.ts` 保护会话归属、调用身
 
 整份双主题 Chromium 回归实际为 **42 tests / 42 pass / 0 fail / 0 cancelled / 0 skipped**（47.30 秒），包含 8 个父测试和 34 个子测试；相对原 40 项多出的 2 项只是父测试拆分，不代表新增功能覆盖。第六轮历史日志继续保留 40/40，不回改为 42。本次四个按主题拆分的父测试分别耗时 7.99、7.97、6.14、6.45 秒，均遵守原 60 秒时限。总耗时相对旧合并日志的 45.19 秒约多 2.12 秒；两次运行不是受控性能对照，不推导性能改善。日志与 SHA-256、原/新完整父子名称映射及逐行成功回执在 `/tmp/clowder-artifact-theme-budget/{browser.log,runner-audit.json,preserved-assertions.json}`。
 
+## 远端 CI 终态与首次 Windows 超时（2026-12-02）
+
+上述代码及测试编排提交 `c81178b4de9c2b05b378029138e030a1af188d1f` 的远端检查已全部终结：**19 SUCCESS / 1 SKIPPED / 0 失败 / 0 运行中**，最后一项完成于 `2026-12-02T09:03:43Z`。PR rollup 与该精确提交的 REST check-runs 逐项核对提交、状态与结论一致。[Windows workflow 46843350415](https://github.com/zts212653/clowder-ai/actions/runs/46843350415/attempts/2) 第二次运行成功；[installed-layout 作业 143338146535](https://github.com/zts212653/clowder-ai/actions/runs/46843350415/job/143338146535) 于 `09:03:06Z` 成功。此次文档补录未改变代码或测试，不把 `c81178b4d` 的检查冒称为后续文档提交重新运行的 CI。
+
+第一次运行的 [installed-layout 作业 143329304414](https://github.com/zts212653/clowder-ai/actions/runs/46843350415/job/143329304414) 在 API 打包步骤失败。单独上传的隔离启动诊断工件 `15583984972` 中，`build.log` 第 115/118 行记录启动分析器在既有 90 秒截止时间触发 `AbortError`；第 90 行记录证据索引重建 683 份文档耗时 67,853 毫秒。日志为 44,725 字节，SHA-256 为 `e4ded5b9e5d792289e6e7443816fad3d2e8e23451d744ddaccbdb6648071a839`。该作业实际检出合并提交 `83241a17855523fb924093c26a43efd371b63938`，父提交为 `8c76fca126b83d4f16f8a274fa916183b44f5495` 与 `c81178b4de9c2b05b378029138e030a1af188d1f`。
+
+同头第二次运行成功只证明本次未复现超时。首次启动超过截止时间的根因仍未确定，索引耗时、机器负载或新基线均未被证实为原因；未修改超时、断言、运行配置或产品代码。首次日志与诊断保存在 `/tmp/clowder-artifact-ci-c811-startup/`，终态 API 快照及核对结果在其 `final-c811/` 子目录。PR 继续保持 Draft，待维护者确认功能范围、Feature Doc 与正式审批；CI 通过不替代这些条件。
+
 浏览器核对正文与末尾点击、新标签完整锚点、短 SHA 恢复、真实鼠标跨文件胶囊拖拽、原生文件预览、无常驻下划线、可选中文件按钮和布局边界。截图为本轮真实渲染：
 
 | default 桌面 | v2 桌面 |
