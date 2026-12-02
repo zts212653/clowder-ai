@@ -1063,6 +1063,23 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     const startup = isCanonicalSidebarSnapshot && scope === 'startup';
     const userId = resolveUserId(request, { defaultUserId: 'default-user' });
     if (!userId) return { threads: [] };
+    const sidebarRead = isCanonicalSidebarSnapshot ? new AbortController() : undefined;
+    const sidebarSignal = sidebarRead?.signal;
+    if (sidebarRead) {
+      if (reply.raw.destroyed) return reply.hijack();
+      reply.raw.once('close', () => {
+        if (!reply.raw.writableEnded) sidebarRead.abort();
+      });
+    }
+    const sidebarReadOptions = sidebarSignal ? { signal: sidebarSignal } : undefined;
+    const readUntilDisconnect = async <T>(read: () => T | Promise<T>) => {
+      try {
+        return await read();
+      } catch (error) {
+        if (sidebarSignal?.aborted && error === sidebarSignal.reason) return undefined;
+        throw error;
+      }
+    };
     const resolveListProjectPath = createThreadProjectPathResolver();
 
     // F095 Phase D: Return soft-deleted threads when deleted=true
@@ -1085,6 +1102,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     sidebarTiming?.mark('setupMs');
     const canonicalConciergeId = await opts.conciergeThreadService?.findThreadId(userId);
     sidebarTiming?.mark('conciergeMs');
+    if (sidebarSignal?.aborted) return reply.hijack();
     const migratedProjectPath = projectPath ? await resolveListProjectPath(projectPath) : undefined;
     if (projectPath && migratedProjectPath === null) return { threads: [] };
     const projectPathMatches =
@@ -1095,8 +1113,9 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         : null;
     let threads = projectPathMatches
       ? [...new Map(projectPathMatches.flat().map((thread) => [thread.id, thread] as const)).values()]
-      : await threadStore.list(userId);
+      : await readUntilDisconnect(() => threadStore.list(userId, sidebarReadOptions));
     sidebarTiming?.mark('listMs');
+    if (!threads || sidebarSignal?.aborted) return reply.hijack();
     if (canonicalConciergeId && !threads.some((thread) => thread.id === canonicalConciergeId)) {
       const canonical = await threadStore.get(canonicalConciergeId);
       if (
@@ -1128,10 +1147,15 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       );
       hasOlderThreads = threads.length < visible.length;
     }
-    threads = await mapThreadList(threads, async (thread) =>
-      sanitizeThreadForResponse(await migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath), userId),
-    );
+    threads = await mapThreadList(threads, async (thread) => {
+      if (sidebarSignal?.aborted) return thread;
+      return sanitizeThreadForResponse(
+        await migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath),
+        userId,
+      );
+    });
     sidebarTiming?.mark('pathMigrationMs');
+    if (sidebarSignal?.aborted) return reply.hijack();
 
     // Keep only this owner's canonical concierge carrier discoverable. Stale
     // same-kind orphans cannot become duplicate history entries.
@@ -1217,13 +1241,19 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     // F069: Hydrate unread summaries from read state store
     sidebarTiming?.mark('filterMs');
-    if (opts.readStateStore && messageStore && threads.length > 0) {
-      const summaries = await opts.readStateStore.getUnreadSummaries(
-        userId,
-        threads.map((t) => t.id),
-        messageStore,
-        sidebarTiming?.measureUnread,
+    const readStateStore = opts.readStateStore;
+    if (readStateStore && messageStore && threads.length > 0) {
+      const threadIds = threads.map((t) => t.id);
+      const summaries = await readUntilDisconnect(() =>
+        readStateStore.getUnreadSummaries(
+          userId,
+          threadIds,
+          messageStore,
+          sidebarTiming?.measureUnread,
+          sidebarReadOptions,
+        ),
       );
+      if (!summaries || sidebarSignal?.aborted) return reply.hijack();
       sidebarTiming?.mark('unreadReadMs');
       const summaryMap = new Map(summaries.map((s) => [s.threadId, s]));
       threads = threads.map((t) => {
@@ -1240,6 +1270,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         ? await composeSidebarPresence(threads, userId, opts.presenceSource)
         : undefined;
     sidebarTiming?.mark('presenceMs');
+    if (sidebarSignal?.aborted) return reply.hijack();
 
     const response = {
       threads: threads.map((thread) => projectThreadForListView(thread, view, presenceByThread?.get(thread.id))),

@@ -6,6 +6,7 @@ import type {
   ThreadUnreadMessageProjection,
   ThreadUnreadProjectionCursor,
 } from '../ports/MessageStore.js';
+import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import {
   isDurableOwnerReadEvidence,
@@ -72,6 +73,7 @@ async function selectViewerBoundProjectionCursors(
   redis: RedisClient,
   cursors: readonly ThreadUnreadProjectionCursor[],
   userId: string,
+  options?: StoreReadOptions,
 ): Promise<ThreadUnreadProjectionCursor[]> {
   const pipeline = redis.pipeline();
   const selected = [...cursors];
@@ -104,7 +106,7 @@ async function selectViewerBoundProjectionCursors(
   }
   if (commandIndex === 0) return selected;
 
-  const results = (await pipeline.exec()) as PipelineResults;
+  const results = (await awaitStoreRead(pipeline.exec(), options)) as PipelineResults;
   return selected.map((cursor, index) =>
     resolveViewerBoundProjectionCursor(cursor, commandIndexByCursor.get(index), results, userId),
   );
@@ -113,6 +115,7 @@ async function selectViewerBoundProjectionCursors(
 async function projectMessageIds(
   redis: RedisClient,
   cursors: readonly ThreadUnreadProjectionCursor[],
+  options?: StoreReadOptions,
 ): Promise<Map<string, string[]>> {
   const cursorPlans = cursors.map((cursor) => {
     const { afterId } = cursor;
@@ -130,7 +133,8 @@ async function projectMessageIds(
     positionPipeline.hget(MessageKeys.detail(parsed.id), 'visibilitySeq');
     positionPipeline.zscore(MessageKeys.threadVisibility(cursor.threadId), parsed.id);
   }
-  const positionResults = (await positionPipeline.exec()) as PipelineResults;
+  const positionResults = (await awaitStoreRead(positionPipeline.exec(), options)) as PipelineResults;
+  throwIfStoreReadAborted(options);
   const positions = cursorPlans.map(({ parsed }, index) => {
     if (parsed.version === 2) return parsed.seq;
     const hashSeq = readPipelineValue<string | null>(positionResults, index * 2, 'Unread visibility hash');
@@ -163,7 +167,8 @@ async function projectMessageIds(
   }
 
   if (commandIndex > 0) {
-    const rangeResults = (await rangePipeline.exec()) as PipelineResults;
+    const rangeResults = (await awaitStoreRead(rangePipeline.exec(), options)) as PipelineResults;
+    throwIfStoreReadAborted(options);
     for (const [index, { cursor, parsed }] of cursorPlans.entries()) {
       const plan = rangePlans[index];
       if (!plan) throw new Error(`Unread range plan missing cursor ${index}`);
@@ -186,6 +191,7 @@ async function foldUnreadFieldBatch(
   userId: string,
   threadIdsByMessage: ReadonlyMap<string, string[]>,
   summaries: ReadonlyMap<string, ThreadUnreadMessageProjection>,
+  options?: StoreReadOptions,
 ): Promise<void> {
   const fieldsByMessage = batch.map((_, index) =>
     readPipelineValue<Array<string | null>>(results, index, 'Unread hash'),
@@ -205,7 +211,8 @@ async function foldUnreadFieldBatch(
     const pipeline = redis.pipeline();
     // Read the extra and its eligibility fields together for this small subset.
     holdOffsets.forEach((index) => pipeline.hmget(MessageKeys.detail(batch[index]!), ...UNREAD_FIELDS, 'extra'));
-    const holds = (await pipeline.exec()) as PipelineResults;
+    const holds = (await awaitStoreRead(pipeline.exec(), options)) as PipelineResults;
+    throwIfStoreReadAborted(options);
     holdOffsets.forEach((index, offset) => {
       fieldsByMessage[index] = readPipelineValue<Array<string | null>>(holds, offset, 'Unread managed-hold hash');
     });
@@ -228,6 +235,7 @@ async function summarizeMessageFields(
   redis: RedisClient,
   idsByThread: ReadonlyMap<string, string[]>,
   userId: string,
+  options?: StoreReadOptions,
 ): Promise<Map<string, ThreadUnreadMessageProjection>> {
   const threadIdsByMessage = new Map<string, string[]>();
   const summaries = new Map<string, ThreadUnreadMessageProjection>();
@@ -242,13 +250,15 @@ async function summarizeMessageFields(
   const uniqueIds = [...threadIdsByMessage.keys()];
   const batchSize = 1000;
   for (let offset = 0; offset < uniqueIds.length; offset += batchSize) {
+    throwIfStoreReadAborted(options);
     const batch = uniqueIds.slice(offset, offset + batchSize);
     const pipeline = redis.pipeline();
     for (const messageId of batch) {
       pipeline.hmget(MessageKeys.detail(messageId), ...UNREAD_FIELDS);
     }
-    const results = (await pipeline.exec()) as PipelineResults;
-    await foldUnreadFieldBatch(redis, batch, results, userId, threadIdsByMessage, summaries);
+    const results = (await awaitStoreRead(pipeline.exec(), options)) as PipelineResults;
+    throwIfStoreReadAborted(options);
+    await foldUnreadFieldBatch(redis, batch, results, userId, threadIdsByMessage, summaries, options);
   }
   // Keep only counts across awaits, releasing raw metadata before the next batch.
   return summaries;
@@ -289,11 +299,14 @@ export async function projectRedisUnreadSummaries(
   redis: RedisClient,
   cursors: readonly ThreadUnreadProjectionCursor[],
   userId: string,
+  options?: StoreReadOptions,
 ): Promise<ThreadUnreadMessageProjection[]> {
+  throwIfStoreReadAborted(options);
   if (cursors.length === 0) return [];
-  const viewerBoundCursors = await selectViewerBoundProjectionCursors(redis, cursors, userId);
-  const idsByThread = await projectMessageIds(redis, viewerBoundCursors);
-  const summaries = await summarizeMessageFields(redis, idsByThread, userId);
+  const viewerBoundCursors = await selectViewerBoundProjectionCursors(redis, cursors, userId, options);
+  throwIfStoreReadAborted(options);
+  const idsByThread = await projectMessageIds(redis, viewerBoundCursors, options);
+  const summaries = await summarizeMessageFields(redis, idsByThread, userId, options);
 
   return viewerBoundCursors.map(({ threadId }) => {
     const summary = summaries.get(threadId);

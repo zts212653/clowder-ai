@@ -1,7 +1,7 @@
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { MessageKeys } from '../../src/domains/cats/services/stores/redis-keys/message-keys.js';
 
-export function unreadProjectionFixture(count: number, failBatch?: number) {
+export function unreadProjectionFixture(count: number, failBatch?: number, onBatch?: (batch: number) => void) {
   const threadId = 'reader-cost';
   const cursor = '0000000000001-000000-c0ffee00';
   const ids = Array.from({ length: count }, (_, i) => `${String(i + 2).padStart(13, '0')}-000000-c0ffee00`);
@@ -72,6 +72,7 @@ export function unreadProjectionFixture(count: number, failBatch?: number) {
             batches++;
             foldedBeforeBatch.push(foldedRows);
             if (batches === failBatch) return null;
+            onBatch?.(batches);
           }
           return commands.map((command): [null, unknown] => {
             if (command.kind === 'position') return [null, '0'];

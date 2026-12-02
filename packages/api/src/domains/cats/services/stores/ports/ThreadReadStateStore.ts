@@ -4,6 +4,7 @@
  */
 
 import type { IMessageStore } from './MessageStore.js';
+import type { StoreReadOptions } from './StoreReadOptions.js';
 
 export interface ThreadReadState {
   userId: string;
@@ -39,6 +40,7 @@ export interface IThreadReadStateStore {
     threadIds: string[],
     messageStore: IMessageStore,
     measure?: MeasureUnreadRead,
+    options?: StoreReadOptions,
   ): ThreadUnreadSummary[] | Promise<ThreadUnreadSummary[]>;
   /** Cleanup: delete read state for a thread (cascade on thread delete). */
   deleteByThread(threadId: string): void | Promise<void>;

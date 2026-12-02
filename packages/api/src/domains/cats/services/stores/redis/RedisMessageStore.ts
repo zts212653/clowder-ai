@@ -158,6 +158,7 @@ import {
   prepareQueueLedgerSourceLifecycle,
   settleAssignedLifecycleDispatchFailureMetadata,
 } from '../ports/MessageStore.js';
+import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import {
   isBrowserHistoryMessageVisibleToViewer,
@@ -2984,9 +2985,11 @@ export class RedisMessageStore {
   async getUnreadSummaryProjection(
     cursors: readonly ThreadUnreadProjectionCursor[],
     userId: string,
+    options?: StoreReadOptions,
   ): Promise<ThreadUnreadMessageProjection[]> {
-    await this.ensureVisibilityMigratedBatch(cursors.map(({ threadId }) => threadId));
-    return projectRedisUnreadSummaries(this.redis, cursors, userId);
+    throwIfStoreReadAborted(options);
+    await awaitStoreRead(this.ensureVisibilityMigratedBatch(cursors.map(({ threadId }) => threadId)), options);
+    return projectRedisUnreadSummaries(this.redis, cursors, userId, options);
   }
 
   /**

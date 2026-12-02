@@ -28,6 +28,19 @@ test('a failed later unread batch rejects the whole summary rather than returnin
   );
 });
 
+test('canceling an unread read during a metadata batch skips all remaining batches', async () => {
+  const controller = new AbortController();
+  const fixture = unreadProjectionFixture(2500, undefined, (batch) => {
+    if (batch === 1) controller.abort();
+  });
+  await assert.rejects(
+    projectRedisUnreadSummaries(fixture.redis, fixture.cursors, 'owner', { signal: controller.signal }),
+    { name: 'AbortError' },
+  );
+  assert.equal(fixture.stats().batches, 1);
+  assert.equal(fixture.stats().foldedRows, 0);
+});
+
 test('shared index membership retains each thread count while reading each payload once', async () => {
   const fixture = unreadProjectionFixture(2001);
   const cursor = fixture.cursors[0];

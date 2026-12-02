@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { get } from 'node:http';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 
@@ -73,3 +74,80 @@ test('sidebar separates real read/presence intervals and preserves conditional f
     assert.doesNotMatch(JSON.stringify(entry), /private-title-canary|private-path-canary/);
   }
 });
+
+for (const phase of ['thread list', 'unread read']) {
+  test(
+    `closing a sidebar response aborts its ${phase} while a concurrent sidebar still completes`,
+    { timeout: 15_000 },
+    async (t) => {
+      const app = Fastify();
+      const threadStore = new ThreadStore();
+      const thread = threadStore.create('alice', 'fixture-sidebar');
+      const entries = [Promise.withResolvers(), Promise.withResolvers()];
+      const releases = [Promise.withResolvers(), Promise.withResolvers()];
+      const clientClosed = Promise.withResolvers();
+      const releaseReads = () => {
+        for (const release of releases) release.resolve();
+      };
+      let waiting = 0;
+      let presenceReads = 0;
+
+      async function hold(options) {
+        const index = waiting++;
+        entries[index].resolve(options?.signal);
+        await releases[index].promise;
+        options?.signal?.throwIfAborted();
+      }
+      if (phase === 'thread list') {
+        const list = threadStore.list.bind(threadStore);
+        t.mock.method(threadStore, 'list', async (userId, options) => {
+          await hold(options);
+          return list(userId, options);
+        });
+      }
+      app.addHook('onRequest', (request, reply, done) => {
+        if (request.headers['x-abort-fixture']) reply.raw.once('close', clientClosed.resolve);
+        done();
+      });
+      await app.register(threadsRoutes, {
+        threadStore,
+        messageStore: {},
+        readStateStore: {
+          async getUnreadSummaries(_userId, _threads, _store, _measure, options) {
+            if (phase === 'unread read') await hold(options);
+            return [{ threadId: thread.id, unreadCount: 2, hasUserMention: true }];
+          },
+        },
+        presenceSource: {
+          async getPresence() {
+            presenceReads++;
+            return new Map();
+          },
+        },
+      });
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      const url = '/api/threads?view=sidebar&scope=startup';
+      const headers = { 'x-cat-cafe-user': 'alice' };
+      const client = get(address + url, { headers: { ...headers, 'x-abort-fixture': '1' } });
+      client.on('error', () => {});
+      t.after(async () => {
+        client.destroy();
+        releaseReads();
+        await app.close();
+      });
+
+      const signal = await entries[0].promise;
+      const live = fetch(address + url, { headers });
+      const liveSignal = await entries[1].promise;
+      client.destroy();
+      await clientClosed.promise;
+      releaseReads();
+      const response = await live;
+      assert.equal(signal?.aborted, true);
+      assert.equal(liveSignal?.aborted, false);
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).threads[0].unreadCount, 2);
+      assert.equal(presenceReads, 1);
+    },
+  );
+}

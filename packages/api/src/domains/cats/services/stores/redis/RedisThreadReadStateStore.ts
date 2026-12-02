@@ -6,6 +6,7 @@
 import { type RedisClient, VISIBILITY_RESOLVE_SEQ_LUA } from '@cat-cafe/shared/utils';
 import { messageFrom } from '../message-from.js';
 import type { IMessageStore } from '../ports/MessageStore.js';
+import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
 import type {
   IThreadReadStateStore,
   MeasureUnreadRead,
@@ -228,7 +229,9 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     threadIds: string[],
     messageStore: IMessageStore,
     measure: MeasureUnreadRead = (_stage, operation) => operation(),
+    options?: StoreReadOptions,
   ): Promise<ThreadUnreadSummary[]> {
+    throwIfStoreReadAborted(options);
     if (threadIds.length === 0) return [];
 
     // Sidebar reads can cover thousands of threads. Fetch every cursor in one
@@ -239,7 +242,8 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     for (const threadId of threadIds) {
       cursorPipeline.hgetall(ReadStateKeys.cursor(userId, threadId));
     }
-    const cursorResults = await measure('cursorReadMs', () => cursorPipeline.exec());
+    const cursorResults = await measure('cursorReadMs', () => awaitStoreRead(cursorPipeline.exec(), options));
+    throwIfStoreReadAborted(options);
     if (!cursorResults) throw new Error('Unread cursor pipeline returned no results');
 
     const states = cursorResults.map((entry, index) => {
@@ -264,7 +268,9 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
             ]
           : [];
       });
-      const projected = await measure('messageProjectionMs', () => readProjection.call(messageStore, cursors, userId));
+      const projected = await measure('messageProjectionMs', () =>
+        readProjection.call(messageStore, cursors, userId, options),
+      );
       const projectedByThread = new Map(projected.map((summary) => [summary.threadId, summary]));
       return threadIds.map((threadId, index) => {
         if (!states[index]) return { threadId, unreadCount: 0, hasUserMention: false };
@@ -303,6 +309,7 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
       Promise.all(
         Array.from({ length: concurrency }, async () => {
           while (nextIndex < threadIds.length) {
+            throwIfStoreReadAborted(options);
             const index = nextIndex++;
             const threadId = threadIds[index];
             if (!threadId) throw new Error(`Unread worker received unexpected index ${index}`);
