@@ -25,7 +25,7 @@ function bindMembers() {
         failed = true;
       }
       if (['runtime.readError', 'members.loadError', 'memberNew.templatesError'].indexOf(error.message) >= 0)
-        throw new Error(tc(error.message));
+        throw Object.assign(new Error(tc(error.message)), { code: error.code });
       throw error;
     }
   }
@@ -1555,6 +1555,21 @@ function bindMembers() {
       await read();
       go('member-' + receipt.id);
     } catch (error) {
+      if (error.code === 'configuration_revision_conflict' && editor === state && !state.pendingWrite) {
+        const latest = cats().find(function (cat) {
+          return cat.id === state.id;
+        });
+        if (latest?.configurationRevision && latest.configurationRevision !== state.revision) {
+          const form = pdlClone(latest.form);
+          Object.keys(state.form).forEach(function (key) {
+            if (JSON.stringify(state.form[key]) !== JSON.stringify(state.original[key])) form[key] = state.form[key];
+          });
+          state.form = form;
+          state.original = pdlClone(latest.form);
+          state.member = latest;
+          state.revision = latest.configurationRevision;
+        }
+      }
       if (!state.saveError) state.saveError = error.code || error.message;
     } finally {
       state.saveState = 'idle';

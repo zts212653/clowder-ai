@@ -6834,14 +6834,17 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
 
 it.each([
   'legacy native',
+  'legacy native after a roster refresh',
+  'official adapter after a roster refresh',
   'official adapter',
   'official adapter unavailable',
   'legacy Host with a saved adapter',
 ])('uses the same DSH source for model choices, save and reopen (%s)', async (source) => {
   const adapter = 'plugin:official.agent-dsh/dsh';
   const legacyHost = source.startsWith('legacy');
-  const agentProvider = source === 'legacy native' ? undefined : adapter;
-  const adapterReady = source === 'official adapter';
+  const refreshRoster = source.endsWith('after a roster refresh');
+  const agentProvider = source.startsWith('legacy native') ? undefined : adapter;
+  const adapterReady = source === 'official adapter' || source === 'official adapter after a roster refresh';
   const inspectionTargets: string[] = [];
   const { readMemberRuntimeModels, readMemberSettings, saveMember } = await import('../member-actions');
   const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
@@ -6868,7 +6871,7 @@ it.each([
   const adapterCandidate = { ...native, id: adapter, acp: { ...native.acp, agentProvider: adapter } };
   const prepared = vi.fn();
   const patched = vi.fn();
-  const { dom, w, data } = await boot(
+  const { dom, w, data, push } = await boot(
     undefined,
     (data) => {
       Object.assign(data.cats[0], {
@@ -6989,6 +6992,21 @@ it.each([
     expect.soft(w.eval('VM.member().form.d.model')).toBe(route);
     expect.soft(model().value).toBe('Alternate · other-provider');
 
+    if (refreshRoster) {
+      Object.assign(data.cats[0]!, { configurationRevision: 'refreshed', nickname: 'Updated elsewhere' });
+      push();
+      await w.__settled();
+      await w.eval('FORMS.member()');
+      expect(w.eval('VM.member().form.save.error')).toBe('configuration_revision_conflict');
+      expect(w.document.querySelector('.field-err[data-for="member-save"]')?.textContent).toContain(
+        w.eval("tc('memberForm.save.changed')"),
+      );
+      expect(w.eval('VM.member().form.d.model')).toBe(route);
+      expect(model().value).toBe('Alternate · other-provider');
+      expect(prepared).not.toHaveBeenCalled();
+      expect(patched).not.toHaveBeenCalled();
+    }
+
     w.document
       .getElementById('savebar')
       .closest('form')
@@ -7003,10 +7021,11 @@ it.each([
     expect(new Set(inspectionTargets)).toEqual(new Set([agentProvider ?? 'dsh']));
     expect(patched).toHaveBeenCalledExactlyOnceWith({
       defaultModel: route,
-      expectedRevision: 'before',
+      expectedRevision: refreshRoster ? 'refreshed' : 'before',
       acp: { command, startupArgs: preparedStartupArgs },
       ...(!agentProvider ? { agentProvider: null } : {}),
     });
+    if (refreshRoster) expect(data.cats[0]?.nickname).toBe('Updated elsewhere');
     expect(data.cats[0]).toMatchObject({
       defaultModel: route,
       agentProvider: agentProvider ?? null,
