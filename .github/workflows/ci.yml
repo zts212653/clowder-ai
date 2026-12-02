@@ -416,7 +416,8 @@ jobs:
             "$pnpm_path" --filter @cat-cafe/api run test:public:shard -- \
             --plan "${{ runner.temp }}/public-test/plan.json" \
             --lane "${{ matrix.lane }}" \
-            --report "${{ runner.temp }}/public-test/reports/${{ matrix.lane }}.json"
+            --report "${{ runner.temp }}/public-test/reports/${{ matrix.lane }}.json" \
+            --concurrency 2
         env:
           DEFAULT_OWNER_USER_ID: default-user
           GIT_AUTHOR_NAME: CI Runner
