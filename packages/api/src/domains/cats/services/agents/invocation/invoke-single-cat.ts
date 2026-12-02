@@ -2430,6 +2430,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
   let providerTeardownUnconfirmed = false;
   let reportUnconfirmedWindowsExit = false;
+  let windowsStopNeedsResponseSettlement = false;
   let windowsProviderStop: ReturnType<typeof pendingWindowsProviderStops.get>;
   // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
   let windowsHostScope: WindowsProviderHostScope | undefined;
@@ -7100,15 +7101,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         const commitTerminal = async (providerTeardownAt?: number) => {
           if (providerTeardownAt === undefined) return turnStore.transitionTerminal(invocationId, terminal);
           await turnStore.recordProviderTeardown?.(invocationId, providerTeardownAt);
-          // Read Stop intent after evidence persistence, which may have yielded to the exact Stop route.
-          if (
-            scope &&
-            terminal.status === 'succeeded' &&
-            (await turnStore.get(invocationId))?.userStopRequestedAt !== undefined
-          ) {
-            terminal = { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
-          }
-          return turnStore.transitionTerminal(invocationId, { ...terminal, providerTeardownAt });
+          // Stop and success serialize at the durable terminal write, including a Stop
+          // accepted while the proof or its terminal update is being persisted.
+          return turnStore.transitionTerminal(invocationId, {
+            ...terminal,
+            providerTeardownAt,
+            ...(scope && terminal.status === 'succeeded' ? { respectRecordedUserStop: true } : {}),
+          });
         };
         let result: Awaited<ReturnType<typeof commitTerminal>> | undefined;
         // An unconfirmed provider status alone does not establish a turn outcome.
@@ -7163,7 +7162,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               },
             },
           );
-          providerTeardownUnconfirmed = !confirmed || result?.record?.providerTeardownAt === undefined;
+          windowsStopNeedsResponseSettlement =
+            terminal.status === 'succeeded' &&
+            result?.record?.status === 'canceled' &&
+            result.record.providerTeardownAt !== undefined;
+          providerTeardownUnconfirmed =
+            !confirmed || result?.record?.providerTeardownAt === undefined || windowsStopNeedsResponseSettlement;
           if (!confirmed && terminal.status === 'succeeded' && callerSignal?.aborted) {
             terminal =
               callerSignal.reason === MEMBER_TIMEOUT_REASON
@@ -7319,6 +7323,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     if (teardownFailure !== undefined) throw teardownFailure;
     if (reportUnconfirmedWindowsExit && providerTeardownUnconfirmed) {
       const status = unconfirmedTeardownMessage();
+      if (windowsStopNeedsResponseSettlement) status.content = '????????????';
       if (windowsProviderStop) pendingWindowsProviderStops.set(status, windowsProviderStop);
       yield status;
     }

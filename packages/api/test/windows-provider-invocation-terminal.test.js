@@ -183,6 +183,7 @@ test('successful Windows turns commit only after their own Job proof', { timeout
 for (const kind of [
   'native',
   'native-between',
+  'mock-between',
   'replacement',
   'store-retry',
   'replacement-store-retry',
@@ -190,6 +191,7 @@ for (const kind of [
   'foreground-replacement-store-retry',
   'foreground-stop',
   'foreground-stop-during-proof-write',
+  'foreground-stop-during-terminal-write',
   'stop-after-deadline',
   'success-before-stop-after-deadline',
   'proof-before-stop-after-deadline',
@@ -197,9 +199,10 @@ for (const kind of [
   'batch-force-reset-after-deadline',
 ]) {
   const stopDuringProofWrite = kind === 'foreground-stop-during-proof-write';
-  const foregroundStop = kind === 'foreground-stop' || stopDuringProofWrite;
+  const stopDuringTerminalWrite = kind === 'foreground-stop-during-terminal-write';
+  const foregroundStop = kind === 'foreground-stop' || stopDuringProofWrite || stopDuringTerminalWrite;
   const native = kind.startsWith('native') || (kind === 'foreground-stop' && process.platform === 'win32');
-  const betweenChecks = kind === 'native-between';
+  const betweenChecks = kind.endsWith('-between');
   const foregroundProof = kind.startsWith('foreground') && !foregroundStop;
   const forceReset = kind === 'batch-force-reset-after-deadline';
   const stopsAfterDeadline = forceReset || kind.endsWith('stop-after-deadline');
@@ -251,14 +254,14 @@ for (const kind of [
       const allowProofWrite = Promise.withResolvers();
       const replyWriting = Promise.withResolvers();
       const allowReplyWrite = Promise.withResolvers();
-      if (singleTarget) {
+      if (singleTarget || stopDuringTerminalWrite) {
         const transition = turns.transitionTerminal.bind(turns);
         turns.transitionTerminal = async (id, terminal) => {
           if (id === childId && terminal.status === 'canceled' && !proofBeforeStop) {
             stopWriting.resolve();
             await allowStopWrite.promise;
           }
-          if (id === childId && terminal.status === 'succeeded' && proofBeforeStop) {
+          if (id === childId && terminal.status === 'succeeded' && (proofBeforeStop || stopDuringTerminalWrite)) {
             successWriting.resolve();
             await allowSuccessWrite.promise;
           }
@@ -538,9 +541,9 @@ for (const kind of [
       );
       if (foregroundStop) {
         await waitFor(() => verificationStartedAt !== undefined);
-        if (stopDuringProofWrite) {
+        if (stopDuringProofWrite || stopDuringTerminalWrite) {
           releaseProof.resolve();
-          await proofWriting.promise;
+          await (stopDuringTerminalWrite ? successWriting.promise : proofWriting.promise);
         }
         const stop = await h.app.inject({
           method: 'POST',
@@ -562,10 +565,13 @@ for (const kind of [
       if (foregroundProof) releaseProof.resolve();
       await status.promise;
       const elapsed = performance.now() - verificationStartedAt;
-      assert.ok(foregroundProof || foregroundStop ? elapsed < 29_900 : elapsed >= 29_900);
+      assert.ok(foregroundProof || foregroundStop || betweenChecks ? elapsed < 29_900 : elapsed >= 29_900);
       await waitFor(() => h.processor.listAbandonedProviderTeardowns(threadId, userId).includes('inv-1'));
       assert.equal(h.store.getById(responseId).lifecycle.status, 'processing');
-      assert.equal(turns.get(childId).providerTeardownAt !== undefined, stopDuringProofWrite);
+      assert.equal(
+        turns.get(childId).providerTeardownAt !== undefined,
+        stopDuringProofWrite || stopDuringTerminalWrite,
+      );
       assert.equal(calls, 1);
       let replacement;
       const replaceOwner = () => {
@@ -638,7 +644,8 @@ for (const kind of [
         }
       }
       allowProofWrite.resolve();
-      if (betweenChecks) assert.ok(negativeChecks > 1, 'foreground checks already returned negative');
+      allowSuccessWrite.resolve();
+      if (betweenChecks) assert.equal(negativeChecks, 1, 'the first negative observation hands off the original turn');
       proofMayReturn = true;
       releaseProof.resolve();
       assert.equal(await Promise.race([proofObserved.promise, delay(20_000, false, { ref: false })]), true);

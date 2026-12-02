@@ -95,6 +95,7 @@ export async function waitForWindowsProviderFinalization(
   });
   let inFlight: Promise<boolean> | undefined;
   let stopVerified = false;
+  let verificationPending = false;
   finalizingProviders.set(execution.invocationId, { execution, stopRequested });
   try {
     while (!signal.aborted) {
@@ -106,6 +107,10 @@ export async function waitForWindowsProviderFinalization(
         stopVerified = true;
         return await Promise.race([Promise.resolve(options.onConfirmed?.()).then(() => true), aborted]);
       }
+      if (options.onPendingVerification) {
+        verificationPending = true;
+        return false;
+      }
       if (await Promise.race([options.isShuttingDown?.(), aborted])) return false;
       await Promise.race([delay(retryMs, undefined, { signal: listeners.signal }), aborted]);
       if (signal.aborted || (await Promise.race([options.isShuttingDown?.(), aborted]))) return false;
@@ -113,7 +118,7 @@ export async function waitForWindowsProviderFinalization(
     return false;
   } finally {
     listeners.abort();
-    if (!stopVerified && signal.aborted && options.onPendingVerification) {
+    if (!stopVerified && (verificationPending || signal.aborted) && options.onPendingVerification) {
       // Queue starts this only after its route has returned. Reuse an in-flight query and
       // continue after a negative observation or a deadline between queries.
       options.onPendingVerification(async () => {
