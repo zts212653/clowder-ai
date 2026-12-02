@@ -216,14 +216,18 @@ function tipClipped(el) {
   }
   return null;
 }
+/* 提示里写什么由组件库给，显示的那一刻才问（ENGINE_PARTS.tipText）；引擎只管什么时候出现、出现在哪。
+   默认：声明了 data-tip 的就是它的字（空的不出现）；被截断的字就是它自己的全文 */
+ENGINE_PARTS.tipText = function (el) { return el.hasAttribute('data-tip') ? el.dataset.tip : el.innerText.trim(); };
 function tipShow(el) {
-  if (!el.isConnected || !(el.dataset.tip || tipClipped(el) === el)) return;
+  const text = el.isConnected && (el.hasAttribute('data-tip') || tipClipped(el) === el) ? ENGINE_PARTS.tipText(el) : '';
+  if (!text) { tipHide(); return; }   /* 没有字就不出现，也不留着上一个（同组里连续移过来的时候） */
   if (!TIP.el) { TIP.el = document.createElement('div'); TIP.el.className = 'ui-tip'; TIP.el.setAttribute('role', 'tooltip'); TIP.el.setAttribute('popover', 'manual'); document.body.appendChild(TIP.el); }
-  const t = TIP.el, g = el.closest('[data-tip-group]'); t.textContent = el.dataset.tip || el.innerText.trim();   /* 被截断的字：提示就是它自己的全文 */
+  const t = TIP.el, g = el.closest('[data-tip-group]'); t.textContent = text;
   t.classList.toggle('side', !!g && g.dataset.tipGroup === 'inline');   /* 竖排的提示组（组件声明 data-tip-group="inline"）：提示放在侧边，不盖住同组的其他项 */
   t.style.setProperty('--u-anchor', anchorTo('tip', el, tipHide)); t.showPopover(); t.classList.add('on');   /* 位置由锚定决定：引用目标自己的锚点名，目标下方，放不下翻到上方（目标同时是别的浮层的锚点也不冲突） */
 }
-function tipArm(el) { if (el === TIP.at) return; const group = el && el.closest('[data-tip-group]'), continuous = group && TIP.at && group === TIP.at.closest('[data-tip-group]') && TIP.el && TIP.el.classList.contains('on'); if (continuous) { TIP.at = el; tipShow(el); return; } tipHide(); if (!el || !(el.dataset.tip || tipClipped(el) === el) || el.hasAttribute('data-hover') || S.editLayout) return;   /* 悬停会打开东西的元素不再出提示 */   /* 编辑布局时不出提示 */ TIP.at = el; TIP.t = setTimeout(function () { tipShow(el); }, ms('--tip-delay')); }
+function tipArm(el) { if (el === TIP.at) return; const group = el && el.closest('[data-tip-group]'), continuous = group && TIP.at && group === TIP.at.closest('[data-tip-group]') && TIP.el && TIP.el.classList.contains('on'); if (continuous) { TIP.at = el; tipShow(el); return; } tipHide(); if (!el || !(el.hasAttribute('data-tip') || tipClipped(el) === el) || el.hasAttribute('data-hover') || S.editLayout) return;   /* 声明了 data-tip 就等延时；字空不空到显示时才问（这里不取字，取字可能要解析） */   /* 悬停会打开东西的元素不再出提示 */   /* 编辑布局时不出提示 */ TIP.at = el; TIP.t = setTimeout(function () { tipShow(el); }, ms('--tip-delay')); }
 document.addEventListener('mouseover', function (e) { tipArm(e.target.closest ? e.target.closest('[data-tip]') || tipClipped(e.target) : null); });
 document.addEventListener('mouseout', function (e) { if (!TIP.at) return; const group = TIP.at.closest('[data-tip-group]'); if (e.relatedTarget && (TIP.at.contains(e.relatedTarget) || group && group.contains(e.relatedTarget))) return; tipHide(); });
 document.addEventListener('focusin', function (e) { const el = e.target.closest && e.target.closest('[data-tip]'); if (el && el.matches(':focus-visible')) tipArm(el); });
@@ -750,6 +754,9 @@ function castTo(v, cur, how) {
   return v;
 }
 function pathSet(path, v, d) { const r = pathRef(path, d, true), nv = castTo(v, r.o[r.k], d && d.cast); r.o[r.k] = nv; if (SET_AFTER[path]) SET_AFTER[path](nv, d || {}); return nv; }
+/* 实体（ENT）：通用动作（状态、改名、删除……）按 id 找到那一行再写。实体登记了 set 就由它写；没登记的，引擎原地改那一行——
+   只适合行在被跟踪的状态里（S、CS……，状态快照比得出来）。行在应用自己数据里的，实体必须登记 set，按 id 换新对象、换新列表
+   （数据流：没变的保持原来的引用、不原地改；视图模型的比较按引用短路，原地改的应用数据比不出来）；撤销同样按 id 找当前那一行 */
 function entOf(d) { const e = ENT[d.entity]; if (!e) throw new Error('entity ' + d.entity); return e; }
 function entGet(e, id) { return e.get ? e.get(id) : (e.coll() || []).find(function (x) { return String(x.id) === String(id); }); }
 /* 实体的一次改动：能撤回的（实体声明了 undo，或者 undo 列出了这个状态值）直接做、给撤销提示；不能撤回又声明了 confirm 的先确认 */

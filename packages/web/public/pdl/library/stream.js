@@ -110,8 +110,8 @@ function unitsOwn(nodeKey, hook) {
       if (!k) { const c = loose[li++]; if (c && c.isEqualNode(n)) return c; }
       if (n.nodeType === 1) {
         const version = streamVer(n);
-        /* 正在交互的同键单元逐层对齐，保留焦点和输入法；其余沿用单元版本更新。 */
-        if (o && o.contains(document.activeElement) && patchEl(o, n)) { NODE_HTML.set(o, version); if (hook) hook.kept(o); return o; }
+        /* 同键单元逐层对齐，正文的 OWN 保留自己完成的孩子；结构不同才替换整个单元。 */
+        if (o && patchEl(o, n)) { NODE_HTML.set(o, version); if (hook) hook.kept(o); return o; }
         NODE_HTML.set(n, version); if (hook) hook.added(n, o, ctx);
       }
       return n;

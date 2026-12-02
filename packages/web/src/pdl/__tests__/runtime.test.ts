@@ -721,7 +721,10 @@ describe('unmodified runtime and project chat bindings', () => {
       const after = w.eval('VM.chatStream().items');
       expect(after[0]).toBe(before[0]);
       expect(after[1]).not.toBe(before[1]);
-      expect(after[1].html).toContain('New streamed content');
+      expect(after[1].md).toBe('New streamed content');
+      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md')?.textContent).toContain(
+        'New streamed content',
+      );
       expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(node);
       expect(errors).not.toHaveBeenCalled();
     } finally {
@@ -862,7 +865,8 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.eval('drawn')).toBe(1);
       expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(user);
-      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"]')).not.toBe(reply);
+      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"]')).toBe(reply);
+      expect(reply?.querySelector('.md')?.textContent).toContain('Changed reply');
       w.clowderChat.pushProject({ arrival: { rows: [{ id: 'one', value: 2 }] } });
       w.eval("A.set({path:'cs.queueOpen',v:true})");
       // nothing on screen reads this owner or queueOpen: no render pass
@@ -8416,17 +8420,34 @@ describe('W2 handler coverage', () => {
   });
 });
 
-it('renders message Markdown with the library once per unchanged message and invalidates only its changed Markdown', async () => {
-  const { dom, w } = await boot();
+it('renders unchanged Markdown once in the owned body, parses only the changed tail and never during projection', async () => {
+  const { dom, w, data, push } = await boot();
   try {
     w.eval(
-      'chatMarkdown.clear();window.mdCalls=0;window.realMsgMd=msgMd;msgMd=function(data){window.mdCalls++;return window.realMsgMd(data);}',
+      'window.mdCalls=[];window.realMdLite=mdLite;mdLite=function(source){window.mdCalls.push(source);return window.realMdLite.apply(this,arguments);}',
     );
-    expect(w.eval("chatMessageVM({mid:'raw-message',md:'**Raw body**'}).html")).toContain('<b>Raw body</b>');
-    for (let i = 0; i < 20; i++) w.eval("chatMessageVM({mid:'raw-message',md:'**Raw body**'})");
-    expect(w.mdCalls).toBe(1);
-    expect(w.eval("chatMessageVM({mid:'raw-message',md:'**Changed body**'}).html")).toContain('<b>Changed body</b>');
-    expect(w.mdCalls).toBe(2);
+    const unchanged = w.document.querySelector('[data-stream] > [data-mid="user-1"]');
+    data.messages[1] = { ...data.messages[1], content: '**Stable paragraph**.\n\nTail', isStreaming: true };
+    push();
+    await w.__settled();
+    const body = w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const paragraph = body?.querySelector('p');
+    expect(paragraph?.querySelector('b')?.textContent).toBe('Stable paragraph');
+    expect(w.mdCalls.length).toBeGreaterThan(0);
+    w.mdCalls.length = 0;
+    for (let i = 0; i < 20; i++) w.eval('chatMessageVM(chatRead("chatStreamParts").item(1))');
+    push();
+    await w.__settled();
+    expect(w.mdCalls).toHaveLength(0);
+    data.messages[1] = { ...data.messages[1], content: '**Stable paragraph**.\n\nTail appended' };
+    push();
+    await w.__settled();
+    expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md')).toBe(body);
+    expect(body?.querySelector('p')).toBe(paragraph);
+    expect(body?.textContent).toContain('Tail appended');
+    expect(w.mdCalls.length).toBeGreaterThan(0);
+    expect(w.mdCalls.every((source: string) => !source.includes('Stable paragraph'))).toBe(true);
+    expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(unchanged);
   } finally {
     await w.__settled();
     dom.window.close();

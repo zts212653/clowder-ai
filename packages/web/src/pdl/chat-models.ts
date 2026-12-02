@@ -892,6 +892,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             ? {
                 mid: message.replyTo,
                 text: recalledIds.has(message.replyTo) ? '' : message.replyPreview.content,
+                markdown: true,
                 from: message.replyPreview.senderCatId
                   ? { kind: 'agent', catId: message.replyPreview.senderCatId }
                   : { kind: 'user', userId: 'me' },
@@ -1113,6 +1114,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       ? {
           mid: data.reply.id,
           text: safePreview(data.reply.id, data.reply.content),
+          markdown: true,
           from: data.reply.senderCatId
             ? { kind: 'agent', catId: data.reply.senderCatId }
             : { kind: 'user', userId: 'me' },
@@ -1404,6 +1406,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             time: item.timestamp,
             name: item.catId ? members().find((m) => m.id === item.catId)?.name : data.me.name,
             excerpt: text(item).md,
+            markdown: true,
           };
         },
       };

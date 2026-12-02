@@ -513,16 +513,50 @@ function stateChanged(before, after) {
   before.forEach(function (_, k) { if (!after.has(k)) out.push('~' + k); });
   return out;
 }
-/* 读到的应用数据（pdlReads 登记的函数）：键（~vm:类:名字|参数）→ { fn 取现在登记的函数, args, ctx 画它时的上下文, json 值, src 它读到的数据来源 } */
+/* 读到的应用数据（pdlReads 登记的函数）：键（~vm:类:名字|参数）→ { fn 取现在登记的函数, args, ctx 画它时的上下文, val 值, src 它读到的数据来源 } */
 const VM_SEEN = new Map();
 function vmJson(v) { try { return JSON.stringify(v); } catch (e) { return null; } }   /* 比不了的值（循环引用）：每次都算变了 */
+/* 值比较：两份不同的值，结果和序列化后比字符串一样（函数、undefined 不算，键的先后算），只是不整块序列化——
+   外层的对象按键、数组按位置往下比，引用不同的那一项才序列化。
+   同一个对象直接算一样：合并按差异，没变的项保持原来的引用、不原地改（数据流）；包括序列化不了的值
+   （循环引用、BigInt），同一个就是没变，不再每次算变、每次重画。原地改了界面状态（S、CS……）由状态快照比出来。
+   视图数据里的取值器（get）也算返回的值：第一次取到的结果之后不能随外部数据变；需要惰性计算的，算一次就留住 */
+function vmSame(a, b, path) {
+  if (a === b) return true;
+  const s = vmShape(a);
+  if (!s || s !== vmShape(b) || path.has(a)) return vmJsonSame(a, b);
+  path.add(a);
+  try {
+    if (s === 'list') {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        const x = vmSlot(a[i]), y = vmSlot(b[i]);
+        if (x !== y && !(vmShape(x) === 'list' ? vmSame(x, y, path) : vmJsonSame(x, y))) return false;
+      }
+      return true;
+    }
+    const ka = vmKeys(a), kb = vmKeys(b);
+    if (ka.length !== kb.length) return false;
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i] || !vmSame(a[ka[i]], b[ka[i]], path)) return false;
+    return true;
+  } finally { path.delete(a); }
+}
+function vmJsonSame(a, b) { const j = vmJson(a); return j !== null && j === vmJson(b); }
+function vmShape(x) {
+  if (!x || typeof x !== 'object') return '';
+  if (Array.isArray(x)) return 'list';
+  const p = Object.getPrototypeOf(x);
+  return (p === Object.prototype || p === null) && typeof x.toJSON !== 'function' ? 'map' : '';
+}
+function vmSlot(x) { return x === undefined || typeof x === 'function' || typeof x === 'symbol' ? null : x; }   /* 数组里序列化成 null 的 */
+function vmKeys(o) { return Object.keys(o).filter(function (k) { const v = o[k]; return v !== undefined && typeof v !== 'function' && typeof v !== 'symbol'; }); }   /* 序列化时留下的键 */
 let VM_REDO = false;   /* 正在重算：里面套着调的别的数据函数不更新记录（不然轮到比它时已经是新值） */
 function vmSeen(name, fn, args, v, got) {
   if (!READ_SCOPES.length || VM_REDO) return;
   const k = '~vm:' + name + (args.length ? '|' + vmJson(args) : '');   /* ~ 开头：界面这边的读取，不是要向宿主要的数据来源 */
   readNote(k);
   const src = new Set(); got.forEach(function (r) { if (r[0] !== '~') src.add(r); });
-  VM_SEEN.set(k, { fn: fn, at: fn(), args: args, ctx: { tab: PV.tabKey, region: PV.region, nav: NAV_CTX }, json: vmJson(v), src: src });
+  VM_SEEN.set(k, { fn: fn, at: fn(), args: args, ctx: { tab: PV.tabKey, region: PV.region, nav: NAV_CTX }, val: v, src: src });
 }
 function vmChanged() {
   const out = [], tab = PV.tabKey, region = PV.region, nav = NAV_CTX, scope = new Set(), own = READ_OWN;
@@ -533,8 +567,8 @@ function vmChanged() {
       const f = e.fn(); if (f !== e.at) { out.push(k); return; }   /* 函数换掉了（重新登记）：算变了 */
       const got = new Set(); READ_SCOPES.push(got);
       let v = null; try { v = typeof f === 'function' ? f.apply(null, e.args) : null; } catch (err) { v = null; } finally { READ_SCOPES.pop(); }
-      const j = vmJson(v), more = Array.from(got).some(function (r) { return r[0] !== '~' && !e.src.has(r); });   /* 要读的数据来源多了（读回来的数据带出新的依赖）：重画一次，画的时候登记 */
-      if (j === null || j !== e.json || more) out.push(k);
+      const more = Array.from(got).some(function (r) { return r[0] !== '~' && !e.src.has(r); });   /* 要读的数据来源多了（读回来的数据带出新的依赖）：重画一次，画的时候登记 */
+      if (more || !vmSame(e.val, v, new Set())) out.push(k);
     });
   } finally { READ_SCOPES.pop(); READ_OWN = own; VM_REDO = false; PV.tabKey = tab; PV.region = region; NAV_CTX = nav; }
   return out;

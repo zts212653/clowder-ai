@@ -1555,6 +1555,7 @@ function bindMembers() {
     if (!g) return null;
     return {
       items: g.partners.map(function (p) {
+        let preferences;
         return {
           id: p.id,
           name: p.form.displayName,
@@ -1570,7 +1571,13 @@ function bindMembers() {
           },
           adjusting: !!p.adjusting,
           get preferences() {
-            return memberPreferences(p.form, runtimeCatalogState(p.form, '', p.runtime), p.runtime.acpMaxDefault);
+            if (preferences === undefined)
+              preferences = memberPreferences(
+                p.form,
+                runtimeCatalogState(p.form, '', p.runtime),
+                p.runtime.acpMaxDefault,
+              );
+            return preferences;
           },
           state: p.existingId
             ? 'created'

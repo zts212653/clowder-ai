@@ -94,8 +94,15 @@ function dlgNeed(dd, ids, msg) {
 }
 function receiveTerminalOutput(data) {
   const source = projectData('terminal'),
-    output = source.mine.id === data.id ? source.mine : source.outputs[data.id];
-  output.output += data.data;
+    mine = source.mine.id === data.id,
+    output = mine ? source.mine : source.outputs[data.id],
+    next = Object.assign({}, output, { output: output.output + data.data }),
+    terminal = Object.assign(
+      {},
+      source,
+      mine ? { mine: next } : { outputs: Object.assign({}, source.outputs, { [data.id]: next }) },
+    );
+  receiveProjectData(Object.assign({}, chatDataSnapshot.project, { terminal: terminal }));
 }
 function bindProject() {
   const homeSections = [

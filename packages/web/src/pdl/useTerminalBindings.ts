@@ -72,8 +72,11 @@ export function useTerminalBindings(
       if (stamp !== epoch.current || sockets.current.get(output.id) !== socket) return;
       const data: string = event.data;
       output.output += data;
-      const record = held.current.mine.id === output.id ? held.current.mine : held.current.outputs[output.id];
-      record.output = output.output;
+      const mine = held.current.mine.id === output.id;
+      const record = { ...(mine ? held.current.mine : held.current.outputs[output.id]), output: output.output };
+      held.current = mine
+        ? { ...held.current, mine: record }
+        : { ...held.current, outputs: { ...held.current.outputs, [output.id]: record } };
       window.clowderChat.emit('terminal:output', { id: output.id, data });
     };
     socket.onclose = () => {

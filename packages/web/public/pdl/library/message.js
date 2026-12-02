@@ -16,7 +16,7 @@ function msgRecv(list) {
   const people = list.filter(function (r) { return !r.thread; }), threads = list.filter(function (r) { return r.thread; });
   return '<span class="msg-recv">' + capStack(people.map(function (r) {
     const st = tc('delivery.' + (r.state === 'read' ? 'read' : 'received')), c = capWho(r, st, 'recv ' + r.state);
-    return Object.assign(c, { act: 'msgJump', data: ' data-mid="' + h(r.mid || '') + '"', body: c.body + (r.excerpt ? '<span class="cap-ex">' + h(r.excerpt) + '</span>' : '') });
+    return Object.assign(c, { act: 'msgJump', data: ' data-mid="' + h(r.mid || '') + '"', body: c.body + (r.excerpt ? '<span class="cap-ex">' + mdSummary(r.excerpt, r.markdown) + '</span>' : '') });
   }), { label: tc('delivery.received') }) + threads.map(function (r) { return capThread(r, 'right', tc('delivery.from')); }).join('') + '</span>';
 }
 /* 回复引用（一个组件）：这条消息回应的是哪一条。你引用成员的消息、成员回复收到的消息、A2A 里 B 回应 A 的通知，都是同一个含义、同一个组件：
@@ -26,7 +26,7 @@ function replyRef(r) {
   if (!r) return '';
   if (typeof r.time === 'number') r = Object.assign({}, r, { time: FORMATS.hm(r.time) });
   const st = r.state ? tc('delivery.' + (r.state === 'read' ? 'read' : 'received')) : '', name = r.from ? who(r.from, 'text') : '';
-  const inner = icon('jump', 13) + (r.from ? whoAva(r.from, { size: 'xs', tip: false }) + '<b class="reply-n">' + h(tc('reply.name', name)) + '</b>' : '') + '<span class="reply-t">' + h(r.text) + '</span>';
+  const inner = icon('jump', 13) + (r.from ? whoAva(r.from, { size: 'xs', tip: false }) + '<b class="reply-n">' + h(tc('reply.name', name)) + '</b>' : '') + '<span class="reply-t">' + mdSummary(r.text, r.markdown, r.max) + '</span>';
   const tip = (r.mid ? tc('reply.jump') : '') + (st ? (r.mid ? ' · ' : '') + (name ? name + ' ' : '') + st + (r.time ? ' ' + r.time : '') : '');
   return r.mid ? '<button type="button" class="reply-ref' + (r.state ? ' ' + r.state : '') + '" data-act="msgJump" data-mid="' + h(r.mid) + '" data-tip="' + h(tip) + '">' + inner + '</button>' : '<span class="reply-ref">' + inner + '</span>';
 }
