@@ -1,5 +1,6 @@
 import type { ProfileUpdateProposalStatus, RichCardBlock } from '@cat-cafe/shared';
-import { readOriginalApprovalSource } from '@/components/rich/read-domain-approval-source';
+import { readOriginalApprovalSourceRead } from '@/components/rich/read-domain-approval-source';
+import { verifyPublishedApprovalCard } from '@/components/rich/verify-published-approval-card';
 import { lookupSettled } from '@/components/shell/mailbox/settled-lookup';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import type { ProposalTarget } from './proposal-models';
@@ -43,13 +44,15 @@ export async function readProfileMessageProposal(target: ProposalTarget, raw: un
   )
     throw new Error('提议来源不可用');
   const coordinate = { threadId: target.threadId, messageId: target.mid };
-  const source = await readOriginalApprovalSource(
+  const read = await readOriginalApprovalSourceRead(
     target.block,
     coordinate,
     { feature: 'F231', proposalId: target.id },
     fresh,
   );
   if (owner !== apiSessionIdentity.getSnapshot()) throw new Error('提议来源已变化');
+  if (read.kind === 'unavailable') throw new Error('提议来源不可用');
+  const source = read.kind === 'matched' ? read.source : null;
   if (source) {
     if (source.ownerUserId !== owner.ownerUserId || (body.status === 'pending' && source.item.resolution !== 'open'))
       throw new Error('提议来源已变化');
@@ -68,6 +71,7 @@ export async function readProfileMessageProposal(target: ProposalTarget, raw: un
       result.terminal.resolution !== (body.status === 'approved' ? 'accepted' : 'rejected')
     )
       throw new Error('提议结果尚未确认');
+    await verifyPublishedApprovalCard(target.block, coordinate, owner);
   }
   return profileMessageFromBody(target, {
     proposalId: target.id,

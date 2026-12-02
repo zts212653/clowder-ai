@@ -69,3 +69,20 @@ Canonical source: `packages/web/public/pdl/engine/core.js#scrollToMessage`；con
 - `@cat-cafe/shared` 构建与契约单测 42/42 通过；
 - `@cat-cafe/api` 全量构建与 11 份审批/统一待办测试共 111/111 通过（含新增 `f321-approval-adapter.test.js`）；
 - `@cat-cafe/web` 10 份审批/邮箱/PDL 绑定单测共 183/183 通过、`runtime.test.ts` 相关 15 项（含新增单条陈旧/新鲜摘要回归）通过、Chromium 真实浏览器测试 19/19 通过（覆盖 default/v2 × 桌面/390px 深色），以及全量 TypeScript、受追踪 13,255 文件 Biome 0 error、`git diff --check origin/next` 与 `check-no-new-ui-emoji` 全过。
+
+
+## 2026-12-02：维护者 review 6146656361 的两项 P1
+
+审查对象 `812084bbd44109332071670ab1312805566226cc`，原意见：[review 6146656361](https://github.com/zts212653/clowder-ai/pull/2131#pullrequestreview-6146656361)。本轮沿原 Task 和工位修复两项技术缺口，不修改 `staleAt` 的产品取舍、不改后端审批、F231 内容版本或 F225 执行中恢复守卫。
+
+- **完整度与已知入口分开**：扫描每一页的来源状态；后页失败、HTTP 200 partial、空页仍 hasMore 或扫描上限都会保留同一属主、同一读取世代内已核实的导航项，并合并之前已知项，显示「已知 N 项待核对」。只有完整扫描才据缺失移除。历史列表失败不再丢弃已取得的待决页，但保留项不授予写权限；换会话身份清空旧投影，过期读取不能提交。实际批准仍重新核原卡和业务来源。
+- **原卡失败与确实缺席分开**：共享读取返回 matched / absent / unavailable。F231 不再从 failed proof 转入 settled 历史；只有可靠读完 pending 且确实缺席，才能结合属主、提议、原线程/消息的 settled 记录，并从认证消息接口重新取得该条原消息，验证唯一原卡的完整内容后展示终态。原文缺失、改写、重复、不可读或会话世代变化均保持未确认。没有扩大公开 proposal GET。
+- **同型审计**：同一空值误作终态凭据的风险还存在于本 PR 涉及的 F193/F221/F260 原卡结果展示；现与 F231 共用认证原消息内容校验。该校验支持旧消息分页，拒绝重复游标、删除记录和重复原卡。未扩展到独立 Feature 的 producer 实现或重构全部审批。
+
+证据目录 `/tmp/cc-pr2131-review-6146656361`：首次两份精准回归 15 项中 11 项按预期 RED；同型审计再观察 4 项 RED。初轮 6 文件 52 GREEN 后补充了原消息分页、混合 rich blocks、A→B→A 身份切换和过期分页回调保护。最终 9 文件首轮 **320/323**，其中 3 个失败均为 runtime 夹具未提供真实接口必带的 identity；补齐共享及两处局部夹具后，相关 runtime **15/15**（含原 3 个失败）通过，其余首轮通过沿用，**不宣称单次 323/323**。TypeScript 和改动文件 Biome 0 error 通过。
+
+Chromium `pdl-pending-decisions.test.mjs` runner **10 tests / 10 pass / 0 fail**：原 1 顶层测试保留，新增 1 顶层 + 8 子测试（default/v2 × 桌面/390px × 冷启动后页失败/刷新后页 partial）；总数已含顶层。真实 PDL Host、主题包和独立临时 HTTP 服务中，观察已知入口保留、菜单定位原消息、完整清空后入口消失及草稿保留；输入全部是合成夹具，未改真实提议或访问运行数据。原卡读取/决定/结果确认由实际 React binding 与 reader 回归覆盖，没有把浏览器导航夹具称为生产审批端到端验收。
+
+新增 canonical 消息校验没有替代来源或成功兜底：pending proof 失败直接拒绝；terminal 必须同时有 settled 坐标与认证原文。各个逻辑或条件是失败谓词、不是额外可信来源。分页导航的旧项只作带 incomplete 标签的定位线索；不会恢复旧审批权限。对整份 PR 与本轮修订分别运行 fallback 诊断，保留原始输出与逐文件解释。
+
+本轮技术修复需维护者在新提交复核；之前本地批准与 CI 属于旧头。陈旧提议年龄资格的行为变化仍待维护者依据 F246 KD-5 确认；两个 Issue 保持 OPEN，未合入、部署或修改生产数据。

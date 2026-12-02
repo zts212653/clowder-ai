@@ -6,7 +6,9 @@ import { readFreshApprovalResultOwner } from '@/lib/approval-result-owner';
 import { producerCommittedEffect } from '@/lib/producer-result-effect';
 import { type DomainApprovalEffect, domainAttemptEffect } from '@/stores/approval-domain-effect';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { type DomainCardCoordinate, domainApprovalCandidate } from './read-domain-approval-source';
+import { verifyPublishedApprovalCard } from './verify-published-approval-card';
 
 const resultOwner = readFreshApprovalResultOwner;
 /** Private canonical history observation, never a permission to write or a conclusion from a missing pending row. */
@@ -21,6 +23,8 @@ export async function readDomainApprovalResult(
   try {
     const ownerUserId = await resultOwner();
     if (!ownerUserId || (expectedOwnerUserId && ownerUserId !== expectedOwnerUserId)) return null;
+    const owner = apiSessionIdentity.getSnapshot();
+    if (owner.ownerUserId !== ownerUserId) return null;
     const result = await (display ? lookupDisplayedSettled : lookupSettled)({
       ownerUserId,
       sourceFeatureId: candidate.feature,
@@ -28,6 +32,7 @@ export async function readDomainApprovalResult(
       approvalCardRef: coordinate,
     });
     if (result.kind !== 'found') return null;
+    await verifyPublishedApprovalCard(block, coordinate, owner);
     const terminal = result.terminal;
     if (terminal.resolution !== 'accepted') return { ownerUserId, terminal };
     const attempt = useApprovalHubStore.getState().decisionAttempts[candidate.proposalId];
@@ -42,6 +47,7 @@ export async function readDomainApprovalResult(
       const committed = producerCommittedEffect(body, 'F221', candidate.proposalId);
       if (committed === 'taste-written') effect = committed;
     }
+    if (owner !== apiSessionIdentity.getSnapshot()) return null;
     return {
       ownerUserId,
       terminal: { ...terminal, ...(!effect ? { effectUnknown: true } : {}) },

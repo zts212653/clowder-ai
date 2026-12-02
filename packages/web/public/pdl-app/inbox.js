@@ -141,6 +141,7 @@ function bindInbox() {
   async function loadAllDecisionItems(ticket, currentPage, currentOffset, opt) {
     const period = CS.ib.time === 'earlier' ? 'week' : CS.ib.time;
     const items = [];
+    let complete = true;
     for (let offset = 0; offset < 1000; offset += 20) {
       let pageData = null;
       if (currentPage && CS.ib.time !== 'earlier' && offset === currentOffset) {
@@ -153,17 +154,24 @@ function bindInbox() {
             opt,
           );
         } catch {
-          return null;
+          return { items: items, complete: false };
         }
-        if (ticket !== sequence) return null;
-        if (owner !== undefined && pageData?.identity?.ownerUserId !== owner) return null;
       }
-      if (!pageData || !Array.isArray(pageData.items)) return null;
+      if (ticket !== sequence || pageData?.identity?.ownerUserId !== owner) return null;
+      if (!Array.isArray(pageData.items) || pageData.status === 'unavailable') return { items: items, complete: false };
+      if (
+        pageData.status !== 'available' ||
+        Object.values(pageData.sources || {}).some(
+          (source) => source.status !== 'available' || source.exhaustiveness !== 'complete',
+        )
+      )
+        complete = false;
       items.push.apply(items, pageData.items);
-      if (!pageData.page?.hasMore || !pageData.items.length) return items;
+      if (!pageData.page?.hasMore) return { items: items, complete: complete };
+      if (!pageData.items.length) return { items: items, complete: false };
     }
     // A bounded scan that still has more rows cannot claim a complete projection.
-    return null;
+    return { items: items, complete: false };
   }
   function requireCurrent() {
     if (!confirmed) throw new Error(tc('inboxRefresh.retained'));
@@ -175,10 +183,9 @@ function bindInbox() {
     inboxPendingComplete = false;
     chatDataRender();
     const opt = { afterCurrentGet: true },
-      // The two decision pages are checked together (same owner); the rest are read on their own and a failure there
-      // only leaves that item missing.
+      // Keep verified pending navigation if history fails; write authority still requires both owner-matched reads.
       [decisions, extra, thread, last] = await Promise.allSettled([
-        Promise.all([
+        Promise.allSettled([
           api.get(
             '/api/concierge/work/decisions',
             {
@@ -203,24 +210,38 @@ function bindInbox() {
     if (ticket !== sequence) return;
     const diff = { added: [], changed: [], removed: [], orderChanged: false, fields: [] },
       currentOffset = (CS.ib.page - 1) * 20,
-      pages = decisions.status === 'fulfilled' ? decisions.value : null;
-    if (
-      pages &&
-      (owner === undefined || (pages[0].identity.ownerUserId === owner && pages[1].identity.ownerUserId === owner))
-    ) {
-      read = receiveProjectValue(read, pages[0], 'inbox', diff);
-      handled = receiveProjectValue(handled, pages[1], 'inbox', diff);
-      confirmed = true;
+      pages = decisions.status === 'fulfilled' ? decisions.value : null,
+      pending = pages?.[0].status === 'fulfilled' ? pages[0].value : null,
+      history = pages?.[1].status === 'fulfilled' ? pages[1].value : null,
+      current =
+        pending &&
+        typeof pending.identity?.ownerUserId === 'string' &&
+        pending.identity.ownerUserId.trim() &&
+        (owner === undefined || pending.identity.ownerUserId === owner);
+    if (current) {
+      owner = pending.identity.ownerUserId;
+      read = receiveProjectValue(read, pending, 'inbox', diff);
+      if (history?.identity?.ownerUserId === owner) {
+        handled = receiveProjectValue(handled, history, 'inbox', diff);
+        confirmed = true;
+      }
     }
     if (extra.status === 'fulfilled')
       confirmations = receiveProjectValue(confirmations, extra.value.confirmations, 'inbox.confirmations', diff);
     if (thread.status === 'fulfilled') conciergeThread = thread.value.threadId;
     if (last.status === 'fulfilled') lastHandling = last.value.receipt;
-    if (confirmed && read) {
+    if (current && read) {
       const collected = await loadAllDecisionItems(ticket, read, currentOffset, opt);
       if (ticket !== sequence) return;
-      if (Array.isArray(collected)) allDecisions = collected;
-      inboxPendingComplete = Array.isArray(collected) && read.status === 'available' && extra.status === 'fulfilled';
+      if (collected) {
+        // Partial coverage cannot withdraw a known entry. These rows only locate cards;
+        // their writers still require a fresh original-card read at the destination.
+        const seen = new Set(collected.items.map((row) => row.decisionRef));
+        allDecisions = collected.complete
+          ? collected.items
+          : allDecisions.filter((row) => row.decisionRef && !seen.has(row.decisionRef)).concat(collected.items);
+        inboxPendingComplete = collected.complete && confirmed && extra.status === 'fulfilled';
+      } else confirmed = false;
     }
     if (rebuildPendingCounts() || inboxPendingComplete) navStale();
     await chatDataRender();

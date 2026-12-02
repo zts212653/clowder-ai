@@ -590,7 +590,12 @@ async function boot(
         : path === '/api/config/env-summary'
           ? environmentSummaryFixture()
           : path === '/api/concierge/work/decisions'
-            ? { status: 'available', items: [], page: { offset: 0, limit: 20, hasMore: false } }
+            ? {
+                identity: { ownerUserId: 'owner' },
+                status: 'available',
+                items: [],
+                page: { offset: 0, limit: 20, hasMore: false },
+              }
             : path === '/api/concierge/confirmations'
               ? { confirmations: [] }
               : path === '/api/concierge/thread'
@@ -2879,6 +2884,7 @@ describe('unmodified runtime and project chat bindings', () => {
       port.get = async (path, params) =>
         path === '/api/concierge/work/decisions'
           ? {
+              identity: { ownerUserId: 'owner' },
               status: 'available',
               attentionCount: 2,
               page: { hasMore: false },
@@ -8011,6 +8017,7 @@ it('reads inbox confirmations and uses native mention revision coordinates for r
     port.get = async (path, params) => {
       if (path === '/api/concierge/work/decisions')
         return {
+          identity: { ownerUserId: 'owner' },
           status: 'available',
           observedAt: 1793664000000,
           page: { offset: 0, limit: 20, hasMore: false },

@@ -7,6 +7,7 @@ declare global {
     __settled: () => Promise<void>;
     fixtureReady: boolean;
     settlePending: () => Promise<void>;
+    degradePending: () => Promise<void>;
   }
 }
 
@@ -18,12 +19,14 @@ data.threads[0].title = 'Pending decisions acceptance';
 const state = fixtureUi();
 state.draft = { 'chat-input': data.input };
 let pending = true;
+const pendingCase = new URLSearchParams(location.search).get('pendingCase');
+let degraded = pendingCase === 'cold';
 const rows = ['old-approval', 'reply-1'].map((mid) => ({
   decisionRef: mid,
   summary: mid === 'old-approval' ? 'Review an older taste proposal' : 'Review a profile update',
   approval: {
     proposalId: mid,
-    sourceFeatureId: 'F221',
+    sourceFeatureId: mid === 'old-approval' ? 'F221' : 'F231',
     resolution: 'open',
     createdAt: Date.now() - 9 * 86400000,
     staleAt: Date.now() - 2 * 86400000,
@@ -46,14 +49,20 @@ const port = {
     if (path === '/api/config/console-themes')
       return { themes: { active: new URLSearchParams(location.search).get('theme') || 'sys:1', customs: [] } };
     if (path.startsWith('/api/console-themes/packages')) return fetch(path).then((r) => r.json());
-    if (path === '/api/concierge/work/decisions')
+    if (path === '/api/concierge/work/decisions') {
+      const handled = params?.mentionPeriod === 'handled';
+      const later = Number(params?.offset ?? 0) === 20;
+      if (pending && pendingCase === 'cold' && later && !handled) throw new Error('later page unavailable');
+      const partial = pending && degraded && later && !handled;
       return {
         identity: { ownerUserId: 'fixture-owner' },
-        status: 'available',
+        status: partial ? 'partial' : 'available',
+        ...(partial ? { sources: { approvals: { status: 'unavailable', exhaustiveness: 'unknown' } } } : {}),
         attentionCount: pending ? 2 : 0,
-        page: { offset: 0, limit: 20, hasMore: false },
-        items: pending && params?.mentionPeriod !== 'handled' ? rows : [],
+        page: { offset: later ? 20 : 0, limit: 20, hasMore: !!pendingCase && pending && !later && !handled },
+        items: !pending || handled || partial ? [] : pendingCase === 'refresh' ? [rows[later ? 1 : 0]] : rows,
       };
+    }
     if (path === '/api/concierge/confirmations') return { confirmations: [] };
     if (path === '/api/concierge/thread') return { threadId: null };
     if (path === '/api/concierge/work/mentions/last-handling') return { receipt: null };
@@ -81,6 +90,11 @@ const port = {
 await mountChat(port as never);
 Object.assign(window, {
   fixtureReady: true,
+  degradePending: async () => {
+    degraded = true;
+    await window.clowderChat.emit('cat-cafe:proposal-updated', {});
+    await window.__settled();
+  },
   settlePending: async () => {
     pending = false;
     await window.clowderChat.emit('cat-cafe:proposal-updated', {});

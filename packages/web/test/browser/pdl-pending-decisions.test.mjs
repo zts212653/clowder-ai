@@ -94,3 +94,44 @@ test(
     }
   },
 );
+
+test('partial decision pages retain conversation navigation in both themes', { timeout: 90000 }, async (t) => {
+  const app = await startPendingPreview();
+  const browser = await chromium.launch({ headless: true });
+  try {
+    for (const theme of ['sys:1', 'pkg:v2']) {
+      for (const mobile of [false, true]) {
+        for (const pendingCase of ['cold', 'refresh']) {
+          await t.test(`${theme} ${mobile ? 'mobile' : 'desktop'} ${pendingCase}`, async () => {
+            const page = await browser.newPage({
+              viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 850 },
+            });
+            const errors = [];
+            page.on('pageerror', (error) => errors.push(error.message));
+            try {
+              await page.goto(`${app.url}/?theme=${theme}&pendingCase=${pendingCase}`);
+              await page.waitForFunction(() => window.fixtureReady);
+              const entry = page.locator('.typing-scope [data-act="pendingDecisions"]');
+              await entry.waitFor();
+              if (pendingCase === 'refresh') await page.evaluate(() => window.degradePending());
+              assert.match(await entry.innerText(), /2.*known|known.*2|已知.*2/i);
+              assert.equal(await page.locator('[data-tid="pdl-test"] [data-act="pendingDecisions"]').count(), 1);
+              await entry.click();
+              await page.locator('[data-act="msgJump"]').filter({ hasText: 'Review an older taste proposal' }).click();
+              await page.locator('[data-stream] > [data-mid="old-approval"].emph').waitFor();
+              assert.equal(await page.locator('#chat-input').inputValue(), 'Keep this draft');
+              await page.evaluate(() => window.settlePending());
+              assert.equal(await entry.count(), 0);
+              assert.deepEqual(errors, []);
+            } finally {
+              await page.close();
+            }
+          });
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readOriginalApprovalSource } from '@/components/rich/read-domain-approval-source';
+import { readOriginalApprovalSourceRead } from '@/components/rich/read-domain-approval-source';
 import { approvalRow, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { observeApiSessionOwner } from '@/utils/api-session-identity';
@@ -15,7 +15,7 @@ import {
 
 const transport = vi.hoisted(() => ({ read: vi.fn(), post: vi.fn() }));
 vi.mock('@/lib/approval-producer-read', () => ({ readApprovalProducerBody: transport.read }));
-vi.mock('@/components/rich/read-domain-approval-source', () => ({ readOriginalApprovalSource: vi.fn() }));
+vi.mock('@/components/rich/read-domain-approval-source', () => ({ readOriginalApprovalSourceRead: vi.fn() }));
 vi.mock('@/utils/api-client', () => ({ apiFetch: transport.post }));
 const target = {
   feature: 'F128' as const,
@@ -74,9 +74,9 @@ describe('producer-specific proposal bindings', () => {
       meta: { approval: { producerId: 'F231', canonicalProposalId: 'profile' } },
     };
     transport.read.mockResolvedValue({ proposalId: 'profile', status: 'pending' });
-    vi.mocked(readOriginalApprovalSource).mockImplementationOnce(async () => {
+    vi.mocked(readOriginalApprovalSourceRead).mockImplementationOnce(async () => {
       observeApiSessionOwner('different-owner');
-      return null;
+      return { kind: 'unavailable' };
     });
     await expect(readProposal(proposalTarget(block, 'thread', 'message')!)).rejects.toThrow('已变化');
     expect(transport.post).not.toHaveBeenCalled();
@@ -99,10 +99,13 @@ describe('producer-specific proposal bindings', () => {
       requesterCatId: 'codex',
       detail: { rationale: 'owner change', targetPath: 'primer.md' },
     });
-    vi.mocked(readOriginalApprovalSource).mockResolvedValue({
-      ownerUserId: 'owner-1',
-      item,
-      row: approvalRow(item),
+    vi.mocked(readOriginalApprovalSourceRead).mockResolvedValue({
+      kind: 'matched',
+      source: {
+        ownerUserId: 'owner-1',
+        item,
+        row: approvalRow(item),
+      },
     });
     const original = await readProposal(profile),
       refresh = vi.fn();

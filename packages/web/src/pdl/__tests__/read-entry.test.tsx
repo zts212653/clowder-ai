@@ -68,6 +68,11 @@ it('hosts a profile card through the real id/status read and canonical publicati
   let status = 'pending';
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/session') return Response.json({ userId: 'owner' });
+    if (String(path).startsWith('/api/messages?'))
+      return Response.json({
+        messages: [{ id: 'message', catId: 'codex', extra: { rich: { blocks: [block] } } }],
+        hasMore: false,
+      });
     if (path === '/api/profile-updates/profile/approve' && init?.method === 'POST') {
       status = 'approved';
       return Response.json({ proposalId: target.id, status });
