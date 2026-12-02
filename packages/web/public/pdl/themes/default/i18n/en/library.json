@@ -30,6 +30,11 @@
  },
  "delivery": {
   "recovery": {
+   "openSettings": "Open settings",
+   "pluginDisabled": "The current client plugin {0} is disabled. Enable it in plugin settings, then send a new message.",
+   "pluginCheck": "Check that the current client plugin {0} is ready in plugin settings, then send a new message.",
+   "agy_profile_busy": "AGY could not start because a native conversation or preparation held this profile. After that work finishes, send a new message.",
+   "scoped_account_required": "This scoped Kimi request requires a dedicated API key account. Select that account in member settings, then send a new message.",
    "repeat": "Send again",
    "jump": "Jump to reply",
    "noReply": "No reply yet",

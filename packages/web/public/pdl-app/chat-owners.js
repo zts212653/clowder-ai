@@ -344,6 +344,7 @@ function bindChatOwners() {
         const r = d.cloud ? { value: { status: d.state } } : reads && reads[d.who];
         return Object.assign({}, d, {
           state: r && r.value ? r.value.status : 'unavailable',
+          remediation: r && r.value && r.value.remediation,
           error: (r && r.error) || '',
           load: !d.cloud && !r,
         });
@@ -370,12 +371,18 @@ function bindChatOwners() {
           const unknown = r.canRepeat && ['unavailable', 'failed'].includes(r.state),
             state = unknown ? 'unknown' : r.state,
             error = data && data.deliveryErrors[key] && data.deliveryErrors[key][r.who],
-            receipt = data && data.repeatReceipts[key] && data.repeatReceipts[key][r.who];
+            receipt = data && data.repeatReceipts[key] && data.repeatReceipts[key][r.who],
+            remedy = r.remediation,
+            plugin = remedy && remedy.kind === 'check_session_plugin';
           return {
             who: r.who,
             state: state,
             transportError: error || r.error,
             detail: r.detail,
+            help: remedy
+              ? tc('delivery.recovery.' + (plugin ? (remedy.pluginDisabled ? 'pluginDisabled' : 'pluginCheck') : remedy.kind), remedy.pluginId || '')
+              : (error || r.error || (r.detail || []).join(' · ')),
+            settingsPage: plugin ? 'extItem-' + remedy.pluginId : remedy && remedy.kind === 'scoped_account_required' ? 'member-' + r.who : '',
             threadId: p.threadId,
             sourceMessageId: p.sourceMessageId,
             canRetry: !r.cloud && !r.error && state === 'failed' && !r.canRepeat,

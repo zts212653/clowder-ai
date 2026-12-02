@@ -175,6 +175,11 @@
   "received": "已收到",
   "read": "已读",
   "recovery": {
+   "openSettings": "打开设置",
+   "pluginDisabled": "此成员所用的插件 {0} 当前已停用。请在插件详情启用后，回到对话重新发送。",
+   "pluginCheck": "请在插件详情检查此成员当前使用的 {0} 是否已就绪，再重新发送。",
+   "agy_profile_busy": "这次 AGY 调用未启动，原生会话或准备任务占用了此配置。请确认该任务已结束后重新发送。",
+   "scoped_account_required": "此限定范围的 Kimi 调用需要专用 API Key 账号。请在成员设置中选择该账号后重新发送。",
    "repeat": "重发",
    "jump": "跳到回复",
    "noReply": "暂无回复",

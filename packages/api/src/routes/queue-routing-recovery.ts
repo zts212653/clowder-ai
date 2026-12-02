@@ -1,4 +1,4 @@
-import { createCatId, getLifecycleAppendOutcome } from '@cat-cafe/shared';
+import { catRegistry, createCatId, getLifecycleAppendOutcome } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { queueEntryOwnerId } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
@@ -8,6 +8,7 @@ import {
   isOwnerRepeatableAppendTarget,
 } from '../domains/cats/services/agents/invocation/queue-routing-recovery-policy.js';
 import { repeatUncertainAppend } from '../domains/cats/services/agents/invocation/repeat-uncertain-append.js';
+import { resolveRuntimeMemberSessionRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { emitQueueUpdated } from '../utils/queue-enrichment.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
 import type { QueueRoutesOptions } from './queue.js';
@@ -81,11 +82,33 @@ export function registerQueueRoutingRecovery(
     '/api/threads/:threadId/messages/:sourceMessageId/routing-targets/:targetCatId',
     async (request, reply) => {
       const current = await resolve(request, reply);
-      if (current)
-        return {
-          status: current.status,
-          canRepeat: isOwnerRepeatableAppendTarget(current.source, current.targetCatId, current.response),
-        };
+      if (!current) return;
+      const { response, source, targetCatId } = current;
+      const lifecycle = response?.threadId === source.threadId ? response.lifecycle : undefined;
+      let remediation;
+      if (
+        lifecycle?.kind === 'delivery_failure' &&
+        lifecycle.inputMessageId === source.id &&
+        lifecycle.requestedTargets.includes(targetCatId) &&
+        lifecycle.reason === 'execution_binding_conflict'
+      ) {
+        const member = catRegistry.tryGet(targetCatId)?.config;
+        const adapter = member && resolveRuntimeMemberSessionRef(member);
+        if (adapter && 'pluginId' in adapter) remediation = { kind: 'check_session_plugin', pluginId: adapter.pluginId };
+      } else if (
+        lifecycle?.kind === 'response' && lifecycle.status === 'failed' &&
+        lifecycle.targetId === targetCatId && lifecycle.inputMessageIds.includes(source.id)
+      ) {
+        if (response?.content === 'init_failure: Another native turn still owns this conversation or preparation')
+          remediation = { kind: 'agy_profile_busy' };
+        else if (response?.content === 'kimi_scoped_account_required' || response?.content === 'kimi_scoped_oauth_unavailable')
+          remediation = { kind: 'scoped_account_required' };
+      }
+      return {
+        status: current.status,
+        canRepeat: isOwnerRepeatableAppendTarget(source, targetCatId, response),
+        ...(remediation ? { remediation } : {}),
+      };
     },
   );
   app.post<{ Params: Params }>(

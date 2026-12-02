@@ -17469,6 +17469,12 @@ pdl:
                     cols:
                       - control:
                           - type: button
+                            label: t:delivery.recovery.openSettings
+                            act: open
+                            args:
+                              page: "@settingsPage"
+                            when: "@settingsPage"
+                          - type: button
                             label: t:common.retry
                             act: cafeDeliveryRecover
                             args:

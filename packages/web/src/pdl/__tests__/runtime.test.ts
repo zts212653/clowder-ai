@@ -1815,6 +1815,16 @@ describe('unmodified runtime and project chat bindings', () => {
         { threadId: 'pdl-test', sourceMessageId: 'user-1', targets: '["codex"]' },
         undefined,
       );
+      port.data.project.chatOwners.delivery['["pdl-test","user-1"]'].codex.value = {
+        status: 'unavailable',
+        remediation: { kind: 'check_session_plugin', pluginId: 'official.agent-kimi', pluginDisabled: true },
+      };
+      w.clowderChat.update(port);
+      await w.__settled();
+      const detail = w.eval('VM.chatPop().delivery.items[0]');
+      expect(detail.help).toContain('official.agent-kimi');
+      expect(detail.settingsPage).toBe('extItem-official.agent-kimi');
+      expect(detail.canRetry || detail.canRepeat).toBe(false);
     } finally {
       await w.__settled();
       dom.window.close();
