@@ -1,5 +1,7 @@
 name: Independent Windows desktop PR verification
 on:
+  push:
+    branches: [review/sol61-windows153]
   workflow_dispatch:
 permissions:
   contents: read
