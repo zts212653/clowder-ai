@@ -16381,6 +16381,8 @@ pdl:
                                     - "@name"
                                     - "@handle"
                             state:
+                              - text: t:queue.preparing
+                                when: "@preparing"
                               - text: t:composer.actions.state
                                 tone: danger
                                 when: "@error"
@@ -16423,6 +16425,7 @@ pdl:
                                     watch: t:chat.execWhat.watch
                                     _: "@kind"
                                 when:
+                                  - "!@preparing"
                                   - "!@error"
                                   - "!@quiet"
                             seconds: "@seconds"
@@ -16463,6 +16466,7 @@ pdl:
                                 act: cafeRunStop
                                 args:
                                   id: "@who"
+                                  executionId: "@preparationExecutionId"
                                   kind: "@kind"
                       label: t:composer.running
                 - share: 3

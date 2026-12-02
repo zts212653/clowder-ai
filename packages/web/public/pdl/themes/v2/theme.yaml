@@ -17030,7 +17030,11 @@ pdl:
                   item:
                     who: "@who"
                     name: "@name"
-                    what: "@what"
+                    what:
+                      of: "@preparing"
+                      map:
+                        "true": t:queue.preparing
+                        _: "@what"
                     time: "@time"
                     ticking: "@ticking"
                     stop:
@@ -17041,6 +17045,7 @@ pdl:
                       act: cafeRunStop
                       args:
                         id: "@who"
+                        executionId: "@preparationExecutionId"
                         kind: "@kind"
                 when:
                   - "!$.home"

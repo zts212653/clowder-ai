@@ -295,15 +295,29 @@ it('exposes the claimed row as processing without offering append', async (t) =>
   await assertSuccessfulSettlement(h);
 });
 
-it('stops a preparing entry from the Stop route without starting a provider', async (t) => {
+it('publishes and stops the exact preparing execution before a child is registered', async (t) => {
   const h = await settlingQueue(t, { pauseBeforeChild: true });
   const entry = h.queue.list(h.threadId, h.userId)[0];
-
-  const stop = await h.app.inject({
-    method: 'POST',
-    url: '/api/threads/' + h.threadId + '/cancel/' + h.catId,
-    headers: { 'x-cat-cafe-user': h.userId },
+  const headers = { 'x-cat-cafe-user': h.userId };
+  const active = await h.app.inject({ method: 'GET', url: '/api/executions/active?scope=all', headers });
+  assert.equal(active.statusCode, 200, active.body);
+  const [preparing] = active.json().executions;
+  assert.ok(preparing, 'the waiting preparation needs an exact Stop control');
+  assert.equal(preparing.phase, 'preparing');
+  assert.equal(preparing.turnInvocationId, undefined);
+  assert.deepEqual(preparing.cancelability, {
+    state: 'cancelable',
+    target: { kind: 'live_invocation', threadId: h.threadId, catId: h.catId, executionId: h.parentId },
   });
+
+  const target = preparing.cancelability.target;
+  const stopRequest = {
+    method: 'POST',
+    url: '/api/threads/' + target.threadId + '/executions/live/' + target.executionId + '/cancel',
+    headers,
+    payload: { catId: target.catId, expectedPreparation: true },
+  };
+  const stop = await h.app.inject(stopRequest);
   assert.equal(stop.statusCode, 200, stop.body);
   assert.equal(stop.json().cancelled, true);
   assert.equal(stop.json().phase, 'preparing');
@@ -327,6 +341,15 @@ it('stops a preparing entry from the Stop route without starting a provider', as
   h.resumeProducer();
   assert.match((await h.lateAdmissionRejected).message, /queue_preparation_stopped/);
   assert.equal(h.invocationTracker.has(h.threadId, h.catId), false);
+
+  const replacement = h.invocationTracker.tryStartThread(h.threadId, h.catId, h.userId, [], 'replacement-parent');
+  assert.ok(replacement);
+  const stale = await h.app.inject(stopRequest);
+  assert.equal(stale.statusCode, 409, stale.body);
+  assert.equal(stale.json().code, 'EXECUTION_REPLACED');
+  assert.equal(h.invocationTracker.getExecutionId(h.threadId, h.catId), 'replacement-parent');
+  assert.equal(h.invocationTracker.getController(h.threadId, h.catId)?.signal.aborted, false);
+  h.invocationTracker.complete(h.threadId, h.catId);
 });
 
 it('retires the exact claimed source when live Stop arrives after child registration', async (t) => {

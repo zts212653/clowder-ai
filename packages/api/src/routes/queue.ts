@@ -227,9 +227,13 @@ function projectCanonicalLiveCandidate(
   fallbackUserId: string,
   candidate: ActiveInvocationProjection,
   tracker: InvocationTrackerLike,
+  queueProcessor: QueueRoutesOptions['queueProcessor'],
 ): LiveExecutionCandidate {
   const ownerUserId = tracker.getUserId(threadId, candidate.catId) ?? fallbackUserId;
   const trackerExecutionId = tracker.getExecutionId?.(threadId, candidate.catId);
+  const tracked = candidate.executionId && trackerExecutionId === candidate.executionId;
+  const preparing =
+    tracked && queueProcessor.isPreparingExecution?.(threadId, candidate.catId, ownerUserId, trackerExecutionId);
   const append = projectLifecycleAppendCapability({
     threadId,
     userId: fallbackUserId,
@@ -241,7 +245,8 @@ function projectCanonicalLiveCandidate(
     ...candidate,
     ...(candidate.turnInvocationId ? { invocationId: candidate.turnInvocationId } : {}),
     ownerUserId,
-    controlSource: candidate.executionId && trackerExecutionId === candidate.executionId ? 'tracker' : 'unavailable',
+    controlSource: tracked ? 'tracker' : 'unavailable',
+    ...(preparing ? { preparing: true } : {}),
     ...(append.available ? { inputCapabilities: { append: append.capability } } : {}),
   };
 }
@@ -267,7 +272,13 @@ async function resolveLiveExecutionCandidates(
   );
   const byExecution = new Map<string, LiveExecutionCandidate>();
   for (const candidate of canonical) {
-    const projected = projectCanonicalLiveCandidate(threadId, userId, candidate, opts.invocationTracker);
+    const projected = projectCanonicalLiveCandidate(
+      threadId,
+      userId,
+      candidate,
+      opts.invocationTracker,
+      opts.queueProcessor,
+    );
     byExecution.set(liveExecutionCandidateKey(projected), projected);
   }
   for (const owner of processOwnerSnapshot.owners) {

@@ -2755,6 +2755,10 @@ export class QueueProcessor {
     return { entryId: active.entryId };
   }
 
+  isPreparingExecution(threadId: string, catId: string, userId: string, executionId: string): boolean {
+    return this.activePreparations.get(preparationStopKey(threadId, catId, userId))?.executionId === executionId;
+  }
+
   hasPendingForCat(threadId: string, userId: string, catId: string): boolean {
     return this.deps.queue.hasPendingForCat(threadId, catId, { userId });
   }

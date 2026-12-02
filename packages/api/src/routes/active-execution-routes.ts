@@ -24,6 +24,7 @@ import { nativeControlReceiptHooks, nativeLiveControlCommand } from './native-co
 
 export interface LiveExecutionCandidate {
   readonly activeRun?: LifecycleActiveRun;
+  readonly preparing?: true;
   readonly catId: string;
   readonly startedAt: number;
   readonly executionId?: string;
@@ -132,7 +133,11 @@ export interface ActiveExecutionRouteDeps {
 }
 
 const cancelLiveBodySchema = z
-  .object({ catId: z.string().min(1).max(100), expectedInvocationId: z.string().min(1).max(256).optional() })
+  .object({
+    catId: z.string().min(1).max(100),
+    expectedInvocationId: z.string().min(1).max(256).optional(),
+    expectedPreparation: z.literal(true).optional(),
+  })
   .strict();
 const activeExecutionQuerySchema = z.union([
   z.object({ projectPath: z.string().min(1).max(4096) }).strict(),
@@ -225,6 +230,7 @@ function projectLiveExecution(
     catId: candidate.catId,
     kind: 'live_invocation',
     ...(finalizing ? { phase: 'finalizing' as const } : {}),
+    ...(candidate.preparing ? { phase: 'preparing' as const } : {}),
     ...(canControl && candidate.executionKind ? { executionKind: candidate.executionKind } : {}),
     startedAt: candidate.startedAt,
     cancelability: canControl
@@ -430,10 +436,11 @@ async function buildActiveExecutionList(
   );
   const executions = liveGroups.flatMap(({ thread, candidates }) =>
     candidates
-      // A tracker reservation has no admitted response yet. Its exact control
-      // handle remains available to the cancel route, but is not a running reply.
-      // Durable child/process-owner candidates retain their existing read/control contract.
-      .filter((candidate) => candidate.controlSource !== 'tracker' || candidate.activeRun || candidate.invocationId)
+      // Only queue-owned preparation is visible before a live run or durable child exists.
+      .filter(
+        (candidate) =>
+          candidate.controlSource !== 'tracker' || candidate.preparing || candidate.activeRun || candidate.invocationId,
+      )
       .map((candidate) => ({
         ...projectLiveExecution(thread, userId, candidate),
         ...(projectPath === null ? { projectPath: thread.projectPath } : {}),
@@ -540,7 +547,7 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
 
   app.post<{
     Params: { threadId: string; executionId: string };
-    Body: { catId: string; expectedInvocationId?: string };
+    Body: { catId: string; expectedInvocationId?: string; expectedPreparation?: true };
   }>(
     '/api/threads/:threadId/executions/live/:executionId/cancel',
     nativeControlReceiptHooks(deps.controlReceipts, nativeLiveControlCommand),
@@ -554,7 +561,7 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
       }
 
       const { threadId, executionId } = request.params;
-      const { catId, expectedInvocationId } = parsed.data;
+      const { catId, expectedInvocationId, expectedPreparation } = parsed.data;
       const liveCandidates = await deps.resolveLiveExecutions(threadId, access.userId, request);
       let candidate = liveCandidates.find(
         (item) =>
@@ -577,7 +584,7 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
         const replacement = liveCandidates.find(
           (item) => item.catId === catId && canControlLiveExecution(access.thread, access.userId, item),
         );
-        if (expectedInvocationId) {
+        if (expectedInvocationId || expectedPreparation) {
           if (deps.isLiveExecutionControlPlaneComplete && !(await deps.isLiveExecutionControlPlaneComplete(request)))
             return reply
               .code(503)

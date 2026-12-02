@@ -147,6 +147,80 @@ after(async () => {
   }
 });
 
+for (const theme of ['default', 'v2']) {
+  test(`preparation exposes a clickable exact Stop in ${theme}`, { timeout: 90_000 }, async () => {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const executionId = 'preparing-parent';
+    const catId = 'codex-sol';
+    const cancelPath = `/api/threads/${THREAD_ID}/executions/live/${executionId}/cancel`;
+    let stopped = false;
+    try {
+      if (theme === 'v2') {
+        await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
+      }
+      const page = await context.newPage();
+      await page.route('**/api/**', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === cancelPath) {
+          stopped = true;
+          return json(route, { ok: true, cancelled: true, phase: 'preparing', entryId: 'claimed-row' });
+        }
+        if (url.pathname === '/api/executions/active') {
+          return json(route, {
+            scope: 'all',
+            executions: stopped
+              ? []
+              : [
+                  {
+                    executionId,
+                    threadId: THREAD_ID,
+                    threadTitle: 'Parallel sampling',
+                    catId,
+                    kind: 'live_invocation',
+                    phase: 'preparing',
+                    startedAt: Date.now(),
+                    cancelability: {
+                      state: 'cancelable',
+                      target: { kind: 'live_invocation', threadId: THREAD_ID, catId, executionId },
+                    },
+                  },
+                ],
+          });
+        }
+        if (url.pathname.endsWith('/queue')) {
+          return json(route, {
+            activeInvocations: [],
+            queue: stopped
+              ? []
+              : [
+                  {
+                    id: 'claimed-row',
+                    threadId: THREAD_ID,
+                    userId: 'f295-parallel-user',
+                    from: { kind: 'user', userId: 'f295-parallel-user' },
+                    content: 'Still preparing',
+                    targetCats: [catId],
+                    status: 'processing',
+                    createdAt: Date.now(),
+                  },
+                ],
+          });
+        }
+        return json(route, fixtureForApi(url));
+      });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      const stop = page.locator('[data-act="cafeRunStop"]').first();
+      await stop.waitFor({ state: 'visible', timeout: 30_000 });
+      const request = page.waitForRequest((candidate) => new URL(candidate.url()).pathname === cancelPath);
+      await stop.click();
+      assert.deepEqual((await request).postDataJSON(), { catId, expectedPreparation: true });
+      await stop.waitFor({ state: 'detached' });
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 const parallelExecutions = ['codex-astra', 'fable5'].map((catId) => ({
   kind: 'live_invocation',
   executionId: 'shared-parent',

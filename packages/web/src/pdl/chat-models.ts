@@ -434,7 +434,8 @@ export function activeExecutionRows(data: ChatData, ui: ChatUiState) {
   return data.executions.map((x) => {
     const cat = data.cats.find((cat) => cat.id === x.catId),
       command = x.kind === 'managed_command';
-    const status = data.live?.[x.threadId]?.[x.catId],
+    const preparing = x.phase === 'preparing';
+    const status = preparing ? undefined : data.live?.[x.threadId]?.[x.catId],
       seconds = Math.floor((Date.now() - x.startedAt) / 1000);
     return {
       key: x.executionId,
@@ -445,6 +446,8 @@ export function activeExecutionRows(data: ChatData, ui: ChatUiState) {
       kind: x.executionKind === 'watcher' ? 'watch' : command ? 'command' : 'reply',
       activity: x.activity,
       what: x.activity,
+      preparing,
+      preparationExecutionId: preparing ? x.executionId : undefined,
       cur: ui.target === x.catId,
       thread: x.threadTitle || x.threadId,
       here: x.threadId === data.threadId,
