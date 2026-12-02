@@ -23,9 +23,10 @@ if (extension !== -1) {
   });
 }
 const unknownModel = existsSync(path.join(root, 'unknown-model'));
+const textOnlyModel = existsSync(path.join(root, 'text-only-model'));
 let model = unknownModel
   ? { provider: 'unknown', id: 'unknown', name: 'unknown' }
-  : { provider: 'fixture', id: 'native', name: 'Native fixture' };
+  : { provider: 'fixture', id: 'native', name: 'Native fixture', input: textOnlyModel ? ['text'] : ['text', 'image'] };
 let thinkingLevel = 'medium',
   buffer = '',
   timer;
@@ -82,6 +83,10 @@ process.stdin.on('data', (chunk) => {
         send({ type: 'agent_settled', aborted: false });
         break;
       case 'prompt': {
+        writeFileSync(
+          path.join(root, 'prompt-seen.json'),
+          JSON.stringify({ message: command.message, images: command.images }),
+        );
         if (sessionFile) {
           const previous = existsSync(sessionFile) ? readFileSync(sessionFile, 'utf8') : '';
           writeFileSync(path.join(root, 'seen-history.json'), JSON.stringify({ previous, sessionId }));
