@@ -86,3 +86,23 @@ Chromium `pdl-pending-decisions.test.mjs` runner **10 tests / 10 pass / 0 fail**
 新增 canonical 消息校验没有替代来源或成功兜底：pending proof 失败直接拒绝；terminal 必须同时有 settled 坐标与认证原文。各个逻辑或条件是失败谓词、不是额外可信来源。分页导航的旧项只作带 incomplete 标签的定位线索；不会恢复旧审批权限。对整份 PR 与本轮修订分别运行 fallback 诊断，保留原始输出与逐文件解释。
 
 本轮技术修复需维护者在新提交复核；之前本地批准与 CI 属于旧头。陈旧提议年龄资格的行为变化仍待维护者依据 F246 KD-5 确认；两个 Issue 保持 OPEN，未合入、部署或修改生产数据。
+
+## 2026-12-02：review 6148242669 的历史游标 P1
+
+[增量独审](https://github.com/zts212653/clowder-ai/pull/2131#pullrequestreview-6148242669) 针对 `315412ec1aa5d6b19f6d1acbebd2699621929a6d` 指出：消息接口的 `timestamp` 是原始时间，历史顺序由 `getTimelineOrderTime` 决定，也可能使用 `timelineOrderAt` / 交付时间。原卡校验曾从第一页首条消息的 `timestamp` 拼接下一页游标；当原始时间为 100、时间线位置为 200 时，会跳过位置 150 的真实已办原卡，导致合法结果保持未确认。
+
+本轮三个原卡分页读取器统一消费服务端返回的 `historyPageCursor`，不从消息字段重算。F231/F193/F221/F260 复用的 `verifyPublishedApprovalCard` 与同型审计找到的既有 F266 `readEvalRepairPublication`、F276 `published` 一并修复；仍拒绝不可用响应、空页、缺失/无效游标及重复/循环游标。属主世代、原消息坐标、唯一卡片与完整内容证明均保留，没有新增审批来源、写路径或数据库迁移。
+
+Architecture cell：既有原卡读取；Map delta：none。Canonical source：`packages/api/src/routes/messages.ts#historyPageCursor` 与 `visibility.ts#getTimelineOrderTime`。Consumer evidence：`rg -n 'historyPageCursor|verifyPublishedApprovalCard' packages/web/src/components/rich packages/web/src/pdl/profile-message-proposal.ts`；同型检查覆盖这三个手工分页读器。`useChatHistory.ts` 既有主历史读取已消费权威游标，本轮不重构它。
+
+验证：3 文件 25 项首次 **13 RED / 12 GREEN**，修复后 25/25；扩大到下列 8 文件 **72/72**。类型检查指出新增测试夹具的 `decisionMode` / `originRef` 不符合 DTO，补齐后该夹具 4/4 与 Web `tsc --noEmit` 通过；其余 68 项沿用本轮扩大验证，没有改生产逻辑。浏览器 runner **11 tests / 11 pass / 0 fail / 0 cancelled / 0 skipped**：新增一项直接调用真实生产原卡校验器，以同源拦截的合成消息接口验证 50 条首屏、延迟边界、原卡全文与编码后的下一页游标；原双主题、桌面/窄屏、冷读/刷新后页不完整及草稿保留的 10 项继续通过。浏览器原卡校验不是实际审批写入或安装环境验收，所有网络收据均为合成数据。
+
+从 `packages/web` 执行：
+
+```sh
+node scripts/run-with-node-env-test.mjs pnpm exec vitest run src/pdl/__tests__/profile-message-proposal.test.ts src/components/rich/__tests__/domain-approval-publication.test.ts src/components/rich/__tests__/publication-history-cursor.test.ts src/components/rich/__tests__/PersonMemoryProposalCard.test.tsx src/components/rich/__tests__/domain-approval-source.test.ts src/pdl/__tests__/memory-message-proposals.test.ts src/pdl/__tests__/proposal-models.test.ts src/pdl/__tests__/inbox-refresh-authority.test.ts
+node scripts/run-with-node-env-test.mjs node --test test/browser/pdl-pending-decisions.test.mjs
+pnpm exec tsc --noEmit
+```
+
+原始反馈、RED、72 项 GREEN 和浏览器日志在 `/tmp/cc-pr2131-review-6148242669/`。本轮不改变 `staleAt` 的年龄资格取舍，修复完成后仍回原 GitHub 审查来源复核新头；旧提交的批准与 CI 不作为新头门禁。F266/F276 的内容校验和决策业务没有扩写，仅修复同一个分页契约。

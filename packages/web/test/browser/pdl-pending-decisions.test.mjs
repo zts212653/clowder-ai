@@ -8,6 +8,71 @@ register();
 const { startPendingPreview } = await import('./fixtures/pending-decisions-server.mts');
 
 test(
+  'published-card verification follows the server cursor across a reordered history boundary',
+  { timeout: 30000 },
+  async () => {
+    const app = await startPendingPreview();
+    const browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage();
+    const block = {
+      kind: 'card',
+      v: 1,
+      id: 'profile-update-browser',
+      title: 'Original profile proposal',
+      bodyMarkdown: 'Unchanged published content',
+      meta: { approval: { producerId: 'F231', canonicalProposalId: 'browser' } },
+    };
+    const cursors = [];
+    const writes = [];
+    page.on('request', (request) => {
+      if (request.method() !== 'GET') writes.push(request.method() + ' ' + request.url());
+    });
+    await page.route(`${app.url}/api/session`, (route) => route.fulfill({ json: { userId: 'fixture-owner' } }));
+    await page.route(`${app.url}/api/messages?*`, (route) => {
+      const before = new URL(route.request().url()).searchParams.get('before');
+      cursors.push(before);
+      return route.fulfill({
+        json: !before
+          ? {
+              messages: Array.from({ length: 50 }, (_, index) => ({
+                id: index === 0 ? 'boundary' : `newer-${index}`,
+                timestamp: index === 0 ? 100 : 200 + index,
+              })),
+              hasMore: true,
+              historyPageCursor: '200:boundary',
+            }
+          : {
+              messages:
+                before === '200:boundary'
+                  ? [
+                      {
+                        id: 'original-profile',
+                        timestamp: 150,
+                        userId: 'fixture-owner',
+                        threadId: 'pdl-test',
+                        extra: { rich: { blocks: [block] } },
+                      },
+                    ]
+                  : [],
+              hasMore: false,
+              historyPageCursor: null,
+            },
+      });
+    });
+    try {
+      await page.goto(app.url);
+      await page.waitForFunction(() => window.fixtureReady);
+      await page.evaluate((card) => window.verifyOlderPublication(card), block);
+      assert.deepEqual(cursors, [null, '200:boundary']);
+      assert.deepEqual(writes, []);
+    } finally {
+      await browser.close();
+      await app.close();
+    }
+  },
+);
+
+test(
   'both built-in themes expose pending decisions and locate the selected original message',
   { timeout: 60000 },
   async () => {

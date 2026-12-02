@@ -26,9 +26,10 @@ export async function startPendingPreview(port = 0) {
     try {
       const url = new URL(req.url || '/', 'http://fixture');
       if (url.pathname === '/') {
+        const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
         res.setHeader('content-type', 'text/html');
         res.end(
-          '<!doctype html><html><head><meta charset="utf-8"><title>Host pending decisions fixture</title></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>',
+          `<!doctype html><html data-cat-cafe-api-origin="${origin}"><head><meta charset="utf-8"><title>Host pending decisions fixture</title></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>`,
         );
       } else if (url.pathname === '/fixture.js') {
         res.setHeader('content-type', 'text/javascript');

@@ -9,6 +9,7 @@ function record(value: unknown): value is Record<string, unknown> {
 /** Read the existing owner-auth message history until the exact live publication, never a guessed card at the same address. */
 export async function readEvalRepairPublication(item: ApprovalHubItem, coordinate: RepairCoordinate): Promise<boolean> {
   let before: string | undefined;
+  const cursors = new Set<string>();
   for (;;) {
     const params = new URLSearchParams({ threadId: coordinate.threadId, limit: '50', ...(before ? { before } : {}) });
     const response = await apiFetch(`/api/messages?${params}`, {}, { afterCurrentGet: true });
@@ -44,11 +45,9 @@ export async function readEvalRepairPublication(item: ApprovalHubItem, coordinat
       );
     }
     if (body.hasMore !== true || !messages.length) return false;
-    const oldest = messages[0];
-    if (typeof oldest.timestamp !== 'number' || !Number.isFinite(oldest.timestamp) || typeof oldest.id !== 'string')
-      return false;
-    const cursor = `${oldest.timestamp}:${oldest.id}`;
-    if (cursor === before) return false;
+    const cursor = body.historyPageCursor;
+    if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) return false;
+    cursors.add(cursor);
     before = cursor;
   }
 }

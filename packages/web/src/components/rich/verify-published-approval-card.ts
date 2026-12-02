@@ -41,17 +41,10 @@ export async function verifyPublishedApprovalCard(
         throw new Error('提议原卡尚未确认');
       return;
     }
-    const oldest = messages[0];
-    if (
-      body.hasMore !== true ||
-      !oldest ||
-      typeof oldest.timestamp !== 'number' ||
-      !Number.isFinite(oldest.timestamp) ||
-      typeof oldest.id !== 'string'
-    )
+    // History is ordered by timeline/delivery position, not the exposed authored timestamp.
+    const cursor = body.historyPageCursor;
+    if (body.hasMore !== true || !messages.length || typeof cursor !== 'string' || !cursor || cursors.has(cursor))
       throw new Error('提议原卡尚未确认');
-    const cursor = `${oldest.timestamp}:${oldest.id}`;
-    if (cursors.has(cursor)) throw new Error('提议原卡尚未确认');
     cursors.add(cursor);
     before = cursor;
   }

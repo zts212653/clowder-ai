@@ -1,6 +1,9 @@
 // Synthetic receipts rendered by the production PDL host; never connects to a live API.
 
+import type { RichCardBlock } from '@cat-cafe/shared';
+import { verifyPublishedApprovalCard } from '../../../src/components/rich/verify-published-approval-card';
 import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from '../../../src/pdl/__tests__/chat-fixture';
+import { apiSessionIdentity, observeApiSessionOwner } from '../../../src/utils/api-session-identity';
 
 declare global {
   interface Window {
@@ -8,6 +11,7 @@ declare global {
     fixtureReady: boolean;
     settlePending: () => Promise<void>;
     degradePending: () => Promise<void>;
+    verifyOlderPublication: (block: RichCardBlock) => Promise<void>;
   }
 }
 
@@ -90,6 +94,14 @@ const port = {
 await mountChat(port as never);
 Object.assign(window, {
   fixtureReady: true,
+  verifyOlderPublication: async (block: RichCardBlock) => {
+    observeApiSessionOwner('fixture-owner');
+    await verifyPublishedApprovalCard(
+      block,
+      { threadId: data.threadId, messageId: 'original-profile' },
+      apiSessionIdentity.getSnapshot(),
+    );
+  },
   degradePending: async () => {
     degraded = true;
     await window.clowderChat.emit('cat-cafe:proposal-updated', {});

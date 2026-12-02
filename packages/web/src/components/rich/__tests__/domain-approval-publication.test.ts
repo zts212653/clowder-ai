@@ -37,11 +37,20 @@ it.each([
   });
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/session') return Response.json({ userId: 'owner' });
-    if (String(path).startsWith('/api/messages?'))
+    if (String(path).startsWith('/api/messages?')) {
+      const before = new URL(String(path), 'http://fixture').searchParams.get('before');
+      if (!before)
+        return Response.json({
+          messages: [{ id: 'boundary', timestamp: 100 }],
+          hasMore: true,
+          historyPageCursor: '200:boundary',
+        });
+      if (before !== '200:boundary') return Response.json({ messages: [], hasMore: false });
       return Response.json({
         messages: [{ id: 'message', catId: 'codex', extra: { rich: { blocks: [block] } } }],
         hasMore: false,
       });
+    }
     return Response.json({ items: [item] });
   });
   expect(await readDomainApprovalResult(block, coordinate)).toMatchObject({ terminal: { resolution: 'rejected' } });

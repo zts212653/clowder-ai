@@ -126,21 +126,60 @@ it('accepts the exact original card alongside unrelated published rich blocks', 
   expect(await readProfileMessageProposal(target, raw, true)).toMatchObject({ status: 'approved', card: block });
 });
 
-it('finds the original card on an older message page and refuses a non-progressing cursor', async () => {
+it.each([
+  200, 100,
+])('finds an older card using the server cursor when the boundary timestamp is %s', async (timestamp) => {
   const raw = fixture();
   const read = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init, options) => {
-    if (String(path).startsWith('/api/messages?') && !String(path).includes('before='))
-      return Response.json({ messages: [{ id: 'newer', timestamp: 100 }], hasMore: true });
+    if (String(path).startsWith('/api/messages?')) {
+      const before = new URL(String(path), 'http://fixture').searchParams.get('before');
+      if (!before)
+        return Response.json({
+          messages: Array.from({ length: 50 }, (_, index) => ({
+            id: index === 0 ? 'boundary' : `newer-${index}`,
+            timestamp: index === 0 ? timestamp : 200 + index,
+          })),
+          hasMore: true,
+          historyPageCursor: '200:boundary',
+        });
+      // The real route orders by timeline position; a cursor made from timestamp=100 skips the card at 150.
+      if (before !== '200:boundary') return Response.json({ messages: [], hasMore: false });
+    }
     return read(path, init, options);
   });
   expect(await readProfileMessageProposal(target, raw, true)).toMatchObject({ status: 'approved' });
+  expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).startsWith('/api/messages?'))).toHaveLength(2);
+});
+
+it.each([
+  undefined,
+  null,
+  '',
+  100,
+  {},
+])('refuses a missing or invalid authoritative history cursor (%#)', async (cursor) => {
+  const raw = fixture();
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init, options) =>
     String(path).startsWith('/api/messages?')
-      ? Response.json({ messages: [{ id: 'newer', timestamp: 100 }], hasMore: true })
+      ? Response.json({ messages: [{ id: 'boundary', timestamp: 100 }], hasMore: true, historyPageCursor: cursor })
       : read(path, init, options),
   );
   await expect(readProfileMessageProposal(target, raw, true)).rejects.toThrow('原卡');
+  expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).startsWith('/api/messages?'))).toHaveLength(1);
+});
+
+it('refuses a non-progressing authoritative history cursor', async () => {
+  const raw = fixture();
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init, options) =>
+    String(path).startsWith('/api/messages?')
+      ? Response.json({ messages: [{ id: 'newer', timestamp: 100 }], hasMore: true, historyPageCursor: '200:newer' })
+      : read(path, init, options),
+  );
+  await expect(readProfileMessageProposal(target, raw, true)).rejects.toThrow('原卡');
+  expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).startsWith('/api/messages?'))).toHaveLength(2);
 });
 
 it('discards terminal publication evidence if the session owner changes away and back during the read', async () => {
