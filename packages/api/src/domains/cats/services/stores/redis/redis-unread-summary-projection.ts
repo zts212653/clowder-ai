@@ -326,7 +326,7 @@ async function summarizeMessageFields(
     const batchSize = compact ? COMPACT_UNREAD_BATCH_SIZE : UNREAD_BATCH_SIZE;
     const batch = uniqueIds.slice(offset, offset + batchSize);
     offset += batch.length;
-    const fields = await measure(compact ? 'compactMetadataReadMs' : 'messageMetadataReadMs', () =>
+    const fields: UnreadFields[] = await measure(compact ? 'compactMetadataReadMs' : 'messageMetadataReadMs', () =>
       readUnreadFields(redis, batch, compact, options),
     );
     throwIfStoreReadAborted(options);
