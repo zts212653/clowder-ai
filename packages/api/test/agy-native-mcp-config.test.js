@@ -41,11 +41,7 @@ describe('F325 host-owned AGY MCP config', () => {
     const other = agyNativeMcpServerName('plugin__official.github-operations__github-source');
 
     assert.match(`mcp_${rsi}_rsi_task`, /^[a-zA-Z0-9_-]{1,64}$/);
-    for (const tool of [
-      'cat_cafe_register_pr_tracking',
-      'cat_cafe_register_issue_tracking',
-      'github_record_external_review_verdict',
-    ]) {
+    for (const tool of ['fixture_register_background_notice_job', 'fixture_record_external_review_verdict']) {
       assert.match(`mcp_${github}_${tool}`, /^[a-zA-Z0-9_-]{1,64}$/);
     }
     assert.equal(agyNativeMcpServerName('plugin__official.rsi__rsi-native'), rsi);
