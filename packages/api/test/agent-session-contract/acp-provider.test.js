@@ -63,6 +63,36 @@ test('adapter options preserve Host fields but override identity, credentials, n
   assert.deepEqual(released, ['bound']);
   assert.deepEqual(await provider.input(), { status: 'unsupported' });
 });
+test('an exact Host resume uses the requested ID after a cached ACP turn', async () => {
+  const seen = [];
+  const { bridge } = harness({
+    async *invoke(_text, opts) {
+      seen.push(opts.sessionId);
+      if (opts.sessionId === 'missing') {
+        yield message('error', { errorCode: 'resume_unavailable', error: 'Exact native session is unavailable' });
+        yield message('done', { errorCode: 'resume_unavailable' });
+        return;
+      }
+      yield message('session_init', { sessionId: 'bound' });
+      yield message('done');
+    },
+  });
+
+  await collect(bridge.invoke('bind', options()));
+  await collect(bridge.invoke('ordinary', options({ invocationId: 'ordinary', sessionId: 'ignored-legacy-id' })));
+  const resumed = await collect(
+    bridge.invoke('strict resume', options({ invocationId: 'strict', sessionId: 'missing', requireExactResume: true })),
+  );
+
+  assert.deepEqual(seen, [undefined, 'bound', 'missing']);
+  assert.deepEqual(
+    resumed.map(({ type, errorCode }) => [type, errorCode]),
+    [
+      ['error', 'resume_unavailable'],
+      ['done', 'resume_unavailable'],
+    ],
+  );
+});
 test('adapter rejects deferred, busy and absent sessions; cancellation aborts exact turn', async () => {
   const hold = deferred();
   let signal;

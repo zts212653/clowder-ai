@@ -77,7 +77,8 @@ export class AcpSessionProvider implements Contract.AgentSessionProvider {
       callbackEnv: input.invocation.callbackEnv,
       signal: controller.signal,
     };
-    if (session.nativeId) options.sessionId = session.nativeId;
+    const resumeId = options.requireExactResume ? options.sessionId : session.nativeId;
+    if (resumeId) options.sessionId = resumeId;
     else delete options.sessionId;
     const cleanup = () => {
       signal.removeEventListener('abort', abort);
