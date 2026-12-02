@@ -49,9 +49,13 @@
 .v2-frame.tall { min-height:calc(var(--row-h) * 12); }
 .v2-frame[src].tall { min-height:round(down, 100vh - 5 * var(--row-h-1), var(--row-h-1)); }
 /* Fill/全宽弹窗里的 tall 预览框：min-height 不能超过所在面板的高度（分栏行高 = 弹窗高度 - 头部 - 步进条 - 留白，
-   直接套 100vh - 5*row 会超出分栏行一两个行高，多出一小段永远滚不完的内滚动条） */
-[data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) .v2-frame.tall { min-height:0; height:100%; }
-[data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) .v2-frame[src].tall { min-height:0; height:100%; }
+   直接套 100vh - 5*row 会超出分栏行一两个行高，多出一小段永远滚不完的内滚动条）。
+   只在双栏断点（与 v2Split 的 lg:grid-cols-2 一致）生效：单栏下 height:100% 没有可解析的百分比高度，
+   iframe 会回落成默认 150px；窄屏保留通用 min-height，由对话框正文整体滚动。 */
+@media (min-width: 1024px) {
+  [data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) .v2-frame.tall { min-height:0; height:100%; }
+  [data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) .v2-frame[src].tall { min-height:0; height:100%; }
+}
 .vw-page-full.page .v2-frame[src].tall { flex:1 1 0; min-height:0; height:auto; }
 .v2-starry-page > .v2-frame { height:100%; min-height:0; }
 .v2-shell .annotation-quote { color:inherit; background:var(--opus-bg); border-bottom:1px solid var(--opus-light); }
