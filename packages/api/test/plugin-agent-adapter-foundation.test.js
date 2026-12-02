@@ -3,6 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { validateManifest } from '@clowder-ai/plugin-contract';
 import Fastify from 'fastify';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
@@ -76,9 +77,10 @@ test(
     const entrypoint = `
     export default { create: () => ({ start() {
       const active = new Map(), turns = new Map();
+      let startup = 'idle';
       return { actions: {
         describe() { return { title: 'Universal fixture' }; },
-        detect() { return { status: 'ready', version: '1.0.0' }; },
+        detect() { return { status: 'ready', version: startup === 'idle' ? '1.0.0' : startup }; },
         options(input) {
           return { models: [{ value: input.model ?? 'configured-model', label: input.fresh ? 'Fresh' : 'Model',
             efforts: [{ value: 'high', label: 'High' }] }] };
@@ -94,17 +96,28 @@ test(
           active.set(input.sessionId, { id, model: input.model, effort: input.effort });
           return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
         },
-        async *startTurn(input) {
+        async startTurn(input, { signal }) {
+          if (input.prompt === 'stop-before-stream') {
+            startup = 'starting';
+            await new Promise((_, reject) => {
+              const abort = () => { startup = 'startup-cancelled'; reject(signal.reason); };
+              if (signal.aborted) abort();
+              else signal.addEventListener('abort', abort, { once: true });
+            });
+          }
+          return events(input);
+        },
+        cancel(input) { turns.get(input.invocationId)?.(); return { ok: true }; },
+        release(input) { active.delete(input.sessionId); return { ok: true }; },
+      }, stop() { for (const end of turns.values()) end(); turns.clear(); active.clear(); } };
+      async function* events(input) {
           const facts = active.get(input.sessionId);
           const { promise, resolve } = Promise.withResolvers();
           if (input.prompt === 'stop') turns.set(input.invocationId, resolve);
           yield { type: 'output', text: [facts.id, facts.model, facts.effort, input.prompt].join(':') };
           if (input.prompt === 'stop') await promise;
           yield { type: 'done', outcome: input.prompt === 'stop' ? 'cancelled' : 'completed' };
-        },
-        cancel(input) { turns.get(input.invocationId)?.(); return { ok: true }; },
-        release(input) { active.delete(input.sessionId); return { ok: true }; },
-      }, stop() { for (const end of turns.values()) end(); turns.clear(); active.clear(); } };
+      }
     } }) };
   `;
     const archive = join(projectRoot, 'fixture.tgz');
@@ -183,6 +196,26 @@ test(
       if (message.type === 'text') stop.abort();
     }
     assert.equal(cancelled.at(-1).errorCode, 'cancelled');
+    async function waitForStartup(expected) {
+      let actual;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        actual = (await runtime.agentAdapters.detect(ref)).version;
+        if (actual === expected) return;
+        await delay(25);
+      }
+      assert.equal(actual, expected);
+    }
+    const stopBeforeStream = new AbortController();
+    const pending = Array.fromAsync(invoke('stop-before-stream', stopBeforeStream.signal));
+    await waitForStartup('starting');
+    stopBeforeStream.abort();
+    await waitForStartup('startup-cancelled');
+    const stopped = await pending;
+    assert.equal(stopped.at(-1).errorCode, 'cancelled');
+    assert.equal(
+      stopped.find(({ type }) => type === 'text'),
+      undefined,
+    );
     await toggle(false);
     assert.equal(registry.has(ref), false);
     assert.equal((await Array.fromAsync(invoke('unavailable'))).at(-1).errorCode, 'session_implementation_unavailable');

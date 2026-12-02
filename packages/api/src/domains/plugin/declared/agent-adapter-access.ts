@@ -57,26 +57,29 @@ export function createAgentAdapterAccess(
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
     if (!current.declaration.operations.includes(action))
       throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare this operation');
-    const signals = [
-      current.lifetime,
-      AbortSignal.timeout(action === 'openSession' || action === 'release' ? 60_000 : 10_000),
-    ];
-    if (options?.signal && action !== 'startTurn') signals.push(options.signal);
+    const deadline = new AbortController();
+    const signals = [current.lifetime, deadline.signal];
+    if (options?.signal) signals.push(options.signal);
     const signal = AbortSignal.any(signals);
     signal.throwIfAborted();
+    // Bound the action response. An accepted event stream keeps the activation
+    // and caller signals but must outlive this startup timer.
+    const timer = setTimeout(
+      () => deadline.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
+      action === 'openSession' || action === 'release' ? 60_000 : 10_000,
+    );
+    timer.unref();
     let subscription: ReturnType<typeof addAbortListener> | undefined;
     const aborted = new Promise<never>((_, reject) => {
       subscription = addAbortListener(signal, () => reject(signal.reason));
     });
     const response = await Promise.race([
-      runtime.invoke(
-        current.instance.pluginInstanceId,
-        action,
-        params,
-        action === 'startTurn' ? current.lifetime : signal,
-      ),
+      runtime.invoke(current.instance.pluginInstanceId, action, params, signal),
       aborted,
-    ]).finally(() => subscription?.[Symbol.dispose]());
+    ]).finally(() => {
+      clearTimeout(timer);
+      subscription?.[Symbol.dispose]();
+    });
     signal.throwIfAborted();
     const latest = await active(ref);
     if (
