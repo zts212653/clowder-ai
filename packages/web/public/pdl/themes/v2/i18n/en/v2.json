@@ -3403,6 +3403,7 @@
   },
   "threadRow": {
     "section": {
+      "pinned": "Pinned",
       "favorites": "Starred"
     },
     "name": "Conversation name"

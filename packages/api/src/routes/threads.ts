@@ -1608,9 +1608,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         return reply.code(403).send({ error: 'Only the thread owner can delete it' });
 
       // F095 Phase G + F192 livefix: Protect system threads from casual deletion.
-      // Covers both IM Hub (connectorHubState) and eval domain (systemKind) threads.
       // Requires explicit ?force=true query param to proceed.
-      if (thread?.connectorHubState || thread?.systemKind) {
+      if (thread?.systemKind) {
         const { force } = request.query as { force?: string };
         if (force !== 'true') {
           reply.status(403);

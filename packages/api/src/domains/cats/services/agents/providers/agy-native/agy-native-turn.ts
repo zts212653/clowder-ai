@@ -13,10 +13,16 @@ const MISSING_FILE_ERROR_PREFIX =
   'declaring permissions: cortex tool view_file: convert tool call for permissions: model output error: ' +
   'invalid tool call error (invalid_args) failed to read file: stat ';
 
-function projectToolMessages(catId: CatId, metadata: MessageMetadata, turn: AgyStreamJsonTurn): AgentMessage[] {
+function projectToolMessages(
+  catId: CatId,
+  metadata: MessageMetadata,
+  turn: AgyStreamJsonTurn,
+  backgroundTasks: ReadonlyMap<number, string>,
+): AgentMessage[] {
   return turn.toolCalls.flatMap((call) => {
     const toolUseId = `${metadata.sessionId}:${call.stepIndex}`;
     const identity = agyNativeToolIdentity(call.toolName, call.parameters);
+    const backgroundTask = backgroundTasks.get(call.stepIndex);
     return [
       {
         type: 'tool_use' as const,
@@ -33,12 +39,19 @@ function projectToolMessages(catId: CatId, metadata: MessageMetadata, turn: AgyS
         catId,
         toolName: identity.toolName,
         toolUseId,
-        content: agyNativeToolResultContent(
-          call.output,
-          call.errorMessage,
-          call.state === 'DONE' || call.state === 'ERROR',
-        ),
-        toolResultStatus: call.state === 'DONE' && call.errorMessage === null ? ('ok' as const) : ('error' as const),
+        content: backgroundTask
+          ? [
+              call.output,
+              `Native command handed off to background task ${backgroundTask}; its final result has not been reported.`,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : agyNativeToolResultContent(call.output, call.errorMessage, call.state === 'DONE' || call.state === 'ERROR'),
+        toolResultStatus: backgroundTask
+          ? ('unknown' as const)
+          : call.state === 'DONE' && call.errorMessage === null
+            ? ('ok' as const)
+            : ('error' as const),
         metadata,
         timestamp: Date.now(),
       },
@@ -94,6 +107,20 @@ export function projectAgyNativeTurn(
   compactionRequested = false,
 ): AgentMessage[] {
   const { turn, transportError } = observed;
+  const backgroundTasks = new Map(
+    (observed.backgroundCommands ?? [])
+      .filter((receipt) =>
+        turn.toolCalls.some(
+          (call) =>
+            call.stepIndex === receipt.stepIndex &&
+            call.toolName === 'run_command' &&
+            call.state === 'ACTIVE' &&
+            !call.completedOnce &&
+            call.errorMessage === null,
+        ),
+      )
+      .map((receipt) => [receipt.stepIndex, receipt.taskId]),
+  );
   const retainedErrorEvidence = turn.sessionTurnCount > 1 || turn.recoveredErrorSteps.length > 0;
   const completedCompactionEvidence =
     compactionRequested &&
@@ -153,6 +180,7 @@ export function projectAgyNativeTurn(
       // A terminal result confirms only observed tool completion, never effect deduplication.
       toolResultsConfirmed:
         turn.stepsComplete && turn.toolCalls.every((call) => call.state === 'DONE' && call.errorMessage === null),
+      backgroundCommands: [...backgroundTasks].map(([stepIndex, taskId]) => ({ stepIndex, taskId })),
       upstreamUnauthenticated:
         /\b401\b/.test(turn.upstreamError ?? '') && /\bUNAUTHENTICATED\b/.test(turn.upstreamError ?? ''),
       deniedActions: turn.deniedActions,
@@ -177,9 +205,11 @@ export function projectAgyNativeTurn(
   }
   const messages: AgentMessage[] = [
     { type: 'session_init', catId, sessionId: observed.sessionId, metadata, timestamp: Date.now() },
-    ...projectToolMessages(catId, metadata, turn),
+    ...projectToolMessages(catId, metadata, turn, backgroundTasks),
   ];
-  const incompleteTools = turn.toolCalls.filter((call) => call.state !== 'DONE' && call.state !== 'ERROR');
+  const incompleteTools = turn.toolCalls.filter(
+    (call) => call.state !== 'DONE' && call.state !== 'ERROR' && !backgroundTasks.has(call.stepIndex),
+  );
   if (incompleteTools.length) {
     messages.push({
       type: 'system_info',
