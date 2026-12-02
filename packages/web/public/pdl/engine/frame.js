@@ -29,10 +29,27 @@ window.__settled = function () {
   }); });
 };
 /* 按选择器取进树的元素（同一个钩子的通用写法）：加进来的子树里（含它自己）匹配 sel 的元素交给 fn；resize 时再挂一个 ResizeObserver（尺寸变了再交一次）。
-   需要量自己尺寸的组件（折叠、排队胶囊）用它登记；引擎不认它们 */
-function treeMatch(sel, fn, resize) {
-  const ro = resize ? new ResizeObserver(function (es) { es.forEach(function (e) { if (e.target.isConnected) fn(e.target); }); }) : null;
-  treeIn(function (ns) { ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); fn(el); }); }); });
+   需要量自己尺寸的组件（折叠、排队胶囊）用它登记；引擎不认它们。
+   多个节点共用同一个布局目标时，可用 keyOf 在每批通知里只处理该目标一次。 */
+function treeMatch(sel, fn, resize, keyOf) {
+  function batch() {
+    if (!keyOf) return fn;
+    const seen = new Set();
+    return function (el) {
+      const key = keyOf(el);
+      if (seen.has(key)) return;
+      seen.add(key);
+      fn(el);
+    };
+  }
+  const ro = resize ? new ResizeObserver(function (es) {
+    const notify = batch();
+    es.forEach(function (e) { if (e.target.isConnected) notify(e.target); });
+  }) : null;
+  treeIn(function (ns) {
+    const notify = batch();
+    ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); notify(el); }); });
+  });
 }
 /* 视口附近（数据流的时机，和 onRender 并列，规则见 core.js onRender 上面的注释）：nearView(sel, fn)——滚动区里匹配 sel 的节点
    进入 / 离开“可见区上下各 --near-rows 行”（行模数 --row-h-1）时交给 fn(el, true / false)；一开始就不在附近的不通知。
@@ -57,7 +74,7 @@ function nearView(sel, fn) {
   document.querySelectorAll(sel).forEach(watch);   /* 登记时已经在页面上的也看 */
 }
 /* 滚动区的锚点（规则见 core.js anchorTake）：滚动区里的内容进树或尺寸变了，按窗口的锚点还原——所有局部变化（一条消息重画、流式输出、展开收起、图片读完）走这一处 */
-treeMatch('.scroll > *', function (el) { anchorKeep(el.parentElement); }, true);
+treeMatch('.scroll > *', function (el) { anchorKeep(el.parentElement); }, true, function (el) { return el.parentElement; });
 /* 窄栏：入口来自页面描述的“窄栏上方 / 下方”插槽（见 pdl.js） */
 let RENDERING = false;
 
