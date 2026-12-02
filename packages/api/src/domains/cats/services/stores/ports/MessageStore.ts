@@ -9,6 +9,7 @@ import {
 } from '../companion-submission-state.js';
 import { type MessageEvidenceProjection, projectMessageEvidence } from '../message-evidence-projection.js';
 import type { StoreReadOptions } from './StoreReadOptions.js';
+import type { MeasureUnreadRead } from './ThreadReadStateStore.js';
 /**
  * Message Store
  * 内存消息存储，供 MCP 回传工具 get_thread_context / get_pending_mentions 使用
@@ -2330,6 +2331,7 @@ export interface IMessageStore {
     cursors: readonly ThreadUnreadProjectionCursor[],
     userId: string,
     options?: StoreReadOptions,
+    measure?: MeasureUnreadRead,
   ): ThreadUnreadMessageProjection[] | Promise<ThreadUnreadMessageProjection[]>;
   getByThreadBefore(
     threadId: string,

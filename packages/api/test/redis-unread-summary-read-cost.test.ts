@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createSidebarCompositionTimer } from '../src/routes/sidebar-snapshot-http.js';
 import { unreadProjectionFixture } from './helpers/unread-projection-cost-fixture.js';
 
 const target = process.env.CAT_CAFE_READ_COST_TARGET === 'dist' ? 'dist' : 'src';
@@ -18,6 +19,24 @@ test('unread counts fold each metadata batch without fetching ordinary message e
   assert.equal(stats.outstandingRows, 0);
   assert(stats.maxOutstandingRows <= 1000);
   assert.equal(stats.extraBytesRead, 0);
+});
+
+test('the sidebar timer accumulates unread metadata and fold durations across batches', async (t) => {
+  let clock = 0;
+  t.mock.method(performance, 'now', () => ++clock);
+  const fixture = unreadProjectionFixture(2001);
+  const timer = createSidebarCompositionTimer();
+  const result = await timer.measureUnread('messageProjectionMs', () =>
+    projectRedisUnreadSummaries(fixture.redis, fixture.cursors, 'owner', undefined, timer.measureUnread),
+  );
+  assert.deepEqual(result, [{ threadId: 'reader-cost', unreadCount: 2001, hasUserMention: true }]);
+  assert.deepEqual(timer.unreadReadStages, {
+    messageProjectionMs: 17,
+    viewerAnchorMs: 1,
+    messageRangeMs: 1,
+    messageMetadataReadMs: 3,
+    messageFoldMs: 3,
+  });
 });
 
 test('a failed later unread batch rejects the whole summary rather than returning earlier partial counts', async () => {

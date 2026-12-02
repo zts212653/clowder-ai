@@ -26,8 +26,17 @@ export interface ThreadReadCoordinate {
   lastReadVisibilityCursor?: string;
 }
 
-export type UnreadReadStage = 'cursorReadMs' | 'messageProjectionMs';
+export type UnreadReadStage =
+  | 'cursorReadMs'
+  | 'messageProjectionMs'
+  | 'visibilityMigrationMs'
+  | 'viewerAnchorMs'
+  | 'messageRangeMs'
+  | 'messageMetadataReadMs'
+  | 'compactMetadataReadMs'
+  | 'messageFoldMs';
 export type MeasureUnreadRead = <T>(stage: UnreadReadStage, operation: () => T | Promise<T>) => T | Promise<T>;
+export const unmeasuredUnreadRead: MeasureUnreadRead = (_stage, operation) => operation();
 
 export interface IThreadReadStateStore {
   /** Get read cursor for a user+thread. Returns null if never read. */

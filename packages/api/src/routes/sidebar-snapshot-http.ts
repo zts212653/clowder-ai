@@ -28,7 +28,7 @@ export function createSidebarCompositionTimer() {
       const startedAt = performance.now();
       const result = await operation();
       unreadReadStages ??= {};
-      unreadReadStages[stage] = elapsedMs(startedAt);
+      unreadReadStages[stage] = Math.round(((unreadReadStages[stage] ?? 0) + elapsedMs(startedAt)) * 1_000) / 1_000;
       return result;
     },
     mark(phase: keyof typeof phases) {

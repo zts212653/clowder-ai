@@ -7,6 +7,7 @@ import type {
   ThreadUnreadProjectionCursor,
 } from '../ports/MessageStore.js';
 import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
+import { type MeasureUnreadRead, unmeasuredUnreadRead } from '../ports/ThreadReadStateStore.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import {
   isDurableOwnerReadEvidence,
@@ -253,6 +254,7 @@ async function foldUnreadFieldBatch(
   userId: string,
   threadIdsByMessage: ReadonlyMap<string, string[]>,
   summaries: ReadonlyMap<string, ThreadUnreadMessageProjection>,
+  measure: MeasureUnreadRead,
   options?: StoreReadOptions,
 ): Promise<void> {
   const holdOffsets = fieldsByMessage.flatMap(([owner, catId, from, source, , , , , threadId], index) => {
@@ -270,35 +272,40 @@ async function foldUnreadFieldBatch(
     const pipeline = redis.pipeline();
     // Read the extra and its eligibility fields together for this small subset.
     holdOffsets.forEach((index) => pipeline.hmget(MessageKeys.detail(batch[index]!), ...UNREAD_FIELDS, 'extra'));
-    const holds = (await awaitStoreRead(pipeline.exec(), options)) as PipelineResults;
+    const holds = (await measure('messageMetadataReadMs', () =>
+      awaitStoreRead(pipeline.exec(), options),
+    )) as PipelineResults;
     throwIfStoreReadAborted(options);
     holdOffsets.forEach((index, offset) => {
       fieldsByMessage[index] = readPipelineValue<Array<string | null>>(holds, offset, 'Unread managed-hold hash');
     });
   }
-  let firstProjection: ReturnType<typeof isProjectedUnread> | undefined;
-  for (let index = 0; index < batch.length; index += 1) {
-    const messageId = batch[index];
-    if (!messageId) throw new Error(`Unread hash batch missing message ${index}`);
-    const fields = fieldsByMessage[index]!;
-    const projected =
-      fields === fieldsByMessage[0]
-        ? (firstProjection ??= isProjectedUnread(fields, userId))
-        : isProjectedUnread(fields, userId);
-    if (!projected.unread) continue;
-    for (const threadId of threadIdsByMessage.get(messageId) ?? []) {
-      const summary = summaries.get(threadId);
-      if (!summary) throw new Error(`Unread summary missing thread ${threadId}`);
-      summary.unreadCount += 1;
-      if (projected.mentioned) summary.hasUserMention = true;
+  await measure('messageFoldMs', () => {
+    let firstProjection: ReturnType<typeof isProjectedUnread> | undefined;
+    for (let index = 0; index < batch.length; index += 1) {
+      const messageId = batch[index];
+      if (!messageId) throw new Error(`Unread hash batch missing message ${index}`);
+      const fields = fieldsByMessage[index]!;
+      const projected =
+        fields === fieldsByMessage[0]
+          ? (firstProjection ??= isProjectedUnread(fields, userId))
+          : isProjectedUnread(fields, userId);
+      if (!projected.unread) continue;
+      for (const threadId of threadIdsByMessage.get(messageId) ?? []) {
+        const summary = summaries.get(threadId);
+        if (!summary) throw new Error(`Unread summary missing thread ${threadId}`);
+        summary.unreadCount += 1;
+        if (projected.mentioned) summary.hasUserMention = true;
+      }
     }
-  }
+  });
 }
 
 async function summarizeMessageFields(
   redis: RedisClient,
   idsByThread: ReadonlyMap<string, string[]>,
   userId: string,
+  measure: MeasureUnreadRead,
   options?: StoreReadOptions,
 ): Promise<Map<string, ThreadUnreadMessageProjection>> {
   const threadIdsByMessage = new Map<string, string[]>();
@@ -319,7 +326,9 @@ async function summarizeMessageFields(
     const batchSize = compact ? COMPACT_UNREAD_BATCH_SIZE : UNREAD_BATCH_SIZE;
     const batch = uniqueIds.slice(offset, offset + batchSize);
     offset += batch.length;
-    const fields = await readUnreadFields(redis, batch, compact, options);
+    const fields = await measure(compact ? 'compactMetadataReadMs' : 'messageMetadataReadMs', () =>
+      readUnreadFields(redis, batch, compact, options),
+    );
     throwIfStoreReadAborted(options);
     if (tryCompact && uniqueIds.length - offset >= COMPACT_UNREAD_BATCH_SIZE) {
       const first = fields[0];
@@ -333,7 +342,7 @@ async function summarizeMessageFields(
       if (compact && !repetitive) tryCompact = false;
       compact = !!repetitive;
     }
-    await foldUnreadFieldBatch(redis, batch, fields, userId, threadIdsByMessage, summaries, options);
+    await foldUnreadFieldBatch(redis, batch, fields, userId, threadIdsByMessage, summaries, measure, options);
   }
   // Keep only counts across awaits, releasing raw metadata before the next batch.
   return summaries;
@@ -375,13 +384,16 @@ export async function projectRedisUnreadSummaries(
   cursors: readonly ThreadUnreadProjectionCursor[],
   userId: string,
   options?: StoreReadOptions,
+  measure: MeasureUnreadRead = unmeasuredUnreadRead,
 ): Promise<ThreadUnreadMessageProjection[]> {
   throwIfStoreReadAborted(options);
   if (cursors.length === 0) return [];
-  const viewerBoundCursors = await selectViewerBoundProjectionCursors(redis, cursors, userId, options);
+  const viewerBoundCursors = await measure('viewerAnchorMs', () =>
+    selectViewerBoundProjectionCursors(redis, cursors, userId, options),
+  );
   throwIfStoreReadAborted(options);
-  const idsByThread = await projectMessageIds(redis, viewerBoundCursors, options);
-  const summaries = await summarizeMessageFields(redis, idsByThread, userId, options);
+  const idsByThread = await measure('messageRangeMs', () => projectMessageIds(redis, viewerBoundCursors, options));
+  const summaries = await summarizeMessageFields(redis, idsByThread, userId, measure, options);
 
   return viewerBoundCursors.map(({ threadId }) => {
     const summary = summaries.get(threadId);

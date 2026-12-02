@@ -7,12 +7,13 @@ import { type RedisClient, VISIBILITY_RESOLVE_SEQ_LUA } from '@cat-cafe/shared/u
 import { messageFrom } from '../message-from.js';
 import type { IMessageStore } from '../ports/MessageStore.js';
 import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
-import type {
-  IThreadReadStateStore,
-  MeasureUnreadRead,
-  ThreadReadCoordinate,
-  ThreadReadState,
-  ThreadUnreadSummary,
+import {
+  type IThreadReadStateStore,
+  type MeasureUnreadRead,
+  type ThreadReadCoordinate,
+  type ThreadReadState,
+  type ThreadUnreadSummary,
+  unmeasuredUnreadRead,
 } from '../ports/ThreadReadStateStore.js';
 import { ReadStateKeys } from '../redis-keys/read-state-keys.js';
 
@@ -228,7 +229,7 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     userId: string,
     threadIds: string[],
     messageStore: IMessageStore,
-    measure: MeasureUnreadRead = (_stage, operation) => operation(),
+    measure: MeasureUnreadRead = unmeasuredUnreadRead,
     options?: StoreReadOptions,
   ): Promise<ThreadUnreadSummary[]> {
     throwIfStoreReadAborted(options);
@@ -269,7 +270,7 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
           : [];
       });
       const projected = await measure('messageProjectionMs', () =>
-        readProjection.call(messageStore, cursors, userId, options),
+        readProjection.call(messageStore, cursors, userId, options, measure),
       );
       const projectedByThread = new Map(projected.map((summary) => [summary.threadId, summary]));
       return threadIds.map((threadId, index) => {
