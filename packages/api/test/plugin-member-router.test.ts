@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -12,12 +13,42 @@ import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageS
 import type { AgentMessage, AgentServiceOptions } from '../src/domains/cats/services/types.js';
 import type { MemberCallbackIdentity } from '../src/domains/plugin/member-sessions/callback.js';
 import { createMemberSessionHost } from '../src/domains/plugin/member-sessions/host.js';
-import { createMemberSessionRouter } from '../src/domains/plugin/member-sessions/router.js';
 import { createPluginMemberSessions } from '../src/domains/plugin/member-sessions/service.js';
 import { MemberSessionStore } from '../src/domains/plugin/member-sessions/store.js';
+import { pendingWindowsProviderStops, type WindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
 import { memberSessionFixture } from './helpers/plugin-member-session-fixture.js';
 
-async function fixture(t: TestContext) {
+let createWindowsScope: typeof import('../src/utils/windows-provider-host.js').createWindowsProviderHostScope;
+Object.assign(globalThis, {
+  controlledMemberWindowsScope: (options: Parameters<typeof createWindowsScope>[0]) => createWindowsScope(options),
+});
+const windowsHostUrl = new URL('../src/utils/windows-provider-host.ts', import.meta.url).href;
+const fixtureUrl = `data:text/javascript,${encodeURIComponent(
+  `export * from ${JSON.stringify(windowsHostUrl)}; export const createWindowsProviderHostScope = globalThis.controlledMemberWindowsScope;`,
+)}`;
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      context.parentURL?.endsWith('/invocation/invoke-single-cat.ts') &&
+      specifier.endsWith('/windows-provider-host.js')
+    ) {
+      return { url: fixtureUrl, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (!url.endsWith('/invocation/invoke-single-cat.ts')) return loaded;
+    const source = loaded.source!.toString();
+    const guard = /process\.platform\s*===\s*['"]win32['"]\s*&&\s*service\.windowsProviderHosts/;
+    assert.match(source, guard);
+    return { ...loaded, source: source.replace(guard, 'service.windowsProviderHosts') };
+  },
+});
+const { createMemberSessionRouter } = await import('../src/domains/plugin/member-sessions/router.js');
+hooks.deregister();
+
+async function fixture(t: TestContext, windowsProviderHosts = false) {
   const f = memberSessionFixture();
   const directory = await mkdtemp(join(tmpdir(), 'member-router-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -116,6 +147,7 @@ async function fixture(t: TestContext) {
         workspace: { workingDirectory: directory, workingProjectRoot: directory, usesDefaultWorkspace: false },
       },
       service: {
+        windowsProviderHosts,
         supportsToolExecutionPolicy: () => true,
         async *invoke(prompt, options) {
           starts++;
@@ -213,6 +245,43 @@ async function fixture(t: TestContext) {
     cancel: () => cancellation.abort('user_cancel'),
   };
 }
+
+test('a controlled member forwards its original Windows Job proof and completes its own receipt', async (t) => {
+  let checks = 0;
+  createWindowsScope = async ({ execution }) =>
+    ({ execution, close: async () => ++checks > 1, clearEvidence: () => {} }) as WindowsProviderHostScope;
+  const f = await fixture(t, true);
+  const events = await f.collect();
+  const pending = events.find((event) => event.providerTeardown === 'unconfirmed');
+  assert.ok(pending);
+  const stop = pendingWindowsProviderStops.get(pending);
+  assert.ok(stop, 'the Queue must receive the non-wire proof on the forwarded event');
+  assert.equal(checks, 1);
+  const confirmedAt = await stop.confirmation();
+  assert.ok(confirmedAt);
+  const turn = await stop.settle(confirmedAt);
+  assert.equal(turn?.status, 'succeeded');
+  assert.equal(checks, 2);
+  const running = (await f.store.get(f.row.sessionId))!.value.executions['event-1']!;
+  assert.equal(running.phase, 'running');
+  await f.messages.commitLifecycleResponseTerminal(running.responseMessageId!, {
+    invocationId: stop.invocationId,
+    status: 'completed',
+    completedAt: turn.endedAt!,
+    content: 'the original response',
+    mentions: [],
+  });
+  await stop.settleMemberReceipt?.();
+  const settled = await f.port.execute({
+    sessionId: f.row.sessionId,
+    generation: 1,
+    executionId: 'event-1',
+    semanticCursor: 7,
+    content: 'LOCAL_EVENT',
+  });
+  assert.equal(settled.phase, 'succeeded');
+  assert.equal(settled.responseMessageId, running.responseMessageId);
+});
 
 test('one local event uses the existing child kernel, canonical response, tool history and terminal receipt', async (t) => {
   const f = await fixture(t);

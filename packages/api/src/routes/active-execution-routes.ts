@@ -18,6 +18,7 @@ import type { ITurnExecutionStore } from '../domains/cats/services/stores/ports/
 import type { DynamicTaskDef } from '../infrastructure/scheduler/DynamicTaskStore.js';
 import { migrateStoredProjectPath } from '../utils/persistent-project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
+import { isWindowsProviderFinalizing } from '../utils/windows-provider-host.js';
 import { projectHoldWaits } from './active-hold-wait-projection.js';
 import { nativeControlReceiptHooks, nativeLiveControlCommand } from './native-control-receipts.js';
 
@@ -76,6 +77,7 @@ export interface ActiveExecutionRouteDeps {
     catId: string;
     executionId: string;
     candidate: LiveExecutionCandidate;
+    providerFinalizing: boolean;
     request: FastifyRequest;
   }) =>
     | {
@@ -185,12 +187,27 @@ function canControlLiveExecution(thread: Thread, userId: string, candidate: Live
   return thread.createdBy === userId && (ownerUserId === 'scheduler' || ownerUserId === 'system');
 }
 
+function isFinalizingLiveExecution(threadId: string, userId: string, candidate: LiveExecutionCandidate): boolean {
+  return Boolean(
+    candidate.executionId &&
+      candidate.invocationId &&
+      isWindowsProviderFinalizing({
+        executionId: candidate.executionId,
+        invocationId: candidate.invocationId,
+        threadId,
+        userId: candidate.ownerUserId ?? userId,
+        catId: candidate.catId,
+      }),
+  );
+}
+
 function projectLiveExecution(
   thread: Thread,
   userId: string,
   candidate: LiveExecutionCandidate,
 ): ActiveExecutionProjection {
   const canControl = canControlLiveExecution(thread, userId, candidate);
+  const finalizing = isFinalizingLiveExecution(thread.id, userId, candidate);
   const realExecutionId = candidate.executionId ?? unresolvedExecutionId(thread.id, candidate);
   const executionId = canControl
     ? realExecutionId
@@ -202,6 +219,7 @@ function projectLiveExecution(
     threadTitle: thread.title,
     catId: candidate.catId,
     kind: 'live_invocation',
+    ...(finalizing ? { phase: 'finalizing' as const } : {}),
     ...(canControl && candidate.executionKind ? { executionKind: candidate.executionKind } : {}),
     startedAt: candidate.startedAt,
     cancelability: canControl
@@ -625,6 +643,7 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
         catId,
         executionId: candidate.executionId ?? executionId,
         candidate,
+        providerFinalizing: isFinalizingLiveExecution(threadId, access.userId, candidate),
         request,
       });
       if (result.controlPlaneUnavailable) {

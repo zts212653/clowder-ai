@@ -10,6 +10,7 @@ import {
   type StoredToolEvent,
 } from '../../cats/services/stores/ports/MessageStore.js';
 import type { AgentMessage, ToolExecutionPolicy } from '../../cats/services/types.js';
+import { pendingWindowsProviderStops } from '../../../utils/windows-provider-host.js';
 import type { MemberCallbackIdentity } from './callback.js';
 import type { MemberRuntimeFrame } from './runtime.js';
 import type { createPluginMemberSessions } from './service.js';
@@ -167,7 +168,18 @@ export function createMemberSessionRouter(deps: MemberRouterServices) {
           if (event.type === 'text') content += event.content ?? '';
           const tool = toStoredToolEvent(event, claim?.invocationId);
           if (tool) tools.push(tool);
-          yield { ...event, ...(claim ? { turnInvocationId: claim.invocationId } : {}) };
+          const memberClaim = claim;
+          const forwarded = { ...event, ...(memberClaim ? { turnInvocationId: memberClaim.invocationId } : {}) };
+          const stop = pendingWindowsProviderStops.get(event);
+          if (memberClaim && stop?.invocationId === memberClaim.invocationId) {
+            pendingWindowsProviderStops.set(forwarded, {
+              ...stop,
+              settleMemberReceipt: async () => {
+                await executions.settle(memberClaim);
+              },
+            });
+          }
+          yield forwarded;
         }
       } finally {
         if (claim) {

@@ -51,6 +51,7 @@ import type { QueueProcessor } from '../domains/cats/services/agents/invocation/
 import { queueEntryId } from '../domains/cats/services/agents/invocation/queue-ledger/QueueLedger.js';
 import { settleResponseFromDraft } from '../domains/cats/services/agents/invocation/response-draft-settlement.js';
 import { responseProducers } from '../domains/cats/services/agents/invocation/response-producer-registry.js';
+import { pendingWindowsJobLink } from '../domains/cats/services/agents/invocation/WindowsJobStopRecovery.js';
 import type { IDraftStore } from '../domains/cats/services/stores/ports/DraftStore.js';
 import type {
   IInvocationRecordStore,
@@ -73,6 +74,7 @@ import {
   projectPublicQueueEntry,
 } from '../utils/queue-enrichment.js';
 import { resolveUserId } from '../utils/request-identity.js';
+import { requestWindowsProviderFinalizationStop } from '../utils/windows-provider-host.js';
 import { type LiveExecutionCandidate, registerActiveExecutionRoutes } from './active-execution-routes.js';
 import { commitRecoveredFailedResponse } from './callback-a2a-trigger.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
@@ -993,6 +995,60 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     );
   };
 
+  /**
+   * A Queue route claims its reply before launching the provider and drops the claim when it
+   * returns. The exact reservation can remain because that provider's Windows Job is still
+   * unverified. Stop can end this abandoned logical turn, leaving the Job and slot protected.
+   */
+  const cancelAbandonedWindowsTurns = async (input: {
+    threadId: string;
+    userId: string;
+    catId: string;
+    executionId: string;
+    invocationId?: string;
+    request: FastifyRequest;
+    reason: string;
+  }): Promise<boolean> => {
+    const turns = opts.turnExecutionStore;
+    if (
+      !turns ||
+      !queueProcessor.listAbandonedProviderTeardowns?.(input.threadId, input.userId).includes(input.executionId)
+    )
+      return false;
+    const children = input.invocationId
+      ? [await turns.get(input.invocationId)]
+      : await turns.listByParent(input.executionId);
+    let canceled = false;
+    for (const child of children) {
+      if (
+        !child ||
+        child.status !== 'running' ||
+        child.parentInvocationId !== input.executionId ||
+        child.userId !== input.userId ||
+        child.threadId !== input.threadId ||
+        child.catId !== input.catId ||
+        responseProducers.has(child.invocationId)
+      )
+        continue;
+      const pendingJob = pendingWindowsJobLink(child);
+      if (pendingJob === 'unknown') throw new Error('windows_abandoned_turn_job_link_unknown');
+      // A confirmed Job can still have a running child while its terminal write is in flight.
+      const hasRecordedStop = child.providerStartedAt !== undefined && child.providerTeardownAt !== undefined;
+      if (pendingJob === 'none' && !hasRecordedStop) continue;
+      const ended = await turns.transitionTerminal(child.invocationId, {
+        status: 'canceled',
+        endedAt: Date.now(),
+        terminalReason: input.reason,
+      });
+      if (!ended.record || ended.record.status === 'running')
+        throw new Error('windows_abandoned_turn_stop_not_committed');
+      if (ended.record.status !== 'canceled') continue;
+      await settleStoppedChildResponse(ended.record, { ...input, publishResponse: true });
+      canceled = true;
+    }
+    return canceled;
+  };
+
   const reconcileInactiveLiveInvocation = async (input: {
     threadId: string;
     userId: string;
@@ -1293,7 +1349,15 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     resolveLiveExecutions: resolveAndRepairLiveExecutions,
     isLiveExecutionControlPlaneComplete: async (request) =>
       (await processOwnerSnapshotForRequest(request, opts.cliExecutionOwnerService)).complete,
-    cancelExactLiveInvocation: async ({ threadId, userId, catId, executionId, candidate, request }) => {
+    cancelExactLiveInvocation: async ({
+      threadId,
+      userId,
+      catId,
+      executionId,
+      candidate,
+      providerFinalizing,
+      request,
+    }) => {
       if (candidate.controlSource === 'process_owner' && opts.cliExecutionOwnerService && candidate.invocationId) {
         return cancelProcessOwnedInvocation({
           threadId,
@@ -1310,40 +1374,79 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         const controller = invocationTracker.getController?.(threadId, catId);
         const projectedChildId = candidate.activeRun?.invocationId;
         const childId = candidate.invocationId ?? projectedChildId;
+        let abandonedSettled = false;
         let child: TurnExecutionRecord | undefined;
         let stopIntentPersistenceUnconfirmed = false;
         if (turns && childId) {
           try {
-            const turn = await turns.get(childId);
-            if (
-              turn?.status === 'running' &&
-              turn.parentInvocationId === executionId &&
-              turn.threadId === threadId &&
-              turn.userId === userId &&
-              turn.catId === catId
-            ) {
-              child = turn;
-              // Record the request before handing it to the provider: teardown can outlive this Host.
-              if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };
-            }
+            abandonedSettled = await cancelAbandonedWindowsTurns({
+              threadId,
+              userId,
+              catId,
+              executionId,
+              invocationId: childId,
+              request,
+              reason: STOP_RESPONSE_REASON.userStop,
+            });
           } catch (err) {
-            request.log.error({ err, invocationId: childId }, 'could not confirm exact user Stop persistence');
-            stopIntentPersistenceUnconfirmed = true;
+            request.log.error({ err, executionId, invocationId: childId }, 'Windows Stop settlement failed');
+            return {
+              cancelled: false,
+              controlPlaneUnavailable: true,
+              error: '原执行终态未能写入，请重试',
+              code: 'EXECUTION_RESPONSE_SETTLEMENT_FAILED',
+            };
+          }
+          if (!abandonedSettled) {
+            try {
+              const turn = await turns.get(childId);
+              if (
+                turn?.parentInvocationId === executionId &&
+                turn.threadId === threadId &&
+                turn.userId === userId &&
+                turn.catId === catId
+              ) {
+                // The original child can win its terminal write while the Stop is in flight.
+                if (turn.status !== 'running') return { cancelled: false };
+                child = turn;
+                // Record the request before handing it to the provider: teardown can outlive this Host.
+                if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };
+              }
+            } catch (err) {
+              request.log.error({ err, invocationId: childId }, 'could not confirm exact user Stop persistence');
+              stopIntentPersistenceUnconfirmed = true;
+            }
           }
         }
-        // The ledger I/O may have yielded while this member took a new queue slot or turn.
+        // The original child can be settled even if the slot changed during ledger I/O.
+        // Only the originally selected controller and child can receive the live Stop.
         const activeChildId = invocationTracker.getActiveSlots(threadId).find((slot) => slot.catId === catId)
           ?.activeRun?.invocationId;
         if (
           invocationTracker.getExecutionId?.(threadId, catId) !== executionId ||
-          (controller && invocationTracker.getController?.(threadId, catId) !== controller) ||
+          invocationTracker.getController?.(threadId, catId) !== controller ||
           (projectedChildId && activeChildId !== projectedChildId) ||
-          ((child || stopIntentPersistenceUnconfirmed) && activeChildId && activeChildId !== childId)
+          ((abandonedSettled || child || stopIntentPersistenceUnconfirmed) &&
+            activeChildId &&
+            activeChildId !== childId)
         )
-          return { cancelled: false };
-        const result = cancelTrackedInvocation({ threadId, userId, catId, request });
-        if (!result.cancelled) return result;
+          return { cancelled: abandonedSettled, reconciled: abandonedSettled };
         const receipt = stopIntentPersistenceUnconfirmed ? { stopIntentPersistence: 'unconfirmed' as const } : {};
+        if (providerFinalizing && !abandonedSettled) {
+          if (!child) return { cancelled: false, controlPlaneUnavailable: true };
+          // The original finalizer still owns its response, session, and Queue reservation.
+          requestWindowsProviderFinalizationStop({
+            executionId,
+            invocationId: child.invocationId,
+            threadId,
+            userId,
+            catId,
+          });
+          return { cancelled: false, cancellationRequested: true, ...receipt };
+        }
+        const result = cancelTrackedInvocation({ threadId, userId, catId, request });
+        if (abandonedSettled) return { cancelled: true, reconciled: true };
+        if (!result.cancelled) return result;
         const teardownPending = child ? hasUnconfirmedProviderTeardown(child) : stopIntentPersistenceUnconfirmed;
         return teardownPending
           ? { cancelled: false, cancellationRequested: true, ...receipt }
@@ -2569,7 +2672,25 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       : [];
     for (const record of preResetRunningRecords) {
       for (const memberCat of record.targetCats as string[]) {
-        if (invocationTracker.has(threadId, memberCat)) continue;
+        if (invocationTracker.has(threadId, memberCat)) {
+          try {
+            await cancelAbandonedWindowsTurns({
+              threadId,
+              userId: guard.userId,
+              catId: memberCat,
+              executionId: record.id,
+              request,
+              reason: STOP_RESPONSE_REASON.forceReset,
+            });
+          } catch (err) {
+            request.log.error({ err, executionId: record.id }, 'Windows reset settlement failed');
+            return reply.code(503).send({
+              error: '原执行终态未能写入，请重试',
+              code: 'EXECUTION_RESPONSE_SETTLEMENT_FAILED',
+            });
+          }
+          continue;
+        }
         const refusal = await refuseUnconfirmedProviderStop({
           threadId,
           userId: guard.userId,
@@ -2729,12 +2850,26 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         canceledRecords++;
       }
     }
-    const lockRelease = releaseAgentSessionLocks(
-      { threadId, userId: guard.userId },
-      request,
-      'force-reset',
-      cancelAllResult.executionIds,
+    // A repeated reset may find no active tracker after ending the logical turn. Its exact
+    // abandoned Jobs still retain their session mutex while physical stop remains unconfirmed.
+    const abandonedExecutions = queueProcessor.listAbandonedProviderTeardowns?.(threadId, guard.userId) ?? [];
+    const awaitingJobStop = await Promise.all(
+      abandonedExecutions.map(async (executionId) => {
+        const children = (await opts.turnExecutionStore?.listByParent(executionId)) ?? [];
+        return children.some(
+          (child) =>
+            child.parentInvocationId === executionId &&
+            child.threadId === threadId &&
+            child.userId === guard.userId &&
+            pendingWindowsJobLink(child) !== 'none',
+        )
+          ? [executionId]
+          : [];
+      }),
     );
+    const lockRelease = releaseAgentSessionLocks({ threadId, userId: guard.userId }, request, 'force-reset', [
+      ...new Set([...cancelAllResult.executionIds, ...awaitingJobStop.flat()]),
+    ]);
     for (const catId of lockRelease.catIds ?? []) slotsToRelease.add(catId);
 
     // QueueProcessor slots are not user-scoped. Re-check ownership at the final cleanup boundary,
