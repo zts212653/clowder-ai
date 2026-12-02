@@ -466,9 +466,16 @@ test(
           page.on('console', (m) => {
             if (m.type() === 'error') console.error(m.text());
           });
+          await page.addInitScript(() => {
+            if (!sessionStorage.getItem('artifact-sidebar-seeded')) {
+              localStorage.setItem('clowder-proto3:sidebar-group-mode', JSON.stringify('project'));
+              sessionStorage.setItem('artifact-sidebar-seeded', '1');
+            }
+          });
           try {
             await page.goto(app.url + '/?theme=' + theme);
             await page.waitForFunction(() => window.artifactFixtureReady, undefined, { timeout: 10000 });
+            assert.equal(await page.evaluate(() => VM.cafeNavShell().group), 'project');
             if (mobile) await page.evaluate("A.set({path:'s.tweaks.theme',v:'dark'})");
             const message = page.locator('[data-stream] > [data-mid="hold-notice"]');
             const dock = message.locator('[data-artifact-dock]');
@@ -545,9 +552,15 @@ test(
             await page.getByText('Clowder AI 开发 SOP', { exact: false }).first().waitFor({ timeout: 5000 });
             await page.waitForFunction(() => window.artifactOpenedFiles.length === 1);
             const opened = await page.evaluate(() => window.artifactOpenedFiles);
+            assert.equal(await page.evaluate(() => VM.cafeNavShell().group), 'project');
             // Return to the conversation with workbench B selected before testing the second entry.
             await page.reload();
             await page.waitForFunction(() => window.artifactFixtureReady);
+            assert.equal(await page.evaluate(() => VM.cafeNavShell().group), 'project');
+            assert.equal(
+              await page.evaluate(() => localStorage.getItem('clowder-proto3:sidebar-group-mode')),
+              JSON.stringify('project'),
+            );
             await dock.locator('button').click();
             await page.waitForFunction(() => window.artifactOpenedFiles.length === 1);
             opened.push(...(await page.evaluate(() => window.artifactOpenedFiles)));
