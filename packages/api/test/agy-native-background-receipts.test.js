@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  appendFileSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -15,6 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { recordApprovedAgyCommand, recordPostToolUseAgyCommand } from '../../../scripts/agy-native-task-ledger.mjs';
 import { AgyNativeAgentService } from '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
+import { probeBackgroundReads } from './helpers/agy-background-read-probe.mjs';
 
 // Captured native stream shape, plus either a previously hydrated ledger binding
 // or the CLI's direct transcript receipt (no PostToolUse for an ACTIVE command).
@@ -130,7 +132,48 @@ function writeApprovedFixture(root, profileHome, workspace, variant) {
     : undefined;
 }
 
-async function replay(t, variant = 'matched', multiTurn = false) {
+async function* nextBackgroundTurn(profileHome, workspace) {
+  yield {
+    event: 'step_update',
+    step_update: { conversation_id: session, step_index: 2, step_type: 'user_input', state: 'DONE' },
+  };
+  recordApprovedAgyCommand(
+    { conversationId: session, stepIdx: 3, toolCall: { id: 'second-call' } },
+    workspace,
+    command,
+    { profileHome },
+  );
+  const transcript = join(
+    profileHome,
+    '.gemini/antigravity-cli/brain',
+    session,
+    '.system_generated/logs/transcript.jsonl',
+  );
+  appendFileSync(
+    transcript,
+    `${JSON.stringify({
+      step_index: 3,
+      type: 'GENERIC',
+      source: 'MODEL',
+      status: 'RUNNING',
+      content: `task id: ${session}/task-3\nTask Description: ${command}\nTask logs are available at: file:///unused`,
+    })}\n`,
+  );
+  yield {
+    event: 'step_update',
+    step_update: {
+      conversation_id: session,
+      step_index: 3,
+      step_type: 'tool',
+      state: 'ACTIVE',
+      tool_name: 'run_command',
+      tool_info: { name: 'run_command', parameters: { CommandLine: command } },
+    },
+  };
+  yield { event: 'result', result: { conversation_id: session, status: 'SUCCESS', response: 'Next task launched.' } };
+}
+
+async function replay(t, variant = 'matched', multiTurn = false, beforeResult = () => {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-background-receipt-')));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -143,9 +186,20 @@ async function replay(t, variant = 'matched', multiTurn = false) {
   });
   const messages = [];
   let unhydratedLedger;
+  let dispatcher;
   for await (const message of service.invoke('fixture', {
     workingDirectory: workspace,
-    ...(multiTurn ? { activeRunDispatch: { invocationId: 'background-fixture', register: () => () => {} } } : {}),
+    ...(multiTurn
+      ? {
+          activeRunDispatch: {
+            invocationId: 'background-fixture',
+            register: (value) => {
+              dispatcher = value;
+              return () => {};
+            },
+          },
+        }
+      : {}),
     spawnCliOverride: async function* (launch) {
       launch.onStdinReady?.(() => {});
       yield {
@@ -212,6 +266,17 @@ async function replay(t, variant = 'matched', multiTurn = false) {
             ...(variant === 'malformed' ? { tool_info: { output: 42 } } : {}),
           },
         };
+      beforeResult(profileHome);
+      if (variant === 'two-turns')
+        assert.equal(
+          (
+            await dispatcher.dispatch(
+              { text: 'next', messageIds: ['next'], deliveryId: 'next' },
+              { expectedInvocationId: 'background-fixture', force: false },
+            )
+          ).accepted,
+          true,
+        );
       yield {
         event: 'result',
         result: {
@@ -221,6 +286,7 @@ async function replay(t, variant = 'matched', multiTurn = false) {
           ...(variant === 'carrier-error' ? { error: 'Carrier failed.' } : {}),
         },
       };
+      if (variant === 'two-turns') yield* nextBackgroundTurn(profileHome, workspace);
     },
   }))
     messages.push(message);
@@ -235,6 +301,42 @@ async function replay(t, variant = 'matched', multiTurn = false) {
     diagnostic: messages.at(-1)?.metadata?.diagnostics?.agyNative,
   };
 }
+
+test('zero matching approved commands never read the native transcript', async (t) => {
+  const probe = await probeBackgroundReads(t, (arm) => replay(t, 'different-command', false, arm));
+  assert.equal(probe.reads.length, 0);
+  assert.equal(probe.result.result.toolResultStatus, 'error');
+});
+
+for (const multiTurn of [false, true]) {
+  test(`background lookup reads once off the HTTP loop (continuous input: ${multiTurn})`, async (t) => {
+    const probe = await probeBackgroundReads(t, (arm) => replay(t, 'matched', multiTurn, arm));
+    assert.deepEqual(
+      {
+        reads: probe.reads.length,
+        outsideApi: probe.reads.every((read) => read.pid !== process.pid),
+        httpServedDuringRead: probe.servedDuringRead,
+      },
+      { reads: 1, outsideApi: true, httpServedDuringRead: true },
+    );
+    assert.equal(probe.result.result.toolResultStatus, 'unknown');
+    assert.equal(probe.result.diagnostic.toolResultsConfirmed, false);
+  });
+}
+
+test('continuous input obtains a fresh receipt for each accepted turn', async (t) => {
+  const { messages, diagnostic } = await replay(t, 'two-turns', true);
+  const results = messages.filter((message) => message.type === 'tool_result');
+  assert.deepEqual(
+    results.map((result) => result.toolResultStatus),
+    ['unknown', 'unknown'],
+  );
+  assert.match(results[0].content, /task-1/);
+  assert.match(results[1].content, /task-3/);
+  assert.deepEqual(diagnostic.backgroundCommands, [{ stepIndex: 3, taskId: `${session}/task-3` }]);
+  assert.equal(messages.filter((message) => message.semanticEvent?.kind === 'warning').length, 0);
+  assert.equal(messages.at(-1).errorCode, undefined);
+});
 
 test('native background launch receipt avoids a false failed command and warning, without confirming completion', async (t) => {
   const { messages, result, diagnostic } = await replay(t);

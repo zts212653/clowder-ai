@@ -16,7 +16,7 @@ process liveness or authorizes replay.
 
 ## Fix
 
-At each verified native result boundary, read the existing command ledger in
+At the host projection boundary, read the existing command ledger in
 read-only mode, including approved commands whose task ID is still null. A
 background command does not trigger `PostToolUse` while it remains `ACTIVE`;
 when it is the last or only command, no later hook hydrates the ledger binding.
@@ -34,6 +34,15 @@ as symlinked files; the transcript also has a 16 MiB size limit. Do not write
 transcript bindings back to SQLite. Both hydrated and unbound commands require
 an unambiguous matching approved conversation, step and original command; only
 an otherwise valid `ACTIVE` command is eligible.
+
+SQLite queries, physical-path checks, transcript reading and parsing all run
+in the existing bounded module-process executor, away from the API event loop.
+Zero matching approved commands return before touching the transcript. A single
+turn reads once at process end; continuous input reads once at its result and
+reuses that snapshot until the turn closes, then starts a fresh lookup for the
+next turn. Later transport and cancellation evidence still retains its meaning.
+The executor bounds concurrency, queueing, memory and lookup time (five seconds
+including queue time); cancellation or unavailable evidence retains the warning.
 
 Project a matched command as `toolResultStatus: unknown`, retaining its task ID
 and stating that its final result has not been reported. Do not emit the generic
@@ -69,6 +78,9 @@ command. The ledger writer, permissions and native protocol vocabulary are uncha
   and oversized files; ledger controls also reject hardlinks and redirected
   config or profile-data directories. Partial JSON lines do not hide a valid
   earlier record.
+- A 14 MiB synthetic transcript and controlled slow-file read verify zero reads
+  without an approved match, one isolated read per turn, and an actual HTTP
+  response while the read is still in progress, in both input modes.
 
 This record describes the implementation and isolated verification. It does not
 claim that the running installation has loaded the change.

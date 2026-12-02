@@ -8,7 +8,7 @@ import type { AgyNativeLaunchPlan } from '../agy-native-launch.js';
 import { AgyNativeProgress } from '../agy-native-progress.js';
 import { asRecord } from '../agy-native-stream-validation.js';
 import { type AgyNativeObservedTurn, observeAgyNativeTurn, projectAgyNativeTurn } from '../agy-native-turn.js';
-import { withAgyBackgroundReceipts } from './agy-native-background-receipts.js';
+import { createAgyBackgroundReceiptReader } from './agy-native-background-receipts.js';
 import { AgyNativeCapacityObserver } from './agy-native-capacity-observer.js';
 import { AgyNativeImagePublisher } from './agy-native-image-publisher.js';
 import { recoverAgyNativeMcpSpill } from './agy-native-mcp-spill.js';
@@ -155,6 +155,11 @@ export async function* runAgyNativeInvocation(input: {
         log.warn({ error }, 'Native AGY checkpoint capacity evidence could not be persisted');
       }
     };
+    const readBackgroundReceipts = createAgyBackgroundReceiptReader(
+      launch.binding.profileHome,
+      Boolean(runInput),
+      options?.signal,
+    );
     for await (const rawObservation of observeAgyNativeTurn(
       archiveNativeStream(stream, options?.invocationId, rawArchive, (eventType) => {
         lastNativeEventType = eventType;
@@ -176,13 +181,7 @@ export async function* runAgyNativeInvocation(input: {
       options?.signal,
       multiTurn,
     )) {
-      const observation =
-        'observed' in rawObservation
-          ? {
-              ...rawObservation,
-              observed: withAgyBackgroundReceipts(rawObservation.observed, launch.binding.profileHome),
-            }
-          : rawObservation;
+      const observation = await readBackgroundReceipts(rawObservation);
       if (observation.kind === 'init') {
         await launch.bindSession(observation.sessionId);
         await continuityInput?.acceptVerifiedInit(observation.sessionId);
