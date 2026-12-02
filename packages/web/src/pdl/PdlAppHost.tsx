@@ -1725,13 +1725,13 @@ function ChatBinding({
             throw error;
           });
           if (apiSessionIdentity.getSnapshot() !== owner) return;
+          const confirmed = await window.clowderChat.confirm('threadStorageTrash', {
+            title: plan?.title ?? current.current.threads.find((thread) => thread.id === id)?.title,
+            transcript: plan?.transcript ?? false,
+            worktrees: plan?.worktrees?.length ?? 0,
+          });
+          if (!confirmed || apiSessionIdentity.getSnapshot() !== owner) return;
           if (plan) {
-            const confirmed = await window.clowderChat.confirm('threadStorageTrash', {
-              title: plan.title,
-              transcript: plan.transcript,
-              worktrees: plan.worktrees?.length ?? 0,
-            });
-            if (!confirmed || apiSessionIdentity.getSnapshot() !== owner) return;
             await write(lifecycle, {
               action: 'apply',
               planId: plan.planId,

@@ -5,10 +5,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { createManagedTranscriptTrash } from '../src/domains/cats/services/stores/managed-transcript-trash.ts';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.ts';
 import { createThreadStorageLifecycle } from '../src/domains/cats/services/stores/thread-storage-lifecycle.ts';
+import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.ts';
 import { threadsRoutes } from '../src/routes/threads.ts';
 
 test('archived threads stay reachable through the Host sidebar if the plugin is unavailable', async (t) => {
@@ -224,20 +226,47 @@ test('moves the owned transcript with the thread, preserves a restore conflict, 
 
   const app = Fastify();
   t.after(() => app.close());
+  await app.register(cookie);
+  await app.register(sessionAuthPlugin);
+  await app.register(sessionRoute, { ownerUserId: 'a' });
+  let enabled = true;
   await app.register(threadsRoutes, {
     threadStore: threads,
+    archiveAvailable: () => enabled,
     threadStorageLifecycle: service,
     threadStorageLifecycleOwner: 'a',
   });
-  const host = (payload, owner = 'a') =>
-    app.inject({
-      method: 'POST',
-      url: '/api/threads/storage-lifecycle',
-      headers: { 'x-cat-cafe-user': owner },
-      payload,
-    });
+  async function session(userId, remoteAddress) {
+    const response = await app.inject({ url: '/api/session', remoteAddress });
+    assert.equal(response.json().userId, userId);
+    return { cookie: response.headers['set-cookie'].split(';')[0] };
+  }
+  const ownerHeaders = await session('a');
+  const anotherOwnerSession = await session('a');
+  const accountHeaders = await session('default-user', '192.0.2.7');
+  const host = (payload, headers = ownerHeaders) =>
+    app.inject({ method: 'POST', url: '/api/threads/storage-lifecycle', headers, payload });
   const sidebarIntent = { action: 'plan', threadId: thread.id, intent: 'trash' };
-  assert.equal((await host(sidebarIntent, 'b')).statusCode, 403);
+  assert.equal((await host(sidebarIntent, { 'x-cat-cafe-user': 'a' })).statusCode, 401);
+  assert.equal((await host(sidebarIntent, accountHeaders)).statusCode, 404);
+  assert.equal(
+    (await app.inject({ method: 'DELETE', url: `/api/threads/${thread.id}`, headers: accountHeaders })).statusCode,
+    403,
+  );
+  for (const pluginEnabled of [true, false]) {
+    enabled = pluginEnabled;
+    const own = await threads.create('default-user', `sidebar fixture ${enabled}`);
+    const url = `/api/threads/${own.id}`;
+    assert.equal((await host({ ...sidebarIntent, threadId: own.id }, accountHeaders)).statusCode, 404);
+    assert.equal((await threads.get(own.id)).deletedAt, undefined, 'cancelling after preflight retains the thread');
+    const deleted = await app.inject({ method: 'DELETE', url, headers: accountHeaders });
+    assert.equal(deleted.statusCode, 204, deleted.body);
+    assert.ok((await threads.get(own.id)).deletedAt);
+    assert.equal((await app.inject({ method: 'POST', url: url + '/restore', headers: ownerHeaders })).statusCode, 403);
+    const restored = await app.inject({ method: 'POST', url: url + '/restore', headers: accountHeaders });
+    assert.equal(restored.statusCode, 200, restored.body);
+    assert.equal((await threads.get(own.id)).deletedAt ?? null, null);
+  }
   const preview = await host(sidebarIntent);
   assert.equal(preview.statusCode, 200, preview.body);
   assert.equal(preview.json().transcript, true);
@@ -245,6 +274,10 @@ test('moves the owned transcript with the thread, preserves a restore conflict, 
   const planId = preview.json().planId;
   const sidebarApply = { action: 'apply', planId, operationId: planId, selectedIds: [] };
   assert.deepEqual(await service(sidebarApply, scope), { reason: 'plan-unavailable' });
+  const rejected = await host(sidebarApply, anotherOwnerSession);
+  assert.equal(rejected.statusCode, 409, rejected.body);
+  assert.equal(rejected.json().code, 'plan-unavailable');
+  assert.ok(existsSync(original));
   const sidebarReceipt = await host(sidebarApply);
   assert.equal(sidebarReceipt.statusCode, 200, sidebarReceipt.body);
   assert.equal(sidebarReceipt.json().state, 'applied');
@@ -253,7 +286,7 @@ test('moves the owned transcript with the thread, preserves a restore conflict, 
   const sidebarRestore = await app.inject({
     method: 'POST',
     url: `/api/threads/${thread.id}/restore`,
-    headers: { 'x-cat-cafe-user': 'a' },
+    headers: ownerHeaders,
   });
   assert.equal(sidebarRestore.statusCode, 200, sidebarRestore.body);
   assert.equal(await readFile(join(original, 'events.ndjson'), 'utf8'), 'original');

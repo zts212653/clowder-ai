@@ -6,7 +6,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { parentPort, workerData } from 'node:worker_threads';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { parsePrSource, readPrTruth, worktreePrBinding } from './lib/worktree-pr.mjs';
-import { moveToQuarantine, quarantineRoot, readQuarantineRecords } from './lib/worktree-quarantine.mjs';
+import {
+  belongsToQuarantineRepo,
+  moveToQuarantine,
+  quarantineRoot,
+  readQuarantineRecords,
+} from './lib/worktree-quarantine.mjs';
 import { classifyEntry, DEFAULT_POLICY } from './lib/worktree-reaper-core.mjs';
 import { isAncestor, latestTrackedWriteMs, officialMergeRef, safeRealpath } from './lib/worktree-reaper-probes.mjs';
 import { latestIgnoredWriteMs } from './lib/worktree-reaper-risk.mjs';
@@ -20,18 +25,27 @@ export function quarantinedNotices(repo) {
   const root = quarantineRoot(dirname(safeRealpath(repo)));
   return [...readQuarantineRecords(root, { details: true }).values()].flatMap((record) => {
     const n = record.notice;
-    if (!n || n.path !== record.from || existsSync(record.from) || !existsSync(record.to)) return [];
+    if (
+      !n ||
+      !belongsToQuarantineRepo(record, repo) ||
+      n.path !== record.from ||
+      existsSync(record.from) ||
+      !existsSync(record.to)
+    )
+      return [];
     return [
       { ...n, key: quarantineKey(n.key), kind: 'merged-quarantined', archivePath: record.to, restore: record.restore },
     ];
   });
 }
 
-export function priorQuarantine(root, { path, head, owner, threadId, userId, sourceRef, key }) {
+export function priorQuarantine(repo, { path, head, owner, threadId, userId, sourceRef, key }) {
+  const root = quarantineRoot(dirname(safeRealpath(repo)));
   return [...readQuarantineRecords(root, { details: true }).values()].find((r) => {
     const n = r.notice;
     return (
       n?.key === key &&
+      belongsToQuarantineRepo(r, repo) &&
       r.from === path &&
       n.userId === userId &&
       n.threadId === threadId &&
@@ -64,7 +78,7 @@ export async function quarantineMergedNotice({
       reason,
     };
   const root = quarantineRoot(dirname(safeRealpath(repo)));
-  const prior = priorQuarantine(root, { ...notice, path });
+  const prior = priorQuarantine(repo, { ...notice, path });
   if (prior) {
     if (existsSync(path)) return { reason: 'restored-worktree' };
     if (!existsSync(prior.to)) return { reason: 'quarantine-location-changed' };
@@ -96,12 +110,11 @@ export async function quarantineMergedNotice({
   const opts = {
     repo,
     automatic: true,
-    readOwnerState: () => state,
     now,
     cwdProbe: nativeWindows ? () => null : cwdProbe,
   };
-  const inspect = (checkOccupancy) => {
-    const facts = planReapEntry(path, opts);
+  const inspect = (checkOccupancy, snapshot) => {
+    const facts = planReapEntry(path, { ...opts, readOwnerState: () => snapshot });
     if (!nativeWindows || !facts || facts.quarantined || !facts.registered) return facts;
     // Evaluate inexpensive rejection reasons first. This provisional pass never moves an entry.
     const eligible = classifyEntry({ ...facts, busy: false }, undefined, now);
@@ -109,7 +122,7 @@ export async function quarantineMergedNotice({
     const observed = { ...facts, busy: windowsWorktreeBusy(path) };
     return { ...observed, ...classifyEntry(observed, undefined, now) };
   };
-  const entry = inspect(false);
+  const entry = inspect(false, state);
   if (!entry || entry.quarantined || entry.head !== head || entry.lifecycle?.owner !== owner)
     return { reason: 'origin-changed' };
   const origin = entry.lifecycle.origin;
@@ -132,16 +145,13 @@ export async function quarantineMergedNotice({
     key !== mergedNoticeKey(repo, notice.path, head, owner, sourceRef, truth.mergedAt, entry.lifecycle.createdAt)
   )
     return { reason: 'merge-unverified' };
-  const checked = inspect(true);
-  if (!checked) return { reason: 'origin-changed' };
-  if (checked.verdict !== 'quarantine') return keepWithActivity(checked);
-  if (checked.head !== head || !isDeepStrictEqual(checked.lifecycle, entry.lifecycle))
-    return { reason: 'origin-changed' };
   const ownerState = await readOwnerState();
   const currentHold = protectOwnerActivity(ownerState);
   if (currentHold) return currentHold;
-  const final = classifyEntry({ ...checked, ownerState }, undefined, now);
-  if (final.verdict !== 'quarantine') return { reason: final.reason };
+  const checked = inspect(true, ownerState);
+  if (!checked || checked.head !== head || !isDeepStrictEqual(checked.lifecycle, entry.lifecycle))
+    return { reason: 'origin-changed' };
+  if (checked.verdict !== 'quarantine') return keepWithActivity(checked);
   const writtenAt = latestTrackedWriteMs(path);
   if (writtenAt === null) return { reason: 'idle-unknown' };
   const activeWrite = recentWrite(writtenAt);

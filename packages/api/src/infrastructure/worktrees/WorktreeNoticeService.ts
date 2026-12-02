@@ -69,6 +69,7 @@ interface Deps {
   warn: (message: string) => void;
   queryEnv?: NodeJS.ProcessEnv;
   isolationPolicy?: () => Promise<{ retain: number; automatic: boolean; revision: number } | undefined>;
+  deploymentRepo?: () => Promise<string | undefined>;
 }
 
 export class WorktreeNoticeService {
@@ -281,12 +282,16 @@ export class WorktreeNoticeService {
     const controller = new AbortController();
     this.controller = controller;
     const roots = this.deps.repoRoots ? await this.deps.repoRoots() : [this.deps.repoRoot];
-    const deployment = resolve(this.deps.repoRoot);
+    const deployment = this.deps.deploymentRepo ? await this.deps.deploymentRepo() : resolve(this.deps.repoRoot);
     let delivered = 0;
     for (const repo of new Set(roots)) {
       if (controller.signal.aborted) break;
       try {
-        delivered += await this.scanRepo(repo, controller.signal, pathsEqual(resolve(repo), deployment));
+        delivered += await this.scanRepo(
+          repo,
+          controller.signal,
+          Boolean(deployment && pathsEqual(resolve(repo), deployment)),
+        );
       } catch (error) {
         if (!this.stopped) this.deps.warn(`worktree notice scan failed: ${String(error)}`);
       }
@@ -340,7 +345,7 @@ export class WorktreeNoticeService {
         `${result.unroutable.length} worktree expiry facts lack verified thread provenance; inventory retains the paths for maintenance`,
       );
     let delivered = 0;
-    const policy = await this.deps.isolationPolicy?.();
+    const policy = deployment ? await this.deps.isolationPolicy?.() : undefined;
     const isolatedPaths = new Set<string>();
     if (policy?.automatic && this.deps.ownerUserId && this.deps.readOwnerState) {
       const completed = await runOwnerWorktreeRetention({

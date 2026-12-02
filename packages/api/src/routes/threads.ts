@@ -1560,18 +1560,16 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
   });
 
   app.post('/api/threads/storage-lifecycle', async (request, reply) => {
-    const owner = resolveStrictUserId(request);
-    if (!owner || SYSTEM_USER_IDS.has(owner)) return reply.code(401).send({ error: 'Authentication required' });
-    if (!opts.threadStorageLifecycle) {
+    const { sessionUserId: owner, sessionBindingId, assertSessionCurrent } = request;
+    if (!owner || !sessionBindingId || !assertSessionCurrent || SYSTEM_USER_IDS.has(owner))
+      return reply.code(401).send({ error: 'Authenticated browser session required' });
+    if (!opts.threadStorageLifecycle || owner !== opts.threadStorageLifecycleOwner || !request.sessionIsLocalOwner) {
       return reply.code(404).send({ error: 'Conversation storage lifecycle unavailable' });
-    }
-    if (owner !== opts.threadStorageLifecycleOwner) {
-      return reply.code(403).send({ error: 'Conversation storage lifecycle unavailable for this account' });
     }
     const result = await opts.threadStorageLifecycle(request.body, {
       owner,
-      instanceId: 'host-thread-route',
-      assertCurrent: async () => {},
+      instanceId: `host-thread-route:${sessionBindingId}`,
+      assertCurrent: async () => assertSessionCurrent(),
     });
     if ('reason' in result && result.reason) {
       return reply.code(result.reason === 'invalid-request' ? 400 : 409).send({
@@ -1585,6 +1583,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
   // DELETE /api/threads/:id - 删除对话 (with cascade delete)
   app.delete('/api/threads/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
+    const userId = resolveStrictUserId(request);
+    if (!userId || SYSTEM_USER_IDS.has(userId)) return reply.code(401).send({ error: 'Authentication required' });
 
     // Protect active invocations from deletion (#35)
     // Atomic: guardDelete checks has() + marks "deleting" in one synchronous tick.
@@ -1604,7 +1604,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     try {
       const thread = await threadStore.get(id);
-      const userId = resolveUserId(request, {});
+      if (thread && thread.createdBy !== userId && !SYSTEM_USER_IDS.has(thread.createdBy))
+        return reply.code(403).send({ error: 'Only the thread owner can delete it' });
 
       // F095 Phase G + F192 livefix: Protect system threads from casual deletion.
       // Covers both IM Hub (connectorHubState) and eval domain (systemKind) threads.
@@ -1622,6 +1623,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       }
 
       // F095 Phase D: Soft-delete instead of hard delete — data preserved for trash bin
+      request.assertSessionCurrent?.();
       const deleted = await threadStore.softDelete(id);
       if (!deleted) {
         reply.status(400);

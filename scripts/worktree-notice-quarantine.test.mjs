@@ -45,6 +45,22 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
     });
     assert.equal(changed.reason, 'owner-pinned');
     assert.equal(existsSync(path), true);
+    reads = 0;
+    const lateFile = join(path, 'tmp', 'late.env');
+    const lateWrite = await quarantineMergedNotice({
+      ...options,
+      readOwnerState: async () => {
+        if (++reads === 2) {
+          mkdirSync(join(path, 'tmp'));
+          writeFileSync(lateFile, 'new original');
+        }
+        return { owned: true, pinned: false, working: false };
+      },
+    });
+    assert.equal(lateWrite.reason, 'preserved-git-state');
+    assert.equal(readFileSync(lateFile, 'utf8'), 'new original');
+    rmSync(lateFile);
+    rmdirSync(join(path, 'tmp'));
     const ownerState = await options.readOwnerState();
     const sevenDaysAgo = options.now - 7 * 86_400_000;
     assert.equal(

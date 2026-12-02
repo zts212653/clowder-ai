@@ -1971,7 +1971,9 @@ async function initializeApi(
   const schedulerDeliver = createDeliverFn({ messageStore, socketManager, persistedQueueDelivery });
   const { WorktreeNoticeService } = await import('./infrastructure/worktrees/WorktreeNoticeService.js');
   const { WorktreeNoticeStartGuard } = await import('./infrastructure/worktrees/WorktreeNoticeStartGuard.js');
-  const { managedWorktreeRepos } = await import('./infrastructure/worktrees/managed-worktree-repos.js');
+  const { deploymentWorktreeRepo, managedWorktreeRepos } = await import(
+    './infrastructure/worktrees/managed-worktree-repos.js'
+  );
   const { createWorktreePolicyStore, createWorktreeRetentionFactory } = await import(
     './infrastructure/worktrees/plugin-worktree-retention.js'
   );
@@ -2052,16 +2054,16 @@ async function initializeApi(
     ownerUserId: privateUserId,
     quarantineUserId,
     repoRoots: worktreeRepos,
+    deploymentRepo: () => deploymentWorktreeRepo(repoRoot),
     readOwnerState: readWorktreeOwnerState,
     isolationPolicy: async () => {
       const policy = await worktreePolicy?.get(privateUserId);
-      if (!policy) return undefined;
+      if (policy?.revision == null) return undefined;
       const active = await storageGovernanceEnabled('worktree-policy');
-      if (!active && policy.revision == null) return undefined;
+      if (!active) return undefined;
       return {
         ...policy.value,
-        revision: policy.revision ?? 0,
-        automatic: active && policy.value.automatic,
+        revision: policy.revision,
       };
     },
     repoRoot,
