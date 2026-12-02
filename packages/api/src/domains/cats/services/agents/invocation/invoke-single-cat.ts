@@ -5658,6 +5658,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
 
+        // A carrier may report failure only on its terminal frame. Both routes settle the
+        // original response from error events, including when there is no assistant text.
+        if (
+          msg.errorCode &&
+          !hadError &&
+          !signal?.aborted &&
+          msg.errorCode !== 'INVOCATION_CANCELLED' &&
+          msg.errorCode !== 'cancelled'
+        ) {
+          outputs.push({
+            type: 'error',
+            catId,
+            errorCode: msg.errorCode,
+            error: '执行客户端报告本次请求失败，未返回具体说明。',
+            timestamp: msg.timestamp,
+          });
+        }
         outputs.push({ ...msg, isFinal: isLastCat });
       } else {
         // F153 Phase I: agent_loop is telemetry-only — record marker, never push to outputs
