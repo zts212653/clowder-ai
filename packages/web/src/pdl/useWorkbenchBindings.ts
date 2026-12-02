@@ -49,7 +49,7 @@ interface ProjectSetupRead {
 interface FileReadTarget {
   worktreeId: string;
   path: string;
-  isCurrent: () => boolean;
+  conversation: object;
 }
 export function useWorkbenchBindings(
   data: ChatData,
@@ -175,11 +175,16 @@ export function useWorkbenchBindings(
   const execution = useExecutionBindings(data, state.current, needed.execution);
   const [opened, setOpened] = useState<{ worktreeId: string; file: FileData } | null>(null);
   const [fileTarget, setFileTarget] = useState<FileReadTarget | null>(null);
+  // A failed navigation leaves the selected read alive. Only a committed target
+  // replacement or a conversation transition retires it (including A -> B -> A).
+  const fileConversation = useRef({ threadId: data.threadId });
+  if (fileConversation.current.threadId !== data.threadId) fileConversation.current = { threadId: data.threadId };
   // Retire the old target synchronously, before React runs the next read effect.
   const activeFileTarget = useRef<FileReadTarget | null>(null);
   const fileTargetCurrent = (target: FileReadTarget | null): target is FileReadTarget =>
-    target !== null && target === activeFileTarget.current && target.isCurrent();
-  const openFileTarget = (target: FileReadTarget) => {
+    target !== null && target === activeFileTarget.current && target.conversation === fileConversation.current;
+  const openFileTarget = (location: Pick<FileReadTarget, 'worktreeId' | 'path'>) => {
+    const target = { ...location, conversation: fileConversation.current };
     activeFileTarget.current = target;
     setFileTarget(target);
   };
@@ -418,6 +423,8 @@ export function useWorkbenchBindings(
     };
   }, [needed.file, fileScope, opened?.file.sha256]);
   const action = async (name: string, args: Record<string, string>, _element?: HTMLElement, isCurrent = () => true) => {
+    const conversation = fileConversation.current;
+    const fileOpenCurrent = () => conversation === fileConversation.current && isCurrent();
     if (name === 'projectBrowse') {
       ++completionRead.current;
       picker.current = { ...picker.current, completions: { prefix: '', entries: [] } };
@@ -527,7 +534,7 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileOpen': {
-        if (!isCurrent()) return false;
+        if (!fileOpenCurrent()) return false;
         const worktreeId = args.w || workspace.worktreeId,
           path = args.p;
         if (!path) throw new Error('缺少文件路径');
@@ -535,14 +542,14 @@ export function useWorkbenchBindings(
         // A file location outside the registered workspaces (opened by full path) does not change the conversation's workspace.
         if (worktreeId !== workspace.worktreeId && workspace.worktrees.some((w) => w.id === worktreeId)) {
           const { useChatStore } = await import('@/stores/chatStore');
-          if (!isCurrent()) return false;
+          if (!fileOpenCurrent()) return false;
           useChatStore.getState().setWorkspaceWorktreeId(worktreeId);
         }
-        openFileTarget({ worktreeId, path, isCurrent });
+        openFileTarget({ worktreeId, path });
         return true;
       }
       case 'fileOpenPath': {
-        if (!isCurrent()) return false;
+        if (!fileOpenCurrent()) return false;
         // A full path outside the registered workspaces: the host resolves its folder as a file location and the file
         // opens there without changing the conversation's workspace. A folder that must be connected first is reported.
         try {
@@ -550,13 +557,13 @@ export function useWorkbenchBindings(
             '/api/workspace/resolve-file-source',
             { path: args.p },
           );
-          if (!isCurrent()) return false;
+          if (!fileOpenCurrent()) return false;
           if (result.kind === 'connection-required') return { code: 'connection_required', root: result.root };
           if (result.kind !== 'file' || !result.worktreeId || !result.path) return { code: result.kind };
-          openFileTarget({ worktreeId: result.worktreeId, path: result.path, isCurrent });
+          openFileTarget({ worktreeId: result.worktreeId, path: result.path });
           return { w: result.worktreeId, p: result.path };
         } catch (error) {
-          if (!isCurrent()) return false;
+          if (!fileOpenCurrent()) return false;
           if (
             error instanceof Error &&
             'status' in error &&

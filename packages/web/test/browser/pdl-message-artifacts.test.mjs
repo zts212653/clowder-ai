@@ -1,11 +1,75 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { register } from 'tsx/esm/api';
 
 register();
 const { startArtifactPreview } = await import('./fixtures/message-artifacts-server.mts');
+
+test('a missing file navigation leaves the selected file body able to finish', { timeout: 60000 }, async (t) => {
+  const app = await startArtifactPreview();
+  const browser = await chromium.launch({ headless: true });
+  const { absolute } = await (await fetch(app.url + '/fixture-paths')).json();
+  await rename(absolute, absolute + '.moved');
+  try {
+    for (const theme of ['sys:1', 'pkg:v2'])
+      await t.test(theme, async () => {
+        const page = await browser.newPage();
+        let release, received;
+        const released = new Promise((resolve) => {
+          release = resolve;
+        });
+        const firstResponse = new Promise((resolve) => {
+          received = resolve;
+        });
+        try {
+          await page.route('**/api/workspace/file?*', async (route) => {
+            const response = await route.fetch();
+            if (new URL(route.request().url()).searchParams.get('path') === 'docs/Latest.md') {
+              received({ status: response.status(), body: await response.json() });
+              await released;
+            }
+            await route.fulfill({ response });
+          });
+          await page.goto(app.url + '/?theme=' + theme + '&quote-case=files');
+          await page.waitForFunction(() => window.artifactFixtureReady);
+          const row = page.locator('[data-mid="reply-1"] .artifact-prose');
+          await row.locator('button[data-v="docs/Latest.md"]').click();
+          const content = await firstResponse;
+          assert.equal(content.status, 200);
+          assert.equal(content.body.content, '# Latest file\n');
+          await page.waitForFunction(() => projectFiles[rtCur('panel')]?.p === 'docs/Latest.md');
+          const missing = page.waitForResponse(
+            (response) =>
+              response.url().endsWith('/api/workspace/chat-references') &&
+              response.request().postDataJSON().groups[0].references[0] === 'docs/SOP.md',
+          );
+          await row.locator('button[data-v="docs/SOP.md"]').click();
+          const resolution = await (await missing).json();
+          assert.equal(resolution.groups[0].results[0].target.kind, 'missing');
+          await page.waitForFunction(() => document.body.textContent.includes(tc('workbench.file.unreadable')));
+          assert.equal(await page.evaluate(() => projectFiles[rtCur('panel')].p), 'docs/Latest.md');
+          release();
+          await page.waitForLoadState('networkidle');
+          const preview = await page.evaluate(() => ({
+            tab: projectFiles[rtCur('panel')].p,
+            path: chatPort.data.project.workbench.opened?.file.path,
+            content: chatPort.data.project.workbench.opened?.file.content,
+          }));
+          assert.deepEqual(preview, { tab: 'docs/Latest.md', path: 'docs/Latest.md', content: '# Latest file\n' });
+          assert.ok(await page.getByText('Latest file', { exact: false }).first().isVisible());
+          console.log(theme, 'missing navigation preserves selected body:', preview);
+        } finally {
+          release();
+          await page.close();
+        }
+      });
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
 
 test(
   'late message file responses respect newer file requests and conversation switches',
