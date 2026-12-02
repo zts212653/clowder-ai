@@ -46,15 +46,19 @@ function matchingCommand(
     : null;
 }
 
+function physicalReceiptFile(path: string) {
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  return file?.isFile() && file.nlink === 1 && realpathSync(path) === path ? file : null;
+}
+
 function transcriptReceipts(
   profileHome: string,
   sessionId: string,
   commands: readonly ApprovedPendingCommand[],
 ): AgyNativeBackgroundCommand[] {
   const path = join(profileHome, '.gemini/antigravity-cli/brain', sessionId, '.system_generated/logs/transcript.jsonl');
-  const file = lstatSync(path, { throwIfNoEntry: false });
-  if (!file?.isFile() || file.isSymbolicLink() || file.nlink !== 1 || file.size > 16 * 1024 * 1024) return [];
-  if (realpathSync(path) !== path) return [];
+  const file = physicalReceiptFile(path);
+  if (!file || file.size > 16 * 1024 * 1024) return [];
   const receipts: AgyNativeBackgroundCommand[] = [];
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     if (!line.includes('task id:')) continue;
@@ -103,8 +107,7 @@ export function withAgyBackgroundReceipts(observed: AgyNativeObservedTurn, profi
   const path = join(profileHome, '.gemini', 'config', '.cat-cafe-command-ledger.sqlite');
   let db: ReceiptDatabase | undefined;
   try {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    if (!file?.isFile() || file.isSymbolicLink() || file.nlink !== 1) return observed;
+    if (!physicalReceiptFile(path)) return observed;
     const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
       DatabaseSync: new (path: string, options: { readOnly: boolean }) => ReceiptDatabase;
     };
@@ -114,14 +117,16 @@ export function withAgyBackgroundReceipts(observed: AgyNativeObservedTurn, profi
       const command = matchingCommand(row, pending, observed.sessionId);
       return command ? [command] : [];
     });
-    const receipts = commands.flatMap(({ stepIndex, taskId }) => (taskId ? [{ stepIndex, taskId }] : []));
-    const unbound = commands.filter((command) => command.taskId === null);
-    if (unbound.length) receipts.push(...transcriptReceipts(profileHome, observed.sessionId, unbound));
     const matches = new Map<number, Set<string>>();
-    for (const receipt of receipts) {
+    // A hydrated task_id is only the hook's last binding. Verify its original
+    // native evidence too, so hydration cannot erase conflicting task IDs.
+    for (const receipt of transcriptReceipts(profileHome, observed.sessionId, commands)) {
       const tasks = matches.get(receipt.stepIndex) ?? new Set<string>();
       tasks.add(receipt.taskId);
       matches.set(receipt.stepIndex, tasks);
+    }
+    for (const { stepIndex, taskId } of commands) {
+      if (taskId) matches.get(stepIndex)?.add(taskId);
     }
     const backgroundCommands = [...matches].flatMap(([stepIndex, tasks]) => {
       const taskId = tasks.values().next().value;

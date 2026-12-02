@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,8 +32,9 @@ function writeTranscriptFixture(root, profileHome, variant, executedCommand) {
     content: `Tool is running as a background task with task id: ${variant === 'transcript-foreign-task' ? 'foreign' : session}/task-1\nTask Description: ${variant === 'transcript-wrong-command' ? 'echo spoof' : executedCommand}\nTask logs are available at: file:///unused`,
   };
   let contents = `${JSON.stringify(receipt)}\n`;
-  if (variant === 'transcript-ambiguous')
+  if (variant === 'transcript-ambiguous' || variant === 'hydrated-ambiguous')
     contents += `${JSON.stringify({ ...receipt, content: receipt.content.replace('/task-1', '/task-2') })}\n`;
+  if (variant === 'transcript-duplicate' || variant === 'hydrated-duplicate') contents += contents;
   if (variant === 'transcript-partial') contents = `not-json\n${contents}{"unfinished":`;
   const transcript = join(logs, 'transcript.jsonl');
   if (variant === 'transcript-oversized') contents += ' '.repeat(16 * 1024 * 1024);
@@ -42,6 +52,7 @@ function writeTranscriptFixture(root, profileHome, variant, executedCommand) {
     rmSync(logs, { recursive: true });
     symlinkSync(target, logs);
   }
+  return transcript;
 }
 
 function assertUnbound(ledger) {
@@ -51,6 +62,72 @@ function assertUnbound(ledger) {
   } finally {
     db.close();
   }
+}
+
+function hydrateFixture(profileHome, payload, transcriptPath, variant) {
+  if (variant.startsWith('transcript')) {
+    const ledger = join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite');
+    assertUnbound(ledger);
+  } else if (variant === 'hydrated-ambiguous' || variant === 'hydrated-duplicate') {
+    // A later hook scans the original records and overwrites task_id for
+    // each match. The last value must not erase contradictory provenance.
+    recordPostToolUseAgyCommand({ conversationId: session, transcriptPath }, { profileHome });
+    const db = new DatabaseSync(join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite'), {
+      readOnly: true,
+    });
+    try {
+      assert.equal(
+        db.prepare('SELECT task_id FROM approved_commands').get().task_id,
+        `${session}/${variant === 'hydrated-ambiguous' ? 'task-2' : 'task-1'}`,
+      );
+    } finally {
+      db.close();
+    }
+  } else {
+    // Models a ledger hydrated by a later completed run_command hook.
+    recordPostToolUseAgyCommand(
+      {
+        ...payload,
+        output: `task id: ${variant === 'foreign-task' ? 'other-session' : session}/${variant === 'hydrated-mismatched-task' ? 'task-2' : 'task-1'}`,
+      },
+      { profileHome },
+    );
+  }
+}
+
+function writeApprovedFixture(root, profileHome, workspace, variant) {
+  const payload = {
+    conversationId: variant === 'foreign-session' ? 'other-session' : session,
+    stepIdx: variant === 'foreign-step' ? 2 : 1,
+    toolCall: { id: 'fixture-call', name: 'run_command', args: { CommandLine: command } },
+  };
+  const executedCommand = variant === 'transcript-wrapped' ? `cd '${workspace}' && ${command}` : command;
+  recordApprovedAgyCommand(
+    payload,
+    workspace,
+    variant === 'different-command' ? 'echo other' : command,
+    { profileHome },
+    executedCommand,
+  );
+  const transcriptPath = writeTranscriptFixture(root, profileHome, variant, executedCommand);
+  hydrateFixture(profileHome, payload, transcriptPath, variant);
+  if (variant === 'hydrated-missing-transcript') rmSync(transcriptPath);
+  const ledger = join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite');
+  if (variant === 'ledger-symlink') {
+    const target = join(root, 'redirected-ledger.sqlite');
+    renameSync(ledger, target);
+    symlinkSync(target, ledger);
+  }
+  if (variant === 'ledger-hardlink') linkSync(ledger, join(root, 'linked-ledger.sqlite'));
+  if (variant === 'ledger-redirected-config' || variant === 'ledger-redirected-gemini') {
+    const directory = join(profileHome, variant === 'ledger-redirected-config' ? '.gemini/config' : '.gemini');
+    const target = join(root, 'redirected-ledger-directory');
+    renameSync(directory, target);
+    symlinkSync(target, directory);
+  }
+  return variant.startsWith('transcript')
+    ? join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite')
+    : undefined;
 }
 
 async function replay(t, variant = 'matched', multiTurn = false) {
@@ -93,32 +170,7 @@ async function replay(t, variant = 'matched', multiTurn = false) {
           text_delta: 'fixture',
         },
       };
-      if (variant !== 'missing') {
-        const payload = {
-          conversationId: variant === 'foreign-session' ? 'other-session' : session,
-          stepIdx: variant === 'foreign-step' ? 2 : 1,
-          toolCall: { id: 'fixture-call', name: 'run_command', args: { CommandLine: command } },
-        };
-        const executedCommand = variant === 'transcript-wrapped' ? `cd '${workspace}' && ${command}` : command;
-        recordApprovedAgyCommand(
-          payload,
-          workspace,
-          variant === 'different-command' ? 'echo other' : command,
-          { profileHome },
-          executedCommand,
-        );
-        if (variant.startsWith('transcript')) {
-          writeTranscriptFixture(root, profileHome, variant, executedCommand);
-          unhydratedLedger = join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite');
-          assertUnbound(unhydratedLedger);
-        } else {
-          // Models a ledger hydrated by a later completed run_command hook.
-          recordPostToolUseAgyCommand(
-            { ...payload, output: `task id: ${variant === 'foreign-task' ? 'other-session' : session}/task-1` },
-            { profileHome },
-          );
-        }
-      }
+      if (variant !== 'missing') unhydratedLedger = writeApprovedFixture(root, profileHome, workspace, variant);
       if (variant === 'unreadable')
         writeFileSync(join(profileHome, '.gemini/config/.cat-cafe-command-ledger.sqlite'), 'unreadable receipt');
       yield {
@@ -205,7 +257,7 @@ test('continuous native input preserves one background result across result and 
   assert.equal(diagnostic.backgroundCommands[0].taskId, `${session}/task-1`);
 });
 
-for (const variant of ['transcript', 'transcript-wrapped', 'transcript-partial']) {
+for (const variant of ['transcript', 'transcript-wrapped', 'transcript-partial', 'transcript-duplicate']) {
   test(`${variant} launch receipt works when no PostToolUse hook has run`, async (t) => {
     const { messages, result, diagnostic } = await replay(t, variant);
     assert.equal(result.toolResultStatus, 'unknown');
@@ -217,6 +269,17 @@ for (const variant of ['transcript', 'transcript-wrapped', 'transcript-partial']
     );
   });
 }
+
+test('repeated identical native receipts remain valid after a later hook hydrates the ledger', async (t) => {
+  const { messages, result, diagnostic } = await replay(t, 'hydrated-duplicate');
+  assert.equal(result.toolResultStatus, 'unknown');
+  assert.equal(diagnostic.backgroundCommands[0].taskId, `${session}/task-1`);
+  assert.equal(diagnostic.toolResultsConfirmed, false);
+  assert.equal(
+    messages.some((m) => m.semanticEvent?.message?.includes('Native tool results unconfirmed')),
+    false,
+  );
+});
 
 test('continuous native input also reads unhydrated transcript receipts', async (t) => {
   const { messages, result, diagnostic } = await replay(t, 'transcript', true);
@@ -244,6 +307,13 @@ for (const variant of [
   'transcript-symlink',
   'transcript-redirected-directory',
   'transcript-oversized',
+  'hydrated-ambiguous',
+  'hydrated-mismatched-task',
+  'hydrated-missing-transcript',
+  'ledger-symlink',
+  'ledger-hardlink',
+  'ledger-redirected-config',
+  'ledger-redirected-gemini',
 ]) {
   test(`${variant} receipt cannot suppress an actually unconfirmed command`, async (t) => {
     const { messages, result, diagnostic } = await replay(t, variant);

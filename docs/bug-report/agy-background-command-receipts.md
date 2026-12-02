@@ -21,12 +21,17 @@ read-only mode, including approved commands whose task ID is still null. A
 background command does not trigger `PostToolUse` while it remains `ACTIVE`;
 when it is the last or only command, no later hook hydrates the ledger binding.
 
-Accept an existing ledger binding, or read the current session's native
-`transcript.jsonl` for an unbound approved command. Transcript evidence must be a
+Read the current session's native `transcript.jsonl` for every matching approved
+command, including commands with an existing ledger binding. A hydrated task ID
+is only the hook's last binding; it does not retain conflicting earlier IDs.
+Require one unique native task ID and reject a ledger binding that contradicts
+it. Identical repeated receipts do not create ambiguity. Transcript evidence must be a
 `GENERIC` / `MODEL` / `RUNNING` record with the exact step, conversation-owned
 task ID and executed command description (including any host command wrapper).
-Validate the session name, physical path, ordinary non-symlink file and 16 MiB
-size limit. Do not write transcript bindings back to SQLite. Both paths require
+Validate the session name and, for both the ledger and transcript, the physical
+path and ordinary single-link file. Reject redirected parent directories as well
+as symlinked files; the transcript also has a 16 MiB size limit. Do not write
+transcript bindings back to SQLite. Both hydrated and unbound commands require
 an unambiguous matching approved conversation, step and original command; only
 an otherwise valid `ACTIVE` command is eligible.
 
@@ -45,7 +50,9 @@ command. The ledger writer, permissions and native protocol vocabulary are uncha
 - The service-level regression reconstructs the captured stream structure and
   uses the production hook ledger writer in a temporary profile. It separately
   covers an already hydrated ledger and a null binding with the native transcript
-  shape. Its events, identities and commands are synthetic; no real server is
+  shape, including contradictory IDs before and after hydration, identical
+  duplicate records, and a binding that disagrees with or has lost its source.
+  Its events, identities and commands are synthetic; no real server is
   started. Both regression files use the public CI's `.test.js` discovery path.
 - A real installed AGY CLI is driven by an isolated local mock SSE provider to
   start only `sleep 3` in the background and reply immediately. The ledger task
@@ -59,7 +66,9 @@ command. The ledger writer, permissions and native protocol vocabulary are uncha
   mismatched receipts, unreadable storage, protocol errors, real tool completion,
   tool failure and carrier failure. Transcript controls reject forged user/input
   records, mismatched commands/steps/task ownership, ambiguity, symlinked paths
-  and oversized files; partial JSON lines do not hide a valid earlier record.
+  and oversized files; ledger controls also reject hardlinks and redirected
+  config or profile-data directories. Partial JSON lines do not hide a valid
+  earlier record.
 
 This record describes the implementation and isolated verification. It does not
 claim that the running installation has loaded the change.
