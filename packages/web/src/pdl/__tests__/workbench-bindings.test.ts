@@ -456,6 +456,39 @@ it('reports the exact directory from an unconnected link and keeps the authorize
   expect(hook.result.current.data.opened).toBe(before);
 });
 it.each([
+  'fileOpen',
+  'fileOpenPath',
+])('keeps the selected reader when %s cannot select its destination', async (name) => {
+  const hook = renderHook(() =>
+    useWorkbenchBindings(
+      fixtureData(),
+      {
+        ...workspace,
+        worktrees: [...workspace.worktrees, { id: 'other', root: '/other', branch: 'other', head: 'abc' }],
+      },
+      { git: false, native: false, execution: false, recall: false, file: true },
+    ),
+  );
+  await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }));
+  const before = hook.result.current.data.opened;
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) =>
+    String(path) === '/api/workspace/resolve-file-source'
+      ? Promise.resolve(response({ kind: 'file', worktreeId: 'other', path: 'Latest.md' }))
+      : original(path, init, options),
+  );
+  const select = vi.fn(() => false);
+  await act(async () => {
+    expect(await hook.result.current.action(name, { p: 'Latest.md', w: 'other' }, undefined, () => true, select)).toBe(
+      false,
+    );
+  });
+  expect(select).toHaveBeenCalledWith({ w: 'other', p: 'Latest.md' });
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('wt');
+  expect(hook.result.current.data.opened).toBe(before);
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('path=Latest.md'))).toBe(false);
+});
+it.each([
   'newer-file',
   'thread',
   'round-trip',

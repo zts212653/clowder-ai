@@ -1,11 +1,132 @@
 import assert from 'node:assert/strict';
-import { mkdir, rename } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { register } from 'tsx/esm/api';
 
 register();
 const { startArtifactPreview } = await import('./fixtures/message-artifacts-server.mts');
+
+test(
+  'file selection and its reader commit together around a later missing navigation',
+  { timeout: 60000 },
+  async (t) => {
+    const app = await startArtifactPreview();
+    const browser = await chromium.launch({ headless: true });
+    const { absolute } = await (await fetch(app.url + '/fixture-paths')).json();
+    await writeFile(absolute.replace(/SOP\.md$/, 'Keep.md'), '# Keep file\n');
+    await rename(absolute, absolute + '.moved');
+    try {
+      for (const theme of ['sys:1', 'pkg:v2'])
+        for (const source of ['artifact', 'absolute', 'file-tab'])
+          for (const phase of ['before', 'after'])
+            await t.test(theme + ' / ' + source + ' / ' + phase, async () => {
+              const page = await browser.newPage();
+              let release;
+              const released = new Promise((resolve) => {
+                release = resolve;
+              });
+              let received;
+              const firstResponse = new Promise((resolve) => {
+                received = resolve;
+              });
+              try {
+                await page.route('**/api/workspace/file?*', async (route) => {
+                  const response = await route.fetch();
+                  if (new URL(route.request().url()).searchParams.get('path') === 'docs/Latest.md') {
+                    received();
+                    await released;
+                  }
+                  await route.fulfill({ response });
+                });
+                await page.goto(app.url + '/?theme=' + theme + '&quote-case=files');
+                await page.waitForFunction(() => window.artifactFixtureReady);
+                if (source === 'file-tab') {
+                  await page.evaluate(() => A.wsFile({ p: 'docs/Latest.md', w: 'thread-fixture' }));
+                  release();
+                  await page.getByText('Latest file', { exact: false }).first().waitFor();
+                  await page.unroute('**/api/workspace/file?*');
+                }
+                await page.evaluate(() => A.wsFile({ p: 'docs/Keep.md', w: 'thread-fixture' }));
+                await page.getByText('Keep file', { exact: false }).first().waitFor();
+                await page.evaluate((phase) => {
+                  window.artifactOpenRequests = [];
+                  const open = A.fileOpen,
+                    action = chatPort.action;
+                  A.fileOpen = (args) => {
+                    const pending = open(args);
+                    window.artifactOpenRequests.push(pending);
+                    return pending;
+                  };
+                  chatPort.action = async (...args) => {
+                    const latest = ['fileOpen', 'fileOpenPath'].includes(args[0]) && args[1].p.endsWith('Latest.md');
+                    const pause = async () => {
+                      window.artifactHostPaused = true;
+                      await new Promise((resolve) => {
+                        window.artifactReleaseHost = resolve;
+                      });
+                    };
+                    if (latest && phase === 'before') await pause();
+                    const result = await action(...args);
+                    if (latest && phase === 'after') await pause();
+                    return result;
+                  };
+                }, phase);
+                const row = page.locator('[data-mid="reply-1"] .artifact-prose');
+                if (source === 'artifact') await row.locator('button[data-v="docs/Latest.md"]').click();
+                else if (source === 'file-tab')
+                  await page
+                    .locator('[data-act="tab"][data-op="show"][data-r="panel"]')
+                    .filter({ hasText: 'Latest.md' })
+                    .first()
+                    .click();
+                else
+                  await page.evaluate(
+                    (path) => {
+                      window.artifactLatestOpen = A.wsFile({ p: path });
+                    },
+                    absolute.replace(/SOP\.md$/, 'Latest.md'),
+                  );
+                await page.waitForFunction(() => window.artifactHostPaused);
+                if (source === 'file-tab' && phase === 'before')
+                  assert.equal(
+                    await page.getByText('Keep file', { exact: false }).first().isVisible(),
+                    false,
+                    'a newly selected tab must not display the previous file while its host action is pending',
+                  );
+                if (phase === 'after' && source !== 'file-tab') await firstResponse;
+                const selected = await page.evaluate(() => projectFiles[rtCur('panel')].p);
+                await row.locator('button[data-v="docs/SOP.md"]').click();
+                await page.waitForFunction(() => document.body.textContent.includes(tc('workbench.file.unreadable')));
+                await page.evaluate(() => window.artifactReleaseHost());
+                release();
+                await page.evaluate(
+                  (source) => (source === 'artifact' ? window.artifactOpenRequests[0] : window.artifactLatestOpen),
+                  source,
+                );
+                await page.waitForLoadState('networkidle');
+                const preview = await page.evaluate(() => ({
+                  tab: projectFiles[rtCur('panel')].p,
+                  path: chatPort.data.project.workbench.opened?.file.path,
+                  content: chatPort.data.project.workbench.opened?.file.content,
+                }));
+                const title = selected === 'docs/Keep.md' ? 'Keep file' : 'Latest file';
+                assert.deepEqual(preview, { tab: selected, path: selected, content: '# ' + title + '\n' });
+                assert.equal(selected, phase === 'before' && source !== 'file-tab' ? 'docs/Keep.md' : 'docs/Latest.md');
+                assert.ok(await page.getByText(title, { exact: false }).first().isVisible());
+                console.log(theme, source, phase, 'selection and reader agree:', preview);
+              } finally {
+                await page.evaluate(() => window.artifactReleaseHost?.()).catch(() => {});
+                release();
+                await page.close();
+              }
+            });
+    } finally {
+      await browser.close();
+      await app.close();
+    }
+  },
+);
 
 test('a missing file navigation leaves the selected file body able to finish', { timeout: 60000 }, async (t) => {
   const app = await startArtifactPreview();
@@ -292,6 +413,7 @@ test(
             const row = page.locator('[data-stream] > [data-mid="reply-1"] .artifact-prose');
             await row.locator('button[data-v="docs/SOP.md"]').click();
             await page.waitForFunction(() => window.artifactFirstHostDone);
+            assert.equal(await page.evaluate(() => projectFiles[rtCur('panel')].p), 'docs/SOP.md');
             await row.locator('button[data-v="docs/Latest.md"]').click();
             await page.waitForFunction(() => window.artifactOpenRequests.length === 2);
             await page.evaluate(() => window.artifactReleaseFirst());
@@ -303,7 +425,7 @@ test(
             releaseLatest();
             const latest = await page.evaluate(() => window.artifactOpenRequests[1]);
             assert.equal(latest, true);
-            assert.equal(first, false);
+            assert.equal(first, true); // Already selected and committed before the next click.
             await page.getByText('Latest file', { exact: false }).first().waitFor();
             assert.equal(await page.evaluate(() => projectFiles[rtCur('panel')].p), 'docs/Latest.md');
             console.log(theme, 'host completion / normal paint / later click:', { first, latest });

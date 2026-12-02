@@ -2,8 +2,9 @@
 'use strict';
 const projectFiles = {};
 const projectWorks = {};
-// Resolution, host completion and tab activation belong to one file intent in this conversation.
+// Pending navigation and the actual file selection have separate lifetimes.
 let projectFileOpenRequest = 0;
+let projectFileSelection = null;
 function projectData(owner) {
   const project = chatDataSnapshot.project;
   return project && project[owner];
@@ -408,7 +409,12 @@ function bindProject() {
   let editingOfficeFile = null;
   VM.filePage = function () {
     const model = filePage(),
-      docs = documentModels();
+      selected = projectFiles[rtCur('panel')];
+    // A user can select a tab before its asynchronous host action commits.
+    // Show loading until its own model arrives, including across worktrees.
+    if (selected && model?.filePath && (model.filePath !== selected.p || model.worktreeId !== selected.w))
+      return { load: 'loading', filePath: selected.p, worktreeId: selected.w };
+    const docs = documentModels();
     return model
       ? Object.assign({}, model, {
           documentReview: docs.documentReview,
@@ -2125,15 +2131,15 @@ function bindProject() {
     return request.id === projectFileOpenRequest && request.threadId === chatPort.threadId;
   }
   function activateProjectFile(data, preview, request) {
-    // Host actions render on a later frame. A newer intent may already exist by then.
+    // Called synchronously by the host before committing this file's reader.
     if (!fileOpenRequestCurrent(request)) return false;
+    projectFileSelection = request;
     activatingProjectFile = true;
     try {
       rtOpen('panel', projectFileKey(data), { preview: !!preview });
     } finally {
       activatingProjectFile = false;
     }
-    render(true);
     return true;
   }
   function openProjectFile(d, request) {
@@ -2148,52 +2154,64 @@ function bindProject() {
           return b.root.length - a.root.length;
         })[0];
       if (!owner)
-        return chatAction('fileOpenPath', { p: data.p }, undefined, function () {
-          return fileOpenRequestCurrent(request);
-        }).then(function (result) {
+        return chatAction(
+          'fileOpenPath',
+          { p: data.p },
+          undefined,
+          function () {
+            return fileOpenRequestCurrent(request);
+          },
+          function (target) {
+            return activateProjectFile(target, d.preview, request);
+          },
+        ).then(function (result) {
+          if (result && result.w) return true; // Selection and reader already committed together.
           if (!fileOpenRequestCurrent(request)) return false;
-          if (!result || !result.w) {
-            if (result?.code === 'directory_inventory_unavailable') {
-              dialog({
-                title: tc('work.sourceInventory'),
-                text: tc('workbench.file.inventoryRetry'),
-                ok: tc('common.retry'),
-                on: function () {
-                  return A.wsFile(d).then(function () {
-                    return true;
-                  });
-                },
-              });
-              return false;
-            }
-            const needsConnection = result?.code === 'connection_required';
-            if (needsConnection && result.root) {
-              dialog({
-                title: tc('workbench.file.needsConnection'),
-                text: tc('workbench.file.connectionRequiredHint'),
-                doc: {
-                  id: 'workspace-connection-directory',
-                  text: result.root,
-                  acts: [{ label: tc('composerPop.copyPath'), act: 'copy', args: { v: result.root } }],
-                },
-                ok: tc('common.close'),
-                ack: true,
-              });
-            } else {
-              toast(tc(needsConnection ? 'workbench.file.needsConnection' : 'workbench.file.unreadable'));
-            }
+          if (result?.code === 'directory_inventory_unavailable') {
+            dialog({
+              title: tc('work.sourceInventory'),
+              text: tc('workbench.file.inventoryRetry'),
+              ok: tc('common.retry'),
+              on: function () {
+                return A.wsFile(d).then(function () {
+                  return true;
+                });
+              },
+            });
             return false;
           }
-          return activateProjectFile(result, d.preview, request);
+          const needsConnection = result?.code === 'connection_required';
+          if (needsConnection && result.root) {
+            dialog({
+              title: tc('workbench.file.needsConnection'),
+              text: tc('workbench.file.connectionRequiredHint'),
+              doc: {
+                id: 'workspace-connection-directory',
+                text: result.root,
+                acts: [{ label: tc('composerPop.copyPath'), act: 'copy', args: { v: result.root } }],
+              },
+              ok: tc('common.close'),
+              ack: true,
+            });
+          } else {
+            toast(tc(needsConnection ? 'workbench.file.needsConnection' : 'workbench.file.unreadable'));
+          }
+          return false;
         });
       data.p = data.p.slice(owner.root.length + 1);
       data.w = owner.id;
     }
-    return chatAction('fileOpen', data, undefined, function () {
-      return fileOpenRequestCurrent(request);
-    }).then(function (result) {
-      return result !== false && activateProjectFile(data, d.preview, request);
-    });
+    return chatAction(
+      'fileOpen',
+      data,
+      undefined,
+      function () {
+        return fileOpenRequestCurrent(request);
+      },
+      function (target) {
+        return activateProjectFile(target, d.preview, request);
+      },
+    );
   }
   A.wsFile = function (d) {
     return openProjectFile(d, newFileOpenRequest());
@@ -2224,18 +2242,16 @@ function bindProject() {
   };
   REGION_TABS.panel.afterSwitch = function (key) {
     if (!panelScoped(key)) S.lastPanel = key;
-    const data = projectFiles[key],
-      model = data && workbenchModels().filePage;
-    if (data) {
-      // rtOpen's synchronous callback completes the initiating intent; only a
-      // user tab switch starts a new intent and cancels pending file lookups.
-      const request = activatingProjectFile
-        ? { id: projectFileOpenRequest, threadId: chatPort.threadId }
-        : newFileOpenRequest();
-      if (!activatingProjectFile || !model || model.filePath !== data.p || model.worktreeId !== data.w)
-        chatAction('fileOpen', data, undefined, function () {
-          return fileOpenRequestCurrent(request);
-        });
+    const data = projectFiles[key];
+    if (!data) projectFileSelection = null;
+    if (data && !activatingProjectFile) {
+      // The host is already committing a programmatic selection. Only user
+      // switches start another request; do not dispatch a duplicate reader.
+      const request = newFileOpenRequest();
+      projectFileSelection = request;
+      chatAction('fileOpen', data, undefined, function () {
+        return projectFileSelection === request && request.threadId === chatPort.threadId && rtCur('panel') === key;
+      });
     }
   };
   REGION_TABS.panel.restore = function (key) {

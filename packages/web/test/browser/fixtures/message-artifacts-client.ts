@@ -6,6 +6,7 @@ import type { useWorkspace } from '../../../src/hooks/useWorkspace';
 import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from '../../../src/pdl/__tests__/chat-fixture';
 import { messageQuoteSelection } from '../../../src/pdl/message-selection';
 import { mountChat } from '../../../src/pdl/runtime';
+import type { FileSelection } from '../../../src/pdl/types';
 import { useWorkbenchBindings } from '../../../src/pdl/useWorkbenchBindings';
 import { useChatStore } from '../../../src/stores/chatStore';
 
@@ -141,7 +142,13 @@ const port = {
     if (!response.ok) throw new Error('Fixture request failed: ' + response.status);
     return response.json();
   },
-  async action(name: string, args: Record<string, string>, element?: HTMLElement, isCurrent?: () => boolean) {
+  async action(
+    name: string,
+    args: Record<string, string>,
+    element?: HTMLElement,
+    isCurrent?: () => boolean,
+    selectFile?: FileSelection,
+  ) {
     if (name === 'thread') {
       data.threadId = args.id;
       data.messages =
@@ -156,7 +163,8 @@ const port = {
       refreshOwners();
       return true;
     }
-    if (name === 'fileOpen' || name === 'fileOpenPath') return binding.action(name, args, element, isCurrent);
+    if (name === 'fileOpen' || name === 'fileOpenPath')
+      return binding.action(name, args, element, isCurrent, selectFile);
   },
 };
 window.artifactOpenedFiles = [];

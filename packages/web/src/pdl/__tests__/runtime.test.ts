@@ -29,6 +29,7 @@ import { screening as filmScreening } from '../../../../shared/src/__tests__/vid
 import { chatModels, composerTrigger } from '../chat-models';
 import { request } from '../owner-api';
 import { scriptSources } from '../runtime';
+import type { ChatPort } from '../types';
 import { opinionComparison } from '../useFilmBindings';
 import { recallSourceRecords } from '../useRecallBindings';
 import type { SidebarOwner, SidebarSource } from '../useSidebarBindings';
@@ -125,6 +126,7 @@ it.each([
           'fileOpen',
           { p: file.dataset.v, w: 'thread-worktree' },
           undefined,
+          expect.any(Function),
           expect.any(Function),
         ),
       );
@@ -247,12 +249,15 @@ it.each(
         });
     },
   );
-  action.mockImplementation((name, args) =>
-    (name === 'fileOpen' && args.p === 'docs/SOP.md') || name === 'fileOpenPath'
-      ? new Promise((done) => {
-          finishFirst = done;
-        })
-      : true,
+  action.mockImplementation((...args) =>
+    fixtureFileCommit(
+      args,
+      (args[0] === 'fileOpen' && args[1].p === 'docs/SOP.md') || args[0] === 'fileOpenPath'
+        ? new Promise((done) => {
+            finishFirst = done;
+          })
+        : true,
+    ),
   );
   try {
     const first = w.eval(
@@ -350,8 +355,22 @@ type EngineData = Window['clowderChat'];
 type FixtureApi = {
   get: (path: string, params?: Record<string, string>) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
-  action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
+  action: ChatPort['action'];
 };
+// Renderer-only cases model the host's selection handshake; browser cases use
+// the real useWorkbenchBindings. Ordinary action mocks remain synchronous.
+function fixtureFileCommit(args: Parameters<ChatPort['action']>, receipt: unknown): unknown {
+  const [name, data, , current, select] = args;
+  if ((name !== 'fileOpen' && name !== 'fileOpenPath') || !select) return receipt;
+  const commit = (result: unknown) => {
+    if (result === false || current?.() === false) return false;
+    const location =
+      name === 'fileOpen' ? { w: data.w, p: data.p } : (result as { w?: string; p?: string } | undefined);
+    if (location?.w && location.p) return select({ w: location.w, p: location.p }) && (result ?? true);
+    return result;
+  };
+  return receipt instanceof Promise ? receipt.then(commit) : commit(receipt);
+}
 
 function contentRuntimeFilm(contentRef = 'project', screeningId = 'old') {
   const nextDigest = `sha256:${'b'.repeat(64)}`;
@@ -602,7 +621,9 @@ async function boot(
     reviews: { works, text: initial.workTextState ?? { mode: 'render' } },
   };
   const pushClient = { isSupported: false, permission: 'unsupported', isSubscribed: false, worker: 'unsupported' };
-  const action = vi.fn<FixtureApi['action']>((name) => (name === 'pushClientRead' ? pushClient : undefined));
+  const action = vi.fn<FixtureApi['action']>((...args) =>
+    fixtureFileCommit(args, args[0] === 'pushClientRead' ? pushClient : undefined),
+  );
   const buildModels = vi.fn(() => {
     throw new Error('VMs must read held data, never the host model builder');
   });
@@ -1238,6 +1259,7 @@ describe('unmodified runtime and project chat bindings', () => {
         'fileOpen',
         { p: 'notes/readme.md', w: 'wt' },
         undefined,
+        expect.any(Function),
         expect.any(Function),
       );
       expect(w.eval('rtCur("panel")')).toBe('file:' + JSON.stringify(['wt', 'notes/readme.md']));
@@ -2775,6 +2797,7 @@ describe('unmodified runtime and project chat bindings', () => {
           { w: 'wt', p: 'art/owner.png' },
           undefined,
           expect.any(Function),
+          expect.any(Function),
         ),
       );
       expect(w.eval('CS.lb')).toBeNull();
@@ -2784,6 +2807,7 @@ describe('unmodified runtime and project chat bindings', () => {
         'fileOpen',
         { w: 'wt', p: 'art/owner.png' },
         undefined,
+        expect.any(Function),
         expect.any(Function),
       );
     } finally {
@@ -4734,6 +4758,11 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(page()).not.toBeNull();
       expect(page().querySelector('img')?.getAttribute('src')).toBe(media.src);
       expect(page().querySelector('pre')).toBeNull();
+      await w.eval("A.wsFile({ p:'owner.pptx',w:'wt'})");
+      await w.__settled();
+      // While the selected document's receipt is pending, hide the old image.
+      expect(w.eval('VM.filePage()')).toMatchObject({ load: 'loading', filePath: 'owner.pptx', worktreeId: 'wt' });
+      expect(Boolean(page()?.querySelector('img'))).toBe(false);
       w.clowderChat.pushProject({
         workbench: {
           ...bench,
@@ -7924,6 +7953,7 @@ it('renders bound workbench tools and voice settings through the same copied dec
         'fileOpen',
         { w: 'eval-wt', p: 'custom/verdict.md' },
         undefined,
+        expect.any(Function),
         expect.any(Function),
       ),
     );

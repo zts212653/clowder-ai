@@ -20,6 +20,7 @@ import { apiFetch } from '@/utils/api-client';
 import type { FetchSourceResult } from '@/utils/signals-api';
 import type { ChatData } from './chat-models';
 import { request, write } from './owner-api';
+import type { FileSelection } from './types';
 import { useExecutionBindings } from './useExecutionBindings';
 import { useRecallBindings } from './useRecallBindings';
 
@@ -186,6 +187,10 @@ export function useWorkbenchBindings(
   const openFileTarget = (location: Pick<FileReadTarget, 'worktreeId' | 'path'>) => {
     const target = { ...location, conversation: fileConversation.current };
     activeFileTarget.current = target;
+    setOpened((current) =>
+      current?.worktreeId === target.worktreeId && current.file.path === target.path ? current : null,
+    );
+    setOpenFailed('');
     setFileTarget(target);
   };
   const [fileAttempt, reloadFile] = useState(0);
@@ -422,7 +427,13 @@ export function useWorkbenchBindings(
       current = false;
     };
   }, [needed.file, fileScope, opened?.file.sha256]);
-  const action = async (name: string, args: Record<string, string>, _element?: HTMLElement, isCurrent = () => true) => {
+  const action = async (
+    name: string,
+    args: Record<string, string>,
+    _element?: HTMLElement,
+    isCurrent = () => true,
+    selectFile?: FileSelection,
+  ) => {
     const conversation = fileConversation.current;
     const fileOpenCurrent = () => conversation === fileConversation.current && isCurrent();
     if (name === 'projectBrowse') {
@@ -540,11 +551,14 @@ export function useWorkbenchBindings(
         if (!path) throw new Error('缺少文件路径');
         if (!worktreeId) throw new Error('请先选择工作区');
         // A file location outside the registered workspaces (opened by full path) does not change the conversation's workspace.
+        let selectWorkspace: ((id: string) => void) | undefined;
         if (worktreeId !== workspace.worktreeId && workspace.worktrees.some((w) => w.id === worktreeId)) {
           const { useChatStore } = await import('@/stores/chatStore');
           if (!fileOpenCurrent()) return false;
-          useChatStore.getState().setWorkspaceWorktreeId(worktreeId);
+          selectWorkspace = useChatStore.getState().setWorkspaceWorktreeId;
         }
+        if (selectFile && !selectFile({ w: worktreeId, p: path })) return false;
+        selectWorkspace?.(worktreeId);
         openFileTarget({ worktreeId, path });
         return true;
       }
@@ -560,6 +574,7 @@ export function useWorkbenchBindings(
           if (!fileOpenCurrent()) return false;
           if (result.kind === 'connection-required') return { code: 'connection_required', root: result.root };
           if (result.kind !== 'file' || !result.worktreeId || !result.path) return { code: result.kind };
+          if (selectFile && !selectFile({ w: result.worktreeId, p: result.path })) return false;
           openFileTarget({ worktreeId: result.worktreeId, path: result.path });
           return { w: result.worktreeId, p: result.path };
         } catch (error) {
