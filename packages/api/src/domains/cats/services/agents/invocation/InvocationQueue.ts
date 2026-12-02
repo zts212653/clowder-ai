@@ -1635,6 +1635,21 @@ export class InvocationQueue {
     }
   }
 
+  async recordClaimedTaskHandoffStop(
+    threadId: string,
+    entryId: string,
+    claimId: string,
+    acceptedAt: number,
+  ): Promise<void> {
+    const entry = await this.ledgerStore.get(threadId, entryId);
+    if (!entry || entry.claimId !== claimId) throw new Error('Task handoff lost its exact Queue claim');
+    if (entry.delivery.taskHandoffStopAcceptedAt !== undefined) return;
+    entry.delivery.taskHandoffStopAcceptedAt = acceptedAt;
+    const result = await this.ledgerStore.commit(threadId, entryId, claimId, 'claimed', acceptedAt, entry);
+    if (result.outcome !== 'updated') throw new Error('Task handoff could not persist its queued Stop request');
+    this.cacheLedgerEntries([result.entry]);
+  }
+
   async restoreClaimedEntries(threadId: string, entryIds: readonly string[]): Promise<boolean> {
     let restoredAll = true;
     for (const entryId of entryIds) {

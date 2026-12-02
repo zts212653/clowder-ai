@@ -2976,8 +2976,9 @@ async function initializeApi(
             owner.userId === userId,
         )
       )
-        return;
-      await cliExecutionOwnerService.terminateExact({ ...ref, executionId: ref.parentInvocationId, userId });
+        return false;
+      const result = await cliExecutionOwnerService.terminateExact({ ...ref, executionId: ref.parentInvocationId, userId });
+      return result.complete && (result.signaled > 0 || result.stopped);
     },
     onExecutionReleased: (threadId) => {
       queueProcessor.requestDrain(threadId);

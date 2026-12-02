@@ -1439,7 +1439,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           if (taskSource) {
             const wait =
               internal.status === 'queued'
-                ? await opts.ordinaryTaskHandoffs?.describeQueuedWait(taskSource, internal.enqueuedAt)
+                ? await opts.ordinaryTaskHandoffs?.describeQueuedWait(
+                    taskSource,
+                    internal.delivery.taskHandoffStopAcceptedAt ?? internal.enqueuedAt,
+                  )
                 : undefined;
             return { ...entry, taskHandoff: true, ...(wait ? { taskHandoffWait: wait } : {}) };
           }

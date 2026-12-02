@@ -76,6 +76,8 @@ export interface QueueLedgerDelivery {
   routingHeldTargetIds?: string[];
   authorIntentByTarget?: Record<string, QueueAuthorIntent>;
   steerRequestedAt?: number;
+  /** Time the exact predecessor accepted the Stop, before its exit is confirmed. */
+  taskHandoffStopAcceptedAt?: number;
 }
 
 /**

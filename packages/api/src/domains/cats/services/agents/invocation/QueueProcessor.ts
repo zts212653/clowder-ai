@@ -4077,7 +4077,16 @@ export class QueueProcessor {
     if (taskSource && isTaskHandoffSource(taskSource)) {
       let admission;
       try {
-        admission = await this.deps.ordinaryTaskHandoffs?.apply(taskSource.id, entry.enqueuedAt);
+        const claimId = entry.claimId;
+        const queuedStop =
+          claimId && taskSource.extra?.taskHandoff?.stopPrevious
+            ? {
+                acceptedAt: entry.delivery.taskHandoffStopAcceptedAt,
+                record: (acceptedAt: number) =>
+                  this.deps.queue.recordClaimedTaskHandoffStop(entry.threadId, entry.id, claimId, acceptedAt),
+              }
+            : undefined;
+        admission = await this.deps.ordinaryTaskHandoffs?.apply(taskSource.id, entry.enqueuedAt, queuedStop);
       } catch (error) {
         await this.deps.queue.restoreClaimedEntries(entry.threadId, attemptedQueueEntryIds);
         this.deps.log.warn({ err: error, taskSourceId }, 'Task start truth unavailable; preserved exact Queue source');

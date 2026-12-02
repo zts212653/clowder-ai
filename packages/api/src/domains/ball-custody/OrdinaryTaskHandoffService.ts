@@ -43,19 +43,21 @@ export interface OrdinaryTaskHandoffDeps {
   };
   legacy?: Pick<LegacyTaskExecutionResolver, 'resolve'>;
   providerIsStopped?: (ref: NonNullable<TaskItem['executionRef']>, userId: string) => Promise<boolean>;
-  stopExecution?: (ref: NonNullable<TaskItem['executionRef']>, userId: string) => Promise<void>;
+  stopExecution?: (ref: NonNullable<TaskItem['executionRef']>, userId: string) => Promise<boolean>;
   tracker?: Pick<InvocationTracker, 'cancelExact'>;
   onExecutionReleased?: (threadId: string) => void | Promise<void>;
 }
 
 /**
- * Bounded automatic provider probing window, measured from the Queue entry's
- * `enqueuedAt` (entry age), not from a particular recovery attempt. Past this
- * window the handoff stops auto-probing a still-unconfirmed provider exit and
- * reports `blocked`, expecting an explicit `recheck` — this is intentional: a
- * backlogged entry must not keep spawning probes for every retry.
+ * Bound automatic exit probes from enqueue, with one fresh window when an
+ * exact Stop is accepted. Retries never reset either deadline.
  */
 export const TASK_HANDOFF_AUTO_WAIT_MS = 120_000;
+
+interface QueuedHandoffStopRequest {
+  acceptedAt?: number;
+  record: (acceptedAt: number) => Promise<void>;
+}
 
 function hasReleaseEvidence(turn: TurnExecutionRecord): boolean {
   return (
@@ -122,16 +124,24 @@ export class OrdinaryTaskHandoffService {
       : {};
   }
 
-  async apply(sourceMessageId: string, enqueuedAt?: number): Promise<OrdinaryTaskHandoffResult> {
+  async apply(
+    sourceMessageId: string,
+    enqueuedAt?: number,
+    queuedStop?: QueuedHandoffStopRequest,
+  ): Promise<OrdinaryTaskHandoffResult> {
     try {
-      return await this.applyCurrent(sourceMessageId, enqueuedAt);
+      return await this.applyCurrent(sourceMessageId, enqueuedAt, queuedStop);
     } catch (error) {
       if (error instanceof OrdinaryTaskHandoffError) return { kind: 'refused', reason: error.code };
       throw error;
     }
   }
 
-  private async applyCurrent(sourceMessageId: string, enqueuedAt?: number): Promise<OrdinaryTaskHandoffResult> {
+  private async applyCurrent(
+    sourceMessageId: string,
+    enqueuedAt?: number,
+    queuedStop?: QueuedHandoffStopRequest,
+  ): Promise<OrdinaryTaskHandoffResult> {
     const source = await this.deps.messages.getById(sourceMessageId);
     if (source?.extra?.taskHandoffInvalid) throw new OrdinaryTaskHandoffError('task_handoff_source_invalid');
     if (source?.extra?.taskHandoffWithdrawn) throw new OrdinaryTaskHandoffError('task_handoff_withdrawn');
@@ -175,19 +185,32 @@ export class OrdinaryTaskHandoffService {
     await this.assertCurrentSource(sourceMessageId, request);
     task = await this.adoptLegacyExecution(task);
     if (task.executionRef) {
-      const mayProbe = enqueuedAt === undefined || Date.now() < enqueuedAt + TASK_HANDOFF_AUTO_WAIT_MS;
+      const waitStartedAt = queuedStop?.acceptedAt ?? enqueuedAt;
+      const mayProbe = waitStartedAt === undefined || Date.now() < waitStartedAt + TASK_HANDOFF_AUTO_WAIT_MS;
       if (!(await this.releaseStoppedExecution(task, mayProbe))) {
-        if (mayProbe && request.stopPrevious)
-          this.deps.tracker?.cancelExact(
+        const expectedExecution = request.expected.executionRef;
+        const exactPredecessor = sameTaskExecution(task.executionRef, expectedExecution);
+        const mayStop = queuedStop
+          ? queuedStop.acceptedAt === undefined && (exactPredecessor || (mayProbe && !expectedExecution))
+          : mayProbe && (exactPredecessor || !expectedExecution);
+        if (request.stopPrevious && mayStop) {
+          const tracked = this.deps.tracker?.cancelExact(
             task.executionRef.threadId,
             task.executionRef.catId,
             task.executionRef.parentInvocationId,
             request.issuer.userId,
             'task_handoff',
           );
-        if (mayProbe && request.stopPrevious) await this.deps.stopExecution?.(task.executionRef, request.issuer.userId);
-        if (mayProbe && request.stopPrevious && (await this.releaseStoppedExecution(task)))
-          return this.applyCurrent(sourceMessageId, enqueuedAt);
+          const providerAccepted = await this.deps.stopExecution?.(task.executionRef, request.issuer.userId);
+          const accepted = tracked?.cancelled === true || providerAccepted === true;
+          if (queuedStop && accepted) {
+            const acceptedAt = Date.now();
+            await queuedStop.record(acceptedAt);
+            queuedStop = { ...queuedStop, acceptedAt };
+          }
+          if (await this.releaseStoppedExecution(task, mayProbe || accepted))
+            return this.applyCurrent(sourceMessageId, enqueuedAt, queuedStop);
+        }
         return { kind: 'waiting', task, executionRef: task.executionRef };
       }
       const released = await this.deps.tasks.get(task.id);
@@ -286,12 +309,12 @@ export class OrdinaryTaskHandoffService {
     return { request, task };
   }
 
-  async describeQueuedWait(source: StoredMessage, enqueuedAt: number) {
+  async describeQueuedWait(source: StoredMessage, waitStartedAt: number) {
     const handoff = await this.taskForQueuedHandoff(source);
     if (!handoff?.task.executionRef || !handoff.task.ownerCatId) return;
     const turn = await this.readExactTurn(handoff.task);
     if (turn && hasReleaseEvidence(turn)) return;
-    const deadlineAt = enqueuedAt + TASK_HANDOFF_AUTO_WAIT_MS;
+    const deadlineAt = waitStartedAt + TASK_HANDOFF_AUTO_WAIT_MS;
     return {
       phase: Date.now() < deadlineAt ? ('waiting' as const) : ('blocked' as const),
       reason: turn?.status === 'running' ? ('execution_active' as const) : ('exit_unconfirmed' as const),

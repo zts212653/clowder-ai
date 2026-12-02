@@ -10,7 +10,7 @@ import { taskNativeCallbackFixture } from './helpers/task-native-callback-fixtur
 
 const userId = 'native-user';
 
-async function setup(t, { live = false } = {}) {
+async function setup(t, { live = false, stopPrevious = false } = {}) {
   const f = await taskNativeCallbackFixture(t);
   const threadId = f.home.id;
   const old = {
@@ -26,7 +26,7 @@ async function setup(t, { live = false } = {}) {
     actor: { ...old, invocationId: 'issuer' },
     targetThreadId: threadId,
   };
-  async function handoff(targetCatId) {
+  async function handoff(targetCatId, requestStop = false) {
     const message = f.messages.append({
       from: { kind: 'agent', catId: 'codex' },
       userId,
@@ -35,7 +35,7 @@ async function setup(t, { live = false } = {}) {
       mentions: [targetCatId],
       origin: 'callback',
       timestamp: Date.now(),
-      extra: { taskHandoff: await f.handoffs.prepare({ ...input, targetCatId }) },
+      extra: { taskHandoff: await f.handoffs.prepare({ ...input, targetCatId, stopPrevious: requestStop }) },
     });
     return message;
   }
@@ -45,7 +45,7 @@ async function setup(t, { live = false } = {}) {
   assert.equal(f.turns.markProviderStarted(old.invocationId, 2), true);
   if (!live) f.turns.interruptRunningBefore(10, { endedAt: 10, terminalReason: 'process_restart' });
   async function enqueueTask(target) {
-    const message = await handoff(target);
+    const message = await handoff(target, stopPrevious);
     const q = await f.queue.enqueueExistingMessageDurable(f.messages, message.id, {
       from: message.from,
       userId,
@@ -273,6 +273,151 @@ test(
     assert.equal(f.tasks.get(f.task.id).ownerRevision, 1);
   },
 );
+
+test('first processing of an old handoff stops its exact predecessor and starts one successor', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const f = await setup(t, { live: true, stopPrevious: true });
+  const oldExecution = f.tasks.get(f.task.id).executionRef;
+  const stopExecution = t.mock.fn(async (ref, owner) => {
+    assert.deepEqual(ref, oldExecution);
+    assert.equal(owner, userId);
+    f.turns.transitionTerminal(ref.invocationId, {
+      status: 'canceled',
+      endedAt: Date.now(),
+      terminalReason: 'user_cancel',
+      providerTeardownAt: Date.now(),
+    });
+    return true;
+  });
+  f.handoffs.deps.stopExecution = stopExecution;
+
+  t.mock.timers.setTime(f.head.enqueuedAt + 121_000);
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(stopExecution.mock.callCount(), 1);
+  await until(() => f.starts.length === 1, 'the successor did not start after exact teardown');
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(stopExecution.mock.callCount(), 1);
+  assert.deepEqual(f.starts, [{ sourceId: f.head.payload.messageId, catId: 'opus' }]);
+  assert.equal(f.tasks.get(f.task.id).ownerRevision, 1);
+  assert.equal(f.turns.get(oldExecution.invocationId).terminalReason, 'user_cancel');
+  assert.deepEqual(f.errors, []);
+});
+
+test('an unaccepted Stop can retry, while acceptance survives rehydration and waits for exact teardown', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const f = await setup(t, { live: true, stopPrevious: true });
+  const oldExecution = f.tasks.get(f.task.id).executionRef;
+  let reachable = false;
+  const stopExecution = t.mock.fn(async (ref, owner) => {
+    assert.deepEqual(ref, oldExecution);
+    assert.equal(owner, userId);
+    return reachable;
+  });
+  const providerIsStopped = t.mock.fn(async () => false);
+  f.handoffs.deps.stopExecution = stopExecution;
+  f.handoffs.deps.providerIsStopped = providerIsStopped;
+
+  const acceptedAt = f.head.enqueuedAt + 121_000;
+  t.mock.timers.setTime(acceptedAt);
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(stopExecution.mock.callCount(), 1);
+  assert.equal(providerIsStopped.mock.callCount(), 0);
+  f.assertWaiting();
+  assert.deepEqual(f.starts, []);
+
+  await f.queue.hydrateFromLedger(f.messages);
+  reachable = true;
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(stopExecution.mock.callCount(), 2);
+  assert.equal(providerIsStopped.mock.callCount(), 1);
+  await f.queue.hydrateFromLedger(f.messages);
+  const app = await queueApi(t, f);
+  const read = await app.inject({
+    url: `/api/threads/${f.threadId}/queue`,
+    headers: { 'x-cat-cafe-user': userId },
+  });
+  assert.deepEqual(read.json().queue[0].taskHandoffWait, {
+    phase: 'waiting',
+    reason: 'execution_active',
+    ownerCatId: 'codex',
+    deadlineAt: acceptedAt + 120_000,
+  });
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(stopExecution.mock.callCount(), 2);
+  assert.equal(providerIsStopped.mock.callCount(), 2);
+  t.mock.timers.setTime(acceptedAt + 120_001);
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(providerIsStopped.mock.callCount(), 2);
+  f.assertWaiting();
+  assert.deepEqual(f.starts, []);
+
+  f.turns.transitionTerminal(oldExecution.invocationId, {
+    status: 'canceled',
+    endedAt: Date.now(),
+    terminalReason: 'user_cancel',
+    providerTeardownAt: Date.now(),
+  });
+  await f.processor.requestDrain(f.threadId);
+  await until(() => f.starts.length === 1, 'the successor did not start after exact teardown');
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(stopExecution.mock.callCount(), 2);
+  assert.deepEqual(f.starts, [{ sourceId: f.head.payload.messageId, catId: 'opus' }]);
+  assert.equal(f.tasks.get(f.task.id).ownerRevision, 1);
+  assert.deepEqual(f.errors, []);
+});
+
+test('tracker cancellation alone opens the bounded exit check for the exact predecessor', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const f = await setup(t, { live: true, stopPrevious: true });
+  const cancelExact = t.mock.fn(() => ({ cancelled: true }));
+  f.handoffs.deps.tracker = { cancelExact };
+  const providerStop = t.mock.fn(async () => false);
+  f.handoffs.deps.stopExecution = providerStop;
+  const providerIsStopped = t.mock.fn(async () => false);
+  f.handoffs.deps.providerIsStopped = providerIsStopped;
+
+  const acceptedAt = f.head.enqueuedAt + 121_000;
+  t.mock.timers.setTime(acceptedAt);
+  await f.processor.requestDrain(f.threadId);
+  assert.deepEqual(cancelExact.mock.calls[0]?.arguments, [
+    f.threadId,
+    'codex',
+    f.old.parentInvocationId,
+    userId,
+    'task_handoff',
+  ]);
+  assert.equal(providerStop.mock.callCount(), 1);
+  const held = await f.queue.getDurableEntry(f.threadId, f.head.id);
+  assert.equal(held?.delivery.taskHandoffStopAcceptedAt, acceptedAt);
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(cancelExact.mock.callCount(), 1);
+  assert.equal(providerIsStopped.mock.callCount(), 2);
+  f.assertWaiting();
+  assert.deepEqual(f.starts, []);
+});
+
+test('an old handoff does not stop a replacement execution under the same task owner revision', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const f = await setup(t, { live: true, stopPrevious: true });
+  const predecessor = f.tasks.get(f.task.id).executionRef;
+  f.turns.transitionTerminal(predecessor.invocationId, { status: 'succeeded', endedAt: 3, providerTeardownAt: 3 });
+  await f.handoffs.finish(f.task.id, predecessor.invocationId);
+  const replacement = { ...f.old, invocationId: 'replacement-child', parentInvocationId: 'replacement-parent' };
+  f.turns.createRunning({ ...replacement, startedAt: Date.now(), executionKind: 'ordinary' });
+  await f.handoffs.start(predecessor.sourceMessageId, replacement, replacement.parentInvocationId);
+  const stopExecution = t.mock.fn(async () => true);
+  f.handoffs.deps.stopExecution = stopExecution;
+  assert.equal(f.tasks.get(f.task.id).ownerRevision, 0);
+
+  t.mock.timers.setTime(f.head.enqueuedAt + 121_000);
+  await f.processor.requestDrain(f.threadId);
+  assert.equal(stopExecution.mock.callCount(), 0);
+  assert.equal(f.turns.get(replacement.invocationId).status, 'running');
+  assert.equal(f.tasks.get(f.task.id).executionRef.invocationId, replacement.invocationId);
+  assert.equal(f.readHead()?.status, 'queued');
+  assert.deepEqual(f.starts, []);
+  assert.deepEqual(f.errors, []);
+});
 
 async function queueApi(t, f) {
   const app = Fastify();
