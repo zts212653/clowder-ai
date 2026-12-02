@@ -89,6 +89,80 @@ test(
 );
 
 test(
+  'a completed file open cannot cancel a later click while its preview tab is appearing',
+  { timeout: 60000 },
+  async (t) => {
+    const app = await startArtifactPreview();
+    const browser = await chromium.launch({ headless: true });
+    try {
+      for (const theme of ['sys:1', 'pkg:v2'])
+        await t.test(theme, async () => {
+          const page = await browser.newPage();
+          let releaseLatest;
+          const latestReleased = new Promise((resolve) => {
+            releaseLatest = resolve;
+          });
+          try {
+            await page.route('**/api/workspace/chat-references', async (route) => {
+              const response = await route.fetch();
+              if (route.request().postDataJSON().groups[0].references[0] === 'docs/Latest.md') await latestReleased;
+              await route.fulfill({ response });
+            });
+            await page.goto(app.url + '/?theme=' + theme + '&quote-case=files');
+            await page.waitForFunction(() => window.artifactFixtureReady);
+            await page.evaluate(() => {
+              window.artifactOpenRequests = [];
+              const open = A.fileOpen,
+                action = chatPort.action;
+              A.fileOpen = (args) => {
+                const pending = open(args);
+                window.artifactOpenRequests.push(pending);
+                return pending;
+              };
+              chatPort.action = async (...args) => {
+                const result = await action(...args);
+                if (args[0] === 'fileOpen' && args[1].p === 'docs/SOP.md') {
+                  // The real Workspace read and host data push have completed. Keep the
+                  // action continuation pending until the next real mouse click; RAF is untouched.
+                  window.artifactFirstHostDone = true;
+                  await new Promise((resolve) => {
+                    window.artifactReleaseFirst = resolve;
+                  });
+                }
+                return result;
+              };
+            });
+            const row = page.locator('[data-stream] > [data-mid="reply-1"] .artifact-prose');
+            await row.locator('button[data-v="docs/SOP.md"]').click();
+            await page.waitForFunction(() => window.artifactFirstHostDone);
+            await row.locator('button[data-v="docs/Latest.md"]').click();
+            await page.waitForFunction(() => window.artifactOpenRequests.length === 2);
+            await page.evaluate(() => window.artifactReleaseFirst());
+            // Allow the first completion and normal browser drawing before delivering the second lookup.
+            const first = await page.evaluate(() => window.artifactOpenRequests[0]);
+            await page.evaluate(
+              () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+            );
+            releaseLatest();
+            const latest = await page.evaluate(() => window.artifactOpenRequests[1]);
+            assert.equal(latest, true);
+            assert.equal(first, false);
+            await page.getByText('Latest file', { exact: false }).first().waitFor();
+            assert.equal(await page.evaluate(() => projectFiles[rtCur('panel')].p), 'docs/Latest.md');
+            console.log(theme, 'host completion / normal paint / later click:', { first, latest });
+          } finally {
+            releaseLatest();
+            await page.close();
+          }
+        });
+    } finally {
+      await browser.close();
+      await app.close();
+    }
+  },
+);
+
+test(
   'ordinary messages and hold notices share compact artifact links in both themes and open native file preview',
   { timeout: 60000 },
   async () => {

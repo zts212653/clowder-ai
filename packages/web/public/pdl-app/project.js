@@ -2,7 +2,7 @@
 'use strict';
 const projectFiles = {};
 const projectWorks = {};
-// A pending message file lookup belongs to the latest file intent in this conversation.
+// Resolution, host completion and tab activation belong to one file intent in this conversation.
 let projectFileOpenRequest = 0;
 function projectData(owner) {
   const project = chatDataSnapshot.project;
@@ -2117,8 +2117,26 @@ function bindProject() {
     render(true);
   };
 
-  A.wsFile = function (d) {
-    projectFileOpenRequest++;
+  let activatingProjectFile = false;
+  function newFileOpenRequest() {
+    return { id: ++projectFileOpenRequest, threadId: chatPort.threadId };
+  }
+  function fileOpenRequestCurrent(request) {
+    return request.id === projectFileOpenRequest && request.threadId === chatPort.threadId;
+  }
+  function activateProjectFile(data, preview, request) {
+    // Host actions render on a later frame. A newer intent may already exist by then.
+    if (!fileOpenRequestCurrent(request)) return false;
+    activatingProjectFile = true;
+    try {
+      rtOpen('panel', projectFileKey(data), { preview: !!preview });
+    } finally {
+      activatingProjectFile = false;
+    }
+    render(true);
+    return true;
+  }
+  function openProjectFile(d, request) {
     editingOfficeFile = null;
     const data = { p: String(d.p).replace(/:\d+(-\d+)?$/, ''), w: d.w || S.ws.wt };
     if (data.p && data.p.startsWith('/')) {
@@ -2131,6 +2149,7 @@ function bindProject() {
         })[0];
       if (!owner)
         return chatAction('fileOpenPath', { p: data.p }).then(function (result) {
+          if (!fileOpenRequestCurrent(request)) return false;
           if (!result || !result.w) {
             if (result?.code === 'directory_inventory_unavailable') {
               dialog({
@@ -2163,31 +2182,27 @@ function bindProject() {
             }
             return false;
           }
-          rtOpen('panel', projectFileKey(result), { preview: !!d.preview });
-          render(true);
-          return true;
+          return activateProjectFile(result, d.preview, request);
         });
       data.p = data.p.slice(owner.root.length + 1);
       data.w = owner.id;
     }
     return chatAction('fileOpen', data).then(function (result) {
-      if (result !== false) {
-        rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
-        render(true);
-        return true;
-      }
-      return false;
+      return result !== false && activateProjectFile(data, d.preview, request);
     });
+  }
+  A.wsFile = function (d) {
+    return openProjectFile(d, newFileOpenRequest());
   };
   A.fileOpen = function (d) {
     if (d.artifactFile) {
       const path = d.v || d.p,
         threadId = chatPort.threadId,
-        request = ++projectFileOpenRequest;
+        request = newFileOpenRequest();
       return api
         .post('/api/workspace/chat-references', {}, { groups: [{ threadId: threadId, references: [path] }] })
         .then(function (result) {
-          if (request !== projectFileOpenRequest || threadId !== chatPort.threadId) return false;
+          if (!fileOpenRequestCurrent(request)) return false;
           const group = result?.groups?.find(function (g) {
             return g.threadId === threadId;
           });
@@ -2198,7 +2213,7 @@ function bindProject() {
             toast(tc('workbench.file.unreadable'));
             return false;
           }
-          return A.wsFile({ p: target.path, w: target.worktreeId });
+          return openProjectFile({ p: target.path, w: target.worktreeId }, request);
         });
     }
     return A.wsFile({ p: d.v || d.p, w: d.w });
@@ -2208,7 +2223,9 @@ function bindProject() {
     const data = projectFiles[key],
       model = data && workbenchModels().filePage;
     if (data) {
-      projectFileOpenRequest++;
+      // rtOpen's synchronous callback completes the initiating intent; only a
+      // user tab switch starts a new intent and cancels pending file lookups.
+      if (!activatingProjectFile) projectFileOpenRequest++;
       if (!model || model.filePath !== data.p || model.worktreeId !== data.w) chatAction('fileOpen', data);
     }
   };

@@ -223,6 +223,80 @@ it.each([
     dom.window.close();
   }
 });
+it.each(
+  ['artifact', 'workbench', 'file-tab', 'thread', 'round-trip'].flatMap((replacement) =>
+    ['relative', 'absolute'].map((source) => [replacement, source] as const),
+  ),
+)('does not activate an earlier file after %s replaces its %s host action', async (replacement, source) => {
+  let finishFirst!: (value: unknown) => void;
+  let resolveLatest!: (value: unknown) => void;
+  const { dom, w, action, data, port } = await boot(
+    undefined,
+    (data) => data.threads.push({ ...data.threads[0], id: 'other-thread' }),
+    undefined,
+    {},
+    (port) => {
+      port.post = () =>
+        new Promise((done) => {
+          resolveLatest = done;
+        });
+    },
+  );
+  action.mockImplementation((name, args) =>
+    (name === 'fileOpen' && args.p === 'docs/SOP.md') || name === 'fileOpenPath'
+      ? new Promise((done) => {
+          finishFirst = done;
+        })
+      : true,
+  );
+  try {
+    const first = w.eval(
+      source === 'relative' ? "A.wsFile({p:'docs/SOP.md',w:'thread-worktree'})" : "A.wsFile({p:'/outside/SOP.md'})",
+    );
+    await vi.waitFor(() => expect(finishFirst).toBeDefined());
+    let latest: Promise<unknown> | undefined;
+    if (replacement === 'artifact') {
+      latest = w.eval("A.fileOpen({v:'docs/Latest.md',artifactFile:true})");
+    } else if (replacement === 'workbench') {
+      await w.eval("A.wsFile({p:'docs/Latest.md',w:'thread-worktree'})");
+    } else if (replacement === 'file-tab') {
+      w.eval("rtShow('panel',projectFileKey({p:'docs/Latest.md',w:'thread-worktree'}))");
+    } else {
+      for (const id of replacement === 'round-trip' ? ['other-thread', 'pdl-test'] : ['other-thread']) {
+        data.threadId = id;
+        port.threadId = id;
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      }
+    }
+    finishFirst(source === 'relative' ? true : { p: 'docs/SOP.md', w: 'thread-worktree' });
+    // Host completion and its subsequent paint must not resurrect the superseded intent.
+    expect(await first).toBe(false);
+    if (latest) {
+      resolveLatest({
+        groups: [
+          {
+            threadId: 'pdl-test',
+            results: [
+              {
+                reference: 'docs/Latest.md',
+                target: { kind: 'file', worktreeId: 'thread-worktree', path: 'docs/Latest.md' },
+              },
+            ],
+          },
+        ],
+      });
+      expect(await latest).toBe(true);
+    }
+    if (['artifact', 'workbench', 'file-tab'].includes(replacement))
+      expect(w.eval("projectFiles[rtCur('panel')].p")).toBe('docs/Latest.md');
+    else expect(w.eval("rtCur('panel')")).toBeNull();
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
 it('recomputes unchanged Markdown when asynchronous project repository context arrives and changes', async () => {
   const pending: Array<(v: { repository: string | null }) => void> = [];
   const { dom, w, data, port } = await boot(
