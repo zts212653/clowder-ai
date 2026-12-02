@@ -102,8 +102,6 @@ it.each([
       port.get = async (path, params) => {
         if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
         if (path === '/api/workspace/chat-repository') return { repository: 'zts212653/clowder-ai' };
-        if (path === '/api/accounts') return { providers: [] };
-        if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
         return get(path, params);
       };
     },
@@ -688,7 +686,7 @@ async function boot(
     action: action as FixtureApi['action'],
     get: vi.fn<FixtureApi['get']>(async (path: string) => {
       if (path === '/api/accounts') return { providers: [] };
-      if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+      if (/^\/api\/accounts\/(codex|claude|agy)\/members$/.test(path)) return { selection: { members: [] } };
       return path === '/api/config/env-summary?surface=system'
         ? systemSummaryFixture()
         : path === '/api/config/env-summary'
@@ -7172,8 +7170,6 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
       const { action, get } = port;
       port.get = async (path) => {
         if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
-        if (path === '/api/accounts') return { providers: [] };
-        if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
         return get(path);
       };
       port.action = (name, args, element) => {
@@ -9299,8 +9295,6 @@ describe('console sidebar group preference', () => {
         const get = port.get;
         port.get = async (path, params) => {
           if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
-          if (path === '/api/accounts') return { providers: [] };
-          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
           return get(path, params);
         };
       },
