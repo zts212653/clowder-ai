@@ -208,6 +208,7 @@ import {
 import { clearL0Cache, clearL0CacheOwner, warmL0Cache } from './domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
 import { createPostCompactContextProjector } from './domains/cats/services/agents/routing/post-compact-context-projector.js';
+import { projectRecentMessageArtifactPage } from './domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import { FreshnessAttentionEventLog } from './domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import { FreshnessInvocationStateStore } from './domains/cats/services/freshness/FreshnessInvocationStateStore.js';
 import { FreshnessOutputCommitCoordinator } from './domains/cats/services/freshness/glass-box/FreshnessOutputCommitCoordinator.js';
@@ -268,6 +269,7 @@ import { RedisContextEpochStore } from './domains/cats/services/stores/redis/Red
 import { RedisInvocationRecordStore } from './domains/cats/services/stores/redis/RedisInvocationRecordStore.js';
 import { RedisMessageStore } from './domains/cats/services/stores/redis/RedisMessageStore.js';
 import { RedisPresentationLedgerStore } from './domains/cats/services/stores/redis/RedisPresentationLedgerStore.js';
+import { ThreadKeys } from './domains/cats/services/stores/redis-keys/thread-keys.js';
 import { userMentionEvent } from './domains/cats/services/stores/user-mention-index.js';
 import { SkillConsumptionReceiptService } from './domains/cats/services/tool-usage/SkillConsumptionReceiptService.js';
 import { DocumentListenRepository } from './domains/cats/services/tts/DocumentListenRepository.js';
@@ -281,6 +283,7 @@ import { TtsRegistry } from './domains/cats/services/tts/TtsRegistry.js';
 import { startTtsCacheCleaner } from './domains/cats/services/tts/tts-cache-cleaner.js';
 import { initVoiceBlockSynthesizer } from './domains/cats/services/tts/VoiceBlockSynthesizer.js';
 import type { AgentService, ClaudeCompactionHooksFactory } from './domains/cats/services/types.js';
+import { withIndependentWorksRead } from './domains/collaborative-content/works/catalogue.js';
 import { EntrustedWorkHumanTerminalService } from './domains/growing/EntrustedWorkHumanTerminalService.js';
 import {
   type EntrustedWorkChangeReason,
@@ -359,6 +362,10 @@ import { createVignetteWriter } from './domains/taste/services/writeVignette.js'
 import { createTasteProposalStore } from './domains/taste/stores/factories/TasteProposalStoreFactory.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
+import { MemoryWorkTopicStore } from './domains/work-topics/store/MemoryWorkTopicStore.js';
+import { RedisWorkTopicStore } from './domains/work-topics/store/RedisWorkTopicStore.js';
+import { TopicFileService } from './domains/work-topics/topic-file-service.js';
+import { WorkTopicService } from './domains/work-topics/work-topic-service.js';
 import { createApiServer } from './infrastructure/api-server.js';
 import { createDuckCapabilityPublicAdapter } from './infrastructure/capability-evolution/adapters/microduck-exploration/duck-capability-public-adapter.js';
 import {
@@ -614,6 +621,7 @@ import { personMemoryOwnerReadRoutes } from './routes/person-memory-owner-read.j
 import { previewRoutes } from './routes/preview.js';
 import { profileMemoryOwnerRoutes } from './routes/profile-memory-owner.js';
 import { resolveActiveInvocations } from './routes/queue.js';
+import { readRecentWorksView } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
 import { createSessionCompactionSurface } from './routes/session-compaction-surface.js';
 import { createSealOnPreCompact } from './routes/session-seal-handler.js';
@@ -624,6 +632,8 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
+import { findSourceWorkAcrossTopic, projectAllMessageArtifacts } from './routes/work-topic-source-lookup.js';
+import { workTopicRoutes } from './routes/work-topics.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
@@ -1243,6 +1253,15 @@ async function initializeApi(
   const deliveryCursorStore = new DeliveryCursorStore(sessionStore, cursorCanonicalizer);
   const threadStore = createThreadStore(redis);
   ownerRoomThreads = threadStore;
+  // WorkTopic (v1): same Redis database as the thread store; memory fallback keeps
+  // the Redis-less dev/test path bootable. Topic-private files never become linked roots.
+  // `threadDetailKey` lets membership + the reverse Thread.workTopicId projection move
+  // inside one Lua change.
+  const workTopicStore = redis
+    ? new RedisWorkTopicStore(redis, { threadDetailKey: ThreadKeys.detail })
+    : new MemoryWorkTopicStore();
+  const workTopicService = new WorkTopicService({ store: workTopicStore, threadStore });
+  const topicFileService = new TopicFileService({ store: workTopicStore, service: workTopicService });
   const proposalStore = createProposalStore(redis);
   const handoffProposalStore = createSessionHandoffProposalStore(redis);
   // F246 Phase B: dispatch proposal store for assign_work effect-class approvals
@@ -3066,6 +3085,7 @@ async function initializeApi(
     ...(deliveryCursorStore ? { deliveryCursorStore } : {}),
     ...(sessionStore ? { sessionStore } : {}),
     ...(threadStore ? { threadStore } : {}),
+    workTopicService,
     sessionChainStore,
     contextEpochOwner,
     hookAuthenticationReady: sessionHookAuthenticationReady,
@@ -5409,6 +5429,81 @@ async function initializeApi(
       | { markThreadDirty(threadId: string): void; flushDirtyThreads?(): number | Promise<number> }
       | undefined,
     conciergeThreadService: conciergeThreadServiceShared,
+    workTopicService,
+    workTopicStore,
+  });
+  const SOURCE_LOOKUP_PAGE_SIZE = 64;
+  const SOURCE_LOOKUP_ARTIFACTS_PER_MESSAGE = 8;
+  await app.register(workTopicRoutes, {
+    workTopicService,
+    topicFileService,
+    threadStore,
+    // A save may name only the contentRef; resolve the original conversation/message
+    // jump and the saved version from the topic's own collected works (owner-scoped).
+    resolveSourceWork: ({ userId: ownerId, topicId, contentRef }) =>
+      withIndependentWorksRead(artifactWorkLineageHolder.independent, ownerId, async (catalogue) => {
+        const memberIds = new Set(await workTopicStore.listMembers(ownerId, topicId));
+        if (memberIds.size === 0) return { status: 'missing' as const };
+        const threads = (await threadStore.list(ownerId))
+          .filter((thread) => memberIds.has(thread.id))
+          .map((thread) => ({ threadId: thread.id, title: thread.title ?? thread.id }));
+        return findSourceWorkAcrossTopic(
+          {
+            contentRef,
+            threads,
+            catalogueThreadIds: catalogue ? threads.map((thread) => thread.threadId) : [],
+          },
+          {
+            readCataloguePage: async ({ threadId, after, snapshot }) => {
+              if (!catalogue) throw new Error('Independent work catalogue unavailable');
+              const page = await catalogue.readThread({
+                ownerUserId: ownerId,
+                threadId,
+                ...(after ? { after } : {}),
+                ...(snapshot ? { snapshot } : {}),
+              });
+              return {
+                artifacts: page.artifacts,
+                snapshot: page.snapshot,
+                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+              };
+            },
+            readMessagePage: async ({ threadId, before }) => {
+              const page = await messageStore.getByThreadBeforeBounded(
+                threadId,
+                before?.timestamp ?? Number.MAX_SAFE_INTEGER,
+                SOURCE_LOOKUP_PAGE_SIZE,
+                before?.id,
+                ownerId,
+                SOURCE_LOOKUP_PAGE_SIZE,
+                { includeQueuedCatMessages: true, artifactProjection: true },
+              );
+              return {
+                messages: page.messages,
+                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                exhausted: page.exhausted,
+              };
+            },
+            projectMessage: ({ message }) =>
+              projectAllMessageArtifacts(message, SOURCE_LOOKUP_ARTIFACTS_PER_MESSAGE, (target, limit) =>
+                projectRecentMessageArtifactPage(target, limit),
+              ),
+            projectLineage: async ({ artifacts }) => {
+              const resolver = artifactWorkLineageHolder.current;
+              if (!resolver) return artifacts;
+              try {
+                const works = await resolver.resolve({ ownerUserId: ownerId, artifacts });
+                if (works.length !== artifacts.length) throw new Error('Artifact work lineage result length mismatch');
+                return artifacts.map((artifact, index) =>
+                  works[index] ? { ...artifact, work: works[index] } : artifact,
+                );
+              } catch {
+                return artifacts;
+              }
+            },
+          },
+        );
+      }),
   });
   await app.register(routingPreviewRoutes, { threadStore, router });
   await app.register(labelsRoutes, { labelStore, threadStore });

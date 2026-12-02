@@ -292,6 +292,9 @@ export class RedisThreadStore implements IThreadStore {
       lastActiveAt: now,
       createdAt: now,
       ...(options?.pinned ? { pinned: true, pinnedAt: now } : {}),
+      ...(options?.workTopicId ? { workTopicId: options.workTopicId } : {}),
+      ...(options?.workTopicBindingId ? { workTopicBindingId: options.workTopicBindingId } : {}),
+      ...(options?.workTopicOriginId ? { workTopicOriginId: options.workTopicOriginId } : {}),
       ...(parentThreadId ? { parentThreadId } : {}),
       ...(proposalAudit
         ? {
@@ -1037,6 +1040,16 @@ export class RedisThreadStore implements IThreadStore {
     }
   }
 
+  /** WorkTopic (v1): owning-topic projection stored on the thread detail hash. */
+  async updateWorkTopicId(threadId: string, workTopicId: string | null): Promise<void> {
+    const key = ThreadKeys.detail(threadId);
+    if (workTopicId === null) {
+      await this.deleteDetailFields(key, 'workTopicId');
+    } else {
+      await this.setDetailFields(key, 'workTopicId', workTopicId);
+    }
+  }
+
   async updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): Promise<void> {
     const key = ThreadKeys.detail(threadId);
     if (state === null) {
@@ -1582,6 +1595,15 @@ export class RedisThreadStore implements IThreadStore {
     if (thread.threadKind) {
       result.threadKind = thread.threadKind;
     }
+    if (thread.workTopicId) {
+      result.workTopicId = thread.workTopicId;
+    }
+    if (thread.workTopicBindingId) {
+      result.workTopicBindingId = thread.workTopicBindingId;
+    }
+    if (thread.workTopicOriginId) {
+      result.workTopicOriginId = thread.workTopicOriginId;
+    }
     return result;
   }
 
@@ -1823,6 +1845,15 @@ export class RedisThreadStore implements IThreadStore {
     // F229 / F167: Restore thread kind marker (written by updateThreadKind; validate value)
     if (data.threadKind === 'concierge' || data.threadKind === 'gate-keeping') {
       result.threadKind = data.threadKind;
+    }
+    if (data.workTopicId) {
+      result.workTopicId = data.workTopicId;
+    }
+    if (data.workTopicBindingId) {
+      result.workTopicBindingId = data.workTopicBindingId;
+    }
+    if (data.workTopicOriginId) {
+      result.workTopicOriginId = data.workTopicOriginId;
     }
     return result;
   }

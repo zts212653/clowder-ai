@@ -229,6 +229,20 @@ export interface Thread {
   watcher?: import('@cat-cafe/shared').WatcherThreadControl;
   id: string;
   projectPath: string;
+  /** WorkTopic (v1) reverse projection: 0..1 owning topic. Absent = ungrouped legacy thread. */
+  workTopicId?: string | null;
+  /**
+   * WorkTopic (v1) first-request snapshot: the binding id explicitly requested when
+   * this conversation was created. Kept with the thread so a replay can recognise
+   * the same request even after that binding was reconnected to another directory.
+   */
+  workTopicBindingId?: string | null;
+  /**
+   * WorkTopic (v1) immutable creation origin: the topic this conversation was
+   * created for. Unlike `workTopicId` it survives a user move-out, so a late
+   * retry of the original request can be recognised without re-adopting it.
+   */
+  workTopicOriginId?: string | null;
   title: string | null;
   titleSource?: 'user' | 'temporary' | 'cat';
   titleCatId?: string;
@@ -364,6 +378,16 @@ export interface PendingContinuationEntry {
 /** Initial mutable preferences included in the first durable thread write. */
 export interface ThreadCreateOptions {
   pinned?: boolean;
+  /** WorkTopic (v1): owning topic written in the same first durable thread write. */
+  workTopicId?: string | null;
+  /** WorkTopic (v1): explicit binding id of the first request (replay snapshot). */
+  workTopicBindingId?: string | null;
+  /**
+   * WorkTopic (v1) immutable creation origin: the topic this conversation was
+   * created for. Unlike `workTopicId` it survives a user move-out, so a late
+   * retry of the original request can be recognised without re-adopting it.
+   */
+  workTopicOriginId?: string | null;
 }
 
 /**
@@ -1017,6 +1041,8 @@ export interface IThreadStore {
    *  'gate-keeping' = 守门 thread (per-repo inbox / community ops)，F167 guard 用此标记 default-block 三端点。
    *  null 清除。 */
   updateThreadKind(threadId: string, kind: ThreadKind | null): void | Promise<void>;
+  /** WorkTopic (v1): set or clear the owning-topic projection (null = ungrouped). */
+  updateWorkTopicId(threadId: string, workTopicId: string | null): void | Promise<void>;
   /** Repair sparse/missing per-user thread indexes from authoritative thread detail hashes. */
   repairIndex?(userId?: string): Promise<{ repairedUsers: number; repairedMembers: number }>;
 }
@@ -1079,6 +1105,9 @@ export class ThreadStore implements IThreadStore {
       lastActiveAt: Date.now(),
       createdAt: Date.now(),
       ...(options?.pinned ? { pinned: true, pinnedAt: Date.now() } : {}),
+      ...(options?.workTopicId ? { workTopicId: options.workTopicId } : {}),
+      ...(options?.workTopicBindingId ? { workTopicBindingId: options.workTopicBindingId } : {}),
+      ...(options?.workTopicOriginId ? { workTopicOriginId: options.workTopicOriginId } : {}),
       ...(parentThreadId ? { parentThreadId } : {}),
       ...(proposalAudit
         ? {
@@ -1538,6 +1567,16 @@ export class ThreadStore implements IThreadStore {
       delete thread.threadKind;
     } else {
       thread.threadKind = kind;
+    }
+  }
+
+  updateWorkTopicId(threadId: string, workTopicId: string | null): void {
+    const thread = this.get(threadId);
+    if (!thread) return;
+    if (workTopicId === null) {
+      delete thread.workTopicId;
+    } else {
+      thread.workTopicId = workTopicId;
     }
   }
 

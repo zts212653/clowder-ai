@@ -1845,6 +1845,8 @@ export {
 } from './wait-termination.js';
 export * from './watcher.js';
 export * from './watcher-panel.js';
+// WorkTopic (v1 工作主题): topic above projectPath, grouping directories/threads/deliveries.
+export * from './work-topic.js';
 export type {
   CheckStatus,
   ResumeCapsule,

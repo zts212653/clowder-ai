@@ -14,8 +14,14 @@ import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
  * DELETE /api/threads/:id  - 删除对话
  */
 
-import type { CatId, GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
-import { catIdSchema, projectThreadWorks } from '@cat-cafe/shared';
+import type {
+  CatId,
+  GlobalArtifactDTO,
+  GlobalArtifactsResponse,
+  ThreadArtifactDTO,
+  WorkTopicDelivery,
+} from '@cat-cafe/shared';
+import { catIdSchema, projectThreadWorks, WORK_TOPIC_ERROR_CODES } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
@@ -43,7 +49,7 @@ import type { IBacklogStore } from '../domains/cats/services/stores/ports/Backlo
 import type { DeliveryCursorStore } from '../domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import type { IDraftStore } from '../domains/cats/services/stores/ports/DraftStore.js';
 import type { IMemoryStore } from '../domains/cats/services/stores/ports/MemoryStore.js';
-import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { ITaskStore } from '../domains/cats/services/stores/ports/TaskStore.js';
 import type {
@@ -75,6 +81,10 @@ import {
 } from '../domains/collaborative-content/works/catalogue.js';
 import { projectThreadRelations } from '../domains/thread-navigation/thread-relation-projection.js';
 import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/video-studio/content-owner/global-artifact-work-lineage.js';
+import { isWorkTopicError } from '../domains/work-topics/work-topic-errors.js';
+import { createTopicThread } from '../domains/work-topics/work-topic-thread-create.js';
+import { decodeWorkTopicWorksCursor, encodeWorkTopicWorksCursor } from '../domains/work-topics/work-topic-works.js';
+import { readWorkTopicRecentWorks, readWorkTopicWorksPage } from '../domains/work-topics/work-topic-works-read.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
@@ -98,6 +108,10 @@ const recentWorksQuerySchema = z
     view: z.literal('recent-works'),
     projectId: z.string().min(1).max(4096).optional(),
     limit: z.coerce.number().int().min(1).max(12).default(3),
+    /** WorkTopic (v1): read the topic's dual-track works instead of a project's. */
+    workTopicId: z.string().trim().min(1).max(120).optional(),
+    /** WorkTopic (v1): cursor scope from the previous page. */
+    scope: z.string().trim().min(1).max(64).optional(),
   })
   .strict();
 const worksQuerySchema = z.object({ view: z.literal('works') }).strict();
@@ -106,6 +120,10 @@ const pagedWorksQuerySchema = z
     view: z.literal('works'),
     read: z.literal('pages'),
     cursor: z.string().min(1).max(4096).optional(),
+    /** WorkTopic (v1): page over member conversations only. */
+    workTopicId: z.string().trim().min(1).max(120).optional(),
+    /** WorkTopic (v1): membership scope returned by the previous page. */
+    scope: z.string().trim().min(1).max(64).optional(),
   })
   .strict();
 
@@ -538,6 +556,10 @@ export interface ThreadsRoutesOptions {
    * threadKind='concierge' filter keeps only the owner's canonical carrier in the default list.
    */
   conciergeThreadService?: import('../domains/concierge/ConciergeThreadService.js').ConciergeThreadService;
+  /** WorkTopic (v1): topic ownership/path resolution for topic-scoped creation. */
+  workTopicService?: import('../domains/work-topics/work-topic-service.js').WorkTopicService;
+  /** WorkTopic (v1): idempotent topic thread-create ticket persistence. */
+  workTopicStore?: import('../domains/work-topics/store/WorkTopicStore.js').IWorkTopicStore;
 }
 
 async function projectGlobalArtifactWorkLineage(
@@ -690,6 +712,10 @@ const createThreadSchema = z
     backlogItemId: z.string().min(1).max(100).optional(),
     /** F087: Initial bootcamp state */
     bootcampState: bootcampStateSchema.optional(),
+    /** WorkTopic (v1): create this conversation inside a work topic. */
+    workTopicId: z.string().trim().min(1).max(120).optional(),
+    /** WorkTopic (v1): explicit topic directory binding (must belong to `workTopicId`). */
+    directoryBindingId: z.string().trim().min(1).max(120).optional(),
   })
   .strict();
 
@@ -944,48 +970,98 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       if (existing) return sanitizeThreadForResponse(existing, userId);
     }
 
-    const resolvedProjectPath = await resolveCreateThreadProjectPath(projectPath, bootcampState as BootcampStateV1);
-    if (!resolvedProjectPath.ok) {
-      reply.status(resolvedProjectPath.statusCode);
-      return { error: resolvedProjectPath.error };
-    }
-
+    const workTopicId = parseResult.data.workTopicId;
+    const directoryBindingId = parseResult.data.directoryBindingId;
     let thread: Thread;
-    if (journeyId && threadStore.ensureOnboardingThread) {
-      const ensured = await threadStore.ensureOnboardingThread(
-        userId,
-        journeyId,
-        title ?? '首启协作旅程',
-        resolvedProjectPath.projectPath ?? 'default',
-        bootcampState as BootcampStateV1,
-      );
-      if (ensured.thread.createdBy !== userId) {
-        reply.status(409);
-        return { error: 'Onboarding journey belongs to another user' };
+    if (workTopicId) {
+      if (!opts.workTopicService || !opts.workTopicStore) {
+        reply.status(503);
+        return { error: 'Work topics are unavailable on this Host' };
       }
-      reply.status(ensured.created ? 201 : 200);
-      return sanitizeThreadForResponse(ensured.thread, userId);
-    }
-    if (idempotencyKey) {
       try {
-        thread = await threadStore.ensureOwnedThread({
-          userId,
-          idempotencyKey,
-          title: title ?? temporaryTitle ?? null,
-          titleSource: title ? 'user' : 'temporary',
-          participants: [],
-          projectPath: resolvedProjectPath.projectPath,
-        });
-      } catch (error) {
-        if ((error as { code?: unknown }).code === 'OWNER_ADMISSION_UNAVAILABLE') {
+        const outcome = await createTopicThread(
+          {
+            userId,
+            workTopicId,
+            ...(directoryBindingId ? { directoryBindingId } : {}),
+            ...(projectPath ? { projectPath } : {}),
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+            ...(title ? { title } : {}),
+            ...(temporaryTitle ? { temporaryTitle } : {}),
+          },
+          { service: opts.workTopicService, store: opts.workTopicStore, threadStore },
+        );
+        if (outcome.kind === 'replayed') {
+          reply.status(200);
+          return sanitizeThreadForResponse(outcome.thread, userId);
+        }
+        if (outcome.kind === 'replay_unavailable') {
           reply.status(409);
           return { error: 'Conversation replay is unavailable', code: 'THREAD_REPLAY_UNAVAILABLE' };
+        }
+        if (outcome.kind === 'path_conflict') {
+          reply.status(409);
+          return {
+            error: 'This idempotency key already created a conversation in another directory',
+            code: WORK_TOPIC_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+            details: { threadId: outcome.threadId, projectPath: outcome.projectPath },
+          };
+        }
+        thread = outcome.thread;
+      } catch (error) {
+        if (isWorkTopicError(error)) {
+          reply.status(error.statusCode);
+          return {
+            error: error.message,
+            code: error.code,
+            ...(error.details ? { details: error.details } : {}),
+          };
         }
         throw error;
       }
     } else {
-      thread = await threadStore.create(userId, title, resolvedProjectPath.projectPath);
-      if (!title && temporaryTitle) await threadStore.setAutomaticTitle(thread.id, temporaryTitle, 'temporary');
+      const resolvedProjectPath = await resolveCreateThreadProjectPath(projectPath, bootcampState as BootcampStateV1);
+      if (!resolvedProjectPath.ok) {
+        reply.status(resolvedProjectPath.statusCode);
+        return { error: resolvedProjectPath.error };
+      }
+
+      if (journeyId && threadStore.ensureOnboardingThread) {
+        const ensured = await threadStore.ensureOnboardingThread(
+          userId,
+          journeyId,
+          title ?? '首启协作旅程',
+          resolvedProjectPath.projectPath ?? 'default',
+          bootcampState as BootcampStateV1,
+        );
+        if (ensured.thread.createdBy !== userId) {
+          reply.status(409);
+          return { error: 'Onboarding journey belongs to another user' };
+        }
+        reply.status(ensured.created ? 201 : 200);
+        return sanitizeThreadForResponse(ensured.thread, userId);
+      }
+      if (idempotencyKey) {
+        try {
+          thread = await threadStore.ensureOwnedThread({
+            userId,
+            idempotencyKey,
+            title: title ?? temporaryTitle ?? null,
+            titleSource: title ? 'user' : 'temporary',
+            participants: [],
+            projectPath: resolvedProjectPath.projectPath,
+          });
+        } catch (error) {
+          if ((error as { code?: unknown }).code === 'OWNER_ADMISSION_UNAVAILABLE') {
+            reply.status(409);
+            return { error: 'Conversation replay is unavailable', code: 'THREAD_REPLAY_UNAVAILABLE' };
+          }
+          throw error;
+        }
+      } else {
+        thread = await threadStore.create(userId, title, resolvedProjectPath.projectPath);
+        if (!title && temporaryTitle) await threadStore.setAutomaticTitle(thread.id, temporaryTitle, 'temporary');
+      }
     }
 
     // F32-b Phase 2: Set preferred cats if provided at creation time
@@ -1830,6 +1906,48 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         reply.status(400);
         return { error: 'Invalid recent works query' };
       }
+      const lineage = (artifacts: GlobalArtifactDTO[]) =>
+        projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, artifacts);
+      const readAccepted = (threadId: string, messages: readonly StoredMessage[]) =>
+        readAcceptedWorkspaceArtifacts(
+          opts.acceptedWorkspaceArtifacts,
+          userId,
+          threadId,
+          projectAppliedWorkspaceReceipts(messages),
+        );
+      if (parsed.data.workTopicId) {
+        if (!opts.workTopicService || !opts.workTopicStore) {
+          reply.status(503);
+          return { error: 'Work topics are unavailable on this Host' };
+        }
+        try {
+          return await readWorkTopicRecentWorks({
+            userId,
+            workTopicId: parsed.data.workTopicId,
+            limit: parsed.data.limit,
+            ...(parsed.data.scope ? { scope: parsed.data.scope } : {}),
+            workTopicService: opts.workTopicService,
+            workTopicStore: opts.workTopicStore,
+            readRecent: (memberThreadIds) =>
+              readRecentWorksView({
+                userId,
+                limit: parsed.data.limit,
+                memberThreadIds,
+                threadStore,
+                messageStore,
+                independent: opts.artifactWorkLineage?.independent,
+                resolveLineage: lineage,
+                readAccepted,
+              }),
+          });
+        } catch (error) {
+          if (isWorkTopicError(error)) {
+            reply.status(error.statusCode);
+            return { error: error.message, code: error.code };
+          }
+          throw error;
+        }
+      }
       return readRecentWorksView({
         userId,
         limit: parsed.data.limit,
@@ -1837,14 +1955,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,
-        resolveLineage: (artifacts) => projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, artifacts),
-        readAccepted: (threadId, messages) =>
-          readAcceptedWorkspaceArtifacts(
-            opts.acceptedWorkspaceArtifacts,
-            userId,
-            threadId,
-            projectAppliedWorkspaceReceipts(messages),
-          ),
+        resolveLineage: lineage,
+        readAccepted,
       });
     }
 
@@ -1854,10 +1966,123 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         if (!query.success) return reply.code(400).send({ error: 'Invalid paged works query' });
         const started = performance.now();
         try {
+          // WorkTopic (v1): one merged page over both tracks, keyed by work identity.
+          // A cursor whose membership scope changed is refused instead of skipping.
+          if (query.data.workTopicId) {
+            if (!opts.workTopicService || !opts.workTopicStore) {
+              reply.status(503);
+              return { error: 'Work topics are unavailable on this Host' };
+            }
+            const cursor = query.data.cursor ? decodeWorkTopicWorksCursor(query.data.cursor) : null;
+            if (query.data.cursor && !cursor) {
+              reply.status(409);
+              return {
+                error: 'Works cursor scope changed; reload the first page',
+                code: WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED,
+              };
+            }
+            const memberIds = new Set(await opts.workTopicStore.listMembers(userId, query.data.workTopicId));
+            const topicThreads = (await threadStore.list(userId)).filter((thread) => memberIds.has(thread.id));
+            let page: Awaited<ReturnType<typeof readWorkTopicWorksPage>>;
+            try {
+              page = await readWorkTopicWorksPage({
+                userId,
+                workTopicId: query.data.workTopicId,
+                ...(cursor
+                  ? {
+                      cursorScope: cursor.scope,
+                      phase: cursor.phase,
+                      ...(cursor.deliveryAfter ? { deliveryAfter: cursor.deliveryAfter } : {}),
+                      ...(cursor.offset !== undefined ? { offset: cursor.offset } : {}),
+                      ...(cursor.ledger ? { ledgerToken: cursor.ledger } : {}),
+                    }
+                  : query.data.scope
+                    ? { cursorScope: query.data.scope }
+                    : {}),
+                ...(cursor?.artifact ? { artifactCursor: cursor.artifact } : {}),
+                workTopicService: opts.workTopicService,
+                workTopicStore: opts.workTopicStore,
+                // The bounded global reader advances the history read: the page cursor
+                // carries its cursor, so older works stay reachable.
+                readArtifactPage: async (artifactCursor) => {
+                  const globalPage = await readGlobalWorksPage({
+                    userId,
+                    ...(artifactCursor ? { cursor: artifactCursor } : {}),
+                    threads: topicThreads,
+                    messages: messageStore,
+                    tasks: taskStore,
+                    accepted: async (threadId, messages) => {
+                      const result = await readAcceptedWorkspaceArtifacts(
+                        opts.acceptedWorkspaceArtifacts,
+                        userId,
+                        threadId,
+                        projectAppliedWorkspaceReceipts(messages),
+                      );
+                      if (!result.complete) throw new WorksPageError('Accepted work source unavailable', 503);
+                      return result.artifacts;
+                    },
+                    ...(independentWorks
+                      ? {
+                          ownedWorks: (threadId: string, after?: string, snapshot?: string) =>
+                            independentWorks.readThread({ ownerUserId: userId, threadId, after, snapshot }),
+                        }
+                      : {}),
+                  });
+                  const titled = await readArtifactPrTitles(globalPage.artifacts, opts.prTitleReader);
+                  const projected = await projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, titled);
+                  return {
+                    artifacts: projected.artifacts,
+                    ...(globalPage.nextCursor ? { nextCursor: globalPage.nextCursor } : {}),
+                    complete: globalPage.complete,
+                    workLineage: projected.workLineage,
+                  };
+                },
+              });
+            } catch (error) {
+              if (isWorkTopicError(error) && error.code === WORK_TOPIC_ERROR_CODES.CURSOR_SCOPE_CHANGED) {
+                reply.status(409);
+                return { error: 'Works cursor scope changed; reload the first page', code: error.code };
+              }
+              throw error;
+            }
+            request.log.info(
+              {
+                worksPage: {
+                  workTopicId: query.data.workTopicId,
+                  durationMs: performance.now() - started,
+                  complete: page.complete,
+                },
+              },
+              'Merged work topic works page',
+            );
+            return {
+              artifacts: page.artifacts,
+              workLineage: page.workLineage,
+              pageTotal: page.pageTotal,
+              view: 'works',
+              complete: page.complete,
+              deliveries: page.deliveries,
+              cards: page.cards,
+              workTopicScope: page.scope,
+              ...(page.next
+                ? {
+                    nextCursor: encodeWorkTopicWorksCursor({
+                      scope: page.scope,
+                      phase: page.next.phase,
+                      ...(page.next.deliveryAfter ? { deliveryAfter: page.next.deliveryAfter } : {}),
+                      ...(page.next.artifactCursor ? { artifactCursor: page.next.artifactCursor } : {}),
+                      ...(page.next.offset !== undefined ? { offset: page.next.offset } : {}),
+                      ...(page.next.ledgerToken ? { ledgerToken: page.next.ledgerToken } : {}),
+                    }),
+                  }
+                : {}),
+            };
+          }
+          const threads = await threadStore.list(userId);
           const page = await readGlobalWorksPage({
             userId,
-            cursor: query.data.cursor,
-            threads: await threadStore.list(userId),
+            ...(query.data.cursor ? { cursor: query.data.cursor } : {}),
+            threads,
             messages: messageStore,
             tasks: taskStore,
             accepted: async (threadId, messages) => {
@@ -1883,6 +2108,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             { worksPage: { ...page.cost, durationMs: performance.now() - started, complete: page.complete } },
             'Bounded global works page',
           );
+          const topicPage = undefined;
           return {
             artifacts: projected.artifacts,
             workLineage: projected.workLineage,

@@ -133,6 +133,28 @@ export {
   SignalSourceSchema,
   SignalTierSchema,
 } from './signals.schema.js';
+// WorkTopic v1 request schemas (fail-closed .strict())
+export type {
+  AttachWorkTopicThreadInput,
+  BindWorkTopicDirectoryInput,
+  CreateWorkTopicInput,
+  FromAttentionGroupInput,
+  SaveWorkTopicDeliveryInput,
+  UpdateWorkTopicDirectoryInput,
+  UpdateWorkTopicInput,
+} from './work-topic.schema.js';
+export {
+  attachWorkTopicThreadSchema,
+  bindWorkTopicDirectorySchema,
+  createWorkTopicSchema,
+  fromAttentionGroupSchema,
+  listWorkTopicsQuerySchema,
+  saveWorkTopicDeliverySchema,
+  updateWorkTopicDirectorySchema,
+  updateWorkTopicSchema,
+  workTopicFilesQuerySchema,
+  workTopicStatusSchema,
+} from './work-topic.schema.js';
 // F093 World Engine schemas (world entities + protocols + actions)
 export type {
   CanonPromotionRecord,

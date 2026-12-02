@@ -1202,6 +1202,20 @@ export async function* routeSerial(
         }
       }
 
+      // WorkTopic (v1): read-only topic snapshot, fail-open; never changes the frozen cwd.
+      // The cwd is the workspace this turn's execution binding already froze for launch.
+      let workTopicContext: import('@cat-cafe/shared').WorkTopicAgentContext | undefined;
+      if (deps.invocationDeps.workTopicService && routeThread?.workTopicId) {
+        try {
+          workTopicContext =
+            (await deps.invocationDeps.workTopicService.buildAgentContext(userId, routeThread, {
+              frozenWorkingDirectory: executionBinding?.workspace.workingDirectory ?? null,
+            })) ?? undefined;
+        } catch {
+          /* fail-open: an unavailable topic record does not block this turn */
+        }
+      }
+
       const invocationMode = worklist.length > 1 ? 'serial' : 'independent';
       const a2aEnabled = worklistEntry.a2aCount < maxDepth;
       const personMemoryProposalStatusRequest =
@@ -1239,6 +1253,7 @@ export async function* routeSerial(
           ...guideContextForCat(guideCtx, catId, targetCatIds, threadId),
           threadId,
           ...(worldContext ? { worldContext } : {}),
+          ...(workTopicContext ? { workTopicContext } : {}),
           ...catConciergeContext,
           ...(options.liveCompanion && index === 0
             ? {

@@ -505,6 +505,8 @@ export interface AgentRouterOptions {
   threadExecutionSituationSource?: import('../invocation/thread-execution-situation.js').ThreadExecutionSituationSource;
   /** F073 P4: Workflow SOP store for stage hint injection */
   workflowSopStore?: IWorkflowSopStore;
+  /** WorkTopic (v1): read-only topic context for owning conversations (fail-open). */
+  workTopicService?: import('../../../../work-topics/work-topic-service.js').WorkTopicService;
   /** F070 Phase 3a: Execution digest store for dispatch backflow */
   executionDigestStore?: import('../../../../projects/execution-digest-store.js').ExecutionDigestStore;
   /** F079 Bug 2: Socket manager for real-time vote result broadcast */
@@ -619,6 +621,7 @@ export class AgentRouter {
     | undefined;
   private threadExecutionSituationSource?: import('../invocation/thread-execution-situation.js').ThreadExecutionSituationSource;
   private workflowSopStore: IWorkflowSopStore | undefined;
+  private workTopicService: AgentRouterOptions['workTopicService'];
   private executionDigestStore:
     | import('../../../../projects/execution-digest-store.js').ExecutionDigestStore
     | undefined;
@@ -736,6 +739,7 @@ export class AgentRouter {
     this.ownedWaitStatusReader = options.ownedWaitStatusReader;
     this.threadExecutionSituationSource = options.threadExecutionSituationSource;
     this.workflowSopStore = options.workflowSopStore;
+    this.workTopicService = options.workTopicService;
     this.executionDigestStore = options.executionDigestStore;
     this.socketManager = options.socketManager;
     this.tmuxGateway = options.tmuxGateway;
@@ -1492,6 +1496,7 @@ export class AgentRouter {
         ...(this.taskStore ? { taskStore: this.taskStore } : {}),
         ...(this.ordinaryTaskHandoffs ? { ordinaryTaskHandoffs: this.ordinaryTaskHandoffs } : {}),
         ...(this.workflowSopStore ? { workflowSopStore: this.workflowSopStore } : {}),
+        ...(this.workTopicService ? { workTopicService: this.workTopicService } : {}),
         ...(this.executionDigestStore ? { executionDigestStore: this.executionDigestStore } : {}),
         ...(this.tmuxGateway ? { tmuxGateway: this.tmuxGateway } : {}),
         ...(this.agentPaneRegistry ? { agentPaneRegistry: this.agentPaneRegistry } : {}),

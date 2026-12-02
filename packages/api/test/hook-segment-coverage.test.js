@@ -5,7 +5,7 @@
  * - **Segment coverage**: every expected S/D-prefix hook produces non-empty
  *   content (catches silent drops during refactoring)
  * - Specific segment content from known hooks (identity, mentions, governance)
- * - Correct hook event counts matching the 44-hook manifest catalog
+ * - Correct hook event counts matching the 45-hook manifest catalog
  * - S-prefix scope filtering (L/B/C hooks executed but not in output)
  * - D-prefix scope filtering (R/N hooks executed but not in output)
  * - Trace capture drains correctly (no stale buffer)
@@ -283,7 +283,7 @@ describe('Hook segment coverage (AC-P2-14)', () => {
     }
   });
 
-  it('per-turn trace retains all 22 active hooks after retiring D12 and D20 injection', () => {
+  it('per-turn trace retains all 23 active hooks, including D22', () => {
     const { trace } = ppb.buildInvocationContextViaHookPipelineWithTrace({
       catId: 'opus',
       mode: 'serial',
@@ -293,12 +293,13 @@ describe('Hook segment coverage (AC-P2-14)', () => {
       mcpAvailable: true,
       a2aEnabled: true,
     });
-    assert.equal(trace.events.length, 22, `Expected 22 per-turn events, got ${trace.events.length}`);
+    assert.equal(trace.events.length, 23, `Expected 23 per-turn events, got ${trace.events.length}`);
     const expectedIds = [
       ...Array.from({ length: 19 }, (_, i) => i + 1)
         .filter((id) => id !== 12)
         .map((id) => `D${id}`),
       'D21',
+      'D22',
       'R1',
       'R2',
       'N1',
@@ -306,7 +307,7 @@ describe('Hook segment coverage (AC-P2-14)', () => {
     assert.deepEqual(
       trace.events.map((event) => event.hookId).sort(),
       expectedIds.sort(),
-      'Retiring D12 and D20 must preserve every other per-turn hook',
+      'Trace must include every registered per-turn hook',
     );
     for (const id of ['D12', 'D20']) {
       assert.ok(!trace.patches.some((patch) => patch.hookId === id), `${id} retired injection produces no patch`);

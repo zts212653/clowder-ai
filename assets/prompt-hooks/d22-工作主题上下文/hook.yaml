@@ -1,0 +1,25 @@
+id: D22
+name: 工作主题上下文
+stage: per-turn
+order: 2150
+version: 1
+enabled: true
+
+# Content resolution
+template: d22-work-topic-context.md
+resolver: D22Resolver
+
+# Dependencies
+inputs:
+  - workTopicContext
+
+# Override constraints
+disableable: true
+
+# Classification (Phase 1 3-axis)
+safetyTier: readonly
+transparencyTier: visible-by-default
+governanceTier: auto-evolve
+
+# operator-facing
+userExplanation: "会话所属工作主题的名称、目标与关联目录（只读背景，不改变当前执行目录）"
