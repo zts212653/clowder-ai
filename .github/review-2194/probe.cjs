@@ -18,6 +18,9 @@ if (input.operation === 'prepare') {
     input.executable,
   );
   assert.fail('invalid data root must exit before services');
+} else if (input.operation === 'cannot-read') {
+  assert.throws(() => fs.readFileSync(path.join(input.dataRoot, 'synthetic-old-conversation.txt')), error => ['EACCES', 'EPERM'].includes(error.code));
+  console.log(JSON.stringify({ sid, profileReadDenied: true }));
 } else if (input.operation === 'validate') {
   const powershell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   execFileSync(powershell, [

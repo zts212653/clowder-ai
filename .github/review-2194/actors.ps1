@@ -80,10 +80,6 @@ try {
   $actors += New-Actor 'b'
   $data = Join-Path $root 'external'
   Grant-Private $data $actors[0].sid
-  $acl = Get-Acl -LiteralPath $data
-  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-    [Security.Principal.SecurityIdentifier]::new($actors[1].sid), 'ReadAttributes', 'None', 'None', 'Allow'))
-  Set-Acl -LiteralPath $data -AclObject $acl
   $witness = Join-Path $data 'synthetic-old-conversation.txt'
   [IO.File]::WriteAllText($witness, 'isolated original conversation ' + [Guid]::NewGuid().ToString('N'))
   $before = (Get-FileHash -LiteralPath $witness).Hash
@@ -96,6 +92,21 @@ try {
   $a = Invoke-Actor $actors[0] 'a-legacy-group-owned' 'resolve'
   if ($a.config.dataRoot -ne $data) { throw 'Ordinary A did not select its real private root' }
   $null = Invoke-Actor $actors[0] 'a-original-token-helper' 'validate'
+  $baselineAcl = Get-Acl -LiteralPath $data
+  $acl = Get-Acl -LiteralPath $data
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+    [Security.Principal.SecurityIdentifier]::new($actors[1].sid), 'ReadAttributes', 'None', 'None', 'Allow'))
+  Set-Acl -LiteralPath $data -AclObject $acl
+  $observedAcl = Get-Acl -LiteralPath $data
+  @{ owner=$observedAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value; sddl=$observedAcl.Sddl; rules=@(
+    $observedAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | ForEach-Object {
+      @{ sid=$_.IdentityReference.Value; rights=$_.FileSystemRights.ToString(); numericRights=[int]$_.FileSystemRights; inheritance=$_.InheritanceFlags.ToString(); propagation=$_.PropagationFlags.ToString(); type=$_.AccessControlType.ToString() }
+    }
+  ) } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $evidence 'root-attribute-probe-acl.json') -Encoding utf8
+  $null = Invoke-Actor $actors[0] 'a-attribute-only-runtime-counterexample' 'resolve' 1
+  $null = Invoke-Actor $actors[0] 'a-attribute-only-helper-counterexample' 'validate' 1
+  $null = Invoke-Actor $actors[1] 'b-root-attribute-probe-cannot-read-profile' 'cannot-read'
+  Set-Acl -LiteralPath $data -AclObject $baselineAcl
   [IO.File]::WriteAllText($marker, (@{ dataRoot=$data; ownerSid=$actors[0].sid } | ConvertTo-Json -Compress))
   $b = Invoke-Actor $actors[1] 'b-explicit-other-account' 'resolve'
   if (-not $b.config.rejectExistingRedis -or $b.config.PSObject.Properties['dataRoot']) { throw 'Ordinary B selected A storage' }
@@ -111,8 +122,9 @@ try {
   [IO.File]::WriteAllText($marker, '{"dataRoot":')
   $null = Invoke-Actor $actors[0] 'a-invalid-marker' 'prepare' 1
   if ([IO.File]::ReadAllText($marker) -cne '{"dataRoot":') { throw 'Corrupt marker was overwritten' }
-  @{ status='passed'; ordinarySids=@($actors.sid); sourceHead='8df0d768464d98c37989402ab455e0140087f0c0'; actualInteractiveUac=$false; actualFullInstaller=$false; realNtfs=$true; originalWitnessPreserved=$true; scenarioCount=$receipts.Count } |
+  @{ status='candidate-blocked'; finding='Root-only ReadAttributes created through FileSystemAccessRule also grants Synchronize and is rejected by runtime and installer validation'; ordinarySids=@($actors.sid); sourceHead='8df0d768464d98c37989402ab455e0140087f0c0'; actualInteractiveUac=$false; actualFullInstaller=$false; realNtfs=$true; originalWitnessPreserved=$true; scenarioCount=$receipts.Count } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $evidence 'result.json') -Encoding utf8
+  throw 'Candidate rejects a root-only attribute probe; see the real ACL and two counterexample receipts'
 } finally {
   $removed = @()
   foreach ($actor in $actors) {
