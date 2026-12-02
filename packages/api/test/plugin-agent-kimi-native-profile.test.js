@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -95,20 +95,30 @@ test('installs native workspace hooks before taking the Kimi session account rev
   assert.equal((await resolveKimiAdapterAccount(root, undefined, '', home)).revision, prepared.revision);
 
   const rejected = [];
-  const turn = grantAgentAdapterKimiPrint({
-    ...request,
-    action: 'startTurn',
-    hostSession: {
-      ...request.hostSession,
-      prompt: 'isolated prompt',
-      recordNativeLaunchRejected: (reason) => rejected.push(reason),
-    },
-  });
+  const startTurn = () =>
+    grantAgentAdapterKimiPrint({
+      ...request,
+      action: 'startTurn',
+      hostSession: {
+        ...request.hostSession,
+        prompt: 'isolated prompt',
+        recordNativeLaunchRejected: (reason) => rejected.push(reason),
+      },
+    });
+  const turn = startTurn();
+  const run = async (target) =>
+    Array.fromAsync(await target.run({ hostSessionId: scope.sessionId, args: [] }, activation.signal));
+  const denial = 'Kimi account is unavailable or changed';
   await writeFile(config, `${await readFile(config, 'utf8')}\n# independent account change\n`);
-  const run = () => turn.run({ hostSessionId: scope.sessionId, args: [] }, activation.signal);
   assert.deepEqual(rejected, []);
-  await assert.rejects(async () => Array.fromAsync(await run()), /Kimi account is unavailable or changed/);
-  assert.deepEqual(rejected, ['Kimi account is unavailable or changed']);
-  await assert.rejects(async () => Array.fromAsync(await run()), /Kimi account is unavailable or changed/);
-  assert.deepEqual(rejected, ['Kimi account is unavailable or changed']);
+  await assert.rejects(() => run(turn), { message: denial });
+  assert.deepEqual(rejected, [denial]);
+  await assert.rejects(() => run(turn), { message: denial });
+  assert.deepEqual(rejected, [denial]);
+
+  const withoutConfig = startTurn();
+  await rename(config, join(home, 'withheld-config.toml'));
+  await assert.rejects(() => run(withoutConfig), { message: denial });
+  await assert.rejects(() => run(withoutConfig), { message: denial });
+  assert.deepEqual(rejected, [denial, denial]);
 });
