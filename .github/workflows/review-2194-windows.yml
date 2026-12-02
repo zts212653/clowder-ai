@@ -1,0 +1,39 @@
+name: Review 2194 ordinary Windows account recovery
+on:
+  push:
+    branches: [review/sol61-2194-8df0d768]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ordinary-accounts:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify unchanged production files and probe syntax
+        shell: pwsh
+        run: |
+          git diff --exit-code 8df0d768464d98c37989402ab455e0140087f0c0 HEAD -- desktop
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate desktop changed' }
+          $tokens = $null; $errors = $null
+          $null = [Management.Automation.Language.Parser]::ParseFile("$pwd/.github/review-2194/actors.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+          node --check .github/review-2194/probe.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual ordinary A and B read, disconnect and restore the synthetic root
+        shell: pwsh
+        run: .github/review-2194/actors.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review2194-ordinary-accounts-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr2194-evidence
+          if-no-files-found: error
+          retention-days: 14
