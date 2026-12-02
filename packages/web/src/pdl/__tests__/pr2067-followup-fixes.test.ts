@@ -254,6 +254,28 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       }
     });
 
+    it(`excludes the lobby from recent conversations (${themeId})`, async () => {
+      const { dom, w, evalIn } = await bootConsole(themeId, {
+        configure: (data, sidebar) => {
+          const untitled = { ...data.threads[0], id: 'untitled', projectPath: 'default', title: null };
+          data.threads.push({ ...untitled, id: 'default' }, untitled);
+          sidebar.threads = data.threads;
+        },
+      });
+      try {
+        const activeRow = w.document.querySelector(
+          '[data-tid="pdl-test"][aria-current="page"], [data-tid="pdl-test"] [aria-current="page"]',
+        );
+        expect(activeRow).not.toBeNull();
+        expect(w.document.querySelector('[data-tid="untitled"]')).not.toBeNull();
+        expect(w.document.querySelectorAll('[data-tid="default"]')).toHaveLength(0);
+        expect(evalIn('VM.cafeNavShell().counts.recent')).toBe(2);
+      } finally {
+        await w.__settled();
+        dom.window.close();
+      }
+    });
+
     it(`shows zero-unread sidebar states (error, replied, mention, active member+elapsed) (${themeId})`, async () => {
       const now = Date.now();
       const { w } = await bootConsole(themeId, {

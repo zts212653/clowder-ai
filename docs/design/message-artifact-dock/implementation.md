@@ -133,6 +133,18 @@ Claim guard：`workspace-chat-repository.test.ts` 保护会话归属、调用身
 
 同头第二次运行成功只证明本次未复现超时。首次启动超过截止时间的根因仍未确定，索引耗时、机器负载或新基线均未被证实为原因；未修改超时、断言、运行配置或产品代码。首次日志与诊断保存在 `/tmp/clowder-artifact-ci-c811-startup/`，终态 API 快照及核对结果在其 `final-c811/` 子目录。PR 继续保持 Draft，待维护者确认功能范围、Feature Doc 与正式审批；CI 通过不替代这些条件。
 
+## 对齐当前公开 next（2026-12-02）
+
+[维护者范围与基线意见](https://github.com/zts212653/clowder-ai/pull/2134#issuecomment-7342614043) 明确本单可独立于全量同步推进，以当前公开 `next` 对齐和验证；既有文件打开到 Workspace 的行为作为基线，新增引用识别、GitHub 跳转、消息末尾汇总仍在本单逐项核定。三项交互均保留，PR 继续 Draft，技术补验不代替范围确认与正式审批。[上游此前的独立复核](https://github.com/zts212653/clowder-ai/pull/2134#issuecomment-7340491702) 已关闭文件导航 P2 和父测试预算 P3，完整 Chromium 42/42、Windows 安装布局 6/6；首次 90 秒启动超时的根因仍未知。
+
+本轮冻结公开基线 `8e5bde765082d3900e5e2417eb22b9cb514bb6bc`，在原分支正常合并。相对上一基线 `8aa10469a`，四个提交分别为 `d9701eba3`（MCP 工具描述）、`8c76fca12`（AGY 后台回执）、`dd740f1c2`（评估面语义降级时保留可读数据）、`8e5bde765`（最近列表及计数排除大厅）。16 个基线改动文件中，只有 `pr2067-followup-fixes.test.ts` 与本 PR 的文件集合重叠，两侧改动位于不同用例，自动合并无冲突。排除本实施说明后，本 PR 相对新旧基线的稳定 patch ID 相同；未改引用、文件导航、选文或测试编排，也未新增运行配置与依赖。
+
+实质影响按依赖判断：侧栏最近列表会影响会话入口，因此补验 default/v2 的大厅排除、列表计数及会话切换；评估 hook 与 PDL 宿主共存，补验其可读降级与真实错误投影。两份集成用例 `pr2067-followup-fixes.test.ts`、`operations-bindings.test.ts` 合计 **38/38**。从既有 Chromium 文件选择两个父测试，覆盖双主题消息/持球通知的引用识别、无仓库上下文、正文与末尾两处真实鼠标打开 GitHub 新标签、去重汇总、划词准入、真实 Workspace 读取及会话切换的晚到响应，共 **10 tests / 10 pass / 0 fail / 0 cancelled / 0 skipped**（2 父 + 8 子，11.64 秒）。GitHub 目的页由浏览器拦截提供，验证真实点击、弹出页与完整 URL，不依赖外部登录。此次为按名称选择的增量旅程，历史全文件 42/42 保持原验证头。Web 类型、侧栏语法和差异检查通过。
+
+仍适用的历史证据沿各自提交引用：完整导航提交边界、绝对路径和媒体预览的既有回归继续保留；本轮双主题正常旅程与会话切换补验验证合流后的入口。合流索引的 `packages/api`、`desktop`、MCP 回调代码、根 `package.json` 与锁文件，相对已通过 Windows 安装布局的实际合并检出 `83241a17855523fb924093c26a43efd371b63938` 逐字节无差异，复用其平台与相关后端报告，不冒称本机重跑 Windows/macOS。旧 `dff83753e` 的 CI 19 成功/1 跳过属于旧头；合流提交的远端检查另行跟踪。
+
+基线来源、16 文件差异、代码补丁一致性、平台输入比对与被测索引树记录在 `/tmp/clowder-artifact-public-next-8e5/alignment.json`；命令、退出码及日志在同目录 `results.json`、`web.log`、`browser.log`、`web-types.log`。本轮复用隔离 HOME、临时工作树夹具、真实 Workspace/选段路由和受管无头 Chromium，未连接运行实例数据。
+
 浏览器核对正文与末尾点击、新标签完整锚点、短 SHA 恢复、真实鼠标跨文件胶囊拖拽、原生文件预览、无常驻下划线、可选中文件按钮和布局边界。截图为本轮真实渲染：
 
 | default 桌面 | v2 桌面 |
