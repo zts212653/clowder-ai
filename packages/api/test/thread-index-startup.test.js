@@ -136,6 +136,98 @@ test('vector catch-up warnings retain native timeout diagnostics instead of an e
   }
 });
 
+test('disable-takeover same-process: Host reads A and B after plugin stop, restart does not double-index', async (t) => {
+  // A/B/C acceptance without Redis: one shared evidence file. Host writes thread-A through the
+  // legacy IndexBuilder (embedded writer), the plugin writes thread-B through the same store
+  // surface (production plugin writes via the identical SqliteEvidenceStore contract), the plugin
+  // is then disabled. Invariants: after takeover the Host reads both A and B; Host writes C; on
+  // restart the scanner does not double-index A/B/C — they are skipped because sourceHash matches.
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { IndexBuilder } = await import('../dist/domains/memory/IndexBuilder.js');
+  const { SqliteEvidenceStore } = await import('../dist/domains/memory/SqliteEvidenceStore.js');
+
+  const dir = await mkdtemp(join(tmpdir(), 'disable-takeover-abc-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'evidence.sqlite');
+  const scanRoot = dir;
+  const threadSnapshot = (id, title) => ({
+    id,
+    title,
+    participants: [],
+    threadMemory: { summary: `summary of ${id}` },
+    lastActiveAt: 1000,
+  });
+
+  // Phase A: Host writes thread-A through the embedded writer.
+  const storeA = new SqliteEvidenceStore(dbPath);
+  await storeA.initialize();
+  try {
+    const hostBuilder = new IndexBuilder(storeA, scanRoot, undefined, undefined, async () => [threadSnapshot('thread-aaa', 'Alpha')]);
+    const resultA = await hostBuilder.refreshThreadIndex();
+    assert.equal(resultA.docsIndexed, 1, 'Host indexes thread-A');
+    assert.ok(await storeA.getByAnchor('thread-thread-aaa'), 'thread-A row exists');
+  } finally {
+    storeA.close();
+  }
+
+  // Phase B: plugin writes thread-B to the same file through a store opened independently —
+  // this is the production topology: two writers never open the file at the same time.
+  const storeB = new SqliteEvidenceStore(dbPath);
+  await storeB.initialize();
+  try {
+    const pluginBuilder = new IndexBuilder(storeB, scanRoot, undefined, undefined, async () => [
+      threadSnapshot('thread-aaa', 'Alpha'),
+      threadSnapshot('thread-bbb', 'Beta'),
+    ]);
+    const resultB = await pluginBuilder.refreshThreadIndex();
+    assert.equal(resultB.docsIndexed, 1, 'plugin indexes only the new thread-B');
+    assert.equal(resultB.docsSkipped, 1, 'plugin skips thread-A — already indexed, not double-written');
+    assert.ok(await storeB.getByAnchor('thread-thread-bbb'), 'thread-B row exists');
+  } finally {
+    storeB.close();
+  }
+
+  // Phase C: plugin disabled — Host reopens and must read both A and B, then writes C.
+  const storeC = new SqliteEvidenceStore(dbPath);
+  await storeC.initialize();
+  try {
+    const rowA = await storeC.getByAnchor('thread-thread-aaa');
+    const rowB = await storeC.getByAnchor('thread-thread-bbb');
+    assert.ok(rowA, 'Host reads thread-A after plugin stop');
+    assert.ok(rowB, 'Host reads thread-B after plugin stop');
+
+    const hostBuilder = new IndexBuilder(storeC, scanRoot, undefined, undefined, async () => [
+      threadSnapshot('thread-aaa', 'Alpha'),
+      threadSnapshot('thread-bbb', 'Beta'),
+      threadSnapshot('thread-ccc', 'Gamma'),
+    ]);
+    const resultC = await hostBuilder.refreshThreadIndex();
+    assert.equal(resultC.docsIndexed, 1, 'Host indexes only the new thread-C');
+    assert.equal(resultC.docsSkipped, 2, 'A and B are skipped — no double-write after takeover');
+    assert.ok(await storeC.getByAnchor('thread-thread-ccc'), 'thread-C row exists');
+  } finally {
+    storeC.close();
+  }
+
+  // Restart: a fresh open plus a full scan must skip all three — nothing re-indexes.
+  const storeRestart = new SqliteEvidenceStore(dbPath);
+  await storeRestart.initialize();
+  try {
+    const hostBuilder = new IndexBuilder(storeRestart, scanRoot, undefined, undefined, async () => [
+      threadSnapshot('thread-aaa', 'Alpha'),
+      threadSnapshot('thread-bbb', 'Beta'),
+      threadSnapshot('thread-ccc', 'Gamma'),
+    ]);
+    const resultRestart = await hostBuilder.refreshThreadIndex();
+    assert.equal(resultRestart.docsIndexed, 0, 'restart does not re-index');
+    assert.equal(resultRestart.docsSkipped, 3, 'all three rows are skipped after restart');
+  } finally {
+    storeRestart.close();
+  }
+});
+
 test('a retained plugin can rebuild documents before it supports the thread writer', async () => {
   const { HostedProjectIndex } = await import('../dist/domains/memory/HostedProjectIndex.js');
   const { SqliteEvidenceStore } = await import('../dist/domains/memory/SqliteEvidenceStore.js');
