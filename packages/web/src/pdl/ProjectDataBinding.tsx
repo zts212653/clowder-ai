@@ -71,7 +71,8 @@ export function ProjectDataBinding({
   const home = useHomeBindings(data, workbench.state, need('project.home'));
   const recentWorks = useRecentWorks(data, need('project.recentWorks'));
   const desktop = useDesktopUpdateBindings();
-  const sidebar = useSidebarBindings(data, need('sidebar'));
+  // The sidebar refreshes on reconnect through its own listener.
+  const sidebar = useSidebarBindings(data, Boolean(need('sidebar')));
   const sources = useMessageSourceBindings(data, need('project.sources'));
   const chatOwners = useChatOwnerBindings(data, need('project.chatOwners.proposals'), need('project.chatOwners.vote'));
   const general = useGeneralBindings(data.threadId, ui, (source) => need('project.general.' + source));

@@ -1,54 +1,95 @@
 import type { ActiveExecutionProjection, BacklogItem } from '@cat-cafe/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { useWorkspace } from '@/hooks/useWorkspace';
 import { activeExecutionKey, useActiveExecutionStore } from '@/stores/activeExecutionStore';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { type ProjectBindings, ProjectDataBinding } from '../ProjectDataBinding';
 import { useMemoryBindings } from '../useMemoryBindings';
-import { useSidebarBindings } from '../useSidebarBindings';
 import { useWorkbenchBindings } from '../useWorkbenchBindings';
 import { fixtureData, fixtureUi } from './chat-fixture';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
-afterEach(cleanup);
+afterEach(async () => {
+  await cleanup();
+  observeApiSessionOwner(null);
+});
 
-it('pulls the sidebar full list and preferences when needed, not when its host mounts', async () => {
+it('keeps sidebar demand across reconnect and reads once for each demand or identity change', async () => {
   vi.mocked(apiFetch).mockReset();
+  let owner = 'sidebar-original';
+  observeApiSessionOwner(owner);
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/threads?view=sidebar&scope=startup') return Response.json({ threads: [] });
     if (path === '/api/labels') return Response.json([]);
-    if (path === '/api/config/thread-attention') return Response.json({ groups: [], open: {} });
+    if (path === '/api/config/thread-attention')
+      return Response.json({ groups: [], open: {}, aliases: { default: owner } });
     throw new Error('Unexpected source read: ' + path);
   });
-  const data = fixtureData();
-  let needed: boolean | number = false,
-    commit!: () => void;
-  renderHook(() => {
-    const [, refresh] = useState(0);
-    commit = () => refresh((n) => n + 1);
-    return useSidebarBindings(data, needed);
-  });
+  const data = fixtureData(),
+    ui = fixtureUi();
+  const workspace = {
+    worktreeId: null,
+    worktrees: [],
+    tree: [],
+    file: null,
+    loading: false,
+    error: null,
+  } as unknown as ReturnType<typeof useWorkspace>;
+  let binding!: ProjectBindings;
+  const hook = renderHook(
+    () => {
+      const [needed, setNeeded] = useState<ReadonlySet<string>>(() => new Set());
+      const [readGeneration, setReadGeneration] = useState(1);
+      useEffect(() => {
+        // Same reconnect generation update as PdlAppHost.
+        const advance = () => setReadGeneration((generation) => generation + 1);
+        window.addEventListener('cat-cafe:socket-reconnected', advance);
+        return () => window.removeEventListener('cat-cafe:socket-reconnected', advance);
+      }, []);
+      return { needed, setNeeded, readGeneration };
+    },
+    ({ needed, readGeneration }) => (
+      <ProjectDataBinding
+        data={data}
+        needed={needed}
+        readGeneration={readGeneration}
+        workspace={workspace}
+        fields={ui.f}
+        target={() => 'codex'}
+        ui={ui}
+        changed={(value) => {
+          binding = value;
+        }}
+      />
+    ),
+  );
+  const paths = () => vi.mocked(apiFetch).mock.calls.map(([path]) => path).sort();
+  const sidebarPaths = ['/api/config/thread-attention', '/api/labels', '/api/threads?view=sidebar&scope=startup'];
+  const reconnect = () => window.dispatchEvent(new Event('cat-cafe:socket-reconnected'));
   await act(async () => {});
   expect(apiFetch).not.toHaveBeenCalled();
-  needed = 1;
-  await act(commit);
-  expect(
-    vi
-      .mocked(apiFetch)
-      .mock.calls.map(([path]) => path)
-      .sort(),
-  ).toEqual(['/api/config/thread-attention', '/api/labels', '/api/threads?view=sidebar&scope=startup']);
+  await act(() => hook.result.current.setNeeded(new Set(['sidebar'])));
+  expect(paths()).toEqual(sidebarPaths);
+  expect(binding.sidebarData.owner?.preferences.aliases.default).toBe(owner);
   vi.mocked(apiFetch).mockClear();
-  await act(commit);
+  await act(reconnect);
+  expect(hook.result.current.readGeneration).toBe(2);
+  expect(paths()).toEqual(sidebarPaths);
+  vi.mocked(apiFetch).mockClear();
+  owner = 'sidebar-next';
+  await act(() => observeApiSessionOwner(owner));
+  expect(paths()).toEqual(sidebarPaths);
+  expect(binding.sidebarData.owner?.preferences.aliases.default).toBe(owner);
+  vi.mocked(apiFetch).mockClear();
+  await act(() => hook.result.current.setNeeded(new Set()));
+  await act(reconnect);
   expect(apiFetch).not.toHaveBeenCalled();
-  needed = false;
-  await act(commit);
-  needed = 2;
-  await act(commit);
-  expect(apiFetch).toHaveBeenCalledTimes(3);
+  await act(() => hook.result.current.setNeeded(new Set(['sidebar.attention'])));
+  expect(paths()).toEqual(sidebarPaths);
 });
 
 it('keeps unopened owners idle through boot and a conversation switch, then reads just the demanded board source', async () => {
