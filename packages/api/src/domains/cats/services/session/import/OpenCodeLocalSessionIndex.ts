@@ -10,12 +10,18 @@ import Database from 'better-sqlite3';
 import { resolveOpenCodeDbCandidates } from '../../agents/providers/opencode-recovery.js';
 import type { LocalSessionList, LocalSessionMetadata } from '../../types.js';
 
-/** Approved list-only projection: one indexed user message / one non-synthetic text part. */
-function firstUserPreview(db: Database.Database, sessionId: string): string {
+export function hasOpenCodeV2Sessions(db: Database.Database): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'session_v2'").get());
+}
+
+/** List-only projection of the first indexed user input in each native storage format. */
+function firstUserPreview(db: Database.Database, sessionId: string, modern: boolean): string {
   try {
     const row = db
       .prepare(
-        "SELECT substr(json_extract(data, '$.text'), 1, 2000) AS text FROM part INDEXED BY part_message_id_id_idx WHERE message_id = (SELECT id FROM message INDEXED BY message_session_time_created_id_idx WHERE session_id = ? AND json_extract(data, '$.role') = 'user' ORDER BY time_created, id LIMIT 1) AND json_extract(data, '$.type') = 'text' AND coalesce(json_extract(data, '$.synthetic'), 0) = 0 ORDER BY id LIMIT 1",
+        modern
+          ? "SELECT substr(json_extract(data, '$.text'), 1, 2000) AS text FROM session_message INDEXED BY session_message_session_type_seq_idx WHERE session_id = ? AND type = 'user' ORDER BY seq LIMIT 1"
+          : "SELECT substr(json_extract(data, '$.text'), 1, 2000) AS text FROM part INDEXED BY part_message_id_id_idx WHERE message_id = (SELECT id FROM message INDEXED BY message_session_time_created_id_idx WHERE session_id = ? AND json_extract(data, '$.role') = 'user' ORDER BY time_created, id LIMIT 1) AND json_extract(data, '$.type') = 'text' AND coalesce(json_extract(data, '$.synthetic'), 0) = 0 ORDER BY id LIMIT 1",
       )
       .get(sessionId) as { text: string | null } | undefined;
     return typeof row?.text === 'string' ? row.text : '';
@@ -45,14 +51,18 @@ export function readOpenCodeLocalSessions(
     throw new Error('Invalid OpenCode session ID');
   const db = new Database(path, { readonly: true, fileMustExist: true, timeout: 1000 });
   try {
+    const modern = hasOpenCodeV2Sessions(db);
+    const table = modern ? 'session_v2' : 'session';
     // Session metadata has no first-human-input field. The accepted bounded first-part
     // read is list-only: it is never copied into preflight/bind metadata or native history.
     const rows = (
       'sessionId' in selection
-        ? db.prepare('SELECT id, directory, time_updated, parent_id FROM session WHERE id = ?').all(selection.sessionId)
+        ? db
+            .prepare(`SELECT id, directory, time_updated, parent_id FROM ${table} WHERE id = ?`)
+            .all(selection.sessionId)
         : db
             .prepare(
-              'SELECT id, directory, time_updated, parent_id FROM session WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_updated DESC LIMIT ?',
+              `SELECT id, directory, time_updated, parent_id FROM ${table} WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_updated DESC LIMIT ?`,
             )
             .all(LOCAL_SESSION_CANDIDATE_LIMIT + 1)
     ) as {
@@ -69,7 +79,7 @@ export function readOpenCodeLocalSessions(
     const sessions: LocalSessionMetadata[] = rows.slice(0, LOCAL_SESSION_CANDIDATE_LIMIT).flatMap((row) => {
       if (!isLocalSessionId('opencode', row.id) || !isAbsolute(row.directory) || !Number.isFinite(row.time_updated))
         return [];
-      const preview = 'limit' in selection ? firstUserPreview(db, row.id) : '';
+      const preview = 'limit' in selection ? firstUserPreview(db, row.id, modern) : '';
       if ('limit' in selection && isCatCafeSessionInput(preview)) return [];
       return [
         {
