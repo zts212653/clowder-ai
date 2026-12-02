@@ -235,6 +235,9 @@ function bindSidebar() {
         );
       }),
       tests = {
+        recent: function (t) {
+          return t.id !== 'default';
+        },
         pinned: function (t) {
           return t.pinned;
         },
@@ -455,7 +458,7 @@ function bindSidebar() {
                     ? t.favorited
                     : k === 'system'
                       ? t.systemKind
-                      : !t.systemKind)
+                      : !t.systemKind && t.id !== 'default')
               );
             }).length,
           ];
