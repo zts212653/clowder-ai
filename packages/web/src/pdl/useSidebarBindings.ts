@@ -97,16 +97,28 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     const refresh = () => {
       void load().catch(() => {});
     };
+    let foregroundGeneration: number | undefined;
+    const refreshForeground = () => {
+      const { generation } = apiSessionIdentity.getSnapshot();
+      if (foregroundGeneration === generation) return;
+      foregroundGeneration = generation;
+      void load()
+        .catch(() => {})
+        .finally(() => {
+          if (foregroundGeneration === generation) foregroundGeneration = undefined;
+        });
+    };
     const visible = () => {
-      if (document.visibilityState === 'visible') refresh();
+      if (document.visibilityState === 'visible') refreshForeground();
     };
     void load(false).catch(() => {});
-    const events = [THREAD_ATTENTION_INVALIDATED, 'focus', 'online', 'cat-cafe:socket-reconnected'];
+    const events = [THREAD_ATTENTION_INVALIDATED, 'online', 'cat-cafe:socket-reconnected'];
     const approved = (event: Event) => {
       const detail = (event as CustomEvent<{ status?: string; createdThreadId?: string }>).detail;
       if (detail?.status === 'approved' && detail.createdThreadId) refresh();
     };
     window.addEventListener('cat-cafe:proposal-updated', approved);
+    window.addEventListener('focus', refreshForeground);
     events.forEach((event) => window.addEventListener(event, refresh));
     document.addEventListener('visibilitychange', visible);
     const releaseIdentity = apiSessionIdentity.subscribe(() => {
@@ -118,6 +130,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     return () => {
       ++sequence.current;
       events.forEach((event) => window.removeEventListener(event, refresh));
+      window.removeEventListener('focus', refreshForeground);
       window.removeEventListener('cat-cafe:proposal-updated', approved);
       document.removeEventListener('visibilitychange', visible);
       releaseIdentity();
