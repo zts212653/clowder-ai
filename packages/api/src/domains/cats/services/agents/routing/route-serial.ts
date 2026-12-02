@@ -88,7 +88,7 @@ import {
 } from '../../../../../infrastructure/telemetry/turn-custody-shadow-telemetry.js';
 import { detectUserMention } from '../../../../../routes/user-mention.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
-import { pendingWindowsProviderStops } from '../../../../../utils/windows-provider-host.js';
+import { pendingProviderStops } from '../invocation/pending-provider-stops.js';
 import type { IBallCustodyIngest } from '../../../../ball-custody/BallCustodyIngest.js';
 import {
   buildHandedCvoEvent,
@@ -2079,7 +2079,7 @@ export async function* routeSerial(
         // F39 bugfix: stop yielding after cancel (pipe buffer may still drain)
         if (msg.providerTeardown === 'unconfirmed') {
           providerTeardownUnconfirmed = true;
-          if (pendingWindowsProviderStops.has(msg) && deps.draftStore && ownInvocationId) {
+          if (pendingProviderStops.has(msg) && deps.draftStore && ownInvocationId) {
             await Promise.resolve(
               deps.draftStore.upsert({
                 userId,

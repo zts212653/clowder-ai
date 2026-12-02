@@ -4,7 +4,11 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { AcpProcessPool } from '../../dist/domains/cats/services/agents/providers/acp/AcpProcessPool.js';
-import { shutdownAcpChild } from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
+import {
+  AcpChildExitTimeout,
+  shutdownAcpChild,
+} from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
+import { AcpRetirementBarrier } from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-retirement-barrier.js';
 
 const gate = () => {
   let resolve;
@@ -116,6 +120,43 @@ test('AcpClient concurrent close callers wait for the same real process exit', a
     await Promise.all([first, second]);
   }
 });
+
+test(
+  'Windows ACP wrapper late exit cannot clear the retirement barrier',
+  { skip: process.platform !== 'win32', timeout: 10_000 },
+  async () => {
+    const child = Object.assign(new EventEmitter(), {
+      pid: 12345,
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: () => true,
+    });
+    child.stdin.on('data', (chunk) => {
+      const request = JSON.parse(chunk.toString());
+      child.stdout.write(JSON.stringify({ id: request.id, result: { agentInfo: { name: 'fixture' } } }) + '\n');
+    });
+    const client = new AcpClient({
+      command: 'fixture',
+      args: [],
+      cwd: process.cwd(),
+      preparedSpawn: { command: 'fixture', args: [], shell: true },
+      spawnFn: () => child,
+    });
+    await client.initialize();
+    const barrier = new AcpRetirementBarrier();
+    const closed = assert.rejects(
+      barrier.track('shell', () => client.close()),
+      (error) => !(error instanceof AcpChildExitTimeout) && /did not exit after forced shutdown/.test(error.message),
+    );
+    await closed;
+    child.emit('exit', 0, null);
+    child.stdout.end();
+    child.stderr.end();
+    await tick();
+    await assert.rejects(barrier.wait('shell'), /did not exit after forced shutdown/);
+  },
+);
 
 for (const pi of [false, true]) {
   test(`idle eviction after a shutdown timeout ${pi ? 'keeps forced Pi retirement blocked' : 'recovers after real exit'}`, async () => {

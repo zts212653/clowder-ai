@@ -1,5 +1,6 @@
 import { createCatId } from '@cat-cafe/shared';
 import { type InvocationDeps, invokeSingleCat } from '../../cats/services/agents/invocation/invoke-single-cat.js';
+import { pendingProviderStops } from '../../cats/services/agents/invocation/pending-provider-stops.js';
 import { toStoredToolEvent } from '../../cats/services/agents/routing/route-helpers.js';
 import {
   createScopedMemberRouting,
@@ -10,7 +11,6 @@ import {
   type StoredToolEvent,
 } from '../../cats/services/stores/ports/MessageStore.js';
 import type { AgentMessage, ToolExecutionPolicy } from '../../cats/services/types.js';
-import { pendingWindowsProviderStops } from '../../../utils/windows-provider-host.js';
 import type { MemberCallbackIdentity } from './callback.js';
 import type { MemberRuntimeFrame } from './runtime.js';
 import type { createPluginMemberSessions } from './service.js';
@@ -170,9 +170,9 @@ export function createMemberSessionRouter(deps: MemberRouterServices) {
           if (tool) tools.push(tool);
           const memberClaim = claim;
           const forwarded = { ...event, ...(memberClaim ? { turnInvocationId: memberClaim.invocationId } : {}) };
-          const stop = pendingWindowsProviderStops.get(event);
+          const stop = pendingProviderStops.get(event);
           if (memberClaim && stop?.invocationId === memberClaim.invocationId) {
-            pendingWindowsProviderStops.set(forwarded, {
+            pendingProviderStops.set(forwarded, {
               ...stop,
               settleMemberReceipt: async () => {
                 await executions.settle(memberClaim);

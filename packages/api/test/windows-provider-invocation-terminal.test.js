@@ -25,7 +25,7 @@ let createScope;
 globalThis.windowsProviderTerminalFixture = (options) => createScope(options);
 const windowsHostUrl = new URL('../dist/utils/windows-provider-host.js', import.meta.url);
 const hostFixtureSource = [
-  'export { bindWindowsProviderHostScope, pendingWindowsProviderStops, waitForWindowsProviderFinalization } from ' +
+  'export { bindWindowsProviderHostScope, waitForWindowsProviderFinalization } from ' +
     JSON.stringify(windowsHostUrl.href) +
     ';',
   'export const createWindowsProviderHostScope = (options) => globalThis.windowsProviderTerminalFixture(options);',

@@ -44,7 +44,7 @@ if ARGV[1] == 'succeeded' and tracked == '1' and dispatched and dispatched ~= ''
 local status = ARGV[1]
 local reason = ARGV[3]
 local endedAt = ARGV[2]
-if status == 'succeeded' and ARGV[8] == '1' then
+if (status == 'succeeded' and ARGV[8] == '1') or (status == 'interrupted' and reason == 'process_restart') then
   local stoppedAt = redis.call('HGET', KEYS[1], 'userStopRequestedAt')
   if stoppedAt then
     status = 'canceled'

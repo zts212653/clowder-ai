@@ -194,7 +194,11 @@ export class InMemoryTurnExecutionStore implements ITurnExecutionStore {
     if (record.status !== 'running') {
       return { outcome: 'already_terminal', record: cloneTurnExecutionRecord(record) };
     }
-    if (input.status === 'succeeded' && input.respectRecordedUserStop && record.userStopRequestedAt !== undefined) {
+    if (
+      record.userStopRequestedAt !== undefined &&
+      ((input.status === 'succeeded' && input.respectRecordedUserStop) ||
+        (input.status === 'interrupted' && input.terminalReason === 'process_restart'))
+    ) {
       input = {
         ...input,
         status: 'canceled',

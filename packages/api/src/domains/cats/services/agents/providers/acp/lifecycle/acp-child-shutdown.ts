@@ -1,13 +1,21 @@
 import type { ChildProcess } from 'node:child_process';
 
 export class AcpChildExitTimeout extends Error {
-  constructor(readonly lateExit: Promise<void>) {
+  constructor(
+    readonly child: ChildProcess,
+    readonly lateExit: Promise<{ exitedAt: number; code: number | null; signal: NodeJS.Signals | null }>,
+  ) {
     super('ACP process did not exit after forced shutdown');
   }
 }
 
 /** Resolve on an exit event, never on ChildProcess.killed or a grace-period timeout. */
-export function shutdownAcpChild(child: ChildProcess, graceMs: number, endStdin: boolean): Promise<void> {
+export function shutdownAcpChild(
+  child: ChildProcess,
+  graceMs: number,
+  endStdin: boolean,
+  canConfirmLateExit = true,
+): Promise<void> {
   if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
   return new Promise((resolve, reject) => {
     let forcedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -30,13 +38,15 @@ export function shutdownAcpChild(child: ChildProcess, graceMs: number, endStdin:
     const graceTimer = setTimeout(() => {
       forced = true;
       forcedTimer = setTimeout(() => {
-        if (endStdin) {
+        if (endStdin || !canConfirmLateExit) {
+          // A forcibly killed bridge or shell can leave its native writers running.
           finish(new Error('ACP process did not exit after forced shutdown'));
           return;
         }
-        // A late exit can confirm direct ownership ended. A forcibly killed Pi bridge cannot confirm its native writers.
-        const lateExit = new Promise<void>((confirm) => child.once('exit', () => confirm()));
-        finish(new AcpChildExitTimeout(lateExit));
+        const lateExit = new Promise<{ exitedAt: number; code: number | null; signal: NodeJS.Signals | null }>(
+          (confirm) => child.once('exit', (code, signal) => confirm({ exitedAt: Date.now(), code, signal })),
+        );
+        finish(new AcpChildExitTimeout(child, lateExit));
       }, 1000);
       try {
         child.kill('SIGKILL');

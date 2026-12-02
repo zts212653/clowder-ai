@@ -37,7 +37,7 @@ import {
   parseDshTurnInputState,
   parseDshTurnSteerResult,
 } from './dsh/dsh-turn-protocol.js';
-import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import { type AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -297,6 +297,7 @@ export class AcpClient {
   private closed = false;
   private closing?: Promise<void>;
   private exited = false;
+  private canConfirmLateExit = true;
   /** Sessions whose local prompt ended before provider completion was acknowledged. */
   private readonly unquiescedSessionIds = new Set<string>();
   /** Sessions whose latest prompt received its final RPC response, success or provider error. */
@@ -426,6 +427,7 @@ export class AcpClient {
 
     if (IS_WINDOWS && !this.config.spawnFn) this.config.verifyBootstrapCwd?.(command, args, childEnv);
     this.cwdIdentityTracker.capture();
+    this.canConfirmLateExit = !IS_WINDOWS || !spawnOpts.shell;
     this.child = doSpawn(command, args, spawnOpts) as ChildProcess;
 
     this.child.stderr?.on('data', (chunk: Buffer) => {
@@ -1112,7 +1114,12 @@ export class AcpClient {
     this.rl?.close();
     this.rejectAllPending(new Error('ACP client closed'));
     if (this.child?.pid !== undefined && !this.exited)
-      await shutdownAcpChild(this.child, KILL_GRACE_MS, this.initResult?.agentInfo?.name === PI_BRIDGE_NAME);
+      await shutdownAcpChild(
+        this.child,
+        KILL_GRACE_MS,
+        this.initResult?.agentInfo?.name === PI_BRIDGE_NAME,
+        this.canConfirmLateExit,
+      );
   }
 
   get pid(): number | undefined {
@@ -1121,6 +1128,10 @@ export class AcpClient {
 
   get isAlive(): boolean {
     return this.child !== null && !this.child.killed && !this.closed && !this.exited;
+  }
+
+  ownsShutdownTimeout(error: AcpChildExitTimeout): boolean {
+    return this.child === error.child;
   }
 
   /**

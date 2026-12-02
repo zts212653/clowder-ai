@@ -39,7 +39,6 @@ import {
   commitRecoveredFailedResponse,
 } from '../../../../../routes/callback-a2a-trigger.js';
 import { emitQueueUpdated, isPublicQueueEntry } from '../../../../../utils/queue-enrichment.js';
-import { pendingWindowsProviderStops } from '../../../../../utils/windows-provider-host.js';
 import type { ActionSuccessorLeaseStore } from '../../../../ball-custody/ActionSuccessorLeaseStore.js';
 import {
   resolveQueueTurnCustodyWake,
@@ -156,6 +155,7 @@ import {
   PerCatTerminalDispositionCollector,
 } from './PerCatTerminalDispositionCollector.js';
 import type { OwnedQueueProgress } from './PersistedQueueCarrier.js';
+import { pendingProviderStops } from './pending-provider-stops.js';
 import { persistStreamedInteractiveBlock } from './persist-streamed-interactive-block.js';
 import { queueEntryId } from './queue-ledger/QueueLedger.js';
 import {
@@ -181,7 +181,7 @@ import { requireInvocationRecordUpdate } from './require-invocation-record-updat
 import {
   lifecycleResponseIdempotencyKey,
   recordTurnOutputVerdict,
-  settleOnlineWindowsResponseFromDraft,
+  settleOnlineProviderResponseFromDraft,
   settleResponseFromDraft,
 } from './response-draft-settlement.js';
 import {
@@ -326,7 +326,7 @@ interface QueueExecutionResult {
   retryReason?: QueueRetryReason;
   retryReasonsByTarget?: ReadonlyMap<string, QueueRetryReason>;
   providerTeardownUnconfirmed?: true;
-  recoverWindowsProviderStops?: () => Promise<InvocationFinalStatus | undefined>;
+  recoverProviderStops?: () => Promise<InvocationFinalStatus | undefined>;
 }
 
 /** Stop is an event for this unstarted attempt, even after its fence is consumed. */
@@ -4187,10 +4187,10 @@ export class QueueProcessor {
         reportAdmission?.(false);
         if (result.providerTeardownUnconfirmed) {
           delete reservation.producerInFlight;
-          const recovered = await result.recoverWindowsProviderStops?.().catch((err) => {
+          const recovered = await result.recoverProviderStops?.().catch((err) => {
             this.deps.log.error(
               { err, invocationId: result.invocationId },
-              '[QueueProcessor] late Windows stop settlement failed',
+              '[QueueProcessor] late provider stop settlement failed',
             );
           });
           if (!recovered) return;
@@ -5262,7 +5262,7 @@ export class QueueProcessor {
     let undeliverableFailureWake: string | undefined;
     let lifecycleAdmissionUnknown = false;
     const unconfirmedProviderCats = new Set<string>();
-    const pendingWindowsStops = new Map<string, NonNullable<ReturnType<typeof pendingWindowsProviderStops.get>>>();
+    const pendingStops = new Map<string, NonNullable<ReturnType<typeof pendingProviderStops.get>>>();
     let lifecycleQueueTargetsRetired = false;
     const lifecycleRetiredTargets = new Set<string>();
     const preAdmissionFailedTargets = new Set<string>();
@@ -6883,8 +6883,8 @@ export class QueueProcessor {
       )) {
         if (msg.providerTeardown === 'unconfirmed' && typeof msg.catId === 'string' && targetCats.includes(msg.catId)) {
           unconfirmedProviderCats.add(msg.catId);
-          const windowsProviderStop = pendingWindowsProviderStops.get(msg);
-          if (windowsProviderStop) pendingWindowsStops.set(msg.catId, windowsProviderStop);
+          const pendingStop = pendingProviderStops.get(msg);
+          if (pendingStop) pendingStops.set(msg.catId, pendingStop);
           socketManager.broadcastAgentMessage(
             {
               ...msg,
@@ -7158,8 +7158,8 @@ export class QueueProcessor {
         const parentId = invocationId;
         const batchController = controller;
         const getParent = invocationRecordStore.get?.bind(invocationRecordStore);
-        if (pendingWindowsStops.size > 0 && processingReservation && parentId && batchController && getParent) {
-          result.recoverWindowsProviderStops = async () => {
+        if (pendingStops.size > 0 && processingReservation && parentId && batchController && getParent) {
+          result.recoverProviderStops = async () => {
             const retrySettlement = async <T>(invocationId: string, write: () => Promise<T>): Promise<T> => {
               let retryMs = 250;
               for (;;) {
@@ -7168,7 +7168,7 @@ export class QueueProcessor {
                 } catch (err) {
                   log.warn(
                     { err, invocationId, retryMs },
-                    '[QueueProcessor] retrying verified Windows stop settlement',
+                    '[QueueProcessor] retrying verified provider stop settlement',
                   );
                   await delay(retryMs, undefined, { ref: false });
                   retryMs = Math.min(retryMs * 2, 60_000);
@@ -7181,7 +7181,7 @@ export class QueueProcessor {
               targetCats.every((catId) => {
                 const current = invocationTracker.getController?.(threadId, catId);
                 if (!current) return !invocationTracker.has(threadId, catId);
-                const childId = pendingWindowsStops.get(catId)?.invocationId ?? terminalInvocationIdByCatId[catId];
+                const childId = pendingStops.get(catId)?.invocationId ?? terminalInvocationIdByCatId[catId];
                 return (
                   current === admittedControllerByCat.get(catId) &&
                   invocationTracker.getExecutionId?.(threadId, catId, { includeCanceled: true }) === parentId &&
@@ -7189,7 +7189,7 @@ export class QueueProcessor {
                 );
               });
             const recovered = await Promise.all(
-              [...pendingWindowsStops].map(async ([catId, stop]) => {
+              [...pendingStops].map(async ([catId, stop]) => {
                 const { invocationId: childId } = stop;
                 const verifiedAt = await stop.confirmation();
                 if (verifiedAt === undefined) return undefined;
@@ -7209,7 +7209,7 @@ export class QueueProcessor {
                 )
                   return undefined;
                 const response = await retrySettlement(childId, async () => {
-                  const settled = await settleOnlineWindowsResponseFromDraft(
+                  const settled = await settleOnlineProviderResponseFromDraft(
                     {
                       messageStore,
                       ...(this.deps.draftStore ? { draftStore: this.deps.draftStore } : {}),

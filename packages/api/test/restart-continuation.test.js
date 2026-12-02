@@ -20,6 +20,10 @@ const { continueRestartInterruptedCats, RESTART_CONTINUATION_CONNECTOR, RESTART_
   '../dist/domains/cats/services/agents/invocation/restart-continuation/RestartContinuation.js'
 );
 
+const { lifecycleResponseIdempotencyKey, responseOutcomeForEndedTurn, settleResponseFromDraft } = await import(
+  '../dist/domains/cats/services/agents/invocation/response-draft-settlement.js'
+);
+
 const PROCESS_STARTED_AT = 1_000;
 
 function running(invocationId, overrides = {}) {
@@ -136,10 +140,14 @@ describe('F048 Phase C restart continuation', () => {
       false,
     );
 
-    // Startup closes the old execution independently of whether it should wake the member.
-    const interrupted = await new TurnExecutionStartupReconciler({ store: home.turns }).reconcile({
+    const reconciler = new TurnExecutionStartupReconciler({ store: home.turns });
+    const protectedPass = await reconciler.reconcile({
       processStartedAt: PROCESS_STARTED_AT,
+      protectedInvocationIds: [stopped.invocationId, sibling.invocationId],
     });
+    assert.deepEqual(protectedPass.invocationIds, []);
+    assert.equal(home.turns.get(stopped.invocationId).status, 'running');
+    const interrupted = await reconciler.reconcile({ processStartedAt: PROCESS_STARTED_AT });
     const result = await continueRestartInterruptedCats(home.deps, interrupted.invocationIds);
     assert.deepEqual(
       result.delivered.map((wake) => wake.interruptedInvocationId),
@@ -149,7 +157,9 @@ describe('F048 Phase C restart continuation', () => {
       result.skipped.map(({ reason }) => reason),
       ['user_stopped'],
     );
-    assert.equal(home.turns.get(stopped.invocationId).terminalReason, 'process_restart');
+    assert.equal(home.turns.get(stopped.invocationId).status, 'canceled');
+    assert.equal(home.turns.get(stopped.invocationId).terminalReason, 'user_cancel');
+    assert.equal(home.turns.get(stopped.invocationId).providerTeardownAt, undefined);
     assert.equal(home.turns.get(stopped.invocationId).userStopRequestedAt, recordedAtAbort);
     assert.ok(Number.isFinite(recordedAtAbort), 'intent was present before the local abort');
     assert.equal(home.wakes.length, 1);
@@ -350,9 +360,41 @@ describe('F048 Phase C restart continuation', () => {
     await home.turns.createRunning(
       running('opus-continuation', { startedAt: 3_000, causal: { triggerMessageId: continuationId } }),
     );
-    const again = await new TurnExecutionStartupReconciler({ store: home.turns, now: () => 4_000 }).reconcile({
-      processStartedAt: 3_500,
+    const response = await home.messages.append({
+      userId: 'user-1',
+      threadId: 'thread-a',
+      from: { kind: 'agent', catId: 'opus' },
+      content: '',
+      mentions: [],
+      origin: 'stream',
+      timestamp: 3_000,
+      idempotencyKey: lifecycleResponseIdempotencyKey('opus-continuation'),
+      lifecycle: {
+        kind: 'response',
+        status: 'processing',
+        invocationId: 'opus-continuation',
+        orderKey: '3000:opus',
+        targetId: 'opus',
+        inputEntryIds: [],
+        inputMessageIds: [continuationId],
+        startedAt: 3_000,
+      },
     });
+    const reconciler = new TurnExecutionStartupReconciler({
+      store: home.turns,
+      now: () => 4_000,
+      settleEndedTurnResponse: (turn) =>
+        settleResponseFromDraft(
+          { messageStore: home.messages, turnStore: home.turns },
+          {
+            userId: turn.userId,
+            threadId: turn.threadId,
+            invocationId: turn.invocationId,
+            ...responseOutcomeForEndedTurn(turn),
+          },
+        ),
+    });
+    const again = await reconciler.reconcile({ processStartedAt: 3_500 });
     const result = await continueRestartInterruptedCats({ ...home.deps, queue: emptyQueue() }, again.invocationIds);
 
     assert.deepEqual(result.delivered, []);
@@ -361,6 +403,13 @@ describe('F048 Phase C restart continuation', () => {
       [['opus-continuation', 'interrupted_again']],
     );
     assert.equal(continuationMessages(home.messages, 'thread-a').length, 1);
+    const ended = await home.messages.getById(response.id);
+    assert.equal(ended.lifecycle.status, 'interrupted');
+    assert.match(ended.content, /不再自动叫回/);
+    const later = await reconciler.reconcile({ processStartedAt: 4_500 });
+    assert.deepEqual(later.invocationIds, []);
+    assert.equal(later.settledResponseCount, 0);
+    assert.equal((await home.messages.getById(response.id)).content, ended.content);
   });
 
   test('one failed delivery is logged and the other cats are still woken', async () => {
