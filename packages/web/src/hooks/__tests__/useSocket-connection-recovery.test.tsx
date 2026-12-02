@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
 
 const { requestCatchUp, socketHolder, refreshApiSession, ioOptions } = vi.hoisted(() => ({
   requestCatchUp: vi.fn(),
@@ -286,12 +285,10 @@ describe('chat connection recovery without a page reload', () => {
   it('catches up visible panes even when no reconnect or later message reveals the gap', () => {
     window.sessionStorage.setItem('cat-cafe:ws:joined-rooms:v1:recovery-user', JSON.stringify(['thread:background']));
     mount(['thread-main', 'thread-split']);
-    vi.mocked(invalidateSidebarProjection).mockClear();
 
     act(() => document.dispatchEvent(new Event('visibilitychange')));
 
     expect(socket.connect).not.toHaveBeenCalled();
-    expect(invalidateSidebarProjection).not.toHaveBeenCalled();
     expect(requestCatchUp.mock.calls.map(([threadId]) => threadId).sort()).toEqual(['thread-main', 'thread-split']);
   });
 

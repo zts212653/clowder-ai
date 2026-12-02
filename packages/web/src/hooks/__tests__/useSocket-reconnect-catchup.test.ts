@@ -301,7 +301,7 @@ describe('useSocket reconnect catch-up (#276 intake)', () => {
       expect(mockRefreshSidebarThreadSnapshot).not.toHaveBeenCalled();
     });
 
-    it('invalidates the canonical sidebar snapshot when the document becomes visible', () => {
+    it('leaves the foreground sidebar refresh to the sidebar owner when the document becomes visible', () => {
       const callbacks: SocketCallbacks = { onMessage: vi.fn(), onIntentMode: vi.fn() };
       act(() => {
         root.render(React.createElement(HookWrapper, { callbacks, threadId: 'thread-1' }));
@@ -312,7 +312,7 @@ describe('useSocket reconnect catch-up (#276 intake)', () => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
 
-      expect(mockRefreshSidebarThreadSnapshot).toHaveBeenCalledTimes(1);
+      expect(mockRefreshSidebarThreadSnapshot).not.toHaveBeenCalled();
     });
   });
 
