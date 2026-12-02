@@ -13,18 +13,37 @@ let projectionNeeded = null;
 const projectionPasses = [];
 let heldNeeded = new Set();
 let chatDataFrame = null;
+const STREAM_REDRAW_DEADLINE_MS = 100;
 // One frame collects every push before it; the engine works out what changed itself (state and view-model values).
-function chatDataRender() {
-  if (chatDataFrame) return chatDataFrame.work;
-  const frame = {};
+function chatDataRender(streamOnly = false) {
+  if (chatDataFrame) {
+    const frame = chatDataFrame;
+    if (!streamOnly && frame.streamOnly) {
+      frame.streamOnly = false;
+      if (frame.deadline !== undefined) frame.id = requestAnimationFrame(frame.draw);
+    }
+    return frame.work;
+  }
+  const frame = { streamOnly };
   chatDataFrame = frame;
   frame.work = settleHold(
     new Promise(function (resolve) {
       frame.done = resolve;
-      frame.id = requestAnimationFrame(function () {
+      frame.draw = function () {
+        if (chatDataFrame !== frame) return;
         chatDataFrame = null;
+        clearTimeout(frame.deadline);
         render(true);
         resolve();
+      };
+      frame.id = requestAnimationFrame(function () {
+        if (!frame.streamOnly || !window.scheduler?.postTask) {
+          frame.draw();
+          return;
+        }
+        // Let Chromium process input and paint before rebuilding the stream, with a bounded wait.
+        frame.deadline = setTimeout(frame.draw, STREAM_REDRAW_DEADLINE_MS);
+        void window.scheduler.postTask(frame.draw, { priority: 'background' });
       });
     }),
   );
@@ -196,9 +215,27 @@ function receiveChat(next) {
   return { value: value, diff: diff };
 }
 function pushChat(next) {
+  const previousMessages = chatMessageIndex;
   const changed = receiveChatData({ chat: next });
-  if (changed.length) chatDataRender();
+  if (changed.length) chatDataRender(streamTextAppend(previousMessages));
   return chatDataDiff;
+}
+function streamTextAppend(previousMessages) {
+  const { collections, fields } = chatDataDiff;
+  const delta = collections.messages;
+  if (!delta || fields.length || Object.keys(collections).length !== 1 ||
+      delta.added.length || delta.removed.length || delta.orderChanged || delta.changed.length !== 1) return false;
+  const id = delta.changed[0];
+  const before = previousMessages.get(id), after = chatMessageIndex.get(id);
+  if (!before?.isStreaming || !after?.isStreaming || after.content.length <= before.content.length ||
+      !after.content.startsWith(before.content)) return false;
+  const { content: priorText, contentBlocks: priorBlocks, timestamp: priorAt, timelineOrderAt: priorOrder, ...prior } = before;
+  const { content: nextText, contentBlocks: nextBlocks, timestamp: nextAt, timelineOrderAt: nextOrder, ...next } = after;
+  const plainBlocks =
+    priorBlocks?.length === 1 && nextBlocks?.length === 1 &&
+    priorBlocks[0].type === 'text' && priorBlocks[0].text === priorText &&
+    nextBlocks[0].type === 'text' && nextBlocks[0].text === nextText;
+  return (plainBlocks || chatDataEqual(priorBlocks, nextBlocks)) && chatDataEqual(prior, next);
 }
 function receiveChatData(next) {
   // Compare pushed source data; VM reads project from this held snapshot.
@@ -526,9 +563,11 @@ function chatAction(name, d, el) {
     });
 }
 function chatUpdate(port) {
+  let streamOnly = false;
   if (port) {
     chatPort = port;
     CS = pdlTrack(port.state, 'CS');
+    const previousMessages = chatMessageIndex;
     const sidebar = receiveSidebar(port.sidebarData),
       changed = receiveChatData(port.data),
       sidebarChanged =
@@ -539,6 +578,7 @@ function chatUpdate(port) {
         sidebar.fields.length;
     if (!(sidebarChanged || changed.length)) return;
     if (sidebarChanged) navStale();
+    streamOnly = !sidebarChanged && changed.length === 1 && changed[0] === 'chat' && streamTextAppend(previousMessages);
   }
   const changed = S.thread !== chatPort.threadId;
   S.thread = chatPort.threadId;
@@ -554,7 +594,7 @@ function chatUpdate(port) {
     go(chatPort.threadId === 'default' ? 'home' : 'chat');
     return;
   }
-  chatDataRender();
+  chatDataRender(streamOnly);
 }
 window.clowderChat = {
   get messageJumpPending() {
@@ -602,6 +642,7 @@ window.clowderChat = {
         const frame = chatDataFrame;
         chatDataFrame = null;
         cancelAnimationFrame(frame.id);
+        clearTimeout(frame.deadline);
         frame.done();
       }
       projectionNeeded = pdlReadSet();
