@@ -129,7 +129,7 @@ Object.assign(PDL_SCHEMA, {
   more: { args: 1, items: 1, k: 1, label: 1, menu: 1, size: ['s', 'm'], variant: R('more'), when: 1 },   /* items：菜单项在这里声明（pvMenu）；menu：老的按名字登记的菜单 */
   notice: { action: 1, each: 1, from: 1, items: 1, note: 1, num: 1, parts: 1, strong: 1, text: 1, tone: ['$', 'info', 'ok', 'warn', 'danger'], when: 1 },
   ordered: { blocks: 1, order: 1, when: 1 },
-  picker: { act: 1, args: 1, items: 1, auto: 1, autoTip: 1, check: 1, disabled: 1, icon: 1, label: 1, parts: 1, prefix: 1, tip: 1, when: 1, who: 1 },
+  picker: { act: 1, args: 1, items: 1, auto: 1, autoTip: 1, check: 1, disabled: 1, icon: 1, keepValue: 1, label: 1, parts: 1, prefix: 1, tip: 1, when: 1, who: 1 },
   pre: { annotations: 1, rows: 1, text: 1, when: 1 },
   pop: { blocks: 1, page: 1, pos: 1, view: 1, label: 1, variant: R('pop'), when: 1 },
   opts: { empty: 1, from: 1, when: 1 },
