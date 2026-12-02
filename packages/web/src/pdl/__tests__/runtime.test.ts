@@ -121,7 +121,12 @@ it.each([
     for (const target of [message.querySelector('button.artifact-inline--file'), file]) {
       target.click();
       await vi.waitFor(() =>
-        expect(action).toHaveBeenCalledWith('fileOpen', { p: file.dataset.v, w: 'thread-worktree' }, undefined),
+        expect(action).toHaveBeenCalledWith(
+          'fileOpen',
+          { p: file.dataset.v, w: 'thread-worktree' },
+          undefined,
+          expect.any(Function),
+        ),
       );
       action.mockClear();
     }
@@ -136,7 +141,7 @@ it('does not open an unresolved message artifact in the currently selected workt
   try {
     w.document.querySelector('[data-mid="reply-1"] button.artifact-inline--file').click();
     await vi.waitFor(() => expect(w.eval('TOAST_LOG.length')).toBe(1));
-    expect(action).not.toHaveBeenCalledWith('fileOpen', expect.anything(), expect.anything());
+    expect(action.mock.calls.filter(([name]) => name === 'fileOpen')).toEqual([]);
   } finally {
     await w.__settled();
     dom.window.close();
@@ -216,7 +221,7 @@ it.each([
       ],
     });
     expect(await pending).toBe(false);
-    expect(action).not.toHaveBeenCalledWith('fileOpen', expect.anything(), expect.anything());
+    expect(action.mock.calls.filter(([name]) => name === 'fileOpen')).toEqual([]);
     expect(w.eval('TOAST_LOG.length')).toBe(0);
   } finally {
     await w.__settled();
@@ -1229,7 +1234,12 @@ describe('unmodified runtime and project chat bindings', () => {
           action: 'reveal',
         }),
       ).toBe(true);
-      expect(action).toHaveBeenCalledWith('fileOpen', { p: 'notes/readme.md', w: 'wt' }, undefined);
+      expect(action).toHaveBeenCalledWith(
+        'fileOpen',
+        { p: 'notes/readme.md', w: 'wt' },
+        undefined,
+        expect.any(Function),
+      );
       expect(w.eval('rtCur("panel")')).toBe('file:' + JSON.stringify(['wt', 'notes/readme.md']));
       expect(w.clowderChat.emit('preview:auto-open', { port: 5173, threadId: 'pdl-test' })).toBe(true);
       expect(w.eval('rtCur("panel")')).toBe('preview');
@@ -2760,12 +2770,22 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(button).not.toBeNull();
       button.click();
       await vi.waitFor(() =>
-        expect(action).toHaveBeenCalledWith('fileOpen', { w: 'wt', p: 'art/owner.png' }, undefined),
+        expect(action).toHaveBeenCalledWith(
+          'fileOpen',
+          { w: 'wt', p: 'art/owner.png' },
+          undefined,
+          expect.any(Function),
+        ),
       );
       expect(w.eval('CS.lb')).toBeNull();
       expect(w.eval("rtTab('panel',rtCur('panel')).preview")).toBe(true);
       await w.eval("A.workOpenFile({path:'art/owner.png:3-9',worktreeId:'wt'})");
-      expect(action).toHaveBeenLastCalledWith('fileOpen', { w: 'wt', p: 'art/owner.png' }, undefined);
+      expect(action).toHaveBeenLastCalledWith(
+        'fileOpen',
+        { w: 'wt', p: 'art/owner.png' },
+        undefined,
+        expect.any(Function),
+      );
     } finally {
       await w.__settled();
       dom.window.close();
@@ -7900,7 +7920,12 @@ it('renders bound workbench tools and voice settings through the same copied dec
     expect(evidence).not.toBeNull();
     evidence.click();
     await vi.waitFor(() =>
-      expect(action).toHaveBeenCalledWith('fileOpen', { w: 'eval-wt', p: 'custom/verdict.md' }, undefined),
+      expect(action).toHaveBeenCalledWith(
+        'fileOpen',
+        { w: 'eval-wt', p: 'custom/verdict.md' },
+        undefined,
+        expect.any(Function),
+      ),
     );
     w.eval('rtOpen("panel","voice");render(true)');
     await w.__settled();

@@ -2148,7 +2148,9 @@ function bindProject() {
           return b.root.length - a.root.length;
         })[0];
       if (!owner)
-        return chatAction('fileOpenPath', { p: data.p }).then(function (result) {
+        return chatAction('fileOpenPath', { p: data.p }, undefined, function () {
+          return fileOpenRequestCurrent(request);
+        }).then(function (result) {
           if (!fileOpenRequestCurrent(request)) return false;
           if (!result || !result.w) {
             if (result?.code === 'directory_inventory_unavailable') {
@@ -2187,7 +2189,9 @@ function bindProject() {
       data.p = data.p.slice(owner.root.length + 1);
       data.w = owner.id;
     }
-    return chatAction('fileOpen', data).then(function (result) {
+    return chatAction('fileOpen', data, undefined, function () {
+      return fileOpenRequestCurrent(request);
+    }).then(function (result) {
       return result !== false && activateProjectFile(data, d.preview, request);
     });
   }
@@ -2225,8 +2229,13 @@ function bindProject() {
     if (data) {
       // rtOpen's synchronous callback completes the initiating intent; only a
       // user tab switch starts a new intent and cancels pending file lookups.
-      if (!activatingProjectFile) projectFileOpenRequest++;
-      if (!model || model.filePath !== data.p || model.worktreeId !== data.w) chatAction('fileOpen', data);
+      const request = activatingProjectFile
+        ? { id: projectFileOpenRequest, threadId: chatPort.threadId }
+        : newFileOpenRequest();
+      if (!activatingProjectFile || !model || model.filePath !== data.p || model.worktreeId !== data.w)
+        chatAction('fileOpen', data, undefined, function () {
+          return fileOpenRequestCurrent(request);
+        });
     }
   };
   REGION_TABS.panel.restore = function (key) {

@@ -1289,7 +1289,7 @@ function ChatBinding({
       cardWrites.current.delete(id);
     }
   };
-  const action: ChatPort['action'] = async (name, args, element) => {
+  const action: ChatPort['action'] = async (name, args, element, ...context) => {
     if (exportMids !== undefined) throw new Error('导出视图只读');
     if (name === 'processTalk') {
       if (!(await replyOutput.preference.save(args.v as 'whole' | 'record'))) throw new Error('过程段偏好未保存');
@@ -1299,7 +1299,7 @@ function ChatBinding({
       await replyOutput.preference.load();
       return;
     }
-    const handled = await project.current?.action(name, args, element);
+    const handled = await project.current?.action(name, args, element, ...context);
     if (handled && !['workReviewDiscuss', 'cafeWorkSrc'].includes(name)) return handled;
     const state = useChatStore.getState();
     const message = current.current.messages.find((m) => m.id === args.mid);

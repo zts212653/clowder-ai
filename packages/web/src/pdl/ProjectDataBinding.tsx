@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { useWorkspace } from '@/hooks/useWorkspace';
 import type { ChatData } from './chat-models';
-import type { ChatUiState } from './types';
+import type { ChatPort, ChatUiState } from './types';
 import { useBoardBindings } from './useBoardBindings';
 import { useCanonBindings } from './useCanonBindings';
 import { useChatOwnerBindings } from './useChatOwnerBindings';
@@ -35,7 +35,7 @@ export interface ProjectBindings {
   workbench: ReturnType<typeof useWorkbenchBindings>;
   sidebarData: SidebarSource;
   sidebarError: unknown;
-  action: (name: string, args: Record<string, string>, element?: HTMLElement) => Promise<unknown>;
+  action: (...args: Parameters<ChatPort['action']>) => Promise<unknown>;
 }
 
 export function ProjectDataBinding({
@@ -184,11 +184,11 @@ export function ProjectDataBinding({
       workbench,
       sidebarData: sidebarError ? { ...sidebar.data, owner: null } : sidebar.data,
       sidebarError,
-      action: async (name, args, element) => {
+      action: async (name, args, element, ...context) => {
         for (const [owner, binding] of Object.entries(bindingRefs.current)) {
           if (!('action' in binding)) continue;
           try {
-            const result = await binding.action(name, args, element);
+            const result = await binding.action(name, args, element, ...context);
             if (result) {
               if (readFailures.current.delete(owner)) {
                 refreshReads((n) => n + 1);

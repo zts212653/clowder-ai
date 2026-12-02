@@ -166,6 +166,13 @@ it.each([
   for (const value of Object.values(owners)) expect(value.models).not.toHaveBeenCalled();
 });
 
+it('carries the file opening validity check to the state owner', async () => {
+  const current = () => false;
+  owners.workbench.action.mockResolvedValue(true);
+  await binding.action('fileOpenPath', { p: '/fixture/SOP.md' }, undefined, current);
+  expect(owners.workbench.action).toHaveBeenCalledWith('fileOpenPath', { p: '/fixture/SOP.md' }, undefined, current);
+});
+
 it('hydrates the first-message admission once across 30 parent commits', async () => {
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/session') return Response.json({ userId: 'synthetic-owner' });

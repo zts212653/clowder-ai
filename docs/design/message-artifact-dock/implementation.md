@@ -2,7 +2,7 @@
 doc_kind: note
 topics: [chat, artifacts, markdown, design]
 created: 2026-11-28
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # 消息交付物分段条
@@ -34,6 +34,7 @@ Why：仓库目标是宿主数据语义，不能由主题或固定仓库字符�
 - 选段与出现次数共用 UI 的可读文本投影：保留段落边界、还原完整路径及 SHA，再计算出现次数。不同目录的同名标签互不混淆；真正重复的原文仍由浏览器计数及服务端校验拒绝。
 - 文件解析响应只属于发起点击的会话和最近一次文件打开意图。再次点击文件、从工作台打开文件或切换文件标签会使旧解析失效；切换会话立即失效，切走再返回也不会重新激活旧请求。过期响应不打开预览，也不弹出“不可读”提示。
 - 同一次文件打开使用同一份 `{id, threadId}` 意图，贯穿消息引用解析、相对/绝对路径的宿主动作及绘制后的标签激活；每个异步返回点在产生提示或激活标签前复查有效性。`rtOpen` 同步触发的 `afterSwitch` 只完成原意图，用户主动切换文件标签才产生新的意图。文件内容读取仍由原 `useWorkbenchBindings` 的 AbortController 与请求序号保护。
+- 打开意图的有效性检查通过宿主 action 的可选第四参数传递，直到 `useWorkbenchBindings` 真正提交工作树和读取目标。绝对路径解析返回、相对路径动态导入返回后都先检查；过期失败同样不产生提示。读取目标保留这一检查，内容返回、重载和冲突重读提交前还要确认目标对象仍是当前目标。它只约束前端导航生命周期，不进入 API 请求体，也不替代 Workspace 授权。用户主动切标签重新绑定读取意图；程序激活沿用原意图。
 - 不改写两套 Markdown 引擎，不增加第三方依赖，不修改运行配置或用户数据。
 
 Canonical source：`chat-reference-project.ts#resolveChatProject` / `chatRepository`、`chat-reference-reader.ts#readChatReference`、`pull-request-changes.ts#repositoryFromRemote` 和 UI 的 `text-selection-readable.ts`。
@@ -56,6 +57,14 @@ Claim guard：`workspace-chat-repository.test.ts` 保护会话归属、调用身
 
 双主题 Chromium 各新增一个绘制顺序回归：真实 Workspace 解析和第一次宿主文件读取完成后，暂缓动作续接；真实鼠标点击第二个文件，再放行第一次动作和正常浏览器绘制，最后放行第二个文件的真实解析响应。未替换 requestAnimationFrame。旧头两主题均因第二次打开返回 false 失败；修正后旧动作返回 false、第二次返回 true，最终标签与预览都显示 `Latest.md`。连同既有场景共 22 个浏览器场景通过。此轮不改文件内容读取、后端授权、主题资源或运行配置。
 
+第四轮上游确认第三轮问题关闭，并指出绝对路径解析晚到时，外层返回 false 仍挡不住宿主已写入 SOP 的读取目标。此次检查所有 `setFileTarget`、`setWorkspaceWorktreeId` 和 `setOpened` 边界：相对路径的动态导入、绝对路径解析与错误返回都在提交前核对同一打开意图；内容读取保留 AbortController/序号并增加目标身份与意图检查，重载和冲突重读也遵守同一边界。
+
+浏览器夹具已整体换成真实 `useWorkbenchBindings`、API client、Workspace 解析和文件读取，删除了仿写的 `fileOpen` 状态更新。连接目录只在测试进程通过 `WORKSPACE_LINKED_ROOTS` 指向隔离临时目录，恢复原环境后退出，不改运行实例。新增双主题 × 后一次消息点击、工作台打开、用户文件标签、切会话与 A→B→A，共 10 个绝对路径场景；同时断言旧动作 false、标签/读取路径/可见正文仍为 Latest，且没有向旧 SOP 发起读取。前 8 个场景在旧头稳定失败；新的宿主单测分别在过期绝对路径提交、动态导入后写工作树、过期内容提交和有效性检查传递处观察到 4 个 RED。
+
+修正后十份前端回归 **329/329**、双主题 Chromium **32 场景**、Web 类型、全仓 Biome（13,640 文件）、capability tips 及差异检查通过。宿主传递可选有效性检查时保留其他动作原有的三个参数，不向普通动作追加 undefined；文件打开断言校验第四参数，未打开旧文件的断言按动作名检查全部调用。后端无改，沿用前轮 21/21，并由浏览器继续验证真实路由。
+
+第四轮 fallback 扫描以 `1a186963b` 为基线：生产 `chat.js`、`project.js`、`useWorkbenchBindings.ts` 均净增 0。绑定中的 +3/-3 命中是读取开始、成功返回和失败返回三处已有条件增加同一有效性校验，均没有替代来源。开始处避免过期请求起读，成功处避免过期正文覆盖，失败处避免清空当前预览或显示旧错误；只在外层检查已由本轮 RED 证明来不及。真实提交目标是统一坐标，原 AbortController/序号继续处理传输取消和读取顺序。夹具净增 1、浏览器测试净增 2 是合成会话及场景分派，不构成产品回退链。
+
 浏览器核对正文与末尾点击、新标签完整锚点、短 SHA 恢复、真实鼠标跨文件胶囊拖拽、原生文件预览、无常驻下划线、可选中文件按钮和布局边界。截图为本轮真实渲染：
 
 | default 桌面 | v2 桌面 |
@@ -70,6 +79,7 @@ Claim guard：`workspace-chat-repository.test.ts` 保护会话归属、调用身
 
 ```sh
 node packages/web/scripts/run-with-node-env-test.mjs pnpm --filter @cat-cafe/web exec vitest run src/pdl/__tests__/message-artifacts.test.ts src/pdl/__tests__/message-selection.test.ts src/pdl/__tests__/runtime.test.ts src/pdl/__tests__/plugin-raw-contract.test.ts src/pdl/__tests__/appearance-default.test.ts src/pdl/__tests__/composer-notice-typing.test.ts
+node packages/web/scripts/run-with-node-env-test.mjs pnpm --filter @cat-cafe/web exec vitest run src/pdl/__tests__/workbench-bindings.test.ts src/pdl/__tests__/project-data-host.test.tsx src/pdl/__tests__/source-demand.test.tsx src/pdl/__tests__/workbench-held-projection.test.ts
 pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --import tsx --test test/workspace-chat-repository.test.ts test/workspace-chat-references.test.ts test/message-selection-resolver.test.js
 pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node ../web/scripts/run-with-node-env-test.mjs node --test ../web/test/browser/pdl-message-artifacts.test.mjs
 pnpm --filter @cat-cafe/api exec tsc

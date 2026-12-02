@@ -105,7 +105,7 @@ export interface ChatPort {
   data: Record<string, unknown>;
   sidebarData: SidebarSnapshot;
   needed: (diff: { added: string[]; removed: string[] }) => void;
-  action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
+  action: (name: string, args: Record<string, string>, element?: HTMLElement, isCurrent?: () => boolean) => unknown;
   richRender: (kind: string, source: string, inline?: boolean) => Promise<string>;
   terminal: typeof import('./platform').terminal;
   get: (path: string, params?: Record<string, string>, options?: { afterCurrentGet?: boolean }) => Promise<unknown>;

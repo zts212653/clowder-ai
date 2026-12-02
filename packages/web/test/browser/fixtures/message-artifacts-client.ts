@@ -1,7 +1,13 @@
 // Isolated synthetic conversation through the production host and built-in themes.
+import { createElement, useLayoutEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { HubSocketContext } from '../../../src/components/thread-chat/hub-socket-context';
+import type { useWorkspace } from '../../../src/hooks/useWorkspace';
 import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from '../../../src/pdl/__tests__/chat-fixture';
 import { messageQuoteSelection } from '../../../src/pdl/message-selection';
 import { mountChat } from '../../../src/pdl/runtime';
+import { useWorkbenchBindings } from '../../../src/pdl/useWorkbenchBindings';
+import { useChatStore } from '../../../src/stores/chatStore';
 
 declare global {
   interface Window {
@@ -44,36 +50,51 @@ state.workspace = {
   preview: {},
   reviews: { works: {}, text: { mode: 'render' } },
 };
-const workbench = {
-  opened: null as null | { worktreeId: string; file: { path: string; content: string; binary: boolean; mime: string } },
-  fileInfo: { scope: '', load: '' },
-  fileEdits: {},
-  editing: { editMode: false, isTokenValid: false, canEdit: false },
-  projectPicker: { browse: null, directories: {}, drives: [], completions: { prefix: '', entries: [] }, setup: {} },
-  tasks: [],
-  git: { id: '', load: 'loading' },
-  native: { load: '', reviews: [], nativeTargets: [] },
-  execution: {
-    invocations: {},
-    external: { threadId: data.threadId, load: '', sessions: [] },
-    externalDetail: null,
-    read: { threadId: data.threadId, load: '', sessions: [], runs: [] },
-    detail: null,
-    search: { threadId: data.threadId, query: '', load: '', hits: [] },
-  },
-  recall: { threadId: data.threadId, load: '', page: { readStatus: 'ready', nextCursor: null }, events: [] },
-  fileSearch: { results: [], loading: false, error: null },
-  workspace: {
-    worktreeId: 'other-fixture',
-    worktrees: [
-      { id: 'thread-fixture', name: 'Conversation A' },
-      { id: 'other-fixture', name: 'Workbench B' },
-    ],
-    tree: [],
-    loading: false,
-    error: null,
-  },
+const workspace = {
+  worktrees: [
+    { id: 'thread-fixture', name: 'Conversation A' },
+    { id: 'other-fixture', name: 'Workbench B' },
+  ],
+  tree: [],
+  loading: false,
+  error: null,
+  fetchTree: async () => {},
+  fetchSubtree: async () => {},
 };
+let workbench: Record<string, unknown> = {};
+let binding: ReturnType<typeof useWorkbenchBindings>, refreshOwners: () => void;
+useChatStore.setState({ workspaceWorktreeId: 'other-fixture' });
+function WorkbenchOwner() {
+  const [, refresh] = useState(0);
+  refreshOwners = () => refresh((n) => n + 1);
+  const worktreeId = useChatStore((state) => state.workspaceWorktreeId);
+  binding = useWorkbenchBindings(
+    data,
+    {
+      ...workspace,
+      worktreeId,
+    } as unknown as ReturnType<typeof useWorkspace>,
+    { git: false, native: false, execution: false, recall: false, file: true },
+  );
+  useLayoutEffect(() => {
+    workbench = binding.data;
+    state.workspace!.workbench = binding.state;
+    const next = fixtureInput(data);
+    port.data = { ...next, project: { ...next.project, workbench } };
+    if (window.artifactFixtureReady) window.clowderChat.update(port as never);
+  });
+  useLayoutEffect(() => {
+    const opened = binding.opened;
+    if (!opened) return;
+    window.artifactOpenedPath = opened.file.path;
+    window.artifactOpenedFiles.push({
+      worktreeId: opened.worktreeId,
+      path: opened.file.path,
+      content: opened.file.content,
+    });
+  }, [binding.opened]);
+  return null;
+}
 const input = fixtureInput(data);
 const port = {
   threadId: data.threadId,
@@ -120,7 +141,7 @@ const port = {
     if (!response.ok) throw new Error('Fixture request failed: ' + response.status);
     return response.json();
   },
-  async action(name: string, args: Record<string, string>) {
+  async action(name: string, args: Record<string, string>, element?: HTMLElement, isCurrent?: () => boolean) {
     if (name === 'thread') {
       data.threadId = args.id;
       data.messages =
@@ -132,31 +153,34 @@ const port = {
       port.data = { ...next, project: { ...next.project, workbench: structuredClone(workbench) } };
       port.sidebarData = fixtureSidebar(data);
       window.clowderChat.update(port as never);
+      refreshOwners();
       return true;
     }
-    if (name === 'fileOpen') {
-      window.artifactOpenedPath = args.p;
-      const worktreeId = args.w;
-      const response = await fetch('/api/workspace/file?' + new URLSearchParams({ worktreeId, path: args.p }));
-      const file = await response.json();
-      if (!response.ok) throw new Error('File preview failed: ' + JSON.stringify(file));
-      const { content } = file;
-      window.artifactOpenedFiles.push({ worktreeId, path: args.p, content });
-      workbench.opened = {
-        worktreeId,
-        file: { path: args.p, content, binary: false, mime: 'text/markdown' },
-      };
-      workbench.fileInfo = { scope: JSON.stringify([worktreeId, args.p]), load: '' };
-      workbench.workspace.worktreeId = worktreeId;
-      const next = fixtureInput(data);
-      port.data = { ...next, project: { ...next.project, workbench: structuredClone(workbench) } };
-      window.clowderChat.update(port as never);
-      return true;
-    }
+    if (name === 'fileOpen' || name === 'fileOpenPath') return binding.action(name, args, element, isCurrent);
   },
 };
-await mountChat(port as never);
 window.artifactOpenedFiles = [];
+const ownerRoot = createRoot(document.body.appendChild(document.createElement('div')));
+ownerRoot.render(
+  createElement(
+    HubSocketContext.Provider,
+    {
+      value: {
+        on: () => () => {},
+        emit: () => true,
+        retainRoom: () => () => {},
+        onConnected: () => () => {},
+        connectedSocketId: () => null,
+      },
+    },
+    createElement(WorkbenchOwner),
+  ),
+);
+await new Promise<void>((resolve) => {
+  const ready = () => (binding ? resolve() : requestAnimationFrame(ready));
+  ready();
+});
+await mountChat(port as never);
 window.artifactFixtureReady = true;
 window.artifactReadSelection = (id = 'hold-notice') => {
   const row = document.querySelector<HTMLElement>('[data-stream] > [data-mid="' + id + '"]')!;

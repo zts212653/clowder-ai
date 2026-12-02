@@ -88,6 +88,99 @@ test(
   },
 );
 
+test('late absolute-path resolution cannot retarget the real workbench file reader', { timeout: 60000 }, async (t) => {
+  const app = await startArtifactPreview();
+  const browser = await chromium.launch({ headless: true });
+  try {
+    for (const theme of ['sys:1', 'pkg:v2'])
+      for (const replacement of ['artifact', 'workbench', 'file-tab', 'thread', 'round-trip'])
+        await t.test(theme + ' / ' + replacement, async () => {
+          const page = await browser.newPage();
+          let release, received;
+          const released = new Promise((resolve) => {
+            release = resolve;
+          });
+          const firstResponse = new Promise((resolve) => {
+            received = resolve;
+          });
+          const reads = [];
+          page.on('request', (request) => {
+            const url = new URL(request.url());
+            if (url.pathname === '/api/workspace/file') reads.push(url.searchParams.get('path'));
+          });
+          try {
+            await page.route('**/api/workspace/resolve-file-source', async (route) => {
+              const response = await route.fetch();
+              received({ status: response.status(), body: await response.json() });
+              await released;
+              await route.fulfill({ response });
+            });
+            await page.goto(app.url + '/?theme=' + theme + '&quote-case=files');
+            await page.waitForFunction(() => window.artifactFixtureReady);
+            // Keep an already displayed file even across A -> B -> A.
+            await page.evaluate(() => A.wsFile({ p: 'docs/Latest.md', w: 'thread-fixture' }));
+            await page.getByText('Latest file', { exact: false }).first().waitFor();
+            if (replacement === 'file-tab') {
+              await page.evaluate(() => A.wsFile({ p: 'docs/SOP.md', w: 'thread-fixture' }));
+              await page.getByText('Clowder AI 开发 SOP', { exact: false }).first().waitFor();
+            }
+            reads.length = 0;
+            const { absolute } = await (await page.request.get(app.url + '/fixture-paths')).json();
+            await page.evaluate((path) => {
+              window.artifactAbsoluteOpen = A.wsFile({ p: path });
+            }, absolute);
+            const resolution = await firstResponse;
+            assert.equal(resolution.status, 200);
+            assert.equal(resolution.body.kind, 'file');
+            if (replacement === 'artifact') {
+              await page.evaluate(() => {
+                const open = A.fileOpen;
+                A.fileOpen = (args) => (window.artifactLatestOpen = open(args));
+              });
+              await page
+                .locator('[data-stream] > [data-mid="reply-1"] .artifact-prose button[data-v="docs/Latest.md"]')
+                .click();
+              assert.equal(await page.evaluate(() => window.artifactLatestOpen), true);
+            } else if (replacement === 'workbench') {
+              await page.evaluate(() => A.wsFile({ p: 'docs/Latest.md', w: 'thread-fixture' }));
+            } else if (replacement === 'file-tab') {
+              await page
+                .locator('[data-act="tab"][data-op="show"][data-r="panel"]')
+                .filter({ hasText: 'Latest.md' })
+                .first()
+                .click();
+              await page.getByText('Latest file', { exact: false }).first().waitFor();
+            } else {
+              await page.locator('[data-act="thread"][data-id="other-thread"]').first().click();
+              await page.getByText('Conversation B current body', { exact: false }).waitFor();
+              if (replacement === 'round-trip') {
+                await page.locator('[data-act="thread"][data-id="pdl-test"]').first().click();
+                await page.locator('[data-mid="reply-1"] .artifact-prose button[data-v="docs/Latest.md"]').waitFor();
+              }
+            }
+            release();
+            assert.equal(await page.evaluate(() => window.artifactAbsoluteOpen), false);
+            await page.waitForLoadState('networkidle');
+            const preview = await page.evaluate(() => ({
+              tab: projectFiles[rtCur('panel')].p,
+              path: chatPort.data.project.workbench.opened?.file.path,
+              content: chatPort.data.project.workbench.opened?.file.content,
+            }));
+            assert.deepEqual(preview, { tab: 'docs/Latest.md', path: 'docs/Latest.md', content: '# Latest file\n' });
+            assert.ok(!reads.includes('docs/SOP.md'), 'expired resolution must not start a file read');
+            assert.ok(await page.getByText('Latest file', { exact: false }).first().isVisible());
+            console.log(theme, replacement, 'real binding keeps tab, read path and body:', preview);
+          } finally {
+            release();
+            await page.close();
+          }
+        });
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
+
 test(
   'a completed file open cannot cancel a later click while its preview tab is appearing',
   { timeout: 60000 },
@@ -271,8 +364,8 @@ test(
             assert.deepEqual(
               opened.map((file) => [file.worktreeId, file.path]),
               [
-                ['thread-fixture', 'docs/SOP.md'],
-                ['thread-fixture', 'docs/SOP.md'],
+                ['linked_fixture', 'docs/SOP.md'],
+                ['linked_fixture', 'docs/SOP.md'],
               ],
             );
             assert.ok(

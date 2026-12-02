@@ -455,6 +455,98 @@ it('reports the exact directory from an unconnected link and keeps the authorize
   expect(writes).toEqual([{ path: '/api/workspace/resolve-file-source', body: { path } }]);
   expect(hook.result.current.data.opened).toBe(before);
 });
+it('does not commit a late absolute-path resolution to the real file reader', async () => {
+  const hook = await ready();
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  let release!: (value: Response) => void;
+  let current = true;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) =>
+    String(path) === '/api/workspace/resolve-file-source'
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : original(path, init, options),
+  );
+  let pending!: Promise<unknown>;
+  await act(async () => {
+    pending = hook.result.current.action('fileOpenPath', { p: '/project/SOP.md' }, undefined, () => current);
+  });
+  current = false;
+  file = { ...file, path: 'Latest.md', content: '# Latest file' };
+  await act(() => hook.result.current.action('fileOpen', { p: 'Latest.md', w: 'wt' }));
+  await waitFor(() => expect(hook.result.current.data.opened?.file.path).toBe('Latest.md'));
+  await act(async () => {
+    release(response({ kind: 'file', worktreeId: 'wt', path: 'SOP.md' }));
+    await pending;
+  });
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('path=SOP.md'))).toBe(false);
+  expect(hook.result.current.data.opened?.file.content).toBe('# Latest file');
+  await expect(pending).resolves.toBe(false);
+});
+it('does not change the workspace or file target after a superseded fileOpen import', async () => {
+  const hook = renderHook(() =>
+    useWorkbenchBindings(
+      fixtureData(),
+      {
+        ...workspace,
+        worktrees: [...workspace.worktrees, { id: 'other', root: '/other', branch: 'other', head: 'abc' }],
+      },
+      { git: false, native: false, execution: false, recall: false, file: true },
+    ),
+  );
+  let release!: () => void;
+  let importing = false,
+    current = true;
+  const imported = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.doMock('@/stores/chatStore', async () => {
+    importing = true;
+    await imported;
+    return { useChatStore };
+  });
+  let pending!: Promise<unknown>;
+  try {
+    await act(async () => {
+      pending = hook.result.current.action('fileOpen', { p: 'SOP.md', w: 'other' }, undefined, () => current);
+    });
+    await waitFor(() => expect(importing).toBe(true));
+    current = false;
+    file = { ...file, path: 'Latest.md', content: '# Latest file' };
+    await act(() => hook.result.current.action('fileOpen', { p: 'Latest.md', w: 'wt' }));
+    await waitFor(() => expect(hook.result.current.data.opened?.file.path).toBe('Latest.md'));
+    await act(async () => {
+      release();
+      await pending;
+    });
+    expect(useChatStore.getState().workspaceWorktreeId).toBe('wt');
+    expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('path=SOP.md'))).toBe(false);
+    await expect(pending).resolves.toBe(false);
+  } finally {
+    release();
+    vi.doUnmock('@/stores/chatStore');
+  }
+});
+it('does not publish a pending file body after its opening intent expires', async () => {
+  const hook = await ready();
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  let release!: (value: Response) => void;
+  let current = true;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) =>
+    String(path).startsWith('/api/workspace/file?')
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : original(path, init, options),
+  );
+  await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }, undefined, () => current));
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  current = false;
+  await act(async () => {
+    release(response(file));
+  });
+  expect(hook.result.current.data.opened).toBeNull();
+});
 it('passes directory inventory failure to the file prompt and keeps other errors distinct', async () => {
   const hook = await ready();
   const fetch = vi.mocked(apiFetch);

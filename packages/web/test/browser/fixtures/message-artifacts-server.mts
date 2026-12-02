@@ -20,6 +20,8 @@ const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..
 export async function startArtifactPreview(port = 0) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'artifact-browser-')));
   const rootsById = { 'thread-fixture': path.join(directory, 'a'), 'other-fixture': path.join(directory, 'b') };
+  const priorLinked = process.env.WORKSPACE_LINKED_ROOTS;
+  process.env.WORKSPACE_LINKED_ROOTS = 'fixture:' + rootsById['thread-fixture'];
   const document = await readFile(path.join(web, '../../docs/SOP.md'), 'utf8');
   for (const [id, root] of Object.entries(rootsById)) {
     await mkdir(path.join(root, 'docs'), { recursive: true });
@@ -71,8 +73,16 @@ export async function startArtifactPreview(port = 0) {
       if (url.pathname === '/') {
         res.setHeader('content-type', 'text/html');
         res.end(
-          '<!doctype html><html><head><meta charset="utf-8"><title>Host pending decisions fixture</title></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>',
+          '<!doctype html><html data-cat-cafe-api-origin="http://' +
+            req.headers.host +
+            '"><head><meta charset="utf-8"><title>Host pending decisions fixture</title></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>',
         );
+      } else if (url.pathname === '/api/session') {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ userId: owner }));
+      } else if (url.pathname === '/fixture-paths') {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ absolute: path.join(rootsById['thread-fixture'], 'docs/SOP.md') }));
       } else if (url.pathname === '/fixture.js') {
         res.setHeader('content-type', 'text/javascript');
         res.end(bundle.outputFiles[0].contents);
@@ -135,6 +145,8 @@ export async function startArtifactPreview(port = 0) {
         server.closeAllConnections();
       });
       await api.close();
+      if (priorLinked === undefined) delete process.env.WORKSPACE_LINKED_ROOTS;
+      else process.env.WORKSPACE_LINKED_ROOTS = priorLinked;
       await rm(directory, { recursive: true, force: true });
     },
   };

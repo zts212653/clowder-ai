@@ -46,6 +46,11 @@ interface ProjectSetupRead {
   directory?: { isEmptyDir: boolean; isGitRepo: boolean; gitAvailable: boolean };
   index?: { status: string; snoozed_until: string | null; error_message: string | null };
 }
+interface FileReadTarget {
+  worktreeId: string;
+  path: string;
+  isCurrent: () => boolean;
+}
 export function useWorkbenchBindings(
   data: ChatData,
   workspace: ReturnType<typeof useWorkspace>,
@@ -169,7 +174,15 @@ export function useWorkbenchBindings(
   });
   const execution = useExecutionBindings(data, state.current, needed.execution);
   const [opened, setOpened] = useState<{ worktreeId: string; file: FileData } | null>(null);
-  const [fileTarget, setFileTarget] = useState<{ worktreeId: string; path: string } | null>(null);
+  const [fileTarget, setFileTarget] = useState<FileReadTarget | null>(null);
+  // Retire the old target synchronously, before React runs the next read effect.
+  const activeFileTarget = useRef<FileReadTarget | null>(null);
+  const fileTargetCurrent = (target: FileReadTarget | null): target is FileReadTarget =>
+    target !== null && target === activeFileTarget.current && target.isCurrent();
+  const openFileTarget = (target: FileReadTarget) => {
+    activeFileTarget.current = target;
+    setFileTarget(target);
+  };
   const [fileAttempt, reloadFile] = useState(0);
   // The file asked for could not be read: the file view says so in place (its data carries load 'error').
   const [openFailed, setOpenFailed] = useState<'' | 'missing' | 'denied' | 'failed'>('');
@@ -177,8 +190,10 @@ export function useWorkbenchBindings(
   const fileEdits = useRef<Record<string, { content: string; original: string; baseSha256: string }>>({});
   const [, publishDrafts] = useState(0);
   const fetchOpenedFile = async (path: string) => {
+    const target = fileTarget;
     const worktreeId = opened!.worktreeId;
     const file = await request<FileData>(`/api/workspace/file?${new URLSearchParams({ worktreeId, path })}`);
+    if (!fileTargetCurrent(target)) return;
     setOpened({ worktreeId, file });
   };
   const editing = useFileEditing({
@@ -195,7 +210,7 @@ export function useWorkbenchBindings(
     onReload: () => reloadFile((attempt) => attempt + 1),
   });
   useEffect(() => {
-    if (!needed.file || !fileTarget) return;
+    if (!needed.file || !fileTargetCurrent(fileTarget)) return;
     const abort = new AbortController(),
       ticket = ++openRequest.current,
       { worktreeId, path } = fileTarget;
@@ -205,19 +220,19 @@ export function useWorkbenchBindings(
       signal: abort.signal,
     }).then(
       (file) => {
-        if (abort.signal.aborted || ticket !== openRequest.current) return;
+        if (abort.signal.aborted || ticket !== openRequest.current || !fileTargetCurrent(fileTarget)) return;
         setOpened({ worktreeId, file });
         editing.setEditMode(!!fileEdits.current[JSON.stringify([worktreeId, file.path])]);
         editing.setSaveError(null);
       },
       (error: Error & { status?: number }) => {
-        if (abort.signal.aborted || ticket !== openRequest.current) return;
+        if (abort.signal.aborted || ticket !== openRequest.current || !fileTargetCurrent(fileTarget)) return;
         setOpened(null);
         setOpenFailed(error.status === 404 ? 'missing' : error.status === 403 ? 'denied' : 'failed');
       },
     );
     return () => abort.abort();
-  }, [needed.file, fileTarget?.worktreeId, fileTarget?.path, fileAttempt]);
+  }, [needed.file, fileTarget, fileAttempt]);
   const editToken = async () => {
     const store = useChatStore.getState(),
       worktreeId = workspace.worktreeId;
@@ -402,7 +417,7 @@ export function useWorkbenchBindings(
       current = false;
     };
   }, [needed.file, fileScope, opened?.file.sha256]);
-  const action = async (name: string, args: Record<string, string>) => {
+  const action = async (name: string, args: Record<string, string>, _element?: HTMLElement, isCurrent = () => true) => {
     if (name === 'projectBrowse') {
       ++completionRead.current;
       picker.current = { ...picker.current, completions: { prefix: '', entries: [] } };
@@ -512,6 +527,7 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileOpen': {
+        if (!isCurrent()) return false;
         const worktreeId = args.w || workspace.worktreeId,
           path = args.p;
         if (!path) throw new Error('缺少文件路径');
@@ -519,12 +535,14 @@ export function useWorkbenchBindings(
         // A file location outside the registered workspaces (opened by full path) does not change the conversation's workspace.
         if (worktreeId !== workspace.worktreeId && workspace.worktrees.some((w) => w.id === worktreeId)) {
           const { useChatStore } = await import('@/stores/chatStore');
+          if (!isCurrent()) return false;
           useChatStore.getState().setWorkspaceWorktreeId(worktreeId);
         }
-        setFileTarget({ worktreeId, path });
+        openFileTarget({ worktreeId, path, isCurrent });
         return true;
       }
       case 'fileOpenPath': {
+        if (!isCurrent()) return false;
         // A full path outside the registered workspaces: the host resolves its folder as a file location and the file
         // opens there without changing the conversation's workspace. A folder that must be connected first is reported.
         try {
@@ -532,11 +550,13 @@ export function useWorkbenchBindings(
             '/api/workspace/resolve-file-source',
             { path: args.p },
           );
+          if (!isCurrent()) return false;
           if (result.kind === 'connection-required') return { code: 'connection_required', root: result.root };
           if (result.kind !== 'file' || !result.worktreeId || !result.path) return { code: result.kind };
-          setFileTarget({ worktreeId: result.worktreeId, path: result.path });
+          openFileTarget({ worktreeId: result.worktreeId, path: result.path, isCurrent });
           return { w: result.worktreeId, p: result.path };
         } catch (error) {
+          if (!isCurrent()) return false;
           if (
             error instanceof Error &&
             'status' in error &&
@@ -583,9 +603,11 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileConflict': {
+        const target = fileTarget;
         const worktreeId = opened!.worktreeId,
           path = opened!.file.path;
         const file = await request<FileData>(`/api/workspace/file?${new URLSearchParams({ worktreeId, path })}`);
+        if (!fileTargetCurrent(target)) return false;
         if (args.op === 'reload') {
           fileEdits.current = {
             ...fileEdits.current,
