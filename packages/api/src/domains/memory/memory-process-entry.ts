@@ -1,3 +1,4 @@
+import { ProfileReadConflict, recordProfileRead } from './profile/ProfileReadEvidence.js';
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
 import { createSqliteReadDiagnostics } from '../../infrastructure/sqlite-read-diagnostics.js';
@@ -95,6 +96,19 @@ async function execute(
   if (job.kind === 'checkpoint') {
     started();
     return checkpointMemoryDatabase(job.dbPath);
+  }
+  if (job.kind === 'record-profile-read') {
+    started();
+    const db = new Database(job.dbPath, { fileMustExist: true, timeout: 5_000 });
+    try {
+      recordProfileRead(db, job.input);
+      return 'recorded';
+    } catch (error) {
+      if (error instanceof ProfileReadConflict) return 'conflict';
+      throw error;
+    } finally {
+      db.close();
+    }
   }
   if (job.kind === 'publish-entity-approval') {
     started();

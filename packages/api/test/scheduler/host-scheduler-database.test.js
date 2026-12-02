@@ -93,6 +93,44 @@ test('a held evidence write lock does not delay scheduler recording or the API t
   assert.equal(new RunLedger(scheduler).stats('ordinary-task').total, 1);
 });
 
+test('V88 matter author roles are folded into the canonical JSON before either side opens evidence', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-v88-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'evidence.sqlite');
+  const original = await prepareLegacyEvidenceDatabase(dbPath);
+  original.close();
+  const legacy = new Database(dbPath);
+  try {
+    legacy.exec(`INSERT INTO schema_version VALUES (88, '2026-12-01T00:00:00.000Z');
+      ALTER TABLE memory_matters ADD COLUMN description_author_role TEXT;
+      INSERT INTO memory_matters(matter_id, owner_user_id, title, description, revision, status, created_at, updated_at)
+        VALUES ('m-v88', 'owner', 'V88 matter', 'Legacy copy', 1, 'active', 1, 1);
+      UPDATE memory_matters SET description_author_role = 'watcher' WHERE matter_id = 'm-v88';`);
+  } finally {
+    legacy.close();
+  }
+
+  const prepared = await prepareLegacyEvidenceDatabase(dbPath);
+  try {
+    assert.equal(
+      prepared.prepare("SELECT 1 FROM pragma_table_info('memory_matters') WHERE name = 'description_author_role'").get(),
+      undefined,
+    );
+    const authorJson = prepared.prepare("SELECT description_author_json FROM memory_matters WHERE matter_id = 'm-v88'").pluck().get();
+    assert.equal(JSON.parse(authorJson).legacyRole, 'watcher');
+    assert.equal(prepared.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), 88);
+  } finally {
+    prepared.close();
+  }
+
+  const opened = new SqliteEvidenceStore(dbPath);
+  try {
+    await opened.initialize();
+  } finally {
+    opened.close();
+  }
+});
+
 test('Host scheduler imports existing rows once and writes to a separate SQLite file', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-db-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

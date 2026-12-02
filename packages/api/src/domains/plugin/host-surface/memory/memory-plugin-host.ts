@@ -196,10 +196,10 @@ export class MemoryPluginHost {
   #pendingCalls = new Set<Promise<PluginInvocationOutcome>>();
   #hostCalls = new Set<Promise<unknown>>();
   #startingMemory?: string;
-  #selectedMemory = false;
   #rollbackDraining = false;
   #recallStopPending?: string;
   #projectIndexReady?: () => void;
+  #hostMemoryReady?: () => void;
   #searchAnswerWriterReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
@@ -273,7 +273,6 @@ export class MemoryPluginHost {
     const binding = this.#binding;
     if (binding?.identity.pluginInstanceId !== instanceId || binding.ready) return;
     binding.ready = true;
-    this.#selectedMemory = true;
     this.logger?.info(binding.identity, 'Memory plugin activated');
     if (binding.projectIndex && !this.#rollbackDraining) this.#projectIndexReady?.();
     if (this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
@@ -291,8 +290,16 @@ export class MemoryPluginHost {
     this.deactivate(instanceId);
   }
 
-  finishStop(instanceId: string) {
-    if (this.#recallStopPending === instanceId) this.#recallStopPending = undefined;
+  async finishStop(instanceId: string, resumeHost = true): Promise<void> {
+    if (this.#recallStopPending !== instanceId) return;
+    await Promise.allSettled(this.#pendingCalls);
+    if (this.#recallStopPending !== instanceId) return;
+    this.#recallStopPending = undefined;
+    if (resumeHost && this.canUseHostMemory()) this.#hostMemoryReady?.();
+  }
+
+  onHostMemoryReady(listener: () => void): void {
+    this.#hostMemoryReady = listener;
   }
 
   onProjectIndexReady(listener: () => void): void {
@@ -316,7 +323,7 @@ export class MemoryPluginHost {
   }
 
   canUseHostMemory() {
-    return !this.#selectedMemory && !this.#startingMemory && !this.#recallStopPending && !this.#rollbackDraining;
+    return !this.#binding && !this.#startingMemory && !this.#recallStopPending && !this.#rollbackDraining;
   }
 
   beginMemoryStart(admission: PluginRuntimeAdmission) {
@@ -473,6 +480,7 @@ export class MemoryPluginHost {
       if (this.#binding !== previousBinding && this.#binding?.ready && this.#binding.projectIndex)
         this.#projectIndexReady?.();
       if (this.#binding !== previousBinding && this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
+      if (previousBinding && this.canUseHostMemory()) this.#hostMemoryReady?.();
     }
   }
 

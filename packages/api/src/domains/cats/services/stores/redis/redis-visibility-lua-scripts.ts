@@ -1,3 +1,4 @@
+import { COMMITTED_MESSAGE_MEMORY_EVENTS } from '../../../../memory/committed-message-memory-event.js';
 import { withOwnerUncertaintyIndex as withUncertaintyIndex } from './owner-uncertainty-lua.js';
 import { withUserMentionIndex } from './user-mention-index-lua.js';
 
@@ -129,6 +130,13 @@ if privateAdmission then
   for i = 1, queueRowCount do
     queueRows[i].fingerprint = ARGV[admissionTailIdx + 1 + i]
   end
+end
+local memoryEventWords = nil
+-- The words tail sits after the admission mode plus any private fingerprints, in the same position
+-- the TypeScript argv builder appends it for both admission shapes.
+local memoryEventWordsIdx = admissionTailIdx + 1 + (privateAdmission and queueRowCount or 0) + 1
+if queueRowCount > 0 and ARGV[memoryEventWordsIdx] and ARGV[memoryEventWordsIdx] ~= '' then
+  memoryEventWords = cjson.decode(ARGV[memoryEventWordsIdx])
 end
 local settledRows = 0
 
@@ -288,6 +296,18 @@ if queueRowCount > 0 and settledRows == 0 then
   end
   if not privateAdmission then
     redis.call('HSET', KEYS[4], msgId, cjson.encode(queueEntryIds))
+  end
+  -- Memory-event words belong to the admitted message content, not to the admission shape. Private
+  -- rows must not silently lose them: the atomic path is the only detection channel once
+  -- atomicMemoryEvents is on, and messages.ts suppresses the legacy fallback for private too.
+  -- The argv slot is always present on queue admissions — sometimes empty — so guard on actual
+  -- decoded content, not mere truthiness, or an empty decode would ZADD a wordless row.
+  if memoryEventWords and #memoryEventWords > 0 then
+    local targets = queueRows[1].row.targets
+    redis.call('ZADD', kp .. '${COMMITTED_MESSAGE_MEMORY_EVENTS}', score, cjson.encode({
+      owner = userId, threadId = threadId, messageId = msgId, timestamp = score,
+      catId = (targets and targets[1]) or 'unknown', words = memoryEventWords
+    }))
   end
 end
 

@@ -90,12 +90,13 @@ test('failed catch-up leaves the HTTP service available and close cancels its re
   assert.equal(attempts, 1);
 });
 
-test('the Host signals project index activation and never executes a startup scanner', () => {
+test('the Host runs its startup scanner only while it owns the project index', () => {
   const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   const factory = readFileSync(new URL('../src/domains/memory/factory.ts', import.meta.url), 'utf8');
   assert.match(source, /onProjectIndexReady\(\(\) =>/);
   assert.match(source, /projectIndex\(\{ kind: 'start' \}\)/);
-  assert.doesNotMatch(source, /registerProjectIndexStartup|indexBuilder\.rebuild\(|publishedDocuments\.start\(/);
+  assert.match(source, /if \(!indexBuilder\.canRebuildOnHost\(\)\) return;\s*try \{\s*await indexBuilder\.rebuild\(/);
+  assert.match(source, /indexBuilder\.canRebuildOnHost\(\) \? indexBuilder\.refreshHostPublication\(\)/);
   assert.doesNotMatch(factory, /new IndexBuilder\(/);
   assert.match(source, /registerThreadIndexCatchUp\(app, memoryServices\.indexBuilder,/);
 });

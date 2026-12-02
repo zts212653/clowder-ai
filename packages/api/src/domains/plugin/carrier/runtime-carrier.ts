@@ -216,7 +216,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     await this.beforeStop?.(pluginInstanceId, reason);
     await this.#runtimeContributions.deactivate(pluginInstanceId);
     await carrier.stop(pluginInstanceId, reason);
-    this.#memoryProvider?.finishStop(pluginInstanceId);
+    await this.#memoryProvider?.finishStop(pluginInstanceId);
     if (removesPluginOwnedResources(reason)) {
       await removeDeclaredStaticResources(admission.packageRecord.pluginId, this.resources);
     }
@@ -269,7 +269,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
       (result): result is PromiseRejectedResult => result.status === 'rejected',
     );
     if (carrierFailure) throw carrierFailure.reason;
-    for (const instance of instances) this.#memoryProvider?.finishStop(instance.pluginInstanceId);
+    await Promise.all(instances.map((instance) => this.#memoryProvider?.finishStop(instance.pluginInstanceId, false)));
   }
 
   async recoverAfterRestart(): Promise<number> {
@@ -485,7 +485,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
       this.#memoryProvider?.beginStop(admission.instance.pluginInstanceId);
       await this.beforeStop?.(admission.instance.pluginInstanceId, 'start_failed');
       await carrier.stop(admission.instance.pluginInstanceId, 'start_failed');
-      this.#memoryProvider?.finishStop(admission.instance.pluginInstanceId);
+      await this.#memoryProvider?.finishStop(admission.instance.pluginInstanceId);
     } catch (error) {
       rollbackErrors.push(error);
     }

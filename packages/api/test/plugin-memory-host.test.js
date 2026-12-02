@@ -65,13 +65,17 @@ test('first Memory activation drains the embedded writer and stop retains only t
   assert.equal(provider.canUseHostMemory(), false);
   provider.beginStop(pluginInstanceId);
   assert.equal(provider.usesLegacyRecallProtection(), false);
-  provider.finishStop(pluginInstanceId);
+  // finishStop is async: it drains pending plugin calls before clearing the stop-pending fence.
+  // Not awaiting it leaves recallStopPending set, which suppresses the Host takeover — the old test
+  // relied on exactly that and could never observe the new contract.
+  await provider.finishStop(pluginInstanceId);
   assert.equal(provider.usesLegacyRecallProtection(), true);
-  await assert.rejects(
-    provider.runHostMemory(() => assert.fail('stopped plugin reopened an embedded writer')),
-    {
-      effect: 'not_started',
-    },
+  assert.equal(provider.canUseHostMemory(), true, 'Host takes memory ownership back after a successful stop');
+  await provider.runHostMemory(() => 'host-resumed');
+  assert.equal(
+    await provider.runHostMemory(() => 'host-write'),
+    'host-write',
+    'the embedded writer accepts work again once the plugin is fully stopped',
   );
 });
 
