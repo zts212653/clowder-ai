@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { stringify } from 'yaml';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { auditedWindowsAcpStartup } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-startup-policy.js';
-import { dshSetupBootstrap } from '../../dist/routes/dsh-setup-launch.js';
 import { DSH_DESKTOP_RUNTIME } from '../../dist/routes/dsh-desktop-runtime.js';
+import { dshSetupBootstrap } from '../../dist/routes/dsh-setup-launch.js';
 import { resolveDshDesktopLaunch } from '../../dist/utils/dsh-desktop-launch.js';
 
 test(
