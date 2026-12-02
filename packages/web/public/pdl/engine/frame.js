@@ -757,6 +757,9 @@ function renderLocal(keep, changed) {
     const tab = PV.tabKey, region = PV.region, nav = NAV_CTX, back = Object.assign({}, BACK); PV.tabKey = t.p.ctx.tab; PV.region = t.p.ctx.region; NAV_CTX = t.p.ctx.nav; Object.assign(BACK, t.p.ctx.back); CT_UP.push.apply(CT_UP, t.p.up);
     try { t.x = ctLeaf(t.k, t.p.sig, t.p.draw); } finally { PV.tabKey = tab; PV.region = region; NAV_CTX = nav; Object.assign(BACK, back); CT_UP.length = 0; }
     t.tpl = document.createElement('template'); t.tpl.innerHTML = t.x || '';
+    // 新片段已经验证为真实单根时，下次无需再解析旧片段。占位壳可能展开成多个根。
+    const next = CT_PIECE[t.k], root = t.tpl.content.firstElementChild;
+    if (next && t.tpl.content.childElementCount === 1 && root.getAttribute('data-pv') === t.k && !root.hasAttribute('data-kept')) next.one = true;
   });
   if (targets.some(function (t) { return t.tpl.content.childElementCount !== 1; })) { RENDERING = false; return false; }   /* 重画出来不是正好一个根（多了，或者空了）：换不进它原来那一个节点，走整页这一遍——空了也就地删掉的话，外层记下的那一块还是删之前的样子，之后它再出现时会被当成没变（这几块已经是新的，整页照样认它们变了） */
   const fields = popFieldsTake(), keep0 = reuseNodes();   /* 节点复用（孤岛、组件自己的节点）：和整页那一遍一样，画完内容没变就换回原节点 */
