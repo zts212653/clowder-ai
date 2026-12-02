@@ -765,11 +765,20 @@ window.clowderChat = {
     VM.chatStream = function () {
       return { items: chatList('chatStreamParts', chatMessageVM).items };
     };
+    function chatTicks(includeExcerpt) {
+      const parts = chatRead('chatTicksParts');
+      return {
+        older: parts.older,
+        ticks: parts.ids.map(function (_, i) {
+          return parts.item(i, includeExcerpt);
+        }),
+      };
+    }
     VM.chatTicks = function () {
-      const list = chatList('chatTicksParts', function (tick) {
-        return tick;
-      });
-      return { older: list.parts.older, ticks: list.items };
+      return chatTicks(true);
+    };
+    VM.chatTickMarkers = function () {
+      return chatTicks(false);
     };
     pdlReads('who', {
       members: function () {

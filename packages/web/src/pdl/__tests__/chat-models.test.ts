@@ -5,6 +5,23 @@ import { chatModels, composerTrigger, evidenceMessageCards, memberRunners } from
 import { fixtureData, fixtureUi } from './chat-fixture';
 
 describe('chat contract projections', () => {
+  it('keeps progress markers unchanged when only a message body changes', () => {
+    const data = fixtureData();
+    const ui = fixtureUi();
+    const markers = () => {
+      const parts = chatModels(data, ui).chatTicksParts;
+      return parts.ids.map((_, i) => parts.item(i, false));
+    };
+    const previous = markers();
+    const reply = data.messages[1];
+    data.messages[1] = { ...reply, content: 'Longer streamed response' };
+    expect(markers()).toEqual(previous);
+    expect(chatModels(data, ui).chatTicksParts.item(1).excerpt).toBe('Longer streamed response');
+
+    data.messages[1] = { ...data.messages[1], timestamp: reply.timestamp + 1000 };
+    expect(markers()[1]).toMatchObject({ mid: reply.id, time: reply.timestamp + 1000 });
+  });
+
   it('provides raw composer preferences, connection and admission state for both theme contracts', () => {
     const data = fixtureData(),
       ui = fixtureUi();

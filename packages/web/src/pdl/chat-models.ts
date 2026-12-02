@@ -1340,7 +1340,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       return {
         older: data.loading ? 'loading' : !data.hasMore ? 'done' : 'idle',
         ids: rows.map((item) => item.id),
-        item: (i: number) => {
+        item: (i: number, includeExcerpt = true) => {
           const item = rows[i];
           return {
             mid: item.id,
@@ -1349,7 +1349,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             kind: item.type === 'user' ? 'user' : 'cat',
             time: item.timestamp,
             name: item.catId ? members().find((m) => m.id === item.catId)?.name : data.me.name,
-            excerpt: text(item).md,
+            ...(includeExcerpt ? { excerpt: text(item).md } : {}),
           };
         },
       };
