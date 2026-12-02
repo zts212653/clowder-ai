@@ -30,7 +30,7 @@ import {
 } from '../domains/collaborative-content/works/service.js';
 import type { WorkVideoContextService } from '../domains/collaborative-content/works/video-context.js';
 import { workCardArtifact } from '../domains/collaborative-content/works/work-card-artifact.js';
-import { ContentOwnerCapacityError } from '../domains/video-studio/content-owner/errors.js';
+import { ContentOwnerCapacityError } from '../domains/content-owner/errors.js';
 import { MediaOwnerError } from '../domains/video-studio/content-owner/media-errors.js';
 import { WorkspaceContentSourceError } from '../domains/workspace/workspace-content-source.js';
 import { replyArtifactReviewError } from './artifact-review-route-errors.js';
