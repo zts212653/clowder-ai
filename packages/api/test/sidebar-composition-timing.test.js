@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { get } from 'node:http';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 
+const { registerConnectionDiagnostics } = await import('../dist/routes/connection-diagnostics.js');
 const { threadsRoutes } = await import('../dist/routes/threads.js');
 const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
 
@@ -75,22 +77,39 @@ test('sidebar separates real read/presence intervals and preserves conditional f
   }
 });
 
-for (const phase of ['thread list', 'unread read']) {
+for (const [phase, stage] of [
+  ['thread list', 'sidebar_thread_list'],
+  ['unread read', 'sidebar_unread_read'],
+]) {
   test(
     `closing a sidebar response aborts its ${phase} while a concurrent sidebar still completes`,
     { timeout: 15_000 },
     async (t) => {
-      const app = Fastify();
       const threadStore = new ThreadStore();
       const thread = threadStore.create('alice', 'fixture-sidebar');
       const entries = [Promise.withResolvers(), Promise.withResolvers()];
       const releases = [Promise.withResolvers(), Promise.withResolvers()];
-      const clientClosed = Promise.withResolvers();
+      const clientRequestId = randomUUID();
+      const pending = Promise.withResolvers();
+      const aborted = Promise.withResolvers();
       const releaseReads = () => {
         for (const release of releases) release.resolve();
       };
       let waiting = 0;
       let presenceReads = 0;
+      const app = Fastify({
+        logger: {
+          stream: {
+            write(line) {
+              const record = JSON.parse(line);
+              if (record.event !== 'connection_diagnostic' || record.clientRequestId !== clientRequestId) return;
+              if (record.state === 'pending' && waiting > 0) pending.resolve(record);
+              if (record.state === 'aborted') aborted.resolve(record);
+            },
+          },
+        },
+      });
+      registerConnectionDiagnostics(app, 20);
 
       async function hold(options) {
         const index = waiting++;
@@ -105,10 +124,6 @@ for (const phase of ['thread list', 'unread read']) {
           return list(userId, options);
         });
       }
-      app.addHook('onRequest', (request, reply, done) => {
-        if (request.headers['x-abort-fixture']) reply.raw.once('close', clientClosed.resolve);
-        done();
-      });
       await app.register(threadsRoutes, {
         threadStore,
         messageStore: {},
@@ -128,7 +143,7 @@ for (const phase of ['thread list', 'unread read']) {
       const address = await app.listen({ port: 0, host: '127.0.0.1' });
       const url = '/api/threads?view=sidebar&scope=startup';
       const headers = { 'x-cat-cafe-user': 'alice' };
-      const client = get(address + url, { headers: { ...headers, 'x-abort-fixture': '1' } });
+      const client = get(address + url, { headers: { ...headers, 'x-clowder-client-request': clientRequestId } });
       client.on('error', () => {});
       t.after(async () => {
         client.destroy();
@@ -139,10 +154,16 @@ for (const phase of ['thread list', 'unread read']) {
       const signal = await entries[0].promise;
       const live = fetch(address + url, { headers });
       const liveSignal = await entries[1].promise;
+      const pendingRecord = await pending.promise;
       client.destroy();
-      await clientClosed.promise;
+      const abortedRecord = await aborted.promise;
       releaseReads();
       const response = await live;
+      for (const record of [pendingRecord, abortedRecord]) {
+        assert.equal(record.stages?.current?.name, stage, record.state);
+        assert.ok(Number.isFinite(record.stages.current.elapsedMs));
+        assert.doesNotMatch(JSON.stringify(record.stages), /alice|fixture-sidebar/);
+      }
       assert.equal(signal?.aborted, true);
       assert.equal(liveSignal?.aborted, false);
       assert.equal(response.status, 200);
