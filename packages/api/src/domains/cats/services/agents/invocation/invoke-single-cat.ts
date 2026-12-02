@@ -14,7 +14,7 @@ import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { deepFreeze, type FrozenExecutionBinding, freezeExecutionAccountBinding } from './execution-account-binding.js';
-import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
+import { defaultWorkspaceNotice, freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
 import { captureHostExecutionBoundary, changedHostExecutionBoundary } from './host-execution-boundary.js';
 import { findSleepInterruption } from './host-sleep/HostSleepEvidence.js';
 import { InvocationServiceScope } from './invocation-service-scope.js';
@@ -3194,8 +3194,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const { workingDirectory, threadProjectPath } = frozenExecutionBinding.workspace;
     const hostExecutionBoundary = frozenExecutionBinding.hostExecutionBoundary;
     if (deps.sessionChainStore && !hostExecutionBoundary) throw new Error('execution_boundary_missing');
-    if (frozenExecutionBinding.workspace.usesDefaultWorkspace)
-      yield { type: 'system_info', catId, content: `本次使用默认工作区：${workingDirectory}`, timestamp: Date.now() };
+    if (frozenExecutionBinding.workspace.usesDefaultWorkspace && workingDirectory)
+      yield {
+        catId,
+        ...defaultWorkspaceNotice({
+          workingDirectory,
+          threadId,
+          userId,
+          sourceMessageId: originTriggerMessageId,
+        }),
+      };
     if (threadStore) {
       const thread = frozenExecutionBinding.workspace.thread;
       if (thread) {
