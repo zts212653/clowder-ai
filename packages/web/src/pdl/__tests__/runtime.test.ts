@@ -2821,12 +2821,15 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("A.cafeTsTags({v:'reset'})");
       expect(w.eval('CS.modal.sel')).toEqual({ old: true });
       ui.modal = null;
+      w.eval("A.set({path:'cs.group',v:'pinned'})");
       w.eval("CS.lastGid='attention_owner';A.cafeOrgView()");
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(w.document.querySelector('[data-gid="attention_owner"]').hasAttribute('data-collapsed')).toBe(false);
-      ui.group = 'favorites';
+      w.eval("A.set({path:'cs.group',v:'favorites'})");
       ui.tag = 'invisible';
       w.eval('A.locate()');
       expect(ui.group).toBe('recent');
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(ui.tag).toBeNull();
       expect(w.document.querySelector('[data-tid="pdl-test"]').classList.contains('emph-ring')).toBe(true);
       expect(errors).not.toHaveBeenCalled();
@@ -8819,6 +8822,120 @@ it('reads watcher sources only in the projection and writes configuration and nu
   } finally {
     dom.window.close();
   }
+});
+
+describe('console sidebar group preference', () => {
+  it.each([
+    'recent',
+    'pinned',
+    'project',
+    'favorites',
+    'system',
+  ])('keeps %s after a fresh runtime boot, including theme reloads', async (group) => {
+    const first = await boot();
+    let saved: unknown;
+    try {
+      first.w.eval('A.set({path:"cs.group",v:' + JSON.stringify(group) + '})');
+      saved = JSON.parse(first.w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!);
+      expect(saved).toBe(group);
+      expect(first.w.eval('VM.cafeNavShell().group')).toBe(group);
+    } finally {
+      first.dom.window.close();
+    }
+    // Importing the active theme reloads the page: a new runtime must restore the stored preference.
+    const next = await boot(undefined, undefined, undefined, {}, undefined, { 'sidebar-group-mode': saved });
+    try {
+      expect(next.ui.group).toBe(group);
+      expect(next.w.eval('VM.cafeNavShell().group')).toBe(group);
+      expect(next.errors).not.toHaveBeenCalled();
+    } finally {
+      next.dom.window.close();
+    }
+  });
+
+  it.each([
+    ['project', 'zh', '项目'],
+    ['pinned', 'zh', '置顶'],
+    ['project', 'en', 'Project'],
+    ['pinned', 'en', 'Pinned'],
+  ])('restores %s in %s with a matching label and list when enabling v2', async (group, language, label) => {
+    const { dom, w, ui, errors } = await boot(
+      undefined,
+      (data) => {
+        data.threads = ['pdl-test', 'other-1', 'other-2'].map((id, index) => ({
+          ...data.threads[0],
+          id,
+          pinned: index === 0,
+        }));
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+      },
+      { 'sidebar-group-mode': group },
+    );
+    try {
+      w.eval('A.set({path:"s.lang",v:' + JSON.stringify(language) + '})');
+      await w.__settled();
+      expect(ui.group).toBe(group);
+      expect(w.eval('VM.cafeNavShell().byProject')).toBe(group === 'project');
+      expect(w.eval('PACK_LOADED')).toBe('v2');
+      const filter = w.document.querySelector('[data-testid="sidebar-tabs-row"] [data-menu]');
+      expect(filter.textContent).toContain(label);
+      expect(
+        Array.from(w.document.querySelectorAll('.v2-sidebar [data-tid]'), (el: Element) => el.getAttribute('data-tid')),
+      ).toEqual(group === 'pinned' ? ['pdl-test'] : ['pdl-test', 'other-1', 'other-2']);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it.each([
+    undefined,
+    null,
+    'unknown',
+    1,
+    { group: 'favorites' },
+  ])('preserves the host initial group for missing or invalid preference %j', async (saved) => {
+    const { dom, ui, errors } = await boot(
+      undefined,
+      (_data, state) => {
+        state.group = 'project';
+      },
+      undefined,
+      {},
+      undefined,
+      saved === undefined ? {} : { 'sidebar-group-mode': saved },
+    );
+    try {
+      expect(ui.group).toBe('project');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps group selection usable when local storage writes fail', async () => {
+    const { dom, w, ui } = await boot();
+    try {
+      vi.spyOn(w.Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('storage blocked');
+      });
+      expect(() => w.eval('A.set({path:"cs.group",v:"favorites"})')).not.toThrow();
+      expect(ui.group).toBe('favorites');
+      expect(w.eval('VM.cafeNavShell().group')).toBe('favorites');
+    } finally {
+      dom.window.close();
+    }
+  });
 });
 
 // Thread drops: the engine passes the section (to) or the row (target, after); the app turns them into group commands.
