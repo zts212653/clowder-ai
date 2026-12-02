@@ -415,11 +415,13 @@ function bindProject() {
     if (selected && model?.filePath && (model.filePath !== selected.p || model.worktreeId !== selected.w))
       return { load: 'loading', filePath: selected.p, worktreeId: selected.w };
     const docs = documentModels();
+    const documentEditing = Boolean(model?.documentEditor && editingOfficeFile === model.documentFrame);
     return model
       ? Object.assign({}, model, {
           documentReview: docs.documentReview,
           annotations: docs.documentAnnotations,
-          documentFrame: model.documentEditor && model.documentFrame !== editingOfficeFile ? null : model.documentFrame,
+          documentEditing,
+          documentFrame: documentEditing ? model.documentFrame + '&mode=edit' : model.documentFrame,
         })
       : null;
   };

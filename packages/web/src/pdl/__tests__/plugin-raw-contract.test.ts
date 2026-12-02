@@ -70,7 +70,8 @@ it('projects package descriptions, documentation and provided capabilities witho
     ENT: {},
     MENU_FNS: {},
     api: { on: vi.fn() },
-    chatPort: { action: vi.fn() },
+    chatPort: { action: vi.fn(async () => true) },
+    settleHold: (work: Promise<unknown>) => work,
     projectionNeeded: new Set(),
     placementData: () => owner,
     pcfState: () => ({}),
@@ -84,8 +85,9 @@ it('projects package descriptions, documentation and provided capabilities witho
     onStart: (phase: string, callback: () => unknown) => (starts[phase] ??= []).push(callback),
   });
   runInContext(readFileSync('public/pdl-app/plugins.js', 'utf8'), context);
-  runInContext('bindPluginSpaces()', context);
-  await starts.data[0]();
+  const ready = runInContext('bindPluginSpaces()', context);
+  starts.data[0]();
+  await ready();
   const model = runInContext('VM.ext()', context);
   expect(model.groups[0]).toMatchObject({ kind: 'installed' });
   expect(model.sel.desc).toBe(description);

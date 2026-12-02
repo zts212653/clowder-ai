@@ -12,6 +12,7 @@ export interface StateQuery {
   readonly limit?: number;
 }
 export type StateOperation =
+  | { readonly op: 'ping' }
   | { readonly op: 'hasRecords'; readonly domain: StateDomain }
   | {
       readonly op: 'activation';
