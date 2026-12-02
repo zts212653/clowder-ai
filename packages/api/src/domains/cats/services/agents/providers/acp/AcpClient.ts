@@ -162,6 +162,23 @@ export class AcpProtocolError extends Error {
   }
 }
 
+function dshResumeFailure(error: AcpProtocolError, servers: AcpMcpServer[]): string {
+  const data = error.data;
+  const detail =
+    data && typeof data === 'object' && 'details' in data && typeof data.details === 'string' ? data.details : '';
+  const mcp = /^mcp-client\(([A-Za-z0-9_-]{1,32})\): initial connection or tool synchronization failed\b/.exec(detail);
+  if (mcp) {
+    const name = servers.find((server) => server.name === mcp[1])?.name;
+    return `dsh_resume_mcp_startup: 恢复会话时工具服务启动失败${name ? `（${name}）` : ''}`;
+  }
+  if (/^session "[^"\r\n]{1,128}" is already owned by an active write handle$/.test(detail)) {
+    return 'dsh_resume_write_lease: 原会话仍有写入者';
+  }
+  const access = /^(EACCES|EPERM|EBUSY):/.exec(detail);
+  if (access) return `dsh_resume_file_access: 无法打开原会话文件（${access[1]}）`;
+  return 'dsh_resume_unclassified: 原会话恢复失败';
+}
+
 export class AcpTimeoutError extends Error {
   constructor(
     public readonly method: string,
@@ -595,6 +612,15 @@ export class AcpClient {
       mcpServers: compatible,
       ...(meta ? { _meta: meta } : {}),
     }).catch((error: unknown) => {
+      if (
+        method === ACP_METHODS.sessionResume &&
+        this.initResult?.agentInfo?.name === 'deepseek-harness-acp' &&
+        error instanceof AcpProtocolError &&
+        error.code === -32603
+      ) {
+        // Only expose the allowlisted diagnosis. The carrier detail can include paths or secrets.
+        throw new AcpSessionBindingError(`${dshResumeFailure(error, compatible)}，已保留原历史。`);
+      }
       if (
         this.initResult?.agentInfo?.name === PI_BRIDGE_NAME &&
         error instanceof AcpProtocolError &&

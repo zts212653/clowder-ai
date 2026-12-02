@@ -6476,6 +6476,10 @@ pdl:
                               dsh_setup_credential_missing: t:runtime.dshSetupError.dsh_setup_credential_missing
                               dsh_setup_credential_invalid: t:runtime.dshSetupError.dsh_setup_credential_invalid
                               dsh_setup_auth_refresh_required: t:runtime.dshSetupError.dsh_setup_auth_refresh_required
+                              dsh_setup_bootstrap_root_invalid: t:runtime.dshSetupError.dsh_setup_bootstrap_root_invalid
+                              dsh_setup_bootstrap_root_untrusted: t:runtime.dshSetupError.dsh_setup_bootstrap_root_untrusted
+                              dsh_setup_bootstrap_startup_unverified: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_unverified
+                              dsh_setup_bootstrap_startup_changed: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_changed
                               dsh_setup_model_unavailable: t:runtime.dshSetupError.dsh_setup_model_unavailable
                               dsh_setup_busy: t:runtime.dshSetupError.dsh_setup_busy
                               _: t:runtime.dshSetupError.default
@@ -25801,6 +25805,10 @@ pdl:
                 map:
                   tool_schema_rejected: t:runtime.dshCheck.tool_schema_rejected
                   dsh_setup_auth_refresh_required: t:runtime.dshSetupError.dsh_setup_auth_refresh_required
+                  dsh_setup_bootstrap_root_invalid: t:runtime.dshSetupError.dsh_setup_bootstrap_root_invalid
+                  dsh_setup_bootstrap_root_untrusted: t:runtime.dshSetupError.dsh_setup_bootstrap_root_untrusted
+                  dsh_setup_bootstrap_startup_unverified: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_unverified
+                  dsh_setup_bootstrap_startup_changed: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_changed
                   dsh_setup_credential_missing: t:runtime.dshSetupError.dsh_setup_credential_missing
                   dsh_setup_credential_invalid: t:runtime.dshSetupError.dsh_setup_credential_invalid
                   dsh_setup_custom_startup: t:runtime.dshSetupError.dsh_setup_custom_startup

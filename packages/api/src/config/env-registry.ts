@@ -179,6 +179,16 @@ export const ENV_VARS: EnvDefinition[] = [
     restartRequired: true,
   },
   {
+    name: 'CAT_CAFE_DSH_ACP_BOOTSTRAP_ROOT',
+    defaultValue: '',
+    description: 'Windows 隔离实例的已审计 DSH Desktop 私有引导目录，与工作区同卷，显式设置后禁止回落。重启 API 生效',
+    category: 'server',
+    settingsGroup: 'security',
+    sensitive: false,
+    runtimeEditable: false,
+    restartRequired: true,
+  },
+  {
     name: 'CAT_CAFE_ACP_BOOTSTRAP_CONFIG_AUDIT_MODE',
     allowedValues: ['required', 'warn-bootstrap-root'],
     defaultValue: 'required',
