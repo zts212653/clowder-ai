@@ -53,18 +53,21 @@ function unitsHeld(id, items, keyOf, was) {
   let lead = 0; while (lead < keys.length && !was[keys[lead]]) lead++;
   const n = Math.min(lead, keys.length - UNITS_FIRST); if (n <= UNITS_FIRST) return null;
   UNITS_HELD[id] = { keys: new Set(keys.slice(0, n)), batch: UNITS_FIRST };
-  settleHold(new Promise(function (done) { unitsFill(id, done); }));
+  settleHold(new Promise(function (done) { unitsFill(id, done, ENGINE_PARTS.deferUnitsFill?.(id)); }));
   return UNITS_HELD[id].keys;
 }
-function unitsFill(id, done) {
-  requestAnimationFrame(function () {
-    const held = UNITS_HELD[id]; if (!held) { done(); return; }
+function unitsFill(id, done, paintFirst) {
+  const owner = UNITS_HELD[id];
+  const advance = function () {
+    const held = UNITS_HELD[id]; if (!held || held !== owner) { done(); return; }
     const keys = Array.from(held.keys); held.batch *= 2;
     keys.slice(Math.max(0, keys.length - held.batch)).forEach(function (k) { held.keys.delete(k); });   /* 先补挨着已画部分的那些 */
     if (!held.keys.size) delete UNITS_HELD[id]; else held.left = held.keys.size;   /* 还剩几个：读过它的列表重画 */
     UNITS_FILLING = true; try { render(true); } finally { UNITS_FILLING = false; }
     if (UNITS_HELD[id]) unitsFill(id, done); else done();
-  });
+  };
+  /* 切换会话时让最新消息先画一帧，再补第一批旧消息。 */
+  requestAnimationFrame(function () { if (paintFirst) setTimeout(advance, 0); else advance(); });
 }
 ENGINE_PARTS.unitsAll = function () {
   const ids = Object.keys(UNITS_HELD); if (!ids.length) return false;

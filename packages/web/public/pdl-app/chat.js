@@ -551,7 +551,10 @@ function chatUpdate(port) {
     S.ws.recallFor = null;
     S.ws.recallPages = 0;
     navStale();
-    go(chatPort.threadId === 'default' ? 'home' : 'chat');
+    const target = chatPort.threadId === 'default' ? 'home' : 'chat';
+    const priorFill = ENGINE_PARTS.deferUnitsFill;
+    if (target === 'chat' && S.route === 'chat') ENGINE_PARTS.deferUnitsFill = function (id) { return id === 'stream:chat'; };
+    try { go(target); } finally { ENGINE_PARTS.deferUnitsFill = priorFill; }
     return;
   }
   chatDataRender();
