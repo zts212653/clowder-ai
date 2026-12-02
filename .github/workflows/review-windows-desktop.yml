@@ -1,0 +1,76 @@
+name: Independent Windows desktop PR verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  components:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: '2201'
+            source: 9ea5b6a1de94c6815e7d96f6dc4aa0bd29b00541
+          - pr: '2159'
+            source: dde402c07a1f705e44e9c363f46fcc9344b01241
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run pinned production component tests with a synthetic profile
+        shell: pwsh
+        env:
+          REVIEW_PR: ${{ matrix.pr }}
+          REVIEW_SOURCE: ${{ matrix.source }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $observed = (git rev-parse HEAD).Trim()
+          if ($observed -ne $env:REVIEW_SOURCE) { throw 'Source HEAD mismatch' }
+          $proof = Join-Path $env:RUNNER_TEMP 'review-evidence'
+          $profile = Join-Path $env:RUNNER_TEMP 'review-profile'
+          [IO.Directory]::CreateDirectory($proof) | Out-Null
+          [IO.Directory]::CreateDirectory($profile) | Out-Null
+          $runner = Join-Path $proof 'runner.cjs'
+          @'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const {spawnSync} = require('node:child_process');
+          const root = process.cwd();
+          const evidence = process.env.REVIEW_EVIDENCE;
+          const guard = path.join(evidence, 'port-guard.cjs');
+          fs.writeFileSync(guard, `const net=require('node:net');const cp=require('node:child_process');const denied=new Set([3001,3002,6399]);function port(a){if(Array.isArray(a))a=a[0];return Number(typeof a==='object'?a?.port:a)}for(const [p,k] of [[net.Socket.prototype,'connect'],[net.Server.prototype,'listen']]){const f=p[k];p[k]=function(...a){if(denied.has(port(a[0])))throw Error('Protected port attempted by test');return f.apply(this,a)}}for(const k of ['spawn','execFile','spawnSync','execFileSync']){const f=cp[k];cp[k]=function(file,args,...rest){if(/redis-server/i.test(String(file))&&Array.isArray(args)){const i=args.indexOf('--port');if(i>=0&&denied.has(Number(args[i+1])))throw Error('Protected Redis port attempted by test')}return f.call(this,file,args,...rest)}}`);
+          const files = process.env.REVIEW_PR==='2201'
+            ? ['desktop/desktop-log-writer.test.js','desktop/desktop-update-menu.test.js','desktop/update-manager.test.js','desktop/runtime-config.test.js']
+            : ['desktop/owned-service-shutdown.test.js','desktop/redis-listener-ownership.test.js','desktop/startup-recovery-actions.test.js','desktop/startup-splash-status.test.js','desktop/service-listener-ownership.test.js','desktop/service-manager-isolation.test.js','desktop/service-manager-memory-fallback.test.js','desktop/service-startup.test.js','desktop/startup-state.test.js','desktop/shutdown-controller.test.js','desktop/visible-renderer.test.js','desktop/window-recovery.test.js','desktop/runtime-config.test.js','desktop/update-manager.test.js'];
+          const env={};
+          for(const key of ['PATH','SystemRoot','WINDIR','COMSPEC','PATHEXT','TEMP','TMP','PROGRAMFILES','ProgramFiles(x86)','ProgramData','USERPROFILE','APPDATA','LOCALAPPDATA'])if(process.env[key])env[key]=process.env[key];
+          Object.assign(env,{CI:'1',CAT_CAFE_DESKTOP_INSTANCE_ROOT:process.env.REVIEW_PROFILE,FRONTEND_PORT:'43171',API_SERVER_PORT:'43172',REDIS_PORT:'6398',NODE_OPTIONS:'--require='+guard});
+          if(process.env.REVIEW_PR==='2159'){
+            const npm=path.join(path.dirname(process.execPath),'node_modules/npm/bin/npm-cli.js');
+            const install=spawnSync(process.execPath,[npm,'ci','--prefix','desktop','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],{env:{...env,npm_config_cache:path.join(evidence,'npm-cache'),npm_config_userconfig:path.join(evidence,'empty-npmrc')},encoding:'utf8',timeout:120000});
+            fs.writeFileSync(path.join(evidence,'install.log'),(install.stdout||'')+(install.stderr||''));if(install.status!==0)throw Error('Isolated desktop dependency install failed: '+install.status);
+          }
+          const run=spawnSync(process.execPath,['--test',...files],{env,encoding:'utf8',timeout:360000,maxBuffer:32*1024*1024});
+          const log=(run.stdout||'')+(run.stderr||'');fs.writeFileSync(path.join(evidence,'tests.log'),log);
+          const result={source:process.env.REVIEW_SOURCE,pr:process.env.REVIEW_PR,platform:process.platform,files,exitCode:run.status,error:run.error?.message,fullInstaller:false,interactiveUac:false,realUserData:false,protectedPorts:[3001,3002,6399],node:process.version};
+          fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify(result,null,2));
+          console.log(JSON.stringify(result));console.log(log.slice(-5000));process.exit(run.status??1);
+          '@ | Set-Content -LiteralPath $runner -Encoding utf8
+          $env:REVIEW_EVIDENCE = $proof
+          $env:REVIEW_PROFILE = $profile
+          node $runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-desktop-${{ matrix.pr }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-evidence
+          retention-days: 14
+          if-no-files-found: error
+
