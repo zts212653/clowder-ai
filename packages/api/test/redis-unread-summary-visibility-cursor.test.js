@@ -406,6 +406,35 @@ describe('Redis unread summary visibility cursor contract', { skip: redisIsolati
     }
   });
 
+  it('unread counts include the owner-visible hold but exclude hidden, foreign, and ownerless holds', async () => {
+    const userId = 'alice';
+    const thread = new ThreadStore().create(userId, 'managed-hold unread results');
+    const timestamp = Date.now() - 10_000;
+    const anchor = await messageStore.append(
+      canonicalTestMessageInput({
+        userId,
+        catId: 'opus',
+        content: 'acknowledged',
+        mentions: [],
+        timestamp,
+        threadId: thread.id,
+      }),
+    );
+    const cursor = await messageStore.canonicalizeCursor(anchor.id, thread.id);
+    await readStateStore.ack(userId, thread.id, anchor.id, cursor);
+    for (const [suffix, ownerUserId, hiddenTrigger] of [
+      ['visible', userId, false],
+      ['hidden', userId, true],
+      ['foreign', 'bob', false],
+      ['ownerless', undefined, false],
+    ]) {
+      await appendTerminalManagedHold(thread.id, { ownerUserId, hiddenTrigger, suffix, timestamp: timestamp + 100 });
+    }
+    assert.deepEqual(await readStateStore.getUnreadSummaries(userId, [thread.id], messageStore), [
+      { threadId: thread.id, unreadCount: 1, hasUserMention: false },
+    ]);
+  });
+
   it('unread projection rejects a non-canonical anchor even when its message is owner-visible', async () => {
     const fixture = await createInvalidAnchorFixture('foreign', 'unread-non-canonical');
     await redis.hset(

@@ -7,18 +7,17 @@ const { projectRedisUnreadSummaries } = await import(
   `../${target}/domains/cats/services/stores/redis/redis-unread-summary-projection.js`
 );
 
-test('unread counts consume each metadata batch without retaining the full historical payload window', async () => {
+test('unread counts fold each metadata batch without fetching ordinary message extra payloads', async () => {
   const fixture = unreadProjectionFixture(5000);
   const result = await projectRedisUnreadSummaries(fixture.redis, fixture.cursors, 'owner');
   assert.deepEqual(result, [{ threadId: 'reader-cost', unreadCount: 5000, hasUserMention: true }]);
   const stats = fixture.stats();
   assert.equal(stats.batches, 5);
   assert.equal(stats.foldedRows, 5000);
-  assert.equal(stats.outstandingBytes, 0);
-  assert(
-    stats.maxOutstandingBytes <= fixture.bytesPerRow * 1000,
-    `retained ${stats.maxOutstandingBytes} bytes of raw metadata instead of one bounded batch`,
-  );
+  assert.deepEqual(stats.foldedBeforeBatch, [0, 1000, 2000, 3000, 4000]);
+  assert.equal(stats.outstandingRows, 0);
+  assert(stats.maxOutstandingRows <= 1000);
+  assert.equal(stats.extraBytesRead, 0);
 });
 
 test('a failed later unread batch rejects the whole summary rather than returning earlier partial counts', async () => {
@@ -40,5 +39,5 @@ test('shared index membership retains each thread count while reading each paylo
     { threadId: 'other-window', unreadCount: 2001, hasUserMention: true },
   ]);
   assert.equal(fixture.stats().batches, 3);
-  assert(fixture.stats().maxOutstandingBytes <= fixture.bytesPerRow * 1000);
+  assert(fixture.stats().maxOutstandingRows <= 1000);
 });

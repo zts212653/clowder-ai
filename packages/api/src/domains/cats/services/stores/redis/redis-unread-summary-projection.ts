@@ -7,10 +7,27 @@ import type {
   ThreadUnreadProjectionCursor,
 } from '../ports/MessageStore.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
-import { isDurableOwnerReadEvidence, isSystemUserMessage, passesManagedHoldViewerBoundary } from '../visibility.js';
+import {
+  isDurableOwnerReadEvidence,
+  isManagedHoldConnectorMessage,
+  isSystemUserMessage,
+  passesManagedHoldViewerBoundary,
+} from '../visibility.js';
 import { safeParseConnectorSource, safeParseExtra, safeParseMessageFrom } from './redis-message-parsers.js';
 
 type PipelineResults = Array<[Error | null, unknown]> | null;
+
+const UNREAD_FIELDS = [
+  'userId',
+  'catId',
+  'from',
+  'source',
+  'deletedAt',
+  'mentionsUser',
+  'deliveryStatus',
+  'origin',
+  'threadId',
+] as const;
 
 function readPipelineValue<T>(results: PipelineResults, index: number, label: string): T {
   if (!results) throw new Error(`${label} pipeline returned no results`);
@@ -162,18 +179,41 @@ async function projectMessageIds(
   return idsByThread;
 }
 
-function foldUnreadFieldBatch(
+async function foldUnreadFieldBatch(
+  redis: RedisClient,
   batch: readonly string[],
   results: PipelineResults,
   userId: string,
   threadIdsByMessage: ReadonlyMap<string, string[]>,
   summaries: ReadonlyMap<string, ThreadUnreadMessageProjection>,
-): void {
+): Promise<void> {
+  const fieldsByMessage = batch.map((_, index) =>
+    readPipelineValue<Array<string | null>>(results, index, 'Unread hash'),
+  );
+  const holdOffsets = fieldsByMessage.flatMap(([owner, catId, from, source, , , , , threadId], index) => {
+    if (owner !== userId || !source) return [];
+    const message = {
+      userId: owner,
+      catId: (catId || null) as CatId | null,
+      from: safeParseMessageFrom(from),
+      threadId: threadId ?? '',
+      source: safeParseConnectorSource(source),
+    };
+    return isManagedHoldConnectorMessage(message) ? [index] : [];
+  });
+  if (holdOffsets.length > 0) {
+    const pipeline = redis.pipeline();
+    // Read the extra and its eligibility fields together for this small subset.
+    holdOffsets.forEach((index) => pipeline.hmget(MessageKeys.detail(batch[index]!), ...UNREAD_FIELDS, 'extra'));
+    const holds = (await pipeline.exec()) as PipelineResults;
+    holdOffsets.forEach((index, offset) => {
+      fieldsByMessage[index] = readPipelineValue<Array<string | null>>(holds, offset, 'Unread managed-hold hash');
+    });
+  }
   for (let index = 0; index < batch.length; index += 1) {
     const messageId = batch[index];
     if (!messageId) throw new Error(`Unread hash batch missing message ${index}`);
-    const fields = readPipelineValue<Array<string | null>>(results, index, 'Unread hash');
-    const projected = isProjectedUnread(fields, userId);
+    const projected = isProjectedUnread(fieldsByMessage[index]!, userId);
     if (!projected.unread) continue;
     for (const threadId of threadIdsByMessage.get(messageId) ?? []) {
       const summary = summaries.get(threadId);
@@ -205,22 +245,10 @@ async function summarizeMessageFields(
     const batch = uniqueIds.slice(offset, offset + batchSize);
     const pipeline = redis.pipeline();
     for (const messageId of batch) {
-      pipeline.hmget(
-        MessageKeys.detail(messageId),
-        'userId',
-        'catId',
-        'from',
-        'source',
-        'deletedAt',
-        'mentionsUser',
-        'deliveryStatus',
-        'origin',
-        'threadId',
-        'extra',
-      );
+      pipeline.hmget(MessageKeys.detail(messageId), ...UNREAD_FIELDS);
     }
     const results = (await pipeline.exec()) as PipelineResults;
-    foldUnreadFieldBatch(batch, results, userId, threadIdsByMessage, summaries);
+    await foldUnreadFieldBatch(redis, batch, results, userId, threadIdsByMessage, summaries);
   }
   // Keep only counts across awaits, releasing raw metadata before the next batch.
   return summaries;
