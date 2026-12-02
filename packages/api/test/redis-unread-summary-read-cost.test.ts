@@ -73,3 +73,24 @@ test('shared index membership retains each thread count while reading each paylo
   assert.equal(fixture.stats().batches, 3);
   assert(fixture.stats().maxOutstandingRows <= 1000);
 });
+
+test('encoded visibility cursors do not reread their Redis positions', async () => {
+  const fixture = unreadProjectionFixture(1);
+  const cursor = { threadId: 'reader-cost', afterId: 'v2:0000000000000000:anchor' };
+  assert.deepEqual(await projectRedisUnreadSummaries(fixture.redis, [cursor], 'owner'), [
+    { threadId: 'reader-cost', unreadCount: 1, hasUserMention: true },
+  ]);
+  assert.equal(fixture.stats().positionReads, 0);
+});
+
+test('mixed visibility cursors still read the old cursor position', async () => {
+  const fixture = unreadProjectionFixture(1);
+  const legacy = fixture.cursors[0];
+  assert(legacy);
+  const encoded = { threadId: 'encoded-window', afterId: 'v2:0000000000000000:anchor' };
+  assert.deepEqual(await projectRedisUnreadSummaries(fixture.redis, [encoded, legacy], 'owner'), [
+    { threadId: 'encoded-window', unreadCount: 1, hasUserMention: true },
+    { threadId: 'reader-cost', unreadCount: 1, hasUserMention: true },
+  ]);
+  assert.equal(fixture.stats().positionReads, 2);
+});

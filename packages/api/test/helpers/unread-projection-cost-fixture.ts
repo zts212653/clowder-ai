@@ -10,6 +10,7 @@ export function unreadProjectionFixture(count: number, failBatch?: number, onBat
   let outstandingRows = 0;
   let maxOutstandingRows = 0;
   let batches = 0;
+  let positionReads = 0;
   let foldedRows = 0;
   const foldedBeforeBatch: number[] = [];
   const indexByKey = new Map(ids.map((id, i) => [MessageKeys.detail(id), i]));
@@ -68,6 +69,7 @@ export function unreadProjectionFixture(count: number, failBatch?: number, onBat
           return pipeline;
         },
         async exec() {
+          if (commands[0]?.kind === 'position') positionReads += commands.length;
           if (commands[0]?.kind === 'fields') {
             batches++;
             foldedBeforeBatch.push(foldedRows);
@@ -87,6 +89,14 @@ export function unreadProjectionFixture(count: number, failBatch?: number, onBat
   return {
     redis,
     cursors: [{ threadId, afterId: cursor }],
-    stats: () => ({ batches, foldedRows, maxOutstandingRows, outstandingRows, extraBytesRead, foldedBeforeBatch }),
+    stats: () => ({
+      batches,
+      positionReads,
+      foldedRows,
+      maxOutstandingRows,
+      outstandingRows,
+      extraBytesRead,
+      foldedBeforeBatch,
+    }),
   };
 }

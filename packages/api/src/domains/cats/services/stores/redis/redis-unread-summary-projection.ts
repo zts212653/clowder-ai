@@ -191,17 +191,22 @@ async function projectMessageIds(
   // RedisMessageStore.getByThreadAfter. HGET is authoritative when the cursor
   // member was evicted from the visibility ZSET; ZSCORE is the fallback for a
   // surviving index member whose message hash was pruned.
-  const positionPipeline = redis.pipeline();
-  for (const { cursor, parsed } of cursorPlans) {
-    positionPipeline.hget(MessageKeys.detail(parsed.id), 'visibilitySeq');
-    positionPipeline.zscore(MessageKeys.threadVisibility(cursor.threadId), parsed.id);
+  const legacyPlans = cursorPlans.filter(({ parsed }) => parsed.version === 1);
+  let positionResults: PipelineResults = null;
+  if (legacyPlans.length > 0) {
+    const positionPipeline = redis.pipeline();
+    for (const { cursor, parsed } of legacyPlans) {
+      positionPipeline.hget(MessageKeys.detail(parsed.id), 'visibilitySeq');
+      positionPipeline.zscore(MessageKeys.threadVisibility(cursor.threadId), parsed.id);
+    }
+    positionResults = (await awaitStoreRead(positionPipeline.exec(), options)) as PipelineResults;
+    throwIfStoreReadAborted(options);
   }
-  const positionResults = (await awaitStoreRead(positionPipeline.exec(), options)) as PipelineResults;
-  throwIfStoreReadAborted(options);
-  const positions = cursorPlans.map(({ parsed }, index) => {
+  let legacyCommandIndex = 0;
+  const positions = cursorPlans.map(({ parsed }) => {
     if (parsed.version === 2) return parsed.seq;
-    const hashSeq = readPipelineValue<string | null>(positionResults, index * 2, 'Unread visibility hash');
-    const indexSeq = readPipelineValue<string | null>(positionResults, index * 2 + 1, 'Unread visibility score');
+    const hashSeq = readPipelineValue<string | null>(positionResults, legacyCommandIndex++, 'Unread visibility hash');
+    const indexSeq = readPipelineValue<string | null>(positionResults, legacyCommandIndex++, 'Unread visibility score');
     const raw = hashSeq ?? indexSeq;
     return raw === null ? null : Number(raw);
   });
