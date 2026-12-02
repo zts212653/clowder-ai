@@ -30,25 +30,25 @@ window.__settled = function () {
 };
 /* 按选择器取进树的元素（同一个钩子的通用写法）：加进来的子树里（含它自己）匹配 sel 的元素交给 fn；resize 时再挂一个 ResizeObserver（尺寸变了再交一次）。
    需要量自己尺寸的组件（折叠、排队胶囊）用它登记；引擎不认它们。
-   多个节点共用同一个布局目标时，可用 keyOf 在每批通知里只处理该目标一次。 */
-function treeMatch(sel, fn, resize, keyOf) {
-  function batch() {
-    if (!keyOf) return fn;
-    const seen = new Set();
-    return function (el) {
-      const key = keyOf(el);
-      if (seen.has(key)) return;
-      seen.add(key);
-      fn(el);
-    };
+   多个节点共用同一个布局目标时，可用 keyOf 在每批通知里只处理该目标一次。
+   batchWrites 让回调登记的写入在本批测量全部完成后同步执行。 */
+function treeMatch(sel, fn, resize, keyOf, batchWrites) {
+  function batch(visit) {
+    const seen = keyOf && new Set(), writes = batchWrites && [];
+    const commit = writes ? function (write) { writes.push(write); } : null;
+    visit(function (el) {
+      if (seen) { const key = keyOf(el); if (seen.has(key)) return; seen.add(key); }
+      if (commit) fn(el, commit); else fn(el);
+    });
+    if (writes) writes.forEach(function (write) { write(); });
   }
   const ro = resize ? new ResizeObserver(function (es) {
-    const notify = batch();
-    es.forEach(function (e) { if (e.target.isConnected) notify(e.target); });
+    batch(function (notify) { es.forEach(function (e) { if (e.target.isConnected) notify(e.target); }); });
   }) : null;
   treeIn(function (ns) {
-    const notify = batch();
-    ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); notify(el); }); });
+    batch(function (notify) {
+      ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); notify(el); }); });
+    });
   });
 }
 /* 视口附近（数据流的时机，和 onRender 并列，规则见 core.js onRender 上面的注释）：nearView(sel, fn)——滚动区里匹配 sel 的节点
