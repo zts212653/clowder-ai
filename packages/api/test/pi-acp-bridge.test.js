@@ -176,6 +176,18 @@ test('Pi passes image blocks to the native RPC verbatim', () =>
     assert.deepEqual(seen.images, [image]);
   }));
 
+test('Pi forwards an image-only prompt as an empty message plus images', () =>
+  fixture(async ({ root, request }) => {
+    const sessionId = (await request('s', 'session/new', { cwd: root, mcpServers: [] })).result.sessionId;
+    const image = { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' };
+    const prompted = await request('p', 'session/prompt', { sessionId, prompt: [image] });
+    assert.equal(prompted.error, undefined);
+    assert.equal(prompted.result.stopReason, 'end_turn');
+    const seen = JSON.parse(readFileSync(join(root, 'prompt-seen.json'), 'utf8'));
+    assert.equal(seen.message, '');
+    assert.deepEqual(seen.images, [image]);
+  }));
+
 test('Pi keeps the text prompt when the selected model explicitly rejects image input', () =>
   fixture(
     async ({ root, request }) => {
@@ -196,6 +208,30 @@ test('Pi keeps the text prompt when the selected model explicitly rejects image 
     },
     { textOnlyModel: true },
   ));
+
+test('Pi drops images when the selected model has no declared input instead of risking a failed session', () =>
+  fixture(async ({ root, request }) => {
+    const sessionId = (await request('s', 'session/new', { cwd: root, mcpServers: [] })).result.sessionId;
+    const selected = await request('m', 'session/set_config_option', {
+      sessionId,
+      configId: 'model',
+      value: '["fixture","other"]',
+    });
+    assert.equal(selected.error, undefined);
+    const prompted = await request('p', 'session/prompt', {
+      sessionId,
+      prompt: [
+        { type: 'text', text: 'describe the picture' },
+        { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+      ],
+    });
+    assert.equal(prompted.error, undefined);
+    assert.equal(prompted.result.stopReason, 'end_turn');
+    const seen = JSON.parse(readFileSync(join(root, 'prompt-seen.json'), 'utf8'));
+    assert.equal(seen.images, undefined);
+    assert.match(seen.message, /^describe the picture\n/);
+    assert.match(seen.message, /the selected model does not accept image input/);
+  }));
 
 test('Pi rejects unsupported policy, mode, audio and unadvertised model values before work', () =>
   fixture(async ({ root, request }) => {

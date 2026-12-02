@@ -11,10 +11,15 @@ type PiImageContent = { type: 'image'; data: string; mimeType: string };
 function isUnknownModelPart(value: string): boolean {
   return value.trim().toLowerCase() === 'unknown';
 }
-/** `undefined` means the catalog does not describe input; only an explicit list can veto images. */
-function acceptsImageInput(model: unknown): boolean | undefined {
+/**
+ * Fail closed: send images only when the catalog positively declares image input.
+ * A missing or malformed `input` must not reach Pi's transport, which throws for
+ * text-only models and would mark the whole session unavailable instead of
+ * dropping the image.
+ */
+function acceptsImageInput(model: unknown): boolean {
   const input = record(model).input;
-  return Array.isArray(input) ? input.includes('image') : undefined;
+  return Array.isArray(input) && input.includes('image');
 }
 function imageOmissionNotice(count: number, model: unknown): string {
   const modelName = typeof record(model).name === 'string' ? record(model).name : 'the selected model';
@@ -161,9 +166,9 @@ export class PiAcpSession {
     if (this.active) throw new Error('Pi is still completing the previous prompt');
     const { texts, images } = splitPromptBlocks(blocks);
     // The bridge can transport images, but the selected Pi model may still be
-    // text-only. Do not fail the whole turn: keep the text and tell the model
-    // (and through it the user) that the attachments were omitted.
-    const sendImages = acceptsImageInput(state.model) === false ? [] : images;
+    // text-only or undeclared. Do not fail the whole turn: keep the text and
+    // tell the model (and through it the user) that the attachments were omitted.
+    const sendImages = acceptsImageInput(state.model) ? images : [];
     const message = [
       ...texts,
       ...(sendImages.length < images.length
