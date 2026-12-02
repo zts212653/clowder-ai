@@ -12,6 +12,71 @@ describe('API outage notification lifecycle (#1881)', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    { request: '/api/plugin-manager/pdl', expires: '/api/plugin-manager/pdl', toastCount: 0 },
+    { request: '/api/artifacts?limit=3&view=recent-works', expires: '/api/artifacts', toastCount: 0 },
+    { request: '/api/memory/recall?days=0&threadId=fixture&limit=100', expires: '/api/memory/recall', toastCount: 0 },
+    { request: '/api/artifacts?view=other', expires: '/api/artifacts', toastCount: 1 },
+    { request: '/api/threads?view=sidebar&scope=startup', expires: '/api/threads', toastCount: 1 },
+    { request: '/api/health', expires: '/api/health', toastCount: 1 },
+    { request: '/api/plugin-manager/pdl', expires: '/api/session', toastCount: 1 },
+  ])('scopes the $expires deadline notice when reading $request', async ({ request, expires, toastCount }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (url) => {
+        if (new URL(String(url)).pathname === expires) return new Promise(() => {});
+        return Response.json({ userId: 'default-user' });
+      }),
+    );
+    const { apiFetch } = await import('../api-client');
+    const { useToastStore } = await import('../../stores/toastStore');
+    const rejected = expect(apiFetch(request)).rejects.toMatchObject({ name: 'TimeoutError' });
+    await vi.advanceTimersByTimeAsync(expires === '/api/session' ? 10_000 : 30_000);
+    await rejected;
+    expect(useToastStore.getState().toasts.filter((toast) => toast.title === '后端连接异常')).toHaveLength(toastCount);
+  });
+
+  it('reports a real network failure on an independently handled read', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (url) => {
+        if (String(url).endsWith('/api/session')) return Response.json({ userId: 'default-user' });
+        throw new TypeError('offline');
+      }),
+    );
+    const { apiFetch } = await import('../api-client');
+    const { useToastStore } = await import('../../stores/toastStore');
+    await expect(apiFetch('/api/artifacts?view=recent-works&limit=3')).rejects.toThrow('offline');
+    expect(useToastStore.getState().toasts).toEqual([expect.objectContaining({ title: '后端连接异常' })]);
+  });
+
+  it('updates a read failure notice when a write response also goes missing', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/api/session')) return Response.json({ userId: 'default-user' });
+      return new Promise(() => {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { apiFetch } = await import('../api-client');
+    const { useToastStore } = await import('../../stores/toastStore');
+
+    const read = expect(apiFetch('/api/threads?view=sidebar&scope=startup')).rejects.toMatchObject({
+      name: 'TimeoutError',
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await read;
+    const first = useToastStore.getState().toasts[0];
+    expect(first.message).toBe('暂时未能读取数据，请检查服务并重试。');
+
+    const write = expect(apiFetch('/api/messages', { method: 'POST', body: '{}' })).rejects.toMatchObject({
+      name: 'TimeoutError',
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await write;
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ id: first.id, message: '未能取得后端响应，请检查服务并刷新确认操作结果。' }),
+    ]);
+  });
+
   it('keeps one notice for a prolonged outage, including after the reader holds it open', async () => {
     vi.stubGlobal(
       'fetch',

@@ -17,7 +17,7 @@ import { resolveApiUrl } from './api-origin';
 import { observeApiSessionOwner } from './api-session-identity';
 import { waitForPromiseWithSignal } from './bounded-fetch';
 import { configureConnectionDiagnostics, scheduleConnectionDiagnosticDelivery } from './connection-diagnostics';
-import { diagnosticFetch, recordConnectionNotice } from './connection-request-trace';
+import { apiConnectionFailure, diagnosticFetch, recordConnectionNotice } from './connection-request-trace';
 import { observeDeploymentRevisionHeader } from './deployment-revision';
 import { tagSaveRequest, traceSaveTransport } from './member-save-trace';
 
@@ -36,24 +36,38 @@ configureConnectionDiagnostics(API_URL, () => sessionCsrfToken);
 
 const reportedConnectionErrors = new WeakSet<object>();
 // Keep the incident latched even when its toast is manually dismissed.
-let connectionFailureToastId: string | null = null;
+let connectionFailureNotice: { id: string; unconfirmedWrite: boolean } | null = null;
 
 /** Shared transport feedback; a lost response does not prove a mutation failed. */
 export function reportApiConnectionFailure(error: unknown): boolean {
   if (!(error instanceof Error) || (error.name !== 'TypeError' && error.name !== 'TimeoutError')) return false;
   if (reportedConnectionErrors.has(error)) return true;
   reportedConnectionErrors.add(error);
-  const shown = connectionFailureToastId === null;
+  const failure = apiConnectionFailure(error);
+  const unconfirmedWrite = failure?.unconfirmedWrite === true;
+  const previous = connectionFailureNotice;
+  const shown = !failure?.localTimeout && (!previous || (unconfirmedWrite && !previous.unconfirmedWrite));
   if (shown) {
     const t = connectionCopy();
-    connectionFailureToastId = useToastStore.getState().addToast({
-      type: 'error',
-      title: t.connectionTitle,
-      message: t.connectionMessage,
-      duration: 0,
-      pinned: true,
-      passThrough: true,
-    });
+    const message = unconfirmedWrite ? t.connectionMessage : t.connectionReadMessage;
+    const toastState = useToastStore.getState();
+    const existing = previous && toastState.toasts.find((toast) => toast.id === previous.id);
+    if (existing) {
+      useToastStore.setState((state) => ({
+        toasts: state.toasts.map((toast) => (toast.id === existing.id ? { ...toast, message } : toast)),
+      }));
+      connectionFailureNotice = { id: existing.id, unconfirmedWrite };
+    } else {
+      const id = toastState.addToast({
+        type: 'error',
+        title: t.connectionTitle,
+        message,
+        duration: 0,
+        pinned: true,
+        passThrough: true,
+      });
+      connectionFailureNotice = { id, unconfirmedWrite };
+    }
   }
   recordConnectionNotice(error, shown);
   return true;
@@ -257,9 +271,10 @@ async function performApiFetch(
 ): Promise<Response> {
   try {
     const response = await performSessionRequest(path, init, timeoutMs, notifyFailure);
-    if (notifyFailure && connectionFailureToastId !== null) {
+    if (notifyFailure && connectionFailureNotice !== null) {
       const toastState = useToastStore.getState();
-      const notice = toastState.toasts.find((toast) => toast.id === connectionFailureToastId);
+      const noticeId = connectionFailureNotice.id;
+      const notice = toastState.toasts.find((toast) => toast.id === noticeId);
       // Any business HTTP response ends transport loss. Do not close a reader
       // that the user explicitly opened, even when the connection recovers.
       if (notice?.manualDismissOnly) {
@@ -270,9 +285,9 @@ async function performApiFetch(
           ),
         }));
       } else {
-        toastState.removeToast(connectionFailureToastId);
+        toastState.removeToast(noticeId);
       }
-      connectionFailureToastId = null;
+      connectionFailureNotice = null;
     }
     return response;
   } catch (error) {

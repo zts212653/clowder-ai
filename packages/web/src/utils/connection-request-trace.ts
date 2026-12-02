@@ -13,7 +13,7 @@ import {
 
 type Http = Extract<ConnectionDiagnosticEvent, { kind: 'http' }>;
 type Coordinate = Pick<Http, 'clientRequestId' | 'route'>;
-const failures = new WeakMap<object, Coordinate>();
+const failures = new WeakMap<object, { coordinate: Coordinate; localTimeout: boolean; unconfirmedWrite: boolean }>();
 const methods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 
 function failureKind(error: unknown): NonNullable<Http['errorKind']> {
@@ -33,10 +33,14 @@ function failureKind(error: unknown): NonNullable<Http['errorKind']> {
 export function recordConnectionNotice(error: Error, shown: boolean): void {
   recordConnectionDiagnostic({
     kind: 'connection_notice',
-    ...failures.get(error),
+    ...failures.get(error)?.coordinate,
     state: shown ? 'shown' : 'suppressed',
     errorKind: error.name === 'TimeoutError' ? 'timeout' : 'network',
   });
+}
+
+export function apiConnectionFailure(error: Error) {
+  return failures.get(error);
 }
 
 /** Called only after GET coordination, once per physical request (including a fresh 401 attempt). */
@@ -78,7 +82,22 @@ export async function diagnosticFetch(
   } catch (error) {
     const durationMs = Math.round(performance.now() - started);
     const errorKind = failureKind(error);
-    if (error instanceof Object) failures.set(error, coordinate);
+    if (error instanceof Object) {
+      const [pathname, search] = path.split('?');
+      const query = new URLSearchParams(search);
+      // These three reads have their own error and retry states. Session timeouts still report globally.
+      const localTimeout =
+        errorKind === 'timeout' &&
+        method === 'GET' &&
+        (path === '/api/plugin-manager/pdl' ||
+          (pathname === '/api/artifacts' && query.get('view') === 'recent-works') ||
+          (pathname === '/api/memory/recall' && query.get('days') === '0' && query.has('threadId')));
+      failures.set(error, {
+        coordinate,
+        localTimeout,
+        unconfirmedWrite: !['GET', 'HEAD', 'OPTIONS'].includes(method),
+      });
+    }
     recordConnectionDiagnostic({
       ...common,
       state: 'failed',

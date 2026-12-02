@@ -52,6 +52,32 @@ describe('request and notification diagnostic correlation', () => {
     expect(JSON.stringify(records)).not.toMatch(/query-secret|private message body|private provider failure text/);
   });
 
+  it('records an independently handled recent works timeout and its suppressed notice', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/api/session')) return Response.json({ csrfToken: 'fixture-csrf' });
+      if (String(url).endsWith('/api/diagnostics/connection')) return new Response(null, { status: 204 });
+      return new Promise(() => {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { apiFetch } = await import('../api-client');
+    const failed = expect(apiFetch('/api/artifacts?view=recent-works&limit=3')).rejects.toMatchObject({
+      name: 'TimeoutError',
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await failed;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const request = fetchMock.mock.calls.find(([url]) => String(url).includes('/api/artifacts'));
+    const clientRequestId = new Headers(request?.[1]?.headers).get('x-clowder-client-request');
+    const deliveries = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/diagnostics/connection'));
+    const events = deliveries.flatMap(([, init]) => JSON.parse(String(init?.body)).events);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'http', state: 'failed', errorKind: 'timeout', clientRequestId }),
+        expect.objectContaining({ kind: 'connection_notice', state: 'suppressed', clientRequestId }),
+      ]),
+    );
+  });
+
   it('adds correlation after exact GET sharing and gives a 401 retry a new physical request identity', async () => {
     let attempts = 0;
     const fetchMock = vi.fn<typeof fetch>(async (url) => {
