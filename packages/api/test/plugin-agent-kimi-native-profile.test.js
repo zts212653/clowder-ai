@@ -52,3 +52,45 @@ test('only explicitly selected local CLI authentication can prepare a text sessi
   const after = await resolveKimiAdapterAccount(root, undefined, scope.model);
   assert.notEqual(after.revision, before.revision);
 });
+
+test('installs native workspace hooks before taking the Kimi session account revision', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'kimi-workspace-prepare-'));
+  const home = join(root, 'native');
+  await mkdir(home);
+  const config = join(home, 'config.toml');
+  await writeFile(config, 'default_model = "fixture/model"\n');
+  const previousData = process.env.CAT_CAFE_DATA_DIR;
+  process.env.CAT_CAFE_DATA_DIR = join(root, 'data');
+  const activation = new AbortController();
+  t.after(() => {
+    activation.abort();
+    if (previousData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = previousData;
+  });
+
+  const scope = { sessionId: 'host-fixture', cwd: root, model: '', instructions: 'fixture role' };
+  const grant = grantAgentAdapterKimiPrint({
+    catId: 'fixture',
+    action: 'openSession',
+    activationSignal: activation.signal,
+    hostSession: {
+      ...scope,
+      hostOptions: {
+        executionAccountProjectRoot: root,
+        executionPreferences: { configurationSource: 'native_tool', nativeAuthentication: true },
+        frozenKimiMcpConfig: { nativeDirectory: home, denialLayers: [] },
+      },
+    },
+  });
+  const before = await resolveKimiAdapterAccount(root, undefined, '', home);
+  const result = await grant.prepare(
+    { hostSessionId: scope.sessionId, instructions: scope.instructions },
+    activation.signal,
+  );
+  assert.ok(result.agentFile);
+  assert.match(await readFile(config, 'utf8'), /# BEGIN CAT CAFE SECRET HOOKS/);
+  const prepared = await resolveKimiAdapterAccount(root, undefined, '', home);
+  assert.notEqual(prepared.revision, before.revision);
+  await grant.prepare({ hostSessionId: scope.sessionId, instructions: scope.instructions }, activation.signal);
+  assert.equal((await resolveKimiAdapterAccount(root, undefined, '', home)).revision, prepared.revision);
+});

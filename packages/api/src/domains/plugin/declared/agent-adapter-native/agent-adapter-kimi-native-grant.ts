@@ -211,8 +211,13 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
           (resume !== undefined && !nativeId.test(resume))
         )
           throw new Error('Kimi session request is outside the Host grant');
-        const current = await readAccount();
         const cwd = await realpath(scope.cwd);
+        let current = await readAccount();
+        if (current.authType === 'native_tool' && mcpPlan && !scoped) {
+          await ensureKimiSecretHooks({ KIMI_CODE_HOME: current.cliHome });
+          // Installing Host hooks may replace config.toml, so capture the resulting account revision.
+          current = await readAccount();
+        }
         const home = join(
           resolveCatCafeDataRoot(),
           current.authType === 'native_tool'
@@ -460,7 +465,6 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
         try {
           if (mcpPlan && !scoped) {
             const callbackEnv = { ...options.callbackEnv, ...options.accountEnv, CAT_CAFE_CAT_ID: catId };
-            if (current.authType === 'native_tool') await ensureKimiSecretHooks(callbackEnv);
             mcpLease = await prepareKimiMcpConfig({
               callbackEnv,
               workingDirectory: session.cwd,
