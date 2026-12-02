@@ -83,6 +83,28 @@ test('archive plans are owner-scoped, preserve legacy trash, and replay their re
   assert.equal((await service({ action: 'list-archived' }, owner)).archived.length, 0);
 });
 
+test('protects normalized and legacy connector Hub threads on both Host versions', async () => {
+  const rows = [
+    { id: 'modern-hub', createdBy: 'a', systemKind: 'connector_hub' },
+    { id: 'legacy-hub', createdBy: 'a', connectorHubState: { v: 1 } },
+    { id: 'regular-thread', createdBy: 'a' },
+  ];
+  const service = createThreadStorageLifecycle(
+    { get: async (id) => rows.find((row) => row.id === id), listDeleted: async () => rows },
+    { get: async () => assert.fail('system-thread checks must run before reading the operation journal') },
+  );
+  const scope = { owner: 'a', instanceId: 'test', assertCurrent: async () => {} };
+  for (const threadId of ['modern-hub', 'legacy-hub']) {
+    assert.deepEqual(await service({ action: 'plan', intent: 'archive', threadId }, scope), {
+      reason: 'thread-unavailable',
+    });
+  }
+  assert.deepEqual(
+    (await service({ action: 'list-trash' }, scope)).trash.map((row) => row.threadId),
+    ['regular-thread'],
+  );
+});
+
 test('archive filters apply to all owned rows before paging', async () => {
   const archive = { storageArchive: { at: 1, operationId: randomUUID() } };
   const rows = [
