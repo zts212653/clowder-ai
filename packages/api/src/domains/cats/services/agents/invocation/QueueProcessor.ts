@@ -690,10 +690,16 @@ interface ConversationBatchResolution {
   readonly resolvedTargets: readonly string[];
 }
 
+interface WaitingTaskHandoff {
+  readonly targets: ReadonlySet<string>;
+  readonly sources: ReadonlySet<string>;
+}
+
 interface QueueAdmissionAttempt {
   readonly started: boolean;
   readonly progressed?: boolean;
   readonly entry?: QueueEntry;
+  readonly waitingTaskHandoff?: WaitingTaskHandoff;
 }
 
 export class QueueProcessor {
@@ -3974,7 +3980,7 @@ export class QueueProcessor {
         reportAdmission,
         targetCatId,
       );
-      return { started: started && (await admission) };
+      return { started: started === true && (await admission) };
     } catch (error) {
       await this.deps.queue.restoreClaimedEntries(threadId, [entryId]);
       throw error;
@@ -4024,7 +4030,7 @@ export class QueueProcessor {
       reportAdmission = resolve;
     });
     if (
-      !(await this.startReservedEntry(
+      (await this.startReservedEntry(
         entry,
         slotKey,
         targetCatId,
@@ -4033,7 +4039,7 @@ export class QueueProcessor {
         undefined,
         batchMembers,
         reportAdmission,
-      ))
+      )) !== true
     ) {
       return { started: false };
     }
@@ -4064,7 +4070,7 @@ export class QueueProcessor {
     reportAdmission?: (admitted: boolean) => void,
     routingOwnerRetryTarget?: string,
     automaticAdmission?: AutomaticAdmission,
-  ): Promise<boolean> {
+  ): Promise<boolean | WaitingTaskHandoff> {
     const attemptedQueueEntryIds = [entry.id, ...claimedBatchMembers.map((candidate) => candidate.id)];
     const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
     const taskSource = taskSourceId ? await this.deps.messageStore.getById(taskSourceId) : null;
@@ -4078,8 +4084,21 @@ export class QueueProcessor {
         return false;
       }
       if (!admission || admission.kind === 'waiting') {
-        await this.deps.queue.restoreClaimedEntries(entry.threadId, attemptedQueueEntryIds);
-        return false;
+        const restored = await this.deps.queue.restoreClaimedEntries(entry.threadId, attemptedQueueEntryIds);
+        if (!restored || admission?.kind !== 'waiting' || claimedBatchMembers.length > 0) return false;
+        return {
+          targets: new Set(
+            [...entry.targets, admission.executionRef.catId, admission.task.ownerCatId].filter((id) => id != null),
+          ),
+          sources: new Set(
+            [
+              entry.payload.sourceRecordId,
+              taskSource.id,
+              admission.task.sourceMessageId,
+              admission.executionRef.sourceMessageId,
+            ].filter((id) => id != null),
+          ),
+        };
       }
       if (admission.kind === 'refused') {
         await this.deps.queue.restoreClaimedEntries(entry.threadId, attemptedQueueEntryIds);
@@ -4200,6 +4219,49 @@ export class QueueProcessor {
   }
 
   /**
+   * Only ordinary unlinked user input can pass one waiting Task handoff. The message
+   * admission route persists just routing provenance on an unlinked user source.
+   */
+  private async isIndependentHandoffFollowUp(entry: QueueEntry, waiting: WaitingTaskHandoff): Promise<boolean> {
+    const [target] = entry.targets;
+    const authorIntent = target ? entry.delivery.authorIntentByTarget?.[target] : undefined;
+    const { messageId, sourceRecordId } = entry.payload;
+    const { actionSuccessorFence, executionScope, waitContinuationCarrier, liveSessionId, a2aTriggerMessageId } =
+      entry.execution;
+    if (
+      entry.status !== 'queued' ||
+      entry.kind !== 'conversation_input' ||
+      entry.from.kind !== 'user' ||
+      entry.targets.length !== 1 ||
+      !target ||
+      waiting.targets.has(target) ||
+      (authorIntent?.requested === 'continue_current' && authorIntent.fallbackAt === undefined) ||
+      !this.isSlotAdmissible(entry.threadId, target, entry) ||
+      !messageId ||
+      waiting.sources.has(messageId) ||
+      waiting.sources.has(sourceRecordId) ||
+      actionSuccessorFence ||
+      executionScope ||
+      waitContinuationCarrier ||
+      liveSessionId ||
+      a2aTriggerMessageId
+    )
+      return false;
+
+    const message = await this.deps.messageStore.getById(messageId);
+    return (
+      message?.from?.kind === 'user' &&
+      message.userId === queueEntryOwnerId(entry) &&
+      message.threadId === entry.threadId &&
+      message.lifecycle?.kind === 'input' &&
+      !message.lifecycle.producerInvocationId &&
+      !message.replyTo &&
+      message.visibility !== 'whisper' &&
+      Object.keys(message.extra ?? {}).every((key) => key === 'routingTargetSource' || key === 'routingWarnings')
+    );
+  }
+
+  /**
    * One drain starts at most one source entry, selecting the recipients that can start now in their
    * own comparator order. A busy sibling retains its pending target without holding an idle member.
    * Future work holds later new turns for the same recipient, not guidance bound to its current run.
@@ -4225,8 +4287,15 @@ export class QueueProcessor {
     let deferredForRetry = 0;
     let earliestRetryAt: number | undefined;
     let firstWaitingTarget: string | undefined;
+    let waitingTaskHandoff: WaitingTaskHandoff | undefined;
+    let checkedHandoffFollowUp = false;
     for (const candidate of candidates) {
       try {
+        if (waitingTaskHandoff) {
+          if (checkedHandoffFollowUp || !(await this.isIndependentHandoffFollowUp(candidate, waitingTaskHandoff)))
+            break;
+          checkedHandoffFollowUp = true;
+        }
         if (candidate.status === 'claimed') {
           if (candidate.targets.length === 0) return { started: false };
           for (const target of candidate.targets) {
@@ -4353,6 +4422,7 @@ export class QueueProcessor {
           return { started: false };
         }
         const targets = admission.kind === 'resolved' ? admission.targets : queueEntryTargetCats(candidate);
+        if (waitingTaskHandoff && (targets.length !== 1 || targets[0] !== candidate.targets[0])) break;
         if (admission.kind === 'resolved' && !this.retryDeferrals.isDeferred(candidate.id)) {
           const availableTargets = targets.filter(
             (catId) =>
@@ -4372,7 +4442,9 @@ export class QueueProcessor {
               passedOver,
               automaticAdmission,
             );
-            if (attempt) return attempt;
+            if (attempt?.waitingTaskHandoff && !waitingTaskHandoff) {
+              waitingTaskHandoff = attempt.waitingTaskHandoff;
+            } else if (attempt) return attempt;
           }
         }
         passedOver.set(candidate.id, requestedTargetsKey(candidate));
@@ -4657,21 +4729,21 @@ export class QueueProcessor {
         : null;
     }
 
-    if (
-      !(await this.startReservedEntry(
-        entry,
-        entrySk,
-        entryCat,
-        selectedTargetCats,
-        false,
-        admission.conversationBatchResolution,
-        [],
-        undefined,
-        undefined,
-        automaticAdmission,
-      ))
-    ) {
+    const started = await this.startReservedEntry(
+      entry,
+      entrySk,
+      entryCat,
+      selectedTargetCats,
+      false,
+      admission.conversationBatchResolution,
+      [],
+      undefined,
+      undefined,
+      automaticAdmission,
+    );
+    if (started !== true) {
       this.emitContinuationDiagnostic(threadId, entryCat, 'start_rejected', 0, entry.id);
+      if (started !== false) return { started: false, waitingTaskHandoff: started };
       if (
         selectedTargetCats.some((target) => automaticAdmission.stoppedTargets.has(target)) &&
         this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entry.id)?.status === 'queued'
@@ -4800,7 +4872,15 @@ export class QueueProcessor {
 
     // Fire-and-forget execution — exact reservation cleanup owns completion side effects.
     if (
-      !(await this.startReservedEntry(entry, sk, entryCat, selectedTargetCats, false, conversationBatchResolution, []))
+      (await this.startReservedEntry(
+        entry,
+        sk,
+        entryCat,
+        selectedTargetCats,
+        false,
+        conversationBatchResolution,
+        [],
+      )) !== true
     ) {
       return { started: false };
     }

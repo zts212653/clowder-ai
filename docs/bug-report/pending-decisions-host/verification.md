@@ -106,3 +106,27 @@ pnpm exec tsc --noEmit
 ```
 
 原始反馈、RED、72 项 GREEN 和浏览器日志在 `/tmp/cc-pr2131-review-6148242669/`。本轮不改变 `staleAt` 的年龄资格取舍，修复完成后仍回原 GitHub 审查来源复核新头；旧提交的批准与 CI 不作为新头门禁。F266/F276 的内容校验和决策业务没有扩写，仅修复同一个分页契约。
+
+## 2026-12-02：对齐 public next `b9548103a`
+
+在原 `fc4d5644b96b408f90b750567d6bc4d5d3b4eb39` 分支中普通合并
+`next@b9548103a67774d1a9008ff9613889c65c56caff`，没有重写已有提交。
+三方合并唯一冲突位于 `runtime.test.ts` 的 `boot()` API mock：#2185 把表达式箭头改为
+block，并在开头提供账号响应；本分支原先在末尾提供同类响应。本次统一使用开头提前返回，
+保留原 `/api/accounts` 及 `/api/accounts/` 前缀匹配和响应，删除末尾重复分支。
+双方测试及上游主题包恢复用例均保留。
+
+已核对 `accounts.js#read()` 与 `accounts-codex-binding.ts#registerCodexBindingRoutes`：
+实际账号 GET 是目录，以及 Codex、Claude、AGY 三类 `/members`；其他账号操作使用写接口。
+上游窄 matcher 与保留的前缀 matcher 对这四条实际 GET 的结果相同。
+保留前缀规则只维持原测试夹具行为，没有改变生产 API、账号选择或审批权限。
+
+合流候选验证（原工位，受管命令回执成功，178 秒）：
+
+- 原 8 份审批回归加整份 `runtime.test.ts`，9 文件 **288/288**；包含上游主题恢复测试。
+- Web `tsc --noEmit --incremental false` 通过。
+- `pdl-pending-decisions.test.mjs` **11/11**，覆盖两主题、桌面/窄屏、原卡权威游标与不完整分页导航。
+- 原始命令与日志：`/tmp/cc-pr2131-next-b954/{results.json,unit.log,types.log,browser.log}`。
+
+浏览器和读取证据仍使用合成接口，未执行真实安装环境审批。原 `fc4` 的技术批准及 CI 是历史证据，
+合并后的提交仍等新 CI 和原 GitHub 审查来源确认；`staleAt` 产品取舍、收件箱年龄提示的处置与合入后验收条件保留。
