@@ -1300,7 +1300,6 @@ export function useSocket(
       typeof document !== 'undefined'
         ? () => {
             if (document.visibilityState === 'visible') {
-              if (needs('sidebar')) void invalidateSidebarProjection();
               if (needs('chat.executions')) checkForStaleActiveInvocations();
               resumeActiveConnection();
               reconcileUnconfirmedRoomMembership();
