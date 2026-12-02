@@ -11745,7 +11745,9 @@ pdl:
                   - type: component
                     use: v2ConciergeSettings
                     props:
-                      data: $.pluginConfig
+                      data: $.companion
+                      plugin: $.sel
+                      loading: $.load
                 panel: true
         v2.notify.page:
           route: v2-notify

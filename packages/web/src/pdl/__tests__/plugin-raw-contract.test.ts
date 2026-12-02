@@ -53,6 +53,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     pluginDocumentation: { [plugin.pluginId]: { readmeMarkdown: '# Package README' } },
   };
   const starts: Record<string, (() => unknown)[]> = {};
+  const holds: Promise<unknown>[] = [];
   const context = createContext({
     navArg: () => null,
     S: { route: 'extItem', param: plugin.pluginId },
@@ -70,7 +71,8 @@ it('projects package descriptions, documentation and provided capabilities witho
     ENT: {},
     MENU_FNS: {},
     api: { on: vi.fn() },
-    chatPort: { action: vi.fn() },
+    settleHold: (pending: Promise<unknown>) => holds.push(pending),
+    chatPort: { action: vi.fn(async () => true) },
     projectionNeeded: new Set(),
     placementData: () => owner,
     pcfState: () => ({}),
@@ -86,6 +88,7 @@ it('projects package descriptions, documentation and provided capabilities witho
   runInContext(readFileSync('public/pdl-app/plugins.js', 'utf8'), context);
   runInContext('bindPluginSpaces()', context);
   await starts.data[0]();
+  await Promise.all(holds);
   const model = runInContext('VM.ext()', context);
   expect(model.groups[0]).toMatchObject({ kind: 'installed' });
   expect(model.sel.desc).toBe(description);

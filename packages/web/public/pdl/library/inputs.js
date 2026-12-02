@@ -82,7 +82,8 @@ A.selPick = function (d) {
 function memberLead(id) { return id ? whoAva(id, { size: 's', tip: false }) : ''; }   /* 空值是“不选”那一项：没有前导 */
 function memberLabel(id) { const m = WHO_DATA.member(id); return m.name + ' ' + m.handle; }
 function memberPick(o) {
-  const ps = (o.none != null && !o.multi ? [['', o.none]] : []).concat(o.pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name }; }));
+  const pool = o.pool.concat([].concat(o.value || []).filter(function (id) { return id && o.pool.indexOf(id) < 0; }));
+  const ps = (o.none != null && !o.multi ? [['', o.none]] : []).concat(pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name, why: o.pool.indexOf(id) < 0 ? tc('common.status.disabled') : '' }; }));
   return sel(o.id, ps, o.multi ? o.value || [] : o.value || '', { lead: memberLead, change: o.change, data: o.data, label: o.label, multi: !!o.multi, act: o.act, args: o.args, key: 'id', none: o.none });   /* 单选、多选都是下拉本身（multi 模式），前导是头像 */
 }
 /* 取色（组件库唯一一个，不用系统取色器）：值的载体是隐藏的原生颜色输入（input 事件、未保存检测照旧）；看得见的是一个色块按钮，

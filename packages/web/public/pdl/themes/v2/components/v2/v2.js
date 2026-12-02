@@ -406,7 +406,7 @@ PDL_COMPONENTS.v2Rich = function (p, sc, root) {
   if (q.cards) parts.push('<div class="recent-works-grid">' + q.cards.items.map(function (r) { return '<button class="work-gallery-open"' + actAttrs(p.open.act,pvArgsObj(p.open.args,r,root)) + '><img src="' + h(r.src) + '" alt="' + h(r.alt) + '"><span>' + h(r.title) + '</span></button>'; }).join('') + '</div>');
   if (q.audio) parts.push('<audio controls src="' + h(q.audio.src) + '"></audio>');
   if (q.file) parts.push('<button class="flex items-center gap-2"' + actAttrs(p.open.act,pvArgsObj(p.open.args,q.file,root)) + '>' + v2Glyph('file') + h(q.file.name) + '</button>');
-  if (q.widget) parts.push('<iframe class="cafe-rich-widget" sandbox="allow-scripts" srcdoc="' + h(q.widget.html) + '"></iframe>');
+  if (q.widget) parts.push('<iframe class="cafe-rich-widget vw-widget" sandbox="allow-scripts" srcdoc="' + h(q.widget.html) + '"></iframe>');
   if (q.diff) parts.push('<pre class="cafe-rich-diff">' + h(q.filePath) + '\n' + q.diff.hunks.map(function (r) { return h(r[0]) + '\n' + r[1].map(function (line) { return h(line[0] + line[1]); }).join('\n'); }).join('\n') + '</pre>');
   /* 记忆回执留在原处的那种（有一项在等人批）：和折叠展开后同一个行模板，读取中、读不到照实说 */
   if (q.group)

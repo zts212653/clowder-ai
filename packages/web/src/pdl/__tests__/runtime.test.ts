@@ -2454,6 +2454,64 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it.each([
+    'thread_current',
+    'thread_other',
+  ])('returns an opaque HTML message destination to the conversation reading surface: %s', async (threadId) => {
+    const { dom, w, action } = await boot();
+    try {
+      w.eval('go("works");rtOpen("panel","files")');
+      expect(w.eval('S.panel')).toBe('files');
+      action.mockClear();
+      await w.eval(`A.widgetNav({kind:"message",t:${JSON.stringify(threadId)},mid:"older-source"})`);
+      expect(action).toHaveBeenCalledWith('jump', { t: threadId, thread: threadId, mid: 'older-source' }, undefined);
+      expect(w.eval('S.route')).toBe('chat');
+      expect(w.eval('S.panel')).toBeNull();
+      expect(w.eval('navTabs("panel").list.some(function (item) { return item.k === "files"; })')).toBe(true);
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each([
+    ['frame', 'PDL_COMPONENTS.v2Frame({html:"<p>Source work</p>",title:"Source"},{},{})'],
+    ['rich', 'PDL_COMPONENTS.v2Rich({data:{widget:{html:"<p>Source work</p>"}}},{},{})'],
+  ])('routes an opaque v2 HTML %s request through the registered message source owner', async (_kind, source) => {
+    const { dom, w, action } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const { get } = port;
+      port.get = async (path) =>
+        path === '/api/config/console-themes' ? { themes: { active: 'pkg:v2', customs: [] } } : get(path);
+    });
+    try {
+      w.eval('go("works");rtOpen("panel","files")');
+      const host = w.document.createElement('div');
+      host.innerHTML = w.eval(source);
+      w.document.body.append(host);
+      const frame = host.querySelector('iframe');
+      expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+      action.mockClear();
+      const data = { type: 'cat-cafe:html-widget-navigation', v: 1, href: '/thread/thread_other?message=older-source' };
+      w.dispatchEvent(new w.MessageEvent('message', { origin: 'null', source: frame.contentWindow, data }));
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith(
+          'jump',
+          { t: 'thread_other', thread: 'thread_other', mid: 'older-source' },
+          undefined,
+        ),
+      );
+      expect(w.eval('S.route')).toBe('chat');
+      expect(w.eval('S.panel')).toBeNull();
+      const unrelated = w.document.createElement('iframe');
+      unrelated.setAttribute('sandbox', 'allow-scripts');
+      unrelated.srcdoc = '<p>Unregistered</p>';
+      w.document.body.append(unrelated);
+      action.mockClear();
+      w.dispatchEvent(new w.MessageEvent('message', { origin: 'null', source: unrelated.contentWindow, data }));
+      await Promise.resolve();
+      expect(action.mock.calls.filter(([name]) => name === 'jump')).toHaveLength(0);
+    } finally {
+      dom.window.close();
+    }
+  });
   it('returns a work preview or widget tab to its conversation through the real draft action', async () => {
     const { dom, w, ui, action } = await boot();
     try {
