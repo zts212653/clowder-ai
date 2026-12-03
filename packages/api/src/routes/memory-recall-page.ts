@@ -131,7 +131,9 @@ async function readPageReplies(owner: string, threadIds: string[], store?: Recal
       continue;
     }
     try {
-      const messages = await store.getByThread(threadId, 500, owner);
+      const messages = store.getThreadReplyProjection
+        ? await store.getThreadReplyProjection(threadId, owner, 500)
+        : await store.getByThread(threadId, 500, owner);
       replies.push(...projectRecallReplies(messages).map((reply) => ({ ...reply, threadId })));
       replyCursors[threadId] = nextRecallReplyCursor(messages);
     } catch {
