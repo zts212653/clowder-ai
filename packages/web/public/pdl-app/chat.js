@@ -1590,7 +1590,7 @@ window.clowderChat = {
       }
     });
     bindAppearance();
-    const pluginsReady = bindPluginSpaces();
+    const openWhenPluginReady = bindPluginSpaces();
     bindPluginRequests();
     bindOwnerProjections();
     bindProject();
@@ -1626,9 +1626,16 @@ window.clowderChat = {
         if (go(address, options) === false) {
           go(threadPage);
           const fallbackUrl = location.href;
-          // A plugin deep link may become available after boot. Keep a conversation the user chose meanwhile.
-          void pluginsReady().then(function () {
-            if (location.href === fallbackUrl) go(address, options);
+          const fallbackHash = location.hash;
+          let moved = false;
+          ENGINE_PARTS.addressChanged = function (hash) {
+            if (hash !== fallbackHash) moved = true;
+          };
+          // A round trip may restore the fallback URL. Keep the navigation the user chose meanwhile.
+          openWhenPluginReady(function () {
+            if (!moved && location.href === fallbackUrl && go(address, options) === false) return false;
+            delete ENGINE_PARTS.addressChanged;
+            return true;
           });
         }
       } else go(threadPage);

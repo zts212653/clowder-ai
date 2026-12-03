@@ -62,7 +62,7 @@ export function reportApiConnectionFailure(error: unknown): boolean {
 export interface ApiFetchOptions {
   /** Mutation transport deadline. Use null only for native UI that waits for the user. */
   mutationTimeoutMs?: number | null;
-  /** Suppress the global connection-failure notice for a non-critical mutation. */
+  /** Suppress the global connection-failure notice for an independently handled request. */
   notifyFailure?: boolean;
   /**
    * A mutation happened while this exact GET may already be active. Attach the
@@ -84,6 +84,7 @@ interface GetGeneration {
   path: string;
   init: RequestInit | undefined;
   ifNoneMatch: string | null | undefined;
+  notifyFailure: boolean | undefined;
   controller: AbortController;
   waiters: number;
 }
@@ -332,6 +333,7 @@ function createGetGeneration(
   path: string,
   init: RequestInit | undefined,
   ifNoneMatch: string | null | undefined,
+  notifyFailure: boolean | undefined,
 ): GetGeneration {
   let resolve!: (response: Response) => void;
   let reject!: (error: unknown) => void;
@@ -348,6 +350,7 @@ function createGetGeneration(
     path,
     init: { ...init, signal: controller.signal },
     ifNoneMatch,
+    notifyFailure,
     controller,
     waiters: 0,
   };
@@ -362,7 +365,7 @@ function physicalGetInit(generation: GetGeneration): RequestInit | undefined {
 }
 
 function startGetGeneration(key: string, state: GetCoordinationState, generation: GetGeneration): void {
-  void performApiFetch(generation.path, physicalGetInit(generation))
+  void performApiFetch(generation.path, physicalGetInit(generation), undefined, generation.notifyFailure)
     .then(generation.resolve, generation.reject)
     .finally(() => finishGetGeneration(key, state, generation));
 }
@@ -384,18 +387,19 @@ async function coordinatedGet(
   init: RequestInit | undefined,
   afterCurrentGet: boolean,
   ifNoneMatch: string | null | undefined,
+  notifyFailure: boolean | undefined,
 ): Promise<Response> {
   const key = exactGetKey(path, init);
   let state = coordinatedGets.get(key);
   let generation: GetGeneration;
 
   if (!state) {
-    generation = createGetGeneration(path, init, ifNoneMatch);
+    generation = createGetGeneration(path, init, ifNoneMatch, notifyFailure);
     state = { active: generation, trailing: null };
     coordinatedGets.set(key, state);
     startGetGeneration(key, state, generation);
   } else if (afterCurrentGet) {
-    state.trailing ??= createGetGeneration(path, init, ifNoneMatch);
+    state.trailing ??= createGetGeneration(path, init, ifNoneMatch, notifyFailure);
     generation = state.trailing;
   } else {
     generation = state.active;
@@ -443,7 +447,7 @@ export async function apiFetch(path: string, init?: RequestInit, options?: ApiFe
     throw init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
   }
   if (requestMethod(init) === 'GET') {
-    return coordinatedGet(path, init, options?.afterCurrentGet === true, options?.ifNoneMatch);
+    return coordinatedGet(path, init, options?.afterCurrentGet === true, options?.ifNoneMatch, options?.notifyFailure);
   }
   return performApiFetch(path, init, options?.mutationTimeoutMs, options?.notifyFailure);
 }

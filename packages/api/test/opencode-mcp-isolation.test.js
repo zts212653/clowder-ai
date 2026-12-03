@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, mock, test } from 'node:test';
 import { OpenCodeAgentService } from '../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js';
-import { probeOpenCodeAutoApproveSupport } from '../dist/domains/cats/services/agents/providers/opencode-auto-approval.js';
+import {
+  getCachedOpenCodeProbe,
+  probeOpenCodeAutoApproveSupport,
+  resolveOpenCodeProbeCacheKey,
+} from '../dist/domains/cats/services/agents/providers/opencode-auto-approval.js';
 import { generateOpenCodeConfig } from '../dist/domains/cats/services/agents/providers/opencode-config-template.js';
+import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
 import { collect, createMockProcess, emitOpenCodeEvents } from './helpers/opencode-test-helpers.js';
 
 const STEP_START = {
@@ -47,6 +52,31 @@ exit 1
   );
   chmodSync(file, 0o755);
   return file;
+}
+
+function createHelpCli(helpText) {
+  const dir = mkdtempSync(join(tmpdir(), 'cat-cafe-help-cli-'));
+  const script = join(dir, 'fixture.cjs');
+  writeFileSync(
+    script,
+    `const args = process.argv.slice(2);
+if (args[0] === 'run' && args.includes('--help')) {
+  console.log(${JSON.stringify(helpText)});
+  process.exit(0);
+}
+console.error('unexpected invocation');
+process.exit(1);
+`,
+  );
+  const command = join(dir, process.platform === 'win32' ? 'opencode.cmd' : 'opencode');
+  writeFileSync(
+    command,
+    process.platform === 'win32'
+      ? `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+  );
+  chmodSync(command, 0o755);
+  return command;
 }
 
 function createAdvertisedAutoApprovalOpenCodeCli(...flags) {
@@ -298,6 +328,145 @@ describe('OpenCode headless permission mode', () => {
 
     assert.ok(args.includes('--auto'), 'must inject --auto when the probe selects it');
     assert.equal(args.filter((arg) => arg === '--auto').length, 1, 'must inject --auto exactly once');
+  });
+
+  test('opencode help probe reports thinking support', async () => {
+    const withThinking = createHelpCli('opencode run [message..]\n      --auto\n      --thinking');
+    const withoutThinking = createHelpCli('opencode run [message..]\n      --auto');
+
+    assert.equal((await probeOpenCodeAutoApproveSupport(withThinking)).thinking, true);
+    assert.equal((await probeOpenCodeAutoApproveSupport(withoutThinking)).thinking, false);
+  });
+
+  test('opencode injects --thinking when the CLI advertises it', async () => {
+    const args = await invokeOpenCodeAndCaptureArgs(
+      {},
+      {
+        autoApproveProbeFn: async () => ({ approvalFlag: '--auto', thinking: true }),
+      },
+    );
+
+    assert.ok(args.includes('--thinking'), 'must forward reasoning parts with --thinking');
+    assert.equal(args.filter((arg) => arg === '--thinking').length, 1, 'must inject --thinking exactly once');
+  });
+
+  test('opencode omits --thinking when the CLI does not advertise it', async () => {
+    const args = await invokeOpenCodeAndCaptureArgs(
+      {},
+      {
+        autoApproveProbeFn: async () => ({ approvalFlag: '--auto' }),
+      },
+    );
+
+    assert.equal(args.includes('--thinking'), false);
+  });
+
+  test('opencode keeps a user-supplied --thinking instead of duplicating it', async () => {
+    const args = await invokeOpenCodeAndCaptureArgs(
+      { cliConfigArgs: ['--thinking'] },
+      {
+        autoApproveProbeFn: async () => ({ approvalFlag: '--auto', thinking: true }),
+      },
+    );
+
+    assert.equal(args.filter((arg) => arg === '--thinking').length, 1);
+  });
+
+  test('opencode probe cache key follows the binary identity, not the command string', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cat-cafe-probe-key-'));
+    const command = join(dir, 'opencode');
+    writeFileSync(command, '#!/bin/sh\nexit 0\n');
+    chmodSync(command, 0o755);
+
+    const first = resolveOpenCodeProbeCacheKey(command);
+    assert.equal(resolveOpenCodeProbeCacheKey(command), first, 'unchanged binary must keep one identity');
+
+    // Same path, new build: the advertised flags can change without the path changing.
+    writeFileSync(command, '#!/bin/sh\n# upgraded build\nexit 0\n');
+    chmodSync(command, 0o755);
+    assert.notEqual(resolveOpenCodeProbeCacheKey(command), first, 'in-place upgrade must invalidate the key');
+
+    const missing = join(dir, 'not-installed');
+    assert.equal(resolveOpenCodeProbeCacheKey(missing), missing, 'unresolvable command falls back to its string');
+  });
+
+  test('shared probe cache probes once per identity and retries after a transient failure', async () => {
+    const key = `shared-slot-${Date.now()}-${Math.random()}`;
+    const probes = [];
+    const first = await getCachedOpenCodeProbe(key, async () => {
+      probes.push(1);
+      return { approvalFlag: '--auto', thinking: true };
+    });
+    const second = await getCachedOpenCodeProbe(key, async () => {
+      probes.push(2);
+      return { approvalFlag: '--auto', thinking: false };
+    });
+    assert.equal(probes.length, 1, 'one probe per binary identity');
+    assert.equal(second, first);
+
+    const failingKey = `${key}-failing`;
+    let attempts = 0;
+    await assert.rejects(
+      getCachedOpenCodeProbe(failingKey, async () => {
+        attempts += 1;
+        throw new Error('probe transport error');
+      }),
+    );
+    const recovered = await getCachedOpenCodeProbe(failingKey, async () => {
+      attempts += 1;
+      return { approvalFlag: '--auto', thinking: true };
+    });
+    assert.equal(attempts, 2, 'a rejected probe must not become a permanent conclusion');
+    assert.equal(recovered.thinking, true);
+  });
+
+  test('opencode re-probes a replaced CLI instead of reusing the old capability', async () => {
+    const command = ensureFakeCliOnPath('opencode');
+    const originalScript = readFileSync(command);
+    const probed = [];
+    let advertisedThinking = false;
+    const autoApproveProbeFn = async ({ command: probedCommand }) => {
+      probed.push(probedCommand);
+      return { approvalFlag: '--auto', thinking: advertisedThinking };
+    };
+    const spawnFn = mock.fn(() => createMockProcess());
+    const service = new OpenCodeAgentService({
+      catId: 'opencode',
+      spawnFn,
+      model: 'claude-haiku-4-5',
+      autoApproveProbeFn,
+    });
+
+    const runOnce = async () => {
+      const before = spawnFn.mock.calls.length;
+      const promise = collect(service.invoke('Report status'));
+      for (let i = 0; i < 200 && spawnFn.mock.calls.length === before; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      const proc = spawnFn.mock.calls.at(-1).result;
+      emitOpenCodeEvents(proc, [STEP_START, TEXT_RESPONSE, STEP_FINISH]);
+      await promise;
+      return spawnFn.mock.calls.at(-1).arguments[1];
+    };
+
+    try {
+      const first = await runOnce();
+      assert.equal(first.includes('--thinking'), false);
+      assert.equal(probed.length, 1);
+
+      const cached = await runOnce();
+      assert.equal(cached.includes('--thinking'), false);
+      assert.equal(probed.length, 1, 'the same binary must not be probed twice');
+
+      // The CLI is replaced at the same path (the resolver keeps returning it).
+      writeFileSync(command, `${originalScript.toString()}# rebuilt by an upgrade\n`);
+      advertisedThinking = true;
+      const replaced = await runOnce();
+      assert.ok(replaced.includes('--thinking'), 'a replaced CLI must be re-probed before --thinking is injected');
+      assert.equal(probed.length, 2);
+    } finally {
+      writeFileSync(command, originalScript);
+    }
   });
 
   test('opencode auto-approval probe prefers an advertised --auto flag', async () => {

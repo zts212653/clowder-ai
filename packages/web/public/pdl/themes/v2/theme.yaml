@@ -21709,12 +21709,9 @@ pdl:
                       args:
                         v: classify
                       when: $.unclassified
-                    - label:
-                        t: chat.sidebar.menu.markAllRead
-                        args:
-                          - $.unread
+                    - label: $.markAllRead
                       act: cafeReadAll
-                      when: $.unread
+                      when: $.markAllRead
                     - label: t:chat.sidebar.menu.collapseSidebar
                       act: toggle
                       args:
@@ -30596,6 +30593,14 @@ pdl:
       vm: ext
       page: true
       bare: true
+      loading: t:v2a.loading
+      error: t:frame.loadError
+      retry:
+        act: pluginsReadRetry
+        when:
+          of: $.load
+          map:
+            error: true
       blocks:
         - type: component
           use: v2SettingsPage
@@ -30613,6 +30618,29 @@ pdl:
                         tone: warn
                         text: $.sel.mutationError
                       when: $.sel.mutationError
+                    - type: notice
+                      tone: info
+                      text: t:pluginEntries.loading
+                      when:
+                        of: $.sel.pdlLoad
+                        map:
+                          queued: true
+                          loading: true
+                          _: false
+                    - type: notice
+                      tone: warn
+                      text: t:pluginEntries.failed
+                      when:
+                        of: $.sel.pdlLoad
+                        map:
+                          error: true
+                          _: false
+                      action:
+                        type: button
+                        label: t:common.retry
+                        act: pluginPdlRetry
+                        args:
+                          id: $.sel.key
                     - type: component
                       use: v2Notice
                       props:

@@ -4872,6 +4872,9 @@
     "body": "写下批注",
     "screeningContext": "{0} · {1}"
   },
+  "sidebarHistory": {
+    "earlier": "查看更早会话"
+  },
   "frame": {
     "loadError": "暂时读不到。",
     "stopRecording": "停止录音",

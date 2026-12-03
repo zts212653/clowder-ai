@@ -4868,6 +4868,9 @@
     "body": "Write an annotation",
     "screeningContext": "{0} · {1}"
   },
+  "sidebarHistory": {
+    "earlier": "Show earlier conversations"
+  },
   "frame": {
     "loadError": "Temporarily unavailable",
     "stopRecording": "Stop recording",
