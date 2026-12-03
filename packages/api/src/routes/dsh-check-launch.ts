@@ -116,9 +116,9 @@ export function readDshCheckBinding(launch: Pick<DshSetupLaunch, 'command' | 'ar
 }
 
 /** Own a short-lived check HOME/cwd; never run the member's mutable plugin code. */
-export function createDshCheckLaunch(binding: ReturnType<typeof readDshCheckBinding>) {
+export function createDshCheckLaunch(binding: ReturnType<typeof readDshCheckBinding>, privateParent = tmpdir()) {
   const { launch, patchIndex, patch } = binding;
-  const directory = mkdtempSync(join(tmpdir(), 'dsh-connection-check-'));
+  const directory = mkdtempSync(join(privateParent, 'dsh-connection-check-'));
   const home = join(directory, 'home');
   const cwd = join(directory, 'workspace');
   mkdirSync(home);

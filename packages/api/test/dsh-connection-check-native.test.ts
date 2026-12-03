@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { test } from 'node:test';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import Fastify from 'fastify';
@@ -21,7 +21,10 @@ import { registerDshMemberConnectionChecks } from '../src/routes/member-connecti
 // test belong to this temporary fixture; it never calls a real model service.
 test(
   'real Desktop preserves tool definitions but denies file, command, MCP and nested workflow execution before the first prompt',
-  { skip: !process.env.DSH_DESKTOP_TEST_COMMAND, timeout: 120_000 },
+  {
+    skip: !process.env.DSH_DESKTOP_TEST_COMMAND,
+    timeout: process.env.DSH_DESKTOP_TEST_CONNECTION_TEMP ? 360_000 : 120_000,
+  },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'desktop-check-execution-'));
     const nativeHome = join(root, 'native');
@@ -157,7 +160,7 @@ test(
     const source = { command: process.env.DSH_DESKTOP_TEST_COMMAND!, cwd, nativeHome, nativeCwd };
     const inspection = await readDshDesktopSetup(source);
     const prepared = await prepareDshDesktopSetup(source, inspection.view.revision, 'fixture', 'selected-model');
-    for (const name of ['write', 'pwsh', 'mcp', 'workflow'])
+    for (const name of process.env.DSH_DESKTOP_TEST_CONNECTION_TEMP ? [] : ['write', 'pwsh', 'mcp', 'workflow'])
       await t.test(name, async () => {
         forced = name;
         requests = [];
@@ -210,18 +213,43 @@ test(
           isolated.close();
         }
       });
-    await t.test('saved member check uses admitted MCP and the saved model rather than the patch default', async () => {
+    await t.test('saved member check uses admitted MCP and the saved model', async (t) => {
+      const foreignTemp = process.env.DSH_DESKTOP_TEST_CONNECTION_TEMP;
+      const bootstrap = foreignTemp ? join(win32.parse(cwd).root, 'cat-cafe-dsh-check-' + randomUUID()) : undefined;
       const previousRoots = Object.fromEntries(
-        ['CAT_CAFE_CONFIG_ROOT', 'CAT_CAFE_GLOBAL_CONFIG_ROOT', 'CAT_TEMPLATE_PATH'].map((key) => [
-          key,
-          process.env[key],
-        ]),
+        [
+          'CAT_CAFE_CONFIG_ROOT',
+          'CAT_CAFE_GLOBAL_CONFIG_ROOT',
+          'CAT_TEMPLATE_PATH',
+          'TEMP',
+          'TMP',
+          'CAT_CAFE_DSH_ACP_BOOTSTRAP_ROOT',
+          'DSH_DESKTOP_TEST_COMMAND',
+          'DSH_DESKTOP_TEST_CONNECTION_TEMP',
+        ].map((key) => [key, process.env[key]]),
       );
+      if (foreignTemp && bootstrap) {
+        delete process.env.DSH_DESKTOP_TEST_COMMAND;
+        delete process.env.DSH_DESKTOP_TEST_CONNECTION_TEMP;
+        process.env.TEMP = process.env.TMP = foreignTemp;
+        process.env.CAT_CAFE_DSH_ACP_BOOTSTRAP_ROOT = bootstrap;
+        assert.equal(process.platform, 'win32');
+        assert.notEqual(win32.parse(tmpdir()).root.toLowerCase(), win32.parse(cwd).root.toLowerCase());
+      }
+      t.after(() => {
+        Object.entries(previousRoots).forEach(([key, value]) => {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        });
+        if (bootstrap) rmSync(bootstrap, { recursive: true, force: true });
+      });
       Object.assign(process.env, {
         CAT_CAFE_CONFIG_ROOT: cwd,
         CAT_CAFE_GLOBAL_CONFIG_ROOT: cwd,
         CAT_TEMPLATE_PATH: join(cwd, 'cat-template.json'),
       });
+      const memberPatch = prepared.launch.args.at(-1)!;
+      const savedPatch = readFileSync(memberPatch);
       const catalog = {
         version: 1,
         breeds: [
@@ -293,24 +321,31 @@ test(
       requests = [];
       try {
         const url = '/api/cats/check-member/connection-check';
-        const before = (await app.inject({ method: 'GET', url })).json();
-        assert.equal(before.state, 'unchecked', JSON.stringify(before));
-        assert.equal(requests.length, 0, 'opening connection status is free');
+        if (!foreignTemp) {
+          const before = (await app.inject({ method: 'GET', url })).json();
+          assert.equal(before.state, 'unchecked', JSON.stringify(before));
+          assert.equal(requests.length, 0, 'opening connection status is free');
+        }
         const payload = { attemptId: randomUUID() };
         const result = (await app.inject({ method: 'POST', url, payload })).json();
         assert.equal(result.state, 'passed', JSON.stringify(result));
         assert.equal(requests[0]?.model, 'alternate-model');
         assert.ok(requests[0]?.tools.some(({ function: fn }) => fn.name.startsWith('mcp__')));
-        const count = requests.length;
-        assert.equal((await app.inject({ method: 'POST', url, payload })).json().state, 'passed');
-        assert.equal(requests.length, count, 'replaying the saved attempt sends no prompt');
+        if (!foreignTemp) {
+          const count = requests.length;
+          assert.equal((await app.inject({ method: 'POST', url, payload })).json().state, 'passed');
+          assert.equal(requests.length, count, 'replaying the saved attempt sends no prompt');
+        }
         assert.equal(businessCalls, 0);
+        assert.deepEqual(readFileSync(memberPatch), savedPatch);
+        if (bootstrap) {
+          assert.ok(existsSync(bootstrap));
+          assert.ok(
+            !readdirSync(bootstrap, { recursive: true }).some((name) => name.includes('dsh-connection-check-')),
+          );
+        }
       } finally {
         await app.close();
-        Object.entries(previousRoots).forEach(([key, value]) => {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        });
       }
     });
   },
