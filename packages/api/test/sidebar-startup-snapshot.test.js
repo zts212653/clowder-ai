@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import Fastify from 'fastify';
+import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
+import { threadsRoutes } from '../dist/routes/threads.js';
+
+test('startup sidebar reads all pins and the linked thread, then reads older rows only on demand', async (t) => {
+  const store = new ThreadStore();
+  const userId = 'alice';
+  const now = Date.now();
+  const pins = Array.from({ length: 43 }, (_, i) => {
+    const thread = store.create(userId, 'Older pin ' + i);
+    store.updatePin(thread.id, true);
+    thread.lastActiveAt = now - 1000 - i;
+    return thread;
+  });
+  const unpinned = Array.from({ length: 40 }, (_, i) => {
+    const thread = store.create(userId, 'Conversation ' + i);
+    thread.lastActiveAt = now - i;
+    return thread;
+  });
+  const linked = unpinned.at(-1);
+  const favorite = unpinned[37];
+  store.updateFavorite(favorite.id, true);
+  const hidden = store.create('bob', 'Other owner');
+  const unreadReads = [];
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(threadsRoutes, {
+    threadStore: store,
+    messageStore: {},
+    readStateStore: {
+      async getUnreadSummaries(_owner, ids) {
+        unreadReads.push(ids);
+        return [];
+      },
+    },
+  });
+  const headers = { 'x-cat-cafe-user': userId };
+  const first = await app.inject({
+    url: '/api/threads?view=sidebar&scope=startup&activeThreadId=' + encodeURIComponent(linked.id),
+    headers,
+  });
+  assert.equal(first.statusCode, 200);
+  const initial = first.json();
+  assert.equal(initial.hasOlderThreads, true);
+  assert.deepEqual(
+    initial.threads.filter((row) => row.pinned).map((row) => row.id),
+    pins.map((row) => row.id),
+  );
+  const ids = new Set(initial.threads.map((row) => row.id));
+  assert.deepEqual(
+    initial.threads
+      .filter((row) => row.id !== linked.id && row.id !== favorite.id && unpinned.includes(store.get(row.id)))
+      .map((row) => row.id),
+    unpinned.slice(0, 32).map((row) => row.id),
+  );
+  assert.equal(ids.has(linked.id), true);
+  assert.equal(ids.has(favorite.id), true);
+  assert.equal(ids.has(hidden.id), false);
+  assert.equal(ids.has(unpinned[38].id), false);
+  assert.deepEqual(
+    unreadReads[0],
+    initial.threads.map((row) => row.id),
+  );
+  const detail = await app.inject({ url: '/api/threads/' + linked.id, headers });
+  assert.equal(detail.statusCode, 200);
+  assert.equal(detail.json().id, linked.id);
+  const full = await app.inject({
+    url: '/api/threads?view=sidebar',
+    headers: { ...headers, 'if-none-match': first.headers.etag },
+  });
+  assert.equal(full.statusCode, 200);
+  assert(full.json().threads.some((row) => row.id === unpinned[38].id));
+  assert(unreadReads[1].includes(unpinned[38].id));
+  const otherOwnersLink = await app.inject({
+    url: '/api/threads?view=sidebar&scope=startup&activeThreadId=' + hidden.id,
+    headers,
+  });
+  assert.equal(otherOwnersLink.statusCode, 200);
+  assert(!otherOwnersLink.json().threads.some((row) => row.id === hidden.id));
+});

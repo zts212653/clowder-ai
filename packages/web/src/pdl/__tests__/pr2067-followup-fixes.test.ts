@@ -144,6 +144,25 @@ async function bootConsole(
   return { dom, w, evalIn, data, sidebar, actions };
 }
 
+it('keeps the current recipient readable only on the new conversation homepage', async () => {
+  const { dom, w, evalIn } = await bootConsole('default', { threadId: 'default' });
+  try {
+    evalIn(`S.route='home';render(false);`);
+    const selector = '[data-ckey="bar.target"] .picker-value';
+    const homeRecipient = w.document.querySelector(selector);
+    expect(homeRecipient).not.toBeNull();
+    expect(homeRecipient?.classList.contains('hide-sm')).toBe(false);
+
+    const conversation = w.document.createElement('div');
+    conversation.innerHTML = evalIn(`pdlViewOf('chat.composer', { ...VM.chatComposer(), home: false })`);
+    const chatRecipient = conversation.querySelector(selector);
+    expect(chatRecipient?.classList.contains('hide-sm')).toBe(true);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
 describe('#2067 follow-up fixes across default and v2 themes', () => {
   for (const themeId of ['default', 'v2'] as const) {
     // The retry flow boots the full PDL theme and settles several frames; on a
@@ -277,6 +296,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
             { ...base, id: 't-done', title: '已回复对话', lastActiveAt: now - 20_000 },
             { ...base, id: 't-at', title: '被艾特对话', lastActiveAt: now - 30_000 },
             { ...base, id: 't-run', title: '活跃执行对话', lastActiveAt: now - 40_000 },
+            { ...base, id: 't-finalize', title: '正在收尾的对话', lastActiveAt: now - 50_000 },
           );
           sidebar.threads = data.threads;
           sidebar.attention = [
@@ -289,6 +309,26 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
               hasUserMention: false,
               presence: { status: 'working', cats: ['momo'], activeSince: now - 125_000 },
               lastWho: '',
+            },
+            {
+              id: 't-finalize',
+              unreadCount: 0,
+              hasUserMention: false,
+              presence: { status: 'working', cats: ['momo'], activeSince: now - 125_000 },
+              lastWho: '',
+            },
+          ];
+          data.executions = [
+            {
+              executionId: 'settling-run',
+              turnInvocationId: 'settling-turn',
+              threadId: 't-finalize',
+              threadTitle: '正在收尾的对话',
+              catId: 'momo',
+              kind: 'live_invocation',
+              phase: 'finalizing',
+              startedAt: now - 125_000,
+              cancelability: { state: 'not_cancelable', reason: 'terminalizing' },
             },
           ];
         },
@@ -304,6 +344,9 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       expect(atRow?.textContent).toContain('@');
       expect(runRow?.textContent).toContain('墨墨');
       expect(runRow?.textContent).toMatch(/2\s*分/);
+      const finalizingRow = w.document.querySelector('[data-tid="t-finalize"]');
+      expect(finalizingRow?.textContent).toContain('墨墨 正在收尾');
+      expect(finalizingRow?.textContent).not.toContain('执行中');
     });
 
     it(`applies collapsed group attention cap (max 3, excludes mere running, shows attention count & overflow) (${themeId})`, async () => {
