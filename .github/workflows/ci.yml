@@ -353,11 +353,11 @@ jobs:
           set -euo pipefail
           os_id=$(. /etc/os-release && printf '%s-%s' "${ID:-linux}" "${VERSION_ID:-unknown}")
           glibc_hash=$(ldd --version | head -n 1 | sha256sum | cut -c1-12)
-          printf 'key=owned-redis-8.0.5-%s-%s-%s-%s-v1\n' "${{ runner.os }}" "${{ runner.arch }}" "$os_id" "$glibc_hash" >> "$GITHUB_OUTPUT"
-      - name: Cache owned Redis test executables
+          printf 'key=owned-redis-8.0.5-%s-%s-%s-%s-v2\n' "${{ runner.os }}" "${{ runner.arch }}" "$os_id" "$glibc_hash" >> "$GITHUB_OUTPUT"
+      - name: Restore owned Redis test executables
         id: redis_cache
         if: matrix.lane != 'serial-shared'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/owned-redis-bin
           key: ${{ steps.redis_key.outputs.key }}
@@ -390,6 +390,22 @@ jobs:
           "$bin_dir/redis-server" --version
           "$bin_dir/redis-cli" --version
           echo "$bin_dir" >> "$GITHUB_PATH"
+      - name: Save owned Redis test executables
+        if: >-
+          matrix.lane == 'distributable-1' &&
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.ref == 'refs/heads/develop') &&
+          steps.redis_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/owned-redis-bin
+          key: ${{ steps.redis_key.outputs.key }}
+      - name: Lock owned Redis test executables read-only
+        if: matrix.lane != 'serial-shared'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod 0555 "$RUNNER_TEMP/owned-redis-bin/redis-server" "$RUNNER_TEMP/owned-redis-bin/redis-cli" "$RUNNER_TEMP/owned-redis-bin"
       - name: Run shared-resource public-test lane
         if: matrix.lane == 'serial-shared'
         run: >-
