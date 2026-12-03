@@ -37,7 +37,7 @@ jobs:
           TMPDIR: /tmp
         run: >-
           node --test --test-timeout=120000 --test-concurrency=1
-          --test-name-pattern="disposable restore resumes|macOS releases a disposable checkout|does not stop a native Git monitor|protects a queued native connection"
+          --test-name-pattern="disposable restore|macOS releases a disposable checkout|does not stop a native Git monitor|protects a queued native connection"
           scripts/worktree-finish-disposable.test.mjs scripts/worktree-finish-ipc-consumers.test.mjs
       - name: Install native lifecycle prerequisites in stable executable directories
         run: |
