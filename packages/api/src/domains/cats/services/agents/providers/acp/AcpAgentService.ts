@@ -1296,7 +1296,12 @@ export class AcpAgentService implements AgentService {
       const promptElapsedMs = Date.now() - promptStreamStartedAt;
       const RESUME_EMPTY_THRESHOLD_MS = 3_000;
       if (agy && eventCount === 0) throw new Error('AGY ACP returned an empty turn; no automatic replay was attempted');
-      if (resumeDisposition === 'resumed' && eventCount === 0 && promptElapsedMs < RESUME_EMPTY_THRESHOLD_MS) {
+      if (
+        !client.isDsh &&
+        resumeDisposition === 'resumed' &&
+        eventCount === 0 &&
+        promptElapsedMs < RESUME_EMPTY_THRESHOLD_MS
+      ) {
         log.warn(
           { ...ctx, sessionId, promptElapsedMs },
           '#1091: ACP resumed session produced zero events in <3s — retrying with fresh session',

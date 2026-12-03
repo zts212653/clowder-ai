@@ -633,6 +633,9 @@ export class AcpClient {
         throw new AcpSessionBindingError(error.message, { cause: error });
       throw error;
     });
+    const restoredId = resp.result?.sessionId;
+    if (this.isDsh && typeof restoredId === 'string' && restoredId && restoredId !== sessionId)
+      throw new AcpSessionBindingError('dsh_resume_id_mismatch: 客户端返回了其他会话，已保留原历史。');
     log.info(
       { sessionId, durationMs: Date.now() - t0, hasResult: !!resp.result },
       'ACP session/load: response received',
@@ -640,7 +643,7 @@ export class AcpClient {
     return this.liveSessions.remember(
       {
         ...resp.result,
-        sessionId: typeof resp.result?.sessionId === 'string' ? resp.result.sessionId : sessionId,
+        sessionId: typeof restoredId === 'string' ? restoredId : sessionId,
       } as AcpNewSessionResult,
       effectiveCwd,
       compatible,

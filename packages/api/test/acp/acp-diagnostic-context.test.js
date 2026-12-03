@@ -95,14 +95,18 @@ for (const [label, details, pattern, outcome = -32603] of [
   ['other RPC error', 'synthetic-secret', /dsh_resume_unclassified/, -32000],
   ['unadvertised resume', '', /未声明会话恢复能力/, 'unsupported'],
   ['restored history', '', null, 'success'],
+  ['resumed identity differs', '', /dsh_resume_id_mismatch/, 'foreign-id'],
+  ['resumed turn returns no events', '', /empty_response/, 'empty'],
   ['non-DSH fallback', '', null, 'legacy'],
+  ['non-DSH empty resume fallback', '', null, 'legacy-empty'],
 ]) {
-  test('DSH resume preserves the old binding on ' + label, async () => {
+  test('ACP resume: ' + label, async () => {
     const root = mkdtempSync(join(tmpdir(), 'acp-dsh-resume-'));
     const fixture = join(root, 'acp-fixture.mjs');
     const calls = join(root, 'calls.txt');
     const history = join(root, 'old-history.txt');
     const priorHistory = 'original native history\n';
+    const legacy = typeof outcome === 'string' && outcome.startsWith('legacy');
     writeFileSync(history, priorHistory);
     writeFileSync(
       fixture,
@@ -115,12 +119,13 @@ createInterface({ input: process.stdin }).on('line', line => {
   appendFileSync(${JSON.stringify(calls)}, JSON.stringify([m.method, m.params?.sessionId]) + '\\n');
   const reply = { jsonrpc: '2.0', id: m.id };
   if (m.method === 'initialize') reply.result = {
-    protocolVersion: 1, agentInfo: { name: outcome === 'legacy' ? 'fixture' : 'deepseek-harness-acp', version: '0.0.1' },
+    protocolVersion: 1, agentInfo: { name: ${JSON.stringify(legacy ? 'fixture' : 'deepseek-harness-acp')}, version: '0.0.1' },
     agentCapabilities: { loadSession: false, sessionCapabilities: outcome === 'unsupported' ? {} : { resume: {} } }
   };
   else if (m.method === 'session/resume') {
     if (outcome.endsWith?.('timeout')) return;
-    if (outcome === 'success') reply.result = { sessionId: m.params.sessionId };
+    if (outcome === 'foreign-id') reply.result = { sessionId: 'different-native-id' };
+    else if (['success', 'empty', 'legacy-empty'].includes(outcome)) reply.result = { sessionId: m.params.sessionId };
     else reply.error = {
       code: typeof outcome === 'number' ? outcome : -32000,
       message: 'Internal error synthetic-secret', data: { details: ${JSON.stringify(details)} }
@@ -129,6 +134,11 @@ createInterface({ input: process.stdin }).on('line', line => {
   else if (m.method === 'session/new') reply.result = { sessionId: 'unwanted-fresh-id' };
   else if (m.method === 'session/prompt') {
     const sessionId = m.params.sessionId;
+    if (sessionId === 'old-id' && ['empty', 'legacy-empty'].includes(outcome)) {
+      reply.result = { stopReason: 'end_turn' };
+      process.stdout.write(JSON.stringify(reply) + '\\n');
+      return;
+    }
     const text = sessionId === 'old-id' ? readFileSync(${JSON.stringify(history)}, 'utf8') : 'fresh response';
     if (sessionId === 'old-id') appendFileSync(${JSON.stringify(history)}, 'new turn\\n');
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
@@ -150,7 +160,7 @@ createInterface({ input: process.stdin }).on('line', line => {
         catId: 'opus',
         projectRoot: root,
         mcpSupport: false,
-        providerName: outcome === 'legacy' ? 'fixture' : 'dsh',
+        providerName: legacy ? 'fixture' : 'dsh',
         poolKey: {},
         pool: {
           rememberSession(_key, id) {
@@ -180,17 +190,20 @@ createInterface({ input: process.stdin }).on('line', line => {
         .map((line) => JSON.parse(line));
       const expected = [['initialize', null]];
       if (outcome !== 'unsupported') expected.push(['session/resume', 'old-id']);
-      if (outcome === 'success') expected.push(['session/prompt', 'old-id']);
-      if (outcome === 'legacy') expected.push(['session/new', null], ['session/prompt', 'unwanted-fresh-id']);
+      if (['success', 'empty', 'legacy-empty'].includes(outcome)) expected.push(['session/prompt', 'old-id']);
+      if (legacy) expected.push(['session/new', null], ['session/prompt', 'unwanted-fresh-id']);
       assert.deepEqual(wire, expected);
       if (pattern) {
         assert.match(failure?.error ?? '', pattern);
-        assert.doesNotMatch(JSON.stringify(events), /synthetic-secret|unwanted-fresh-id/);
-        assert.deepEqual(bindings, []);
+        assert.doesNotMatch(JSON.stringify(events), /synthetic-secret|unwanted-fresh-id|different-native-id/);
+        assert.deepEqual(bindings, outcome === 'empty' ? ['old-id'] : []);
         assert.equal(readFileSync(history, 'utf8'), priorHistory);
       } else {
         assert.equal(failure, undefined);
-        assert.deepEqual(bindings, [outcome === 'success' ? 'old-id' : 'unwanted-fresh-id']);
+        assert.deepEqual(
+          bindings,
+          outcome === 'legacy-empty' ? ['old-id', 'unwanted-fresh-id'] : [legacy ? 'unwanted-fresh-id' : 'old-id'],
+        );
         assert.match(JSON.stringify(events), outcome === 'success' ? /original native history/ : /fresh response/);
       }
     } finally {
