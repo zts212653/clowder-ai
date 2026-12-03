@@ -8454,6 +8454,29 @@ it('renders unchanged Markdown once in the owned body, parses only the changed t
   }
 });
 
+it('keeps display-math delimiters literal inside a streamed code fence', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    const open = '```text\nintro\n$$\nx + y\n$$\n';
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    data.messages[1] = { ...data.messages[1], content: open, isStreaming: true };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector('pre code')?.textContent).toContain('intro');
+
+    data.messages[1] = { ...data.messages[1], content: open + 'tail\n```\n\n$$\nz\n$$\n' };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector(':scope > pre code')?.textContent).toBe('intro\n$$\nx + y\n$$\ntail');
+    expect(
+      Array.from(body()?.querySelectorAll('[data-rich="math"]') ?? [], (node) => node.getAttribute('data-src')),
+    ).toEqual(['z']);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
 it('opens the declared vote form for the slash command without sending, and ends through the real owner', async () => {
   const { dom, w, action, port } = await boot();
   try {
