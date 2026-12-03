@@ -954,7 +954,8 @@ function sourceVariant(source: TaggedMcpSource): CapabilitySourceVariant {
 }
 
 function discoveredMcpEntry(tagged: TaggedMcpServer): CapabilityEntry {
-  const entry = toCapabilityEntry(tagged.server);
+  // CLI switches belong to their source variants. Discovery does not close the master switch.
+  const entry = toCapabilityEntry({ ...tagged.server, enabled: true });
   entry.discoveredFrom = tagged.discoveredFrom;
   const aliases = tagged.sources
     .map((source) => source.discoveredFrom)
@@ -962,8 +963,6 @@ function discoveredMcpEntry(tagged: TaggedMcpServer): CapabilityEntry {
     .sort();
   if (aliases.length > 0) entry.discoveredFromAliases = aliases;
   entry.sourceVariants = tagged.sources.map(sourceVariant);
-  // The new master switch reflects the entire declaration. Carriers still read their own switch.
-  entry.enabled = entry.sourceVariants.some((variant) => variant.enabled);
   return entry;
 }
 

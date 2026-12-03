@@ -925,6 +925,61 @@ describe('capabilities MCP write routes', () => {
     }
   });
 
+  it('staged discovery keeps a source-disabled MCP independent from the master switch', async (t) => {
+    setEnv('KIMI_CODE_HOME', undefined);
+    const home = join(projectRoot, 'home');
+    await mkdir(join(home, '.claude'), { recursive: true });
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      ['shared', 'owner_off']
+        .map((id) => `[mcp_servers.${id}]\ncommand = "node"\nargs = ["codex.js"]\nenabled = false\n`)
+        .join('\n'),
+    );
+    const local = await buildApp(projectRoot, home);
+    t.after(() => local.close());
+    const discover = () =>
+      local.inject({ method: 'POST', url: '/api/capabilities/mcp/discover', headers: LOCAL_OWNER_HEADERS });
+    const first = await discover();
+    assert.equal(first.statusCode, 200, first.payload);
+    assert.deepEqual(first.json().added.sort(), ['owner_off', 'shared']);
+    const initial = await readCapabilitiesConfig(projectRoot);
+    assert.equal(resolveServersForCat(initial, 'codex').find(({ name }) => name === 'shared')?.enabled, false);
+
+    const disabled = await local.inject({
+      method: 'DELETE',
+      url: '/api/capabilities/mcp/owner_off',
+      headers: LOCAL_OWNER_HEADERS,
+    });
+    assert.equal(disabled.statusCode, 200, disabled.payload);
+
+    await writeFile(
+      join(home, '.claude', 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          shared: { command: 'node', args: ['claude.js'] },
+          owner_off: { command: 'node', args: ['claude.js'] },
+        },
+      }),
+    );
+    const next = await discover();
+    assert.equal(next.statusCode, 200, next.payload);
+    assert.deepEqual(next.json().updated.sort(), ['owner_off', 'shared']);
+
+    const config = await readCapabilitiesConfig(projectRoot);
+    const ownerOff = config.capabilities.find(({ id }) => id === 'owner_off');
+    assert.equal(ownerOff?.globalEnabled, false);
+    assert.equal(ownerOff?.sourceVariants.find(({ discoveredFrom }) => discoveredFrom === 'claude')?.enabled, true);
+    for (const accessScope of ['global', 'project']) {
+      const claude = resolveServersForCat(config, 'opus', { accessScope });
+      assert.equal(claude.find(({ name }) => name === 'shared')?.enabled, true, accessScope);
+      assert.deepEqual(claude.find(({ name }) => name === 'shared')?.args, ['claude.js']);
+      assert.equal(claude.find(({ name }) => name === 'owner_off')?.enabled, false, accessScope);
+      const codex = resolveServersForCat(config, 'codex', { accessScope });
+      assert.equal(codex.find(({ name }) => name === 'shared')?.enabled, false, accessScope);
+    }
+  });
+
   it('env rotation updates the source variant used by launch resolution', async () => {
     await writeCapabilitiesConfig(projectRoot, {
       version: 2,
