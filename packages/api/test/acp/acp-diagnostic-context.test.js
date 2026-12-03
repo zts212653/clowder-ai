@@ -77,7 +77,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
 }
 
-for (const [label, details, pattern] of [
+for (const [label, details, pattern, outcome = -32603] of [
   [
     'MCP startup',
     'mcp-client(node_repl): initial connection or tool synchronization failed; token=synthetic-secret',
@@ -90,42 +90,72 @@ for (const [label, details, pattern] of [
   ],
   ['write lease', 'session "synthetic-secret" is already owned by an active write handle', /dsh_resume_write_lease/],
   ['unknown', 'synthetic-secret', /dsh_resume_unclassified/],
+  ['no reply', '', /dsh_resume_timeout/, 'timeout'],
+  ['no reply with native settings', '', /dsh_resume_timeout/, 'native-timeout'],
+  ['other RPC error', 'synthetic-secret', /dsh_resume_unclassified/, -32000],
+  ['unadvertised resume', '', /未声明会话恢复能力/, 'unsupported'],
+  ['restored history', '', null, 'success'],
+  ['non-DSH fallback', '', null, 'legacy'],
 ]) {
   test('DSH resume preserves the old binding on ' + label, async () => {
     const root = mkdtempSync(join(tmpdir(), 'acp-dsh-resume-'));
     const fixture = join(root, 'acp-fixture.mjs');
     const calls = join(root, 'calls.txt');
+    const history = join(root, 'old-history.txt');
+    const priorHistory = 'original native history\n';
+    writeFileSync(history, priorHistory);
     writeFileSync(
       fixture,
       `import { createInterface } from 'node:readline';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
+const outcome = ${JSON.stringify(outcome)};
 createInterface({ input: process.stdin }).on('line', line => {
   const m = JSON.parse(line);
   if (m.id === undefined) return;
-  appendFileSync(${JSON.stringify(calls)}, m.method + '\\n');
+  appendFileSync(${JSON.stringify(calls)}, JSON.stringify([m.method, m.params?.sessionId]) + '\\n');
   const reply = { jsonrpc: '2.0', id: m.id };
   if (m.method === 'initialize') reply.result = {
-    protocolVersion: 1, agentInfo: { name: 'deepseek-harness-acp', version: '0.0.1' },
-    agentCapabilities: { loadSession: false, sessionCapabilities: { resume: {} } }
+    protocolVersion: 1, agentInfo: { name: outcome === 'legacy' ? 'fixture' : 'deepseek-harness-acp', version: '0.0.1' },
+    agentCapabilities: { loadSession: false, sessionCapabilities: outcome === 'unsupported' ? {} : { resume: {} } }
   };
-  else if (m.method === 'session/resume') reply.error = {
-    code: -32603, message: 'Internal error', data: { details: ${JSON.stringify(details)} }
-  };
+  else if (m.method === 'session/resume') {
+    if (outcome.endsWith?.('timeout')) return;
+    if (outcome === 'success') reply.result = { sessionId: m.params.sessionId };
+    else reply.error = {
+      code: typeof outcome === 'number' ? outcome : -32000,
+      message: 'Internal error synthetic-secret', data: { details: ${JSON.stringify(details)} }
+    };
+  }
   else if (m.method === 'session/new') reply.result = { sessionId: 'unwanted-fresh-id' };
-  else reply.result = { stopReason: 'end_turn' };
+  else if (m.method === 'session/prompt') {
+    const sessionId = m.params.sessionId;
+    const text = sessionId === 'old-id' ? readFileSync(${JSON.stringify(history)}, 'utf8') : 'fresh response';
+    if (sessionId === 'old-id') appendFileSync(${JSON.stringify(history)}, 'new turn\\n');
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
+      sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+    } }) + '\\n');
+    reply.result = { stopReason: 'end_turn' };
+  } else reply.result = {};
   process.stdout.write(JSON.stringify(reply) + '\\n');
 });`,
     );
     const client = new AcpClient({ command: process.execPath, args: [fixture], cwd: root });
+    const sendRequest = client.sendRequest.bind(client);
+    client.sendRequest = (method, params, timeout) =>
+      sendRequest(method, params, method === 'session/resume' ? 100 : timeout);
+    const bindings = [];
     try {
       await client.initialize();
       const service = new AcpAgentService({
         catId: 'opus',
         projectRoot: root,
         mcpSupport: false,
-        providerName: 'dsh',
+        providerName: outcome === 'legacy' ? 'fixture' : 'dsh',
         poolKey: {},
         pool: {
+          rememberSession(_key, id) {
+            bindings.push(id);
+          },
           async acquire() {
             return { client, release() {} };
           },
@@ -135,15 +165,34 @@ createInterface({ input: process.stdin }).on('line', line => {
       for await (const event of service.invoke('fixture', {
         workingDirectory: root,
         sessionId: 'old-id',
+        ...(outcome === 'native-timeout'
+          ? { executionPreferences: { configurationSource: 'native_tool', model: '', effort: 'fixture' } }
+          : {}),
         ...(label === 'MCP startup'
           ? { frozenAcpMcpServers: [{ name: 'node_repl', command: process.execPath, args: [], env: [] }] }
           : {}),
       }))
         events.push(event);
       const failure = events.find(({ type }) => type === 'error');
-      assert.match(failure?.error ?? '', pattern);
-      assert.doesNotMatch(JSON.stringify(events), /synthetic-secret|unwanted-fresh-id/);
-      assert.doesNotMatch(readFileSync(calls, 'utf8'), /session\/new|session\/prompt/);
+      const wire = readFileSync(calls, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      const expected = [['initialize', null]];
+      if (outcome !== 'unsupported') expected.push(['session/resume', 'old-id']);
+      if (outcome === 'success') expected.push(['session/prompt', 'old-id']);
+      if (outcome === 'legacy') expected.push(['session/new', null], ['session/prompt', 'unwanted-fresh-id']);
+      assert.deepEqual(wire, expected);
+      if (pattern) {
+        assert.match(failure?.error ?? '', pattern);
+        assert.doesNotMatch(JSON.stringify(events), /synthetic-secret|unwanted-fresh-id/);
+        assert.deepEqual(bindings, []);
+        assert.equal(readFileSync(history, 'utf8'), priorHistory);
+      } else {
+        assert.equal(failure, undefined);
+        assert.deepEqual(bindings, [outcome === 'success' ? 'old-id' : 'unwanted-fresh-id']);
+        assert.match(JSON.stringify(events), outcome === 'success' ? /original native history/ : /fresh response/);
+      }
     } finally {
       await client.close();
       rmSync(root, { recursive: true, force: true });

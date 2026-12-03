@@ -242,6 +242,10 @@ export class AcpClient {
     return this.initResult?.agentCapabilities;
   }
 
+  get isDsh(): boolean {
+    return this.initResult?.agentInfo?.name === 'deepseek-harness-acp';
+  }
+
   /** Private DSH turn extension negotiated after initialize; null for ordinary ACP. */
   get turnBridge(): DshTurnBridgeCapability | null {
     return this.turnBridgeCapability;
@@ -612,14 +616,14 @@ export class AcpClient {
       mcpServers: compatible,
       ...(meta ? { _meta: meta } : {}),
     }).catch((error: unknown) => {
-      if (
-        method === ACP_METHODS.sessionResume &&
-        this.initResult?.agentInfo?.name === 'deepseek-harness-acp' &&
-        error instanceof AcpProtocolError &&
-        error.code === -32603
-      ) {
-        // Only expose the allowlisted diagnosis. The carrier detail can include paths or secrets.
-        throw new AcpSessionBindingError(`${dshResumeFailure(error, compatible)}，已保留原历史。`);
+      if (this.isDsh) {
+        // The old binding remains authoritative when the resume outcome is unknown.
+        let reason = 'dsh_resume_unclassified: 原会话恢复失败';
+        if (error instanceof AcpTimeoutError) reason = 'dsh_resume_timeout: 等待恢复原会话超时';
+        else if (error instanceof AcpProtocolError && error.code === -32603)
+          reason = dshResumeFailure(error, compatible);
+        // Never forward the RPC message or data, which may contain paths or secrets.
+        throw new AcpSessionBindingError(`${reason}，已保留原历史。`);
       }
       if (
         this.initResult?.agentInfo?.name === PI_BRIDGE_NAME &&

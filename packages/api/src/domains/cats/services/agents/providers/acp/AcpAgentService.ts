@@ -650,6 +650,7 @@ export class AcpAgentService implements AgentService {
       ): Promise<AcpNewSessionResult>;
       setSessionPermissionHandler(sessionId: string, handler?: AcpPermissionHandler): void;
       readonly agentCapabilities?: AcpInitializeResult['agentCapabilities'];
+      readonly isDsh?: boolean;
       setSessionConfigOption(sessionId: string, configId: string, value: string): Promise<unknown>;
       setSessionModel(sessionId: string, modelId: string): Promise<void>;
       closeSession(sessionId: string): Promise<void>;
@@ -863,7 +864,8 @@ export class AcpAgentService implements AgentService {
       ];
 
       let nativeDefaults: { model?: string; effort?: string } = {};
-      if (nativeTool && resumeSessionId) {
+      // DSH retains the saved native settings unless this turn supplies an override.
+      if (nativeTool && resumeSessionId && !client.isDsh) {
         nativeDefaults = await defaultsForNativeResume(client, cwd, preferences, () => client.newSession(cwd, []));
       }
       const configureNative = async (session: AcpNewSessionResult, fresh = false) => {
