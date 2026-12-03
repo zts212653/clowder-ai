@@ -35,6 +35,9 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
       : {}),
     reasoningEffortOverride: options.reasoningEffortOverride,
     beforeProviderLaunch: options.beforeProviderLaunch,
+    ...(options.assertSessionBindingCurrent
+      ? { assertSessionBindingCurrent: options.assertSessionBindingCurrent }
+      : {}),
     unsupportedFeatures: Boolean(
       options.pluginNativeLaunch ||
         options.boundedWatcher ||
@@ -100,6 +103,7 @@ export function createAgentAdapterSessionProvider(
     }
   }
   return {
+    requiresExactSavedResume: () => true,
     usesExecutionPreferences: true,
     requiresReopenForExecutionPreferences(previous, next) {
       return (

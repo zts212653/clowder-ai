@@ -6,6 +6,35 @@ import { SessionImplementationRegistry } from '../dist/domains/cats/services/age
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
+test('a pinned V2 provider requires the Host to keep the saved native ID if the adapter cannot reopen it', async () => {
+  const attempted = [];
+  const activation = new AbortController();
+  const provider = createAgentAdapterV2SessionProvider(
+    async (action, params) => {
+      if (action === 'describe') return { title: 'V2 fixture' };
+      if (action === 'openSession') {
+        attempted.push(params.resume);
+        return { ok: false, code: 'resume_unavailable', reason: 'Original native session missing' };
+      }
+      assert.fail(`Unexpected operation: ${action}`);
+    },
+    activation.signal,
+    false,
+    'fixture',
+  );
+  const registry = new SessionImplementationRegistry();
+  const ref = { pluginId: 'local.example-v2', contributionId: 'session' };
+  registry.register(ref, () => provider);
+  const service = new RegisteredSessionAgentService({ catId: 'fixture', ref, registry }).forInvocation();
+  assert.equal(service.requiresExactSavedResume?.({}), true);
+
+  const messages = await Array.fromAsync(
+    service.invoke('resume', { invocationId: 'resume-turn', hostSessionId: 'saved-host', sessionId: 'saved-native' }),
+  );
+  assert.deepEqual(attempted, [{ nativeSessionId: 'saved-native', onUnavailable: 'fail' }]);
+  assert.ok(messages.some((event) => event.type === 'error' && event.errorCode === 'resume_unavailable'));
+});
+
 test('live V2 options resolve the frozen thread override against each turn model and role default', async () => {
   const opened = [];
   const turns = [];

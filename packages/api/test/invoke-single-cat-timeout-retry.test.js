@@ -29,9 +29,10 @@ describe('#774 CLI timeout retry on session resume', () => {
     tempDir = await mkdtemp(join(tmpdir(), 'cat-timeout-retry-'));
     process.env.AUDIT_LOG_DIR = tempDir;
     const mod = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-    invokeSingleCat = (deps, params) =>
+    invokeSingleCat = (deps, params, registeredAcpLaunch) =>
       (async function* () {
-        const executionBinding = await mod.prepareInvocationExecutionBinding(deps, params);
+        const captured = await mod.prepareInvocationExecutionBinding(deps, params);
+        const executionBinding = registeredAcpLaunch ? { ...captured, registeredAcpLaunch } : captured;
         await declareKnownHostSessionFixture(deps, params, executionBinding);
         yield* mod.invokeSingleCat(deps, { ...params, executionBinding });
       })();
@@ -81,6 +82,70 @@ describe('#774 CLI timeout retry on session resume', () => {
       };
     }
     return store;
+  }
+
+  const savedAcp = { projectRoot: '/fixture', config: { command: 'fixture-dsh', startupArgs: ['--profile', 'acp'] } };
+  for (const [policy, scenario] of [
+    ['always', 'overflow'], ['always', 'watchdog'], ['always', 'manual seal'],
+    ['saved ACP', 'overflow'], ['saved ACP', 'watchdog'], ['saved ACP', 'manual seal'],
+  ]) {
+    it(`honors a pinned ${policy} strict-resume policy during ${scenario}`, async () => {
+      const threadId = 't-strict-resume';
+      const nativeId = 'cli-sess-stale';
+      const store = makeManagedSessionStore({ threadId, cliSessionId: nativeId });
+      const active = store.getActive('codex', threadId, 'u1');
+      if (scenario === 'overflow') store.update(active.id, { consecutiveRestoreFailures: 3 });
+      if (scenario === 'manual seal') store.update(active.id, { status: 'sealed', sealReason: 'manual' });
+      const attempts = [];
+      const automaticSeals = [];
+      const deps = makeDeps({
+        sessionChainStore: store,
+        sessionSealer: {
+          reconcileStuck: async () => {},
+          requestSeal: async ({ sessionId }) => {
+            automaticSeals.push(sessionId);
+            store.update(sessionId, { status: 'sealing' });
+            return { accepted: true, status: 'sealing' };
+          },
+          finalize: async () => {},
+        },
+      });
+      const messages = await collect(
+        invokeSingleCat(deps, {
+          catId: 'codex',
+          userId: 'u1',
+          threadId,
+          prompt: 'continue the current session',
+          service: {
+            requiresExactSavedResume: ({ registeredAcpLaunch }) => policy === 'always' || Boolean(registeredAcpLaunch),
+            async *invoke(_prompt, options) {
+              attempts.push([options.sessionId, options.requireExactResume]);
+              if (scenario === 'watchdog' && options.sessionId) {
+                yield {
+                  type: 'error',
+                  catId: 'codex',
+                  error: '缅因猫 CLI 响应超时 (300s, 未收到首帧)',
+                  timestamp: Date.now(),
+                };
+              } else {
+                yield { type: 'text', catId: 'codex', content: 'response', timestamp: Date.now() };
+              }
+              yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+            },
+          },
+        }, policy === 'saved ACP' ? savedAcp : undefined),
+      );
+
+      assert.deepEqual(automaticSeals, [], 'automatic recovery must never seal an exact saved session');
+      assert.deepEqual(attempts, [scenario === 'manual seal' ? [undefined, undefined] : [nativeId, true]]);
+      assert.equal(store.get(active.id).cliSessionId, nativeId);
+      if (scenario === 'watchdog') {
+        assert.ok(messages.some((message) => message.type === 'error' && message.error.includes('响应超时')));
+        assert.ok(!messages.some((message) => message.type === 'text'));
+      } else {
+        assert.ok(messages.some((message) => message.type === 'text' && message.content === 'response'));
+      }
+    });
   }
 
   it('resume + timeout + only system_info → drops session and retries fresh', async () => {

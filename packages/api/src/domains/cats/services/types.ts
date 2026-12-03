@@ -1261,6 +1261,8 @@ export interface AgentServiceOptions {
    * those same values cross the provider boundary.
    */
   beforeProviderLaunch?: (request: PreparedProviderRequestV1) => Promise<ProviderRequestGenerationCommitV1>;
+  /** Recheck the Host's bound native ID just before a delayed provider handoff. */
+  assertSessionBindingCurrent?: () => Promise<void>;
   onLiveInputOutcome?: (receipt: LiveProviderInputOutcome) => Promise<void>;
 }
 
@@ -1340,6 +1342,8 @@ export interface AgentService {
    * that link claim a stop it cannot prove.
    */
   readonly windowsProviderHosts?: boolean;
+  /** The pinned Host provider's policy for the selected saved launch. */
+  requiresExactSavedResume?(options: Pick<AgentServiceOptions, 'registeredAcpLaunch'>): boolean;
   /** Host-owned implementation identity; a pinned registered view rejects a replaced generation. */
   implementationSnapshot?(): Readonly<{
     key: string;

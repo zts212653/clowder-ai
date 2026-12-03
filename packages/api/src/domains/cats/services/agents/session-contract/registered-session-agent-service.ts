@@ -162,6 +162,7 @@ export class RegisteredSessionAgentService implements AgentService {
       cancellationMode: this.cancellationMode,
       usesSessionInstructions: provider?.usesSessionInstructions === true,
       windowsProviderHosts: service ? service.windowsProviderHosts : source?.windowsProviderHosts,
+      requiresExactSavedResume: binding.provider?.requiresExactSavedResume?.bind(binding.provider),
       forInvocation: () => view,
       implementationSnapshot: () => this.snapshot(binding),
       injectsL0Natively: service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively,

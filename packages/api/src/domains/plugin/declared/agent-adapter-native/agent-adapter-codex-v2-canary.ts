@@ -9,11 +9,13 @@ import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../agent-adapter-session-wire.js';
+import { codexV2OAuthReceipt, codexV2OAuthRoleRef, readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 import {
   codexV2AppServerArgs,
   codexV2SessionScopeKey,
   createPrivateCodexV2Home,
   inspectPinnedCodexExecutable,
+  launchCodexV2AppServer,
   launchCodexV2Process,
   codexV2LaunchRejected as rejected,
   resolvePinnedExecutable,
@@ -21,8 +23,13 @@ import {
 
 const pluginId = 'local.agent-codex-app-server-candidate';
 const contributionId = 'codex-app-server';
-const memberRef = `plugin:${pluginId}/${contributionId}`;
-const archiveDigest = 'sha512-MPiGzrhRhJGO0rEWm8OXz1eBdRcGeJTAfBtlr7r1ZQfjHMx8z+ZbXbDJ++OUOQI/qb9LUardng9ovsZOP1DoQw==';
+const memberRef = codexV2OAuthRoleRef;
+const priorArchiveDigest =
+  'sha512-MPiGzrhRhJGO0rEWm8OXz1eBdRcGeJTAfBtlr7r1ZQfjHMx8z+ZbXbDJ++OUOQI/qb9LUardng9ovsZOP1DoQw==';
+export const codexV2ImportArchiveDigest =
+  'sha512-LS6wS+ebL81nx8UgcIcR/7OSaphNhdE8WrSq0czY+/nruZaKTiE26iFkrj4/QLSi8PmpUsi9yyXE1OCmGmJq7g==';
+export const codexV2OAuthArchiveDigest =
+  'sha512-8li4flI5QVWQn0SbtbnfAA/tvtVmL/pRMq/tzaWR2G/kBAvT+aSM/irLZdDHJySSctDL5azm2Azr8tRT+oF2jA==';
 type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];
 type RegisteredTurns = Map<string, { instructions: string; scopeKey: string }>;
 
@@ -103,14 +110,14 @@ export function resolveCodexV2Gateway(context: AgentAdapterV2HostContext | undef
   };
 }
 
-function currentCoordinates(
+function invocationSessionId(
   action: 'openSession' | 'startTurn',
   params: Record<string, unknown>,
   context: AgentAdapterV2HostContext | undefined,
 ) {
   if (context?.action !== action || !context.invocationId || params.sessionId !== context.invocationId)
     rejected('invocation mismatch');
-  return { sessionId: context.invocationId, gateway: resolveCodexV2Gateway(context, params.model) };
+  return context.invocationId;
 }
 
 async function openSession(
@@ -120,13 +127,18 @@ async function openSession(
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
 ) {
-  const { sessionId, gateway } = currentCoordinates('openSession', params, context);
+  const sessionId = invocationSessionId('openSession', params, context);
+  const gateway = resolveCodexV2Gateway(context, params.model);
   const imported = context?.nativeLaunch?.codexImportedHistory;
   if (imported) {
     if (context?.action !== 'openSession' || imported.nativeSessionId !== context.requestedNativeSessionId)
       rejected('import does not match the exact resume request');
     if (!imported.published)
-      return { ok: false, code: 'resume_unavailable', reason: 'This Codex history has not been imported for this adapter' };
+      return {
+        ok: false,
+        code: 'resume_unavailable',
+        reason: 'This Codex history has not been imported for this adapter',
+      };
   }
   const scope = windowsProviderHostScopeFor(sessionId);
   if (
@@ -171,19 +183,94 @@ async function openSession(
   return result;
 }
 
-async function startTurn(
+async function openOAuthSession(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
 ) {
-  const { sessionId, gateway } = currentCoordinates('startTurn', params, context);
-  const scopeKey = codexV2SessionScopeKey(await realpath(gateway.workingDirectory), gateway);
+  const sessionId = invocationSessionId('openSession', params, context);
+  if (context?.action !== 'openSession' || typeof params.instructions !== 'string' || admitted.has(sessionId))
+    rejected('managed OAuth open is outside the current invocation');
+  const job = windowsProviderHostScopeFor(sessionId);
+  if (!job) rejected('Windows invocation Job unavailable');
+  const requested = context.requestedNativeSessionId;
+  const scope = await readCodexV2OAuthScope(context, params.model, job);
+  if (requested && !(await codexV2OAuthReceipt(scope.key, requested, false)))
+    return { ok: false, code: 'failed', reason: 'Ownership of the saved Codex OAuth history could not be verified' };
+  signal.throwIfAborted();
+  let used = false;
+  const result = agentAdapterOpenResultSchema.parse(
+    await invokeModule(
+      'openSession',
+      {
+        ...params,
+        cwd: scope.cwd,
+        resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
+      },
+      signal,
+      {
+        async openProcess(request, requestedSignal) {
+          if (
+            used ||
+            request.hostSessionId !== sessionId ||
+            request.args.length !== 1 ||
+            request.args[0] !== 'app-server'
+          )
+            rejected('managed OAuth process request exceeds its grant');
+          used = true;
+          const lifetime = AbortSignal.any([signal, requestedSignal]);
+          lifetime.throwIfAborted();
+          const command = await resolvePinnedExecutable(lifetime);
+          if (!command) rejected('native executable unavailable');
+          const host = await job.take();
+          const current = await readCodexV2OAuthScope(context, params.model, job);
+          if (current.key !== scope.key) rejected('managed OAuth execution scope changed');
+          await context.nativeLaunch?.assertSessionBindingCurrent?.();
+          lifetime.throwIfAborted();
+          return launchCodexV2AppServer(host, { command, args: current.args, cwd: current.cwd, env: current.env });
+        },
+      },
+    ),
+  );
+  if (!result.ok) return result;
+  if (!used || result.binding.state !== 'bound') rejected('managed OAuth connection did not observe a native ID');
+  const { nativeSessionId } = result.binding;
+  if (requested && nativeSessionId !== requested) rejected('managed OAuth connection changed the saved native ID');
+  signal.throwIfAborted();
+  if (!requested && !(await codexV2OAuthReceipt(scope.key, nativeSessionId, true)))
+    rejected('the managed OAuth native binding could not be recorded');
+  admitted.set(sessionId, { instructions: params.instructions, scopeKey: scope.key });
+  return result;
+}
+
+async function startTurn(
+  invokeModule: ModuleInvoke,
+  admitted: RegisteredTurns,
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+  context: AgentAdapterV2HostContext | undefined,
+  usesOAuth: boolean,
+) {
+  const sessionId = invocationSessionId('startTurn', params, context);
+  let scopeKey: string;
+  let beforeProviderLaunch: Awaited<ReturnType<typeof readCodexV2OAuthScope>>['beforeProviderLaunch'];
+  if (usesOAuth) {
+    const job = windowsProviderHostScopeFor(sessionId);
+    if (!job) rejected('Windows invocation Job unavailable');
+    const current = await readCodexV2OAuthScope(context, params.model, job);
+    scopeKey = current.key;
+    beforeProviderLaunch = current.beforeProviderLaunch;
+  } else {
+    const gateway = resolveCodexV2Gateway(context, params.model);
+    scopeKey = codexV2SessionScopeKey(await realpath(gateway.workingDirectory), gateway);
+    beforeProviderLaunch = gateway.beforeProviderLaunch;
+  }
   const prior = admitted.get(sessionId);
   if (!prior || prior.scopeKey !== scopeKey || params.invocationId !== sessionId || typeof params.prompt !== 'string')
     rejected('turn is not bound to the authorized session');
-  await gateway.beforeProviderLaunch?.({
+  await beforeProviderLaunch?.({
     v: 1,
     message: { body: params.prompt },
     nativeInstructions: prior.instructions ? [{ body: prior.instructions }] : [],
@@ -198,6 +285,7 @@ async function startTurn(
     tools: { finalSurface: 'declared_only', declaredServerNames: [], catCafeSchemas: [] },
     providerNativeVisibility: 'unknown',
   });
+  if (usesOAuth) await context?.nativeLaunch?.assertSessionBindingCurrent?.();
   signal.throwIfAborted();
   return invokeModule('startTurn', params, signal);
 }
@@ -205,6 +293,7 @@ async function startTurn(
 /** The package owns App Server RPC; this local canary only authorizes the Host transport. */
 export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
   return ({ instance, packageRecord }, declaration, invokeModule) => {
+    const digest = instance.packageDigest;
     if (
       process.platform !== 'win32' ||
       instance.pluginId !== pluginId ||
@@ -212,8 +301,10 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
       declaration.id !== contributionId ||
       declaration.protocolVersion !== 2 ||
       packageRecord.provenance?.kind !== 'local-archive' ||
-      instance.packageDigest !== archiveDigest ||
-      packageRecord.packageDigest !== archiveDigest
+      (digest !== priorArchiveDigest &&
+        digest !== codexV2ImportArchiveDigest &&
+        digest !== codexV2OAuthArchiveDigest) ||
+      packageRecord.packageDigest !== digest
     )
       return;
     const admitted: RegisteredTurns = new Map();
@@ -223,11 +314,19 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
       signal,
       context,
     ) => {
+      const usesOAuth = digest === codexV2OAuthArchiveDigest && context?.executionAccount?.authType === 'oauth';
       switch (action) {
         case 'openSession':
+          if (usesOAuth) return openOAuthSession(invokeModule, admitted, params, signal, context);
+          if (digest === priorArchiveDigest && context?.nativeLaunch?.codexImportedHistory)
+            return {
+              ok: false,
+              code: 'resume_unavailable',
+              reason: 'Update the Codex adapter to resume imported history',
+            };
           return openSession(invokeModule, admitted, params, signal, context);
         case 'startTurn':
-          return startTurn(invokeModule, admitted, params, signal, context);
+          return startTurn(invokeModule, admitted, params, signal, context, usesOAuth);
         case 'input':
           if (Array.isArray(params.images) && params.images.length)
             return { status: 'rejected', reason: 'invalid_input' };

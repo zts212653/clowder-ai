@@ -153,7 +153,12 @@ export function readCodexLaunchProjection(
   cwd: string,
   args: readonly string[] = [],
   options: { nativeHome?: string } = {},
-): { config: Record<string, unknown>; layers: CodexLaunchConfigLayer[]; requirements: Record<string, unknown> } {
+): {
+  config: Record<string, unknown>;
+  layers: CodexLaunchConfigLayer[];
+  requirements: Record<string, unknown>;
+  hasConfiguredMcp: boolean;
+} {
   const nativeHome = options.nativeHome ?? process.env.HOME ?? homedir();
   let nativeProfile: string | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -186,7 +191,9 @@ export function readCodexLaunchProjection(
   );
   const legacyProfile = typeof selection.profile === 'string' ? selection.profile : undefined;
   const layers: CodexLaunchConfigLayer[] = [];
+  let hasConfiguredMcp = false;
   const add = (kind: CodexLaunchConfigLayer['kind'], source: string, baseDir: string, raw: Record<string, unknown>) => {
+    hasConfiguredMcp ||= Object.keys(codexConfigRecord(raw.mcp_servers)).length > 0;
     const selected = codexSensitiveProjection(raw);
     layers.push({ kind, source, baseDir, config: normalizeSqliteLayer(selected, baseDir, nativeHome) });
   };
@@ -222,9 +229,9 @@ export function readCodexLaunchProjection(
   for (const baseDir of codexProjectConfigDirectories(cwd, selection)) {
     if (resolve(baseDir) === resolve(home)) continue;
     const source = join(baseDir, 'config.toml');
-    const projected = codexSensitiveProjection(readConfig(source));
-    for (const key of denied) delete projected[key];
-    add('project', source, baseDir, projected);
+    const project = readConfig(source);
+    for (const key of denied) delete project[key];
+    add('project', source, baseDir, project);
   }
   if (legacyProfile)
     add(
@@ -257,7 +264,12 @@ export function readCodexLaunchProjection(
     baseDir: dirname(requirementsPath),
     config: requirements,
   });
-  return { config, layers, requirements };
+  return {
+    config,
+    layers,
+    requirements,
+    hasConfiguredMcp: hasConfiguredMcp || Object.keys(codexConfigRecord(rawRequirements.mcp_servers)).length > 0,
+  };
 }
 export function readCodexLaunchConfig(
   home: string,

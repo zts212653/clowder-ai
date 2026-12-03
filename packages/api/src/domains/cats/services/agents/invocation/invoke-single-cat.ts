@@ -674,6 +674,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { HostProviderLaunchRejected } from '../session-contract/types.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
   completeCapsuleForRuntimeReplacement,
@@ -1753,6 +1754,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const scopedMemberLaunch = captureScopedMemberLaunch(params, frozenExecutionBinding.workspace.workingDirectory);
   const isScopedMember = scopedMemberLaunch !== undefined;
   const usesOpenCodeRunJson = !isScopedMember && frozenExecutionBinding.implementation?.key === openCodeV2CanaryRoleRef;
+  const requiresStrictSavedResume =
+    !isScopedMember &&
+    service.requiresExactSavedResume?.({ registeredAcpLaunch: frozenExecutionBinding.registeredAcpLaunch }) === true;
   await scopedMemberLaunch?.assertCurrent();
   const isAgyNative = usesAgyNativeCarrier(service);
   assertToolExecutionPolicySupported(service, effectiveToolExecutionPolicy);
@@ -3017,7 +3021,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             // only repeated restore failures indicate a toxic session.
             const MAX_CONSECUTIVE_FAILURES = 3;
             const isOverflow = (activeRec.consecutiveRestoreFailures ?? 0) >= MAX_CONSECUTIVE_FAILURES;
-            if (isOverflow && deps.sessionSealer && !usesOpenCodeRunJson) {
+            if (isOverflow && deps.sessionSealer && !usesOpenCodeRunJson && !requiresStrictSavedResume) {
               let sealOk = false;
               try {
                 const result = await preflightRace(
@@ -3046,7 +3050,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             }
           }
         }
-      } catch {
+      } catch (error) {
+        signal.throwIfAborted();
+        if (requiresStrictSavedResume)
+          throw new Error('Cannot verify the saved native session; no replacement session was created.', { cause: error });
         if (usesOpenCodeRunJson && sessionId)
           throw new Error('Cannot verify the existing OpenCode session; no replacement session was created.');
         // R9 P1: Fail-closed — if chain store read fails, discard sessionId.
@@ -3087,6 +3094,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           if (boundRecord) {
             logicalRecord = boundRecord;
           } else {
+            if (requiresStrictSavedResume) throw new Error('session_runtime_id_binding_conflict');
             log.warn(
               { catId, threadId, userId, invocationId, cliSessionId: sessionId },
               'Discarding stale resume identity after logical-session binding conflict',
@@ -4384,7 +4392,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
-    const exactResumeId = requiresImportedHistory || usesRegisteredOpenCode ? sessionId : undefined;
+    const exactResumeId = requiresImportedHistory || usesRegisteredOpenCode || requiresStrictSavedResume ? sessionId : undefined;
     const codexImportedHistory = resolveCodexImportedHistory(
       activeSessionRecordForResume,
       hostExecutionBoundary,
@@ -4996,11 +5004,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       if (msg.type === 'session_init' && msg.sessionId) {
         appliedIdentityCoordinate = undefined;
         if (exactResumeId && msg.sessionId !== exactResumeId) {
-          throw new Error(
-            requiresImportedHistory
-              ? 'The imported native session was not resumed; refusing to replace its history'
-              : 'The saved OpenCode session was not resumed; refusing to replace its history',
-          );
+          const history = requiresImportedHistory
+            ? 'imported native'
+            : usesRegisteredOpenCode
+              ? 'saved OpenCode'
+              : 'saved native';
+          throw new Error(`The ${history} session was not resumed; refusing to replace its history`);
         }
         log.info(
           { cliSessionId: msg.sessionId, threadId, catId, userId, invocationId },
@@ -5990,10 +5999,26 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               .catch(() => {});
           }
         : undefined;
+      const providerSessionStore = deps.sessionChainStore;
+      const logicalSessionId = invocationPolicyRecordId;
+      const targetSession = activeSessionRecordForResume;
+      const expectedCliSessionId = targetSession?.id === logicalSessionId ? targetSession?.cliSessionId : undefined;
+      const assertSessionBindingCurrent = providerSessionStore && logicalSessionId
+        ? async () => {
+            signal.throwIfAborted();
+            const identityHolds = await preflightRace(
+              Promise.resolve().then(() => providerSessionStore.isActiveOwnerSession(logicalSessionId, expectedCliSessionId)),
+              'sessionIdentity.providerEntry',
+              signal,
+            );
+            if (!identityHolds) throw new HostProviderLaunchRejected('session_identity_changed_before_provider_entry');
+          }
+        : undefined;
       const options: AgentServiceOptions = {
         hostSessionId: activeSessionRecordForResume?.id,
         ...(sessionId ? { sessionId } : {}),
         ...baseOptions,
+        ...(requiresStrictSavedResume && assertSessionBindingCurrent ? { assertSessionBindingCurrent } : {}),
         onRecallInputUpdate,
         onAcpCarrierLateExit: (exit) => lateAcpExits.set(serviceIter, exit),
         ...(params.liveCompanion
@@ -6218,17 +6243,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // Session identity fence (read-only, atomic in the store): the logical session must still be the
         // active owner and carry the native ID this turn resumes. A concurrent bind/restore/registration
         // during prompt preparation would otherwise send the task to a stale native session.
-        const store = deps.sessionChainStore;
-        const logicalId = invocationPolicyRecordId;
-        const target = activeSessionRecordForResume;
-        const expectedCliSessionId = target?.id === logicalId ? target.cliSessionId : undefined;
-        signal.throwIfAborted();
-        const identityHolds = await preflightRace(
-          Promise.resolve().then(() => store.isActiveOwnerSession(logicalId, expectedCliSessionId)),
-          'sessionIdentity.providerEntry',
-          signal,
-        );
-        if (!identityHolds) throw new Error('session_identity_changed_before_provider_entry');
+        await assertSessionBindingCurrent?.();
       }
       // #1838: a covered Windows provider runs in hosts whose own kernel jobs own its tree; the API
       // stays outside every job. The first host is owned and linked to this exact execution BEFORE
