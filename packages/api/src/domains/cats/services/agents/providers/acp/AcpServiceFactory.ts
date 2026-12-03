@@ -23,6 +23,7 @@ import { resolveEffectiveOpenCodeModel } from '../../../../../../config/opencode
 import { invalidateCliCommand, resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan, type WindowsSpawnPlan } from '../../../../../../utils/cli-spawn-win.js';
 import { saveSpan } from '../../../../../../utils/member-save-diagnostics.js';
+import { prepareWindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import type { AgentRegistrationFailure } from '../../registry/AgentServiceUnavailableError.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../../registry/AgentServiceUnavailableError.js';
 import { prepareDshSecretPatch, verifyDshSecretPatch } from '../dsh-secret-patch.js';
@@ -39,6 +40,7 @@ import { createAcpPoolSpawnSignature } from './acp-pool-signature.js';
 import { prepareAcpProcessEnv, tryPrepareAcpProcessEnv } from './acp-spawn-env.js';
 import { denyAgyAcpPermission } from './agy/agy-acp-permission.js';
 import { prepareAgyAcpProfile } from './agy/agy-acp-profile.js';
+import { retainAgyAcpProfileCarrier } from './agy/agy-acp-profile-carrier.js';
 import type { AgyAcpConfig } from './agy/agy-acp-session.js';
 import {
   type AcpBootstrapContext,
@@ -293,6 +295,7 @@ async function ensureAcpPool(
     },
     spawn.antigravity ? { ...acpConfig, supportsMultiplexing: false, rejectActiveSessionLease: true } : acpConfig,
     () => {
+      const agyProfileHome = process.platform === 'win32' ? spawn.antigravity?.profileHome : undefined;
       const clientCfg = {
         command: bootstrap.command,
         args: bootstrap.args,
@@ -311,6 +314,12 @@ async function ensureAcpPool(
             : ('allow' as const),
         ...(spawn.antigravity
           ? { inheritParentEnv: false, permissionHandler: denyAgyAcpPermission, antigravityDiagnostics: true }
+          : {}),
+        ...(agyProfileHome
+          ? {
+              acquireCarrierLease: () => retainAgyAcpProfileCarrier(agyProfileHome, true),
+              prepareProviderHost: prepareWindowsProviderHost,
+            }
           : {}),
       };
       return acpConfig.transport === 'httpstream' ? new AcpHttpStreamClient(clientCfg) : new AcpClient(clientCfg);

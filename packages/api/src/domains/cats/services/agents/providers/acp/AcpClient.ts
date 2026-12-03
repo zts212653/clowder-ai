@@ -15,12 +15,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
 import { resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../utils/cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-supervised-process.js';
+import { clearWindowsJobOwner, type WindowsJobOwnerRecord } from '../../../../../../utils/windows-job-owner.js';
+import type { WindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from '../pi/pi-bridge-contract.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
@@ -37,7 +40,7 @@ import {
   parseDshTurnInputState,
   parseDshTurnSteerResult,
 } from './dsh/dsh-turn-protocol.js';
-import { type AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import { AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -95,6 +98,10 @@ export type AcpPermissionHandler = (
  */
 export type AcpSessionRequestHandler = (req: AcpAgentRequest) => Promise<Record<string, unknown>>;
 
+type AcpCarrierLease = (() => Promise<void>) & {
+  bindWindowsJob?: (job: WindowsJobOwnerRecord) => void;
+};
+
 export interface AcpClientConfig {
   /** CLI command (e.g. 'gemini') */
   command: string;
@@ -114,6 +121,8 @@ export interface AcpClientConfig {
   inheritParentEnv?: boolean;
   /** Official AGY 1.4 reports some errors as text + end_turn; exact provider stderr supplies failure provenance. */
   antigravityDiagnostics?: boolean;
+  acquireCarrierLease?: () => Promise<AcpCarrierLease>;
+  prepareProviderHost?: () => Promise<WindowsProviderHost>;
   /** Inject spawn function for testing */
   spawnFn?: typeof nodeSpawn;
   /** Custom permission request handler. Missing handlers fail closed. */
@@ -298,6 +307,10 @@ export class AcpClient {
   private closing?: Promise<void>;
   private exited = false;
   private canConfirmLateExit = true;
+  private carrierLease?: Promise<AcpCarrierLease>;
+  private releasingCarrierLease?: Promise<void>;
+  private providerHost?: Promise<WindowsProviderHost>;
+  private providerTreeStopped = false;
   /** Sessions whose local prompt ended before provider completion was acknowledged. */
   private readonly unquiescedSessionIds = new Set<string>();
   /** Sessions whose latest prompt received its final RPC response, success or provider error. */
@@ -425,10 +438,24 @@ export class AcpClient {
       spawnOpts.env = supervised.env;
     }
 
+    if (this.config.acquireCarrierLease) this.carrierLease = this.config.acquireCarrierLease();
+    const carrierLease = this.carrierLease && (await this.carrierLease);
+    if (this.closed) throw new Error('ACP client closed before spawn');
+    if (this.config.prepareProviderHost) this.providerHost = this.config.prepareProviderHost();
+    const host = this.providerHost && (await this.providerHost);
+    if (this.closed) throw new Error('ACP client closed before spawn');
+
     if (IS_WINDOWS && !this.config.spawnFn) this.config.verifyBootstrapCwd?.(command, args, childEnv);
     this.cwdIdentityTracker.capture();
     this.canConfirmLateExit = !IS_WINDOWS || !spawnOpts.shell;
-    this.child = doSpawn(command, args, spawnOpts) as ChildProcess;
+    if (carrierLease?.bindWindowsJob) {
+      if (!host) throw new Error('ACP carrier requires a prepared Windows provider Job');
+      // The provider must not launch before its exact Job is on the profile lease.
+      carrierLease.bindWindowsJob(host.job);
+    }
+    this.child = host
+      ? host.launch({ command, args, cwd: this.config.cwd, env: spawnOpts.env, shell: spawnOpts.shell })
+      : (doSpawn(command, args, spawnOpts) as ChildProcess);
 
     this.child.stderr?.on('data', (chunk: Buffer) => {
       if (this.config.antigravityDiagnostics) {
@@ -462,6 +489,9 @@ export class AcpClient {
       log.info({ childPid: this.child?.pid }, 'ACP process exited: code=%s signal=%s', code, signal);
       this.exited = true;
       this.rejectAllPending(new Error(`ACP process exited: code=${code} signal=${signal}`));
+      this.releaseStoppedCarrier()?.catch((err: unknown) =>
+        log.warn({ err, childPid: this.child?.pid }, 'ACP carrier lease release failed after exit'),
+      );
     });
 
     this.startReading();
@@ -1113,13 +1143,58 @@ export class AcpClient {
 
     this.rl?.close();
     this.rejectAllPending(new Error('ACP client closed'));
-    if (this.child?.pid !== undefined && !this.exited)
+    if (!this.providerHost && this.child?.pid !== undefined && !this.exited)
       await shutdownAcpChild(
         this.child,
         KILL_GRACE_MS,
         this.initResult?.agentInfo?.name === PI_BRIDGE_NAME,
         this.canConfirmLateExit,
       );
+
+    const stopping = this.releaseStoppedCarrier();
+    if (!this.providerHost || !stopping) return stopping;
+    const timer = new AbortController();
+    try {
+      const stopped = await Promise.race([
+        stopping.then(() => true),
+        delay(KILL_GRACE_MS + 1000, false, { signal: timer.signal }),
+      ]);
+      if (stopped) return;
+      if (!this.child) throw new Error('ACP provider Job did not retire after setup');
+      const child = this.child;
+      throw new AcpChildExitTimeout(
+        child,
+        stopping.then(() => ({ exitedAt: Date.now(), code: child.exitCode, signal: child.signalCode })),
+      );
+    } finally {
+      timer.abort();
+    }
+  }
+
+  private releaseStoppedCarrier(): Promise<void> | undefined {
+    if (!this.carrierLease && !this.providerHost) return;
+    this.releasingCarrierLease ??= (async () => {
+      // A failed preparation launches nothing. A prepared Job owns the entire provider tree.
+      const host = await this.providerHost?.catch(() => undefined);
+      if (host) {
+        let evidence = await host.close().catch(() => undefined);
+        while (evidence?.verdict !== 'absent') {
+          await delay(300, undefined, { ref: false });
+          evidence = await host.close().catch(() => undefined);
+        }
+        this.providerTreeStopped = true;
+      }
+      const release = await this.carrierLease?.catch(() => undefined);
+      await release?.();
+      if (host) {
+        try {
+          clearWindowsJobOwner(host.job.path);
+        } catch (err) {
+          log.warn({ err, childPid: this.child?.pid }, 'Could not clear retired ACP provider Job record');
+        }
+      }
+    })();
+    return this.releasingCarrierLease;
   }
 
   get pid(): number | undefined {
@@ -1135,11 +1210,10 @@ export class AcpClient {
   }
 
   /**
-   * True only after the child emitted its own exit event. A transport error sets `closed` and makes
-   * `isAlive` false without any native exit, so availability is not stop proof.
+   * A Job-backed carrier needs whole-tree exit proof. Other carriers use their own exit event.
    */
   get hasExited(): boolean {
-    return this.exited;
+    return this.providerHost ? this.providerTreeStopped : this.exited;
   }
 
   /** True when the latest prompt received a final RPC response, including a provider error. */
