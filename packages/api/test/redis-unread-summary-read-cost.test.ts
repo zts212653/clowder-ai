@@ -22,7 +22,10 @@ test('unread counts fold each metadata batch without fetching ordinary message t
   assert.equal(stats.threadIdReads, 0);
 });
 
-for (const [storedThreadId, unreadCount] of [['reader-cost', 1], ['different-thread', 0]] as const) {
+for (const [storedThreadId, unreadCount] of [
+  ['reader-cost', 1],
+  ['different-thread', 0],
+] as const) {
   test(`Hold Ball unread checks the stored thread ID ${storedThreadId}`, async () => {
     const fixture = unreadProjectionFixture(1, undefined, undefined, [
       {

@@ -274,7 +274,9 @@ async function foldUnreadFieldBatch(
   if (holdOffsets.length > 0) {
     const pipeline = redis.pipeline();
     // Check the stored thread ID and extra alongside the fresh eligibility fields.
-    holdOffsets.forEach((index) => pipeline.hmget(MessageKeys.detail(batch[index]!), ...UNREAD_FIELDS, 'threadId', 'extra'));
+    holdOffsets.forEach((index) =>
+      pipeline.hmget(MessageKeys.detail(batch[index]!), ...UNREAD_FIELDS, 'threadId', 'extra'),
+    );
     const holds = (await measure('messageMetadataReadMs', () =>
       awaitStoreRead(pipeline.exec(), options),
     )) as PipelineResults;
