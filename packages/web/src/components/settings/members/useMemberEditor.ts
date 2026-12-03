@@ -5,7 +5,8 @@ import type { CatData } from '@/hooks/useCatData';
 import { API_URL, apiFetch } from '@/utils/api-client';
 import type { MemberSaveTrace } from '@/utils/member-save-trace';
 import type { TemplateCard } from '../../first-run-quest/TemplateStep';
-import type { AccountsResponse, ProfileItem } from '../../hub-accounts.types';
+import type { AccountsResponse } from '../../hub-accounts.types';
+import { agyNativeCreationIssue, usesAgyNative } from '../../hub-cat-editor.agy';
 import {
   buildCatPayload,
   buildCodexConfigPatches,
@@ -49,7 +50,8 @@ export function useMemberEditor(
     templateId: null,
     section: 'runtime',
   });
-  const [accounts, setAccounts] = useState<ProfileItem[]>([]);
+  const [accountData, setAccountData] = useState<AccountsResponse>();
+  const accounts = accountData?.providers ?? [];
   const [templates, setTemplates] = useState<TemplateCard[]>([]);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -83,7 +85,9 @@ export function useMemberEditor(
             (changedFields(stored.form, stored.baseline) > 0 ||
               JSON.stringify(stored.strategy) !== JSON.stringify(stored.strategyBaseline) ||
               JSON.stringify(stored.codexSettings) !== JSON.stringify(stored.codexBaseline))
-            ? stored
+            ? !cat && usesAgyNative(stored.form) && stored.form.configurationSource === 'native_tool'
+              ? { ...stored, form: { ...stored.form, configurationSource: 'managed_account' } }
+              : stored
             : {
                 version: 1,
                 form: initialState(cat),
@@ -92,7 +96,7 @@ export function useMemberEditor(
                 section: stored?.section ?? 'runtime',
               },
         );
-        setAccounts(accountData.providers);
+        setAccountData(accountData);
         setTemplates(templateData.templates);
         setReady(true);
       })
@@ -189,7 +193,7 @@ export function useMemberEditor(
   }, []);
   const switchRuntime = (next: RuntimeChoice) => {
     setNotice(null);
-    setDraft((previous) => switchMemberRuntime(previous, next));
+    setDraft((previous) => switchMemberRuntime(previous, next, accountData));
   };
   const setSection = (section: string) => setDraft((previous) => ({ ...previous, section }));
   const chooseTemplate = (template: TemplateCard | null) =>
@@ -242,6 +246,11 @@ export function useMemberEditor(
     }
     if (form.clientId === 'acp' && form.carrier !== 'acp') {
       setError('请选择 ACP 接入方式，并填写有效的启动程序与参数。');
+      return;
+    }
+    const agyIssue = !baseline && agyNativeCreationIssue(form, accounts);
+    if (agyIssue) {
+      setError(agyIssue);
       return;
     }
     if (saving) return;

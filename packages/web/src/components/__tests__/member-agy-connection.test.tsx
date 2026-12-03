@@ -58,8 +58,8 @@ beforeEach(() => {
   saved.mockClear();
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/cats/runtime-models') return Response.json({ status: 'configured', models: [] });
-    if (init?.method === 'PATCH') {
-      expect(path).toBe('/api/cats/gemini-argon');
+    if (init?.method === 'PATCH' || init?.method === 'POST') {
+      expect(path).toBe(init.method === 'POST' ? '/api/cats' : '/api/cats/gemini-argon');
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       writes.push(body);
       stored = { ...stored, ...body, configurationRevision: 'after' } as CatData;
@@ -81,6 +81,48 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+});
+
+it('creates a manual AGY Native member using the eligible OAuth account and an explicit model', async () => {
+  providers = [
+    { id: 'overrides', clientId: 'google', authType: 'oauth', envVars: { EXAMPLE: 'fixture' } },
+    {
+      id: 'custom-login',
+      clientId: 'google',
+      authType: 'oauth',
+      displayName: 'Personal login',
+      models: [profile.model],
+    },
+  ];
+  await render(null);
+  const name = Array.from(host.querySelectorAll('label'))
+    .find((label) => label.textContent === '名字')
+    ?.querySelector('input');
+  expect(name).toBeDefined();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'AGY teammate');
+    name?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await select('使用工具', 'manual:google');
+  expect(host.querySelector('select[aria-label="使用连接"]')).toHaveProperty('value', 'custom-login');
+  expect(host.querySelector('option[value="overrides"]')).toBeNull();
+  expect(host.textContent).toContain('思考强度可留空');
+  await click('添加伙伴');
+  expect(host.textContent).toContain('模型需填写实际模型 ID');
+  expect(writes).toHaveLength(0);
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="combobox"]')?.click());
+  await click(profile.model);
+  await click('添加伙伴');
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    clientId: 'google',
+    carrier: 'cli',
+    configurationSource: 'managed_account',
+    accountRef: 'custom-login',
+    defaultModel: profile.model,
+    agyProfile: { carrier: 'native', model: profile.model, autoApprove: false, trustedWorkspaces: ['/isolated'] },
+  });
+  expect(writes[0]).not.toHaveProperty('cli.effort');
 });
 
 it('selects the detected AGY Native tool and never offers retired Gemini/IDE entries', async () => {
@@ -225,8 +267,10 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
 });
-async function render(cat = stored) {
-  await act(async () => root.render(<MemberSettingsPage cat={cat} cats={[cat]} onSaved={saved} onBack={() => {}} />));
+async function render(cat: CatData | null = stored) {
+  await act(async () =>
+    root.render(<MemberSettingsPage cat={cat} cats={cat ? [cat] : []} onSaved={saved} onBack={() => {}} />),
+  );
 }
 async function click(text: string) {
   const button = [...host.querySelectorAll('button')].find((element) => element.textContent === text);

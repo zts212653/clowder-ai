@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CatData } from '@/hooks/useCatData';
 import { buildCatPayload } from '../../hub-cat-editor.payload';
-import { recommendNativePartners } from '../native-onboarding';
+import { nativeRuntimeSelectable, recommendNativePartners } from '../native-onboarding';
 
 const templates = [
   { id: 'ragdoll', name: '布偶猫', nickname: '宪宪' },
@@ -34,6 +34,20 @@ const runtimes = [
 ];
 
 describe('native onboarding recommendations', () => {
+  it('offers AGY Native as a managed connection and waits for an explicit model choice', () => {
+    const runtime = {
+      id: 'agy-native',
+      label: 'AGY Native',
+      clientId: 'google' as const,
+      agyCarrier: 'native' as const,
+      installed: true,
+      models: [],
+    };
+    const [withoutAccount] = recommendNativePartners([runtime], templates, [], 'agy');
+    expect(withoutAccount.form.configurationSource).toBe('managed_account');
+    expect(nativeRuntimeSelectable(runtime, withoutAccount.form)).toBe(false);
+    expect(withoutAccount.selected).toBe(false);
+  });
   it('keeps distinct tools needing ACP setup visible instead of deduplicating absent descriptors', () => {
     const pending = ['DSH', 'Pi'].map((label) => ({
       id: label.toLowerCase(),

@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import type { ProfileItem } from '../hub-accounts.types';
+import { agyNativeCreationIssue, usesAgyNative } from '../hub-cat-editor.agy';
+import { AgyNativeFields } from '../hub-cat-editor-agy';
 import { MemberRuntimeFields } from '../settings/members/MemberRuntimeFields';
 import { nativeAcpProfileLabel, nativeAcpProfileMessage } from '../settings/members/native-acp-profile-status';
 import { usesDefaultNativeIdentity } from '../settings/members/native-login-state';
@@ -12,6 +15,7 @@ export function NativePartnerCard({
   created,
   disabled = false,
   compact = false,
+  agyAccounts = [],
   patch,
   onValidityChange,
 }: {
@@ -19,13 +23,16 @@ export function NativePartnerCard({
   created: boolean;
   disabled?: boolean;
   compact?: boolean;
+  agyAccounts?: ProfileItem[];
   patch: (change: Partial<NativePartner>) => void;
   onValidityChange: (valid: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { runtime, form } = partner;
   const available = runtime.installed && (runtime.clientId !== 'acp' || Boolean(runtime.acp));
-  const selectable = nativeRuntimeSelectable(runtime, form);
+  const agyNative = usesAgyNative(form);
+  const agyIssue = !created && agyNative ? agyNativeCreationIssue(form, agyAccounts) : undefined;
+  const selectable = nativeRuntimeSelectable(runtime, form) && (!agyNative || created || agyAccounts.length > 0);
   const detectedConfiguration = usesDetectedRuntimeConfiguration(form, runtime);
   const defaultIdentity = usesDefaultNativeIdentity(form) && detectedConfiguration;
   const model = nativeModelLabel(
@@ -44,7 +51,7 @@ export function NativePartnerCard({
           type="checkbox"
           aria-label={`加入 ${runtime.label} 伙伴`}
           checked={partner.selected}
-          disabled={!selectable || disabled}
+          disabled={disabled || (!selectable && !(agyNative && partner.selected))}
           onChange={(e) => patch({ selected: e.target.checked })}
           className="h-5 w-5 shrink-0 accent-[var(--color-cafe-accent)]"
         />
@@ -99,7 +106,9 @@ export function NativePartnerCard({
       <p className={`${compact ? '' : 'ml-8'} mt-3 text-sm text-cafe-muted`}>
         {profileMessage ||
           (available
-            ? `模型：${model || '由工具决定（未读取）'}${form.defaultModel ? ' · 角色自选' : runtime.modelSource === 'tool_recent' && detectedConfiguration ? ' · 跟随最近选择' : ' · 跟随工具'}${effort ? ` · 强度：${effort}` : ''}`
+            ? agyNative && !form.defaultModel
+              ? '模型：请选择实际模型 ID'
+              : `模型：${model || '由工具决定（未读取）'}${form.defaultModel ? ' · 角色自选' : runtime.modelSource === 'tool_recent' && detectedConfiguration ? ' · 跟随最近选择' : ' · 跟随工具'}${effort ? ` · 强度：${effort}` : ''}`
             : runtime.discoveryStatus === 'adapter_missing'
               ? '已发现 Pi。需要 ACP 适配器后才能通过此入口接入。'
               : runtime.label === 'DSH'
@@ -107,6 +116,9 @@ export function NativePartnerCard({
                 : `安装并登录 ${runtime.label} 后，重新检测即可加入。`)}
       </p>
       {!available && <NativeInstallHelp runtime={runtime} />}
+      {available && agyIssue && (partner.selected || !agyAccounts.length) && (
+        <output className="mt-3 block text-sm text-conn-amber-text">{agyIssue}</output>
+      )}
       {partner.missingExisting && !created && (
         <p className="mt-3 text-sm text-cafe-secondary">原伙伴已不在当前名单中。确认创建后，会按保留的配置重新添加。</p>
       )}
@@ -176,13 +188,14 @@ export function NativePartnerCard({
           <MemberRuntimeFields
             nativeSetup
             form={form}
-            accounts={[]}
+            accounts={agyAccounts}
             patch={(change) => patch({ form: { ...form, ...change } })}
             t={chinese}
-            accountHref="/settings?s=members"
+            accountHref="/settings?s=accounts&client=google"
             editing={false}
             onValidityChange={onValidityChange}
           />
+          {agyNative && <AgyNativeFields form={form} onChange={(change) => patch({ form: { ...form, ...change } })} />}
         </fieldset>
       )}
     </article>

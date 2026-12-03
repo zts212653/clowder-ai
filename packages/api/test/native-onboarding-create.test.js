@@ -9,8 +9,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import Fastify from 'fastify';
 import { bootstrapCatCatalog } from '../dist/config/cat-catalog-store.js';
+import { accountsRoutes } from '../dist/routes/accounts.js';
 import { catsRoutes } from '../dist/routes/cats.js';
 import { discoverAdditionalRuntimes } from '../dist/routes/native-additional-runtimes.js';
+import { discoverNativeRuntimes } from '../dist/routes/native-runtimes.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { selectFakeCodexHome } from './helpers/fake-codex-home.js';
 
@@ -81,11 +83,15 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
         models: [],
         acp: { command: 'node', startupArgs: ['fixture-dsh.js', '--profile', 'acp'] },
       },
+      discoverNativeRuntimes(root, (command) => (command === 'agy' ? process.execPath : null)).runtimes.find(
+        (runtime) => runtime.id === 'agy-native',
+      ),
       ...discoverAdditionalRuntimes(root, (command) => (command === 'pi-acp' ? null : process.execPath), {
         piBridgeEntry,
       }),
     ];
     await app.register(catsRoutes, { nativeRuntimeDiscovery: async () => ({ runtimes }) });
+    await app.register(accountsRoutes);
     const headers = { 'x-cat-cafe-user': 'default-user', 'x-cat-cafe-onboarding-journey': randomUUID() };
     const templates = (await app.inject({ url: '/api/cat-templates', headers })).json().templates;
     assert.ok(templates.length > 0);
@@ -223,6 +229,50 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
       recommendNativePartners(runtimes, templates, readback.json().cats, randomUUID()).filter((p) => p.existingId)
         .length,
       5,
+    );
+    const discovery = (await app.inject({ url: '/api/cats/native-runtimes', headers })).json();
+    const newAccount = await app.inject({
+      method: 'POST',
+      url: '/api/accounts',
+      headers: manualHeaders,
+      payload: { clientId: 'google', authType: 'oauth', displayName: 'Fixture AGY login' },
+    });
+    assert.equal(newAccount.statusCode, 200, newAccount.body);
+    const account = newAccount.json().profile;
+    const accountsResponse = await app.inject({ url: '/api/accounts', headers });
+    assert.equal(accountsResponse.statusCode, 200, accountsResponse.body);
+    const accounts = accountsResponse.json();
+    const agy = recommendNativePartners(discovery.runtimes, templates, [], 'agy', accounts).find(
+      (partner) => partner.id === 'agy-native',
+    );
+    const model = 'gemini-3.8-flash-high';
+    const agyRequest = buildNativeCreationPayload({
+      ...agy.form,
+      defaultModel: model,
+    });
+    const createdAgy = await app.inject({
+      method: 'POST',
+      url: '/api/cats',
+      headers: manualHeaders,
+      payload: agyRequest,
+    });
+    assert.equal(createdAgy.statusCode, 201, createdAgy.body);
+    assert.equal(agyRequest.configurationSource, 'managed_account');
+    assert.equal(agyRequest.accountRef, account.id);
+    assert.deepEqual(agyRequest.agyProfile.trustedWorkspaces, [accounts.projectPath]);
+    assert.equal(agyRequest.agyProfile.autoApprove, false);
+    assert.equal(agyRequest.cli?.effort, undefined);
+    const withAgy = await app.inject({ url: '/api/cats', headers });
+    assert.equal(withAgy.statusCode, 200, withAgy.body);
+    const agyReadback = withAgy.json().cats.find((entry) => entry.id === createdAgy.json().cat.id);
+    assert.equal(agyReadback.defaultModel, model);
+    assert.equal(agyReadback.accountRef, agyRequest.accountRef);
+    assert.deepEqual(agyReadback.agyProfile, agyRequest.agyProfile);
+    assert.equal(
+      recommendNativePartners(discovery.runtimes, templates, [agyReadback], 'after-refresh', accounts).find(
+        (partner) => partner.id === 'agy-native',
+      ).existingId,
+      agyReadback.id,
     );
   } finally {
     await app.close();

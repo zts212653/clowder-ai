@@ -29,7 +29,9 @@ export function FirstRunQuestWizard({ open, onClose, onCreated }: FirstRunQuestW
   if (!open) return null;
   const { draft, loading, busy, error, errorStage } = setup;
   const selected = draft?.partners.filter((p) => p.selected) ?? [];
-  const invalidSelection = selected.some((p) => invalid[p.id] || !p.form.displayName.trim());
+  const invalidSelection = selected.some(
+    (p) => invalid[p.id] || Boolean(setup.agyIssue(p)) || !p.form.displayName.trim(),
+  );
   const available =
     draft?.partners.filter((p) => p.runtime.installed && (p.runtime.clientId !== 'acp' || p.runtime.acp)) ?? [];
 
@@ -140,6 +142,7 @@ export function FirstRunQuestWizard({ open, onClose, onCreated }: FirstRunQuestW
                 <NativePartnerCard
                   key={partner.id}
                   partner={partner}
+                  agyAccounts={setup.agyAccounts}
                   disabled={Boolean(busy)}
                   created={Boolean(draft.created[partner.id] || partner.existingId)}
                   patch={(change) => setup.patchPartner(partner.id, change)}

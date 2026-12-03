@@ -1,5 +1,28 @@
 import type { CatData } from '@/hooks/useCatData';
+import type { ProfileItem } from './hub-accounts.types';
 import type { HubCatEditorFormState } from './hub-cat-editor.model';
+
+export function eligibleAgyNativeAccounts(accounts: ProfileItem[]): ProfileItem[] {
+  return accounts.filter(
+    (account) =>
+      account.clientId === 'google' && account.authType === 'oauth' && !Object.keys(account.envVars ?? {}).length,
+  );
+}
+
+export function agyNativeCreationIssue(form: HubCatEditorFormState, accounts: ProfileItem[]): string | undefined {
+  if (!usesAgyNative(form)) return;
+  if (
+    form.configurationSource !== 'managed_account' ||
+    !eligibleAgyNativeAccounts(accounts).some((a) => a.id === form.accountRef)
+  ) {
+    return '请为 AGY Native 选择可用的 Google OAuth 连接。';
+  }
+  try {
+    buildAgyProfilePatch(form);
+  } catch (error) {
+    return error instanceof Error ? error.message : 'AGY Native Profile 配置无效。';
+  }
+}
 
 export function usesAgyNative(form: Pick<HubCatEditorFormState, 'clientId' | 'carrier' | 'agyNativeEnabled'>) {
   return form.clientId === 'google' && form.carrier !== 'acp' && form.agyNativeEnabled === true;

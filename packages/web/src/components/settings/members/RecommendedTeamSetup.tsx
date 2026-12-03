@@ -27,12 +27,17 @@ export function RecommendedTeamSetup({
   const selected = available.filter((p) => p.selected);
   const pending = selected.filter((p) => !p.existingId && !draft?.created[p.id]);
   const invalidSelection = selected.some(
-    (p) => invalid[p.id] || !p.form.displayName.trim() || Boolean(p.recoverable && !p.existingId),
+    (p) =>
+      invalid[p.id] ||
+      Boolean(setup.agyIssue(p)) ||
+      !p.form.displayName.trim() ||
+      Boolean(p.recoverable && !p.existingId),
   );
   const card = (partner: NonNullable<typeof draft>['partners'][number]) => (
     <NativePartnerCard
       key={partner.id}
       partner={partner}
+      agyAccounts={setup.agyAccounts}
       compact
       created={Boolean(partner.existingId || draft?.created[partner.id])}
       disabled={Boolean(busy)}

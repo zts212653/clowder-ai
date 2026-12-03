@@ -1,5 +1,6 @@
+import type { AccountsResponse } from '../../hub-accounts.types';
 import { serializeCommandArgs } from '../../hub-cat-editor.acp';
-import { usesAgyAcp, usesAgyNative } from '../../hub-cat-editor.agy';
+import { eligibleAgyNativeAccounts, usesAgyAcp, usesAgyNative } from '../../hub-cat-editor.agy';
 import { type HubCatEditorFormState, initialState, splitCommandArgs } from '../../hub-cat-editor.model';
 import { resolveDraftCarrier } from './member-carrier-compat';
 import type { MemberDraft } from './member-editor-state';
@@ -96,13 +97,18 @@ export function rememberedRuntimes(drafts: RuntimeDrafts = {}): RuntimeChoice[] 
   }));
 }
 
-export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
+type RuntimeAccountContext = Pick<AccountsResponse, 'providers' | 'projectPath'>;
+
+export function runtimeDefaults(next: RuntimeChoice, accountContext?: RuntimeAccountContext): RuntimeFields {
   const defaults = initialState();
+  const agyNative = next.agyCarrier === 'native';
+  const agyAccount = agyNative && accountContext ? eligibleAgyNativeAccounts(accountContext.providers)[0] : undefined;
   return {
     ...pickRuntime(defaults),
     clientId: next.clientId,
-    configurationSource: 'native_tool',
-    accountRef: '',
+    configurationSource: agyNative ? 'managed_account' : 'native_tool',
+    accountRef: agyAccount?.id ?? '',
+    agyTrustedWorkspaces: agyNative && accountContext?.projectPath.startsWith('/') ? accountContext.projectPath : '',
     defaultModel: '',
     cliEffort: '',
     cliConfigArgs: [],
@@ -151,8 +157,12 @@ export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEdi
 }
 
 /** Switching changes only the draft. Returning to a tool restores its exact binding and overrides. */
-export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): MemberDraft {
-  const defaults = runtimeDefaults(next);
+export function switchMemberRuntime(
+  draft: MemberDraft,
+  next: RuntimeChoice,
+  accountContext?: RuntimeAccountContext,
+): MemberDraft {
+  const defaults = runtimeDefaults(next, accountContext);
   const nextKey = runtimeKey({ ...draft.form, ...defaults });
   const currentKey = runtimeKey(draft.form);
   if (nextKey === currentKey) {
@@ -161,7 +171,18 @@ export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): Me
     // its existing model, account or profile fields, or changing draft keys.
     return {
       ...draft,
-      form: { ...draft.form, agyNativeEnabled: defaults.agyNativeEnabled, agyAcpEnabled: defaults.agyAcpEnabled },
+      form: {
+        ...draft.form,
+        ...(next.agyCarrier === 'native'
+          ? {
+              configurationSource: 'managed_account',
+              accountRef: draft.form.accountRef || defaults.accountRef,
+              agyTrustedWorkspaces: draft.form.agyTrustedWorkspaces || defaults.agyTrustedWorkspaces,
+            }
+          : {}),
+        agyNativeEnabled: defaults.agyNativeEnabled,
+        agyAcpEnabled: defaults.agyAcpEnabled,
+      },
     };
   }
   const runtimeDrafts = { ...draft.runtimeDrafts, [currentKey]: pickRuntime(draft.form) };
