@@ -1,7 +1,7 @@
 import type { GlobalArtifactDTO } from '@cat-cafe/shared';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import type { BoundedOwnerMessagePage, IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
-import { getTimelineOrderTime } from '../../stores/visibility.js';
+import { getTimelineOrderTime, isThreadMessageVisibleToViewer } from '../../stores/visibility.js';
 import { projectRecentMessageArtifactPage } from './thread-artifacts-aggregator.js';
 
 const SCAN_PAGE_SIZE = 64;
@@ -118,12 +118,17 @@ export async function collectRecentGlobalWorkCandidates(input: {
     const readLimit = Math.min(pageSize, messageLimit - scannedMessages);
     const page = await input.store.getOwnerBeforeBounded(input.userId, cursorTime, readLimit, cursorId, readLimit, {
       includeQueuedCatMessages: true,
+      artifactProjection: true,
     });
     if (!isValidBoundedPage(page, readLimit)) {
       break;
     }
     scannedMessages += page.scannedCount;
-    scannedVisibleMessages.push(...page.messages);
+    scannedVisibleMessages.push(
+      ...page.messages.filter(
+        (message) => input.threadTitles.has(message.threadId) && isThreadMessageVisibleToViewer(message, input.userId),
+      ),
+    );
     boundaryPage = page;
     if (page.exhausted) {
       messageComplete = true;

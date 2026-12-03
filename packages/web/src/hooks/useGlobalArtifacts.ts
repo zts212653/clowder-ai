@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '../utils/api-client';
 import { apiSessionIdentity } from '../utils/api-session-identity';
-import { usePagedGlobalWorks } from './usePagedGlobalWorks';
+import { usePagedGlobalWorks, type WorksFindState } from './usePagedGlobalWorks';
 import { useWorksSourceRefresh, type WorksSourceChange, worksSourceInvalidation } from './useThreadArtifacts';
 
 type WorkLineage = GlobalArtifactsResponse['workLineage'];
@@ -62,9 +62,12 @@ interface UseGlobalArtifactsResult {
   loadingMore?: boolean;
   hasMore?: boolean;
   stale?: boolean;
+  find?: WorksFindState | null;
   loadMore?: () => void;
   restart?: () => void;
   refetch: () => void;
+  findWorks?: (term: string) => void;
+  findContinue?: () => void;
 }
 
 export type GlobalArtifactsQuery = { view: 'recent-works'; limit: number } | { view: 'works' };

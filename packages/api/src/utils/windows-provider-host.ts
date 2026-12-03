@@ -21,6 +21,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import { clearWindowsJobExecutionLink, recordWindowsJobExecutionLink } from './windows-job-execution-links.js';
+import { HELPER_TIMEOUT } from './windows-job-native.js';
 import {
   adoptWindowsApiJob,
   clearWindowsJobOwner,
@@ -33,11 +34,119 @@ import {
 const HOST_SCRIPT = fileURLToPath(import.meta.url);
 // Adoption is one PowerShell start plus Add-Type, about a second; the helper's own bound is 10s.
 const READY_TIMEOUT_MS = 20_000;
+const RETRY_EXIT_TIMEOUT_MS = 2_000;
 // After the host exits the helper still has to close the job, so a present verdict is re-read.
 const CLOSE_QUERY_ATTEMPTS = 5;
 const CLOSE_QUERY_INTERVAL_MS = 300;
+const FINALIZATION_RETRY_MS = 5_000;
+const FINALIZATION_TIMEOUT_MS = 30_000;
+const LATE_FINALIZATION_MAX_RETRY_MS = 60_000;
 // A descendant can keep the provider's pipes open after it exits; its output gets this long.
 const OUTPUT_GRACE_MS = 2_000;
+
+const finalizingProviders = new Map<
+  string,
+  { execution: CliExecutionOwnerRef; stopRequested: AbortController; acceptUnconfirmedStop?: () => boolean }
+>();
+
+export function isWindowsProviderFinalizing(execution: CliExecutionOwnerRef): boolean {
+  const current = finalizingProviders.get(execution.invocationId)?.execution;
+  return (
+    current?.executionId === execution.executionId &&
+    current.threadId === execution.threadId &&
+    current.userId === execution.userId &&
+    current.catId === execution.catId
+  );
+}
+
+/** Hand an already accepted Stop back to this execution's finalizer. */
+export function requestWindowsProviderFinalizationStop(
+  execution: CliExecutionOwnerRef,
+  persistenceUnconfirmed = false,
+): boolean {
+  if (!isWindowsProviderFinalizing(execution)) return false;
+  const current = finalizingProviders.get(execution.invocationId);
+  if (!current || (persistenceUnconfirmed && current.acceptUnconfirmedStop?.() !== true)) return false;
+  current.stopRequested.abort();
+  return true;
+}
+
+/** Retry this execution's stop proof while it can be confirmed online. */
+export async function waitForWindowsProviderFinalization(
+  execution: CliExecutionOwnerRef,
+  confirmStop: () => Promise<boolean>,
+  options: {
+    retryMs?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    isShuttingDown?: () => boolean | Promise<boolean>;
+    onConfirmed?: () => void | Promise<void>;
+    acceptUnconfirmedStop?: () => boolean;
+    onPendingVerification?: (resume: () => Promise<number | undefined>) => void;
+  } = {},
+): Promise<boolean> {
+  const deadline = AbortSignal.timeout(options.timeoutMs ?? FINALIZATION_TIMEOUT_MS);
+  const stopRequested = new AbortController();
+  // A Stop that brought us here still gets a bounded attempt to verify the job's exit.
+  const caller = options.signal && !options.signal.aborted ? [options.signal] : [];
+  const signal = AbortSignal.any([deadline, stopRequested.signal, ...caller]);
+  const retryMs = options.retryMs ?? FINALIZATION_RETRY_MS;
+  const listeners = new AbortController();
+  const aborted = new Promise<false>((resolve) => {
+    signal.addEventListener('abort', () => resolve(false), { once: true, signal: listeners.signal });
+  });
+  let inFlight: Promise<boolean> | undefined;
+  let stopVerified = false;
+  let verificationPending = false;
+  finalizingProviders.set(execution.invocationId, {
+    execution,
+    stopRequested,
+    ...(options.acceptUnconfirmedStop ? { acceptUnconfirmedStop: options.acceptUnconfirmedStop } : {}),
+  });
+  try {
+    while (!signal.aborted) {
+      inFlight = confirmStop();
+      const confirmed = await Promise.race([inFlight, aborted]);
+      if (signal.aborted) return false;
+      inFlight = undefined;
+      if (confirmed) {
+        stopVerified = true;
+        return await Promise.race([Promise.resolve(options.onConfirmed?.()).then(() => true), aborted]);
+      }
+      if (options.onPendingVerification) {
+        verificationPending = true;
+        return false;
+      }
+      if (await Promise.race([options.isShuttingDown?.(), aborted])) return false;
+      await Promise.race([delay(retryMs, undefined, { signal: listeners.signal }), aborted]);
+      if (signal.aborted || (await Promise.race([options.isShuttingDown?.(), aborted]))) return false;
+    }
+    return false;
+  } finally {
+    listeners.abort();
+    if (!stopVerified && (verificationPending || signal.aborted) && options.onPendingVerification) {
+      // Queue starts this only after its route has returned. Reuse an in-flight query and
+      // continue after a negative observation or a deadline between queries.
+      options.onPendingVerification(async () => {
+        let verification = inFlight;
+        let nextDelay = retryMs;
+        while (!(await options.isShuttingDown?.())) {
+          if (!verification) {
+            await delay(nextDelay, undefined, { ref: false });
+            if (await options.isShuttingDown?.()) return undefined;
+            verification = confirmStop();
+            nextDelay = Math.min(nextDelay * 2, LATE_FINALIZATION_MAX_RETRY_MS);
+          }
+          if (await verification.catch(() => false)) return Date.now();
+          verification = undefined;
+        }
+        return undefined;
+      });
+    }
+    if (finalizingProviders.get(execution.invocationId)?.stopRequested === stopRequested)
+      finalizingProviders.delete(execution.invocationId);
+  }
+}
 
 export interface WindowsProviderLaunch {
   command: string;
@@ -72,31 +181,60 @@ function readyJob(message: unknown, hostPid: number | undefined): WindowsJobOwne
  * Start a provider host and wait until its job owns it. Throws a recoverable error when the host
  * cannot be owned in time; nothing has been launched then, and the host is already ended.
  */
-export async function prepareWindowsProviderHost(options: { dataDir?: string } = {}): Promise<WindowsProviderHost> {
+export async function prepareWindowsProviderHost(
+  options: { dataDir?: string; spawnHost?: typeof spawn } = {},
+): Promise<WindowsProviderHost> {
   const dataDir = resolveCatCafeDataRoot(options.dataDir);
   const nodeArgs = HOST_SCRIPT.endsWith('.ts') ? [...process.execArgv, HOST_SCRIPT] : [HOST_SCRIPT];
-  const host = spawn(process.execPath, [...nodeArgs, dataDir], {
-    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
-    windowsHide: true,
-  });
-  const exited = new Promise<void>((resolve) => host.once('exit', () => resolve()));
-  const ready = await new Promise<WindowsJobOwnerEntry | string>((resolve) => {
-    const timer = setTimeout(() => resolve('host_ready_timeout'), READY_TIMEOUT_MS);
-    const finish = (value: WindowsJobOwnerEntry | string): void => {
-      clearTimeout(timer);
-      resolve(value);
-    };
-    host.once('message', (message) => {
-      finish(readyJob(message, host.pid) ?? `host_not_ready:${JSON.stringify(message).slice(0, 500)}`);
+  const prepareAttempt = async () => {
+    const host = (options.spawnHost ?? spawn)(process.execPath, [...nodeArgs, dataDir], {
+      stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+      windowsHide: true,
     });
-    host.once('exit', (code) => finish(`host_exited:${code}`));
-    host.once('error', (error) => finish(`host_spawn_failed:${error.message}`));
-  });
-  if (typeof ready === 'string') {
+    const exited = new Promise<void>((resolve) => host.once('exit', () => resolve()));
+    type NotReady = { failure: string; helperTimedOut?: boolean };
+    const ready = await new Promise<WindowsJobOwnerEntry | NotReady>((resolve) => {
+      const timer = setTimeout(() => resolve({ failure: 'host_ready_timeout' }), READY_TIMEOUT_MS);
+      const finish = (value: WindowsJobOwnerEntry | NotReady): void => {
+        clearTimeout(timer);
+        resolve(value);
+      };
+      host.once('message', (message: unknown) => {
+        const job = readyJob(message, host.pid);
+        if (job) {
+          finish(job);
+          return;
+        }
+        const helperTimedOut =
+          typeof message === 'object' &&
+          message !== null &&
+          'type' in message &&
+          message.type === 'failed' &&
+          'reason' in message &&
+          typeof message.reason === 'string' &&
+          (message.reason === HELPER_TIMEOUT || message.reason.startsWith(`${HELPER_TIMEOUT}:`));
+        finish({ failure: `host_not_ready:${JSON.stringify(message).slice(0, 500)}`, helperTimedOut });
+      });
+      host.once('exit', (code) => finish({ failure: `host_exited:${code}` }));
+      host.once('error', (error) => finish({ failure: `host_spawn_failed:${error.message}` }));
+    });
     // A host that the helper already assigned takes its job down with it; nothing was launched.
-    host.kill();
-    throw new Error(`windows_provider_host_unavailable:${ready}`);
+    if ('failure' in ready && host.exitCode === null && host.signalCode === null) host.kill();
+    return { host, ready, exited };
+  };
+  let attempt = await prepareAttempt();
+  if ('failure' in attempt.ready && attempt.ready.helperTimedOut) {
+    const stopped = await Promise.race([
+      attempt.exited.then(() => true),
+      delay(RETRY_EXIT_TIMEOUT_MS, false, { ref: false }),
+    ]);
+    if (stopped) {
+      console.warn(`[windows-provider-host] retrying ownership setup after ${attempt.ready.failure}`);
+      attempt = await prepareAttempt();
+    }
   }
+  const { host, ready, exited } = attempt;
+  if ('failure' in ready) throw new Error(`windows_provider_host_unavailable:${ready.failure}`);
 
   let launched = false;
   return {
@@ -136,7 +274,9 @@ export interface WindowsProviderHostScope {
   /** A linked host to launch the next provider in: the prepared first one, then a new one each time. */
   take(): Promise<WindowsProviderHost>;
   /** Ends every host and reports whether all of their jobs are verifiably closed. */
-  close(): Promise<boolean>;
+  close(
+    reportPending?: (attempt: { durationMs: number; evidence: readonly WindowsJobStopEvidence[] }) => void,
+  ): Promise<boolean>;
   /**
    * Removes this execution's links and its hosts' owner records together. Only once its stop is
    * recorded: until then they are its only native proof, and a restart needs both to find it.
@@ -171,16 +311,31 @@ export async function createWindowsProviderHostScope(options: {
     return host;
   };
   let first: WindowsProviderHost | undefined = await prepareLinked();
+  let closing = false;
+  const confirmed = new Set<WindowsProviderHost>();
   return {
     execution: options.execution,
     async take() {
+      if (closing) throw new Error('windows_provider_scope_closing');
       const host = first ?? (await prepareLinked());
       first = undefined;
       return host;
     },
-    async close() {
-      const verdicts = await Promise.all(hosts.map((host) => host.close()));
-      return verdicts.every((evidence) => evidence.verdict === 'absent');
+    async close(reportPending) {
+      closing = true;
+      const startedAt = performance.now();
+      const evidence = await Promise.all(
+        hosts
+          .filter((host) => !confirmed.has(host))
+          .map(async (host) => {
+            const observation = await host.close();
+            if (observation.verdict === 'absent') confirmed.add(host);
+            return observation;
+          }),
+      );
+      if (confirmed.size === hosts.length) return true;
+      reportPending?.({ durationMs: Math.round(performance.now() - startedAt), evidence });
+      return false;
     },
     clearEvidence() {
       for (const path of linkPaths) clearWindowsJobExecutionLink(path);

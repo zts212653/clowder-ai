@@ -105,7 +105,7 @@ function pdlSlot(slot, p) {
     const ed = S.editLayout;
     return lrSection(pdlHeadLabel(id), ed ? btn(tc('common.rename'), { sm: true, iconOnly: true, icon: 'pen', act: 'rename', cls: 'pdl-head-act', data: argAttrs({ entity: 'navHead', id: id }) }) : '', { v: 'nav', attrs: ' data-head="' + h(id) + '" data-from="' + slot + '"' + (ed ? ' data-edit="head"' : '') });
   };
-  return '<div class="pdl-slot" data-slot="' + slot + '">' + list.map(function (id) { return id[0] === '#' ? head(id) : pdlItem(id, slot); }).join('') + '</div>';
+  return '<div class="pdl-slot" data-slot="' + slot + '">' + list.map(function (id) { return !id ? '' : id[0] === '#' ? head(id) : pdlItem(id, slot); }).join('') + '</div>';   /* 插件引用还没登记成入口时 kids 里是 null：画的时候就地跳过（引用保留，登记后照常画回来） */
 }
 /* 页面插槽里的元素（输入框工具、消息操作……）：一个图标按钮（组件库的 btn）。和状态的绑定都写在入口的声明里（不读应用的状态、不认动作名）：
    open.args 里的 @字段 取这一处的上下文（视图模型给的 ctx）；pressed = { when: '@字段', title, icon }：条件成立时按下（aria-pressed），名字 / 图标换成它的；
@@ -184,7 +184,7 @@ function rtGroups() { const last = WS_GROUPS[WS_GROUPS.length - 1]; return WS_GR
 function rtMenuItems(r) {
   const b = REGION_TABS[r]; if (!b || !b.menu) return [];
   const available = b.menu(), pins = rtMenuSt(r).pins, gs = rtGroups().map(function (g) { return g[0]; });
-  const ks = pdlKids(rtCfg(r).tools).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; });
+  const ks = pdlKids(rtCfg(r).tools).filter(function (id) { return id && id[0] !== '#'; }).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; });   /* kids 里未登记插件引用是 null、组头是 '#…'：菜单只要真实入口，就地跳过，登记后照常恢复 */
   return pins.filter(function (k) { return ks.indexOf(k) >= 0; }).concat(ks.filter(function (k) { return pins.indexOf(k) < 0; }).sort(function (x, y) { return gs.indexOf(rtGroupOf(x)) - gs.indexOf(rtGroupOf(y)) || String(b.title(x)).localeCompare(String(b.title(y)), 'zh'); }));
 }
 function rtMenuSave() { store.set('rtMenu', S.rtMenu); }
@@ -194,7 +194,7 @@ const RT_PAGE = 'pg.';
 function rtPageKey(r, id) { const o = pdlEntry(id).open; return o.node || RT_PAGE + id; }
 /* 一项在菜单里的分组：它自己声明的分组（标签）；主题里没有这个组就放进最后一组（其他），不悄悄消失 */
 function rtGroupOf(k) { const g = PANEL_VIEWS[k][3]; return WS_GROUPS.some(function (x) { return x[0] === g; }) ? g : WS_GROUPS[WS_GROUPS.length - 1][0]; }
-function rtPageEntry(r, k) { return pdlKids(rtCfg(r).tools).find(function (id) { return rtPageKey(r, id) === k; }); }
+function rtPageEntry(r, k) { return pdlKids(rtCfg(r).tools).find(function (id) { return id && id[0] !== '#' && rtPageKey(r, id) === k; }); }   /* kids 里未登记插件引用是 null、组头是 '#…'：就地跳过 */
 function rtPage(r, id) {
   const e = pdlEntry(id), k = rtPageKey(r, id);
   if (e.open.node) return k;
