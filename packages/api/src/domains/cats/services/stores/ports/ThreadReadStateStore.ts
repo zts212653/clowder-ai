@@ -25,6 +25,9 @@ export interface ThreadReadCoordinate {
   lastReadVisibilityCursor?: string;
 }
 
+export type UnreadReadStage = 'cursorReadMs' | 'messageProjectionMs';
+export type MeasureUnreadRead = <T>(stage: UnreadReadStage, operation: () => T | Promise<T>) => T | Promise<T>;
+
 export interface IThreadReadStateStore {
   /** Get read cursor for a user+thread. Returns null if never read. */
   get(userId: string, threadId: string): ThreadReadState | null | Promise<ThreadReadState | null>;
@@ -35,6 +38,7 @@ export interface IThreadReadStateStore {
     userId: string,
     threadIds: string[],
     messageStore: IMessageStore,
+    measure?: MeasureUnreadRead,
   ): ThreadUnreadSummary[] | Promise<ThreadUnreadSummary[]>;
   /** Cleanup: delete read state for a thread (cascade on thread delete). */
   deleteByThread(threadId: string): void | Promise<void>;
