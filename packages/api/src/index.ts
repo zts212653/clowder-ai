@@ -2977,7 +2977,11 @@ async function initializeApi(
         )
       )
         return false;
-      const result = await cliExecutionOwnerService.terminateExact({ ...ref, executionId: ref.parentInvocationId, userId });
+      const result = await cliExecutionOwnerService.terminateExact({
+        ...ref,
+        executionId: ref.parentInvocationId,
+        userId,
+      });
       return result.complete && (result.signaled > 0 || result.stopped);
     },
     onExecutionReleased: (threadId) => {
