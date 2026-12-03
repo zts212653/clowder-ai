@@ -55,7 +55,11 @@ export class AgentSessionBridgeService implements Service.AgentService {
   readonly cancellationMode = 'drain' as const;
   private readonly sessions = new Map<
     string,
-    { preferences: InvokeOptions['executionPreferences']; opened: Promise<Contract.OpenSessionResult>; released: boolean }
+    {
+      preferences: InvokeOptions['executionPreferences'];
+      opened: Promise<Contract.OpenSessionResult>;
+      released: boolean;
+    }
   >();
   private readonly active = new Set<string>();
   constructor(private readonly input: BridgeInput) {}
@@ -91,7 +95,11 @@ export class AgentSessionBridgeService implements Service.AgentService {
     const { provider } = this.input;
     const cached = this.sessions.get(host.sessionId);
     const preferences = provider.usesExecutionPreferences ? options.executionPreferences : undefined;
-    if (cached && !cached.released && !provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences))
+    if (
+      cached &&
+      !cached.released &&
+      !provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences)
+    )
       return cached.opened;
     if (cached && this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
     const opened = Promise.resolve().then(async () => {
@@ -114,9 +122,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
           instructions: options.systemPrompt ?? '',
           cwd: options.workingDirectory ?? process.cwd(),
           ...(preferences ? { model: preferences.model, config: { effort: preferences.effort } } : {}),
-          ...(nativeSessionId
-            ? { resume: { nativeSessionId, onUnavailable: cached ? 'fail' : 'start_new' } }
-            : {}),
+          ...(nativeSessionId ? { resume: { nativeSessionId, onUnavailable: cached ? 'fail' : 'start_new' } } : {}),
         },
         signal,
       );
