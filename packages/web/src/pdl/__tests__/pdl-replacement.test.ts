@@ -21,9 +21,28 @@ const legacyPicker = [
 ];
 const currentPicker = [...legacyPicker, 'keepValue'];
 
-function registerReplacement(type: string, props: string[], componentOwner = 'test-picker') {
+function replacementContext() {
+  const themeStart: Array<() => Promise<void>> = [];
+  const document = {
+    currentScript: null as { tagName: string; textContent: string } | null,
+    createElement: (tagName: string) => ({ tagName, textContent: '' }),
+    addEventListener: () => {},
+    head: {
+      appendChild(node: { tagName: string; textContent: string }) {
+        if (node.tagName !== 'script') return;
+        document.currentScript = node;
+        try {
+          runInContext(node.textContent, context);
+        } finally {
+          document.currentScript = null;
+        }
+      },
+    },
+  };
   const context = createContext({
     A: {},
+    AbortController,
+    ASSETS: {},
     DIALOGS: {},
     EDGE_DRAG: [],
     ENGINE_PARTS: { pluginPublic: { acts: [], data: [] } },
@@ -31,30 +50,34 @@ function registerReplacement(type: string, props: string[], componentOwner = 'te
     PDL_THEME_SYNC: [],
     RESETS: {},
     S: { plugins: { 'test-picker': { installed: true, on: true } } },
+    THEME_SRC: { packs: () => [] },
     beforeRender: () => {},
     onRender: () => {},
-    onStart: () => {},
+    onStart: (phase: string, run: () => Promise<void>) => {
+      if (phase === 'theme') themeStart.push(run);
+    },
     matchMedia: () => ({ matches: false, addEventListener: () => {} }),
     pdlReads: () => ({}),
     pdlTrack: (value: object) => value,
+    pdlClone: structuredClone,
     plugOn: (key: string) => key === 'test-picker',
     renderForget: () => {},
     treeMatch: () => {},
+    themeDefault: () => 'default',
+    themeStart,
     viewState: () => '',
-    document: {
-      createElement: (tagName: string) => ({ tagName, textContent: '' }),
-      addEventListener: () => {},
-      head: {
-        appendChild(node: { tagName: string; textContent: string }) {
-          if (node.tagName === 'script') runInContext(node.textContent, context);
-        },
-      },
-    },
+    setTimeout,
+    clearTimeout,
+    document,
   });
   for (const source of ['engine/pdl-view.js', 'engine/pdl.js', 'engine/pdl-doc.js', 'library/blocks.js']) {
     runInContext(readFileSync(`public/pdl/${source}`, 'utf8'), context, { filename: source });
   }
+  return context;
+}
 
+function registerReplacement(type: string, props: string[], componentOwner = 'test-picker') {
+  const context = replacementContext();
   const use = `plugin:${componentOwner}/replacement`;
   const fragment = {
     components: { css: [], js: [`PDL_COMPONENTS[${JSON.stringify(use)}] = () => 'plugin replacement';`] },
@@ -135,4 +158,76 @@ it('keeps exact contracts and component ownership for all other replacements', (
   assert.equal(foreign.registered, false);
   assert.equal(foreign.panel, false);
   assert.ok(foreign.rejects.length > 0);
+});
+
+it('keeps plugin components available before a theme and protects the theme overrides from later plugins', async () => {
+  const context = replacementContext();
+  runInContext(
+    `
+    PDL_COMPONENTS.queue = () => 'base queue';
+    PDL_COMPONENTS.navShell = () => 'base sidebar';
+    pdlComponentsLoad({ css: [], js: ["PDL_COMPONENTS['plugin:first/item'] = () => 'first plugin';"] }, 'first');
+    `,
+    context,
+  );
+  assert.equal(runInContext("PDL_COMPONENTS['plugin:first/item']()", context), 'first plugin');
+  assert.throws(
+    () =>
+      runInContext(
+        `pdlComponentsLoad({ css: [], js: ["'use strict'; PDL_COMPONENTS.queue = () => 'wrong';"] }, 'early')`,
+        context,
+      ),
+    /queue/,
+  );
+  runInContext(
+    `
+    pdlThemeLoad = () => {};
+    pdlBaseTake = () => {};
+    const fixtureTheme = (js) => ({ id: 'local-theme', i18n: {}, assets: {}, pdl: {}, components: { local: { css: [], js } } });
+    const selectedTheme = fixtureTheme([
+      "'use strict'; PDL_COMPONENTS.queue = () => 'theme queue';",
+      "'use strict'; const base = PDL_COMPONENTS.navShell; PDL_COMPONENTS.navShell = () => base() + ' themed';",
+    ]);
+    THEME_DOCS = { read: async () => ({ active: 'pkg:local-theme', customs: [] }) };
+    THEME_PACKS = { readDefault: async () => fixtureTheme([]), list: async () => [selectedTheme], read: async () => selectedTheme };
+    `,
+    context,
+  );
+  await runInContext('themeStart[0]()', context);
+  runInContext(
+    `pdlComponentsLoad({ css: [], js: ["PDL_COMPONENTS['plugin:later/item'] = () => 'later plugin';"] }, 'later');`,
+    context,
+  );
+  assert.equal(runInContext('PDL_COMPONENTS.queue()', context), 'theme queue');
+  assert.equal(runInContext('PDL_COMPONENTS.navShell()', context), 'base sidebar themed');
+  assert.equal(runInContext("PDL_COMPONENTS['plugin:first/item']()", context), 'first plugin');
+  assert.equal(runInContext("PDL_COMPONENTS['plugin:later/item']()", context), 'later plugin');
+  assert.throws(
+    () =>
+      runInContext(
+        `pdlComponentsLoad({ css: [], js: ["'use strict'; PDL_COMPONENTS.navShell = () => 'wrong';"] }, 'bad')`,
+        context,
+      ),
+    /navShell/,
+  );
+  assert.throws(
+    () =>
+      runInContext(
+        `pdlComponentsLoad({ css: [], js: ["Object.defineProperty(PDL_COMPONENTS, 'queue', { value: () => 'wrong' });"] }, 'bad')`,
+        context,
+      ),
+    /queue/,
+  );
+  assert.throws(
+    () =>
+      runInContext(
+        `pdlPackApply(fixtureTheme(["'use strict'; PDL_COMPONENTS['plugin:first/item'] = () => 'wrong';"]));`,
+        context,
+      ),
+    /plugin:first\/item/,
+  );
+  const forged = `fixtureTheme(["'use strict'; PDL_COMPONENTS.queue = () => 'wrong';"])`;
+  await assert.rejects(runInContext(`Promise.resolve().then(() => pdlPackApply(${forged}))`, context), /queue/);
+  await runInContext(`THEME_PACKS.read = async () => ${forged}; themeStart[0]();`, context);
+  assert.equal(runInContext('PDL_COMPONENTS.queue()', context), 'theme queue');
 });

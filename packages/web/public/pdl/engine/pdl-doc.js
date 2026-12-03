@@ -129,27 +129,28 @@ function pdlActivePack(t, list = PACK_LIST) {
   const id = custom ? custom.theme : typeof t.active === 'string' && t.active.startsWith('pkg:') ? t.active.slice(4) : null;
   return list.some(function (p) { return p.id === id; }) ? id : null;
 }
-function pdlPackApply(p) {
+const pdlPackApply = function (p, appendScript) {
   const add = function (tag, text) { const el = document.createElement(tag); el.textContent = text; document.head.appendChild(el); };
-  Object.keys(p.components).forEach(function (u) { p.components[u].css.forEach(function (x) { add('style', x); }); p.components[u].js.forEach(function (x) { add('script', x); }); });
+  Object.keys(p.components).forEach(function (u) { p.components[u].css.forEach(function (x) { add('style', x); }); p.components[u].js.forEach(appendScript || function (x) { add('script', x); }); });
   Object.keys(p.i18n).forEach(function (l) { defineI18n(l, p.i18n[l]); });
   Object.assign(ASSETS, p.assets);
   pdlThemeLoad(p.pdl, { id: p.id, name: p.name, version: p.version, contractVersion: p.contractVersion }); pdlBaseTake();
-}
-async function pdlPackBoot() {
+};
+const pdlPackBoot = async function (appendScript) {
+  const { list, read, readDefault } = THEME_PACKS;
   const controller = new AbortController(), options = { signal: controller.signal, notifyFailure: false };
   let choice, timer;
   const deadline = new Promise(function (resolve) {
     timer = setTimeout(function () { controller.abort(); resolve(false); }, THEME_PREFERENCE_BUDGET_MS);
   });
   const preferences = THEME_DOCS ? THEME_DOCS.read(options) : Promise.resolve(store.get('pdl-themes-v1', null));
-  const selected = Promise.all([preferences, THEME_PACKS.list(options)]).then(async function ([themes, packages]) {
+  const selected = Promise.all([preferences, list(options)]).then(async function ([themes, packages]) {
     if (controller.signal.aborted) return false;
     choice = { themes: themes, list: packages.filter(function (p) { return p.id !== PACK_BASE; }) };
     const id = themes && pdlActivePack(themes, choice.list);
     if (!id) return true;
     choice.id = id;
-    return THEME_PACKS.read(id, options).then(function (pack) {
+    return read(id, options).then(function (pack) {
       if (controller.signal.aborted) return false;
       choice.pack = pack;
       return true;
@@ -161,7 +162,7 @@ async function pdlPackBoot() {
   }).catch(function () { return false; });
   const optional = Promise.race([selected, deadline]).finally(function () { clearTimeout(timer); });
   try {
-    await (THEME_PACKS.readDefault ? THEME_PACKS.readDefault() : THEME_PACKS.read(PACK_BASE)).then(pdlPackApply);
+    await (readDefault ? readDefault() : read(PACK_BASE)).then(function (pack) { pdlPackApply(pack, appendScript); });
     THEME_DEGRADED = !(await optional);
   } finally {
     clearTimeout(timer);
@@ -170,17 +171,16 @@ async function pdlPackBoot() {
   THEMES_HELD = choice?.themes ?? null;
   PACK_LIST = choice?.list ?? [];
   if (THEME_DEGRADED) { PACK_UNREAD = choice?.id; return; }
-  if (choice?.pack) { pdlPackApply(choice.pack); PACK_LOADED = choice.id; }
+  if (choice?.pack) { pdlPackApply(choice.pack, appendScript); PACK_LOADED = choice.id; }
   const t = pdlThemes();
   if (typeof t.active === 'string' && t.active.startsWith('pkg:') && !pdlSysTheme(t.active)) {
     t.active = PDL_SYS_THEMES[0].id;
     pdlThemesSave(t);
   }
-}
+};
 function pdlThemeFallback() { toast(tc('pdlStartup.themeFallback'), { label: tc('pdlStartup.reload'), act: 'pdlThemeReload' }); }
 A.pdlThemeReload = function () { location.reload(); };
 function pdlThemeGo(t) { if (pdlThemesSave(t) !== false) THEMES_WRITE.then(function () { location.reload(); }); }
-onStart('theme', pdlPackBoot);
 function pdlThemeActive() { const t = pdlThemes(); return t.customs.find(function (c) { return c.id === t.active; }) || null; }
 function pdlSysTheme(id) { return PDL_SYS_THEMES.concat(pdlPackThemes(), pdlThemePacks()).find(function (x) { return x.id === id; }) || null; }   /* 只读主题：系统主题 + 主题插件带来的主题 + 装好的主题包 */
 /* 当前主题的名字（主题页、主题计算器标题都用它） */
