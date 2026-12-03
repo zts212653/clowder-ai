@@ -101,6 +101,87 @@ test('the Host runs its startup scanner only while it owns the project index', (
   assert.match(source, /registerThreadIndexCatchUp\(app, memoryServices\.indexBuilder,/);
 });
 
+test('startup scanner ownership transfers with real provider start/stop behavior', async () => {
+  // Real behavior verification (not source-text regex): drive a MemoryPluginHost through the
+  // production start/stop sequence and assert the scanner gate outcome matches the ownership state
+  // at each step — fresh host scans, plugin-active suppresses the host scan, stop restores it.
+  const { MemoryPluginHost, MEMORY_HOST_REQUIRED_OPERATIONS } = await import('../dist/domains/plugin/host-surface/memory/memory-plugin-host.js');
+  const { memoryDescriptor } = await import('@clowder-ai/plugin-memory-contract');
+  const { SqliteEvidenceStore } = await import('../dist/domains/memory/SqliteEvidenceStore.js');
+  const { HostedProjectIndex } = await import('../dist/domains/memory/HostedProjectIndex.js');
+
+  const descriptor = () => ({ ...memoryDescriptor(), operations: [...MEMORY_HOST_REQUIRED_OPERATIONS] });
+  const pluginInstanceId = 'startup-scanner-instance';
+  const admission = {
+    instance: { pluginInstanceId },
+    packageRecord: {
+      pluginId: 'official.memory',
+      provenance: { kind: 'catalog', catalogId: 'official.memory', packageName: '@clowder-ai/memory-plugin' },
+    },
+  };
+
+  const provider = new MemoryPluginHost();
+  const store = new SqliteEvidenceStore(':memory:');
+  await store.initialize();
+  try {
+    let pluginRebuilds = 0;
+    const index = new HostedProjectIndex(store, {
+      project: async () => {
+        pluginRebuilds++;
+        return { docsIndexed: 1, docsSkipped: 0, durationMs: 0 };
+      },
+      sourceRoot: '.',
+      threadListFn: async () => [],
+      legacy: { owner: provider, excludes: [] },
+    });
+
+    // onListen gate from index.ts L1890: `if (!indexBuilder.canRebuildOnHost()) return;`
+    // then `indexBuilder.rebuild(...)`. Model exactly that.
+    const hostStartupScan = () => {
+      if (!index.canRebuildOnHost()) return { scanned: false };
+      return { scanned: true };
+    };
+
+    // 1. Fresh host — no plugin: Host owns the index and scans at startup.
+    assert.deepEqual(hostStartupScan(), { scanned: true }, 'fresh host scans at startup');
+
+    // 2. Plugin starts and becomes ready: ownership transfers, host startup scan is suppressed.
+    await provider.beginMemoryStart(admission);
+    await provider.admit(admission, {
+      exposes: async () => true,
+      async attempt() {
+        return { status: 'returned', value: descriptor() };
+      },
+    });
+    provider.markReady(pluginInstanceId);
+    provider.finishMemoryStart(pluginInstanceId);
+    assert.deepEqual(hostStartupScan(), { scanned: false }, 'active plugin suppresses host startup scan');
+
+    // 3. Plugin stops (drained): ownership returns, host startup scan resumes.
+    provider.beginStop(pluginInstanceId);
+    await provider.finishStop(pluginInstanceId);
+    assert.deepEqual(hostStartupScan(), { scanned: true }, 'host startup scan resumes after plugin stop');
+
+    // The plugin-side start path (index.ts L1868 onProjectIndexReady → projectIndex start) is the
+    // plugin's own scan trigger; count a plugin rebuild through the hosted index while active.
+    // Re-activate to assert the plugin scan path itself fires.
+    await provider.beginMemoryStart(admission);
+    await provider.admit(admission, {
+      exposes: async () => true,
+      async attempt() {
+        return { status: 'returned', value: descriptor() };
+      },
+    });
+    provider.markReady(pluginInstanceId);
+    provider.finishMemoryStart(pluginInstanceId);
+    const result = await index.rebuild({ deferThreadIndexing: true, deferDocumentEmbedding: true });
+    assert.equal(pluginRebuilds, 1, 'plugin scan fires while plugin owns the index');
+    assert.equal(result.docsIndexed, 1);
+  } finally {
+    store.close();
+  }
+});
+
 test('vector catch-up warnings retain native timeout diagnostics instead of an empty error object', async () => {
   const observed = deferred();
   let record;
