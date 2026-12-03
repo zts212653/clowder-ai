@@ -2584,7 +2584,7 @@ export class CodexAgentService implements AgentService {
             return (async function* () {
               const preparedRequest = prepareProviderRequest(execStdinInput, 'exec_json');
               await options?.beforeProviderLaunch?.(preparedRequest);
-              if (native) await native.assertCurrent();
+              if (native) await native.assertLaunchCurrent();
               if (!('body' in preparedRequest.message)) throw new Error('codex_prepared_message_not_exact');
               const spawnOpts = { ...cliOpts, stdinInput: preparedRequest.message.body };
               const spawned = options?.spawnCliOverride

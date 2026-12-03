@@ -5,6 +5,10 @@ import { catRegistry } from '@cat-cafe/shared';
 import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-mcp-environment.js';
 import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
 import { codexManagedLaunchArgs } from '../../../../../config/codex-managed-launch.js';
+import {
+  areWin32DirectoriesAclPrivate,
+  hardenWin32PrivateDirectoryAcl,
+} from '../../../../../config/win32-fs-security.js';
 import type { NativeMcpServer } from '../../../../plugin/declared/native-mcp-launches.js';
 import type { AgentServiceOptions } from '../../types.js';
 import { normalizeToolExecutionPolicy } from '../invocation/tool-execution-policy.js';
@@ -51,6 +55,7 @@ export interface PreparedCodexNativeLaunch {
   readonly args: readonly string[];
   readonly serverName: string;
   assertCurrent(): Promise<void>;
+  assertLaunchCurrent(): Promise<void>;
   dispose(): void;
 }
 
@@ -90,11 +95,14 @@ export async function prepareCodexNativeLaunch(
     throw new Error('plugin_native_workspace_mismatch');
   const canonicalWorkspace = realpathSync(workspace);
   const workspaceStat = statSync(canonicalWorkspace);
-  if (!workspaceStat.isDirectory() || (workspaceStat.mode & 0o077) !== 0)
+  const windows = process.platform === 'win32';
+  const hasPrivateWorkspacePermissions = (mode: number, checkWindowsAcl: boolean) =>
+    windows ? !checkWindowsAcl || areWin32DirectoriesAclPrivate([canonicalWorkspace]) : (mode & 0o077) === 0;
+  if (!workspaceStat.isDirectory() || !hasPrivateWorkspacePermissions(workspaceStat.mode, true))
     throw new Error('plugin_native_workspace_not_private');
   const assertAdmission = port.assertCurrent.bind(port);
   const signal = AbortSignal.any([options.signal, attempt.signal]);
-  const checkCurrent = async () => {
+  const checkCurrent = async (recheckWindowsAcl: boolean) => {
     signal?.throwIfAborted();
     await assertAdmission();
     signal?.throwIfAborted();
@@ -103,14 +111,14 @@ export async function prepareCodexNativeLaunch(
       realpathSync(workspace) !== canonicalWorkspace ||
       currentWorkspace.dev !== workspaceStat.dev ||
       currentWorkspace.ino !== workspaceStat.ino ||
-      (currentWorkspace.mode & 0o077) !== 0
+      !hasPrivateWorkspacePermissions(currentWorkspace.mode, recheckWindowsAcl)
     ) {
       throw new Error('plugin_native_workspace_changed');
     }
   };
-  const assertCurrent = async () => {
+  const assertCurrent = async (recheckWindowsAcl = false) => {
     try {
-      await checkCurrent();
+      await checkCurrent(recheckWindowsAcl);
     } catch (error) {
       attempt?.abort(error);
       throw error;
@@ -147,6 +155,7 @@ export async function prepareCodexNativeLaunch(
   const controlRoot = realpathSync(mkdtempSync(join(tmpdir(), 'codex-plugin-native-')));
   const dispose = () => rmSync(controlRoot, { recursive: true, force: true });
   try {
+    hardenWin32PrivateDirectoryAcl(controlRoot);
     const home = join(controlRoot, 'home');
     const codexHome = join(home, '.codex');
     const scratch = join(controlRoot, 'tmp');
@@ -261,7 +270,9 @@ export async function prepareCodexNativeLaunch(
       env,
       args: Object.freeze(normalizeCodexMcpConfigArgs(args)),
       serverName: server.name,
-      assertCurrent,
+      assertCurrent: () => assertCurrent(),
+      // Re-read the Windows DACL at process admission instead of running PowerShell for every streamed event.
+      assertLaunchCurrent: () => assertCurrent(true),
       dispose,
     };
   } catch (error) {
