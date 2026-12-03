@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { createDesktopLogWriter } = require('./desktop-log-writer');
+const { createDesktopLogRetentionPreference, createDesktopLogWriter } = require('./desktop-log-writer');
 const { createNativeDesktopTrayResult } = require('./desktop-update-menu');
 const { createDesktopLogger } = require('./runtime-config');
 
@@ -344,6 +344,64 @@ test('keeps previous segments if opening the new active file fails and reports i
   writer(line);
   assert.equal(records(active), line);
   assert.deepEqual(archivePaths(directory).map(records), [line, line]);
+});
+
+test('keeps archives while the saved retention tier is temporarily unreadable and adopts it after recovery', (t) => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  t.mock.method(Date, 'now', () => now);
+  const line = `${TIMESTAMP} [api] ready\n`;
+  const age = (file, days) => fs.utimesSync(file, new Date(now - days * DAY_MS), new Date(now - days * DAY_MS));
+  const buildArchives = ({ active, directory }) => {
+    const writer = createDesktopLogWriter(active, { maxBytes: 150 });
+    Array.from({ length: 5 }, () => writer(line));
+    const [oldest, ...younger] = archivePaths(directory).sort();
+    age(oldest, 91);
+    for (const archive of younger) age(archive, 20);
+    return { oldest, younger };
+  };
+
+  const { active, directory, root } = logFixture(t);
+  const preferencePath = path.join(root, 'desktop-log-retention.json');
+  assert.equal(createDesktopLogRetentionPreference(root, () => {}).setDays(90), true);
+  const { oldest, younger } = buildArchives({ active, directory });
+
+  const diagnostics = [];
+  const preference = createDesktopLogRetentionPreference(root, (message) => diagnostics.push(message));
+  const readFileSync = fs.readFileSync;
+  let denied = true;
+  t.mock.method(fs, 'readFileSync', (filename, ...rest) => {
+    if (filename === preferencePath && denied) {
+      denied = false;
+      throw Object.assign(new Error('fixture preference denied'), { code: 'EACCES' });
+    }
+    return readFileSync(filename, ...rest);
+  });
+  const writer = createDesktopLogWriter(active, { maxBytes: 150, getRetentionDays: preference.getDays });
+
+  writer(line);
+  assert.ok(
+    younger.every((archive) => fs.existsSync(archive)),
+    'archives inside the saved 90-day tier survive',
+  );
+  assert.equal(fs.existsSync(oldest), true);
+  assert.match(diagnostics.at(-1), /desktop log retention preference unreadable \(EACCES\)/);
+
+  assert.equal(preference.getDays(), 90, 'a later successful read adopts the saved tier');
+  writer(line);
+  assert.ok(younger.every((archive) => fs.existsSync(archive)));
+  assert.equal(fs.existsSync(oldest), false, 'cleanup uses the reopened 90-day tier');
+
+  const missing = logFixture(t);
+  const { oldest: missingOldest, younger: missingYounger } = buildArchives(missing);
+  const missingPreference = createDesktopLogRetentionPreference(missing.root, () => {});
+  const missingWriter = createDesktopLogWriter(missing.active, {
+    maxBytes: 150,
+    getRetentionDays: missingPreference.getDays,
+  });
+  missingWriter(line);
+  assert.equal(missingPreference.getDays(), 7);
+  assert.equal(fs.existsSync(missingOldest), false, 'a truly missing preference keeps the documented 7-day default');
+  assert.ok(missingYounger.every((archive) => fs.existsSync(archive) === false));
 });
 
 test(

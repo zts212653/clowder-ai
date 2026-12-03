@@ -17,18 +17,30 @@ const DAY_MS = 24 * CLEANUP_INTERVAL_MS;
 function createDesktopLogRetentionPreference(userDataRoot, reportDiagnostic) {
   const filename = path.join(userDataRoot, 'desktop-log-retention.json');
   let days;
+  let reportedIssue;
   return {
     getDays() {
       if (days !== undefined) return days;
-      days = DEFAULT_RETENTION_DAYS;
+      let saved;
       try {
-        const saved = JSON.parse(fs.readFileSync(filename, 'utf8'));
-        if (DESKTOP_LOG_RETENTION_DAYS.includes(saved)) days = saved;
+        saved = JSON.parse(fs.readFileSync(filename, 'utf8'));
       } catch (error) {
-        if (error.code !== 'ENOENT') {
-          reportDiagnostic(`Warning: desktop log retention preference unreadable (${error.code ?? error.message})`);
+        if (error.code === 'ENOENT') {
+          days = DEFAULT_RETENTION_DAYS;
+          reportedIssue = undefined;
+        } else {
+          // An unreadable preference may still hold a longer tier; keep archives
+          // until the saved value can be read again instead of assuming 7 days.
+          const issue = error.code ?? error.message;
+          if (issue !== reportedIssue) {
+            reportDiagnostic(`Warning: desktop log retention preference unreadable (${issue})`);
+            reportedIssue = issue;
+          }
         }
+        return days;
       }
+      days = DESKTOP_LOG_RETENTION_DAYS.includes(saved) ? saved : DEFAULT_RETENTION_DAYS;
+      reportedIssue = undefined;
       return days;
     },
     setDays(value) {
@@ -69,6 +81,22 @@ function removeExpiredArchive(candidate, id, cutoff) {
   }
 }
 
+function removeExpiredArchives(directory, archives, cutoff) {
+  let cleanupIssue;
+  try {
+    for (const { name, id } of archives) {
+      try {
+        removeExpiredArchive(path.join(directory, name), id, cutoff);
+      } catch (error) {
+        cleanupIssue ??= error.code ?? error.message;
+      }
+    }
+  } catch (error) {
+    cleanupIssue ??= error.code ?? error.message;
+  }
+  return cleanupIssue;
+}
+
 function createDesktopLogWriter(
   filename,
   {
@@ -96,21 +124,16 @@ function createDesktopLogWriter(
 
   const pruneArchivesIfDue = (now, archives) => {
     const days = getRetentionDays();
+    // An unknown preference state must never delete against the 7-day default.
+    if (days === undefined) return;
     if (days === lastRetentionDays && now < nextCleanupAt) return;
     lastRetentionDays = days;
     nextCleanupAt = now + CLEANUP_INTERVAL_MS;
-    const cutoff = now - days * DAY_MS;
     let cleanupIssue;
     try {
-      for (const { name, id } of archives ?? listArchives()) {
-        try {
-          removeExpiredArchive(path.join(directory, name), id, cutoff);
-        } catch (error) {
-          cleanupIssue ??= error.code ?? error.message;
-        }
-      }
+      cleanupIssue = removeExpiredArchives(directory, archives ?? listArchives(), now - days * DAY_MS);
     } catch (error) {
-      cleanupIssue ??= error.code ?? error.message;
+      cleanupIssue = error.code ?? error.message;
     }
     if (cleanupIssue) reportDiagnostic(`Warning: desktop.log archive cleanup deferred (${cleanupIssue})`);
   };
