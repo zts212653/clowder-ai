@@ -27,6 +27,7 @@ export interface MemoryPageReadOptions {
   docsRoot?: string;
   brakeSources?: BrakeSourceReaders;
   recallSources?: RecallPageSourceReaders;
+  canReadEmbeddedRecall?: () => boolean;
   readRecallStats?: RecallStatsReader;
   readRecallTimeline?: RecallTimelineReader;
   readRecallEvent?: RecallEventReader;
@@ -55,14 +56,17 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     const cursor = cursors.decode(opts.ownerUserId, parsed.data);
     if (cursor === 'invalid') return reply.code(400).send({ error: 'Invalid recall cursor' });
     try {
+      const recall = opts.canReadEmbeddedRecall?.()
+        ? { sources: { ...opts.recallSources, readDocumentCandidate: undefined, readInvocationCues: undefined } }
+        : { sources: opts.recallSources, timeline: opts.readRecallTimeline, event: opts.readRecallEvent };
       const { next, ...page } = await readMemoryRecallPage(
         opts.evidenceDb,
         opts.ownerUserId,
-        opts.recallSources,
+        recall.sources,
         parsed.data,
         cursor,
-        opts.readRecallTimeline,
-        opts.readRecallEvent,
+        recall.timeline,
+        recall.event,
       );
       return { ...page, nextCursor: next ? cursors.encode(next, opts.ownerUserId, parsed.data) : null };
     } catch {
@@ -80,7 +84,7 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
         opts.ownerUserId,
         opts.recallSources.threadStore,
         Number(parsed.data.days),
-        opts.readRecallStats,
+        opts.canReadEmbeddedRecall?.() ? undefined : opts.readRecallStats,
       );
     } catch {
       return reply.code(503).send({ error: 'Recall reader unavailable' });

@@ -77,6 +77,62 @@ test('recall pagination delegates only authorized threads and freezes the cursor
   }
 });
 
+test('recall uses the embedded ledger only while Host owns memory', async () => {
+  let mode: 'embedded' | 'activating' | 'plugin' = 'embedded';
+  const calls: string[] = [];
+  const f = await recallFixture(undefined, {
+    canReadEmbeddedRecall: () => mode === 'embedded',
+    readRecallTimeline: async ({ to }) => {
+      calls.push('timeline');
+      if (mode === 'activating') throw new Error('memory_unavailable');
+      return [
+        {
+          key: 'recall:plugin',
+          at: to - 1,
+          thread_id: 'own',
+          invocation_id: 'inv-plugin',
+          cue_id: null,
+          recall_id: 'plugin',
+        },
+      ];
+    },
+    readRecallEvent: async () => {
+      calls.push('event');
+      return null; // The plugin did not return the row. The Host must not substitute its local copy.
+    },
+    readRecallStats: async () => {
+      calls.push('stats');
+      if (mode === 'activating') throw new Error('memory_unavailable');
+      return [];
+    },
+  });
+  const stats = () => f.app.inject({ url: '/api/memory/recall/stats?days=7', headers: { 'x-test-session': 'owner' } });
+  try {
+    f.recall('plugin');
+    const local = await f.get();
+    assert.equal(local.statusCode, 200);
+    assert.equal(local.json().records[0].event.id, 'plugin');
+    assert.equal((await stats()).json().rows[0].presented, 1);
+    assert.deepEqual(calls, []);
+
+    mode = 'activating';
+    assert.equal((await f.get()).statusCode, 503);
+    assert.equal((await stats()).statusCode, 503);
+    mode = 'plugin';
+    const active = await f.get();
+    assert.equal(active.statusCode, 200);
+    assert.equal(active.json().readStatus, 'partial');
+    assert.deepEqual(active.json().records, []);
+    assert.deepEqual((await stats()).json().rows, []);
+    assert.deepEqual(calls, ['timeline', 'stats', 'timeline', 'event', 'stats']);
+
+    mode = 'embedded';
+    assert.equal((await f.get()).json().records[0].event.id, 'plugin');
+  } finally {
+    await f.close();
+  }
+});
+
 test('recall document titles use the provider and thread labels retain owner checks', async () => {
   const anchors: string[] = [];
   const f = await recallFixture((readers) => {

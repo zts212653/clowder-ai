@@ -11,7 +11,10 @@ type Invocation = NonNullable<Awaited<ReturnType<IInvocationRecordStore['get']>>
 type Turn = NonNullable<Awaited<ReturnType<ITurnExecutionStore['get']>>>;
 export async function recallFixture(
   mutate?: (readers: RecallPageSourceReaders) => void,
-  provider: Pick<MemoryPageReadOptions, 'readRecallStats' | 'readRecallTimeline' | 'readRecallEvent'> = {},
+  provider: Pick<
+    MemoryPageReadOptions,
+    'canReadEmbeddedRecall' | 'readRecallStats' | 'readRecallTimeline' | 'readRecallEvent'
+  > = {},
 ) {
   const evidence = new SqliteEvidenceStore(':memory:');
   await evidence.initialize();
