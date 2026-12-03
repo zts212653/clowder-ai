@@ -1543,9 +1543,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       const userId = resolveUserId(request, {});
 
       // F095 Phase G + F192 livefix: Protect system threads from casual deletion.
-      // Covers both IM Hub (connectorHubState) and eval domain (systemKind) threads.
       // Requires explicit ?force=true query param to proceed.
-      if (thread?.connectorHubState || thread?.systemKind) {
+      if (thread?.systemKind) {
         const { force } = request.query as { force?: string };
         if (force !== 'true') {
           reply.status(403);
@@ -1680,9 +1679,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       const receipts: AppliedWorkspaceReceiptMessage[] = [];
       const messageArtifacts = messageStore
         ? await measure('messages', () =>
-            collectThreadMessageArtifacts(messageStore, threadId, userId, (page) => {
-              receipts.push(...projectAppliedWorkspaceReceipts(page));
-            }),
+            collectThreadMessageArtifacts(
+              messageStore,
+              threadId,
+              userId,
+              (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+              worksView,
+            ),
           )
         : [];
       const allTasks = taskStore ? await measure('tasks', () => taskStore.listByThread(threadId)) : [];
@@ -1909,9 +1912,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           try {
             const receipts: AppliedWorkspaceReceiptMessage[] = [];
             const messageArtifacts = messageStore
-              ? await collectThreadMessageArtifacts(messageStore, thread.id, userId, (page) => {
-                  receipts.push(...projectAppliedWorkspaceReceipts(page));
-                })
+              ? await collectThreadMessageArtifacts(
+                  messageStore,
+                  thread.id,
+                  userId,
+                  (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+                  worksView,
+                )
               : [];
             const acceptedFiles = await readAcceptedWorkspaceArtifacts(
               opts.acceptedWorkspaceArtifacts,

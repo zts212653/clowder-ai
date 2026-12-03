@@ -4,13 +4,13 @@ import type {
   PawFeelIssueProjection,
   PawFeelResponsibilityProjection,
 } from '@cat-cafe/shared';
-import { PAW_FEEL_OVERDUE_MS } from '../read-model-pagination.js';
+import { PAW_FEEL_OVERDUE_MS } from './read-model-pagination.js';
 import {
   availablePawFeelSourceHref,
   clampPawFeelPreview,
   pawFeelResponsibilityAge,
   unavailablePawFeelItem,
-} from '../read-model-source.js';
+} from './read-model-source.js';
 import type { PawFeelReadSourceSnapshot } from './read-model-source-snapshot.js';
 
 export function buildPawFeelInboxItem(input: {

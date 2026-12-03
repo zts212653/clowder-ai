@@ -232,8 +232,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         return true;
       case 'sidebarArchive': {
         const targets = data.threads.filter(
-          (t) =>
-            t.projectPath === args.id && t.id !== 'default' && !t.systemKind && !t.connectorHubState && !t.deletedAt,
+          (t) => t.projectPath === args.id && t.id !== 'default' && !t.systemKind && !t.deletedAt,
         );
         const results = await Promise.allSettled(
           targets.map((t) => request(`/api/threads/${encodeURIComponent(t.id)}`, { method: 'DELETE' })),

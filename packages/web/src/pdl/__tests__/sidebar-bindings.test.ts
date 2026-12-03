@@ -92,6 +92,7 @@ it('assigns existing label IDs and archives only the requested project owner thr
   data.threads.push(
     { ...data.threads[0], id: 'second' },
     { ...data.threads[0], id: 'system', systemKind: 'cat_bedroom' } as (typeof data.threads)[number],
+    { ...data.threads[0], id: 'legacy-hub', systemKind: 'connector_hub' } as (typeof data.threads)[number],
     { ...data.threads[0], id: 'other', projectPath: '/other' },
   );
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>

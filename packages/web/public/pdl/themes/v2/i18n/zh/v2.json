@@ -1320,6 +1320,10 @@
       "untitledImage": "图片",
       "loading": "正在读取作品…",
       "unavailable": "作品暂时不可用",
+      "findProgress": "正在查找「{0}」：已查 {1} 批",
+      "findPartial": "已查 {1} 批，还没有找到「{0}」",
+      "findMiss": "全部读完了，没有找到「{0}」",
+      "findContinue": "继续查找",
       "display": "视图",
       "cards": "卡片",
       "list": "列表",
@@ -3397,6 +3401,7 @@
   },
   "threadRow": {
     "section": {
+      "pinned": "置顶",
       "favorites": "收藏"
     },
     "name": "对话名"

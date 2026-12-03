@@ -117,7 +117,7 @@ function pdlThemesSave(t) { if (THEME_DOCS) { const j = JSON.stringify(t); if (j
    启动时先读内置的底包 default，当前主题是别的包再读它盖在上面（依次是它用到的组件包、文案、素材、pdl；同 id 盖过底包，缺的回落底包）；当前主题的包读不到就只用底包。
    底包在主题页里就是系统主题（它的几套配色），不另列一行。
    切换主题 = 存完后整页重新载入（pdlThemeGo） */
-let THEME_PACKS = null, PACK_LIST = [], PACK_LOADED = null;
+let THEME_PACKS = null, PACK_LIST = [], PACK_LOADED = null, PACK_UNREAD;
 const PACK_BASE = 'default';
 function pdlThemePacks() { return PACK_LIST.map(function (p) { return { id: 'pkg:' + p.id, name: p.name, src: p.version, skin: 'default', palette: themeDefault(), theme: p.id, builtin: !!p.builtin }; }); }
 function pdlActivePack(t) { const x = t.customs.find(function (c) { return c.id === t.active; }) || pdlSysTheme(t.active) || {}; return PACK_LIST.some(function (p) { return p.id === x.theme; }) ? x.theme : null; }
@@ -132,8 +132,19 @@ function pdlPackBoot() {
   return THEME_PACKS.list().then(function (list) {
     PACK_LIST = list.filter(function (p) { return p.id !== PACK_BASE; });
     return THEME_PACKS.read(PACK_BASE).then(pdlPackApply).then(function () {
-      const id = pdlActivePack(pdlThemes()); if (!id) return;
-      return THEME_PACKS.read(id).then(function (p) { pdlPackApply(p); PACK_LOADED = id; }, function () { /* 当前主题的包不在了：只用底包 */ });
+      const t = pdlThemes(), id = pdlActivePack(t);
+      const read = id ? THEME_PACKS.read(id).then(function (p) {
+        pdlPackApply(p); PACK_LOADED = id;
+      }, function (error) {
+        if (error?.status === 404) PACK_LIST = PACK_LIST.filter(function (p) { return p.id !== id; });
+        else PACK_UNREAD = id;
+      }) : Promise.resolve();
+      return read.then(function () {
+        if (typeof t.active === 'string' && t.active.startsWith('pkg:') && !pdlSysTheme(t.active)) {
+          t.active = PDL_SYS_THEMES[0].id;
+          pdlThemesSave(t);
+        }
+      });
     });
   });
 }
@@ -177,7 +188,8 @@ function pdlDocBoot() {
 /* 生效：当前主题是自定义主题时，它的文档按 id 覆盖主题声明的那几个根（tree.js pdlEffectiveSync）；系统主题就是基线 */
 function pdlThemeSync() {
   const t = pdlThemes(), c = pdlThemeActive();
-  if (pdlActivePack(t) !== PACK_LOADED) { THEMES_WRITE.then(function () { location.reload(); }); return; }   /* 换包：存完再整页载入 */
+  const pack = pdlActivePack(t);
+  if (pack !== PACK_LOADED && pack !== PACK_UNREAD) { THEMES_WRITE.then(function () { location.reload(); }); return; }   /* 换包：存完再整页载入；本次暂时读不到的包沿用底包 */
   S.pdlDoc = c ? { full: c.full, base: c.base } : null;
   const ro = pdlSysTheme(t.active) || PDL_SYS_THEMES[0];
   S.pdlSkin = c ? (c.skin || 'default') : ro.skin;

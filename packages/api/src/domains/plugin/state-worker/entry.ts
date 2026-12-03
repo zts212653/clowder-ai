@@ -15,6 +15,8 @@ parentPort?.on('message', ({ id, operation }: StateRequest) => {
         throw new Error('Plugin state domain already belongs to another path');
       if (!databases.has(operation.domain))
         databases.set(operation.domain, new PluginStateDatabase(operation.domain, operation.path));
+    } else if (operation.op === 'ping') {
+      value = true;
     } else {
       const db = databases.get(operation.domain);
       if (!db) throw new Error('Plugin state database is not open');

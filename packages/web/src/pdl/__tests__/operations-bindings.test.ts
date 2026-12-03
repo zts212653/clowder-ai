@@ -364,6 +364,45 @@ it('projects board phases, canonical suggestions and guarded owner receipts rath
 });
 
 it.each([
+  false,
+  true,
+])('keeps readable eval results when inbox semantic degradation is %s across pages', async (degraded) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init, options) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname !== '/api/paw-feel/inbox') return base(path, init, options);
+    const page = await (await base(path, init, options)).json();
+    return response({
+      ...page,
+      degraded: !url.searchParams.has('cursor') && degraded,
+      ...(url.searchParams.has('cursor') ? {} : { nextCursor: 'second-page' }),
+    });
+  });
+  const hook = renderHook(() => useEvaluationBindings(fixtureData(), true));
+  await waitFor(() => expect(hook.result.current.data.load).toBe(''));
+  expect(hook.result.current.data.value?.paw.degraded).toBe(degraded);
+  expect(
+    projectOwner('evaluation', hook.result.current, { evalView: 'events', pawF: 'active' }, fixtureData()).eval.act?.[0]
+      .title,
+  ).toBe('Owner headline');
+  expect(vi.mocked(apiFetch).mock.calls.filter(([p]) => String(p).startsWith('/api/paw-feel/inbox'))).toHaveLength(2);
+});
+
+it.each(['unavailable', 'invalid', 'http-error'])('keeps a real inbox %s visible as an eval error', async (failure) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init, options) => {
+    if (!String(path).startsWith('/api/paw-feel/inbox')) return base(path, init, options);
+    const page = await (await base(path, init, options)).json();
+    return failure === 'http-error'
+      ? response({ error: 'unavailable' }, 503)
+      : response(failure === 'invalid' ? { ...page, bundles: null } : { ...page, projectionStatus: 'unavailable' });
+  });
+  const hook = renderHook(() => useEvaluationBindings(fixtureData(), true));
+  await waitFor(() => expect(hook.result.current.data.load).toBe('error'));
+  expect(hook.result.current.data.value).toBeUndefined();
+});
+
+it.each([
   ['trigger', 'trigger-now'],
   ['generate', 'generate-now'],
 ])('runs the real eval %s command and reloads its summary only after acknowledgement', async (op, endpoint) => {

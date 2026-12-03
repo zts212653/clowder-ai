@@ -1,14 +1,16 @@
 import { messageMediaItemKey } from './types/media-publication-source.js';
-import type { GlobalArtifactDTO, GlobalArtifactsResponse } from './types/thread-artifact.js';
+import type { GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from './types/thread-artifact.js';
 
 const RECENT_WORK_TYPES = new Set<GlobalArtifactDTO['type']>(['image', 'video', 'file']);
 
 /** F232 KD-9 / F322: the single work-admission predicate shared by the bounded API and its page. */
-export function isRecentWork(artifact: GlobalArtifactDTO): boolean {
-  const savedHtmlWork = artifact.type === 'widget' && artifact.work?.contentRef.startsWith('work:');
+export function isRecentWork(artifact: ThreadArtifactDTO): boolean {
+  const htmlWork =
+    artifact.type === 'widget' &&
+    ((artifact.sourceMessageId && artifact.widgetBlockId) || artifact.work?.contentRef.startsWith('work:'));
   return (
     artifact.catId !== null &&
-    (RECENT_WORK_TYPES.has(artifact.type) || savedHtmlWork === true) &&
+    (RECENT_WORK_TYPES.has(artifact.type) || Boolean(htmlWork)) &&
     artifact.fileLedgerRef === undefined
   );
 }
