@@ -138,7 +138,12 @@ const pdlPackApply = function (p, appendScript) {
 };
 const pdlPackBoot = async function (appendScript) {
   const { list, read: readPackage, readDefault, readScope: scope } = THEME_PACKS;
-  let timer;
+  let timer, recoveredOwner, retryRecovery;
+  const onHttpRecovery = function () {
+    recoveredOwner = scope?.snapshot() ?? true;
+    retryRecovery?.();
+  };
+  window.addEventListener('cat-cafe:api-http-recovered', onHttpRecovery);
   const deadline = new Promise(function (resolve) {
     timer = setTimeout(function () { resolve(null); }, THEME_PREFERENCE_BUDGET_MS);
   });
@@ -189,6 +194,7 @@ const pdlPackBoot = async function (appendScript) {
     choice = await optional;
   } catch (error) {
     reading.controller.abort();
+    window.removeEventListener('cat-cafe:api-http-recovered', onHttpRecovery);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -198,8 +204,9 @@ const pdlPackBoot = async function (appendScript) {
     if (current(reading)) holdChoice(reading.choice);
     // Keep the authenticated read alive after first paint and run only the selected package's startup hooks.
     onStart('boot', function () {
-      const retry = function () {
-        if (reading.pending || (scope && !scope.snapshot().ownerUserId)) return;
+      retryRecovery = function () {
+        if (reading.pending || recoveredOwner !== (scope?.snapshot() ?? true) || (scope && !recoveredOwner.ownerUserId)) return;
+        recoveredOwner = null;
         recover(startRead());
       };
       const ownerChanged = function () {
@@ -217,8 +224,8 @@ const pdlPackBoot = async function (appendScript) {
         reading = read;
         void read.result.then(async function (late) {
           if (read !== reading || !current(read)) return;
-          if (!late) { holdChoice(read.choice); return; }
-          window.removeEventListener('cat-cafe:api-http-recovered', retry);
+          if (!late) { holdChoice(read.choice); retryRecovery(); return; }
+          window.removeEventListener('cat-cafe:api-http-recovered', onHttpRecovery);
           releaseOwner?.();
           const phases = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.length]));
           applyChoice(late);
@@ -229,12 +236,13 @@ const pdlPackBoot = async function (appendScript) {
           if (current(read)) render(true);
         }).catch(console.error);
       }
-      window.addEventListener('cat-cafe:api-http-recovered', retry);
       recover(reading);
       if (scope) ownerChanged();
+      retryRecovery();
     });
     return;
   }
+  window.removeEventListener('cat-cafe:api-http-recovered', onHttpRecovery);
   applyChoice(choice);
   const t = pdlThemes();
   if (typeof t.active === 'string' && t.active.startsWith('pkg:') && !pdlSysTheme(t.active)) {

@@ -223,7 +223,7 @@ async function boot(
   prepare?: (data: ReturnType<typeof fixtureData>, ui: ReturnType<typeof fixtureUi>) => void,
   richRenderer?: () => Promise<string>,
   project: Record<string, unknown> | ((engine: EngineData) => Record<string, unknown>) = {},
-  setupApi?: (port: FixtureApi) => void,
+  setupApi?: (port: FixtureApi, w: Window & typeof globalThis) => void,
   local: Record<string, unknown> = {},
   projectSource: Record<string, unknown> = {},
   address = '',
@@ -451,7 +451,7 @@ async function boot(
     port.sidebarData = { ...port.sidebarData, ...fixtureSidebar(data, { owner: port.sidebarData.owner }) };
     w.clowderChat.update(port);
   }
-  setupApi?.(port);
+  setupApi?.(port, w);
   const command = port.action;
   port.action = async (...args) => {
     try {
@@ -661,6 +661,41 @@ it.each([
       expect(w.eval('PDL_THEME.id')).toBe('default');
     }
     expect(readPack).toHaveBeenCalledTimes(knownSession ? 1 : 0);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('remembers same-owner HTTP recovery before the workspace boots', async () => {
+  const base = Promise.withResolvers<unknown>();
+  const identity = { ownerUserId: 'alice', generation: 1 };
+  let attempts = 0;
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port, window) => {
+    port.readDefaultTheme = () => base.promise;
+    port.themeReadScope = {
+      ensure: async () => {},
+      snapshot: () => identity,
+      subscribe: () => () => {},
+    };
+    const get = port.get;
+    port.get = async (route, params) => {
+      if (route === '/api/config/console-themes') {
+        if (++attempts === 1) {
+          window.setTimeout(() => {
+            window.dispatchEvent(new window.Event('cat-cafe:api-http-recovered'));
+            base.resolve(builtinThemes.read('default'));
+          }, 0);
+          throw Error('temporary outage');
+        }
+        return { themes: { active: 'pkg:v2', customs: [] } };
+      }
+      if (route === '/api/console-themes/packages') return { packages: [{ id: 'v2' }] };
+      return get(route, params);
+    };
+  });
+  try {
+    await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('v2'), { timeout: 5000 });
+    expect(attempts).toBe(2);
   } finally {
     dom.window.close();
   }
