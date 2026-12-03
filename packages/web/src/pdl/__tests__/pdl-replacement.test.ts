@@ -69,6 +69,7 @@ function replacementContext() {
     setTimeout,
     clearTimeout,
     document,
+    window: new EventTarget(),
   });
   for (const source of ['engine/pdl-view.js', 'engine/pdl.js', 'engine/pdl-doc.js', 'library/blocks.js']) {
     runInContext(readFileSync(`public/pdl/${source}`, 'utf8'), context, { filename: source });
