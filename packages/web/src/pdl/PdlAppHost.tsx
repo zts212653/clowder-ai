@@ -104,7 +104,7 @@ import { useInputHistoryStore } from '@/stores/inputHistoryStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { initSidebarWidth, useSidebarStore } from '@/stores/sidebarStore';
 import { useToastStore } from '@/stores/toastStore';
-import { API_URL, apiFetch } from '@/utils/api-client';
+import { API_URL, apiFetch, ensureApiSession } from '@/utils/api-client';
 import { type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
 import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
 import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
@@ -2434,6 +2434,11 @@ function ChatBinding({
     port.current = {
       get threadId() {
         return current.current.threadId;
+      },
+      themeReadScope: {
+        ensure: ensureApiSession,
+        snapshot: apiSessionIdentity.getSnapshot,
+        subscribe: apiSessionIdentity.subscribe,
       },
       exportMids,
       exportReady: exportMids === undefined ? Promise.resolve() : exportReady.current.promise,

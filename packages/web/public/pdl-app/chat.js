@@ -592,6 +592,7 @@ window.clowderChat = {
     projectChat = projections;
     chatPort = port;
     THEME_PACKS.readDefault = readDefaultTheme;
+    THEME_PACKS.readScope = port.themeReadScope;
     CS = pdlTrack(port.state, 'CS');
     if (!CS.draft) CS.draft = { 'chat-input': '' };
     receiveSidebar(port.sidebarData);

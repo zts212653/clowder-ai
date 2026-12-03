@@ -19,11 +19,11 @@ function h(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c
 const START = { theme: [], data: [], early: [], pdl: [], doc: [], late: [], boot: [] };   /* theme 最先：主题包读完之前别的阶段都不开始（界面、配色、文案都来自主题） */
 function onStart(phase, fn) { START[phase].push(fn); }
 let START_WAIT = 0, START_BOOT = false;   /* START_BOOT：进入最后一个阶段（boot，画第一屏）之前，任何地方调 render 都不画 */   /* 正在等某个阶段返回的异步读（静止信号把它算作忙） */
-async function pdlStart() {
-  for (const p of Object.keys(START)) {
+async function pdlStart(phases = START) {
+  for (const p of Object.keys(phases)) {
     if (p === 'boot') START_BOOT = true;
     const required = p === 'theme' || p === 'doc' || p === 'boot';
-    const ps = START[p].map(function (fn) { try { return fn(); } catch (e) { return Promise.reject(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });
+    const ps = phases[p].map(function (fn) { try { return fn(); } catch (e) { return Promise.reject(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });
     if (!ps.length) continue;
     START_WAIT++;
     await (required ? Promise.all(ps) : Promise.allSettled(ps).then(function (results) {

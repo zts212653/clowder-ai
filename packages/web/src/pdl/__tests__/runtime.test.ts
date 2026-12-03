@@ -24,6 +24,7 @@ import { artifactRoundRequestSource } from '@/components/content-review/artifact
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { apiFetch } from '@/utils/api-client';
+import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { digest as filmDigest, project as filmDocument } from '../../../../shared/src/__tests__/video-project.fixtures';
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
@@ -60,6 +61,7 @@ const { JSDOM } = createRequire(import.meta.url)('jsdom');
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
 type EngineData = Window['clowderChat'];
 type FixtureApi = {
+  themeReadScope?: Parameters<EngineData['start']>[0]['themeReadScope'];
   readDefaultTheme?: () => Promise<unknown>;
   get: (path: string, params?: Record<string, string>) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
@@ -507,7 +509,7 @@ async function boot(
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
 
-it('opens the workspace with its bundled theme while optional startup reads are pending', async () => {
+it('keeps the workspace interactive and restores its selected theme when startup reads finish late', async () => {
   const preferences = Promise.withResolvers<unknown>();
   const catalog = Promise.withResolvers<unknown>();
   const background = new Promise(() => {});
@@ -535,11 +537,13 @@ it('opens the workspace with its bundled theme while optional startup reads are 
     expect(w.eval('PDL_THEME.id')).toBe('default');
     const reload = vi.fn();
     dom.virtualConsole.on('jsdomError', reload);
+    w.eval("CS.draft['chat-input'] = 'typing while the theme loads'");
     preferences.resolve({ themes: { active: 'pkg:v2', customs: [] } });
     catalog.resolve({ packages: [{ id: 'v2' }] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(requests).not.toHaveBeenCalledWith('/api/console-themes/packages/v2');
-    expect(w.eval('PDL_THEME.id')).toBe('default');
+    await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('v2'), { timeout: 5000 });
+    expect(requests).toHaveBeenCalledWith('/api/console-themes/packages/v2');
+    expect(w.document.documentElement.getAttribute('data-shell')).toBe('v2');
+    expect(w.eval("CS.draft['chat-input']")).toBe('typing while the theme loads');
     expect(writes).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
   } finally {
@@ -547,26 +551,116 @@ it('opens the workspace with its bundled theme while optional startup reads are 
   }
 });
 
-it('locks the conversation composer until its owner is confirmed without reporting a version mismatch', async () => {
-  const { dom, w, data, push, action } = await boot(undefined, (data) => {
-    Object.assign(data, { composerOwnerPending: true });
+it.each([
+  { initialOwner: null, nextOwner: 'alice' },
+  { initialOwner: 'alice', nextOwner: 'bob' },
+  { initialOwner: 'alice', nextOwner: 'alice' },
+])('restores the current theme after an owner confirmation ($initialOwner → $nextOwner)', async ({
+  initialOwner,
+  nextOwner,
+}) => {
+  let identity: ApiSessionIdentity = { ownerUserId: initialOwner, generation: 1 };
+  const listeners = new Set<() => void>();
+  const observe = (ownerUserId: string | null) => {
+    identity = { ownerUserId, generation: identity.generation + 1 };
+    listeners.forEach((listener) => listener());
+  };
+  const ensure = async () => {
+    if (!identity.ownerUserId) throw new DOMException('Session bootstrap timed out', 'TimeoutError');
+  };
+  const previous = Promise.withResolvers<unknown>();
+  const reads = vi.fn();
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+    port.readDefaultTheme = () => builtinThemes.read('default');
+    port.themeReadScope = {
+      ensure,
+      snapshot: () => identity,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const get = port.get;
+    port.get = async (route, params) => {
+      reads(route);
+      if (route === '/api/config/console-themes') {
+        return identity.generation === 1 ? previous.promise : { themes: { active: 'pkg:owner-dsh', customs: [] } };
+      }
+      if (route === '/api/console-themes/packages') return { packages: [{ id: 'old-dsh' }, { id: 'owner-dsh' }] };
+      if (route === '/api/console-themes/packages/owner-dsh') {
+        const pack = (await get('/api/console-themes/packages/v2')) as {
+          components: Record<string, { css: string[]; js: string[] }>;
+        };
+        return {
+          ...pack,
+          id: 'owner-dsh',
+          components: {
+            ...pack.components,
+            ownerThemeWitness: {
+              css: [],
+              js: ["onStart('boot', () => { window.ownerThemeBoots = (window.ownerThemeBoots || 0) + 1; });"],
+            },
+          },
+        };
+      }
+      return get(route, params);
+    };
   });
   try {
-    const textarea = () => w.document.getElementById('chat-input');
-    expect(textarea().disabled).toBe(true);
-    expect(w.eval('VM.chatComposer().send.reason')).not.toBe('readonly');
+    expect(w.eval('PDL_THEME.id')).toBe('default');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
+    w.eval("CS.draft['chat-input'] = 'typing while confirming the owner'");
+    if (initialOwner === nextOwner) observe(null);
+    observe(nextOwner);
+    previous.resolve({ themes: { active: 'pkg:old-dsh', customs: [] } });
+    await vi.waitFor(() => expect(w.eval('window.ownerThemeBoots')).toBe(1), { timeout: 5000 });
+    expect(w.eval('PDL_THEME.id')).toBe('owner-dsh');
+    expect(w.eval("CS.draft['chat-input']")).toBe('typing while confirming the owner');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
+    w.document.querySelector('[data-pop="plus"]').click();
+    await vi.waitFor(() => expect(w.document.querySelector('[data-pop="chat.pop"]')).not.toBeNull());
+    w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+    expect(reads.mock.calls.filter(([route]) => route === '/api/console-themes/packages/owner-dsh')).toHaveLength(1);
+    expect(reads).not.toHaveBeenCalledWith('/api/console-themes/packages/old-dsh');
+  } finally {
+    dom.window.close();
+  }
+});
 
-    Object.assign(data, { composerOwnerPending: false });
-    push();
-    await w.__settled();
-    expect(textarea().disabled).toBe(false);
-    textarea().value = 'unsent text for the confirmed owner';
-    textarea().dispatchEvent(new w.Event('input', { bubbles: true }));
-    await w.__settled();
-    expect(action).toHaveBeenCalledWith(
-      'compose',
-      expect.objectContaining({ v: 'unsent text for the confirmed owner' }),
-    );
+it.each([
+  true,
+  false,
+])('retries a failed theme read on HTTP recovery only for a confirmed session (known session %s)', async (knownSession) => {
+  let identity: ApiSessionIdentity = { ownerUserId: 'alice', generation: 1 };
+  const readPack = vi.fn();
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+    port.readDefaultTheme = () => builtinThemes.read('default');
+    port.themeReadScope = {
+      ensure: async () => {},
+      snapshot: () => identity,
+      subscribe: () => () => {},
+    };
+    const original = port.get;
+    let attempts = 0;
+    port.get = async (path, params) => {
+      if (path === '/api/config/console-themes') {
+        if (++attempts === 1) throw Error('temporary outage');
+        return { themes: { active: 'pkg:v2', customs: [] } };
+      }
+      if (path === '/api/console-themes/packages') return { packages: [{ id: 'v2' }] };
+      if (path === '/api/console-themes/packages/v2') readPack();
+      return original(path, params);
+    };
+  });
+  try {
+    if (!knownSession) identity = { ownerUserId: null, generation: 2 };
+    w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+    if (knownSession) await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('v2'), { timeout: 5000 });
+    else {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(w.eval('PDL_THEME.id')).toBe('default');
+    }
+    expect(readPack).toHaveBeenCalledTimes(knownSession ? 1 : 0);
   } finally {
     dom.window.close();
   }

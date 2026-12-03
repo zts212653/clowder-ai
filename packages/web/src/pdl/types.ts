@@ -99,6 +99,11 @@ export interface ChatDiff {
 
 export interface ChatPort {
   threadId: string;
+  themeReadScope?: {
+    ensure: () => Promise<void>;
+    snapshot: () => import('@/utils/api-session-identity').ApiSessionIdentity;
+    subscribe: (listener: () => void) => () => void;
+  };
   exportMids?: readonly string[] | null;
   exportReady: Promise<void>;
   state: ChatUiState;
@@ -111,7 +116,12 @@ export interface ChatPort {
   get: (
     path: string,
     params?: Record<string, string>,
-    options?: { afterCurrentGet?: boolean; signal?: AbortSignal; notifyFailure?: boolean },
+    options?: {
+      afterCurrentGet?: boolean;
+      signal?: AbortSignal;
+      notifyFailure?: boolean;
+      sessionIdentity?: import('@/utils/api-session-identity').ApiSessionIdentity;
+    },
   ) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
   file: (path: string) => string;

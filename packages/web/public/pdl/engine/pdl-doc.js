@@ -120,7 +120,7 @@ function pdlThemesSave(t) {
    启动时先读内置的底包 default，当前主题是别的包再读它盖在上面（依次是它用到的组件包、文案、素材、pdl；同 id 盖过底包，缺的回落底包）；当前主题的包读不到就只用底包。
    底包在主题页里就是系统主题（它的几套配色），不另列一行。
    切换主题 = 存完后整页重新载入（pdlThemeGo） */
-let THEME_PACKS = null, PACK_LIST = [], PACK_LOADED = null, PACK_UNREAD, THEME_DEGRADED = false;
+let THEME_PACKS = null, PACK_LIST = [], PACK_LOADED = null, THEME_DEGRADED = false;
 const PACK_BASE = 'default';
 const THEME_PREFERENCE_BUDGET_MS = 1500;
 function pdlThemePacks() { return PACK_LIST.map(function (p) { return { id: 'pkg:' + p.id, name: p.name, src: p.version, skin: 'default', palette: themeDefault(), theme: p.id, builtin: !!p.builtin }; }); }
@@ -137,41 +137,105 @@ const pdlPackApply = function (p, appendScript) {
   pdlThemeLoad(p.pdl, { id: p.id, name: p.name, version: p.version, contractVersion: p.contractVersion }); pdlBaseTake();
 };
 const pdlPackBoot = async function (appendScript) {
-  const { list, read, readDefault } = THEME_PACKS;
-  const controller = new AbortController(), options = { signal: controller.signal, notifyFailure: false };
-  let choice, timer;
+  const { list, read: readPackage, readDefault, readScope: scope } = THEME_PACKS;
+  let timer;
   const deadline = new Promise(function (resolve) {
-    timer = setTimeout(function () { controller.abort(); resolve(false); }, THEME_PREFERENCE_BUDGET_MS);
+    timer = setTimeout(function () { resolve(null); }, THEME_PREFERENCE_BUDGET_MS);
   });
-  const preferences = THEME_DOCS ? THEME_DOCS.read(options) : Promise.resolve(store.get('pdl-themes-v1', null));
-  const selected = Promise.all([preferences, list(options)]).then(async function ([themes, packages]) {
-    if (controller.signal.aborted) return false;
-    choice = { themes: themes, list: packages.filter(function (p) { return p.id !== PACK_BASE; }) };
+  const current = function (read) {
+    return !read.controller.signal.aborted && (!scope || (!!read.identity.ownerUserId && read.identity === scope.snapshot()));
+  };
+  async function readChoice(read) {
+    if (scope) {
+      await scope.ensure();
+      read.identity = scope.snapshot();
+    }
+    if (!current(read)) return null;
+    const options = { signal: read.controller.signal, notifyFailure: false, sessionIdentity: read.identity };
+    const preferences = THEME_DOCS ? THEME_DOCS.read(options) : Promise.resolve(store.get('pdl-themes-v1', null));
+    const [themes, packages] = await Promise.all([preferences, list(options)]);
+    if (!current(read)) return null;
+    const choice = read.choice = { themes: themes, list: packages.filter(function (p) { return p.id !== PACK_BASE; }) };
     const id = themes && pdlActivePack(themes, choice.list);
-    if (!id) return true;
+    if (!id) return choice;
     choice.id = id;
-    return read(id, options).then(function (pack) {
-      if (controller.signal.aborted) return false;
+    return readPackage(id, options).then(function (pack) {
       choice.pack = pack;
-      return true;
+      return choice;
     }, function (error) {
-      if (controller.signal.aborted || error?.status !== 404) return false;
+      if (error?.status !== 404) return null;
       choice.list = choice.list.filter(function (p) { return p.id !== id; });
-      return true;
+      return choice;
     });
-  }).catch(function () { return false; });
-  const optional = Promise.race([selected, deadline]).finally(function () { clearTimeout(timer); });
+  }
+  function startRead() {
+    const read = { controller: new AbortController(), identity: scope?.snapshot(), pending: true };
+    read.result = readChoice(read).catch(function () { return null; }).finally(function () { read.pending = false; });
+    return read;
+  }
+  function holdChoice(choice) {
+    THEMES_HELD = choice?.themes ?? null;
+    PACK_LIST = choice?.list ?? [];
+  }
+  function applyChoice(choice) {
+    holdChoice(choice);
+    if (choice.pack) { pdlPackApply(choice.pack, appendScript); PACK_LOADED = choice.id; }
+  }
+  let reading = startRead();
+  const optional = Promise.race([reading.result, deadline]);
+  let choice;
   try {
-    await (readDefault ? readDefault() : read(PACK_BASE)).then(function (pack) { pdlPackApply(pack, appendScript); });
-    THEME_DEGRADED = !(await optional);
+    await (readDefault ? readDefault() : readPackage(PACK_BASE)).then(function (pack) { pdlPackApply(pack, appendScript); });
+    choice = await optional;
+  } catch (error) {
+    reading.controller.abort();
+    throw error;
   } finally {
     clearTimeout(timer);
-    controller.abort();
   }
-  THEMES_HELD = choice?.themes ?? null;
-  PACK_LIST = choice?.list ?? [];
-  if (THEME_DEGRADED) { PACK_UNREAD = choice?.id; return; }
-  if (choice?.pack) { pdlPackApply(choice.pack, appendScript); PACK_LOADED = choice.id; }
+  THEME_DEGRADED = !choice || !current(reading);
+  if (THEME_DEGRADED) {
+    if (current(reading)) holdChoice(reading.choice);
+    // Keep the authenticated read alive after first paint and run only the selected package's startup hooks.
+    onStart('boot', function () {
+      const retry = function () {
+        if (reading.pending || (scope && !scope.snapshot().ownerUserId)) return;
+        recover(startRead());
+      };
+      const ownerChanged = function () {
+        const owner = scope.snapshot();
+        if (owner === reading.identity) return;
+        reading.controller.abort();
+        if (THEMES_HELD || PACK_LIST.length) {
+          holdChoice(null);
+          void Promise.resolve().then(function () { render(true); }).catch(console.error);
+        }
+        if (owner.ownerUserId) recover(startRead());
+      };
+      const releaseOwner = scope?.subscribe(ownerChanged);
+      function recover(read) {
+        reading = read;
+        void read.result.then(async function (late) {
+          if (read !== reading || !current(read)) return;
+          if (!late) { holdChoice(read.choice); return; }
+          window.removeEventListener('cat-cafe:api-http-recovered', retry);
+          releaseOwner?.();
+          const phases = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.length]));
+          applyChoice(late);
+          THEME_DEGRADED = false;
+          const added = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.slice(phases[phase])]));
+          added.doc.unshift(function () { if (current(read)) pdlDocBoot(); });
+          await pdlStart(added);
+          if (current(read)) render(true);
+        }).catch(console.error);
+      }
+      window.addEventListener('cat-cafe:api-http-recovered', retry);
+      recover(reading);
+      if (scope) ownerChanged();
+    });
+    return;
+  }
+  applyChoice(choice);
   const t = pdlThemes();
   if (typeof t.active === 'string' && t.active.startsWith('pkg:') && !pdlSysTheme(t.active)) {
     t.active = PDL_SYS_THEMES[0].id;
@@ -221,7 +285,7 @@ function pdlDocBoot() {
 function pdlThemeSync() {
   const t = pdlThemes(), c = THEME_DEGRADED ? null : pdlThemeActive();
   const pack = pdlActivePack(t);
-  if (pack !== PACK_LOADED && pack !== PACK_UNREAD) { THEMES_WRITE.then(function () { location.reload(); }); return; }   /* 换包：存完再整页载入；本次暂时读不到的包沿用底包 */
+  if (!THEME_DEGRADED && pack !== PACK_LOADED) { THEMES_WRITE.then(function () { location.reload(); }); return; }   /* 换包：存完再整页载入 */
   S.pdlDoc = c ? { full: c.full, base: c.base } : null;
   const ro = (THEME_DEGRADED ? null : pdlSysTheme(t.active)) || PDL_SYS_THEMES[0];
   S.pdlSkin = c ? (c.skin || 'default') : ro.skin;
