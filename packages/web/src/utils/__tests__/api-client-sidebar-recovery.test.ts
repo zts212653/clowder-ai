@@ -25,7 +25,7 @@ describe('same-owner HTTP recovery for a scoped sidebar read', () => {
       return Response.json({});
     });
     vi.stubGlobal('fetch', fetch);
-    const { apiFetch, ensureApiSession, refreshApiSession } = await import('../api-client');
+    const { apiFetch, ensureApiSession } = await import('../api-client');
     const { API_HTTP_RECOVERED, apiSessionIdentity } = await import('../api-session-identity');
     const recovered = vi.fn();
     window.addEventListener(API_HTTP_RECOVERED, recovered);
@@ -44,12 +44,93 @@ describe('same-owner HTTP recovery for a scoped sidebar read', () => {
       expect(sessions).toBe(2);
       expect(recovered).not.toHaveBeenCalled();
       confirm(Response.json({ userId: 'alice' }));
-      await refreshApiSession();
+      await vi.waitFor(() => expect(recovered).toHaveBeenCalledOnce());
       expect(apiSessionIdentity.getSnapshot()).toBe(owner);
       expect(recovered).toHaveBeenCalledOnce();
       await apiFetch('/api/cats');
       expect(sessions).toBe(2);
       expect(recovered).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener(API_HTTP_RECOVERED, recovered);
+    }
+  });
+
+  it('keeps existing owner and CSRF for unrelated requests during and after a failed recovery confirmation', async () => {
+    let sessions = 0;
+    let complete!: (response: Response) => void;
+    const confirmation = new Promise<Response>((resolve) => {
+      complete = resolve;
+    });
+    const csrfHeaders: Array<string | null> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/api/session')) {
+          return ++sessions === 1 ? Response.json({ userId: 'alice', csrfToken: 'alive-token' }) : confirmation;
+        }
+        if (url.endsWith(sidebar)) return Response.json({}, { status: 503 });
+        csrfHeaders.push(new Headers(init?.headers).get('x-csrf-token'));
+        return Response.json({});
+      }),
+    );
+    const { apiFetch, ensureApiSession } = await import('../api-client');
+    const { apiSessionIdentity, API_HTTP_RECOVERED } = await import('../api-session-identity');
+    const recovered = vi.fn();
+    window.addEventListener(API_HTTP_RECOVERED, recovered);
+    try {
+      await ensureApiSession();
+      const owner = apiSessionIdentity.getSnapshot();
+      await apiFetch(sidebar, undefined, { sessionIdentity: owner });
+      await apiFetch('/api/cats');
+      expect(sessions).toBe(2);
+      await apiFetch('/api/config/thread-attention');
+      await apiFetch('/api/preferences', { method: 'POST' });
+      complete(Response.json({}, { status: 503 }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await apiFetch('/api/preferences', { method: 'POST' });
+      expect(csrfHeaders).toEqual([null, null, 'alive-token', 'alive-token']);
+      expect(apiSessionIdentity.getSnapshot()).toBe(owner);
+      expect(recovered).not.toHaveBeenCalled();
+      expect(sessions).toBe(2);
+    } finally {
+      window.removeEventListener(API_HTTP_RECOVERED, recovered);
+    }
+  });
+
+  it('lets a foreground refresh follow a pending confirmation and ignores the older recovery response', async () => {
+    let sessions = 0;
+    let complete!: (response: Response) => void;
+    const confirmation = new Promise<Response>((resolve) => {
+      complete = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/api/session')) {
+          sessions += 1;
+          if (sessions === 2) return confirmation;
+          return Response.json({ userId: sessions === 1 ? 'alice' : 'bob' });
+        }
+        return Response.json({}, { status: url.endsWith(sidebar) ? 503 : 200 });
+      }),
+    );
+    const { apiFetch, ensureApiSession, refreshApiSession } = await import('../api-client');
+    const { apiSessionIdentity, API_HTTP_RECOVERED } = await import('../api-session-identity');
+    const recovered = vi.fn();
+    window.addEventListener(API_HTTP_RECOVERED, recovered);
+    try {
+      await ensureApiSession();
+      await apiFetch(sidebar, undefined, { sessionIdentity: apiSessionIdentity.getSnapshot() });
+      await apiFetch('/api/cats');
+      expect(sessions).toBe(2);
+      const refreshing = refreshApiSession();
+      await Promise.resolve();
+      expect(sessions).toBe(2);
+      complete(Response.json({ userId: 'alice' }));
+      await refreshing;
+      expect(sessions).toBe(3);
+      expect(apiSessionIdentity.getSnapshot().ownerUserId).toBe('bob');
+      expect(recovered).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener(API_HTTP_RECOVERED, recovered);
     }

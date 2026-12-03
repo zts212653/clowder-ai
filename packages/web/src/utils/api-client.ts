@@ -35,6 +35,7 @@ const API_REQUEST_TIMEOUT_MS = 30_000;
 
 let sessionGate: Promise<void> | null = null;
 let sessionRefresh: Promise<void> | null = null;
+let sessionConfirmation: Promise<void> | null = null;
 let sessionCsrfToken: string | null = null;
 let interruptedHttpSession: ApiSessionIdentity | null = null;
 let lastSessionFailureToastAt = 0;
@@ -140,22 +141,15 @@ async function apiTransport(path: string, init: RequestInit, timeoutMs: number |
   ) {
     interruptedHttpSession = null;
     // A roster or other HTTP response is only a hint. Confirm the same browser session first.
-    void refreshApiSession().catch(() => {});
+    confirmHttpRecovery(owner);
   }
   return res;
 }
 
 export function ensureApiSession(): Promise<void> {
   if (sessionGate) return sessionGate;
-  const gate = apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS)
-    .then(async (res) => {
-      if (!res.ok) {
-        throw new Error(`session bootstrap failed (${res.status})`);
-      }
-      const body = (typeof res.json === 'function' ? await res.json().catch(() => null) : null) as {
-        csrfToken?: unknown;
-        userId?: unknown;
-      } | null;
+  const gate = (sessionConfirmation?.then(readApiSession) ?? readApiSession())
+    .then((body) => {
       if (sessionGate !== gate) return;
       sessionCsrfToken = typeof body?.csrfToken === 'string' && body.csrfToken ? body.csrfToken : null;
       observeApiSessionOwner(body?.userId);
@@ -173,6 +167,39 @@ export function ensureApiSession(): Promise<void> {
   return gate;
 }
 
+async function readApiSession() {
+  const response = await apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS);
+  if (!response.ok) throw new Error(`session bootstrap failed (${response.status})`);
+  return (typeof response.json === 'function' ? await response.json().catch(() => null) : null) as {
+    csrfToken?: unknown;
+    userId?: unknown;
+  } | null;
+}
+
+function notifyHttpRecovery(previous: ApiSessionIdentity) {
+  if (!previous.ownerUserId || previous !== apiSessionIdentity.getSnapshot()) return;
+  interruptedHttpSession = null;
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(API_HTTP_RECOVERED));
+}
+
+function confirmHttpRecovery(owner: ApiSessionIdentity) {
+  if (sessionConfirmation || sessionRefresh) return;
+  const confirmedGate = sessionGate;
+  sessionConfirmation = readApiSession()
+    .then((body) => {
+      if (sessionGate !== confirmedGate || owner !== apiSessionIdentity.getSnapshot()) return;
+      if (typeof body?.userId !== 'string' || !body.userId.trim()) return;
+      if (typeof body.csrfToken === 'string' && body.csrfToken) sessionCsrfToken = body.csrfToken;
+      else if (body.userId !== owner.ownerUserId) sessionCsrfToken = null;
+      observeApiSessionOwner(body.userId);
+      notifyHttpRecovery(owner);
+    })
+    .catch(() => {})
+    .finally(() => {
+      sessionConfirmation = null;
+    });
+}
+
 /** Revalidate the HttpOnly cookie before reporting HTTP recovery or starting a new Socket handshake.
  * Parallel surfaces share one refresh; an older bootstrap finishes first so
  * its late Set-Cookie cannot overwrite the new server's session.
@@ -180,24 +207,18 @@ export function ensureApiSession(): Promise<void> {
 export function refreshApiSession(): Promise<void> {
   if (sessionRefresh) return sessionRefresh;
   const previous = sessionGate;
+  const confirmation = sessionConfirmation;
   const gate = (previous ?? Promise.resolve())
     .catch(() => undefined)
+    .then(() => confirmation)
     .then(async () => {
       const previousIdentity = apiSessionIdentity.getSnapshot();
-      const res = await apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS);
-      if (!res.ok) throw new Error(`session bootstrap failed (${res.status})`);
-      const body = (typeof res.json === 'function' ? await res.json().catch(() => null) : null) as {
-        csrfToken?: unknown;
-        userId?: unknown;
-      } | null;
+      const body = await readApiSession();
       if (sessionGate !== gate) return;
       sessionCsrfToken = typeof body?.csrfToken === 'string' && body.csrfToken ? body.csrfToken : null;
       observeApiSessionOwner(body?.userId);
       scheduleConnectionDiagnosticDelivery();
-      if (previousIdentity.ownerUserId && previousIdentity === apiSessionIdentity.getSnapshot()) {
-        interruptedHttpSession = null;
-        if (typeof window !== 'undefined') window.dispatchEvent(new Event(API_HTTP_RECOVERED));
-      }
+      notifyHttpRecovery(previousIdentity);
     })
     .catch((err) => {
       if (sessionGate === gate) {
