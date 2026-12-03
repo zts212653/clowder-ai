@@ -94,6 +94,8 @@ export interface TurnExecutionTerminalInput {
   endedAt: number;
   terminalReason?: string;
   providerTeardownAt?: number;
+  /** An exact Windows Job completion yields to a user Stop already recorded in the same turn. */
+  respectRecordedUserStop?: true;
 }
 
 export type CreateTurnExecutionOutcome = 'created' | 'replayed' | 'conflict';

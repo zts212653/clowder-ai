@@ -47,6 +47,9 @@ export interface PluginManagerPackageAssetServiceOptions {
 
 type PluginConsoleFiles = { pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>;
 
+// Two slow archives can occupy slots while the third continues through the list.
+const CONSOLE_LOAD_CONCURRENCY = 3;
+
 export class PluginManagerPackageAssetService
   implements PluginManagerPackageAssetPort, PluginManagerPackageDocumentationPort
 {
@@ -54,6 +57,9 @@ export class PluginManagerPackageAssetService
   private readonly catalogPackages: FilesystemVerifiedPluginPackageLocator;
   private readonly readmeCache = new Map<string, Promise<string | undefined>>();
   private readonly consoleCache = new Map<string, Promise<PluginConsoleFiles>>();
+
+  private activeConsoleLoads = 0;
+  private readonly consoleLoadWaiters: (() => void)[] = [];
 
   constructor(private readonly options: PluginManagerPackageAssetServiceOptions) {
     this.fetchArchive = options.fetchArchive ?? fetchOfficialPackageArchive;
@@ -150,6 +156,18 @@ export class PluginManagerPackageAssetService
     }
   }
 
+  private async withConsoleLoadSlot<T>(read: () => Promise<T>): Promise<T> {
+    if (this.activeConsoleLoads < CONSOLE_LOAD_CONCURRENCY) this.activeConsoleLoads++;
+    else await new Promise<void>((resolve) => this.consoleLoadWaiters.push(resolve));
+    try {
+      return await read();
+    } finally {
+      const next = this.consoleLoadWaiters.shift();
+      if (next) next();
+      else this.activeConsoleLoads--;
+    }
+  }
+
   /** The installed package's console files (app.js, i18n), read beside its manifest's pdl section. */
   async readConsole(pluginId: string): Promise<PluginConsoleFiles> {
     const snapshot = await this.options.inventory.snapshot({ pluginId });
@@ -160,14 +178,16 @@ export class PluginManagerPackageAssetService
       ? snapshot.packages.find((candidate) => candidate.packageDigest === instance.packageDigest)
       : undefined;
     if (!installed) return {};
-    return this.cached(this.consoleCache, installed.packageDigest, async () => {
-      const located = await this.options.packages.resolveInstalledPackage(installed.packageDigest);
-      try {
-        return await readVerifiedConsole(located, inventoryIdentity(installed));
-      } finally {
-        await located.release();
-      }
-    });
+    return this.cached(this.consoleCache, installed.packageDigest, () =>
+      this.withConsoleLoadSlot(async () => {
+        const located = await this.options.packages.resolveInstalledPackage(installed.packageDigest);
+        try {
+          return await readVerifiedConsole(located, inventoryIdentity(installed));
+        } finally {
+          await located.release();
+        }
+      }),
+    );
   }
 
   async readReadme(pluginId: string): Promise<string | undefined> {
