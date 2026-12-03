@@ -62,11 +62,19 @@ function bindAppearance() {
     if (diff.added.indexOf('chatBackgrounds') >= 0) settleHold(readLegacy());
   });
   onStart('data', function () {
-    void api.get('/api/config/chat-background/images', undefined, { notifyFailure: false }).then(function (result) {
-      images = result.images;
-      imageAssets();
-      if (START_BOOT) { applyAssets(); render(true); }
-    }).catch(function () { images = []; });
+    void api
+      .get('/api/config/chat-background/images', undefined, { notifyFailure: false })
+      .then(function (result) {
+        images = result.images;
+        imageAssets();
+        if (START_BOOT) {
+          applyAssets();
+          render(true);
+        }
+      })
+      .catch(function () {
+        images = [];
+      });
   });
   VM.chatBackgrounds = function () {
     if (projectionNeeded) projectionNeeded.add('chatBackgrounds');
