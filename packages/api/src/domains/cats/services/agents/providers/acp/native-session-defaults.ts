@@ -1,3 +1,4 @@
+import { AcpSessionBindingError } from './active-session-cache.js';
 import {
   applySessionConfiguration,
   replayableSessionPreferences,
@@ -66,8 +67,30 @@ export async function configureDshNativeSession(
   scope: string,
   preferences: Preferences,
   fresh: boolean,
+  dshDefaultModel?: string,
 ) {
+  if (dshDefaultModel !== undefined) {
+    // The audited Desktop reselects the model without an effort override, even for the same model.
+    return applySessionConfiguration(
+      client,
+      session,
+      {
+        model: preferences.model ?? dshDefaultModel,
+        effort: preferences.effort,
+      },
+      { reselectModel: !fresh && preferences.effort === undefined },
+    );
+  }
   const cached = fresh ? undefined : dshDefaults.get(scope);
+  if (!fresh && !cached) {
+    if (preferences.model === undefined || preferences.effort === undefined) {
+      throw new AcpSessionBindingError(
+        'dsh_native_defaults_unavailable: 无法确认 DSH 会话的原生默认模型或强度，原会话已保留。',
+      );
+    }
+    // Resume reports the current selection, which may already contain old Host overrides.
+    return applySessionConfiguration(client, session, preferences);
+  }
   const defaults = cached ?? { base: replayableSessionPreferences(session), modelEfforts: new Map<string, string>() };
 
   const selected = await applySessionConfiguration(client, session, {
@@ -82,12 +105,8 @@ export async function configureDshNativeSession(
     preferences.model === undefined || observed.model === defaults.base.model
       ? defaults.base.effort
       : defaults.modelEfforts.get(observed.model ?? '');
-  // Keep the original values once a model write succeeds, even if the next effort write fails.
-  const remembered = fresh || cached !== undefined || selected !== session;
-  if (remembered) rememberDshDefaults(scope, defaults);
-  const configured = await applySessionConfiguration(client, selected, { effort: preferences.effort ?? defaultEffort });
-  if (!remembered && configured !== session) rememberDshDefaults(scope, defaults);
-  return configured;
+  rememberDshDefaults(scope, defaults);
+  return applySessionConfiguration(client, selected, { effort: preferences.effort ?? defaultEffort });
 }
 
 function rememberDshDefaults(scope: string, defaults: DshDefaults) {

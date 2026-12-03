@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, win32 } from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { stringify } from 'yaml';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { auditedWindowsAcpStartup } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-startup-policy.js';
+import { prepareDshSecretPatch } from '../../dist/domains/cats/services/agents/providers/dsh-secret-patch.js';
 import { DSH_DESKTOP_RUNTIME } from '../../dist/routes/dsh-desktop-runtime.js';
 import { dshSetupBootstrap } from '../../dist/routes/dsh-setup-launch.js';
 import { resolveDshDesktopLaunch } from '../../dist/utils/dsh-desktop-launch.js';
@@ -81,6 +82,16 @@ test(
       const managedArgs = [...args, '--patch', patch];
       const managed = dshSetupBootstrap({ ...launch, args: managedArgs });
       assert.equal(managed.cwd, join(privateRoot, managed.cwd.split(/[\\/]/).at(-1)));
+      assert.equal(managed.dshDefaultModel, JSON.stringify(['deepseek-official', 'deepseek-v4-flash']));
+      const override = JSON.stringify(['deepseek-official', 'deepseek-v4-pro']);
+      const layeredArgs = await prepareDshSecretPatch(command, managedArgs, project, override);
+      assert.equal(dshSetupBootstrap({ ...launch, args: layeredArgs }).dshDefaultModel, managed.dshDefaultModel);
+      const alternate = join(home, 'different-model.patch.yml');
+      writeFileSync(alternate, readFileSync(patch, 'utf8').replace('deepseek-v4-flash', 'deepseek-v4-pro'));
+      assert.throws(
+        () => managed.verifyCwd(command, [...args, '--patch', alternate], launch.env),
+        /dsh_setup_bootstrap_startup_changed/,
+      );
       writeFileSync(script, '// replaced credential bridge');
       assert.throws(() => managed.verifyCwd(), /dsh_setup_bootstrap_startup_changed/);
       writeFileSync(script, DSH_DESKTOP_RUNTIME);
@@ -94,6 +105,7 @@ test(
       );
       const verified = dshSetupBootstrap(launch);
       assert.equal(verified.isolation, 'dsh-desktop-0.2.2-rc.5');
+      assert.equal(verified.dshDefaultModel, undefined);
       assert.equal(dirname(verified.cwd), privateRoot);
       writeFileSync(join(home, 'cordis.patch.yml'), '- id: untrusted\n');
       assert.throws(() => verified.verifyCwd(), /dsh_setup_bootstrap_startup_changed/);

@@ -509,7 +509,11 @@ export async function createAcpServiceForConfig(
     },
   });
   const preparedEnv = environment.preparedEnv;
-  const construction = { account: accountConstruction, environment: environment.projection };
+  const construction = {
+    account: accountConstruction,
+    environment: environment.projection,
+    dshDefaultModel: verified.dshDefaultModel,
+  };
   const assertConstructionCurrent = () => {
     if (
       resolveCurrentAcpConfig &&
@@ -534,6 +538,7 @@ export async function createAcpServiceForConfig(
   const service = new AcpAgentService({
     ...(turnPatch ? { dshTurnInput: true } : {}),
     ...(nativeDsh ? { nativeDsh } : {}),
+    ...(verified.dshDefaultModel ? { dshDefaultModel: verified.dshDefaultModel } : {}),
     ...(nativeKimi ? { nativeKimi } : {}),
     ...(spawn.antigravity ? { antigravity: spawn.antigravity, agentBusyRetryDelaysMs: [] } : {}),
     catId,

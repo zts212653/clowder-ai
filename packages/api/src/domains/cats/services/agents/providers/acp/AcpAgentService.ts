@@ -171,6 +171,8 @@ export interface AcpAgentServiceConfig {
   defaultPermissionDecision?: 'allow' | 'reject';
   /** Factory-verified installed native DSH, separate from ordinary pooled sessions. */
   nativeDsh?: DshNativeLaunch;
+  /** Opaque model value from the admitted Desktop ACP profile. */
+  dshDefaultModel?: string;
   nativeKimi?: KimiNativeLaunch;
   antigravity?: AgyAcpConfig;
   catId: CatId;
@@ -234,6 +236,7 @@ export class AcpAgentService implements AgentService {
    */
   readonly windowsProviderHosts = false;
   private readonly nativeDsh?: DshNativeLaunch;
+  private readonly dshDefaultModel?: string;
   private readonly dshTurnInput: boolean;
   private readonly nativeKimi?: KimiNativeLaunch;
   private readonly antigravity?: AgyAcpConfig;
@@ -278,6 +281,7 @@ export class AcpAgentService implements AgentService {
   constructor(config: AcpAgentServiceConfig) {
     this.dshTurnInput = config.dshTurnInput === true;
     this.nativeDsh = config.nativeDsh;
+    this.dshDefaultModel = config.dshDefaultModel;
     this.nativeKimi = config.nativeKimi;
     this.antigravity = config.antigravity;
     this.catId = config.catId;
@@ -881,7 +885,14 @@ export class AcpAgentService implements AgentService {
             options?.executionAccount?.accountRef,
             session.sessionId,
           ]);
-          const configured = await configureDshNativeSession(client, session, scope, preferences, fresh);
+          const configured = await configureDshNativeSession(
+            client,
+            session,
+            scope,
+            preferences,
+            fresh,
+            this.dshDefaultModel,
+          );
           adoptObservedNativeModel(reportedSessionModel(configured));
           return;
         }

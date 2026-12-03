@@ -66,6 +66,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       projectRoot: root,
       mcpSupport: false,
       providerName: 'dsh',
+      dshDefaultModel: preexisting ? 'flash' : undefined,
       poolKey: { projectPath: root, providerProfile: 'fixture' },
       pool: {
         async acquire() {
