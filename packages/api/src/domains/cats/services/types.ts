@@ -1205,8 +1205,8 @@ export interface AgentServiceOptions {
   codexAccountLaunch?: CodexAccountLaunchDescriptor;
   /** Host-local currentness checks for the admitted account and project. */
   codexGatewayCredentialVersion?: string;
-  /** Exact old Codex ID whose private copy was published by owner-authorized F322 import. */
-  codexImportedSessionId?: string;
+  /** A legacy import can resume through V2 only after a copy was published under this Host boundary. */
+  codexImportedHistory?: { nativeSessionId: string; published: boolean };
   /** Host-side catalog root used to revalidate the selected account before a native launch. */
   executionAccountProjectRoot?: string;
   /** Rich content blocks (e.g. images) to pass to the CLI agent */

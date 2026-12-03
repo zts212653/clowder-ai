@@ -9,7 +9,10 @@ import { type CatConfig, catRegistry, createCatId } from '@cat-cafe/shared';
 import { resolveByAccountRef } from '../src/config/account-resolver.js';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../src/config/codex-account-launch.js';
 import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-account.js';
-import { captureHostExecutionBoundary } from '../src/domains/cats/services/agents/invocation/host-execution-boundary.js';
+import {
+  captureHostExecutionBoundary,
+  resolveCodexImportedHistory,
+} from '../src/domains/cats/services/agents/invocation/host-execution-boundary.js';
 import { SessionChainStore } from '../src/domains/cats/services/stores/ports/SessionChainStore.js';
 import {
   codexV2F322RoleRef,
@@ -284,5 +287,38 @@ test(
     const home = await createPrivateCodexV2Home(cwd, resolveCodexV2F322Gateway(binding, record.id), 'custom');
     assert.equal(await readFile(join(home, 'sessions', '2026', '12', '03', basename(source)), 'utf8'), transcript);
     assert.equal(await readFile(source, 'utf8'), transcript);
+
+    const approved = binding.hostExecutionBoundary;
+    const completedImport = {
+      cliSessionId: sessionId,
+      clientId: 'openai' as const,
+      firstPrompt: metadata.firstPrompt,
+      projectPath: cwd,
+      lastActivityAt: metadata.lastActivityAt,
+      importedAt: Date.now(),
+    };
+    assert.equal(resolveCodexImportedHistory(record, approved, sessionId), undefined);
+    for (const oldBoundary of [
+      undefined,
+      { ...approved, implementationKey: 'builtin:openai/app_server' },
+      { ...approved, accountRef: 'other-previous-account' },
+    ]) {
+      assert.deepEqual(
+        resolveCodexImportedHistory(
+          { externalImport: completedImport, hostExecutionBoundary: oldBoundary },
+          approved,
+          sessionId,
+        ),
+        { nativeSessionId: sessionId, published: false },
+      );
+    }
+    assert.deepEqual(
+      resolveCodexImportedHistory(
+        { externalImport: completedImport, hostExecutionBoundary: approved },
+        approved,
+        sessionId,
+      ),
+      { nativeSessionId: sessionId, published: true },
+    );
   },
 );

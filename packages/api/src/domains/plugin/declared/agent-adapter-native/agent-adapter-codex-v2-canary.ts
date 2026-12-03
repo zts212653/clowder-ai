@@ -121,9 +121,13 @@ async function openSession(
   context: AgentAdapterV2HostContext | undefined,
 ) {
   const { sessionId, gateway } = currentCoordinates('openSession', params, context);
-  const imported = context?.nativeLaunch?.codexImportedSessionId;
-  if (imported && (context?.action !== 'openSession' || imported !== context.requestedNativeSessionId))
-    rejected('import does not match the exact resume request');
+  const imported = context?.nativeLaunch?.codexImportedHistory;
+  if (imported) {
+    if (context?.action !== 'openSession' || imported.nativeSessionId !== context.requestedNativeSessionId)
+      rejected('import does not match the exact resume request');
+    if (!imported.published)
+      return { ok: false, code: 'resume_unavailable', reason: 'This Codex history has not been imported for this adapter' };
+  }
   const scope = windowsProviderHostScopeFor(sessionId);
   if (
     !scope ||

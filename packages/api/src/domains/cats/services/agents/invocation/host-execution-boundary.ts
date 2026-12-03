@@ -44,6 +44,24 @@ export function changedHostExecutionBoundary(previous: Boundary | undefined, nex
   return (Object.keys(next) as (keyof Boundary)[]).filter((key) => previous[key] !== next[key]);
 }
 
+export function resolveCodexImportedHistory(
+  record: Pick<SessionRecord, 'externalImport' | 'hostExecutionBoundary'> | null | undefined,
+  boundary: Boundary | undefined,
+  nativeSessionId: string | undefined,
+) {
+  if (
+    !nativeSessionId ||
+    record?.externalImport?.cliSessionId !== nativeSessionId ||
+    record.externalImport.clientId !== 'openai' ||
+    boundary?.implementationKey !== 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
+  )
+    return;
+  return {
+    nativeSessionId,
+    published: changedHostExecutionBoundary(record.hostExecutionBoundary, boundary).length === 0,
+  };
+}
+
 /** Private append-only audit reference; boundary values stay in the SessionRecord only. */
 export function hostExecutionBoundaryRef(boundary: Boundary): string {
   return `host-boundary:v${boundary.v}:${createHash('sha256').update(JSON.stringify(boundary)).digest('hex')}`;
