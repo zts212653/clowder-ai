@@ -22,7 +22,7 @@ import { artifactMessageHash, MESSAGE_ARTIFACT_FIELDS } from './redis-message-ar
 import { readArtifactBeforeRange, readArtifactMessagePage } from './redis-message-artifact-page.js';
 import { evidenceMessageHash, MESSAGE_EVIDENCE_FIELDS } from './redis-message-evidence-fields.js';
 import { MESSAGE_RECIPIENT_FIELDS, recipientMessageHash } from './redis-message-recipient-fields.js';
-import { readRedisRecentWorkCandidates } from './redis-recent-work-candidates.js';
+import { RedisRecentWorkCandidates } from './redis-recent-work-candidates.js';
 import {
   HANDLE_USER_MENTIONS_LUA,
   MIGRATE_HANDLED_USER_MENTIONS_LUA,
@@ -161,6 +161,7 @@ import {
 } from '../ports/MessageStore.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import {
+  getTimelineOrderTime,
   isBrowserHistoryMessageVisibleToViewer,
   isDurableOwnerReadEvidence,
   isManagedHoldConnectorMessage,
@@ -1433,6 +1434,7 @@ export class RedisMessageStore {
 
   onTimelineChanged?: MessageAppendListener;
   private readonly redis: RedisClient;
+  private readonly recentWorkCandidates: RedisRecentWorkCandidates;
   private readonly readDiagnostics?: MessageReadObserver;
   /** null means no expiration/pruning (persistent retention). */
   private readonly ttlSeconds: number | null;
@@ -1450,6 +1452,7 @@ export class RedisMessageStore {
     this.redisAdmissionIdentity = redis;
     redis = recoveryRedis(redis);
     this.redis = redis;
+    this.recentWorkCandidates = new RedisRecentWorkCandidates(redis);
     this.readDiagnostics = options?.readDiagnostics;
     this.onAppend = options?.onAppend;
     const raw = options?.ttlSeconds ?? DEFAULT_TTL_SECONDS;
@@ -2634,28 +2637,20 @@ export class RedisMessageStore {
     return result.reverse();
   }
 
-  async getOwnerWorkCandidatesBeforeBounded(
-    userId: string,
-    timestamp: number,
-    limit: number,
-    beforeId: string | undefined,
-    threadIds: readonly string[],
-  ): Promise<BoundedOwnerMessagePage & { candidateCount: number }> {
-    const { ids, ...page } = await readRedisRecentWorkCandidates(
-      this.redis,
-      userId,
-      timestamp,
-      beforeId,
-      limit,
-      threadIds,
-    );
-    const messages = ids.length ? await this.hydrateMessages(ids, { artifactOnly: true, strict: true }) : [];
-    return {
-      ...page,
-      messages: messages.filter((message) => message.userId === userId && isTimelinePublished(message)).reverse(),
-      storageRoundTrips: ids.length ? 2 : 1,
-      candidateCount: ids.length,
-    };
+  getRecentOwnerWorkCandidates(userId: string, onReady?: () => void) {
+    const snapshot = this.recentWorkCandidates.read(userId, onReady);
+    if (!snapshot) return;
+    const messages = snapshot.ids.length
+      ? this.hydrateMessages(snapshot.ids, { artifactOnly: true, strict: true })
+      : Promise.resolve([]);
+    return messages.then((ready) => ({
+      messages: ready.filter((message) => message.userId === userId && isTimelinePublished(message)),
+      complete: snapshot.complete,
+    }));
+  }
+
+  rememberRecentWorkCandidate(message: StoredMessage) {
+    this.recentWorkCandidates.note(message.userId, message.id, getTimelineOrderTime(message));
   }
 
   async getOwnerBeforeBounded(

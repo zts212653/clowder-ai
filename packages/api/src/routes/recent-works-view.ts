@@ -4,6 +4,7 @@ import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import {
   collectRecentGlobalWorkCandidates,
   collectRecentProjectWorkCandidates,
+  mergeRecentWorkHistory,
 } from '../domains/cats/services/agents/routing/recent-global-work-reader.js';
 import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
@@ -24,6 +25,7 @@ export async function readRecentWorksView(input: {
   threadStore: IThreadStore;
   messageStore: IMessageStore | undefined;
   independent: IndependentWorkCataloguePort | undefined;
+  onHistoryReady?: () => void;
   resolveLineage(artifacts: GlobalArtifactDTO[]): Promise<Pick<GlobalArtifactsResponse, 'artifacts' | 'workLineage'>>;
   readAccepted(
     threadId: string,
@@ -49,19 +51,14 @@ export async function readRecentWorksView(input: {
           input.projectId === undefined
             ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
             : await collectRecentProjectWorkCandidates(scanInput);
-        if (
-          recent.complete ||
-          recent.artifacts.length >= input.limit ||
-          !input.messageStore.getOwnerWorkCandidatesBeforeBounded
-        )
-          return recent;
+        if (recent.complete || recent.artifacts.length >= input.limit) return recent;
         try {
-          const history = await collectRecentGlobalWorkCandidates({
-            ...scanInput,
-            limit: input.limit,
-            afterWindow: recent,
-          });
-          return { ...history, checkWorkspaceLinks: true };
+          const history = await input.messageStore.getRecentOwnerWorkCandidates?.(input.userId, input.onHistoryReady);
+          if (!history) return recent;
+          return {
+            ...mergeRecentWorkHistory({ recent, history, userId: input.userId, threadTitles }),
+            checkWorkspaceLinks: true,
+          };
         } catch {
           return recent;
         }

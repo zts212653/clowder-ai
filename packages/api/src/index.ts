@@ -1123,6 +1123,11 @@ async function initializeApi(
     onAppend: (msg) => {
       appendListener?.(msg);
       const worksChanged = hasRecentWorkPublication(msg);
+      if (
+        rawMessageStore instanceof RedisMessageStore &&
+        (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
+      )
+        rawMessageStore.rememberRecentWorkCandidate(msg);
       if (userMentionEvent(msg) || worksChanged)
         socketManager?.emitToUser(msg.userId, 'entrusted_work_projection_invalidated', {
           ownerUserId: msg.userId,
@@ -1920,6 +1925,11 @@ async function initializeApi(
   messageStore.onTimelineChanged = (message) => {
     priorTimelineListener?.(message);
     const worksChanged = hasRecentWorkPublication(message);
+    if (
+      rawMessageStore instanceof RedisMessageStore &&
+      (worksChanged || message.extra?.systemKind === 'content_modification_receipt')
+    )
+      rawMessageStore.rememberRecentWorkCandidate(message);
     if (userMentionEvent(message) || message.mentionsUser || worksChanged)
       socketManager?.emitToUser(message.userId, 'entrusted_work_projection_invalidated', {
         ownerUserId: message.userId,

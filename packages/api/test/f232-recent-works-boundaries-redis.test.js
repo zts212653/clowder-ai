@@ -7,6 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import Fastify from 'fastify';
 import Redis from 'ioredis';
@@ -32,6 +33,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
   let redis;
   let store;
   let hydratedRawMessages = 0;
+  let invalidations;
 
   const registerApp = async (artifactWorkLineage, acceptedWorkspaceArtifacts) => {
     app = Fastify();
@@ -42,6 +44,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
         getThreadMemory: async () => null,
       },
       messageStore: store,
+      socketManager: { emitToUser: (...event) => invalidations.push(event) },
       acceptedWorkspaceArtifacts,
       taskStore: { listByThread: async () => [], listByThreadPage: async () => ({ tasks: [] }) },
       artifactWorkLineage: {
@@ -69,6 +72,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       return hydrate(ids, options);
     };
     hydratedRawMessages = 0;
+    invalidations = [];
     await registerApp();
   });
 
@@ -119,6 +123,20 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     return response.json();
   };
 
+  const waitForHistory = async () => {
+    for (let attempt = 0; attempt < 100 && !invalidations.length; attempt += 1) await wait(20);
+    assert.deepEqual(invalidations, [
+      [
+        OWNER,
+        'entrusted_work_projection_invalidated',
+        {
+          ownerUserId: OWNER,
+          reason: 'works_changed',
+        },
+      ],
+    ]);
+  };
+
   const familyCoordinate = (artifact) => {
     const match = /^family-(\d+)\.png$/.exec(artifact.name);
     return match
@@ -137,7 +155,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     });
   };
 
-  it('finds structured history on the first homepage request beyond ordinary reply noise', async () => {
+  it('keeps the first homepage request bounded and discovers older structured works after background preparation', async () => {
     const time = Date.now() - 1000;
     const html = await store.append({
       userId: OWNER,
@@ -166,12 +184,18 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
         timestamp: time + index,
       });
     }
+    const first = await read();
+    assert.deepEqual(first.artifacts, []);
+    assert.equal(first.complete, false);
+    assert.equal(hydratedRawMessages, 512);
+    await waitForHistory();
+
     for (const scope of ['', '&projectId=%2Ftarget']) {
       hydratedRawMessages = 0;
-      const first = await read(scope);
-      assert.deepEqual(first.artifacts.map((item) => item.name).sort(), ['Delivered page', 'published.md']);
-      assert.ok(first.artifacts.every((item) => item.sourceMessageId === html.id));
-      assert.equal(first.nextCursor, undefined);
+      const warm = await read(scope);
+      assert.deepEqual(warm.artifacts.map((item) => item.name).sort(), ['Delivered page', 'published.md']);
+      assert.ok(warm.artifacts.every((item) => item.sourceMessageId === html.id));
+      assert.equal(warm.nextCursor, undefined);
       assert.equal(hydratedRawMessages, 513, 'only the publication should hydrate during history lookup');
     }
 
@@ -248,8 +272,14 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     }
 
     hydratedRawMessages = 0;
-    const result = await read();
+    const cold = await read();
+    assert.deepEqual(cold.artifacts, []);
+    assert.equal(cold.complete, false);
+    assert.equal(hydratedRawMessages, 512);
+    await waitForHistory();
 
+    hydratedRawMessages = 0;
+    const result = await read();
     assert.equal(hydratedRawMessages, 513, 'queued human attachments should not hydrate during history lookup');
     assert.deepEqual(
       result.artifacts.map((item) => item.name),
@@ -489,6 +519,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       result.artifacts.map((artifact) => artifact.name),
       ['safe-newest.pdf', 'safe-older.pdf'],
     );
+    await waitForHistory();
   });
 
   it('keeps historical candidates inside the authorized owner and project', async () => {
@@ -530,6 +561,9 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       });
     }
 
+    const cold = await read('&projectId=%2Ftarget');
+    assert.deepEqual(cold.artifacts, []);
+    await waitForHistory();
     const result = await read('&projectId=%2Ftarget');
     assert.deepEqual(
       result.artifacts.map((artifact) => [artifact.name, artifact.sourceMessageId]),

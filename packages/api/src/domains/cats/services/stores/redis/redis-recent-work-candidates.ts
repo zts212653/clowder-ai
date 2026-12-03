@@ -1,5 +1,9 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { MessageKeys } from '../redis-keys/message-keys.js';
+
+const PAGE_SIZE = 256;
+const CANDIDATE_LIMIT = 256;
 
 /**
  * A single bounded owner-index slice. Field probes only skip obvious
@@ -9,8 +13,6 @@ import { MessageKeys } from '../redis-keys/message-keys.js';
  */
 const READ_CANDIDATES = `
 local time, before, limit, owner = ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4]
-local threads = {}
-for i = 5, #ARGV do threads[ARGV[i]] = true end
 local rows
 if before == '' then
   rows = redis.call('ZREVRANGEBYSCORE', KEYS[1], '(' .. time, '-inf', 'WITHSCORES', 'LIMIT', 0, limit)
@@ -25,17 +27,15 @@ end
 if #rows == 0 then return {0, '', '', 1, 1, {}} end
 local candidates = {}
 for i = 1, #rows, 2 do
-  local fields = redis.call('HMGET', KEYS[2] .. rows[i], 'threadId', 'userId', 'contentBlocks', 'extra', 'catId')
-  local thread = fields[1]
-  if not thread or thread == '' then thread = 'default' end
-  if threads[thread] and fields[2] == owner then
-    local blocks, extra = fields[3] or '', fields[4] or ''
-    local cat = fields[5] and fields[5] ~= ''
+  local fields = redis.call('HMGET', KEYS[2] .. rows[i], 'userId', 'contentBlocks', 'extra', 'catId')
+  if fields[1] == owner then
+    local blocks, extra = fields[2] or '', fields[3] or ''
+    local cat = fields[4] and fields[4] ~= ''
     if string.find(extra, '"systemKind"%s*:%s*"content_modification_receipt"')
       or (cat and (string.find(blocks, '"type"%s*:%s*"file"') or string.find(blocks, '"type"%s*:%s*"image"')
         or string.find(extra, '"kind"%s*:%s*"file"') or string.find(extra, '"kind"%s*:%s*"media_gallery"')
         or string.find(extra, '"kind"%s*:%s*"html_widget"'))) then
-      candidates[#candidates + 1] = rows[i]
+      candidates[#candidates + 1] = {rows[i], rows[i + 1]}
     end
   end
 end
@@ -45,30 +45,82 @@ local older = redis.call('ZCOUNT', KEYS[1], '-inf', '(' .. score)
 return {#rows / 2, id, score, oldest == 0 and 1 or 0, oldest == older and 1 or 0, candidates}
 `;
 
-export async function readRedisRecentWorkCandidates(
-  redis: RedisClient,
-  owner: string,
-  beforeTime: number,
-  beforeId: string | undefined,
-  limit: number,
-  threadIds: readonly string[],
-) {
-  const [scannedCount, id, timestamp, exhausted, completeGroup, ids] = (await redis.eval(
-    READ_CANDIDATES,
-    2,
-    MessageKeys.user(owner),
-    MessageKeys.detail(''),
-    beforeTime,
-    beforeId ?? '',
-    limit,
-    owner,
-    ...threadIds,
-  )) as [number, string, string, 0 | 1, 0 | 1, string[]];
-  return {
-    ids,
-    scannedCount,
-    exhausted: exhausted === 1,
-    oldestTimelineGroupComplete: completeGroup === 1,
-    ...(id ? { nextCursor: { id, timestamp: Number(timestamp) } } : {}),
-  };
+type Candidate = [id: string, timestamp: string];
+type Slice = [
+  scanned: number,
+  id: string,
+  time: string,
+  exhausted: 0 | 1,
+  completeGroup: 0 | 1,
+  candidates: Candidate[],
+];
+type Snapshot = { candidates: Map<string, number>; complete?: boolean };
+
+/** Derived in memory. A request can start a warm-up and read a settled snapshot, never await the backfill. */
+export class RedisRecentWorkCandidates {
+  private readonly owners = new Map<string, Snapshot>();
+
+  constructor(private readonly redis: RedisClient) {}
+
+  read(owner: string, ready?: () => void) {
+    const current = this.owners.get(owner);
+    if (!current) {
+      const snapshot: Snapshot = { candidates: new Map() };
+      this.owners.set(owner, snapshot);
+      void this.warm(owner, snapshot).then(ready, () => this.owners.delete(owner));
+    }
+    if (current?.complete === undefined) return;
+    return { ids: [...current.candidates.keys()], complete: current.complete };
+  }
+
+  note(owner: string, id: string, timestamp: number) {
+    const snapshot = this.owners.get(owner);
+    if (!snapshot) return;
+    snapshot.candidates.set(id, timestamp);
+    if (snapshot.complete !== undefined) this.trim(snapshot);
+  }
+
+  private async warm(owner: string, snapshot: Snapshot) {
+    let before = '';
+    let time = String(Number.MAX_SAFE_INTEGER);
+    let exhausted = false;
+    let tied = false;
+    do {
+      // Yield between limited Redis slices so pending interactive commands can run.
+      await wait(20, undefined, { ref: false });
+      const [scanned, id, timestamp, end, completeGroup, candidates] = (await this.redis.eval(
+        READ_CANDIDATES,
+        2,
+        MessageKeys.user(owner),
+        MessageKeys.detail(''),
+        time,
+        before,
+        PAGE_SIZE,
+        owner,
+      )) as Slice;
+      for (const [candidateId, candidateTime] of candidates)
+        snapshot.candidates.set(candidateId, Number(candidateTime));
+      exhausted = end === 1;
+      tied = completeGroup === 0;
+      if (scanned === 0 || id === before) break;
+      before = id;
+      time = timestamp;
+    } while (
+      !exhausted &&
+      (snapshot.candidates.size < CANDIDATE_LIMIT || (tied && snapshot.candidates.size === CANDIDATE_LIMIT))
+    );
+    if (!exhausted && tied) {
+      for (const [id, timestamp] of snapshot.candidates) if (timestamp === Number(time)) snapshot.candidates.delete(id);
+    }
+    snapshot.complete = exhausted;
+    this.trim(snapshot);
+  }
+
+  private trim(snapshot: Snapshot) {
+    if (snapshot.candidates.size <= CANDIDATE_LIMIT) return;
+    const ordered = [...snapshot.candidates].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]));
+    const cutoff = ordered[CANDIDATE_LIMIT][1];
+    snapshot.candidates = new Map(ordered.slice(0, CANDIDATE_LIMIT).filter(([, time]) => time !== cutoff));
+    if (snapshot.complete !== undefined) snapshot.complete = false;
+  }
 }
