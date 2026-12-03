@@ -53,7 +53,7 @@
 .vw-page-full.page { position: relative; flex: 1 1 0; min-block-size: 0; block-size: 100%; inline-size: 100%; max-inline-size: none; margin: 0; padding: 0; gap: 0; display: flex; flex-direction: column; }
 .vw-page-full.page > .page-head { padding: var(--sp-m) var(--g-pad); }
 .vw-page-full.page > .notice { margin: 0 var(--g-pad) var(--sp-s); }
-:is(.float-body, .plugin-float > .scroll, .dialog:not(.dialog-viewport, .dialog-fill) > .dialog-body) > .vw-page-full.page { flex: 1 1 auto; block-size: calc(var(--row-h-1) * 14); min-block-size: calc(var(--row-h-1) * 6); }   /* 浮窗与自适应高度对话框没有固定高度：给整页视图一个弹性高度，窗口放不下时自动收缩 */
+:is(.float-body, .plugin-float > .scroll, .dialog:not(.dialog-viewport, .dialog-fill) > .dialog-body) > .vw-page-full.page { flex: 1 1 auto; block-size: calc(var(--row-h-1) * 14); min-block-size: 0; max-block-size: 100%; }   /* 浮窗与自适应高度对话框没有固定高度：给整页视图一个弹性高度，矮浮窗或限行弹窗放不下时收缩到可用高度内 */
 .vw-page-full.page :is(.vw-widget, .frame.tall) { flex: 1 1 0; min-height: 0; height: auto; border-radius: 0; }
 .page > .vw-split > .vw-split-r > * { max-inline-size: var(--g-w); }   /* 阅读宽度只限详情栏里的内容（靠左），不限分栏本身 */
 .page > .vw-split > .vw-split-r > .page-head:first-child { margin-top: 0; }

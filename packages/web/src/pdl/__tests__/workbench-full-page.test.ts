@@ -148,6 +148,9 @@ describe('generic page: full layout contract across all PDL containers', () => {
       ':is(.back-head, .vw-page-full.page > .chat-head)[data-dragged] { translate: var(--drag-x) var(--drag-y); }',
     );
     expect(blocksCss).toContain(
+      ':is(.float-body, .plugin-float > .scroll, .dialog:not(.dialog-viewport, .dialog-fill) > .dialog-body) > .vw-page-full.page { flex: 1 1 auto; block-size: calc(var(--row-h-1) * 14); min-block-size: 0; max-block-size: 100%; }',
+    );
+    expect(blocksCss).toContain(
       '.vw-page-full.page :is(.vw-widget, .frame.tall) { flex: 1 1 0; min-height: 0; height: auto; border-radius: 0; }',
     );
 
