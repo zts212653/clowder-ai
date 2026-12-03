@@ -8,6 +8,7 @@ import type {
   MatterWriteSnapshot,
   MessageFrom,
 } from '@cat-cafe/shared';
+import { hasMatterDescriptionRole } from '@clowder-ai/plugin-memory-contract/evidence-layout';
 import type Database from 'better-sqlite3';
 import type { MatterAccessGuard } from './matter-access.js';
 import { MatterMemoryError, matterDigest } from './matter-source.js';
@@ -27,7 +28,11 @@ export type { StoredMatter, StoredMatterEntry } from './matter-store-records.js'
 
 /** Only this store writes canonical matter facts; the service supplies current source admission. */
 export class MatterMemoryStore {
-  constructor(private readonly db: Database.Database) {}
+  private readonly hasDescriptionRole: boolean;
+
+  constructor(private readonly db: Database.Database) {
+    this.hasDescriptionRole = hasMatterDescriptionRole(db);
+  }
 
   get(ownerUserId: string, matterId: string): StoredMatter | null {
     const row = this.db
@@ -152,8 +157,8 @@ export class MatterMemoryStore {
       updatedAt: now,
     };
     this.db
-      .prepare(`INSERT INTO memory_matters (matter_id, owner_user_id, title, description, revision, status, created_at, updated_at, description_author_json, access_guards_json)
-      VALUES (@matterId, @ownerUserId, @title, @description, @revision, @status, @createdAt, @updatedAt, @descriptionAuthorJson, @accessGuardsJson)`)
+      .prepare(`INSERT INTO memory_matters (matter_id, owner_user_id, title, description, revision, status, created_at, updated_at, description_author_json, access_guards_json${this.hasDescriptionRole ? ', description_author_role' : ''})
+      VALUES (@matterId, @ownerUserId, @title, @description, @revision, @status, @createdAt, @updatedAt, @descriptionAuthorJson, @accessGuardsJson${this.hasDescriptionRole ? ', NULL' : ''})`)
       .run({
         ...matter,
         descriptionAuthorJson: matter.descriptionAuthor ? JSON.stringify(matter.descriptionAuthor) : null,
@@ -190,6 +195,7 @@ export class MatterMemoryStore {
       )
     )
       matter.accessGuards = [...matter.accessGuards, accessGuard];
+    const priorDescription = matter.description;
     switch (input.operation) {
       case 'forget':
         this.db
@@ -238,7 +244,9 @@ export class MatterMemoryStore {
     this.db
       .prepare(`UPDATE memory_matters SET title = @title, description = @description, revision = @revision,
       status = @status, updated_at = @updatedAt, description_author_json = @descriptionAuthorJson,
-      description_entry_id = @descriptionEntryId, access_guards_json = @accessGuardsJson
+      description_entry_id = @descriptionEntryId, access_guards_json = @accessGuardsJson${
+        this.hasDescriptionRole && matter.description !== priorDescription ? ', description_author_role = NULL' : ''
+      }
       WHERE matter_id = @matterId AND owner_user_id = @ownerUserId`)
       .run({
         ...matter,

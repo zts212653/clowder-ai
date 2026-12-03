@@ -18,6 +18,7 @@ import {
 import type { MemoryReadDiagnostic } from './memory-read-execution.js';
 import { describePassageVectorRead } from './native-vector-read-context.js';
 import { openVectorGeneration } from './open-vector-generation.js';
+import { ProfileReadConflict, recordProfileRead } from './profile/ProfileReadEvidence.js';
 import { projectEntityMentions } from './project-entity-mentions.js';
 import { publishEntityMentions } from './publish-entity-mentions.js';
 import { reconcileVectorGenerationDatabase } from './reconcile-vector-generation.js';
@@ -95,6 +96,30 @@ async function execute(
   if (job.kind === 'checkpoint') {
     started();
     return checkpointMemoryDatabase(job.dbPath);
+  }
+  if (job.kind === 'persist-embedded-recall') {
+    started();
+    const db = new Database(job.dbPath, { fileMustExist: true, timeout: 5_000 });
+    try {
+      const { persistEmbeddedRecallEvents } = await import('./recall-correlation-hook.js');
+      persistEmbeddedRecallEvents(db, ...job.arguments);
+    } finally {
+      db.close();
+    }
+    return;
+  }
+  if (job.kind === 'record-profile-read') {
+    started();
+    const db = new Database(job.dbPath, { fileMustExist: true, timeout: 5_000 });
+    try {
+      recordProfileRead(db, job.input);
+      return 'recorded';
+    } catch (error) {
+      if (error instanceof ProfileReadConflict) return 'conflict';
+      throw error;
+    } finally {
+      db.close();
+    }
   }
   if (job.kind === 'publish-entity-approval') {
     started();

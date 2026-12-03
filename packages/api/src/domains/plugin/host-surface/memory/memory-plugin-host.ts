@@ -196,10 +196,12 @@ export class MemoryPluginHost {
   #pendingCalls = new Set<Promise<PluginInvocationOutcome>>();
   #hostCalls = new Set<Promise<unknown>>();
   #startingMemory?: string;
-  #selectedMemory = false;
+  #activeMemory?: string;
+  #requiresMatterDescriptionRoles = false;
   #rollbackDraining = false;
   #recallStopPending?: string;
   #projectIndexReady?: () => void;
+  #hostMemoryReady?: () => void;
   #searchAnswerWriterReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
@@ -220,6 +222,10 @@ export class MemoryPluginHost {
 
   constructor(private readonly logger?: Pick<import('fastify').FastifyBaseLogger, 'debug' | 'info'>) {}
 
+  requireMatterDescriptionRoles(required: boolean): void {
+    this.#requiresMatterDescriptionRoles = required;
+  }
+
   async admit({ instance, packageRecord }: PluginRuntimeAdmission, actions?: DeclaredActionSurface) {
     if (packageRecord.pluginId !== MEMORY_PLUGIN_ID) return;
     if (!isAdmittedMemoryPackage(packageRecord)) {
@@ -236,6 +242,15 @@ export class MemoryPluginHost {
     const offered = descriptor.value;
     if (!isCompatibleDescriptor(offered)) {
       throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', explainDescriptor(offered));
+    }
+    if (
+      this.#requiresMatterDescriptionRoles &&
+      !('matterDescriptionRoles' in offered && offered.matterDescriptionRoles === true)
+    ) {
+      throw new ExternalPluginRuntimeError(
+        'PROTOCOL_VIOLATION',
+        'Memory package cannot preserve the existing evidence database author roles',
+      );
     }
     const missing = MEMORY_HOST_REQUIRED_OPERATIONS.filter((operation) => !offered.operations.includes(operation));
     if (missing.length) {
@@ -273,7 +288,7 @@ export class MemoryPluginHost {
     const binding = this.#binding;
     if (binding?.identity.pluginInstanceId !== instanceId || binding.ready) return;
     binding.ready = true;
-    this.#selectedMemory = true;
+    this.#activeMemory = instanceId;
     this.logger?.info(binding.identity, 'Memory plugin activated');
     if (binding.projectIndex && !this.#rollbackDraining) this.#projectIndexReady?.();
     if (this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
@@ -286,13 +301,22 @@ export class MemoryPluginHost {
   }
 
   beginStop(instanceId: string) {
-    if (this.#binding?.identity.pluginInstanceId !== instanceId) return;
+    if (this.#binding?.identity.pluginInstanceId !== instanceId && this.#activeMemory !== instanceId) return;
     this.#recallStopPending = instanceId;
     this.deactivate(instanceId);
   }
 
-  finishStop(instanceId: string) {
-    if (this.#recallStopPending === instanceId) this.#recallStopPending = undefined;
+  async finishStop(instanceId: string, resumeHost = true): Promise<void> {
+    if (this.#recallStopPending !== instanceId) return;
+    await Promise.allSettled(this.#pendingCalls);
+    if (this.#recallStopPending !== instanceId) return;
+    this.#recallStopPending = undefined;
+    if (this.#activeMemory === instanceId) this.#activeMemory = undefined;
+    if (resumeHost && this.canUseHostMemory()) this.#hostMemoryReady?.();
+  }
+
+  onHostMemoryReady(listener: () => void): void {
+    this.#hostMemoryReady = listener;
   }
 
   onProjectIndexReady(listener: () => void): void {
@@ -316,7 +340,13 @@ export class MemoryPluginHost {
   }
 
   canUseHostMemory() {
-    return !this.#selectedMemory && !this.#startingMemory && !this.#recallStopPending && !this.#rollbackDraining;
+    return (
+      !this.#activeMemory &&
+      !this.#binding &&
+      !this.#startingMemory &&
+      !this.#recallStopPending &&
+      !this.#rollbackDraining
+    );
   }
 
   beginMemoryStart(admission: PluginRuntimeAdmission) {
@@ -349,7 +379,7 @@ export class MemoryPluginHost {
       !this.#rollbackDraining &&
       this.#startingMemory === undefined &&
       this.#recallStopPending === undefined &&
-      (!this.#binding || (this.#binding.ready && !this.#binding.threadRecall))
+      (this.#binding ? this.#binding.ready && !this.#binding.threadRecall : this.#activeMemory === undefined)
     );
   }
 
@@ -473,6 +503,7 @@ export class MemoryPluginHost {
       if (this.#binding !== previousBinding && this.#binding?.ready && this.#binding.projectIndex)
         this.#projectIndexReady?.();
       if (this.#binding !== previousBinding && this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
+      if (previousBinding && this.canUseHostMemory()) this.#hostMemoryReady?.();
     }
   }
 

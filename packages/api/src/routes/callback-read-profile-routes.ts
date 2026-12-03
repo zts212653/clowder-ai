@@ -23,6 +23,7 @@ export interface CallbackReadProfileDeps {
   repository: Pick<FileProfileRepository, 'scope' | 'currentCorpusUri' | 'currentRelationshipUri'>;
   profileMemory?: Pick<ReturnType<typeof createProfileMemoryProvider>, 'get'>;
   evidenceDb?: Database.Database;
+  recordEvidence?: (input: Parameters<typeof recordProfileRead>[1]) => Promise<'recorded' | 'conflict'>;
 }
 
 export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: CallbackReadProfileDeps): void {
@@ -43,13 +44,17 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
     if (!query.success) return reply.status(400).send({ error: 'invalid_profile_query' });
     const expectedRevision = query.data.expectedRevision;
     reply.header('Cache-Control', 'private, no-store');
-    const finishRead = <T extends { revision: string }>(memoryId: string, snapshot: T) => {
+    const finishRead = async <T extends { revision: string }>(memoryId: string, snapshot: T) => {
       const requestId = query.data.requestId;
       if (!requestId) return { ...snapshot, usageRecorded: false };
-      if (!deps.evidenceDb)
+      if (!deps.recordEvidence && !deps.evidenceDb)
         return reply.status(503).send({ error: 'profile_read_recording_unavailable', readRequestId: requestId });
       try {
-        recordProfileRead(deps.evidenceDb, { principal, requestId, memoryId, revision: snapshot.revision });
+        const input = { principal, requestId, memoryId, revision: snapshot.revision };
+        if (deps.recordEvidence) {
+          const result = await deps.recordEvidence(input);
+          if (result === 'conflict') throw new ProfileReadConflict('profile_read_request_changed');
+        } else if (deps.evidenceDb) recordProfileRead(deps.evidenceDb, input);
         return { ...snapshot, readRequestId: requestId, usageRecorded: true };
       } catch (error) {
         if (error instanceof ProfileReadConflict)

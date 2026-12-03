@@ -15,6 +15,8 @@ import {
   initializeVectorBackend,
   prepareLifecycleBindings,
 } from '../../dist/domains/memory/embedding-lifecycle-backend.js';
+import { runMemoryProfileReadRecording } from '../../dist/domains/memory/MemoryProcess.js';
+import { MatterMemoryStore } from '../../dist/domains/memory/matters/MatterMemoryStore.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 import { CURRENT_SCHEMA_VERSION, FTS_TRIGGER_STATEMENTS, SCHEMA_V1 } from '../../dist/domains/memory/schema.js';
 import { MemoryPluginHost } from '../../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
@@ -84,13 +86,88 @@ test('a held evidence write lock does not delay scheduler recording or the API t
       },
     ],
   });
+  const receipt = {
+    kind: 'record-profile-read',
+    dbPath: evidencePath,
+    input: {
+      principal: { kind: 'invocation', userId: 'owner', catId: 'cat', threadId: 'thread', invocationId: 'invocation' },
+      requestId: 'same-observation',
+      memoryId: 'capsule',
+      revision: 'first',
+    },
+  };
+  const recorded = runMemoryProfileReadRecording(receipt);
   const elapsed = await timer;
+  assert.equal(await recorded, 'recorded');
+  assert.equal(await runMemoryProfileReadRecording(receipt), 'recorded');
+  assert.equal(
+    await runMemoryProfileReadRecording({ ...receipt, input: { ...receipt.input, revision: 'other' } }),
+    'conflict',
+  );
+  assert.equal(store.getDb().prepare('SELECT COUNT(*) FROM profile_read_events').pluck().get(), 1);
   await approved;
   assert.equal((await store.getEntity('concept:isolated-approval'))?.canonicalName, 'Isolated approval');
   await exit;
   t.diagnostic(`scheduler record ${recordMs.toFixed(1)} ms, API timer ${elapsed.toFixed(1)} ms`);
   assert.ok(elapsed < 800, `evidence lock delayed API timer by ${elapsed.toFixed(1)} ms`);
   assert.equal(new RunLedger(scheduler).stats('ordinary-task').total, 1);
+});
+
+test('V88 keeps the original author columns and clears the previous role when Host edits the description', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-scheduler-v88-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'evidence.sqlite');
+  const original = await prepareLegacyEvidenceDatabase(dbPath);
+  original.close();
+  const legacy = new Database(dbPath);
+  try {
+    legacy.exec(`INSERT INTO schema_version VALUES (88, '2026-12-01T00:00:00.000Z');
+      ALTER TABLE memory_matters ADD COLUMN description_author_role TEXT;
+      INSERT INTO memory_matters(matter_id, owner_user_id, title, description, revision, status, created_at, updated_at)
+        VALUES ('m-v88', 'owner', 'V88 matter', 'Legacy copy', 1, 'active', 1, 1);
+      UPDATE memory_matters SET description_author_role = 'watcher' WHERE matter_id = 'm-v88';
+      UPDATE memory_matters SET description_author_json = json_object('kind','agent','catId','original-cat','custom','keep-me') WHERE matter_id = 'm-v88';`);
+  } finally {
+    legacy.close();
+  }
+
+  const prepared = await prepareLegacyEvidenceDatabase(dbPath);
+  try {
+    const read = prepared.prepare(
+      "SELECT description_author_json, description_author_role FROM memory_matters WHERE matter_id = 'm-v88'",
+    );
+    assert.equal(read.get().description_author_role, 'watcher');
+    assert.equal(JSON.parse(read.get().description_author_json).custom, 'keep-me');
+    new MatterMemoryStore(prepared).write(
+      'owner',
+      'owner',
+      {
+        operation: 'edit',
+        matterId: 'm-v88',
+        expectedRevision: 1,
+        title: 'V88 matter',
+        description: 'New description',
+        requestId: 'author-change',
+      },
+      [],
+      undefined,
+      { kind: 'user', userId: 'owner' },
+    );
+    assert.deepEqual(read.get(), {
+      description_author_json: '{"kind":"user","userId":"owner"}',
+      description_author_role: null,
+    });
+    assert.equal(prepared.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), 88);
+  } finally {
+    prepared.close();
+  }
+
+  const opened = new SqliteEvidenceStore(dbPath);
+  try {
+    await opened.initialize();
+  } finally {
+    opened.close();
+  }
 });
 
 test('Host scheduler imports existing rows once and writes to a separate SQLite file', async (t) => {

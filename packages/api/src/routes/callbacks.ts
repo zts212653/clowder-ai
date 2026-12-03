@@ -913,6 +913,7 @@ export interface CallbackRoutesOptions {
   approvalIngress?: ApprovalIngress;
   /** F231 KD-19: canonical user/persona profile repository. */
   profileReadEvidenceDb?: import('better-sqlite3').Database;
+  recordProfileReadEvidence?: CallbackReadProfileDeps['recordEvidence'];
   profileMemory?: CallbackReadProfileDeps['profileMemory'];
   profileRepository?: import('../domains/cats/services/profile/ProfileRepository.js').FileProfileRepository;
   /** F155 B-4: Independent guide session store */
@@ -6135,6 +6136,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     registerCallbackReadProfileRoutes(app, {
       repository: opts.profileRepository,
       evidenceDb: opts.profileReadEvidenceDb,
+      recordEvidence: opts.recordProfileReadEvidence,
       profileMemory: opts.profileMemory,
     });
   }

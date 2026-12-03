@@ -30,7 +30,7 @@ const admission = {
   },
 };
 
-test('first Memory activation drains the embedded writer and stop retains only the recall fence', async () => {
+test('first Memory activation drains the embedded writer and stop restores Host ownership', async () => {
   const provider = new MemoryPluginHost();
   assert.equal(provider.canUseHostMemory(), true);
   const inFlight = Promise.withResolvers();
@@ -65,14 +65,92 @@ test('first Memory activation drains the embedded writer and stop retains only t
   assert.equal(provider.canUseHostMemory(), false);
   provider.beginStop(pluginInstanceId);
   assert.equal(provider.usesLegacyRecallProtection(), false);
-  provider.finishStop(pluginInstanceId);
+  // finishStop is async: it drains pending plugin calls before clearing the stop-pending fence.
+  // Not awaiting it leaves recallStopPending set, which suppresses the Host takeover — the old test
+  // relied on exactly that and could never observe the new contract.
+  await provider.finishStop(pluginInstanceId);
   assert.equal(provider.usesLegacyRecallProtection(), true);
-  await assert.rejects(
-    provider.runHostMemory(() => assert.fail('stopped plugin reopened an embedded writer')),
-    {
-      effect: 'not_started',
-    },
+  assert.equal(provider.canUseHostMemory(), true, 'Host takes memory ownership back after a successful stop');
+  await provider.runHostMemory(() => 'host-resumed');
+  assert.equal(
+    await provider.runHostMemory(() => 'host-write'),
+    'host-write',
+    'the embedded writer accepts work again once the plugin is fully stopped',
   );
+});
+
+test('a role-bearing evidence database can only activate a compatible Matter writer', async () => {
+  const provider = new MemoryPluginHost();
+  provider.requireMatterDescriptionRoles(true);
+  const actions = {
+    exposes: async () => true,
+    attempt: async () => ({ status: 'returned', value: supportedDescriptor() }),
+  };
+  await assert.rejects(
+    provider.admit(admission, actions),
+    /cannot preserve the existing evidence database author roles/,
+  );
+  assert.equal(provider.canUseHostMemory(), true);
+  await provider.admit(admission, {
+    ...actions,
+    attempt: async () => ({ status: 'returned', value: { ...supportedDescriptor(), matterDescriptionRoles: true } }),
+  });
+  provider.markReady(pluginInstanceId);
+  assert.equal(provider.isReady(), true);
+  assert.equal(provider.canUseHostMemory(), false);
+});
+
+test('a plugin call that never settles during stop keeps host writes refused — takeover never half-activates', async () => {
+  // Stop-failure refusal invariant: finishStop drains #pendingCalls. A plugin call that never
+  // settles leaves the stop-pending fence standing forever. The failure mode being locked out is
+  // silent host takeover while the plugin's writes are still in flight — writes could interleave
+  // and corrupt the ownership contract. Assert: host writes stay refused and finishStop never
+  // resolves as long as the in-flight plugin call is unsettled; once it settles, takeover completes.
+  const provider = new MemoryPluginHost();
+  const hangingCall = Promise.withResolvers();
+  await provider.admit(admission, {
+    exposes: async () => true,
+    async attempt(_id, method) {
+      if (method === 'memory.describe') return { status: 'returned', value: supportedDescriptor() };
+      return hangingCall.promise;
+    },
+  });
+  provider.markReady(pluginInstanceId);
+  const request = {
+    operation: 'kv.put',
+    input: { threadRef: 'default', key: 'stop-hang-fixture', value: 'x', updatedBy: 'user' },
+  };
+  const caller = {
+    catId: 'user',
+    userId: 'owner',
+    threadId: 'default',
+    invocationId: 'stop-hang',
+    assertCurrent: async () => {},
+  };
+  const inFlight = provider.attempt(request, caller);
+  provider.beginStop(pluginInstanceId);
+  assert.equal(provider.canUseHostMemory(), false, 'host memory is already fenced at beginStop');
+
+  let stopSettled = false;
+  const stopping = provider.finishStop(pluginInstanceId).then(() => {
+    stopSettled = true;
+  });
+  // Let the microtask queue drain; the drain must still be waiting on the unsettled plugin call.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(stopSettled, false, 'finishStop cannot settle while a plugin call is in flight');
+  assert.equal(provider.canUseHostMemory(), false, 'host never takes over mid-stop');
+  await assert.rejects(
+    provider.runHostMemory(() => assert.fail('host write must be refused during a hung stop')),
+    { effect: 'not_started' },
+  );
+
+  // When the plugin call finally settles, the drain completes and the host resumes.
+  hangingCall.resolve({ status: 'returned', value: 'settled' });
+  assert.deepEqual(await inFlight, { status: 'returned', value: 'settled' });
+  await stopping;
+  assert.equal(stopSettled, true);
+  assert.equal(provider.canUseHostMemory(), true, 'host resumes only after the last plugin write settles');
+  assert.equal(await provider.runHostMemory(() => 'host-resumed'), 'host-resumed');
 });
 
 test('memory rollback drains admitted dispatch before stopping and refuses new calls', async () => {

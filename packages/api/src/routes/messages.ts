@@ -161,6 +161,7 @@ export interface MessagesRoutesOptions {
   /** F192 Phase G AC-G12 / F227 归一: callback when magic words detected in a user
    * message. messageId is the stored user-message id — the Event Memory teleport
    * coordinate. */
+  atomicMemoryEvents?: boolean;
   onMagicWordDetected?: (
     hits: Array<{ word: string }>,
     threadId: string,
@@ -732,6 +733,10 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
 
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
+      if (opts.atomicMemoryEvents) {
+        const { detectMagicWords } = await import('../infrastructure/harness-eval/task-outcome/magic-word-detector.js');
+        sourceMessageInput.memoryEventWords = detectMagicWords(content).map(({ word }) => word);
+      }
       return observeMessageSend(
         request.log,
         reply.raw,
@@ -818,7 +823,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             );
           }
           const storedUserMessageId = enqueueResult.message?.id ?? null;
-          if (!enqueueResult.deduped && storedUserMessageId) {
+          if (!opts.atomicMemoryEvents && !enqueueResult.deduped && storedUserMessageId) {
             // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission commits.
             await tryDetectMagicWords(
               content,

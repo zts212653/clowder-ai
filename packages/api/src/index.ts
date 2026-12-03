@@ -1544,8 +1544,10 @@ async function initializeApi(
   const { openHostSchedulerDatabase } = await import('./infrastructure/scheduler/host-scheduler-database.js');
   const schedulerDb = await openHostSchedulerDatabase(evidenceDbPath);
   const { MemoryEventOutbox } = await import('./domains/memory/memory-event-outbox.js');
-  const memoryEventOutbox = new MemoryEventOutbox(schedulerDb, (error) =>
-    app.log.debug({ err: error }, '[memory] event delivery will retry'),
+  const memoryEventOutbox = new MemoryEventOutbox(
+    schedulerDb,
+    (error) => app.log.debug({ err: error }, '[memory] event delivery will retry'),
+    redis ?? undefined,
   );
   app.addHook('preClose', () => memoryEventOutbox.close());
   checkSchedulerDb = () => schedulerDb.prepare('SELECT 1').pluck().get() === 1;
@@ -1857,6 +1859,9 @@ async function initializeApi(
     },
   });
 
+  const { hasMatterDescriptionRole } = await import('@clowder-ai/plugin-memory-contract/evidence-layout');
+  memoryProvider.requireMatterDescriptionRoles(hasMatterDescriptionRole(memoryServices.store.getDb()));
+
   let pendingEmbeddingActivation: { mode: 'shadow' | 'on'; rebuildLegacyModel?: string } | undefined =
     resolvedEmbedMode === 'off' ? undefined : { mode: resolvedEmbedMode };
   const startMemoryEmbedding = () => {
@@ -1881,6 +1886,17 @@ async function initializeApi(
 
   if (memoryServices.indexBuilder) {
     const { indexBuilder, publishedDocuments } = memoryServices;
+    const startHostPublication = () => {
+      if (!indexBuilder.canRebuildOnHost()) return;
+      startMemoryEmbedding();
+      publishedDocuments?.start(() =>
+        indexBuilder.canRebuildOnHost() ? indexBuilder.refreshHostPublication() : Promise.resolve(),
+      );
+    };
+    memoryProvider.onHostMemoryReady(() => {
+      publishedDocuments?.markPending();
+      startHostPublication();
+    });
     app.addHook('onListen', async () => {
       if (!indexBuilder.canRebuildOnHost()) return;
       try {
@@ -1888,12 +1904,7 @@ async function initializeApi(
       } catch (error) {
         app.log.warn({ err: error }, '[memory] Host project index startup failed');
       }
-      if (indexBuilder.canRebuildOnHost()) {
-        startMemoryEmbedding();
-        publishedDocuments?.start(() =>
-          indexBuilder.canRebuildOnHost() ? indexBuilder.refreshHostPublication() : Promise.resolve(),
-        );
-      }
+      startHostPublication();
     });
     const { registerThreadIndexCatchUp } = await import('./domains/memory/thread-index-startup.js');
     registerThreadIndexCatchUp(app, memoryServices.indexBuilder, () =>
@@ -3633,6 +3644,7 @@ async function initializeApi(
     invocationQueue,
     sessionContinuationCoordinator,
     holdBallCancelDeps: { dynamicTaskStore, taskRunner: taskRunnerV2, messageStore, socketManager },
+    atomicMemoryEvents: Boolean(redis),
     // Admit the committed message coordinates before trying the memory writer.
     onMagicWordDetected: async (
       hits: Array<{ word: string }>,
@@ -4147,7 +4159,22 @@ async function initializeApi(
   const taskOutcomeDbPath = process.env.TASK_OUTCOME_DB ?? resolve(repoRoot, 'task-outcome-episodes.sqlite');
   const taskOutcomeStore = new TaskOutcomeEpisodeStore(taskOutcomeDbPath);
   memoryEventOutbox.start(async (intent) => {
-    if (intent.kind === 'recall') return memoryProvider.persistRecallEvents(...intent.arguments);
+    if (intent.kind === 'recall') {
+      if (!memoryProvider.canUseHostMemory()) return memoryProvider.persistRecallEvents(...intent.arguments);
+      const db = memoryServices.store.getDb();
+      return memoryProvider.runHostMemory(async () => {
+        if (db.memory) {
+          const { persistEmbeddedRecallEvents } = await import('./domains/memory/recall-correlation-hook.js');
+          return persistEmbeddedRecallEvents(db, ...intent.arguments);
+        }
+        const { runMemoryRecallRecording } = await import('./domains/memory/MemoryProcess.js');
+        return runMemoryRecallRecording({
+          kind: 'persist-embedded-recall',
+          dbPath: db.name,
+          arguments: intent.arguments,
+        });
+      });
+    }
     const { event, owner } = intent;
     const message = await messageStore.getById(event.messageId);
     if (
@@ -5342,6 +5369,14 @@ async function initializeApi(
     profileRepository,
     profileMemory,
     profileReadEvidenceDb: memoryServices.store.getDb(),
+    recordProfileReadEvidence: (input) =>
+      import('./domains/memory/MemoryProcess.js').then(({ runMemoryProfileReadRecording }) =>
+        runMemoryProfileReadRecording({
+          kind: 'record-profile-read',
+          dbPath: memoryServices.store.getDb().name,
+          input,
+        }),
+      ),
     agentRegistry,
     router,
     invocationRecordStore,
@@ -7064,7 +7099,7 @@ async function initializeApi(
     messageStore,
     socketManager,
     writeVignette: tasteProposalWriter,
-    getIndexProjection: () => memoryServices.publishedDocuments?.getStatus(),
+    getIndexProjection: () => memoryServices.publishedDocuments?.getStatus(memoryProvider.hasProjectIndexWriter()),
     approvalCoordinator: tasteApprovalCoordinator,
   });
   // F221 Phase B: taste proposal callback route (cat-auth; cats reach it via cat_cafe_remember target taste)
@@ -7823,6 +7858,7 @@ async function initializeApi(
         ? Promise.resolve(readEmbeddedIndexStatus(memoryServices.evidenceStore))
         : memoryProvider.readIndexStatus(memoryServices.store.getVectorGenerationTables().generationId, privateUserId),
     isProjectIndexAvailable: () => memoryProvider.canUseHostMemory() || memoryProvider.hasProjectIndexWriter(),
+    hasPluginProjectIndex: () => memoryProvider.hasProjectIndexWriter(),
     getEmbeddingService: () => memoryServices.embeddingLifecycle.getService(),
     getEmbeddingGenerationStatus: () => memoryServices.embeddingLifecycle.getGenerationStatus(),
     indexBuilder: memoryServices.indexBuilder,

@@ -1800,7 +1800,7 @@ export class RedisMessageStore {
     if (reservedId !== undefined && msg.reservedId !== undefined && reservedId !== msg.reservedId)
       throw new Error('reserved message id conflict');
     const id = reservedId ?? msg.reservedId ?? generateSortableId(msg.timestamp);
-    const { idempotencyKey, reservedId: mediaReservedId, watcherOutputFence, ...payload } = msg;
+    const { idempotencyKey, reservedId: mediaReservedId, watcherOutputFence, memoryEventWords, ...payload } = msg;
     void mediaReservedId;
     void idempotencyKey;
     const stored: StoredMessage = {
@@ -1882,6 +1882,14 @@ export class RedisMessageStore {
       // Computed here, never in Lua: the receipt comparison must use the exact same bytes the
       // in-memory store compares, or the two backends could disagree about what a replay is.
       ...(queue?.admissionMode === 'private' ? queue.entries.map(queueLedgerAdmissionFingerprint) : []),
+      // Private admissions carry the same atomic memory-event words as bound ones: the words are a
+      // property of the admitted content, not of the admission shape. Excluding private rows here
+      // would make any future human-authored private input silently lose its events, because the
+      // atomic path also suppresses the legacy fallback detection in messages.ts.
+      // The slot is present whenever a queue admission rides the append, even when empty: Lua reads
+      // it at a fixed index, and the watcher-output fence JSON is always the final ARGV element —
+      // omitting the slot here would let the fence be misread as the words payload.
+      ...(queue ? [memoryEventWords?.length ? JSON.stringify(memoryEventWords) : ''] : []),
     ];
 
     // #1200/#1269: ensure visibility migration is complete BEFORE the append.

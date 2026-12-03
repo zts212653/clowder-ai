@@ -36,7 +36,7 @@ export class PublishedDocumentIndex {
     if (previous) this.status = { state: 'pending', indexedVersion: previous.revision, lastSuccessAt: previous.at };
   }
 
-  getStatus(): PublishedIndexStatus {
+  getStatus(usePluginStatus = false): PublishedIndexStatus {
     const checkpoint = this.checkpoint();
     if (checkpoint && checkpoint.at !== this.status.lastSuccessAt) {
       this.status = {
@@ -46,6 +46,15 @@ export class PublishedDocumentIndex {
         lastSuccessAt: checkpoint.at,
         pendingPaths: 0,
       };
+    }
+    if (
+      usePluginStatus &&
+      this.store
+        .getDb()
+        .prepare('SELECT 1 FROM embedding_meta WHERE key = ? AND value = ?')
+        .get('published_document_refresh_failure_v1', this.source.root)
+    ) {
+      return { ...this.status, state: 'degraded', error: 'source_update_failed' };
     }
     return { ...this.status };
   }

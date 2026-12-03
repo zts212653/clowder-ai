@@ -17,6 +17,33 @@ export type PersistRecallEvents = (
   projections?: Omit<MemoryRecallPersistRequest['input'], 'events'>,
 ) => Promise<void>;
 
+export function persistEmbeddedRecallEvents(
+  db: Database.Database,
+  ...[scope, events, projections]: Parameters<PersistRecallEvents>
+): void {
+  if (events.some((event) => event.threadId !== scope.threadId || event.invocationId !== scope.invocationId)) {
+    throw new Error('memory_recall_scope_mismatch');
+  }
+  db.transaction(() => {
+    const hasRecall = db.prepare('SELECT 1 FROM recall_events WHERE recall_id = ?');
+    const fresh = events.filter(({ recallId }) => !hasRecall.get(recallId));
+    const [first] = fresh;
+    if (!first) return;
+    new RecallEventCorrelator(db).persistBatch(fresh);
+    collectLifecycleTraces(new LifecycleTraceStore(db), fresh);
+    const metrics = new RecallMetricsComputer(db);
+    metrics.refreshAnchorMetrics();
+    metrics.refreshGlobalCtrBaseline();
+    if (projections?.trajectory) {
+      const aggregator = new TrajectoryAggregator(db);
+      const trajectory = aggregator.aggregate(scope.invocationId, scope.threadId, first.catId, []);
+      if (trajectory) aggregator.persist({ ...trajectory, ...projections.trajectory });
+    }
+    const consumed = new Set(fresh.flatMap((event) => event.consumed.map(({ anchor }) => anchor)));
+    recordEdgeTraversals(db, projections?.traversals?.filter(({ to }) => consumed.has(to)) ?? []);
+  }).immediate();
+}
+
 type CorrelationInputEvent = Array<
   Partial<RawEvent> & Pick<RawEvent, 'invocationId' | 'catId' | 'toolName' | 'timestamp'>
 >[number];

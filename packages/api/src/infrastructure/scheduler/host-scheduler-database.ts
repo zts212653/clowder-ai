@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { assertMemoryEvidenceLayout } from '@clowder-ai/plugin-memory-contract/evidence-layout';
@@ -72,18 +72,23 @@ export async function openHostSchedulerDatabase(evidencePath: string): Promise<D
   try {
     db.exec(PRAGMA_SETUP);
     db.exec(
-      'CREATE TABLE IF NOT EXISTS host_scheduler_layout (id INTEGER PRIMARY KEY CHECK (id = 1), transfer_id TEXT NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS host_scheduler_layout (id INTEGER PRIMARY KEY CHECK (id = 1), transfer_id TEXT NOT NULL, legacy_fingerprint TEXT)',
     );
     ensureSchedulerTransferId(db);
-    if (db.prepare('SELECT 1 FROM host_scheduler_layout WHERE id = 1').get()) return db;
-
     const legacy = new Database(evidencePath, { readonly: true, fileMustExist: true });
     try {
       legacy.transaction(() => {
         db.transaction(() => {
-          if (db.prepare('SELECT 1 FROM host_scheduler_layout WHERE id = 1').get()) return;
+          const layout = db
+            .prepare('SELECT transfer_id, legacy_fingerprint FROM host_scheduler_layout WHERE id = 1')
+            .get() as { transfer_id: string; legacy_fingerprint: string | null } | undefined;
+          if (layout) {
+            assertSchedulerBaseline(legacy, db, layout.legacy_fingerprint);
+            return;
+          }
+          const fingerprint = schedulerFingerprint(legacy);
           copySchedulerTables(legacy, db);
-          db.prepare('INSERT INTO host_scheduler_layout VALUES (1, ?)').run(randomUUID());
+          db.prepare('INSERT INTO host_scheduler_layout VALUES (1, ?, ?)').run(randomUUID(), fingerprint);
         }).immediate();
       })();
     } finally {
@@ -97,11 +102,52 @@ export async function openHostSchedulerDatabase(evidencePath: string): Promise<D
 }
 
 function ensureSchedulerTransferId(db: Database.Database): void {
-  if (db.prepare("SELECT 1 FROM pragma_table_info('host_scheduler_layout') WHERE name = 'transfer_id'").get()) return;
+  const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('host_scheduler_layout')").pluck().all());
   db.transaction(() => {
-    db.exec('ALTER TABLE host_scheduler_layout ADD COLUMN transfer_id TEXT');
-    db.prepare('UPDATE host_scheduler_layout SET transfer_id = ? WHERE id = 1').run(randomUUID());
+    if (!columns.has('transfer_id')) {
+      db.exec('ALTER TABLE host_scheduler_layout ADD COLUMN transfer_id TEXT');
+      db.prepare('UPDATE host_scheduler_layout SET transfer_id = ? WHERE id = 1').run(randomUUID());
+    }
+    if (!columns.has('legacy_fingerprint'))
+      db.exec('ALTER TABLE host_scheduler_layout ADD COLUMN legacy_fingerprint TEXT');
   }).immediate();
+}
+
+function schedulerFingerprint(db: Database.Database): string {
+  const hash = createHash('sha256');
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table'");
+  for (const table of schedulerTables) {
+    hash.update(table).update('\n');
+    if (!hasTable.get(table)) continue;
+    const stmt = db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).raw().safeIntegers();
+    hash.update(JSON.stringify(stmt.columns().map(({ name }) => name))).update('\n');
+    for (const row of stmt.iterate()) {
+      hash
+        .update(
+          JSON.stringify(row, (_key, value) => (typeof value === 'bigint' ? { integer: value.toString() } : value)),
+        )
+        .update('\n');
+    }
+    const sequence = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').safeIntegers().pluck().get(table);
+    hash.update(String(sequence)).update('\n');
+  }
+  return hash.digest('hex');
+}
+
+function assertSchedulerBaseline(
+  legacy: Database.Database,
+  scheduler: Database.Database,
+  expected: string | null,
+): void {
+  const actual = schedulerFingerprint(legacy);
+  // An older sidecar can establish a baseline only if both copies still agree.
+  if (actual !== (expected ?? schedulerFingerprint(scheduler))) {
+    throw new Error(
+      'Scheduler copies diverged or have no verified baseline. Preserve both databases and reconcile before starting or rolling back the Host.',
+    );
+  }
+  if (expected === null)
+    scheduler.prepare('UPDATE host_scheduler_layout SET legacy_fingerprint = ? WHERE id = 1').run(actual);
 }
 
 function copySchedulerTables(source: Database.Database, target: Database.Database): void {
@@ -138,8 +184,10 @@ export function restoreLegacySchedulerDatabase(evidencePath: string): boolean {
     ensureSchedulerTransferId(scheduler);
     return scheduler
       .transaction(() => {
-        const transfer = scheduler.prepare('SELECT transfer_id FROM host_scheduler_layout WHERE id = 1').pluck().get();
-        if (typeof transfer !== 'string') return false;
+        const layout = scheduler
+          .prepare('SELECT transfer_id, legacy_fingerprint FROM host_scheduler_layout WHERE id = 1')
+          .get() as { transfer_id: string; legacy_fingerprint: string | null } | undefined;
+        if (!layout) return false;
         const evidence = new Database(evidencePath, { fileMustExist: true });
         try {
           // Replace only the independent scheduler tables. Evidence facts and the schema version stay intact.
@@ -147,10 +195,14 @@ export function restoreLegacySchedulerDatabase(evidencePath: string): boolean {
           evidence
             .transaction(() => {
               evidence.exec('CREATE TABLE IF NOT EXISTS host_scheduler_restores (transfer_id TEXT PRIMARY KEY)');
-              if (evidence.prepare('SELECT 1 FROM host_scheduler_restores WHERE transfer_id = ?').get(transfer)) return;
+              if (
+                evidence.prepare('SELECT 1 FROM host_scheduler_restores WHERE transfer_id = ?').get(layout.transfer_id)
+              )
+                return;
+              assertSchedulerBaseline(evidence, scheduler, layout.legacy_fingerprint);
               for (const table of schedulerTables) evidence.exec(`DROP TABLE IF EXISTS "${table}"`);
               copySchedulerTables(scheduler, evidence);
-              evidence.prepare('INSERT INTO host_scheduler_restores VALUES (?)').run(transfer);
+              evidence.prepare('INSERT INTO host_scheduler_restores VALUES (?)').run(layout.transfer_id);
             })
             .immediate();
         } finally {

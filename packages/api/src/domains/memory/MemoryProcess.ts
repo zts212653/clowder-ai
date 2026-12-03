@@ -70,7 +70,9 @@ class MemoryProcess {
       job.kind === 'checkpoint' ||
       job.kind === 'vector-repack' ||
       job.kind === 'vector-generation-reconcile' ||
-      job.kind === 'publish-entity-approval';
+      job.kind === 'publish-entity-approval' ||
+      job.kind === 'record-profile-read' ||
+      job.kind === 'persist-embedded-recall';
     return new Promise<T>((resolve, reject) => {
       const controller = new AbortController();
       let settled = false;
@@ -292,6 +294,17 @@ export function runMemoryEntityApproval(
   job: Extract<MemoryProcessJob, { kind: 'publish-entity-approval' }>,
 ): Promise<void> {
   return projections.run<void>(job);
+}
+export function runMemoryRecallRecording(
+  job: Extract<MemoryProcessJob, { kind: 'persist-embedded-recall' }>,
+): Promise<void> {
+  return projections.run(job, { deadlineAt: Date.now() + 15_000 });
+}
+
+export function runMemoryProfileReadRecording(
+  job: Extract<MemoryProcessJob, { kind: 'record-profile-read' }>,
+): Promise<'recorded' | 'conflict'> {
+  return projections.run(job, { deadlineAt: Date.now() + 15_000 });
 }
 export function runMemoryCheckpoint(
   dbPath: string,

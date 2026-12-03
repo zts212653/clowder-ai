@@ -153,6 +153,7 @@ export interface EvidenceRoutesOptions {
   evidenceStore: IEvidenceStore;
   readIndexStatus?: () => Promise<MemoryIndexStatusResult | undefined>;
   isProjectIndexAvailable?: () => boolean;
+  hasPluginProjectIndex?: () => boolean;
   embeddingService?: Pick<IEmbeddingService, 'isReady'>;
   getEmbeddingService?: () => Pick<IEmbeddingService, 'isReady'> | undefined;
   getEmbeddingGenerationStatus?: () => { desired: string; effective?: string; building: boolean };
@@ -620,6 +621,8 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       }));
       const degraded = searchMeta.degraded || projectIndexUnavailable;
       const degradeReason = projectIndexUnavailable ? 'project_index_unavailable' : searchMeta.degradeReason;
+      const sourceProjection = opts.publishedDocuments?.getStatus(opts.hasPluginProjectIndex?.());
+      if (sourceProjection && projectIndexUnavailable) sourceProjection.state = 'pending';
       const filterOutcome: NonNullable<EvidenceSearchResponse['filterExecution']>['outcome'] =
         results.length > 0 ? 'matched' : degraded ? 'degraded_empty' : 'authoritative_empty';
       const filterExecution = threadId
@@ -632,7 +635,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
 
       return boundTopkSearchResponse({
         results,
-        ...(opts.publishedDocuments ? { sourceProjection: opts.publishedDocuments.getStatus() } : {}),
+        ...(sourceProjection ? { sourceProjection } : {}),
         degraded,
         variantId,
         ...(degradeReason ? { degradeReason } : {}),
