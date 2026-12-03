@@ -31,7 +31,7 @@ export async function readRecentWorksView(input: {
     threadId: string,
     messages: readonly StoredMessage[],
   ): Promise<{ artifacts: ThreadArtifactDTO[]; complete: boolean }>;
-}): Promise<GlobalArtifactsResponse & { complete: boolean }> {
+}): Promise<GlobalArtifactsResponse & { complete: boolean; historyPending?: true }> {
   const threads = (await input.threadStore.list(input.userId)).filter(
     (thread) =>
       (thread.createdBy === input.userId || thread.createdBy === 'system') &&
@@ -54,6 +54,7 @@ export async function readRecentWorksView(input: {
         if (recent.complete || recent.artifacts.length >= input.limit) return recent;
         try {
           const history = await input.messageStore.getRecentOwnerWorkCandidates?.(input.userId, input.onHistoryReady);
+          if (history === 'pending') return { ...recent, historyPending: true as const };
           if (!history) return recent;
           return {
             ...mergeRecentWorkHistory({ recent, history, userId: input.userId, threadTitles }),
@@ -129,6 +130,7 @@ export async function readRecentWorksView(input: {
       artifacts,
       total: artifacts.length,
       workLineage: projected.workLineage,
+      ...('historyPending' in scan && artifacts.length < input.limit ? { historyPending: scan.historyPending } : {}),
       complete:
         scan.complete &&
         acceptedComplete &&

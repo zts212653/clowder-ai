@@ -70,7 +70,7 @@ export class RedisRecentWorkCandidates {
       this.owners.delete(owner);
       this.owners.set(owner, current);
       if (current.complete !== undefined) return { ids: [...current.candidates.keys()], complete: current.complete };
-      return;
+      return 'pending' as const;
     }
 
     if (this.owners.size === OWNER_LIMIT) {
@@ -85,6 +85,7 @@ export class RedisRecentWorkCandidates {
       .catch(() => {
         if (snapshot.complete === undefined) this.owners.delete(owner);
       });
+    return 'pending' as const;
   }
 
   note(owner: string, id: string, timestamp: number) {

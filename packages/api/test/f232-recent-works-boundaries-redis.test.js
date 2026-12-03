@@ -46,7 +46,7 @@ it('paces one historical Redis slice at a time across owners', async () => {
   const keepAlive = setTimeout(() => {}, 1_000);
   try {
     for (const [i, owner] of ['alice', 'bob'].entries())
-      assert.equal(index.read(owner, readiness[i].resolve), undefined);
+      assert.equal(index.read(owner, readiness[i].resolve), 'pending');
     await Promise.all(readiness.map(({ promise }) => promise));
     assert.equal(peak, 1);
     assert.deepEqual(order, ['alice', 'bob', 'alice', 'bob']);
@@ -214,6 +214,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     const first = await read();
     assert.deepEqual(first.artifacts, []);
     assert.equal(first.complete, false);
+    assert.equal(first.historyPending, true);
     assert.equal(hydratedRawMessages, 512);
     await waitForHistory();
 
@@ -223,6 +224,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       assert.deepEqual(warm.artifacts.map((item) => item.name).sort(), ['Delivered page', 'published.md']);
       assert.ok(warm.artifacts.every((item) => item.sourceMessageId === html.id));
       assert.equal(warm.nextCursor, undefined);
+      assert.equal(warm.historyPending, undefined);
       assert.equal(hydratedRawMessages, 513, 'only the publication should hydrate during history lookup');
     }
 

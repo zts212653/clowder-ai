@@ -2639,7 +2639,7 @@ export class RedisMessageStore {
 
   getRecentOwnerWorkCandidates(userId: string, onReady?: () => void) {
     const snapshot = this.recentWorkCandidates.read(userId, onReady);
-    if (!snapshot) return;
+    if (!snapshot || snapshot === 'pending') return snapshot;
     const messages = snapshot.ids.length
       ? this.hydrateMessages(snapshot.ids, { artifactOnly: true, strict: true })
       : Promise.resolve([]);

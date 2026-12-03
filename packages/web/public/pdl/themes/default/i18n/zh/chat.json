@@ -1341,6 +1341,7 @@
     "recentWorks": "最近的作品",
     "allWorks": "全部作品",
     "recentWorksError": "最近的作品暂时没有读到。",
+    "recentWorksPartial": "近期作品尚未读完。",
     "recentWorksEmpty": "还没有最近的作品。"
   },
   "nav": {
