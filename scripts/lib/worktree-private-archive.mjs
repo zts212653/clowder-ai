@@ -81,8 +81,21 @@ if (([IO.File]::GetAttributes($archive) -band [IO.FileAttributes]::ReparsePoint)
 $root = $subject.path
 if ([IO.Directory]::Exists($root) -or [IO.File]::Exists($root)) { throw 'Restore destination already exists' }
 Require-PrivateDirectory $root $true
-git -C $subject.repo worktree add --detach --no-checkout -- $root $subject.head
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$attached = $false
+if ($subject.branch) {
+  $ref = "refs/heads/$($subject.branch)"
+  $tip = git -C $subject.repo show-ref --verify --hash $ref 2>$null
+  if ($LASTEXITCODE -ne 0 -or $tip -ne $subject.head) {
+    [Console]::Error.WriteLine('Original branch no longer points at the archived commit.')
+  } else {
+    git -C $subject.repo worktree add --quiet --no-checkout --no-guess-remote -- $root $subject.branch
+    $attached = $LASTEXITCODE -eq 0
+  }
+}
+if (-not $attached) {
+  git -C $subject.repo worktree add --detach --no-checkout -- $root $subject.head
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
 $meta = git -C $root rev-parse --absolute-git-dir
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 [IO.File]::Copy([IO.Path]::Combine($archive,'git-metadata','config.worktree'),[IO.Path]::Combine($meta,'config.worktree'),$true)
@@ -91,7 +104,8 @@ if ([IO.File]::Exists($sparse)) {
   [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($meta,'info'))
   [IO.File]::Copy($sparse,[IO.Path]::Combine($meta,'info','sparse-checkout'),$true)
 }
-git -C $root read-tree -mu HEAD
+# Only the archived commit may populate files, even if the branch tip changes.
+git -C $root read-tree -mu $subject.head
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & ([IO.Path]::Combine($env:SystemRoot,'System32','robocopy.exe')) ([IO.Path]::Combine($archive,'files')) $root /E /SL /SJ /COPY:DAT /DCOPY:DAT /R:0 /W:0 /NFL /NDL /NJH /NJS
 $copyExit = $LASTEXITCODE
@@ -101,12 +115,13 @@ if ($copyExit -ge 8) {
   exit $copyExit
 }
 if ($subject.branch) {
-  $tip = git -C $root show-ref --verify --hash "refs/heads/$($subject.branch)" 2>$null
-  if ($LASTEXITCODE -ne 0 -or $tip -ne $subject.head) {
-    [Console]::Error.WriteLine('Original branch no longer points at the archived commit.')
-  } else {
-    git -C $root switch --no-guess --no-overwrite-ignore -- $subject.branch
-    if ($LASTEXITCODE -eq 0) { exit 0 }
+  $actualRef = git -C $root symbolic-ref --quiet HEAD
+  $actualHead = git -C $root rev-parse --verify --quiet HEAD
+  if ($LASTEXITCODE -eq 0 -and $actualRef -ceq $ref -and $actualHead -eq $subject.head) { exit 0 }
+  git -C $root update-ref --no-deref HEAD $subject.head
+  if ($LASTEXITCODE) {
+    [Console]::Error.WriteLine('Could not detach the restored checkout. Keep it and the archive. Verify HEAD with the branch owner before finishing.')
+    exit $LASTEXITCODE
   }
   [Console]::Error.WriteLine('Restored checkout remains detached. Keep it and the archive. Coordinate with the branch owner, or publish a new branch from the restored commit before finishing.')
 }
