@@ -84,7 +84,7 @@ Require-PrivateDirectory $root $true
 $attached = $false
 if ($subject.branch) {
   $ref = "refs/heads/$($subject.branch)"
-  $tip = git -C $subject.repo show-ref --verify --hash $ref 2>$null
+  $tip = git -C $subject.repo rev-parse --verify --quiet $ref
   if ($LASTEXITCODE -ne 0 -or $tip -ne $subject.head) {
     [Console]::Error.WriteLine('Original branch no longer points at the archived commit.')
   } else {

@@ -154,6 +154,17 @@ test('disposable restore resumes the original branch and preserves moved or occu
   assert.equal(head(b), receipt.head);
   assert.equal(status(b), '');
   assert.ok(existsSync(receipt.archivePath));
+  git(fx.repo, 'worktree', 'remove', '--', b);
+
+  const renamedBranch = `${branchB}-renamed`;
+  git(fx.repo, 'branch', '-m', branchB, renamedBranch);
+  const missing = runRestore(receipt, fx.repo);
+  assert.match(missing, /no longer points at the archived commit/i);
+  assert.match(missing, /restored checkout remains detached/i);
+  assert.equal(branch(b), '');
+  assert.equal(head(b), receipt.head);
+  assert.equal(status(b), '');
+  assert.equal(git(fx.repo, 'rev-parse', `refs/heads/${renamedBranch}`).trim(), advanced);
 
   roundTrip(a, branchA);
 });
@@ -184,7 +195,7 @@ const args = process.argv.slice(2);
 const env = { ...process.env, PATH: process.env.RESTORE_TEST_ORIGINAL_PATH };
 const result = spawnSync('git', args, { encoding: 'utf8', env });
 const { repo, ref, archived, advanced } = ${JSON.stringify({ repo: fx.repo, ref, archived: receipt.head, advanced })};
-if (result.status === 0 && args.includes('show-ref') && args.at(-1) === ref && result.stdout.trim() === archived) {
+if (result.status === 0 && args.at(-1) === ref && result.stdout.trim() === archived) {
   execFileSync('git', ['-C', repo, 'update-ref', ref, advanced, archived], { env });
 }
 process.stdout.write(result.stdout ?? '');
