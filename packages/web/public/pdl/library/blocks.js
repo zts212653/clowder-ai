@@ -646,13 +646,14 @@ Object.assign(PDL_BLOCKS, {
       })).filter(Boolean);
       return cellsHtml({ key: b.key, axis: 'row', items: items, saved: pdlCells(b.key), edit: S.editLayout, cls: BAR[v] });
     }
-    const bk = v === 'head' && !b.key ? backTake('page') : '';
+    const hidden = b.hidden != null && pvOk(b.hidden, sc, root);
+    const bk = v === 'head' && !b.key && !hidden ? backTake('page') : '';
     if (b.left || b.right) { const right = pvControls(b.right, sc, root); inner = bk + pvControls(b.left, sc, root) + pvParts(b.parts, sc, root) + (right ? '<span class="grow"></span>' + right : ''); }
     else inner = bk + pvControls(b.items, sc, root) + pvParts(b.parts, sc, root);
     if (!inner.replace(/<span class="grow"><\/span>/g, '') && b.id == null) return '';   /* 里面只剩撑开的空白（按钮都按条件藏了）：整条不画 */
     const tone = pv(b.tone, sc, root), tag = b.form ? 'form' : 'div', cls = BAR[v] + (tone ? ' vw-t-' + tone : '');
     /* id / hidden：保存栏这类由别处按 id 显示、隐藏的条 */
-    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (b.hidden != null && pvOk(b.hidden, sc, root) ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
+    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (hidden ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
   },
   section: function (b, sc, root) {
     /* 小节里直接是设置行（rows / from / row）：设置行组就是它的正文（系统配置这类按数据结构走的小节） */
@@ -1017,11 +1018,13 @@ EDGE_DRAG.push({
     };
   }
 });
+function restoreFullFloat(el) {
+  const k = fullFloatKey(el), p = k && FULL_FLOAT_POS[k];
+  if (p) dragOffset(el, clampFullFloat(el, p));
+}
 function restoreFullFloatPos() {
-  document.querySelectorAll(FULL_FLOAT_SEL).forEach(function (el) {
-    const k = fullFloatKey(el), p = k && FULL_FLOAT_POS[k];
-    if (p) dragOffset(el, clampFullFloat(el, p));
-  });
+  document.querySelectorAll(FULL_FLOAT_SEL).forEach(restoreFullFloat);
 }
 onRender(restoreFullFloatPos);
+treeMatch('.vw-page-full.page', restoreFullFloatPos, true);
 window.addEventListener('resize', restoreFullFloatPos);

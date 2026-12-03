@@ -30,12 +30,35 @@ async function bootTheme(themeId: 'default' | 'v2') {
   w.HTMLElement.prototype.showPopover = () => {};
   w.HTMLElement.prototype.hidePopover = () => {};
   w.HTMLElement.prototype.scrollIntoView = () => {};
+  const resizeObservers: Array<{ targets: Set<Element>; cb: ResizeObserverCallback }> = [];
   w.ResizeObserver = class {
+    #entry: { targets: Set<Element>; cb: ResizeObserverCallback };
+    constructor(cb: ResizeObserverCallback) {
+      this.#entry = { targets: new Set<Element>(), cb };
+      resizeObservers.push(this.#entry);
+    }
+    observe(target: Element) {
+      this.#entry.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.#entry.targets.delete(target);
+    }
+    disconnect() {
+      this.#entry.targets.clear();
+    }
+  } as unknown as typeof ResizeObserver;
+  w.IntersectionObserver = class {
     observe() {}
     unobserve() {}
     disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+  const triggerResize = (target: Element) => {
+    for (const obs of resizeObservers) {
+      if (obs.targets.has(target)) {
+        obs.cb([{ target } as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    }
   };
-  w.IntersectionObserver = w.ResizeObserver;
   w.document.getAnimations = () => [];
   w.document.fonts = { ready: Promise.resolve() };
   w.document.documentElement.style.setProperty('--hold-toast', defaultThemePdl().tokens.base['--hold-toast']);
@@ -95,7 +118,7 @@ async function bootTheme(themeId: 'default' | 'v2') {
   } as unknown as ChatPort;
 
   await w.clowderChat.start(port, chatModels);
-  return { w, evalIn };
+  return { w, evalIn, triggerResize };
 }
 
 describe('generic page: full layout contract across all PDL containers', () => {
@@ -231,7 +254,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`unifies page: full head toolbar and back-head into a draggable floating capsule with persisted position (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn, triggerResize } = await bootTheme(themeId);
       const frameSel = themeId === 'v2' ? 'iframe.v2-frame' : 'iframe.vw-widget';
       evalIn(`
         VM.testFullFloat = () => ({});
@@ -241,6 +264,14 @@ describe('generic page: full layout contract across all PDL containers', () => {
           blocks: [
             { type: 'toolbar', variant: 'head', right: [{ type: 'button', icon: 'refresh', iconOnly: true, label: 'Refresh', act: 'noop' }] },
             { type: 'frame', key: 'wb-full-head', title: 'Full Head', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        PDL_VIEWS['test.wb.fullHiddenHead'] = {
+          vm: 'testFullFloat',
+          page: 'full',
+          blocks: [
+            { type: 'toolbar', variant: 'head', id: 'hidden-head', hidden: true, right: [{ type: 'button', icon: 'refresh', iconOnly: true, label: 'Refresh', act: 'noop' }] },
+            { type: 'frame', key: 'wb-full-hidden', title: 'Full Hidden Head', src: 'https://example.invalid/app', tall: true },
           ],
         };
         PDL_VIEWS['test.wb.fullCanvas'] = {
@@ -307,6 +338,40 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(downEvt.defaultPrevented).toBe(false);
       expect(reopened?.style.getPropertyValue('--drag-x')).toBe('170px');
       expect(reopened?.style.getPropertyValue('--drag-y')).toBe('90px');
+
+      // 2c. Shrinking the full-page container without render() or window resize re-clamps the capsule via ResizeObserver
+      const vwFull = w.document.querySelector('.cover-in .vw-page-full.page') as HTMLElement | null;
+      expect(vwFull).not.toBeNull();
+      if (reopened && vwFull) {
+        Object.defineProperty(reopened, 'offsetParent', { configurable: true, get: () => vwFull });
+        vwFull.getBoundingClientRect = () =>
+          ({ left: 0, top: 0, right: 200, bottom: 400, width: 200, height: 400, x: 0, y: 0, toJSON() {} }) as DOMRect;
+        reopened.getBoundingClientRect = () =>
+          ({
+            left: 12 + 170,
+            top: 12 + 90,
+            right: 12 + 170 + 80,
+            bottom: 12 + 90 + 32,
+            width: 80,
+            height: 32,
+            x: 182,
+            y: 102,
+            toJSON() {},
+          }) as DOMRect;
+        triggerResize(vwFull);
+        expect(reopened.style.getPropertyValue('--drag-x')).toBe('104px');
+        expect(reopened.style.getPropertyValue('--drag-y')).toBe('90px');
+      }
+
+      // 2d. A hidden variant: head toolbar must leave BACK.page unconsumed so the visible .back-head fallback renders
+      evalIn(
+        `navBack('shell'); navOpen({ f: 'node:test.wb.fullHiddenHead', into: 'shell', push: true, backLabel: true });`,
+      );
+      const hiddenCover = w.document.querySelector('.cover-in');
+      expect(hiddenCover?.querySelector(':scope > .back-head [data-act="back"]')).not.toBeNull();
+      const hiddenHead = hiddenCover?.querySelector('#hidden-head') as HTMLElement | null;
+      expect(hiddenHead?.hidden).toBe(true);
+      expect(hiddenHead?.querySelector('[data-act="back"]')).toBeNull();
 
       // 3. Canvas-only page: full keeps .back-head and shares the exact same EDGE_DRAG + persistence
       evalIn(
