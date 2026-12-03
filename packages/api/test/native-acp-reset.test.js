@@ -1,5 +1,8 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
@@ -141,5 +144,15 @@ async function verifyNativeReset(isDsh) {
 
 test('resetting native ACP preferences restores defaults on the original conversation after child replacement', () =>
   verifyNativeReset(false));
-test('resetting DSH preferences restores defaults without creating a new conversation after child replacement', () =>
-  verifyNativeReset(true));
+test('resetting DSH preferences restores defaults without creating a new conversation after child replacement', async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), 'dsh-reset-data-'));
+  const previous = process.env.CAT_CAFE_DATA_DIR;
+  process.env.CAT_CAFE_DATA_DIR = dataRoot;
+  try {
+    await verifyNativeReset(true);
+  } finally {
+    if (previous === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = previous;
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});

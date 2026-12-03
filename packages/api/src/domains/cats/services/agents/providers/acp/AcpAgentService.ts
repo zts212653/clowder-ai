@@ -882,6 +882,7 @@ export class AcpAgentService implements AgentService {
             this.catId,
             this.poolKey.providerProfile,
             cwd,
+            options?.auditContext?.userId,
             options?.executionAccount?.accountRef,
             session.sessionId,
           ]);

@@ -98,20 +98,58 @@ rl.on('line', (line) => {
 });
 `;
 
-  for (const scenario of ['new', 'upgrade', 'unverified'])
+  for (const scenario of ['new', 'upgrade', 'unverified', 'unmanaged-unchanged'])
     test(`DSH original-ID defaults across Host processes (${scenario})`, () => {
       const cwd = mkdtempSync(join(tmpdir(), 'dsh-host-restart-'));
       try {
         writeFileSync(join(cwd, 'carrier.cjs'), carrier);
-        const verified = scenario !== 'unverified';
+        const unmanagedUnchanged = scenario === 'unmanaged-unchanged';
+        const verified = scenario === 'new' || scenario === 'upgrade';
         const existing = scenario !== 'new';
         writeFileSync(join(cwd, 'admitted-launch.json'), JSON.stringify(verified ? { defaultModel: 'flash' } : {}));
         let hostRun = 0;
         const run = (turns) => {
           const receipt = join(cwd, `host-${++hostRun}.json`);
-          execFileSync(process.execPath, [file, '--host', JSON.stringify(turns), receipt], { cwd });
+          execFileSync(process.execPath, [file, '--host', JSON.stringify(turns), receipt], {
+            cwd,
+            env: { ...process.env, CAT_CAFE_DATA_DIR: join(cwd, 'host-data') },
+          });
           return JSON.parse(readFileSync(receipt, 'utf8'));
         };
+        if (unmanagedUnchanged) {
+          writeFileSync(join(cwd, 'native.json'), JSON.stringify({ ...initial, history: ['original history'] }));
+          const first = run([['', '', nativeId]]);
+          const second = run([['', '', nativeId]]);
+          assert.notEqual(first.pid, second.pid);
+          for (const { results } of [first, second]) {
+            assert.equal(
+              results[0].some(({ type }) => type === 'error'),
+              false,
+              JSON.stringify(results),
+            );
+            assert.match(JSON.stringify(results), /original history/);
+          }
+          const wire = readFileSync(join(cwd, 'wire.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+          assert.deepEqual(
+            wire.filter(([method]) => ['session/new', 'session/set_config_option'].includes(method)),
+            [],
+          );
+          assert.deepEqual(
+            wire.filter(([method]) => method === 'session/resume'),
+            [
+              ['session/resume', nativeId],
+              ['session/resume', nativeId],
+            ],
+          );
+          assert.deepEqual(
+            wire.filter(([method]) => method === 'selection'),
+            [
+              ['selection', nativeId, 'flash', 'high'],
+              ['selection', nativeId, 'flash', 'high'],
+            ],
+          );
+          return;
+        }
         if (existing) {
           writeFileSync(
             join(cwd, 'native.json'),
@@ -147,6 +185,8 @@ rl.on('line', (line) => {
               ]
             : [
                 ['', '', nativeId],
+                ['', 'low', nativeId],
+                ['pro', '', nativeId],
                 ['', '', 'missing-id'],
               ],
         );
@@ -155,8 +195,10 @@ rl.on('line', (line) => {
         const bindings = wire.filter(([method]) => ['session/new', 'session/resume'].includes(method));
         const used = wire.filter(([method]) => method === 'selection');
         if (!verified) {
-          assert.match(JSON.stringify(second.results[0]), /dsh_native_defaults_unavailable/);
-          assert.ok(second.results[1].some(({ type }) => type === 'error'));
+          for (const result of second.results.slice(0, 3)) {
+            assert.match(JSON.stringify(result), /dsh_native_defaults_unavailable/);
+          }
+          assert.ok(second.results[3].some(({ type }) => type === 'error'));
           assert.deepEqual(bindings, [
             ['session/resume', nativeId],
             ['session/resume', nativeId],

@@ -96,6 +96,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     assert.match(JSON.stringify(messages), /first reply/);
     assert.ok(messages.some(({ metadata }) => metadata?.sessionId === oldId));
   };
+  const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+  process.env.CAT_CAFE_DATA_DIR = join(root, 'host-data');
   try {
     let service = await newService();
     if (rejectEffort) {
@@ -130,6 +132,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       Array.from({ length: rejectEffort ? 6 : 5 }, () => ['session/prompt', oldId]),
     );
   } finally {
+    if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
     await client?.close();
     rmSync(root, { recursive: true, force: true });
   }

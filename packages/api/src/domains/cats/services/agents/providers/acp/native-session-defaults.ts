@@ -1,4 +1,4 @@
-import { AcpSessionBindingError } from './active-session-cache.js';
+import { beginDshNativeOverrides, dshDefaultsUnavailable } from './dsh/dsh-native-overrides.js';
 import {
   applySessionConfiguration,
   replayableSessionPreferences,
@@ -69,9 +69,15 @@ export async function configureDshNativeSession(
   fresh: boolean,
   dshDefaultModel?: string,
 ) {
+  const cached = fresh ? undefined : dshDefaults.get(scope);
+  const overrides = beginDshNativeOverrides(
+    scope,
+    { model: preferences.model !== undefined, effort: preferences.effort !== undefined },
+    fresh || dshDefaultModel !== undefined || cached !== undefined,
+  );
   if (dshDefaultModel !== undefined) {
     // The audited Desktop reselects the model without an effort override, even for the same model.
-    return applySessionConfiguration(
+    const configured = await applySessionConfiguration(
       client,
       session,
       {
@@ -80,18 +86,15 @@ export async function configureDshNativeSession(
       },
       { reselectModel: !fresh && preferences.effort === undefined },
     );
+    overrides.finish();
+    return configured;
   }
-  const cached = fresh ? undefined : dshDefaults.get(scope);
   if (!fresh && !cached) {
-    if (preferences.model === undefined || preferences.effort === undefined) {
-      throw new AcpSessionBindingError(
-        'dsh_native_defaults_unavailable: 无法确认 DSH 会话的原生默认模型或强度，原会话已保留。',
-      );
-    }
-    // Resume reports the current selection, which may already contain old Host overrides.
+    // With no recorded override to clear, leave the provider's own settings in place.
     return applySessionConfiguration(client, session, preferences);
   }
   const defaults = cached ?? { base: replayableSessionPreferences(session), modelEfforts: new Map<string, string>() };
+  if (overrides.clearModel && defaults.base.model === undefined) throw dshDefaultsUnavailable();
 
   const selected = await applySessionConfiguration(client, session, {
     model: preferences.model ?? cached?.base.model,
@@ -106,7 +109,10 @@ export async function configureDshNativeSession(
       ? defaults.base.effort
       : defaults.modelEfforts.get(observed.model ?? '');
   rememberDshDefaults(scope, defaults);
-  return applySessionConfiguration(client, selected, { effort: preferences.effort ?? defaultEffort });
+  if (overrides.clearEffort && defaultEffort === undefined) throw dshDefaultsUnavailable();
+  const configured = await applySessionConfiguration(client, selected, { effort: preferences.effort ?? defaultEffort });
+  overrides.finish();
+  return configured;
 }
 
 function rememberDshDefaults(scope: string, defaults: DshDefaults) {
