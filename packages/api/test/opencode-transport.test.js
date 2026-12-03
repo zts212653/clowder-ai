@@ -183,25 +183,27 @@ test('read-only defaults to advertised private transport without injecting appro
   assert.equal(probeCount(), 1);
 });
 
-test('read-only preserves private transport but cannot inherit user approval or agent overrides', async (t) => {
-  const { service, calls } = fixture(t, { help: '--auto\n--standalone\n--pure' });
-  await collect(
-    service.invoke('fixture', {
-      toolExecutionPolicy: { mode: 'read_only' },
-      cliConfigArgs: ['--standalone', '--auto', '--agent', 'unsafe-user-agent'],
-    }),
-  );
-  const { args, env } = calls[0];
-  assert.ok(args.includes('--standalone'));
-  // User config supplied the transport, so no `run --help` probe ran and `--pure`
-  // support is unknown — unknown must not become an injected flag. The read-only
-  // guarantee asserted below does not depend on it.
-  assert.equal(args.includes('--pure'), false);
-  assert.equal(args[args.indexOf('--agent') + 1], 'cat-cafe-read-only');
-  assert.equal(args.includes('--auto'), false);
-  assert.equal(args.includes('unsafe-user-agent'), false);
-  assert.equal(JSON.parse(env.OPENCODE_CONFIG_CONTENT).permission.bash, 'deny');
-});
+for (const pure of [false, true]) {
+  test(`read-only preserves private transport and the permission boundary (advertised --pure: ${pure})`, async (t) => {
+    const help = ['--auto', '--standalone', '--thinking', ...(pure ? ['--pure'] : [])].join('\n');
+    const { service, calls, probeCount } = fixture(t, { help });
+    await collect(
+      service.invoke('fixture', {
+        toolExecutionPolicy: { mode: 'read_only' },
+        cliConfigArgs: ['--standalone', '--auto', '--agent', 'unsafe-user-agent'],
+      }),
+    );
+    const { args, env } = calls[0];
+    assert.equal(probeCount(), 1);
+    assert.ok(args.includes('--standalone'));
+    assert.ok(args.includes('--thinking'));
+    assert.equal(args.includes('--pure'), pure);
+    assert.equal(args[args.indexOf('--agent') + 1], 'cat-cafe-read-only');
+    assert.equal(args.includes('--auto'), false);
+    assert.equal(args.includes('unsafe-user-agent'), false);
+    assert.equal(JSON.parse(env.OPENCODE_CONFIG_CONTENT).permission.bash, 'deny');
+  });
+}
 
 for (const transport of [
   ['--server', 'http://user:fixturePassword@127.0.0.1:9876'],
