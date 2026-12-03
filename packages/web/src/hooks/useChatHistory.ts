@@ -3156,7 +3156,7 @@ export function useChatHistory(
     const latest = useChatStore.getState().getThreadState(threadId);
     const oldest = findEarliestMessageByCursor(latest.messages);
     return oldest && latest.hasMore
-      ? fetchHistory(`${getMessageTimelineCursorTime(oldest)}:${oldest.id}`)
+      ? fetchHistory(historyPageCursorByThread.get(threadId) ?? `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`)
       : Promise.resolve();
   }, [threadId, fetchHistory]);
 
