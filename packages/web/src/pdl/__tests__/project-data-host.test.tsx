@@ -9,6 +9,8 @@ import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
 import { request } from '../owner-api';
 import {
   ComposerInputBinding,
+  clearSentDraftState,
+  draftSignatureOf,
   FirstMessageBinding,
   fitRestoredComposerAttachments,
   useThreadDraftMarker,
@@ -465,6 +467,95 @@ it('marks the departing conversation using its own draft when switching A to B t
     ]);
   } finally {
     useChatStore.setState({ setThreadHasDraft: original });
+  }
+});
+
+it('clears the sent marker after a delayed receipt and keeps a newer draft or attachment', async () => {
+  const original = useChatStore.getState().setThreadHasDraft;
+  const mark = vi.fn();
+  useChatStore.setState({ setThreadHasDraft: mark });
+  try {
+    let threadId = 'A';
+    let hasDraft = true;
+    const hook = renderHook(() => {
+      const draft = useThreadDraftMarker(threadId);
+      draft.current = hasDraft;
+      draft.hasCommittedText = hasDraft;
+    });
+    threadId = 'B';
+    hasDraft = false;
+    await act(hook.rerender);
+    expect(mark).toHaveBeenLastCalledWith('A', true);
+
+    const sent = draftSignatureOf('sent text', [], [], null);
+    const empty = draftSignatureOf('', [], [], null);
+    const clearStored = vi.fn();
+    await act(() =>
+      clearSentDraftState({
+        sent: 'A',
+        currentThreadId: 'B',
+        sentSignature: sent,
+        currentSignature: empty,
+        storedSignature: sent,
+        clearCurrent: vi.fn(),
+        clearStored,
+        setHasDraft: mark,
+      }),
+    );
+    expect(clearStored).toHaveBeenCalledTimes(1);
+    expect(mark).toHaveBeenLastCalledWith('A', false);
+
+    const newer = draftSignatureOf('new text', [], [], null);
+    await act(() =>
+      clearSentDraftState({
+        sent: 'A',
+        currentThreadId: 'B',
+        sentSignature: sent,
+        currentSignature: empty,
+        storedSignature: newer,
+        clearCurrent: vi.fn(),
+        clearStored,
+        setHasDraft: mark,
+      }),
+    );
+    expect(clearStored).toHaveBeenCalledTimes(1);
+    expect(mark).toHaveBeenLastCalledWith('A', true);
+
+    const currentNewer = vi.fn();
+    await act(() =>
+      clearSentDraftState({
+        sent: 'A',
+        currentThreadId: 'A',
+        sentSignature: sent,
+        currentSignature: newer,
+        storedSignature: empty,
+        clearCurrent: currentNewer,
+        clearStored,
+        setHasDraft: mark,
+      }),
+    );
+    expect(currentNewer).not.toHaveBeenCalled();
+    expect(mark).toHaveBeenLastCalledWith('A', true);
+
+    const attachment = new File(['new'], 'new.png', { type: 'image/png' });
+    const withAttachment = draftSignatureOf('new text', [attachment], [], null);
+    const currentAttachment = vi.fn();
+    await act(() =>
+      clearSentDraftState({
+        sent: 'A',
+        currentThreadId: 'A',
+        sentSignature: sent,
+        currentSignature: withAttachment,
+        storedSignature: empty,
+        clearCurrent: currentAttachment,
+        clearStored,
+        setHasDraft: mark,
+      }),
+    );
+    expect(currentAttachment).not.toHaveBeenCalled();
+    expect(mark).toHaveBeenLastCalledWith('A', true);
+  } finally {
+    await act(() => useChatStore.setState({ setThreadHasDraft: original }));
   }
 });
 

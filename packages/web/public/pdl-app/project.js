@@ -407,11 +407,13 @@ function bindProject() {
   VM.filePage = function () {
     const model = filePage(),
       docs = documentModels();
+    const documentEditing = Boolean(model?.documentEditor && editingOfficeFile === model.documentFrame);
     return model
       ? Object.assign({}, model, {
           documentReview: docs.documentReview,
           annotations: docs.documentAnnotations,
-          documentFrame: model.documentEditor && model.documentFrame !== editingOfficeFile ? null : model.documentFrame,
+          documentEditing,
+          documentFrame: documentEditing ? model.documentFrame + '&mode=edit' : model.documentFrame,
         })
       : null;
   };
@@ -536,6 +538,18 @@ function bindProject() {
   };
   A.worksRestart = function () {
     return chatAction('worksRestart');
+  };
+  A.worksFind = function () {
+    /* The search box stores its live term on S.wkQ; Enter submits that term.
+       The declared-key handler already prevents the default form-less Enter. */
+    return chatAction('worksFind', { v: S.wkQ || '' });
+  };
+  FORMS.worksFind = A.worksFind;
+  A.worksFindCancel = function () {
+    return chatAction('worksFind', { v: '' });
+  };
+  A.worksFindContinue = function () {
+    return chatAction('worksFindContinue');
   };
 
   A.wsRefluxDelete = function (d) {
@@ -2117,13 +2131,35 @@ function bindProject() {
       if (!owner)
         return chatAction('fileOpenPath', { p: data.p }).then(function (result) {
           if (!result || !result.w) {
-            toast(
-              tc(
-                result && result.code === 'connection_required'
-                  ? 'workbench.file.needsConnection'
-                  : 'workbench.file.unreadable',
-              ),
-            );
+            if (result?.code === 'directory_inventory_unavailable') {
+              dialog({
+                title: tc('work.sourceInventory'),
+                text: tc('workbench.file.inventoryRetry'),
+                ok: tc('common.retry'),
+                on: function () {
+                  return A.wsFile(d).then(function () {
+                    return true;
+                  });
+                },
+              });
+              return false;
+            }
+            const needsConnection = result?.code === 'connection_required';
+            if (needsConnection && result.root) {
+              dialog({
+                title: tc('workbench.file.needsConnection'),
+                text: tc('workbench.file.connectionRequiredHint'),
+                doc: {
+                  id: 'workspace-connection-directory',
+                  text: result.root,
+                  acts: [{ label: tc('composerPop.copyPath'), act: 'copy', args: { v: result.root } }],
+                },
+                ok: tc('common.close'),
+                ack: true,
+              });
+            } else {
+              toast(tc(needsConnection ? 'workbench.file.needsConnection' : 'workbench.file.unreadable'));
+            }
             return false;
           }
           rtOpen('panel', projectFileKey(result), { preview: !!d.preview });

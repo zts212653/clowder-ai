@@ -1,0 +1,165 @@
+// @vitest-environment node
+
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import { expect, it } from 'vitest';
+
+const script = readFileSync('public/pdl-app/plugins.js', 'utf8').split('function bindPluginRequests()')[0];
+const timeout = Object.assign(new Error('late index'), { name: 'PdlReadError', cause: { name: 'TimeoutError' } });
+const forbidden = Object.assign(new Error('forbidden'), { name: 'PdlReadError', cause: { name: 'Error' } });
+
+function fixture(
+  firstInventoryFailures: number,
+  indexFailure: (id: string, attempt: number) => Error | undefined,
+  disabled: string[] = [],
+) {
+  const plugins = ['late', 'denied', 'healthy', 'later'].map((pluginId) => ({
+    pluginId,
+    artifact: 'installed',
+    intent: disabled.includes(pluginId) ? 'disabled' : 'enabled',
+  }));
+  const phases = new Map<string, () => void>();
+  const timers = new Map<number, { callback: () => void; delay: number }>();
+  const calls: Record<string, number> = {};
+  const registered: string[] = [];
+  const actions: Record<string, () => void> = {};
+  const vm: Record<string, () => string> = {};
+  let inventoryReads = 0;
+  let nextTimer = 0;
+  const context = createContext({
+    S: {},
+    A: actions,
+    VM: vm,
+    CHANGES: {},
+    PAGES: {},
+    INPUTS: {},
+    ENT: {},
+    ENGINE_PARTS: {},
+    PDL_VIEWS: {},
+    SET_AFTER: {},
+    PDL_PLUGINS: [],
+    PDL_REPLACES: {},
+    PDL_SLOT_ITEMS: {},
+    pdlReads: () => ({}),
+    placementData: () => ({ plugins: { plugins } }),
+    chatPort: {
+      async action() {
+        inventoryReads++;
+        if (inventoryReads <= firstInventoryFailures) throw timeout;
+      },
+    },
+    api: {
+      on() {},
+      async get(path: string) {
+        const id = path.split('/').at(-2);
+        if (!id) throw new Error('Expected a plugin index path');
+        calls[id] = (calls[id] ?? 0) + 1;
+        const error = indexFailure(id, calls[id]);
+        if (error) throw error;
+        return { fragment: { id } };
+      },
+    },
+    onStart: (phase: string, callback: () => void) => phases.set(phase, callback),
+    settleHold: (promise: Promise<unknown>) => promise,
+    chatDataRender: async () => {},
+    pdlRegister: (_fragment: object, id: string) => registered.push(id),
+    pdlUnregister() {},
+    setTimeout: (callback: () => void, delay: number) => {
+      const id = ++nextTimer;
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout: (id: number) => timers.delete(id),
+  });
+  runInContext(`${script}\nbindPluginSpaces();`, context);
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  return {
+    calls,
+    registered,
+    timers,
+    get inventoryReads() {
+      return inventoryReads;
+    },
+    status: () => vm.pluginEntriesLoad(),
+    async start() {
+      const read = phases.get('data');
+      const register = phases.get('pdl');
+      if (!read || !register) throw new Error('Plugin startup callbacks are missing');
+      expect(read()).toBeUndefined();
+      register();
+      await flush();
+    },
+    async advance() {
+      for (const [id, timer] of [...timers]) {
+        expect(timer.delay).toBe(30_000);
+        timers.delete(id);
+        timer.callback();
+      }
+      await flush();
+    },
+    async retry() {
+      actions.pluginsReadRetry();
+      await flush();
+    },
+  };
+}
+
+it('recovers a late startup index without retrying healthy or denied entries', async () => {
+  const f = fixture(0, (id, attempt) => {
+    if (id === 'late' && attempt < 3) return timeout;
+    if (id === 'denied') return forbidden;
+  });
+  await f.start();
+  expect(f.calls).toEqual({ late: 2, denied: 1, healthy: 1, later: 1 });
+  expect(f.registered).toEqual(expect.arrayContaining(['healthy', 'later']));
+  expect(f.registered).toHaveLength(2);
+  expect(f.timers.size).toBe(1);
+  expect(f.status()).toBe('error');
+
+  await f.advance();
+  expect(f.calls.late).toBe(3);
+  expect(f.calls.denied).toBe(1);
+  expect(f.registered).toContain('late');
+  await f.retry();
+  expect(f.calls).toEqual({ late: 3, denied: 2, healthy: 1, later: 1 });
+  expect(f.inventoryReads).toBe(1);
+});
+
+it('bounds index recovery and lets one manual retry take over a queued timer', async () => {
+  const alwaysLate = (id: string) => (id === 'late' ? timeout : undefined);
+  const f = fixture(0, alwaysLate);
+  await f.start();
+  await f.advance();
+  await f.advance();
+  expect(f.calls.late).toBe(4);
+  expect(f.timers.size).toBe(0);
+
+  const manual = fixture(0, alwaysLate);
+  await manual.start();
+  await manual.retry();
+  await manual.advance();
+  expect(manual.calls.late).toBe(3);
+  expect(manual.timers.size).toBe(0);
+});
+
+it('recovers the initial inventory without waiting to start the shell', async () => {
+  const f = fixture(2, () => undefined);
+  await f.start();
+  expect(f.inventoryReads).toBe(2);
+  expect(f.timers.size).toBe(1);
+  expect(f.registered).toHaveLength(0);
+  await f.advance();
+  expect(f.inventoryReads).toBe(3);
+  expect(f.registered).toHaveLength(4);
+  expect(f.status()).toBe('');
+});
+
+it('keeps a disabled index failure out of the conversation sidebar', async () => {
+  const f = fixture(0, (id) => (id === 'denied' ? timeout : undefined), ['denied']);
+  await f.start();
+  expect(f.calls.denied).toBe(1);
+  expect(f.timers.size).toBe(0);
+  expect(f.status()).toBe('');
+  await f.retry();
+  expect(f.calls.denied).toBe(1);
+});

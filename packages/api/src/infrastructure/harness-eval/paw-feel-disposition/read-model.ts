@@ -17,17 +17,6 @@ import type { PawFeelDutySignalSummary } from './duty-notice.js';
 import type { IPawFeelDispositionEventLog } from './event-log.js';
 import { awaitPawFeelRead, mapPawFeelReads } from './projection/bounded-reads.js';
 import { type PawFeelInboxAuditEntry, readPawFeelAuditSignals } from './projection/read-model-audit.js';
-import { loadPawFeelEventMap } from './projection/read-model-events.js';
-import { countPawFeelIssues, emptyPawFeelIssueCounts } from './projection/read-model-issue.js';
-import { buildPawFeelInboxItem } from './projection/read-model-item.js';
-import { loadPawFeelSourceReadScope, type PawFeelReadScope } from './projection/read-model-source-scope.js';
-import {
-  loadPawFeelReadSourceSnapshots,
-  type PawFeelReadSourceSnapshot,
-  type PawFeelSourceMessageStore,
-  pawFeelSourceIdentityMap,
-} from './projection/read-model-source-snapshot.js';
-import { projectPawFeelDisposition } from './projector.js';
 import {
   derivePawFeelBundles,
   derivePawFeelDenominator,
@@ -36,13 +25,24 @@ import {
   emptyDenominator,
   emptyResponsibilityCounts,
   filterPawFeelBundles,
-} from './read-model-bundles.js';
+} from './projection/read-model-bundles.js';
+import { loadPawFeelEventMap } from './projection/read-model-events.js';
+import { countPawFeelIssues, emptyPawFeelIssueCounts } from './projection/read-model-issue.js';
+import { buildPawFeelInboxItem } from './projection/read-model-item.js';
 import {
   countPawFeelProjections,
   emptyPawFeelInboxCounts,
   PAW_FEEL_OVERDUE_MS,
   paginatePawFeelBundles,
-} from './read-model-pagination.js';
+} from './projection/read-model-pagination.js';
+import { loadPawFeelSourceReadScope, type PawFeelReadScope } from './projection/read-model-source-scope.js';
+import {
+  loadPawFeelReadSourceSnapshots,
+  type PawFeelReadSourceSnapshot,
+  type PawFeelSourceMessageStore,
+  pawFeelSourceIdentityMap,
+} from './projection/read-model-source-snapshot.js';
+import { projectPawFeelDisposition } from './projector.js';
 import { derivePawFeelCoverageHealth } from './reconciler.js';
 
 export interface PawFeelInboxQuery {

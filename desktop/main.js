@@ -1,19 +1,14 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, Notification } = require('electron');
+const electron = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, Notification } = electron;
 const path = require('node:path');
 const { resolveProjectRootFromDir } = require('./project-root');
 const { installationIdentity, isInstallationShutdownRequest } = require('./installation-lifecycle');
-const ServiceManager = require('./service-manager');
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, showStartupFailure } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
 const { createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
-const {
-  resolveDesktopRuntime,
-  initializeDesktopInstance,
-  createDesktopLogger,
-  prepareDesktopInstance,
-} = require('./runtime-config');
+const { initializeDesktopInstance, createDesktopLogger, prepareDesktopStorage } = require('./runtime-config');
 const {
   createRendererLinkOrigins,
   createVersionedRendererUrl,
@@ -25,6 +20,7 @@ const { createShutdownController } = require('./shutdown-controller');
 const { DESKTOP_APP_ID } = require('./app-identity');
 const { createDesktopUpdateRuntime } = require('./desktop-update-runtime');
 const { ensureValidMacInstallLocation } = require('./mac-install-location');
+const { createInterfaceReloadHandler } = require('./interface-reload');
 const { createWindowRecoveryController } = require('./window-recovery');
 const { decideWindowClose } = require('./window-close-policy');
 const { createLifecycleLogger } = require('./lifecycle-diagnostics');
@@ -39,12 +35,13 @@ if (process.platform === 'win32') {
   app.setAppUserModelId(DESKTOP_APP_ID);
 }
 const PROJECT_ROOT = resolveProjectRootFromDir(__dirname);
-const desktopRuntime = resolveDesktopRuntime();
+const desktopRuntime = prepareDesktopStorage(app, dialog);
+// Loading ServiceManager resolves the profile and creates its log directory.
+const ServiceManager = require('./service-manager');
 const FRONTEND_PORT = desktopRuntime.frontendPort;
 const API_PORT = desktopRuntime.apiPort;
 // Keep the renderer's API origin and cookies on localhost while using the IPv4 address verified at startup.
 app.commandLine.appendSwitch('host-resolver-rules', `MAP localhost:${API_PORT} 127.0.0.1`);
-prepareDesktopInstance(app, desktopRuntime);
 const APP_URL = `http://localhost:${FRONTEND_PORT}`;
 const APP_ORIGIN = new URL(APP_URL).origin;
 const API_ORIGIN = new URL(`http://localhost:${API_PORT}`).origin;
@@ -177,6 +174,8 @@ async function createMainWindow() {
         if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
         mainWindowPresentable = true;
         if (!updatePrompt?.presentPending()) mainWindow.show();
+        if (process.env.CLOWDER_QA_ENTRY_TIMING === '1')
+          require('./startup-plugin-entries').startOnce(mainWindow, APP_ORIGIN, startupTimeline);
       },
     }),
   );
@@ -201,7 +200,6 @@ function requestQuit(source = 'unknown') {
   lifecycle('quit-requested', { source });
   return shutdown.quitApp();
 }
-
 const quitApp = () => requestQuit('startup-failure');
 
 const getLifecycleState = () => ({ isQuitting, quitSource, trayAvailable: Boolean(tray), startupPhase });
@@ -273,9 +271,10 @@ app.on('ready', async () => {
   const showAbout = () => showAboutDialog({ app, dialog, onManualUpdate: checkForUpdatesManually });
   lifecycle('tray-create-requested');
   const trayResult = createNativeDesktopTrayResult({
-    electron: require('electron'),
+    electron,
     getMainWindow: getPresentableMainWindow,
     onManualUpdate: checkForUpdatesManually,
+    onReloadInterface: createInterfaceReloadHandler({ dialog, MessageChannelMain: electron.MessageChannelMain }),
     onQuit: () => requestQuit('tray'),
     showAbout,
   });
@@ -328,7 +327,6 @@ app.on('ready', async () => {
   }));
   const upgradeResult = await updater.checkPendingUpgrade();
   if (upgradeResult === 'quitting' || isQuitting) return; // Installer/quit must not start services later.
-
   try {
     dbg('startAll() called');
     reportStartup('starting');

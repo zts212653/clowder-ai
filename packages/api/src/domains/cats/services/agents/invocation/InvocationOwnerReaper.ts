@@ -18,6 +18,7 @@ import {
 import { DEFAULT_INVOCATION_SLOT_TTL_MS } from './InvocationTracker.js';
 import { type ExitedChildRecovery, retireExitedChildExecutions } from './RetireExitedChildExecutions.js';
 import type { ReconcileZombieResult, ZombieRecord } from './reconcileZombies.js';
+import { pendingWindowsJobLink } from './WindowsJobStopRecovery.js';
 
 interface InvocationOwnerReaperLog {
   info(obj: unknown, message?: string): void;
@@ -40,8 +41,10 @@ export interface InvocationOwnerReaperOptions extends ExitedChildRecovery {
   listRunningRecords?: () => InvocationRecord[] | Promise<InvocationRecord[]>;
   /** Queue reservations whose tracker owner was installed but later disappeared. */
   listStaleProcessingLeases?: (now?: number) => StaleProcessingOwnerLease[];
+  hasActiveQueueProducer?: (threadId: string, userId: string, catId: string, executionId: string) => boolean;
   /** Pre-provider reservations are safe to recover without probing provider lifecycle. */
   reapStalePrestartReservations?: (now?: number) => number | Promise<number>;
+  windowsJobDataDir?: string;
   ownerLeaseTtlMs?: number;
   healthSlaMs?: number;
   now?: () => number;
@@ -174,6 +177,11 @@ export class InvocationOwnerReaper {
       });
       return;
     }
+    if (probe.children.some((child) => pendingWindowsJobLink(child, this.options.windowsJobDataDir) !== 'none')) {
+      result.deferredUnknown += 1;
+      await this.warnUnknown({ executionId: candidate.executionId, reason: 'windows_job_stop_unconfirmed' });
+      return;
+    }
     if (probe.verdict === 'active') {
       if (
         probe.children.some((child) => child.status === 'running') &&
@@ -205,6 +213,22 @@ export class InvocationOwnerReaper {
           return;
         }
       }
+      await this.recordActiveCandidate(candidate, probe, now, result);
+      return;
+    }
+
+    // The exact Queue producer owns a completed child through parent and reply settlement.
+    const parentStatus = probe.record?.status;
+    if (
+      probe.verdict === 'terminal' &&
+      probe.children.some(
+        ({ status }) =>
+          (status === 'succeeded' || status === 'failed') && (parentStatus === 'running' || parentStatus === status),
+      ) &&
+      [...candidate.targetCats].some((catId) =>
+        this.options.hasActiveQueueProducer?.(candidate.threadId, candidate.userId, catId, candidate.executionId),
+      )
+    ) {
       await this.recordActiveCandidate(candidate, probe, now, result);
       return;
     }

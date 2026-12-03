@@ -10,7 +10,17 @@ const { createDesktopTrayResult } = require('./desktop-update-menu');
 const { showVisibleRenderer } = require('./visible-renderer');
 const { createWindowRecoveryController } = require('./window-recovery');
 
-function mainWindowFixture({ assertServices = () => {}, useVisibleRenderer = false, url, navigate } = {}) {
+function mainWindowFixture({
+  assertServices = () => {},
+  useVisibleRenderer = false,
+  url,
+  navigate,
+  entryTiming,
+  pendingUpdate = false,
+  loadEntryObserver = () => {
+    throw new Error('unexpected QA observer load');
+  },
+} = {}) {
   const source = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const start = source.indexOf('function getPresentableMainWindow()');
   const end = source.indexOf('const shutdown =', start);
@@ -53,6 +63,7 @@ function mainWindowFixture({ assertServices = () => {}, useVisibleRenderer = fal
   const events = [];
   let invalidations = 0;
   let window;
+  const startupTimeline = { runPhase: (_name, action) => action(), mark() {} };
   const context = vm.createContext({
     BrowserWindow: class extends EventEmitter {
       constructor() {
@@ -100,6 +111,8 @@ function mainWindowFixture({ assertServices = () => {}, useVisibleRenderer = fal
     },
     path,
     __dirname,
+    process: { env: { CLOWDER_QA_ENTRY_TIMING: entryTiming } },
+    require: loadEntryObserver,
     API_ORIGIN: 'http://localhost:3200',
     APP_ORIGIN: 'http://localhost:5200',
     APP_URL: url ?? 'http://localhost:5200',
@@ -108,8 +121,14 @@ function mainWindowFixture({ assertServices = () => {}, useVisibleRenderer = fal
     dbg() {},
     appLifecycle,
     lifecycle: (name, details) => events.push({ name, details }),
-    updatePrompt: { markRendererUnavailable: () => invalidations++, presentPending: () => false },
-    startupTimeline: { runPhase: (_name, action) => action(), mark() {} },
+    updatePrompt: {
+      markRendererUnavailable: () => invalidations++,
+      presentPending() {
+        if (pendingUpdate) window.show();
+        return pendingUpdate;
+      },
+    },
+    startupTimeline,
     showVisibleRenderer: useVisibleRenderer ? showVisibleRenderer : async () => {},
     createVersionedRendererUrl: (url) => url,
     app: { getVersion: () => 'fixture' },
@@ -122,12 +141,49 @@ function mainWindowFixture({ assertServices = () => {}, useVisibleRenderer = fal
   return {
     events,
     webContents,
+    startupTimeline,
     start: () => vm.runInContext(`${source.slice(start, end)}\ncreateMainWindow();`, context),
     signalFirstFrame: () => window?.emit('ready-to-show'),
     invalidations: () => invalidations,
     publishedWindow: () => vm.runInContext('getPresentableMainWindow()', context),
   };
 }
+
+test('only an explicit QA startup samples the owned main renderer on the existing timeline', async () => {
+  for (const [entryTiming, pendingUpdate] of [
+    [undefined, false],
+    ['0', false],
+    ['1', false],
+    ['1', true],
+  ]) {
+    const calls = [];
+    const fixture = mainWindowFixture({
+      useVisibleRenderer: true,
+      entryTiming,
+      pendingUpdate,
+      loadEntryObserver(id) {
+        assert.equal(id, './startup-plugin-entries');
+        return {
+          startOnce: (window, origin, timeline) => {
+            assert.ok(fixture.events.some(({ name }) => name === 'show'));
+            calls.push({ window, origin, timeline });
+          },
+        };
+      },
+    });
+    const starting = fixture.start();
+    await new Promise(setImmediate);
+    assert.equal(calls.length, 0);
+    fixture.signalFirstFrame();
+    await starting;
+    assert.equal(calls.length, entryTiming === '1' ? 1 : 0);
+    if (calls.length) {
+      assert.equal(calls[0].window, fixture.publishedWindow());
+      assert.equal(calls[0].origin, 'http://localhost:5200');
+      assert.equal(calls[0].timeline, fixture.startupTimeline);
+    }
+  }
+});
 
 test('late IPv6 Web response cannot present a window while the verified IPv4 Web is still alive', async (t) => {
   const owned = http.createServer((_request, response) => {

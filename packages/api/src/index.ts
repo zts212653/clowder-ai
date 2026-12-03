@@ -932,6 +932,13 @@ async function initializeApi(
     );
   }
 
+  // #11: the worker's module graph is ~5s. Warm it only after the API namespace
+  // lease is held; SQLite open and legacy import stay in recoverAfterRestart so
+  // a rejected API cannot import state before the lease.
+  const { PluginStateClient } = await import('./domains/plugin/state-worker/client.js');
+  const pluginStateClient = new PluginStateClient();
+  void pluginStateClient.warm().catch(() => {});
+
   if (declaredRuntimeRoot && declaredDeploymentId) {
     try {
       const dataRoot = process.env.CAT_CAFE_DATA_DIR ?? join(homedir(), '.cat-cafe');
@@ -1958,7 +1965,32 @@ async function initializeApi(
   const schedulerDeliver = createDeliverFn({ messageStore, socketManager, persistedQueueDelivery });
   const { WorktreeNoticeService } = await import('./infrastructure/worktrees/WorktreeNoticeService.js');
   const { WorktreeNoticeStartGuard } = await import('./infrastructure/worktrees/WorktreeNoticeStartGuard.js');
+  const { managedWorktreeRepos } = await import('./infrastructure/worktrees/managed-worktree-repos.js');
+  const { createWorktreeRetentionFactory } = await import('./infrastructure/worktrees/plugin-worktree-retention.js');
+  const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
+  const quarantineUserId =
+    process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim() === privateUserId ? privateUserId : undefined;
+  const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string) => {
+    if (userId !== privateUserId || !(await worktreeRepos()).includes(repo)) return null;
+    const thread = await threadStore.get(threadId);
+    if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
+    const [tasks, queued, runs] = await Promise.all([
+      taskStore.listByThread(threadId),
+      invocationQueue.listAllDurable(threadId),
+      invocationRecordStore.listRunningByThread(threadId, userId),
+    ]);
+    const working =
+      tasks.some((task) => task.status !== 'done') ||
+      queued.length > 0 ||
+      runs.length > 0 ||
+      invocationTracker.getActiveSlots(threadId).length > 0;
+    return { owned: true, pinned: thread.pinned ?? false, working };
+  };
   const worktreeNotices = new WorktreeNoticeService({
+    ownerUserId: privateUserId,
+    quarantineUserId,
+    repoRoots: worktreeRepos,
+    readOwnerState: readWorktreeOwnerState,
     repoRoot,
     scriptRoot: runtimeEntrypointRoot,
     getThread: async (id) => threadStore.get(id),
@@ -3132,6 +3164,7 @@ async function initializeApi(
       deploymentWaitStartGuard,
       worktreeNoticeStartGuard: new WorktreeNoticeStartGuard({
         repoRoot,
+        quarantineUserId,
         scriptRoot: runtimeEntrypointRoot,
         messageStore,
         getThread: async (id) => threadStore.get(id),
@@ -3470,11 +3503,12 @@ async function initializeApi(
     childResponses: {
       listChildTurns: (executionId) => turnExecutionStore.listByParent(executionId),
       settle: (turn) =>
-        settleTurnResponse(turn, {
-          status: 'interrupted',
-          reason: 'zombie_record_detected',
-          endedAt: turn.endedAt ?? Date.now(),
-        }),
+        settleTurnResponse(
+          turn,
+          turn.status === 'running'
+            ? { status: 'interrupted', reason: 'zombie_record_detected', endedAt: Date.now() }
+            : responseOutcomeForEndedTurn(turn),
+        ),
     },
   });
   const invocationOwnerSocketManager = socketManager;
@@ -3486,6 +3520,8 @@ async function initializeApi(
     turnExecutionStore,
     getProviderLifecycle: getCodexAppServerLifecycle,
     listStaleProcessingLeases: (now) => queueProcessor.listStaleProcessingLeases(now),
+    hasActiveQueueProducer: (threadId, userId, catId, executionId) =>
+      queueProcessor.hasActiveQueueProducer(threadId, userId, catId, executionId),
     reapStalePrestartReservations: (now) => queueProcessor.reapStalePrestartReservations(now),
     listRunningRecords: () => invocationRecordStore.listRunningForRecovery(),
     reconcileZombie: (zombie) =>
@@ -5575,6 +5611,7 @@ async function initializeApi(
       unregister: (taskId) => taskRunnerV2.unregister(taskId),
     },
     projectRoot: pluginProjectRoot,
+    stateClient: pluginStateClient,
     capabilityProjectRoot: pluginCapabilityRoot,
     binaryProjectRoot: runtimeEntrypointRoot,
     externalRequestLoopbackOrigin: `http://127.0.0.1:${PORT}`,
@@ -5765,6 +5802,11 @@ async function initializeApi(
       isCatAvailable,
     },
     threadDeepLinkUrl: createThreadDeepLinkUrl(frontendBaseUrl),
+    worktreeRetention: createWorktreeRetentionFactory({
+      scriptRoot: runtimeEntrypointRoot,
+      repoRoots: worktreeRepos,
+      readOwnerState: readWorktreeOwnerState,
+    }),
     runtimeInfo: () => ({
       version: runtimeDeploymentRevision ?? 'unknown',
       platform: platform(),

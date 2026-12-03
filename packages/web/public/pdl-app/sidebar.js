@@ -132,6 +132,7 @@ function sidebarSubmit(m) {
   });
 }
 async function sidebarModalOpen(d) {
+  if (sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
   if (!sidebarOwner() && (await chatAction('sidebarRead')) === false) return;
   const groups = sidebarOwner().preferences.groups;
   CS.modal = {
@@ -162,6 +163,11 @@ function bindSidebar() {
   const groupPrefs = store.get('sidebar-groups', {});
   const owner = sidebarOwner;
   const groupKeys = ['recent', 'pinned', 'project', 'favorites', 'system'];
+  const savedGroup = store.get('sidebar-group-mode', null);
+  if (groupKeys.indexOf(savedGroup) >= 0) CS.group = savedGroup;
+  SET_AFTER['cs.group'] = function (value) {
+    if (groupKeys.indexOf(value) >= 0) store.set('sidebar-group-mode', value);
+  };
   function row(t) {
     const data = sidebarData();
     const attention = data.attention.find(function (a) {
@@ -186,11 +192,11 @@ function bindSidebar() {
       // the live executions, or the sidebar's working presence before those are read.
       runs: (runs.length
         ? runs.map(function (e) {
-            return { catId: e.catId, since: e.startedAt };
+            return { catId: e.catId, since: e.startedAt, finalizing: e.phase === 'finalizing' };
           })
         : presence && presence.status === 'working'
           ? (presence.cats || []).map(function (c) {
-              return { catId: c, since: presence.activeSince };
+              return { catId: c, since: presence.activeSince, finalizing: (presence.finalizingCats || []).includes(c) };
             })
           : []
       )
@@ -206,6 +212,7 @@ function bindSidebar() {
           return {
             who: r.catId,
             status: '',
+            finalizing: r.finalizing,
             secs: r.since ? Math.max(0, Math.floor((Date.now() - r.since) / 60000)) * 60 : 0,
           };
         }),
@@ -235,6 +242,9 @@ function bindSidebar() {
         );
       }),
       tests = {
+        recent: function (t) {
+          return t.id !== 'default';
+        },
         pinned: function (t) {
           return t.pinned;
         },
@@ -436,6 +446,7 @@ function bindSidebar() {
     const tag = labels().find(function (x) {
       return x.id === CS.tag;
     });
+    const unread = owner()?.unread ?? 0;
     return {
       findOpen: !!CS.navFind,
       tagName: tag ? tag.name : '',
@@ -455,7 +466,7 @@ function bindSidebar() {
                     ? t.favorited
                     : k === 'system'
                       ? t.systemKind
-                      : !t.systemKind)
+                      : !t.systemKind && t.id !== 'default')
               );
             }).length,
           ];
@@ -477,7 +488,12 @@ function bindSidebar() {
           on: CS.tag === t.id,
         };
       }),
-      unread: owner() ? owner().unread : 0,
+      unread,
+      markAllRead: sidebarData().hasOlderThreads
+        ? tc('sidebarHistory.markAllRead')
+        : unread
+          ? tc('chat.sidebar.menu.markAllRead', unread)
+          : '',
       unclassified: sidebarData().threads.filter(function (t) {
         return !t.deletedAt && !t.systemKind && !(t.labels || []).length;
       }).length,
@@ -487,6 +503,12 @@ function bindSidebar() {
       trash: '',
     };
   };
+  VM.cafeNavEarlier = function () {
+    return sidebarData().hasOlderThreads;
+  };
+  A.sidebarLoadEarlier = async function () {
+    if ((await chatAction('sidebarLoadEarlier')) === false) toast(tc('common.dataError'));
+  };
 
   A.cafeOrgView = function () {
     undoDrop();
@@ -495,13 +517,14 @@ function bindSidebar() {
     });
     if (group) {
       (groupPrefs[group.id] || (groupPrefs[group.id] = {})).open = true;
-      CS.group = 'recent';
+      pathSet('cs.group', 'recent');
       navStale();
       render(true);
       locateNode('gid', group.id, { at: 'start', ring: false });
     }
   };
-  A.cafeSearchOrg = function () {
+  A.cafeSearchOrg = async function () {
+    if (sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
     CS.f['org-preset'] = sidebarData()
       .threads.filter(function (t) {
         return !t.deletedAt && !t.systemKind && sidebarMatch(t, CS.navQ);
@@ -562,6 +585,7 @@ function bindSidebar() {
     if (window.innerWidth <= 960) S.navOpen = true;
     if (space() !== 'cafe') go('chat');
     CS.navFind = true;
+    if (sidebarData().hasOlderThreads || sidebarData().load === 'loading') void A.sidebarLoadEarlier();
     if (d && d.stay) {
       render(true);
       popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
@@ -602,7 +626,7 @@ function bindSidebar() {
       (CS.group === 'favorites' && !t.favorited) ||
       (CS.group === 'system' && !t.systemKind)
     )
-      CS.group = 'recent';
+      pathSet('cs.group', 'recent');
     if (window.innerWidth <= 960) S.navOpen = true;
     navStale();
     render(true);
@@ -650,16 +674,8 @@ function bindSidebar() {
   };
   ENT.proj.undo = ['false', 'remove'];
   ENT.proj.remove = async function (project) {
-    const ids = sidebarData()
-      .threads.filter(function (t) {
-        return (
-          t.projectPath === project.id && t.id !== 'default' && !t.systemKind && !t.connectorHubState && !t.deletedAt
-        );
-      })
-      .map(function (t) {
-        return t.id;
-      });
-    await chatPort.action('sidebarArchive', { id: project.id });
+    const ids = await chatAction('sidebarArchive', { id: project.id });
+    if (!ids?.length) return;
     if (ids.indexOf(chatPort.threadId) >= 0) await chatPort.action('thread', { id: 'default' });
     return function () {
       return chatPort.action('sidebarRestore', { value: JSON.stringify(ids) });

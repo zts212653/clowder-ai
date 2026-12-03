@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import Fastify from 'fastify';
 
 const { registerActiveExecutionRoutes } = await import('../dist/routes/active-execution-routes.js');
+const { waitForWindowsProviderFinalization } = await import('../dist/utils/windows-provider-host.js');
 
 const USER_ID = 'user-a';
 
@@ -84,6 +85,48 @@ describe('F295 user/project active execution resource', () => {
 
   afterEach(async () => {
     await app?.close();
+  });
+
+  it('shows finalizing without hiding exact Stop or changing another execution', async () => {
+    deps.cancelExactLiveInvocation.mock.mockImplementation(async () => ({
+      cancelled: false,
+      cancellationRequested: true,
+    }));
+    const execution = {
+      executionId: 'inv-a',
+      invocationId: 'child-inv-a',
+      threadId: 'thread-a',
+      userId: USER_ID,
+      catId: 'codex-sol',
+    };
+    let confirm;
+    const exit = new Promise((resolve) => {
+      confirm = resolve;
+    });
+    const completed = waitForWindowsProviderFinalization(execution, () => exit);
+    try {
+      const response = await inject(app, '/project/cafe');
+      const [first, second] = response.json().executions;
+      assert.equal(first.phase, 'finalizing');
+      assert.deepEqual(first.cancelability, {
+        state: 'cancelable',
+        target: { kind: 'live_invocation', threadId: 'thread-a', catId: 'codex-sol', executionId: 'inv-a' },
+      });
+      assert.equal(second.phase, undefined);
+      const stop = await app.inject({
+        method: 'POST',
+        url: '/api/threads/thread-a/executions/live/inv-a/cancel',
+        payload: { catId: 'codex-sol', expectedInvocationId: 'child-inv-a' },
+        headers: { 'x-cat-cafe-user': USER_ID },
+      });
+      assert.equal(stop.statusCode, 202);
+      assert.equal(stop.json().cancellationRequested, true);
+      assert.equal(deps.cancelExactLiveInvocation.mock.callCount(), 1);
+      assert.equal(deps.cancelExactLiveInvocation.mock.calls[0].arguments[0].candidate.invocationId, 'child-inv-a');
+    } finally {
+      confirm(true);
+      await completed;
+    }
   });
 
   it('uses the same user-wide resource across project anchors and hydrates only admitted live candidates', async () => {
