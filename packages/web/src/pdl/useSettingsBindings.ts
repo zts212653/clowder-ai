@@ -124,13 +124,21 @@ export function useSettingsBindings() {
     pageActionPages: [] as { pageId: string; title: string; url: string }[],
     pageActionError: '',
   });
-  const readPlugins = async () => {
-    const [plugins, pdl] = await Promise.all([
-      request<PluginManagerListResponse>('/api/plugin-manager/plugins'),
-      readPluginSpaces(),
-    ]);
-    data.current = { ...data.current, plugins: plugins };
-    data.current = { ...data.current, pluginFragments: pdl.fragments };
+  const inventoryRead = useRef(0);
+  const readPlugins = async (inventoryOnly = false) => {
+    const read = ++inventoryRead.current;
+    try {
+      const [plugins, pdl] = await Promise.all([
+        request<PluginManagerListResponse>('/api/plugin-manager/plugins', undefined, { afterCurrentGet: true }),
+        inventoryOnly ? undefined : readPluginSpaces(),
+      ]);
+      if (read !== inventoryRead.current) return false;
+      data.current = { ...data.current, plugins, ...(pdl ? { pluginFragments: pdl.fragments } : {}) };
+      return inventoryOnly ? plugins.plugins : true;
+    } catch (error) {
+      if (read === inventoryRead.current) throw error;
+      return false;
+    }
   };
   const readPlugin = async (id: string) => {
     // Only an installed plugin has a detail beyond its list row (config, permissions, tools, docs), and it is local:
@@ -273,7 +281,7 @@ export function useSettingsBindings() {
           data.current = { ...data.current, pageActionError: (error as Error).message };
         }
       } else if (name === 'settingsPluginsRead') {
-        await readPlugins();
+        return readPlugins(args.inventoryOnly === 'true');
       } else if (name === 'settingsPluginDetailRead') {
         await readPlugin(args.id);
       } else if (name === 'settingsPluginDocumentationRead') {
@@ -350,15 +358,17 @@ export function useSettingsBindings() {
         };
       } else if (name === 'settingsPluginInstall') {
         const path = '/api/plugin-manager/plugins/install';
+        const read = ++inventoryRead.current;
         await request(
           path,
           { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: args.value },
           mutationRequestOptions(path),
         );
-        data.current = {
-          ...data.current,
-          plugins: await request<PluginManagerListResponse>('/api/plugin-manager/plugins'),
-        };
+        const plugins = await request<PluginManagerListResponse>('/api/plugin-manager/plugins', undefined, {
+          afterCurrentGet: true,
+        });
+        if (read !== inventoryRead.current) return false;
+        data.current = { ...data.current, plugins };
       } else if (name === 'platform:openUrl') {
         window.open(args.url, '_blank', 'noopener,noreferrer');
       } else return false;

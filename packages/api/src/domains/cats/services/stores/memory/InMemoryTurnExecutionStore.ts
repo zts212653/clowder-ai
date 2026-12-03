@@ -173,6 +173,13 @@ export class InMemoryTurnExecutionStore implements ITurnExecutionStore {
     return true;
   }
 
+  recordUserStopRequested(invocationId: string, at: number): boolean {
+    const record = this.records.get(invocationId);
+    if (record?.status !== 'running' || !Number.isFinite(at) || at < record.startedAt) return false;
+    record.userStopRequestedAt ??= at;
+    return true;
+  }
+
   recordProviderTeardown(invocationId: string, at: number): void {
     const record = this.records.get(invocationId);
     if (!record || !Number.isFinite(at) || at < record.startedAt) throw new Error('invalid exact provider teardown');
@@ -186,6 +193,18 @@ export class InMemoryTurnExecutionStore implements ITurnExecutionStore {
     assertTurnExecutionTerminalInput(record, input);
     if (record.status !== 'running') {
       return { outcome: 'already_terminal', record: cloneTurnExecutionRecord(record) };
+    }
+    if (
+      record.userStopRequestedAt !== undefined &&
+      ((input.status === 'succeeded' && input.respectRecordedUserStop) ||
+        (input.status === 'interrupted' && input.terminalReason === 'process_restart'))
+    ) {
+      input = {
+        ...input,
+        status: 'canceled',
+        terminalReason: 'user_cancel',
+        endedAt: Math.max(input.endedAt, record.userStopRequestedAt),
+      };
     }
     if (
       input.status === 'succeeded' &&

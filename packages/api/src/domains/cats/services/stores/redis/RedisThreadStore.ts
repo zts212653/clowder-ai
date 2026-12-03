@@ -25,7 +25,6 @@ import type { StoreReadOptions } from '../ports/StoreReadOptions.js';
 import { awaitStoreRead, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
 import type {
   BootcampStateV1,
-  ConnectorHubStateV1,
   EnsureOnboardingThreadResult,
   ExternalRuntimeAnchorRuntime,
   IThreadStore,
@@ -1037,15 +1036,6 @@ export class RedisThreadStore implements IThreadStore {
     }
   }
 
-  async updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): Promise<void> {
-    const key = ThreadKeys.detail(threadId);
-    if (state === null) {
-      await this.deleteDetailFields(key, 'connectorHubState');
-    } else {
-      await this.setDetailFields(key, 'connectorHubState', JSON.stringify(state));
-    }
-  }
-
   async updatePluginOwnership(threadId: string, ownership: ThreadPluginOwnershipV1 | null): Promise<void> {
     if (ownership !== null && !isThreadPluginOwnershipV1(ownership)) {
       throw new TypeError('invalid plugin thread ownership');
@@ -1558,9 +1548,6 @@ export class RedisThreadStore implements IThreadStore {
     if (thread.systemKind) {
       result.systemKind = thread.systemKind;
     }
-    if (thread.connectorHubState) {
-      result.connectorHubState = JSON.stringify(thread.connectorHubState);
-    }
     if (thread.pluginOwnership) {
       result.pluginOwnership = JSON.stringify(thread.pluginOwnership);
     }
@@ -1751,12 +1738,12 @@ export class RedisThreadStore implements IThreadStore {
         data.systemKind === 'collective_channel')
     ) {
       result.systemKind = data.systemKind as ThreadSystemKind;
-    }
-    if (data.connectorHubState) {
+    } else if (data.connectorHubState) {
+      // Older Hosts marked IM Hub threads with this field. Keep the stored row readable on rollback.
       try {
-        const parsed = JSON.parse(data.connectorHubState);
-        if (parsed && typeof parsed === 'object' && parsed.v === 1) {
-          result.connectorHubState = parsed as ConnectorHubStateV1;
+        const parsed: unknown = JSON.parse(data.connectorHubState);
+        if (parsed && typeof parsed === 'object' && 'v' in parsed && parsed.v === 1) {
+          result.systemKind = 'connector_hub';
         }
       } catch {
         /* ignore malformed JSON */

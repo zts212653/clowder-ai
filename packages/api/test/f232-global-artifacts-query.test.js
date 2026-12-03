@@ -128,7 +128,12 @@ describe('GET /api/artifacts — server-side query params (F232 Phase B)', () =>
     const works = (await app.inject({ method: 'GET', url: '/api/artifacts?view=works', headers: AUTH })).json();
     assert.equal(works.view, 'works');
     assert.equal(works.complete, true);
-    assert.equal(works.total, 3);
+    assert.equal(works.total, 2);
+    assert.equal(
+      works.artifacts.some((item) => item.type === 'code'),
+      false,
+      'a change diff is not a file delivery',
+    );
     assert.equal(
       works.artifacts.every((item) => item.threadId === T1.id),
       true,

@@ -306,14 +306,23 @@ export class PluginManagerService {
     return (await this.project()).response;
   }
 
-  /** Installed plugins' indexes; each names the revision of its subtree, which is read on first projection. */
+  /** Legacy aggregate for clients that request all indexes in one response. */
   async pdl(): Promise<PluginPdlResponse> {
     const fragments: PluginPdlResponse['fragments'] = {};
     for (const [pluginId, fragment] of await this.installedFragments()) {
-      const { index, subtree } = pluginPdlSplit(fragment);
-      fragments[pluginId] = { ...index, subtree: createHash('sha256').update(JSON.stringify(subtree)).digest('hex') };
+      fragments[pluginId] = this.pdlIndexFragment(fragment);
     }
     return { fragments };
+  }
+
+  async pdlIndex(pluginId: string): Promise<{ fragment: PluginPdlFragment | null }> {
+    const fragment = (await this.installedFragments(pluginId)).get(pluginId);
+    return { fragment: fragment ? this.pdlIndexFragment(fragment) : null };
+  }
+
+  private pdlIndexFragment(fragment: PluginPdlFragment): PluginPdlFragment {
+    const { index, subtree } = pluginPdlSplit(fragment);
+    return { ...index, subtree: createHash('sha256').update(JSON.stringify(subtree)).digest('hex') };
   }
 
   async pdlSubtree(pluginId: string): Promise<PluginPdlSubtree> {

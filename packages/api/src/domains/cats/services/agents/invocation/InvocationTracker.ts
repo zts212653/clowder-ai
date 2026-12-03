@@ -557,10 +557,10 @@ export class InvocationTracker {
     return this.active.get(key)?.userId ?? null;
   }
 
-  /** Exact execution fence for active-run admission and control operations. */
-  getExecutionId(threadId: string, catId: string): string | undefined {
+  /** Active control by default. Verified terminal cleanup can also inspect its retained canceled slot. */
+  getExecutionId(threadId: string, catId: string, options?: { includeCanceled?: boolean }): string | undefined {
     const inv = this.active.get(this.slotKey(threadId, catId));
-    if (!inv || inv.state !== 'active') return undefined;
+    if (!inv || (inv.state === 'canceled' && !options?.includeCanceled)) return undefined;
     return inv.executionId;
   }
 

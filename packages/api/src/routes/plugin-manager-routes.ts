@@ -51,6 +51,7 @@ type PluginManagerRouteService = Pick<
   PluginManagerService,
   | 'list'
   | 'pdl'
+  | 'pdlIndex'
   | 'pdlSubtree'
   | 'listLocal'
   | 'search'
