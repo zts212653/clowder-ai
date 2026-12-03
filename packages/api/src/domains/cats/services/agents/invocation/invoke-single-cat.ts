@@ -4397,6 +4397,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ? { nativeSessionBinding: activeSessionRecordForResume.nativeSessionBinding }
         : {}),
       ...(exactResumeId ? { requireExactResume: true } : {}),
+      ...(exactResumeId &&
+      activeSessionRecordForResume?.externalImport?.cliSessionId === exactResumeId &&
+      activeSessionRecordForResume.externalImport.clientId === 'openai' &&
+      hostExecutionBoundary?.implementationKey === 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
+        ? { codexImportedSessionId: exactResumeId }
+        : {}),
       ...(params.routeIntent ? { routeIntent: params.routeIntent } : {}),
       callbackEnv,
       ...(compactionLaunchPlan ? { compactionLaunchPlan } : {}),

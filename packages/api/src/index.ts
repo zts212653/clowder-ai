@@ -7526,7 +7526,21 @@ async function initializeApi(
       cwd: projectRoot,
     };
   };
-  const inspectLocalSession = async (catId: string, sessionId: string) => {
+  const captureLocalImportBinding = async (input: { catId: CatId; threadId: string; userId: string }) => {
+    const { captureImportedSessionBinding } = await import(
+      './domains/cats/services/agents/invocation/import-execution-boundary.js'
+    );
+    return captureImportedSessionBinding(router.getStrategyDeps().invocationDeps, {
+      ...input,
+      service: agentRegistry.get(input.catId),
+    });
+  };
+
+  const inspectLocalSession = async (
+    catId: string,
+    sessionId: string,
+    owner: { userId: string; threadId?: string },
+  ) => {
     const catConfig = catRegistry.tryGet(catId)?.config;
     if (!catConfig?.cli || catId === 'gpt-pro' || catConfig.provider === 'openai-chatgpt-pro')
       throw new Error('This member does not use a local command-line tool');
@@ -7545,6 +7559,36 @@ async function initializeApi(
       const metadata = await inspectClaudeLocalSession(sessionId);
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
+    }
+    if (
+      process.platform === 'win32' &&
+      catConfig.agentProvider === 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
+    ) {
+      const [{ resolveCodexV2F322Gateway }, { inspectCodexV2LegacyLocalSession }] = await Promise.all([
+        import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-f322.js'),
+        import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-import.js'),
+      ]);
+      if (owner.threadId) {
+        const binding = await captureLocalImportBinding({
+          catId: catConfig.id,
+          userId: owner.userId,
+          threadId: owner.threadId,
+        });
+        return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
+      }
+      const [{ resolveDefaultThreadWorkspace }, { freezeExecutionAccountBinding }] = await Promise.all([
+        import('./domains/cats/services/agents/invocation/default-thread-workspace.js'),
+        import('./domains/cats/services/agents/invocation/execution-account-binding.js'),
+      ]);
+      const workspace = await resolveDefaultThreadWorkspace();
+      if (!workspace.ok) throw new Error('Default workspace unavailable');
+      const frozen = freezeExecutionAccountBinding({
+        catId,
+        catConfig,
+        workspace: { workingDirectory: workspace.path, usesDefaultWorkspace: true },
+      });
+      const binding = { ...frozen, implementation: agentRegistry.get(catId).implementationSnapshot?.() };
+      return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
     }
     const { service, ...configuration } = resolveLocalCodexReader(catId);
     if (!service.inspectLocalSession) throw new Error('This Codex member cannot inspect native sessions');
@@ -7585,14 +7629,19 @@ async function initializeApi(
   // Session chain (F24)
   await app.register(sessionChainRoutes, {
     inspectLocalSession,
-    resolveImportExecutionBoundary: async (input) => {
-      const { captureImportedSessionBoundary } = await import(
-        './domains/cats/services/agents/invocation/import-execution-boundary.js'
-      );
-      return captureImportedSessionBoundary(router.getStrategyDeps().invocationDeps, {
-        ...input,
-        service: agentRegistry.get(input.catId),
-      });
+    resolveImportExecutionBoundary: async (input, metadata) => {
+      const binding = await captureLocalImportBinding(input);
+      if (
+        process.platform === 'win32' &&
+        metadata.clientId === 'openai' &&
+        binding.catConfig?.agentProvider === 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
+      ) {
+        const { prepareCodexV2F322Import } = await import(
+          './domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-f322.js'
+        );
+        return prepareCodexV2F322Import(binding, metadata, () => agentRegistry.get(input.catId).implementationSnapshot?.());
+      }
+      return binding.hostExecutionBoundary;
     },
     listLocalSessions,
     sessionChainStore,

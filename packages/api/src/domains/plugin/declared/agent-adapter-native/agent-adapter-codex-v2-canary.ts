@@ -26,7 +26,8 @@ const archiveDigest = 'sha512-MPiGzrhRhJGO0rEWm8OXz1eBdRcGeJTAfBtlr7r1ZQfjHMx8z+
 type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];
 type RegisteredTurns = Map<string, { instructions: string; scopeKey: string }>;
 
-function readGateway(context: AgentAdapterV2HostContext | undefined, model: unknown) {
+/** Host-only. The normal transport and native import use the same saved role and gateway checks. */
+export function resolveCodexV2Gateway(context: AgentAdapterV2HostContext | undefined, model: unknown) {
   const launch = context?.nativeLaunch;
   const account = context?.executionAccount;
   if (
@@ -96,6 +97,7 @@ function readGateway(context: AgentAdapterV2HostContext | undefined, model: unkn
     baseUrl: profile.baseUrl,
     loopback,
     credentialVersion,
+    legacyDescriptor: current,
     workingDirectory: launch.workingDirectory,
     beforeProviderLaunch: launch.beforeProviderLaunch,
   };
@@ -108,7 +110,7 @@ function currentCoordinates(
 ) {
   if (context?.action !== action || !context.invocationId || params.sessionId !== context.invocationId)
     rejected('invocation mismatch');
-  return { sessionId: context.invocationId, gateway: readGateway(context, params.model) };
+  return { sessionId: context.invocationId, gateway: resolveCodexV2Gateway(context, params.model) };
 }
 
 async function openSession(
@@ -119,6 +121,9 @@ async function openSession(
   context: AgentAdapterV2HostContext | undefined,
 ) {
   const { sessionId, gateway } = currentCoordinates('openSession', params, context);
+  const imported = context?.nativeLaunch?.codexImportedSessionId;
+  if (imported && (context?.action !== 'openSession' || imported !== context.requestedNativeSessionId))
+    rejected('import does not match the exact resume request');
   const scope = windowsProviderHostScopeFor(sessionId);
   if (
     !scope ||
@@ -146,9 +151,9 @@ async function openSession(
         lifetime.throwIfAborted();
         const command = await resolvePinnedExecutable(lifetime);
         if (!command) rejected('native executable unavailable');
-        const home = await createPrivateCodexV2Home(cwd, gateway);
+        const home = await createPrivateCodexV2Home(cwd, gateway, imported ? 'custom' : 'clowder_gateway');
         const host = await scope.take();
-        const current = readGateway(context, params.model);
+        const current = resolveCodexV2Gateway(context, params.model);
         if ((await realpath(current.workingDirectory)) !== cwd) rejected('physical workspace changed');
         lifetime.throwIfAborted();
         return launchCodexV2Process(host, command, cwd, home, current);

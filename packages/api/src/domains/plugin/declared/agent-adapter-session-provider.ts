@@ -27,6 +27,7 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
     durableSessionId: options.hostSessionId,
     projectRoot: options.executionAccountProjectRoot,
     credentialVersion: options.codexGatewayCredentialVersion,
+    ...(options.codexImportedSessionId ? { codexImportedSessionId: options.codexImportedSessionId } : {}),
     workingDirectory: options.workingDirectory,
     executionPreferences: options.executionPreferences,
     ...(clientId === 'opencode' && options.callbackEnv?.CAT_CAFE_OC_INSTRUCTIONS_ONLY === '1'

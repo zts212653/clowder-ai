@@ -71,7 +71,11 @@ export function codexV2SessionScopeKey(cwd: string, gateway: CodexV2GatewayLaunc
     .digest('hex');
 }
 
-export async function createPrivateCodexV2Home(cwd: string, gateway: CodexV2GatewayLaunch) {
+export async function createPrivateCodexV2Home(
+  cwd: string,
+  gateway: CodexV2GatewayLaunch,
+  provider: 'clowder_gateway' | 'custom' = 'clowder_gateway',
+) {
   const { baseUrl, loopback } = gateway;
   const root = join(await realpath(resolveCatCafeDataRoot()), 'codex-v2-canary');
   const home = join(root, codexV2SessionScopeKey(cwd, gateway));
@@ -84,7 +88,7 @@ export async function createPrivateCodexV2Home(cwd: string, gateway: CodexV2Gate
   if (!areWin32DirectoriesAclPrivate([root, home])) codexV2LaunchRejected('private state ACL is unsafe');
   const config = join(home, 'config.toml');
   const expected = [
-    'model_provider = "clowder_gateway"',
+    `model_provider = "${provider}"`,
     'approval_policy = "never"',
     'sandbox_mode = "read-only"',
     'web_search = "disabled"',
@@ -99,7 +103,7 @@ export async function createPrivateCodexV2Home(cwd: string, gateway: CodexV2Gate
     ...(loopback ? ['respect_system_proxy = false'] : []),
     `[projects.${JSON.stringify(cwd)}]`,
     'trust_level = "untrusted"',
-    '[model_providers.clowder_gateway]',
+    `[model_providers.${provider}]`,
     'name = "Clowder custom gateway"',
     `base_url = ${JSON.stringify(baseUrl)}`,
     'wire_api = "responses"',
