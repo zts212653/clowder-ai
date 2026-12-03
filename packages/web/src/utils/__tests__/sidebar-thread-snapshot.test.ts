@@ -230,6 +230,43 @@ describe('refreshSidebarThreadSnapshot', () => {
     });
   });
 
+  it('keeps a failed deep-link read retryable when the original directory hydration succeeds late', async () => {
+    const location = { pathname: '/' };
+    vi.stubGlobal('window', { location });
+    try {
+      const pin = { id: 'pin', pinned: true };
+      const directory = Response.json({ threads: [pin], detailsDeferred: true, hasOlderThreads: true });
+      markApiGetGeneration(directory, ++nextMockGetGeneration);
+      const oldDetails = snapshotResponse([pin], true);
+      const pendingDetails = Promise.withResolvers<Response>();
+      mockApiFetch.mockResolvedValueOnce(directory).mockReturnValueOnce(pendingDetails.promise);
+      const startup = refreshSidebarThreadSnapshot({ directoryFirst: true });
+      await vi.waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
+      expect(mockApiFetch.mock.calls[1][0]).not.toContain('activeThreadId');
+
+      location.pathname = '/thread/outside-directory';
+      mockApiFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await expect(refreshSidebarThreadSnapshot()).resolves.toBe(false);
+      expect(mockApiFetch.mock.calls[2][0]).toContain('activeThreadId=outside-directory');
+      expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+
+      pendingDetails.resolve(oldDetails);
+      await expect(startup).resolves.toBe(true);
+      expect(useSidebarProjectionStore.getState()).toMatchObject({
+        rows: [{ id: 'pin' }],
+        readFailed: true,
+        refreshing: false,
+      });
+
+      mockApiFetch.mockResolvedValueOnce(snapshotResponse([pin, { id: 'outside-directory' }], true));
+      await expect(refreshSidebarThreadSnapshot({ directoryFirst: true })).resolves.toBe(true);
+      expect(useSidebarProjectionStore.getState().readFailed).toBe(false);
+      expect(useSidebarProjectionStore.getState().rows.map((row) => row.id)).toEqual(['pin', 'outside-directory']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('reports a non-array response as failed without replacing the last accepted rows', async () => {
     mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'last-confirmed' }]));
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);

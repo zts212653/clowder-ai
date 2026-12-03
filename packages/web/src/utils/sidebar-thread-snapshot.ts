@@ -12,6 +12,8 @@ type SidebarThread = Thread & {
   hasUserMention?: boolean;
 };
 
+const fullSidebarPath = '/api/threads?view=sidebar';
+
 function createReadScope() {
   return {
     identity: apiSessionIdentity.getSnapshot(),
@@ -19,6 +21,7 @@ function createReadScope() {
     validators: { startup: null, full: null } as Record<'startup' | 'full', string | null>,
     active: 0,
     latest: 0,
+    failedPath: null as string | null,
     expandingEarlier: 0,
     fullSnapshot: false,
   };
@@ -111,12 +114,13 @@ async function applySidebarResponse(
 
 async function fetchAndApplySidebarSnapshot(
   read: typeof readScope,
+  path: string,
   afterCurrentGet: boolean,
   includeEarlier: boolean,
   directoryFirst = false,
 ): Promise<boolean | 'directory' | null> {
   try {
-    const scope = read.expandingEarlier > 0 || read.fullSnapshot ? 'full' : 'startup';
+    const scope = path === fullSidebarPath ? 'full' : 'startup';
     const receipts = Object.values(useSidebarProjectionStore.getState().pendingThreadCommands).filter(
       (command) => command.field === 'title' && command.confirmed,
     );
@@ -124,15 +128,8 @@ async function fetchAndApplySidebarSnapshot(
     const directory =
       directoryFirst && scope === 'startup' && !projection.hasCanonicalSnapshot && !projection.hasDirectorySnapshot;
     const ifNoneMatch = directory ? null : read.validators[scope];
-    const active = typeof window === 'undefined' ? 'default' : getThreadIdFromPathname(window.location.pathname);
-    const path =
-      scope === 'full'
-        ? '/api/threads?view=sidebar'
-        : '/api/threads?view=sidebar&scope=startup' +
-          (directory ? '&details=deferred' : '') +
-          (active === 'default' ? '' : `&activeThreadId=${encodeURIComponent(active)}`);
     const response = await apiFetch(
-      path,
+      directory ? `${path}&details=deferred` : path,
       { signal: read.controller.signal },
       {
         // A read begun before these PATCH receipts may still carry the previous title.
@@ -162,6 +159,12 @@ async function fetchAndApplySidebarSnapshot(
   }
 }
 
+function getSidebarReadPath(read: typeof readScope): string {
+  if (read.expandingEarlier > 0 || read.fullSnapshot) return fullSidebarPath;
+  const active = typeof window === 'undefined' ? 'default' : getThreadIdFromPathname(window.location.pathname);
+  return `${fullSidebarPath}&scope=startup${active === 'default' ? '' : `&activeThreadId=${encodeURIComponent(active)}`}`;
+}
+
 async function runSidebarRefresh(
   afterCurrentGet: boolean,
   includeEarlier = false,
@@ -181,14 +184,22 @@ async function runSidebarRefresh(
   if (includeEarlier) read.expandingEarlier += 1;
   useSidebarProjectionStore.getState().setRefreshing(true);
   try {
-    const first = await fetchAndApplySidebarSnapshot(read, afterCurrentGet, includeEarlier, directoryFirst);
-    const result =
-      first === 'directory' && read === readScope
-        ? await fetchAndApplySidebarSnapshot(read, afterCurrentGet, includeEarlier)
-        : first;
+    let path = getSidebarReadPath(read);
+    let result = await fetchAndApplySidebarSnapshot(read, path, afterCurrentGet, includeEarlier, directoryFirst);
+    if (result === 'directory' && read === readScope) {
+      path = getSidebarReadPath(read);
+      result = await fetchAndApplySidebarSnapshot(read, path, afterCurrentGet, includeEarlier);
+    }
     if (read === readScope) {
-      if (result === true) useSidebarProjectionStore.getState().setReadFailed(false);
-      else if (result === false && attempt === read.latest) useSidebarProjectionStore.getState().setReadFailed(true);
+      // An earlier caller can observe the trailing GET for the same thread, but
+      // a response for the old location cannot resolve a failed deep-link read.
+      if (result === true && (attempt === read.latest || read.failedPath === null || read.failedPath === path)) {
+        read.failedPath = null;
+        useSidebarProjectionStore.getState().setReadFailed(false);
+      } else if (result === false && attempt === read.latest) {
+        read.failedPath = path;
+        useSidebarProjectionStore.getState().setReadFailed(true);
+      }
     }
     return result === true;
   } finally {

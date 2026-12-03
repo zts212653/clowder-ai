@@ -8,6 +8,7 @@ import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { anchoredApprovalNavigation } from '@/test-support/approval-navigation';
 import { apiFetch } from '@/utils/api-client';
+import { markApiGetGeneration } from '@/utils/api-get-generation';
 import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
 import { request } from '../owner-api';
@@ -254,24 +255,31 @@ it('keeps the canonical read when an acknowledgement is not caught up', async ()
 });
 
 it('keeps the sidebar source through conversation changes and re-pulls it only on an explicit invalidation', async () => {
+  const canonical = '/api/threads?view=sidebar&scope=startup';
+  const directory = `${canonical}&details=deferred`;
+  let generation = 0;
   vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/threads?view=sidebar&scope=startup') return Response.json({ threads: [] });
+    if (path === directory || path === canonical) {
+      const response = Response.json({ threads: [], detailsDeferred: path === directory });
+      markApiGetGeneration(response, ++generation);
+      return response;
+    }
     if (path === '/api/labels') return Response.json([]);
     if (path === '/api/config/thread-attention') return Response.json({ groups: [], open: {} });
     throw new Error('Unexpected source read: ' + path);
   });
   let data = fixtureData();
   const hook = renderHook(() => useSidebarBindings(data, 1));
-  const reads = () =>
-    vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/threads?view=sidebar&scope=startup');
-  await waitFor(() => expect(reads()).toHaveLength(1));
+  const reads = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === directory || path === canonical);
+  const paths = () => reads().map(([path]) => path);
+  await waitFor(() => expect(paths()).toEqual([directory, canonical]));
   data = { ...data, threadId: 'another-thread', messages: [] };
   await act(hook.rerender);
   data = { ...data, messages: fixtureData().messages };
   await act(hook.rerender);
-  expect(reads()).toHaveLength(1);
+  expect(paths()).toEqual([directory, canonical]);
   await act(invalidateSidebarProjection);
-  expect(reads()).toHaveLength(2);
+  expect(paths()).toEqual([directory, canonical, canonical]);
   expect(reads().every(([, init]) => init?.method === undefined || init.method === 'GET')).toBe(true);
 });
 
