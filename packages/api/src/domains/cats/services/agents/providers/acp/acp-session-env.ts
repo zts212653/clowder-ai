@@ -86,6 +86,11 @@ export async function materializeSessionMcpServers(
           : materialized,
     };
   });
+  // Shared mode normally leaves the records alone because the member-gateway
+  // rewrite replaces their transport with HTTP, and the gateway carries the
+  // launch credentials in headers. A client that cannot take HTTP keeps the
+  // stdio record, so it still needs the callback env bound onto it.
+  const sharedHttpRewrite = callbackEnv?.CAT_CAFE_MCP_TRANSPORT === 'shared' && supportsHttpMcp;
   const records = Object.fromEntries(
     resolved.map((server) => {
       const record =
@@ -100,10 +105,7 @@ export async function materializeSessionMcpServers(
               headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])),
               transport: server.type,
             };
-      return [
-        server.name,
-        callbackEnv?.CAT_CAFE_MCP_TRANSPORT === 'shared' ? record : bindManagedMcpStdioConfig(record, callbackEnv),
-      ];
+      return [server.name, sharedHttpRewrite ? record : bindManagedMcpStdioConfig(record, callbackEnv)];
     }),
   );
   const native = supportsHttpMcp ? await materializeNativeMcpHttp(records, callbackEnv ?? {}) : records;
