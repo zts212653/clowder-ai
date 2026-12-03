@@ -1668,7 +1668,10 @@ export function useChatHistory(
         const hasDeletions = (useChatStore.getState().deletedMessageIds[fetchForThread]?.size ?? 0) > 0;
         // A catch-up must be a read issued now: joining a same-URL GET already in flight would
         // reuse a snapshot taken before the room join it is meant to cover (PR-3a, contract 3.2).
-        const startedAt = !cursor && !isExport && typeof performance.measure === 'function' ? performance.now() : null;
+        const startedAt =
+          !cursor && !isExport && !options?.afterCurrentGet && typeof performance.measure === 'function'
+            ? performance.now()
+            : null;
         const res = await apiFetch(
           `/api/messages?${params}`,
           { signal: controller.signal, ...(hasDeletions ? { cache: 'no-store' as const } : {}) },
@@ -1699,12 +1702,16 @@ export function useChatHistory(
             parsedAt !== null
           ) {
             const name = 'clowder:history:first-page';
-            performance.clearMeasures(name);
-            performance.measure(name, {
-              start: startedAt,
-              end: parsedAt,
-              detail: { headersMs: headersAt - startedAt, bodyAndParseMs: parsedAt - headersAt },
-            });
+            try {
+              performance.clearMeasures(name);
+              performance.measure(name, {
+                start: startedAt,
+                end: parsedAt,
+                detail: { headersMs: headersAt - startedAt, bodyAndParseMs: parsedAt - headersAt },
+              });
+            } catch {
+              // User Timing cannot make an otherwise valid history response fail.
+            }
           }
           const admittedAttemptIds = collectHistoryAdmittedAttemptIds(
             Array.isArray(data.messages) ? data.messages : [],

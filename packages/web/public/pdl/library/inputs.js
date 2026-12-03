@@ -332,11 +332,15 @@ document.addEventListener('input', function (e) {
   const t = e.target;
   if (!t || t.tagName !== 'TEXTAREA') return;
   if (e.isTrusted && t.id === 'chat-input') {
-    const pending = COMPOSER_INPUT_SAMPLE !== null;
-    COMPOSER_INPUT_SAMPLE = { target: t, start: e.timeStamp, composing: !!e.isComposing };
+    const pending = COMPOSER_INPUT_SAMPLE;
+    const pathname = window.location.pathname, thread = S.thread;
+    if (!pending || pending.target !== t || pending.pathname !== pathname || pending.thread !== thread) {
+      COMPOSER_INPUT_SAMPLE = { target: t, pathname, thread, start: e.timeStamp, composing: !!e.isComposing };
+    }
     if (!pending) requestAnimationFrame(function () {
-      const { target, start, composing } = COMPOSER_INPUT_SAMPLE;
+      const { target, pathname, thread, start, composing } = COMPOSER_INPUT_SAMPLE;
       COMPOSER_INPUT_SAMPLE = null;
+      if (window.location.pathname !== pathname || S.thread !== thread) return;
       if (!target.isConnected || document.getElementById('chat-input') !== target) return;
       const name = 'clowder:composer:input-to-frame';
       performance.clearMeasures(name);

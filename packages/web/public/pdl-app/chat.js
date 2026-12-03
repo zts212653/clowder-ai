@@ -526,6 +526,20 @@ function chatAction(name, d, el) {
     });
 }
 let sidebarThreadTiming = null;
+function sidebarThreadRouteChanged(event) {
+  const timing = sidebarThreadTiming;
+  if (!timing) return null;
+  const historyTraversal = event?.type === 'popstate';
+  if (historyTraversal || window.location.pathname !== timing.path) {
+    // An older sidebar choice can still publish before the latest choice reaches the address.
+    if (historyTraversal || timing.addressSeen) sidebarThreadTiming = null;
+    return null;
+  }
+  timing.addressSeen = true;
+  return timing;
+}
+window.addEventListener('catcafe:thread-route-change', sidebarThreadRouteChanged);
+window.addEventListener('popstate', sidebarThreadRouteChanged);
 function chatUpdate(port) {
   if (port) {
     chatPort = port;
@@ -545,7 +559,6 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
-    const timing = sidebarThreadTiming;
     jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');
@@ -557,20 +570,16 @@ function chatUpdate(port) {
     const priorFill = ENGINE_PARTS.deferUnitsFill;
     if (target === 'chat' && S.route === 'chat') ENGINE_PARTS.deferUnitsFill = function (id) { return id === 'stream:chat'; };
     try { go(target); } finally { ENGINE_PARTS.deferUnitsFill = priorFill; }
-    if (timing && sidebarThreadTiming === timing) {
-      // The address may already reflect the newer choice when an older projection arrives.
-      const path = timing.id === 'default' ? '/' : '/thread/' + timing.id;
-      if (window.location.pathname !== path) sidebarThreadTiming = null;
-      else if (timing.id === S.thread && S.route === target) {
-        requestAnimationFrame(function () {
-          if (sidebarThreadTiming !== timing) return;
-          sidebarThreadTiming = null;
-          if (S.thread !== timing.id || S.route !== target || window.location.pathname !== path) return;
-          const name = 'clowder:thread:sidebar-to-route-frame';
-          performance.clearMeasures(name);
-          performance.measure(name, { start: timing.start, end: performance.now() });
-        });
-      }
+    const timing = sidebarThreadRouteChanged();
+    if (timing && timing.id === S.thread && S.route === target) {
+      requestAnimationFrame(function () {
+        if (sidebarThreadTiming !== timing) return;
+        sidebarThreadTiming = null;
+        if (S.thread !== timing.id || S.route !== target || window.location.pathname !== timing.path) return;
+        const name = 'clowder:thread:sidebar-to-route-frame';
+        performance.clearMeasures(name);
+        performance.measure(name, { start: timing.start, end: performance.now() });
+      });
     }
     return;
   }
@@ -1039,7 +1048,7 @@ window.clowderChat = {
     A.thread = function (d, el) {
       const id = d?.id;
       if (id && id !== S.thread && el?.isConnected && el.closest('#cafe-nav-scroll')) {
-        sidebarThreadTiming = { id, start: performance.now() };
+        sidebarThreadTiming = { id, path: id === 'default' ? '/' : '/thread/' + id, start: performance.now(), addressSeen: false };
       } else if (sidebarThreadTiming?.id !== id) {
         sidebarThreadTiming = null;
       }

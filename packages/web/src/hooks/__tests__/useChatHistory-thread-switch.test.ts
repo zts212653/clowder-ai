@@ -100,6 +100,7 @@ describe('useChatHistory thread switch ordering', () => {
     container.remove();
     apiFetchMock.mockReset();
     performance.clearMeasures(HISTORY_TIMING);
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -311,6 +312,42 @@ describe('useChatHistory thread switch ordering', () => {
     expect(measure.detail.headersMs).toBeGreaterThanOrEqual(0);
     expect(measure.detail.bodyAndParseMs).toBeGreaterThanOrEqual(0);
     expect(measure.duration).toBeCloseTo(measure.detail.headersMs + measure.detail.bodyAndParseMs);
+
+    apiFetchMock.mockImplementation((url: string) =>
+      url.includes('/api/messages')
+        ? Promise.resolve(new Response(JSON.stringify({ messages: [], hasMore: false })))
+        : new Promise<Response>(() => {}),
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => {
+      useChatStore.getState().requestStreamCatchUp('thread-b');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(useChatStore.getState().lastConsumedCatchUpVersionByThread['thread-b']).toBe(1);
+    expect(performance.getEntriesByName(HISTORY_TIMING)).toEqual([measure]);
+  });
+
+  it('hydrates valid history even if the user timing API rejects a sample', async () => {
+    const message = { id: 'server-history', type: 'user', content: 'server history', timestamp: Date.now() };
+    const measure = vi.spyOn(performance, 'measure').mockImplementationOnce(() => {
+      throw new TypeError('User Timing rejected the sample');
+    });
+    apiFetchMock.mockImplementation((url: string) =>
+      url.includes('/api/messages')
+        ? Promise.resolve(new Response(JSON.stringify({ messages: [message], hasMore: false })))
+        : new Promise<Response>(() => {}),
+    );
+
+    await act(async () => {
+      root.render(React.createElement(HookHost, { threadId: 'thread-a' }));
+    });
+
+    const sampled = measure.mock.calls.length;
+    measure.mockRestore();
+    expect(sampled).toBe(1);
+    expect(useChatStore.getState().messages.map(({ id }) => id)).toEqual([message.id]);
   });
 
   it('F069-R4: thread with cached messages AND unreadCount > 0 triggers fetchHistory', () => {
