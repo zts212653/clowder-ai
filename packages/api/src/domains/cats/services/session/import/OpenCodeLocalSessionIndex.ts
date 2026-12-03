@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative } from 'node:path';
 import {
   humanSessionFirstLine,
   isCatCafeSessionInput,
@@ -7,6 +7,7 @@ import {
   LOCAL_SESSION_CANDIDATE_LIMIT,
 } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
+import { openCodeDataAuthority } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import { resolveOpenCodeDbCandidates } from '../../agents/providers/opencode-recovery.js';
 import type { LocalSessionList, LocalSessionMetadata } from '../../types.js';
 
@@ -33,6 +34,13 @@ function firstUserPreview(db: Database.Database, sessionId: string, modern: bool
 
 /** Use the same database precedence as the execution adapter; never create or migrate native data. */
 export function resolveOpenCodeLocalIndex(): string {
+  if (process.platform === 'win32' && process.env.CAT_CAFE_OPENCODE_DATA_HOME !== undefined) {
+    const authority = openCodeDataAuthority(process.env);
+    if (!authority) throw new Error('OpenCode session index unavailable');
+    const path = join(realpathSync(authority.root), ...authority.parts, 'opencode', 'opencode.db');
+    if (relative(path, realpathSync(path))) throw new Error('OpenCode session index unavailable');
+    return path;
+  }
   const candidate = resolveOpenCodeDbCandidates().find((entry) => existsSync(entry.path));
   if (!candidate) throw new Error('OpenCode session index unavailable');
   return candidate.path;
