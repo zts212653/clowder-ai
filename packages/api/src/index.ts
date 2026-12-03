@@ -3503,11 +3503,12 @@ async function initializeApi(
     childResponses: {
       listChildTurns: (executionId) => turnExecutionStore.listByParent(executionId),
       settle: (turn) =>
-        settleTurnResponse(turn, {
-          status: 'interrupted',
-          reason: 'zombie_record_detected',
-          endedAt: turn.endedAt ?? Date.now(),
-        }),
+        settleTurnResponse(
+          turn,
+          turn.status === 'running'
+            ? { status: 'interrupted', reason: 'zombie_record_detected', endedAt: Date.now() }
+            : responseOutcomeForEndedTurn(turn),
+        ),
     },
   });
   const invocationOwnerSocketManager = socketManager;
