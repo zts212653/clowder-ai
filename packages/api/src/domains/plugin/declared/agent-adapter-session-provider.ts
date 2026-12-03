@@ -1,4 +1,3 @@
-import { resolveCliEffortOverride } from '@cat-cafe/shared';
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
@@ -77,16 +76,6 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
       const preferences = input.hostOptions?.executionPreferences;
-      const liveEffort = description?.applies?.options === 'live';
-      const effort =
-        liveEffort && preferences
-          ? resolveCliEffortOverride(
-              preferences.clientId,
-              preferences.model,
-              preferences.effort,
-              input.hostOptions?.reasoningEffortOverride,
-            ).effective
-          : undefined;
       const stream = (await invoke(
         'startTurn',
         {
@@ -94,7 +83,7 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
           invocationId: turn.invocationId,
           prompt: input.prompt.text,
           ...(description?.applies?.model === 'live' ? { model: preferences?.model } : {}),
-          ...(liveEffort ? { effort } : {}),
+          ...(description?.applies?.options === 'live' ? { effort: preferences?.effort } : {}),
         },
         signal,
       )) as AsyncIterable<unknown> | undefined;
@@ -108,8 +97,9 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
       );
     },
     async release(sessionId, reason) {
-      bindings.delete(sessionId);
-      return agentAdapterReleaseResultSchema.parse(await invoke('release', { sessionId, reason }));
+      const result = agentAdapterReleaseResultSchema.parse(await invoke('release', { sessionId, reason }));
+      if (result.ok) bindings.delete(sessionId);
+      return result;
     },
     async input() {
       return { status: 'unsupported' };
