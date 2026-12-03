@@ -6,6 +6,8 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { test, after } = require('node:test');
 const { windowsRedisListenerPid } = require('./redis-listener-ownership');
+const { recoverPortArguments, withRecoveryPorts } = require('./startup-port-recovery');
+const { createNativeStartupRecovery } = require('./startup-state');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-redis-owner-'));
 const other = path.join(root, 'external project');
@@ -15,6 +17,7 @@ fs.mkdirSync(other);
 process.env.LOCALAPPDATA = root;
 process.env.USERPROFILE = root;
 process.env.HOME = root;
+delete process.env.CAT_CAFE_DESKTOP_INSTANCE_ROOT;
 const ServiceManager = require('./service-manager');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -42,14 +45,21 @@ test('a listener that becomes ready after a failed spawn still needs ownership v
   manager._startProcess = () => {};
   manager._waitForPortWithFallback = async () => true;
   manager._probeRedisListener = async () => 'external';
-  await assert.rejects(manager._startRedis(path.join(root, 'ours')), (e) => e.conflictingPorts?.[0] === 'redisPort');
+  await assert.rejects(manager._startRedis(path.join(root, 'ours')), (error) => {
+    assert.equal(error.failedService, 'redis');
+    assert.equal(error.conflictingPorts, undefined);
+    return true;
+  });
 });
 
-for (const [kind, dir, expected] of [
-  ['PONG external', other, 'move'],
+for (const [kind, dir, expected, explicitRoot] of [
+  ['PONG external on a legacy profile', other, 'preserve'],
+  ['PONG external on an explicitly isolated copy', other, 'move', true],
   ['PONG same directory', own, 'block'],
+  ['PONG without a known directory', undefined, 'block'],
+  ['HTTP listener on a legacy profile', undefined, 'move'],
   ['protected unverifiable', undefined, 'block'],
-  ['protected external startup directory', other, 'move'],
+  ['protected external startup directory on an isolated copy', other, 'move', true],
   ['protected same directory', own, 'block'],
 ]) {
   test(kind + ' never accepts the occupied endpoint for business writes', async (t) => {
@@ -58,9 +68,10 @@ for (const [kind, dir, expected] of [
       socket.on('data', (chunk) => {
         const cmd = chunk.toString().trim();
         commands.push(cmd);
-        if (cmd === 'PING')
-          socket.write(kind.startsWith('PONG') ? '+PONG\r\n' : '-NOAUTH Authentication required.\r\n');
-        else if (cmd === 'CONFIG GET dir') {
+        if (cmd === 'PING') {
+          if (kind.startsWith('HTTP')) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+          else socket.write(kind.startsWith('PONG') ? '+PONG\r\n' : '-NOAUTH Authentication required.\r\n');
+        } else if (cmd === 'CONFIG GET dir') {
           socket.write('*2\r\n$3\r\ndir\r\n$' + Buffer.byteLength(dir || '') + '\r\n' + (dir || '') + '\r\n');
         }
       }),
@@ -68,14 +79,48 @@ for (const [kind, dir, expected] of [
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     t.after(() => new Promise((resolve) => server.close(resolve)));
-    const manager = new ServiceManager(root, { apiPort: 1, frontendPort: 2, redisPort: server.address().port });
+    const runtime = { apiPort: 3102, frontendPort: 5102, redisPort: server.address().port };
+    if (explicitRoot) {
+      process.env.CAT_CAFE_DESKTOP_INSTANCE_ROOT = path.join(root, 'ours');
+      process.env.API_SERVER_PORT = String(runtime.apiPort);
+      process.env.FRONTEND_PORT = String(runtime.frontendPort);
+      process.env.REDIS_PORT = String(runtime.redisPort);
+      t.after(() => {
+        delete process.env.CAT_CAFE_DESKTOP_INSTANCE_ROOT;
+      });
+    }
+    const manager = new ServiceManager(root, runtime);
     manager._protectedRedisDirectory = async () => dir;
     assert.ok(await manager._isPortOpen(manager.redisPort));
-    await assert.rejects(manager._startRedis(path.join(root, 'ours')), (e) =>
+    const result = manager._startRedis(path.join(root, 'ours'));
+    await assert.rejects(result, (error) =>
       expected === 'move'
-        ? e.conflictingPorts?.[0] === 'redisPort'
-        : !e.conflictingPorts && /数据目录|归属/.test(e.message),
+        ? error.conflictingPorts?.[0] === 'redisPort'
+        : !error.conflictingPorts && /数据目录|归属/.test(error.message),
     );
+    if (expected === 'preserve') {
+      const error = await result.catch((failure) => failure);
+      const userDataRoot = path.join(root, 'ours');
+      const recovery = createNativeStartupRecovery({
+        app: { relaunch: () => assert.fail('must not switch databases'), exit: () => assert.fail('unexpected exit') },
+        dialog: {
+          async showMessageBox({ detail, cancelId }) {
+            assert.match(detail, /历史/);
+            return { response: cancelId };
+          },
+        },
+        runtime,
+        userDataRoot,
+      });
+      assert.equal(await recovery.showFailure(error.message, error, true), 'quit');
+      assert.deepEqual(fs.readdirSync(own), []);
+
+      // An already redirected launch must not bypass the legacy endpoint either.
+      const args = await recoverPortArguments(runtime, ['redisPort'], []);
+      const redirected = new ServiceManager(root, withRecoveryPorts(runtime, args));
+      redirected._startProcess = () => assert.fail('must not start against an empty directory');
+      await assert.rejects(redirected._startRedis(userDataRoot), /历史/);
+    }
     assert.equal(manager.memoryMode, false);
     assert.deepEqual(manager.procs, {});
     assert.ok(commands.every((command) => command === 'PING' || command === 'CONFIG GET dir'));
