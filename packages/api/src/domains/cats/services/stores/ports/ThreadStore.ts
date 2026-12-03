@@ -298,8 +298,6 @@ export interface Thread {
    *  connector_hub = IM Hub, eval_domain = harness eval, cat_bedroom = F255 private bedroom,
    *  memory_ops = owner-scoped background memory operations. */
   systemKind?: ThreadSystemKind;
-  /** F088 Phase G: Connector Hub thread state — marks this thread as an IM Hub for command isolation. */
-  connectorHubState?: ConnectorHubStateV1;
   /** F202 C1: Carrier-neutral plugin ownership for threads created on behalf of one plugin instance. */
   pluginOwnership?: ThreadPluginOwnershipV1;
   /** F211 Phase B: Hidden per-user runtime anchor for orphan external runtime sessions. */
@@ -384,19 +382,6 @@ export interface ThreadBranchAudit {
   sourceThreadId: string;
   sourceMessageId: string;
   branchedAt: number;
-}
-
-/** F088 Phase G: Connector Hub thread state for IM command isolation. */
-export interface ConnectorHubStateV1 {
-  v: 1;
-  /** Which connector this hub serves (e.g. 'feishu', 'telegram'). */
-  connectorId: string;
-  /** The external chat ID this hub is bound to. */
-  externalChatId: string;
-  /** When this hub was created. */
-  createdAt: number;
-  /** G+ audit: timestamp of the most recent command exchange routed through this hub. */
-  lastCommandAt?: number;
 }
 
 /** F202 C1: Durable, provider-neutral ownership of one thread by one installed plugin instance. */
@@ -866,8 +851,6 @@ export interface IThreadStore {
   updateSystemKind(threadId: string, kind: ThreadSystemKind | null): void | Promise<void>;
   /** Atomically claim an unclassified owner thread; never overwrite another system kind. */
   claimSystemKind(threadId: string, ownerUserId: string, kind: ThreadSystemKind): boolean | Promise<boolean>;
-  /** F088 Phase G: Get/update connector hub state. */
-  updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): void | Promise<void>;
   /** F202 C1: Set or clear the plugin instance that owns this thread. */
   updatePluginOwnership(threadId: string, ownership: ThreadPluginOwnershipV1 | null): void | Promise<void>;
   updatePreferredWorkspaceMode(
@@ -1538,16 +1521,6 @@ export class ThreadStore implements IThreadStore {
       delete thread.threadKind;
     } else {
       thread.threadKind = kind;
-    }
-  }
-
-  updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): void {
-    const thread = this.get(threadId);
-    if (!thread) return;
-    if (state === null) {
-      delete thread.connectorHubState;
-    } else {
-      thread.connectorHubState = state;
     }
   }
 
