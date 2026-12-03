@@ -162,6 +162,7 @@ export function syncDraftToStorage(threadId: string, text: string | undefined): 
 /** Flush the live text before leaving and verify storage, rather than its in-memory mirror. */
 export function persistThreadDraftText(threadId: string, text: string): boolean {
   syncDraftToStorage(threadId, text);
+  flushTextDrafts();
   return (hydrateTextDrafts().get(threadId) ?? '') === (text.trim() ? text : '');
 }
 

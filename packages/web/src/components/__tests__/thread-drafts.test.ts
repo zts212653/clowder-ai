@@ -55,6 +55,17 @@ it('flushes pending text before the page leaves and does not discard other conve
   ]);
 });
 
+it('verifies the latest default draft on an explicit reload before the typing timer fires', async () => {
+  const drafts = await load();
+  const key = 'cat-cafe:thread-drafts:test-owner';
+  drafts.syncDraftToStorage('default', 'pending text');
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(drafts.persistThreadDraftText('default', 'pending text')).toBe(true);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual([['default', 'pending text']]);
+  expect(drafts.persistThreadDraftText('default', 'newer live text')).toBe(true);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual([['default', 'newer live text']]);
+});
+
 it('keeps one draft per conversation: text, quoted reply and places', async () => {
   const drafts = await load();
   drafts.syncDraftToStorage('thread-a', 'words for A');
