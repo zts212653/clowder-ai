@@ -8,24 +8,26 @@ import { AcpSessionBindingError } from '../active-session-cache.js';
 
 const overrideState = z.object({ model: z.boolean(), effort: z.boolean() }).strict();
 type OverrideState = z.infer<typeof overrideState>;
+type OverrideKind = 'model' | 'thought_level';
 
 /** Persist only Host intent, scoped to the original binding. Session values are never defaults. */
 function openDshNativeOverrides(scope: string) {
   const directory = join(resolveCatCafeDataRoot(), 'dsh-native-overrides');
-  const path = join(directory, createHash('sha256').update(scope).digest('hex') + '.json');
-  let current: OverrideState;
+  const path = join(directory, `${createHash('sha256').update(scope).digest('hex')}.json`);
+  // A missing record means this Host never tracked the binding (an upgrade), not "no override".
+  let current: OverrideState | undefined;
   try {
     current = overrideState.parse(JSON.parse(readFileSync(path, 'utf8')));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw new AcpSessionBindingError('dsh_native_override_state_unavailable: 无法读取 DSH 覆盖记录，原会话已保留。');
     }
-    current = { model: false, effort: false };
   }
   return {
     previous: current,
+    known: current !== undefined,
     record(next: OverrideState) {
-      if (next.model === current.model && next.effort === current.effort) return;
+      if (current && next.model === current.model && next.effort === current.effort) return;
       try {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         writeFileAtomic(path, JSON.stringify(next), { mode: 0o600 });
@@ -47,13 +49,25 @@ export function dshDefaultsUnavailable() {
 
 export function beginDshNativeOverrides(scope: string, requested: OverrideState, defaultsKnown: boolean) {
   const journal = openDshNativeOverrides(scope);
-  const clearModel = journal.previous.model && !requested.model;
-  const clearEffort = journal.previous.effort && !requested.effort;
+  const previous = journal.previous ?? { model: false, effort: false };
+  const clearModel = previous.model && !requested.model;
+  const clearEffort = previous.effort && !requested.effort;
   if (!defaultsKnown && (clearModel || clearEffort)) throw dshDefaultsUnavailable();
-  // Record intent before the RPC, so an override can survive a Host exit after the carrier applies it.
-  journal.record({
-    model: journal.previous.model || requested.model,
-    effort: journal.previous.effort || requested.effort,
-  });
-  return { clearModel, clearEffort, finish: () => journal.record(requested) };
+  // Provider writes are validated locally before this hook runs; persisting intent only then
+  // keeps a locally rejected option from becoming a recorded override while still covering a
+  // Host exit after the carrier has applied an option whose RPC was already sent.
+  const pending = { ...previous };
+  const mark = (kind: OverrideKind) => {
+    const field = kind === 'model' ? 'model' : 'effort';
+    if (!requested[field] || pending[field]) return;
+    pending[field] = true;
+    journal.record(pending);
+  };
+  return {
+    known: journal.known,
+    clearModel,
+    clearEffort,
+    mark,
+    finish: () => journal.record(requested),
+  };
 }

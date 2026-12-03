@@ -892,7 +892,16 @@ export class AcpAgentService implements AgentService {
             options?.executionAccount?.accountRef,
             session.sessionId,
           ]);
-          const configured = await configureDshNativeSession(client, session, scope, preferences, fresh, defaultModel);
+          const configured = await configureDshNativeSession(
+            client,
+            session,
+            scope,
+            preferences,
+            fresh,
+            defaultModel,
+            // A prompt-free probe reports the carrier's own defaults for a legacy binding.
+            () => client.newSession(cwd, []),
+          );
           adoptObservedNativeModel(reportedSessionModel(configured));
           return;
         }

@@ -100,7 +100,14 @@ export async function applySessionConfiguration(
   client: SessionConfigurationClient,
   session: { sessionId: string; configOptions?: unknown; models?: unknown },
   preferences: { model?: string; effort?: string },
-  { reselectModel = false } = {},
+  {
+    reselectModel = false,
+    beforeSend,
+  }: {
+    reselectModel?: boolean;
+    /** Local validation passed; the caller may persist its intent before the provider write. */
+    beforeSend?: (kind: 'model' | 'thought_level') => void;
+  } = {},
 ) {
   let current = session;
   for (const [kind, requested] of [
@@ -112,6 +119,7 @@ export async function applySessionConfiguration(
     if (requested === undefined) continue;
     const option = resolveSessionOption(current, kind, requested);
     if (option.unchanged && !(kind === 'model' && reselectModel)) continue;
+    beforeSend?.(kind);
     const response = await client.setSessionConfigOption(session.sessionId, option.configId, option.value);
     if (!record(response) || !Array.isArray(response.configOptions)) throw new Error(`ACP ${kind} 未返回实际配置`);
     current = { ...current, configOptions: response.configOptions };

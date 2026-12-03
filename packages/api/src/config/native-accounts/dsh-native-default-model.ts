@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
-import { resolveDshHome } from '../../routes/native-dsh-home.js';
+import { resolveLaunchDshHome } from '../../routes/native-dsh-home.js';
 import { type DshNativeLaunch, inspectDshNativeLaunch } from './dsh-installation.js';
 import { readDshNativeFile } from './dsh-profile.js';
 
@@ -42,7 +42,7 @@ export function readDshNativeDefaultModel(launch: DshNativeLaunch) {
   try {
     const actual = inspectDshNativeLaunch(launch);
     if (!actual || actual.packagePath !== launch.packagePath || actual.profile !== launch.profile) return undefined;
-    const home = resolveDshHome(actual.env.DSH_HOME);
+    const home = resolveLaunchDshHome(actual.env);
     const profile = join(home, 'profiles', actual.profile);
     profileManifest.parse(JSON.parse(readDshNativeFile(join(profile, 'package.json')) ?? 'null'));
     const appPath = createRequire(actual.packagePath).resolve('@deepseek-ai/dsh-acp-app/package.json');
