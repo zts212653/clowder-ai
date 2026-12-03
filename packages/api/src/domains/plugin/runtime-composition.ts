@@ -50,7 +50,7 @@ import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-ru
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
-import { createAgentAdapterAccess } from './declared/agent-adapter-access.js';
+import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -148,6 +148,7 @@ export interface PluginRuntimePersistencePaths {
 
 export interface DormantPluginRuntimeCompositionOptions {
   readonly agentSessionImplementations?: SessionImplementationRegistry;
+  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -649,7 +650,7 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
-  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime);
+  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.resolveAgentAdapterV2Transport);
   const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(
     inventoryStore,

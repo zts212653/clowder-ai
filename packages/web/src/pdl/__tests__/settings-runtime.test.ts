@@ -39,11 +39,12 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
-  readPluginManifest = () => ({ fragments: {} }),
+  readPluginManifest: () => { fragments: Record<string, unknown> } = () => ({ fragments: {} }),
   inventory?: {
     owner: ReturnType<typeof useSettingsBindings>;
     afterStart: (console: typeof window) => Promise<void>;
   },
+  readInventory = () => plugins,
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -90,7 +91,16 @@ async function boot(
       return builtinThemes.read(name.slice('/api/console-themes/packages/'.length));
     if (name === '/api/config/chat-background') return { threads: {} };
     if (name === '/api/config/chat-background/images') return { images: [] };
-    if (name === '/api/plugin-manager/plugins') return { plugins };
+    if (name === '/api/plugin-manager/plugins') return { plugins: readInventory() };
+    if (name.startsWith('/api/plugin-manager/pdl/') && name.endsWith('/index')) {
+      if (inventory) {
+        const response = await apiFetch(name);
+        if (!response.ok) throw new Error('Index unavailable');
+        return response.json();
+      }
+      const id = decodeURIComponent(name.split('/').at(-2)!);
+      return { fragment: readPluginManifest().fragments[id] ?? null };
+    }
     if (name === '/api/plugin-manager/pdl') return readPluginManifest();
     if (name === '/api/dossier') return { meta: { dossierCoverage: 0, totalCats: 0, totalModels: 0 }, modelGroups: [] };
     if (name === '/api/capabilities') return { skills: [], mcps: [] };
@@ -174,14 +184,13 @@ async function boot(
             ...port.data,
             project: { ...project, settings: { ...project.settings, ...inventory.owner.data } },
           };
-          return handled || undefined;
+          return handled;
         }
-        const plugins = await get('/api/plugin-manager/plugins'),
-          pdl = (await get('/api/plugin-manager/pdl')) as { fragments: object };
+        const plugins = await get('/api/plugin-manager/plugins');
         const project = port.data.project as Record<string, object>;
         port.data = {
           ...port.data,
-          project: { ...project, settings: { ...project.settings, plugins, pluginFragments: pdl.fragments } },
+          project: { ...project, settings: { ...project.settings, plugins } },
         };
         return true;
       }
@@ -423,7 +432,8 @@ it('publishes plugin receipts into the held snapshot during startup before the f
   });
   try {
     expect(get).toHaveBeenCalledWith('/api/plugin-manager/plugins');
-    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl');
+    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl/startup.plugin/index', undefined);
+    expect(get.mock.calls.map(([endpoint]) => endpoint)).not.toContain('/api/plugin-manager/pdl');
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins')).toEqual([plugin]);
     expect(w.eval('S.plugins["startup.plugin"]')).toEqual({ installed: true, on: true });
     expect(port.models).not.toHaveBeenCalled();
@@ -487,7 +497,13 @@ it('updates visible plugin metadata through the held settings push without a ful
 });
 
 it('skips three identical inventory redraws and redraws when a theme entry changes', async () => {
-  const plugin = { pluginId: 'dev.inventory', displayName: 'Inventory test', artifact: 'installed', intent: 'enabled' };
+  const plugin = {
+    packageDigest: 'initial',
+    pluginId: 'dev.inventory',
+    displayName: 'Inventory test',
+    artifact: 'installed',
+    intent: 'enabled',
+  };
   const plugins = [plugin];
   let title = 'Initial entry';
   const { dom, w, get, errors } = await boot(plugins, undefined, () => ({
@@ -521,48 +537,50 @@ it('skips three identical inventory redraws and redraws when a theme entry chang
     await refresh();
     await refresh();
     await refresh();
-    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/pdl')).toHaveLength(3);
+    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/plugins')).toHaveLength(3);
+    expect(get.mock.calls.some(([url]) => url.endsWith('/index'))).toBe(false);
     expect(redraws()).toBe(0);
 
     title = 'Updated entry';
+    plugin.packageDigest = 'updated';
     await refresh();
     expect(entry()?.title).toBe(title);
-    expect(redraws()).toBe(1);
+    expect(redraws()).toBe(0);
 
     plugins.pop();
     await refresh();
     expect(entry()).toBeNull();
-    expect(redraws()).toBe(2);
+    expect(redraws()).toBe(0);
 
     plugins.push(plugin);
     await refresh();
     expect(entry()?.title).toBe(title);
-    expect(redraws()).toBe(3);
+    expect(redraws()).toBe(0);
 
     plugins[0] = { ...plugin, intent: 'disabled' };
     await refresh();
     expect(w.eval("plugOn('dev.inventory')")).toBe(false);
-    expect(redraws()).toBe(4);
+    expect(redraws()).toBe(0);
     plugins[0] = { ...plugin, intent: 'enabled' };
     await refresh();
     expect(w.eval("plugOn('dev.inventory')")).toBe(true);
-    expect(redraws()).toBe(5);
+    expect(redraws()).toBe(0);
 
     plugins[0] = { ...plugin, artifact: 'absent' };
     await refresh();
     expect(w.eval("S.plugins['dev.inventory'].installed")).toBe(false);
-    expect(redraws()).toBe(6);
+    expect(redraws()).toBe(0);
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
   }
 });
 
-it('redraws failed and recovered inventory while keeping repeated failures quiet', async () => {
+it('recovers an initial inventory error and keeps loaded entries usable through refresh failures', async () => {
   let failed = true;
-  const { dom, w } = await boot([], undefined, () => {
-    if (failed) throw new Error('manifest unavailable');
-    return { fragments: {} };
+  const { dom, w } = await boot([], undefined, undefined, undefined, () => {
+    if (failed) throw new Error('inventory unavailable');
+    return [];
   });
   w.eval("go('ext')");
   await w.__settled();
@@ -579,11 +597,11 @@ it('redraws failed and recovered inventory while keeping repeated failures quiet
     failed = false;
     await refresh();
     expect(w.eval('VM.ext().load')).toBe('');
-    expect(redraws()).toBe(1);
+    expect(redraws()).toBe(0);
     failed = true;
     await refresh();
-    expect(w.eval('VM.ext().load')).toBe('error');
-    expect(redraws()).toBe(2);
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(redraws()).toBe(0);
   } finally {
     dom.window.close();
   }
@@ -619,8 +637,10 @@ it.each([
     if (url === '/api/plugin-manager/plugins') {
       return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
     }
-    if (url === '/api/plugin-manager/pdl') {
-      return ++manifests === 1 ? olderManifest.promise : Response.json({ fragments: keptFragments });
+    if (url === '/api/plugin-manager/pdl/race.healthy/index')
+      return Response.json({ fragment: keptFragments[healthy.pluginId] });
+    if (url === '/api/plugin-manager/pdl/race.toggle/index') {
+      return ++manifests === 1 ? olderManifest.promise : Response.json({ fragment: null });
     }
     throw new Error(`Unexpected inventory URL: ${url}`);
   });
@@ -636,7 +656,7 @@ it.each([
       afterStart: async (w) => {
         try {
           expect(lists).toBe(1);
-          expect(manifests).toBe(1);
+          await vi.waitFor(() => expect(manifests).toBe(1));
           expect(w.document.querySelector('.nav')).not.toBeNull();
           expect(w.document.querySelector('.app.no-nav')).toBeNull();
           w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
@@ -649,7 +669,7 @@ it.each([
           olderManifest.resolve(
             outcome === 'success'
               ? Response.json({
-                  fragments: { ...keptFragments, [plugin.pluginId]: fragment('toggled', plugin.displayName) },
+                  fragment: fragment('toggled', plugin.displayName),
                 })
               : Response.json({ error: 'old startup manifest failed' }, { status: 503 }),
           );
@@ -662,7 +682,7 @@ it.each([
     expect(manifests).toBe(2);
     expect(result.current.data.plugins?.plugins.map(({ intent }) => intent)).toEqual(['disabled', 'enabled']);
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins[0].intent')).toBe('disabled');
-    expect(w.eval('chatDataSnapshot.project.settings.pluginFragments')).toEqual(keptFragments);
+    expect(w.eval('PDL_PLUGINS')).toContain(healthy.pluginId);
     expect(w.eval("plugOn('race.toggle')")).toBe(false);
     expect(w.eval("pdlEntry('plugin:race.toggle/entry')")).toBeNull();
     expect(w.eval("plugOn('race.healthy')")).toBe(true);

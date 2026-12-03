@@ -53,6 +53,8 @@ test(
     const runtime = createDormantPluginRuntimeComposition({
       projectRoot,
       agentSessionImplementations: registry,
+      resolveAgentAdapterV2Transport: ({ instance }, candidate, invokeModule) =>
+        instance.pluginId === ref.pluginId && candidate.id === ref.contributionId ? invokeModule : undefined,
       messageStore: new MessageStore(),
       contract: { manifestContractRange: '0.4.0-candidate.2', validateManifest },
     });
@@ -77,9 +79,10 @@ test(
     const entrypoint = `
     export default { create: () => ({ start() {
       const active = new Map(), turns = new Map();
-      let startup = 'idle';
+      let startup = 'idle', opens = 0;
       return { actions: {
-        describe() { return { title: 'Universal fixture' }; },
+        describe() { return { title: 'Universal fixture',
+          applies: { model: 'live', options: 'restart', prompt: 'restart', tools: 'restart' } }; },
         detect() { return { status: 'ready', version: startup === 'idle' ? '1.0.0' : startup }; },
         options(input) {
           return { models: [{ value: input.model ?? 'configured-model', label: input.fresh ? 'Fresh' : 'Model',
@@ -92,9 +95,10 @@ test(
         },
         openSession(input) {
           if ('callbackEnv' in input || 'executionAccount' in input) throw Error('private Host data leaked');
-          const id = input.resume?.nativeSessionId ?? 'fresh';
-          active.set(input.sessionId, { id, model: input.model, effort: input.effort });
-          return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
+          if (opens && input.resume?.nativeSessionId !== 'older-id') throw Error('native resume was lost');
+          const id = input.resume?.nativeSessionId ?? 'older-id';
+          active.set(input.sessionId, { id, model: input.model, effort: input.effort, openNumber: ++opens });
+          return { ok: true, binding: input.resume ? { state: 'bound', nativeSessionId: id } : { state: 'pending_first_input' } };
         },
         async startTurn(input, { signal }) {
           if (input.prompt === 'stop-before-stream') {
@@ -112,9 +116,12 @@ test(
       }, stop() { for (const end of turns.values()) end(); turns.clear(); active.clear(); } };
       async function* events(input) {
           const facts = active.get(input.sessionId);
+          if (input.prompt === 'first') yield { type: 'native_bound', nativeSessionId: facts.id };
           const { promise, resolve } = Promise.withResolvers();
           if (input.prompt === 'stop') turns.set(input.invocationId, resolve);
-          yield { type: 'output', text: [facts.id, facts.model, facts.effort, input.prompt].join(':') };
+          const values = [facts.id, input.model ?? facts.model, facts.effort, input.prompt];
+          if (input.prompt.startsWith('preferences')) values.push(facts.openNumber);
+          yield { type: 'output', text: values.join(':') };
           if (input.prompt === 'stop') await promise;
           yield { type: 'done', outcome: input.prompt === 'stop' ? 'cancelled' : 'completed' };
       }
@@ -177,21 +184,29 @@ test(
     );
 
     const cat = new RegisteredSessionAgentService({ catId: 'fixture', ref, registry });
-    const invoke = (prompt, signal) =>
+    const invoke = (prompt, options) =>
       cat.invoke(prompt, {
         hostSessionId: 'host-session',
-        sessionId: 'older-id',
         invocationId: 'turn-' + prompt,
         workingDirectory: projectRoot,
         executionPreferences: { model: 'saved-model', effort: 'high' },
-        signal,
+        ...options,
       });
     const first = await Array.fromAsync(invoke('first'));
     assert.equal(first.find(({ type }) => type === 'text')?.content, 'older-id:saved-model:high:first');
     assert.equal(first.at(-1).metadata.sessionId, 'older-id');
+    const liveModel = await Array.fromAsync(
+      invoke('preferences-model', { executionPreferences: { model: 'new-model', effort: 'high' } }),
+    );
+    assert.equal(liveModel.find(({ type }) => type === 'text')?.content, 'older-id:new-model:high:preferences-model:1');
+    const restartEffort = await Array.fromAsync(
+      invoke('preferences-effort', { executionPreferences: { model: 'new-model', effort: 'low' } }),
+    );
+    assert.equal(restartEffort.find(({ type }) => type === 'text')?.content, 'older-id:new-model:low:preferences-effort:2');
+    assert.equal(restartEffort.at(-1).metadata.sessionId, 'older-id');
     const stop = new AbortController();
     const cancelled = [];
-    for await (const message of invoke('stop', stop.signal)) {
+    for await (const message of invoke('stop', { signal: stop.signal })) {
       cancelled.push(message);
       if (message.type === 'text') stop.abort();
     }
@@ -206,7 +221,7 @@ test(
       assert.equal(actual, expected);
     }
     const stopBeforeStream = new AbortController();
-    const pending = Array.fromAsync(invoke('stop-before-stream', stopBeforeStream.signal));
+    const pending = Array.fromAsync(invoke('stop-before-stream', { signal: stopBeforeStream.signal }));
     await waitForStartup('starting');
     stopBeforeStream.abort();
     await waitForStartup('startup-cancelled');
@@ -220,6 +235,6 @@ test(
     assert.equal(registry.has(ref), false);
     assert.equal((await Array.fromAsync(invoke('unavailable'))).at(-1).errorCode, 'session_implementation_unavailable');
     await toggle(true);
-    assert.equal((await Array.fromAsync(invoke('resume'))).at(-1).metadata.sessionId, 'older-id');
+    assert.equal((await Array.fromAsync(invoke('resume', { sessionId: 'older-id' }))).at(-1).metadata.sessionId, 'older-id');
   },
 );

@@ -1,9 +1,9 @@
 import type { PawFeelDispositionProjection, PawFeelInboxItem } from '@cat-cafe/shared';
 import type { IPawFeelDispositionEventLog } from '../event-log.js';
 import { projectPawFeelDisposition } from '../projector.js';
-import { availablePawFeelSourceHref, clampPawFeelPreview } from '../read-model-source.js';
 import { awaitPawFeelRead } from './bounded-reads.js';
 import { loadPawFeelEventMap } from './read-model-events.js';
+import { availablePawFeelSourceHref, clampPawFeelPreview } from './read-model-source.js';
 import {
   loadPawFeelReadSourceSnapshots,
   type PawFeelReadSourceSnapshot,

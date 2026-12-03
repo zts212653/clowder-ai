@@ -4,13 +4,15 @@
 
 ## 包与生命周期
 
-已准入的可执行插件可用 `agent-adapter-v2.json` 声明 `protocolVersion: 2`、贡献 ID 和操作。安装校验声明，启动后校验声明的每个操作实际存在。启用时注册会话贡献，停用时撤销注册并结束当前 Worker 生命周期。调用固定到包摘要和启用代际，启用代际变化后结果作废。与试验包同名的旧声明文件继续按既有 Host 处理。新插件贡献名来自包坐标和声明，Host 无厂商名单。
+已准入的可执行插件可用 `agent-adapter-v2.json` 声明 `protocolVersion: 2`、贡献 ID 和操作。安装校验声明，启动后校验声明的每个操作实际存在。停用时撤销已注册的会话贡献并结束当前 Worker 生命周期。调用固定到包摘要和启用代际，启用代际变化后结果作废。与试验包同名的旧声明文件继续按既有 Host 处理。新插件贡献名来自包坐标和声明，Host 无厂商名单。
+
+会话注册还需要 Host 为已核验的包实例选择允许的传输。普通运行环境尚未配置 v2 会话传输。声明式 ACP 插件继续通过 F241 的 Host 传输注册。
 
 | 操作 | 传入和传出 |
 | --- | --- |
 | `describe`, `detect` | 标题、应用变更方式、安装或登录状态和可选版本。 |
 | `openSession` | Host 会话、工作区、角色指令、选中模型和思考程度、可选原生会话 ID。返回明确绑定或首轮输入后绑定。指定原生 ID 的恢复必须返回该 ID。 |
-| `startTurn`, `cancel`, `release` | 独立适配器执行回合，返回可逐项校验的事件流。动作上下文的 AbortSignal 也覆盖首个事件前，适配器收到中止后需停止该次启动。取消使用当前 invocation ID，释放使用 Host 会话 ID。 |
+| `startTurn`, `cancel`, `release` | 独立适配器执行回合，返回可逐项校验的事件流。`applies.model`、`applies.options` 声明 `live` 时，Host 逐轮传入 `model`、`effort`。需要重开的偏好发生变化时，Host 释放当前实例，再按同一原生会话 ID 打开。动作上下文的 AbortSignal 也覆盖首个事件前，适配器收到中止后需停止该次启动。取消使用当前 invocation ID，释放使用 Host 会话 ID。 |
 | `options` | 可选。接收模型、刷新标记和账号命名空间，返回模型与思考选项。现有成员表单通过 `/api/agent-providers/models` 消费选项并使用已有字段保存值。 |
 | `account` | 可选。根据 Host 派生的 owner、适配器和账号命名空间返回协议、相对的凭据文件、内部执行环境及可选登录 argv。本机 owner 的 HTTP 入口仅投影协议、相对文件和登录 argv。 |
 

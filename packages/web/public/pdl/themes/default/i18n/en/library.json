@@ -1,4 +1,8 @@
 {
+ "sidebarHistory": {
+  "markAllRead": "Mark all as read",
+  "earlier": "Show earlier conversations"
+ },
  "fold": {
   "viewMore": "View more",
   "moreHtml": "{0} more"

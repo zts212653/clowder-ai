@@ -53,7 +53,10 @@ function dispatchResult(
 /** Internal / unstable. No provider-specific policy or Host invocation machinery crosses this boundary. */
 export class AgentSessionBridgeService implements Service.AgentService {
   readonly cancellationMode = 'drain' as const;
-  private readonly sessions = new Map<string, Promise<Contract.OpenSessionResult>>();
+  private readonly sessions = new Map<
+    string,
+    { preferences: InvokeOptions['executionPreferences']; opened: Promise<Contract.OpenSessionResult>; released: boolean }
+  >();
   private readonly active = new Set<string>();
   constructor(private readonly input: BridgeInput) {}
   invoke(prompt: string, options?: InvokeOptions): AsyncIterable<AgentMessage> {
@@ -69,9 +72,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
     const sessions = [...this.sessions];
     this.sessions.clear();
     await Promise.all(
-      sessions.map(async ([id, opened]) => {
+      sessions.map(async ([id, { opened, released }]) => {
         try {
-          if (!(await opened).ok) return;
+          if (released || !(await opened).ok) return;
           const result = await this.input.provider.release(id, reason);
           if (!result.ok) this.input.log?.warn('Session release failed', result.reason);
         } catch {
@@ -85,27 +88,45 @@ export class AgentSessionBridgeService implements Service.AgentService {
     options: InvokeOptions,
     signal: AbortSignal,
   ): Promise<Contract.OpenSessionResult> {
+    const { provider } = this.input;
     const cached = this.sessions.get(host.sessionId);
-    if (cached) return cached;
-    const opened = Promise.resolve().then(() =>
-      this.input.provider.openSession(
+    const preferences = provider.usesExecutionPreferences ? options.executionPreferences : undefined;
+    if (cached && !cached.released && !provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences))
+      return cached.opened;
+    if (cached && this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
+    const opened = Promise.resolve().then(async () => {
+      let nativeSessionId = host.resumeNativeSessionId;
+      if (cached) {
+        const previous = await cached.opened;
+        if (previous.ok) {
+          if (previous.binding.state !== 'bound') throw new SessionFailure('resume_unavailable');
+          nativeSessionId = previous.binding.nativeSessionId;
+          if (!cached.released) {
+            const released = await provider.release(host.sessionId, 'execution_preferences_changed');
+            if (!released.ok) throw new SessionFailure('session_release_failed', released.reason);
+            cached.released = true;
+          }
+        }
+      }
+      return provider.openSession(
         {
           sessionId: host.sessionId,
           instructions: options.systemPrompt ?? '',
           cwd: options.workingDirectory ?? process.cwd(),
-          ...(this.input.provider.usesExecutionPreferences && options.executionPreferences
-            ? { model: options.executionPreferences.model, config: { effort: options.executionPreferences.effort } }
-            : {}),
-          ...(host.resumeNativeSessionId
-            ? { resume: { nativeSessionId: host.resumeNativeSessionId, onUnavailable: 'start_new' as const } }
+          ...(preferences ? { model: preferences.model, config: { effort: preferences.effort } } : {}),
+          ...(nativeSessionId
+            ? { resume: { nativeSessionId, onUnavailable: cached ? 'fail' : 'start_new' } }
             : {}),
         },
         signal,
-      ),
-    );
-    this.sessions.set(host.sessionId, opened);
+      );
+    });
+    const entry = { preferences, opened, released: false };
+    this.sessions.set(host.sessionId, entry);
     const forget = () => {
-      if (this.sessions.get(host.sessionId) === opened) this.sessions.delete(host.sessionId);
+      if (this.sessions.get(host.sessionId) !== entry) return;
+      if (cached) this.sessions.set(host.sessionId, cached);
+      else this.sessions.delete(host.sessionId);
     };
     void opened.then((result) => {
       if (!result.ok) forget();

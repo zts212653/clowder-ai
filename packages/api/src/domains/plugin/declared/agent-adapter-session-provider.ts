@@ -4,6 +4,7 @@ import type {
   TurnRef,
 } from '../../cats/services/agents/session-contract/types.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import { agentAdapterDescription } from './agent-adapter-contract.js';
 import {
   agentAdapterCancelResultSchema,
   agentAdapterEventSchema,
@@ -11,11 +12,12 @@ import {
   agentAdapterReleaseResultSchema,
 } from './agent-adapter-session-wire.js';
 
-type SessionOperation = 'openSession' | 'startTurn' | 'cancel' | 'release';
+type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'cancel' | 'release';
 type Invoke = (action: SessionOperation, params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 
 export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: AbortSignal): AgentSessionProvider {
   const bindings = new Map<string, string | undefined>();
+  let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
   async function* readEvents(
     stream: AsyncIterable<unknown>,
     sessionId: string,
@@ -39,7 +41,14 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
   }
   return {
     usesExecutionPreferences: true,
+    requiresReopenForExecutionPreferences(previous, next) {
+      return (
+        (previous?.model !== next?.model && description?.applies?.model !== 'live') ||
+        (previous?.effort !== next?.effort && description?.applies?.options !== 'live')
+      );
+    },
     async openSession({ sessionId, cwd, instructions, model, config, resume }, signal) {
+      description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
       const result = agentAdapterOpenResultSchema.parse(
         await invoke(
           'openSession',
@@ -66,9 +75,16 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
       if (input.prompt.kind !== 'frozen')
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
+      const preferences = input.hostOptions?.executionPreferences;
       const stream = (await invoke(
         'startTurn',
-        { sessionId, invocationId: turn.invocationId, prompt: input.prompt.text },
+        {
+          sessionId,
+          invocationId: turn.invocationId,
+          prompt: input.prompt.text,
+          ...(description?.applies?.model === 'live' ? { model: preferences?.model } : {}),
+          ...(description?.applies?.options === 'live' ? { effort: preferences?.effort } : {}),
+        },
         signal,
       )) as AsyncIterable<unknown> | undefined;
       if (typeof stream?.[Symbol.asyncIterator] !== 'function')
