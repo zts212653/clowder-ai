@@ -146,8 +146,20 @@ const commit = (previewToken: string, includeOverrides = false, ref = 'next') =>
     headers,
     payload: { scope: 'local', includeOverrides, previewToken },
   });
-const patch = (id: string, payload: object) =>
-  server.inject({ method: 'PATCH', url: `/api/cats/${id}`, headers, payload });
+const patch = async (id: string, payload: object) => {
+  const listing = await server.inject({ method: 'GET', url: '/api/cats', headers });
+  assert.equal(listing.statusCode, 200, listing.body);
+  const role = listing.json<{ cats: { id: string; configurationRevision?: string }[] }>().cats.find(
+    (row) => row.id === id,
+  );
+  assert.ok(role?.configurationRevision, `Missing configuration revision for ${id}`);
+  return server.inject({
+    method: 'PATCH',
+    url: `/api/cats/${id}`,
+    headers,
+    payload: { ...payload, expectedRevision: role.configurationRevision },
+  });
+};
 
 test('local binding preserves all non-target ACP and raw extension fields', async () => {
   const before = raw();

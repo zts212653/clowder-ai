@@ -88,7 +88,7 @@ export async function readCodexV2OAuthScope(
     role.clientId !== 'openai' ||
     role.carrier !== 'app_server' ||
     role.configurationSource !== 'managed_account' ||
-    role.accountBindingMode !== 'override' ||
+    (role.accountBindingMode !== 'override' && role.accountBindingMode !== 'follow') ||
     role.accountRef !== captured.accountRef ||
     role.mcpSupport !== false ||
     !isCatAvailable(launch.catId)
