@@ -22,6 +22,7 @@ import { artifactMessageHash, MESSAGE_ARTIFACT_FIELDS } from './redis-message-ar
 import { readArtifactBeforeRange, readArtifactMessagePage } from './redis-message-artifact-page.js';
 import { evidenceMessageHash, MESSAGE_EVIDENCE_FIELDS } from './redis-message-evidence-fields.js';
 import { MESSAGE_RECIPIENT_FIELDS, recipientMessageHash } from './redis-message-recipient-fields.js';
+import { readRedisRecentWorkCandidates } from './redis-recent-work-candidates.js';
 import {
   HANDLE_USER_MENTIONS_LUA,
   MIGRATE_HANDLED_USER_MENTIONS_LUA,
@@ -2631,6 +2632,30 @@ export class RedisMessageStore {
     // F117: Scan cursor path with integrated isDelivered filtering
     const result = await this.fetchVisibleBeforeCursor(key, timestamp, beforeId, n, undefined, isVisible);
     return result.reverse();
+  }
+
+  async getOwnerWorkCandidatesBeforeBounded(
+    userId: string,
+    timestamp: number,
+    limit: number,
+    beforeId: string | undefined,
+    threadIds: readonly string[],
+  ): Promise<BoundedOwnerMessagePage & { candidateCount: number }> {
+    const { ids, ...page } = await readRedisRecentWorkCandidates(
+      this.redis,
+      userId,
+      timestamp,
+      beforeId,
+      limit,
+      threadIds,
+    );
+    const messages = ids.length ? await this.hydrateMessages(ids, { artifactOnly: true, strict: true }) : [];
+    return {
+      ...page,
+      messages: messages.filter((message) => message.userId === userId && isTimelinePublished(message)).reverse(),
+      storageRoundTrips: ids.length ? 2 : 1,
+      candidateCount: ids.length,
+    };
   }
 
   async getOwnerBeforeBounded(

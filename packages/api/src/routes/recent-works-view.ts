@@ -40,9 +40,21 @@ export async function readRecentWorksView(input: {
     if (input.messageStore) {
       try {
         const scanInput = { store: input.messageStore, userId: input.userId, threadTitles };
-        return input.projectId === undefined
-          ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
-          : await collectRecentProjectWorkCandidates(scanInput);
+        const recent =
+          input.projectId === undefined
+            ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
+            : await collectRecentProjectWorkCandidates(scanInput);
+        if (
+          recent.complete ||
+          recent.artifacts.length >= input.limit ||
+          !input.messageStore.getOwnerWorkCandidatesBeforeBounded
+        )
+          return recent;
+        try {
+          return await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit, afterWindow: recent });
+        } catch {
+          return recent;
+        }
       } catch {
         /* An unavailable source cannot certify empty history. Other original sources remain useful. */
       }

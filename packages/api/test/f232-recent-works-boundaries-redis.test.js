@@ -137,7 +137,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     });
   };
 
-  it('recovers structured Markdown and HTML beyond the homepage budget only through the paged catalogue', async () => {
+  it('finds structured history on the first homepage request beyond ordinary reply noise', async () => {
     const time = Date.now() - 1000;
     const html = await store.append({
       userId: OWNER,
@@ -169,10 +169,10 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     for (const scope of ['', '&projectId=%2Ftarget']) {
       hydratedRawMessages = 0;
       const first = await read(scope);
-      assert.equal(first.complete, false);
-      assert.deepEqual(first.artifacts, []);
+      assert.deepEqual(first.artifacts.map((item) => item.name).sort(), ['Delivered page', 'published.md']);
+      assert.ok(first.artifacts.every((item) => item.sourceMessageId === html.id));
       assert.equal(first.nextCursor, undefined);
-      assert.equal(hydratedRawMessages, 512);
+      assert.equal(hydratedRawMessages, 513, 'only the publication should hydrate during history lookup');
     }
 
     const found = [];
@@ -250,9 +250,11 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     hydratedRawMessages = 0;
     const result = await read();
 
-    assert.ok(hydratedRawMessages <= 512, `raw hydration ${hydratedRawMessages} exceeds the 512-message budget`);
-    assert.equal(result.complete, false);
-    assert.deepEqual(result.artifacts, []);
+    assert.equal(hydratedRawMessages, 513, 'queued human attachments should not hydrate during history lookup');
+    assert.deepEqual(
+      result.artifacts.map((item) => item.name),
+      ['old-visible-work.pdf'],
+    );
   });
 
   it('reads the selected thread index, preserving gallery and applied-receipt fields', async () => {
@@ -481,7 +483,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     hydratedRawMessages = 0;
     const result = await read();
 
-    assert.ok(hydratedRawMessages <= 512, `raw hydration ${hydratedRawMessages} exceeds the 512-message budget`);
+    assert.ok(hydratedRawMessages <= 512 + 256, 'one bounded candidate slice may inspect the gap');
     assert.equal(result.complete, false);
     assert.deepEqual(
       result.artifacts.map((artifact) => artifact.name),
@@ -489,17 +491,34 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     );
   });
 
-  it('keeps foreign-owner and unlisted-thread works private', async () => {
+  it('keeps historical candidates inside the authorized owner and project', async () => {
     const time = Date.now();
-    await appendFile(time, 'owned.pdf');
-    await appendFile(time + 1, 'foreign-owner.pdf', { userId: 'foreign-owner' });
+    const owned = await appendFile(time, 'owned.pdf');
+    await appendFile(time + 1, 'other-project.pdf', { threadId: 'thread-z' });
     await appendFile(time + 2, 'unlisted-thread.pdf', { threadId: 'foreign-thread' });
+    const foreign = await appendFile(time + 3, 'foreign-owner.pdf', { userId: 'foreign-owner' });
+    // Even a stale owner-index entry must not authorize another account's message.
+    await redis.zadd('msg:user:' + OWNER, time + 3, foreign.id);
+    for (let index = 0; index < 520; index += 1) {
+      await store.append({
+        threadId: 'thread-a',
+        userId: OWNER,
+        from: { kind: 'user', userId: OWNER },
+        content: 'Ordinary discussion',
+        mentions: [],
+        timestamp: time + 4 + index,
+      });
+    }
 
-    const result = await read();
-
+    const result = await read('&projectId=%2Ftarget');
     assert.deepEqual(
-      result.artifacts.map((artifact) => artifact.name),
-      ['owned.pdf'],
+      result.artifacts.map((artifact) => [artifact.name, artifact.sourceMessageId]),
+      [['owned.pdf', owned.id]],
+    );
+    const lobby = await read();
+    assert.deepEqual(
+      lobby.artifacts.map((artifact) => artifact.name),
+      ['other-project.pdf', 'owned.pdf'],
     );
   });
 });

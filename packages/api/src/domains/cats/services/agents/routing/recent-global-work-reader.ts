@@ -8,6 +8,9 @@ const SCAN_PAGE_SIZE = 64;
 const SCAN_MESSAGE_LIMIT = 512;
 const SCAN_ARTIFACT_LIMIT = 512;
 const PROJECT_THREAD_LIMIT = 32;
+const HISTORY_PAGE_SIZE = 256;
+const HISTORY_ROW_LIMIT = 16384;
+const HISTORY_CANDIDATE_LIMIT = 256;
 
 /** Invalidate on material publications, not streamed prose or thinking. Admission stays in the original projector. */
 export function hasRecentWorkPublication(message: StoredMessage): boolean {
@@ -93,37 +96,51 @@ function finishScan(input: {
  * independent artifact ceiling. No N×overscan can prove N distinct families.
  */
 export async function collectRecentGlobalWorkCandidates(input: {
-  store: Pick<IMessageStore, 'getOwnerBeforeBounded'>;
+  store: Pick<IMessageStore, 'getOwnerBeforeBounded' | 'getOwnerWorkCandidatesBeforeBounded'>;
   userId: string;
   threadTitles: ReadonlyMap<string, string>;
   limit: number;
   pageSize?: number;
   messageLimit?: number;
   artifactLimit?: number;
+  afterWindow?: RecentGlobalWorkScanResult;
 }): Promise<RecentGlobalWorkScanResult> {
-  const pageSize = Math.max(1, Math.floor(input.pageSize ?? SCAN_PAGE_SIZE));
-  const messageLimit = Math.max(1, Math.floor(input.messageLimit ?? SCAN_MESSAGE_LIMIT));
+  const readHistory = input.afterWindow && input.store.getOwnerWorkCandidatesBeforeBounded?.bind(input.store);
+  const threadIds = readHistory ? [...input.threadTitles.keys()] : [];
+  const pageSize = Math.max(1, Math.floor(input.pageSize ?? (readHistory ? HISTORY_PAGE_SIZE : SCAN_PAGE_SIZE)));
+  const messageLimit = Math.max(
+    1,
+    Math.floor(input.messageLimit ?? (readHistory ? HISTORY_ROW_LIMIT : SCAN_MESSAGE_LIMIT)),
+  );
   const artifactLimit = Math.min(
     SCAN_ARTIFACT_LIMIT,
     Math.max(input.limit, Math.floor(input.artifactLimit ?? SCAN_ARTIFACT_LIMIT)),
   );
   const scannedVisibleMessages: StoredMessage[] = [];
   let scannedMessages = 0;
+  let hydratedCandidates = 0;
   let cursorTime = Number.MAX_SAFE_INTEGER;
   let cursorId: string | undefined;
   let boundaryPage: BoundedOwnerMessagePage | undefined;
   let messageComplete = false;
 
-  while (scannedMessages < messageLimit) {
-    const readLimit = Math.min(pageSize, messageLimit - scannedMessages);
-    const page = await input.store.getOwnerBeforeBounded(input.userId, cursorTime, readLimit, cursorId, readLimit, {
-      includeQueuedCatMessages: true,
-      artifactProjection: true,
-    });
+  while (scannedMessages < messageLimit && (!readHistory || hydratedCandidates < HISTORY_CANDIDATE_LIMIT)) {
+    const readLimit = Math.min(
+      pageSize,
+      messageLimit - scannedMessages,
+      readHistory ? HISTORY_CANDIDATE_LIMIT - hydratedCandidates : pageSize,
+    );
+    const page: BoundedOwnerMessagePage & { candidateCount?: number } = readHistory
+      ? await readHistory(input.userId, cursorTime, readLimit, cursorId, threadIds)
+      : await input.store.getOwnerBeforeBounded(input.userId, cursorTime, readLimit, cursorId, readLimit, {
+          includeQueuedCatMessages: true,
+          artifactProjection: true,
+        });
     if (!isValidBoundedPage(page, readLimit)) {
       break;
     }
     scannedMessages += page.scannedCount;
+    hydratedCandidates += page.candidateCount ?? 0;
     scannedVisibleMessages.push(
       ...page.messages.filter(
         (message) => input.threadTitles.has(message.threadId) && isThreadMessageVisibleToViewer(message, input.userId),
@@ -142,13 +159,16 @@ export async function collectRecentGlobalWorkCandidates(input: {
     cursorId = page.nextCursor.id;
   }
 
+  const messages = input.afterWindow
+    ? [...new Map([...input.afterWindow.messages, ...scannedVisibleMessages].map((m) => [m.id, m])).values()]
+    : scannedVisibleMessages;
   return finishScan({
-    messages: scannedVisibleMessages,
+    messages,
     boundaryPage,
     threadTitles: input.threadTitles,
     artifactLimit,
     messageComplete,
-    scannedMessages,
+    scannedMessages: scannedMessages + (input.afterWindow?.scannedMessages ?? 0),
   });
 }
 
