@@ -15,7 +15,7 @@
 
 import { join } from 'node:path';
 import type { AssemblerInput, CatId } from '@cat-cafe/shared';
-import { findMonorepoRoot } from '../../utils/monorepo-root.js';
+import { resolveRuntimeAssetRoot } from '../../utils/monorepo-root.js';
 import { renderSegment } from '../cats/services/context/prompt-template-loader.js';
 import type { InvocationContext, StaticIdentityOptions } from '../cats/services/context/SystemPromptBuilder.js';
 import { buildConversationDutyPromptLines } from '../concierge/conversation-duty.js';
@@ -56,7 +56,7 @@ let cachedPipeline: HookPipeline | null = null;
 function getPipeline(): HookPipeline {
   if (cachedPipeline) return cachedPipeline;
 
-  const root = findMonorepoRoot();
+  const root = resolveRuntimeAssetRoot();
   const hooksDir = join(root, 'assets', 'prompt-hooks');
   const templatesDir = join(root, 'assets', 'prompt-templates');
 
