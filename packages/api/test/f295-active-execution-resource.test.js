@@ -7,10 +7,10 @@ const { waitForWindowsProviderFinalization } = await import('../dist/utils/windo
 
 const USER_ID = 'user-a';
 
-function buildDeps() {
+function buildDeps(projectPath = '/project/cafe') {
   const threads = [
-    { id: 'thread-a', title: 'A', projectPath: '/project/cafe', createdBy: USER_ID },
-    { id: 'thread-b', title: 'B', projectPath: '/project/cafe', createdBy: USER_ID },
+    { id: 'thread-a', title: 'A', projectPath, createdBy: USER_ID },
+    { id: 'thread-b', title: 'B', projectPath, createdBy: USER_ID },
     { id: 'thread-c', title: 'C', projectPath: '/project/other', createdBy: USER_ID },
   ];
   const executions = new Map([
@@ -479,6 +479,21 @@ describe('F295 user/project active execution resource', () => {
   });
 
   it('single-flights concurrent callers for the same user and project', async () => {
+    // This stored project selector bypasses filesystem resolution before the single-flight lookup.
+    const projectPath = 'default';
+    await app.close();
+    deps = buildDeps(projectPath);
+    app = Fastify();
+    const secondHandlerStarted = Promise.withResolvers();
+    let handlersStarted = 0;
+    app.addHook('preHandler', (_request, _reply, done) => {
+      done();
+      // The handler has queued its project selector continuation before the test wakes.
+      if (++handlersStarted === 2) secondHandlerStarted.resolve();
+    });
+    registerActiveExecutionRoutes(app, deps);
+    await app.ready();
+
     let activeBuilders = 0;
     let maxBuildersPerKey = 0;
     let signalBuilderEntered;
@@ -499,10 +514,10 @@ describe('F295 user/project active execution resource', () => {
       return listByProject(...args);
     });
 
-    const first = inject(app, '/project/cafe');
+    const first = inject(app, projectPath);
     await builderEntered;
-    const second = inject(app, '/project/cafe');
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = inject(app, projectPath);
+    await secondHandlerStarted.promise;
     releaseProjectRead();
     const responses = await Promise.all([first, second]);
 
@@ -512,6 +527,7 @@ describe('F295 user/project active execution resource', () => {
     );
     assert.equal(maxBuildersPerKey, 1);
     assert.equal(deps.threadStore.listByProject.mock.callCount(), 1);
+    assert.deepEqual(deps.threadStore.listByProject.mock.calls[0].arguments, [USER_ID, projectPath]);
   });
 
   it('isolates overlapping project resources and rejects a foreign user scope', async () => {
