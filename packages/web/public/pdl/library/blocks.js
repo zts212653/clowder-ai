@@ -129,7 +129,7 @@ Object.assign(PDL_SCHEMA, {
   more: { args: 1, items: 1, k: 1, label: 1, menu: 1, size: ['s', 'm'], variant: R('more'), when: 1 },   /* items：菜单项在这里声明（pvMenu）；menu：老的按名字登记的菜单 */
   notice: { action: 1, each: 1, from: 1, items: 1, note: 1, num: 1, parts: 1, strong: 1, text: 1, tone: ['$', 'info', 'ok', 'warn', 'danger'], when: 1 },
   ordered: { blocks: 1, order: 1, when: 1 },
-  picker: { act: 1, args: 1, items: 1, auto: 1, autoTip: 1, check: 1, disabled: 1, icon: 1, label: 1, parts: 1, prefix: 1, tip: 1, when: 1, who: 1 },
+  picker: { act: 1, args: 1, items: 1, auto: 1, autoTip: 1, check: 1, disabled: 1, icon: 1, keepValue: 1, label: 1, parts: 1, prefix: 1, tip: 1, when: 1, who: 1 },
   pre: { annotations: 1, rows: 1, text: 1, when: 1 },
   pop: { blocks: 1, page: 1, pos: 1, view: 1, label: 1, variant: R('pop'), when: 1 },
   opts: { empty: 1, from: 1, when: 1 },
@@ -166,6 +166,8 @@ Object.assign(PDL_SCHEMA, {
   avatar: { args: 1, lead: 1, size: ['$', 'xs', 's', 'm', 'l', 'xl'], upload: 1 },
   color: { id: 1, input: 1, label: 1, preview: 1, slots: ['name'], value: 1, when: 1 }
 });
+PDL_REPLACE_LEGACY_OMISSIONS.picker = ['keepValue'];
+
 const RESULT_TONE = { approved: 'ok', rejected: 'danger' };
 /* 按钮的两个外壳角色（PDL_ROLES.button）：drawer = 打开侧栏抽屉（只在侧栏收成抽屉时出现）；reveal = 把收起的侧栏放回来（侧栏是抽屉时没有它）。出不出现由组件库的样式按容器决定 */
 const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand' };   /* 决定结果的状态 → 色调（组件自己的表） */
@@ -367,7 +369,8 @@ function pvControl(c, sc, root) {
     case 'picker': {   /* 输入框里的“项目 / 发给”：图标或头像 + 当前值 + 下箭头，可带“自动”标记 */
       const lead = c.who ? whoAva(P(c.who), { size: 'sm', tip: false }) : icon(c.icon, 14), dis = c.disabled != null && !!P(c.disabled);
       if (c.check != null) { const on = !!P(c.check); return '<button type="button" class="target" role="checkbox" aria-checked="' + on + '" data-act="' + c.act + '"' + data + (dis ? ' disabled' : '') + '>' + checkInd(on) + (c.prefix ? '<span class="hide-sm">' + h(c.prefix) + '</span>' : '') + pvText(c.label, sc, root) + '</button>'; }
-      return '<button type="button" class="target" data-act="' + c.act + '"' + data + ' data-tip="' + pvText(c.tip, sc, root) + '"' + (dis ? ' disabled' : '') + '>' + (c.prefix ? '<span class="hide-sm">' + h(c.prefix) + '</span> ' : '') + lead + '<span class="' + (c.who ? 'hide-sm' : 'cafe-ellip') + '">' + pvJoin(c.parts || [{ text: c.label }], sc, root, ' ') + '</span>' + icon('down', c.who ? 14 : 12) + (P(c.auto) ? '<span class="c auto-tag" data-tip="' + h(c.autoTip || '') + '">' + h(tc('modeThumb.label.system')) + '</span>' : '') + '</button>';
+      const valueClass = c.who ? (P(c.keepValue) ? 'picker-value' : 'hide-sm picker-value') : 'cafe-ellip';
+      return '<button type="button" class="target" data-act="' + c.act + '"' + data + ' data-tip="' + pvText(c.tip, sc, root) + '"' + (dis ? ' disabled' : '') + '>' + (c.prefix ? '<span class="hide-sm">' + h(c.prefix) + '</span> ' : '') + lead + '<span class="' + valueClass + '">' + pvJoin(c.parts || [{ text: c.label }], sc, root, ' ') + '</span>' + icon('down', c.who ? 14 : 12) + (P(c.auto) ? '<span class="c auto-tag" data-tip="' + h(c.autoTip || '') + '">' + h(tc('modeThumb.label.system')) + '</span>' : '') + '</button>';
     }
     case 'send': {   /* 发送 / 停止 */
       if (P(c.stop)) return P(c.stopping) ? ('<button type="button" class="send stop" disabled aria-label="' + h(tc('composer.stopping')) + '" data-tip="' + h(tc('composer.stopping')) + '">') + icon('stop', 14) + '</button>' : ('<button type="button" class="send stop" data-act="stop" aria-label="' + h(tc('composer.stop')) + '" data-tip="' + h(tc('composer.stop')) + '">') + icon('stop', 14) + '</button>';

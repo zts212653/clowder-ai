@@ -141,7 +141,7 @@ function pdlPluginNeed(pk) {
 }
 treeMatch('[data-entry^="plugin:"]', function (el) { const id = el.dataset.entry; pdlPluginNeed(id.slice(7, id.indexOf('/'))); });   /* 插件插进来的节点进了文档（进树通知） */
 /* 插件组件：片段的 components { js, css } 只画（组件库同一种写法），新增的名字在 plugin:<插件>/ 下；replaces { 块类型: { use, props } } 全局替换宿主的这个块，
-   props 要和 PDL_SCHEMA 里这个块的属性一样。同一个块同一时间只有一个启用中的替换者：启用时应用查 pdlReplaceConflict，冲突就不启用。
+   props 要匹配 PDL_SCHEMA 的完整属性，或组件库保留的旧契约。同一个块同一时间只有一个启用中的替换者：启用时应用查 pdlReplaceConflict，冲突就不启用。
    有 replaces 的插件随索引加载组件（替换从第一屏起就要生效），其余随子树。脚本收不回：组件变了的更新整页重新载入 */
 const PDL_COMP_LOADED = {};   /* 插件 → 已运行的组件（原文）；替换表 PDL_REPLACES 在 pdl-view.js（画块的地方） */
 function pdlComponentsLoad(c, pk) {
@@ -155,10 +155,18 @@ function pdlComponentsLoad(c, pk) {
   bad.forEach(function (k) { delete PDL_COMPONENTS[k]; });   /* 只能在自己的命名空间里新增 */
   return bad.length ? 'component ' + bad.join(', ') : '';
 }
+/* 组件库可为已发布的完整替换契约声明当时尚未出现的属性。 */
+const PDL_REPLACE_LEGACY_OMISSIONS = Object.create(null);
 function pdlReplacesWhy(frag, pk) {
   return Object.keys(frag.replaces || {}).map(function (t) {
-    const r = frag.replaces[t], want = Object.keys(PDL_SCHEMA[t] || {}).sort().join(), have = (r.props || []).slice().sort().join();
-    return !PDL_SCHEMA[t] ? 'replaces ' + t + ': not a block' : r.use.indexOf('plugin:' + pk + '/') !== 0 || !PDL_COMPONENTS[r.use] ? 'replaces ' + t + ': ' + r.use : want !== have ? 'replaces ' + t + ': props differ' : '';
+    const r = frag.replaces[t], schema = PDL_SCHEMA[t];
+    if (!schema) return 'replaces ' + t + ': not a block';
+    if (r.use.indexOf('plugin:' + pk + '/') !== 0 || !PDL_COMPONENTS[r.use]) return 'replaces ' + t + ': ' + r.use;
+    const want = Object.keys(schema).sort(), have = (r.props || []).slice().sort();
+    const matches = function (keys) { return have.length === keys.length && keys.every(function (key, i) { return key === have[i]; }); };
+    const legacy = PDL_REPLACE_LEGACY_OMISSIONS[t];
+    if (matches(want) || (legacy && matches(want.filter(function (key) { return legacy.indexOf(key) < 0; })))) return '';
+    return 'replaces ' + t + ': props differ';
   }).filter(Boolean);
 }
 function pdlReplacesSet(frag, pk) {

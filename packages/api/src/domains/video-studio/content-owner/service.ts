@@ -1,13 +1,17 @@
+import { ContentOwnerConflictError, ContentOwnerNotFoundError } from '../../content-owner/errors.js';
 import { CollectiveContentCustody } from './collective-snapshot.js';
 import { type ContentCommitInput, commitContentRevision, resolveReplay } from './commit-revision.js';
-import { ContentOwnerConflictError, ContentOwnerNotFoundError } from './errors.js';
 import {
   type ImportContentStreamInput,
   persistContentStream,
   type SettleContentStreamInput,
 } from './stream-service.js';
 
-export { ContentOwnerConflictError, ContentOwnerIdempotencyError, ContentOwnerNotFoundError } from './errors.js';
+export {
+  ContentOwnerConflictError,
+  ContentOwnerIdempotencyError,
+  ContentOwnerNotFoundError,
+} from '../../content-owner/errors.js';
 
 import { join } from 'node:path';
 import {
