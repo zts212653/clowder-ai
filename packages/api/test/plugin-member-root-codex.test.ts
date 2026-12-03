@@ -99,11 +99,12 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
     invocationId,
     executionAccountProjectRoot: root,
     codexAccountLaunch,
-    accountEnv: { OPENAI_API_KEY: apiKey, OPENAI_BASE_URL: baseUrl },
+    accountEnv: { OPENAI_BASE_URL: baseUrl },
     callbackEnv: {
       CAT_CAFE_INVOCATION_ID: invocationId,
       CAT_CAFE_CALLBACK_TOKEN: 'fixture-callback',
       CAT_CAFE_OPENAI_MODEL_OVERRIDE: 'gpt-5.4',
+      OPENAI_API_KEY: apiKey,
     },
     executionPreferences: {
       clientId: 'openai',
@@ -180,6 +181,25 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
     }),
     undefined,
   );
+  assert.equal(
+    grantAgentAdapterNativeRuntime({
+      ...request,
+      hostSession: {
+        ...request.hostSession,
+        hostOptions: {
+          ...hostOptions,
+          pluginNativeLaunch: {
+            ...hostOptions.pluginNativeLaunch,
+            server: {
+              ...hostOptions.pluginNativeLaunch.server,
+              env: { ...hostOptions.pluginNativeLaunch.server.env, openai_api_key: 'fixture-mcp-value' },
+            },
+          },
+        },
+      },
+    }),
+    undefined,
+  );
 
   const start = (options: AgentServiceOptions = hostOptions) =>
     grantAgentAdapterNativeRuntime({
@@ -237,7 +257,9 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
   );
   assert.ok(receipt.args.includes('permissions.plugin_native_public.network={enabled=false}'));
   assert.equal(receipt.args.includes('--sandbox'), false);
-  assert.equal(receipt.args.filter((value: string) => value.startsWith('mcp_servers=')).length, 1);
+  const mcpArgs = receipt.args.filter((value: string) => value.startsWith('mcp_servers='));
+  assert.equal(mcpArgs.length, 1);
+  assert.doesNotMatch(mcpArgs[0], /OPENAI_API_KEY/);
   assert.doesNotMatch(JSON.stringify(receipt.args), /test-scoped-api|fixture-callback|test-tool-token/);
   await assert.rejects(access(receipt.home), { code: 'ENOENT' });
   await assert.rejects(run(plan, t.signal), /outside the Host grant/);

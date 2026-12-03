@@ -73,7 +73,8 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
     !isAbsolute(accountProject) ||
     preferences?.clientId !== 'openai' ||
     port.sandbox.workspaceRoot !== scope.cwd ||
-    options.workingDirectory !== scope.cwd
+    options.workingDirectory !== scope.cwd ||
+    Object.keys(port.server.env).some((name) => ['OPENAI_API_KEY', 'CODEX_API_KEY'].includes(name.toUpperCase()))
   )
     return;
   const model = options.callbackEnv?.CAT_CAFE_OPENAI_MODEL_OVERRIDE ?? preferences.model;
@@ -85,12 +86,12 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
     (accountLaunch.authMode === 'api_key' ? CODEX_API_DEFAULT_BASE_URL : undefined);
   const assertAccount = () => {
     const current = resolveByAccountRef(accountProject, account.accountRef);
+    const expectedApiKey = options.accountEnv?.OPENAI_API_KEY ?? options.callbackEnv?.OPENAI_API_KEY;
     if (
       current?.client !== 'openai' ||
       current.authType !== account.authType ||
       validateRuntimeProviderBinding('openai', current, model) ||
-      (current.authType === 'api_key' &&
-        current.apiKey !== (options.accountEnv?.OPENAI_API_KEY ?? options.callbackEnv?.OPENAI_API_KEY)) ||
+      (current.authType === 'api_key' && (!current.apiKey || current.apiKey !== expectedApiKey)) ||
       (current.baseUrl && current.baseUrl !== baseUrl)
     )
       throw new Error('Codex scoped account changed');
@@ -100,6 +101,7 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
       latest.accountOwnerRoot !== accountLaunch.accountOwnerRoot
     )
       throw new Error('Codex scoped account changed');
+    return current.authType === 'api_key' ? current.apiKey : undefined;
   };
 
   if (request.action === 'openSession') {
@@ -148,9 +150,13 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
       const prompt = input.stdin;
       return (async function* () {
         lifetime.throwIfAborted();
-        assertAccount();
+        const apiKey = assertAccount();
         const native = await prepareCodexNativeLaunch(
-          { ...options, signal: lifetime },
+          {
+            ...options,
+            signal: lifetime,
+            ...(apiKey ? { accountEnv: { ...options.accountEnv, OPENAI_API_KEY: apiKey } } : {}),
+          },
           'exec_json',
           true,
           catId,
