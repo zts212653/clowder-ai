@@ -1,4 +1,4 @@
-{
+{"pluginEntries":{"loading":"Loading plugin entries…","failed":"Could not load plugin entries."},
   "accounts": {
     "googleCloud": "Google Cloud (Vertex AI · {0})",
     "form": {

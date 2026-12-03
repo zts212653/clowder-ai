@@ -8,6 +8,7 @@ export type SidebarSystemKind = 'connector_hub' | 'eval_domain' | 'cat_bedroom' 
 export interface SidebarPresence {
   readonly status: SidebarPresenceStatus;
   readonly cats?: readonly string[];
+  readonly finalizingCats?: readonly string[];
   readonly activeSince?: number;
 }
 
@@ -52,12 +53,13 @@ export interface SidebarProjectionState {
   rows: readonly SidebarSnapshotRow[];
   appliedGeneration: number;
   hasCanonicalSnapshot: boolean;
+  hasOlderThreads: boolean;
   pendingThreadCommands: Readonly<Record<string, PendingSidebarCommand>>;
   refreshing: boolean;
   applySidebarSnapshot: (
     snapshot: readonly SidebarSnapshotRow[],
     requestGeneration: number,
-    options?: { source?: 'server' | 'cache' },
+    options?: { source?: 'server' | 'cache'; hasOlderThreads?: boolean },
   ) => boolean;
   beginSidebarCommand: <F extends SidebarCommandField>(
     threadId: string,
@@ -86,7 +88,11 @@ function copySnapshotRow(row: SidebarSnapshotRow): SidebarSnapshotRow {
     participants: [...row.participants],
     labels: [...row.labels],
     preferredCats: [...row.preferredCats],
-    presence: { ...row.presence, ...(row.presence.cats ? { cats: [...row.presence.cats] } : {}) },
+    presence: {
+      ...row.presence,
+      ...(row.presence.cats ? { cats: [...row.presence.cats] } : {}),
+      ...(row.presence.finalizingCats ? { finalizingCats: [...row.presence.finalizingCats] } : {}),
+    },
   };
 }
 
@@ -131,12 +137,14 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
   rows: [],
   appliedGeneration: 0,
   hasCanonicalSnapshot: false,
+  hasOlderThreads: false,
   pendingThreadCommands: {},
   refreshing: false,
 
   applySidebarSnapshot: (snapshot, requestGeneration, options = {}) => {
     const applyStartedAt = performance.now();
     const source = options.source ?? 'server';
+    const hasOlderThreads = options.hasOlderThreads === true;
     const state = get();
     if (source === 'cache') {
       if (state.hasCanonicalSnapshot) return false;
@@ -147,6 +155,7 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
     const rows = snapshot.map(copySnapshotRow);
     set({
       rows,
+      hasOlderThreads,
       ...(source === 'server' ? { appliedGeneration: requestGeneration, hasCanonicalSnapshot: true } : undefined),
       pendingThreadCommands:
         source === 'server' ? retireObservedCommands(rows, state.pendingThreadCommands) : state.pendingThreadCommands,
@@ -154,7 +163,7 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
 
     if (source === 'server') {
       recordSidebarClientApply(rows.length, Math.round((performance.now() - applyStartedAt) * 1_000) / 1_000);
-      void saveSidebarSnapshot(rows).catch(() => {});
+      if (!hasOlderThreads) void saveSidebarSnapshot(rows).catch(() => {});
     }
     return true;
   },
@@ -274,6 +283,9 @@ export function parseSidebarSnapshotRows(value: unknown): SidebarSnapshotRow[] {
     const status = ['idle', 'working', 'done', 'error'].includes(String(rawPresence.status))
       ? (rawPresence.status as SidebarPresenceStatus)
       : 'idle';
+    const cats = strings(rawPresence.cats);
+    const finalizingCats =
+      status === 'working' ? strings(rawPresence.finalizingCats).filter((id) => cats.includes(id)) : [];
     const systemKind = ['connector_hub', 'eval_domain', 'cat_bedroom', 'memory_ops', 'collective_channel'].includes(
       String(raw.systemKind),
     )
@@ -295,7 +307,8 @@ export function parseSidebarSnapshotRows(value: unknown): SidebarSnapshotRow[] {
       hasUserMention: raw.hasUserMention === true,
       presence: {
         status,
-        ...(strings(rawPresence.cats).length > 0 ? { cats: strings(rawPresence.cats) } : {}),
+        ...(cats.length ? { cats } : {}),
+        ...(finalizingCats.length ? { finalizingCats } : {}),
         ...parseActiveSince(status, rawPresence.activeSince),
       },
     });

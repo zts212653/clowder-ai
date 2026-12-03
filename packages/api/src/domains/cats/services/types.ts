@@ -1106,6 +1106,10 @@ export interface LocalSessionReadInput {
 }
 
 export interface AgentServiceOptions {
+  /** Exit of the exact direct ACP child after the stop grace period. Host-local only. */
+  onAcpCarrierLateExit?: (
+    exit: Promise<{ exitedAt: number; code: number | null; signal: NodeJS.Signals | null }>,
+  ) => void;
   /** Host-only observer for recall arguments received before the tool result. */
   onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
   /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */

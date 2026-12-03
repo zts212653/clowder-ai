@@ -304,6 +304,7 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
         input.providerTeardownAt === undefined ? '' : String(input.providerTeardownAt),
         HOST_SLEEP_TERMINAL_REASON,
         RESTART_SHUTDOWN_TERMINAL_REASON,
+        input.respectRecordedUserStop ? '1' : '',
       ),
     );
     if (result === -2) throw new Error('provider_teardown_unconfirmed');

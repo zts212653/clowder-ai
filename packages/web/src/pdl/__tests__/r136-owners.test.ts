@@ -90,7 +90,7 @@ it('generates suggestions without writes and accepts only the reviewed row using
   });
   const hook = renderHook(() => useSidebarBindings(data, true));
   await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
-  let generate!: Promise<boolean>;
+  let generate!: ReturnType<ReturnType<typeof useSidebarBindings>['action']>;
   await act(() => {
     generate = hook.result.current.action('clSuggest', {});
   });
@@ -372,7 +372,7 @@ it('keeps classification failure in the existing reader error state and retries 
     suggestions: [],
   });
   failed = false;
-  let retry!: Promise<boolean>;
+  let retry!: ReturnType<ReturnType<typeof useSidebarBindings>['action']>;
   await act(() => {
     retry = hook.result.current.action('clSuggest', {});
   });

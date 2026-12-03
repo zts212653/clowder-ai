@@ -1,6 +1,6 @@
 import { MAX_HTML_WORK_BYTES, MAX_HTML_WORK_VERSIONS } from '@cat-cafe/shared';
+import { ContentOwnerCapacityError, ContentOwnerIdempotencyError } from '../../content-owner/errors.js';
 import { type CollectiveContentScopeV1, requireCollectiveContentCapacity } from './collective-scope.js';
-import { ContentOwnerCapacityError, ContentOwnerIdempotencyError } from './errors.js';
 import { createReceiptId } from './operation-identity.js';
 import type { ProjectContentOwnerStore, ProjectContentStateV1 } from './store.js';
 import type { ContentStream } from './stream-content.js';

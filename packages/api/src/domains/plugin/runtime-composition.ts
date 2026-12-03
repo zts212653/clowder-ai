@@ -12,6 +12,7 @@ import type { IConnectorThreadBindingStore } from '../../infrastructure/connecto
 import { WhisperSttProvider } from '../../infrastructure/connectors/media/WhisperSttProvider.js';
 import { createModuleLogger } from '../../infrastructure/logger.js';
 import type { AgentKeyRegistry } from '../cats/services/agents/agent-key/AgentKeyRegistry.js';
+import type { SessionImplementationRegistry } from '../cats/services/agents/session-contract/implementation-registry.js';
 import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
@@ -49,6 +50,7 @@ import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-ru
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
+import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -150,6 +152,8 @@ export interface DormantPluginRuntimeCompositionOptions {
     import('../cats/services/stores/redis/RedisInvocationRecordStore.js').RedisInvocationRecordStore,
     'usageIndex'
   >;
+  readonly agentSessionImplementations?: SessionImplementationRegistry;
+  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -189,6 +193,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   /** Injectable so dependency-bearing builtin packages can be tested without network installs. */
   readonly builtinPackages?: BuiltinPluginPackageMaterializer;
   readonly contract?: PackageAdmissionContractRuntime;
+  /** Optional prewarmed client so startup can overlap the worker's module load with route setup. */
+  readonly stateClient?: PluginStateClient;
   readonly now?: () => number;
   /** F202 W2-6b: told of each failed runtime start; defaults to the Host's `plugin/lifecycle` error log. */
   readonly onPluginStartFailure?: PluginStartFailureObserver;
@@ -258,6 +264,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
 }
 
 export interface DormantPluginRuntimeComposition {
+  readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
   readonly configuration: PluginRuntimeConfigurationPort;
@@ -326,7 +333,7 @@ export function createDormantPluginRuntimeComposition(
   const paths = options.paths
     ? normalizePaths(options.paths)
     : resolvePluginRuntimePersistencePaths(options.projectRoot);
-  const stateClient = new PluginStateClient();
+  const stateClient = options.stateClient ?? new PluginStateClient();
   const inventoryStore = new SqlitePluginInventoryStore(paths.inventorySnapshotPath, {
     client: stateClient,
     ...(options.contract === undefined ? {} : { contract: options.contract }),
@@ -661,6 +668,8 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
+  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.resolveAgentAdapterV2Transport);
+  const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(
     inventoryStore,
     {
@@ -679,6 +688,7 @@ export function createDormantPluginRuntimeComposition(
       packages,
       configuration,
       agentSessionProviders: options.agentSessionProviders?.(packages, configuration),
+      registerAgentAdapter: registry ? (admission) => agentAdapters.registerSession(admission, registry) : undefined,
       ...(options.cloudConversationHosts === undefined
         ? {}
         : { cloudConversationHosts: options.cloudConversationHosts }),
@@ -754,6 +764,7 @@ export function createDormantPluginRuntimeComposition(
     externalAccess,
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
+    agentAdapters,
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),

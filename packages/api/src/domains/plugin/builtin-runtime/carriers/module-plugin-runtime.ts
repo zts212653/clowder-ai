@@ -12,6 +12,7 @@ import type { EntrustedWorkChangeReason } from '../../../growing/EntrustedWorkLi
 import type { MessagingService } from '../../../messaging/messaging-service.js';
 import type { SubscriptionDelivery } from '../../../messaging/subscription-delivery.js';
 import { type PluginInvocationOutcome, settlePluginInvocation } from '../../carrier/host-invocation.js';
+import { type AgentAdapterDeclaration, agentAdapterDeclaration } from '../../declared/agent-adapter-contract.js';
 import type { SharedMcpFactory } from '../../declared/shared-mcp-factory.js';
 import { type ModuleExecutionLease, ModuleExecutionWorker } from '../../execution-worker/client.js';
 import { manageExecutionActivation } from '../../execution-worker/managed-activation.js';
@@ -55,6 +56,7 @@ import {
   type ResolvedConfigurationField,
   resolveManifestConfiguration,
 } from '../../manifest-configuration-projection.js';
+import { readPackageAgentAdapterDeclaration } from '../../read-package-capabilities.js';
 import type { BundledPluginRuntime } from './bundled-runtime-carrier.js';
 import { snapshotModuleAuthority } from './module-authority-snapshot.js';
 import { createModuleHostInvocation, exposesModuleAction, projectOwnerHttpContext } from './module-host-invocation.js';
@@ -178,6 +180,7 @@ export interface ModulePluginRuntimeOptions {
 }
 
 interface LoadedModule {
+  readonly agentAdapter?: AgentAdapterDeclaration;
   readonly packageRecord: ExecutablePluginPackageRecord;
   readonly packageDigest: string;
   readonly manifest: PluginManifest;
@@ -316,6 +319,9 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     try {
       const { entrypoint } = await verifyPackageEntrypoint(packageRecord, located);
       // Keep executable admission adjacent to sending the verified private path to the worker.
+      await located.verifyIntegrity();
+      const rawAdapter = await readPackageAgentAdapterDeclaration(located.rootDir);
+      const adapter = rawAdapter === undefined ? undefined : agentAdapterDeclaration.parse(rawAdapter);
       await located.verifyIntegrity();
       const loadedExecution = await loadExecutionDefinition<PluginModuleDefinitionShape>(
         this.#execution,
@@ -475,7 +481,16 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       }
       activation = candidate;
       assertActivation();
+      const missingOperation = adapter?.operations.find(
+        (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
+      );
+      if (missingOperation)
+        throw new ExternalPluginRuntimeError(
+          'INVALID_ENTRYPOINT',
+          `Agent adapter lacks declared operation ${missingOperation}`,
+        );
       this.#loaded.set(pluginInstanceId, {
+        agentAdapter: adapter,
         packageRecord,
         located,
         definition: plugin,
@@ -730,13 +745,18 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     });
   };
 
-  invoke(pluginInstanceId: string, method: string, params: unknown): Promise<unknown> {
-    return this.attemptInvoke(pluginInstanceId, method, params).then(settlePluginInvocation);
+  invoke(pluginInstanceId: string, method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+    return this.attemptInvoke(pluginInstanceId, method, params, signal).then(settlePluginInvocation);
   }
 
   /** Invoke, also saying whether the module's action was entered when it fails (F202 W2-3 h3b). */
-  attemptInvoke(pluginInstanceId: string, method: string, params: unknown): Promise<PluginInvocationOutcome> {
-    return createModuleHostInvocation({ runtime: this }).attempt(pluginInstanceId, method, params);
+  attemptInvoke(
+    pluginInstanceId: string,
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<PluginInvocationOutcome> {
+    return createModuleHostInvocation({ runtime: this }).attempt(pluginInstanceId, method, params, signal);
   }
 
   exposesAction(pluginInstanceId: string, method: string): boolean {
@@ -747,6 +767,11 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     const loaded = this.#loaded.get(pluginInstanceId);
     return loaded?.execution.exited ? undefined : loaded?.publicActions;
   }
+  agentAdapter(pluginInstanceId: string, packageDigest: string): AgentAdapterDeclaration | undefined {
+    const loaded = this.#loaded.get(pluginInstanceId);
+    if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapter;
+  }
+
   completion(pluginInstanceId: string): Promise<Error | undefined> | undefined {
     return this.#loaded.get(pluginInstanceId)?.execution.completion;
   }

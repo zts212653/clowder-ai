@@ -370,8 +370,7 @@ const PROPOSED_ACTION_EXECUTABLE_CONTRACT_DESCRIPTION =
   'The executable proposed action is implement + implementer + task_done with subject:task:<taskId>. Local cat review uses an ordinary durable handoff with localReviewVerdict + reviewedHeadSha + accepted-source fields.';
 
 const LOCAL_REVIEW_MESSAGE_USAGE_DESCRIPTION =
-  'GOTCHA: Ordinary messages, completion reports and review requests omit localReviewVerdict, reviewedHeadSha, reviewSubjectRef, acceptedSourceRef and acceptedRevision. Put the requested PR, exact HEAD and accepted source in content. ' +
-  'Only the reviewer returning a completed local-review result supplies those fields together, with clientMessageId and a routed author target; omit action, proposedAction and coordination on that result. Never invent a verdict to send a request or ordinary report. ';
+  'Only a completed local review result uses localReviewVerdict, reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision and clientMessageId together. It needs no action lease. Route it to @author without action, proposedAction or coordination. Put review requests and their PR, exact HEAD and accepted source in content. ';
 
 const IMPLEMENTATION_REVIEW_ANCHOR_ERROR =
   'acceptedSourceRef/acceptedRevision require localReviewVerdict; they are not implementation authorization. ' +
@@ -3541,29 +3540,15 @@ export const callbackTools = [
   defineCanonicalTool({
     name: 'cat_cafe_post_message',
     description:
-      "Post a proactive async message to the caller's authorized target, optionally waking one cat as an ordinary notification or a fenced same-thread structured single successor. " +
-      'Principal contract: invocation-token registration uses the current thread and omits threadId; agent-key-only registration requires threadId because it has no current invocation thread. ' +
-      'Use when: sharing a mid-task update, routing one ordinary @ notification, or handing one named external action to one successor with action.mode="single". ' +
-      'NOT for: invocation-token delivery to another thread (use cross_post_message) or deliberate independent multi-cat review/ideation (use multi_mention with mode="parallel"). ' +
-      'Output: the message is persisted in the principal-selected thread; routed targets are queued, and action conflicts return safe_wait without creating work. ' +
-      'For an answer with original-source citations, pass searchAnswer={query,selections} and stable clientMessageId; the Host verifies the selected quotes and binds its card to this message. Full reads supply contentRevision and sourceParts. Selection reasons remain your judgment. Ordinary updates need no card. ' +
+      'Post a proactive mid-task update, ordinary notification or same-thread structured single successor (action.mode="single"). ' +
+      'Invocation-token registration uses the current thread and omits threadId; agent-key-only registration requires threadId. Use cross_post_message for another thread, and multi_mention with mode="parallel" for independent fan-out. ' +
+      'Route with targetCats or a line-start @mention. A post_message is always its own durable message, separate from your final reply. A receipt confirms submission; wait for the recipient to reply. Repeat the @ in final text only if delivery failed (for example, expired credentials / 401). ' +
+      'For original-source citations, use searchAnswer={query,selections} and stable clientMessageId. Full reads supply contentRevision and sourceParts; the Host verifies quotes and binds the card. ' +
       LOCAL_REVIEW_MESSAGE_USAGE_DESCRIPTION +
-      'Examples: ordinary update {"content":"Verification complete."}; review request {"content":"@sonnet\\nReview pr:owner/repo#123 at the exact HEAD and accepted source cited here.","targetCats":["sonnet"]}. ' +
-      "The receipt acknowledges submission, not the recipient's answer; wait for an inbound reply before claiming their result. " +
-      'GOTCHA: use one delivery carrier per intended hop. After a successful routed post, repeating the same line-start @mention in final text creates another hop; use that text fallback when the post failed. ' +
-      'Scarce dossier engagementPolicy seats receive effectClass=fyi or coordination.phase=terminal unread without waking; deliveredWithoutWake confirms delivery, not reading. Active coordination, actions and localReviewVerdict retain their wake. ' +
-      'GOTCHA: action is Task-backed implement work: subjectRef=subject:task:<taskId>, terminalPredicate={kind:"task_done"}, explicit clientMessageId and exactly one targetCats entry. For ordinary work (work Task, no namespaced subject or entrusted contract), send expectedOwnerRevision from list_tasks and optionally stopPreviousExecution; the server reuses Task/Message/Queue, reports queueing separately from execution, and never requires lease replacement or another approval for the same authorized work. Ordinary existing-owner notifications need no action; removing action does not authorize new work. ' +
-      'For a direct Claim/Release chain, pass coordination.phase=active on work hops and terminal on the final delivery; terminal recipients may clean-stop without another @. ' +
-      'A terminal transition may close the incoming coordination or an active coordination started by this invocation; unproven or conflicting ids/subjects fail with HTTP 409 before persistence. After an incoming terminal, repeating that incoming lineage with an authored target starts new active work. ' +
-      'A reply after terminal is a quiet courtesy ACK only when it has no explicit routing credential; line-start @mentions and structured targetCats always start a new active routing generation and remain subject to the normal loop-streak guard. ' +
-      'For a local review result, route an ordinary @author message with localReviewVerdict + exact reviewedHeadSha + reviewSubjectRef + acceptedSourceRef + acceptedRevision + clientMessageId. This durable fact needs no action lease, coordination generation, replacement, or issuer route. Public prose is never parsed. ' +
-      'Governed lease work alone uses existing_standing + groundingEvidenceRef or returnToPredecessor. Ordinary Task handoff uses the current assignment revision; its original home, source, approvals and WIP remain canonical. ' +
-      'GOTCHA: structured action metadata currently requires invocation-token auth; agent-key callers fail closed with the non-retryable action_agent_key_unsupported status and never send an unfenced fallback. ' +
-      'F247: gpt-pro agent-key returns copy only replyTo=sourceMessageId from the runtime delta; the server admits it only when an exact server-custodied dispatch grant exists. ' +
-      'A post_message is always its own durable message, separate from your final reply. ' +
-      'To hand off without structured action identity, write @猫名 on its own line at the START of the line (sentence-internal @mention does NOT route). ' +
-      'GOTCHA: This tool uses callback credentials that expire — if it fails with 401, fall back to line-start @mention in your response text. ' +
-      'GOTCHA: Do NOT use this for routine replies — only for mid-task proactive messages when you need to share something before your response completes.',
+      'For Claim/Release, use coordination.phase=active for work and terminal to close incoming or invocation-owned coordination. Invalid lineage fails 409; terminal recipients may stop. A reply is a quiet courtesy ACK only when it has no explicit routing credential; line-start @mentions and structured targetCats always start a new active generation. ' +
+      'For scarce engagementPolicy seats, fyi and terminal deliver unread without waking (deliveredWithoutWake); active work, actions and review results wake. ' +
+      'Structured action requires invocation auth, subjectRef=subject:task:<taskId>, terminalPredicate={kind:"task_done"}, clientMessageId and exactly one targetCats entry. For ordinary Task handoff use expectedOwnerRevision from list_tasks and optionally stopPreviousExecution. Existing approvals carry forward; queueing is separate from execution. Conflicts yield safe_wait. For governed leases use existing_standing + groundingEvidenceRef or returnToPredecessor. Use ordinary delivery for a status update to the existing owner. ' +
+      'Agent-key actions fail closed (action_agent_key_unsupported). GPT Pro agent-key returns use replyTo=sourceMessageId from the runtime delta; an exact server-custodied grant is required.',
     inputSchema: postMessageInputSchema,
     handler: handlePostMessage,
     governance: {
@@ -3794,30 +3779,15 @@ export const callbackTools = [
   defineCanonicalTool({
     name: 'cat_cafe_cross_post_message',
     description:
-      'Post a message to a specific thread by threadId (cross-thread notification). ' +
-      'Use when you need to notify a different thread about something relevant. ' +
-      'NOT for: posting to your own current thread (use post_message instead). ' +
-      'Output: message appears in the target thread as a new message visible to all participants. ' +
+      'Post a durable message in another thread. Verify the owning threadId with list_threads and thread context, or use the exact parent-thread credentials. Supply targetCats or a line-start @mention; delivery without a recipient is rejected. Use post_message in the current thread. ' +
       LOCAL_REVIEW_MESSAGE_USAGE_DESCRIPTION +
-      'Example ordinary report: {"threadId":"thread_target","targetCats":["codex61-sol"],"content":"Verification complete; evidence is cited here."}. Review requests use the same ordinary carrier; add the requested PR/HEAD/source to content. ' +
-      'ROUTING: You MUST name recipients — either set `targetCats` array with the recipient catId(s), OR put a line-start `@handle` in content. ' +
-      'For scarce dossier engagementPolicy seats, effectClass=fyi or coordination.phase=terminal persists unread without waking; receipt deliveredWithoutWake means delivered, not read. Active coordination, actions, assign_work approval and localReviewVerdict retain their normal routing. ' +
-      'Messages without routing (no targetCats, no line-start @) will be REJECTED (F193 AC-A4). ' +
-      'GOTCHA: Requires threadId — use feat_index/list_threads plus thread truth to verify the exact owning thread; never guess a nearby thread. ' +
-      'PAW-FEEL: The original [爪感差: ...] message is already collected. Cross-post only a marker-free sourceMessageId reference to a verified owner; if none exists, use cat_cafe_propose_thread (F128). A genuinely new authorization uses effectClass=assign_work plus proposedAction for Approval Hub review; the same already-authorized ordinary Task uses its native handoff and creates no second card. ' +
-      'GOTCHA: For Claim/Release coordination, pass coordination.phase=active on Claim/work hops and terminal on Release. ' +
-      'A terminal transition may close the incoming coordination or an active coordination started by this invocation; unproven or conflicting ids/subjects fail with HTTP 409 before persistence. Repeating an incoming terminal lineage with cross-thread routing credentials starts new active work. ' +
-      'For a local review result, route one ordinary @author cross-post with localReviewVerdict + exact reviewedHeadSha + reviewSubjectRef + acceptedSourceRef + acceptedRevision + clientMessageId. This durable fact needs no action lease, coordination generation, replacement, or issuer route; prose is never parsed. ' +
-      'The server carries a stable id across active hops. Every cross-thread post supplies an explicit routing credential, so a line-start @mention or structured targetCats after terminal always starts a new active routing generation and remains subject to the normal loop-streak guard. ' +
-      'If terminal reveals genuinely new work, start a new coordination with phase=active instead of ACKing the closed chain. ' +
-      'GOTCHA: direct action is Task-backed implement work: subjectRef=subject:task:<taskId> and terminalPredicate={kind:"task_done"}, plus clientMessageId and targetCats. An asset ID or reuse of an old thread does not grant delegate standing. For operator-gated new responsibility, pass proposedAction with effectClass=assign_work; both paths require the actual Task. Ordinary existing-owner notifications omit action, but cannot bypass an implementation refusal. ' +
-      'Output: ordinary Task handoff conditionally updates the original assignment and queues one durable source; it waits for exact previous-provider teardown before starting another writer. Replays reuse that source. Pass expectedOwnerRevision; stopPreviousExecution requests exact cancellation, not fabricated stop proof. Retained assign_work+proposedAction for that same authorized Task follows this path with no new approval card. Missing Task standing or a mismatched child is rejected, without opening a card. Cross-thread assign_work outside this native Task path still requires the existing pending approval proposal. ' +
-      'Existing standing reuses the same CAS via claimOrigin="existing_standing" + groundingEvidenceRef. returnToPredecessor sends a rejected single generation to the server-persisted predecessor; parallel mode records only the rejecting holder terminal. ' +
-      'For a canonical Task-owner replacement of an initial terminal delegate in the same approved child, groundingEvidenceRef must be the exact direct-human message:<id>; server validation binds user, child, revision, and timing, and never turns prose alone into a grant. ' +
-      'Structured action metadata currently requires invocation-token auth; agent-key callers fail closed with the non-retryable action_agent_key_unsupported status and never send an unfenced fallback. ' +
-      'F247: gpt-pro agent-key returns carry only the exact replyTo from the runtime delta; authorization stays in server custody. ' +
-      'Only surviving governed lease work uses replace with leaseId/generation after server-recorded terminal evidence. Ordinary Task implementation uses expectedOwnerRevision and existing execution control. Use mode=parallel + parallelIntent only for deliberate independent review, #ideate, or explicit operator fan-out. ' +
-      'TIP: The sub-thread "## 主 Thread" header includes exact routing credentials (threadId + targetCats/handle) — copy them directly.',
+      'Cross-post a marker-free sourceMessageId reference for collected paw-feel to a verified owner; use cat_cafe_propose_thread if there is no owner. ' +
+      'For Claim/Release, use coordination.phase=active for work and terminal to close incoming or invocation-owned coordination. Invalid lineage fails 409. A line-start @mention or structured targetCats after terminal always starts a new active routing generation. ' +
+      'For scarce engagementPolicy seats, fyi and terminal deliver unread without waking (deliveredWithoutWake); active work, actions and review results retain normal routing. ' +
+      'Direct action requires invocation auth, subjectRef=subject:task:<taskId>, terminalPredicate={kind:"task_done"}, clientMessageId and targetCats. Use effectClass=assign_work with proposedAction for new operator-approved responsibility. Both require real Task standing. Ordinary notifications to the existing owner omit action. ' +
+      'An authorized ordinary Task reuses its assignment and source, including legacy assign_work+proposedAction. Pass expectedOwnerRevision; stopPreviousExecution requests exact cancellation. The new writer waits for predecessor teardown. A wrong child or missing standing is rejected. ' +
+      'Governed leases use claimOrigin="existing_standing" + groundingEvidenceRef or returnToPredecessor. Terminal Task-owner replacement in an approved child requires the exact direct-human message:<id>. Lease replace requires terminal evidence and leaseId/generation. Use mode=parallel + parallelIntent only for independent review, #ideate or operator fan-out. ' +
+      'Agent-key actions fail closed (action_agent_key_unsupported). GPT Pro agent-key returns use the exact replyTo from the runtime delta and require a server-custodied grant.',
     inputSchema: crossPostMessageInputSchema,
     handler: handleCrossPostMessage,
     governance: {

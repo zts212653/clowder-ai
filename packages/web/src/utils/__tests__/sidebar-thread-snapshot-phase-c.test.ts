@@ -103,17 +103,17 @@ describe('sidebar snapshot refresh controller', () => {
     const first = refreshSidebarThreadSnapshot();
     const second = refreshSidebarThreadSnapshot();
     expect(mockApiFetch).toHaveBeenCalledTimes(2);
-    expect(mockApiFetch).toHaveBeenNthCalledWith(1, '/api/threads?view=sidebar', undefined, {
+    expect(mockApiFetch).toHaveBeenNthCalledWith(1, '/api/threads?view=sidebar&scope=startup', undefined, {
       afterCurrentGet: false,
     });
-    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar', undefined, {
+    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar&scope=startup', undefined, {
       afterCurrentGet: false,
     });
 
     responseReady.resolve(undefined);
     await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
     expect(mockApplySidebarSnapshot).toHaveBeenCalledTimes(2);
-    expect(mockApplySidebarSnapshot).toHaveBeenCalledWith([{ id: 'canonical' }], 1);
+    expect(mockApplySidebarSnapshot).toHaveBeenCalledWith([{ id: 'canonical' }], 1, { hasOlderThreads: false });
   });
 
   it('requests a bounded trailing generation when invalidated during an in-flight request', async () => {
@@ -124,7 +124,7 @@ describe('sidebar snapshot refresh controller', () => {
     const first = refreshSidebarThreadSnapshot();
     const invalidated = invalidateSidebarProjection();
     expect(mockApiFetch).toHaveBeenCalledTimes(2);
-    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar', undefined, {
+    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar&scope=startup', undefined, {
       afterCurrentGet: true,
     });
 
@@ -133,8 +133,8 @@ describe('sidebar snapshot refresh controller', () => {
 
     await expect(Promise.all([first, invalidated])).resolves.toEqual([true, true]);
     expect(mockApplySidebarSnapshot.mock.calls).toEqual([
-      [[{ id: 'first' }], 1],
-      [[{ id: 'second' }], 2],
+      [[{ id: 'first' }], 1, { hasOlderThreads: false }],
+      [[{ id: 'second' }], 2, { hasOlderThreads: false }],
     ]);
   });
 
@@ -147,7 +147,7 @@ describe('sidebar snapshot refresh controller', () => {
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
     await expect(invalidateSidebarProjection()).resolves.toBe(true);
 
-    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar', undefined, {
+    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar&scope=startup', undefined, {
       afterCurrentGet: true,
       ifNoneMatch: etag,
     });
@@ -193,8 +193,8 @@ describe('sidebar snapshot refresh controller', () => {
 
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
 
-    expect(mockApplySidebarSnapshot).toHaveBeenCalledWith(threads, 1);
-    expect(mockSetThreads).toHaveBeenCalledWith(threads);
+    expect(mockApplySidebarSnapshot).toHaveBeenCalledWith(threads, 1, { hasOlderThreads: false });
+    expect(mockSetThreads).toHaveBeenCalledWith(threads, undefined);
     expect(mockInitThreadUnread).toHaveBeenCalledWith('bedroom', 2, true);
     expect(mockSetLoadingThreads).toHaveBeenCalledWith(false);
     expect(mockApplySidebarSnapshot.mock.invocationCallOrder[0]).toBeLessThan(
@@ -255,7 +255,9 @@ describe('sidebar snapshot refresh controller', () => {
     rows = [serverTitle];
     mockApiFetch.mockResolvedValueOnce(ok(rows, 3));
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
-    expect(mockApiFetch).toHaveBeenNthCalledWith(3, '/api/threads?view=sidebar', undefined, { afterCurrentGet: true });
+    expect(mockApiFetch).toHaveBeenNthCalledWith(3, '/api/threads?view=sidebar&scope=startup', undefined, {
+      afterCurrentGet: true,
+    });
     expect(mockFailSidebarCommand).toHaveBeenCalledWith('local-receipt');
     expect(mockUpdateThreadTitle).toHaveBeenLastCalledWith('thread', 'remote latest');
   });

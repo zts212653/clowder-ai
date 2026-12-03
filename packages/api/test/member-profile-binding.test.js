@@ -36,6 +36,7 @@ describe('member identity and execution projections at admission', () => {
     assert.equal('defaultModel' in binding.roleProfile, false);
     assert.equal(binding.executionProfile?.clientId, 'acp');
     assert.deepEqual(binding.executionPreferences, {
+      clientId: 'acp',
       configurationSource: 'native_tool',
       model: '',
       effort: 'medium',
