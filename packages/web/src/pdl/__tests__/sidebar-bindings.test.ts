@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useChatStore } from '@/stores/chatStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { apiFetch } from '@/utils/api-client';
 import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
@@ -126,6 +127,40 @@ it('assigns existing label IDs and archives only the requested project owner thr
       .mock.calls.filter(([path]) => path.endsWith('/restore'))
       .map(([path]) => path),
   ).toEqual(['/api/threads/pdl-test/restore', '/api/threads/second/restore']);
+});
+
+it.each([
+  { target: 'pdl-test', expectedReads: 1 },
+  { target: 'outside-directory', expectedReads: 2 },
+])('starts $expectedReads sidebar reads when navigating to $target during directory hydration', async ({
+  target,
+  expectedReads,
+}) => {
+  vi.mocked(apiFetch).mockImplementation(async (route) => Response.json(route === '/api/labels' ? [] : preferences));
+  const first = Promise.withResolvers<boolean>();
+  vi.mocked(refreshSidebarThreadSnapshot).mockReturnValueOnce(first.promise);
+  const data = { ...fixtureData(), threadId: 'default' };
+  const chat = useChatStore.getState();
+  const hook = renderHook(() => useSidebarBindings(data, true));
+  try {
+    await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
+    expect(refreshSidebarThreadSnapshot).toHaveBeenCalledExactlyOnceWith({ directoryFirst: true });
+    await act(() => {
+      chat.setThreads(data.threads, { persist: false });
+      useSidebarProjectionStore.setState({ hasDirectorySnapshot: true, hasOlderThreads: true, refreshing: true });
+    });
+    expect(hook.result.current.data.readState).toBe('refreshing');
+    await act(() => {
+      data.threadId = target;
+      hook.rerender();
+    });
+    expect(refreshSidebarThreadSnapshot).toHaveBeenCalledTimes(expectedReads);
+  } finally {
+    await act(() => {
+      first.resolve(true);
+      chat.setThreads(chat.threads, { persist: false });
+    });
+  }
 });
 
 it('reads Group preferences on foreground/reconnect/proposal invalidations and ignores hidden visibility changes', async () => {

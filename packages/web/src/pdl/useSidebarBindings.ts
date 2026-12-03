@@ -194,12 +194,12 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
   }, [socketConnected]);
   useEffect(() => {
     const sidebar = useSidebarProjectionStore.getState();
-    if (
-      needed &&
-      sidebar.hasOlderThreads &&
-      data.threadId !== 'default' &&
-      !sidebar.rows.some((row) => row.id === data.threadId)
-    ) {
+    if (!needed || !sidebar.hasOlderThreads || data.threadId === 'default') return;
+    const displayedRows =
+      sidebar.refreshing && sidebar.hasDirectorySnapshot && !sidebar.hasCanonicalSnapshot
+        ? useChatStore.getState().threads
+        : sidebar.rows;
+    if (!displayedRows.some((row) => row.id === data.threadId)) {
       void refreshSidebarThreadSnapshot();
     }
   }, [needed, data.threadId]);
