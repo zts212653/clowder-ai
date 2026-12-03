@@ -191,6 +191,8 @@ export async function prepareWindowsProviderHost(
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
+    // The write callback may reject; a separate stdin error must not terminate the API.
+    host.stdin?.on('error', () => {});
     const exited = new Promise<void>((resolve) => host.once('exit', () => resolve()));
     type NotReady = { failure: string; helperTimedOut?: boolean };
     const ready = await new Promise<WindowsJobOwnerEntry | NotReady>((resolve) => {
