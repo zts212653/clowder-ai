@@ -305,7 +305,9 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
     const readOnly = options?.toolExecutionPolicy?.mode === 'read_only';
     // Attached images cannot ride the argv-only prompt. Add local path hints so
     // the agent's read tool can load them; OpenCode still decides whether the
-    // configured model advertises image input.
+    // configured model advertises image input. Resolution is fail-closed: an
+    // image the ledger cannot verify aborts the invocation with a path-free code
+    // rather than handing the agent an unverified path.
     const imagePaths = await extractTrustedImagePaths(
       options?.contentBlocks,
       options?.uploadDir,
