@@ -68,11 +68,10 @@ export async function configureDshNativeSession(
   fresh: boolean,
 ) {
   const cached = fresh ? undefined : dshDefaults.get(scope);
-  if (!fresh && !cached && preferences.model === undefined && preferences.effort === undefined) return session;
   const defaults = cached ?? { base: replayableSessionPreferences(session), modelEfforts: new Map<string, string>() };
 
   const selected = await applySessionConfiguration(client, session, {
-    model: preferences.model ?? defaults.base.model,
+    model: preferences.model ?? cached?.base.model,
   });
   const observed = replayableSessionPreferences(selected);
   // DSH selecting a different model clears the previous effort override.
@@ -83,9 +82,11 @@ export async function configureDshNativeSession(
     preferences.model === undefined || observed.model === defaults.base.model
       ? defaults.base.effort
       : defaults.modelEfforts.get(observed.model ?? '');
+  // Keep the original values once a model write succeeds, even if the next effort write fails.
+  const remembered = fresh || cached !== undefined || selected !== session;
+  if (remembered) rememberDshDefaults(scope, defaults);
   const configured = await applySessionConfiguration(client, selected, { effort: preferences.effort ?? defaultEffort });
-  // A pre-existing ID can supply its prior settings only when this Host actually changes them.
-  if (fresh || cached || configured !== session) rememberDshDefaults(scope, defaults);
+  if (!remembered && configured !== session) rememberDshDefaults(scope, defaults);
   return configured;
 }
 

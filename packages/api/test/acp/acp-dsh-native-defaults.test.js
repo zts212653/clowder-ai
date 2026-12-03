@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 
-async function verifyDefaultsAfterChildReplacement(preexisting) {
+async function verifyDefaultsAfterChildReplacement({ preexisting = false, rejectEffort = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'acp-dsh-native-defaults-'));
   const fixture = join(root, 'dsh-fixture.mjs');
   const transcript = join(root, 'wire.jsonl');
@@ -81,7 +81,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       JSON.stringify({ model: 'flash', effort: 'high', history: ['first reply'] }),
     );
   }
-  const invoke = async (service, model, effort, sessionId) => {
+  const invoke = async (service, model, effort, sessionId, expectedError = false) => {
     const messages = [];
     for await (const message of service.invoke('continue', {
       sessionId,
@@ -89,15 +89,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       executionPreferences: { configurationSource: 'native_tool', model, effort },
     }))
       messages.push(message);
-    assert.equal(
-      messages.find(({ type }) => type === 'error'),
-      undefined,
-    );
+    const failed = messages.some(({ type }) => type === 'error');
+    assert.equal(failed, expectedError, JSON.stringify(messages));
+    if (expectedError) return;
     assert.match(JSON.stringify(messages), /first reply/);
     assert.ok(messages.some(({ metadata }) => metadata?.sessionId === oldId));
   };
   try {
     let service = await newService();
+    if (rejectEffort) {
+      await invoke(service, 'pro', 'unsupported', oldId, true);
+      await invoke(service, '', '', oldId);
+    }
     await invoke(service, 'pro', 'low', preexisting ? oldId : undefined);
     await invoke(service, 'pro', '', oldId);
     await invoke(service, '', 'low', oldId);
@@ -109,6 +112,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     assert.deepEqual(
       wire.filter(([method]) => method === 'used'),
       [
+        ...(rejectEffort ? [['used', 'flash', 'high']] : []),
         ['used', 'pro', 'low'],
         ['used', 'pro', 'medium'],
         ['used', 'flash', 'low'],
@@ -122,7 +126,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     );
     assert.deepEqual(
       wire.filter(([method]) => method === 'session/prompt'),
-      Array.from({ length: 5 }, () => ['session/prompt', oldId]),
+      Array.from({ length: rejectEffort ? 6 : 5 }, () => ['session/prompt', oldId]),
     );
   } finally {
     await client?.close();
@@ -131,6 +135,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 }
 
 test('DSH resets native preferences on the same session, including after replacing the ACP process', () =>
-  verifyDefaultsAfterChildReplacement(false));
+  verifyDefaultsAfterChildReplacement());
 test('DSH remembers defaults before its first override on a pre-existing session', () =>
-  verifyDefaultsAfterChildReplacement(true));
+  verifyDefaultsAfterChildReplacement({ preexisting: true }));
+test('DSH keeps the original settings when model selection succeeds but the effort is rejected', () =>
+  verifyDefaultsAfterChildReplacement({ preexisting: true, rejectEffort: true }));
