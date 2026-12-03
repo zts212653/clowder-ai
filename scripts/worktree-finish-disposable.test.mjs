@@ -15,7 +15,7 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { requireNoExternalDependencyLinks } from './lib/worktree-direct-release.mjs';
-import { fixture, git } from './lib/worktree-finish-fixture.mjs';
+import { fixture, git, SOURCE } from './lib/worktree-finish-fixture.mjs';
 import { classifyEntry, LIFECYCLE_POLICIES } from './lib/worktree-reaper-core.mjs';
 import { processRefs } from './lib/worktree-reaper-probes.mjs';
 import { parseUnixConnections } from './lib/worktree-unix-consumers.mjs';
@@ -72,6 +72,89 @@ test('a disposable checkout requires its live published ref before immediate rel
   assert.equal(receipt.storageDisposition, 'removed');
   assert.equal(existsSync(path), false);
   assert.equal(fx.finish(path, { mode: 'check' }).state, 'released');
+});
+
+test('disposable restore resumes the original branch and preserves moved or occupied branches', (t) => {
+  const { fx, path: a } = publishedFixture(t, 'disposable-restore-a');
+  const b = fx.make('disposable-restore-b', 'disposable');
+  const branchA = 'test/disposable-restore-a';
+  const branchB = 'test/disposable-restore-b';
+  const head = (path) => git(path, 'rev-parse', 'HEAD').trim();
+  const branch = (path) => git(path, 'branch', '--show-current').trim();
+  const status = (path) => git(path, 'status', '--porcelain').trim();
+  const finish = (path, ...args) => {
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('./worktree-finish.mjs', import.meta.url)), path, '--source-ref', SOURCE, ...args],
+      {
+        cwd: fx.repo,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          CAT_CAFE_CAT_ID: 'codex61-sol',
+          CAT_CAFE_DATA_DIR: join(fx.root, 'data'),
+          ...(process.platform === 'win32' ? { PSExecutionPolicyPreference: 'Bypass' } : {}),
+        },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const restore = ({ restore: command }) => {
+    const windows = process.platform === 'win32';
+    const result = spawnSync(
+      windows ? 'powershell.exe' : '/bin/sh',
+      windows ? ['-NoProfile', '-NonInteractive', '-Command', command] : ['-c', command],
+      { cwd: fx.repo, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stderr;
+  };
+  const roundTrip = (path, expectedBranch) => {
+    const expectedHead = head(path);
+    const receipt = finish(path);
+    assert.equal(receipt.storageDisposition, 'removed');
+    restore(receipt);
+    assert.equal(head(path), expectedHead);
+    assert.equal(status(path), '');
+    const restoredBranch = branch(path);
+    assert.equal(finish(path).storageDisposition, 'removed');
+    assert.equal(restoredBranch, expectedBranch);
+    assert.equal(finish(path, '--check').state, 'released');
+    return receipt;
+  };
+
+  git(a, 'push', '-qu', 'published', 'HEAD');
+  git(b, 'push', '-qu', 'published', 'HEAD');
+  const receipt = roundTrip(b, branchB);
+
+  git(a, 'switch', '--', branchB);
+  const occupied = restore(receipt);
+  assert.match(occupied, /already used by worktree|already checked out/i);
+  assert.match(occupied, /restored checkout remains detached/i);
+  assert.equal(branch(a), branchB);
+  assert.equal(head(a), receipt.head);
+  assert.equal(branch(b), '');
+  assert.equal(head(b), receipt.head);
+  assert.equal(status(b), '');
+  git(fx.repo, 'worktree', 'remove', '--', b);
+
+  git(a, 'commit', '--allow-empty', '-qm', 'advance original branch');
+  git(a, 'push', '-q', 'published', 'HEAD');
+  const advanced = head(a);
+  git(a, 'switch', '--', branchA);
+  const moved = restore(receipt);
+  assert.match(moved, /no longer points at the archived commit/i);
+  assert.match(moved, /restored checkout remains detached/i);
+  assert.equal(git(fx.repo, 'rev-parse', `refs/heads/${branchB}`).trim(), advanced);
+  assert.equal(branch(a), branchA);
+  assert.equal(status(a), '');
+  assert.equal(branch(b), '');
+  assert.equal(head(b), receipt.head);
+  assert.equal(status(b), '');
+  assert.ok(existsSync(receipt.archivePath));
+
+  roundTrip(a, branchA);
 });
 
 test('macOS netstat identifies the same socket owners in both supported layouts', () => {

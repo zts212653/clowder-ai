@@ -67,9 +67,9 @@ try { Require-PrivateDirectory ([Console]::In.ReadToEnd()) ${create ? '$true' : 
   if (create && process.platform !== 'win32') chmodSync(root, 0o700);
 }
 
-export function windowsRestoreCommand(repo, path, head, archivePath) {
+export function windowsRestoreCommand(repo, path, head, archivePath, branch) {
   // The receipt survives removal of the worktree that supplied the finish tool.
-  const subject = Buffer.from(JSON.stringify({ repo, path, head, archivePath })).toString('base64');
+  const subject = Buffer.from(JSON.stringify({ repo, path, head, archivePath, branch })).toString('base64');
   const script = `
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = [IO.Path]::Combine($PSHOME,'Modules')
@@ -99,6 +99,16 @@ if ($copyExit -ge 8) {
   [Console]::Error.WriteLine("Restore file copy did not finish (robocopy exit $copyExit). The linked checkout and any new files remain at: $root")
   [Console]::Error.WriteLine("After releasing the file lock, verify this path and HEAD $($subject.head) in the worktree list for $($subject.repo). Use git worktree move to keep it at a new path on the same volume, then run this receipt again. Keep the moved checkout and the archive: $archive")
   exit $copyExit
+}
+if ($subject.branch) {
+  $tip = git -C $root show-ref --verify --hash "refs/heads/$($subject.branch)" 2>$null
+  if ($LASTEXITCODE -ne 0 -or $tip -ne $subject.head) {
+    [Console]::Error.WriteLine('Original branch no longer points at the archived commit.')
+  } else {
+    git -C $root switch --no-guess --no-overwrite-ignore -- $subject.branch
+    if ($LASTEXITCODE -eq 0) { exit 0 }
+  }
+  [Console]::Error.WriteLine('Restored checkout remains detached. Keep it and the archive. Coordinate with the branch owner, or publish a new branch from the restored commit before finishing.')
 }
 exit 0`;
   return `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;
