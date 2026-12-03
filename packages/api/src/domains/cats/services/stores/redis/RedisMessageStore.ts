@@ -2639,7 +2639,7 @@ export class RedisMessageStore {
     limit: number,
     beforeId: string | undefined,
     scanLimit: number,
-    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages'>,
+    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): Promise<BoundedOwnerMessagePage> {
     const pageLimit = Math.min(Math.max(0, Math.floor(limit)), Math.max(0, Math.floor(scanLimit)));
     if (pageLimit === 0) {
@@ -2679,7 +2679,13 @@ export class RedisMessageStore {
     const { ids, oldestTimestamp } = parseRedisScoredIds(raw);
     const scannedCount = ids.length;
     const isVisible = options?.includeQueuedCatMessages ? isTimelinePublished : isDelivered;
-    const messages = ids.length > 0 ? await this.hydrateMessages(ids) : [];
+    const messages =
+      ids.length > 0
+        ? await this.hydrateMessages(
+            ids,
+            options?.artifactProjection ? { artifactOnly: options.artifactProjection } : undefined,
+          )
+        : [];
     if (ids.length > 0) storageRoundTrips += 1;
     const visibleMessages = messages.filter((message) => message.userId === ownerUserId && isVisible(message));
     const oldestId = ids.at(-1);

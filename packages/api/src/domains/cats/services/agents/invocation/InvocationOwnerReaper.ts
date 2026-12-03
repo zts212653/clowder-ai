@@ -18,6 +18,7 @@ import {
 import { DEFAULT_INVOCATION_SLOT_TTL_MS } from './InvocationTracker.js';
 import { type ExitedChildRecovery, retireExitedChildExecutions } from './RetireExitedChildExecutions.js';
 import type { ReconcileZombieResult, ZombieRecord } from './reconcileZombies.js';
+import { pendingWindowsJobLink } from './WindowsJobStopRecovery.js';
 
 interface InvocationOwnerReaperLog {
   info(obj: unknown, message?: string): void;
@@ -43,6 +44,7 @@ export interface InvocationOwnerReaperOptions extends ExitedChildRecovery {
   hasActiveQueueProducer?: (threadId: string, userId: string, catId: string, executionId: string) => boolean;
   /** Pre-provider reservations are safe to recover without probing provider lifecycle. */
   reapStalePrestartReservations?: (now?: number) => number | Promise<number>;
+  windowsJobDataDir?: string;
   ownerLeaseTtlMs?: number;
   healthSlaMs?: number;
   now?: () => number;
@@ -173,6 +175,11 @@ export class InvocationOwnerReaper {
         threadId: candidate.threadId,
         reason: 'owner_probe_scope_unknown',
       });
+      return;
+    }
+    if (probe.children.some((child) => pendingWindowsJobLink(child, this.options.windowsJobDataDir) !== 'none')) {
+      result.deferredUnknown += 1;
+      await this.warnUnknown({ executionId: candidate.executionId, reason: 'windows_job_stop_unconfirmed' });
       return;
     }
     if (probe.verdict === 'active') {

@@ -31,13 +31,14 @@ import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import {
   __resetSidebarRefreshForTests,
   invalidateSidebarProjection,
+  readEarlierSidebarThreads,
   refreshSidebarThreadSnapshot,
 } from '../sidebar-thread-snapshot';
 
 let nextMockGetGeneration = 0;
 
-function snapshotResponse(threads: unknown[]): Response {
-  const response = new Response(JSON.stringify({ threads }), { status: 200 });
+function snapshotResponse(threads: unknown[], hasOlderThreads?: boolean): Response {
+  const response = new Response(JSON.stringify({ threads, hasOlderThreads }), { status: 200 });
   markApiGetGeneration(response, ++nextMockGetGeneration);
   return response;
 }
@@ -51,6 +52,7 @@ describe('refreshSidebarThreadSnapshot', () => {
       rows: [],
       appliedGeneration: 0,
       hasCanonicalSnapshot: false,
+      hasOlderThreads: false,
       pendingThreadCommands: {},
       refreshing: false,
     });
@@ -78,7 +80,9 @@ describe('refreshSidebarThreadSnapshot', () => {
 
     const first = refreshSidebarThreadSnapshot();
     expect(mockApiFetch).toHaveBeenCalledTimes(1);
-    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar', undefined, { afterCurrentGet: false });
+    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar&scope=startup', undefined, {
+      afterCurrentGet: false,
+    });
 
     resolveFetch(snapshotResponse(canonicalThreads));
 
@@ -91,7 +95,7 @@ describe('refreshSidebarThreadSnapshot', () => {
         presence: { status: 'working', cats: ['kimi'] },
       }),
     ]);
-    expect(mockSetThreads).toHaveBeenCalledWith(canonicalThreads);
+    expect(mockSetThreads).toHaveBeenCalledWith(canonicalThreads, undefined);
     expect(mockInitThreadUnread).toHaveBeenCalledWith('thread-new', 2, true);
     expect(mockSetLoadingThreads).toHaveBeenCalledWith(false);
   });
@@ -104,8 +108,28 @@ describe('refreshSidebarThreadSnapshot', () => {
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
 
     expect(useSidebarProjectionStore.getState().rows[0]?.title).toBe('Last server snapshot');
-    expect(mockSetThreads).toHaveBeenCalledWith(threads);
+    expect(mockSetThreads).toHaveBeenCalledWith(threads, undefined);
     expect(mockUpdateThreadTitle).toHaveBeenCalledWith('thread-a', 'Still pending');
+  });
+
+  it('expands older rows on demand and keeps a partial list out of the offline snapshot', async () => {
+    const recent = { id: 'thread-recent' };
+    const older = { id: 'thread-older' };
+    mockApiFetch
+      .mockResolvedValueOnce(snapshotResponse([recent], true))
+      .mockResolvedValueOnce(snapshotResponse([recent, older]));
+
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    expect(useSidebarProjectionStore.getState().hasOlderThreads).toBe(true);
+    expect(mockSetThreads).toHaveBeenCalledWith([recent], { persist: false });
+    await expect(readEarlierSidebarThreads()).resolves.toBe(true);
+
+    expect(mockApiFetch.mock.calls.map(([path]) => path)).toEqual([
+      '/api/threads?view=sidebar&scope=startup',
+      '/api/threads?view=sidebar',
+    ]);
+    expect(useSidebarProjectionStore.getState().hasOlderThreads).toBe(false);
+    expect(mockSetThreads).toHaveBeenLastCalledWith([recent, older], undefined);
   });
 
   it('routes causal invalidation to a bounded trailing GET generation', async () => {
@@ -113,6 +137,8 @@ describe('refreshSidebarThreadSnapshot', () => {
 
     await expect(invalidateSidebarProjection()).resolves.toBe(true);
 
-    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar', undefined, { afterCurrentGet: true });
+    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar&scope=startup', undefined, {
+      afterCurrentGet: true,
+    });
   });
 });

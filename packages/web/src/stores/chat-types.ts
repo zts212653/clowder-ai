@@ -428,8 +428,6 @@ export interface Thread {
   bootcampState?: BootcampStateV1;
   /** System thread kind for sidebar grouping, including F255 private cat bedrooms. */
   systemKind?: ThreadSystemKind;
-  /** F088 Phase G: Connector Hub thread state — marks this thread as an IM Hub. */
-  connectorHubState?: ConnectorHubStateV1;
   /** F187: User-defined label IDs for thread categorization. */
   labels?: string[];
 }
@@ -538,16 +536,6 @@ export interface BootcampStateV1 {
   startedAt: number;
   journeyId?: string;
   completedAt?: number;
-}
-
-/** F088 Phase G: Connector Hub state for IM command isolation */
-export interface ConnectorHubStateV1 {
-  v: 1;
-  connectorId: string;
-  externalChatId: string;
-  createdAt: number;
-  /** G+ audit: timestamp of the most recent command exchange routed through this hub. */
-  lastCommandAt?: number;
 }
 
 export type ThreadRoutingScope = 'review' | 'architecture';

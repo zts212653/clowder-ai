@@ -388,7 +388,8 @@ jobs:
   # the Node/legacy overlap single-observation guarantee.
   test-windows-installed:
     name: Test (Windows, installed layout)
-    runs-on: windows-latest
+    # The locked native dependencies can fall back to node-gyp 10, which supports VS 2022.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

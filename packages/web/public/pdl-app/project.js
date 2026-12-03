@@ -407,11 +407,13 @@ function bindProject() {
   VM.filePage = function () {
     const model = filePage(),
       docs = documentModels();
+    const documentEditing = Boolean(model?.documentEditor && editingOfficeFile === model.documentFrame);
     return model
       ? Object.assign({}, model, {
           documentReview: docs.documentReview,
           annotations: docs.documentAnnotations,
-          documentFrame: model.documentEditor && model.documentFrame !== editingOfficeFile ? null : model.documentFrame,
+          documentEditing,
+          documentFrame: documentEditing ? model.documentFrame + '&mode=edit' : model.documentFrame,
         })
       : null;
   };
@@ -536,6 +538,18 @@ function bindProject() {
   };
   A.worksRestart = function () {
     return chatAction('worksRestart');
+  };
+  A.worksFind = function () {
+    /* The search box stores its live term on S.wkQ; Enter submits that term.
+       The declared-key handler already prevents the default form-less Enter. */
+    return chatAction('worksFind', { v: S.wkQ || '' });
+  };
+  FORMS.worksFind = A.worksFind;
+  A.worksFindCancel = function () {
+    return chatAction('worksFind', { v: '' });
+  };
+  A.worksFindContinue = function () {
+    return chatAction('worksFindContinue');
   };
 
   A.wsRefluxDelete = function (d) {

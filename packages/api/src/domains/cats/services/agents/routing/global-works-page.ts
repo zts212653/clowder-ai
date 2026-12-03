@@ -5,7 +5,7 @@ import type { IMessageStore, StoredMessage } from '../../stores/ports/MessageSto
 import type { ITaskStore } from '../../stores/ports/TaskStore.js';
 import { TaskPageCursorExpiredError } from '../../stores/ports/TaskStoreContract.js';
 import { getTimelineOrderTime } from '../../stores/visibility.js';
-import { aggregateProjectedThreadArtifacts, projectMessageArtifactSlice } from './thread-artifacts-aggregator.js';
+import { aggregateProjectedThreadArtifacts, projectMessageWorkSlice } from './thread-artifacts-aggregator.js';
 import { threadWorksPrs } from './thread-works-prs.js';
 
 const positionSchema = z
@@ -215,7 +215,7 @@ export async function readGlobalWorksPage(input: {
       const accepted = await input.accepted(thread.id, [message]);
       const room = 512 - artifacts.length;
       const acceptedSlice = accepted.slice(offset, offset + room);
-      const projection = projectMessageArtifactSlice(
+      const projection = projectMessageWorkSlice(
         message,
         Math.max(0, offset - accepted.length),
         room - acceptedSlice.length,
