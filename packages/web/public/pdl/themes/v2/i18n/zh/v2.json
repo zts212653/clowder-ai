@@ -5027,6 +5027,7 @@
     "voiceMode": "语音模式"
   },
   "wsReplay": {
+    "partial": "部分补充记录未能载入，当前回放可能不完整。",
     "controls": {
       "playLabel": {
         "true": "暂停回放"
