@@ -67,7 +67,11 @@ it('keeps sidebar demand across reconnect and reads once for each demand or iden
       />
     ),
   );
-  const paths = () => vi.mocked(apiFetch).mock.calls.map(([path]) => path).sort();
+  const paths = () =>
+    vi
+      .mocked(apiFetch)
+      .mock.calls.map(([path]) => path)
+      .sort();
   const sidebarPaths = ['/api/config/thread-attention', '/api/labels', '/api/threads?view=sidebar&scope=startup'];
   const reconnect = () => window.dispatchEvent(new Event('cat-cafe:socket-reconnected'));
   await act(async () => {});
