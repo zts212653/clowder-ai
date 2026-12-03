@@ -146,6 +146,48 @@ test('malformed rows and unavailable reply readers yield partial, never false em
   }
 });
 
+test('the recall page uses the store reply projection and preserves its continuation boundary', async () => {
+  const replyReads: { threadId: string; owner: string; limit: number | undefined }[] = [];
+  const f = await recallFixture((readers) => {
+    assert.ok(readers.messageStore);
+    readers.messageStore.getThreadReplyProjection = async (threadId, owner, limit) => {
+      replyReads.push({ threadId, owner, limit });
+      return [
+        {
+          id: 'oldest',
+          timestamp: 2000,
+          timelineOrderAt: 1000,
+          catId: 'sonnet',
+          extra: { stream: { invocationId: 'parent', turnInvocationId: 'turn' } },
+        },
+        ...Array.from({ length: 499 }, (_, index) => ({ id: `message-${index}`, timestamp: 2001 + index })),
+      ];
+    };
+  });
+  try {
+    f.recall('latest');
+    const response = await f.get('?limit=1');
+    assert.equal(response.statusCode, 200, response.body);
+    const page = response.json();
+    assert.equal(page.readStatus, 'ready');
+    assert.deepEqual(replyReads, [{ threadId: 'own', owner: 'owner', limit: 500 }]);
+    assert.deepEqual(f.replyReads, []);
+    assert.deepEqual(page.replies, [
+      {
+        threadId: 'own',
+        messageId: 'oldest',
+        catId: 'sonnet',
+        invocationId: 'turn',
+        parentInvocationId: 'parent',
+        timestamp: 2000,
+      },
+    ]);
+    assert.deepEqual(page.replyCursors, { own: { timestamp: 1000, messageId: 'oldest' } });
+  } finally {
+    await f.close();
+  }
+});
+
 test('missing root readers return unavailable, and reply projection contains coordinates only', async () => {
   const missing = await recallFixture((readers) => {
     readers.threadStore = undefined;
