@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { taskCliProviderIsStopped } from '../dist/domains/ball-custody/task-provider-stop-proof.js';
-import { readUnixProcessSnapshotSync } from '../dist/utils/cli-process-ownership.js';
 import { InvocationTracker } from '../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
 import { QueueProcessor } from '../dist/domains/cats/services/agents/invocation/QueueProcessor.js';
+import { readUnixProcessSnapshotSync } from '../dist/utils/cli-process-ownership.js';
 import { taskNativeCallbackFixture } from './helpers/task-native-callback-fixture.js';
 
 test('positive exact CLI manifest + OS teardown proves stop; empty, wrong and still-live owners do not', async (t) => {
