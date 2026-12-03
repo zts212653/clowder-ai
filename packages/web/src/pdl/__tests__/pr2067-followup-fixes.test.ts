@@ -144,6 +144,25 @@ async function bootConsole(
   return { dom, w, evalIn, data, sidebar, actions };
 }
 
+it('keeps the current recipient readable only on the new conversation homepage', async () => {
+  const { dom, w, evalIn } = await bootConsole('default', { threadId: 'default' });
+  try {
+    evalIn(`S.route='home';render(false);`);
+    const selector = '[data-ckey="bar.target"] .picker-value';
+    const homeRecipient = w.document.querySelector(selector);
+    expect(homeRecipient).not.toBeNull();
+    expect(homeRecipient?.classList.contains('hide-sm')).toBe(false);
+
+    const conversation = w.document.createElement('div');
+    conversation.innerHTML = evalIn(`pdlViewOf('chat.composer', { ...VM.chatComposer(), home: false })`);
+    const chatRecipient = conversation.querySelector(selector);
+    expect(chatRecipient?.classList.contains('hide-sm')).toBe(true);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
 describe('#2067 follow-up fixes across default and v2 themes', () => {
   for (const themeId of ['default', 'v2'] as const) {
     // The retry flow boots the full PDL theme and settles several frames; on a
