@@ -1,16 +1,25 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { writeFileAtomic } from '../../../../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../../../../utils/cli-process-ownership.js';
 import { AcpSessionBindingError } from '../active-session-cache.js';
 
-const overrideState = z.object({ model: z.boolean(), effort: z.boolean() }).strict();
+const observedDefaults = z
+  .object({
+    base: z.object({ model: z.string().optional(), effort: z.string().optional() }).strict(),
+    modelEfforts: z.array(z.tuple([z.string(), z.string()])),
+  })
+  .strict();
+const overrideState = z
+  .object({ model: z.boolean(), effort: z.boolean(), defaults: observedDefaults.optional() })
+  .strict();
 type OverrideState = z.infer<typeof overrideState>;
 type OverrideKind = 'model' | 'thought_level';
 
-/** Persist only Host intent, scoped to the original binding. Session values are never defaults. */
+/** Persist Host intent and values observed before an override, scoped to the original binding. */
 function openDshNativeOverrides(scope: string) {
   const directory = join(resolveCatCafeDataRoot(), 'dsh-native-overrides');
   const path = join(directory, `${createHash('sha256').update(scope).digest('hex')}.json`);
@@ -27,7 +36,7 @@ function openDshNativeOverrides(scope: string) {
     previous: current,
     known: current !== undefined,
     record(next: OverrideState) {
-      if (current && next.model === current.model && next.effort === current.effort) return;
+      if (isDeepStrictEqual(current, next)) return;
       try {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         writeFileAtomic(path, JSON.stringify(next), { mode: 0o600 });
@@ -47,27 +56,29 @@ export function dshDefaultsUnavailable() {
   );
 }
 
-export function beginDshNativeOverrides(scope: string, requested: OverrideState, defaultsKnown: boolean) {
+export function beginDshNativeOverrides(scope: string, requested: Pick<OverrideState, 'model' | 'effort'>) {
   const journal = openDshNativeOverrides(scope);
   const previous = journal.previous ?? { model: false, effort: false };
   const clearModel = previous.model && !requested.model;
   const clearEffort = previous.effort && !requested.effort;
-  if (!defaultsKnown && (clearModel || clearEffort)) throw dshDefaultsUnavailable();
   // Provider writes are validated locally before this hook runs; persisting intent only then
   // keeps a locally rejected option from becoming a recorded override while still covering a
   // Host exit after the carrier has applied an option whose RPC was already sent.
-  const pending = { ...previous };
-  const mark = (kind: OverrideKind) => {
+  let pending = previous;
+  const mark = (kind: OverrideKind, defaults?: OverrideState['defaults']) => {
     const field = kind === 'model' ? 'model' : 'effort';
     if (!requested[field] || pending[field]) return;
-    pending[field] = true;
+    pending = { ...pending, [field]: true, ...(defaults ? { defaults } : {}) };
     journal.record(pending);
   };
   return {
     known: journal.known,
+    wasOverridden: previous.model || previous.effort,
+    defaults: previous.defaults,
     clearModel,
     clearEffort,
     mark,
-    finish: () => journal.record(requested),
+    finish: (defaults?: OverrideState['defaults']) =>
+      journal.record({ ...requested, ...(defaults && (requested.model || requested.effort) ? { defaults } : {}) }),
   };
 }

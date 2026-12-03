@@ -443,6 +443,35 @@ rl.on('line', (line) => {
     }
   });
 
+  test('DSH restores recorded native defaults without a probe after a Host restart', () => {
+    const fx = fixtureRoot();
+    try {
+      fx.admit({});
+      const first = fx.run([['pro', 'low', undefined]]);
+      const second = fx.run([
+        ['pro', '', nativeId],
+        ['', '', nativeId],
+      ]);
+      assert.notEqual(first.pid, second.pid);
+      verifyNoErrorAndHistory([first, second]);
+      const wire = fx.wire();
+      assert.deepEqual(
+        wire.filter(([method]) => method === 'session/new'),
+        [['session/new', null]],
+      );
+      assert.deepEqual(
+        wire.filter(([method]) => method === 'selection'),
+        [
+          ['selection', nativeId, 'pro', 'low'],
+          ['selection', nativeId, 'pro', 'medium'],
+          ['selection', nativeId, 'flash', 'high'],
+        ],
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
   test('DSH uses the verified installed profile for a pre-upgrade session without a record', () => {
     const fx = fixtureRoot();
     try {

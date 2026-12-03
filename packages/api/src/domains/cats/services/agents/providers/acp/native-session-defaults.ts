@@ -122,14 +122,23 @@ export async function configureDshNativeSession(
   dshDefaultModel?: string,
   probe?: () => Promise<Session>,
 ) {
+  const overrides = beginDshNativeOverrides(scope, {
+    model: preferences.model !== undefined,
+    effort: preferences.effort !== undefined,
+  });
+  const recorded = overrides.defaults;
   let cached = fresh ? undefined : dshDefaults.get(scope);
-  const overrides = beginDshNativeOverrides(
-    scope,
-    { model: preferences.model !== undefined, effort: preferences.effort !== undefined },
-    fresh || dshDefaultModel !== undefined || cached !== undefined,
-  );
-  if (!fresh && !cached && dshDefaultModel === undefined)
+  if (!fresh && !cached && recorded) cached = { base: recorded.base, modelEfforts: new Map(recorded.modelEfforts) };
+  if (!fresh && !cached && dshDefaultModel === undefined) {
+    if (overrides.clearModel || overrides.clearEffort) throw dshDefaultsUnavailable();
     cached = await recoverUpgradedDshDefaults(client, session, preferences, probe, overrides.known);
+    if (
+      overrides.known &&
+      !overrides.wasOverridden &&
+      (preferences.model !== undefined || preferences.effort !== undefined)
+    )
+      cached = { base: replayableSessionPreferences(session), modelEfforts: new Map<string, string>() };
+  }
   if (dshDefaultModel !== undefined) {
     // The audited Desktop reselects the model without an effort override, even for the same model.
     const configured = await applySessionConfiguration(
@@ -141,7 +150,7 @@ export async function configureDshNativeSession(
       },
       { reselectModel: !fresh && preferences.effort === undefined, beforeSend: overrides.mark },
     );
-    overrides.finish();
+    overrides.finish(recorded);
     return configured;
   }
   if (!fresh && !cached) {
@@ -155,11 +164,13 @@ export async function configureDshNativeSession(
   const defaults = cached ?? { base: replayableSessionPreferences(session), modelEfforts: new Map<string, string>() };
   if (overrides.clearModel && defaults.base.model === undefined) throw dshDefaultsUnavailable();
 
+  const snapshot = () => ({ base: defaults.base, modelEfforts: [...defaults.modelEfforts] });
+  const beforeSend: typeof overrides.mark = (kind) => overrides.mark(kind, snapshot());
   const selected = await applySessionConfiguration(
     client,
     session,
     { model: preferences.model ?? cached?.base.model },
-    { beforeSend: overrides.mark },
+    { beforeSend },
   );
   const observed = replayableSessionPreferences(selected);
   // DSH selecting a different model clears the previous effort override.
@@ -176,9 +187,9 @@ export async function configureDshNativeSession(
     client,
     selected,
     { effort: preferences.effort ?? defaultEffort },
-    { beforeSend: overrides.mark },
+    { beforeSend },
   );
-  overrides.finish();
+  overrides.finish(snapshot());
   return configured;
 }
 
