@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { performance as nodePerformance } from 'node:perf_hooks';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +27,8 @@ vi.mock('@/utils/offline-store', () => ({
   clearAll: vi.fn().mockResolvedValue(undefined),
 }));
 
+const HISTORY_TIMING = 'clowder:history:first-page';
+
 function HookProbe({ threadId }: { threadId: string }) {
   useChatHistory(threadId);
   return null;
@@ -52,6 +55,8 @@ describe('useChatHistory thread switch ordering', () => {
   });
 
   beforeEach(() => {
+    vi.stubGlobal('performance', nodePerformance);
+    performance.clearMeasures(HISTORY_TIMING);
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -94,6 +99,8 @@ describe('useChatHistory thread switch ordering', () => {
     });
     container.remove();
     apiFetchMock.mockReset();
+    performance.clearMeasures(HISTORY_TIMING);
+    vi.unstubAllGlobals();
   });
 
   it('task updates do not rerender history and socket owners that only consume task actions', async () => {
@@ -247,6 +254,7 @@ describe('useChatHistory thread switch ordering', () => {
     expect(state.currentThreadId).toBe('thread-b');
     expect(state.messages.map((message) => message.id)).toEqual(['b-local']);
     expect(state.threadStates['thread-a']?.messages.map((message) => message.id)).toEqual(['a-server']);
+    expect(performance.getEntriesByName(HISTORY_TIMING)).toHaveLength(0);
   });
 
   it('does not treat delayed cached-history refresh as activity before ChatContainer selects the route thread', async () => {
@@ -278,6 +286,7 @@ describe('useChatHistory thread switch ordering', () => {
 
     expect(useChatStore.getState().threadStates['thread-b']?.isLoadingHistory).toBe(true);
     expect(useChatStore.getState().threadStates['thread-b']?.lastActivity).toBe(originalActivity);
+    expect(performance.getEntriesByName(HISTORY_TIMING)).toHaveLength(0);
 
     // ChatContainer's synchronizing effect runs after useChatHistory's effect.
     act(() => {
@@ -295,6 +304,13 @@ describe('useChatHistory thread switch ordering', () => {
     expect(state.currentThreadId).toBe('thread-b');
     expect(state.threadStates['thread-b']?.isLoadingHistory).toBe(false);
     expect(state.threadStates['thread-b']?.lastActivity).toBe(originalActivity);
+    const measures = performance.getEntriesByName(HISTORY_TIMING);
+    expect(measures).toHaveLength(1);
+    const measure = measures[0] as PerformanceMeasure;
+    expect(measure.detail).toStrictEqual({ headersMs: expect.any(Number), bodyAndParseMs: expect.any(Number) });
+    expect(measure.detail.headersMs).toBeGreaterThanOrEqual(0);
+    expect(measure.detail.bodyAndParseMs).toBeGreaterThanOrEqual(0);
+    expect(measure.duration).toBeCloseTo(measure.detail.headersMs + measure.detail.bodyAndParseMs);
   });
 
   it('F069-R4: thread with cached messages AND unreadCount > 0 triggers fetchHistory', () => {

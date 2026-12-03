@@ -525,6 +525,7 @@ function chatAction(name, d, el) {
       return false;
     });
 }
+let sidebarThreadTiming = null;
 function chatUpdate(port) {
   if (port) {
     chatPort = port;
@@ -544,6 +545,7 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    const timing = sidebarThreadTiming;
     jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');
@@ -555,6 +557,21 @@ function chatUpdate(port) {
     const priorFill = ENGINE_PARTS.deferUnitsFill;
     if (target === 'chat' && S.route === 'chat') ENGINE_PARTS.deferUnitsFill = function (id) { return id === 'stream:chat'; };
     try { go(target); } finally { ENGINE_PARTS.deferUnitsFill = priorFill; }
+    if (timing && sidebarThreadTiming === timing) {
+      // The address may already reflect the newer choice when an older projection arrives.
+      const path = timing.id === 'default' ? '/' : '/thread/' + timing.id;
+      if (window.location.pathname !== path) sidebarThreadTiming = null;
+      else if (timing.id === S.thread && S.route === target) {
+        requestAnimationFrame(function () {
+          if (sidebarThreadTiming !== timing) return;
+          sidebarThreadTiming = null;
+          if (S.thread !== timing.id || S.route !== target || window.location.pathname !== path) return;
+          const name = 'clowder:thread:sidebar-to-route-frame';
+          performance.clearMeasures(name);
+          performance.measure(name, { start: timing.start, end: performance.now() });
+        });
+      }
+    }
     return;
   }
   chatDataRender();
@@ -1019,7 +1036,13 @@ window.clowderChat = {
     WHEN['voice.input'] = function () {
       return chatRead('chatComposer').voiceAvailable;
     };
-    A.thread = function (d) {
+    A.thread = function (d, el) {
+      const id = d?.id;
+      if (id && id !== S.thread && el?.isConnected && el.closest('#cafe-nav-scroll')) {
+        sidebarThreadTiming = { id, start: performance.now() };
+      } else if (sidebarThreadTiming?.id !== id) {
+        sidebarThreadTiming = null;
+      }
       return chatAction('thread', d);
     };
     A.threadOpen = A.thread;
