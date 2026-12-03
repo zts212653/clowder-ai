@@ -144,6 +144,25 @@ async function bootConsole(
   return { dom, w, evalIn, data, sidebar, actions };
 }
 
+it('keeps the current recipient readable only on the new conversation homepage', async () => {
+  const { dom, w, evalIn } = await bootConsole('default', { threadId: 'default' });
+  try {
+    evalIn(`S.route='home';render(false);`);
+    const selector = '[data-ckey="bar.target"] .picker-value';
+    const homeRecipient = w.document.querySelector(selector);
+    expect(homeRecipient).not.toBeNull();
+    expect(homeRecipient?.classList.contains('hide-sm')).toBe(false);
+
+    const conversation = w.document.createElement('div');
+    conversation.innerHTML = evalIn(`pdlViewOf('chat.composer', { ...VM.chatComposer(), home: false })`);
+    const chatRecipient = conversation.querySelector(selector);
+    expect(chatRecipient?.classList.contains('hide-sm')).toBe(true);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
 describe('#2067 follow-up fixes across default and v2 themes', () => {
   for (const themeId of ['default', 'v2'] as const) {
     // The retry flow boots the full PDL theme and settles several frames; on a
@@ -242,6 +261,28 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect((pinAfter as HTMLInputElement).checked).toBe(true);
       } else {
         expect(pinAfter!.getAttribute('aria-checked')).toBe('true');
+      }
+    });
+
+    it(`excludes the lobby from recent conversations (${themeId})`, async () => {
+      const { dom, w, evalIn } = await bootConsole(themeId, {
+        configure: (data, sidebar) => {
+          const untitled = { ...data.threads[0], id: 'untitled', projectPath: 'default', title: null };
+          data.threads.push({ ...untitled, id: 'default' }, untitled);
+          sidebar.threads = data.threads;
+        },
+      });
+      try {
+        const activeRow = w.document.querySelector(
+          '[data-tid="pdl-test"][aria-current="page"], [data-tid="pdl-test"] [aria-current="page"]',
+        );
+        expect(activeRow).not.toBeNull();
+        expect(w.document.querySelector('[data-tid="untitled"]')).not.toBeNull();
+        expect(w.document.querySelectorAll('[data-tid="default"]')).toHaveLength(0);
+        expect(evalIn('VM.cafeNavShell().counts.recent')).toBe(2);
+      } finally {
+        await w.__settled();
+        dom.window.close();
       }
     });
 
@@ -775,18 +816,20 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect(pdfFrame?.classList.contains('h-full')).toBe(false);
       }
 
-      // 3. Open DOCX -> stays behind explicit fileOffice trigger until clicked
+      // 3. DOCX previews immediately and only enters edit mode on fileOffice.
       await evalIn(`A.wsFile({ p: 'spec.docx', w: 'wt' })`);
       pushOpened('spec.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'pages', 1);
       evalIn(`render(true)`);
-      expect(w.document.querySelector('aside.panel iframe')).toBeNull();
+      expect(w.document.querySelector('aside.panel iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=spec.docx',
+      );
       const editBtn = w.document.querySelector('aside.panel [data-act="fileOffice"]') as HTMLButtonElement | null;
       expect(editBtn).not.toBeNull();
       expect(editBtn?.textContent?.trim()).toBe('协作编辑');
       editBtn!.click();
       evalIn(`render(true)`);
       const docxFrame = w.document.querySelector('aside.panel iframe') as HTMLIFrameElement | null;
-      expect(docxFrame?.getAttribute('src')).toBe('/workspace-document?worktreeId=wt&path=spec.docx');
+      expect(docxFrame?.getAttribute('src')).toBe('/workspace-document?worktreeId=wt&path=spec.docx&mode=edit');
       expect(docxFrame?.classList.contains('tall')).toBe(true);
     });
   }

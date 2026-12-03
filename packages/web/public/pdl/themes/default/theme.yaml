@@ -17012,6 +17012,7 @@ pdl:
                   span: l
                   prefix: t:composer.sendTo
                   who: $.target.who
+                  keepValue: $.home
                   parts:
                     - text: $.target.name
                     - text: $.target.handle
@@ -27372,11 +27373,11 @@ pdl:
                 - type: button
                   label: t:workbench.file.collabEdit
                   act: fileOffice
-                  when: "!$.documentFrame"
+                  when: "!$.documentEditing"
                 - type: button
                   label: t:common.back
                   act: fileOffice
-                  when: $.documentFrame
+                  when: $.documentEditing
             - type: frame
               title: $.name
               key: $.documentFrame
