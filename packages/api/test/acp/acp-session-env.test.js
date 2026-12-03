@@ -76,8 +76,13 @@ test('ACP native HTTP keeps six original names and pins private headers from the
   }
 });
 test('ACP HTTP MCP support follows an explicit client advertisement only', () => {
-  // No advertisement → permissive, matching AcpClient.filterMcpByCapabilities.
+  // No advertisement → permissive, matching AcpClient.filterMcpByCapabilities
+  // (`if (!caps) return servers`): undefined, null, false, 0 and "" all pass.
   assert.equal(supportsHttpMcpTransport(undefined), true);
+  assert.equal(supportsHttpMcpTransport(null), true);
+  assert.equal(supportsHttpMcpTransport(false), true);
+  assert.equal(supportsHttpMcpTransport(0), true);
+  assert.equal(supportsHttpMcpTransport(''), true);
   assert.equal(supportsHttpMcpTransport({ http: true }), true);
   // An explicit advertisement that omits/false http is not HTTP-capable.
   assert.equal(supportsHttpMcpTransport({}), false);
