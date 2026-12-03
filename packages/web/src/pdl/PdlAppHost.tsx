@@ -2825,6 +2825,7 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
     enabled: admission.ready,
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
+    refreshKey: admission.intent?.projectPath,
     suspended: admission.optionsLocked,
   });
   useLayoutEffect(() => {

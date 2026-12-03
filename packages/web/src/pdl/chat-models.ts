@@ -1368,9 +1368,13 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     },
     get chatComposer() {
       const draftReply = reply();
+      const home = data.threadId === 'default';
+      const auto = !ui.target && !ui.whisper;
+      const targets = recipientMembers();
+      const status = data.routingPreview.status;
       return {
         spot: false,
-        home: data.threadId === 'default',
+        home,
         homePin: !!(input?.admission?.pinned ?? ui.homePin),
         multi: ui.multi,
         picked: chosen().length,
@@ -1464,13 +1468,19 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         },
         target: {
           who: recipients().length === 1 ? target() : null,
-          name: recipientMembers().length === 1 ? recipientMembers()[0].name : '',
+          name:
+            home && auto
+              ? targets.map((member) => member.name).join('、')
+              : targets.length === 1
+                ? targets[0].name
+                : '',
           handle: targetHandle(),
-          auto: !ui.target && !ui.whisper,
+          auto,
+          routingStatus: home && auto && targets.length === 0 ? (status === 'idle' ? 'loading' : status) : undefined,
           route: {
             reason: ui.whisper ? 'whisper' : !ui.target ? 'auto' : 'recent',
-            names: recipientMembers().map((m) => m.name),
-            name: recipientMembers()[0]?.name,
+            names: targets.map((m) => m.name),
+            name: targets[0]?.name,
             handle: targetHandle(),
           },
         },

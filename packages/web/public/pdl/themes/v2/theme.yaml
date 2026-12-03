@@ -17268,7 +17268,13 @@ pdl:
                 props:
                   label: t:v2a.sendTo
                   who: $.target.who
-                  name: $.target.name
+                  name:
+                    of: $.target.routingStatus
+                    map:
+                      loading: t:chat.routingRecipient.loading
+                      error: t:chat.routingRecipient.error
+                      ready: t:chat.routingRecipient.empty
+                      _: $.target.name
                   act: popOpen
                   args:
                     pop: target
