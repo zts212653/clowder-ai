@@ -13,19 +13,24 @@
 function h(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
 /* ───────────── 启动─────────────
-   各层加载时只登记（组件、声明、动作、视图模型），不读数据；所有脚本加载完（DOMContentLoaded）之后按阶段跑：
+   各层加载时只登记（组件、声明、动作、视图模型），不读数据；所有脚本加载完之后按阶段跑：
    data 应用从接口读数据 → early 应用里依赖数据的初始化（PDL 之前的那些模块）→ pdl 插件的 PDL 片段 → doc 主题文档（当前主题、升级）→
    late 依赖主题文档的初始化（工作台的各个面板）→ boot 打开第一屏。返回 Promise 的函数要等它完成才进下一阶段。同一阶段里按登记的先后跑（就是脚本的加载顺序：engine → platform → library → theme → app） */
 const START = { theme: [], data: [], early: [], pdl: [], doc: [], late: [], boot: [] };   /* theme 最先：主题包读完之前别的阶段都不开始（界面、配色、文案都来自主题） */
 function onStart(phase, fn) { START[phase].push(fn); }
 let START_WAIT = 0, START_BOOT = false;   /* START_BOOT：进入最后一个阶段（boot，画第一屏）之前，任何地方调 render 都不画 */   /* 正在等某个阶段返回的异步读（静止信号把它算作忙） */
-document.addEventListener('DOMContentLoaded', async function () {
+async function pdlStart() {
   for (const p of Object.keys(START)) {
     if (p === 'boot') START_BOOT = true;
-    const ps = START[p].map(function (fn) { try { return fn(); } catch (e) { console.error(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });   /* 同步的阶段照旧同步跑；一步失败报出来，其余照常 */
-    if (ps.length) { START_WAIT++; (await Promise.allSettled(ps)).forEach(function (r) { if (r.status === 'rejected') console.error(r.reason); }); START_WAIT--; }   /* 只有真的返回了 Promise 才等 */
+    const required = p === 'theme' || p === 'doc' || p === 'boot';
+    const ps = START[p].map(function (fn) { try { return fn(); } catch (e) { return Promise.reject(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });
+    if (!ps.length) continue;
+    START_WAIT++;
+    await (required ? Promise.all(ps) : Promise.allSettled(ps).then(function (results) {
+      results.forEach(function (r) { if (r.status === 'rejected') console.error(r.reason); });
+    })).finally(function () { START_WAIT--; });
   }
-});   /* 一个阶段里的函数可以返回 Promise：下一个阶段等它（第一屏要用的本地素材先读完再画） */
+}
 /* ───────────── State ───────────── */
 const store = {
   get: function (k, d) { try { const v = localStorage.getItem('clowder-proto3:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },

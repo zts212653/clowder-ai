@@ -9,6 +9,12 @@ const { scripts, styles } = loadOrder;
 const build = process.env.NEXT_PUBLIC_CAT_CAFE_BUILD_REVISION;
 const ofBuild = (url: string) => (build ? `${url}?v=${encodeURIComponent(build)}` : url);
 
+async function readDefaultTheme(): Promise<unknown> {
+  const response = await fetch(ofBuild('/vendor/pdl/default-theme.json'), { signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) throw new Error(`Failed to load the built-in PDL theme (${response.status})`);
+  return response.json();
+}
+
 export const scriptSources = [
   ...scripts.map((path) => `/pdl/${path}`),
   '/pdl-app/api.js',
@@ -73,5 +79,9 @@ async function startChat(port: ChatPort): Promise<void> {
       document.body.append(script);
     });
   }
-  await window.clowderChat.start(port, chatModels);
+  await window.clowderChat.start(
+    port,
+    chatModels,
+    process.env.NODE_ENV === 'production' ? readDefaultTheme : undefined,
+  );
 }

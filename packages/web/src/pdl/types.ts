@@ -108,7 +108,11 @@ export interface ChatPort {
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
   richRender: (kind: string, source: string, inline?: boolean) => Promise<string>;
   terminal: typeof import('./platform').terminal;
-  get: (path: string, params?: Record<string, string>, options?: { afterCurrentGet?: boolean }) => Promise<unknown>;
+  get: (
+    path: string,
+    params?: Record<string, string>,
+    options?: { afterCurrentGet?: boolean; signal?: AbortSignal; notifyFailure?: boolean },
+  ) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
   file: (path: string) => string;
   attach: (files: File[]) => void;
@@ -125,7 +129,11 @@ export interface ChatPort {
 declare global {
   interface Window {
     clowderChat: {
-      start: (port: ChatPort, projections: typeof import('./chat-models').chatModels) => Promise<void>;
+      start: (
+        port: ChatPort,
+        projections: typeof import('./chat-models').chatModels,
+        readDefaultTheme?: () => Promise<unknown>,
+      ) => Promise<void>;
       readonly messageJumpPending: boolean;
       readonly messageJumpTarget: string | null;
       update: (port?: ChatPort) => void;

@@ -2,9 +2,9 @@
 'use strict';
 // Custom themes are kept in the owner's preferences on the host, so clearing the browser keeps them.
 THEME_DOCS = {
-  read: function () {
+  read: function (options) {
     // Nothing saved yet: start on 简约经典 (the v2 package), which is how the console looked before themes.
-    return api.get('/api/config/console-themes').then(function (r) {
+    return api.get('/api/config/console-themes', undefined, options).then(function (r) {
       return r.themes || { active: 'pkg:v2', customs: [] };
     });
   },
@@ -22,13 +22,13 @@ function themeDownload(action, args) {
   });
 }
 THEME_PACKS = {
-  list: function () {
-    return api.get(THEME_PACK_URL).then(function (r) {
+  list: function (options) {
+    return api.get(THEME_PACK_URL, undefined, options).then(function (r) {
       return r.packages;
     });
   },
-  read: function (id) {
-    return api.get(THEME_PACK_URL + '/' + encodeURIComponent(id));
+  read: function (id, options) {
+    return api.get(THEME_PACK_URL + '/' + encodeURIComponent(id), undefined, options);
   },
   install: function (file) {
     const body = new FormData();
@@ -61,12 +61,12 @@ function bindAppearance() {
   api.on('sources:needed', function (diff) {
     if (diff.added.indexOf('chatBackgrounds') >= 0) settleHold(readLegacy());
   });
-  onStart('data', async function () {
-    try {
-      images = (await api.get('/api/config/chat-background/images')).images;
-    } catch {
-      images = [];
-    }
+  onStart('data', function () {
+    void api.get('/api/config/chat-background/images', undefined, { notifyFailure: false }).then(function (result) {
+      images = result.images;
+      imageAssets();
+      if (START_BOOT) { applyAssets(); render(true); }
+    }).catch(function () { images = []; });
   });
   VM.chatBackgrounds = function () {
     if (projectionNeeded) projectionNeeded.add('chatBackgrounds');
@@ -219,9 +219,6 @@ function bindAppearance() {
       ASSET_LAYERS.user[image.id] = { type: 'image', mime: image.mime, name: image.name, src: api.file(image.source) };
     });
   }
-  onStart('late', function () {
-    imageAssets();
-  });
   CHANGES.bgPick = function (event) {
     feedback = '';
     bgSet({ home: event.target.value });

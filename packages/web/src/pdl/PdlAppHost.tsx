@@ -356,9 +356,25 @@ export function PdlAppHost() {
     return () => document.removeEventListener('scrollend', settle, true);
   }, []);
   const [needed, setNeeded] = useState<ReadonlySet<string>>(new Set());
+  const [startup, setStartup] = useState<'loading' | 'ready' | 'failed'>('loading');
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
-      <div id="app" />
+      <div id="app" hidden={startup === 'failed'} />
+      {startup !== 'ready' && (
+        <div className="fixed inset-0 z-50 grid place-content-center gap-3 bg-cafe-surface p-6 text-cafe-text-primary">
+          <h1 className="text-2xl">{startup === 'loading' ? '正在打开工作区' : '工作区加载失败'}</h1>
+          <p role={startup === 'loading' ? 'status' : 'alert'}>
+            {startup === 'loading' ? '正在加载会话界面…' : '会话界面未能启动，请重新加载。'}
+          </p>
+          <button
+            type="button"
+            className="justify-self-start rounded border border-current px-3 py-2"
+            onClick={() => window.location.reload()}
+          >
+            重新加载界面
+          </button>
+        </div>
+      )}
       {inBrowser && (
         <ChatBinding
           key={browserPath.includes('#export-') ? browserPath : 'console'}
@@ -366,6 +382,7 @@ export function PdlAppHost() {
           pendingJump={pendingJump}
           needed={needed}
           setNeeded={setNeeded}
+          onStartup={setStartup}
           exportMids={exportAddress?.mids}
         />
       )}
@@ -444,11 +461,13 @@ function ChatBinding({
   exportMids,
   needed,
   setNeeded,
+  onStartup,
 }: {
   threadId: string;
   exportMids?: readonly string[] | null;
   needed: ReadonlySet<string>;
   setNeeded: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
+  onStartup: (state: 'ready' | 'failed') => void;
   pendingJump: MutableRefObject<PendingThreadJump | null>;
 }) {
   const { socketConnected, registerIndexEventHandler } = useThreadChatRuntime([threadId]);
@@ -2443,7 +2462,11 @@ function ChatBinding({
             ? path.endsWith('/index')
               ? readPluginIndex(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length, -'/index'.length)))
               : readPluginSubtree(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length)))
-            : request(path + (params ? `?${new URLSearchParams(params)}` : ''), undefined, options),
+            : request(
+                path + (params ? `?${new URLSearchParams(params)}` : ''),
+                options?.signal ? { signal: options.signal } : undefined,
+                options,
+              ),
       post: (path, params, body) => {
         const { method = 'POST', ...query } = params;
         return request(
@@ -2548,16 +2571,22 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
-    void mountChat(port.current).then(() => {
-      if (active) {
+    void mountChat(port.current)
+      .then(() => {
+        if (!active) return;
         window.clowderChat.update(port.current);
         setEngineMounted(true);
-      }
-    });
+        onStartup('ready');
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error('[pdl] Workspace startup failed', error);
+        onStartup('failed');
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onStartup]);
   const projectChanged = useCallback(
     (binding: ProjectBindings) => {
       project.current = binding;

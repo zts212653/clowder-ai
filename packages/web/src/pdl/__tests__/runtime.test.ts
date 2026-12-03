@@ -60,6 +60,7 @@ const { JSDOM } = createRequire(import.meta.url)('jsdom');
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
 type EngineData = Window['clowderChat'];
 type FixtureApi = {
+  readDefaultTheme?: () => Promise<unknown>;
   get: (path: string, params?: Record<string, string>) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
@@ -354,6 +355,7 @@ async function boot(
     project: { ...fixtureInput(data).project, workbench: fixtureWorkbenchSource(data), ...projectSource },
   };
   const port = {
+    readDefaultTheme: undefined as FixtureApi['readDefaultTheme'],
     needed: vi.fn(),
     threadId: data.threadId,
     exportMids,
@@ -495,12 +497,74 @@ async function boot(
       push();
     }
   };
-  await w.clowderChat.start(port, chatModels);
+  await w.clowderChat.start(port, chatModels, port.readDefaultTheme).catch((error: unknown) => {
+    dom.window.close();
+    throw error;
+  });
   if ('desktopUpdateState' in viewFixture())
     w.eval('S.desktopUpdate = chatDataCopy(chatDataSnapshot.testOwnerViews.desktopUpdateState)');
   if (!richRenderer) await w.__settled();
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
+
+it('opens the workspace with its bundled theme while optional startup reads are pending', async () => {
+  const preferences = Promise.withResolvers<unknown>();
+  const catalog = Promise.withResolvers<unknown>();
+  const background = new Promise(() => {});
+  const requests = vi.fn();
+  const writes = vi.fn();
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+    port.readDefaultTheme = () => builtinThemes.read('default');
+    const { get, post } = port;
+    port.get = async (path, params) => {
+      requests(path);
+      if (path === '/api/config/console-themes') return preferences.promise;
+      if (path === '/api/console-themes/packages') return catalog.promise;
+      if (path === '/api/config/chat-background/images') return background;
+      return get(path, params);
+    };
+    port.post = async (path, params, body) => {
+      if (path === '/api/config/console-themes') writes(body);
+      return post(path, params, body);
+    };
+  });
+  try {
+    expect(w.document.getElementById('app').childElementCount).toBeGreaterThan(0);
+    expect(requests).toHaveBeenCalledWith('/api/config/chat-background/images');
+    expect(requests).not.toHaveBeenCalledWith('/api/console-themes/packages/default');
+    expect(w.eval('PDL_THEME.id')).toBe('default');
+    const reload = vi.fn();
+    dom.virtualConsole.on('jsdomError', reload);
+    preferences.resolve({ themes: { active: 'pkg:v2', customs: [] } });
+    catalog.resolve({ packages: [{ id: 'v2' }] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(requests).not.toHaveBeenCalledWith('/api/console-themes/packages/v2');
+    expect(w.eval('PDL_THEME.id')).toBe('default');
+    expect(writes).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('rejects startup when the required built-in theme cannot be loaded', async () => {
+  await expect(
+    boot(undefined, undefined, undefined, {}, (port) => {
+      port.readDefaultTheme = () => Promise.reject(new Error('built-in theme unavailable'));
+    }),
+  ).rejects.toThrow('built-in theme unavailable');
+});
+
+it('rejects startup when the first workspace draw throws', async () => {
+  await expect(
+    boot(undefined, undefined, undefined, {}, (port) => {
+      port.readDefaultTheme = async () => ({
+        ...((await builtinThemes.read('default')) as Record<string, unknown>),
+        components: { fault: { css: [], js: ["go = function () { throw new Error('first draw failed'); };"] } },
+      });
+    }),
+  ).rejects.toThrow('first draw failed');
+});
 
 it.each([
   { label: 'missing from the catalog', status: null, missing: true },
