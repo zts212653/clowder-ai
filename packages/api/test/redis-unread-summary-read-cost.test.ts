@@ -8,7 +8,7 @@ const { projectRedisUnreadSummaries } = await import(
   `../${target}/domains/cats/services/stores/redis/redis-unread-summary-projection.js`
 );
 
-test('unread counts fold each metadata batch without fetching ordinary message extra payloads', async () => {
+test('unread counts fold each metadata batch without fetching ordinary message thread IDs or extra payloads', async () => {
   const fixture = unreadProjectionFixture(5000);
   const result = await projectRedisUnreadSummaries(fixture.redis, fixture.cursors, 'owner');
   assert.deepEqual(result, [{ threadId: 'reader-cost', unreadCount: 5000, hasUserMention: true }]);
@@ -19,7 +19,31 @@ test('unread counts fold each metadata batch without fetching ordinary message e
   assert.equal(stats.outstandingRows, 0);
   assert(stats.maxOutstandingRows <= 1000);
   assert.equal(stats.extraBytesRead, 0);
+  assert.equal(stats.threadIdReads, 0);
 });
+
+for (const [storedThreadId, unreadCount] of [['reader-cost', 1], ['different-thread', 0]] as const) {
+  test(`Hold Ball unread checks the stored thread ID ${storedThreadId}`, async () => {
+    const fixture = unreadProjectionFixture(1, undefined, undefined, [
+      {
+        catId: '',
+        from: JSON.stringify({ kind: 'system', service: 'hold-ball' }),
+        source: JSON.stringify({
+          connector: 'hold-ball',
+          label: 'Hold Ball result',
+          icon: 'ball',
+          meta: { managedHold: true, taskId: 'task', threadId: 'reader-cost', catId: 'opus' },
+        }),
+        threadId: storedThreadId,
+        mentionsUser: '0',
+      },
+    ]);
+    assert.deepEqual(await projectRedisUnreadSummaries(fixture.redis, fixture.cursors, 'owner'), [
+      { threadId: 'reader-cost', unreadCount, hasUserMention: false },
+    ]);
+    assert(fixture.stats().extraBytesRead > 0);
+  });
+}
 
 test('the sidebar timer accumulates unread metadata and fold durations across batches', async (t) => {
   let clock = 0;

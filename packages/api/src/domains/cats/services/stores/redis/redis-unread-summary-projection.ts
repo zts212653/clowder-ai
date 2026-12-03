@@ -29,7 +29,6 @@ const UNREAD_FIELDS = [
   'mentionsUser',
   'deliveryStatus',
   'origin',
-  'threadId',
 ] as const;
 
 const UNREAD_BATCH_SIZE = 1000;
@@ -262,21 +261,20 @@ async function foldUnreadFieldBatch(
   measure: MeasureUnreadRead,
   options?: StoreReadOptions,
 ): Promise<void> {
-  const holdOffsets = fieldsByMessage.flatMap(([owner, catId, from, source, , , , , threadId], index) => {
+  const holdOffsets = fieldsByMessage.flatMap(([owner, catId, from, source], index) => {
     if (owner !== userId || !source) return [];
     const message = {
       userId: owner,
       catId: (catId || null) as CatId | null,
       from: safeParseMessageFrom(from),
-      threadId: threadId ?? '',
       source: safeParseConnectorSource(source),
     };
     return isManagedHoldConnectorMessage(message) ? [index] : [];
   });
   if (holdOffsets.length > 0) {
     const pipeline = redis.pipeline();
-    // Read the extra and its eligibility fields together for this small subset.
-    holdOffsets.forEach((index) => pipeline.hmget(MessageKeys.detail(batch[index]!), ...UNREAD_FIELDS, 'extra'));
+    // Check the stored thread ID and extra alongside the fresh eligibility fields.
+    holdOffsets.forEach((index) => pipeline.hmget(MessageKeys.detail(batch[index]!), ...UNREAD_FIELDS, 'threadId', 'extra'));
     const holds = (await measure('messageMetadataReadMs', () =>
       awaitStoreRead(pipeline.exec(), options),
     )) as PipelineResults;

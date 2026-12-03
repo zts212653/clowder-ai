@@ -1,7 +1,12 @@
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { MessageKeys } from '../../src/domains/cats/services/stores/redis-keys/message-keys.js';
 
-export function unreadProjectionFixture(count: number, failBatch?: number, onBatch?: (batch: number) => void) {
+export function unreadProjectionFixture(
+  count: number,
+  failBatch?: number,
+  onBatch?: (batch: number) => void,
+  hashOverrides: ReadonlyArray<Record<string, string>> = [],
+) {
   const threadId = 'reader-cost';
   const cursor = '0000000000001-000000-c0ffee00';
   const ids = Array.from({ length: count }, (_, i) => `${String(i + 2).padStart(13, '0')}-000000-c0ffee00`);
@@ -11,6 +16,7 @@ export function unreadProjectionFixture(count: number, failBatch?: number, onBat
   let maxOutstandingRows = 0;
   let batches = 0;
   let positionReads = 0;
+  let threadIdReads = 0;
   let foldedRows = 0;
   const foldedBeforeBatch: number[] = [];
   const indexByKey = new Map(ids.map((id, i) => [MessageKeys.detail(id), i]));
@@ -24,9 +30,11 @@ export function unreadProjectionFixture(count: number, failBatch?: number, onBat
       deliveryStatus: 'delivered',
       threadId,
       extra: rawExtra,
+      ...hashOverrides[index],
     };
     const fields = names.map((name) => hash[name] ?? null);
     if (names.includes('extra')) extraBytesRead += Buffer.byteLength(rawExtra);
+    if (names.includes('threadId')) threadIdReads++;
     outstandingRows++;
     maxOutstandingRows = Math.max(maxOutstandingRows, outstandingRows);
     let consumed = false;
@@ -92,6 +100,7 @@ export function unreadProjectionFixture(count: number, failBatch?: number, onBat
     stats: () => ({
       batches,
       positionReads,
+      threadIdReads,
       foldedRows,
       maxOutstandingRows,
       outstandingRows,
