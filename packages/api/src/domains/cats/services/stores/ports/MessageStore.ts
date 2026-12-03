@@ -330,6 +330,8 @@ export interface StoredMessage {
     cloudBridgeReturn?: import('@cat-cafe/shared').CloudBridgeReturnV1;
     /** F167: one authenticated immutable ordinary Task handoff, recovered by the existing Queue. */
     taskHandoff?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').OrdinaryTaskHandoffRequest;
+    /** Exact handoff Stop acceptance, shared by callback replay and Queue processing. */
+    taskHandoffStopAcceptedAt?: number;
     taskHandoffInvalid?: true;
     /** Exact withdrawal disposition for this one handoff source. */
     taskHandoffWithdrawn?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').TaskHandoffWithdrawal;

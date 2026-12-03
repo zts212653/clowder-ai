@@ -10,7 +10,7 @@ import { taskNativeCallbackFixture } from './helpers/task-native-callback-fixtur
 
 const userId = 'native-user';
 
-async function setup(t, { live = false, stopPrevious = false } = {}) {
+async function setup(t, { live = false, stopPrevious = false, enqueue = true } = {}) {
   const f = await taskNativeCallbackFixture(t);
   const threadId = f.home.id;
   const old = {
@@ -152,7 +152,7 @@ async function setup(t, { live = false, stopPrevious = false } = {}) {
       },
     },
   });
-  const head = await enqueueTask('opus');
+  const head = enqueue ? await enqueueTask('opus') : null;
   const readHead = () => f.queue.getEntrySnapshot(threadId, userId, head.id);
   const assertWaiting = () => {
     const now = readHead();
@@ -303,6 +303,95 @@ test('first processing of an old handoff stops its exact predecessor and starts 
   assert.deepEqual(f.errors, []);
 });
 
+for (const receipt of ['handoff source', 'legacy Queue ledger']) {
+  test(`callback replay and the Queue reuse the accepted Stop from the ${receipt}`, async (t) => {
+    const f = await setup(t, { live: true, enqueue: false });
+    const predecessor = f.tasks.get(f.task.id).executionRef;
+    const stopExecution = t.mock.fn(async () => true);
+    f.handoffs.deps.stopExecution = stopExecution;
+    const request = { targetCats: ['opus'], action: { ...f.action, stopPreviousExecution: true } };
+    const first = await f.send(request);
+    assert.equal(first.statusCode, 200, first.body);
+    assert.equal(stopExecution.mock.callCount(), 1);
+    assert.deepEqual(stopExecution.mock.calls[0].arguments, [predecessor, userId]);
+    assert.deepEqual(f.starts, []);
+    const { messageId } = first.json();
+    const admitted = await f.queue.getDurableEntriesForMessages(f.threadId, [messageId]);
+    assert.equal(admitted.get(messageId)?.length, 1);
+
+    if (receipt === 'legacy Queue ledger') {
+      await f.messages.updateExtra(messageId, { taskHandoffStopAcceptedAt: undefined });
+      const [entry] = admitted.get(messageId);
+      const claim = await f.queue.markProcessingDurable(f.threadId, userId, {
+        entryId: entry.id,
+        targetCats: ['opus'],
+      });
+      assert.ok(claim?.claimId);
+      const claimed = await f.queue.getDurableEntry(f.threadId, entry.id);
+      const acceptedAt = Date.now();
+      claimed.delivery.taskHandoffStopAcceptedAt = acceptedAt;
+      const recorded = await f.queue.ledgerStore.commit(
+        f.threadId,
+        entry.id,
+        claim.claimId,
+        'claimed',
+        acceptedAt,
+        claimed,
+      );
+      assert.equal(recorded.outcome, 'updated');
+      assert.equal(await f.queue.restoreClaimedEntries(f.threadId, [entry.id]), true);
+    }
+
+    const retried = await f.send(request);
+    assert.equal(retried.statusCode, 200, retried.body);
+    assert.equal(retried.json().messageId, messageId);
+    assert.equal(stopExecution.mock.callCount(), 1, 'callback replay must reuse the accepted Stop');
+    await f.queue.hydrateFromLedger(f.messages);
+    await f.processor.requestDrain(f.threadId);
+    assert.deepEqual(f.starts, []);
+    assert.equal(stopExecution.mock.callCount(), 1);
+
+    f.turns.transitionTerminal(predecessor.invocationId, {
+      status: 'canceled',
+      endedAt: Date.now(),
+      terminalReason: 'user_cancel',
+      providerTeardownAt: Date.now(),
+    });
+    await f.processor.requestDrain(f.threadId);
+    await until(() => f.starts.length === 1, 'the successor did not start after exact teardown');
+    await f.processor.requestDrain(f.threadId);
+    assert.deepEqual(f.starts, [{ sourceId: messageId, catId: 'opus' }]);
+    assert.equal(stopExecution.mock.callCount(), 1);
+  });
+}
+
+test('withdrawing a handoff during its exit check prevents its Stop', async (t) => {
+  const f = await setup(t, { live: true, stopPrevious: true });
+  const app = await queueApi(t, f);
+  const stopExecution = t.mock.fn(async () => true);
+  f.handoffs.deps.stopExecution = stopExecution;
+  f.handoffs.deps.providerIsStopped = async () => {
+    const scope = new URLSearchParams({
+      expectedSourceMessageId: f.head.payload.messageId,
+      expectedTargetCatId: 'opus',
+    });
+    const withdrawn = await app.inject({
+      method: 'DELETE',
+      url: `/api/threads/${f.threadId}/queue/${encodeURIComponent(f.head.id)}?${scope}`,
+      headers: { 'x-cat-cafe-user': userId },
+    });
+    assert.equal(withdrawn.statusCode, 200, withdrawn.body);
+    return false;
+  };
+  const result = await f.handoffs.apply(f.head.payload.messageId);
+  assert.deepEqual(result, { kind: 'refused', reason: 'task_handoff_source_mismatch' });
+  const source = await f.messages.getById(f.head.payload.messageId);
+  assert.equal(source?.extra?.taskHandoffWithdrawn?.sourceMessageId, f.head.payload.messageId);
+  assert.equal(stopExecution.mock.callCount(), 0);
+  assert.equal(f.turns.get(f.old.invocationId).status, 'running');
+  assert.deepEqual(f.starts, []);
+});
+
 test('an unaccepted Stop can retry, while acceptance survives rehydration and waits for exact teardown', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const f = await setup(t, { live: true, stopPrevious: true });
@@ -387,8 +476,8 @@ test('tracker cancellation alone opens the bounded exit check for the exact pred
     'task_handoff',
   ]);
   assert.equal(providerStop.mock.callCount(), 1);
-  const held = await f.queue.getDurableEntry(f.threadId, f.head.id);
-  assert.equal(held?.delivery.taskHandoffStopAcceptedAt, acceptedAt);
+  const source = await f.messages.getById(f.head.payload.messageId);
+  assert.equal(source?.extra?.taskHandoffStopAcceptedAt, acceptedAt);
   await f.processor.requestDrain(f.threadId);
   assert.equal(cancelExact.mock.callCount(), 1);
   assert.equal(providerIsStopped.mock.callCount(), 2);
