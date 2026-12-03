@@ -21738,6 +21738,7 @@ pdl:
                     of: $.group
                     map:
                       recent: t:v2a.groupRecent
+                      pinned: t:threadRow.section.pinned
                       project: t:v2a.groupProject
                       system: t:v2a.groupSystem
                       favorites: t:v2a.groupFavorites

@@ -3,18 +3,12 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, Notifica
 const path = require('node:path');
 const { resolveProjectRootFromDir } = require('./project-root');
 const { installationIdentity, isInstallationShutdownRequest } = require('./installation-lifecycle');
-const ServiceManager = require('./service-manager');
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, showStartupFailure } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
 const { createStartupSplash, showVisibleRenderer } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
-const {
-  resolveDesktopRuntime,
-  initializeDesktopInstance,
-  createDesktopLogger,
-  prepareDesktopInstance,
-} = require('./runtime-config');
+const { initializeDesktopInstance, createDesktopLogger, prepareDesktopStorage } = require('./runtime-config');
 const {
   createRendererLinkOrigins,
   createVersionedRendererUrl,
@@ -41,12 +35,13 @@ if (process.platform === 'win32') {
   app.setAppUserModelId(DESKTOP_APP_ID);
 }
 const PROJECT_ROOT = resolveProjectRootFromDir(__dirname);
-const desktopRuntime = resolveDesktopRuntime();
+const desktopRuntime = prepareDesktopStorage(app, dialog);
+// Loading ServiceManager resolves the profile and creates its log directory.
+const ServiceManager = require('./service-manager');
 const FRONTEND_PORT = desktopRuntime.frontendPort;
 const API_PORT = desktopRuntime.apiPort;
 // Keep the renderer's API origin and cookies on localhost while using the IPv4 address verified at startup.
 app.commandLine.appendSwitch('host-resolver-rules', `MAP localhost:${API_PORT} 127.0.0.1`);
-prepareDesktopInstance(app, desktopRuntime);
 const APP_URL = `http://localhost:${FRONTEND_PORT}`;
 const APP_ORIGIN = new URL(APP_URL).origin;
 const API_ORIGIN = new URL(`http://localhost:${API_PORT}`).origin;

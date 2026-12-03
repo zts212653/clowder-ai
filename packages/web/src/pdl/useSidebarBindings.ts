@@ -259,8 +259,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         if (sidebar.hasOlderThreads && !(await readEarlierSidebarThreads())) return false;
         const threads = sidebar.hasCanonicalSnapshot ? useChatStore.getState().threads : data.threads;
         const targets = threads.filter(
-          (t) =>
-            t.projectPath === args.id && t.id !== 'default' && !t.systemKind && !t.connectorHubState && !t.deletedAt,
+          (t) => t.projectPath === args.id && t.id !== 'default' && !t.systemKind && !t.deletedAt,
         );
         const results = await Promise.allSettled(
           targets.map((t) => request(`/api/threads/${encodeURIComponent(t.id)}`, { method: 'DELETE' })),
