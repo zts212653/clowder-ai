@@ -18,6 +18,7 @@
  * Appends publish complete messages immediately. Lifecycle response admission is only a
  * processing placeholder; both terminal commit paths publish the final body instead.
  * The frontier append path is covered as well as ordinary and idempotent appends.
+ * An ordinary queued user message publishes when it first enters the visible timeline.
  *
  * WHAT IS DELIBERATELY NOT PUBLISHED HERE:
  *  - whispers, fail-closed: being authorised for a thread is not being authorised for a
@@ -36,6 +37,7 @@ import {
   type StoredMessage,
   type ThreadObservedAppendResult,
 } from '../cats/services/stores/ports/MessageStore.js';
+import { messageFrom } from '../cats/services/stores/message-from.js';
 import { hasMediaRichBlocks, projectEnvelope } from './envelope.js';
 import type { OutboundMediaPublication } from './outbound-media/publication.js';
 import type { EventLogStore, HostPublicationTracker } from './stores/ports.js';
@@ -224,6 +226,20 @@ export function createPublishingMessageStore<T extends IMessageStore>(inner: T, 
             if (!result.idempotent) await publish(result.message);
             return result;
           });
+      }
+      if (property === 'markDelivered') {
+        const markDelivered: IMessageStore['markDelivered'] = async (id, deliveredAt) => {
+          const current = await target.getById(id);
+          if (current?.deliveryStatus !== 'queued' || messageFrom(current).kind !== 'user') {
+            return target.markDelivered(id, deliveredAt);
+          }
+          return withinPublicationSpan(current.threadId, async () => {
+            const delivered = await target.markDelivered(id, deliveredAt);
+            if (delivered?.deliveryTransitioned) await publish(delivered);
+            return delivered;
+          });
+        };
+        return markDelivered;
       }
       if (property === 'appendAndObservePriorFrontier') {
         return (msg: AppendMessageInput): Promise<ThreadObservedAppendResult> =>

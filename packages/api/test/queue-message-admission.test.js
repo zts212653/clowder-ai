@@ -6,6 +6,8 @@ const { InMemoryQueueLedgerStore } = await import(
   '../dist/domains/cats/services/agents/invocation/queue-ledger/InMemoryQueueLedgerStore.js'
 );
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+const { createPublishingMessageStore } = await import('../dist/domains/messaging/publishing-message-store.js');
+const { createMessagingStores } = await import('../dist/domains/messaging/stores/factory.js');
 
 function message(idempotencyKey, content = idempotencyKey) {
   return {
@@ -72,6 +74,35 @@ describe('ADR-043 atomic memory message + Queue admission', () => {
     assert.equal(replay.deduped, true);
     assert.equal(replay.message.id, first.message.id);
     assert.equal((await ledger.list('thread-admission')).length, 1);
+  });
+
+  it('publishes a queued user message only when it enters the visible timeline', async () => {
+    const queue = new InvocationQueue(new InMemoryQueueLedgerStore());
+    const { events } = createMessagingStores();
+    const messages = createPublishingMessageStore(new MessageStore(), {
+      events,
+      onPublishFailure: (error) => assert.fail(error),
+    });
+    const input = 'work in the selected thread';
+    const first = await queue.send(messages, message(input), queueInput(input));
+    const replay = await queue.send(messages, message(input), queueInput(input));
+    assert.equal(first.outcome, 'enqueued');
+    assert.equal(replay.deduped, true);
+    assert.deepEqual(await events.readAfter(first.message.threadId, 0, 50), []);
+    assert.equal((await messages.markDelivered(first.message.id, 101))?.deliveryTransitioned, true);
+    assert.equal((await messages.markDelivered(first.message.id, 102))?.deliveryTransitioned, false);
+
+    const published = await events.readAfter(first.message.threadId, 0, 50);
+    assert.equal(published.length, 1);
+    assert.equal(published[0].envelope.messageId, first.message.id);
+    assert.deepEqual(published[0].envelope.actor, { kind: 'user', id: 'owner-1' });
+    assert.equal(published[0].envelope.payload.elements[0].payload.text, input);
+
+    const canceled = await queue.send(messages, message('withdrawn'), queueInput('withdrawn'));
+    assert.equal(canceled.outcome, 'enqueued');
+    await messages.markCanceled(canceled.message.id);
+    await messages.markDelivered(canceled.message.id, 103);
+    assert.equal((await events.readAfter(first.message.threadId, 0, 50)).length, 1);
   });
 
   it('rejects capacity before persisting either the message or any fan-out row', async () => {
