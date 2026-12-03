@@ -26,7 +26,7 @@ it('pulls the sidebar full list and preferences when needed, not when its host m
   observeApiSessionOwner('sidebar-test-owner');
   vi.mocked(apiFetch).mockReset();
   vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/threads?view=sidebar&scope=startup') return Response.json({ threads: [] });
+    if (path === '/api/threads?view=sidebar&scope=startup&details=deferred') return Response.json({ threads: [] });
     if (path === '/api/labels') return Response.json([]);
     if (path === '/api/config/thread-attention') return Response.json({ groups: [], open: {} });
     throw new Error('Unexpected source read: ' + path);
@@ -48,7 +48,11 @@ it('pulls the sidebar full list and preferences when needed, not when its host m
       .mocked(apiFetch)
       .mock.calls.map(([path]) => path)
       .sort(),
-  ).toEqual(['/api/config/thread-attention', '/api/labels', '/api/threads?view=sidebar&scope=startup']);
+  ).toEqual([
+    '/api/config/thread-attention',
+    '/api/labels',
+    '/api/threads?view=sidebar&scope=startup&details=deferred',
+  ]);
   vi.mocked(apiFetch).mockClear();
   await act(commit);
   expect(apiFetch).not.toHaveBeenCalled();
@@ -78,7 +82,11 @@ it('exits first-read loading, retries locally, and retains conversations on a fa
     .mockRejectedValueOnce(new Error('refresh failed'))
     .mockResolvedValueOnce(sidebarResponse([], 2));
   vi.mocked(apiFetch).mockImplementation((path, init, options) => {
-    if (path === '/api/threads?view=sidebar&scope=startup') return list(path, init, options);
+    if (
+      path === '/api/threads?view=sidebar&scope=startup' ||
+      path === '/api/threads?view=sidebar&scope=startup&details=deferred'
+    )
+      return list(path, init, options);
     if (path === '/api/config/thread-attention' || path === '/api/labels') return preferences;
     throw new Error('Unexpected source read: ' + path);
   });
@@ -117,7 +125,7 @@ it.each([
   const first = Promise.withResolvers<Response>();
   const list = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(sidebarResponse(data.threads, 1));
   vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/threads?view=sidebar&scope=startup') return list();
+    if (path === '/api/threads?view=sidebar&scope=startup&details=deferred') return list();
     if (path === '/api/config/thread-attention') return Response.json({ groups: [], open: {} });
     if (path === '/api/labels') return Response.json([]);
     throw new Error('Unexpected source read: ' + path);
