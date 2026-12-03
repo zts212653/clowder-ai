@@ -45,7 +45,7 @@
 .dialog:has(> .dialog-body > .vw-page-full.page) { padding-bottom: 0; }
 .plugin-float > :is(.float-body, .scroll):has(> .vw-page-full.page) { border-radius: 0 0 var(--r-xl) var(--r-xl); }
 :is(.cover-in, .main-col, .main, .layer:not(.layer-covered)):not(.layer-covered):has(> .vw-page-full.page, > .page > .vw-page-full.page) > .back-head,
-.vw-page-full.page > .chat-head { position: absolute; z-index: var(--z-raised); top: var(--page-gap); left: var(--page-gap); width: auto; height: auto; padding: var(--sp-xs); gap: var(--sp-xs); border-radius: var(--r-l); background: var(--surf-float); box-shadow: var(--shadow-float); flex-wrap: nowrap; }   /* 盖在别人画的页面上（框里的页面什么底色都有）：返回与页头工具条统一收成浮层胶囊，不另占一行，支持拖动挪开 */
+.vw-page-full.page > .chat-head { position: absolute; z-index: var(--z-raised); top: var(--page-gap); left: var(--page-gap); width: auto; max-width: calc(100% - 2 * var(--page-gap)); height: auto; padding: var(--sp-xs); gap: var(--sp-xs); border-radius: var(--r-l); background: var(--surf-float); box-shadow: var(--shadow-float); flex-wrap: wrap; }   /* 盖在别人画的页面上（框里的页面什么底色都有）：返回与页头工具条统一收成浮层胶囊，不另占一行，支持拖动挪开；窄容器放不下时折行避免按钮被裁切 */
 :is(.cover-in, .main-col, .main, .layer:not(.layer-covered)):not(.layer-covered):has(> .vw-page-full.page, > .page > .vw-page-full.page) > .back-head > .back,
 .vw-page-full.page > .chat-head > .back { margin-left: 0; }
 .vw-page-full.page > .chat-head > .grow { display: none; }
