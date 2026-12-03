@@ -74,7 +74,8 @@ function nearView(sel, fn) {
   document.querySelectorAll(sel).forEach(watch);   /* 登记时已经在页面上的也看 */
 }
 /* 滚动区的锚点（规则见 core.js anchorTake）：滚动区里的内容进树或尺寸变了，按窗口的锚点还原——所有局部变化（一条消息重画、流式输出、展开收起、图片读完）走这一处 */
-treeMatch('.scroll > *', function (el) { anchorKeep(el.parentElement); }, true, function (el) { return el.parentElement; });
+let ANCHOR_CAPTURE_BATCH = null;
+treeMatch('.scroll > *', function (el) { anchorKeep(el.parentElement, ANCHOR_CAPTURE_BATCH); }, true, function (el) { return el.parentElement; });
 /* 窄栏：入口来自页面描述的“窄栏上方 / 下方”插槽（见 pdl.js） */
 let RENDERING = false;
 
@@ -634,7 +635,10 @@ function renderAll(keep) {
   if (!popFocused && pf && pf.i >= 0 && S.popOrder[S.popOrder.length - 1] === pf.k) { const host = document.querySelector('[data-pop="' + pf.k + '"]'), el = host && host.querySelectorAll(FOC)[pf.i]; if (el) el.focus(); }
   reuseApply(keep0);
   applyTheme();
-  treeFlush();   /* 先让进树钩子（折叠的测量这类会改高度的）跑完：在还没收起的高度上还原，收起后内容就挪走了（先 treeFlush 再还原） */
+  /* 先跑进树钩子（如折叠测量），这些钩子照常还原滚动位置，重取锚点留到绘制结束。 */
+  const pendingCaptures = new Set(), previousCaptures = ANCHOR_CAPTURE_BATCH;
+  ANCHOR_CAPTURE_BATCH = pendingCaptures;
+  try { treeFlush(); } finally { ANCHOR_CAPTURE_BATCH = previousCaptures; }
   const short = [];   /* 还原时内容还不够高（被截短）的滚动区：画完后的钩子补齐内容（读数、测量）后再还原一次 */
   scKeys().forEach(function (x) { const el = x[0], k = x[1]; if (sc[k] != null) { el.scrollTop = sc[k]; if (el.scrollTop < sc[k] - 1) short.push([el, sc[k]]); } });   /* 新画出来的 stick-end 本来就在底部 */
   scKeys('.scroll-x').forEach(function (x) { const o = sx[x[1]]; if (!o || sxSel(x[0]) !== o.sel) return; x[0].scrollLeft = o.l; });
@@ -645,7 +649,8 @@ function renderAll(keep) {
   RENDER_AFTER.forEach(function (f) { f(keep); });
   short.forEach(function (x) { if (x[0].isConnected) x[0].scrollTop = x[1]; });
   const restored = scKeys();
-  restored.forEach(function (x) { anchorApply(x[0], anchors[x[1]]); ANCHOR.set(x[0], anchorTake(x[0])); });
+  restored.forEach(function (x) { anchorApply(x[0], anchors[x[1]]); ANCHOR.set(x[0], anchorTake(x[0])); pendingCaptures.delete(x[0]); });
+  pendingCaptures.forEach(function (el) { if (el.isConnected) ANCHOR.set(el, anchorTake(el)); });
 }
 
 /* ───────── 投影：按容器树画每个容器的栈顶 ─────────
