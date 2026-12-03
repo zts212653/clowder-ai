@@ -377,8 +377,10 @@ async function boot(
     }),
     models: buildModels,
     action: action as FixtureApi['action'],
-    get: vi.fn<FixtureApi['get']>(async (path: string) =>
-      path === '/api/config/env-summary?surface=system'
+    get: vi.fn<FixtureApi['get']>(async (path: string) => {
+      if (path === '/api/accounts') return { providers: [] };
+      if (/^\/api\/accounts\/(codex|claude|agy)\/members$/.test(path)) return { selection: { members: [] } };
+      return path === '/api/config/env-summary?surface=system'
         ? systemSummaryFixture()
         : path === '/api/config/env-summary'
           ? environmentSummaryFixture()
@@ -422,8 +424,8 @@ async function boot(
                                         },
                                         errorHints: [],
                                       }
-                                    : undefined,
-    ),
+                                    : undefined;
+    }),
     post: vi.fn(async () => undefined),
     file: (s: string) => (s ? new URL(s, 'https://api.test').href : ''),
     richRender: vi.fn(richRenderer ?? (async () => '<math><mi>x</mi></math>')),
@@ -496,6 +498,69 @@ async function boot(
   if (!richRenderer) await w.__settled();
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
+
+it.each([
+  { label: 'missing from the catalog', status: null, missing: true },
+  { label: 'removed between listing and loading', status: 404, missing: true },
+  { label: 'temporarily unreadable', status: 503, missing: false },
+])('starts with the built-in theme when the active package is $label', async ({ status, missing }) => {
+  const preferencesPath = '/api/config/console-themes';
+  const packagesPath = '/api/console-themes/packages';
+  const id = 'v2';
+  let readStatus = status;
+  const selected = 'pkg:' + id;
+  const customs = [{ id: 'saved-custom', name: 'Saved custom', full: {}, base: { v: 4, views: {}, slots: {} } }];
+  let saved = { active: selected, customs };
+  const writes = vi.fn();
+  const setup = (port: FixtureApi) => {
+    const { get, post } = port;
+    port.get = async (pathname, params) => {
+      if (pathname === preferencesPath) return { themes: saved };
+      if (pathname === packagesPath && status === null) {
+        return { packages: (await builtinThemes.list()).filter((pkg) => pkg.id !== id) };
+      }
+      if (pathname === packagesPath + '/' + id && readStatus !== null) {
+        throw Object.assign(new Error('Theme package unavailable'), { status: readStatus });
+      }
+      return get(pathname, params);
+    };
+    port.post = async (pathname, params, body) => {
+      if (pathname !== preferencesPath) return post(pathname, params, body);
+      saved = (body as { themes: typeof saved }).themes;
+      writes(saved);
+      return { themes: saved };
+    };
+  };
+
+  const open = () => boot(undefined, undefined, undefined, {}, setup);
+  const first = await open();
+  try {
+    const reload = vi.fn();
+    first.dom.virtualConsole.on('jsdomError', reload);
+    first.w.eval('pdlThemeSync()');
+    await first.w.eval('THEMES_WRITE');
+    await Promise.resolve();
+    expect(reload).not.toHaveBeenCalled();
+    expect(first.w.eval('PACK_LOADED')).toBeNull();
+    expect(first.w.eval('PDL_THEME.id')).toBe('default');
+    expect(first.w.eval('PACK_LIST.map((pkg) => pkg.id)').includes(id)).toBe(!missing);
+    expect(first.w.eval('pdlThemes().active')).toBe(missing ? 'sys:1' : selected);
+    expect(saved).toEqual({ active: missing ? 'sys:1' : selected, customs });
+    expect(writes).toHaveBeenCalledTimes(missing ? 1 : 0);
+  } finally {
+    first.dom.window.close();
+  }
+
+  readStatus = null;
+  const restarted = await open();
+  try {
+    expect(restarted.w.eval('pdlThemes().active')).toBe(missing ? 'sys:1' : selected);
+    expect(restarted.w.eval('PDL_THEME.id')).toBe(missing ? 'default' : id);
+    expect(writes).toHaveBeenCalledTimes(missing ? 1 : 0);
+  } finally {
+    restarted.dom.window.close();
+  }
+});
 
 describe('unmodified runtime and project chat bindings', () => {
   it('locates a deferred person proposal by its exact producer and original card across history pages', async () => {
@@ -764,7 +829,15 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async () => {
+  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async ({
+    onTestFinished,
+  }) => {
+    // Elapsed time is visible independently of the source updates this test measures.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
     const { dom, w, data, port, errors } = await boot(undefined, (data) => {
       data.messages[1].content = 'Plain reply';
       data.messages[1].toolEvents = [
@@ -2821,12 +2894,15 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("A.cafeTsTags({v:'reset'})");
       expect(w.eval('CS.modal.sel')).toEqual({ old: true });
       ui.modal = null;
+      w.eval("A.set({path:'cs.group',v:'pinned'})");
       w.eval("CS.lastGid='attention_owner';A.cafeOrgView()");
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(w.document.querySelector('[data-gid="attention_owner"]').hasAttribute('data-collapsed')).toBe(false);
-      ui.group = 'favorites';
+      w.eval("A.set({path:'cs.group',v:'favorites'})");
       ui.tag = 'invisible';
       w.eval('A.locate()');
       expect(ui.group).toBe('recent');
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(ui.tag).toBeNull();
       expect(w.document.querySelector('[data-tid="pdl-test"]').classList.contains('emph-ring')).toBe(true);
       expect(errors).not.toHaveBeenCalled();
@@ -8819,6 +8895,120 @@ it('reads watcher sources only in the projection and writes configuration and nu
   } finally {
     dom.window.close();
   }
+});
+
+describe('console sidebar group preference', () => {
+  it.each([
+    'recent',
+    'pinned',
+    'project',
+    'favorites',
+    'system',
+  ])('keeps %s after a fresh runtime boot, including theme reloads', async (group) => {
+    const first = await boot();
+    let saved: unknown;
+    try {
+      first.w.eval('A.set({path:"cs.group",v:' + JSON.stringify(group) + '})');
+      saved = JSON.parse(first.w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!);
+      expect(saved).toBe(group);
+      expect(first.w.eval('VM.cafeNavShell().group')).toBe(group);
+    } finally {
+      first.dom.window.close();
+    }
+    // Importing the active theme reloads the page: a new runtime must restore the stored preference.
+    const next = await boot(undefined, undefined, undefined, {}, undefined, { 'sidebar-group-mode': saved });
+    try {
+      expect(next.ui.group).toBe(group);
+      expect(next.w.eval('VM.cafeNavShell().group')).toBe(group);
+      expect(next.errors).not.toHaveBeenCalled();
+    } finally {
+      next.dom.window.close();
+    }
+  });
+
+  it.each([
+    ['project', 'zh', '项目'],
+    ['pinned', 'zh', '置顶'],
+    ['project', 'en', 'Project'],
+    ['pinned', 'en', 'Pinned'],
+  ])('restores %s in %s with a matching label and list when enabling v2', async (group, language, label) => {
+    const { dom, w, ui, errors } = await boot(
+      undefined,
+      (data) => {
+        data.threads = ['pdl-test', 'other-1', 'other-2'].map((id, index) => ({
+          ...data.threads[0],
+          id,
+          pinned: index === 0,
+        }));
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+      },
+      { 'sidebar-group-mode': group },
+    );
+    try {
+      w.eval('A.set({path:"s.lang",v:' + JSON.stringify(language) + '})');
+      await w.__settled();
+      expect(ui.group).toBe(group);
+      expect(w.eval('VM.cafeNavShell().byProject')).toBe(group === 'project');
+      expect(w.eval('PACK_LOADED')).toBe('v2');
+      const filter = w.document.querySelector('[data-testid="sidebar-tabs-row"] [data-menu]');
+      expect(filter.textContent).toContain(label);
+      expect(
+        Array.from(w.document.querySelectorAll('.v2-sidebar [data-tid]'), (el: Element) => el.getAttribute('data-tid')),
+      ).toEqual(group === 'pinned' ? ['pdl-test'] : ['pdl-test', 'other-1', 'other-2']);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it.each([
+    undefined,
+    null,
+    'unknown',
+    1,
+    { group: 'favorites' },
+  ])('preserves the host initial group for missing or invalid preference %j', async (saved) => {
+    const { dom, ui, errors } = await boot(
+      undefined,
+      (_data, state) => {
+        state.group = 'project';
+      },
+      undefined,
+      {},
+      undefined,
+      saved === undefined ? {} : { 'sidebar-group-mode': saved },
+    );
+    try {
+      expect(ui.group).toBe('project');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps group selection usable when local storage writes fail', async () => {
+    const { dom, w, ui } = await boot();
+    try {
+      vi.spyOn(w.Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('storage blocked');
+      });
+      expect(() => w.eval('A.set({path:"cs.group",v:"favorites"})')).not.toThrow();
+      expect(ui.group).toBe('favorites');
+      expect(w.eval('VM.cafeNavShell().group')).toBe('favorites');
+    } finally {
+      dom.window.close();
+    }
+  });
 });
 
 // Thread drops: the engine passes the section (to) or the row (target, after); the app turns them into group commands.

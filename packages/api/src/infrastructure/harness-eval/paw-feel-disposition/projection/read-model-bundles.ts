@@ -10,8 +10,8 @@ import type {
   PawFeelReviewBundleCounts,
 } from '@cat-cafe/shared';
 import { pawFeelRepairBinding } from '@cat-cafe/shared';
-import { deriveBundleIssue } from './projection/read-model-issue.js';
-import { aggregatePawFeelResponsibility } from './responsibility-aggregation.js';
+import { aggregatePawFeelResponsibility } from '../responsibility-aggregation.js';
+import { deriveBundleIssue } from './read-model-issue.js';
 
 export function emptyResponsibilityCounts(): PawFeelResponsibilityCounts {
   return { unreviewed: 0, bound_in_repair: 0, signature_waiting: 0, blocked: 0, terminal: 0 };
