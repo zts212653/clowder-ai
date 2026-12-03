@@ -10,11 +10,12 @@
    - 展开区左边缘对齐标题，不对齐前导 */
 'use strict';
 /* list / cards 共用续读尾标（唯一一个）：服务端的下一页（声明的 next）和本地的下一页（渐进显示）都是它。
-   还有下一批时末尾是一个 ⋯（悬停“查看更多”），点它就读下一批；滚到附近也会自动读（服务端的下一页、本地的下一页一样；节点重画不续读，离开附近再进入或向下滚轮才触发下一批） */
+   还有下一批时末尾是一个 ⋯（悬停“查看更多”），点它就读下一批；滚到附近也会自动读（服务端的下一页、本地的下一页一样；节点重画不续读，离开附近再进入或向下滚轮才触发下一批）。
+   auto 字段默认开：声明 auto: false（按 pvOk 的判定）时附近只看不动，⋯ 手点续读不变（检索中的列表用这个，零匹配时尾部一直可见，不自己一路扫下去） */
 const LIST_NEXT = {};
 function listNextHtml(decl, sc, root) {
   const d = pv(decl, sc, root); if (!d) return '';
-  return listNextTail(pv(d.key, sc, root), { act: pv(d.act, sc, root), args: pvArgsObj(d.args, sc, root), enabled: pvOk(d.when, sc, root), busy: !!pv(d.busy, sc, root) });
+  return listNextTail(pv(d.key, sc, root), { act: pv(d.act, sc, root), args: pvArgsObj(d.args, sc, root), enabled: pvOk(d.when, sc, root), busy: !!pv(d.busy, sc, root), auto: pvOk(d.auto, sc, root) });
 }
 function listNextTail(k, x) {
   LIST_NEXT[k] = x;
@@ -24,6 +25,7 @@ A.listNextGo = function (d) { const x = LIST_NEXT[d.k]; if (x && x.enabled && !x
 function listNextRead(el, near) {
   const d = LIST_NEXT[el.dataset.listNext];
   if (!near) { el._nextRead = false; return; }
+  if (d.auto === false) return;
   if (!d.enabled || d.busy || el._nextRead || !el.checkVisibility()) return;
   el._nextRead = true; actFn(d.act)(d.args, el);
 }
@@ -238,7 +240,7 @@ function threadRow(v, rn, root, movable) {
   const state = [];
   if (v.hub) state.push({ text: tc('threadRow.meta.hub') });
   if (v.bedroom) state.push({ text: tc('threadRow.meta.bedroom') });
-  if (v.runs && v.runs.length) state.push({ runs: v.runs.map(function (r) { return { who: r.who, status: r.status, tone: 'run', text: tc('threadRow.meta.run', whoInfo(r.who).name, Math.max(1, Math.round((r.secs || 0) / 60))) }; }) });
+  if (v.runs && v.runs.length) state.push({ runs: v.runs.map(function (r) { return { who: r.who, status: r.status, tone: r.finalizing ? 'warn' : 'run', text: r.finalizing ? tc('threadRow.meta.finalizing', whoInfo(r.who).name) : tc('threadRow.meta.run', whoInfo(r.who).name, Math.max(1, Math.round((r.secs || 0) / 60))) }; }) });
   else if (v.failed) state.push({ text: tc('common.status.error'), tone: 'err' });
   else if (v.running && v.who) state.push({ text: tc('threadRow.meta.running', whoInfo(v.who).name) });
   else if (v.pending) state.push({ text: tc('threadRow.meta.pending'), tone: 'warn' });

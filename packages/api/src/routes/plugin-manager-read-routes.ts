@@ -22,6 +22,17 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
       return sendManagerError(reply, error);
     }
   });
+  app.get<{ Params: { pluginId: string } }>('/api/plugin-manager/pdl/:pluginId/index', async (request, reply) => {
+    const access = requirePluginReadAccess(request, accessOptions);
+    if ('error' in access) return pluginAccessError(reply, access);
+    const parsedId = pluginIdSchema.safeParse(request.params.pluginId);
+    if (!parsedId.success) return invalidRequest(reply);
+    try {
+      return await options.manager.pdlIndex(parsedId.data);
+    } catch (error) {
+      return sendManagerError(reply, error);
+    }
+  });
   app.get<{ Params: { pluginId: string } }>('/api/plugin-manager/pdl/:pluginId', async (request, reply) => {
     const access = requirePluginReadAccess(request, accessOptions);
     if ('error' in access) return pluginAccessError(reply, access);

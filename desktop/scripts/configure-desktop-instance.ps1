@@ -6,37 +6,25 @@ param(
   [switch]$ValidateExternalOwner,
   [string]$ExpectedExternalRootKey,
   [string]$ExpectedExternalOwner,
+  [string]$ExpectedExternalBindingSid = $ExpectedExternalOwner,
   [switch]$ExistingInstallation,
   [string]$FrontendPort,
   [string]$ApiPort,
   [string]$RedisPort
 )
 $ErrorActionPreference = 'Stop'
-# Resolve existing ancestors by handle so junctions and short paths cannot hide
-# data inside payloads. Missing suffixes are checked before creating any files.
-Add-Type -TypeDefinition @'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-public static class DesktopBoundaryPath {
-  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-  static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
-  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-  static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder result, uint size, uint flags);
-  public static string Resolve(string path) {
-    using (var handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
-      if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception();
-      var text = new StringBuilder(32768);
-      uint count = GetFinalPathNameByHandle(handle, text, (uint)text.Capacity, 0);
-      if (count == 0 || count >= text.Capacity) throw new System.ComponentModel.Win32Exception();
-      var final = text.ToString();
-      if (final.StartsWith(@"\\?\UNC\")) return @"\\" + final.Substring(8);
-      return final.StartsWith(@"\\?\") ? final.Substring(4) : final;
-    }
+# Setup uses these phase codes with both tokens. Never include paths or SIDs.
+$externalCheckExit = 71 # Native path resolver initialization
+trap {
+  if (-not ($InspectExternalRoot -or $ValidateExternalOwner)) { break }
+  $cause = $_.Exception
+  while ($cause.InnerException) { $cause = $cause.InnerException }
+  if ($cause -is [ComponentModel.Win32Exception]) {
+    [Console]::Error.WriteLine("CLOWDER_EXTERNAL_ROOT_NATIVE_CODE=$($cause.NativeErrorCode)")
   }
+  exit $externalCheckExit
 }
-'@
+. (Join-Path $PSScriptRoot 'resolve-install-path.ps1')
 function Resolve-BoundaryPath([string]$path) {
   $existing = [IO.Path]::GetFullPath($path)
   $suffix = @()
@@ -47,7 +35,7 @@ function Resolve-BoundaryPath([string]$path) {
     $existing = $parent
   }
   try {
-    $canonical = [DesktopBoundaryPath]::Resolve($existing)
+    $canonical = Resolve-InstallPath $existing
   } catch {
     # A junction created by the installer (scripts\node_modules) may reject a
     # direct directory handle on some Windows builds. Resolve its target with
@@ -87,27 +75,53 @@ function Resolve-DataRoot([string]$root) {
   }
   return $canonical
 }
-function Get-DataRootOwner([string]$root) {
-  $acl = ([IO.DirectoryInfo]$root).GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
-  $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+function Get-ExternalDataBinding([string]$root) {
+  $sidType = [Security.Principal.SecurityIdentifier]
+  $acl = ([IO.DirectoryInfo]$root).GetAccessControl([Security.AccessControl.AccessControlSections]'Owner, Access')
+  $owner = $acl.GetOwner($sidType).Value
+  if ($owner -ne 'S-1-5-32-544') { return @{ Owner = $owner; Sid = $owner } }
+  # A group owner only identifies the binding when the ACL grants one account private access.
+  $rules = $acl.GetAccessRules($true, $true, $sidType)
+  $attributes = [Security.AccessControl.FileSystemRights]::ReadAttributes
+  $synchronize = [Security.AccessControl.FileSystemRights]::Synchronize
+  $accountRules = @($rules | Where-Object {
+    $_.IdentityReference.Value -notin @('S-1-5-18', $owner) -and
+    -not ($_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band (-bnot $synchronize)) -eq $attributes -and $_.InheritanceFlags -eq 'None')
+  })
+  $accounts = @($accountRules | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)
+  $full = [Security.AccessControl.FileSystemRights]::FullControl
+  $children = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+  if ($accounts.Count -ne 1 -or
+      @($rules | Where-Object { $_.AccessControlType -ne 'Allow' }).Count -gt 0 -or
+      @($accountRules | Where-Object {
+        ($_.FileSystemRights -band $full) -eq $full -and $_.InheritanceFlags -eq $children -and $_.PropagationFlags -eq 'None'
+      }).Count -eq 0) {
+    throw 'Administrators-owned desktop data root must grant private access to the attached account'
+  }
+  return @{ Owner = $owner; Sid = $accounts[0] }
 }
 function Get-DataRootKey([string]$root) {
   # Keep the canonical path round-trip independent of the console code page.
   [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($root))
 }
 if ($InspectExternalRoot -or $ValidateExternalOwner) {
+  $externalCheckExit = 72 # Canonical path and installation boundary
   $actualRoot = Resolve-DataRoot $DataRoot
-  $actualOwner = Get-DataRootOwner $actualRoot
+  $externalCheckExit = 73 # Owner and private ACL
+  $actual = Get-ExternalDataBinding $actualRoot
   if ($InspectExternalRoot) {
     Get-DataRootKey $actualRoot
-    $actualOwner
+    $actual.Owner
+    $actual.Sid
     exit 0
   }
   # Compare the original user's view with the elevated Setup's view. A
   # per-user drive mapping may resolve the same input to a different root.
+  $externalCheckExit = 74 # Original account binding
   $originalSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  if ((Get-DataRootKey $actualRoot) -cne $ExpectedExternalRootKey -or $actualOwner -ne $ExpectedExternalOwner -or $actualOwner -ne $originalSid) {
-    throw 'The external desktop data root must resolve to the same directory owned by the Windows account that started Setup'
+  if ((Get-DataRootKey $actualRoot) -cne $ExpectedExternalRootKey -or $actual.Owner -ne $ExpectedExternalOwner -or
+      $actual.Sid -ne $ExpectedExternalBindingSid -or $actual.Sid -ne $originalSid) {
+    throw 'The external desktop data root must resolve to the same directory assigned to the Windows account that started Setup'
   }
   exit 0
 }
@@ -137,6 +151,9 @@ if (($hasDataMarker -or $DataRoot) -and ($existing -or $InstanceRoot)) {
 if ($hasDataMarker) {
   $savedData = [IO.File]::ReadAllText($dataMarker, [Text.Encoding]::UTF8) | ConvertFrom-Json
   if ($savedData.mode -eq 'install') {
+    if ($savedData.PSObject.Properties['dataRoot'] -or $savedData.PSObject.Properties['ownerSid']) {
+      throw 'Conflicting desktop data root marker'
+    }
     if ($DataRoot) { throw 'Explicit desktop data root conflicts with existing installation' }
     if (-not (Test-Path -LiteralPath $installDataDirectory -PathType Container) -or
         (Resolve-BoundaryPath $installDataDirectory) -ne (Join-Path (Resolve-BoundaryPath $AppDir) 'user-state')) {
@@ -144,8 +161,10 @@ if ($hasDataMarker) {
     }
   } else {
     if ($savedData.dataRoot -isnot [string]) { throw 'Invalid desktop data root marker' }
+    if ($savedData.PSObject.Properties['mode'] -and $savedData.mode -cne 'external') { throw 'Invalid desktop data root mode' }
     if ($savedData.PSObject.Properties['ownerSid'] -and
-        ($savedData.ownerSid -isnot [string] -or $savedData.ownerSid -notmatch '^S-1-\d+(?:-\d+)+$')) {
+        ($savedData.ownerSid -isnot [string] -or $savedData.ownerSid -notmatch '^S-1-\d+(?:-\d+)+$' -or
+          $savedData.ownerSid.StartsWith('S-1-5-32-'))) {
       throw 'Invalid external desktop data owner'
     }
     $savedDataRoot = Resolve-DataRoot $savedData.dataRoot
@@ -156,12 +175,13 @@ if ($DataRoot) {
   if ($savedDataRoot -and $requestedDataRoot -ne $savedDataRoot) {
     throw 'Explicit desktop data root conflicts with existing installation'
   }
-  $requestedDataOwner = Get-DataRootOwner $requestedDataRoot
+  $binding = Get-ExternalDataBinding $requestedDataRoot
   if ($ExpectedExternalOwner -and
-      ((Get-DataRootKey $requestedDataRoot) -cne $ExpectedExternalRootKey -or $requestedDataOwner -ne $ExpectedExternalOwner)) {
+      ((Get-DataRootKey $requestedDataRoot) -cne $ExpectedExternalRootKey -or
+        $binding.Owner -ne $ExpectedExternalOwner -or $binding.Sid -ne $ExpectedExternalBindingSid)) {
     throw 'The external desktop data root changed after the owner check'
   }
-  if ($savedData.ownerSid -and $savedData.ownerSid -ne $requestedDataOwner) {
+  if ($savedData.ownerSid -and $savedData.ownerSid -ne $binding.Sid) {
     throw 'The external desktop data root owner has changed'
   }
 }
@@ -219,7 +239,7 @@ Write-DefaultClientHomes $InstanceRoot
 $replaceLegacyMarker = $DataRoot -and $hasDataMarker -and -not $savedData.ownerSid
 if ($DataRoot -and (-not $hasDataMarker -or $replaceLegacyMarker)) {
   $marker = $dataMarker
-  $body = @{ dataRoot = $requestedDataRoot; ownerSid = $requestedDataOwner } | ConvertTo-Json -Compress
+  $body = @{ dataRoot = $requestedDataRoot; ownerSid = $binding.Sid } | ConvertTo-Json -Compress
 } elseif (-not ($hasDataMarker -or $existing -or $InstanceRoot -or $ExistingInstallation) -and
           -not (Test-Path -LiteralPath (Join-Path $AppDir 'desktop-dist\Clowder AI.exe') -PathType Leaf)) {
   if (Test-Path -LiteralPath $installDataDirectory) { throw 'The installation data directory already exists without a marker' }

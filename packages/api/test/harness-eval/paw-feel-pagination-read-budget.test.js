@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { paginatePawFeelBundles } from '../../dist/infrastructure/harness-eval/paw-feel-disposition/read-model-pagination.js';
+import { paginatePawFeelBundles } from '../../dist/infrastructure/harness-eval/paw-feel-disposition/projection/read-model-pagination.js';
 
 function cohort() {
   let reads = 0;

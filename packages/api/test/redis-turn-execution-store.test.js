@@ -69,8 +69,9 @@ describe('RedisTurnExecutionStore', { skip: redisIsolationSkipReason(REDIS_URL) 
       terminalReason: 'process_restart',
     });
     assert.equal(interrupted.userStopRequestedAt, 120);
-    assert.equal(interrupted.status, 'interrupted');
-    assert.equal(interrupted.terminalReason, 'process_restart');
+    assert.equal(interrupted.status, 'canceled');
+    assert.equal(interrupted.terminalReason, 'user_cancel');
+    assert.equal(interrupted.providerTeardownAt, undefined);
     assert.equal(await reopened.recordUserStopRequested(stopped.invocationId, 170), false);
   });
 

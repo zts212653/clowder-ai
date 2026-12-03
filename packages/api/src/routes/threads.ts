@@ -696,6 +696,8 @@ const createThreadSchema = z
 const listThreadsSchema = z.object({
   /** Lightweight list projection used by the Sidebar. */
   view: z.enum(['sidebar']).optional(),
+  scope: z.literal('startup').optional(),
+  activeThreadId: z.string().min(1).max(200).optional(),
   projectPath: z.string().min(1).max(500).optional(),
   q: z.string().trim().min(1).max(200).optional(),
   backlogItemIds: z.string().trim().min(1).max(4000).optional(),
@@ -1034,6 +1036,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     const {
       view,
+      scope,
+      activeThreadId,
       projectPath,
       q,
       backlogItemIds,
@@ -1056,6 +1060,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       includeConciergeRaw === undefined;
     const sidebarCompositionStartedAt = isCanonicalSidebarSnapshot ? performance.now() : null;
     const sidebarTiming = isCanonicalSidebarSnapshot ? createSidebarCompositionTimer() : undefined;
+    const startup = isCanonicalSidebarSnapshot && scope === 'startup';
     const userId = resolveUserId(request, { defaultUserId: 'default-user' });
     if (!userId) return { threads: [] };
     const resolveListProjectPath = createThreadProjectPathResolver();
@@ -1102,6 +1107,27 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threads.push(canonical);
     }
     sidebarTiming?.mark('conciergeAttachMs');
+    const isVisible = (thread: Thread) =>
+      !isConciergeThread(thread) ||
+      thread.id === canonicalConciergeId ||
+      (includeConcierge && thread.createdBy === userId);
+    let hasOlderThreads: boolean | undefined;
+    if (startup) {
+      // Keep every persisted pin and the linked conversation. Only the selected rows need migration and unread reads.
+      const visible = threads.filter(isVisible);
+      let recent = 32;
+      threads = visible.filter(
+        (thread) =>
+          thread.pinned ||
+          thread.favorited ||
+          thread.systemKind != null ||
+          thread.id === 'default' ||
+          thread.id === activeThreadId ||
+          thread.id === canonicalConciergeId ||
+          recent-- > 0,
+      );
+      hasOlderThreads = threads.length < visible.length;
+    }
     threads = await mapThreadList(threads, async (thread) =>
       sanitizeThreadForResponse(await migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath), userId),
     );
@@ -1109,12 +1135,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     // Keep only this owner's canonical concierge carrier discoverable. Stale
     // same-kind orphans cannot become duplicate history entries.
-    threads = threads.filter(
-      (thread) =>
-        !isConciergeThread(thread) ||
-        thread.id === canonicalConciergeId ||
-        (includeConcierge && thread.createdBy === userId),
-    );
+    if (!startup) threads = threads.filter(isVisible);
 
     // F058 Phase G: Match threads by feature IDs in titles
     if (featureIds) {
@@ -1221,6 +1242,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     const response = {
       threads: threads.map((thread) => projectThreadForListView(thread, view, presenceByThread?.get(thread.id))),
+      ...(startup ? { hasOlderThreads } : {}),
     };
     sidebarTiming?.mark('dtoProjectMs');
     if (sidebarCompositionStartedAt !== null) {
@@ -1543,9 +1565,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       const userId = resolveUserId(request, {});
 
       // F095 Phase G + F192 livefix: Protect system threads from casual deletion.
-      // Covers both IM Hub (connectorHubState) and eval domain (systemKind) threads.
       // Requires explicit ?force=true query param to proceed.
-      if (thread?.connectorHubState || thread?.systemKind) {
+      if (thread?.systemKind) {
         const { force } = request.query as { force?: string };
         if (force !== 'true') {
           reply.status(403);
@@ -1680,9 +1701,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       const receipts: AppliedWorkspaceReceiptMessage[] = [];
       const messageArtifacts = messageStore
         ? await measure('messages', () =>
-            collectThreadMessageArtifacts(messageStore, threadId, userId, (page) => {
-              receipts.push(...projectAppliedWorkspaceReceipts(page));
-            }),
+            collectThreadMessageArtifacts(
+              messageStore,
+              threadId,
+              userId,
+              (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+              worksView,
+            ),
           )
         : [];
       const allTasks = taskStore ? await measure('tasks', () => taskStore.listByThread(threadId)) : [];
@@ -1909,9 +1934,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           try {
             const receipts: AppliedWorkspaceReceiptMessage[] = [];
             const messageArtifacts = messageStore
-              ? await collectThreadMessageArtifacts(messageStore, thread.id, userId, (page) => {
-                  receipts.push(...projectAppliedWorkspaceReceipts(page));
-                })
+              ? await collectThreadMessageArtifacts(
+                  messageStore,
+                  thread.id,
+                  userId,
+                  (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+                  worksView,
+                )
               : [];
             const acceptedFiles = await readAcceptedWorkspaceArtifacts(
               opts.acceptedWorkspaceArtifacts,

@@ -18,7 +18,7 @@ afterEach(cleanup);
 it('pulls the sidebar full list and preferences when needed, not when its host mounts', async () => {
   vi.mocked(apiFetch).mockReset();
   vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/threads?view=sidebar') return Response.json({ threads: [] });
+    if (path === '/api/threads?view=sidebar&scope=startup') return Response.json({ threads: [] });
     if (path === '/api/labels') return Response.json([]);
     if (path === '/api/config/thread-attention') return Response.json({ groups: [], open: {} });
     throw new Error('Unexpected source read: ' + path);
@@ -40,7 +40,7 @@ it('pulls the sidebar full list and preferences when needed, not when its host m
       .mocked(apiFetch)
       .mock.calls.map(([path]) => path)
       .sort(),
-  ).toEqual(['/api/config/thread-attention', '/api/labels', '/api/threads?view=sidebar']);
+  ).toEqual(['/api/config/thread-attention', '/api/labels', '/api/threads?view=sidebar&scope=startup']);
   vi.mocked(apiFetch).mockClear();
   await act(commit);
   expect(apiFetch).not.toHaveBeenCalled();
