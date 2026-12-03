@@ -1,0 +1,1200 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-02",
+  "cases": [
+    {
+      "id": "win-installer-fresh-install",
+      "title": "Windows 安装包全新安装并首次启动",
+      "level": "L0",
+      "platforms": ["windows"],
+      "surface": "installer",
+      "feature": "F179",
+      "preconditions": [
+        "干净 Windows 10/11 x64 测试机或虚拟机，从未安装过 Clowder AI",
+        "已从 GitHub Releases 下载最新 Setup.exe，并记录文件名与 SHA-256",
+        "使用普通非管理员 Windows 账号安装，UAC 按需提升",
+        "安装前确认安装目录、%LOCALAPPDATA%\\Clowder AI 与端口 3003/3002/6399 均未被占用"
+      ],
+      "steps": [
+        "双击 Setup.exe，在 UAC 弹窗选择“是”，在向导中保留默认安装目录并点击“安装”。",
+        "观察解压与安装进度窗口，等待安装结束，记录退出提示并点击“完成”。",
+        "从开始菜单或桌面快捷方式启动 Clowder AI，等待启动画面结束进入主界面。",
+        "打开系统托盘菜单，记录产品版本号与安装目录路径。"
+      ],
+      "expected": [
+        "安装程序以退出码 0 结束，安装目录中存在 Clowder AI.exe、卸载入口与开始菜单快捷方式。",
+        "首次启动进入主界面，启动画面正常结束，未出现未处理错误弹窗或黑屏。",
+        "主界面可加载会话列表，产品版本号与下载的安装包版本一致。"
+      ],
+      "evidence": ["screenshot", "app-log", "file"],
+      "tags": ["installer", "windows", "fresh-install", "release-blocker"],
+      "background": "安装包是发布的第一道门：装不上或首启失败会让用户完全无法使用产品。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "win-installer-in-place-upgrade",
+      "title": "Windows 同目录覆盖升级保留会话与配置",
+      "level": "L0",
+      "platforms": ["windows"],
+      "surface": "installer",
+      "feature": "F179",
+      "preconditions": [
+        "已安装上一个 stable 版本并完成至少一次真实对话，记录版本号、会话标题、最后一条消息和关键设置值",
+        "已从托盘完全退出应用，确认相关进程已结束",
+        "记录旧版数据根、user-state 目录与 desktop-instance 标记文件路径"
+      ],
+      "steps": [
+        "截图或抄录旧版版本号、原会话最后一条消息与一项设置值。",
+        "运行新版 Setup.exe，选择与旧版相同的安装目录完成覆盖安装。",
+        "安装完成后启动应用，等待主界面就绪。",
+        "打开原会话核对消息，再打开设置核对升级前记录的设置值。"
+      ],
+      "expected": [
+        "应用版本号更新为新安装包版本，安装目录只有一个可执行入口与一份卸载信息。",
+        "原会话、消息历史与升级前记录的设置值均保留，无需重新登录或重新配置。",
+        "升级后仅存在一个应用实例与一份数据根，不出现重复目录或端口冲突。"
+      ],
+      "evidence": ["screenshot", "file", "app-log"],
+      "tags": ["installer", "upgrade", "data-preservation", "release-blocker"],
+      "background": "用户从旧版升级时必须保留会话、配置与数据；这是升级链路里代价最高的回归。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "macos-dmg-install-launch",
+      "title": "macOS DMG 安装并首次启动",
+      "level": "L0",
+      "platforms": ["macos"],
+      "surface": "installer",
+      "feature": "F179",
+      "preconditions": [
+        "macOS 测试机，芯片架构与下载的 DMG 匹配（arm64 或 x64）",
+        "从未安装过 Clowder AI，已下载 dmg 并记录 SHA-256",
+        "记录安装前 ~/Library/Application Support/Clowder AI 不存在"
+      ],
+      "steps": [
+        "双击 dmg 挂载，把 Clowder AI.app 拖入 /Applications，然后推出 dmg。",
+        "在 Finder 中右键 Clowder AI.app 选择“打开”，按未签名应用的首次打开流程确认。",
+        "等待启动画面结束进入主界面，观察是否出现安全拦截提示。",
+        "在 Finder 中核对 /Applications 与数据目录，记录应用版本。"
+      ],
+      "expected": [
+        "应用出现在 /Applications，dmg 可正常推出且未被系统标记为已损坏。",
+        "首次打开按文档“右键→打开”可成功启动，主界面就绪且无持续转圈。",
+        "应用日志已生成，数据目录位于用户 Library 下而非安装镜像内。"
+      ],
+      "evidence": ["screenshot", "app-log", "file"],
+      "tags": ["installer", "macos", "dmg", "release-blocker"],
+      "background": "macOS 用户通过 DMG 安装并首次打开；Gatekeeper 处理与数据目录位置决定能否正常开始使用。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "win-desktop-cold-start",
+      "title": "Windows 桌面端冷启动进入可用主界面",
+      "level": "L0",
+      "platforms": ["windows"],
+      "surface": "desktop",
+      "feature": "F179",
+      "preconditions": [
+        "已完成全新安装，且当前没有任何 Clowder 相关进程在运行",
+        "记录启动前系统时间与可用磁盘空间",
+        "已知桌面日志位置，可打开安装目录下的日志文件"
+      ],
+      "steps": [
+        "双击桌面快捷方式启动应用，记录点击时间。",
+        "观察启动画面显示的阶段文本（Redis、API、Web 等），确认其随真实进度变化。",
+        "等待主界面加载完成，记录从点击到主界面可交互的耗时。",
+        "打开一个已有会话，并打开桌面日志查看各阶段启动记录。"
+      ],
+      "expected": [
+        "启动画面显示真实阶段进度，不伪造完成状态，也不会长时间停在无反馈画面。",
+        "主界面在本地地址（默认 localhost:3003）加载成功，会话列表可渲染且无黑屏。",
+        "实测启动耗时被记录并写入报告；即使超过 120 秒也如实记录，不以重试代替。",
+        "应用日志包含 Redis/API/Web 启动与就绪记录，无未处理致命错误。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "app-log"],
+      "tags": ["desktop", "windows", "cold-start"],
+      "background": "桌面端冷启动是每天最高频的入口，启动卡住或黑屏会直接阻断使用。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "macos-desktop-cold-start",
+      "title": "macOS 桌面端冷启动进入可用主界面",
+      "level": "L0",
+      "platforms": ["macos"],
+      "surface": "desktop",
+      "feature": "F179",
+      "preconditions": [
+        "已完成 DMG 安装，且当前没有 Clowder 相关进程在运行",
+        "记录启动前系统时间与可用磁盘空间",
+        "已知 macOS 桌面日志位置"
+      ],
+      "steps": [
+        "从 /Applications 启动 Clowder AI，记录点击时间。",
+        "观察启动画面阶段文本，确认其反映 Redis、API、Web 的真实进度。",
+        "等待主界面可交互，记录耗时并打开一个已有会话。",
+        "打开桌面日志核对各阶段启动与就绪记录。"
+      ],
+      "expected": [
+        "主界面成功加载，启动画面正常结束，无 Gatekeeper 崩溃循环。",
+        "实测启动耗时被记录，超时或失败时保留原始日志而非自动重试后宣称成功。",
+        "会话列表可用，应用日志包含服务启动与就绪记录。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "app-log"],
+      "tags": ["desktop", "macos", "cold-start"],
+      "background": "macOS 桌面端冷启动与 Windows 同等重要；启动阶段文本必须反映真实进度。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "first-run-onboarding",
+      "title": "首次启动自动演示与伙伴配置引导",
+      "level": "L0",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F171",
+      "preconditions": [
+        "全新安装且没有任何成员，GET /api/cats 返回空数组",
+        "此前从未完成过引导，本地没有已完成进度",
+        "网络可用，但演示内容不依赖真实模型调用"
+      ],
+      "steps": [
+        "首次启动应用，观察是否自动播放协作演示并记录演示是否标注为示范内容。",
+        "使用“跳过”或等待演示结束，确认进入配置第一位伙伴的入口。",
+        "刷新页面或重启应用，观察引导是否重放或停在错误状态。",
+        "按入口提示创建或配置一位可用伙伴，完成最少一次真实对话。"
+      ],
+      "expected": [
+        "首次启动自动演示可播放，示范团队与真实成员边界清楚，未配置的猫不冒充真实成员。",
+        "演示可跳过，刷新或重启后已完成的步骤不重复播放，未完成的进度可恢复。",
+        "配置入口明确指向“第一位伙伴”，不要求用户先理解训练营等内部概念。",
+        "演示中的脚本回复不会被当作真实模型回复；真实对话只在配置完成后发生。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "app-log"],
+      "tags": ["onboarding", "first-run", "desktop"],
+      "background": "首次启动引导决定新用户能否配置第一位伙伴并完成第一次真实对话。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "desktop-chat-send-reply",
+      "title": "桌面端新建会话发送消息并收到回复",
+      "level": "L0",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": null,
+      "preconditions": ["已配置至少一只可用猫，且对应账号或 CLI 可用", "桌面应用已进入主界面，网络可用"],
+      "steps": [
+        "点击新建会话，在输入框 @ 指定一只猫并发送“请用一句话确认收到”。",
+        "观察用户消息出现、猫回复的流式过程与最终完成状态。",
+        "从托盘退出应用并重新启动，重新打开该会话。",
+        "检查消息内容、顺序、时间与是否出现重复气泡。"
+      ],
+      "expected": [
+        "用户消息立即显示，猫回复正常流式输出并进入完成状态，不停留在“正在输入”。",
+        "重启后会话与消息完整保留，内容与退出前一致。",
+        "没有重复气泡、错位消息或空白回复，状态栏不再显示旧的运行中状态。"
+      ],
+      "evidence": ["screenshot", "app-log", "console-log"],
+      "tags": ["desktop", "core-loop", "chat"],
+      "background": "收发消息是产品最核心的闭环；桌面端必须能发送并收到真实回复，重启后仍可恢复。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "desktop-quit-relaunch-clean",
+      "title": "桌面端托盘退出与再次启动",
+      "level": "L0",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F048",
+      "preconditions": ["桌面应用运行中且至少完成过一次对话", "记录应用、API、Web、Redis 的进程 PID 与占用端口"],
+      "steps": [
+        "从系统托盘菜单选择“退出”，等待应用窗口与服务结束。",
+        "在任务管理器或活动监视器核对原 PID 是否消失，核对 3003/3002/6399 端口是否释放。",
+        "重新从快捷方式启动应用，等待主界面就绪。",
+        "打开退出前的会话，确认消息仍在且可继续发送。"
+      ],
+      "expected": [
+        "应用与自有服务进程正常退出，端口释放，无残留占用。",
+        "再次启动无需手动清理进程即可进入主界面，不出现端口冲突。",
+        "原会话与消息保留，发送新消息仍能收到回复。"
+      ],
+      "evidence": ["screenshot", "console-log", "app-log"],
+      "tags": ["desktop", "lifecycle", "shutdown"],
+      "background": "托盘退出与再次启动验证进程、端口和数据生命周期，避免残留实例与数据损坏。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "web-app-open-health",
+      "title": "Web 端启动后主界面与连接状态可用",
+      "level": "L0",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F115",
+      "preconditions": [
+        "从源码或构建产物启动 Web（如 pnpm start 或等价入口），服务地址可访问",
+        "记录启动耗时与使用的 Node/pnpm 版本",
+        "浏览器可用开发者工具"
+      ],
+      "steps": [
+        "在浏览器打开 http://localhost:3003，记录首屏出现时间。",
+        "打开 Console 与 Network，检查未处理异常与失败的关键请求。",
+        "查看连接状态指示（本地 API 与实时通道），打开一个已有会话。",
+        "刷新页面，再次确认主界面与连接状态。"
+      ],
+      "expected": [
+        "首屏正常渲染，无空白页或无限 loading，关键静态资源加载成功。",
+        "Console 无未处理异常，连接状态显示本地 API 与实时通道正常。",
+        "会话列表与消息可打开，刷新后页面恢复可用。"
+      ],
+      "evidence": ["screenshot", "console-log", "app-log"],
+      "tags": ["web", "smoke", "startup"],
+      "background": "Web 端是预览与日常验收的主要入口；首屏、连接状态与关键请求必须可用。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "web-chat-send-reply",
+      "title": "Web 端新建会话发送消息并收到回复",
+      "level": "L0",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": null,
+      "preconditions": ["已配置至少一只可用猫与可用账号或 CLI", "Web 端已进入主界面，网络可用"],
+      "steps": [
+        "新建会话，@ 指定一只猫并发送“请用一句话确认收到”。",
+        "观察消息出现、流式回复与完成状态。",
+        "刷新浏览器页面并重新打开该会话。",
+        "核对消息顺序、内容与是否有重复气泡。"
+      ],
+      "expected": [
+        "用户消息立即出现，猫回复流式完成，无空白或半截状态。",
+        "刷新后消息从服务端恢复，内容一致且顺序正确。",
+        "未出现重复气泡、丢失消息或持续运行中状态。"
+      ],
+      "evidence": ["screenshot", "console-log"],
+      "tags": ["web", "core-loop", "chat"],
+      "background": "Web 端核心对话闭环；刷新后消息仍需从服务端恢复，不能停留在“正在输入”。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "web-refresh-history-restore",
+      "title": "Web 端刷新后会话列表与历史消息恢复",
+      "level": "L0",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F164",
+      "preconditions": [
+        "已有至少两个会话，每个会话有多条消息与至少一张图片或富文本块",
+        "网络正常，浏览器允许 IndexedDB"
+      ],
+      "steps": [
+        "打开一个包含多条消息的会话，确认最后一条消息内容。",
+        "按 F5 刷新，观察首屏是否先渲染本地快照再被服务端数据替换。",
+        "切换到第二个会话，确认消息按会话隔离。",
+        "再次刷新并核对最后一条消息与图片仍存在。"
+      ],
+      "expected": [
+        "刷新后会话列表与消息快速恢复，不出现空白页或长时间无内容。",
+        "服务端数据到达后替换快照，消息不重复、不闪回已删除内容。",
+        "切换会话不串消息，图片与富文本块可正常显示。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "console-log"],
+      "tags": ["web", "reload", "history"],
+      "background": "浏览器刷新是常见操作，会话列表与历史消息必须快速恢复且不重复。",
+      "origin": "baseline",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "workspace-file-open",
+      "title": "右侧 Workspace 打开并预览工作区文件",
+      "level": "L1",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F063",
+      "preconditions": [
+        "当前会话关联一个工作区，其中包含 README.md、代码文件与一张图片",
+        "右侧面板可打开且文件树服务正常"
+      ],
+      "steps": [
+        "打开会话，将右侧面板切换到 Workspace 或开发视图。",
+        "在文件树中展开目录并点击 README.md，滚动到文件末尾。",
+        "再点击一个 .ts 文件与一张图片，核对面包屑与文件路径。",
+        "尝试用键盘方向键切换文件，确认焦点与选中状态。"
+      ],
+      "expected": [
+        "文件树展示真实工作区内容，路径与当前项目一致。",
+        "Markdown、代码和图片均可预览，无需离开应用打开 IDE。",
+        "面包屑与文件路径准确，无权限错误或空白文件。"
+      ],
+      "evidence": ["screenshot", "console-log"],
+      "tags": ["workspace", "desktop", "file-preview"],
+      "background": "Workspace 文件预览是桌面端高频的开发入口；打开、预览与导航必须无需离开应用。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "plugin-install-enable",
+      "title": "插件本地目录安装、启用与状态回读",
+      "level": "L1",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F202",
+      "preconditions": [
+        "准备一个合法本地插件目录（官方插件源码目录或已构建包）",
+        "设置页可打开，记录安装前已安装插件数量"
+      ],
+      "steps": [
+        "进入设置 → 插件，选择从本地目录安装，选中准备好的插件目录。",
+        "等待安装完成，查看插件列表中的版本与状态。",
+        "启用该插件，确认其工具、技能或配置项出现。",
+        "禁用插件后重启应用，确认贡献项消失，再重新启用并确认恢复。"
+      ],
+      "expected": [
+        "插件成功出现在列表，安装、启用、禁用均有明确状态反馈。",
+        "启用后插件贡献项可用，禁用后不可用，重启后状态保持。",
+        "安装或启用失败时显示可理解原因，应用不崩溃且其他插件不受影响。"
+      ],
+      "evidence": ["screenshot", "app-log", "file"],
+      "tags": ["plugin", "settings", "desktop"],
+      "background": "插件生态依赖本地目录安装的完整生命周期；安装、启用、禁用与重启后状态必须可解释。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "member-config-save",
+      "title": "猫猫成员配置修改与保存持久化",
+      "level": "L1",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F127",
+      "preconditions": ["已至少有一只成员，设置页可打开", "记录修改前的昵称、角色说明与别名"],
+      "steps": [
+        "进入设置 → 猫猫团队，修改一只猫的昵称和角色说明后保存。",
+        "为另一只猫修改 @ 别名，保存后回到会话通过新别名 @ 它。",
+        "刷新页面或重启应用，重新打开设置核对修改结果。",
+        "核对成员列表中不出现重复条目或丢失成员。"
+      ],
+      "expected": [
+        "保存成功并有可见反馈，列表中立即显示新值。",
+        "修改在刷新或重启后仍保留，新别名可用于 @ 路由。",
+        "成员数量不变，无重复成员，报错字段有明确提示。"
+      ],
+      "evidence": ["screenshot", "file"],
+      "tags": ["settings", "members", "persistence"],
+      "background": "成员配置是用户把猫猫团队变成自己工作流的关键；保存后必须持久化且不丢成员。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "schedule-task-manual-run",
+      "title": "定时任务创建并手动运行一次",
+      "level": "L1",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F139",
+      "preconditions": ["应用运行中，右侧调度或定时入口可见", "已知一个目标会话可作为通知落点"],
+      "steps": [
+        "打开右侧定时或调度面板，创建一个目标为当前会话的任务。",
+        "对该任务执行一次手动触发或“立即运行”。",
+        "观察任务运行账本中的状态与时间，并到目标会话查看通知。",
+        "刷新页面后重新打开账本，确认没有重复运行记录。"
+      ],
+      "expected": [
+        "任务创建成功并出现在列表中，状态明确。",
+        "手动触发产生一条可核对运行记录，结果为成功或失败均写明原因。",
+        "目标会话收到一次通知或消息锚点，刷新后不重复出现。"
+      ],
+      "evidence": ["screenshot", "app-log"],
+      "tags": ["schedule", "web"],
+      "background": "定时任务既要按计划触发，也要允许 operator 手动立即运行并留下可核对记录。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "task-board-persist",
+      "title": "会话任务板添加与完成状态持久化",
+      "level": "L1",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F160",
+      "preconditions": ["打开一个已有会话，右侧任务面板可见", "记录添加前任务数量"],
+      "steps": [
+        "在右侧任务面板新增一条任务并保存。",
+        "把该任务标记为完成，核对列表状态与计数。",
+        "刷新页面并重新打开同一会话。",
+        "确认任务及完成状态仍在，删除测试任务。"
+      ],
+      "expected": [
+        "任务可以新增、标记完成与删除，操作后列表立即反映。",
+        "刷新与会话切换后任务和状态保留，不重复出现。",
+        "任务数量与状态计数一致，无控制台报错。"
+      ],
+      "evidence": ["screenshot"],
+      "tags": ["task-board", "web"],
+      "background": "任务板承载会话内的待办状态；刷新或切换会话后不能丢任务或状态。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "memory-search",
+      "title": "记忆面板搜索证据并打开详情",
+      "level": "L1",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F102",
+      "preconditions": [
+        "系统中已有可检索的记忆或证据内容（可先通过对话写入一条带唯一关键词的记忆）",
+        "右侧记忆面板入口可见"
+      ],
+      "steps": [
+        "在对话中让猫记住一条带唯一关键词的内容，例如“验收探针-记忆”。",
+        "打开右侧记忆面板，输入该唯一关键词并搜索。",
+        "打开命中结果的详情，核对完整正文、来源与锚点。",
+        "输入一个不存在的关键词，确认空状态合理。"
+      ],
+      "expected": [
+        "搜索能命中刚写入的内容，结果摘要与关键词相关。",
+        "详情可看到全文、来源与锚点，不存在截断后无入口的问题。",
+        "不存在的关键词返回明确空状态，不显示旧结果或报错。"
+      ],
+      "evidence": ["screenshot", "console-log"],
+      "tags": ["memory", "search", "web"],
+      "background": "记忆面板让用户能找回对话中沉淀的证据；搜索命中与详情入口必须可用。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "queue-steer-stop",
+      "title": "猫回复中的排队消息与停止操作",
+      "level": "L1",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F039",
+      "preconditions": ["至少一只猫可用，准备一个会运行较久的多文件分析任务", "已知停止按钮与队列面板位置"],
+      "steps": [
+        "发送一个较长的分析任务，等待猫开始输出。",
+        "在回复过程中再发送第二条消息，观察队列面板出现排队条目。",
+        "点击停止或取消当前回复，观察当前回复与队列条目的状态变化。",
+        "等待状态稳定后发送一条新消息，确认可以正常收到回复。"
+      ],
+      "expected": [
+        "第二条消息显示为排队或待投递状态，队列面板可见条目与目标。",
+        "停止后当前回复进入明确的已停止或取消状态，不长时间停留在运行中。",
+        "队列条目按策略继续或取消并显示原因，不丢失、不重复投递。",
+        "随后发送新消息可正常得到回复。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "app-log"],
+      "tags": ["queue", "stop", "web"],
+      "background": "排队消息与停止是长任务中的基本控制；停止后状态必须明确，队列不能丢或重复投递。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "thread-export-image",
+      "title": "会话多选导出长图",
+      "level": "L1",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F017",
+      "preconditions": ["打开一个包含多条消息、代码块与图片的会话", "浏览器允许下载文件"],
+      "steps": [
+        "通过消息多选选中两条消息（其中一条包含图片）。",
+        "打开导出菜单，选择长图或 PNG 导出并等待完成。",
+        "打开下载得到的图片文件，核对两条消息内容与图片。",
+        "核对导出文件尺寸与可读性，记录下载路径。"
+      ],
+      "expected": [
+        "导出成功并生成可打开的 PNG 长图，无空白或截断。",
+        "选中的两条消息均出现在图片中，懒加载图片没有缺失。",
+        "界面显示成功反馈或明确的保存路径，失败时有可理解错误。"
+      ],
+      "evidence": ["screenshot", "file"],
+      "tags": ["export", "web"],
+      "background": "长图导出让用户把会话带到外部评审；导出的图片必须包含所选消息且可打开。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "desktop-update-check",
+      "title": "桌面端检查更新入口与网络失败处理",
+      "level": "L1",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F273",
+      "preconditions": [
+        "已安装桌面版并记录当前版本号",
+        "网络可用，且知道托盘菜单中检查更新入口位置",
+        "可读取或检查 userData 下 update-settings.json"
+      ],
+      "steps": [
+        "从托盘菜单点击“检查更新”，观察界面状态与提示。",
+        "若发现新版本，记录版本号、目标平台与安装包信息；若已是最新，记录最新版本提示。",
+        "断开网络或使 GitHub 不可达后再检查一次，观察是否静默失败且不崩溃。",
+        "恢复网络后再次检查，核对 update-settings.json 中 lastCheckAt 是否更新。"
+      ],
+      "expected": [
+        "检查更新入口可用，成功时有明确的最新版或可用更新提示。",
+        "网络失败不导致应用崩溃或卡死，失败提示不伪造为已是最新。",
+        "检查记录写入 update-settings.json，不自动开始下载或安装。"
+      ],
+      "evidence": ["screenshot", "app-log", "console-log"],
+      "tags": ["update", "desktop", "network"],
+      "background": "更新检查是桌面端保持在可用版本的基础入口；网络失败时不能崩溃或误报最新。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "settings-save-persist",
+      "title": "系统设置修改并持久化",
+      "level": "L1",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F206",
+      "preconditions": ["桌面应用已启动，设置页可打开", "记录修改前主题或界面语言等可回退设置值"],
+      "steps": [
+        "进入设置 → 系统设置，修改主题或界面语言（或自动检查更新开关）。",
+        "保存后观察界面是否立即应用修改。",
+        "退出应用并重新启动，重新打开设置核对值。",
+        "把设置改回原值并再次保存。"
+      ],
+      "expected": [
+        "保存成功并有明确反馈，界面立即应用修改。",
+        "重启后设置仍为修改后的值，不回到默认值。",
+        "改回原值后再次生效，过程中无报错或配置损坏。"
+      ],
+      "evidence": ["screenshot", "file"],
+      "tags": ["settings", "persistence", "desktop"],
+      "background": "系统设置影响日常使用；保存后应立即生效并在重启后保留。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "desktop-second-launch-single-window",
+      "title": "重复启动桌面端复用单实例窗口",
+      "level": "L1",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F179",
+      "preconditions": ["桌面应用已运行并进入主界面", "记录当前应用进程数量与窗口数量"],
+      "steps": [
+        "再次点击桌面快捷方式或从开始菜单启动同一应用。",
+        "观察是否新开第二个完整应用窗口，或聚焦已有窗口。",
+        "在任务管理器或活动监视器核对应用与自有服务进程数量。",
+        "点击托盘图标，确认窗口可恢复显示。"
+      ],
+      "expected": [
+        "重复启动不产生第二个独立应用实例，已有窗口被聚焦或重建。",
+        "应用与自有服务进程数量不翻倍，无端口冲突或重复启动错误。",
+        "托盘图标可恢复窗口，窗口关闭后再次启动仍可回到一个可见窗口。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "console-log"],
+      "tags": ["desktop", "single-instance", "window"],
+      "background": "重复启动必须复用单实例窗口，否则会出现端口冲突、重复进程和数据竞争。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "web-connect-existing-session",
+      "title": "接入已有本地 CLI 会话继续对话",
+      "level": "L1",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F065",
+      "preconditions": [
+        "本机存在可接入的本地会话（如 Claude Code 或 Codex 会话），对应 CLI 已登录",
+        "网络可用，目标猫可用"
+      ],
+      "steps": [
+        "点击新建会话，选择“连接已有本地会话”。",
+        "从列表中选择一个会话，观察导入的历史或摘要。",
+        "发送一条基于前情的后续指令，例如“继续刚才的修复并报告结果”。",
+        "核对回复是否延续原会话上下文，并确认没有产生重复会话记录。"
+      ],
+      "expected": [
+        "本地会话被成功导入并可见来源或历史摘要。",
+        "后续回复基于原会话上下文继续，而不是要求用户重新口述前情。",
+        "不出现重复会话或重复消息；会话不可用时给出可操作错误。"
+      ],
+      "evidence": ["screenshot", "app-log"],
+      "tags": ["session", "continuity", "web"],
+      "background": "接入已有本地 CLI 会话让用户延续上下文；导入后必须能基于原上下文继续对话。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "composer-cat-selection",
+      "title": "输入框选择目标猫并定向发送",
+      "level": "L1",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F127",
+      "preconditions": ["至少两只可用猫，其中一只可临时标记为不可用", "打开一个已有会话"],
+      "steps": [
+        "在输入框打开 @ 选择器，查看成员列表与可用状态。",
+        "指定一只可用猫并发送消息，确认回复来自该猫。",
+        "再使用 @all 发送消息，观察哪些猫响应。",
+        "核对消息中显示的目标与不可用猫的提示。"
+      ],
+      "expected": [
+        "选择器准确显示成员与可用状态，不可用猫有原因提示。",
+        "指定猫收到消息并回复，消息目标清晰可见。",
+        "@all 只路由到当前可用成员，不把消息静默投给不可用成员。"
+      ],
+      "evidence": ["screenshot", "console-log"],
+      "tags": ["routing", "composer", "web"],
+      "background": "输入框的成员选择决定消息路由；选错或不可用成员被静默投递会直接破坏协作。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "web-offline-service-state",
+      "title": "前端断网时显示离线快照与连接状态",
+      "level": "L2",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F164",
+      "preconditions": [
+        "浏览器已加载过一个包含历史消息的会话",
+        "可以在测试环境停止 API 服务或断开网络，不影响其他测试"
+      ],
+      "steps": [
+        "在正常网络下打开会话并确认消息渲染。",
+        "停止 API 服务或断开网络，刷新页面并观察列表、消息与连接指示。",
+        "尝试发送一条消息，记录界面给出的降级提示。",
+        "恢复服务与网络后刷新，确认离线状态被清除。"
+      ],
+      "expected": [
+        "断网后仍能显示本地快照与会话标题，并明确标注离线或快照状态。",
+        "连接状态能区分本地 API、实时通道与上游模型的可达性。",
+        "发送操作有明确降级提示，不误导为已送达。",
+        "恢复后页面与连接状态自动或通过刷新恢复，警告消失。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "console-log"],
+      "tags": ["offline", "resilience", "web"],
+      "background": "断网是常见网络状态；离线快照、连接状态与降级提示必须让用户知道当前能否发送。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "provider-account-switch",
+      "title": "多账号切换后下一调用使用新账号",
+      "level": "L2",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F320",
+      "preconditions": [
+        "同一厂商已登录两个 OAuth 账号（如公司与私人账号）",
+        "已配置一只属于该厂商家族的猫，且当前选中账号 A",
+        "记录账号 A 的额度或标识信息"
+      ],
+      "steps": [
+        "进入设置 → 猫猫团队 → 账户与登录，确认两个账号各自的登录状态。",
+        "把该猫家族切换到账号 B，保存并观察界面状态。",
+        "发送一条消息并核对本次调用使用的账号（额度行、账号标识或应用日志）。",
+        "切回账号 A 并重启应用，确认选择被持久化。"
+      ],
+      "expected": [
+        "切换操作成功且有明确反馈，界面显示当前绑定账号。",
+        "下一轮调用使用账号 B，切换前已在途的调用不被中途改派。",
+        "两个账号的历史、凭据与额度读数相互隔离，不串号。",
+        "重启后仍保持所选账号；账号不可用时给出可理解错误。"
+      ],
+      "evidence": ["screenshot", "app-log", "console-log"],
+      "tags": ["accounts", "provider", "switch"],
+      "background": "由 F320 多账号切换问题复盘沉淀：切换账号后必须确认下一次调用实际使用新账号，且 A→B→A 往返不串号。",
+      "origin": "issue",
+      "knownIssue": {
+        "issue": "#5195 / F320",
+        "reason": "Claude 家族的完整 A→B→A 换号与正式账号页错误恢复仍待归并，本条按已交付的 Codex 家族路径判定，其他家族失败按预期失败记录",
+        "expectedUntil": "2027-01-31"
+      },
+      "enabled": true
+    },
+    {
+      "id": "plugin-disable-reload-persistence",
+      "title": "插件禁用后重启不再加载其资源",
+      "level": "L2",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F202",
+      "preconditions": ["已安装并启用一个带工具或技能贡献的插件", "记录启用时该贡献项在界面或工具清单中的表现"],
+      "steps": [
+        "在设置 → 插件中禁用该插件，确认列表状态变为已禁用。",
+        "重启应用，检查插件贡献项是否不再出现或不可调用。",
+        "重新启用插件并再次重启，确认贡献项恢复。",
+        "观察应用启动与插件列表是否出现错误或残留状态。"
+      ],
+      "expected": [
+        "禁用后贡献项立即失效，重启后不再加载。",
+        "重新启用后贡献项恢复，无需重装插件。",
+        "插件生命周期状态一致，应用与其它插件不受影响，无过期工具 schema。"
+      ],
+      "evidence": ["screenshot", "app-log"],
+      "tags": ["plugin", "restart", "lifecycle"],
+      "background": "插件禁用与重启后的资源卸载是插件生命周期边界；禁用后不能继续加载其工具或设置。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "windows-data-temp-isolation",
+      "title": "Windows 安装的数据根与系统临时目录隔离",
+      "level": "L2",
+      "platforms": ["windows"],
+      "surface": "installer",
+      "feature": null,
+      "preconditions": [
+        "干净 Windows 测试机，使用专用安装目录和显式数据根（如 /DesktopDataRoot）",
+        "安装前记录 %TEMP% 大小、%LOCALAPPDATA%\\Clowder AI 是否存在以及系统盘剩余空间",
+        "可读取 SETUP.md 中关于 Windows 数据位置的说明"
+      ],
+      "steps": [
+        "完成安装但先不启动应用，检查安装目录中的 desktop-data-root.json、desktop-instance.json 与 user-state 目录。",
+        "清点 %TEMP% 中与 Clowder 或安装器相关的残留目录及体积。",
+        "启动应用、发送一条消息并从托盘退出。",
+        "核对会话数据、Redis 持久化与上传文件实际落在哪个路径，并与 SETUP.md 的描述对照。"
+      ],
+      "expected": [
+        "持久数据位于安装时指定的数据根或 user-state\\<SID>，不在系统临时目录。",
+        "安装器临时解压目录在成功后清理；若有残留，其路径和体积被记录并可解释。",
+        "除文档已声明的原生客户端登录/日志外，没有未说明的系统盘写入。",
+        "报告记录具体路径、截图与任何与文档不一致之处。"
+      ],
+      "evidence": ["screenshot", "file", "app-log"],
+      "tags": ["windows", "installer", "data-isolation", "temp"],
+      "background": "Windows 安装的数据根与临时目录隔离决定用户数据位置与清理边界；不能把持久数据写进 %TEMP%。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "schedule-cron-real-fire",
+      "title": "定时任务按计划时间真实触发",
+      "level": "L2",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F139",
+      "preconditions": ["应用持续运行，调度服务正常", "目标会话可用于接收通知，记录当前时间"],
+      "steps": [
+        "创建一个在约 3 分钟后触发的定时任务，目标为指定会话。",
+        "保持应用运行并等待触发时间到达。",
+        "在运行账本查看本次触发记录与状态，到目标会话查看通知或回复锚点。",
+        "刷新页面并等待几分钟，确认没有重复触发。"
+      ],
+      "expected": [
+        "任务在计划时间附近触发，账本包含一条对应运行记录。",
+        "目标会话出现一次通知或回复锚点，内容与任务配置一致。",
+        "刷新后不出现重复运行或重复通知；错过触发时有可见原因。"
+      ],
+      "evidence": ["screen-recording", "app-log"],
+      "tags": ["schedule", "timer", "web"],
+      "background": "定时任务的真实触发是自动化承诺的核心；到点必须产生运行记录与目标会话通知。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "long-message-overflow-expand",
+      "title": "超长消息与截断卡片可展开看全文",
+      "level": "L2",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F269",
+      "preconditions": [
+        "可向会话发送一条超过 8000 字符、末尾带唯一标记的消息",
+        "界面中存在至少一处列表态截断文本（如会话标题或卡片摘要）"
+      ],
+      "steps": [
+        "发送超长消息，内容末尾附上唯一标记“OVERFLOW-END-MARKER”。",
+        "找到被截断的消息或卡片，检查是否有可见的展开入口。",
+        "用鼠标点击展开，并用键盘 Tab 与 Enter 再次验证可访问性。",
+        "滚动到全文末尾，确认唯一标记可见；对截断标题也寻找全文路径。"
+      ],
+      "expected": [
+        "被截断内容旁有可发现的展开入口，而不是只靠点击整段文字。",
+        "展开后全文可见，能滚动到末尾并找到唯一标记。",
+        "键盘可访问展开操作，截断标题或卡片也有可验证的全文入口。",
+        "展开过程无控制台错误或布局崩坏。"
+      ],
+      "evidence": ["screenshot", "screen-recording"],
+      "tags": ["overflow", "accessibility", "web"],
+      "background": "长消息与截断卡片的展开入口影响可读性；用户必须能找到全文而不是被截断。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "thread-search-sort",
+      "title": "会话搜索与按活跃度排序",
+      "level": "L2",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F057",
+      "preconditions": ["已有多个会话，且可新建带唯一标题的测试会话", "记录当前会话总数"],
+      "steps": [
+        "新建两个标题带唯一关键词的测试会话，分别发送一条消息。",
+        "在会话列表中搜索该关键词，观察过滤结果。",
+        "清空搜索，按最近活跃排序，核对刚发送消息的会话位置。",
+        "刷新页面后重复一次搜索与排序。"
+      ],
+      "expected": [
+        "搜索能准确过滤出目标会话，不出现无关会话或空白。",
+        "按活跃排序时最近发送消息的会话位于合理位置。",
+        "清空搜索恢复完整列表，刷新后行为一致且会话数量不变。"
+      ],
+      "evidence": ["screenshot"],
+      "tags": ["threads", "search", "web"],
+      "background": "会话搜索与活跃度排序帮助用户在大量会话中定位上下文；过滤与排序结果必须稳定。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "acp-native-carrier-startup",
+      "title": "ACP 或 native 载体启动并完成一轮回复",
+      "level": "L2",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F161",
+      "preconditions": [
+        "已安装并登录至少一个 ACP/native 客户端（如 opencode acp），记录客户端版本",
+        "已创建使用该载体的猫，且此前没有运行中的载体进程"
+      ],
+      "steps": [
+        "向该猫发送一条消息，观察界面是否出现启动中或连接中状态。",
+        "等待回复完成，记录首次响应耗时。",
+        "检查桌面或 API 日志中的 ACP session、进程与租约记录。",
+        "在第二轮回复中途点击停止，然后再发送一条消息，确认可重新连接。"
+      ],
+      "expected": [
+        "载体进程能够启动并完成一轮真实回复，不出现静默失败。",
+        "日志中可见 session 或租约记录，能够区分启动成功与只是检测到已安装。",
+        "停止后无残留进程或未释放租约，后续消息可重新连接并回复。",
+        "客户端未登录等失败场景有可理解错误，不伪装成模型空回复。"
+      ],
+      "evidence": ["screen-recording", "app-log", "console-log"],
+      "tags": ["acp", "carrier", "startup", "native"],
+      "background": "ACP/native 载体是接入外部 Agent 的通道；启动、回复、停止与重连必须真实可用。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "workspace-edit-save",
+      "title": "Workspace 内编辑 Markdown 并保存",
+      "level": "L2",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F063",
+      "preconditions": ["工作区中有一个可写的 Markdown 测试文件", "已记录文件原始内容及修改前 git 状态（如适用）"],
+      "steps": [
+        "在 Workspace 中打开测试 Markdown 文件并进入编辑模式。",
+        "在文件末尾追加唯一一行“workspace-save-probe-2026”，保存。",
+        "关闭后重新打开文件，核对内容与文件路径。",
+        "在外部文件系统中确认磁盘内容已更新。"
+      ],
+      "expected": [
+        "编辑与保存成功，界面有保存反馈，无需外部编辑器。",
+        "重新打开文件显示追加内容，磁盘上的文件内容一致。",
+        "保存后无文件锁、无旧内容残留、无控制台报错。"
+      ],
+      "evidence": ["screenshot", "file"],
+      "tags": ["workspace", "edit", "save"],
+      "background": "Workspace 内编辑让用户不必离开应用改文件；保存后磁盘内容必须与界面一致。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "bundle-forward-export",
+      "title": "消息多选打包转发与 Markdown 导出",
+      "level": "L2",
+      "platforms": ["web"],
+      "surface": "web",
+      "feature": "F294",
+      "preconditions": ["已有两个会话可作为转发源与目标", "源会话包含至少三条可勾选消息"],
+      "steps": [
+        "在源会话中多选两条消息，选择打包或转发到另一个会话。",
+        "在转发面板选择目标会话并附加一句留言，发送。",
+        "到目标会话确认只生成一张合并卡片，内容与留言完整。",
+        "回到源会话或导出入口，把同一组消息导出为 Markdown，核对内容。"
+      ],
+      "expected": [
+        "目标会话收到一张合并卡片，包含所选消息与留言，不刷屏。",
+        "目标会话被正常唤醒并可继续回复，卡片内容不丢失。",
+        "Markdown 导出包含全部所选消息，顺序与源会话一致，无重复。"
+      ],
+      "evidence": ["screenshot", "app-log", "file"],
+      "tags": ["bundle", "forward", "export"],
+      "background": "打包转发让用户把多条消息带到另一个会话；合并卡片与 Markdown 导出不能丢内容。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "macos-dmg-update-guidance",
+      "title": "macOS 应用内更新下载并引导 DMG 替换",
+      "level": "L2",
+      "platforms": ["macos"],
+      "surface": "desktop",
+      "feature": "F273",
+      "preconditions": [
+        "已安装上一个 stable 版本，在 userData 写入可辨识 sentinel 文件",
+        "记录当前版本与目标最新版本，网络可用"
+      ],
+      "steps": [
+        "从应用内检查更新，确认发现更高版本并开始下载。",
+        "观察下载进度与完成后的摘要和大小校验结果。",
+        "按引导退出旧版、打开 DMG、拖拽替换并重新打开应用。",
+        "核对新版本号与 userData sentinel 是否仍存在。"
+      ],
+      "expected": [
+        "下载有真实进度，完成后展示 SHA-256 或大小校验结果。",
+        "DMG 打开与替换步骤有清晰用户指引，未签名应用的打开方式与文档一致。",
+        "替换后版本更新，sentinel 等用户数据保留，应用可正常启动。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "file"],
+      "tags": ["update", "macos", "dmg"],
+      "background": "由 F273 macOS 应用内更新现场问题沉淀：stable-to-stable 的 DMG 替换路径与未签名打开流程需要真机闭环。",
+      "origin": "issue",
+      "knownIssue": {
+        "issue": "#1105 / F273",
+        "reason": "F273 Phase E 的 macOS stable-to-stable 现场替换尚未闭环；未签名 DMG 需要按文档右键打开，失败按预期失败记录",
+        "expectedUntil": "2026-12-31"
+      },
+      "enabled": true
+    },
+    {
+      "id": "installer-path-with-spaces-nonascii",
+      "title": "含空格与中文路径的安装和升级",
+      "level": "L3",
+      "platforms": ["windows"],
+      "surface": "installer",
+      "feature": "F179",
+      "preconditions": [
+        "Windows 测试机使用中文用户名，或可创建含空格与中文的安装目录",
+        "安装目录准备为 D:\\Clowder 测试\\应用",
+        "记录磁盘空间与旧版数据位置"
+      ],
+      "steps": [
+        "运行 Setup.exe 并通过 /DIR 指定含空格与中文的安装目录，完成安装。",
+        "启动应用并发送一条消息，观察日志是否有乱码或路径错误。",
+        "从托盘退出，用同一安装包覆盖安装到同一目录。",
+        "重新启动应用并核对消息与数据仍保留。"
+      ],
+      "expected": [
+        "安装、启动和收发消息均成功，不因空格或中文路径失败。",
+        "日志与界面中文显示正常，无乱码或路径被截断。",
+        "同目录覆盖升级保留数据，升级后仍可正常启动。"
+      ],
+      "evidence": ["screenshot", "app-log", "file"],
+      "tags": ["installer", "unicode", "path", "edge"],
+      "background": "中文用户名与含空格路径是 Windows 真实环境的常见边界；安装、启动与日志不能因编码失败。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "installer-interrupted-recovery",
+      "title": "安装中断后保留日志并可重跑修复",
+      "level": "L3",
+      "platforms": ["windows"],
+      "surface": "installer",
+      "feature": "F179",
+      "preconditions": ["可用干净测试机或可还原的虚拟机快照", "允许在安装过程中强制结束进程或关闭电源"],
+      "steps": [
+        "开始安装，在解压或写入阶段强制结束 Setup 进程或关闭虚拟机电源。",
+        "记录安装日志、残留目录与任何完成标记的缺失情况。",
+        "重启测试机，用同一安装包重跑安装。",
+        "完成安装后启动应用并检查可用性与旧数据（若为升级场景）。"
+      ],
+      "expected": [
+        "中断后的残留不会被误判为安装成功，日志被保留。",
+        "重跑安装可以完成或给出可操作的错误提示，不静默成功。",
+        "应用最终可启动；若为升级场景，升级前数据不被清空。",
+        "报告中明确区分事务式回滚的边界与实测结果。"
+      ],
+      "evidence": ["screenshot", "app-log", "file"],
+      "tags": ["installer", "interruption", "recovery"],
+      "background": "由安装中断与残留目录问题复盘沉淀：安装器不承诺事务回滚，至少要保留日志、可重跑且不伪造成成功。",
+      "origin": "issue",
+      "knownIssue": {
+        "issue": "#1912 / #1519",
+        "reason": "安装器不承诺事务式回滚，中断残留目录的归属仍需独立核验；本条只要求日志保留、可重跑与不伪成功",
+        "expectedUntil": "2026-12-31"
+      },
+      "enabled": true
+    },
+    {
+      "id": "update-download-interrupted-resume",
+      "title": "更新下载中断后续传与校验",
+      "level": "L3",
+      "platforms": ["windows"],
+      "surface": "desktop",
+      "feature": "F273",
+      "preconditions": ["存在可发现的更高版本，且已记录安装包大小与 digest", "可在下载过程中断开网络而不影响其他测试"],
+      "steps": [
+        "从应用内开始下载更新，在进度中途断开网络或禁用网卡。",
+        "观察界面是否给出可恢复状态而不是直接崩溃。",
+        "恢复网络并重试下载，记录是否从断点继续及最终校验结果。",
+        "完成安装后核对版本号与 userData 数据。"
+      ],
+      "expected": [
+        "下载中断后显示可恢复或可重试状态，应用不崩溃。",
+        "重试按支持的方式续传或重新下载，部分文件不会被当作完整安装包执行。",
+        "下载完成的文件通过 digest 与大小校验；校验失败时拒绝安装并提示。",
+        "最终版本正确、用户数据保留；失败分支的恢复路径被记录。"
+      ],
+      "evidence": ["screen-recording", "app-log"],
+      "tags": ["update", "recovery", "network"],
+      "background": "由 F273 更新下载中断问题复盘沉淀：UAC 取消、断网与部分文件不能被视为完整安装包。",
+      "origin": "issue",
+      "knownIssue": {
+        "issue": "#1105 / F273",
+        "reason": "UAC 取消不重下重试与安装中断后的 app 外恢复路径尚无 Windows 现场闭环证据，失败按预期失败记录",
+        "expectedUntil": "2026-12-31"
+      },
+      "enabled": true
+    },
+    {
+      "id": "offline-first-run-no-network",
+      "title": "无网络环境下的首次启动",
+      "level": "L3",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F171",
+      "preconditions": ["全新安装，未配置任何 provider 或账号", "启动前禁用网络，并确认安装包本地可用"],
+      "steps": [
+        "在无网络状态下首次启动应用，观察是否崩溃或卡住。",
+        "完成或跳过引导，进入主界面。",
+        "尝试向一只未配置账号的猫发送消息，观察错误提示。",
+        "恢复网络后再次发送消息，确认可正常配置并得到回复。"
+      ],
+      "expected": [
+        "预置演示可在离线状态播放，应用不崩溃、不无限转圈。",
+        "主界面可进入，未配置账号的失败原因明确且可操作，不伪造回复。",
+        "恢复网络后可继续完成配置并收到真实回复。"
+      ],
+      "evidence": ["screen-recording", "screenshot", "app-log"],
+      "tags": ["onboarding", "offline", "first-run"],
+      "background": "无网络首启是弱网或隔离环境的边界；预置演示应可播放，失败原因必须可操作。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "desktop-kill-mid-invocation-recovery",
+      "title": "回复中强制结束进程后的恢复",
+      "level": "L3",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": "F048",
+      "preconditions": ["桌面应用运行中，准备一个会持续输出一段时间的任务", "允许在任务管理器中强制结束应用进程"],
+      "steps": [
+        "发送长任务，等待猫开始流式输出。",
+        "在输出过程中通过任务管理器强制结束应用进程，不作正常退出。",
+        "重新启动应用，打开原会话，查看被打断消息与队列状态。",
+        "发送一条新消息，确认可继续工作。"
+      ],
+      "expected": [
+        "应用可重新启动，原会话与已保存消息可加载。",
+        "被打断的回复显示为已停止或失败状态，不长期停留在运行中或生成重复消息。",
+        "队列中未完成条目有明确去向（恢复或明确丢失），不静默消失。",
+        "重新发送消息可正常得到回复。"
+      ],
+      "evidence": ["screen-recording", "app-log", "console-log"],
+      "tags": ["recovery", "crash", "queue"],
+      "background": "强制结束进程是崩溃恢复的边界；重启后会话可加载，被打断的回复不能长期停留在运行中。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "macos-arch-mismatch-install",
+      "title": "Apple Silicon 上安装 x64 DMG 的架构提示",
+      "level": "L3",
+      "platforms": ["macos"],
+      "surface": "installer",
+      "feature": "F179",
+      "preconditions": [
+        "Apple Silicon 测试机，且 release 同时提供 x64 与 arm64 DMG",
+        "两台 dmg 均已下载并记录版本与 SHA-256"
+      ],
+      "steps": [
+        "在 Apple Silicon 机器上安装或直接运行 x64 dmg，观察系统提示或错误。",
+        "记录应用是否可启动、是否提示安装 Rosetta、是否静默失败。",
+        "卸载或用 arm64 dmg 替换，重新打开应用。",
+        "核对 About 或版本信息中的架构与运行表现。"
+      ],
+      "expected": [
+        "架构不匹配时给出可操作提示或明确错误，不静默崩溃或损坏数据。",
+        "arm64 版本可原生启动，主界面与对话可用。",
+        "版本与架构信息可核对，报告记录实际现象与系统提示。"
+      ],
+      "evidence": ["screenshot", "app-log"],
+      "tags": ["macos", "arch", "dmg", "edge"],
+      "background": "Apple Silicon 上误装 x64 DMG 是 macOS 分发的常见边界；必须给出可操作提示而不是静默崩溃。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    },
+    {
+      "id": "port-conflict-startup",
+      "title": "端口被占用时的启动提示与恢复",
+      "level": "L3",
+      "platforms": ["windows", "macos"],
+      "surface": "desktop",
+      "feature": null,
+      "preconditions": ["可先启动另一个实例或占用 3003/3002/6399 中任一端口", "记录占用端口的 PID 与进程名"],
+      "steps": [
+        "在端口被占用的情况下启动应用，观察错误弹窗与日志提示。",
+        "从弹窗打开日志目录，核对是否指出冲突端口与处理方式。",
+        "释放被占用端口后重新启动应用。",
+        "确认主界面就绪且原数据未被破坏。"
+      ],
+      "expected": [
+        "启动失败时有明确错误与可操作提示，不静默退出或卡住。",
+        "日志能定位冲突端口或实例，不误导为模型或网络问题。",
+        "释放端口后可正常启动，用户数据与已有会话不受影响。"
+      ],
+      "evidence": ["screenshot", "app-log", "console-log"],
+      "tags": ["desktop", "ports", "conflict", "edge"],
+      "background": "端口被占用是桌面端启动的常见环境冲突；错误必须指向端口与处理方式，释放后可恢复。",
+      "origin": "feature",
+      "knownIssue": null,
+      "enabled": true
+    }
+  ]
+}

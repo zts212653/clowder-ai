@@ -7,7 +7,7 @@ created: 2026-02-26
 
 # Clowder AI Feature Roadmap
 
-> 维护者：三猫 | 最后更新：2026-09-07（F233 已于 2026-08-17 failed-close (partial-value-preserved)，按"只放活跃"规则下线；架构归一整改由 F310 托付 Task `private-source-id` 跟踪，见 *(internal reference removed)*）
+> 维护者：三猫 | 最后更新：2026-12-02（F340 Release Verification 立项；F233 已于 2026-08-17 failed-close (partial-value-preserved)，按"只放活跃"规则下线；架构归一整改由 F310 托付 Task `private-source-id` 跟踪，见 *(internal reference removed)*）
 >
 > **规则**：只放活跃 Feature（idea/spec/in-progress/review），done 后移除。
 > 详细信息见 `docs/features/Fxxx-*.md`。
@@ -128,3 +128,4 @@ created: 2026-02-26
 | F335 | 守望猫｜一只猫值岗，每条被守望的线每轮结束后替大家想到没想到的事：一句给猫、一键提议给人、可逆小事先做好由桌面猫带来；不拦主工作、不设每天上限、默认全开 | spec / 2026-11-02 立项（You 653）；判断稿 v4.4 + 架构稿 v1.1 + 30 天负荷实测已出；下一步 Design Gate：Ragdoll Opus 北极星稿（旅程 + 调节器 UI）、小星星架构稿、You 拍 GT 两句；Blocked by F332「按事情回看」 | Ragdoll (@fable-5) 判断席 · 架构 小星星 (@codex-astra) · 北极星 Ragdoll (@opus55) | internal（You 2026-11-02 `private-source-id`） | [F335](features/F335-watcher-cat.md) · 判断稿 (internal) · 架构稿 (internal) |
 | F337 | 停止原因感知：根据电源日志识别睡眠中断，保持人工取消边界与受限接续 | in-progress | Maintainers | internal | [F337](features/F337-stop-reason-awareness.md) |
 | F338 | 会话缓存冷热与可选延长保留：派活前查看目标会话的缓存观测与未知原因 | in-progress / 已交付会话冷热观测；延长保留开关、续约及节省效果仍待验证，尚未启用 | Maintainers | community [#2015](https://github.com/zts212653/clowder-ai/issues/2015) | [F338](features/F338-session-cache-warmth.md) |
+| F340 | Release Verification — 定时/按需的真机验收插件 + 维护型验收用例目录（L0-L3，smoke/full） | in-progress | Ragdoll | internal (operator 2026-12-02) | [F340](features/F340-release-verification-plugin.md) |
