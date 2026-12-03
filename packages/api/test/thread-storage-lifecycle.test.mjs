@@ -144,6 +144,75 @@ test('archive filters apply to all owned rows before paging', async () => {
   assert.equal(filtered.nextOffset, null);
 });
 
+test('paginates only the current account trash and restores the older record', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const root = await mkdtemp(join(tmpdir(), 'storage-trash-page-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const threads = new ThreadStore();
+  const older = await threads.create('a', 'recover row 51');
+  assert.equal(await threads.softDelete(older.id), true);
+  t.mock.timers.tick(1000);
+  for (let index = 0; index < 50; index++) {
+    const recent = await threads.create('a', `recent ${index}`);
+    assert.equal(await threads.softDelete(recent.id), true);
+  }
+  const foreign = await threads.create('b', 'foreign recycle record');
+  assert.equal(await threads.softDelete(foreign.id), true);
+  const system = await threads.create('a', 'system recycle record');
+  await threads.updateSystemKind(system.id, 'connector_hub');
+  assert.equal(await threads.softDelete(system.id), true);
+
+  const entries = new Map();
+  const service = createThreadStorageLifecycle(
+    threads,
+    {
+      async get(namespace, key) {
+        return entries.get(namespace + key);
+      },
+      async compareAndSet(namespace, key, revision, value) {
+        const entry = entries.get(namespace + key);
+        if ((entry?.revision ?? null) !== revision) return { applied: false };
+        const next = (revision ?? 0) + 1;
+        entries.set(namespace + key, { revision: next, value });
+        return { applied: true, revision: next };
+      },
+    },
+    {
+      transcripts: createManagedTranscriptTrash(root, 'a'),
+      async guard() {
+        return () => {};
+      },
+    },
+  );
+  const owner = { owner: 'a', instanceId: 'fixture', assertCurrent: async () => {} };
+  const list = (fields = {}) => service({ action: 'list-trash', ...fields }, owner);
+  const first = await list();
+  assert.equal(first.trash.length, 50);
+  assert.ok(!first.trash.some(({ threadId }) => [older.id, foreign.id, system.id].includes(threadId)));
+  assert.equal(first.nextOffset, 50);
+  const last = await list({ offset: first.nextOffset });
+  assert.deepEqual(
+    last.trash.map(({ threadId }) => threadId),
+    [older.id],
+  );
+  assert.equal(last.nextOffset, null);
+  assert.deepEqual(await list({ offset: -1 }), { reason: 'invalid-request' });
+
+  assert.deepEqual(await service({ action: 'plan', threadId: foreign.id, intent: 'restore' }, owner), {
+    reason: 'thread-unavailable',
+  });
+  const plan = await service({ action: 'plan', threadId: last.trash[0].threadId, intent: 'restore' }, owner);
+  const restored = await service(
+    { action: 'apply', planId: plan.planId, operationId: plan.planId, selectedIds: [] },
+    owner,
+  );
+  assert.equal(restored.state, 'applied');
+  assert.equal((await threads.get(older.id)).deletedAt ?? null, null);
+  assert.ok((await threads.get(foreign.id)).deletedAt);
+  assert.ok((await threads.get(system.id)).deletedAt);
+  assert.equal((await list()).nextOffset, null);
+});
+
 test('moves the owned transcript with the thread, preserves a restore conflict, and resumes through the legacy route', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'storage-lifecycle-'));
   t.after(() => rm(root, { recursive: true, force: true }));

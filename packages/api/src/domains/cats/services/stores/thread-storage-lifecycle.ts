@@ -20,7 +20,7 @@ const request = z.discriminatedUnion('action', [
       offset: z.number().int().nonnegative().optional(),
     })
     .strict(),
-  z.object({ action: z.literal('list-trash') }).strict(),
+  z.object({ action: z.literal('list-trash'), offset: z.number().int().nonnegative().optional() }).strict(),
   z.object({ action: z.literal('plan'), threadId, intent }).strict(),
   z.object({ action: z.literal('apply'), planId: identity, operationId: identity, selectedIds: z.tuple([]) }).strict(),
 ]);
@@ -91,11 +91,14 @@ export function createThreadStorageLifecycle(
     if (action.action === 'list-trash') {
       const retained = await threads.listDeleted(scope.owner);
       await scope.assertCurrent();
+      const owned = retained.filter((thread) => thread.createdBy === scope.owner && !isStorageSystemThread(thread));
+      const offset = action.offset ?? 0;
+      const end = offset + 50;
       return {
-        trash: retained
-          .filter((thread) => thread.createdBy === scope.owner && !isStorageSystemThread(thread))
-          .slice(0, 50)
+        trash: owned
+          .slice(offset, end)
           .map((thread) => ({ threadId: thread.id, title: thread.title, deletedAt: thread.deletedAt })),
+        nextOffset: end < owned.length ? end : null,
       };
     }
     if (action.action === 'list-archived') {
