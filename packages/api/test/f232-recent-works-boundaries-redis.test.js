@@ -13,6 +13,7 @@ import Fastify from 'fastify';
 import Redis from 'ioredis';
 import { projectMessageArtifacts } from '../dist/domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { RedisRecentWorkCandidates } from '../dist/domains/cats/services/stores/redis/redis-recent-work-candidates.js';
 import { threadsRoutes } from '../dist/routes/threads.js';
 import {
   assertRedisIsolationOrThrow,
@@ -27,6 +28,32 @@ const THREADS = [
   { id: 'thread-z', title: 'Thread Z', createdBy: OWNER, projectPath: '/other' },
 ];
 const AUTH = { 'x-cat-cafe-user': OWNER };
+
+it('paces one historical Redis slice at a time across owners', async () => {
+  let active = 0;
+  let peak = 0;
+  const order = [];
+  const index = new RedisRecentWorkCandidates({
+    async eval(_script, _keys, _ownerKey, _messageKey, _time, before, _limit, owner) {
+      order.push(owner);
+      peak = Math.max(peak, ++active);
+      await wait(35);
+      active--;
+      return before ? [0, '', '', 1, 1, []] : [1, `${owner}-cursor`, '1', 0, 1, []];
+    },
+  });
+  const readiness = ['alice', 'bob'].map((owner) => Promise.withResolvers());
+  const keepAlive = setTimeout(() => {}, 1_000);
+  try {
+    for (const [i, owner] of ['alice', 'bob'].entries())
+      assert.equal(index.read(owner, readiness[i].resolve), undefined);
+    await Promise.all(readiness.map(({ promise }) => promise));
+    assert.equal(peak, 1);
+    assert.deepEqual(order, ['alice', 'bob', 'alice', 'bob']);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
 
 describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolationSkipReason(REDIS_URL) }, () => {
   let app;
@@ -224,6 +251,8 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     });
     assert.equal(opened.statusCode, 200);
     assert.equal(opened.json().block.html, '<p>Delivered</p>');
+    await store.softDelete(html.id, OWNER);
+    assert.deepEqual((await read()).artifacts, []);
   });
 
   it('late rich publication invalidates material projections while prose and thinking updates do not', async () => {

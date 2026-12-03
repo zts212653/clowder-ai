@@ -4,6 +4,7 @@ import { MessageKeys } from '../redis-keys/message-keys.js';
 
 const PAGE_SIZE = 256;
 const CANDIDATE_LIMIT = 256;
+const OWNER_LIMIT = 16;
 
 /**
  * A single bounded owner-index slice. Field probes only skip obvious
@@ -59,18 +60,31 @@ type Snapshot = { candidates: Map<string, number>; complete?: boolean };
 /** Derived in memory. A request can start a warm-up and read a settled snapshot, never await the backfill. */
 export class RedisRecentWorkCandidates {
   private readonly owners = new Map<string, Snapshot>();
+  private sliceTail = Promise.resolve();
 
   constructor(private readonly redis: RedisClient) {}
 
   read(owner: string, ready?: () => void) {
     const current = this.owners.get(owner);
-    if (!current) {
-      const snapshot: Snapshot = { candidates: new Map() };
-      this.owners.set(owner, snapshot);
-      void this.warm(owner, snapshot).then(ready, () => this.owners.delete(owner));
+    if (current) {
+      this.owners.delete(owner);
+      this.owners.set(owner, current);
+      if (current.complete !== undefined) return { ids: [...current.candidates.keys()], complete: current.complete };
+      return;
     }
-    if (current?.complete === undefined) return;
-    return { ids: [...current.candidates.keys()], complete: current.complete };
+
+    if (this.owners.size === OWNER_LIMIT) {
+      const oldest = [...this.owners].find(([, snapshot]) => snapshot.complete !== undefined);
+      if (!oldest) return;
+      this.owners.delete(oldest[0]);
+    }
+    const snapshot: Snapshot = { candidates: new Map() };
+    this.owners.set(owner, snapshot);
+    void this.warm(owner, snapshot)
+      .then(ready)
+      .catch(() => {
+        if (snapshot.complete === undefined) this.owners.delete(owner);
+      });
   }
 
   note(owner: string, id: string, timestamp: number) {
@@ -86,18 +100,7 @@ export class RedisRecentWorkCandidates {
     let exhausted = false;
     let tied = false;
     do {
-      // Yield between limited Redis slices so pending interactive commands can run.
-      await wait(20, undefined, { ref: false });
-      const [scanned, id, timestamp, end, completeGroup, candidates] = (await this.redis.eval(
-        READ_CANDIDATES,
-        2,
-        MessageKeys.user(owner),
-        MessageKeys.detail(''),
-        time,
-        before,
-        PAGE_SIZE,
-        owner,
-      )) as Slice;
+      const [scanned, id, timestamp, end, completeGroup, candidates] = await this.readSlice(owner, time, before);
       for (const [candidateId, candidateTime] of candidates)
         snapshot.candidates.set(candidateId, Number(candidateTime));
       exhausted = end === 1;
@@ -114,6 +117,28 @@ export class RedisRecentWorkCandidates {
     }
     snapshot.complete = exhausted;
     this.trim(snapshot);
+  }
+
+  private readSlice(owner: string, time: string, before: string) {
+    // Queue individual slices so owners take turns and interactive Redis commands get a gap between slices.
+    const next = this.sliceTail.then(async () => {
+      await wait(20, undefined, { ref: false });
+      return (await this.redis.eval(
+        READ_CANDIDATES,
+        2,
+        MessageKeys.user(owner),
+        MessageKeys.detail(''),
+        time,
+        before,
+        PAGE_SIZE,
+        owner,
+      )) as Slice;
+    });
+    this.sliceTail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   private trim(snapshot: Snapshot) {
