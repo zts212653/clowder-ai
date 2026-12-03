@@ -1,12 +1,46 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { useRoutingPreview } from '@/hooks/useRoutingPreview';
 import { apiFetch } from '@/utils/api-client';
+import { API_HTTP_RECOVERED, apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 import { act, cleanup, renderHook } from './hook-host';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 afterEach(async () => {
   await cleanup();
+  observeApiSessionOwner(null);
   vi.useRealTimers();
+});
+
+it.each([
+  true,
+  false,
+])('retries the failed new conversation recipient only for the original session (%s)', async (sameOwner) => {
+  vi.useFakeTimers();
+  observeApiSessionOwner('owner');
+  const sessionIdentity = apiSessionIdentity.getSnapshot();
+  const fetch = vi.mocked(apiFetch).mockReset();
+  fetch
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(Response.json({ targetCats: ['codex'], reason: { kind: 'default_cat' } }));
+  const hook = renderHook(() =>
+    useRoutingPreview({
+      enabled: true,
+      content: 'draft',
+      scope: { scope: 'new-thread', preferredCats: [] },
+      sessionIdentity,
+    }),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(hook.result.current.status).toBe('error');
+  if (!sameOwner) observeApiSessionOwner('other');
+  await act(() => {
+    window.dispatchEvent(new Event(API_HTTP_RECOVERED));
+    window.dispatchEvent(new Event(API_HTTP_RECOVERED));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(fetch).toHaveBeenCalledTimes(sameOwner ? 2 : 1);
+  expect(fetch.mock.calls[0]?.[2]?.sessionIdentity).toBe(sessionIdentity);
+  expect(hook.result.current.status).toBe(sameOwner ? 'ready' : 'error');
 });
 
 it('keeps unchanged idle and pending routing data while the draft changes', async () => {
@@ -57,6 +91,7 @@ it('retains an identical routing receipt while still asking the router about the
     expect.objectContaining({
       body: JSON.stringify({ scope: 'thread', threadId: 'thread', content: text }),
     }),
+    undefined,
   );
   cats = ['other'];
   text += '!';

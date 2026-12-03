@@ -10,6 +10,34 @@ describe('same-owner HTTP recovery for a scoped sidebar read', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('confirms transport recovery after an owner-scoped routing preview POST', async () => {
+    let sessions = 0;
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/session')) {
+        sessions++;
+        return Response.json({ userId: 'alice', csrfToken: 'token' });
+      }
+      if (url.endsWith('/api/routing/preview')) throw new TypeError('offline');
+      return Response.json({});
+    });
+    vi.stubGlobal('fetch', fetch);
+    const { apiFetch, ensureApiSession } = await import('../api-client');
+    const { apiSessionIdentity, API_HTTP_RECOVERED } = await import('../api-session-identity');
+    await ensureApiSession();
+    const sessionIdentity = apiSessionIdentity.getSnapshot();
+    const recovered = vi.fn();
+    window.addEventListener(API_HTTP_RECOVERED, recovered);
+    try {
+      await expect(apiFetch('/api/routing/preview', { method: 'POST' }, { sessionIdentity })).rejects.toThrow();
+      await apiFetch('/api/cats');
+      await vi.waitFor(() => expect(recovered).toHaveBeenCalledOnce());
+      expect(sessions).toBe(2);
+      expect(fetch.mock.calls.filter(([url]) => url.endsWith('/api/routing/preview'))).toHaveLength(1);
+    } finally {
+      window.removeEventListener(API_HTTP_RECOVERED, recovered);
+    }
+  });
+
   it.each([503, 'TimeoutError'])('confirms the current owner once after sidebar failure %s', async (failure) => {
     let sessions = 0;
     let confirm!: (value: Response) => void;

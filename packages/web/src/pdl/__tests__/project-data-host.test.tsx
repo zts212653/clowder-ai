@@ -167,6 +167,7 @@ it.each([
 });
 
 it('hydrates the first-message admission once across 30 parent commits', async () => {
+  observeApiSessionOwner('synthetic-owner');
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/session') return Response.json({ userId: 'synthetic-owner' });
     if (path === '/api/routing/preview') return Response.json({ targetCats: [], reason: { kind: 'default_cat' } });

@@ -552,7 +552,7 @@ export async function apiFetch(path: string, init?: RequestInit, options?: ApiFe
       options?.sessionIdentity,
     );
   }
-  return performApiFetch(path, init, options?.mutationTimeoutMs, options?.notifyFailure);
+  return performApiFetch(path, init, options?.mutationTimeoutMs, options?.notifyFailure, options?.sessionIdentity);
 }
 
 /** Best-effort timing delivery recovers stale sessions without showing diagnostic-only failures to the user. */

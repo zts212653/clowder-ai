@@ -2863,12 +2863,18 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
   onChange: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
 }) {
   const admission = useNewConversationAdmission(openCreatedThread, confirmRouting);
+  const session = useSyncExternalStore(
+    apiSessionIdentity.subscribe,
+    apiSessionIdentity.getSnapshot,
+    apiSessionIdentity.getSnapshot,
+  );
   const preview = useRoutingPreview({
-    enabled: admission.ready,
+    enabled: admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId,
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
     refreshKey: admission.intent?.projectPath,
     suspended: admission.optionsLocked,
+    sessionIdentity: session,
   });
   useLayoutEffect(() => {
     onChange(admission, preview);

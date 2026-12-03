@@ -7,6 +7,7 @@ import {
 } from '@cat-cafe/shared/routing-preview';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/utils/api-client';
+import { API_HTTP_RECOVERED, type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
 
 export type RoutingPreviewScope =
   | { scope: 'thread'; threadId: string }
@@ -40,16 +41,18 @@ export function useRoutingPreview({
   scope,
   refreshKey = '',
   suspended = false,
+  sessionIdentity,
 }: {
   enabled: boolean;
   content: string;
   scope: RoutingPreviewScope | null;
   refreshKey?: string | number;
   suspended?: boolean;
+  sessionIdentity?: ApiSessionIdentity;
 }): RoutingPreviewState {
-  const [pluginRevision, setPluginRevision] = useState(0);
+  const [readRevision, refresh] = useState(0);
   useEffect(() => {
-    const changed = () => setPluginRevision((n) => n + 1);
+    const changed = () => refresh((n) => n + 1);
     window.addEventListener('plugin-addresses-refreshed', changed);
     return () => window.removeEventListener('plugin-addresses-refreshed', changed);
   }, []);
@@ -86,6 +89,9 @@ export function useRoutingPreview({
     if (suspended) return;
     const controller = new AbortController();
     let current = true;
+    const recover = () => {
+      if (sessionIdentity === apiSessionIdentity.getSnapshot()) refresh((n) => n + 1);
+    };
     setState((previous) =>
       scopeChanged || previous.status !== 'ready'
         ? previous.status === 'loading'
@@ -102,12 +108,16 @@ export function useRoutingPreview({
               preferredCats: preferredCatsKey ? preferredCatsKey.split('\u0000') : [],
               content,
             };
-      void apiFetch('/api/routing/preview', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      })
+      void apiFetch(
+        '/api/routing/preview',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        },
+        sessionIdentity ? { sessionIdentity } : undefined,
+      )
         .then(async (response) => {
           if (!response.ok) throw new Error(`Routing preview failed: ${response.status}`);
           const parsed = routingPreviewResponseSchema.safeParse(await response.json());
@@ -129,6 +139,7 @@ export function useRoutingPreview({
         .catch((error: unknown) => {
           if (!current || controller.signal.aborted) return;
           if (error instanceof DOMException && error.name === 'AbortError') return;
+          if (sessionIdentity) window.addEventListener(API_HTTP_RECOVERED, recover, { once: true });
           setState((previous) =>
             previous.status === 'error' ? previous : { status: 'error', targetCats: [], reason: null },
           );
@@ -138,8 +149,20 @@ export function useRoutingPreview({
       current = false;
       window.clearTimeout(timer);
       controller.abort();
+      window.removeEventListener(API_HTTP_RECOVERED, recover);
     };
-  }, [content, enabled, pluginRevision, preferredCatsKey, refreshKey, scopeKey, scopeKind, suspended, threadId]);
+  }, [
+    content,
+    enabled,
+    readRevision,
+    preferredCatsKey,
+    refreshKey,
+    scopeKey,
+    scopeKind,
+    sessionIdentity,
+    suspended,
+    threadId,
+  ]);
 
   return enabled && scopeKind === 'new-thread' && previousScopeKey.current !== scopeKey ? pendingPreview : state;
 }
