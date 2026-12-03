@@ -547,6 +547,31 @@ it('opens the workspace with its bundled theme while optional startup reads are 
   }
 });
 
+it('locks the conversation composer until its owner is confirmed without reporting a version mismatch', async () => {
+  const { dom, w, data, push, action } = await boot(undefined, (data) => {
+    Object.assign(data, { composerOwnerPending: true });
+  });
+  try {
+    const textarea = () => w.document.getElementById('chat-input');
+    expect(textarea().disabled).toBe(true);
+    expect(w.eval('VM.chatComposer().send.reason')).not.toBe('readonly');
+
+    Object.assign(data, { composerOwnerPending: false });
+    push();
+    await w.__settled();
+    expect(textarea().disabled).toBe(false);
+    textarea().value = 'unsent text for the confirmed owner';
+    textarea().dispatchEvent(new w.Event('input', { bubbles: true }));
+    await w.__settled();
+    expect(action).toHaveBeenCalledWith(
+      'compose',
+      expect.objectContaining({ v: 'unsent text for the confirmed owner' }),
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('rejects startup when the required built-in theme cannot be loaded', async () => {
   await expect(
     boot(undefined, undefined, undefined, {}, (port) => {

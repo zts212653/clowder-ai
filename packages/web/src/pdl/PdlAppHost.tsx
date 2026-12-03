@@ -985,6 +985,7 @@ function ChatBinding({
       preparingImages,
       historyEntries: inputHistory.entries,
       readonly: exportMids !== undefined || connection.isReadonly,
+      composerOwnerPending: !session.ownerUserId,
       updateRequired: connection.updateRequired,
       outputs: replyOutput.outputs,
       live,

@@ -78,6 +78,7 @@ export interface ChatData {
   connected: boolean | null;
   forwardingBlocked?: boolean;
   readonly?: boolean;
+  composerOwnerPending?: boolean;
   updateRequired?: boolean;
   uploadStatus: string;
   uploadError: string | null;
@@ -1050,6 +1051,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   ];
   const locked = () =>
     !!data.readonly ||
+    !!data.composerOwnerPending ||
     !!data.sending ||
     data.preparingImages ||
     data.uploadStatus === 'uploading' ||
