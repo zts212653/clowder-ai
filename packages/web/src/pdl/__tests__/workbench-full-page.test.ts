@@ -1,0 +1,294 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { runInContext } from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
+import { chatModels } from '../chat-models';
+import { scriptSources } from '../runtime';
+import type { ChatPort } from '../types';
+import { builtinThemes, defaultThemePdl } from './builtin-theme';
+import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from './chat-fixture';
+
+const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
+
+async function bootTheme(themeId: 'default' | 'v2') {
+  const dom = new JSDOM('<!doctype html><div id="app"></div>', {
+    url: 'https://pdl.test/',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+    virtualConsole: new VirtualConsole(),
+  });
+  const w = dom.window;
+  const ctx = dom.getInternalVMContext();
+  const evalIn = (code: string) => runInContext(code, ctx);
+  await new Promise<void>((resolve) => w.document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+  w.document.timeline = { currentTime: 0 };
+  w.matchMedia = () => ({ matches: false, addEventListener() {} });
+  w.CSS = { escape: (s: string) => s, supports: () => true };
+  w.HTMLElement.prototype.getAnimations = () => [];
+  w.HTMLElement.prototype.showPopover = () => {};
+  w.HTMLElement.prototype.hidePopover = () => {};
+  w.HTMLElement.prototype.scrollIntoView = () => {};
+  w.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  w.IntersectionObserver = w.ResizeObserver;
+  w.document.getAnimations = () => [];
+  w.document.fonts = { ready: Promise.resolve() };
+  w.document.documentElement.style.setProperty('--hold-toast', defaultThemePdl().tokens.base['--hold-toast']);
+  const origAppend = w.document.head.appendChild.bind(w.document.head);
+  w.document.head.appendChild = ((node: Node) => {
+    const tag = (node as Element).tagName;
+    if (tag === 'STYLE') return node;
+    const out = origAppend(node);
+    if (tag === 'SCRIPT' && node.textContent) runInContext(node.textContent, ctx);
+    return out;
+  }) as typeof w.document.head.appendChild;
+  for (const source of scriptSources) {
+    runInContext(readFileSync(path.join(process.cwd(), 'public', source), 'utf8'), ctx, { filename: source });
+  }
+
+  const data = fixtureData();
+  const ui = fixtureUi();
+  const sidebar = fixtureSidebar(data);
+  const staticGet: Record<string, unknown> = {
+    '/api/config/console-themes': { themes: { active: themeId === 'v2' ? 'pkg:v2' : 'sys:1', customs: [] } },
+    '/api/config/chat-background': { threads: {} },
+    '/api/config/chat-background/images': { images: [] },
+    '/api/plugin-manager/plugins': { plugins: [] },
+    '/api/plugin-manager/pdl': { fragments: {} },
+    '/api/accounts': { providers: [], accounts: [], selection: { members: [] } },
+  };
+  const get = vi.fn(async (name: string) => {
+    if (name in staticGet) return staticGet[name];
+    if (name === '/api/console-themes/packages') return { packages: await builtinThemes.list() };
+    if (name.startsWith('/api/console-themes/packages/'))
+      return builtinThemes.read(name.slice('/api/console-themes/packages/'.length));
+    if (name.startsWith('/api/client-accounts')) return { providers: [], accounts: [], selection: { members: [] } };
+    return {};
+  });
+
+  const port = {
+    get threadId() {
+      return data.threadId;
+    },
+    exportReady: Promise.resolve(),
+    state: ui,
+    needed: vi.fn(),
+    get sidebarData() {
+      return sidebar;
+    },
+    get data() {
+      return fixtureInput(data);
+    },
+    get,
+    post: vi.fn(async () => ({})),
+    file: (p: string) => `/api/file/${p}`,
+    attach: vi.fn(),
+    action: vi.fn(async () => ({})),
+    richRender: vi.fn(),
+    terminal: vi.fn(),
+    navResize: { min: 200, max: () => 400, width: () => 260, preview: vi.fn(), commit: vi.fn(), reset: vi.fn() },
+  } as unknown as ChatPort;
+
+  await w.clowderChat.start(port, chatModels);
+  return { w, evalIn };
+}
+
+describe('generic page: full layout contract across all PDL containers', () => {
+  it('declares universal edge-to-edge flex fill for .vw-page-full while preserving #2170 v2 dialog sizing', () => {
+    const pub = path.join(process.cwd(), 'public', 'pdl');
+    const workbenchCss = readFileSync(path.join(pub, 'library/css/workbench.css'), 'utf8');
+    const blocksCss = readFileSync(path.join(pub, 'library/css/blocks.css'), 'utf8');
+    const pageCss = readFileSync(path.join(pub, 'library/css/page.css'), 'utf8');
+    const v2Css = readFileSync(path.join(pub, 'themes/v2/components/v2/v2.css'), 'utf8');
+    const v2bCss = readFileSync(path.join(pub, 'themes/v2/components/v2/v2b.css'), 'utf8');
+
+    expect(workbenchCss).toContain('.split.wide .panel-body > :not(.vw-page-split, .vw-page-full,');
+    expect(workbenchCss).toContain('.pdl-inpanel:has(> .vw-page-full))');
+    expect(pageCss).toContain('.page:not(.vw-page-split, .vw-page-full,');
+
+    expect(blocksCss).toContain(
+      ':is(.cover-in, .panel-body, .main-col, .main, .float-body, .plugin-float > .scroll, .dialog-body):not(.layer-covered):has(> .vw-page-full.page, > :is(.pdl-inpanel, .page) > .vw-page-full.page, > .layer:not(.layer-covered) > .vw-page-full.page, > .layer:not(.layer-covered) > :is(.pdl-inpanel, .page) > .vw-page-full.page, > .layer:not(.layer-covered) > .layer:not(.layer-covered) > .vw-page-full.page, > .layer:not(.layer-covered) > .layer:not(.layer-covered) > :is(.pdl-inpanel, .page) > .vw-page-full.page) { display: flex; flex-direction: column; position: relative; padding: 0; gap: 0; overflow: hidden; }',
+    );
+    expect(blocksCss).toContain(
+      '.vw-page-full.page { position: relative; flex: 1 1 0; min-block-size: 0; block-size: 100%; inline-size: 100%; max-inline-size: none; margin: 0; padding: 0; gap: 0; display: flex; flex-direction: column; }',
+    );
+    expect(blocksCss).toContain('.vw-page-full.page > .chat-head { position: absolute; z-index: var(--z-raised);');
+    expect(blocksCss).toContain('.vw-page-full.page > .chat-head > .grow { display: none; }');
+    expect(blocksCss).toContain(
+      ':is(.back-head, .vw-page-full.page > .chat-head)[data-dragged] { translate: var(--drag-x) var(--drag-y); }',
+    );
+    expect(blocksCss).toContain(
+      '.vw-page-full.page :is(.vw-widget, .frame.tall) { flex: 1 1 0; min-height: 0; height: auto; border-radius: 0; }',
+    );
+
+    expect(v2Css).toContain('.v2-shell .split.wide > .v2-workbench { position:absolute; inset:0; border-left:0; }');
+    expect(v2Css).toContain(
+      ':root[data-shell="v2"] .vw-page-full.page .v2-frame { flex:1 1 0; min-height:0; height:auto; width:100%; border-radius:0; }',
+    );
+    expect(v2Css).toContain(':root[data-shell="v2"] .layer-covered { display:block; position:absolute; inset:0; }');
+
+    // Preserve #2170 v2 fill/full/viewport dialog sizing and narrow-screen preview guard
+    expect(v2bCss).toContain(
+      '[data-shell="v2"] .v2-confirm-dialog.v2-dialog-fill, [data-shell="v2"] .v2-confirm-dialog.v2-dialog-full { display:flex; flex-direction:column; width:calc(100vw - 48px);',
+    );
+    expect(v2bCss).toContain('@media (min-width: 1024px)');
+    expect(v2bCss).toContain(
+      '[data-shell="v2"] .v2-confirm-dialog:has(> .v2-dialog-body > .vw-page-full.page) { display:flex; flex-direction:column; padding-bottom:0; }',
+    );
+    expect(v2bCss).not.toMatch(/:has\(> \.v2-dialog-body > \.vw-page-full\.page\)\s*\{[^}]*(?:width|height)\s*:/);
+  });
+
+  for (const themeId of ['default', 'v2'] as const) {
+    it(`mounts a page: full view across workbench, main window, cover, float, and dialog (${themeId})`, async () => {
+      const { w, evalIn } = await bootTheme(themeId);
+      const frameSel = themeId === 'v2' ? 'iframe.v2-frame' : 'iframe.vw-widget';
+      evalIn(`
+        VM.testFullTab = () => ({});
+        PDL_VIEWS['test.wb.full'] = {
+          vm: 'testFullTab',
+          page: 'full',
+          blocks: [
+            { type: 'frame', key: 'wb-full', title: 'Full Tab', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        const origView = REGION_TABS.panel.view.bind(REGION_TABS.panel);
+        REGION_TABS.panel.view = (k) => (k === 'board' ? pdlView('test.wb.full') : origView(k));
+        S.panelWide = false;
+        ENGINE_PARTS.openTab('panel', 'board');
+        render(true);
+      `);
+
+      // 1. Workbench side & wide modes
+      const panel = w.document.querySelector('aside.panel');
+      expect(panel).not.toBeNull();
+      expect(panel?.querySelector('.panel-head, [data-testid="v2-workspace-chrome"]')).not.toBeNull();
+      expect(panel?.querySelector(`.panel-body > .vw-view.page.vw-page-full ${frameSel}`)).not.toBeNull();
+
+      evalIn(`S.panelWide = true; render(true);`);
+      expect(w.document.querySelector('.split.wide > aside.panel')).not.toBeNull();
+      expect(
+        w.document.querySelector(`.split.wide > aside.panel > .panel-body > .vw-view.page.vw-page-full ${frameSel}`),
+      ).not.toBeNull();
+
+      // 2. Main window inside cafe space (.main-col > .layer:not(.layer-covered) > .vw-page-full.page)
+      evalIn(`S.panelWide = false; S.panel = null; navOpen({ f: 'node:test.wb.full', into: 'main', push: true });`);
+      expect(
+        w.document.querySelector(`.main-col > .layer:not(.layer-covered) > .vw-view.page.vw-page-full ${frameSel}`),
+      ).not.toBeNull();
+      expect(w.document.querySelector('.main-col > .layer:not(.layer-covered) > .back-head')).not.toBeNull();
+
+      // 3. Cover overlay on shell (.cover-in > .vw-page-full.page)
+      evalIn(`navBack('main'); navOpen({ f: 'node:test.wb.full', into: 'shell', push: true });`);
+      expect(w.document.querySelector(`.cover-in > .vw-view.page.vw-page-full ${frameSel}`)).not.toBeNull();
+      expect(w.document.querySelector('.cover-in > .back-head')).not.toBeNull();
+
+      // 4. Floating window (.plugin-float > .scroll > .vw-page-full.page)
+      evalIn(`
+        navBack('shell');
+        PDL_POPUPS['test.float'] = { at: 'corner', exit: ['x'], title: 'Float Full', close: 'close', closeArgs: { path: 's.popOn.testFloat' } };
+        POPUPS['test.float'] = () => (S.popOn.testFloat ? floatPanel({ cls: 'plugin-float', title: 'Float Full', pop: 'test.float', body: pdlView('test.wb.full') }) : '');
+        S.popOn.testFloat = true;
+        render(true);
+      `);
+      expect(
+        w.document.querySelector(`.plugin-float > .scroll > .vw-view.page.vw-page-full ${frameSel}`),
+      ).not.toBeNull();
+
+      // 5. Dialogs: fill, viewport without span, and viewport with explicit span: 'full'
+      evalIn(`
+        S.popOn.testFloat = false;
+        PDL_POPUPS['test.dlgFill'] = { at: 'fill', exit: ['x'], focus: true, close: 'close', closeArgs: { path: 's.popOn.testDlgFill' } };
+        POPUPS['test.dlgFill'] = () => (S.popOn.testDlgFill ? dialogHtml({ key: 'test.dlgFill', title: 'Fill Dialog', layout: 'fill', body: pdlView('test.wb.full') }) : '');
+        PDL_POPUPS['test.dlgVp'] = { at: 'center', exit: ['x'], focus: true, close: 'close', closeArgs: { path: 's.popOn.testDlgVp' } };
+        POPUPS['test.dlgVp'] = () => (S.popOn.testDlgVp ? dialogHtml({ key: 'test.dlgVp', title: 'Viewport Dialog', layout: 'viewport', body: pdlView('test.wb.full') }) : '');
+        PDL_POPUPS['test.dlgVpFull'] = { at: 'center', exit: ['x'], focus: true, close: 'close', closeArgs: { path: 's.popOn.testDlgVpFull' } };
+        POPUPS['test.dlgVpFull'] = () => (S.popOn.testDlgVpFull ? dialogHtml({ key: 'test.dlgVpFull', title: 'Viewport Span Full', layout: 'viewport', span: 'full', body: pdlView('test.wb.full') }) : '');
+        S.popOn.testDlgFill = true;
+        render(true);
+      `);
+      expect(
+        w.document.querySelector(
+          `.dialog:is(.dialog-fill, .v2-dialog-fill) > .dialog-body > .vw-view.page.vw-page-full ${frameSel}`,
+        ),
+      ).not.toBeNull();
+
+      evalIn(`S.popOn.testDlgFill = false; S.popOn.testDlgVp = true; render(true);`);
+      const vpDlg = w.document.querySelector('.dialog:is(.dialog-viewport, .v2-dialog-viewport)');
+      expect(vpDlg).not.toBeNull();
+      expect(vpDlg?.matches('.dialog-full, .v2-dialog-full')).toBe(false);
+      expect(vpDlg?.querySelector(`.dialog-body > .vw-view.page.vw-page-full ${frameSel}`)).not.toBeNull();
+
+      evalIn(`S.popOn.testDlgVp = false; S.popOn.testDlgVpFull = true; render(true);`);
+      const vpFullDlg = w.document.querySelector('.dialog:is(.dialog-viewport, .v2-dialog-viewport)');
+      expect(vpFullDlg).not.toBeNull();
+      expect(vpFullDlg?.matches('.dialog-full, .v2-dialog-full')).toBe(true);
+      expect(vpFullDlg?.querySelector(`.dialog-body > .vw-view.page.vw-page-full ${frameSel}`)).not.toBeNull();
+    });
+
+    it(`unifies page: full head toolbar and back-head into a draggable floating capsule with persisted position (${themeId})`, async () => {
+      const { w, evalIn } = await bootTheme(themeId);
+      const frameSel = themeId === 'v2' ? 'iframe.v2-frame' : 'iframe.vw-widget';
+      evalIn(`
+        VM.testFullFloat = () => ({});
+        PDL_VIEWS['test.wb.fullHead'] = {
+          vm: 'testFullFloat',
+          page: 'full',
+          blocks: [
+            { type: 'toolbar', variant: 'head', right: [{ type: 'button', icon: 'refresh', iconOnly: true, label: 'Refresh', act: 'noop' }] },
+            { type: 'frame', key: 'wb-full-head', title: 'Full Head', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        PDL_VIEWS['test.wb.fullCanvas'] = {
+          vm: 'testFullFloat',
+          page: 'full',
+          blocks: [
+            { type: 'frame', key: 'wb-full-canvas', title: 'Full Canvas', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+      `);
+
+      // 1. page: full with toolbar variant: head folds back + action into .chat-head without floating .back-head
+      evalIn(`navOpen({ f: 'node:test.wb.fullHead', into: 'shell', push: true, backLabel: true });`);
+      const cover = w.document.querySelector('.cover-in');
+      expect(cover).not.toBeNull();
+      expect(cover?.querySelector(':scope > .back-head')).toBeNull();
+      const capsule = cover?.querySelector('.vw-page-full.page > .chat-head') as HTMLElement | null;
+      expect(capsule).not.toBeNull();
+      expect(capsule?.querySelector('[data-act="back"]')).not.toBeNull();
+      expect(capsule?.querySelector('[data-act="noop"]')).not.toBeNull();
+      expect(cover?.querySelector(`.vw-page-full.page ${frameSel}`)).not.toBeNull();
+
+      // 2. Dragging via shared EDGE_DRAG updates --drag-x/--drag-y and persists per-view position across reopen
+      capsule?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 40, clientY: 40 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 160, clientY: 90 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 160, clientY: 90 }));
+      expect(capsule?.hasAttribute('data-dragged')).toBe(true);
+      expect(capsule?.style.getPropertyValue('--drag-x')).toBe('120px');
+      expect(capsule?.style.getPropertyValue('--drag-y')).toBe('50px');
+
+      evalIn(`navBack('shell'); navOpen({ f: 'node:test.wb.fullHead', into: 'shell', push: true, backLabel: true });`);
+      const reopened = w.document.querySelector('.cover-in .vw-page-full.page > .chat-head') as HTMLElement | null;
+      expect(reopened?.hasAttribute('data-dragged')).toBe(true);
+      expect(reopened?.style.getPropertyValue('--drag-x')).toBe('120px');
+      expect(reopened?.style.getPropertyValue('--drag-y')).toBe('50px');
+
+      // 3. Canvas-only page: full keeps .back-head and shares the exact same EDGE_DRAG + persistence
+      evalIn(
+        `navBack('shell'); navOpen({ f: 'node:test.wb.fullCanvas', into: 'shell', push: true, backLabel: true });`,
+      );
+      const backHead = w.document.querySelector('.cover-in > .back-head') as HTMLElement | null;
+      expect(backHead).not.toBeNull();
+      backHead?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 30, clientY: 30 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 110, clientY: 70 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 110, clientY: 70 }));
+      expect(backHead?.hasAttribute('data-dragged')).toBe(true);
+      expect(backHead?.style.getPropertyValue('--drag-x')).toBe('80px');
+      expect(backHead?.style.getPropertyValue('--drag-y')).toBe('40px');
+    });
+  }
+});
