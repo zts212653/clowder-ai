@@ -970,6 +970,7 @@ function recentWorksModels() {
         : data.threads.find(function (t) {
             return t.id === data.threadId;
           })?.projectPath,
+    retry = read.historyPending ? 'pending' : read.load === 'error' ? 'error' : '',
     owners = read.projectId === projectId && read.load === '' ? read.artifacts : [];
   return {
     recentWorkOwners: owners,
@@ -981,7 +982,7 @@ function recentWorksModels() {
             ? { load: 'loading', works: { items: [] } }
             : {
                 load: read.load,
-                retry: read.historyPending ? 'pending' : read.load === 'error' ? 'error' : '',
+                ...(retry ? { retry } : {}),
                 works: {
                   items: read.artifacts.map(function (w, index) {
                     const c = data.cats.find(function (c) {
