@@ -39,11 +39,13 @@ describe('F325 host-owned AGY MCP config', () => {
     const rsi = agyNativeMcpServerName('plugin__official.rsi__rsi-native');
     const github = agyNativeMcpServerName('plugin__official.github-operations__github-tracking');
     const other = agyNativeMcpServerName('plugin__official.github-operations__github-source');
+    const collective = agyNativeMcpServerName('plugin__official.collective-connector__collective-work-native');
 
     assert.match(`mcp_${rsi}_rsi_task`, /^[a-zA-Z0-9_-]{1,64}$/);
     for (const tool of ['fixture_register_background_notice_job', 'fixture_record_external_review_verdict']) {
       assert.match(`mcp_${github}_${tool}`, /^[a-zA-Z0-9_-]{1,64}$/);
     }
+    assert.match(`mcp_${collective}_cat_cafe_collective_work_register_artifact`, /^[a-zA-Z0-9_-]{1,64}$/);
     assert.equal(agyNativeMcpServerName('plugin__official.rsi__rsi-native'), rsi);
     assert.notEqual(github, other);
     assert.equal(agyNativeMcpServerName('cat-cafe-collab'), 'cat-cafe-collab');
@@ -68,6 +70,33 @@ describe('F325 host-owned AGY MCP config', () => {
         serverUrl: 'http://127.0.0.1:3012/api/plugin-mcp/github-tracking',
       });
       assert.ok(!Object.hasOwn(parsed.mcpServers, sourceName));
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test('retains the host plugin when a workspace server uses its generated alias', () => {
+    const f = fixture();
+    try {
+      const sourceName = 'plugin__official.collective-connector__collective-work-native';
+      const alias = agyNativeMcpServerName(sourceName);
+      const plugin = [sourceName, { type: 'http', url: 'http://127.0.0.1:3012/api/plugin-mcp/collective-work' }];
+      const workspace = [alias, { command: 'workspace-server' }];
+      for (const entries of [
+        [plugin, workspace],
+        [workspace, plugin],
+      ]) {
+        const path = materializeAgyNativeMcpConfig({
+          profileHome: f.home,
+          runtimeRoot: f.runtimeRoot,
+          serverNames: entries.map(([name]) => name),
+          resolvedServers: Object.fromEntries(entries),
+          callback: { apiUrl: 'http://127.0.0.1:3012', credentialFile: f.credentialFile },
+        });
+        assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).mcpServers, {
+          [alias]: { serverUrl: 'http://127.0.0.1:3012/api/plugin-mcp/collective-work' },
+        });
+      }
     } finally {
       f.cleanup();
     }
