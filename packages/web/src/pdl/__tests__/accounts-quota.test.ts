@@ -308,6 +308,64 @@ it('groups confirmed Codex sources after a native A to B switch without merging 
   );
 });
 
+it.each([
+  { selected: 'codex', active: 'managed-b', display: 'managed-b', renewal: true },
+  { selected: 'managed-b', active: 'codex', display: 'codex', renewal: false },
+  { selected: 'managed-b', active: undefined, display: 'managed-b', renewal: true },
+])('shows $display when $selected is saved and $active has active members', async ({
+  selected,
+  active,
+  display,
+  renewal,
+}) => {
+  const identity = { userId: 'B', workspaceId: 'one' };
+  const providers = [
+    {
+      id: 'codex',
+      clientId: 'openai',
+      displayName: 'Codex App',
+      authType: 'oauth',
+      builtin: true,
+      codexLoginStatus: 'ready',
+      nativeLogin: { identity },
+      quota: {
+        owner: { accountRef: 'codex', ...identity },
+        status: 'ok',
+        observedAt: NOW,
+        items: [{ label: 'week', usedPercent: 40 }],
+      },
+    },
+    {
+      id: 'managed-b',
+      clientId: 'openai',
+      displayName: 'Managed B',
+      authType: 'oauth',
+      codex: { identity, status: 'ready' },
+      quota: {
+        owner: { accountRef: 'managed-b', ...identity },
+        status: 'unavailable',
+        observedAt: NOW,
+        items: [],
+        failure: { kind: 'renewal_required' },
+      },
+    },
+  ];
+  const members = [{ id: 'one', available: !!active, accountRef: active ?? 'codex', bindingMode: 'override' }];
+  const { context, read } = bindAccounts(providers, vi.fn(), (path) =>
+    path === '/api/accounts' ? { providers } : { selection: { accountRef: selected, members } },
+  );
+  await read();
+
+  const [group] = rows(context);
+  expect(group.selectedSource.id).toBe(display);
+  if (renewal) {
+    expect(group.selectedSource.quotaData.fail).toBe('renewal_required');
+    expect(group.quotaData).toBeNull();
+  } else {
+    expect(group.quotaData.items[0].left).toBe(60);
+  }
+});
+
 it('drops a native quota response for A after the desktop login moves to B during refresh', async () => {
   const A = { userId: 'A', workspaceId: 'one' };
   const B = { userId: 'B', workspaceId: 'one' };

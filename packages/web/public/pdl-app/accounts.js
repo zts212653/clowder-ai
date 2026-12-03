@@ -358,8 +358,8 @@ function bindAccounts() {
       seen.add(sources);
       const id = 'codex-sources:' + sources[0].id;
       const selected = sources.find((source) => source.using);
-      const distinctInUse = sources.filter((source) => source.activeUsers > 0).length;
-      const selectedSource = distinctInUse > 1 ? undefined : selected;
+      const inUse = sources.filter((source) => source.activeUsers > 0);
+      const selectedSource = inUse.length > 1 ? undefined : (inUse[0] ?? selected);
       return [
         {
           id,
