@@ -403,13 +403,19 @@ describe('F048 Phase C restart continuation', () => {
       [['opus-continuation', 'interrupted_again']],
     );
     assert.equal(continuationMessages(home.messages, 'thread-a').length, 1);
+    const turn = await home.turns.get('opus-continuation');
+    assert.equal(turn.status, 'interrupted');
+    assert.equal(turn.causal.triggerMessageId, continuationId);
     const ended = await home.messages.getById(response.id);
+    assert.equal(ended.lifecycle.invocationId, turn.invocationId);
     assert.equal(ended.lifecycle.status, 'interrupted');
-    assert.match(ended.content, /不再自动叫回/);
+    assert.equal(ended.lifecycle.reason, 'restart_shutdown_repeat');
+    assert.equal(ended.content, '');
+    assert.equal(home.messages.getByThreadIncludingQueued('thread-a', 50).length, 2);
     const later = await reconciler.reconcile({ processStartedAt: 4_500 });
     assert.deepEqual(later.invocationIds, []);
     assert.equal(later.settledResponseCount, 0);
-    assert.equal((await home.messages.getById(response.id)).content, ended.content);
+    assert.deepEqual(await home.messages.getById(response.id), ended);
   });
 
   test('one failed delivery is logged and the other cats are still woken', async () => {

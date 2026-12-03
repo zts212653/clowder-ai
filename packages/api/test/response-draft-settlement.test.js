@@ -153,14 +153,19 @@ describe('F117 KD-21 settleResponseFromDraft', () => {
     assert.equal(stored.content, 'own body\n\n执行控制面不可用');
   });
 
-  for (const status of ['failed', 'interrupted']) {
-    test(`a textless response explains its terminal outcome: ${status}`, async () => {
+  for (const [status, reason] of [
+    ['failed', 'execution_owner_lost'],
+    ['interrupted', 'process_restart'],
+    ['canceled', 'user_cancel'],
+  ]) {
+    test(`a textless response keeps only its terminal attribution: ${status}`, async () => {
       const store = new MessageStore();
       const response = await appendProcessingResponse(store, 'empty-turn');
-      await settle(store, new DraftStore(), [], { invocationId: 'empty-turn', status });
+      await settle(store, new DraftStore(), [], { invocationId: 'empty-turn', status, reason });
       const ended = await store.getById(response.id);
       assert.equal(ended.lifecycle.status, status);
-      assert.match(ended.content, /execution_owner_lost/);
+      assert.equal(ended.lifecycle.reason, reason);
+      assert.equal(ended.content, '');
     });
   }
 

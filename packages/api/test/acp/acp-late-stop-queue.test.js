@@ -263,8 +263,9 @@ async function exerciseLateExit(t, bridged, failedWrite) {
     lifecycleResponseIdempotencyKey(old.invocationId),
   );
   assert.equal(reply.lifecycle.status, 'canceled');
+  assert.equal(reply.lifecycle.reason, 'user_cancel');
+  assert.equal(reply.content, '');
   if (failedWrite) assert.ok(writeAttempts >= 2, 'the same original write must be retried');
-  assert.match(reply.content, /\S/);
   assert.equal(starts[1].sourceId, next.json().messageId);
   assert.equal(f.tasks.get(f.task.id)?.ownerCatId, 'opus');
   assert.equal(f.tasks.get(f.task.id)?.ownerRevision, 1);

@@ -18,7 +18,7 @@ import { restoreTextSourceParts } from '../../text-provenance.js';
 import { projectAuthoredTextParts } from '../message-output-authored-text.js';
 import { prepareResponseText } from '../routing/response-text.js';
 import { isContinuationMessage } from './restart-continuation/RestartContinuation.js';
-import { describeStopReason, RESTART_SHUTDOWN_REPEAT_TERMINAL_REASON } from './stop-reason-wording.js';
+import { RESTART_SHUTDOWN_REPEAT_TERMINAL_REASON } from './stop-reason-wording.js';
 
 /**
  * F117 KD-21: a streaming draft is the in-flight body of its response R and lives exactly as long as
@@ -287,26 +287,23 @@ async function commitFromDraft(
   const triggerId = turn?.causal?.triggerMessageId;
   const repeatRestart =
     disposition !== 'reject' &&
+    input.status === 'interrupted' &&
     input.reason === 'process_restart' &&
     triggerId &&
     isContinuationMessage(await deps.messageStore.getById(triggerId));
   const terminalInput: DraftTerminalInput =
     input.status === 'completed' && disposition !== 'publish'
       ? { ...input, status: 'interrupted', reason: 'route_output_commit_unconfirmed' }
-      : input;
+      : repeatRestart
+        ? { ...input, reason: RESTART_SHUTDOWN_REPEAT_TERMINAL_REASON }
+        : input;
   const patch =
     disposition === 'reject'
       ? rejectedOutputPatch(response, input)
       : terminalPatchFromDraft(
           response,
           disposition === 'publish' ? await readDraft(deps, input) : undefined,
-          {
-            ...terminalInput,
-            explanation: repeatRestart
-              ? describeStopReason('interrupted', RESTART_SHUTDOWN_REPEAT_TERMINAL_REASON)
-              : input.explanation,
-          },
-          disposition === 'publish',
+          terminalInput,
         );
   const result = await commitFailedTerminal(deps, response, patch);
   if (result.kind === 'applied' || result.kind === 'replayed') return { kind: 'committed', message: result.message };
@@ -355,7 +352,6 @@ function terminalPatchFromDraft(
   response: StoredMessage,
   draft: DraftRecord | undefined,
   input: DraftTerminalInput,
-  explainEmpty: boolean,
 ): LifecycleResponseTerminalPatch {
   const streamed = streamedContent(response, draft, input.explanation);
   const toolEvents = draft?.toolEvents ? draft.toolEvents.filter(isStoredToolEvent) : response.toolEvents;
@@ -367,19 +363,13 @@ function terminalPatchFromDraft(
     status: input.status,
     completedAt: Math.max(input.endedAt, startedAt),
     ...(input.reason ? { reason: input.reason } : {}),
-    content: streamed.content || (explainEmpty && input.status !== 'completed' ? emptyResponseExplanation(input) : ''),
+    content: streamed.content,
     ...retainedResponseFields(response),
     ...(input.status === 'completed' && draft?.metadata ? { metadata: draft.metadata } : {}),
     ...(toolEvents?.length ? { toolEvents } : {}),
     ...(extra ? { extra } : {}),
     ...(thinking ? { thinking } : {}),
   };
-}
-
-function emptyResponseExplanation(input: ResponseDraftSettlementInput): string {
-  if (input.reason === 'user_cancel') return '已取消本轮回复。';
-  if (input.reason === 'process_restart') return 'Runtime 重启，本轮回复已中断。';
-  return describeStopReason(input.status, input.reason);
 }
 
 /** A rejected output ends R exactly as the route's own rejection does: empty, whatever its draft held. */
