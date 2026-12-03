@@ -229,6 +229,14 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
   assert.ok(receipt.args.includes('model_auto_compact_token_limit=' + String(deriveAutoCompactTokenLimit(64000))));
   assert.ok(receipt.args.includes('approval_policy="never"'));
   assert.ok(receipt.args.includes('--ephemeral'));
+  assert.ok(receipt.args.includes('default_permissions="plugin_native_public"'));
+  assert.ok(
+    receipt.args.includes(
+      'permissions.plugin_native_public.filesystem={":root"="deny",":minimal"="read",":tmpdir"="deny",":slash_tmp"="deny"}',
+    ),
+  );
+  assert.ok(receipt.args.includes('permissions.plugin_native_public.network={enabled=false}'));
+  assert.equal(receipt.args.includes('--sandbox'), false);
   assert.equal(receipt.args.filter((value: string) => value.startsWith('mcp_servers=')).length, 1);
   assert.doesNotMatch(JSON.stringify(receipt.args), /test-scoped-api|fixture-callback|test-tool-token/);
   await assert.rejects(access(receipt.home), { code: 'ENOENT' });
