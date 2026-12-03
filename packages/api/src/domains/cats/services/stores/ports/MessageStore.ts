@@ -331,6 +331,8 @@ export interface StoredMessage {
     /** F167: one authenticated immutable ordinary Task handoff, recovered by the existing Queue. */
     taskHandoff?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').OrdinaryTaskHandoffRequest;
     taskHandoffInvalid?: true;
+    /** Host receipt binding a previously accepted Stop to this handoff source. */
+    taskHandoffStopAcceptedAt?: number;
     /** Immutable parameter digest for the human Task assignment source. */
     taskAssignmentRequestDigest?: string;
     /** Read-only pre-plugin Host receipt; new admission belongs to the plugin Task controller. */
