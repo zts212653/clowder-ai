@@ -586,7 +586,7 @@ class ServiceManager {
       '--dir',
       redisDataDir,
       '--save',
-      '3600 1 300 100 60 10000',
+      IS_WIN ? '3600 1 300 100 60 10000' : '60 1',
       '--appendonly',
       'yes',
       '--maxclients',
