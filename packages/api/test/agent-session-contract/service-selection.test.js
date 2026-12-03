@@ -116,25 +116,39 @@ test('saved Kimi members retain the original CLI route until explicitly bound', 
     assert.equal(input.sessionId, oldSession);
     yield { type: 'done', metadata: { sessionId: oldSession } };
   });
-  const select = (saved, migrationBinding) => selectSessionAgentService(
-    resolveMemberSessionRef(saved, migrationBinding),
-    (selected) => new RegisteredSessionAgentService({ catId: 'kimi', registry, ref: selected }),
-    () => legacy,
-  );
-  const invoke = (service) => collect(service.invoke('follow-up', options({
-    sessionId: oldSession, hostSessionId: 'old-host-session',
-  })));
+  const select = (saved, migrationBinding) =>
+    selectSessionAgentService(
+      resolveMemberSessionRef(saved, migrationBinding),
+      (selected) => new RegisteredSessionAgentService({ catId: 'kimi', registry, ref: selected }),
+      () => legacy,
+    );
+  const invoke = (service) =>
+    collect(
+      service.invoke(
+        'follow-up',
+        options({
+          sessionId: oldSession,
+          hostSessionId: 'old-host-session',
+        }),
+      ),
+    );
 
   assert.equal(select(undefined), legacy);
   assert.equal((await invoke(select(undefined)))[0].metadata.sessionId, oldSession);
   assert.equal((await invoke(select(null, ref)))[0].metadata.sessionId, oldSession);
-  assert.equal((await invoke(select('plugin:official.agent-kimi/kimi')))[0].errorCode, 'session_implementation_unavailable');
+  assert.equal(
+    (await invoke(select('plugin:official.agent-kimi/kimi')))[0].errorCode,
+    'session_implementation_unavailable',
+  );
 
   const unregister = registry.register(ref, () => new FakeSessionProvider());
   assert.equal(select(undefined), legacy);
   unregister();
   assert.equal(select(undefined), legacy);
-  assert.equal((await invoke(select('plugin:official.agent-kimi/kimi')))[0].errorCode, 'session_implementation_unavailable');
+  assert.equal(
+    (await invoke(select('plugin:official.agent-kimi/kimi')))[0].errorCode,
+    'session_implementation_unavailable',
+  );
 });
 
 test('the registered Kimi carrier preserves scoped member account admission', async () => {

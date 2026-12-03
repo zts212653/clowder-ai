@@ -215,7 +215,8 @@ export function freezeExecutionAccountBinding(input: {
     throw new Error(
       `account "${account.id}" is configured as api_key but has no API key set — add the key in Hub > account settings`,
     );
-  const nativeKimi = catConfig?.clientId === 'kimi' && catConfig.carrier !== 'acp' && catConfig.agentProvider === kimiAdapterRef;
+  const nativeKimi =
+    catConfig?.clientId === 'kimi' && catConfig.carrier !== 'acp' && catConfig.agentProvider === kimiAdapterRef;
   if (nativeKimi && account?.syntheticNative && account.authType === 'oauth' && !effectiveAccountRef) account = null;
   const resolvedAccount = account ? deepFreeze(structuredClone(account)) : null;
   const kimiHome = resolvedAccount?.client === 'kimi' ? resolvedAccount.envVars?.KIMI_CODE_HOME : undefined;

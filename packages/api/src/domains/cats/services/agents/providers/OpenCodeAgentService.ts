@@ -1386,7 +1386,12 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
     env?: Record<string, string | null>,
     cliConfigArgs?: readonly string[],
     readOnly = false,
-  ): Promise<{ approvalFlag: string | undefined; transportArgs: string[]; pure: boolean | undefined; thinkingArgs: string[] }> {
+  ): Promise<{
+    approvalFlag: string | undefined;
+    transportArgs: string[];
+    pure: boolean | undefined;
+    thinkingArgs: string[];
+  }> {
     const userParts = parseOpenCodeCliConfigArgs(cliConfigArgs);
     const userFlags = new Set(userParts.map(getCliFlagName).filter((flag): flag is string => flag !== null));
     const transportArgs = getOpenCodeTransportArgs(cliConfigArgs);
