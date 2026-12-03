@@ -48,12 +48,24 @@ const _CALLBACK_ENV_KEYS = [
  * Materialize per-invocation MCP server configs by merging callbackEnv
  * into genuine installed first-party and admitted native-action servers. Other servers pass through unchanged.
  *
+ * `supportsHttpMcp` comes from the ACP client's advertised `mcpCapabilities`.
+ * Shared mode normally rewrites managed cat-cafe servers into the member
+ * gateway HTTP overlay; clients that explicitly advertise no HTTP transport
+ * (e.g. the Pi bridge) must keep the stdio config instead, because
+ * AcpClient.filterMcpByCapabilities would drop the HTTP form and leave the
+ * agent with zero MCP tools. The callback env is intentionally left on
+ * `shared` so the session-scoped credential file stays authoritative across
+ * turns — bindManagedMcpStdioConfig removes the frozen invocation id from a
+ * persistent subprocess env, while `stdio` would keep it and fail closed once
+ * the file is refreshed for the next turn.
+ *
  * @returns New array (never mutates input)
  */
 export async function materializeSessionMcpServers(
   baseServers: AcpMcpServer[],
   callbackEnv?: Record<string, string>,
   _credentialFileOnly = false,
+  supportsHttpMcp = true,
 ): Promise<AcpMcpServer[]> {
   const resolved = baseServers.map((server) => {
     if (!('command' in server)) return server;
@@ -94,7 +106,7 @@ export async function materializeSessionMcpServers(
       ];
     }),
   );
-  const native = await materializeNativeMcpHttp(records, callbackEnv ?? {});
+  const native = supportsHttpMcp ? await materializeNativeMcpHttp(records, callbackEnv ?? {}) : records;
   return Object.entries(native).map(([name, record]): AcpMcpServer => {
     if (typeof record.command !== 'string')
       return {
@@ -113,6 +125,16 @@ export async function materializeSessionMcpServers(
       env: Object.entries((record.env ?? {}) as Record<string, string>).map(([name, value]) => ({ name, value })),
     };
   });
+}
+
+/**
+ * Decide whether managed cat-cafe MCP servers may be rewritten into the
+ * member-gateway HTTP overlay. A client that does not advertise
+ * mcpCapabilities stays permissive, matching AcpClient.filterMcpByCapabilities;
+ * an explicit advertisement decides (the Pi bridge declares http:false).
+ */
+export function supportsHttpMcpTransport(capabilities?: { http?: boolean }): boolean {
+  return capabilities === undefined || capabilities.http === true;
 }
 
 /** Diagnostic: which callback env keys are present (no values — security). */
