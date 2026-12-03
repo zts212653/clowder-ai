@@ -9,10 +9,13 @@ import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers
 import { fixture } from './helpers/watcher-remember-fixture.js';
 
 const namespace = createAuthTestNamespace('watcher-remember');
+const redisUrl = process.env.REDIS_URL;
+const options = { skip: redisIsolationSkipReason(redisUrl) };
 let redis;
 before(async () => {
-  assertRedisIsolationOrThrow(process.env.REDIS_URL, 'F335 watcher remember');
-  redis = createRedisClient({ url: process.env.REDIS_URL, keyPrefix: namespace });
+  if (options.skip) return;
+  assertRedisIsolationOrThrow(redisUrl, 'F335 watcher remember');
+  redis = createRedisClient({ url: redisUrl, keyPrefix: namespace });
   await redis.ping();
 });
 after(async () => {
@@ -21,7 +24,6 @@ after(async () => {
     await redis.quit();
   }
 });
-const options = { skip: redisIsolationSkipReason(process.env.REDIS_URL) };
 const registry = () => new InvocationRegistry({ backend: new RedisAuthInvocationBackend(redis) });
 
 test(

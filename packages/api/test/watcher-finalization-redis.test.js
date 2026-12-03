@@ -15,10 +15,13 @@ import { clearAuthTestNamespace, createAuthTestNamespace } from './helpers/redis
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
 
 const namespace = createAuthTestNamespace('watcher-finalization');
+const redisUrl = process.env.REDIS_URL;
+const redisIntegrationOptions = { skip: redisIsolationSkipReason(redisUrl) };
 let redis;
 before(async () => {
-  assertRedisIsolationOrThrow(process.env.REDIS_URL, 'F335 watcher finalization');
-  redis = createRedisClient({ url: process.env.REDIS_URL, keyPrefix: namespace });
+  if (redisIntegrationOptions.skip) return;
+  assertRedisIsolationOrThrow(redisUrl, 'F335 watcher finalization');
+  redis = createRedisClient({ url: redisUrl, keyPrefix: namespace });
   await redis.ping();
 });
 after(async () => {
@@ -49,9 +52,7 @@ for (const cut of [
 ]) {
   test(
     `API restart at ${cut} settles the same pruned wake without a model or an enabled member`,
-    {
-      skip: redisIsolationSkipReason(process.env.REDIS_URL),
-    },
+    redisIntegrationOptions,
     async () => {
       const userId = `finalize-${cut}`;
       const threadId = `${userId}-line`;
