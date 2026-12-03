@@ -3,7 +3,6 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, Notifica
 const path = require('node:path');
 const { resolveProjectRootFromDir } = require('./project-root');
 const { installationIdentity, isInstallationShutdownRequest } = require('./installation-lifecycle');
-const ServiceManager = require('./service-manager');
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, createNativeStartupRecovery } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
@@ -35,7 +34,9 @@ const {
 } = require('./desktop-update-menu');
 if (process.platform === 'win32') app.setAppUserModelId(DESKTOP_APP_ID);
 const PROJECT_ROOT = resolveProjectRootFromDir(__dirname);
-const { runtime: desktopRuntime, appOrigin: APP_ORIGIN, apiOrigin: API_ORIGIN } = prepareDesktopLaunch(app);
+const { runtime: desktopRuntime, appOrigin: APP_ORIGIN, apiOrigin: API_ORIGIN } = prepareDesktopLaunch(app, dialog);
+// Loading ServiceManager resolves the profile and creates its log directory.
+const ServiceManager = require('./service-manager');
 const APP_URL = APP_ORIGIN;
 const createBaseRendererLinkOrigins = () =>
   createRendererLinkOrigins({
