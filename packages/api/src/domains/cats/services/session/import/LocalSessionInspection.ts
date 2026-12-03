@@ -2,20 +2,56 @@ import { execFile } from 'node:child_process';
 import type { Dir } from 'node:fs';
 import { opendir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { humanSessionFirstLine } from '@cat-cafe/shared';
 import type { LocalSessionMetadata } from '../../types.js';
 
 const execFileAsync = promisify(execFile);
+const WINDOWS_SHARING_VIOLATION = 32;
+const windowsWriterProbe = [
+  "$ErrorActionPreference = 'Stop'",
+  'try {',
+  '  $handle = [IO.File]::Open($env:CLOWDER_CLAUDE_WRITER_TRANSCRIPT, [IO.FileMode]::Open, [IO.FileAccess]::Read,',
+  '    [IO.FileShare]::Read -bor [IO.FileShare]::Delete)',
+  '  $handle.Dispose()',
+  '} catch {',
+  '  $cause = $_.Exception.GetBaseException()',
+  `  if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -eq ${WINDOWS_SHARING_VIOLATION}) {`,
+  `    exit ${WINDOWS_SHARING_VIOLATION}`,
+  '  }',
+  '  throw',
+  '}',
+].join('\n');
 
 /** Probe writable descriptors for this exact history file; never scan transcript contents. */
 export async function hasClaudeSessionWriter(path: string): Promise<boolean> {
+  const windows = process.platform === 'win32';
   try {
+    if (windows) {
+      // A read handle that does not share writes conflicts with a live writer.
+      const powershell = join(
+        process.env.SystemRoot ?? 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe',
+      );
+      await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-Command', windowsWriterProbe], {
+        env: { ...process.env, CLOWDER_CLAUDE_WRITER_TRANSCRIPT: path },
+        timeout: 3000,
+        maxBuffer: 65536,
+        windowsHide: true,
+      });
+      return false;
+    }
     const { stdout } = await execFileAsync('lsof', ['-F', 'fa', '--', path], { timeout: 1500, maxBuffer: 65536 });
     return /^a[wu]$/m.test(stdout);
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 1) return false;
+    if (error && typeof error === 'object' && 'code' in error) {
+      if (windows && error.code === WINDOWS_SHARING_VIOLATION) return true;
+      if (!windows && error.code === 1) return false;
+    }
     throw new Error('Unable to verify the Claude Code session writer');
   }
 }
@@ -56,8 +92,7 @@ export async function hasClaudeRegisteredSessionWriter(root: string, sessionId: 
 export async function inspectClaudeLocalSession(sessionId: string): Promise<LocalSessionMetadata> {
   const { getSessionInfo } = await import('@anthropic-ai/claude-agent-sdk');
   const info = await getSessionInfo(sessionId);
-  if (!info?.cwd || !info.cwd.startsWith('/'))
-    throw new Error('The original Claude Code session metadata is unavailable');
+  if (!info?.cwd || !isAbsolute(info.cwd)) throw new Error('The original Claude Code session metadata is unavailable');
   const root = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
   const path = join(root, 'projects', info.cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
   if ((await hasClaudeRegisteredSessionWriter(root, sessionId)) || (await hasClaudeSessionWriter(path))) {
