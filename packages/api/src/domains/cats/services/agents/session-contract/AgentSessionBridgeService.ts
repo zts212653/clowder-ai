@@ -58,6 +58,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     {
       preferences: InvokeOptions['executionPreferences'];
       opened: Promise<Contract.OpenSessionResult>;
+      opening: boolean;
       released: boolean;
     }
   >();
@@ -87,11 +88,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       }),
     );
   }
-  private open(
-    host: BridgeHostSession,
-    options: InvokeOptions,
-    signal: AbortSignal,
-  ): Promise<Contract.OpenSessionResult> {
+  private open(host: BridgeHostSession, options: InvokeOptions, signal: AbortSignal) {
     const { provider } = this.input;
     const cached = this.sessions.get(host.sessionId);
     const preferences = provider.usesExecutionPreferences ? options.executionPreferences : undefined;
@@ -100,7 +97,8 @@ export class AgentSessionBridgeService implements Service.AgentService {
       !cached.released &&
       !provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences)
     )
-      return cached.opened;
+      return cached;
+    if (cached?.opening || this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
     const opened = Promise.resolve().then(async () => {
       let nativeSessionId = host.resumeNativeSessionId;
       if (cached) {
@@ -126,7 +124,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
         signal,
       );
     });
-    const entry = { preferences, opened, released: false };
+    const entry = { preferences, opened, opening: true, released: false };
     this.sessions.set(host.sessionId, entry);
     const forget = () => {
       if (this.sessions.get(host.sessionId) !== entry) return;
@@ -136,7 +134,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     void opened.then((result) => {
       if (!result.ok) forget();
     }, forget);
-    return opened;
+    return entry;
   }
   private register(live: LiveTurn, metadata: MessageMetadata, options: InvokeOptions): void {
     const { provider } = this.input;
@@ -253,13 +251,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
     return { type, catId: this.input.catId, metadata: { ...metadata }, timestamp: Date.now(), ...extra };
   }
   private async prepare(
-    host: BridgeHostSession,
-    options: InvokeOptions,
+    options: InvokeOptions | undefined,
     signal: AbortSignal,
     prompt: Contract.PromptSource,
     metadata: MessageMetadata,
   ) {
+    if (!options) throw new SessionFailure('host_session_unavailable');
     if (!options.invocationId) throw new SessionFailure('invocation_id_missing');
+    const host = this.input.resolveHostSession(options);
     const preferences = this.input.provider.usesExecutionPreferences ? options.executionPreferences : undefined;
     const effectiveOptions =
       preferences && options.reasoningEffortOverride
@@ -276,7 +275,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
             },
           }
         : options;
-    const session = await this.open(host, effectiveOptions, signal);
+    const entry = this.open(host, effectiveOptions, signal);
+    const session = await entry.opened;
+    // Keep the opening reservation until the first waiter reaches turn admission.
+    entry.opening = false;
     if (!session.ok) throw new SessionFailure(session.code, session.reason);
     const invocation = {
       invocationId: options.invocationId,
@@ -285,6 +287,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       ...(options.toolExecutionPolicy ? { toolExecutionPolicy: options.toolExecutionPolicy } : {}),
       ...(options.requiredTools ? { requiredTools: options.requiredTools } : {}),
     };
+    if (this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
     if (session.binding.state === 'bound') metadata.sessionId = session.binding.nativeSessionId;
     if (
       prompt.kind === 'deferred' &&
@@ -292,13 +295,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
     )
       throw new SessionFailure('continuity_preflight_unsupported');
     if (signal.aborted) throw new SessionFailure('cancelled');
+    this.active.add(host.sessionId);
     const live: LiveTurn = {
       sessionId: host.sessionId,
       turn: { invocationId: invocation.invocationId },
       accepting: true,
       receipts: new Map(),
     };
-    return { session, invocation, live, effectiveOptions };
+    return { host, session, invocation, live, effectiveOptions };
   }
   private failure(error: unknown): SessionFailure {
     if (error instanceof SessionFailure) return error;
@@ -309,19 +313,13 @@ export class AgentSessionBridgeService implements Service.AgentService {
       ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }),
     };
     const signal = options?.signal ?? new AbortController().signal;
-    let claimedSessionId: string | undefined;
     let live: LiveTurn | undefined;
     let startMayHaveAccepted = false;
     let terminal: AgentMessage | undefined;
     try {
-      if (!options) throw new SessionFailure('host_session_unavailable');
-      const host = this.input.resolveHostSession(options);
-      if (this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
-      this.active.add(host.sessionId);
-      claimedSessionId = host.sessionId;
-      const prepared = await this.prepare(host, options, signal, prompt, metadata);
+      const prepared = await this.prepare(options, signal, prompt, metadata);
       live = prepared.live;
-      const { session, invocation, effectiveOptions } = prepared;
+      const { host, session, invocation, effectiveOptions } = prepared;
       startMayHaveAccepted = true;
       const started = await this.input.provider.startTurn(
         host.sessionId,
@@ -349,8 +347,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
       });
       if (!signal.aborted) yield this.message('error', metadata, { errorCode: failure.code, error: failure.message });
     } finally {
-      if (claimedSessionId !== undefined) this.active.delete(claimedSessionId);
-      if (live) this.close(live);
+      if (live) {
+        this.active.delete(live.sessionId);
+        this.close(live);
+      }
     }
     // A synthetic terminal uses the final session context; a provider terminal keeps its own usage fact.
     terminal ??= this.message('done', metadata, {
