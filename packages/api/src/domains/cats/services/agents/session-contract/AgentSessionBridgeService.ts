@@ -58,7 +58,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     {
       preferences: InvokeOptions['executionPreferences'];
       opened: Promise<Contract.OpenSessionResult>;
-      opening: boolean;
+      pendingTurns: number;
       released: boolean;
     }
   >();
@@ -98,7 +98,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       !provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences)
     )
       return cached;
-    if (cached?.opening || this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
+    if (cached?.pendingTurns || this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
     const opened = Promise.resolve().then(async () => {
       let nativeSessionId = host.resumeNativeSessionId;
       if (cached) {
@@ -124,7 +124,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
         signal,
       );
     });
-    const entry = { preferences, opened, opening: true, released: false };
+    const entry = { preferences, opened, pendingTurns: 0, released: false };
     this.sessions.set(host.sessionId, entry);
     const forget = () => {
       if (this.sessions.get(host.sessionId) !== entry) return;
@@ -276,9 +276,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
           }
         : options;
     const entry = this.open(host, effectiveOptions, signal);
-    const session = await entry.opened;
-    // Keep the opening reservation until the first waiter reaches turn admission.
-    entry.opening = false;
+    // Even a cache hit yields before turn admission.
+    entry.pendingTurns += 1;
+    let session: Contract.OpenSessionResult;
+    try {
+      session = await entry.opened;
+    } finally {
+      entry.pendingTurns -= 1;
+    }
     if (!session.ok) throw new SessionFailure(session.code, session.reason);
     const invocation = {
       invocationId: options.invocationId,

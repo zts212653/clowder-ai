@@ -67,7 +67,7 @@ test('live V2 options resolve the frozen thread override against each turn model
   );
 });
 
-function restartFixture({ beforeOpen, release } = {}) {
+function restartFixture({ beforeOpen, beforeTurnDone, release } = {}) {
   const calls = [];
   const ref = { pluginId: 'local.fixture-adapter', contributionId: 'fixture' };
   const registry = new SessionImplementationRegistry();
@@ -82,6 +82,7 @@ function restartFixture({ beforeOpen, release } = {}) {
     if (action === 'release') return release?.() ?? { ok: true };
     if (action === 'startTurn')
       return (async function* () {
+        await beforeTurnDone?.(params.invocationId);
         yield { type: 'done', outcome: 'completed' };
       })();
     assert.fail(`Unexpected operation: ${action}`);
@@ -158,4 +159,32 @@ test('a later preference change cannot replace the session while its first turn 
     calls.some(({ action }) => action === 'release'),
     false,
   );
+});
+
+test('a busy preference change leaves the reused native binding intact', async () => {
+  const finishReusedTurn = Promise.withResolvers();
+  const { calls, send } = restartFixture({
+    beforeTurnDone: (invocationId) => (invocationId === 'reused' ? finishReusedTurn.promise : undefined),
+  });
+  assert.equal((await send('warm')).at(-1).metadata.sessionId, 'exact-native');
+
+  const reused = send('reused');
+  const overlapping = await send('overlapping', 'low');
+  finishReusedTurn.resolve();
+
+  const completed = (await reused).at(-1);
+  assert.equal(completed.errorCode, undefined);
+  assert.equal(completed.metadata.sessionId, 'exact-native');
+  assert.equal(overlapping.at(-1).errorCode, 'session_busy');
+  assert.deepEqual(
+    calls.filter(({ action }) => action !== 'describe').map(({ action }) => action),
+    ['openSession', 'startTurn', 'startTurn'],
+  );
+
+  const changed = (await send('after', 'low')).at(-1);
+  assert.equal(changed.errorCode, undefined);
+  assert.equal(changed.metadata.sessionId, 'exact-native');
+  const opened = calls.filter(({ action }) => action === 'openSession').map(({ params }) => params);
+  assert.equal(opened[1].effort, 'low');
+  assert.deepEqual(opened[1].resume, { nativeSessionId: 'exact-native', onUnavailable: 'fail' });
 });
