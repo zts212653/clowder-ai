@@ -155,13 +155,17 @@ export function parsePluginAgentRef(
   return match ? { pluginId: match[1]!, contributionId: match[2]! } : undefined;
 }
 
+export function resolveSavedAgentProvider<T>(saved: T | undefined, nested?: T): T | undefined {
+  return saved === undefined ? nested : saved;
+}
+
 /** A saved choice is authoritative, including an invalid choice; legacy env is migration-only. */
 export function resolveMemberSessionRef(
   saved: unknown,
   legacy: SessionImplementationRef | undefined,
   nested?: unknown,
 ): SessionImplementationRef | undefined {
-  const choice = saved === undefined ? nested : saved;
+  const choice = resolveSavedAgentProvider(saved, nested);
   if (choice === undefined) return legacy;
   if (choice === null) return undefined;
   // These coordinates cannot be declared by a plugin manifest or provider schema.

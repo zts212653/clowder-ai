@@ -3,8 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import type { CatConfig } from '@cat-cafe/shared';
+import { type CatConfig, createCatId } from '@cat-cafe/shared';
 import { freezeExecutionAccountBinding } from '../src/domains/cats/services/agents/invocation/execution-account-binding.js';
+import {
+  agyAdapterRef,
+  resolveRuntimeMemberSessionRef,
+} from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'execution-account-choice-'));
@@ -188,4 +192,60 @@ test('a Kimi source annotation cannot replace another builtin carrier account pa
       }),
     /native account carrier mismatch/,
   );
+});
+
+test('the frozen saved AGY ACP launch follows the Registry choice, including explicit null', (t) => {
+  const f = fixture(t);
+  const root = f.input.workspace.workingProjectRoot;
+  const templatePath = join(root, 'cat-template.json');
+  const previous = {
+    CAT_CAFE_CONFIG_ROOT: process.env.CAT_CAFE_CONFIG_ROOT,
+    CAT_TEMPLATE_PATH: process.env.CAT_TEMPLATE_PATH,
+  };
+  process.env.CAT_CAFE_CONFIG_ROOT = root;
+  process.env.CAT_TEMPLATE_PATH = templatePath;
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  f.accounts.subscription.clientId = 'google';
+  f.save();
+  const acp = { agentProvider: agyAdapterRef, command: 'agy', startupArgs: ['acp'] };
+  const cat = {
+    ...f.cat,
+    id: createCatId('agy-acp-explicit-choice-fixture'),
+    clientId: 'google',
+    carrier: 'acp',
+    defaultModel: 'gemini-4-neon-high',
+    agyProfile: { enabled: true, carrier: 'acp', model: 'gemini-4-neon-high' },
+  } satisfies CatConfig;
+  writeFileSync(templatePath, JSON.stringify({ breeds: [{ catId: cat.id, variants: [{ acp }] }] }));
+  const select = (choice: string | null | undefined) => {
+    const member = { ...cat, agentProvider: choice };
+    return {
+      runtime: resolveRuntimeMemberSessionRef(member, undefined, acp.agentProvider),
+      frozen: freezeExecutionAccountBinding({ ...f.input, catId: cat.id, catConfig: member }),
+    };
+  };
+
+  const nested = select(undefined);
+  assert.deepEqual(nested.runtime, { pluginId: 'official.agent-agy', contributionId: 'agy' });
+  assert.deepEqual(nested.frozen.registeredAcpLaunch?.config, acp);
+  assert.deepEqual(nested.frozen.registeredAcpLaunch?.agyProfile, cat.agyProfile);
+  assert.equal(nested.frozen.executionAccount?.accountRef, cat.accountRef);
+  assert.ok(Object.isFrozen(nested.frozen.registeredAcpLaunch?.config));
+  assert.equal(nested.frozen.workspace.workingProjectRoot, root);
+
+  const overridden = select('plugin:other.agent/test');
+  assert.deepEqual(overridden.runtime, { pluginId: 'other.agent', contributionId: 'test' });
+  assert.deepEqual(overridden.frozen.registeredAcpLaunch?.config, acp);
+  assert.equal(overridden.frozen.registeredAcpLaunch?.agyProfile, undefined);
+
+  const disabled = select(null);
+  assert.equal(disabled.runtime, undefined);
+  assert.equal(disabled.frozen.catConfig?.agentProvider, null);
+  assert.equal(disabled.frozen.registeredAcpLaunch, undefined);
+  assert.deepEqual(disabled.frozen.executionAccount, nested.frozen.executionAccount);
 });

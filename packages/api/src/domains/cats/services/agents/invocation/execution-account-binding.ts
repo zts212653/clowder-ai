@@ -39,6 +39,7 @@ import {
   captureMemberExecutionPreferences,
   type MemberExecutionPreferences,
 } from '../providers/member-execution-preferences.js';
+import { resolveSavedAgentProvider } from '../session-contract/plugin-agent-provider.js';
 import { captureExecutionEnvironment } from './execution-environment.js';
 import type { FrozenExecutionWorkspace } from './execution-workspace.js';
 
@@ -267,14 +268,15 @@ export function freezeExecutionAccountBinding(input: {
     catConfig?.carrier === 'acp'
       ? getRegisteredAcpConfig(input.catId, projectRoot, { persistMigrations: false })
       : undefined;
+  const savedAcpRef = resolveSavedAgentProvider(catConfig?.agentProvider, acp?.agentProvider);
   const registeredAcpLaunch =
-    acp && (catConfig?.agentProvider ?? acp.agentProvider)?.startsWith('plugin:')
+    acp && savedAcpRef?.startsWith('plugin:')
       ? deepFreeze({
           projectRoot,
           config: structuredClone(acp),
           environment: catConfig?.env,
           ...(provider === 'google' &&
-          (catConfig?.agentProvider ?? acp.agentProvider) === agyAdapterRef &&
+          savedAcpRef === agyAdapterRef &&
           catConfig?.agyProfile?.enabled &&
           catConfig.agyProfile.carrier === 'acp' &&
           resolvedAccount?.client === 'google' &&
