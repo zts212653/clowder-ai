@@ -88,7 +88,6 @@ import {
 } from '../../../../../infrastructure/telemetry/turn-custody-shadow-telemetry.js';
 import { detectUserMention } from '../../../../../routes/user-mention.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
-import { pendingProviderStops } from '../invocation/pending-provider-stops.js';
 import type { IBallCustodyIngest } from '../../../../ball-custody/BallCustodyIngest.js';
 import {
   buildHandedCvoEvent,
@@ -199,6 +198,7 @@ import {
   type MemberTimeoutEvent,
   memberTimeoutErrorText,
 } from '../invocation/member-output-timeout.js';
+import { pendingProviderStops } from '../invocation/pending-provider-stops.js';
 import { getRichBlockBuffer } from '../invocation/RichBlockBuffer.js';
 import { recordTurnOutputVerdict, requireTurnOutputAllowed } from '../invocation/response-draft-settlement.js';
 import { responseProducers } from '../invocation/response-producer-registry.js';
