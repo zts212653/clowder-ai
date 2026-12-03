@@ -415,9 +415,12 @@ function chatMessageVM(x) {
         });
       }),
     });
+  const repo = messageArtifactRepository();
   let body = chatMarkdown.get(x.mid);
-  if (!body || body.md !== x.md) {
+  if (!body || body.md !== x.md || body.repo !== repo) {
     body = msgMd({ md: x.md });
+    body.html = messageArtifactHtml(body.html, repo);
+    body.repo = repo;
     chatMarkdown.set(x.mid, body);
   }
   return chatOwnerMessageVM(
@@ -509,10 +512,10 @@ function chatLive(id, turn, threadId) {
   if (!source || (turn != null && !chatReplying(turn))) return '';
   return source[id] === 'done' ? '' : source[id] || '';
 }
-function chatAction(name, d, el) {
+function chatAction(name, d, el, ...context) {
   return Promise.resolve()
     .then(function () {
-      return chatPort.action(name, d || {}, el);
+      return chatPort.action(name, d || {}, el, ...context);
     })
     .then(function (value) {
       // A host action's effects arrive as data pushes or as changes to CS; the engine works out what changed.
@@ -544,6 +547,8 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    projectFileOpenRequest++;
+    projectFileSelection = null;
     jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');

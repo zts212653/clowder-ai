@@ -29,6 +29,7 @@ import { screening as filmScreening } from '../../../../shared/src/__tests__/vid
 import { chatModels, composerTrigger } from '../chat-models';
 import { request } from '../owner-api';
 import { scriptSources } from '../runtime';
+import type { ChatPort } from '../types';
 import { opinionComparison } from '../useFilmBindings';
 import { recallSourceRecords } from '../useRecallBindings';
 import type { SidebarOwner, SidebarSource } from '../useSidebarBindings';
@@ -57,13 +58,317 @@ function declaredMenu(w: any, action: string, scope = '') {
   return w.eval('S.menu.items');
 }
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
+it.each([
+  ['sys:1', false],
+  ['pkg:v2', false],
+  ['sys:1', true],
+  ['pkg:v2', true],
+] as const)('groups message artifacts at the end in %s (hold=%s) and preserves their native destinations', async (theme, hold) => {
+  const sha = 'f4212a2d84adf58e18fdd04968e988bdab586b02';
+  const { dom, w, action } = await boot(
+    undefined,
+    (data) => {
+      data.messages[1].content =
+        '已提交 [PR #2131](https://github.com/zts212653/clowder-ai/pull/2131)，HEAD `' +
+        sha +
+        '`。处理 #2128/#2130；报告 `docs/bug-report/pending-decisions-host/verification.md`。';
+      if (hold) {
+        data.messages[1].catId = undefined;
+        data.messages[1].from = { kind: 'system', service: 'hold-ball' };
+        data.messages[1].source = { connector: 'hold-ball', label: '持球通知', icon: 'clock' };
+      }
+    },
+    undefined,
+    { workbenchState: { wt: 'other-worktree' } },
+    (port) => {
+      port.post = async () => ({
+        groups: [
+          {
+            threadId: 'pdl-test',
+            results: [
+              {
+                reference: 'docs/bug-report/pending-decisions-host/verification.md',
+                target: {
+                  kind: 'file',
+                  worktreeId: 'thread-worktree',
+                  path: 'docs/bug-report/pending-decisions-host/verification.md',
+                },
+              },
+            ],
+          },
+        ],
+      });
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/workspace/chat-repository') return { repository: 'zts212653/clowder-ai' };
+        return get(path, params);
+      };
+    },
+  );
+  try {
+    const message = w.document.querySelector('[data-stream] > [data-mid="reply-1"]');
+    const dock = message.querySelector('[data-artifact-dock]');
+    expect(dock).not.toBeNull();
+    expect(dock.querySelectorAll('a')).toHaveLength(4);
+    expect(dock.querySelector('a').href).toBe('https://github.com/zts212653/clowder-ai/pull/2131');
+    expect(dock.querySelector('svg').getAttribute('viewBox')).toBe('0 0 16 16');
+    expect(message.querySelectorAll('a.artifact-inline')).toHaveLength(4);
+    expect(message.querySelector('.artifact-inline--commit').textContent).toBe(sha.slice(0, 7));
+    const file = dock.querySelector('[data-act="fileOpen"]');
+    expect(file.dataset.v).toBe('docs/bug-report/pending-decisions-host/verification.md');
+    for (const target of [message.querySelector('button.artifact-inline--file'), file]) {
+      target.click();
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith(
+          'fileOpen',
+          { p: file.dataset.v, w: 'thread-worktree' },
+          undefined,
+          expect.any(Function),
+          expect.any(Function),
+        ),
+      );
+      action.mockClear();
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+it('does not open an unresolved message artifact in the currently selected worktree', async () => {
+  const { dom, w, action } = await boot(undefined, (data) => {
+    data.messages[1].content = '`docs/missing.md`';
+  });
+  try {
+    w.document.querySelector('[data-mid="reply-1"] button.artifact-inline--file').click();
+    await vi.waitFor(() => expect(w.eval('TOAST_LOG.length')).toBe(1));
+    expect(action.mock.calls.filter(([name]) => name === 'fileOpen')).toEqual([]);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+it.each([
+  'artifact',
+  'workbench',
+  'file-tab',
+  'thread',
+  'round-trip',
+  'unavailable',
+] as const)('ignores a late artifact file resolution after %s replaces its opening context', async (replacement) => {
+  let resolve!: (value: unknown) => void;
+  const { dom, w, action, data, port } = await boot(
+    undefined,
+    (data) => data.threads.push({ ...data.threads[0], id: 'other-thread' }),
+    undefined,
+    {},
+    (port) => {
+      port.post = () =>
+        new Promise((done) => {
+          resolve = done;
+        });
+    },
+  );
+  try {
+    const pending = w.eval("A.fileOpen({v:'docs/SOP.md',artifactFile:true})");
+    const firstResolve = resolve;
+    if (replacement === 'thread' || replacement === 'round-trip') {
+      for (const threadId of replacement === 'round-trip' ? ['other-thread', 'pdl-test'] : ['other-thread']) {
+        data.threadId = threadId;
+        port.threadId = threadId;
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      }
+    } else if (replacement === 'workbench') {
+      await w.eval("A.wsFile({p:'docs/Latest.md',w:'thread-worktree'})");
+    } else if (replacement === 'file-tab') {
+      w.eval("REGION_TABS.panel.afterSwitch(projectFileKey({p:'docs/Latest.md',w:'thread-worktree'}))");
+      await w.__settled();
+    } else {
+      const latest = w.eval("A.fileOpen({v:'docs/Latest.md',artifactFile:true})");
+      const latestResolve = resolve;
+      // Keep both real requests pending, and deliver the second response first.
+      latestResolve({
+        groups: [
+          {
+            threadId: 'pdl-test',
+            results: [
+              {
+                reference: 'docs/Latest.md',
+                target: { kind: 'file', worktreeId: 'thread-worktree', path: 'docs/Latest.md' },
+              },
+            ],
+          },
+        ],
+      });
+      await latest;
+    }
+    action.mockClear();
+    firstResolve({
+      groups: [
+        {
+          threadId: 'pdl-test',
+          results:
+            replacement === 'unavailable'
+              ? []
+              : [
+                  {
+                    reference: 'docs/SOP.md',
+                    target: { kind: 'file', worktreeId: 'thread-worktree', path: 'docs/SOP.md' },
+                  },
+                ],
+        },
+      ],
+    });
+    expect(await pending).toBe(false);
+    expect(action.mock.calls.filter(([name]) => name === 'fileOpen')).toEqual([]);
+    expect(w.eval('TOAST_LOG.length')).toBe(0);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+it.each(
+  ['artifact', 'workbench', 'file-tab', 'thread', 'round-trip'].flatMap((replacement) =>
+    ['relative', 'absolute'].map((source) => [replacement, source] as const),
+  ),
+)('does not activate an earlier file after %s replaces its %s host action', async (replacement, source) => {
+  let finishFirst!: (value: unknown) => void;
+  let resolveLatest!: (value: unknown) => void;
+  const { dom, w, action, data, port } = await boot(
+    undefined,
+    (data) => data.threads.push({ ...data.threads[0], id: 'other-thread' }),
+    undefined,
+    {},
+    (port) => {
+      port.post = () =>
+        new Promise((done) => {
+          resolveLatest = done;
+        });
+    },
+  );
+  action.mockImplementation((...args) =>
+    fixtureFileCommit(
+      args,
+      (args[0] === 'fileOpen' && args[1].p === 'docs/SOP.md') || args[0] === 'fileOpenPath'
+        ? new Promise((done) => {
+            finishFirst = done;
+          })
+        : true,
+    ),
+  );
+  try {
+    const first = w.eval(
+      source === 'relative' ? "A.wsFile({p:'docs/SOP.md',w:'thread-worktree'})" : "A.wsFile({p:'/outside/SOP.md'})",
+    );
+    await vi.waitFor(() => expect(finishFirst).toBeDefined());
+    let latest: Promise<unknown> | undefined;
+    if (replacement === 'artifact') {
+      latest = w.eval("A.fileOpen({v:'docs/Latest.md',artifactFile:true})");
+    } else if (replacement === 'workbench') {
+      await w.eval("A.wsFile({p:'docs/Latest.md',w:'thread-worktree'})");
+    } else if (replacement === 'file-tab') {
+      w.eval("rtShow('panel',projectFileKey({p:'docs/Latest.md',w:'thread-worktree'}))");
+    } else {
+      for (const id of replacement === 'round-trip' ? ['other-thread', 'pdl-test'] : ['other-thread']) {
+        data.threadId = id;
+        port.threadId = id;
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      }
+    }
+    finishFirst(source === 'relative' ? true : { p: 'docs/SOP.md', w: 'thread-worktree' });
+    // Host completion and its subsequent paint must not resurrect the superseded intent.
+    expect(await first).toBe(false);
+    if (latest) {
+      resolveLatest({
+        groups: [
+          {
+            threadId: 'pdl-test',
+            results: [
+              {
+                reference: 'docs/Latest.md',
+                target: { kind: 'file', worktreeId: 'thread-worktree', path: 'docs/Latest.md' },
+              },
+            ],
+          },
+        ],
+      });
+      expect(await latest).toBe(true);
+    }
+    if (['artifact', 'workbench', 'file-tab'].includes(replacement))
+      expect(w.eval("projectFiles[rtCur('panel')].p")).toBe('docs/Latest.md');
+    else expect(w.eval("rtCur('panel')")).toBeNull();
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+it('recomputes unchanged Markdown when asynchronous project repository context arrives and changes', async () => {
+  const pending: Array<(v: { repository: string | null }) => void> = [];
+  const { dom, w, data, port } = await boot(
+    undefined,
+    (data) => {
+      data.messages[1].content = 'PR #12 HEAD abc1234';
+    },
+    undefined,
+    {},
+    (port) => {
+      const get = port.get;
+      port.get = (path, params) =>
+        path === '/api/workspace/chat-repository'
+          ? new Promise((resolve) => {
+              pending.push(resolve);
+            })
+          : get(path, params);
+    },
+  );
+  const destination = () => w.document.querySelector('[data-mid="reply-1"] a.artifact-inline--pr');
+  try {
+    expect(destination()).toBeNull();
+    expect(pending).toHaveLength(1);
+    pending[0]({ repository: 'acme/app' });
+    await vi.waitFor(() => expect(destination()?.getAttribute('href')).toBe('https://github.com/acme/app/pull/12'));
+    w.eval('render(true)');
+    expect(pending).toHaveLength(1);
+    data.threads[0].projectPath = '/other-project';
+    port.sidebarData = fixtureSidebar(data);
+    w.clowderChat.pushSidebar(port.sidebarData);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(destination()).toBeNull();
+    pending[1]({ repository: 'other/repo' });
+    await vi.waitFor(() => expect(destination()?.getAttribute('href')).toBe('https://github.com/other/repo/pull/12'));
+    data.threads[0].projectPath = '/project';
+    port.sidebarData = fixtureSidebar(data);
+    w.clowderChat.pushSidebar(port.sidebarData);
+    await vi.waitFor(() => expect(destination()?.getAttribute('href')).toBe('https://github.com/acme/app/pull/12'));
+    expect(pending).toHaveLength(2);
+  } finally {
+    dom.window.close();
+  }
+});
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
 type EngineData = Window['clowderChat'];
 type FixtureApi = {
   get: (path: string, params?: Record<string, string>) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
-  action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
+  action: ChatPort['action'];
 };
+// Renderer-only cases model the host's selection handshake; browser cases use
+// the real useWorkbenchBindings. Ordinary action mocks remain synchronous.
+function fixtureFileCommit(args: Parameters<ChatPort['action']>, receipt: unknown): unknown {
+  const [name, data, , current, select] = args;
+  if ((name !== 'fileOpen' && name !== 'fileOpenPath') || !select) return receipt;
+  const commit = (result: unknown) => {
+    if (result === false || current?.() === false) return false;
+    const location =
+      name === 'fileOpen' ? { w: data.w, p: data.p } : (result as { w?: string; p?: string } | undefined);
+    if (location?.w && location.p) return select({ w: location.w, p: location.p }) && (result ?? true);
+    return result;
+  };
+  return receipt instanceof Promise ? receipt.then(commit) : commit(receipt);
+}
 
 function contentRuntimeFilm(contentRef = 'project', screeningId = 'old') {
   const nextDigest = `sha256:${'b'.repeat(64)}`;
@@ -314,7 +619,9 @@ async function boot(
     reviews: { works, text: initial.workTextState ?? { mode: 'render' } },
   };
   const pushClient = { isSupported: false, permission: 'unsupported', isSubscribed: false, worker: 'unsupported' };
-  const action = vi.fn<FixtureApi['action']>((name) => (name === 'pushClientRead' ? pushClient : undefined));
+  const action = vi.fn<FixtureApi['action']>((...args) =>
+    fixtureFileCommit(args, args[0] === 'pushClientRead' ? pushClient : undefined),
+  );
   const buildModels = vi.fn(() => {
     throw new Error('VMs must read held data, never the host model builder');
   });
@@ -873,7 +1180,15 @@ describe('unmodified runtime and project chat bindings', () => {
         },
       ];
     });
+    const hostClock = vi.spyOn(Date, 'now');
     try {
+      // Keep elapsed-run ticks out of assertions about owner-arrival render coalescing.
+      const now = w.Date.now();
+      // chatModels executes in the host realm; freezing only the iframe clock leaves runner.seconds live.
+      hostClock.mockReturnValue(now);
+      w.Date.now = () => now;
+      w.eval('CS.clock=Math.floor(Date.now()/30000)*30000;render(true)');
+      await w.__settled();
       const user = w.document.querySelector('[data-stream] > [data-mid="user-1"]'),
         reply = w.document.querySelector('[data-stream] > [data-mid="reply-1"]');
       const runner = w.eval('VM.chatComposer().runners[0]');
@@ -918,6 +1233,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('drawn')).toBe(1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      hostClock.mockRestore();
       await w.__settled();
       dom.window.close();
     }
@@ -1006,7 +1322,13 @@ describe('unmodified runtime and project chat bindings', () => {
           action: 'reveal',
         }),
       ).toBe(true);
-      expect(action).toHaveBeenCalledWith('fileOpen', { p: 'notes/readme.md', w: 'wt' }, undefined);
+      expect(action).toHaveBeenCalledWith(
+        'fileOpen',
+        { p: 'notes/readme.md', w: 'wt' },
+        undefined,
+        expect.any(Function),
+        expect.any(Function),
+      );
       expect(w.eval('rtCur("panel")')).toBe('file:' + JSON.stringify(['wt', 'notes/readme.md']));
       expect(w.clowderChat.emit('preview:auto-open', { port: 5173, threadId: 'pdl-test' })).toBe(true);
       expect(w.eval('rtCur("panel")')).toBe('preview');
@@ -2103,6 +2425,11 @@ describe('unmodified runtime and project chat bindings', () => {
       ui.memberCard = 'codex';
     });
     try {
+      // Measure the owner push, independently of the shell's half-minute wall-clock repaint.
+      const now = w.Date.now();
+      w.Date.now = () => now;
+      w.eval('CS.clock=Math.floor(Date.now()/30000)*30000');
+      await w.__settled();
       w.eval(
         'window.ownerRenders=0;onRender(function(){window.ownerRenders++;});window.heldFirst=chatDataSnapshot.chat.messages[0];',
       );
@@ -2532,12 +2859,24 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(button).not.toBeNull();
       button.click();
       await vi.waitFor(() =>
-        expect(action).toHaveBeenCalledWith('fileOpen', { w: 'wt', p: 'art/owner.png' }, undefined),
+        expect(action).toHaveBeenCalledWith(
+          'fileOpen',
+          { w: 'wt', p: 'art/owner.png' },
+          undefined,
+          expect.any(Function),
+          expect.any(Function),
+        ),
       );
       expect(w.eval('CS.lb')).toBeNull();
       expect(w.eval("rtTab('panel',rtCur('panel')).preview")).toBe(true);
       await w.eval("A.workOpenFile({path:'art/owner.png:3-9',worktreeId:'wt'})");
-      expect(action).toHaveBeenLastCalledWith('fileOpen', { w: 'wt', p: 'art/owner.png' }, undefined);
+      expect(action).toHaveBeenLastCalledWith(
+        'fileOpen',
+        { w: 'wt', p: 'art/owner.png' },
+        undefined,
+        expect.any(Function),
+        expect.any(Function),
+      );
     } finally {
       await w.__settled();
       dom.window.close();
@@ -4489,6 +4828,11 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(page()).not.toBeNull();
       expect(page().querySelector('img')?.getAttribute('src')).toBe(media.src);
       expect(page().querySelector('pre')).toBeNull();
+      await w.eval("A.wsFile({ p:'owner.pptx',w:'wt'})");
+      await w.__settled();
+      // While the selected document's receipt is pending, hide the old image.
+      expect(w.eval('VM.filePage()')).toMatchObject({ load: 'loading', filePath: 'owner.pptx', worktreeId: 'wt' });
+      expect(Boolean(page()?.querySelector('img'))).toBe(false);
       w.clowderChat.pushProject({
         workbench: {
           ...bench,
@@ -6826,8 +7170,6 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
       const { action, get } = port;
       port.get = async (path) => {
         if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
-        if (path === '/api/accounts') return { providers: [] };
-        if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
         return get(path);
       };
       port.action = (name, args, element) => {
@@ -7682,7 +8024,13 @@ it('renders bound workbench tools and voice settings through the same copied dec
     expect(evidence).not.toBeNull();
     evidence.click();
     await vi.waitFor(() =>
-      expect(action).toHaveBeenCalledWith('fileOpen', { w: 'eval-wt', p: 'custom/verdict.md' }, undefined),
+      expect(action).toHaveBeenCalledWith(
+        'fileOpen',
+        { w: 'eval-wt', p: 'custom/verdict.md' },
+        undefined,
+        expect.any(Function),
+        expect.any(Function),
+      ),
     );
     w.eval('rtOpen("panel","voice");render(true)');
     await w.__settled();
@@ -8947,8 +9295,6 @@ describe('console sidebar group preference', () => {
         const get = port.get;
         port.get = async (path, params) => {
           if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
-          if (path === '/api/accounts') return { providers: [] };
-          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
           return get(path, params);
         };
       },

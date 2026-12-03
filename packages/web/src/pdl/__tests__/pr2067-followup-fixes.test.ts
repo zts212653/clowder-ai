@@ -128,13 +128,22 @@ async function bootConsole(
     post: vi.fn(async () => ({})),
     file: (p: string) => `/api/file/${p}`,
     attach: vi.fn(),
-    action: vi.fn(async (name: string, args: Record<string, string>) => {
-      actions.push({ name, args });
-      if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
-      if (name === 'homePin') ui.homePin = args.pinned === 'true';
-      if (name === 'fileOpenPath') return options.resolveFilePath?.() ?? {};
-      return {};
-    }),
+    action: vi.fn(
+      async (
+        name: string,
+        args: Record<string, string>,
+        _element?: HTMLElement,
+        current?: () => boolean,
+        selectFile?: Parameters<ChatPort['action']>[4],
+      ) => {
+        actions.push({ name, args });
+        if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
+        if (name === 'homePin') ui.homePin = args.pinned === 'true';
+        if (name === 'fileOpenPath') return options.resolveFilePath?.() ?? {};
+        if (name === 'fileOpen' && selectFile) return current?.() !== false && selectFile({ w: args.w, p: args.p });
+        return {};
+      },
+    ),
     richRender: vi.fn(),
     terminal: vi.fn(),
     navResize: { min: 200, max: () => 400, width: () => 260, preview: vi.fn(), commit: vi.fn(), reset: vi.fn() },

@@ -455,6 +455,226 @@ it('reports the exact directory from an unconnected link and keeps the authorize
   expect(writes).toEqual([{ path: '/api/workspace/resolve-file-source', body: { path } }]);
   expect(hook.result.current.data.opened).toBe(before);
 });
+it.each([
+  'fileOpen',
+  'fileOpenPath',
+])('keeps the selected reader when %s cannot select its destination', async (name) => {
+  const hook = renderHook(() =>
+    useWorkbenchBindings(
+      fixtureData(),
+      {
+        ...workspace,
+        worktrees: [...workspace.worktrees, { id: 'other', root: '/other', branch: 'other', head: 'abc' }],
+      },
+      { git: false, native: false, execution: false, recall: false, file: true },
+    ),
+  );
+  await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }));
+  const before = hook.result.current.data.opened;
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) =>
+    String(path) === '/api/workspace/resolve-file-source'
+      ? Promise.resolve(response({ kind: 'file', worktreeId: 'other', path: 'Latest.md' }))
+      : original(path, init, options),
+  );
+  const select = vi.fn(() => false);
+  await act(async () => {
+    expect(await hook.result.current.action(name, { p: 'Latest.md', w: 'other' }, undefined, () => true, select)).toBe(
+      false,
+    );
+  });
+  expect(select).toHaveBeenCalledWith({ w: 'other', p: 'Latest.md' });
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('wt');
+  expect(hook.result.current.data.opened).toBe(before);
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('path=Latest.md'))).toBe(false);
+});
+it.each([
+  'newer-file',
+  'thread',
+  'round-trip',
+])('does not commit a late absolute-path resolution after a %s change', async (replacement) => {
+  let data = fixtureData();
+  const hook = renderHook(() =>
+    useWorkbenchBindings(data, workspace, { git: false, native: false, execution: false, recall: false, file: true }),
+  );
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  let release!: (value: Response) => void;
+  let current = true;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) =>
+    String(path) === '/api/workspace/resolve-file-source'
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : original(path, init, options),
+  );
+  let pending!: Promise<unknown>;
+  await act(async () => {
+    pending = hook.result.current.action(
+      'fileOpenPath',
+      { p: '/project/SOP.md' },
+      undefined,
+      replacement === 'newer-file' ? () => current : undefined,
+    );
+  });
+  current = false;
+  if (replacement !== 'newer-file') {
+    data = { ...data, threadId: 'other-thread' };
+    await act(hook.rerender);
+    if (replacement === 'round-trip') {
+      data = { ...data, threadId: 'pdl-test' };
+      await act(hook.rerender);
+    }
+  }
+  file = { ...file, path: 'Latest.md', content: '# Latest file' };
+  await act(() => hook.result.current.action('fileOpen', { p: 'Latest.md', w: 'wt' }));
+  await waitFor(() => expect(hook.result.current.data.opened?.file.path).toBe('Latest.md'));
+  await act(async () => {
+    release(response({ kind: 'file', worktreeId: 'wt', path: 'SOP.md' }));
+    await pending;
+  });
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('path=SOP.md'))).toBe(false);
+  expect(hook.result.current.data.opened?.file.content).toBe('# Latest file');
+  await expect(pending).resolves.toBe(false);
+});
+it('does not change the workspace or file target after a superseded fileOpen import', async () => {
+  const hook = renderHook(() =>
+    useWorkbenchBindings(
+      fixtureData(),
+      {
+        ...workspace,
+        worktrees: [...workspace.worktrees, { id: 'other', root: '/other', branch: 'other', head: 'abc' }],
+      },
+      { git: false, native: false, execution: false, recall: false, file: true },
+    ),
+  );
+  let release!: () => void;
+  let importing = false,
+    current = true;
+  const imported = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.doMock('@/stores/chatStore', async () => {
+    importing = true;
+    await imported;
+    return { useChatStore };
+  });
+  let pending!: Promise<unknown>;
+  try {
+    await act(async () => {
+      pending = hook.result.current.action('fileOpen', { p: 'SOP.md', w: 'other' }, undefined, () => current);
+    });
+    await waitFor(() => expect(importing).toBe(true));
+    current = false;
+    file = { ...file, path: 'Latest.md', content: '# Latest file' };
+    await act(() => hook.result.current.action('fileOpen', { p: 'Latest.md', w: 'wt' }));
+    await waitFor(() => expect(hook.result.current.data.opened?.file.path).toBe('Latest.md'));
+    await act(async () => {
+      release();
+      await pending;
+    });
+    expect(useChatStore.getState().workspaceWorktreeId).toBe('wt');
+    expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('path=SOP.md'))).toBe(false);
+    await expect(pending).resolves.toBe(false);
+  } finally {
+    release();
+    vi.doUnmock('@/stores/chatStore');
+  }
+});
+it.each([
+  'target',
+  'thread',
+  'round-trip',
+])('does not publish a pending file body after replacing its %s', async (replacement) => {
+  let data = fixtureData();
+  const hook = renderHook(() =>
+    useWorkbenchBindings(data, workspace, { git: false, native: false, execution: false, recall: false, file: true }),
+  );
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const pendingFile = file;
+  let release!: (value: Response) => void;
+  let current = true;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) =>
+    String(path).includes('path=note.md')
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : original(path, init, options),
+  );
+  await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }, undefined, () => current));
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  current = false;
+  if (replacement === 'target') {
+    file = { ...file, path: 'Latest.md', content: '# Latest file' };
+    await act(() => hook.result.current.action('fileOpen', { p: 'Latest.md', w: 'wt' }));
+    await waitFor(() => expect(hook.result.current.data.opened?.file.path).toBe('Latest.md'));
+  } else {
+    data = { ...data, threadId: 'other-thread' };
+    await act(hook.rerender);
+    if (replacement === 'round-trip') {
+      data = { ...data, threadId: 'pdl-test' };
+      await act(hook.rerender);
+    }
+  }
+  await act(async () => {
+    release(response(pendingFile));
+  });
+  expect(hook.result.current.data.opened?.file.content ?? null).toBe(replacement === 'target' ? '# Latest file' : null);
+});
+it.each([
+  ['missing', 200],
+  ['denied', 200],
+  ['connection-required', 200],
+  ['inventory', 200],
+  ['rejected', 200],
+  ['network', 200],
+  ['missing', 404],
+] as const)('finishes the selected file read when the next navigation fails with %s / body HTTP %s', async (outcome, bodyStatus) => {
+  const hook = await ready();
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  let release!: (value: Response) => void;
+  let current = true;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) => {
+    if (String(path).startsWith('/api/workspace/file?'))
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    if (String(path) === '/api/workspace/resolve-file-source') {
+      if (outcome === 'network') return Promise.reject(new Error('network unavailable'));
+      return Promise.resolve(
+        outcome === 'inventory'
+          ? response({ error: { code: 'directory_inventory_unavailable' } }, 409)
+          : outcome === 'rejected'
+            ? response({ error: 'access_denied' }, 403)
+            : response({ kind: outcome, root: '/outside' }),
+      );
+    }
+    return original(path, init, options);
+  });
+  await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }, undefined, () => current));
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  current = false; // A newer navigation supersedes the old navigation, not the selected read.
+  await act(async () => {
+    const next = hook.result.current.action('fileOpenPath', { p: '/outside/SOP.md' });
+    if (outcome === 'rejected' || outcome === 'network') await expect(next).rejects.toBeInstanceOf(Error);
+    else
+      await expect(next).resolves.toMatchObject({
+        code:
+          outcome === 'inventory'
+            ? 'directory_inventory_unavailable'
+            : outcome === 'connection-required'
+              ? 'connection_required'
+              : outcome,
+      });
+  });
+  await act(async () => release(bodyStatus === 200 ? response(file) : response({ error: 'missing' }, bodyStatus)));
+  if (bodyStatus === 200) {
+    expect(hook.result.current.data.opened?.file).toEqual(file);
+    expect(hook.result.current.project().filePage).toMatchObject({ filePath: 'note.md', body: '# Owner text' });
+  } else {
+    expect(hook.result.current.data.opened).toBeNull();
+    expect(hook.result.current.data.openFailed).toBe('missing');
+  }
+});
 it('passes directory inventory failure to the file prompt and keeps other errors distinct', async () => {
   const hook = await ready();
   const fetch = vi.mocked(apiFetch);
