@@ -1,14 +1,77 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const { regenerateStartupCliConfigs, resolveStartupCliConfigContext } = await import(
+const { migrateStartupCodexMcpConfig, regenerateStartupCliConfigs, resolveStartupCliConfigContext } = await import(
   '../dist/config/capabilities/startup-cli-config.js'
 );
-const { withCapabilityLock } = await import('../dist/config/capabilities/capability-orchestrator.js');
+const { readCapabilitiesConfig, resolveServersForCat, withCapabilityLock } = await import(
+  '../dist/config/capabilities/capability-orchestrator.js'
+);
+
+it('upgrades discovery version 1 before launch and prefers the project variant', async (t) => {
+  assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1', 'use the isolated test home');
+  const root = await mkdtemp(join(tmpdir(), 'mcp-discovery-v1-'));
+  const home = join(root, 'home');
+  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+  const previousHome = process.env[homeKey];
+  process.env[homeKey] = home;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env[homeKey];
+    else process.env[homeKey] = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(join(root, '.cat-cafe'));
+  await mkdir(join(root, '.codex'));
+  await mkdir(join(home, '.codex'), { recursive: true });
+  await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
+  const registry = join(root, '.cat-cafe', 'capabilities.json');
+  await writeFile(
+    registry,
+    JSON.stringify({
+      version: 2,
+      discoveryVersion: 1,
+      capabilities: [
+        {
+          id: 'legacy-shared',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'claude',
+          mcpServer: { command: 'node', args: ['existing-claude.js'] },
+        },
+      ],
+    }),
+  );
+  await writeFile(
+    join(home, '.codex', 'config.toml'),
+    '[mcp_servers.legacy-shared]\ncommand = "node"\nargs = ["home.js"]\nenabled = false\n',
+  );
+  await writeFile(
+    join(root, '.codex', 'config.toml'),
+    '[mcp_servers.legacy-shared]\ncommand = "node"\nargs = ["project.js"]\n',
+  );
+
+  const env = { CAT_CAFE_CONFIG_ROOT: root };
+  await migrateStartupCodexMcpConfig(root, env);
+  const config = await readCapabilitiesConfig(root);
+  assert.equal(config.discoveryVersion, 2);
+  for (const [catId, script] of [
+    ['opus', 'existing-claude.js'],
+    ['codex', 'project.js'],
+  ]) {
+    const server = resolveServersForCat(config, catId).find(({ name }) => name === 'legacy-shared');
+    assert.equal(server?.enabled, true);
+    assert.deepEqual(server.args, [script]);
+  }
+
+  const migrated = await readFile(registry, 'utf8');
+  await migrateStartupCodexMcpConfig(root, env);
+  assert.equal(await readFile(registry, 'utf8'), migrated);
+});
 
 describe('resolveStartupCliConfigContext', () => {
   it('uses the monorepo root when the API process cwd is packages/api', async () => {

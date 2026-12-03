@@ -235,6 +235,30 @@ test('recordObserved persists an honest provider_sent unknown for unobservable c
   assert.match(telemetry.surfaceDigest, /^sha256:[a-f0-9]{64}$/);
 });
 
+test('recordObserved keeps an exact empty provider list measured without copying the declared surface', async () => {
+  for (const tools of [
+    { finalSurface: 'exact', catCafeSchemas: [] },
+    {
+      finalSurface: 'exact',
+      catCafeSchemas: [{ name: 'read_file', input_schema: {} }],
+      declaredServerNames: ['cat-cafe', 'node_repl'],
+      providerObservedSchemas: [],
+    },
+  ]) {
+    const { appended, recorder } = fixture();
+    const commit = await recorder.recordPrepared(prepared({ tools }), { attempt: 1 });
+    await recorder.recordObserved(commit, { evidenceRef: 'provider_event:inv-1:1:text:1' });
+    const record = telemetryEvents(appended).find(({ event }) => event.telemetry.surfaceStage === 'provider_sent');
+    const telemetry = toolSurfaceTelemetryV1Schema.parse(record.event.telemetry);
+    assert.equal(telemetry.observed, true);
+    assert.equal(telemetry.coverage, 'measured');
+    assert.equal(telemetry.toolCount, 0);
+    assert.equal(telemetry.totalSchemaBytes, 0);
+    assert.deepEqual(telemetry.bySource, []);
+    assert.equal(telemetry.surfaceDigest, createToolSurfaceDigest([]));
+  }
+});
+
 test('recordObserved persists exact provider_sent measurements when the final surface is exact', async () => {
   const { appended, recorder } = fixture();
   const exact = prepared({

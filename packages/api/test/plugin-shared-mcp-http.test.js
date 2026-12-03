@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sharedPluginFixture } from './helpers/shared-plugin-mcp-fixture.js';
 
+test('a Collective installation without a binding projection keeps shared HTTP access until deactivation', async (t) => {
+  const f = await sharedPluginFixture('official.collective-connector');
+  t.after(() => f.close());
+  const path = await f.path();
+  const response = await f.rpc('a', path, 'tools/call', { name: 'ordinary', arguments: {} });
+  assert.equal(response.status, 200, response.text);
+  assert.notEqual(response.body.result.isError, true);
+  assert.equal(f.calls.length, 1);
+  f.actions.deactivate('instance');
+  assert.notEqual((await f.rpc('a', path, 'tools/call', { name: 'ordinary', arguments: {} })).status, 200);
+  assert.equal(f.calls.length, 1);
+});
+
 test('HTTP uses canonical member grants, independent callers/projects, and contribution-owned tools', async () => {
   const f = await sharedPluginFixture();
   try {
