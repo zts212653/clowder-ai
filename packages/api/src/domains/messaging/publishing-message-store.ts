@@ -28,6 +28,7 @@
  *  - anything that does not project — deleted and tombstoned messages have no envelope.
  */
 
+import { messageFrom } from '../cats/services/stores/message-from.js';
 import {
   type AppendMessageInput,
   DEFAULT_THREAD_ID,
@@ -37,7 +38,6 @@ import {
   type StoredMessage,
   type ThreadObservedAppendResult,
 } from '../cats/services/stores/ports/MessageStore.js';
-import { messageFrom } from '../cats/services/stores/message-from.js';
 import { hasMediaRichBlocks, projectEnvelope } from './envelope.js';
 import type { OutboundMediaPublication } from './outbound-media/publication.js';
 import type { EventLogStore, HostPublicationTracker } from './stores/ports.js';
