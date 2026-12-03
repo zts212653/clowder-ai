@@ -13,6 +13,10 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 import { canonicalTestQueueInput } from './helpers/message-from-fixtures.js';
 
+const { InMemoryTurnExecutionStore } = await import(
+  '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js'
+);
+
 // ── Fake InvocationRecordStore (simulates RedisInvocationRecordStore) ──
 
 class FakeRedisInvocationRecordStore {
@@ -168,6 +172,41 @@ describe('StartupReconciler', () => {
 
   test('module can be imported', () => {
     assert.ok(StartupReconciler, 'StartupReconciler should be importable');
+  });
+
+  test('a stopped prior child projects cancellation instead of a restart failure', async () => {
+    const parent = makeRecord();
+    const invocationRecordStore = new FakeRedisInvocationRecordStore();
+    invocationRecordStore.seed(parent);
+    const turnExecutionStore = new InMemoryTurnExecutionStore();
+    const invocationId = 'prior-stopped-child';
+    await turnExecutionStore.createRunning({
+      invocationId,
+      parentInvocationId: parent.id,
+      threadId: parent.threadId,
+      userId: parent.userId,
+      catId: 'opus',
+      executionKind: 'ordinary',
+      startedAt: parent.createdAt,
+      providerLifecycleTracked: true,
+    });
+    await turnExecutionStore.markProviderStarted(invocationId, parent.createdAt);
+    await turnExecutionStore.recordUserStopRequested(invocationId, parent.createdAt + 1);
+    await turnExecutionStore.transitionTerminal(invocationId, {
+      status: 'canceled',
+      terminalReason: 'user_cancel',
+      endedAt: parent.createdAt + 2,
+    });
+    const reconciler = new StartupReconciler({
+      invocationRecordStore,
+      turnExecutionStore,
+      taskProgressStore: new FakeTaskProgressStore(),
+      log: createFakeLog(),
+    });
+    await reconciler.reconcileOrphans();
+    assert.equal((await invocationRecordStore.get(parent.id)).status, 'canceled');
+    assert.equal((await invocationRecordStore.get(parent.id)).error, undefined);
+    assert.equal((await turnExecutionStore.get(invocationId)).providerTeardownAt, undefined);
   });
 
   test('sweeps running records to failed with process_restart error', async () => {
