@@ -31,7 +31,10 @@ import { getCatEffort } from '../../../../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../../../../config/cat-models.js';
 import { readDshNativeAccount } from '../../../../../../config/native-accounts/dsh-account.js';
 import type { DshNativeLaunch } from '../../../../../../config/native-accounts/dsh-installation.js';
-import { readDshNativeDefaultModel } from '../../../../../../config/native-accounts/dsh-native-default-model.js';
+import {
+  type DshDefaultsLaunch,
+  readDshNativeDefaultModel,
+} from '../../../../../../config/native-accounts/dsh-native-default-model.js';
 import { readKimiNativeAccount } from '../../../../../../config/native-accounts/kimi-account.js';
 import type { KimiNativeLaunch } from '../../../../../../config/native-accounts/kimi-installation.js';
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
@@ -174,6 +177,8 @@ export interface AcpAgentServiceConfig {
   nativeDsh?: DshNativeLaunch;
   /** Opaque model value from the admitted Desktop ACP profile. */
   dshDefaultModel?: string;
+  /** Registered launch before the Host adds its per-turn overrides. */
+  dshDefaultsLaunch?: DshDefaultsLaunch;
   nativeKimi?: KimiNativeLaunch;
   antigravity?: AgyAcpConfig;
   catId: CatId;
@@ -238,6 +243,7 @@ export class AcpAgentService implements AgentService {
   readonly windowsProviderHosts = false;
   private readonly nativeDsh?: DshNativeLaunch;
   private readonly dshDefaultModel?: string;
+  private readonly dshDefaultsLaunch?: DshDefaultsLaunch;
   private readonly dshTurnInput: boolean;
   private readonly nativeKimi?: KimiNativeLaunch;
   private readonly antigravity?: AgyAcpConfig;
@@ -283,6 +289,7 @@ export class AcpAgentService implements AgentService {
     this.dshTurnInput = config.dshTurnInput === true;
     this.nativeDsh = config.nativeDsh;
     this.dshDefaultModel = config.dshDefaultModel;
+    this.dshDefaultsLaunch = config.dshDefaultsLaunch ?? config.nativeDsh;
     this.nativeKimi = config.nativeKimi;
     this.antigravity = config.antigravity;
     this.catId = config.catId;
@@ -883,10 +890,10 @@ export class AcpAgentService implements AgentService {
           const defaultModel =
             this.dshDefaultModel ??
             (!fresh &&
-            this.nativeDsh &&
+            this.dshDefaultsLaunch &&
             client.spawnContext &&
             (preferences.model === undefined || preferences.effort === undefined)
-              ? readDshNativeDefaultModel(this.nativeDsh, client.spawnContext.env)
+              ? readDshNativeDefaultModel(this.dshDefaultsLaunch, client.spawnContext.env)
               : undefined);
           const scope = JSON.stringify([
             this.catId,
@@ -896,16 +903,7 @@ export class AcpAgentService implements AgentService {
             options?.executionAccount?.accountRef,
             session.sessionId,
           ]);
-          const configured = await configureDshNativeSession(
-            client,
-            session,
-            scope,
-            preferences,
-            fresh,
-            defaultModel,
-            // A prompt-free probe reports the carrier's own defaults for a legacy binding.
-            () => client.newSession(cwd, []),
-          );
+          const configured = await configureDshNativeSession(client, session, scope, preferences, fresh, defaultModel);
           adoptObservedNativeModel(reportedSessionModel(configured));
           return;
         }

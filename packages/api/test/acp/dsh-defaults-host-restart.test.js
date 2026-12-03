@@ -18,10 +18,17 @@ const isWindows = process.platform === 'win32';
 if (process.argv[2] === '--host') {
   const root = process.cwd();
   const turns = JSON.parse(process.argv[3]);
-  const { defaultModel, launchEnv } = JSON.parse(readFileSync('admitted-launch.json', 'utf8'));
+  const { defaultModel, launchEnv, patches = [] } = JSON.parse(readFileSync('admitted-launch.json', 'utf8'));
   const nativeEntry = join(root, 'dsh-install', 'lib', 'bin.js');
   const hasNativeInstall = existsSync(nativeEntry);
   const env = launchEnv ?? (hasNativeInstall ? { DSH_HOME: join(root, 'native-home') } : undefined);
+  const dshDefaultsLaunch = hasNativeInstall
+    ? {
+        command: process.execPath,
+        args: [nativeEntry, '--profile', 'acp', ...patches.flatMap((patch) => ['--patch', join(root, patch)])],
+        projectRoot: root,
+      }
+    : undefined;
   const nativeDsh = hasNativeInstall
     ? inspectDshNativeLaunch({
         command: process.execPath,
@@ -44,6 +51,7 @@ if (process.argv[2] === '--host') {
       providerName: 'dsh',
       mcpSupport: false,
       dshDefaultModel: defaultModel,
+      dshDefaultsLaunch,
       nativeDsh,
       poolKey: { projectPath: root, providerProfile: 'persisted-dsh' },
       pool: {
@@ -82,8 +90,6 @@ const models = ['flash', 'pro'];
 if (nativeProfile) models.push('host-default', 'member-default');
 let state;
 let resumed = false;
-let probes = new Map();
-let probeCount = 0;
 const describe = (sessionId, session) => ({ sessionId, configOptions: [
   { id: 'model', category: 'model', currentValue: modelValue(session.model),
     options: models.map((model) => ({ value: modelValue(model) })) },
@@ -95,7 +101,6 @@ rl.on('line', (line) => {
   if (rpcId === undefined) return;
   wire([method, params?.sessionId ?? null]);
   let result = {};
-  const probeSession = params?.sessionId === undefined ? undefined : probes.get(params.sessionId);
   if (method === 'initialize') {
     wire(['homedir', os.homedir()]);
     result = { protocolVersion: 1, agentInfo: { name: 'deepseek-harness-acp', version: 'fixture' },
@@ -104,8 +109,8 @@ rl.on('line', (line) => {
     // After the original session resumed, a session/new is this suite's prompt-free default probe.
     const session = { model: 'flash', effort: 'high', history: [] };
     if (resumed) {
-      const probeId = 'dsh-probe-' + (++probeCount);
-      probes.set(probeId, session);
+      const probeId = 'dsh-diagnostic';
+      fs.writeFileSync('diagnostic-history.json', JSON.stringify(session));
       result = describe(probeId, session);
     } else {
       state = session;
@@ -120,10 +125,9 @@ rl.on('line', (line) => {
     resumed = true;
     result = describe(originalId, state);
   } else if (method === 'session/close') {
-    probes.delete(params.sessionId);
     result = {};
   } else if (method === 'session/set_config_option') {
-    const session = probeSession ?? state;
+    const session = state;
     if (!session) {
       send({ id: rpcId, error: { code: -32602, message: 'no current session' } });
       return;
@@ -134,7 +138,7 @@ rl.on('line', (line) => {
     } else if (params.configId === 'effort') {
       session.effort = params.value;
     }
-    result = describe(probeSession ? params.sessionId : originalId, session);
+    result = describe(originalId, session);
   } else if (method === 'session/prompt') {
     wire(['selection', params.sessionId, state.model, state.effort]);
     const text = state.history[0] ?? 'original history';
@@ -317,7 +321,14 @@ rl.on('line', (line) => {
   test('DSH recovers an overridden pre-upgrade session with no Host record at the tool defaults', () => {
     const fx = fixtureRoot();
     try {
-      fx.admit({});
+      fx.admit({ patches: ['member.patch.yml'] });
+      writeNativeInstall(fx.cwd);
+      writeNativeProfile(fx.cwd, join(fx.cwd, 'native-home'), 'pro');
+      fx.write('native-home/cordis.patch.yml', [{ id: 'acp', config: { provider: 'fixture', model: 'host-default' } }]);
+      fx.write('member.patch.yml', [
+        { id: 'session-persistence-jsonl', config: { root: join(fx.cwd, 'external-native-history') } },
+        { id: 'acp', config: { provider: 'fixture', model: 'flash' } },
+      ]);
       fx.nativeState({ model: 'pro', effort: 'low', history: ['original history'] });
       const first = fx.run([['', '', nativeId]]);
       const second = fx.run([['', '', nativeId]]);
@@ -346,19 +357,12 @@ rl.on('line', (line) => {
           ['selection', nativeId, 'flash', 'high'],
         ],
       );
-      // The only extra session is the first run's prompt-free default probe, closed before use.
       assert.deepEqual(
         wire.filter(([method]) => method === 'session/new'),
-        [['session/new', null]],
+        [],
       );
-      const closed = wire.filter(([method]) => method === 'session/close');
-      assert.equal(closed.length, 1);
-      assert.match(closed[0][1], /^dsh-probe-/);
-      // The recorded state is known-not-overridden, so the cold Host does not probe again.
-      assert.deepEqual(
-        wire.filter(([method]) => method === 'session/set_config_option'),
-        [['session/set_config_option', nativeId]],
-      );
+      assert.equal(existsSync(join(fx.cwd, 'diagnostic-history.json')), false);
+      assert.equal(existsSync(join(fx.cwd, 'external-native-history')), false);
       assert.deepEqual(fx.records(), [{ model: false, effort: false }]);
     } finally {
       fx.cleanup();
@@ -369,6 +373,8 @@ rl.on('line', (line) => {
     const fx = fixtureRoot();
     try {
       fx.admit({});
+      writeNativeInstall(fx.cwd);
+      writeNativeProfile(fx.cwd, join(fx.cwd, 'native-home'), 'flash');
       fx.nativeState({ ...initial, history: ['original history'] });
       const first = fx.run([['', '', nativeId]]);
       const second = fx.run([['', '', nativeId]]);
@@ -390,19 +396,48 @@ rl.on('line', (line) => {
         ],
       );
       assert.deepEqual(
-        wire.filter(([method]) => method === 'session/set_config_option'),
+        wire.filter(([method]) => method === 'session/new'),
         [],
       );
-      assert.deepEqual(
-        wire.filter(([method]) => method === 'session/new'),
-        [['session/new', null]],
-      );
-      assert.equal(wire.filter(([method]) => method === 'session/close').length, 1);
       assert.deepEqual(fx.records(), [{ model: false, effort: false }]);
     } finally {
       fx.cleanup();
     }
   });
+
+  for (const [ambiguous, patch] of [
+    ['opaque launch', undefined],
+    ['dynamic route', '- id: acp\n  config:\n    provider: fixture\n    model: !!js "env.DSH_MODEL"\n'],
+    [
+      'mixed insertion',
+      [{ id: 'acp', insert: [{ id: 'other', name: 'fixture' }], config: { provider: 'fixture', model: 'flash' } }],
+    ],
+    ['grouped route', [{ id: 'acp', group: true, config: { provider: 'fixture', model: 'flash' } }]],
+  ]) {
+    test(`DSH leaves the original session untouched when its defaults are unverified (${ambiguous})`, () => {
+      const fx = fixtureRoot();
+      try {
+        if (patch !== undefined) {
+          writeNativeInstall(fx.cwd);
+          writeNativeProfile(fx.cwd, join(fx.cwd, 'native-home'), 'flash');
+          fx.write('member.patch.yml', patch);
+        }
+        fx.admit(patch === undefined ? {} : { patches: ['member.patch.yml'] });
+        const native = { model: 'pro', effort: 'low', history: ['original history'] };
+        fx.nativeState(native);
+        const attempt = fx.run([['', '', nativeId]]);
+        assert.match(JSON.stringify(attempt.results), /dsh_native_defaults_unavailable/);
+        assert.deepEqual(
+          fx.wire().filter(([method]) => method.startsWith('session/')),
+          [['session/resume', nativeId]],
+        );
+        assert.deepEqual(JSON.parse(readFileSync(join(fx.cwd, 'native.json'), 'utf8')), native);
+        assert.deepEqual(fx.records(), []);
+      } finally {
+        fx.cleanup();
+      }
+    });
+  }
 
   test('DSH records a new native session as known-not-overridden across Host restarts', () => {
     const fx = fixtureRoot();
@@ -514,8 +549,8 @@ rl.on('line', (line) => {
     test(`DSH does not journal a locally rejected ${kind} preference`, () => {
       const fx = fixtureRoot();
       try {
-        fx.admit({});
-        fx.nativeState({ model: 'pro', effort: 'low', history: ['original history'] });
+        fx.admit({ defaultModel: 'flash' });
+        fx.nativeState({ ...initial, history: ['original history'] });
         const rejected = fx.run([[model, effort, nativeId]]);
         assert.ok(
           rejected.results[0].some(({ type }) => type === 'error'),

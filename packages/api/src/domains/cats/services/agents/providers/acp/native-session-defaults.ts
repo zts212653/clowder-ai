@@ -2,7 +2,6 @@ import { beginDshNativeOverrides, dshDefaultsUnavailable } from './dsh/dsh-nativ
 import {
   applySessionConfiguration,
   replayableSessionPreferences,
-  resolveSessionOption,
   type SessionConfigurationClient,
 } from './session-configuration.js';
 
@@ -61,57 +60,6 @@ export async function defaultsForNativeResume(
   }
 }
 
-/**
- * Ask the installed carrier for its own defaults with one prompt-free session. The diagnostic
- * session is only observed and closed; the original conversation stays the sole prompt target.
- */
-async function probeDshDefaults(
-  client: SessionConfigurationClient,
-  probe: (() => Promise<Session>) | undefined,
-  preferences: Preferences,
-): Promise<DshDefaults> {
-  if (!probe) throw dshDefaultsUnavailable();
-  let session: Session;
-  try {
-    session = await probe();
-  } catch {
-    throw dshDefaultsUnavailable();
-  }
-  try {
-    // Reject an explicit effort against the tool-default model, never the old saved model,
-    // so a locally invalid value cannot reach the original binding.
-    if (preferences.effort !== undefined) resolveSessionOption(session, 'thought_level', preferences.effort);
-    const base = replayableSessionPreferences(session);
-    if (preferences.model === undefined && base.model === undefined) throw dshDefaultsUnavailable();
-    return { base, modelEfforts: new Map<string, string>() };
-  } finally {
-    try {
-      await client.closeSession?.(session.sessionId);
-    } catch {
-      // Best-effort cleanup of the diagnostic session; the original binding is untouched.
-    }
-  }
-}
-
-/**
- * This Host records every native binding it creates, so a missing record means an upgrade from a
- * Host that never tracked overrides. The saved selection may already be one, so recover the
- * carrier's own defaults before touching the original conversation.
- */
-async function recoverUpgradedDshDefaults(
-  client: SessionConfigurationClient,
-  session: Session,
-  preferences: Preferences,
-  probe: (() => Promise<Session>) | undefined,
-  tracked: boolean,
-): Promise<DshDefaults | undefined> {
-  if (tracked) return undefined;
-  // Fail a locally invalid explicit model before spending a diagnostic session.
-  if (preferences.model !== undefined) resolveSessionOption(session, 'model', preferences.model);
-  if (preferences.model !== undefined && preferences.effort !== undefined) return undefined;
-  return probeDshDefaults(client, probe, preferences);
-}
-
 /** DSH resumes its saved overrides and has no prompt-free reset for an existing session. */
 export async function configureDshNativeSession(
   client: SessionConfigurationClient,
@@ -120,7 +68,6 @@ export async function configureDshNativeSession(
   preferences: Preferences,
   fresh: boolean,
   dshDefaultModel?: string,
-  probe?: () => Promise<Session>,
 ) {
   const overrides = beginDshNativeOverrides(scope, {
     model: preferences.model !== undefined,
@@ -130,8 +77,14 @@ export async function configureDshNativeSession(
   let cached = fresh ? undefined : dshDefaults.get(scope);
   if (!fresh && !cached && recorded) cached = { base: recorded.base, modelEfforts: new Map(recorded.modelEfforts) };
   if (!fresh && !cached && dshDefaultModel === undefined) {
-    if (overrides.clearModel || overrides.clearEffort) throw dshDefaultsUnavailable();
-    cached = await recoverUpgradedDshDefaults(client, session, preferences, probe, overrides.known);
+    // A pre-upgrade session may already contain an override. DSH persists every
+    // session/new, including a closed diagnostic session, so it cannot establish defaults here.
+    if (
+      overrides.clearModel ||
+      overrides.clearEffort ||
+      (!overrides.known && (preferences.model === undefined || preferences.effort === undefined))
+    )
+      throw dshDefaultsUnavailable();
     if (
       overrides.known &&
       !overrides.wasOverridden &&

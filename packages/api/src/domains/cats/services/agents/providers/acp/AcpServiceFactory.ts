@@ -411,12 +411,12 @@ export async function createAcpServiceForConfig(
     { ...process.env, ...spawn.env },
   );
   const originalArgs = bootstrap.args;
-  const nativeDsh = inspectDshNativeLaunch({
+  const dshDefaultsLaunch = {
     command: bootstrap.command,
     args: originalArgs,
-    env: spawn.env ?? {},
     projectRoot: bootstrap.projectRoot,
-  });
+  };
+  const nativeDsh = inspectDshNativeLaunch({ ...dshDefaultsLaunch, env: spawn.env ?? {} });
   bootstrap.args = await prepareDshSecretPatch(
     bootstrap.command,
     originalArgs,
@@ -539,6 +539,7 @@ export async function createAcpServiceForConfig(
     ...(turnPatch ? { dshTurnInput: true } : {}),
     ...(nativeDsh ? { nativeDsh } : {}),
     ...(verified.dshDefaultModel ? { dshDefaultModel: verified.dshDefaultModel } : {}),
+    dshDefaultsLaunch,
     ...(nativeKimi ? { nativeKimi } : {}),
     ...(spawn.antigravity ? { antigravity: spawn.antigravity, agentBusyRetryDelaysMs: [] } : {}),
     catId,
