@@ -764,6 +764,46 @@ it('remembers same-owner HTTP recovery before the workspace boots', async () => 
   }
 });
 
+it('uses a successful late theme even when HTTP recovery was seen before boot', async () => {
+  const base = Promise.withResolvers<unknown>();
+  const preferences = Promise.withResolvers<unknown>();
+  const identity = { ownerUserId: 'alice', generation: 1 };
+  let attempts = 0;
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port, window) => {
+    port.readDefaultTheme = () => base.promise;
+    port.themeReadScope = {
+      ensure: async () => {},
+      snapshot: () => identity,
+      subscribe: () => () => {},
+    };
+    const get = port.get;
+    port.get = async (route, params) => {
+      if (route === '/api/config/console-themes') {
+        if (++attempts !== 1) throw Error('a redundant read lost the successful theme');
+        window.setTimeout(() => {
+          window.dispatchEvent(new window.Event('cat-cafe:api-http-recovered'));
+          preferences.resolve({ themes: { active: 'pkg:v2', customs: [] } });
+        }, 1600);
+        return preferences.promise;
+      }
+      if (route === '/api/console-themes/packages') return { packages: [{ id: 'v2' }] };
+      if (route === '/api/console-themes/packages/v2') {
+        const pack = await get(route, params);
+        window.setTimeout(() => base.resolve(builtinThemes.read('default')), 0);
+        return pack;
+      }
+      return get(route, params);
+    };
+  });
+  try {
+    await vi.waitFor(() => expect(attempts > 1 || w.eval('PDL_THEME.id') === 'v2').toBe(true), { timeout: 3000 });
+    expect(attempts).toBe(1);
+    expect(w.eval('PDL_THEME.id')).toBe('v2');
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('rejects startup when the required built-in theme cannot be loaded', async () => {
   await expect(
     boot(undefined, undefined, undefined, {}, (port) => {

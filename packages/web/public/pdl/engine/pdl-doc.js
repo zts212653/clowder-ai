@@ -174,8 +174,8 @@ const pdlPackBoot = async function (appendScript) {
     });
   }
   function startRead() {
-    const read = { controller: new AbortController(), identity: scope?.snapshot(), pending: true };
-    read.result = readChoice(read).catch(function () { return null; }).finally(function () { read.pending = false; });
+    const read = { controller: new AbortController(), identity: scope?.snapshot(), failed: false };
+    read.result = readChoice(read).catch(function () { return null; });
     return read;
   }
   function holdChoice(choice) {
@@ -205,7 +205,7 @@ const pdlPackBoot = async function (appendScript) {
     // Keep the authenticated read alive after first paint and run only the selected package's startup hooks.
     onStart('boot', function () {
       retryRecovery = function () {
-        if (reading.pending || recoveredOwner !== (scope?.snapshot() ?? true) || (scope && !recoveredOwner.ownerUserId)) return;
+        if (!reading.failed || recoveredOwner !== (scope?.snapshot() ?? true) || (scope && !recoveredOwner.ownerUserId)) return;
         recoveredOwner = null;
         recover(startRead());
       };
@@ -224,7 +224,7 @@ const pdlPackBoot = async function (appendScript) {
         reading = read;
         void read.result.then(async function (late) {
           if (read !== reading || !current(read)) return;
-          if (!late) { holdChoice(read.choice); retryRecovery(); return; }
+          if (!late) { read.failed = true; holdChoice(read.choice); retryRecovery(); return; }
           window.removeEventListener('cat-cafe:api-http-recovered', onHttpRecovery);
           releaseOwner?.();
           const phases = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.length]));
@@ -238,7 +238,6 @@ const pdlPackBoot = async function (appendScript) {
       }
       recover(reading);
       if (scope) ownerChanged();
-      retryRecovery();
     });
     return;
   }
