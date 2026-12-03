@@ -83,12 +83,14 @@ export const useLabelStore = create<LabelState>((set, get) => ({
       const { useChatStore } = await import('./chatStore');
       const store = useChatStore.getState();
       if (store.threads.some((t) => t.labels?.includes(id))) {
+        const { useSidebarProjectionStore } = await import('./sidebarProjectionStore');
         store.setThreads(
           store.threads.map((t) => {
             if (!t.labels?.includes(id)) return t;
             const filtered = t.labels.filter((l) => l !== id);
             return { ...t, labels: filtered.length > 0 ? filtered : undefined };
           }),
+          { persist: !useSidebarProjectionStore.getState().hasOlderThreads },
         );
       }
       const { invalidateSidebarProjection } = await import('@/utils/sidebar-thread-snapshot');

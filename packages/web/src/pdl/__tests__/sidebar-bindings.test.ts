@@ -69,7 +69,7 @@ it('uses the real organize snapshot and keeps the canonical group until the owne
     threadIds: ['new'],
     expectedGroups: preferences.groups.map(({ id, threadIds }) => ({ id, threadIds })),
   };
-  let pending!: Promise<boolean>;
+  let pending!: ReturnType<ReturnType<typeof useSidebarBindings>['action']>;
   await act(() => {
     pending = hook.result.current.action('sidebarGroupWrite', { value: JSON.stringify(command) });
   });
@@ -92,6 +92,7 @@ it('assigns existing label IDs and archives only the requested project owner thr
   data.threads.push(
     { ...data.threads[0], id: 'second' },
     { ...data.threads[0], id: 'system', systemKind: 'cat_bedroom' } as (typeof data.threads)[number],
+    { ...data.threads[0], id: 'legacy-hub', systemKind: 'connector_hub' } as (typeof data.threads)[number],
     { ...data.threads[0], id: 'other', projectPath: '/other' },
   );
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>

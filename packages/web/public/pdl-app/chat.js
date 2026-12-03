@@ -223,18 +223,47 @@ function pushChat(next) {
 function streamTextAppend(previousMessages) {
   const { collections, fields } = chatDataDiff;
   const delta = collections.messages;
-  if (!delta || fields.length || Object.keys(collections).length !== 1 ||
-      delta.added.length || delta.removed.length || delta.orderChanged || delta.changed.length !== 1) return false;
+  if (
+    !delta ||
+    fields.length ||
+    Object.keys(collections).length !== 1 ||
+    delta.added.length ||
+    delta.removed.length ||
+    delta.orderChanged ||
+    delta.changed.length !== 1
+  )
+    return false;
   const id = delta.changed[0];
-  const before = previousMessages.get(id), after = chatMessageIndex.get(id);
-  if (!before?.isStreaming || !after?.isStreaming || after.content.length <= before.content.length ||
-      !after.content.startsWith(before.content)) return false;
-  const { content: priorText, contentBlocks: priorBlocks, timestamp: priorAt, timelineOrderAt: priorOrder, ...prior } = before;
-  const { content: nextText, contentBlocks: nextBlocks, timestamp: nextAt, timelineOrderAt: nextOrder, ...next } = after;
+  const before = previousMessages.get(id),
+    after = chatMessageIndex.get(id);
+  if (
+    !before?.isStreaming ||
+    !after?.isStreaming ||
+    after.content.length <= before.content.length ||
+    !after.content.startsWith(before.content)
+  )
+    return false;
+  const {
+    content: priorText,
+    contentBlocks: priorBlocks,
+    timestamp: priorAt,
+    timelineOrderAt: priorOrder,
+    ...prior
+  } = before;
+  const {
+    content: nextText,
+    contentBlocks: nextBlocks,
+    timestamp: nextAt,
+    timelineOrderAt: nextOrder,
+    ...next
+  } = after;
   const plainBlocks =
-    priorBlocks?.length === 1 && nextBlocks?.length === 1 &&
-    priorBlocks[0].type === 'text' && priorBlocks[0].text === priorText &&
-    nextBlocks[0].type === 'text' && nextBlocks[0].text === nextText;
+    priorBlocks?.length === 1 &&
+    nextBlocks?.length === 1 &&
+    priorBlocks[0].type === 'text' &&
+    priorBlocks[0].text === priorText &&
+    nextBlocks[0].type === 'text' &&
+    nextBlocks[0].text === nextText;
   return (plainBlocks || chatDataEqual(priorBlocks, nextBlocks)) && chatDataEqual(prior, next);
 }
 function receiveChatData(next) {
@@ -1640,7 +1669,7 @@ window.clowderChat = {
       }
     });
     bindAppearance();
-    const pluginsReady = bindPluginSpaces();
+    const openWhenPluginReady = bindPluginSpaces();
     bindPluginRequests();
     bindOwnerProjections();
     bindProject();
@@ -1676,9 +1705,16 @@ window.clowderChat = {
         if (go(address, options) === false) {
           go(threadPage);
           const fallbackUrl = location.href;
-          // A plugin deep link may become available after boot. Keep a conversation the user chose meanwhile.
-          void pluginsReady().then(function () {
-            if (location.href === fallbackUrl) go(address, options);
+          const fallbackHash = location.hash;
+          let moved = false;
+          ENGINE_PARTS.addressChanged = function (hash) {
+            if (hash !== fallbackHash) moved = true;
+          };
+          // A round trip may restore the fallback URL. Keep the navigation the user chose meanwhile.
+          openWhenPluginReady(function () {
+            if (!moved && location.href === fallbackUrl && go(address, options) === false) return false;
+            delete ENGINE_PARTS.addressChanged;
+            return true;
           });
         }
       } else go(threadPage);

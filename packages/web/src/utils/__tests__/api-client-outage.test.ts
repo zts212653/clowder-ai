@@ -169,7 +169,7 @@ describe('API outage notification lifecycle (#1881)', () => {
     expect(useToastStore.getState().toasts).toEqual([]);
   });
 
-  it('suppresses the connection notice only for a mutation that opts out', async () => {
+  it('suppresses the connection notice for reads and mutations that opt out', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn<typeof fetch>(async () => {
@@ -185,6 +185,11 @@ describe('API outage notification lifecycle (#1881)', () => {
         { method: 'POST', body: '{"id":"saved"}' },
         { notifyFailure: false },
       ),
+    ).rejects.toThrow('offline');
+    expect(useToastStore.getState().toasts).toEqual([]);
+
+    await expect(
+      apiFetch('/api/plugin-manager/pdl/official.quick-phrases/index', undefined, { notifyFailure: false }),
     ).rejects.toThrow('offline');
     expect(useToastStore.getState().toasts).toEqual([]);
 
