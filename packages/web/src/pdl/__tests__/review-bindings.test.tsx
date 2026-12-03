@@ -28,9 +28,19 @@ const works: ThreadArtifactDTO[] = [
 ];
 let globalWorks: GlobalArtifactDTO[] = [];
 let globalEnabled = false;
-let globalPage = { complete: true, loading: false, error: false, hasMore: false, loadingMore: false, stale: false };
+let globalPage: Record<string, unknown> = {
+  complete: true,
+  loading: false,
+  error: false,
+  hasMore: false,
+  loadingMore: false,
+  stale: false,
+  find: null,
+};
 const globalLoadMore = vi.fn(),
-  globalRestart = vi.fn();
+  globalRestart = vi.fn(),
+  globalFindWorks = vi.fn(),
+  globalFindContinue = vi.fn();
 vi.mock('@/hooks/useGlobalArtifacts', () => ({
   useGlobalArtifacts: (enabled: boolean) => {
     globalEnabled = enabled;
@@ -40,6 +50,8 @@ vi.mock('@/hooks/useGlobalArtifacts', () => ({
       ...globalPage,
       loadMore: globalLoadMore,
       restart: globalRestart,
+      findWorks: globalFindWorks,
+      findContinue: globalFindContinue,
     };
   },
 }));
@@ -144,9 +156,19 @@ beforeEach(() => {
   localStorage.clear();
   globalWorks = [];
   globalEnabled = false;
-  globalPage = { complete: true, loading: false, error: false, hasMore: false, loadingMore: false, stale: false };
+  globalPage = {
+    complete: true,
+    loading: false,
+    error: false,
+    hasMore: false,
+    loadingMore: false,
+    stale: false,
+    find: null,
+  };
   globalLoadMore.mockClear();
   globalRestart.mockClear();
+  globalFindWorks.mockClear();
+  globalFindContinue.mockClear();
   view = structuredClone(initial);
   commands = [];
   failNext = false;
@@ -620,4 +642,67 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
   expect(renderedMarks).toContainEqual(
     expect.objectContaining({ x: 5, y: 6, width: 10, height: 12, label: 'mark preview', from: 2, until: 6 }),
   );
+});
+
+it('projects the filename find states into worksAll and forwards worksFind/worksFindContinue', async () => {
+  globalWorks = [
+    {
+      ...works[0],
+      threadId: 'global-find',
+      threadTitle: 'Find',
+      name: 'global-find.png',
+      work: { contentRef: 'global-find', ownerRevision: 1, currentOwnerRevision: 1 },
+    },
+  ];
+  globalPage = { ...globalPage, complete: false, hasMore: true };
+  const hook = renderHook(() => useReviewProjection('thread-local', fixtureUi()));
+  await act(() => hook.result.current.action('worksPage', { v: 'true' }));
+
+  globalPage = {
+    ...globalPage,
+    loadingMore: true,
+    find: { term: 'component-inventory.html', pages: 2, hit: false, done: false, running: true },
+  };
+  await act(hook.rerender);
+  let model = hook.result.current.project().worksAll;
+  expect(model.find).toEqual({ term: 'component-inventory.html', pages: 2 });
+  expect(model.load).toBe('');
+  expect(model.findStatus).toBe('progress');
+  expect(model.findBusy).toBe(true);
+  expect(model.findPartial).toBe(false);
+
+  globalPage = {
+    ...globalPage,
+    loadingMore: false,
+    find: { term: 'component-inventory.html', pages: 4, hit: false, done: false, running: false },
+  };
+  await act(hook.rerender);
+  model = hook.result.current.project().worksAll;
+  expect(model.findStatus).toBe('partial');
+  expect(model.findBusy).toBe(false);
+  expect(model.findPartial).toBe(true);
+  await act(() => hook.result.current.action('worksFindContinue', {}));
+  expect(globalFindContinue).toHaveBeenCalledOnce();
+
+  globalPage = {
+    ...globalPage,
+    find: { term: 'component-inventory.html', pages: 6, hit: false, done: true, running: false },
+  };
+  await act(hook.rerender);
+  model = hook.result.current.project().worksAll;
+  expect(model.findStatus).toBe('miss');
+  expect(model.findPartial).toBe(false);
+
+  globalPage = {
+    ...globalPage,
+    find: { term: 'component-inventory.html', pages: 6, hit: true, done: false, running: false },
+  };
+  await act(hook.rerender);
+  model = hook.result.current.project().worksAll;
+  expect(model.findStatus).toBe('');
+  expect(model.findPartial).toBe(false);
+  expect(model.findBusy).toBe(false);
+
+  await act(() => hook.result.current.action('worksFind', { v: 'component-inventory.html' }));
+  expect(globalFindWorks).toHaveBeenCalledWith('component-inventory.html');
 });

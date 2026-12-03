@@ -162,6 +162,11 @@ function bindSidebar() {
   const groupPrefs = store.get('sidebar-groups', {});
   const owner = sidebarOwner;
   const groupKeys = ['recent', 'pinned', 'project', 'favorites', 'system'];
+  const savedGroup = store.get('sidebar-group-mode', null);
+  if (groupKeys.indexOf(savedGroup) >= 0) CS.group = savedGroup;
+  SET_AFTER['cs.group'] = function (value) {
+    if (groupKeys.indexOf(value) >= 0) store.set('sidebar-group-mode', value);
+  };
   function row(t) {
     const data = sidebarData();
     const attention = data.attention.find(function (a) {
@@ -235,6 +240,9 @@ function bindSidebar() {
         );
       }),
       tests = {
+        recent: function (t) {
+          return t.id !== 'default';
+        },
         pinned: function (t) {
           return t.pinned;
         },
@@ -455,7 +463,7 @@ function bindSidebar() {
                     ? t.favorited
                     : k === 'system'
                       ? t.systemKind
-                      : !t.systemKind)
+                      : !t.systemKind && t.id !== 'default')
               );
             }).length,
           ];
@@ -495,7 +503,7 @@ function bindSidebar() {
     });
     if (group) {
       (groupPrefs[group.id] || (groupPrefs[group.id] = {})).open = true;
-      CS.group = 'recent';
+      pathSet('cs.group', 'recent');
       navStale();
       render(true);
       locateNode('gid', group.id, { at: 'start', ring: false });
@@ -602,7 +610,7 @@ function bindSidebar() {
       (CS.group === 'favorites' && !t.favorited) ||
       (CS.group === 'system' && !t.systemKind)
     )
-      CS.group = 'recent';
+      pathSet('cs.group', 'recent');
     if (window.innerWidth <= 960) S.navOpen = true;
     navStale();
     render(true);
@@ -652,9 +660,7 @@ function bindSidebar() {
   ENT.proj.remove = async function (project) {
     const ids = sidebarData()
       .threads.filter(function (t) {
-        return (
-          t.projectPath === project.id && t.id !== 'default' && !t.systemKind && !t.connectorHubState && !t.deletedAt
-        );
+        return t.projectPath === project.id && t.id !== 'default' && !t.systemKind && !t.deletedAt;
       })
       .map(function (t) {
         return t.id;

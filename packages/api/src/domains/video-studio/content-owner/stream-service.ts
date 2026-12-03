@@ -1,6 +1,10 @@
 import { MAX_HTML_WORK_BYTES, reviewedMediaTypeSchema } from '@cat-cafe/shared';
+import {
+  ContentOwnerConflictError,
+  ContentOwnerIdempotencyError,
+  ContentOwnerNotFoundError,
+} from '../../content-owner/errors.js';
 import { commitContentRevision, resolveReplay } from './commit-revision.js';
-import { ContentOwnerConflictError, ContentOwnerIdempotencyError, ContentOwnerNotFoundError } from './errors.js';
 import { validateActor, validateIdentity, validateRevision } from './input-validation.js';
 import { operationFingerprint } from './operation-identity.js';
 import { validateVideoProjectMediaScope } from './project-media-scope.js';

@@ -35,6 +35,7 @@ import type { TaskItem } from '@/stores/taskStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { currentRecoveryGeneration, isDecidedByRead } from '@/stores/thread-recovery';
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 import {
   CHAT_LAYOUT_CHANGED_EVENT,
   isChatReadingCaptureRequest,
@@ -102,6 +103,7 @@ import {
   TELEPORT_RESOLVE_EVENT,
 } from '@/utils/teleport';
 import { hydrateQueueActiveInvocationSlots, type QueueActiveInvocationSlot } from './queue-active-invocation-hydration';
+import { settleAdmittedSendNotices } from './send-error-notice';
 import { acknowledgeThreadHistoryWatermark, readThreadHistoryWatermark } from './thread-history-watermark';
 import { useViewportMessageTimeline } from './useViewportMessageTimeline';
 
@@ -376,6 +378,37 @@ function advanceNavigationSettle(
     state.previousSample && isStableNavigationSample(state.previousSample, sample) ? state.stableFrames + 1 : 0;
   state.previousSample = sample;
   return state.stableFrames >= NAVIGATION_STABLE_FRAMES ? { kind: 'settled', sample } : { kind: 'retry' };
+}
+
+type HistorySettlementRow = {
+  type?: string;
+  from?: import('@cat-cafe/shared').MessageFrom;
+  catId?: string;
+  source?: unknown;
+  summary?: unknown;
+  clientMessageId?: unknown;
+};
+
+function isOwnedHistoryUserRow(message: HistorySettlementRow, currentOwnerId: string | null): boolean {
+  if (typeof message.clientMessageId !== 'string' || !message.clientMessageId) return false;
+  if (message.source || message.summary || message.catId) return false;
+  if (message.from) {
+    return message.from.kind === 'user' && (!currentOwnerId || message.from.userId === currentOwnerId);
+  }
+  return !currentOwnerId && message.type !== 'system';
+}
+
+function collectHistoryAdmittedAttemptIds(
+  rawMessages: readonly HistorySettlementRow[],
+  currentOwnerId: string | null,
+): string[] {
+  const attemptIds: string[] = [];
+  for (const message of rawMessages) {
+    if (isOwnedHistoryUserRow(message, currentOwnerId)) {
+      attemptIds.push(message.clientMessageId as string);
+    }
+  }
+  return attemptIds;
 }
 
 const HISTORY_PAGE_SIZE = 50;
@@ -1617,6 +1650,7 @@ export function useChatHistory(
       const controller = abortRef.current;
       if (!controller) return;
       const fetchForThread = threadId; // capture at call time
+      const fetchSession = apiSessionIdentity.getSnapshot();
 
       loadingRef.current = true;
       setThreadLoadingHistory(fetchForThread, true);
@@ -1644,6 +1678,25 @@ export function useChatHistory(
         if (isStaleThreadRequest(controller, fetchForThread)) return;
         const data = await res.json();
         if (isStaleThreadRequest(controller, fetchForThread)) return false;
+        // Reconnect can see an empty /queue after offline delivery finished; History
+        // carries the owner's clientMessageId on their own user messages, so settle
+        // matching send notices before merging into the conversation projection.
+        const currentSession = apiSessionIdentity.getSnapshot();
+        const sessionSwitched =
+          fetchSession.ownerUserId !== null && currentSession.generation !== fetchSession.generation;
+        const storeState = useChatStore.getState();
+        const isActiveConversation =
+          storeState.currentThreadId === fetchForThread ||
+          (storeState.viewMode === 'split' && storeState.splitPaneThreadIds.includes(fetchForThread));
+        if (!sessionSwitched && isActiveConversation && (!data.threadId || data.threadId === fetchForThread)) {
+          const admittedAttemptIds = collectHistoryAdmittedAttemptIds(
+            Array.isArray(data.messages) ? data.messages : [],
+            currentSession.ownerUserId,
+          );
+          if (admittedAttemptIds.length > 0) {
+            settleAdmittedSendNotices(fetchForThread, admittedAttemptIds);
+          }
+        }
         const historyMsgs = (data.messages ?? [])
           .map(
             (m: {

@@ -2,6 +2,7 @@ import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import type { QueueActiveInvocationSlot } from './queue-active-invocation-hydration';
 import { reconcileQueueActiveInvocationProjection } from './queue-active-invocation-reconciliation';
+import { settleAdmittedSendNotices } from './send-error-notice';
 
 /** Per-thread epoch used to invalidate stale live queue-processing hydrates. */
 const liveQueueHydrateEpoch = new Map<string, number>();
@@ -55,6 +56,13 @@ export async function reconcileThreadWithServer(
   const store = useChatStore.getState();
   if (queue) {
     store.setQueue(threadId, queue);
+    // Reconnect can first see the admitted item in /queue, after the browser
+    // already timed out and wrote its failure notice. The same attempt key is
+    // the receipt; settle it here just like the Socket projections do.
+    settleAdmittedSendNotices(
+      threadId,
+      queue.map((entry) => entry.clientMessageId),
+    );
   }
   if (!data) return;
 

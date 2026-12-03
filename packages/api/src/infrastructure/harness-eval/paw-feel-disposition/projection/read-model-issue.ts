@@ -4,7 +4,7 @@ import type {
   PawFeelIssueCounts,
   PawFeelIssueProjection,
 } from '@cat-cafe/shared';
-import { PAW_FEEL_OVERDUE_MS } from '../read-model-pagination.js';
+import { PAW_FEEL_OVERDUE_MS } from './read-model-pagination.js';
 
 export interface PawFeelIssueEvidence {
   resolution?: 'open' | 'resolved';

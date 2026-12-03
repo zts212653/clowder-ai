@@ -7,6 +7,13 @@ import { useChatCommands } from '@/hooks/useChatCommands';
 import { type ChatMessage as ChatMessageData, useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { reconcileThreadWithServer } from './queue-reconciliation';
+import {
+  beginSendAttempt,
+  endSendAttempt,
+  isSendAttemptAdmitted,
+  sendErrorNoticeId,
+  settleSendErrorNotice,
+} from './send-error-notice';
 
 export type UploadStatus = 'idle' | 'uploading' | 'failed';
 
@@ -41,6 +48,7 @@ export type RoutingConfirmation = (
 
 export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirmation) {
   const addMessageToThread = useChatStore((state) => state.addMessageToThread);
+  const patchThreadMessage = useChatStore((state) => state.patchThreadMessage);
   const { processCommand } = useChatCommands();
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>('idle');
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -61,18 +69,33 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
   }, []);
 
   const publishError = useCallback(
-    (threadId: string, content: string) => {
+    (threadId: string, attemptId: string, content: string) => {
+      // A Queue entry or delivery may have proven this exact attempt admitted
+      // while the HTTP request was still pending. Its later rejection must not
+      // resurrect a failure notice; a different attempt is still shown below.
+      if (isSendAttemptAdmitted(threadId, attemptId)) return;
+      const id = sendErrorNoticeId(attemptId);
       const message: ChatMessageData = {
-        id: `err-${Date.now()}`,
+        id,
         type: 'system',
         variant: 'error',
         content,
         timestamp: Date.now(),
       };
+      // The notice belongs to the attempt that failed: a second failure of the
+      // same attempt rewrites it in place instead of stacking another bubble
+      // (`addMessageToThread` ignores an id it already holds).
+      patchThreadMessage(threadId, id, { content: message.content, timestamp: message.timestamp });
       addMessageToThread(threadId, message);
     },
-    [addMessageToThread],
+    [addMessageToThread, patchThreadMessage],
   );
+
+  const settleSendError = useCallback((threadId: string, attemptId: string) => {
+    // Same rule the live projections use (Queue admission, delivery), so a late
+    // commit settles through whichever proof arrives first.
+    settleSendErrorNotice(threadId, attemptId);
+  }, []);
 
   const handleSend = useCallback(
     async (
@@ -96,6 +119,7 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
       if (wasCommand) return false;
 
       const clientMessageId = admissionOptions?.idempotencyKey ?? createClientId();
+      beginSendAttempt(threadId, clientMessageId);
 
       try {
         const submit = (confirmedTargetCats?: string[]) => {
@@ -177,6 +201,10 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
         // A successful send must remain visible even if its Queue socket event was
         // missed. Reuse the same fenced server snapshot as reconnect, not a local bubble.
         if (admission.status === 'queued') void reconcileThreadWithServer(threadId, () => false, 'SendAdmission');
+        // Admission proves the server holds this attempt, including a late commit
+        // whose client had already timed out. Any notice from an earlier try of
+        // this same attempt is now out of date.
+        settleSendError(threadId, clientMessageId);
         setUploadStatus('idle');
         setUploadError(null);
         window.dispatchEvent(new CustomEvent('guide:confirm', { detail: { target: 'chat.input' } }));
@@ -193,11 +221,16 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
         } else {
           setUploadStatus('idle');
         }
-        publishError(threadId, `Failed to send message: ${errorMessage}`);
+        publishError(threadId, clientMessageId, `Failed to send message: ${errorMessage}`);
         return false;
+      } finally {
+        // Every exit (success, failure, abort, or a rejected routing confirmation)
+        // releases the in-flight registration; the admission evidence stays for a
+        // same-key retry and ages out through the bounded set.
+        endSendAttempt(threadId, clientMessageId);
       }
     },
-    [activeThreadId, confirm, createClientId, processCommand, publishError],
+    [activeThreadId, confirm, createClientId, processCommand, publishError, settleSendError],
   );
 
   return { handleSend, uploadStatus, uploadError };
