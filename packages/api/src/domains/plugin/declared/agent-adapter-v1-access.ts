@@ -25,6 +25,7 @@ export type ResolveAgentAdapterV1Grant = (
       readonly requireExactSavedResume?: boolean | AgentSessionProvider['requiresExactSavedResume'];
       readonly restoreHistoryOnIdentityChange?: boolean;
       readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
+      readonly windowsProviderHosts?: true;
       nativeRuntime(request: {
         readonly action: V1Action;
         readonly catId: string;
@@ -78,7 +79,7 @@ export function registerAgentAdapterV1Session(
     ({ catId }) => {
       const current = providers.get(catId);
       if (current) return current;
-      const provider = createAgentAdapterV1SessionProvider(
+      const sessionProvider = createAgentAdapterV1SessionProvider(
         async (action, params, callerSignal, hostSession) => {
           const lifecycleRevision = await assertCurrent();
           const abort = new AbortController();
@@ -109,6 +110,10 @@ export function registerAgentAdapterV1Session(
         lifetime,
         grant,
       );
+      const provider = {
+        ...sessionProvider,
+        ...(grant.windowsProviderHosts ? { windowsProviderHosts: grant.windowsProviderHosts } : {}),
+      };
       providers.set(catId, provider);
       return provider;
     },

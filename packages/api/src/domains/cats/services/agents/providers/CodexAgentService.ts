@@ -199,7 +199,11 @@ import { buildCodexCapacityRecoveryCardMessage } from './codex-capacity-recovery
 import { CodexErrorEvidence } from './codex-error-evidence.js';
 import { CODEX_LIVE_DISABLED_FEATURES, CODEX_LIVE_POLICY_ARGS } from './codex-live-policy.js';
 import { codexLoopbackProxyEnvironment } from './codex-loopback-proxy-env.js';
-import { type PreparedCodexNativeLaunch, prepareCodexNativeLaunch } from './codex-plugin-native-launch.js';
+import {
+  CODEX_SIGNATURE_BOUNDARY_INSTRUCTION,
+  type PreparedCodexNativeLaunch,
+  prepareCodexNativeLaunch,
+} from './codex-plugin-native-launch.js';
 import {
   buildCodexServedModelMismatchEvent,
   codexHostServedModels,
@@ -662,9 +666,6 @@ function prepareCodexApiHome(home: string | null | undefined, sharedStateRoot?: 
 function codexSqliteHomeArgs(sqliteHome: string): string[] {
   return ['--config', `sqlite_home=${toTomlString(sqliteHome)}`];
 }
-
-const CODEX_SIGNATURE_BOUNDARY_INSTRUCTION =
-  'Codex output boundary: do not append the cat signature to commentary/progress messages; append it exactly once, only at the end of the final response.';
 
 const CODEX_MCP_ROUTING_INSTRUCTION = `Codex MCP tool routing:
 - Treat cat_cafe_* names in guidance as short references. Invoke the exact registered tool name and namespace from your current native tool surface.

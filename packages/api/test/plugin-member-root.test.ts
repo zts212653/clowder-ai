@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { AgentRegistry } from '../src/domains/cats/services/agents/registry/AgentRegistry.js';
+import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { FileProfileRepository } from '../src/domains/cats/services/profile/ProfileRepository.js';
 import { InMemoryTurnExecutionStore } from '../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
@@ -66,8 +67,34 @@ test('production Root creates a protected thread using canonical profiles and ex
     packageState: 'installed',
     manifest: { contributions: [{ type: 'mcp', id: 'player-tools' }] },
   };
+  const codexRef = { pluginId: 'official.agent-codex', contributionId: 'codex' };
+  const scopedDigest =
+    'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==';
+  let activeCodexDigest: string | undefined;
+  const sessionImplementations = new SessionImplementationRegistry();
+  sessionImplementations.register(codexRef, () => ({ usesSessionInstructions: true }) as never);
   const runtime = {
     inventoryStore: {
+      readCurrentAuthority: async (pluginId: string) => {
+        assert.equal(pluginId, codexRef.pluginId);
+        if (!activeCodexDigest) return;
+        return {
+          instance: {
+            pluginId,
+            pluginInstanceId: 'codex-adapter',
+            packageDigest: activeCodexDigest,
+            lifecycleState: 'installed',
+            activationState: 'enabled',
+            configReadiness: 'ready',
+            runtimeState: 'healthy',
+          },
+          packageRecord: {
+            packageDigest: activeCodexDigest,
+            packageState: 'installed',
+            provenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-codex' },
+          },
+        };
+      },
       readAuthority: async (pluginInstanceId: string) => {
         assert.equal(pluginInstanceId, 'installed');
         return {
@@ -108,6 +135,7 @@ test('production Root creates a protected thread using canonical profiles and ex
       ownerUserId: 'owner',
       projectRoot: root,
       agents,
+      sessionImplementations,
       threads,
       messages,
       readMessageTargets: async () => {
@@ -133,12 +161,27 @@ test('production Root creates a protected thread using canonical profiles and ex
     accountSelection: { accountRef: 'subscription', authType: 'oauth' as const },
   };
   const f = memberSessionFixture();
+  for (const digest of [
+    undefined,
+    'sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==',
+  ]) {
+    activeCodexDigest = digest;
+    const unavailable = await f.owner(
+      () => host.forInstance(scope).describe({ catId: 'codex' }),
+      'owner-unavailable',
+      false,
+    );
+    assert.equal(unavailable.available, false);
+    assert.equal(unavailable.reason, 'member_native_carrier_unavailable');
+  }
+  activeCodexDigest = scopedDigest;
   const resources = await f.owner(
     () => host.forInstance(scope).describe({ catId: 'codex' }),
     'owner-resource-read',
     false,
   );
   assert.equal(resources.available, true);
+  assert.equal(resources.runtime?.carrier, 'codex_exec_json');
   const option = resources.accounts.find((account) => account.accountRef === 'subscription');
   assert.ok(option?.available && option.selection);
   assert.deepEqual(resources.memory, [{ ...refs[0], bytes: Buffer.byteLength('APPROVED_OWNER_HISTORY') }]);

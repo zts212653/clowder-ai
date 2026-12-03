@@ -25,6 +25,7 @@ import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { resolveAgyNativeV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
+import { resolveCodexScopedV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-codex-native-grant.js';
 import { resolveDshDesktopV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
 import {
   kimiNativeMemberPreparation,
@@ -3032,6 +3033,7 @@ async function initializeApi(
         ownerUserId: privateUserId,
         projectRoot: resolveActiveProjectRoot(),
         agents: agentRegistry,
+        sessionImplementations,
         threads: threadStore,
         messages: messageStore,
         readMessageTargets,
@@ -5622,7 +5624,10 @@ async function initializeApi(
     resolveAgentAdapterV2Transport: (...args) =>
       resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args) ?? resolveOpenCodeV2Transport(...args),
     resolveAgentAdapterV1Grant: (...args) =>
-      resolveDshDesktopV1Grant(...args) ?? resolveKimiV1Grant(...args) ?? resolveAgyNativeV1Grant(...args),
+      resolveDshDesktopV1Grant(...args) ??
+      resolveKimiV1Grant(...args) ??
+      resolveAgyNativeV1Grant(...args) ??
+      resolveCodexScopedV1Grant(...args),
     agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({
