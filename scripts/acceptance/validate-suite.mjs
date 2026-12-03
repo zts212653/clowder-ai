@@ -145,7 +145,8 @@ function validateCase(caseItem, index, errors, seenIds) {
   }
   if (caseItem.issues !== undefined) {
     if (!isStringArray(caseItem.issues)) errors.push(`${label}.issues: expected an array of strings`);
-    else if (new Set(caseItem.issues).size !== caseItem.issues.length) errors.push(`${label}.issues: duplicate reference`);
+    else if (new Set(caseItem.issues).size !== caseItem.issues.length)
+      errors.push(`${label}.issues: duplicate reference`);
   }
   if (caseItem.relatedCases !== undefined) {
     if (!isStringArray(caseItem.relatedCases)) {
@@ -332,9 +333,7 @@ function printHuman(summary) {
     console.log(
       `[acceptance] platforms: ${PLATFORMS.map((platform) => `${platform}=${counts.byPlatform[platform]}`).join(', ')}`,
     );
-    console.log(
-      `[acceptance] origins: ${ORIGINS.map((origin) => `${origin}=${counts.byOrigin[origin]}`).join(', ')}`,
-    );
+    console.log(`[acceptance] origins: ${ORIGINS.map((origin) => `${origin}=${counts.byOrigin[origin]}`).join(', ')}`);
     console.log(`[acceptance] knownIssue cases: ${counts.knownIssue}`);
   }
   for (const warning of summary.warnings) console.log(`warning: ${warning}`);
