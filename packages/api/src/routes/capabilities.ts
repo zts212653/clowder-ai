@@ -23,16 +23,14 @@ import { catRegistry, STANDARD_MOUNT_POINT_IDS } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { appendAuditEntry } from '../config/capabilities/capability-audit.js';
 import {
-  applyDiscoveryProvenance,
   bootstrapCapabilities,
-  type DiscoveryPaths,
-  discoverExternalMcpServersTagged,
   healCatCafeMcpTopology,
-  mergeDiscoveryProvenance,
+  MCP_DISCOVERY_VERSION,
+  projectMcpDiscoveryPaths,
   readCapabilitiesConfig,
   readCapabilitiesConfigState,
   reconcileMcpRuntimeConfig,
-  toCapabilityEntry,
+  refreshExternalMcpDiscovery,
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../config/capabilities/capability-orchestrator.js';
@@ -53,7 +51,6 @@ import { readCapabilitySnapshot } from '../domains/capabilities/capability-read-
 import { syncMcpAll } from '../mcp/mcp-sync-all.js';
 import { syncAll } from '../skills/skill-sync-all.js';
 import { type MountConflict, syncProject } from '../skills/skill-sync-engine.js';
-import { resolveKimiRuntimePaths } from '../utils/kimi-cli-runtime.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolvePersistentProjectPath, validateExternalProjectPathDetailed } from '../utils/persistent-project-path.js';
 import { pathsEqual } from '../utils/project-path.js';
@@ -213,31 +210,6 @@ function canReadMcpSecrets(request: FastifyRequest): boolean {
   return isLocalCapabilityWriteRequest(request) && !process.env.DEFAULT_OWNER_USER_ID?.trim();
 }
 
-/** Names that should never be re-added from external config discovery. */
-const CAT_CAFE_BUILTIN_NAMES = new Set([
-  'cat-cafe',
-  'cat-cafe-collab',
-  'cat-cafe-memory',
-  'cat-cafe-signals',
-  'cat-cafe-limb',
-  'cat-cafe-audio',
-  'cat-cafe-finance',
-]);
-
-/**
- * Discovery reads project-local CLI configs for providers that are project scoped.
- * Antigravity is the exception: its MCP config is global under ~/.gemini/antigravity.
- */
-function getDiscoveryPaths(projectRoot: string) {
-  return {
-    claudeConfig: join(projectRoot, '.mcp.json'),
-    codexConfig: join(projectRoot, '.codex', 'config.toml'),
-    geminiConfig: join(projectRoot, '.gemini', 'settings.json'),
-    kimiConfig: join(projectRoot, '.kimi-code', 'mcp.json'),
-    antigravityConfig: join(homedir(), '.gemini', 'antigravity', 'mcp_config.json'),
-  };
-}
-
 function getCliConfigPaths(projectRoot: string) {
   return {
     google: join(projectRoot, '.gemini', 'settings.json'),
@@ -300,9 +272,14 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
       if (!config) {
         // Multi-project: when bootstrapping a non-cat-cafe project, still point the
         // Clowder AI MCP server to THIS repo (host), not the managed project root.
-        config = await bootstrapCapabilities(projectRoot, getDiscoveryPaths(projectRoot), {
-          catCafeRepoRoot,
-        });
+        config = await bootstrapCapabilities(
+          projectRoot,
+          {
+            ...projectMcpDiscoveryPaths(projectRoot),
+            antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+          },
+          { catCafeRepoRoot },
+        );
       } else {
         const healed = healCatCafeMcpTopology(config, { catCafeRepoRoot });
         config = healed.config;
@@ -374,43 +351,10 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
         if (config.capabilities.length !== before) configDirty = true;
       }
 
-      // One-time discovery from external config files (.claude/mcp.json, etc.).
-      // Only runs when discoveryVersion is absent or outdated — NOT on every GET.
-      // After #712, capabilities.json is the single source of truth; external
-      // config files are legacy artifacts written by old PROVIDER_WRITERS.
-      // Manual re-sync: POST /api/capabilities/mcp/discover.
-      const CURRENT_DISCOVERY_VERSION = 1;
-      if (!config.discoveryVersion || config.discoveryVersion < CURRENT_DISCOVERY_VERSION) {
-        const projectLevelPaths = getDiscoveryPaths(projectRoot);
-        const userLevelPaths: DiscoveryPaths = {
-          claudeConfig: join(home, '.claude', 'mcp.json'),
-          codexConfig: join(home, '.codex', 'config.toml'),
-          geminiConfig: join(home, '.gemini', 'settings.json'),
-          kimiConfig: join(resolveKimiRuntimePaths(process.env, home).shareDir, 'mcp.json'),
-          antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
-        };
-        const [projectTagged, userTagged] = await Promise.all([
-          discoverExternalMcpServersTagged(projectLevelPaths),
-          discoverExternalMcpServersTagged(userLevelPaths),
-        ]);
-        // Deduplicate across project + user level (project wins), but keep every
-        // source that declared the name as explicit carrier authorization.
-        const byId = new Map(config.capabilities.filter((c) => c.type === 'mcp').map((c) => [c.id, c] as const));
-        for (const tagged of [...projectTagged, ...userTagged]) {
-          const { server } = tagged;
-          if (CAT_CAFE_BUILTIN_NAMES.has(server.name)) continue;
-          const existing = byId.get(server.name);
-          if (existing) {
-            if (mergeDiscoveryProvenance(existing, tagged)) configDirty = true;
-            continue;
-          }
-          const entry = toCapabilityEntry(server);
-          applyDiscoveryProvenance(entry, tagged);
-          config.capabilities.push(entry);
-          byId.set(server.name, entry);
-          configDirty = true;
-        }
-        config.discoveryVersion = CURRENT_DISCOVERY_VERSION;
+      // Re-read legacy CLI declarations once for each discovery format upgrade.
+      if ((config.discoveryVersion ?? 0) < MCP_DISCOVERY_VERSION) {
+        await refreshExternalMcpDiscovery(config, projectRoot, home);
+        config.discoveryVersion = MCP_DISCOVERY_VERSION;
         configDirty = true;
       }
 

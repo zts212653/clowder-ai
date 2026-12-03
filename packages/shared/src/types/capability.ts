@@ -12,7 +12,7 @@ import type { MountRuleEntry, SkillsSyncState } from './mount-rules.js';
 export interface PluginMcpToolIssue {
   pluginId: string;
   capabilityId: string;
-  reasonCode: 'tool_schema_invalid' | 'plugin_activation_unavailable' | 'plugin_thread_scope_unavailable';
+  reasonCode: 'tool_schema_invalid' | 'plugin_activation_unavailable';
 }
 
 // ─── F249: MCP Sync Types ────────────────────────────────────────

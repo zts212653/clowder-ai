@@ -114,9 +114,10 @@ function declaredBySourceEntries(tools: PreparedProviderRequestV1['tools']): Too
  * which can only be attributed to the carrier's non-cat-cafe surface. Tool
  * argument values never appear here — schemas are measured and dropped.
  */
-function providerObservedBySourceEntries(tools: PreparedProviderRequestV1['tools']): ToolSurfaceBySourceEntry[] {
-  const schemas = tools.providerObservedSchemas;
-  if (!schemas || schemas.length === 0) return [];
+function providerObservedBySourceEntries(
+  tools: PreparedProviderRequestV1['tools'],
+  schemas: readonly unknown[],
+): ToolSurfaceBySourceEntry[] {
   const catCafeCanonical = new Set((tools.catCafeSchemas ?? []).map((schema) => canonicalJson(schema)));
   const catCafeMatches: unknown[] = [];
   const remainder: unknown[] = [];
@@ -195,7 +196,8 @@ export function buildProviderSentToolSurfaceTelemetry(
 ): ToolSurfaceTelemetryV1 {
   const client = telemetryClient(prepared);
   const routeKind = inferToolSurfaceRouteKind(boundary);
-  if (prepared.tools.finalSurface !== 'exact') {
+  const { finalSurface, providerObservedSchemas, catCafeSchemas } = prepared.tools;
+  if (finalSurface !== 'exact' || (providerObservedSchemas === undefined && catCafeSchemas === undefined)) {
     return {
       surfaceStage: 'provider_sent',
       observed: false,
@@ -209,8 +211,8 @@ export function buildProviderSentToolSurfaceTelemetry(
     };
   }
   const bySource =
-    prepared.tools.providerObservedSchemas && prepared.tools.providerObservedSchemas.length > 0
-      ? providerObservedBySourceEntries(prepared.tools)
+    providerObservedSchemas !== undefined
+      ? providerObservedBySourceEntries(prepared.tools, providerObservedSchemas)
       : declaredBySourceEntries(prepared.tools);
   return {
     surfaceStage: 'provider_sent',
@@ -219,6 +221,8 @@ export function buildProviderSentToolSurfaceTelemetry(
     routeKind,
     bySource,
     ...summarize(bySource),
+    // An exact empty list is evidence even when no per-source entries exist.
+    ...(bySource.length === 0 ? { coverage: 'measured' } : {}),
   };
 }
 

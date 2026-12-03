@@ -23,6 +23,7 @@ import type {
   McpServerDescriptor,
 } from '@cat-cafe/shared';
 import { catRegistry } from '@cat-cafe/shared';
+import { resolveKimiRuntimePaths } from '../../utils/kimi-cli-runtime.js';
 import { resolveCatCafeSkillsSource } from '../../utils/skill-source.js';
 import { configEventBus, createChangeSetId } from '../config-event-bus.js';
 import { migrateCapabilitiesV1ToV2 } from '../governance/capabilities-migration.js';
@@ -842,6 +843,55 @@ export interface DiscoveryPaths {
   geminiConfig: string; // e.g. <projectRoot>/.gemini/settings.json
   kimiConfig: string; // e.g. <projectRoot>/.kimi-code/mcp.json
   antigravityConfig?: string; // e.g. ~/.gemini/antigravity/mcp_config.json
+}
+
+export const MCP_DISCOVERY_VERSION = 2;
+
+export function projectMcpDiscoveryPaths(projectRoot: string): DiscoveryPaths {
+  return {
+    claudeConfig: join(projectRoot, '.mcp.json'),
+    codexConfig: join(projectRoot, '.codex', 'config.toml'),
+    geminiConfig: join(projectRoot, '.gemini', 'settings.json'),
+    kimiConfig: join(projectRoot, '.kimi-code', 'mcp.json'),
+  };
+}
+
+/** Start with user declarations, then overlay project declarations for the same CLI source. */
+export async function refreshExternalMcpDiscovery(config: CapabilitiesConfig, projectRoot: string, home: string) {
+  const [userTagged, projectTagged] = await Promise.all([
+    discoverExternalMcpServersTagged({
+      ...projectMcpDiscoveryPaths(home),
+      claudeConfig: join(home, '.claude', 'mcp.json'),
+      kimiConfig: join(resolveKimiRuntimePaths(process.env, home).shareDir, 'mcp.json'),
+      antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+    }),
+    discoverExternalMcpServersTagged(projectMcpDiscoveryPaths(projectRoot)),
+  ]);
+  const desired = new Map<string, TaggedMcpServer>();
+  for (const tagged of [...userTagged, ...projectTagged]) {
+    const name = tagged.server.name;
+    const sources = new Map(desired.get(name)?.sources.map((source) => [source.discoveredFrom, source]));
+    for (const source of tagged.sources) sources.set(source.discoveredFrom, source);
+    desired.set(name, { ...tagged, sources: [...sources.values()] });
+  }
+
+  const builtins = new Set(['cat-cafe', ...CAT_CAFE_SPLIT_ENTRYPOINTS.keys()]);
+  const byId = new Map(config.capabilities.filter((entry) => entry.type === 'mcp').map((entry) => [entry.id, entry]));
+  const added: string[] = [];
+  const updated: string[] = [];
+  for (const [name, tagged] of desired) {
+    if (builtins.has(name)) continue;
+    const existing = byId.get(name);
+    if (existing) {
+      if (mergeDiscoveryProvenance(existing, tagged)) updated.push(name);
+      continue;
+    }
+    const entry = toCapabilityEntry(tagged.server);
+    applyDiscoveryProvenance(entry, tagged);
+    config.capabilities.push(entry);
+    added.push(name);
+  }
+  return { added, updated, count: added.length + updated.length };
 }
 
 /**

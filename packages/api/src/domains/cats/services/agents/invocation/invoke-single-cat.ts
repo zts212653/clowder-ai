@@ -1185,11 +1185,7 @@ export interface InvocationDeps {
     opts: import('../../../../../infrastructure/scheduler/types.js').DeliverOpts,
   ) => Promise<string>;
   readonly ordinaryTaskHandoffs?: import('../../../../ball-custody/OrdinaryTaskHandoffService.js').OrdinaryTaskHandoffService;
-  readonly resolveInvocationPluginMcpView?: (context?: {
-    readonly threadId: string;
-    readonly userId: string;
-    readonly catId: string;
-  }) => Promise<
+  readonly resolveInvocationPluginMcpView?: () => Promise<
     import('../../../../../config/capabilities/invocation-plugin-mcp-view.js').InvocationPluginMcpView | undefined
   >;
   readonly resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
@@ -1569,13 +1565,7 @@ export async function prepareInvocationExecutionBinding(
       captureOptions || captureOpenCodeMcp || captureSharedMcp
         ? await preflightRace(
             Promise.resolve().then(async () => {
-              const view = isScopedMember
-                ? undefined
-                : await deps.resolveInvocationPluginMcpView?.({
-                    threadId: input.threadId,
-                    userId: input.userId,
-                    catId: input.catId,
-                  });
+              const view = isScopedMember ? undefined : await deps.resolveInvocationPluginMcpView?.();
               isPluginMcpCurrent = () => view?.isCurrent?.() !== false;
               input.signal?.throwIfAborted();
               return withInvocationPluginMcpView(
@@ -1617,12 +1607,7 @@ export async function prepareInvocationExecutionBinding(
                 },
                 view,
                 input.ownerAuthProvenance === 'strict' && exposureProject
-                  ? {
-                      kind: 'member',
-                      projectRoot: exposureProject,
-                      memberCatId: input.catId,
-                      threadId: input.threadId,
-                    }
+                  ? { kind: 'member', projectRoot: exposureProject, memberCatId: input.catId }
                   : undefined,
               );
             }),
@@ -6177,7 +6162,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         !(await deps.turnExecutionStore.markProviderStarted(invocationId, Date.now()))
       )
         throw new Error('provider_entry_fence_rejected');
-      const localPluginMcpView = await deps.resolveInvocationPluginMcpView?.({ threadId, userId, catId });
+      const localPluginMcpView = await deps.resolveInvocationPluginMcpView?.();
       // Durable compatibility permits a newly captured turn after rebuild; this frozen turn still needs its live generation.
       const currentImplementation = service.implementationSnapshot?.();
       const frozenImplementation = frozenExecutionBinding.implementation;
@@ -6198,7 +6183,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 : service.invoke(effectivePrompt, options))[Symbol.asyncIterator](),
             localPluginMcpView,
             params.ownerAuthProvenance === 'strict' && exposureProject
-              ? { kind: 'member', projectRoot: exposureProject, memberCatId: catId, threadId }
+              ? { kind: 'member', projectRoot: exposureProject, memberCatId: catId }
               : undefined,
           ),
         windowsHostScope,

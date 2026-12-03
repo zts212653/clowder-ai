@@ -6,8 +6,10 @@ import { findMonorepoRoot } from '../../utils/monorepo-root.js';
 import {
   type CliConfigPaths,
   healCatCafeMcpTopology,
+  MCP_DISCOVERY_VERSION,
   readCapabilitiesConfig,
   reconcileMcpRuntimeConfig,
+  refreshExternalMcpDiscovery,
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from './capability-orchestrator.js';
@@ -79,6 +81,16 @@ export async function migrateStartupCodexMcpConfig(
       ]);
       // F333: the seeded per-session Playwright entry moves onto the shared browser (exact match only).
       const sharedBrowser = (await migrateLegacyPlaywrightToSharedBrowser(projectRoot)).length ? ['playwright'] : [];
+      const config = await readCapabilitiesConfig(projectRoot);
+      if (
+        config?.capabilities.length &&
+        config.discoveryVersion !== undefined &&
+        config.discoveryVersion < MCP_DISCOVERY_VERSION
+      ) {
+        await refreshExternalMcpDiscovery(config, projectRoot, homedir());
+        config.discoveryVersion = MCP_DISCOVERY_VERSION;
+        await writeCapabilitiesConfig(projectRoot, config);
+      }
       return [...new Set([...retiredProbes, ...selfMcp, ...sharedBrowser])];
     });
   } catch {

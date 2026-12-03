@@ -864,7 +864,7 @@ describe('capabilities MCP write routes', () => {
     await mkdir(join(projectRoot, '.codex'), { recursive: true });
     await writeFile(
       join(home, '.codex', 'config.toml'),
-      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["user"]\n\n[mcp_servers.user_only]\ncommand = "npx"\nargs = ["user-only"]\n',
+      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["user"]\nenabled = false\n\n[mcp_servers.user_only]\ncommand = "npx"\nargs = ["user-only"]\n',
     );
     await writeFile(
       join(projectRoot, '.codex', 'config.toml'),
@@ -902,6 +902,7 @@ describe('capabilities MCP write routes', () => {
       );
       const cap = config.capabilities.find((entry) => entry.id === 'shared');
       assert.deepEqual(cap.mcpServer.args, ['project'], 'the base entry is project-scoped');
+      assert.equal(cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex')?.enabled, true);
       assert.deepEqual(
         cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex')?.mcpServer.args,
         ['project'],

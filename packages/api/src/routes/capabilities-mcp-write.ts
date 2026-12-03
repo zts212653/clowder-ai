@@ -8,20 +8,15 @@
  */
 
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import type { CapabilityEntry, McpInstallRequest } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { appendAuditEntry, readAuditLog } from '../config/capabilities/capability-audit.js';
 import { buildInstallPreview } from '../config/capabilities/capability-install.js';
 import {
-  applyDiscoveryProvenance,
-  type DiscoveryPaths,
-  discoverExternalMcpServersTagged,
   healCatCafeMcpTopology,
-  mergeDiscoveryProvenance,
   readCapabilitiesConfig,
   reconcileMcpRuntimeConfig,
-  toCapabilityEntry,
+  refreshExternalMcpDiscovery,
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../config/capabilities/capability-orchestrator.js';
@@ -36,7 +31,6 @@ import {
   resolveCapabilityWriteSessionUserId,
 } from '../config/capabilities/capability-write-guards.js';
 import { syncMcpAll } from '../mcp/mcp-sync-all.js';
-import { resolveKimiRuntimePaths } from '../utils/kimi-cli-runtime.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveMainRepoPath } from '../utils/skill-mount.js';
@@ -636,102 +630,17 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
     }
 
     const home = opts.getHomeDir?.() ?? homedir();
-    const CAT_CAFE_BUILTIN_NAMES = new Set([
-      'cat-cafe',
-      'cat-cafe-collab',
-      'cat-cafe-memory',
-      'cat-cafe-signals',
-      'cat-cafe-limb',
-      'cat-cafe-audio',
-      'cat-cafe-finance',
-    ]);
-
     return withCapabilityLock(projectRoot, async () => {
-      let config = await readCapabilitiesConfig(projectRoot);
-      if (!config) {
-        config = { version: 1, capabilities: [] };
-      }
-
-      const projectPaths: DiscoveryPaths = {
-        claudeConfig: join(projectRoot, '.mcp.json'),
-        codexConfig: join(projectRoot, '.codex', 'config.toml'),
-        geminiConfig: join(projectRoot, '.gemini', 'settings.json'),
-        kimiConfig: join(projectRoot, '.kimi-code', 'mcp.json'),
-        antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
-      };
-      const userPaths: DiscoveryPaths = {
-        claudeConfig: join(home, '.claude', 'mcp.json'),
-        codexConfig: join(home, '.codex', 'config.toml'),
-        geminiConfig: join(home, '.gemini', 'settings.json'),
-        kimiConfig: join(resolveKimiRuntimePaths(process.env, home).shareDir, 'mcp.json'),
-      };
-      const [projectTagged, userTagged] = await Promise.all([
-        discoverExternalMcpServersTagged(projectPaths),
-        discoverExternalMcpServersTagged(userPaths),
-      ]);
-
-      const byId = new Map(config.capabilities.filter((c) => c.type === 'mcp').map((c) => [c.id, c] as const));
-      const added: string[] = [];
-      const updated: string[] = [];
-
-      // Merge project + user declarations first, then compare the final result
-      // with the stored config. This keeps the count net: a brand-new entry is
-      // "added" only, and an unchanged refresh is a no-op.
-      const desired = new Map<string, (typeof projectTagged)[number]>();
-      const mergeDesired = (tagged: (typeof projectTagged)[number], projectScope: boolean) => {
-        const name = tagged.server.name;
-        const current = desired.get(name);
-        if (!current) {
-          desired.set(name, {
-            server: tagged.server,
-            discoveredFrom: tagged.discoveredFrom,
-            sources: [...tagged.sources],
-          });
-          return;
-        }
-        const byLabel = new Map(current.sources.map((source) => [source.discoveredFrom, source]));
-        // User first, project last: a project declaration wins the same label.
-        for (const source of tagged.sources) byLabel.set(source.discoveredFrom, source);
-        current.sources = [...byLabel.values()];
-        if (projectScope) {
-          current.server = tagged.server;
-          current.discoveredFrom = tagged.discoveredFrom;
-        }
-      };
-      for (const tagged of userTagged) mergeDesired(tagged, false);
-      for (const tagged of projectTagged) mergeDesired(tagged, true);
-
-      for (const tagged of desired.values()) {
-        const name = tagged.server.name;
-        if (CAT_CAFE_BUILTIN_NAMES.has(name)) continue;
-        const existing = byId.get(name);
-        if (!existing) {
-          const entry = toCapabilityEntry(tagged.server);
-          applyDiscoveryProvenance(entry, tagged);
-          config.capabilities.push(entry);
-          byId.set(name, entry);
-          added.push(name);
-          continue;
-        }
-        const candidate = structuredClone(existing);
-        if (!mergeDiscoveryProvenance(candidate, tagged)) continue;
-        const index = config.capabilities.indexOf(existing);
-        if (index === -1) continue;
-        config.capabilities[index] = candidate;
-        byId.set(name, candidate);
-        updated.push(name);
-      }
-
-      if (added.length > 0 || updated.length > 0) {
+      const config = (await readCapabilitiesConfig(projectRoot)) ?? { version: 1, capabilities: [] };
+      const result = await refreshExternalMcpDiscovery(config, projectRoot, home);
+      if (result.count > 0) {
         await writeCapabilitiesConfig(projectRoot, config);
         await reconcileMcpRuntimeConfig(config, getCliConfigPaths(projectRoot), projectRoot);
       }
-
-      return { ok: true, added, updated, count: added.length + updated.length };
+      return { ok: true, ...result };
     });
   });
 
-  // ── GET /api/capabilities/audit — audit log reader ──
   app.get('/api/capabilities/audit', async (request, reply) => {
     const userId = resolveUserId(request);
     if (!userId) {
