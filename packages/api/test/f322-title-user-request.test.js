@@ -30,7 +30,7 @@ async function setup(t) {
   return { ...h, registry, app, broadcasts };
 }
 
-async function requestRename(h, idempotencyKey = randomUUID()) {
+async function requestRename(h, idempotencyKey = randomUUID(), catId = 'codex') {
   const response = await h.app.inject({
     method: 'POST',
     url: '/api/messages',
@@ -39,8 +39,34 @@ async function requestRename(h, idempotencyKey = randomUUID()) {
   });
   assert.equal(response.statusCode, 202, response.body);
   const source = await h.messages.getById(response.json().userMessageId);
-  const auth = await h.registry.create('owner', 'codex', h.threadId, undefined, undefined, undefined, source.id);
+  const auth = await h.registry.create('owner', catId, h.threadId, undefined, undefined, undefined, source.id);
   return { source, auth };
+}
+
+for (const newerFirst of [false, true]) {
+  test(`the most recent request wins when newer callback arrives ${newerFirst ? 'first' : 'last'}`, async (t) => {
+    const h = await setup(t);
+    const earlier = await requestRename(h);
+    const later = await requestRename(h, randomUUID(), 'sonnet');
+    assert.ok(earlier.source.id < later.source.id);
+    assert.equal(earlier.source.extra.userTitleRevisionAtRequest, later.source.extra.userTitleRevisionAtRequest);
+    const [first, second] = newerFirst
+      ? [
+          [later.auth, '后来请求'],
+          [earlier.auth, '较早请求'],
+        ]
+      : [
+          [earlier.auth, '较早请求'],
+          [later.auth, '后来请求'],
+        ];
+    assert.equal((await rename(h, ...first)).json().titleApplied, true);
+    h.broadcasts.length = 0;
+    const result = (await rename(h, ...second)).json();
+    assert.equal(result.titleApplied, !newerFirst, JSON.stringify(result));
+    assert.equal(result.titleReason, newerFirst ? 'stale_title_request' : 'applied');
+    assert.equal(h.threads.get(h.threadId).title, '后来请求');
+    assert.equal(h.broadcasts.length, newerFirst ? 0 : 1);
+  });
 }
 
 function rename(h, auth, title = '用户指定标题') {
@@ -82,7 +108,7 @@ for (const menuAction of ['different title', 'same title', 'change and restore']
   });
 }
 
-test('first temporary naming and cat progress do not invalidate a user request; a second user write does', async (t) => {
+test('cat naming and progress preserve a user request, whose callback cannot be replayed', async (t) => {
   const h = await setup(t);
   const { auth } = await requestRename(h);
   h.threads.setAutomaticTitle(h.threadId, '猫的简短标题', 'cat', 'codex');
@@ -91,7 +117,9 @@ test('first temporary naming and cat progress do not invalidate a user request; 
   assert.equal(applied.json().titleApplied, true);
   assert.equal(applied.json().titleSource, 'user');
   assert.equal(h.threads.get(h.threadId).titleCatId, undefined);
-  assert.equal((await rename(h, auth, '旧请求再次写入')).json().titleApplied, false);
+  const replay = (await rename(h, auth, '旧请求再次写入')).json();
+  assert.equal(replay.titleApplied, false);
+  assert.equal(replay.titleReason, 'stale_title_request');
   assert.equal(h.threads.setAutomaticTitle(h.threadId, '自动覆盖', 'cat', 'codex', 'update'), false);
 });
 

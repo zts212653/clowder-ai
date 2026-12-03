@@ -174,6 +174,10 @@
    "unavailable": "不可恢复"
   }
  },
+ "sidebarHistory": {
+  "markAllRead": "全部标为已读",
+  "earlier": "查看更早会话"
+ },
  "frame": {
   "openInWorkbench": "在工作台里打开{0}",
   "rail": "全局",
@@ -268,6 +272,7 @@
    "hub": "Hub",
    "bedroom": "猫卧室",
    "run": "{0} 执行中 · {1} 分",
+   "finalizing": "{0} 正在收尾",
    "running": "{0} 已回复",
    "pending": "等你决定",
    "replied": "{0} 回复了",

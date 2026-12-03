@@ -28,7 +28,7 @@ import { mergeThreadRoadmap, type RoadmapMutation, type ThreadRoadmap, threadRoa
 /** Default thread ID for the lobby (backwards-compatible single-thread mode) */
 export const DEFAULT_THREAD_ID = 'default';
 
-export type UserRequestedTitleResult = 'applied' | 'revision_conflict' | 'not_found' | 'deleted';
+export type UserRequestedTitleResult = 'applied' | 'revision_conflict' | 'stale_request' | 'not_found' | 'deleted';
 
 /** Stable, user-scoped identity for a first-run thread retry. */
 export function onboardingThreadId(userId: string, journeyId: string): string {
@@ -234,8 +234,10 @@ export interface Thread {
   title: string | null;
   titleSource?: 'user' | 'temporary' | 'cat';
   titleCatId?: string;
-  /** Protected (user-source) naming decisions; automatic naming/progress does not increment this. */
+  /** Version of directly set titles, including a same-name menu save. */
   userTitleRevision?: number;
+  /** Sortable source message ID of the last applied user-requested rename. */
+  lastAppliedTitleRequestId?: string;
   /** Successful import coordinate; the chain record remains the origin authority. */
   sessionImport?: { sessionId: string; catId: string };
   createdBy: string;
@@ -302,8 +304,6 @@ export interface Thread {
    *  connector_hub = IM Hub, eval_domain = harness eval, cat_bedroom = F255 private bedroom,
    *  memory_ops = owner-scoped background memory operations. */
   systemKind?: ThreadSystemKind;
-  /** F088 Phase G: Connector Hub thread state — marks this thread as an IM Hub for command isolation. */
-  connectorHubState?: ConnectorHubStateV1;
   /** F202 C1: Carrier-neutral plugin ownership for threads created on behalf of one plugin instance. */
   pluginOwnership?: ThreadPluginOwnershipV1;
   /** F211 Phase B: Hidden per-user runtime anchor for orphan external runtime sessions. */
@@ -388,19 +388,6 @@ export interface ThreadBranchAudit {
   sourceThreadId: string;
   sourceMessageId: string;
   branchedAt: number;
-}
-
-/** F088 Phase G: Connector Hub thread state for IM command isolation. */
-export interface ConnectorHubStateV1 {
-  v: 1;
-  /** Which connector this hub serves (e.g. 'feishu', 'telegram'). */
-  connectorId: string;
-  /** The external chat ID this hub is bound to. */
-  externalChatId: string;
-  /** When this hub was created. */
-  createdAt: number;
-  /** G+ audit: timestamp of the most recent command exchange routed through this hub. */
-  lastCommandAt?: number;
 }
 
 /** F202 C1: Durable, provider-neutral ownership of one thread by one installed plugin instance. */
@@ -818,6 +805,7 @@ export interface IThreadStore {
     threadId: string,
     title: string,
     expectedUserTitleRevision: number,
+    requestMessageId: string,
   ): UserRequestedTitleResult | Promise<UserRequestedTitleResult>;
   /** Exact title CAS used to scrub/restore message-derived copies without clobbering user edits. */
   compareAndSetTitle(threadId: string, expectedTitle: string, nextTitle: string): boolean | Promise<boolean>;
@@ -876,8 +864,6 @@ export interface IThreadStore {
   updateSystemKind(threadId: string, kind: ThreadSystemKind | null): void | Promise<void>;
   /** Atomically claim an unclassified owner thread; never overwrite another system kind. */
   claimSystemKind(threadId: string, ownerUserId: string, kind: ThreadSystemKind): boolean | Promise<boolean>;
-  /** F088 Phase G: Get/update connector hub state. */
-  updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): void | Promise<void>;
   /** F202 C1: Set or clear the plugin instance that owns this thread. */
   updatePluginOwnership(threadId: string, ownership: ThreadPluginOwnershipV1 | null): void | Promise<void>;
   updatePreferredWorkspaceMode(
@@ -1339,12 +1325,23 @@ export class ThreadStore implements IThreadStore {
     return true;
   }
 
-  setUserRequestedTitle(threadId: string, title: string, expectedUserTitleRevision: number): UserRequestedTitleResult {
+  setUserRequestedTitle(
+    threadId: string,
+    title: string,
+    expectedUserTitleRevision: number,
+    requestMessageId: string,
+  ): UserRequestedTitleResult {
     const thread = this.get(threadId);
     if (!thread) return 'not_found';
     if (thread.deletedAt) return 'deleted';
     if ((thread.userTitleRevision ?? 0) !== expectedUserTitleRevision) return 'revision_conflict';
-    this.updateTitle(threadId, title);
+    if (thread.lastAppliedTitleRequestId && requestMessageId <= thread.lastAppliedTitleRequestId) {
+      return 'stale_request';
+    }
+    thread.title = title;
+    thread.titleSource = 'user';
+    delete thread.titleCatId;
+    thread.lastAppliedTitleRequestId = requestMessageId;
     return 'applied';
   }
 
@@ -1568,16 +1565,6 @@ export class ThreadStore implements IThreadStore {
       delete thread.threadKind;
     } else {
       thread.threadKind = kind;
-    }
-  }
-
-  updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): void {
-    const thread = this.get(threadId);
-    if (!thread) return;
-    if (state === null) {
-      delete thread.connectorHubState;
-    } else {
-      thread.connectorHubState = state;
     }
   }
 

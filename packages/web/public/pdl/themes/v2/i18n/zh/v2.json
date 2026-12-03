@@ -3401,6 +3401,7 @@
   },
   "threadRow": {
     "section": {
+      "pinned": "置顶",
       "favorites": "收藏"
     },
     "name": "对话名"
@@ -4864,6 +4865,9 @@
     "to": "结束（秒）",
     "body": "写下批注",
     "screeningContext": "{0} · {1}"
+  },
+  "sidebarHistory": {
+    "earlier": "查看更早会话"
   },
   "frame": {
     "loadError": "暂时读不到。",

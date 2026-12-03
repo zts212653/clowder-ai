@@ -1,5 +1,6 @@
 import { createCatId } from '@cat-cafe/shared';
 import { type InvocationDeps, invokeSingleCat } from '../../cats/services/agents/invocation/invoke-single-cat.js';
+import { pendingProviderStops } from '../../cats/services/agents/invocation/pending-provider-stops.js';
 import { toStoredToolEvent } from '../../cats/services/agents/routing/route-helpers.js';
 import {
   createScopedMemberRouting,
@@ -167,7 +168,18 @@ export function createMemberSessionRouter(deps: MemberRouterServices) {
           if (event.type === 'text') content += event.content ?? '';
           const tool = toStoredToolEvent(event, claim?.invocationId);
           if (tool) tools.push(tool);
-          yield { ...event, ...(claim ? { turnInvocationId: claim.invocationId } : {}) };
+          const memberClaim = claim;
+          const forwarded = { ...event, ...(memberClaim ? { turnInvocationId: memberClaim.invocationId } : {}) };
+          const stop = pendingProviderStops.get(event);
+          if (memberClaim && stop?.invocationId === memberClaim.invocationId) {
+            pendingProviderStops.set(forwarded, {
+              ...stop,
+              settleMemberReceipt: async () => {
+                await executions.settle(memberClaim);
+              },
+            });
+          }
+          yield forwarded;
         }
       } finally {
         if (claim) {

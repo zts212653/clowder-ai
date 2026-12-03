@@ -25,7 +25,6 @@ import type { StoreReadOptions } from '../ports/StoreReadOptions.js';
 import { awaitStoreRead, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
 import type {
   BootcampStateV1,
-  ConnectorHubStateV1,
   EnsureOnboardingThreadResult,
   ExternalRuntimeAnchorRuntime,
   IThreadStore,
@@ -808,6 +807,7 @@ export class RedisThreadStore implements IThreadStore {
     threadId: string,
     title: string,
     expectedUserTitleRevision: number,
+    requestMessageId: string,
   ): Promise<UserRequestedTitleResult> {
     const key = ThreadKeys.detail(threadId);
     const result = await this.redis.eval(
@@ -816,13 +816,16 @@ export class RedisThreadStore implements IThreadStore {
        if deleted and deleted ~= '' and deleted ~= '0' then return 'deleted' end
        local revision = tonumber(redis.call('HGET', KEYS[1], 'userTitleRevision') or '0')
        if revision ~= tonumber(ARGV[2]) then return 'revision_conflict' end
-       redis.call('HSET', KEYS[1], 'title', ARGV[1], 'titleSource', 'user', 'titleCatId', '')
-       redis.call('HINCRBY', KEYS[1], 'userTitleRevision', 1)
+       local lastRequestId = redis.call('HGET', KEYS[1], 'lastAppliedTitleRequestId')
+       if lastRequestId and ARGV[3] <= lastRequestId then return 'stale_request' end
+       redis.call('HSET', KEYS[1], 'title', ARGV[1], 'titleSource', 'user', 'titleCatId', '',
+         'lastAppliedTitleRequestId', ARGV[3])
        return 'applied'`,
       1,
       key,
       title,
       String(expectedUserTitleRevision),
+      requestMessageId,
     );
     if (result === 'applied') await this.applyKeyRetention([key]);
     return result as UserRequestedTitleResult;
@@ -1071,15 +1074,6 @@ export class RedisThreadStore implements IThreadStore {
       await this.deleteDetailFields(key, 'threadKind');
     } else {
       await this.setDetailFields(key, 'threadKind', kind);
-    }
-  }
-
-  async updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): Promise<void> {
-    const key = ThreadKeys.detail(threadId);
-    if (state === null) {
-      await this.deleteDetailFields(key, 'connectorHubState');
-    } else {
-      await this.setDetailFields(key, 'connectorHubState', JSON.stringify(state));
     }
   }
 
@@ -1516,6 +1510,7 @@ export class RedisThreadStore implements IThreadStore {
       titleSource: thread.titleSource ?? (thread.title ? 'user' : 'temporary'),
       titleCatId: thread.titleCatId ?? '',
       userTitleRevision: String(thread.userTitleRevision ?? 0),
+      ...(thread.lastAppliedTitleRequestId ? { lastAppliedTitleRequestId: thread.lastAppliedTitleRequestId } : {}),
       ...(thread.sessionImport
         ? {
             sessionImportSessionId: thread.sessionImport.sessionId,
@@ -1596,9 +1591,6 @@ export class RedisThreadStore implements IThreadStore {
     if (thread.systemKind) {
       result.systemKind = thread.systemKind;
     }
-    if (thread.connectorHubState) {
-      result.connectorHubState = JSON.stringify(thread.connectorHubState);
-    }
     if (thread.pluginOwnership) {
       result.pluginOwnership = JSON.stringify(thread.pluginOwnership);
     }
@@ -1638,6 +1630,7 @@ export class RedisThreadStore implements IThreadStore {
             : 'temporary',
       ...(data.titleCatId ? { titleCatId: data.titleCatId } : {}),
       userTitleRevision: Number(data.userTitleRevision ?? 0),
+      ...(data.lastAppliedTitleRequestId ? { lastAppliedTitleRequestId: data.lastAppliedTitleRequestId } : {}),
       ...(data.sessionImportSessionId && data.sessionImportCatId
         ? {
             sessionImport: { sessionId: data.sessionImportSessionId, catId: data.sessionImportCatId },
@@ -1790,12 +1783,12 @@ export class RedisThreadStore implements IThreadStore {
         data.systemKind === 'collective_channel')
     ) {
       result.systemKind = data.systemKind as ThreadSystemKind;
-    }
-    if (data.connectorHubState) {
+    } else if (data.connectorHubState) {
+      // Older Hosts marked IM Hub threads with this field. Keep the stored row readable on rollback.
       try {
-        const parsed = JSON.parse(data.connectorHubState);
-        if (parsed && typeof parsed === 'object' && parsed.v === 1) {
-          result.connectorHubState = parsed as ConnectorHubStateV1;
+        const parsed: unknown = JSON.parse(data.connectorHubState);
+        if (parsed && typeof parsed === 'object' && 'v' in parsed && parsed.v === 1) {
+          result.systemKind = 'connector_hub';
         }
       } catch {
         /* ignore malformed JSON */

@@ -932,6 +932,13 @@ async function initializeApi(
     );
   }
 
+  // #11: the worker's module graph is ~5s. Warm it only after the API namespace
+  // lease is held; SQLite open and legacy import stay in recoverAfterRestart so
+  // a rejected API cannot import state before the lease.
+  const { PluginStateClient } = await import('./domains/plugin/state-worker/client.js');
+  const pluginStateClient = new PluginStateClient();
+  void pluginStateClient.warm().catch(() => {});
+
   if (declaredRuntimeRoot && declaredDeploymentId) {
     try {
       const dataRoot = process.env.CAT_CAFE_DATA_DIR ?? join(homedir(), '.cat-cafe');
@@ -3496,11 +3503,12 @@ async function initializeApi(
     childResponses: {
       listChildTurns: (executionId) => turnExecutionStore.listByParent(executionId),
       settle: (turn) =>
-        settleTurnResponse(turn, {
-          status: 'interrupted',
-          reason: 'zombie_record_detected',
-          endedAt: turn.endedAt ?? Date.now(),
-        }),
+        settleTurnResponse(
+          turn,
+          turn.status === 'running'
+            ? { status: 'interrupted', reason: 'zombie_record_detected', endedAt: Date.now() }
+            : responseOutcomeForEndedTurn(turn),
+        ),
     },
   });
   const invocationOwnerSocketManager = socketManager;
@@ -5603,6 +5611,7 @@ async function initializeApi(
       unregister: (taskId) => taskRunnerV2.unregister(taskId),
     },
     projectRoot: pluginProjectRoot,
+    stateClient: pluginStateClient,
     capabilityProjectRoot: pluginCapabilityRoot,
     binaryProjectRoot: runtimeEntrypointRoot,
     externalRequestLoopbackOrigin: `http://127.0.0.1:${PORT}`,

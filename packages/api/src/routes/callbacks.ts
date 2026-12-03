@@ -5352,7 +5352,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     }
 
     const { title, titleIntent, labels, roadmap, ...metadataFields } = parsed.data;
-    let expectedUserTitleRevision = 0;
+    let titleRequest: { messageId: string; revision: number } | undefined;
     if (titleIntent === 'user_requested') {
       const auth = request.callbackAuth;
       const source =
@@ -5377,7 +5377,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           .code(409)
           .send({ error: 'User message has no valid title decision snapshot', code: 'TITLE_REQUEST_SNAPSHOT_MISSING' });
       }
-      expectedUserTitleRevision = revision;
+      titleRequest = { messageId: source.id, revision };
     }
     let roadmapMutation: Awaited<ReturnType<typeof prepareRoadmapMutation>> | undefined;
     if (roadmap) {
@@ -5439,21 +5439,27 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       }
     }
     let titleApplied: boolean | undefined;
-    let titleReason: 'applied' | 'protected' | 'newer_protected_title' | undefined;
+    let titleReason: 'applied' | 'protected' | 'newer_protected_title' | 'stale_title_request' | undefined;
     if (title !== undefined) {
-      if (titleIntent === 'user_requested') {
-        const outcome = await threadStore.setUserRequestedTitle(effectiveThreadId, title, expectedUserTitleRevision);
+      if (titleRequest) {
+        const outcome = await threadStore.setUserRequestedTitle(
+          effectiveThreadId,
+          title,
+          titleRequest.revision,
+          titleRequest.messageId,
+        );
         if (outcome === 'not_found') return reply.code(404).send({ error: 'Thread not found' });
         if (outcome === 'deleted') return reply.code(410).send({ error: 'Thread is deleted' });
         titleApplied = outcome === 'applied';
-        titleReason = titleApplied ? 'applied' : 'newer_protected_title';
+        if (outcome === 'applied') titleReason = 'applied';
+        else titleReason = outcome === 'stale_request' ? 'stale_title_request' : 'newer_protected_title';
       } else {
         titleApplied = await threadStore.setAutomaticTitle(
           effectiveThreadId,
           title,
           'cat',
           principal.catId,
-          titleIntent,
+          titleIntent === 'update' ? 'update' : 'name',
         );
         titleReason = titleApplied ? 'applied' : 'protected';
       }
