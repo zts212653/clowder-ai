@@ -981,6 +981,7 @@ function recentWorksModels() {
             ? { load: 'loading', works: { items: [] } }
             : {
                 load: read.load,
+                retry: read.historyPending ? 'pending' : read.load === 'error' ? 'error' : '',
                 works: {
                   items: read.artifacts.map(function (w, index) {
                     const c = data.cats.find(function (c) {

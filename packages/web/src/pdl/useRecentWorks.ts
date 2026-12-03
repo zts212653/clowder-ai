@@ -20,6 +20,7 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
   const [read, setRead] = useState<{
     projectId: string | null;
     load: string;
+    historyPending?: boolean;
     artifacts: (GlobalArtifactsResponse['artifacts'][number] & { navigationId: string })[];
   }>({ projectId: null, load: 'loading', artifacts: [] });
   useEffect(() => {
@@ -45,6 +46,7 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
         setRead({
           projectId,
           load,
+          historyPending: result.historyPending === true,
           artifacts: result.artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
         });
         if (result.historyPending) {

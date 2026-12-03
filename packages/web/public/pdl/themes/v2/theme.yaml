@@ -31247,12 +31247,7 @@ pdl:
                   act: cafeRwRetry
                   args: {}
                   role: text
-                when:
-                  of: $.rw.load
-                  map:
-                    error: true
-                    partial: true
-                    _: false
+                when: $.rw.retry
               - type: component
                 use: v2StatusText
                 props:

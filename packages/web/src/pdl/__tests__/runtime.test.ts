@@ -886,6 +886,44 @@ it('rejects startup when the first workspace draw throws', async () => {
   ).rejects.toThrow('first draw failed');
 });
 
+it.each([
+  { active: 'sys:1', view: 'works.recent', historyPending: false },
+  { active: 'sys:1', view: 'works.recent', historyPending: true },
+  { active: 'pkg:v2', view: 'v2.home.works', historyPending: false },
+  { active: 'pkg:v2', view: 'v2.home.works', historyPending: true },
+])('offers All Works and shows retry only for pending history ($active, pending=$historyPending)', async ({
+  active,
+  view,
+  historyPending,
+}) => {
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      data.threadId = 'default';
+    },
+    undefined,
+    {},
+    (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes'
+          ? Promise.resolve({ themes: { active, customs: [] } })
+          : get(path, params);
+    },
+    {},
+    { recentWorks: { projectId: null, load: 'partial', historyPending, artifacts: [] } },
+  );
+  try {
+    const section = w.document.createElement('div');
+    section.innerHTML = w.eval('pdlView(' + JSON.stringify(view) + ')');
+    expect(section.textContent).toMatch(/\S/);
+    expect(section.querySelector('[data-act="wsTool"][data-k="works-t"]')?.textContent).toContain('全部');
+    expect(Boolean(section.querySelector('[data-act="cafeRwRetry"]'))).toBe(historyPending);
+  } finally {
+    dom.window.close();
+  }
+});
+
 describe('unmodified runtime and project chat bindings', () => {
   it('locates a deferred person proposal by its exact producer and original card across history pages', async () => {
     const source = {

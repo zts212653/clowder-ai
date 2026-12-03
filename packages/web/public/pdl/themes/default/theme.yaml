@@ -9301,9 +9301,9 @@ pdl:
               label: t:common.retry
               act: cafeRwRetry
               when:
-                of: $.rw.load
+                of: $.rw.retry
                 map:
-                  partial: true
+                  pending: true
                   _: false
             - type: list
               id: home-rw
