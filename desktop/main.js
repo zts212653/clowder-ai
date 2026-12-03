@@ -63,7 +63,6 @@ startupTimeline.mark('main-initialized');
 dbg(`Electron starting. ELECTRON_RUN_AS_NODE=${process.env.ELECTRON_RUN_AS_NODE}`);
 dbg(`process.type=${process.type}, versions.electron=${process.versions.electron}`);
 appLifecycle.logRuntimeIdentity({ dbg, app, projectRoot: PROJECT_ROOT });
-
 let mainWindow = null;
 let mainWindowPresentable = false;
 let splashWindow = null;
