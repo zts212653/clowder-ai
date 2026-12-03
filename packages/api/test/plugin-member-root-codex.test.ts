@@ -55,7 +55,7 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
     'const stdin = fs.readFileSync(0, "utf8");',
     'const args = process.argv.slice(2);',
     'const env = process.env;',
-    'const receipt = { args, stdin, cwd: process.cwd(), home: env.HOME, toolTokenBound: env.CLOWDER_PLUGIN_ACTION_TOKEN === "test-tool-token", callbackTokenAbsent: !env.CAT_CAFE_CALLBACK_TOKEN, apiKeyBound: env.OPENAI_API_KEY === "test-scoped-api", noAuthCopy: !fs.existsSync(path.join(env.CODEX_HOME, "auth.json")) };',
+    'const receipt = { args, stdin, cwd: process.cwd(), home: env.HOME, toolTokenBound: env.CLOWDER_PLUGIN_ACTION_TOKEN === "test-tool-token", callbackTokenAbsent: !env.CAT_CAFE_CALLBACK_TOKEN, apiKeyBound: env.OPENAI_API_KEY === "test-scoped-api", noAuthCopy: !fs.existsSync(path.join(env.CODEX_HOME, "auth.json")), loopbackProxyExcluded: env.NO_PROXY?.split(",").includes("127.0.0.1") };',
     'fs.writeFileSync(' + JSON.stringify(receiptFile) + ', JSON.stringify(receipt));',
     'console.log(JSON.stringify({ type: "thread.started", thread_id: "ephemeral-test-only" }));',
     'console.log(JSON.stringify({ type: "turn.completed" }));',
@@ -79,7 +79,7 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
   );
 
   const accountRef = 'scoped-gateway-fixture';
-  const baseUrl = 'https://scoped-gateway.example/v1';
+  const baseUrl = 'http://127.0.0.1:47123/v1';
   const apiKey = 'test-scoped-api';
   writeCatalogAccount(root, accountRef, { clientId: 'openai', authType: 'api_key', baseUrl });
   writeCredential(accountRef, { apiKey }, root);
@@ -243,6 +243,8 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
   assert.equal(receipt.toolTokenBound, true);
   assert.equal(receipt.apiKeyBound, true);
   assert.equal(receipt.noAuthCopy, true);
+  assert.equal(receipt.loopbackProxyExcluded, true);
+  assert.ok(receipt.args.includes('features.respect_system_proxy=false'));
   assert.ok(receipt.args.includes('model="gpt-5.4"'));
   assert.ok(receipt.args.includes('model_reasoning_effort="low"'));
   assert.ok(receipt.args.includes('model_context_window=64000'));

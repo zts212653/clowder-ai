@@ -24,6 +24,7 @@ import {
   CODEX_DESKTOP_ISOLATION_ARGS,
   CODEX_RESTRICTED_APPS_ARGS,
 } from '../../../cats/services/agents/providers/codex-desktop-isolation.js';
+import { codexLoopbackProxyEnvironment } from '../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import { buildCodexModelCatalogArgs } from '../../../cats/services/agents/providers/codex-model-catalog.js';
 import { prepareCodexNativeLaunch } from '../../../cats/services/agents/providers/codex-plugin-native-launch.js';
 import { codexAdapter, matchesScopedCodexSource } from '../agent-adapter-official-clients.js';
@@ -84,6 +85,11 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
     options.accountEnv?.OPENAI_BASE_URL ??
     options.accountEnv?.OPENAI_API_BASE ??
     (accountLaunch.authMode === 'api_key' ? CODEX_API_DEFAULT_BASE_URL : undefined);
+  const gateway = baseUrl && URL.canParse(baseUrl) ? new URL(baseUrl) : undefined;
+  const loopback =
+    gateway &&
+    ['http:', 'https:'].includes(gateway.protocol) &&
+    ['127.0.0.1', '[::1]', 'localhost'].includes(gateway.hostname);
   const assertAccount = () => {
     const current = resolveByAccountRef(accountProject, account.accountRef);
     const expectedApiKey = options.accountEnv?.OPENAI_API_KEY ?? options.callbackEnv?.OPENAI_API_KEY;
@@ -241,6 +247,7 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
             ...CODEX_DESKTOP_ISOLATION_ARGS,
             ...CODEX_RESTRICTED_APPS_ARGS,
             ...native.args,
+            ...(loopback ? ['--config', 'features.respect_system_proxy=false'] : []),
             '--',
             '-',
           ];
@@ -272,7 +279,7 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
             semanticCompletionSignal: semanticCompletion.signal,
             command,
             cwd: native.options.workingDirectory,
-            env: native.env,
+            env: loopback ? { ...native.env, ...codexLoopbackProxyEnvironment({}, {}) } : native.env,
             args,
             stdinInput: prompt,
             invocationId: options.invocationId,
