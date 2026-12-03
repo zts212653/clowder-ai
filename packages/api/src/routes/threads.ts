@@ -697,6 +697,7 @@ const listThreadsSchema = z.object({
   /** Lightweight list projection used by the Sidebar. */
   view: z.enum(['sidebar']).optional(),
   scope: z.literal('startup').optional(),
+  details: z.literal('deferred').optional(),
   activeThreadId: z.string().min(1).max(200).optional(),
   projectPath: z.string().min(1).max(500).optional(),
   q: z.string().trim().min(1).max(200).optional(),
@@ -1037,6 +1038,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     const {
       view,
       scope,
+      details,
       activeThreadId,
       projectPath,
       q,
@@ -1217,6 +1219,16 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     // F069: Hydrate unread summaries from read state store
     sidebarTiming?.mark('filterMs');
+    if (startup && details === 'deferred' && sidebarCompositionStartedAt !== null) {
+      const directory = threads.map(({ threadMemory: _memory, ...summary }) => summary);
+      return sendCanonicalSidebarSnapshot(
+        request,
+        reply,
+        { threads: directory, hasOlderThreads, detailsDeferred: true },
+        sidebarCompositionStartedAt,
+        sidebarTiming?.phases,
+      );
+    }
     if (opts.readStateStore && messageStore && threads.length > 0) {
       const summaries = await opts.readStateStore.getUnreadSummaries(
         userId,

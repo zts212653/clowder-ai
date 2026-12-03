@@ -37,12 +37,25 @@ test('startup sidebar reads all pins and the linked thread, then reads older row
     },
   });
   const headers = { 'x-cat-cafe-user': userId };
+  const directory = await app.inject({
+    url: '/api/threads?view=sidebar&scope=startup&details=deferred&activeThreadId=' + encodeURIComponent(linked.id),
+    headers,
+  });
+  assert.equal(directory.statusCode, 200);
+  assert.equal(directory.json().detailsDeferred, true);
+  assert.deepEqual(unreadReads, []);
+  assert(directory.json().threads.every((row) => !('unreadCount' in row) && !('presence' in row)));
   const first = await app.inject({
     url: '/api/threads?view=sidebar&scope=startup&activeThreadId=' + encodeURIComponent(linked.id),
     headers,
   });
   assert.equal(first.statusCode, 200);
   const initial = first.json();
+  assert.deepEqual(
+    directory.json().threads.map((row) => row.id),
+    initial.threads.map((row) => row.id),
+  );
+  assert.equal(directory.json().hasOlderThreads, initial.hasOlderThreads);
   assert.equal(initial.hasOlderThreads, true);
   assert.deepEqual(
     initial.threads.filter((row) => row.pinned).map((row) => row.id),

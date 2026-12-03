@@ -41,7 +41,10 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
   const projection = useSidebarProjectionStore((s) => s.rows);
   const hasOlderThreads = useSidebarProjectionStore((s) => s.hasOlderThreads);
   const readState = useSidebarProjectionStore((s) => {
-    if (!s.hasCanonicalSnapshot) return s.readFailed ? 'error' : 'loading';
+    if (!s.hasCanonicalSnapshot) {
+      if (s.hasDirectorySnapshot) return s.readFailed ? 'stale' : 'refreshing';
+      return s.readFailed ? 'error' : 'loading';
+    }
     if (s.refreshing) return 'refreshing';
     if (s.readFailed) return 'stale';
     return s.rows.length ? 'ready' : 'empty';
@@ -109,7 +112,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     let recovering = false;
     const retry = () => {
       recovering = true;
-      void refreshSidebarThreadSnapshot().finally(() => {
+      void refreshSidebarThreadSnapshot({ directoryFirst: true }).finally(() => {
         recovering = false;
       });
     };
@@ -163,7 +166,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
       publish();
       if (apiSessionIdentity.getSnapshot().ownerUserId) {
         void load().catch(() => {});
-        void refreshSidebarThreadSnapshot();
+        void refreshSidebarThreadSnapshot({ directoryFirst: true });
       }
     });
     return () => {
@@ -182,7 +185,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
   useEffect(() => {
     if (!needed) return;
     void load().catch(() => {});
-    void refreshSidebarThreadSnapshot();
+    void refreshSidebarThreadSnapshot({ directoryFirst: true });
   }, [needed, load]);
   useEffect(() => {
     const connected = socketConnected && !previousSocket.current;
@@ -203,7 +206,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
   const action = async (name: string, args: Record<string, string>) => {
     switch (name) {
       case 'sidebarRetry':
-        await refreshSidebarThreadSnapshot();
+        await refreshSidebarThreadSnapshot({ directoryFirst: true });
         return true;
       case 'sidebarLoadEarlier':
         return readEarlierSidebarThreads();

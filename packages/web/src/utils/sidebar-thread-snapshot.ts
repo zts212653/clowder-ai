@@ -40,11 +40,11 @@ apiSessionIdentity.subscribe(() => {
   if (owner) confirmedOwner = owner;
 });
 
-function hydrateLegacyThreadStore(threads: SidebarThread[], hasOlderThreads: boolean): void {
+function hydrateLegacyThreadStore(threads: SidebarThread[], skipPersistence: boolean): void {
   // Sidebar reads only the narrow projection above. Keep the wider response
   // hydrated for legacy Chat-owned surfaces until their separate migration.
   const chatStore = useChatStore.getState();
-  chatStore.setThreads(threads, hasOlderThreads ? { persist: false } : undefined);
+  chatStore.setThreads(threads, skipPersistence ? { persist: false } : undefined);
   // Keep a pending title in the live legacy view while the canonical snapshot is persisted unchanged.
   for (const command of Object.values(useSidebarProjectionStore.getState().pendingThreadCommands)) {
     if (command.field === 'title') chatStore.updateThreadTitle(command.threadId, command.value as string);
@@ -62,7 +62,8 @@ async function applySidebarResponse(
   ifNoneMatch: string | null,
   scope: 'startup' | 'full',
   read: typeof readScope,
-): Promise<boolean | null> {
+  directoryFirst: boolean,
+): Promise<boolean | 'directory' | null> {
   if (read !== readScope) return null;
   const generation = getApiGetGeneration(response);
   const projection = useSidebarProjectionStore.getState();
@@ -74,13 +75,27 @@ async function applySidebarResponse(
   }
   if (!response.ok) return false;
   if (etag && etag === read.validators[scope]) return true;
-  const payload = (await response.json()) as { threads?: SidebarThread[]; hasOlderThreads?: boolean } | null;
+  const payload = (await response.json()) as {
+    threads?: SidebarThread[];
+    hasOlderThreads?: boolean;
+    detailsDeferred?: boolean;
+  } | null;
   if (read !== readScope) return null;
   if (!Array.isArray(payload?.threads)) return false;
   const hasOlderThreads = scope === 'startup' && payload.hasOlderThreads === true;
   const threads = payload.threads;
-  const rows = parseSidebarSnapshotRows(threads);
   if (generation == null) return false;
+  if (payload.detailsDeferred) {
+    if (!directoryFirst) return false;
+    const current = useSidebarProjectionStore.getState();
+    if (current.hasCanonicalSnapshot) return true;
+    if (!current.hasDirectorySnapshot) {
+      hydrateLegacyThreadStore(threads, true);
+      useSidebarProjectionStore.setState({ hasDirectorySnapshot: true, hasOlderThreads });
+    }
+    return 'directory';
+  }
+  const rows = parseSidebarSnapshotRows(threads);
   const applied = useSidebarProjectionStore.getState().applySidebarSnapshot(rows, generation, { hasOlderThreads });
   if (!applied) {
     // A peer consuming the same cloned physical response may have committed
@@ -98,18 +113,23 @@ async function fetchAndApplySidebarSnapshot(
   read: typeof readScope,
   afterCurrentGet: boolean,
   includeEarlier: boolean,
-): Promise<boolean | null> {
+  directoryFirst = false,
+): Promise<boolean | 'directory' | null> {
   try {
     const scope = read.expandingEarlier > 0 || read.fullSnapshot ? 'full' : 'startup';
     const receipts = Object.values(useSidebarProjectionStore.getState().pendingThreadCommands).filter(
       (command) => command.field === 'title' && command.confirmed,
     );
-    const ifNoneMatch = read.validators[scope];
+    const projection = useSidebarProjectionStore.getState();
+    const directory =
+      directoryFirst && scope === 'startup' && !projection.hasCanonicalSnapshot && !projection.hasDirectorySnapshot;
+    const ifNoneMatch = directory ? null : read.validators[scope];
     const active = typeof window === 'undefined' ? 'default' : getThreadIdFromPathname(window.location.pathname);
     const path =
       scope === 'full'
         ? '/api/threads?view=sidebar'
         : '/api/threads?view=sidebar&scope=startup' +
+          (directory ? '&details=deferred' : '') +
           (active === 'default' ? '' : `&activeThreadId=${encodeURIComponent(active)}`);
     const response = await apiFetch(
       path,
@@ -121,7 +141,7 @@ async function fetchAndApplySidebarSnapshot(
         sessionIdentity: read.identity,
       },
     );
-    const observed = await applySidebarResponse(response, ifNoneMatch, scope, read);
+    const observed = await applySidebarResponse(response, ifNoneMatch, scope, read, directory);
     if (read !== readScope) return null;
     if (observed !== true) return observed;
     if (includeEarlier) read.fullSnapshot = true;
@@ -142,7 +162,11 @@ async function fetchAndApplySidebarSnapshot(
   }
 }
 
-async function runSidebarRefresh(afterCurrentGet: boolean, includeEarlier = false): Promise<boolean> {
+async function runSidebarRefresh(
+  afterCurrentGet: boolean,
+  includeEarlier = false,
+  directoryFirst = false,
+): Promise<boolean> {
   if (!readScope.identity.ownerUserId) {
     const pending = readScope;
     await ensureApiSession().catch(() => {});
@@ -157,7 +181,11 @@ async function runSidebarRefresh(afterCurrentGet: boolean, includeEarlier = fals
   if (includeEarlier) read.expandingEarlier += 1;
   useSidebarProjectionStore.getState().setRefreshing(true);
   try {
-    const result = await fetchAndApplySidebarSnapshot(read, afterCurrentGet, includeEarlier);
+    const first = await fetchAndApplySidebarSnapshot(read, afterCurrentGet, includeEarlier, directoryFirst);
+    const result =
+      first === 'directory' && read === readScope
+        ? await fetchAndApplySidebarSnapshot(read, afterCurrentGet, includeEarlier)
+        : first;
     if (read === readScope) {
       if (result === true) useSidebarProjectionStore.getState().setReadFailed(false);
       else if (result === false && attempt === read.latest) useSidebarProjectionStore.getState().setReadFailed(true);
@@ -175,8 +203,8 @@ async function runSidebarRefresh(afterCurrentGet: boolean, includeEarlier = fals
  * The shared apiFetch exact-GET coordinator prevents concurrent mount/online/
  * reconnect callers from duplicating a Sidebar read.
  */
-export async function refreshSidebarThreadSnapshot(): Promise<boolean> {
-  return runSidebarRefresh(false);
+export async function refreshSidebarThreadSnapshot(options?: { directoryFirst: boolean }): Promise<boolean> {
+  return runSidebarRefresh(false, false, options?.directoryFirst);
 }
 
 /** Edge events carry no truth; they only dirty the canonical Sidebar read. */

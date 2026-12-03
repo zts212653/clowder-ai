@@ -53,6 +53,7 @@ export interface SidebarProjectionState {
   rows: readonly SidebarSnapshotRow[];
   appliedGeneration: number;
   hasCanonicalSnapshot: boolean;
+  hasDirectorySnapshot: boolean;
   hasOlderThreads: boolean;
   pendingThreadCommands: Readonly<Record<string, PendingSidebarCommand>>;
   refreshing: boolean;
@@ -80,6 +81,7 @@ const emptyProjection = {
   rows: [],
   appliedGeneration: 0,
   hasCanonicalSnapshot: false,
+  hasDirectorySnapshot: false,
   hasOlderThreads: false,
   pendingThreadCommands: {},
   refreshing: false,

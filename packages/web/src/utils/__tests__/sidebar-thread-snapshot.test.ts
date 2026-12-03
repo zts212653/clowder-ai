@@ -47,6 +47,35 @@ function snapshotResponse(threads: unknown[], hasOlderThreads?: boolean): Respon
 }
 
 describe('refreshSidebarThreadSnapshot', () => {
+  it('shows owner pins before unread details finish and preserves them across a failed enrichment and local retry', async () => {
+    const threads = [{ id: 'pin', pinned: true, title: 'Original pin' }];
+    const directory = Response.json({ threads, detailsDeferred: true, hasOlderThreads: true });
+    markApiGetGeneration(directory, ++nextMockGetGeneration);
+    let finishDetails!: (response: Response) => void;
+    mockApiFetch.mockResolvedValueOnce(directory).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishDetails = resolve;
+        }),
+    );
+    const first = refreshSidebarThreadSnapshot({ directoryFirst: true });
+    await vi.waitFor(() => expect(mockSetThreads).toHaveBeenCalledWith(threads, { persist: false }));
+    expect(mockApiFetch.mock.calls[0][0]).toContain('details=deferred');
+    expect(useSidebarProjectionStore.getState()).toMatchObject({
+      hasDirectorySnapshot: true,
+      hasCanonicalSnapshot: false,
+      hasOlderThreads: true,
+    });
+    expect(mockInitThreadUnread).not.toHaveBeenCalled();
+    finishDetails(new Response(null, { status: 503 }));
+    expect(await first).toBe(false);
+    expect(useSidebarProjectionStore.getState()).toMatchObject({ readFailed: true, hasDirectorySnapshot: true });
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ ...threads[0], unreadCount: 7 }]));
+    expect(await refreshSidebarThreadSnapshot({ directoryFirst: true })).toBe(true);
+    expect(mockApiFetch.mock.calls[2][0]).not.toContain('details=deferred');
+    expect(useSidebarProjectionStore.getState()).toMatchObject({ hasCanonicalSnapshot: true, readFailed: false });
+    expect(mockInitThreadUnread).toHaveBeenCalledWith('pin', 7, false);
+  });
   beforeEach(() => {
     observeApiSessionOwner('sidebar-reader');
     vi.clearAllMocks();
@@ -56,6 +85,7 @@ describe('refreshSidebarThreadSnapshot', () => {
       rows: [],
       appliedGeneration: 0,
       hasCanonicalSnapshot: false,
+      hasDirectorySnapshot: false,
       hasOlderThreads: false,
       pendingThreadCommands: {},
       refreshing: false,
@@ -108,6 +138,31 @@ describe('refreshSidebarThreadSnapshot', () => {
     expect(mockSetThreads).toHaveBeenCalledWith(canonicalThreads, undefined);
     expect(mockInitThreadUnread).toHaveBeenCalledWith('thread-new', 2, true);
     expect(mockSetLoadingThreads).toHaveBeenCalledWith(false);
+  });
+
+  it('uses the single enriched response when an older API ignores the directory request', async () => {
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'pin', unreadCount: 2 }]));
+    expect(await refreshSidebarThreadSnapshot({ directoryFirst: true })).toBe(true);
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+    expect(mockInitThreadUnread).toHaveBeenCalledWith('pin', 2, false);
+  });
+
+  it('discards a delayed directory after the account changes', async () => {
+    let release!: () => void;
+    mockApiFetch.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const response = Response.json({ detailsDeferred: true, threads: [{ id: 'previous-owner-pin' }] });
+      markApiGetGeneration(response, ++nextMockGetGeneration);
+      return response;
+    });
+    const pending = refreshSidebarThreadSnapshot({ directoryFirst: true });
+    observeApiSessionOwner('different-reader');
+    release();
+    expect(await pending).toBe(false);
+    expect(mockSetThreads.mock.calls.every(([threads]) => threads.length === 0)).toBe(true);
+    expect(useSidebarProjectionStore.getState().hasDirectorySnapshot).toBe(false);
   });
 
   it('keeps a pending rename on the live row without changing the canonical snapshot', async () => {
