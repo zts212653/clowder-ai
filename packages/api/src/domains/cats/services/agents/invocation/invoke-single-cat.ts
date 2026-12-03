@@ -7151,15 +7151,26 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // #1838: a host exit is not a stopped tree. A provider in host jobs is torn down only once
         // every one of them is verifiably closed; otherwise the turn keeps its stop protection.
         const turnStore = deps.turnExecutionStore;
+        let unconfirmedStopAt: number | undefined;
+        let successWriteSubmitted = false;
         const commitTerminal = async (providerTeardownAt?: number) => {
           if (providerTeardownAt === undefined) return turnStore.transitionTerminal(invocationId, terminal);
           await turnStore.recordProviderTeardown?.(invocationId, providerTeardownAt);
           // Stop and success serialize at the durable terminal write, including a Stop
           // accepted while the proof or its terminal update is being persisted.
+          const settledTerminal =
+            terminal.status === 'succeeded' && unconfirmedStopAt !== undefined
+              ? {
+                  status: 'canceled' as const,
+                  endedAt: Math.max(terminal.endedAt, unconfirmedStopAt),
+                  terminalReason: 'user_cancel',
+                }
+              : terminal;
+          if (settledTerminal.status === 'succeeded') successWriteSubmitted = true;
           return turnStore.transitionTerminal(invocationId, {
-            ...terminal,
+            ...settledTerminal,
             providerTeardownAt,
-            ...(scope && terminal.status === 'succeeded' ? { respectRecordedUserStop: true } : {}),
+            ...(scope && settledTerminal.status === 'succeeded' ? { respectRecordedUserStop: true } : {}),
           });
         };
         let result: Awaited<ReturnType<typeof commitTerminal>> | undefined;
@@ -7196,6 +7207,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             {
               isShuttingDown: deps.isRuntimeShuttingDown,
               signal: callerSignal,
+              acceptUnconfirmedStop: () => {
+                // A submitted success can only be arbitrated by the durable Stop record.
+                if (successWriteSubmitted || terminal.status !== 'succeeded') return false;
+                unconfirmedStopAt ??= Date.now();
+                return true;
+              },
               onPendingVerification: (pending) => {
                 pendingVerification = pending;
               },

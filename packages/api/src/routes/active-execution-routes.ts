@@ -78,6 +78,7 @@ export interface ActiveExecutionRouteDeps {
     executionId: string;
     candidate: LiveExecutionCandidate;
     providerFinalizing: boolean;
+    finalizingStopReadFailed?: boolean;
     request: FastifyRequest;
   }) =>
     | {
@@ -615,19 +616,27 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
           error: candidate.invocationId ? '该回合已被新的执行替代' : '当前执行身份暂不可核验',
           code: candidate.invocationId ? 'EXECUTION_REPLACED' : 'EXECUTION_CONTROL_UNAVAILABLE',
         });
+      let finalizingStopReadFailed = false;
       if (expectedInvocationId) {
-        const turn = await deps.turnExecutions?.get(expectedInvocationId);
-        if (!turn)
-          return reply.code(503).send({ error: '原回合身份暂不可核验', code: 'EXECUTION_CONTROL_UNAVAILABLE' });
-        if (
-          turn.parentInvocationId !== executionId ||
-          turn.threadId !== threadId ||
-          turn.catId !== catId ||
-          turn.userId !== (candidate.ownerUserId ?? access.userId)
-        )
-          return reply.code(409).send({ error: '原回合不属于这个执行对象', code: 'EXECUTION_REPLACED' });
-        if (turn.status !== 'running')
-          return reply.code(409).send({ error: '原回合已经结束', code: 'EXECUTION_NOT_ACTIVE' });
+        try {
+          const turn = await deps.turnExecutions?.get(expectedInvocationId);
+          if (!turn)
+            return reply.code(503).send({ error: '原回合身份暂不可核验', code: 'EXECUTION_CONTROL_UNAVAILABLE' });
+          if (
+            turn.parentInvocationId !== executionId ||
+            turn.threadId !== threadId ||
+            turn.catId !== catId ||
+            turn.userId !== (candidate.ownerUserId ?? access.userId)
+          )
+            return reply.code(409).send({ error: '原回合不属于这个执行对象', code: 'EXECUTION_REPLACED' });
+          if (turn.status !== 'running')
+            return reply.code(409).send({ error: '原回合已经结束', code: 'EXECUTION_NOT_ACTIVE' });
+        } catch (err) {
+          if (candidate.controlSource !== 'tracker' || !isFinalizingLiveExecution(threadId, access.userId, candidate))
+            throw err;
+          request.log.error({ err, invocationId: expectedInvocationId }, 'could not read the Windows finalizing turn');
+          finalizingStopReadFailed = true;
+        }
       }
       // Keep the tracker compare and its synchronous cancel adjacent: the canonical
       // child read above may have yielded while this slot moved to a newer parent.
@@ -644,6 +653,7 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
         executionId: candidate.executionId ?? executionId,
         candidate,
         providerFinalizing: isFinalizingLiveExecution(threadId, access.userId, candidate),
+        ...(finalizingStopReadFailed ? { finalizingStopReadFailed } : {}),
         request,
       });
       if (result.controlPlaneUnavailable) {

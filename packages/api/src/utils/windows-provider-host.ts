@@ -44,7 +44,10 @@ const LATE_FINALIZATION_MAX_RETRY_MS = 60_000;
 // A descendant can keep the provider's pipes open after it exits; its output gets this long.
 const OUTPUT_GRACE_MS = 2_000;
 
-const finalizingProviders = new Map<string, { execution: CliExecutionOwnerRef; stopRequested: AbortController }>();
+const finalizingProviders = new Map<
+  string,
+  { execution: CliExecutionOwnerRef; stopRequested: AbortController; acceptUnconfirmedStop?: () => boolean }
+>();
 
 export function isWindowsProviderFinalizing(execution: CliExecutionOwnerRef): boolean {
   const current = finalizingProviders.get(execution.invocationId)?.execution;
@@ -57,8 +60,15 @@ export function isWindowsProviderFinalizing(execution: CliExecutionOwnerRef): bo
 }
 
 /** Hand an already accepted Stop back to this execution's finalizer. */
-export function requestWindowsProviderFinalizationStop(execution: CliExecutionOwnerRef): void {
-  if (isWindowsProviderFinalizing(execution)) finalizingProviders.get(execution.invocationId)?.stopRequested.abort();
+export function requestWindowsProviderFinalizationStop(
+  execution: CliExecutionOwnerRef,
+  persistenceUnconfirmed = false,
+): boolean {
+  if (!isWindowsProviderFinalizing(execution)) return false;
+  const current = finalizingProviders.get(execution.invocationId);
+  if (!current || (persistenceUnconfirmed && current.acceptUnconfirmedStop?.() !== true)) return false;
+  current.stopRequested.abort();
+  return true;
 }
 
 /** Retry this execution's stop proof while it can be confirmed online. */
@@ -71,6 +81,7 @@ export async function waitForWindowsProviderFinalization(
     signal?: AbortSignal;
     isShuttingDown?: () => boolean | Promise<boolean>;
     onConfirmed?: () => void | Promise<void>;
+    acceptUnconfirmedStop?: () => boolean;
     onPendingVerification?: (resume: () => Promise<number | undefined>) => void;
   } = {},
 ): Promise<boolean> {
@@ -87,7 +98,11 @@ export async function waitForWindowsProviderFinalization(
   let inFlight: Promise<boolean> | undefined;
   let stopVerified = false;
   let verificationPending = false;
-  finalizingProviders.set(execution.invocationId, { execution, stopRequested });
+  finalizingProviders.set(execution.invocationId, {
+    execution,
+    stopRequested,
+    ...(options.acceptUnconfirmedStop ? { acceptUnconfirmedStop: options.acceptUnconfirmedStop } : {}),
+  });
   try {
     while (!signal.aborted) {
       inFlight = confirmStop();
