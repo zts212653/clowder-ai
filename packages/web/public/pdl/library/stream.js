@@ -12,13 +12,14 @@ KEY_FNS.push(function (e) {
 const TICK_VIS = new Set(), TICK_IO = { io: null, root: null, inter: new Set() };
 function tickVisMark(mid) {
   const on = Array.from(TICK_IO.inter).some(function (m) { return m.isConnected && m.dataset.mid === mid; });
+  if (TICK_VIS.has(mid) === on) return;
   if (on) TICK_VIS.add(mid); else TICK_VIS.delete(mid);
   document.querySelectorAll('.cafe-tick[data-mid="' + CSS.escape(mid) + '"]').forEach(function (t) { t.toggleAttribute('data-vis', on); });
 }
 function tickVisRoot(s) {
   if (!s || TICK_IO.root === s) return;
   if (TICK_IO.io) TICK_IO.io.disconnect();
-  TICK_IO.root = s; TICK_IO.inter.clear(); TICK_VIS.clear();
+  TICK_IO.root = s; TICK_IO.inter.clear(); TICK_VIS.forEach(tickVisMark);
   TICK_IO.io = new IntersectionObserver(function (es) {
     const mids = {};
     es.forEach(function (e) { if (e.isIntersecting && e.target.isConnected) TICK_IO.inter.add(e.target); else TICK_IO.inter.delete(e.target); mids[e.target.dataset.mid] = 1; });
