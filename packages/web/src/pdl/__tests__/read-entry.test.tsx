@@ -255,14 +255,15 @@ it('keeps the canonical read when an acknowledgement is not caught up', async ()
 
 it('keeps the sidebar source through conversation changes and re-pulls it only on an explicit invalidation', async () => {
   vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/threads?view=sidebar') return Response.json({ threads: [] });
+    if (path === '/api/threads?view=sidebar&scope=startup') return Response.json({ threads: [] });
     if (path === '/api/labels') return Response.json([]);
     if (path === '/api/config/thread-attention') return Response.json({ groups: [], open: {} });
     throw new Error('Unexpected source read: ' + path);
   });
   let data = fixtureData();
   const hook = renderHook(() => useSidebarBindings(data, 1));
-  const reads = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/threads?view=sidebar');
+  const reads = () =>
+    vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/threads?view=sidebar&scope=startup');
   await waitFor(() => expect(reads()).toHaveLength(1));
   data = { ...data, threadId: 'another-thread', messages: [] };
   await act(hook.rerender);

@@ -69,7 +69,7 @@ it('uses the real organize snapshot and keeps the canonical group until the owne
     threadIds: ['new'],
     expectedGroups: preferences.groups.map(({ id, threadIds }) => ({ id, threadIds })),
   };
-  let pending!: Promise<boolean>;
+  let pending!: ReturnType<ReturnType<typeof useSidebarBindings>['action']>;
   await act(() => {
     pending = hook.result.current.action('sidebarGroupWrite', { value: JSON.stringify(command) });
   });

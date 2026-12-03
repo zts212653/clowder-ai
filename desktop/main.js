@@ -174,6 +174,8 @@ async function createMainWindow() {
         if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
         mainWindowPresentable = true;
         if (!updatePrompt?.presentPending()) mainWindow.show();
+        if (process.env.CLOWDER_QA_ENTRY_TIMING === '1')
+          require('./startup-plugin-entries').startOnce(mainWindow, APP_ORIGIN, startupTimeline);
       },
     }),
   );
@@ -198,7 +200,6 @@ function requestQuit(source = 'unknown') {
   lifecycle('quit-requested', { source });
   return shutdown.quitApp();
 }
-
 const quitApp = () => requestQuit('startup-failure');
 
 const getLifecycleState = () => ({ isQuitting, quitSource, trayAvailable: Boolean(tray), startupPhase });
@@ -326,7 +327,6 @@ app.on('ready', async () => {
   }));
   const upgradeResult = await updater.checkPendingUpgrade();
   if (upgradeResult === 'quitting' || isQuitting) return; // Installer/quit must not start services later.
-
   try {
     dbg('startAll() called');
     reportStartup('starting');
