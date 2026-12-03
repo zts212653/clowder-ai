@@ -1,7 +1,11 @@
 {
  "sidebarHistory": {
   "markAllRead": "Mark all as read",
-  "earlier": "Show earlier conversations"
+  "earlier": "Show earlier conversations",
+  "failed": "Could not load conversations.",
+  "empty": "No conversations yet.",
+  "refreshing": "Updating conversations…",
+  "stale": "Could not refresh conversations. Showing the last results."
  },
  "fold": {
   "viewMore": "View more",

@@ -56,6 +56,7 @@ export interface SidebarProjectionState {
   hasOlderThreads: boolean;
   pendingThreadCommands: Readonly<Record<string, PendingSidebarCommand>>;
   refreshing: boolean;
+  readFailed: boolean;
   applySidebarSnapshot: (
     snapshot: readonly SidebarSnapshotRow[],
     requestGeneration: number,
@@ -70,9 +71,20 @@ export interface SidebarProjectionState {
   failSidebarCommand: (commandId: string) => void;
   clearSidebarCommand: (threadId: string, field: SidebarCommandField) => void;
   setRefreshing: (refreshing: boolean) => void;
+  setReadFailed: (readFailed: boolean) => void;
+  resetForOwner: () => void;
 }
 
 let commandSequence = 0;
+const emptyProjection = {
+  rows: [],
+  appliedGeneration: 0,
+  hasCanonicalSnapshot: false,
+  hasOlderThreads: false,
+  pendingThreadCommands: {},
+  refreshing: false,
+  readFailed: false,
+};
 
 function commandKey(threadId: string, field: SidebarCommandField): string {
   return `${threadId}\u0000${field}`;
@@ -134,12 +146,7 @@ function retireObservedCommands(
 }
 
 export const useSidebarProjectionStore = create<SidebarProjectionState>((set, get) => ({
-  rows: [],
-  appliedGeneration: 0,
-  hasCanonicalSnapshot: false,
-  hasOlderThreads: false,
-  pendingThreadCommands: {},
-  refreshing: false,
+  ...emptyProjection,
 
   applySidebarSnapshot: (snapshot, requestGeneration, options = {}) => {
     const applyStartedAt = performance.now();
@@ -203,6 +210,8 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
   },
 
   setRefreshing: (refreshing) => set({ refreshing }),
+  setReadFailed: (readFailed) => set({ readFailed }),
+  resetForOwner: () => set(emptyProjection),
 }));
 
 export function projectSidebarRows(

@@ -128,6 +128,7 @@ vi.mock('@/utils/sidebar-thread-snapshot', () => ({
 }));
 
 import { configureDebug } from '@/debug/invocationEventDebug';
+import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { type SocketCallbacks, useSocket } from '../useSocket';
 
 function HookWrapper({ callbacks, threadId }: { callbacks: SocketCallbacks; threadId: string }) {
@@ -301,18 +302,31 @@ describe('useSocket reconnect catch-up (#276 intake)', () => {
       expect(mockRefreshSidebarThreadSnapshot).not.toHaveBeenCalled();
     });
 
-    it('invalidates the canonical sidebar snapshot when the document becomes visible', () => {
+    it.each([
+      { state: 'canonical', hasCanonicalSnapshot: true, readFailed: false, invalidations: 1 },
+      { state: 'pending', hasCanonicalSnapshot: false, readFailed: false, invalidations: 0 },
+      { state: 'failed refresh', hasCanonicalSnapshot: true, readFailed: true, invalidations: 0 },
+    ])('does not schedule a second sidebar recovery on visibility change with $state data', ({
+      hasCanonicalSnapshot,
+      readFailed,
+      invalidations,
+    }) => {
+      useSidebarProjectionStore.setState({ hasCanonicalSnapshot, readFailed });
       const callbacks: SocketCallbacks = { onMessage: vi.fn(), onIntentMode: vi.fn() };
-      act(() => {
-        root.render(React.createElement(HookWrapper, { callbacks, threadId: 'thread-1' }));
-      });
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      try {
+        act(() => {
+          root.render(React.createElement(HookWrapper, { callbacks, threadId: 'thread-1' }));
+        });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 
-      act(() => {
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
 
-      expect(mockRefreshSidebarThreadSnapshot).toHaveBeenCalledTimes(1);
+        expect(mockRefreshSidebarThreadSnapshot).toHaveBeenCalledTimes(invalidations);
+      } finally {
+        useSidebarProjectionStore.getState().resetForOwner();
+      }
     });
   });
 

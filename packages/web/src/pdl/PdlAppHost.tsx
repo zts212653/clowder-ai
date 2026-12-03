@@ -2315,20 +2315,24 @@ function ChatBinding({
   const actionRef = useRef(action);
   actionRef.current = action;
   const dataPublisher = useRef<() => void>(() => {});
-  const sidebarSnapshot = (): SidebarSnapshot => ({
-    ...(project.current?.sidebarData ?? {
-      owner: null,
-      classification: { phase: 'idle', error: '', newLabels: [], suggestions: [] },
-      attention: [],
-    }),
-    threads: current.current.threads,
-    load: current.current.threadsLoading ? 'loading' : '',
-    threadId: current.current.threadId,
-    executions: current.current.executions,
-    projectPins: [...(current.current.projectPins ?? [])],
-    projectNames: [...(current.current.projectNames ?? [])],
-    timeZone: current.current.me.timeZone,
-  });
+  const sidebarSnapshot = (): SidebarSnapshot => {
+    const source = project.current?.sidebarData;
+    const readState = source?.readState ?? (current.current.threadsLoading ? 'loading' : 'ready');
+    return {
+      ...(source ?? {
+        owner: null,
+        classification: { phase: 'idle', error: '', newLabels: [], suggestions: [] },
+        attention: [],
+      }),
+      threads: current.current.threads,
+      load: readState === 'loading' || readState === 'error' ? readState : '',
+      threadId: current.current.threadId,
+      executions: current.current.executions,
+      projectPins: [...(current.current.projectPins ?? [])],
+      projectNames: [...(current.current.projectNames ?? [])],
+      timeZone: current.current.me.timeZone,
+    };
+  };
   const lastInput = useRef<{ source: ChatData; chat: Record<string, unknown> }>();
   const inputSnapshot = (): ChatPort['data'] => {
     const source = exportSnapshot.current ?? current.current;
@@ -2623,6 +2627,7 @@ function ChatBinding({
           data={data}
           needed={needed}
           readGeneration={readGeneration}
+          socketConnected={socketConnected === true}
           workspace={workspace}
           fields={ui.current.f}
           ui={ui.current}

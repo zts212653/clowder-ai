@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
+import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 
 const mockApiFetch = vi.fn();
+const mockEnsureApiSession = vi.fn();
 const mockSetThreads = vi.fn();
 const mockUpdateThreadTitle = vi.fn();
 const mockInitThreadUnread = vi.fn();
@@ -9,6 +11,7 @@ const mockSetLoadingThreads = vi.fn();
 
 vi.mock('@/utils/api-client', () => ({
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+  ensureApiSession: () => mockEnsureApiSession(),
 }));
 
 vi.mock('@/utils/offline-store', () => ({
@@ -45,6 +48,7 @@ function snapshotResponse(threads: unknown[], hasOlderThreads?: boolean): Respon
 
 describe('refreshSidebarThreadSnapshot', () => {
   beforeEach(() => {
+    observeApiSessionOwner('sidebar-reader');
     vi.clearAllMocks();
     __resetSidebarRefreshForTests();
     nextMockGetGeneration = 0;
@@ -55,6 +59,7 @@ describe('refreshSidebarThreadSnapshot', () => {
       hasOlderThreads: false,
       pendingThreadCommands: {},
       refreshing: false,
+      readFailed: false,
     });
   });
 
@@ -80,9 +85,14 @@ describe('refreshSidebarThreadSnapshot', () => {
 
     const first = refreshSidebarThreadSnapshot();
     expect(mockApiFetch).toHaveBeenCalledTimes(1);
-    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: false,
-    });
+    expect(mockApiFetch).toHaveBeenCalledWith(
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: false,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
 
     resolveFetch(snapshotResponse(canonicalThreads));
 
@@ -137,8 +147,70 @@ describe('refreshSidebarThreadSnapshot', () => {
 
     await expect(invalidateSidebarProjection()).resolves.toBe(true);
 
-    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: true,
+    expect(mockApiFetch).toHaveBeenCalledWith(
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: true,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
+  });
+
+  it('waits for the browser session before reading a cold sidebar and reports a real bootstrap failure', async () => {
+    observeApiSessionOwner(null);
+    mockEnsureApiSession.mockRejectedValueOnce(new TypeError('offline'));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(false);
+    expect(mockApiFetch).not.toHaveBeenCalled();
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+
+    mockEnsureApiSession.mockImplementationOnce(async () => observeApiSessionOwner('sidebar-reader'));
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+    expect(useSidebarProjectionStore.getState()).toMatchObject({
+      readFailed: false,
+      hasCanonicalSnapshot: true,
+      rows: [],
     });
+  });
+
+  it('reports a non-array response as failed without replacing the last accepted rows', async () => {
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'last-confirmed' }]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    mockApiFetch.mockResolvedValueOnce(Response.json({ error: 'missing snapshot' }));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(false);
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('last-confirmed');
+  });
+
+  it('keeps same-owner rows during revalidation and discards a body arriving after an account switch', async () => {
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'alice-old' }]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    observeApiSessionOwner(null);
+    observeApiSessionOwner('sidebar-reader');
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('alice-old');
+
+    const old = snapshotResponse([{ id: 'alice-late' }]);
+    let releaseBody!: (value: { threads: { id: string }[] }) => void;
+    const readBody = vi.spyOn(old, 'json').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseBody = resolve;
+        }),
+    );
+    mockApiFetch.mockResolvedValueOnce(old);
+    const stale = refreshSidebarThreadSnapshot();
+    await vi.waitFor(() => expect(readBody).toHaveBeenCalledOnce());
+
+    observeApiSessionOwner('another-account');
+    expect(useSidebarProjectionStore.getState()).toMatchObject({ rows: [], hasCanonicalSnapshot: false });
+    expect(mockSetThreads).toHaveBeenLastCalledWith([], { persist: false });
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'bob' }]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    releaseBody({ threads: [{ id: 'alice-late' }] });
+    await expect(stale).resolves.toBe(false);
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('bob');
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(false);
   });
 });

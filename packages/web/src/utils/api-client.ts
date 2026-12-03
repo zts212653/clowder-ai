@@ -14,7 +14,12 @@ import { apiClientCopy } from './api-client.shell-copy';
 
 import { markApiGetGeneration } from './api-get-generation';
 import { resolveApiUrl } from './api-origin';
-import { observeApiSessionOwner } from './api-session-identity';
+import {
+  API_HTTP_RECOVERED,
+  type ApiSessionIdentity,
+  apiSessionIdentity,
+  observeApiSessionOwner,
+} from './api-session-identity';
 import { waitForPromiseWithSignal } from './bounded-fetch';
 import { configureConnectionDiagnostics, scheduleConnectionDiagnosticDelivery } from './connection-diagnostics';
 import { diagnosticFetch, recordConnectionNotice } from './connection-request-trace';
@@ -31,6 +36,7 @@ const API_REQUEST_TIMEOUT_MS = 30_000;
 let sessionGate: Promise<void> | null = null;
 let sessionRefresh: Promise<void> | null = null;
 let sessionCsrfToken: string | null = null;
+let interruptedHttpSession: ApiSessionIdentity | null = null;
 let lastSessionFailureToastAt = 0;
 configureConnectionDiagnostics(API_URL, () => sessionCsrfToken);
 
@@ -74,6 +80,8 @@ export interface ApiFetchOptions {
    * partitioning the exact-resource coordination key.
    */
   ifNoneMatch?: string | null;
+  /** An owner-specific read cannot be shared with or retried under another observed account. */
+  sessionIdentity?: ApiSessionIdentity;
 }
 
 interface GetGeneration {
@@ -85,6 +93,7 @@ interface GetGeneration {
   init: RequestInit | undefined;
   ifNoneMatch: string | null | undefined;
   notifyFailure: boolean | undefined;
+  sessionIdentity: ApiSessionIdentity | undefined;
   controller: AbortController;
   waiters: number;
 }
@@ -119,12 +128,24 @@ function notifySessionFailure() {
  * here so that whichever response completes first can reveal a runtime deploy (F294).
  */
 async function apiTransport(path: string, init: RequestInit, timeoutMs: number | null): Promise<Response> {
+  const owner = apiSessionIdentity.getSnapshot();
   const res = await diagnosticFetch(API_URL, path, init, timeoutMs);
   observeDeploymentRevisionHeader(res);
+  if (
+    interruptedHttpSession === owner &&
+    owner === apiSessionIdentity.getSnapshot() &&
+    (res.ok || res.status === 304) &&
+    path.startsWith('/api/') &&
+    !/^\/api\/(?:session|health|ready|diagnostics)(?:[/?]|$)/.test(path)
+  ) {
+    interruptedHttpSession = null;
+    // A roster or other HTTP response is only a hint. Confirm the same browser session first.
+    void refreshApiSession().catch(() => {});
+  }
   return res;
 }
 
-function ensureSession(): Promise<void> {
+export function ensureApiSession(): Promise<void> {
   if (sessionGate) return sessionGate;
   const gate = apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS)
     .then(async (res) => {
@@ -152,7 +173,7 @@ function ensureSession(): Promise<void> {
   return gate;
 }
 
-/** Revalidate the HttpOnly cookie before a new physical Socket handshake.
+/** Revalidate the HttpOnly cookie before reporting HTTP recovery or starting a new Socket handshake.
  * Parallel surfaces share one refresh; an older bootstrap finishes first so
  * its late Set-Cookie cannot overwrite the new server's session.
  */
@@ -162,6 +183,7 @@ export function refreshApiSession(): Promise<void> {
   const gate = (previous ?? Promise.resolve())
     .catch(() => undefined)
     .then(async () => {
+      const previousIdentity = apiSessionIdentity.getSnapshot();
       const res = await apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS);
       if (!res.ok) throw new Error(`session bootstrap failed (${res.status})`);
       const body = (typeof res.json === 'function' ? await res.json().catch(() => null) : null) as {
@@ -172,6 +194,10 @@ export function refreshApiSession(): Promise<void> {
       sessionCsrfToken = typeof body?.csrfToken === 'string' && body.csrfToken ? body.csrfToken : null;
       observeApiSessionOwner(body?.userId);
       scheduleConnectionDiagnosticDelivery();
+      if (previousIdentity.ownerUserId && previousIdentity === apiSessionIdentity.getSnapshot()) {
+        interruptedHttpSession = null;
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event(API_HTTP_RECOVERED));
+      }
     })
     .catch((err) => {
       if (sessionGate === gate) {
@@ -228,7 +254,11 @@ function withSessionCsrf(init?: RequestInit): RequestInit | undefined {
   return { ...init, headers };
 }
 
-function exactGetKey(path: string, init?: RequestInit): string {
+function exactGetKey(
+  path: string,
+  init: RequestInit | undefined,
+  sessionIdentity: ApiSessionIdentity | undefined,
+): string {
   const headers: [string, string][] = [];
   new Headers(init?.headers).forEach((value, name) => {
     headers.push([name, value]);
@@ -246,6 +276,7 @@ function exactGetKey(path: string, init?: RequestInit): string {
     referrerPolicy: init?.referrerPolicy ?? null,
     integrity: init?.integrity ?? null,
     keepalive: init?.keepalive ?? null,
+    sessionGeneration: sessionIdentity?.generation ?? null,
   });
 }
 
@@ -254,9 +285,13 @@ async function performApiFetch(
   init?: RequestInit,
   timeoutMs: number | null = API_REQUEST_TIMEOUT_MS,
   notifyFailure = true,
+  sessionIdentity?: ApiSessionIdentity,
 ): Promise<Response> {
   try {
-    const response = await performSessionRequest(path, init, timeoutMs, notifyFailure);
+    const response = await performSessionRequest(path, init, timeoutMs, notifyFailure, sessionIdentity);
+    if (sessionIdentity && sessionIdentity === apiSessionIdentity.getSnapshot() && response.status >= 500) {
+      interruptedHttpSession = sessionIdentity;
+    }
     if (notifyFailure && connectionFailureToastId !== null) {
       const toastState = useToastStore.getState();
       const notice = toastState.toasts.find((toast) => toast.id === connectionFailureToastId);
@@ -276,6 +311,14 @@ async function performApiFetch(
     }
     return response;
   } catch (error) {
+    if (
+      sessionIdentity &&
+      sessionIdentity === apiSessionIdentity.getSnapshot() &&
+      !init?.signal?.aborted &&
+      error instanceof Error &&
+      (error.name === 'TypeError' || error.name === 'TimeoutError')
+    )
+      interruptedHttpSession = sessionIdentity;
     if (notifyFailure && !init?.signal?.aborted) reportApiConnectionFailure(error);
     throw error;
   }
@@ -286,9 +329,16 @@ async function performSessionRequest(
   init?: RequestInit,
   timeoutMs: number | null = API_REQUEST_TIMEOUT_MS,
   notifyFailure = true,
+  sessionIdentity?: ApiSessionIdentity,
 ): Promise<Response> {
-  const initialSessionGate = ensureSession();
+  const checkSession = () => {
+    if (sessionIdentity && apiSessionIdentity.getSnapshot() !== sessionIdentity) {
+      throw new DOMException('The browser session changed.', 'AbortError');
+    }
+  };
+  const initialSessionGate = ensureApiSession();
   await traceSaveTransport(init, 'session.wait', () => waitForPromiseWithSignal(initialSessionGate, init?.signal));
+  checkSession();
   const normalized = withSessionCsrf(ensureBodyForMutation(init));
   const res = await traceSaveTransport(
     init,
@@ -307,9 +357,11 @@ async function performSessionRequest(
   if (res.status !== 401) return res;
 
   // Session expired (API restart, cookie cleared). Re-establish and retry once.
+  checkSession();
   invalidateSession(initialSessionGate);
-  const refreshedSessionGate = ensureSession();
+  const refreshedSessionGate = ensureApiSession();
   await traceSaveTransport(init, 'session.refresh', () => waitForPromiseWithSignal(refreshedSessionGate, init?.signal));
+  checkSession();
   const refreshed = withSessionCsrf(ensureBodyForMutation(init));
   const retryRes = await traceSaveTransport(
     init,
@@ -334,6 +386,7 @@ function createGetGeneration(
   init: RequestInit | undefined,
   ifNoneMatch: string | null | undefined,
   notifyFailure: boolean | undefined,
+  sessionIdentity: ApiSessionIdentity | undefined,
 ): GetGeneration {
   let resolve!: (response: Response) => void;
   let reject!: (error: unknown) => void;
@@ -351,6 +404,7 @@ function createGetGeneration(
     init: { ...init, signal: controller.signal },
     ifNoneMatch,
     notifyFailure,
+    sessionIdentity,
     controller,
     waiters: 0,
   };
@@ -365,7 +419,13 @@ function physicalGetInit(generation: GetGeneration): RequestInit | undefined {
 }
 
 function startGetGeneration(key: string, state: GetCoordinationState, generation: GetGeneration): void {
-  void performApiFetch(generation.path, physicalGetInit(generation), undefined, generation.notifyFailure)
+  void performApiFetch(
+    generation.path,
+    physicalGetInit(generation),
+    undefined,
+    generation.notifyFailure,
+    generation.sessionIdentity,
+  )
     .then(generation.resolve, generation.reject)
     .finally(() => finishGetGeneration(key, state, generation));
 }
@@ -388,18 +448,19 @@ async function coordinatedGet(
   afterCurrentGet: boolean,
   ifNoneMatch: string | null | undefined,
   notifyFailure: boolean | undefined,
+  sessionIdentity: ApiSessionIdentity | undefined,
 ): Promise<Response> {
-  const key = exactGetKey(path, init);
+  const key = exactGetKey(path, init, sessionIdentity);
   let state = coordinatedGets.get(key);
   let generation: GetGeneration;
 
   if (!state) {
-    generation = createGetGeneration(path, init, ifNoneMatch, notifyFailure);
+    generation = createGetGeneration(path, init, ifNoneMatch, notifyFailure, sessionIdentity);
     state = { active: generation, trailing: null };
     coordinatedGets.set(key, state);
     startGetGeneration(key, state, generation);
   } else if (afterCurrentGet) {
-    state.trailing ??= createGetGeneration(path, init, ifNoneMatch, notifyFailure);
+    state.trailing ??= createGetGeneration(path, init, ifNoneMatch, notifyFailure, sessionIdentity);
     generation = state.trailing;
   } else {
     generation = state.active;
@@ -447,7 +508,14 @@ export async function apiFetch(path: string, init?: RequestInit, options?: ApiFe
     throw init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
   }
   if (requestMethod(init) === 'GET') {
-    return coordinatedGet(path, init, options?.afterCurrentGet === true, options?.ifNoneMatch, options?.notifyFailure);
+    return coordinatedGet(
+      path,
+      init,
+      options?.afterCurrentGet === true,
+      options?.ifNoneMatch,
+      options?.notifyFailure,
+      options?.sessionIdentity,
+    );
   }
   return performApiFetch(path, init, options?.mutationTimeoutMs, options?.notifyFailure);
 }

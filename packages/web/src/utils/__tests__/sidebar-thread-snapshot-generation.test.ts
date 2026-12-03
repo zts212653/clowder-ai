@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 
 const mockSetThreads = vi.fn();
 const mockInitThreadUnread = vi.fn();
@@ -56,6 +57,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    observeApiSessionOwner('sidebar-reader');
     vi.clearAllMocks();
     __resetSidebarRefreshForTests();
     useSidebarProjectionStore.setState({
@@ -75,7 +77,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     const business = deferred<Response>();
     let businessCalls = 0;
     globalThis.fetch = vi.fn((url: string) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       businessCalls += 1;
       return business.promise;
     }) as typeof fetch;
@@ -93,7 +95,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     const generations = [deferred<Response>(), deferred<Response>()];
     let businessCalls = 0;
     globalThis.fetch = vi.fn((url: string) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       return generations[businessCalls++]?.promise ?? Promise.reject(new Error('unexpected generation'));
     }) as typeof fetch;
 
@@ -110,13 +112,34 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('trailing');
   });
 
+  it('lets a successful trailing generation clear an older shared failure', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let businessCalls = 0;
+    globalThis.fetch = vi.fn((url: string) => {
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
+      return (++businessCalls === 1 ? first : second).promise;
+    }) as typeof fetch;
+    const current = refreshSidebarThreadSnapshot();
+    await vi.waitFor(() => expect(businessCalls).toBe(1));
+    const trailing = invalidateSidebarProjection();
+    const peer = refreshSidebarThreadSnapshot();
+    first.resolve(Response.json({}, { status: 503 }));
+    await expect(Promise.all([current, peer])).resolves.toEqual([false, false]);
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+    await vi.waitFor(() => expect(businessCalls).toBe(2));
+    second.resolve(snapshot('recovered'));
+    await expect(trailing).resolves.toBe(true);
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(false);
+  });
+
   it('keeps conditional invalidations to one active and one trailing observation', async () => {
     const etag = '"sidebar-seed"';
     const unchanged = [deferred<Response>(), deferred<Response>()];
     const conditionalHeaders: Array<string | null> = [];
     let businessCalls = 0;
     globalThis.fetch = vi.fn((url: string, init?: RequestInit) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       conditionalHeaders.push(new Headers(init?.headers).get('if-none-match'));
       businessCalls += 1;
       if (businessCalls === 1) return Promise.resolve(snapshot('seed', etag));
@@ -148,7 +171,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     let inFlight = 0;
     let maxInFlight = 0;
     globalThis.fetch = vi.fn((url: string, init?: RequestInit) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       const callIndex = businessCalls++;
       conditionalHeaders.push(new Headers(init?.headers).get('if-none-match'));
       inFlight += 1;

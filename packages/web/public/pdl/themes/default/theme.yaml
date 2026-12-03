@@ -18791,7 +18791,26 @@ pdl:
     nav.threads:
       vm: navThreads
       loading: t:common.loading
+      error: t:sidebarHistory.failed
+      retry:
+        act: sidebarRetry
       blocks:
+        - type: empty
+          when: $.readEmpty
+          text: t:sidebarHistory.empty
+        - type: notice
+          when: $.readNotice
+          text: $.readNotice
+          tone:
+            of: $.stale
+            map:
+              "true": warn
+              _: info
+          action:
+            type: button
+            when: $.stale
+            label: t:common.retry
+            act: sidebarRetry
         - type: empty
           text: t:chat.sidebar.tag.empty
           when: $.empty

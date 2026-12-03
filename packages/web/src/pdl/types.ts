@@ -76,7 +76,7 @@ export interface ChatUiState {
 
 export interface SidebarSnapshot extends SidebarSource {
   threads: import('./chat-models').ChatData['threads'];
-  /** The thread list's first read is still running. */
+  /** Rendering state before the first canonical list has been received. */
   load: string;
   threadId: string;
   executions: import('./chat-models').ChatData['executions'];

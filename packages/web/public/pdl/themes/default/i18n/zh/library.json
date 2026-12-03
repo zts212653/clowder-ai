@@ -176,7 +176,11 @@
  },
  "sidebarHistory": {
   "markAllRead": "全部标为已读",
-  "earlier": "查看更早会话"
+  "earlier": "查看更早会话",
+  "failed": "会话列表加载失败。",
+  "empty": "暂无会话。",
+  "refreshing": "正在更新会话列表…",
+  "stale": "会话列表更新失败，显示上次结果。"
  },
  "frame": {
   "openInWorkbench": "在工作台里打开{0}",

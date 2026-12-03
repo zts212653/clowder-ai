@@ -360,7 +360,14 @@ function bindSidebar() {
   VM.navThreads = function () {
     const data = sidebarData();
     if (data.load) return { load: data.load };
-    const model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag }),
+    if (data.readState === 'empty') return { readEmpty: true, sections: [] };
+    const stale = data.readState === 'stale',
+      readNotice = stale
+        ? tc('sidebarHistory.stale')
+        : data.readState === 'refreshing'
+          ? tc('sidebarHistory.refreshing')
+          : '',
+      model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
       o = owner();
     if (CS.group !== 'recent' || !o) return model;
     const groupRows = groups(o),
@@ -505,6 +512,9 @@ function bindSidebar() {
   };
   VM.cafeNavEarlier = function () {
     return sidebarData().hasOlderThreads;
+  };
+  A.sidebarRetry = function () {
+    return chatAction('sidebarRetry');
   };
   A.sidebarLoadEarlier = async function () {
     if ((await chatAction('sidebarLoadEarlier')) === false) toast(tc('common.dataError'));

@@ -1,7 +1,7 @@
 import { getThreadIdFromPathname } from '@/components/ThreadSidebar/thread-navigation';
 import { type Thread, useChatStore } from '@/stores/chatStore';
 import { parseSidebarSnapshotRows, useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
-import { apiFetch } from '@/utils/api-client';
+import { apiFetch, ensureApiSession } from '@/utils/api-client';
 import { getApiGetGeneration } from '@/utils/api-get-generation';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { loadSidebarSnapshot } from '@/utils/offline-store';
@@ -12,19 +12,33 @@ type SidebarThread = Thread & {
   hasUserMention?: boolean;
 };
 
-let activeRefreshCallers = 0;
-let expandingEarlier = 0;
-const validators: Record<'startup' | 'full', string | null> = { startup: null, full: null };
-let validatorOwner = apiSessionIdentity.getSnapshot();
-let fullSnapshotOwner: string | null = null;
-
-function isUnchangedSnapshot(response: Response, responseEtag: string | null, scope: 'startup' | 'full'): boolean {
-  if (response.status === 304) {
-    if (responseEtag) validators[scope] = responseEtag;
-    return true;
-  }
-  return Boolean(responseEtag && responseEtag === validators[scope]);
+function createReadScope() {
+  return {
+    identity: apiSessionIdentity.getSnapshot(),
+    controller: new AbortController(),
+    validators: { startup: null, full: null } as Record<'startup' | 'full', string | null>,
+    active: 0,
+    latest: 0,
+    expandingEarlier: 0,
+    fullSnapshot: false,
+  };
 }
+
+let readScope = createReadScope();
+let confirmedOwner = readScope.identity.ownerUserId;
+apiSessionIdentity.subscribe(() => {
+  const previous = readScope;
+  readScope = createReadScope();
+  previous.controller.abort();
+  const owner = readScope.identity.ownerUserId;
+  if (owner && confirmedOwner && owner !== confirmedOwner) {
+    useSidebarProjectionStore.getState().resetForOwner();
+    const chat = useChatStore.getState();
+    chat.setThreads([], { persist: false });
+    chat.setLoadingThreads(true);
+  } else if (previous.active) useSidebarProjectionStore.getState().setRefreshing(false);
+  if (owner) confirmedOwner = owner;
+});
 
 function hydrateLegacyThreadStore(threads: SidebarThread[], hasOlderThreads: boolean): void {
   // Sidebar reads only the narrow projection above. Keep the wider response
@@ -45,63 +59,72 @@ function hydrateLegacyThreadStore(threads: SidebarThread[], hasOlderThreads: boo
 
 async function applySidebarResponse(
   response: Response,
-  responseEtag: string | null,
+  ifNoneMatch: string | null,
   scope: 'startup' | 'full',
-): Promise<boolean> {
-  const payload = (await response.json()) as { threads?: SidebarThread[]; hasOlderThreads?: boolean };
-  const hasOlderThreads = scope === 'startup' && payload.hasOlderThreads === true;
-  const threads = Array.isArray(payload.threads) ? payload.threads : [];
-  const rows = parseSidebarSnapshotRows(threads);
+  read: typeof readScope,
+): Promise<boolean | null> {
+  if (read !== readScope) return null;
   const generation = getApiGetGeneration(response);
+  const projection = useSidebarProjectionStore.getState();
+  if (generation !== null && generation < projection.appliedGeneration) return null;
+  const etag = response.headers.get('etag');
+  if (response.status === 304 && ifNoneMatch) {
+    if (etag) read.validators[scope] = etag;
+    return true;
+  }
+  if (!response.ok) return false;
+  if (etag && etag === read.validators[scope]) return true;
+  const payload = (await response.json()) as { threads?: SidebarThread[]; hasOlderThreads?: boolean } | null;
+  if (read !== readScope) return null;
+  if (!Array.isArray(payload?.threads)) return false;
+  const hasOlderThreads = scope === 'startup' && payload.hasOlderThreads === true;
+  const threads = payload.threads;
+  const rows = parseSidebarSnapshotRows(threads);
   if (generation == null) return false;
   const applied = useSidebarProjectionStore.getState().applySidebarSnapshot(rows, generation, { hasOlderThreads });
   if (!applied) {
     // A peer consuming the same cloned physical response may have committed
     // this exact generation first. That caller still observed canonical truth.
     const observedByPeer = useSidebarProjectionStore.getState().appliedGeneration === generation;
-    if (observedByPeer && responseEtag) validators[scope] = responseEtag;
-    return observedByPeer;
+    if (observedByPeer && etag) read.validators[scope] = etag;
+    return observedByPeer ? true : null;
   }
-  if (responseEtag) validators[scope] = responseEtag;
+  if (etag) read.validators[scope] = etag;
   hydrateLegacyThreadStore(threads, hasOlderThreads);
   return true;
 }
 
-async function fetchAndApplySidebarSnapshot(afterCurrentGet: boolean, includeEarlier: boolean): Promise<boolean> {
+async function fetchAndApplySidebarSnapshot(
+  read: typeof readScope,
+  afterCurrentGet: boolean,
+  includeEarlier: boolean,
+): Promise<boolean | null> {
   try {
-    const owner = apiSessionIdentity.getSnapshot();
-    if (validatorOwner !== owner) {
-      validatorOwner = owner;
-      validators.startup = validators.full = null;
-      fullSnapshotOwner = null;
-    }
-    const scope =
-      expandingEarlier > 0 || (owner.ownerUserId !== null && fullSnapshotOwner === owner.ownerUserId)
-        ? 'full'
-        : 'startup';
+    const scope = read.expandingEarlier > 0 || read.fullSnapshot ? 'full' : 'startup';
     const receipts = Object.values(useSidebarProjectionStore.getState().pendingThreadCommands).filter(
       (command) => command.field === 'title' && command.confirmed,
     );
-    const ifNoneMatch = validators[scope];
+    const ifNoneMatch = read.validators[scope];
     const active = typeof window === 'undefined' ? 'default' : getThreadIdFromPathname(window.location.pathname);
     const path =
       scope === 'full'
         ? '/api/threads?view=sidebar'
         : '/api/threads?view=sidebar&scope=startup' +
-          (active === 'default' ? '' : '&activeThreadId=' + encodeURIComponent(active));
-    const response = await apiFetch(path, undefined, {
-      // A read begun before these PATCH receipts may still carry the previous title.
-      afterCurrentGet: afterCurrentGet || receipts.length > 0,
-      ...(ifNoneMatch ? { ifNoneMatch } : {}),
-    });
-    if (owner.ownerUserId !== null && apiSessionIdentity.getSnapshot() !== owner) return false;
-    if (!response.ok && response.status !== 304) return false;
-    const responseEtag = response.headers.get('etag');
-    const observed =
-      isUnchangedSnapshot(response, responseEtag, scope) ||
-      (response.ok && (await applySidebarResponse(response, responseEtag, scope)));
-    if (!observed) return false;
-    if (includeEarlier) fullSnapshotOwner = apiSessionIdentity.getSnapshot().ownerUserId;
+          (active === 'default' ? '' : `&activeThreadId=${encodeURIComponent(active)}`);
+    const response = await apiFetch(
+      path,
+      { signal: read.controller.signal },
+      {
+        // A read begun before these PATCH receipts may still carry the previous title.
+        afterCurrentGet: afterCurrentGet || receipts.length > 0,
+        ...(ifNoneMatch ? { ifNoneMatch } : {}),
+        sessionIdentity: read.identity,
+      },
+    );
+    const observed = await applySidebarResponse(response, ifNoneMatch, scope, read);
+    if (read !== readScope) return null;
+    if (observed !== true) return observed;
+    if (includeEarlier) read.fullSnapshot = true;
     if (receipts.length) {
       const projection = useSidebarProjectionStore.getState();
       const pendingIds = new Set(Object.values(projection.pendingThreadCommands).map((command) => command.id));
@@ -115,20 +138,35 @@ async function fetchAndApplySidebarSnapshot(afterCurrentGet: boolean, includeEar
     }
     return true;
   } catch {
-    return false;
+    return read === readScope ? false : null;
   }
 }
 
 async function runSidebarRefresh(afterCurrentGet: boolean, includeEarlier = false): Promise<boolean> {
-  activeRefreshCallers += 1;
-  if (includeEarlier) expandingEarlier += 1;
+  if (!readScope.identity.ownerUserId) {
+    const pending = readScope;
+    await ensureApiSession().catch(() => {});
+    if (!readScope.identity.ownerUserId) {
+      if (pending === readScope) useSidebarProjectionStore.getState().setReadFailed(true);
+      return false;
+    }
+  }
+  const read = readScope;
+  const attempt = ++read.latest;
+  read.active += 1;
+  if (includeEarlier) read.expandingEarlier += 1;
   useSidebarProjectionStore.getState().setRefreshing(true);
   try {
-    return await fetchAndApplySidebarSnapshot(afterCurrentGet, includeEarlier);
+    const result = await fetchAndApplySidebarSnapshot(read, afterCurrentGet, includeEarlier);
+    if (read === readScope) {
+      if (result === true) useSidebarProjectionStore.getState().setReadFailed(false);
+      else if (result === false && attempt === read.latest) useSidebarProjectionStore.getState().setReadFailed(true);
+    }
+    return result === true;
   } finally {
-    activeRefreshCallers -= 1;
-    if (includeEarlier) expandingEarlier -= 1;
-    if (activeRefreshCallers === 0) useSidebarProjectionStore.getState().setRefreshing(false);
+    read.active -= 1;
+    if (includeEarlier) read.expandingEarlier -= 1;
+    if (read === readScope && read.active === 0) useSidebarProjectionStore.getState().setRefreshing(false);
   }
 }
 
@@ -153,9 +191,10 @@ export function readEarlierSidebarThreads(): Promise<boolean> {
 }
 
 export async function bootstrapSidebarThreadSnapshot(): Promise<boolean> {
+  const read = readScope;
   try {
     const cached = await loadSidebarSnapshot();
-    if (!cached) return false;
+    if (!cached || read !== readScope) return false;
     return useSidebarProjectionStore.getState().applySidebarSnapshot(cached, 0, { source: 'cache' });
   } catch {
     return false;
@@ -163,9 +202,7 @@ export async function bootstrapSidebarThreadSnapshot(): Promise<boolean> {
 }
 
 export function __resetSidebarRefreshForTests(): void {
-  activeRefreshCallers = expandingEarlier = 0;
-  validators.startup = validators.full = null;
-  fullSnapshotOwner = null;
-  validatorOwner = apiSessionIdentity.getSnapshot();
+  readScope = createReadScope();
+  confirmedOwner = readScope.identity.ownerUserId;
   __resetSidebarProjectionObservabilityForTests();
 }
