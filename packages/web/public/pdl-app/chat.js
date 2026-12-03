@@ -510,11 +510,17 @@ function chatLive(id, turn, threadId) {
   return source[id] === 'done' ? '' : source[id] || '';
 }
 function chatAction(name, d, el) {
+  let previousThread;
   return Promise.resolve()
     .then(function () {
+      if (name === 'thread' && S.route === 'chat') previousThread = S.thread;
       return chatPort.action(name, d || {}, el);
     })
     .then(function (value) {
+      // A switch committed by chatUpdate already drew the new chat synchronously.
+      if (previousThread !== undefined && S.route === 'chat' && previousThread !== S.thread && d?.id === S.thread) {
+        return value;
+      }
       // A host action's effects arrive as data pushes or as changes to CS; the engine works out what changed.
       return chatDataRender().then(function () {
         return value;
