@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 
-test('DSH resets native preferences on the same session, including after replacing the ACP process', async () => {
+async function verifyDefaultsAfterChildReplacement(preexisting) {
   const root = mkdtempSync(join(tmpdir(), 'acp-dsh-native-defaults-'));
   const fixture = join(root, 'dsh-fixture.mjs');
   const transcript = join(root, 'wire.jsonl');
@@ -75,6 +75,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     });
   };
   const oldId = 'old-dsh-id';
+  if (preexisting) {
+    writeFileSync(
+      join(root, 'native-state.json'),
+      JSON.stringify({ model: 'flash', effort: 'high', history: ['first reply'] }),
+    );
+  }
   const invoke = async (service, model, effort, sessionId) => {
     const messages = [];
     for await (const message of service.invoke('continue', {
@@ -92,7 +98,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   };
   try {
     let service = await newService();
-    await invoke(service, 'pro', 'low');
+    await invoke(service, 'pro', 'low', preexisting ? oldId : undefined);
     await invoke(service, 'pro', '', oldId);
     await invoke(service, '', 'low', oldId);
     await invoke(service, 'pro', 'low', oldId);
@@ -112,10 +118,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     );
     assert.deepEqual(
       wire.filter(([method]) => method === 'session/new' || method === 'session/resume'),
-      [
-        ['session/new', null],
-        ['session/resume', oldId],
-      ],
+      [preexisting ? ['session/resume', oldId] : ['session/new', null], ['session/resume', oldId]],
     );
     assert.deepEqual(
       wire.filter(([method]) => method === 'session/prompt'),
@@ -125,4 +128,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     await client?.close();
     rmSync(root, { recursive: true, force: true });
   }
-});
+}
+
+test('DSH resets native preferences on the same session, including after replacing the ACP process', () =>
+  verifyDefaultsAfterChildReplacement(false));
+test('DSH remembers defaults before its first override on a pre-existing session', () =>
+  verifyDefaultsAfterChildReplacement(true));

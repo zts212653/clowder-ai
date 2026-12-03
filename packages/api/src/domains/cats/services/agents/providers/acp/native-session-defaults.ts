@@ -67,10 +67,9 @@ export async function configureDshNativeSession(
   preferences: Preferences,
   fresh: boolean,
 ) {
-  const defaults = fresh
-    ? { base: replayableSessionPreferences(session), modelEfforts: new Map<string, string>() }
-    : dshDefaults.get(scope);
-  if (!defaults) return applySessionConfiguration(client, session, preferences);
+  const cached = fresh ? undefined : dshDefaults.get(scope);
+  if (!fresh && !cached && preferences.model === undefined && preferences.effort === undefined) return session;
+  const defaults = cached ?? { base: replayableSessionPreferences(session), modelEfforts: new Map<string, string>() };
 
   const selected = await applySessionConfiguration(client, session, {
     model: preferences.model ?? defaults.base.model,
@@ -84,8 +83,10 @@ export async function configureDshNativeSession(
     preferences.model === undefined || observed.model === defaults.base.model
       ? defaults.base.effort
       : defaults.modelEfforts.get(observed.model ?? '');
-  rememberDshDefaults(scope, defaults);
-  return applySessionConfiguration(client, selected, { effort: preferences.effort ?? defaultEffort });
+  const configured = await applySessionConfiguration(client, selected, { effort: preferences.effort ?? defaultEffort });
+  // A pre-existing ID can supply its prior settings only when this Host actually changes them.
+  if (fresh || cached || configured !== session) rememberDshDefaults(scope, defaults);
+  return configured;
 }
 
 function rememberDshDefaults(scope: string, defaults: DshDefaults) {
