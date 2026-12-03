@@ -51,6 +51,7 @@ import type {
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import { canAccessThread, isSharedDefaultThread } from '../domains/guides/guide-state-access.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
+import { pathsEqual } from '../utils/project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { createSessionListReadDiagnostics } from './session-list-read-diagnostics.js';
 
@@ -733,7 +734,13 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
       } catch (error) {
         return reply.status(409).send(localSessionFailure(error));
       }
-      if (importMetadata.projectPath !== thread.projectPath || importMetadata.sessionId !== cliSessionId) {
+      const project = resolve(importMetadata.projectPath);
+      const sameProject =
+        thread.projectPath &&
+        (process.platform === 'win32'
+          ? pathsEqual(project, resolve(thread.projectPath))
+          : importMetadata.projectPath === thread.projectPath);
+      if (!sameProject || importMetadata.sessionId !== cliSessionId) {
         return reply
           .status(409)
           .send({ code: 'SESSION_PROJECT_MISMATCH', error: 'The project must follow the original session' });
@@ -742,7 +749,6 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
         return reply.status(503).send({ error: 'Session execution boundary verification is unavailable' });
       try {
         importBoundary = await opts.resolveImportExecutionBoundary({ catId: catId as CatId, threadId, userId });
-        const project = resolve(importMetadata.projectPath);
         const expectedRoot = process.platform === 'win32' ? project.toLowerCase() : project;
         if (importBoundary.clientId !== importMetadata.clientId || importBoundary.workspaceRoot !== expectedRoot)
           throw new Error('Imported session execution boundary does not match the inspected client and project');
