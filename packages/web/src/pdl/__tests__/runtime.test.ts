@@ -503,6 +503,38 @@ async function boot(
 }
 
 it.each([
+  { active: 'sys:1', view: 'works.recent' },
+  { active: 'pkg:v2', view: 'v2.home.works' },
+])('offers All Works without retry for an incomplete recent read in $active', async ({ active, view }) => {
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      data.threadId = 'default';
+    },
+    undefined,
+    {},
+    (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes'
+          ? Promise.resolve({ themes: { active, customs: [] } })
+          : get(path, params);
+    },
+    {},
+    { recentWorks: { projectId: null, load: 'partial', artifacts: [] } },
+  );
+  try {
+    const section = w.document.createElement('div');
+    section.innerHTML = w.eval('pdlView(' + JSON.stringify(view) + ')');
+    expect(section.textContent).toContain('暂未确认近期作品，可到全部作品查看更多记录。');
+    expect(section.querySelector('[data-act="wsTool"][data-k="works-t"]')?.textContent).toContain('全部');
+    expect(section.querySelector('[data-act="cafeRwRetry"]')).toBeNull();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each([
   { label: 'missing from the catalog', status: null, missing: true },
   { label: 'removed between listing and loading', status: 404, missing: true },
   { label: 'temporarily unreadable', status: 503, missing: false },

@@ -31,8 +31,7 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
         if (!abort.signal.aborted)
           setRead({
             projectId,
-            // A bounded read that stopped early still shows what it found; only an empty one cannot claim "none".
-            load: result.artifacts.length ? '' : result.complete ? 'empty' : 'error',
+            load: result.artifacts.length ? '' : result.complete ? 'empty' : 'partial',
             artifacts: result.artifacts.map((work) => ({ ...work, navigationId: workKey(work) })),
           });
       },

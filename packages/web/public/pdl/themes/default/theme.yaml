@@ -9290,8 +9290,20 @@ pdl:
                 k: works-t
                 view: global
           blocks:
+            - type: notice
+              text: t:home.recentWorksPartial
+              when:
+                of: $.rw.load
+                map:
+                  partial: true
+                  _: false
             - type: list
               id: home-rw
+              when:
+                of: $.rw.load
+                map:
+                  partial: false
+                  _: true
               from: $.rw.works.items
               row: works.item
               load: $.rw.load

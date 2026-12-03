@@ -1,4 +1,7 @@
 {
+  "home": {
+    "recentWorksPartial": "Recent works could not be confirmed. Browse All Works for more entries."
+  },
   "threadSettings": {
     "reveal": {
       "title": "Reveal private messages"
