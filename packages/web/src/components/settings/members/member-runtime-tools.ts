@@ -1,6 +1,6 @@
 import type { AgentClientLibrary } from '@/hooks/useAgentClientLibraries';
 import { isDshMember } from '@/lib/member-model-display';
-import { type HubCatEditorFormState, splitCommandArgs } from '../../hub-cat-editor.model';
+import { type HubCatEditorFormState, splitCommandArgs, standaloneMemberRuntime } from '../../hub-cat-editor.model';
 import type { MemberText } from './MemberRuntimeFields';
 import { MANUAL_RUNTIME_CHOICES } from './manual-runtime-choices';
 import {
@@ -19,14 +19,19 @@ export function memberRuntimeTools(
   form?: HubCatEditorFormState,
 ): RuntimeChoice[] {
   const pluginTools: RuntimeChoice[] = libraries.flatMap((library) =>
-    library.clients.map((client) => ({
-      id: client.ref,
-      label: client.name,
-      clientId: 'acp',
-      installed: client.available,
-      models: [],
-      acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] },
-    })),
+    library.clients.map((client) => {
+      const native = standaloneMemberRuntime(client.ref);
+      return {
+        id: client.ref,
+        label: client.name,
+        clientId: native?.clientId ?? 'acp',
+        installed: client.available,
+        models: [],
+        ...(native
+          ? { memberCarrier: native.carrier }
+          : { acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] } }),
+      };
+    }),
   );
   const tools = [
     ...runtimes,

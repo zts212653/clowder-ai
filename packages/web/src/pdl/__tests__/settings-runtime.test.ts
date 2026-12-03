@@ -7,6 +7,7 @@ import { runInContext } from 'node:vm';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
+import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import { apiFetch } from '@/utils/api-client';
 import { chatModels } from '../chat-models';
 import { scriptSources } from '../runtime';
@@ -901,7 +902,11 @@ it('projects the inherited member model and its source from the requested catalo
 });
 
 describe('r3b36 member menus through copied controls', () => {
-  async function memberEditor(theme = 'sys:1', initialCat?: Partial<ReturnType<typeof fixtureData>['cats'][number]>) {
+  async function memberEditor(
+    theme = 'sys:1',
+    initialCat?: Partial<ReturnType<typeof fixtureData>['cats'][number]>,
+    runtimes: RuntimeChoice[] = [],
+  ) {
     const env = await boot(undefined, undefined, undefined, undefined, undefined, theme),
       { w, action, data, port } = env;
     if (initialCat) {
@@ -915,7 +920,7 @@ describe('r3b36 member menus through copied controls', () => {
       blank: initialState(),
       codex: { sandboxMode: 'workspace-write', approvalPolicy: 'on-request' },
       strategies: [],
-      runtimes: [],
+      runtimes: runtimes.map((row) => ({ ...row, form: runtimeDefaults(row) })),
       libraries: [],
       clients: CLIENT_OPTIONS.map((client) => ({
         id: client.value,
@@ -933,6 +938,85 @@ describe('r3b36 member menus through copied controls', () => {
     await w.__settled();
     return env;
   }
+  it.each([
+    'sys:1',
+    'pkg:v2',
+  ])('preserves the original account when selecting an App Server plugin in %s', async (theme) => {
+    const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+    const runtimes: RuntimeChoice[] = [
+      {
+        id: ref,
+        label: 'Codex App Server',
+        clientId: 'openai',
+        memberCarrier: 'app_server',
+        installed: true,
+        models: [],
+      },
+      {
+        id: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
+        label: 'Claude SDK',
+        clientId: 'anthropic',
+        memberCarrier: 'sdk',
+        installed: true,
+        models: [],
+      },
+      { id: 'dsh', label: 'DSH', clientId: 'acp', installed: true, models: [], dshDesktop: true,
+        acp: { command: 'dsh.cmd', startupArgs: ['--profile', 'acp'] } },
+    ];
+    const member = {
+      clientId: 'openai',
+      carrier: 'app_server' as const,
+      configurationSource: 'managed_account' as const,
+      accountRef: 'saved-account',
+      accountBindingMode: 'follow' as const,
+      defaultModel: 'saved-model',
+      mcpSupport: false,
+    };
+    const { dom, w, action } = await memberEditor(theme, member, runtimes);
+    try {
+      const picker = w.document.getElementById('f-runtime') as HTMLSelectElement;
+      expect(Array.from(picker.options, (option) => option.value)).toEqual(['', ref]);
+      picker.value = ref;
+      picker.dispatchEvent(new w.Event('change', { bubbles: true }));
+      for (const [id, value] of [
+        ['f-via', 'cli'], ['f-via', 'app_server'], ['f-client', 'dsh'], ['f-client', 'openai'], ['f-via', 'app_server'],
+      ]) {
+        const field = w.document.getElementById(id) as HTMLSelectElement;
+        field.value = value;
+        field.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      }
+      await w.eval('FORMS.member()');
+      expect(JSON.parse(action.mock.calls.find(([name]) => name === 'memberSave')![1].value)).toMatchObject({
+        ...member,
+        acpAgentProvider: ref,
+      });
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('retains the implicit OpenCode plugin after a carrier round trip', async () => {
+    const { dom, w, action } = await memberEditor('sys:1', {
+      clientId: 'opencode', carrier: 'cli', configurationSource: 'native_tool', mcpSupport: false,
+      defaultModel: 'native/model',
+    });
+    try {
+      for (const value of ['acp', 'cli']) {
+        const field = w.document.getElementById('f-via') as HTMLSelectElement;
+        field.value = value;
+        field.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      }
+      await w.eval('FORMS.member()');
+      const saved = JSON.parse(action.mock.calls.find(([name]) => name === 'memberSave')![1].value);
+      expect(saved).toMatchObject({ clientId: 'opencode', carrier: 'cli', defaultModel: 'native/model' });
+      expect(saved).not.toHaveProperty('acpAgentProvider');
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it.each([
     { theme: 'sys:1', saved: undefined, next: 'auto' },
     { theme: 'pkg:v2', saved: undefined, next: 'auto' },

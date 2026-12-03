@@ -510,6 +510,37 @@ it('writes member changes with revision and account-derived service tier, withou
   expect(writes).toEqual([]);
 });
 
+it.each([
+  ['plugin:local.agent-claude-code-sdk-candidate/claude-sdk', 'anthropic', 'sdk', 'api-one'],
+  ['plugin:local.agent-codex-app-server-candidate/codex-app-server', 'openai', 'app_server', 'oauth-one'],
+  ['plugin:local.agent-opencode-run-json-candidate/opencode-run-json', 'opencode', 'cli', ''],
+] as const)('binds the existing member to %s without replacing its runtime or account', async (ref, clientId, carrier, accountRef) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((path, init) =>
+    path === '/api/agent-providers'
+      ? Promise.resolve(
+          Response.json({ libraries: [{ clients: [{ ref, name: 'Standalone client', available: true }] }] }),
+        )
+      : base(path, init),
+  );
+  const member = {
+    ...cats[0],
+    clientId,
+    carrier,
+    accountRef,
+    configurationSource: clientId === 'opencode' ? ('native_tool' as const) : ('managed_account' as const),
+    mcpSupport: false,
+    defaultModel: 'saved-model',
+  };
+  const runtime = (await readMemberSettings()).runtimes.find((row) => row.id === ref);
+  expect(runtime?.form).toMatchObject({ clientId, carrier, acpAgentProvider: ref });
+  expect(runtime?.acp).toBeUndefined();
+  await saveMember({ ...initialState(member), acpAgentProvider: ref }, member, member.configurationRevision);
+  expect(writes).toEqual([
+    { path: '/api/cats/' + member.id, body: { expectedRevision: member.configurationRevision, agentProvider: ref } },
+  ]);
+});
+
 it('does not advance the member revision when client settings fail, and does not rewrite the member for client-only changes', async () => {
   const cat = cats[0],
     form = initialState(cat);
@@ -596,6 +627,27 @@ it('checks an uncertain create before retrying and adopts its original member wi
   expect(sessionStorage.length).toBe(0);
 });
 
+it('recovers an unconfirmed legacy draft without replaying its lost plugin reference', async () => {
+  const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  const form = { ...initialState(cats[0]), catId: 'returning-member', acpAgentProvider: ref,
+    accountBindingMode: 'follow' as const, mcpSupport: false };
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && init?.method === 'POST') throw new Error('reply lost');
+    return base(path, init);
+  });
+  await expect(saveMember(form, null, undefined)).rejects.toThrow('reply lost');
+  const key = sessionStorage.key(0)!;
+  const draft = JSON.parse(sessionStorage.getItem(key)!);
+  delete draft.pendingWrite.payload.agentProvider;
+  sessionStorage.setItem(key, JSON.stringify(draft));
+  await expect(saveMember(form, null, undefined)).rejects.toThrow('重新选择插件');
+  const recovered = JSON.parse(sessionStorage.getItem(key)!);
+  expect(recovered.form.acpAgentProvider).toBe(ref);
+  expect(recovered.pendingWrite).toBeUndefined();
+  expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
 it('keeps failed owner writes failed without publishing success, and creates via the real endpoint', async () => {
   const form = { ...initialState(cats[0]), catId: 'new-member' };
   rejectWrite = true;
@@ -666,4 +718,106 @@ it.each([
   await saveMember(draft, cat, cat.configurationRevision);
   expect(writes).toEqual([{ path, body: { ...scenario.expected, expectedRevision: cat.configurationRevision } }]);
   expect(stored.agentProvider).toBe(scenario.action === 'change carriers' ? null : agentProvider);
+});
+
+it.each([
+  { saved: undefined, explicit: undefined, approval: {} },
+  { saved: 'ask_user', explicit: undefined, approval: {} },
+  { saved: 'auto', explicit: undefined, approval: { executionApproval: 'ask_user' } },
+  { saved: 'auto', explicit: 'auto', approval: { executionApproval: 'auto' } },
+] as const)('stores only authorized Claude Read on first bind ($saved, $explicit)', async (scenario) => {
+  const ref = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+  const cat = {
+    ...cats[0],
+    clientId: 'anthropic' as const,
+    carrier: 'sdk' as const,
+    agentProvider: undefined,
+    configurationSource: 'managed_account' as const,
+    accountRef: 'api-one',
+    accountBindingMode: 'follow' as const,
+    defaultModel: 'claude-sonnet-4-5',
+    mcpSupport: false,
+    executionApproval: scenario.saved,
+  };
+  const draft = { ...initialState(cat), acpAgentProvider: ref, standaloneClaudeReadApproval: scenario.explicit };
+  await saveMember(draft, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    {
+      path: '/api/cats/' + cat.id,
+      body: { agentProvider: ref, ...scenario.approval, expectedRevision: cat.configurationRevision },
+    },
+  ]);
+});
+
+it.each([
+  {
+    runtime: 'a mismatched old ACP draft',
+    clientId: 'acp', carrier: 'acp', suffix: 'codex-app-server-candidate/codex-app-server',
+    accountRef: '', configurationSource: 'native_tool', mcpSupport: false, error: /载体不兼容/,
+  },
+  {
+    runtime: 'Claude with MCP',
+    clientId: 'anthropic', carrier: 'sdk', suffix: 'claude-code-sdk-candidate/claude-sdk',
+    accountRef: 'api-one', configurationSource: 'managed_account', mcpSupport: true, error: /不支持已启用的 MCP/,
+  },
+  {
+    runtime: 'OpenCode with MCP',
+    clientId: 'opencode', carrier: 'cli', suffix: 'opencode-run-json-candidate/opencode-run-json',
+    accountRef: '', configurationSource: 'native_tool', mcpSupport: true, error: /不支持已启用的 MCP/,
+  },
+  {
+    runtime: 'OpenCode with managed configuration',
+    clientId: 'opencode', carrier: 'cli', suffix: 'opencode-run-json-candidate/opencode-run-json',
+    accountRef: '', configurationSource: 'managed_account', mcpSupport: false, error: /需要本机工具模式/,
+  },
+  {
+    runtime: 'Codex OAuth with MCP',
+    clientId: 'openai', carrier: 'app_server', suffix: 'codex-app-server-candidate/codex-app-server',
+    accountRef: 'oauth-one', configurationSource: 'managed_account', mcpSupport: true, error: /不支持已启用的 MCP/,
+  },
+] as const)('rejects $runtime before sending a member write', async (scenario) => {
+  const draft = {
+    ...initialState(cats[0]),
+    catId: 'standalone-new',
+    clientId: scenario.clientId,
+    carrier: scenario.carrier,
+    acpAgentProvider: 'plugin:local.agent-' + scenario.suffix,
+    accountRef: scenario.accountRef,
+    configurationSource: scenario.configurationSource,
+    mcpSupport: scenario.mcpSupport,
+  };
+  await expect(saveMember(draft, null, undefined)).rejects.toThrow(scenario.error);
+  expect(writes).toEqual([]);
+});
+
+it.each([
+  { accountRef: 'oauth-one', mcpSupport: false },
+  { accountRef: 'api-codex', mcpSupport: true },
+])('keeps Codex gateway and compatible OAuth role settings for $accountRef', async ({ accountRef, mcpSupport }) => {
+  const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  const cat = {
+    ...cats[0],
+    configurationSource: 'managed_account' as const,
+    accountBindingMode: accountRef === 'oauth-one' ? ('follow' as const) : ('override' as const),
+    accountRef,
+    mcpSupport,
+  };
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) =>
+    url === '/api/accounts'
+      ? Response.json({
+          projectPath: '/test/project',
+          providers: [...profiles, {
+            ...profiles[1], id: 'api-codex', clientId: 'openai', baseUrl: 'https://gateway.example/v1',
+          }],
+        })
+      : base(url, init),
+  );
+  await saveMember({ ...initialState(cat), acpAgentProvider: ref }, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    {
+      path: '/api/cats/' + cat.id,
+      body: { agentProvider: ref, expectedRevision: cat.configurationRevision },
+    },
+  ]);
 });
