@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, win32 } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import { test } from 'node:test';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import Fastify from 'fastify';
@@ -33,11 +33,22 @@ test(
     mkdirSync(nativeCwd, { recursive: true });
     mkdirSync(cwd);
     const marker = join(root, 'forbidden.txt');
-    const previous = process.env.DEEPSEEK_API_KEY;
+    const fixtureConfig = {
+      CAT_CAFE_CONFIG_ROOT: cwd,
+      CAT_CAFE_GLOBAL_CONFIG_ROOT: cwd,
+      CAT_CAFE_WORKSPACE_ROOT: cwd,
+      CAT_TEMPLATE_PATH: join(cwd, 'cat-template.json'),
+    };
+    const previousConfig = Object.fromEntries(
+      [...Object.keys(fixtureConfig), 'DEEPSEEK_API_KEY'].map((key) => [key, process.env[key]]),
+    );
+    Object.assign(process.env, fixtureConfig);
     delete process.env.DEEPSEEK_API_KEY;
     t.after(() => {
-      if (previous === undefined) delete process.env.DEEPSEEK_API_KEY;
-      else process.env.DEEPSEEK_API_KEY = previous;
+      Object.entries(previousConfig).forEach(([key, value]) => {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      });
       rmSync(root, { recursive: true, force: true });
     });
     const wire = z.object({
@@ -160,6 +171,7 @@ test(
     const source = { command: process.env.DSH_DESKTOP_TEST_COMMAND!, cwd, nativeHome, nativeCwd };
     const inspection = await readDshDesktopSetup(source);
     const prepared = await prepareDshDesktopSetup(source, inspection.view.revision, 'fixture', 'selected-model');
+    assert.equal(dirname(prepared.launch.env.DSH_HOME), join(cwd, '.cat-cafe', 'dsh-desktop'));
     for (const name of process.env.DSH_DESKTOP_TEST_CONNECTION_TEMP ? [] : ['write', 'pwsh', 'mcp', 'workflow'])
       await t.test(name, async () => {
         forced = name;
@@ -218,9 +230,6 @@ test(
       const bootstrap = foreignTemp ? join(win32.parse(cwd).root, 'cat-cafe-dsh-check-' + randomUUID()) : undefined;
       const previousRoots = Object.fromEntries(
         [
-          'CAT_CAFE_CONFIG_ROOT',
-          'CAT_CAFE_GLOBAL_CONFIG_ROOT',
-          'CAT_TEMPLATE_PATH',
           'TEMP',
           'TMP',
           'CAT_CAFE_DSH_ACP_BOOTSTRAP_ROOT',
@@ -242,11 +251,6 @@ test(
           else process.env[key] = value;
         });
         if (bootstrap) rmSync(bootstrap, { recursive: true, force: true });
-      });
-      Object.assign(process.env, {
-        CAT_CAFE_CONFIG_ROOT: cwd,
-        CAT_CAFE_GLOBAL_CONFIG_ROOT: cwd,
-        CAT_TEMPLATE_PATH: join(cwd, 'cat-template.json'),
       });
       const memberPatch = prepared.launch.args.at(-1)!;
       const savedPatch = readFileSync(memberPatch);
