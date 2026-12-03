@@ -70,17 +70,20 @@ If Setup stops, record its log and the actual executable, directories, and marke
 
 5. As the original user, open the same conversation and follow its original image and upload links. Save both files to a separate verification directory and compare their hashes using the same `Get-FileHash` command. Quit and restart the app, then check both links again before opening the workspace list or registering a directory. Pause everyday writes until verification has passed so you can return to the pre-attachment history.
 
-Only the Windows account bound to the external data directory uses it. Other accounts launching the same installation keep their own legacy data location. If an older marker records only the path, the attachment works for the Windows account that owns that directory.
+Only the Windows account bound to the external data directory uses it. Other accounts launching an installation with a recorded account SID keep their own legacy data location. Older markers that record only the path still work when the app can verify that the folder belongs to the current Windows account. To record that account in an older marker, run Setup normally from the original account and pass the same physical folder to `/DesktopDataRoot`.
 
-#### If Setup cannot verify the external folder owner
+#### Recover an external data root
 
-During preparation, Setup stops before replacing the program files and reports “The external data folder must be accessible and owned by the Windows account that started Setup.” Both the original account and the elevated Setup process must resolve the path to the same folder. The owner must be the original account. An `Administrators` group owner, even when your account belongs to that group, fails this check.
+The desktop stops before starting its services if the configured folder is unavailable or its ownership cannot be verified. Reconnect the drive at its original path and launch from the original Windows account. Keep the marker and data if the drive is still unavailable, the marker is damaged, or the account needs permissions repaired.
 
-From a regular PowerShell window under the original account, compare the user SID from the first command with the folder owner SID from the second. These commands only read the settings. The `Administrators` group SID is `S-1-5-32-544`.
+Both the original account and the elevated Setup process must resolve the path to the same folder and verify the same account. Setup stops before replacing program files if those checks fail. The original account may own the folder directly. A folder owned by the `Administrators` group (`S-1-5-32-544`) is also supported when the original account has an individual Full Control grant for the folder and its descendants. Windows may inherit this grant from the parent. Other ordinary accounts may only have root-level Read attributes permission. Group membership alone does not supply the individual grant.
+
+From a regular PowerShell window under the original account, read the user SID, folder owner and access rules. Ask a Windows administrator to verify or restore the original account's permissions before retrying.
 
 ```powershell
 whoami /user
 (Get-Acl -LiteralPath 'D:\Clowder-Profile').GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+icacls 'D:\Clowder-Profile'
 ```
 
 - **First attachment from the default legacy layout, with no existing install marker.** Keep the original data and any copy already made. From File Explorer running as the original account, create a new empty folder outside the install directory in a location that account can write to, for example `D:\Clowder-Profile-User`. Check that its owner SID matches the original user and that access is limited to that user and necessary system administrators. Repeat the copy and verification steps above from the known-good source. In the Setup command, use `/DesktopDataRoot="D:\Clowder-Profile-User"`. If you cannot prepare a folder that meets these conditions, keep using the original data location.

@@ -9,13 +9,13 @@
 .v2-shell details.v2-collection > summary { list-style:none; }
 .v2-shell details.v2-collection > summary::-webkit-details-marker { display:none; }
 .v2-shell details.v2-collection:not([open]) > .v2-collection-overview { display:block; }
-.v2-shell .v2-confirm-dialog { display:block; position:relative; width:100%; max-width:384px; margin:0 16px; padding:24px; border:0; border-radius:12px; color:var(--cafe-text); background:var(--cafe-surface); box-shadow:0 20px 25px -5px rgb(0 0 0 / .1),0 8px 10px -6px rgb(0 0 0 / .1); gap:0; }
-.v2-shell .v2-confirm-dialog.v2-dialog-wide { max-width:768px; }
-.v2-shell .v2-confirm-dialog > .v2-dialog-body { display:block; padding:0; margin:0; max-height:70vh; overflow-y:auto; }
-.v2-shell .v2-confirm-dialog > .acts { display:flex; justify-content:flex-end; gap:8px; padding:0; margin-top:16px; border:0; }
-.v2-shell .v2-confirm-dialog input, .v2-shell .v2-confirm-dialog select, .v2-shell .v2-confirm-dialog textarea { box-sizing:border-box; }
+[data-shell="v2"] .v2-confirm-dialog { display:block; position:relative; width:100%; max-width:384px; margin:0 16px; padding:24px; border:0; border-radius:12px; color:var(--cafe-text); background:var(--cafe-surface); box-shadow:0 20px 25px -5px rgb(0 0 0 / .1),0 8px 10px -6px rgb(0 0 0 / .1); gap:0; }
+[data-shell="v2"] .v2-confirm-dialog.v2-dialog-wide { max-width:768px; }
+[data-shell="v2"] .v2-confirm-dialog > .v2-dialog-body { display:block; padding:0; margin:0; max-height:70vh; overflow-y:auto; }
+[data-shell="v2"] .v2-confirm-dialog > .acts { display:flex; justify-content:flex-end; gap:8px; padding:0; margin-top:16px; border:0; }
+[data-shell="v2"] .v2-confirm-dialog input, [data-shell="v2"] .v2-confirm-dialog select, [data-shell="v2"] .v2-confirm-dialog textarea { box-sizing:border-box; }
 .v2-help { display:inline-flex; width:24px; height:24px; align-items:center; justify-content:center; border:1px solid var(--shell-hairline); border-radius:50%; font-size:12px; font-weight:400; color:var(--shell-muted); }
-.v2-shell .v2-toast { display:block; background:var(--cafe-surface); padding:10px 12px; border:1px solid var(--cafe-border-subtle); border-left-width:4px; border-left-color:var(--semantic-warning); border-radius:8px; }
+[data-shell="v2"] .v2-toast { display:block; background:var(--cafe-surface); padding:10px 12px; border:1px solid var(--cafe-border-subtle); border-left-width:4px; border-left-color:var(--semantic-warning); border-radius:8px; }
 .v2-shell .v2-mission summary, .v2-shell .v2-memory-catalog summary { list-style:none; }
 .v2-shell .v2-mission summary::-webkit-details-marker, .v2-shell .v2-memory-catalog summary::-webkit-details-marker { display:none; }
 /* CollectionCatalog keeps its overview/actions visible while only documents fold. */
@@ -26,15 +26,18 @@
 .v2-shell .v2-collection-card > .v2-collection-actions { order:2; }
 .v2-shell .v2-collection-card .v2-collection-documents { order:3; }
 .v2-shell details.v2-collection[open] .v2-collection-arrow { transform:rotate(90deg); }
-.v2-shell .v2-confirm-dialog.v2-dialog-viewport { height:calc(100dvh - 48px); max-width:calc(100vw - 48px); }
-.v2-shell .v2-confirm-dialog.v2-dialog-fill, .v2-shell .v2-confirm-dialog.v2-dialog-full { width:calc(100vw - 48px); max-width:calc(100vw - 48px); }
-.v2-shell .v2-confirm-dialog.v2-dialog-viewport > .v2-dialog-body { height:calc(100% - 48px); max-height:none; }
-.v2-shell .v2-confirm-dialog > header { flex:none; padding:0; border:0; }
+[data-shell="v2"] .v2-confirm-dialog.v2-dialog-viewport { height:calc(100dvh - 48px); max-width:calc(100vw - 48px); }
+/* Fill 弹窗按库语义撑满网格单元并伸展正文：content 高度不够时正文吃掉剩余空间，分栏/预览才能用到整窗 */
+[data-shell="v2"] .v2-confirm-dialog.v2-dialog-fill, [data-shell="v2"] .v2-confirm-dialog.v2-dialog-full { display:flex; flex-direction:column; width:calc(100vw - 48px); max-width:calc(100vw - 48px); height:calc(100vh - 32px); max-height:calc(100vh - 32px); margin:0 auto; }
+[data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) > .v2-dialog-body { flex:1 1 auto; max-height:none; min-height:0; display:flex; flex-direction:column; }
+[data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) > .v2-dialog-body > :last-child { flex:1 1 auto; min-height:0; }
+[data-shell="v2"] .v2-confirm-dialog.v2-dialog-viewport > .v2-dialog-body { height:calc(100% - 48px); max-height:none; }
+[data-shell="v2"] .v2-confirm-dialog > header { flex:none; padding:0; border:0; }
 [data-shell="v2"] #scrim { background:var(--console-overlay-backdrop); backdrop-filter:blur(4px); }
 [data-shell="v2"] .ui-tip { border:1px solid var(--shell-hairline); border-radius:12px; background:var(--shell-popover-bg); color:var(--shell-ink); padding:12px; font-size:12px; line-height:1.6; box-shadow:0 10px 30px rgba(43,33,26,.12); }
 .v2-shell .v2-config-color { width:36px; height:28px; border:0; padding:0; background:transparent; }
 .v2-shell .v2-dependency-stage { background-image:radial-gradient(var(--console-border-soft) 1px, transparent 1px); background-size:20px 20px; }
-.v2-shell .v2-confirm-dialog .v2-dialog-body > :last-child { margin-bottom:0; }
+[data-shell="v2"] .v2-confirm-dialog .v2-dialog-body > :last-child { margin-bottom:0; }
 /* ArtworkPreviewMedia / ReviewCanvasAnnotations; coordinates remain media pixels. */
 .v2-shell .media-content { position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; min-width:0; min-height:0; }
 .v2-shell .media-content > :is(img,video,audio) { max-width:100%; max-height:100%; object-fit:contain; }
@@ -45,6 +48,14 @@
 .v2-shell .ws-pane { display:flex; flex-direction:column; overflow:hidden; min-height:0; border:1px solid var(--shell-hairline); border-radius:8px; background:var(--console-card-bg); }
 .v2-frame.tall { min-height:calc(var(--row-h) * 12); }
 .v2-frame[src].tall { min-height:round(down, 100vh - 5 * var(--row-h-1), var(--row-h-1)); }
+/* Fill/全宽弹窗里的 tall 预览框：min-height 不能超过所在面板的高度（分栏行高 = 弹窗高度 - 头部 - 步进条 - 留白，
+   直接套 100vh - 5*row 会超出分栏行一两个行高，多出一小段永远滚不完的内滚动条）。
+   只在双栏断点（与 v2Split 的 lg:grid-cols-2 一致）生效：单栏下 height:100% 没有可解析的百分比高度，
+   iframe 会回落成默认 150px；窄屏保留通用 min-height，由对话框正文整体滚动。 */
+@media (min-width: 1024px) {
+  [data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) .v2-frame.tall { min-height:0; height:100%; }
+  [data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) .v2-frame[src].tall { min-height:0; height:100%; }
+}
 .vw-page-full.page .v2-frame[src].tall { flex:1 1 0; min-height:0; height:auto; }
 .v2-starry-page > .v2-frame { height:100%; min-height:0; }
 .v2-shell .annotation-quote { color:inherit; background:var(--opus-bg); border-bottom:1px solid var(--opus-light); }

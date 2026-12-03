@@ -31,7 +31,7 @@ describe('F277 manual Group metadata truth', () => {
       createdAt: 6,
       deletedAt: null,
       title: 'Connector Hub',
-      connectorHubState: { v: 1 },
+      systemKind: 'connector_hub',
     },
   ];
   let app;
