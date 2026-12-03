@@ -216,3 +216,25 @@ describe('F296 B3b-1: contextMode and deltaSize stay orthogonal', () => {
     assert.match(result.contextText, /"deltaSize":"small"/);
   });
 });
+
+test('an unbound successor after a manual seal recovers the visible acknowledged task once', async () => {
+  const { deps } = createDeps(2);
+  const oldTask = 'message 0 about redis deployment continuity';
+  const history = await deps.messageStore.getByThread('thread-b3b1', 10, 'user-1');
+  const previous = history.find((m) => m.content === oldTask);
+  assert.ok(previous);
+  await deps.deliveryCursorStore.ackCursor('user-1', 'opus', 'thread-b3b1', previous.id);
+  const options = {
+    effectiveMaxContextTokens: HISTORY_BUDGET,
+    contextProjection: { ...projection('cold'), transition: 'unknown', reason: 'carrier_unsupported' },
+  };
+  const ordinary = await assembleIncrementalContext(deps, 'user-1', 'thread-b3b1', 'opus', undefined, 'play', options);
+  assert.ok(!ordinary.contextText.includes(oldTask));
+  const recovered = await assembleIncrementalContext(deps, 'user-1', 'thread-b3b1', 'opus', undefined, 'play', {
+    ...options,
+    replayManuallySealedHistory: true,
+  });
+  assert.equal(recovered.contextText.split(oldTask).length - 1, 1);
+  assert.ok(!recovered.exposedMessageIds.includes(previous.id));
+  assert.equal(await deps.deliveryCursorStore.getCursor('user-1', 'opus', 'thread-b3b1'), previous.id);
+});

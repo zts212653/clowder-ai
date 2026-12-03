@@ -1451,6 +1451,9 @@ export async function* routeSerial(
               invocationInputMessageIds: isOriginalTarget ? options.persistedPromptMessageIds : undefined,
               nowMs: Date.now(),
               ...(contextProjection ? { contextProjection } : {}),
+              ...(epochInput?.replayManuallySealedHistory && !isSerialReborn
+                ? { replayManuallySealedHistory: true }
+                : {}),
             },
           );
           deliveryBoundaryId = inc.boundaryId;

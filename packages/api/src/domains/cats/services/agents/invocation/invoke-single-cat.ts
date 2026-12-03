@@ -1321,6 +1321,7 @@ export interface InvocationParams {
   readonly contextPromptFactory?: (input: {
     readonly handshake: ContextContinuityHandshake;
     readonly decision: Awaited<ReturnType<ContextEpochOwner['resolve']>>;
+    readonly replayManuallySealedHistory?: boolean;
   }) => Promise<{
     readonly prompt: string;
     readonly promptMessageIds?: readonly string[];
@@ -3867,9 +3868,32 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       if (!contextContinuityHandshake || !contextEpochDecision) {
         throw new Error('context_prompt_factory_decision_unavailable');
       }
+      let replayManuallySealedHistory = false;
+      const record = activeSessionRecordForResume;
+      if (
+        contextEpochDecision.transition === 'unknown' &&
+        !sessionId &&
+        isHomeSession(record) &&
+        record.status === 'active' &&
+        !record.cliSessionId &&
+        record.seq > 0 &&
+        deps.sessionChainStore
+      ) {
+        // Some plugins cannot report continuity before input. The locked Host chain can still prove a
+        // fresh successor to a manually sealed session without changing the provider's unknown verdict.
+        const chain = await preflightRace(
+          Promise.resolve(deps.sessionChainStore.getChain(catId, threadId, userId)),
+          'readManuallySealedPredecessor',
+          signal,
+        );
+        const previous = chain.findLast((item) => isHomeSession(item) && item.seq < record.seq);
+        replayManuallySealedHistory =
+          previous?.status === 'sealed' && previous.sealReason === 'manual' && Boolean(previous.cliSessionId);
+      }
       const projection = await params.contextPromptFactory({
         handshake: contextContinuityHandshake,
         decision: contextEpochDecision,
+        ...(replayManuallySealedHistory ? { replayManuallySealedHistory } : {}),
       });
       prompt = projection.prompt;
       promptMessageIds = [...new Set(projection.promptMessageIds ?? [])];

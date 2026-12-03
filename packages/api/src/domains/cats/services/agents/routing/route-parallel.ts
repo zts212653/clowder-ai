@@ -938,6 +938,7 @@ async function* routeParallelPrepared(
                 : {}),
               ...(currentUserMessageId ? { sameUserWaveTriggerMessageId: currentUserMessageId } : {}),
               ...(contextProjection ? { contextProjection } : {}),
+              ...(epochInput?.replayManuallySealedHistory && !isParReborn ? { replayManuallySealedHistory: true } : {}),
             },
           );
           boundaryByCat.set(catId, inc.boundaryId);
