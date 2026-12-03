@@ -271,11 +271,42 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(capsule?.style.getPropertyValue('--drag-x')).toBe('120px');
       expect(capsule?.style.getPropertyValue('--drag-y')).toBe('50px');
 
+      // 2a. An unrelated render mid-drag must preserve the live offset instead of snapping back to the previously saved one
+      capsule?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 160, clientY: 90 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 210, clientY: 130 }));
+      expect(capsule?.style.getPropertyValue('--drag-x')).toBe('170px');
+      expect(capsule?.style.getPropertyValue('--drag-y')).toBe('90px');
+      evalIn(`render(true);`);
+      const midDrag = w.document.querySelector('.cover-in .vw-page-full.page > .chat-head') as HTMLElement | null;
+      expect(midDrag?.style.getPropertyValue('--drag-x')).toBe('170px');
+      expect(midDrag?.style.getPropertyValue('--drag-y')).toBe('90px');
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 210, clientY: 130 }));
+      expect(midDrag?.style.getPropertyValue('--drag-x')).toBe('170px');
+      expect(midDrag?.style.getPropertyValue('--drag-y')).toBe('90px');
+
       evalIn(`navBack('shell'); navOpen({ f: 'node:test.wb.fullHead', into: 'shell', push: true, backLabel: true });`);
       const reopened = w.document.querySelector('.cover-in .vw-page-full.page > .chat-head') as HTMLElement | null;
       expect(reopened?.hasAttribute('data-dragged')).toBe(true);
-      expect(reopened?.style.getPropertyValue('--drag-x')).toBe('120px');
-      expect(reopened?.style.getPropertyValue('--drag-y')).toBe('50px');
+      expect(reopened?.style.getPropertyValue('--drag-x')).toBe('170px');
+      expect(reopened?.style.getPropertyValue('--drag-y')).toBe('90px');
+
+      // 2b. Editable controls inside a full-page head capsule must not be claimed by EDGE_DRAG
+      const input = w.document.createElement('input');
+      input.type = 'search';
+      reopened?.appendChild(input);
+      const downEvt = new w.MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: 20,
+        clientY: 20,
+      });
+      input.dispatchEvent(downEvt);
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 90, clientY: 80 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 90, clientY: 80 }));
+      expect(downEvt.defaultPrevented).toBe(false);
+      expect(reopened?.style.getPropertyValue('--drag-x')).toBe('170px');
+      expect(reopened?.style.getPropertyValue('--drag-y')).toBe('90px');
 
       // 3. Canvas-only page: full keeps .back-head and shares the exact same EDGE_DRAG + persistence
       evalIn(

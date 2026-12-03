@@ -1003,12 +1003,16 @@ function clampFullFloat(el, p) {
   return { x: Math.round(Math.min(maxX, Math.max(minX, p.x))), y: Math.round(Math.min(maxY, Math.max(minY, p.y))) };
 }
 EDGE_DRAG.push({
-  find: function (t) { const el = t && t.closest && t.closest(FULL_FLOAT_SEL); return el ? { el: el, whole: true } : null; },
+  find: function (t) {
+    if (!t || !t.closest || t.closest('input, textarea, select, label, [contenteditable]:not([contenteditable="false"])')) return null;
+    const el = t.closest(FULL_FLOAT_SEL);
+    return el ? { el: el, whole: true } : null;
+  },
   start: function (el, e0) {
     const k = fullFloatKey(el), cur = clampFullFloat(el, FULL_FLOAT_POS[k] || { x: 0, y: 0 }), sx = e0.clientX, sy = e0.clientY;
     let last = cur;
     return {
-      move: function (e) { last = clampFullFloat(el, { x: cur.x + e.clientX - sx, y: cur.y + e.clientY - sy }); dragOffset(el, last); },
+      move: function (e) { last = clampFullFloat(el, { x: cur.x + e.clientX - sx, y: cur.y + e.clientY - sy }); if (k) FULL_FLOAT_POS[k] = last; dragOffset(el, last); },
       end: function () { if (k) { FULL_FLOAT_POS[k] = last; store.set('fullFloatPos', FULL_FLOAT_POS); } }
     };
   }
