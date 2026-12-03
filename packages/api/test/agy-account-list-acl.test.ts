@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { accountsRoutes } from '../src/routes/accounts.js';
+import { accountsRoutes } from '../dist/routes/accounts.js';
 
 test(
   'Windows account listing keeps AGY login and quota ACL queries off the API event loop',
