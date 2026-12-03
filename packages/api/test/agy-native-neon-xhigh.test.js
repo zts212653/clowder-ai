@@ -1004,21 +1004,30 @@ describe('Gemini 4 Neon + xhigh & Windows AGY Native compatibility', () => {
             process.exit(${exitCode});
           });
         `;
-          const startedAt = Date.now();
+          let resultAt;
           const messages = [];
           for await (const msg of service.invoke('Fail after result', {
             workingDirectory: workspace,
             signal: AbortSignal.timeout(10_000),
-            spawnCliOverride: (launch) => spawnNodeScript(launch, script, model),
+            spawnCliOverride: async function* (launch) {
+              for await (const event of spawnNodeScript(launch, script, model)) {
+                if (event?.event === 'result') resultAt = performance.now();
+                yield event;
+              }
+            },
           })) {
             messages.push(msg);
           }
-          const elapsedMs = Date.now() - startedAt;
           const done = messages.at(-1);
           assert.equal(done?.type, 'done');
           assert.equal(done?.errorCode, 'AGY_NATIVE_FAILED', `exit ${exitCode} must surface AGY_NATIVE_FAILED`);
           assert.equal(done?.metadata?.diagnostics?.agyNative?.windowsPostEofShutdown, undefined);
-          assert.ok(elapsedMs < 3_000, `Immediate exit ${exitCode} should not stall, took ${elapsedMs}ms`);
+          assert.ok(resultAt !== undefined, `Fixture exit ${exitCode} must emit its result before exiting`);
+          const elapsedMs = performance.now() - resultAt;
+          assert.ok(
+            elapsedMs < 3_000,
+            `Immediate exit ${exitCode} should settle within 3s of its result, took ${elapsedMs}ms`,
+          );
         }
       });
 
@@ -1085,24 +1094,26 @@ describe('Gemini 4 Neon + xhigh & Windows AGY Native compatibility', () => {
         });
       `;
         const abort = new AbortController();
-        const startedAt = Date.now();
+        let stopAt;
         const messages = [];
         for await (const msg of service.invoke('Stream then stop', {
           workingDirectory: workspace,
-          signal: abort.signal,
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
           spawnCliOverride: (launch) => spawnNodeScript(launch, script, model),
         })) {
           messages.push(msg);
           if (msg.type === 'text' && msg.content.includes('PARTIAL_BEFORE_STOP')) {
+            stopAt ??= performance.now();
             abort.abort();
           }
         }
-        const elapsedMs = Date.now() - startedAt;
         const done = messages.at(-1);
         assert.equal(done?.type, 'done');
         assert.equal(done?.errorCode, 'AGY_CANCELLED');
         assert.ok(messages.some((m) => m.type === 'text' && m.content.includes('PARTIAL_BEFORE_STOP')));
         assert.equal(done?.metadata?.diagnostics?.agyNative?.windowsPostEofShutdown, undefined);
+        assert.ok(stopAt !== undefined, 'Stop must be sent after the partial response');
+        const elapsedMs = performance.now() - stopAt;
         assert.ok(elapsedMs < 5_000, `Stop should cancel without hanging, took ${elapsedMs}ms`);
       });
 

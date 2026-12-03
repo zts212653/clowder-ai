@@ -5,10 +5,8 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { type CatConfig, createCatId } from '@cat-cafe/shared';
 import { freezeExecutionAccountBinding } from '../src/domains/cats/services/agents/invocation/execution-account-binding.js';
-import {
-  agyAdapterRef,
-  resolveRuntimeMemberSessionRef,
-} from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
+import { resolveMemberSessionRef } from '../src/domains/cats/services/agents/session-contract/plugin-agent-provider.js';
+import { agyAdapterRef } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'execution-account-choice-'));
@@ -225,7 +223,7 @@ test('the frozen saved AGY ACP launch follows the Registry choice, including exp
   const select = (choice: string | null | undefined) => {
     const member = { ...cat, agentProvider: choice };
     return {
-      runtime: resolveRuntimeMemberSessionRef(member, undefined, acp.agentProvider),
+      runtime: resolveMemberSessionRef(member.agentProvider, undefined, acp.agentProvider),
       frozen: freezeExecutionAccountBinding({ ...f.input, catId: cat.id, catConfig: member }),
     };
   };
