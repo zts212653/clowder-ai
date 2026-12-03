@@ -20,7 +20,9 @@ if (input.operation === 'prepare') {
   assert.fail('invalid data root must exit before services');
 } else if (input.operation === 'cannot-read') {
   assert.throws(() => fs.readFileSync(path.join(input.dataRoot, 'synthetic-old-conversation.txt')), error => ['EACCES', 'EPERM'].includes(error.code));
-  console.log(JSON.stringify({ sid, profileReadDenied: true }));
+  assert.throws(() => fs.readdirSync(input.dataRoot), error => ['EACCES', 'EPERM'].includes(error.code));
+  assert.throws(() => fs.writeFileSync(path.join(input.dataRoot, 'b-must-not-write.txt'), 'fixture denied', { flag: 'wx' }), error => ['EACCES', 'EPERM'].includes(error.code));
+  console.log(JSON.stringify({ sid, profileReadDenied: true, profileListDenied: true, profileWriteDenied: true }));
 } else if (input.operation === 'validate') {
   const powershell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   execFileSync(powershell, [

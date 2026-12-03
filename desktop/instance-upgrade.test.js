@@ -554,6 +554,7 @@ test(
     const icacls = path.join(process.env.SystemRoot, 'System32', 'icacls.exe');
     const admins = 'S-1-5-32-544';
     const other = 'S-1-5-32-545';
+    const authenticatedUsers = 'S-1-5-11';
     try {
       const sid = currentSid();
       fs.mkdirSync(app);
@@ -561,7 +562,26 @@ test(
       setProfileDacl(parent, `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${sid})`);
       fs.mkdirSync(data);
       execFileSync(icacls, [data, '/setowner', `*${admins}`], { stdio: 'pipe' });
-      execFileSync(icacls, [data, '/grant', `*${other}:(RA)`], { stdio: 'pipe' });
+      execFileSync(icacls, [data, '/grant', `*${authenticatedUsers}:(RA)`], { stdio: 'pipe' });
+      const probeRights = JSON.parse(
+        profilePowerShell(
+          data,
+          [
+            '$ErrorActionPreference = "Stop"',
+            '$acl = Get-Acl -LiteralPath $env:SG_ACL_PATH',
+            '$sidType = [Security.Principal.SecurityIdentifier]',
+            '$probe = [Security.AccessControl.FileSystemAccessRule]::new($sidType::new($env:SG_TEST_SID), "ReadAttributes", "Allow")',
+            '$acl.AddAccessRule($probe)',
+            'Set-Acl -LiteralPath $env:SG_ACL_PATH -AclObject $acl',
+            '$rights = @{}',
+            '(Get-Acl -LiteralPath $env:SG_ACL_PATH).GetAccessRules($true, $false, $sidType) | ForEach-Object { $rights[$_.IdentityReference.Value] = [int]$_.FileSystemRights }',
+            '$rights | ConvertTo-Json -Compress',
+          ].join('; '),
+          { SG_TEST_SID: other },
+        ),
+      );
+      assert.equal(probeRights[authenticatedUsers], 0x80);
+      assert.equal(probeRights[other], 0x100080);
       const originalAcl = aclFor(data);
       assert.equal(originalAcl.owner, admins);
       assert.equal(originalAcl.protected, false);
@@ -594,6 +614,22 @@ test(
       assert.equal(resolveDesktopRuntime({}, program).dataRoot, canonical);
       assert.deepEqual(aclFor(data), originalAcl);
       assert.equal(fs.readFileSync(witness, 'utf8'), 'synthetic history');
+
+      for (const [name, access] of [
+        ['directory-list-access', '(RA,RD,S)'],
+        ['inheritable-attributes', '(OI)(CI)(RA,S)'],
+      ]) {
+        const rejectedRoot = path.join(parent, name);
+        fs.mkdirSync(rejectedRoot);
+        execFileSync(icacls, [rejectedRoot, '/setowner', `*${admins}`], { stdio: 'pipe' });
+        execFileSync(icacls, [rejectedRoot, '/grant', `*${other}:${access}`], { stdio: 'pipe' });
+        assert.throws(
+          () => configure(app, ['-DataRoot', rejectedRoot, '-InspectExternalRoot']),
+          (error) => error.status === 73 && error.stderr === '',
+        );
+        fs.writeFileSync(marker, JSON.stringify({ dataRoot: rejectedRoot }));
+        assert.throws(() => resolveDesktopRuntime({}, program), /private access/);
+      }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

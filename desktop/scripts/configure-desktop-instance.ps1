@@ -83,9 +83,10 @@ function Get-ExternalDataBinding([string]$root) {
   # A group owner only identifies the binding when the ACL grants one account private access.
   $rules = $acl.GetAccessRules($true, $true, $sidType)
   $attributes = [Security.AccessControl.FileSystemRights]::ReadAttributes
+  $synchronize = [Security.AccessControl.FileSystemRights]::Synchronize
   $accountRules = @($rules | Where-Object {
     $_.IdentityReference.Value -notin @('S-1-5-18', $owner) -and
-    -not ($_.AccessControlType -eq 'Allow' -and $_.FileSystemRights -eq $attributes -and $_.InheritanceFlags -eq 'None')
+    -not ($_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band (-bnot $synchronize)) -eq $attributes -and $_.InheritanceFlags -eq 'None')
   })
   $accounts = @($accountRules | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)
   $full = [Security.AccessControl.FileSystemRights]::FullControl

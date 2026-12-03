@@ -93,19 +93,52 @@ try {
   if ($a.config.dataRoot -ne $data) { throw 'Ordinary A did not select its real private root' }
   $null = Invoke-Actor $actors[0] 'a-original-token-helper' 'validate'
   $baselineAcl = Get-Acl -LiteralPath $data
+  $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+  & $icacls $data '/grant' ('*' + $actors[1].sid + ':(RA)') | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Pure root attribute ACE setup failed' }
+  $pureRules = @((Get-Acl -LiteralPath $data).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) |
+    Where-Object { $_.IdentityReference.Value -eq $actors[1].sid })
+  if ($pureRules.Count -ne 1 -or [int]$pureRules[0].FileSystemRights -ne 0x80) {
+    throw 'Pure ReadAttributes must be observed as 0x80'
+  }
+  @{ numericRights=[int]$pureRules[0].FileSystemRights; inheritance=$pureRules[0].InheritanceFlags.ToString() } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'root-pure-attribute-probe-acl.json') -Encoding utf8
+  $pure = Invoke-Actor $actors[0] 'a-pure-attribute-runtime' 'resolve'
+  if ($pure.config.dataRoot -ne $data) { throw 'Pure attribute probe changed A root' }
+  $null = Invoke-Actor $actors[0] 'a-pure-attribute-helper' 'validate'
+  $null = Invoke-Actor $actors[1] 'b-pure-attribute-read-write-list-denied' 'cannot-read'
+  Set-Acl -LiteralPath $data -AclObject $baselineAcl
   $acl = Get-Acl -LiteralPath $data
   $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
     [Security.Principal.SecurityIdentifier]::new($actors[1].sid), 'ReadAttributes', 'None', 'None', 'Allow'))
   Set-Acl -LiteralPath $data -AclObject $acl
   $observedAcl = Get-Acl -LiteralPath $data
+  $syncRules = @($observedAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) |
+    Where-Object { $_.IdentityReference.Value -eq $actors[1].sid })
+  if ($syncRules.Count -ne 1 -or [int]$syncRules[0].FileSystemRights -ne 0x100080) {
+    throw 'The actual .NET Allow rule must contain ReadAttributes and Synchronize'
+  }
   @{ owner=$observedAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value; sddl=$observedAcl.Sddl; rules=@(
     $observedAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | ForEach-Object {
       @{ sid=$_.IdentityReference.Value; rights=$_.FileSystemRights.ToString(); numericRights=[int]$_.FileSystemRights; inheritance=$_.InheritanceFlags.ToString(); propagation=$_.PropagationFlags.ToString(); type=$_.AccessControlType.ToString() }
     }
   ) } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $evidence 'root-attribute-probe-acl.json') -Encoding utf8
-  $null = Invoke-Actor $actors[0] 'a-attribute-only-runtime-counterexample' 'resolve' 1
-  $null = Invoke-Actor $actors[0] 'a-attribute-only-helper-counterexample' 'validate' 1
-  $null = Invoke-Actor $actors[1] 'b-root-attribute-probe-cannot-read-profile' 'cannot-read'
+  $fixed = Invoke-Actor $actors[0] 'a-attribute-only-runtime-fixed' 'resolve'
+  if ($fixed.config.dataRoot -ne $data) { throw 'The .NET attribute rule changed A root' }
+  $null = Invoke-Actor $actors[0] 'a-attribute-only-helper-fixed' 'validate'
+  $null = Invoke-Actor $actors[1] 'b-sync-attribute-read-write-list-denied' 'cannot-read'
+  foreach ($case in @(
+    @{ name='directory-list'; rights='ReadAttributes,ListDirectory'; inheritance='None' },
+    @{ name='inheritable-attributes'; rights='ReadAttributes'; inheritance='ContainerInherit,ObjectInherit' }
+  )) {
+    Set-Acl -LiteralPath $data -AclObject $baselineAcl
+    $invalidAcl = Get-Acl -LiteralPath $data
+    $invalidAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+      [Security.Principal.SecurityIdentifier]::new($actors[1].sid), $case.rights, $case.inheritance, 'None', 'Allow'))
+    Set-Acl -LiteralPath $data -AclObject $invalidAcl
+    $null = Invoke-Actor $actors[0] ('a-' + $case.name + '-runtime-rejected') 'resolve' 1
+    $null = Invoke-Actor $actors[0] ('a-' + $case.name + '-helper-rejected') 'validate' 1
+  }
   Set-Acl -LiteralPath $data -AclObject $baselineAcl
   [IO.File]::WriteAllText($marker, (@{ dataRoot=$data; ownerSid=$actors[0].sid } | ConvertTo-Json -Compress))
   $b = Invoke-Actor $actors[1] 'b-explicit-other-account' 'resolve'
@@ -122,9 +155,8 @@ try {
   [IO.File]::WriteAllText($marker, '{"dataRoot":')
   $null = Invoke-Actor $actors[0] 'a-invalid-marker' 'prepare' 1
   if ([IO.File]::ReadAllText($marker) -cne '{"dataRoot":') { throw 'Corrupt marker was overwritten' }
-  @{ status='candidate-blocked'; finding='Root-only ReadAttributes created through FileSystemAccessRule also grants Synchronize and is rejected by runtime and installer validation'; ordinarySids=@($actors.sid); sourceHead='8df0d768464d98c37989402ab455e0140087f0c0'; actualInteractiveUac=$false; actualFullInstaller=$false; realNtfs=$true; originalWitnessPreserved=$true; scenarioCount=$receipts.Count } |
+  @{ status='candidate-green'; finding='Pure ReadAttributes and ReadAttributes plus Synchronize accepted for ordinary A, with B read/write/list denied and broad/inheritable access rejected'; ordinarySids=@($actors.sid); sourceHead='be5120da037d96af7df78e0e8fba9abc2ea0063e'; actualInteractiveUac=$false; actualFullInstaller=$false; realNtfs=$true; originalWitnessPreserved=$true; scenarioCount=$receipts.Count } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $evidence 'result.json') -Encoding utf8
-  throw 'Candidate rejects a root-only attribute probe; see the real ACL and two counterexample receipts'
 } finally {
   $removed = @()
   foreach ($actor in $actors) {

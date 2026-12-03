@@ -20,7 +20,7 @@ jobs:
       - name: Verify unchanged production files and probe syntax
         shell: pwsh
         run: |
-          git diff --exit-code 8df0d768464d98c37989402ab455e0140087f0c0 HEAD -- desktop
+          git diff --exit-code be5120da037d96af7df78e0e8fba9abc2ea0063e HEAD -- desktop
           if ($LASTEXITCODE -ne 0) { throw 'Candidate desktop changed' }
           $tokens = $null; $errors = $null
           $null = [Management.Automation.Language.Parser]::ParseFile("$pwd/.github/review-2194/actors.ps1", [ref]$tokens, [ref]$errors)
