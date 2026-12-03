@@ -46,7 +46,7 @@ import { agentServiceGeneration } from '../../registry/AgentRegistry.js';
 import { compileL0ViaSubprocess } from '../l0-compiler.js';
 import {
   type AcpCapacitySignal,
-  type AcpClient,
+  AcpClient,
   type AcpClientConfig,
   type AcpPermissionHandler,
   AcpProtocolError,
@@ -95,6 +95,7 @@ import {
   readKimiTurnOutcome,
   resolveKimiShareDir,
 } from './kimi/kimi-turn-outcome.js';
+import { AcpChildExitTimeout } from './lifecycle/acp-child-shutdown.js';
 import { captureNativeDefaults, defaultsForNativeResume } from './native-session-defaults.js';
 import {
   applySessionConfiguration,
@@ -1712,6 +1713,9 @@ export class AcpAgentService implements AgentService {
         try {
           releaseStoppedCarrier = await lease.release();
         } catch (err) {
+          if (err instanceof AcpChildExitTimeout && client instanceof AcpClient && client.ownsShutdownTimeout(err)) {
+            options?.onAcpCarrierLateExit?.(err.lateExit);
+          }
           releaseError = err;
         }
         // A release that kept the shared process alive is not stop proof. Only a real exit or a

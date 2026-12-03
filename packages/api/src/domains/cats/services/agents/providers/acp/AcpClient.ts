@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
+import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import {
@@ -14,14 +14,18 @@ import { resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js'
 import { buildChildEnv } from '../../../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../utils/cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-supervised-process.js';
-import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import { type AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 
 export * from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 
 const log = createModuleLogger('acp-client');
 const IS_WINDOWS = process.platform === 'win32';
 
-export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () => void) {
+export function launchAcpChild(
+  config: AcpClientConfig,
+  captureCwdIdentity: () => void,
+  onSpawn?: (child: ChildProcess) => void,
+) {
   const doSpawn = config.spawnFn ?? nodeSpawn;
 
   // Mirror cli-spawn.ts on Windows so ACP agents can bypass npm-global .cmd shims.
@@ -96,6 +100,7 @@ export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () =
   if (IS_WINDOWS && !config.spawnFn) config.verifyBootstrapCwd?.(command, args, childEnv);
   captureCwdIdentity();
   const child = doSpawn(command, args, spawnOpts);
+  onSpawn?.(child);
   let stdinError: Error | undefined;
   child.stdin?.on('error', (error) => {
     stdinError = error;
@@ -115,7 +120,7 @@ export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () =
     onExit: (listener) => {
       child.on('exit', listener);
     },
-    shutdown: (graceMs, endStdin) => shutdownAcpChild(child, graceMs, endStdin),
+    shutdown: (graceMs, endStdin) => shutdownAcpChild(child, graceMs, endStdin, !IS_WINDOWS || !spawnOpts.shell),
   };
   const nativeHomes = Object.fromEntries(NATIVE_HOME_ENV_KEYS.map((key) => [key, childEnv[key]]));
   return {
@@ -144,7 +149,19 @@ export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () =
 }
 
 export class AcpClient extends ProtocolAcpClient {
+  private launchedChild?: ChildProcess;
+
   constructor(config: AcpClientConfig) {
-    super(config, { launch: launchAcpChild, log });
+    super(config, {
+      launch: (input, captureCwdIdentity) =>
+        launchAcpChild(input, captureCwdIdentity, (child) => {
+          this.launchedChild = child;
+        }),
+      log,
+    });
+  }
+
+  ownsShutdownTimeout(error: AcpChildExitTimeout): boolean {
+    return this.launchedChild === error.child;
   }
 }
