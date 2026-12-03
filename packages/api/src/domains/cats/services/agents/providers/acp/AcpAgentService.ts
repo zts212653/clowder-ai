@@ -86,7 +86,11 @@ import {
   readKimiTurnOutcome,
   resolveKimiShareDir,
 } from './kimi/kimi-turn-outcome.js';
-import { captureNativeDefaults, defaultsForNativeResume } from './native-session-defaults.js';
+import {
+  captureNativeDefaults,
+  configureDshNativeSession,
+  defaultsForNativeResume,
+} from './native-session-defaults.js';
 import { applySessionConfiguration, reportedSessionModel } from './session-configuration.js';
 import type {
   AcpInitializeResult,
@@ -864,12 +868,23 @@ export class AcpAgentService implements AgentService {
       ];
 
       let nativeDefaults: { model?: string; effort?: string } = {};
-      // DSH retains the saved native settings unless this turn supplies an override.
       if (nativeTool && resumeSessionId && !client.isDsh) {
         nativeDefaults = await defaultsForNativeResume(client, cwd, preferences, () => client.newSession(cwd, []));
       }
       const configureNative = async (session: AcpNewSessionResult, fresh = false) => {
         if (!nativeTool) return;
+        if (client.isDsh) {
+          const scope = JSON.stringify([
+            this.catId,
+            this.poolKey.providerProfile,
+            cwd,
+            options?.executionAccount?.accountRef,
+            session.sessionId,
+          ]);
+          const configured = await configureDshNativeSession(client, session, scope, preferences, fresh);
+          adoptObservedNativeModel(reportedSessionModel(configured));
+          return;
+        }
         if (fresh) nativeDefaults = await captureNativeDefaults(client, session, cwd, preferences.model);
         const configured = await applySessionConfiguration(client, session, {
           model: preferences.model || nativeDefaults.model,

@@ -50,8 +50,8 @@ test('does not persist Pi unknown/unknown as a native model default', async () =
   assert.deepEqual(defaults, {});
 });
 
-test('resetting native ACP preferences restores defaults in the original conversation, also after restart', async () => {
-  const id = 'native-reset-test';
+async function verifyNativeReset(isDsh) {
+  const id = isDsh ? 'dsh-native-reset-test' : 'native-reset-test';
   const base = {
     ...catRegistry.tryGet('opus').config,
     id,
@@ -74,6 +74,7 @@ test('resetting native ACP preferences restores defaults in the original convers
     })),
   });
   const makeClient = () => ({
+    isDsh,
     recentCapacitySignal: null,
     onCapacity() {},
     offCapacity() {},
@@ -135,4 +136,10 @@ test('resetting native ACP preferences restores defaults in the original convers
   await invoke(service, sessionId);
   assert.deepEqual(sessions.get(sessionId), { model: 'flash', effort: 'high' });
   assert.deepEqual(prompts, [sessionId, sessionId, sessionId, sessionId]);
-});
+  assert.equal(seq, isDsh ? 1 : 2, 'only non-DSH probes a fresh session after child replacement');
+}
+
+test('resetting native ACP preferences restores defaults on the original conversation after child replacement', () =>
+  verifyNativeReset(false));
+test('resetting DSH preferences restores defaults without creating a new conversation after child replacement', () =>
+  verifyNativeReset(true));
