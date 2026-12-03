@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,18 @@ import Database from 'better-sqlite3';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { retainAgyAcpProfileCarrier } from '../../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-profile-carrier.js';
 import { isWin32NativeTurnRetired } from '../../dist/domains/cats/services/agents/providers/agy-native/profile-turn/win32-process-identity.js';
+
+import { prepareWindowsProviderHost } from '../../dist/utils/windows-provider-host.js';
+
+function readOwner(home) {
+  const db = new Database(join(home, '.cat-cafe-native-turn.sqlite'), { readonly: true });
+  try {
+    const row = db.prepare('SELECT owner FROM native_profile_turn WHERE slot = 1').get();
+    return row ? JSON.parse(row.owner) : undefined;
+  } finally {
+    db.close();
+  }
+}
 
 const born = '2026-01-01T01:02:03.0000000Z';
 const carrierJobs = [1, 2, 3, 4].map((id) => ({
@@ -22,15 +34,6 @@ test('Windows AGY ACP records each Job on the profile before launch and keeps it
   const home = mkdtempSync(join(tmpdir(), 'agy-acp-profile-'));
   const leasePath = join(home, '.cat-cafe-native-turn.sqlite');
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const readOwner = () => {
-    const db = new Database(leasePath, { readonly: true });
-    try {
-      const row = db.prepare('SELECT owner FROM native_profile_turn WHERE slot = 1').get();
-      return row ? JSON.parse(row.owner) : undefined;
-    } finally {
-      db.close();
-    }
-  };
 
   const attempts = [];
   let firstJobPresent = true;
@@ -55,7 +58,7 @@ test('Windows AGY ACP records each Job on the profile before launch and keeps it
       spawnFn: () => assert.fail('the provider must launch inside its Job'),
       acquireCarrierLease: () => retainAgyAcpProfileCarrier(home, true),
       prepareProviderHost: async () => {
-        const { identity } = readOwner();
+        const { identity } = readOwner(home);
         return {
           job: {
             ...job,
@@ -63,7 +66,7 @@ test('Windows AGY ACP records each Job on the profile before launch and keeps it
             path: join(home, `job-${index}.json`),
           },
           launch() {
-            attempts.push(readOwner().windowsCarrierJobs);
+            attempts.push(readOwner(home).windowsCarrierJobs);
             return child;
           },
           async close() {
@@ -85,18 +88,18 @@ test('Windows AGY ACP records each Job on the profile before launch and keeps it
     const stopping = clients[0].close();
     await firstProbe.promise;
     assert.equal(clients[0].hasExited, false);
-    assert.deepEqual(readOwner().windowsCarrierJobs, carrierJobs.slice(0, 2));
+    assert.deepEqual(readOwner(home).windowsCarrierJobs, carrierJobs.slice(0, 2));
     firstJobPresent = false;
     await stopping;
     assert.equal(clients[0].hasExited, true);
-    assert.deepEqual(readOwner().windowsCarrierJobs, carrierJobs.slice(1, 2));
+    assert.deepEqual(readOwner(home).windowsCarrierJobs, carrierJobs.slice(1, 2));
     await clients[2].initialize();
     assert.deepEqual(attempts[2], carrierJobs.slice(1, 3));
     const writer = new Database(leasePath);
     try {
       writer.exec('BEGIN IMMEDIATE');
       await clients[1].close();
-      assert.deepEqual(readOwner().windowsCarrierJobs, carrierJobs.slice(1, 3));
+      assert.deepEqual(readOwner(home).windowsCarrierJobs, carrierJobs.slice(1, 3));
       assert.equal(clients[1].hasExited, true);
     } finally {
       writer.close();
@@ -105,7 +108,7 @@ test('Windows AGY ACP records each Job on the profile before launch and keeps it
     assert.deepEqual(attempts[3], carrierJobs.slice(2));
     await clients[2].close();
     await clients[3].close();
-    assert.equal(readOwner(), undefined);
+    assert.equal(readOwner(home), undefined);
   } finally {
     firstJobPresent = false;
     await Promise.allSettled(clients.map((client) => client.close()));
@@ -146,3 +149,45 @@ test('same-boot AGY takeover requires confirmed absence of every Job on the prof
     syncBuiltinESMExports();
   }
 });
+
+test(
+  'a real Windows AGY carrier releases its profile only after its Job closes',
+  { skip: process.platform !== 'win32', timeout: 45_000 },
+  async (t) => {
+    const home = mkdtempSync(join(tmpdir(), 'agy-acp-kernel-job-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const script = join(home, 'carrier.cjs');
+    writeFileSync(
+      script,
+      `require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+        const { id } = JSON.parse(line);
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: {} }) + String.fromCharCode(10));
+      });`,
+    );
+    let job;
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [script],
+      cwd: home,
+      preparedSpawn: { command: process.execPath, args: [script] },
+      acquireCarrierLease: () => retainAgyAcpProfileCarrier(home, true),
+      prepareProviderHost: async () => {
+        const host = await prepareWindowsProviderHost({ dataDir: home });
+        job = host.job;
+        return host;
+      },
+    });
+    try {
+      await client.initialize();
+      assert.deepEqual(readOwner(home).windowsCarrierJobs, [{ jobName: job.jobName, sessionId: job.sessionId }]);
+      assert.equal(client.hasExited, false);
+    } finally {
+      await client.close().catch(async (error) => {
+        if (!client.ownsShutdownTimeout(error)) throw error;
+        await error.lateExit;
+      });
+    }
+    assert.equal(client.hasExited, true);
+    assert.equal(readOwner(home), undefined);
+  },
+);
