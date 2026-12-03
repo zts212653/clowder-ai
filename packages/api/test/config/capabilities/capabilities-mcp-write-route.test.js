@@ -10,6 +10,7 @@ import {
   resolveServersForCat,
   writeCapabilitiesConfig,
 } from '../../../dist/config/capabilities/capability-orchestrator.js';
+import { migrateStartupCodexMcpConfig } from '../../../dist/config/capabilities/startup-cli-config.js';
 import { capabilitiesMcpWriteRoutes } from '../../../dist/routes/capabilities-mcp-write.js';
 import '../../helpers/setup-cat-registry.js';
 
@@ -861,14 +862,20 @@ describe('capabilities MCP write routes', () => {
     await writeCapabilitiesConfig(projectRoot, { version: 2, capabilities: [] });
     const home = join(projectRoot, 'home');
     await mkdir(join(home, '.codex'), { recursive: true });
+    await mkdir(join(home, '.claude'), { recursive: true });
     await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(home, '.claude', 'mcp.json'),
+      JSON.stringify({ mcpServers: { split: { command: 'node', args: ['claude.js'] } } }),
+    );
     await writeFile(
       join(home, '.codex', 'config.toml'),
       '[mcp_servers.shared]\ncommand = "npx"\nargs = ["user"]\nenabled = false\n\n[mcp_servers.user_only]\ncommand = "npx"\nargs = ["user-only"]\n',
     );
     await writeFile(
       join(projectRoot, '.codex', 'config.toml'),
-      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["project"]\n',
+      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["project"]\n' +
+        '[mcp_servers.split]\ncommand = "node"\nargs = ["codex.js"]\nenabled = false\n',
     );
 
     const local = await buildApp(projectRoot, home);
@@ -911,6 +918,8 @@ describe('capabilities MCP write routes', () => {
       assert.deepEqual(resolveServersForCat(config, 'codex').find((server) => server.name === 'shared')?.args, [
         'project',
       ]);
+      assert.equal(resolveServersForCat(config, 'opus').find(({ name }) => name === 'split')?.enabled, true);
+      assert.equal(resolveServersForCat(config, 'codex').find(({ name }) => name === 'split')?.enabled, false);
     } finally {
       await local.close();
     }
@@ -919,6 +928,7 @@ describe('capabilities MCP write routes', () => {
   it('env rotation updates the source variant used by launch resolution', async () => {
     await writeCapabilitiesConfig(projectRoot, {
       version: 2,
+      discoveryVersion: 1,
       capabilities: [
         {
           id: 'demo',
@@ -953,6 +963,18 @@ describe('capabilities MCP write routes', () => {
     assert.equal(cap.sourceVariants[0].mcpServer.env.TOKEN, 'rotated');
     const launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
     assert.equal(launch?.env?.TOKEN, 'rotated');
+
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      '[mcp_servers.demo]\ncommand = "node"\nargs = ["archive.js"]\nenv = { TOKEN = "old-cli-token" }\n',
+    );
+    await migrateStartupCodexMcpConfig(projectRoot, { CAT_CAFE_CONFIG_ROOT: projectRoot });
+    const migrated = await readCapabilitiesConfig(projectRoot);
+    assert.equal(migrated.discoveryVersion, 2);
+    const afterStartup = resolveServersForCat(migrated, 'codex').find((server) => server.name === 'demo');
+    assert.equal(afterStartup?.env?.TOKEN, 'rotated');
+    assert.deepEqual(afterStartup?.args, ['demo.js']);
 
     const rawAudit = await readFile(join(projectRoot, '.cat-cafe', 'audit.jsonl'), 'utf-8');
     assert.doesNotMatch(rawAudit, /old-base|old-variant|rotated/);

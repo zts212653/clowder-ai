@@ -845,7 +845,7 @@ export interface DiscoveryPaths {
   antigravityConfig?: string; // e.g. ~/.gemini/antigravity/mcp_config.json
 }
 
-export const MCP_DISCOVERY_VERSION = 2;
+const MCP_DISCOVERY_VERSION = 2;
 
 export function projectMcpDiscoveryPaths(projectRoot: string): DiscoveryPaths {
   return {
@@ -857,7 +857,7 @@ export function projectMcpDiscoveryPaths(projectRoot: string): DiscoveryPaths {
 }
 
 /** Start with user declarations, then overlay project declarations for the same CLI source. */
-export async function refreshExternalMcpDiscovery(config: CapabilitiesConfig, projectRoot: string, home: string) {
+async function discoverProjectAndUserMcpServers(projectPaths: DiscoveryPaths, home: string) {
   const [userTagged, projectTagged] = await Promise.all([
     discoverExternalMcpServersTagged({
       ...projectMcpDiscoveryPaths(home),
@@ -865,7 +865,7 @@ export async function refreshExternalMcpDiscovery(config: CapabilitiesConfig, pr
       kimiConfig: join(resolveKimiRuntimePaths(process.env, home).shareDir, 'mcp.json'),
       antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
     }),
-    discoverExternalMcpServersTagged(projectMcpDiscoveryPaths(projectRoot)),
+    discoverExternalMcpServersTagged(projectPaths),
   ]);
   const desired = new Map<string, TaggedMcpServer>();
   for (const tagged of [...userTagged, ...projectTagged]) {
@@ -874,7 +874,18 @@ export async function refreshExternalMcpDiscovery(config: CapabilitiesConfig, pr
     for (const source of tagged.sources) sources.set(source.discoveredFrom, source);
     desired.set(name, { ...tagged, sources: [...sources.values()] });
   }
+  return desired;
+}
 
+type McpDiscoveryMode = 'refresh' | 'backfill';
+
+export async function refreshExternalMcpDiscovery(
+  config: CapabilitiesConfig,
+  projectRoot: string,
+  home: string,
+  mode: McpDiscoveryMode = 'refresh',
+) {
+  const desired = await discoverProjectAndUserMcpServers(projectMcpDiscoveryPaths(projectRoot), home);
   const builtins = new Set(['cat-cafe', ...CAT_CAFE_SPLIT_ENTRYPOINTS.keys()]);
   const byId = new Map(config.capabilities.filter((entry) => entry.type === 'mcp').map((entry) => [entry.id, entry]));
   const added: string[] = [];
@@ -883,15 +894,21 @@ export async function refreshExternalMcpDiscovery(config: CapabilitiesConfig, pr
     if (builtins.has(name)) continue;
     const existing = byId.get(name);
     if (existing) {
-      if (mergeDiscoveryProvenance(existing, tagged)) updated.push(name);
+      if (mergeDiscoveryProvenance(existing, tagged, mode)) updated.push(name);
       continue;
     }
-    const entry = toCapabilityEntry(tagged.server);
-    applyDiscoveryProvenance(entry, tagged);
-    config.capabilities.push(entry);
+    config.capabilities.push(discoveredMcpEntry(tagged));
     added.push(name);
   }
   return { added, updated, count: added.length + updated.length };
+}
+
+/** Import missing sources once without replacing a launch configuration saved by Settings. */
+export async function backfillExternalMcpDiscovery(config: CapabilitiesConfig, projectRoot: string, home: string) {
+  if ((config.discoveryVersion ?? 0) >= MCP_DISCOVERY_VERSION) return false;
+  await refreshExternalMcpDiscovery(config, projectRoot, home, 'backfill');
+  config.discoveryVersion = MCP_DISCOVERY_VERSION;
+  return true;
 }
 
 /**
@@ -936,32 +953,40 @@ function sourceVariant(source: TaggedMcpSource): CapabilitySourceVariant {
   };
 }
 
-/**
- * Copy discovery provenance onto a new capability entry, including one launch
- * config + switch per source so same-name servers never share launch state.
- */
-export function applyDiscoveryProvenance(entry: CapabilityEntry, tagged: TaggedMcpServer): void {
+function discoveredMcpEntry(tagged: TaggedMcpServer): CapabilityEntry {
+  const entry = toCapabilityEntry(tagged.server);
   entry.discoveredFrom = tagged.discoveredFrom;
   const aliases = tagged.sources
     .map((source) => source.discoveredFrom)
     .filter((label) => label !== tagged.discoveredFrom)
     .sort();
   if (aliases.length > 0) entry.discoveredFromAliases = aliases;
-  if (tagged.sources.length > 0) entry.sourceVariants = tagged.sources.map(sourceVariant);
+  entry.sourceVariants = tagged.sources.map(sourceVariant);
+  // The new master switch reflects the entire declaration. Carriers still read their own switch.
+  entry.enabled = entry.sourceVariants.some((variant) => variant.enabled);
+  return entry;
 }
 
 /** Merge a same-name per-source discovery into an existing capability entry. */
-export function mergeDiscoveryProvenance(existing: CapabilityEntry, tagged: TaggedMcpServer): boolean {
+export function mergeDiscoveryProvenance(
+  existing: CapabilityEntry,
+  tagged: TaggedMcpServer,
+  mode: McpDiscoveryMode = 'refresh',
+): boolean {
   let changed = false;
   const aliases = new Set(existing.discoveredFromAliases ?? []);
   const variants = new Map((existing.sourceVariants ?? []).map((variant) => [variant.discoveredFrom, variant]));
   for (const source of tagged.sources) {
-    // Include the entry's own base source: an upgrade refresh may be the first
-    // time this entry learns per-source launch configs.
+    const previousVariant = variants.get(source.discoveredFrom);
+    // The saved base already serves its own carrier if no variant exists.
+    if (
+      mode === 'backfill' &&
+      (previousVariant || (source.discoveredFrom === existing.discoveredFrom && existing.mcpServer))
+    )
+      continue;
     const previousAliases = aliases.size;
     if (source.discoveredFrom !== existing.discoveredFrom) aliases.add(source.discoveredFrom);
     const variant = sourceVariant(source);
-    const previousVariant = variants.get(source.discoveredFrom);
     if (!previousVariant || JSON.stringify(previousVariant) !== JSON.stringify(variant)) {
       variants.set(source.discoveredFrom, variant);
       changed = true;
@@ -1588,7 +1613,7 @@ export function realignManagedCatCafeServerPaths(
 export async function bootstrapCapabilities(
   projectRoot: string,
   discoveryPaths: DiscoveryPaths,
-  opts?: { catCafeRepoRoot?: string },
+  opts?: { catCafeRepoRoot?: string; homeDir?: string },
 ): Promise<CapabilitiesConfig> {
   // `projectRoot` is the workspace project root (where capabilities.json gets
   // written). It is NOT the binary root — those are conceptually different
@@ -1598,7 +1623,9 @@ export async function bootstrapCapabilities(
   //   3. process.cwd() (API process's location — == binary root by default)
   const catCafeRepoRoot = resolveBinaryRoot(opts?.catCafeRepoRoot);
   const catCafeServers = buildCatCafeSplitMcpDescriptors(catCafeRepoRoot);
-  const externals = await discoverExternalMcpServersTagged(discoveryPaths);
+  const externals = opts?.homeDir
+    ? (await discoverProjectAndUserMcpServers(discoveryPaths, opts.homeDir)).values()
+    : await discoverExternalMcpServersTagged(discoveryPaths);
 
   const capabilities: CapabilityEntry[] = [];
 
@@ -1618,12 +1645,14 @@ export async function bootstrapCapabilities(
     if (ext.name === 'cat-cafe' || splitNames.has(ext.name)) continue;
     // Preserve discovery provenance through bootstrap: without it, the first
     // start broadcasts every CLI-discovered server to every carrier.
-    const entry = toCapabilityEntry(ext);
-    applyDiscoveryProvenance(entry, tagged);
-    capabilities.push(entry);
+    capabilities.push(discoveredMcpEntry(tagged));
   }
 
-  const config: CapabilitiesConfig = { version: 2, capabilities };
+  const config: CapabilitiesConfig = {
+    version: 2,
+    ...(opts?.homeDir ? { discoveryVersion: MCP_DISCOVERY_VERSION } : {}),
+    capabilities,
+  };
   const resolverMigrated = migrateResolverBackedCapabilities(config);
   // Fill globalEnabled for fresh entries (matches readCapabilitiesConfig in-memory migration)
   for (const cap of resolverMigrated.config.capabilities) {
