@@ -44,7 +44,8 @@ if (process.argv[2] === '--host') {
         events.push(event);
       results.push(events);
     }
-    process.stdout.write(JSON.stringify({ pid: process.pid, results }));
+    // Host lifecycle logging can write to stdout, so keep the receipt separate.
+    writeFileSync(process.argv[4], JSON.stringify({ pid: process.pid, results }), { flag: 'wx' });
   } finally {
     await client.close();
   }
@@ -105,10 +106,12 @@ rl.on('line', (line) => {
         const verified = scenario !== 'unverified';
         const existing = scenario !== 'new';
         writeFileSync(join(cwd, 'admitted-launch.json'), JSON.stringify(verified ? { defaultModel: 'flash' } : {}));
-        const run = (turns) =>
-          JSON.parse(
-            execFileSync(process.execPath, [file, '--host', JSON.stringify(turns)], { cwd, encoding: 'utf8' }).trim(),
-          );
+        let hostRun = 0;
+        const run = (turns) => {
+          const receipt = join(cwd, `host-${++hostRun}.json`);
+          execFileSync(process.execPath, [file, '--host', JSON.stringify(turns), receipt], { cwd });
+          return JSON.parse(readFileSync(receipt, 'utf8'));
+        };
         if (existing) {
           writeFileSync(
             join(cwd, 'native.json'),
