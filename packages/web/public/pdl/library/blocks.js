@@ -166,6 +166,8 @@ Object.assign(PDL_SCHEMA, {
   avatar: { args: 1, lead: 1, size: ['$', 'xs', 's', 'm', 'l', 'xl'], upload: 1 },
   color: { id: 1, input: 1, label: 1, preview: 1, slots: ['name'], value: 1, when: 1 }
 });
+PDL_REPLACE_LEGACY_OMISSIONS.picker = ['keepValue'];
+
 const RESULT_TONE = { approved: 'ok', rejected: 'danger' };
 /* 按钮的两个外壳角色（PDL_ROLES.button）：drawer = 打开侧栏抽屉（只在侧栏收成抽屉时出现）；reveal = 把收起的侧栏放回来（侧栏是抽屉时没有它）。出不出现由组件库的样式按容器决定 */
 const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand' };   /* 决定结果的状态 → 色调（组件自己的表） */
