@@ -930,7 +930,7 @@ export interface ChatState {
   requestStreamCatchUp: (threadId: string) => void;
 
   // ── Thread management ──
-  setThreads: (threads: Thread[]) => void;
+  setThreads: (threads: Thread[], options?: { persist?: boolean }) => void;
   setCurrentThread: (threadId: string) => void;
   setCurrentProject: (projectPath: string) => void;
   setLoadingThreads: (loading: boolean) => void;
@@ -2581,10 +2581,10 @@ export const chatStoreCreator: StateCreator<ChatState> = (set, get) => ({
 
   // ── Thread management ──
 
-  setThreads: (threads) => {
+  setThreads: (threads, options) => {
     set({ threads });
     // F164: Write-through to IndexedDB (fire-and-forget)
-    void saveThreadsSnapshot(threads).catch(() => {});
+    if (options?.persist !== false) void saveThreadsSnapshot(threads).catch(() => {});
   },
   setCurrentProject: (projectPath) =>
     set((state) =>

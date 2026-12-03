@@ -33,12 +33,7 @@ import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../..
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
 import { isKimiManagedOAuthDirectory } from '../../../../../config/kimi-managed-oauth.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
-import {
-  agyAdapterRef,
-  kimiAdapter,
-  kimiAdapterRef,
-  resolveRuntimeMemberSessionRef,
-} from '../../../../plugin/declared/agent-adapter-official-clients.js';
+import { agyAdapterRef, kimiAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import {
   captureMemberExecutionPreferences,
@@ -219,11 +214,11 @@ export function freezeExecutionAccountBinding(input: {
     throw new Error(
       `account "${account.id}" is configured as api_key but has no API key set — add the key in Hub > account settings`,
     );
-  const nativeKimi = catConfig?.clientId === 'kimi' && resolveRuntimeMemberSessionRef(catConfig) === kimiAdapter;
+  const nativeKimi = catConfig?.clientId === 'kimi' && catConfig.carrier !== 'acp' && catConfig.agentProvider === kimiAdapterRef;
   if (nativeKimi && account?.syntheticNative && account.authType === 'oauth' && !effectiveAccountRef) account = null;
   const resolvedAccount = account ? deepFreeze(structuredClone(account)) : null;
   const kimiHome = resolvedAccount?.client === 'kimi' ? resolvedAccount.envVars?.KIMI_CODE_HOME : undefined;
-  if (kimiHome && isKimiManagedOAuthDirectory(kimiHome) && catConfig?.agentProvider !== kimiAdapterRef && !nativeKimi)
+  if (kimiHome && isKimiManagedOAuthDirectory(kimiHome) && catConfig?.agentProvider !== kimiAdapterRef)
     throw new Error('受管 Kimi OAuth 私有目录只用于独立 Kimi 插件。');
   if (
     agyAdapter &&

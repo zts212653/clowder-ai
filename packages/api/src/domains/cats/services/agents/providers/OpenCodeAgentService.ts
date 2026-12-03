@@ -44,16 +44,18 @@ import { resolveCurrentContextUsage } from '../../types.js';
 import type { RawArchiveSink } from '../providers/codex-audit-hooks.js';
 import { sanitizeRawEvent } from '../providers/codex-audit-hooks.js';
 import {
-  cacheOpenCodeAutoApproveProbe,
+  getCachedOpenCodeProbe,
   getCliFlagName,
   getOpenCodeTransportArgs,
   getOpenCodeTransportArgv,
   OPENCODE_AUTO_APPROVE_FLAG,
   OPENCODE_STANDALONE_FLAG,
+  OPENCODE_THINKING_FLAG,
   type OpenCodeAutoApproveProbeFn,
   type OpenCodeAutoApproveProbeResult,
   parseOpenCodeCliConfigArgs,
   probeOpenCodeAutoApproveSupport,
+  resolveOpenCodeProbeCacheKey,
   userControlsOpenCodeAutoApprove,
   usesSharedOpenCodeServer,
 } from './opencode-auto-approval.js';
@@ -186,9 +188,9 @@ const OPENCODE_READ_ONLY_PERMISSION = {
   task: 'deny',
   question: 'deny',
 } as const;
-// Process-wide cache: advertised run flags belong to the installed opencode binary.
-// Restart the API process after upgrading opencode so this capability is re-probed.
-let sharedOpenCodeAutoApproveProbe: Promise<OpenCodeAutoApproveProbeResult> | undefined;
+// Process-wide capability cache: entries are keyed by the resolved opencode binary
+// (see resolveOpenCodeProbeCacheKey), so replacing or upgrading the binary re-probes
+// instead of reusing a conclusion that belongs to a different build.
 
 export interface OpenCodeEnvDebugSummary {
   mode: 'runtime-config' | 'subscription' | 'direct-env' | 'empty';
@@ -347,7 +349,7 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
   private readonly planLaunch: OpenCodeLaunchPlanner | undefined;
   private readonly planFinalizer: OpenCodeFinalizerPlanner | undefined;
   private readonly sessionSingleFlight = new SessionSingleFlight();
-  private autoApproveProbe: Promise<OpenCodeAutoApproveProbeResult> | undefined;
+  private readonly autoApproveProbes = new Map<string, Promise<OpenCodeAutoApproveProbeResult>>();
 
   constructor(options?: OpenCodeAgentServiceOptions) {
     this.catId = options?.catId ?? createCatId('opencode');
@@ -490,6 +492,7 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
           ...(readOnly ? {} : options?.cliConfigArgs ? { cliConfigArgs: options.cliConfigArgs } : {}),
           ...(runDefaults.approvalFlag ? { approvalFlag: runDefaults.approvalFlag } : {}),
           ...(runDefaults.transportArgs.length > 0 ? { transportArgs: runDefaults.transportArgs } : {}),
+          ...(runDefaults.thinkingArgs.length ? { thinkingSupported: true } : {}),
           ...(runDefaults.pure !== undefined ? { pureSupported: runDefaults.pure } : {}),
           readOnlyAgent: OPENCODE_READ_ONLY_AGENT,
         });
@@ -508,6 +511,7 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
                   readOnly,
                   runDefaults.transportArgs,
                   runDefaults.pure === true,
+                  runDefaults.thinkingArgs,
                 ),
               }
             : {}),
@@ -528,6 +532,7 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
           readOnly,
           runDefaults.transportArgs,
           runDefaults.pure === true,
+          runDefaults.thinkingArgs,
         );
       }
 
@@ -1320,6 +1325,7 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
     readOnly = false,
     transportArgs: readonly string[] = [],
     pureSupported = false,
+    thinkingArgs: readonly string[] = [],
   ): string[] {
     const args = ['run', ...transportArgs];
 
@@ -1341,6 +1347,9 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
 
     // JSON event stream output
     args.push('--format', 'json');
+    // Reasoning parts are only emitted on the JSON stream when `--thinking` is
+    // present (otherwise instructions/tokens are counted but dropped).
+    args.push(...thinkingArgs);
     // Headless OpenCode has no human approval bridge. Use the best approval
     // flag advertised by this installed CLI; older compatible builds may have
     // no supported flag, in which case we preserve the pre-#1065 behavior.
@@ -1377,17 +1386,15 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
     env?: Record<string, string | null>,
     cliConfigArgs?: readonly string[],
     readOnly = false,
-  ): Promise<{ approvalFlag: string | undefined; transportArgs: string[]; pure: boolean | undefined }> {
+  ): Promise<{ approvalFlag: string | undefined; transportArgs: string[]; pure: boolean | undefined; thinkingArgs: string[] }> {
     const userParts = parseOpenCodeCliConfigArgs(cliConfigArgs);
     const userFlags = new Set(userParts.map(getCliFlagName).filter((flag): flag is string => flag !== null));
     const transportArgs = getOpenCodeTransportArgs(cliConfigArgs);
     const needsApproval = !readOnly && !userControlsOpenCodeAutoApprove(userFlags);
-    // No probe in this path, so `--pure` support is unknown. Unknown is not support:
-    // the caller leaves it out rather than sending a flag this CLI may reject.
-    if (!needsApproval && transportArgs.length > 0) return { approvalFlag: undefined, transportArgs, pure: undefined };
 
-    // One help result supplies both capabilities. A transient failure is retried
-    // by the next invocation, never by a second probe in this invocation.
+    // One help result supplies every capability (approval, standalone,
+    // thinking). Always probe so `--thinking` is injected even when the user
+    // already controls auto-approval; the result is cached per command.
     const result = await this.getAutoApproveProbe(command, cwd, env);
     if (needsApproval && result.warning) {
       log.warn(
@@ -1397,37 +1404,37 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
     }
     return {
       approvalFlag: needsApproval ? result.approvalFlag : undefined,
+      thinkingArgs: result.thinking ? [OPENCODE_THINKING_FLAG] : [],
       transportArgs: transportArgs.length > 0 ? transportArgs : result.standalone ? [OPENCODE_STANDALONE_FLAG] : [],
       pure: result.pure,
     };
   }
 
-  private getAutoApproveProbe(
+  private async getAutoApproveProbe(
     command: string,
     cwd?: string,
     env?: Record<string, string | null>,
   ): Promise<OpenCodeAutoApproveProbeResult> {
-    if (this.autoApproveProbeFn) {
-      this.autoApproveProbe ??= cacheOpenCodeAutoApproveProbe(
-        this.autoApproveProbeFn({ command, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) }),
-        (promise) => {
-          if (this.autoApproveProbe === promise) this.autoApproveProbe = undefined;
-        },
-      );
-      return this.autoApproveProbe;
-    }
     // Unit tests inject spawnFn to own the primary CLI process lifecycle. Do not
     // consume that mock for the preflight probe unless the test provides an
-    // explicit autoApproveProbeFn.
-    if (this.spawnFn) return Promise.resolve({ approvalFlag: OPENCODE_AUTO_APPROVE_FLAG });
+    // explicit autoApproveProbeFn. Nothing is cached here, so there is no key to
+    // resolve and no filesystem work on the invocation path.
+    if (this.spawnFn && !this.autoApproveProbeFn) return { approvalFlag: OPENCODE_AUTO_APPROVE_FLAG };
 
-    sharedOpenCodeAutoApproveProbe ??= cacheOpenCodeAutoApproveProbe(
-      probeOpenCodeAutoApproveSupport(command, cwd, env),
-      (promise) => {
-        if (sharedOpenCodeAutoApproveProbe === promise) sharedOpenCodeAutoApproveProbe = undefined;
-      },
-    );
-    return sharedOpenCodeAutoApproveProbe;
+    // Capability belongs to the binary, not to the string the caller passed:
+    // `resolveCliCommand` can hand out a different candidate once the previous
+    // path disappears, and OpenCode can be upgraded in place.
+    const probeKey = resolveOpenCodeProbeCacheKey(command);
+    const probeFn = this.autoApproveProbeFn;
+    if (probeFn) {
+      return getCachedOpenCodeProbe(
+        probeKey,
+        () => probeFn({ command, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) }),
+        this.autoApproveProbes,
+      );
+    }
+
+    return getCachedOpenCodeProbe(probeKey, () => probeOpenCodeAutoApproveSupport(command, cwd, env));
   }
 
   private buildEnv(callbackEnv?: Record<string, string>): Record<string, string | null> {

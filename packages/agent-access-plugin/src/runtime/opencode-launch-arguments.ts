@@ -59,6 +59,7 @@ export interface OpenCodeLaunchPlanInput {
    * this flag — it comes from the config channels the Host injects.
    */
   pureSupported?: boolean;
+  thinkingSupported?: boolean;
 }
 
 export function buildOpenCodeLaunchArguments(input: OpenCodeLaunchPlanInput) {
@@ -77,6 +78,10 @@ export function buildOpenCodeLaunchArguments(input: OpenCodeLaunchPlanInput) {
   if (input.model) args.push('-m', input.model);
 
   args.push('--format', 'json');
+  if (input.thinkingSupported) {
+    args.push('--thinking');
+    managedArgvFlags.push('--thinking');
+  }
   if (input.approvalFlag) {
     args.push(input.approvalFlag);
     managedArgvFlags.push(input.approvalFlag);

@@ -137,6 +137,8 @@ export const agentAccessOpenCodeLaunchRequestSchema = z.object({
     cliConfigArgs: z.array(z.string()).readonly().optional(),
     approvalFlag: z.string().optional(),
     transportArgs: z.array(z.string()).readonly().optional(),
+    thinkingSupported: z.boolean().optional(),
+    pureSupported: z.boolean().optional(),
     /** Host-owned agent name for the read-only run; required so the package never guesses it. */
     readOnlyAgent: z.string().min(1),
   }),

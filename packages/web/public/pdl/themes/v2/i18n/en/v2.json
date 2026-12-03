@@ -3400,6 +3400,7 @@
   },
   "threadRow": {
     "section": {
+      "pinned": "Pinned",
       "favorites": "Starred"
     },
     "name": "Conversation name"
@@ -4866,6 +4867,9 @@
     "to": "End (seconds)",
     "body": "Write an annotation",
     "screeningContext": "{0} · {1}"
+  },
+  "sidebarHistory": {
+    "earlier": "Show earlier conversations"
   },
   "frame": {
     "loadError": "Temporarily unavailable",

@@ -36,11 +36,25 @@ function navItem(to, ic, label, trail, block) {
   return navRow({ label: label, icon: ic, attrs: (block ? ' data-block="' + block + '"' : '') + ' data-act="open" data-page="' + to + '"', current: cur, trail: trail ? '<span class="trail num">' + trail + '</span>' : '' });
 }
 
+function pluginEntriesStatus() {
+  const load = VM.pluginEntriesLoad?.();
+  if (!load || S.route === 'ext' || S.route === 'extItem') return '';
+  return '<div class="nav-plugin-status" data-plugin-entries-status="' + load + '"><span role="status">' +
+    h(tc(load === 'error' ? 'pluginEntries.failed' : 'pluginEntries.loading')) + '</span>' +
+    (load === 'error' ? btn(tc('common.retry'), { act: 'pluginsReadRetry', sm: true }) : '') + '</div>';
+}
+function sidebarEarlierControl() {
+  return VM.cafeNavEarlier?.()
+    ? '<div class="nav-foot">' + btn(tc('sidebarHistory.earlier'), { act: 'sidebarLoadEarlier', sm: true }) + '</div>'
+    : '';
+}
 /* o.title 标题（文字）+ o.acts 标题行右边的操作；o.foot 底部的入口（套 nav-foot） */
 function navShell(o) {
   const cls = o.hidden ? 'cafe-hidden' : o.cls;
   const head = o.head != null ? o.head : '<span class="nav-title">' + h(o.title || '') + '</span>' + (o.acts || '');
-  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div><div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + '</div>' + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
+  const cafe = o.scrollId === 'cafe-nav-scroll';
+  const status = cafe ? pluginEntriesStatus() : '';
+  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div>' + status + '<div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + '</div>' + (cafe ? sidebarEarlierControl() : '') + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
     resizeHandle({ which: 'nav', side: 'end', label: tc('frame.navResize'), tip: tc('frame.navResizeTip'), now: Math.round(RESIZERS.nav.width()), min: Math.round(RESIZERS.nav.min), max: Math.round(RESIZERS.nav.max()) }) + '</aside>';
 }
 /* 现有侧栏外壳的 PDL 入口：标题操作、页面插槽、格子工具条、列表与底部入口。

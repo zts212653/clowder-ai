@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from 'node:fs';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import { isCliError, isCliPlainTextResult, isCliTimeout, spawnCli } from '../../../../../utils/cli-spawn.js';
 
@@ -5,6 +6,12 @@ const log = createModuleLogger('opencode-agent');
 
 export const OPENCODE_AUTO_APPROVE_FLAG = '--auto';
 export const OPENCODE_STANDALONE_FLAG = '--standalone';
+/**
+ * OpenCode only emits `reasoning` parts in `run --format json` when this flag
+ * is present. Without it the provider's `reasoning_content` still arrives and
+ * is counted in `tokens.reasoning`, but it never reaches the event stream.
+ */
+export const OPENCODE_THINKING_FLAG = '--thinking';
 const OPENCODE_DEFAULT_AUTO_APPROVE_FLAGS = [
   OPENCODE_AUTO_APPROVE_FLAG,
   '--dangerously-skip-permissions',
@@ -32,6 +39,7 @@ export type OpenCodeAutoApproveProbeResult = {
    * config channels (`OPENCODE_CONFIG_CONTENT` / `OPENCODE_PERMISSION`), not the flag.
    */
   pure?: boolean;
+  thinking?: boolean;
   warning?: string;
   cacheable?: boolean;
 };
@@ -151,15 +159,16 @@ export async function probeOpenCodeAutoApproveSupport(
 
   const standalone = /(?:^|\s)--standalone(?=\s|[=,]|$)/m.test(visibleHelp.helpText);
   const pure = /(?:^|\s)--pure(?=\s|[=,]|$)/m.test(visibleHelp.helpText);
+  const thinking = /(?:^|\s)--thinking(?=\s|[=,]|$)/m.test(visibleHelp.helpText);
 
   for (const flag of OPENCODE_DEFAULT_AUTO_APPROVE_FLAGS) {
-    if (visibleHelp.helpText.includes(flag)) return { approvalFlag: flag, standalone, pure };
+    if (visibleHelp.helpText.includes(flag)) return { approvalFlag: flag, standalone, pure, thinking };
   }
 
   // Do not probe unadvertised aliases with `run <flag> --help`. Some yargs
   // versions process `--help` before validating unknown flags, so that command
   // exits 0 even when the candidate would make a real invocation exit 1.
-  return { warning: OPENCODE_AUTO_APPROVE_UNAVAILABLE_MESSAGE, cacheable: true, standalone, pure };
+  return { warning: OPENCODE_AUTO_APPROVE_UNAVAILABLE_MESSAGE, cacheable: true, standalone, pure, thinking };
 }
 
 function isOpenCodeAutoApproveProbeCacheable(result: OpenCodeAutoApproveProbeResult): boolean {
@@ -183,4 +192,56 @@ export function cacheOpenCodeAutoApproveProbe(
     },
   );
   return cachedProbe;
+}
+
+/**
+ * Identity of the binary a capability conclusion belongs to.
+ *
+ * The caller passes whatever `resolveCliCommand` returned, but that string is not a
+ * stable identity: OpenCode can be replaced on PATH (the old path disappears and the
+ * next candidate wins) or upgraded in place (same path, different advertised flags).
+ * Keying on the path alone therefore keeps a stale conclusion and hands `--thinking`
+ * to a binary that never advertised it. The key includes the resolved real path and
+ * the file identity so an in-place upgrade invalidates the entry too.
+ *
+ * Synchronous on purpose: the answer decides which flags go into the child's argv, so
+ * it must be settled before the CLI is spawned. Two syscalls against a path the caller
+ * already resolved are cheaper than a new await boundary on every invocation.
+ */
+export function resolveOpenCodeProbeCacheKey(command: string): string {
+  try {
+    const realPath = realpathSync(command);
+    const stats = statSync(realPath);
+    return `${realPath}|${stats.size}|${Math.floor(stats.mtimeMs)}`;
+  } catch {
+    // Not resolvable (fixture paths, PATH candidate already gone): fall back to the
+    // command string so each distinct request still gets its own entry.
+    return command;
+  }
+}
+
+const OPENCODE_PROBE_CACHE_LIMIT = 8;
+const sharedOpenCodeProbeCache = new Map<string, Promise<OpenCodeAutoApproveProbeResult>>();
+
+/**
+ * One probe per binary identity, shared by every caller in the process.
+ * Rejected probes evict their own entry so a transient failure is retried instead of
+ * becoming a permanent conclusion.
+ */
+export function getCachedOpenCodeProbe(
+  key: string,
+  probe: () => Promise<OpenCodeAutoApproveProbeResult>,
+  cache: Map<string, Promise<OpenCodeAutoApproveProbeResult>> = sharedOpenCodeProbeCache,
+): Promise<OpenCodeAutoApproveProbeResult> {
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const promise = cacheOpenCodeAutoApproveProbe(probe(), (settled) => {
+    if (cache.get(key) === settled) cache.delete(key);
+  });
+  if (cache.size >= OPENCODE_PROBE_CACHE_LIMIT) {
+    const oldest = cache.keys().next();
+    if (!oldest.done) cache.delete(oldest.value);
+  }
+  cache.set(key, promise);
+  return promise;
 }

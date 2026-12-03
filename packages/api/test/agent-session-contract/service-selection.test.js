@@ -104,30 +104,37 @@ test('syncAgentRegistry uses the tested selector with the existing ACP/client ro
   assert.match(source, /if \(service\) agentRegistry.register\(id, service\)/);
 });
 
-test('native Kimi members select the official adapter without changing their saved identity', async () => {
-  const { resolveRuntimeMemberSessionRef } = await import(
-    '../../dist/domains/plugin/declared/agent-adapter-official-clients.js'
+test('saved Kimi members retain the original CLI route until explicitly bound', async (t) => {
+  const { resolveMemberSessionRef } = await import(
+    '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js'
   );
   const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
-  const cat = Object.freeze({ id: 'old-kimi', clientId: 'kimi', carrier: 'cli', accountRef: 'known-profile' });
-  assert.deepEqual(resolveRuntimeMemberSessionRef(cat), ref);
-  assert.deepEqual(resolveRuntimeMemberSessionRef({ ...cat, agentProvider: null }), ref);
-  assert.deepEqual(resolveRuntimeMemberSessionRef({ ...cat, agentProvider: 'plugin:alternative.worker/kimi' }), {
-    pluginId: 'alternative.worker',
-    contributionId: 'kimi',
-  });
-  assert.equal(resolveRuntimeMemberSessionRef({ ...cat, carrier: 'acp' }), undefined);
-  assert.equal(resolveRuntimeMemberSessionRef({ ...cat, clientId: 'claude' }), undefined);
-  assert.equal(cat.accountRef, 'known-profile');
   const registry = new SessionImplementationRegistry();
-  const service = selectSessionAgentService(
-    resolveRuntimeMemberSessionRef(cat),
-    (selected) => new RegisteredSessionAgentService({ catId: cat.id, registry, ref: selected }),
-    () => assert.fail('Host legacy Kimi execution must not run'),
+  const legacy = new KimiAgentService({ catId: 'kimi', model: 'test', rawArchive: {} });
+  const oldSession = 'existing-kimi-session';
+  t.mock.method(legacy, 'invoke', async function* (_prompt, input) {
+    assert.equal(input.sessionId, oldSession);
+    yield { type: 'done', metadata: { sessionId: oldSession } };
+  });
+  const select = (saved, migrationBinding) => selectSessionAgentService(
+    resolveMemberSessionRef(saved, migrationBinding),
+    (selected) => new RegisteredSessionAgentService({ catId: 'kimi', registry, ref: selected }),
+    () => legacy,
   );
-  const errors = await collect(service.invoke('x', options({ hostSessionId: 'missing-plugin' })));
-  assert.equal(errors[0].errorCode, 'session_implementation_unavailable');
-  assert.match(errors[0].error, /official\.agent-kimi/);
+  const invoke = (service) => collect(service.invoke('follow-up', options({
+    sessionId: oldSession, hostSessionId: 'old-host-session',
+  })));
+
+  assert.equal(select(undefined), legacy);
+  assert.equal((await invoke(select(undefined)))[0].metadata.sessionId, oldSession);
+  assert.equal((await invoke(select(null, ref)))[0].metadata.sessionId, oldSession);
+  assert.equal((await invoke(select('plugin:official.agent-kimi/kimi')))[0].errorCode, 'session_implementation_unavailable');
+
+  const unregister = registry.register(ref, () => new FakeSessionProvider());
+  assert.equal(select(undefined), legacy);
+  unregister();
+  assert.equal(select(undefined), legacy);
+  assert.equal((await invoke(select('plugin:official.agent-kimi/kimi')))[0].errorCode, 'session_implementation_unavailable');
 });
 
 test('the registered Kimi carrier preserves scoped member account admission', async () => {

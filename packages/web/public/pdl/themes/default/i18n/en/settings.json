@@ -1,8 +1,15 @@
-{"memberForm":{"runtime":{"savedModel":"Saved model"},"fields":{"pluginClient":"Plugin client","pluginClientNone":"No plugin client"}},
-  "nativeSetup": {"title":"Detect available clients","detect":"Detect again","create":"Create selected members","created":"Created","ready":"Available","adjust":"Adjust","createFailed":"Could not create {0} ({1}):","conflict":"A member with this name already exists","dshAuto":"Installed · Configured automatically when added","loginRequired":"Sign-in required","copyLogin": "Copy sign-in command","unsupported":"Unsupported","needsConfig":"Configuration required","partialFailure":"Detection failed","partialFailureCount":"{0} candidates failed detection","readiness":{"missing":"The agent-access plugin is not installed","disabled":"The agent-access plugin is disabled","starting":"The agent-access plugin is starting","failed":"The agent-access plugin failed to load","incompatible":"The agent-access plugin version is incompatible","install":"Install","enable":"Enable","retry":"Retry","repair":"Repair"}},
+{"pluginEntries":{"loading":"Loading plugin entries…","failed":"Could not load plugin entries."},
   "accounts": {
-    "kimi": {"title": "Kimi Code · OAuth"},
-    "nativeLogin": {"copy": "Copy login command", "command": "Official login command", "help": "Run this command in PowerShell on Windows or in a terminal on macOS/Linux. Finish sign-in on the official page. To cancel, press Ctrl+C. To try again, run the same command, then refresh here.", "noCommand": "The official CLI or the bundled login launcher is unavailable.", "refresh": "Refresh login status"},
+    "kimi": {
+      "title": "Kimi Code · OAuth"
+    },
+    "nativeLogin": {
+      "copy": "Copy login command",
+      "command": "Official login command",
+      "help": "Run this command in PowerShell on Windows or in a terminal on macOS/Linux. Finish sign-in on the official page. To cancel, press Ctrl+C. To try again, run the same command, then refresh here.",
+      "noCommand": "The official CLI or the bundled login launcher is unavailable.",
+      "refresh": "Refresh login status"
+    },
     "googleCloud": "Google Cloud (Vertex AI · {0})",
     "form": {
       "codexLoginHelp": "Creating the account runs official codex login and opens the browser. Complete authorization yourself; if the browser did not open, use Open login terminal on the account row."
@@ -29,7 +36,8 @@
       "seven_day": "Week (all models)",
       "fable": "Week (Fable)"
     },
-    "quotaResets": "Resets {0}", "quotaRefreshAll": "Refresh all usage"
+    "quotaResets": "Resets {0}",
+    "quotaRefreshAll": "Refresh all usage"
   },
   "pluginFrameClose": {
     "title": "Close plugin panel",
@@ -47,5 +55,4 @@
         "cliManaged": "CLI-managed sign-in"
       }
     }
-  }
-}
+  }, "memberForm": {"runtime": {"savedModel": "Saved model"}, "fields": {"pluginClient": "Plugin client", "pluginClientNone": "No plugin client"}}, "nativeSetup": {"title": "Detect available clients", "detect": "Detect again", "create": "Create selected members", "created": "Created", "ready": "Available", "adjust": "Adjust", "createFailed": "Could not create {0} ({1}):", "conflict": "A member with this name already exists", "dshAuto": "Installed · Configured automatically when added", "loginRequired": "Sign-in required", "copyLogin": "Copy sign-in command", "unsupported": "Unsupported", "needsConfig": "Configuration required", "partialFailure": "Detection failed", "partialFailureCount": "{0} candidates failed detection", "readiness": {"missing": "The agent-access plugin is not installed", "disabled": "The agent-access plugin is disabled", "starting": "The agent-access plugin is starting", "failed": "The agent-access plugin failed to load", "incompatible": "The agent-access plugin version is incompatible", "install": "Install", "enable": "Enable", "retry": "Retry", "repair": "Repair"}}}

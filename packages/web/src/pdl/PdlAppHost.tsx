@@ -155,7 +155,7 @@ import {
 import { request, write } from './owner-api';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
-import { callPluginOperation, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
+import { callPluginOperation, readPluginIndex, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
 import type { ScheduleBinding } from './proposal-models';
 import {
   decideProposal,
@@ -1303,6 +1303,7 @@ function ChatBinding({
       return;
     }
     const handled = await project.current?.action(name, args, element);
+    if (name === 'settingsPluginsRead') return handled;
     if (handled && !['workReviewDiscuss', 'cafeWorkSrc'].includes(name)) return handled;
     const state = useChatStore.getState();
     const message = current.current.messages.find((m) => m.id === args.mid);
@@ -2463,7 +2464,9 @@ function ChatBinding({
         path === '/api/plugin-manager/pdl'
           ? readPluginSpaces()
           : path.startsWith('/api/plugin-manager/pdl/')
-            ? readPluginSubtree(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length)))
+            ? path.endsWith('/index')
+              ? readPluginIndex(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length, -'/index'.length)))
+              : readPluginSubtree(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length)))
             : request(path + (params ? `?${new URLSearchParams(params)}` : ''), undefined, options),
       post: (path, params, body) => {
         const { method = 'POST', ...query } = params;

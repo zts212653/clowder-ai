@@ -22,11 +22,9 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
+import { resolveMemberSessionRef } from './domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import {
-  kimiAdapter,
-  resolveRuntimeMemberSessionRef,
-} from './domains/plugin/declared/agent-adapter-official-clients.js';
+import { kimiAdapter } from './domains/plugin/declared/agent-adapter-official-clients.js';
 import { declaredAgentSessionProviders } from './domains/plugin/declared/declared-agent-session-providers.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './domains/plugin/host-inventory/plugin-host-layout.js';
 import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surface/collective-work-calendar.js';
@@ -225,6 +223,7 @@ import {
   createTurnExecutionStore,
   DeliveryCursorStore,
   getEventAuditLog,
+  KimiAgentService,
   MemoryGovernanceStore,
   OpenCodeAgentService,
 } from './domains/cats/services/index.js';
@@ -933,6 +932,13 @@ async function initializeApi(
       `[api] API namespace lease acquired (${leaseResult.holder?.instanceId ?? 'unknown'}) on redis=${redisUrl ?? 'memory'}`,
     );
   }
+
+  // #11: the worker's module graph is ~5s. Warm it only after the API namespace
+  // lease is held; SQLite open and legacy import stay in recoverAfterRestart so
+  // a rejected API cannot import state before the lease.
+  const { PluginStateClient } = await import('./domains/plugin/state-worker/client.js');
+  const pluginStateClient = new PluginStateClient();
+  void pluginStateClient.warm().catch(() => {});
 
   if (declaredRuntimeRoot && declaredDeploymentId) {
     try {
@@ -2291,8 +2297,8 @@ async function initializeApi(
             const service = await selectSessionAgentService<
               AgentService | undefined | Promise<AgentService | undefined>
             >(
-              resolveRuntimeMemberSessionRef(
-                config,
+              resolveMemberSessionRef(
+                config.agentProvider,
                 sessionContractSettings.bindings.get(id),
                 config.carrier === 'acp' ? getRegisteredAcpConfig(id, projectRoot)?.agentProvider : undefined,
               ),
@@ -2418,6 +2424,9 @@ async function initializeApi(
                         return;
                       }
                       break;
+                    case 'kimi':
+                      service = new KimiAgentService({ catId });
+                      break;
                     case 'antigravity':
                       agentRegistry.markUnavailable(id, {
                         code: 'AGY_IDE_EXECUTION_RETIRED',
@@ -2427,7 +2436,7 @@ async function initializeApi(
                       return;
                     case 'opencode':
                       // Deferred lambdas: the planners are created later in startup than
-                      // this registry sync runs, exactly like the Kimi case above.
+                      // this registry sync runs.
                       service = new OpenCodeAgentService({
                         catId,
                         planLaunch: (input) => agentAccessOpenCodeLaunch(input),
@@ -5661,6 +5670,7 @@ async function initializeApi(
       unregister: (taskId) => taskRunnerV2.unregister(taskId),
     },
     projectRoot: pluginProjectRoot,
+    stateClient: pluginStateClient,
     capabilityProjectRoot: pluginCapabilityRoot,
     binaryProjectRoot: runtimeEntrypointRoot,
     externalRequestLoopbackOrigin: `http://127.0.0.1:${PORT}`,

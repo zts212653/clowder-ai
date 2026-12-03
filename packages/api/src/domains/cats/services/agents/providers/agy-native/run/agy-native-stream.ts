@@ -19,6 +19,7 @@ import {
   verifiedInitSessionId,
   verifyAgyNativeResult,
 } from '../agy-native-stream-validation.js';
+import type { AgyNativeBackgroundCommand } from './agy-native-background-receipts.js';
 
 export interface AgyNativeObservedTurn {
   readonly sessionId: string;
@@ -28,6 +29,8 @@ export interface AgyNativeObservedTurn {
   readonly cliDiagnostics?: CliDiagnostics;
   readonly transportExit?: { readonly code: number | null; readonly signal: string | null };
   readonly cancelledBeforeTerminal?: boolean;
+  /** Matched host-hook launch receipts; these never assert execution completion. */
+  readonly backgroundCommands?: readonly AgyNativeBackgroundCommand[];
 }
 
 export type AgyNativeStreamObservation =
