@@ -70,10 +70,11 @@ it('exits first-read loading, retries locally, and retains conversations on a fa
   vi.mocked(apiFetch).mockReset();
   const data = fixtureData();
   const preferences = new Promise<Response>(() => {});
+  const retry = Promise.withResolvers<Response>();
   const list = vi
     .fn()
     .mockRejectedValueOnce(new Error('first sidebar read timed out'))
-    .mockResolvedValueOnce(sidebarResponse(data.threads, 1))
+    .mockReturnValueOnce(retry.promise)
     .mockRejectedValueOnce(new Error('refresh failed'))
     .mockResolvedValueOnce(sidebarResponse([], 2));
   vi.mocked(apiFetch).mockImplementation((path, init, options) => {
@@ -84,9 +85,12 @@ it('exits first-read loading, retries locally, and retains conversations on a fa
   const hook = renderHook(() => useSidebarBindings(data, true));
   await waitFor(() => expect(hook.result.current.data.readState).toBe('error'));
   expect(useSidebarProjectionStore.getState().hasCanonicalSnapshot).toBe(false);
-  await act(async () => {
-    await hook.result.current.action('sidebarRetry', {});
+  await act(() => {
+    void hook.result.current.action('sidebarRetry', {});
   });
+  expect(hook.result.current.data.readState).toBe('error');
+  expect(useSidebarProjectionStore.getState().refreshing).toBe(true);
+  await act(() => retry.resolve(sidebarResponse(data.threads, 1)));
   expect(hook.result.current.data.readState).toBe('ready');
   expect(useChatStore.getState().threads).toEqual(data.threads);
   await act(() => {
@@ -103,7 +107,10 @@ it('exits first-read loading, retries locally, and retains conversations on a fa
   expect(useChatStore.getState().threads).toEqual([]);
 });
 
-it('coalesces HTTP recovery and first Socket connection while a failed read is unwinding', async () => {
+it.each([
+  { label: 'verified HTTP recovery', recovered: true, nextState: 'ready', attempts: 2 },
+  { label: 'a routine first Socket connection', recovered: false, nextState: 'error', attempts: 1 },
+])('handles $label while the first sidebar read is pending', async ({ recovered, nextState, attempts }) => {
   observeApiSessionOwner('sidebar-test-owner');
   vi.mocked(apiFetch).mockReset();
   const data = fixtureData();
@@ -121,7 +128,7 @@ it('coalesces HTTP recovery and first Socket connection while a failed read is u
   });
   await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
   await act(() => {
-    window.dispatchEvent(new Event(API_HTTP_RECOVERED));
+    if (recovered) window.dispatchEvent(new Event(API_HTTP_RECOVERED));
     hook.result.current.setConnected(true);
     window.dispatchEvent(new Event('online'));
     window.dispatchEvent(new Event('focus'));
@@ -130,8 +137,8 @@ it('coalesces HTTP recovery and first Socket connection while a failed read is u
   await act(async () => {
     first.reject(new Error('sidebar response timed out'));
   });
-  await waitFor(() => expect(hook.result.current.sidebar.data.readState).toBe('ready'));
-  expect(list).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(hook.result.current.sidebar.data.readState).toBe(nextState));
+  expect(list).toHaveBeenCalledTimes(attempts);
 });
 
 it('keeps unopened owners idle through boot and a conversation switch, then reads just the demanded board source', async () => {

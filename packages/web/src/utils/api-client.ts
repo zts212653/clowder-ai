@@ -139,7 +139,6 @@ async function apiTransport(path: string, init: RequestInit, timeoutMs: number |
     path.startsWith('/api/') &&
     !/^\/api\/(?:session|health|ready|diagnostics)(?:[/?]|$)/.test(path)
   ) {
-    interruptedHttpSession = null;
     // A roster or other HTTP response is only a hint. Confirm the same browser session first.
     confirmHttpRecovery(owner);
   }
@@ -177,7 +176,7 @@ async function readApiSession() {
 }
 
 function notifyHttpRecovery(previous: ApiSessionIdentity) {
-  if (!previous.ownerUserId || previous !== apiSessionIdentity.getSnapshot()) return;
+  if (interruptedHttpSession !== previous || previous !== apiSessionIdentity.getSnapshot()) return;
   interruptedHttpSession = null;
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(API_HTTP_RECOVERED));
 }
