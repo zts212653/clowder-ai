@@ -15,14 +15,14 @@ test('folds measure their connected DOM once per insertion batch and still react
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
-    await page.setContent(
-      '<style>' + css + ' main{width:960px;font:16px/24px monospace} p{margin:0}</style>',
-    );
+    await page.setContent('<style>' + css + ' main{width:960px;font:16px/24px monospace} p{margin:0}</style>');
     await page.addScriptTag({
       content:
         'const SETTLE={n:0}, S={}, STATE_ROOTS={}, LOCAL_NORM=[], ENGINE_PARTS={}, A={}, LIB_CATALOG={};' +
         'const h=String, tc=String, icon=()=>"", localSync=()=>{};' +
-        treeObserver + matchObserver + fold,
+        treeObserver +
+        matchObserver +
+        fold,
     });
 
     const first = await page.evaluate(() => {

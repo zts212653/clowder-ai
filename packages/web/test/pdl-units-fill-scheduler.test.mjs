@@ -7,12 +7,13 @@ const source = await readFile(new URL('../public/pdl/library/stream.js', import.
 const units = source.slice(source.indexOf('const UNITS_FIRST'), source.indexOf('function unitsHtml('));
 
 function fixture(hasScheduler = true) {
-  const frames = [], tasks = [], timers = new Map(), renders = [];
+  const frames = [],
+    tasks = [],
+    timers = new Map(),
+    renders = [];
   let timerId = 0;
   const context = createContext({
-    window: hasScheduler
-      ? { scheduler: { postTask: (run, { priority }) => tasks.push({ run, priority }) } }
-      : {},
+    window: hasScheduler ? { scheduler: { postTask: (run, { priority }) => tasks.push({ run, priority }) } } : {},
     ENGINE_PARTS: { deferUnitsFill: () => true },
     pdlTrack: (value) => value,
     settleHold: (promise) => promise,
@@ -27,7 +28,8 @@ function fixture(hasScheduler = true) {
   });
   const run = (code) => runInContext(code, context);
   const held = () => run('UNITS_HELD.chat?.keys.size || 0');
-  const start = (prefix) => run(`unitsHeld('chat', Array.from({length:45}, (_, i) => '${prefix}' + i), (id) => id, {})`);
+  const start = (prefix) =>
+    run(`unitsHeld('chat', Array.from({length:45}, (_, i) => '${prefix}' + i), (id) => id, {})`);
   run(units);
   return { frames, tasks, timers, renders, held, start, run };
 }

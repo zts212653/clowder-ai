@@ -574,8 +574,15 @@ function chatUpdate(port) {
     navStale();
     const target = chatPort.threadId === 'default' ? 'home' : 'chat';
     const priorFill = ENGINE_PARTS.deferUnitsFill;
-    if (target === 'chat' && S.route === 'chat') ENGINE_PARTS.deferUnitsFill = function (id) { return id === 'stream:chat'; };
-    try { go(target); } finally { ENGINE_PARTS.deferUnitsFill = priorFill; }
+    if (target === 'chat' && S.route === 'chat')
+      ENGINE_PARTS.deferUnitsFill = function (id) {
+        return id === 'stream:chat';
+      };
+    try {
+      go(target);
+    } finally {
+      ENGINE_PARTS.deferUnitsFill = priorFill;
+    }
     const timing = sidebarThreadRouteChanged();
     if (timing && timing.id === S.thread && S.route === target) {
       requestAnimationFrame(function () {
@@ -1054,7 +1061,12 @@ window.clowderChat = {
     A.thread = function (d, el) {
       const id = d?.id;
       if (id && id !== S.thread && el?.isConnected && el.closest('#cafe-nav-scroll')) {
-        sidebarThreadTiming = { id, path: id === 'default' ? '/' : '/thread/' + id, start: performance.now(), addressSeen: false };
+        sidebarThreadTiming = {
+          id,
+          path: id === 'default' ? '/' : '/thread/' + id,
+          start: performance.now(),
+          addressSeen: false,
+        };
       } else if (sidebarThreadTiming?.id !== id) {
         sidebarThreadTiming = null;
       }
