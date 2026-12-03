@@ -29,7 +29,7 @@ function fixture(t, { newError = false, checkpointState = 'DONE', rawStatus = 'S
       conversation_id: 'native-one',
       init: {
         cwd: options.cwd,
-        agent: options.args[options.args.indexOf('--agent') + 1],
+        agent: options.args.includes('--agent') ? options.args[options.args.indexOf('--agent') + 1] : undefined,
         model: 'gemini-3.8-flash-high',
         permission_mode: 'always-proceed',
       },

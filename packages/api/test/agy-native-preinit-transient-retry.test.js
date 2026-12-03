@@ -196,7 +196,7 @@ function successfulInitAndReplyStream(conversationId, responseText) {
       event: 'init',
       conversation_id: conversationId,
       init: {
-        agent: launch.args[launch.args.indexOf('--agent') + 1],
+        agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
         cwd: launch.cwd,
         model: MODEL,
         permission_mode: 'always-proceed',
@@ -371,7 +371,7 @@ test('deterministic pre-init rejections, signal kills, and post-init failures ne
       event: 'init',
       conversation_id: 'native-post-init',
       init: {
-        agent: launch.args[launch.args.indexOf('--agent') + 1],
+        agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
         cwd: launch.cwd,
         model: MODEL,
         permission_mode: 'always-proceed',
@@ -406,7 +406,7 @@ test('deterministic pre-init rejections, signal kills, and post-init failures ne
       event: 'init',
       conversation_id: 'native-post-init-unknown',
       init: {
-        agent: launch.args[launch.args.indexOf('--agent') + 1],
+        agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
         cwd: launch.cwd,
         model: MODEL,
         permission_mode: 'always-proceed',
@@ -436,7 +436,7 @@ test('deterministic pre-init rejections, signal kills, and post-init failures ne
         event: 'init',
         conversation_id: 'native-post-init-econnreset',
         init: {
-          agent: launch.args[launch.args.indexOf('--agent') + 1],
+          agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
           cwd: launch.cwd,
           model: MODEL,
           permission_mode: 'always-proceed',

@@ -19,6 +19,7 @@ async function bootConsole(
     threadId?: string;
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
     decisions?: (query?: Record<string, unknown>) => unknown[];
+    resolveFilePath?: () => { code: string; root?: string };
   } = {},
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
@@ -131,6 +132,7 @@ async function bootConsole(
       actions.push({ name, args });
       if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
       if (name === 'homePin') ui.homePin = args.pinned === 'true';
+      if (name === 'fileOpenPath') return options.resolveFilePath?.() ?? {};
       return {};
     }),
     richRender: vi.fn(),
@@ -163,6 +165,53 @@ it('keeps the current recipient readable only on the new conversation homepage',
 
 describe('#2067 follow-up fixes across default and v2 themes', () => {
   for (const themeId of ['default', 'v2'] as const) {
+    // The retry flow boots the full PDL theme and settles several frames; on a
+    // loaded worker that legitimately exceeds the 10s default.
+    const retryTimeoutMs = 30_000;
+    it(
+      `retries the same absolute link when directory inventory is unavailable (${themeId})`,
+      async () => {
+        const root = '/outside/project';
+        const file = `${root}/notes.html`;
+        let available = false;
+        const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+          resolveFilePath: () =>
+            available ? { code: 'connection_required', root } : { code: 'directory_inventory_unavailable' },
+        });
+        try {
+          w.clowderChat.pushProject({ workbench: fixtureWorkbenchSource() });
+          await w.__settled();
+          const clickLink = () => evalIn(`A.fileOpen({v:${JSON.stringify(file)}})`);
+          const modal = () => w.document.querySelector('[data-pop="dialog"]');
+          const button = (label: string) =>
+            [...modal().querySelectorAll('button')].find((node) => node.textContent === label);
+          const fileRequests = () => actions.filter(({ name }) => name === 'fileOpenPath');
+
+          await clickLink();
+          expect(modal()?.textContent).toContain('已登记目录暂时无法核验');
+          button('取消').click();
+          expect(fileRequests()).toHaveLength(1);
+          await clickLink();
+          button('重试').click();
+          await w.__settled();
+          expect(modal()?.textContent).toContain('已登记目录暂时无法核验');
+
+          available = true;
+          button('重试').click();
+          await w.__settled();
+          expect(modal()?.textContent).toContain(root);
+          expect(modal()?.textContent).toContain('请先连接下方目录，再打开原文件。');
+          expect(button('连接此目录并打开')).toBeUndefined();
+          expect(fileRequests().map(({ args }) => args.p)).toEqual([file, file, file, file]);
+          expect(actions.some(({ name }) => name === 'worktree' || name === 'fileOpen')).toBe(false);
+        } finally {
+          await w.__settled();
+          dom.window.close();
+        }
+      },
+      retryTimeoutMs,
+    );
+
     it(`dispatches each attachment close button to its Host file index (${themeId})`, async () => {
       const { dom, w, actions } = await bootConsole(themeId, {
         configure: (data) => {
@@ -212,6 +261,28 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect((pinAfter as HTMLInputElement).checked).toBe(true);
       } else {
         expect(pinAfter!.getAttribute('aria-checked')).toBe('true');
+      }
+    });
+
+    it(`excludes the lobby from recent conversations (${themeId})`, async () => {
+      const { dom, w, evalIn } = await bootConsole(themeId, {
+        configure: (data, sidebar) => {
+          const untitled = { ...data.threads[0], id: 'untitled', projectPath: 'default', title: null };
+          data.threads.push({ ...untitled, id: 'default' }, untitled);
+          sidebar.threads = data.threads;
+        },
+      });
+      try {
+        const activeRow = w.document.querySelector(
+          '[data-tid="pdl-test"][aria-current="page"], [data-tid="pdl-test"] [aria-current="page"]',
+        );
+        expect(activeRow).not.toBeNull();
+        expect(w.document.querySelector('[data-tid="untitled"]')).not.toBeNull();
+        expect(w.document.querySelectorAll('[data-tid="default"]')).toHaveLength(0);
+        expect(evalIn('VM.cafeNavShell().counts.recent')).toBe(2);
+      } finally {
+        await w.__settled();
+        dom.window.close();
       }
     });
 
@@ -745,18 +816,20 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect(pdfFrame?.classList.contains('h-full')).toBe(false);
       }
 
-      // 3. Open DOCX -> stays behind explicit fileOffice trigger until clicked
+      // 3. DOCX previews immediately and only enters edit mode on fileOffice.
       await evalIn(`A.wsFile({ p: 'spec.docx', w: 'wt' })`);
       pushOpened('spec.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'pages', 1);
       evalIn(`render(true)`);
-      expect(w.document.querySelector('aside.panel iframe')).toBeNull();
+      expect(w.document.querySelector('aside.panel iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=spec.docx',
+      );
       const editBtn = w.document.querySelector('aside.panel [data-act="fileOffice"]') as HTMLButtonElement | null;
       expect(editBtn).not.toBeNull();
       expect(editBtn?.textContent?.trim()).toBe('协作编辑');
       editBtn!.click();
       evalIn(`render(true)`);
       const docxFrame = w.document.querySelector('aside.panel iframe') as HTMLIFrameElement | null;
-      expect(docxFrame?.getAttribute('src')).toBe('/workspace-document?worktreeId=wt&path=spec.docx');
+      expect(docxFrame?.getAttribute('src')).toBe('/workspace-document?worktreeId=wt&path=spec.docx&mode=edit');
       expect(docxFrame?.classList.contains('tall')).toBe(true);
     });
   }

@@ -377,8 +377,10 @@ async function boot(
     }),
     models: buildModels,
     action: action as FixtureApi['action'],
-    get: vi.fn<FixtureApi['get']>(async (path: string) =>
-      path === '/api/config/env-summary?surface=system'
+    get: vi.fn<FixtureApi['get']>(async (path: string) => {
+      if (path === '/api/accounts') return { providers: [] };
+      if (/^\/api\/accounts\/(codex|claude|agy)\/members$/.test(path)) return { selection: { members: [] } };
+      return path === '/api/config/env-summary?surface=system'
         ? systemSummaryFixture()
         : path === '/api/config/env-summary'
           ? environmentSummaryFixture()
@@ -422,8 +424,8 @@ async function boot(
                                         },
                                         errorHints: [],
                                       }
-                                    : undefined,
-    ),
+                                    : undefined;
+    }),
     post: vi.fn(async () => undefined),
     file: (s: string) => (s ? new URL(s, 'https://api.test').href : ''),
     richRender: vi.fn(richRenderer ?? (async () => '<math><mi>x</mi></math>')),
@@ -496,6 +498,69 @@ async function boot(
   if (!richRenderer) await w.__settled();
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
+
+it.each([
+  { label: 'missing from the catalog', status: null, missing: true },
+  { label: 'removed between listing and loading', status: 404, missing: true },
+  { label: 'temporarily unreadable', status: 503, missing: false },
+])('starts with the built-in theme when the active package is $label', async ({ status, missing }) => {
+  const preferencesPath = '/api/config/console-themes';
+  const packagesPath = '/api/console-themes/packages';
+  const id = 'v2';
+  let readStatus = status;
+  const selected = 'pkg:' + id;
+  const customs = [{ id: 'saved-custom', name: 'Saved custom', full: {}, base: { v: 4, views: {}, slots: {} } }];
+  let saved = { active: selected, customs };
+  const writes = vi.fn();
+  const setup = (port: FixtureApi) => {
+    const { get, post } = port;
+    port.get = async (pathname, params) => {
+      if (pathname === preferencesPath) return { themes: saved };
+      if (pathname === packagesPath && status === null) {
+        return { packages: (await builtinThemes.list()).filter((pkg) => pkg.id !== id) };
+      }
+      if (pathname === packagesPath + '/' + id && readStatus !== null) {
+        throw Object.assign(new Error('Theme package unavailable'), { status: readStatus });
+      }
+      return get(pathname, params);
+    };
+    port.post = async (pathname, params, body) => {
+      if (pathname !== preferencesPath) return post(pathname, params, body);
+      saved = (body as { themes: typeof saved }).themes;
+      writes(saved);
+      return { themes: saved };
+    };
+  };
+
+  const open = () => boot(undefined, undefined, undefined, {}, setup);
+  const first = await open();
+  try {
+    const reload = vi.fn();
+    first.dom.virtualConsole.on('jsdomError', reload);
+    first.w.eval('pdlThemeSync()');
+    await first.w.eval('THEMES_WRITE');
+    await Promise.resolve();
+    expect(reload).not.toHaveBeenCalled();
+    expect(first.w.eval('PACK_LOADED')).toBeNull();
+    expect(first.w.eval('PDL_THEME.id')).toBe('default');
+    expect(first.w.eval('PACK_LIST.map((pkg) => pkg.id)').includes(id)).toBe(!missing);
+    expect(first.w.eval('pdlThemes().active')).toBe(missing ? 'sys:1' : selected);
+    expect(saved).toEqual({ active: missing ? 'sys:1' : selected, customs });
+    expect(writes).toHaveBeenCalledTimes(missing ? 1 : 0);
+  } finally {
+    first.dom.window.close();
+  }
+
+  readStatus = null;
+  const restarted = await open();
+  try {
+    expect(restarted.w.eval('pdlThemes().active')).toBe(missing ? 'sys:1' : selected);
+    expect(restarted.w.eval('PDL_THEME.id')).toBe(missing ? 'default' : id);
+    expect(writes).toHaveBeenCalledTimes(missing ? 1 : 0);
+  } finally {
+    restarted.dom.window.close();
+  }
+});
 
 describe('unmodified runtime and project chat bindings', () => {
   it('locates a deferred person proposal by its exact producer and original card across history pages', async () => {
@@ -764,7 +829,15 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async () => {
+  it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async ({
+    onTestFinished,
+  }) => {
+    // Elapsed time is visible independently of the source updates this test measures.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
     const { dom, w, data, port, errors } = await boot(undefined, (data) => {
       data.messages[1].content = 'Plain reply';
       data.messages[1].toolEvents = [
@@ -2821,12 +2894,15 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("A.cafeTsTags({v:'reset'})");
       expect(w.eval('CS.modal.sel')).toEqual({ old: true });
       ui.modal = null;
+      w.eval("A.set({path:'cs.group',v:'pinned'})");
       w.eval("CS.lastGid='attention_owner';A.cafeOrgView()");
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(w.document.querySelector('[data-gid="attention_owner"]').hasAttribute('data-collapsed')).toBe(false);
-      ui.group = 'favorites';
+      w.eval("A.set({path:'cs.group',v:'favorites'})");
       ui.tag = 'invisible';
       w.eval('A.locate()');
       expect(ui.group).toBe('recent');
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!)).toBe('recent');
       expect(ui.tag).toBeNull();
       expect(w.document.querySelector('[data-tid="pdl-test"]').classList.contains('emph-ring')).toBe(true);
       expect(errors).not.toHaveBeenCalled();
@@ -4454,7 +4530,14 @@ describe('unmodified runtime and project chat bindings', () => {
         },
       });
       await w.__settled();
-      expect(page().querySelector('iframe')).toBeNull();
+      expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=owner.docx',
+      );
+      page().querySelector('[data-act="fileOffice"]').click();
+      await w.__settled();
+      expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
+        '/workspace-document?worktreeId=wt&path=owner.docx&mode=edit',
+      );
       page().querySelector('[data-act="fileOffice"]').click();
       await w.__settled();
       expect(page().querySelector('iframe')?.getAttribute('src')).toBe(
@@ -4641,7 +4724,9 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(card.textContent).toContain('Owner role');
       expect(card.querySelector('[role="dialog"]').getAttribute('aria-label')).toBe('Owner nickname');
       card.querySelector('[data-act="mention"]').click();
-      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: '@owner-handle ', pos: '14' }));
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith('compose', { v: '@owner-handle ', pos: '14', composing: '0' }),
+      );
       expect(ui.memberCard).toBeNull();
       expect(w.document.querySelector('[data-pop="memberCard"]')).toBeNull();
       await w.eval("A.memberCard({ who:'codex'})");
@@ -6267,12 +6352,71 @@ describe('unmodified runtime and project chat bindings', () => {
       input.focus();
       input.value = '真实输入';
       input.dispatchEvent(new w.Event('input', { bubbles: true }));
-      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: '真实输入', pos: '4' }));
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith('compose', { v: '真实输入', pos: '4', composing: '0' }),
+      );
       data.input = '真实输入';
       w.clowderChat.update();
       expect(w.document.getElementById('chat-input')).toBe(input);
       input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       await vi.waitFor(() => expect(action.mock.calls.some((args) => args[0] === 'send')).toBe(true));
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps IME composition in the textarea and commits the composed text once', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      const input = w.document.getElementById('chat-input');
+      input.focus();
+      input.value = 'ni';
+      input.dispatchEvent(new w.CompositionEvent('compositionstart', { bubbles: true }));
+      input.dispatchEvent(new w.InputEvent('input', { bubbles: true, data: 'ni', isComposing: true }));
+      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: 'ni', pos: '2', composing: '1' }));
+
+      // A render carrying the old draft must not replace the composing textarea.
+      w.eval("CS.draft['chat-input'] = ''");
+      w.eval('render(true)');
+      expect(w.document.getElementById('chat-input')).toBe(input);
+      expect(input.value).toBe('ni');
+
+      input.value = '你';
+      input.dispatchEvent(new w.CompositionEvent('compositionend', { bubbles: true, data: '你' }));
+      input.dispatchEvent(new w.InputEvent('input', { bubbles: true, data: '你', isComposing: false }));
+      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: '你', pos: '1', composing: '0' }));
+      w.eval("CS.draft['chat-input'] = '你'");
+      w.eval('render(true)');
+      expect(input.value).toBe('你');
+      await w.__settled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('replaces a composing textarea when the conversation changes without compositionend', async () => {
+    const { dom, w, data, ui, port, action } = await boot(undefined, (data) => {
+      data.threads.push({ ...data.threads[0], id: 'thread-after-composition' });
+    });
+    try {
+      const input = w.document.getElementById('chat-input');
+      input.focus();
+      input.value = 'ni';
+      input.dispatchEvent(new w.CompositionEvent('compositionstart', { bubbles: true }));
+      input.dispatchEvent(new w.InputEvent('input', { bubbles: true, data: 'ni', isComposing: true }));
+      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('compose', { v: 'ni', pos: '2', composing: '1' }));
+
+      ui.draft = { 'chat-input': '新会话的草稿' };
+      data.threadId = 'thread-after-composition';
+      port.threadId = data.threadId;
+      port.data = { ...port.data, chat: fixtureInput(data).chat };
+      port.sidebarData = fixtureSidebar(data);
+      w.clowderChat.update(port);
+      await w.__settled();
+      const incoming = w.document.getElementById('chat-input');
+      expect(input.isConnected).toBe(false);
+      expect(incoming.value).toBe('新会话的草稿');
+      expect(action.mock.calls.filter(([name]) => name === 'compose')).toHaveLength(1);
     } finally {
       dom.window.close();
     }
@@ -8751,6 +8895,120 @@ it('reads watcher sources only in the projection and writes configuration and nu
   } finally {
     dom.window.close();
   }
+});
+
+describe('console sidebar group preference', () => {
+  it.each([
+    'recent',
+    'pinned',
+    'project',
+    'favorites',
+    'system',
+  ])('keeps %s after a fresh runtime boot, including theme reloads', async (group) => {
+    const first = await boot();
+    let saved: unknown;
+    try {
+      first.w.eval('A.set({path:"cs.group",v:' + JSON.stringify(group) + '})');
+      saved = JSON.parse(first.w.localStorage.getItem('clowder-proto3:sidebar-group-mode')!);
+      expect(saved).toBe(group);
+      expect(first.w.eval('VM.cafeNavShell().group')).toBe(group);
+    } finally {
+      first.dom.window.close();
+    }
+    // Importing the active theme reloads the page: a new runtime must restore the stored preference.
+    const next = await boot(undefined, undefined, undefined, {}, undefined, { 'sidebar-group-mode': saved });
+    try {
+      expect(next.ui.group).toBe(group);
+      expect(next.w.eval('VM.cafeNavShell().group')).toBe(group);
+      expect(next.errors).not.toHaveBeenCalled();
+    } finally {
+      next.dom.window.close();
+    }
+  });
+
+  it.each([
+    ['project', 'zh', '项目'],
+    ['pinned', 'zh', '置顶'],
+    ['project', 'en', 'Project'],
+    ['pinned', 'en', 'Pinned'],
+  ])('restores %s in %s with a matching label and list when enabling v2', async (group, language, label) => {
+    const { dom, w, ui, errors } = await boot(
+      undefined,
+      (data) => {
+        data.threads = ['pdl-test', 'other-1', 'other-2'].map((id, index) => ({
+          ...data.threads[0],
+          id,
+          pinned: index === 0,
+        }));
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+      },
+      { 'sidebar-group-mode': group },
+    );
+    try {
+      w.eval('A.set({path:"s.lang",v:' + JSON.stringify(language) + '})');
+      await w.__settled();
+      expect(ui.group).toBe(group);
+      expect(w.eval('VM.cafeNavShell().byProject')).toBe(group === 'project');
+      expect(w.eval('PACK_LOADED')).toBe('v2');
+      const filter = w.document.querySelector('[data-testid="sidebar-tabs-row"] [data-menu]');
+      expect(filter.textContent).toContain(label);
+      expect(
+        Array.from(w.document.querySelectorAll('.v2-sidebar [data-tid]'), (el: Element) => el.getAttribute('data-tid')),
+      ).toEqual(group === 'pinned' ? ['pdl-test'] : ['pdl-test', 'other-1', 'other-2']);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it.each([
+    undefined,
+    null,
+    'unknown',
+    1,
+    { group: 'favorites' },
+  ])('preserves the host initial group for missing or invalid preference %j', async (saved) => {
+    const { dom, ui, errors } = await boot(
+      undefined,
+      (_data, state) => {
+        state.group = 'project';
+      },
+      undefined,
+      {},
+      undefined,
+      saved === undefined ? {} : { 'sidebar-group-mode': saved },
+    );
+    try {
+      expect(ui.group).toBe('project');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps group selection usable when local storage writes fail', async () => {
+    const { dom, w, ui } = await boot();
+    try {
+      vi.spyOn(w.Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('storage blocked');
+      });
+      expect(() => w.eval('A.set({path:"cs.group",v:"favorites"})')).not.toThrow();
+      expect(ui.group).toBe('favorites');
+      expect(w.eval('VM.cafeNavShell().group')).toBe('favorites');
+    } finally {
+      dom.window.close();
+    }
+  });
 });
 
 // Thread drops: the engine passes the section (to) or the row (target, after); the app turns them into group commands.

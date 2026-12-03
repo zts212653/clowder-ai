@@ -544,6 +544,10 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    jumpDrop();
+    // The old composer may never receive compositionend after a conversation switch.
+    const composer = document.getElementById('chat-input');
+    if (composer && COMPOSING_FIELDS.has(composer)) composer.remove();
     S.ws.recallFor = null;
     S.ws.recallPages = 0;
     navStale();
@@ -553,6 +557,12 @@ function chatUpdate(port) {
   chatDataRender();
 }
 window.clowderChat = {
+  get messageJumpPending() {
+    return JUMP_WAIT !== null || !!CS?.pendingMid;
+  },
+  get messageJumpTarget() {
+    return JUMP_LANDED;
+  },
   update: chatUpdate,
   pushSidebar: pushSidebar,
   pushProject: pushProjectData,
@@ -831,32 +841,51 @@ window.clowderChat = {
     INPUTS.cafeCompose = function (e) {
       const ta = e.target,
         before = CS.draft[ta.id] || '',
-        previousPop = CS.pop;
+        previousPop = CS.pop,
+        composing = e.isComposing === true;
       CS.draft[ta.id] = ta.value;
-      return Promise.resolve(chatPort.action('compose', { v: ta.value, pos: String(ta.selectionStart) })).then(
-        function () {
-          if (CS.pop && CS.pop.typed) {
-            const pop = CS.pop,
-              same = previousPop && previousPop.typed && previousPop.kind === pop.kind;
-            spotOpen('caret', ta.parentElement, caretRect(ta), function (spot) {
-              popAnchor('chat.pop', spot);
-              CS.pop = Object.assign(pop, {
-                typed: true,
-                input: ta.id,
-                i: same ? Math.min(previousPop.i, 30) : 0,
-                up: true,
-                span: 5,
-              });
-              const count = cafeTypedItems().length;
-              if (CS.pop.i >= count) CS.pop.i = 0;
-              render(true);
+      return Promise.resolve(
+        chatPort.action('compose', {
+          v: ta.value,
+          pos: String(ta.selectionStart),
+          composing: composing ? '1' : '0',
+        }),
+      ).then(function () {
+        if (CS.pop && CS.pop.typed) {
+          const pop = CS.pop,
+            same = previousPop && previousPop.typed && previousPop.kind === pop.kind;
+          spotOpen('caret', ta.parentElement, caretRect(ta), function (spot) {
+            popAnchor('chat.pop', spot);
+            CS.pop = Object.assign(pop, {
+              typed: true,
+              input: ta.id,
+              i: same ? Math.min(previousPop.i, 30) : 0,
+              up: true,
+              span: 5,
             });
-          } else if ((previousPop && previousPop.typed) || !before.trim() !== !ta.value.trim()) {
+            const count = cafeTypedItems().length;
+            if (CS.pop.i >= count) CS.pop.i = 0;
             render(true);
-          }
-        },
-      );
+          });
+        } else if ((previousPop && previousPop.typed) || !before.trim() !== !ta.value.trim()) {
+          render(true);
+        }
+      });
     };
+    /* Some IMEs end composition without a following input event. Hand the final text to the host
+       without scheduling another render; the input that normally follows still owns the redraw. */
+    document.addEventListener('compositionend', function (e) {
+      const ta = e.target;
+      if (!ta || !ta.dataset || ta.dataset.input !== 'cafeCompose') return;
+      CS.draft[ta.id] = ta.value;
+      void Promise.resolve(
+        chatPort.action('compose', {
+          v: ta.value,
+          pos: String(ta.selectionStart),
+          composing: '0',
+        }),
+      ).catch(function () {});
+    });
     KEY_FNS.push(function (e) {
       if (!CS.pop || !CS.pop.typed || e.target.id !== CS.pop.input || e.isComposing) return false;
       const items = cafeTypedItems();
@@ -882,6 +911,7 @@ window.clowderChat = {
       'stop',
       'cafeRunStop',
       'cafeQueue',
+      'cafeLegacyDraftRecover',
       'cafeReadAll',
       'cafeWhisper',
       'cafePick',
@@ -1152,6 +1182,9 @@ window.clowderChat = {
     };
     A.streamLatest = function () {
       streamScrollTo(null);
+    };
+    STREAM_OLDER.loading = function () {
+      return chatRead('chatPage').older === 'loading';
     };
     STREAM_OLDER.load = function (done) {
       if (chatRead('chatPage').older !== 'idle') return false;
@@ -1542,7 +1575,7 @@ window.clowderChat = {
       },
     });
     onRender(function () {
-      if (CS.pendingMid) {
+      if (CS.pendingMid && document.getElementById('stream')) {
         const mid = CS.pendingMid,
           block = CS.pendingBlock;
         delete CS.pendingMid;
@@ -1557,7 +1590,7 @@ window.clowderChat = {
       }
     });
     bindAppearance();
-    bindPluginSpaces();
+    const pluginsReady = bindPluginSpaces();
     bindPluginRequests();
     bindOwnerProjections();
     bindProject();
@@ -1586,16 +1619,19 @@ window.clowderChat = {
       applyAssets();
       // the address after # reopens the page it names (settings, member, plugin…); the thread itself is in the path
       const address = (location.hash || '').replace('#', '');
-      if (chatPort.exportMids === undefined && address && !/^(chat|home|export)(-|$)/.test(address))
-        go(address, { address: true });
-      else
-        go(
-          chatPort.exportMids === undefined
-            ? chatPort.threadId === 'default'
-              ? 'home'
-              : 'chat'
-            : 'export-' + chatPort.threadId,
-        );
+      const threadPage = chatPort.threadId === 'default' ? 'home' : 'chat';
+      if (chatPort.exportMids !== undefined) go('export-' + chatPort.threadId);
+      else if (address && !/^(chat|home|export)(-|$)/.test(address)) {
+        const options = { address: true, deferMissing: true };
+        if (go(address, options) === false) {
+          go(threadPage);
+          const fallbackUrl = location.href;
+          // A plugin deep link may become available after boot. Keep a conversation the user chose meanwhile.
+          void pluginsReady().then(function () {
+            if (location.href === fallbackUrl) go(address, options);
+          });
+        }
+      } else go(threadPage);
       bootDone();
     });
     // React loads these classic scripts after the native event; the engine runs its own startup phases.

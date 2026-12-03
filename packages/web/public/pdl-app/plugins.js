@@ -4,7 +4,12 @@ function bindPluginSpaces() {
   let fragments = {},
     loaded = false,
     load = 'loading',
-    started = false;
+    started = false,
+    inventoryReady;
+  // A newer refresh can complete the first inventory read used by deferred plugin links.
+  const initialRead = new Promise(function (resolve) {
+    inventoryReady = resolve;
+  });
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
   let companion = { load: 'loading' };
@@ -160,28 +165,45 @@ function bindPluginSpaces() {
   }
   S.plugins = {};
   function receivePlugins(rows) {
-    S.plugins = {};
-    rows.forEach(function (plugin) {
-      S.plugins[plugin.pluginId] = { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' };
-    });
+    const previous = S.plugins;
+    const next = Object.fromEntries(
+      rows.map(function (plugin) {
+        return [plugin.pluginId, { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' }];
+      }),
+    );
+    if (
+      Object.keys(previous).length === Object.keys(next).length &&
+      Object.entries(next).every(function ([id, plugin]) {
+        return previous[id]?.installed === plugin.installed && previous[id]?.on === plugin.on;
+      })
+    )
+      return false;
+    S.plugins = next;
+    return true;
   }
   async function read() {
     if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
+    let changed;
     try {
-      await chatPort.action('settingsPluginsRead', {});
-      receivePlugins(placementData().plugins.plugins);
+      if (!(await chatPort.action('settingsPluginsRead', {}))) return;
+      changed = receivePlugins(placementData().plugins.plugins) || load !== '';
       fragments = placementData().pluginFragments;
       loaded = true;
       load = '';
-      if (started && register()) render();
+      if (started) changed = register() || changed;
     } catch {
+      changed = receivePlugins([]) || load !== 'error';
       fragments = {};
-      S.plugins = {};
       loaded = false;
       load = 'error';
     }
+    inventoryReady();
+    if (started && changed) render();
   }
-  onStart('data', read);
+  onStart('data', function () {
+    // Optional plugin contributions must not delay the ordinary conversation shell.
+    settleHold(read());
+  });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
   function skipLines(id) {
     const lines = (PDL_SLOT_REJECTS[id] || [])
@@ -947,6 +969,9 @@ function bindPluginSpaces() {
           }),
       );
     },
+  };
+  return function () {
+    return initialRead;
   };
 }
 /*

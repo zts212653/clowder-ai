@@ -17,8 +17,12 @@ export function containsDirectoryPath(parent: string, child: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-export function hostAgyNativeAgentName(catId: string, mode: 'normal' | 'readonly' | 'member' = 'normal'): string {
+export function hostAgyNativeAgentName(
+  catId: string,
+  mode: 'normal' | 'default' | 'readonly' | 'member' = 'normal',
+): string {
   if (!/^[a-z][a-z0-9-]*$/.test(catId)) throw new Error('Unsafe AGY native cat ID');
+  if (mode === 'default') return `cat-cafe-host-${catId}-default`;
   if (mode === 'readonly') return `cat-cafe-host-${catId}-readonly`;
   if (mode === 'member') return `cat-cafe-host-${catId}-member`;
   return `cat-cafe-host-${catId}`;
@@ -27,7 +31,10 @@ export function hostAgyNativeAgentName(catId: string, mode: 'normal' | 'readonly
 export function matchesCatAgyAgentName(
   agentName: string,
   catId: string,
-): { readonly matches: boolean; readonly bornReadOnly: boolean } {
+): { readonly matches: boolean; readonly bornReadOnly: boolean; readonly defaultAgent?: boolean } {
+  if (agentName === `cat-cafe-host-${catId}-default`) {
+    return { matches: true, bornReadOnly: false, defaultAgent: true };
+  }
   if (agentName === `cat-cafe-host-${catId}` || agentName === `cat-cafe-${catId}`) {
     return { matches: true, bornReadOnly: false };
   }

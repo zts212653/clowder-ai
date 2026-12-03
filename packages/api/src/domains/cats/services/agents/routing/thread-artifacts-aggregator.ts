@@ -21,6 +21,7 @@ import {
   type RichBlock,
   type ThreadArtifactDTO,
 } from '@cat-cafe/shared';
+import { isRecentWork } from '@cat-cafe/shared/recent-works';
 import type { IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
 import { getTimelineOrderTime } from '../../stores/visibility.js';
 
@@ -71,12 +72,15 @@ export async function collectThreadMessageArtifacts(
   threadId: string,
   userId?: string,
   observePage?: (page: readonly StoredMessage[]) => void,
+  worksOnly = false,
 ): Promise<ThreadArtifactDTO[]> {
   const artifacts: ThreadArtifactDTO[] = [];
   for await (const page of readThreadMessagePages(store, threadId, userId, THREAD_SCAN_PAGE, true)) {
     observePage?.(page);
     // Preserve traversal order: equal-time ref replacement and no-ref ties depend on it.
-    for (const artifact of projectMessageArtifacts(page)) artifacts.push(artifact);
+    for (const artifact of projectMessageArtifacts(page)) {
+      if (!worksOnly || isPublishedMessageWork(artifact)) artifacts.push(artifact);
+    }
   }
   return artifacts;
 }
@@ -215,17 +219,23 @@ export function projectMessageArtifacts(messages: readonly AggregatorMessage[]):
 }
 
 /** A single gallery cannot make one catalogue response or one F309 lookup unbounded. */
-export function projectMessageArtifactSlice(message: AggregatorMessage, offset: number, limit: number) {
+export function projectMessageWorkSlice(message: AggregatorMessage, offset: number, limit: number) {
   const artifacts: ThreadArtifactDTO[] = [];
   let total = 0;
   visitMessageArtifacts([message], (artifact) => {
+    if (!isPublishedMessageWork(artifact)) return;
     if (total >= offset && artifacts.length < limit) artifacts.push(artifact);
     total += 1;
   });
   return { artifacts, total };
 }
 
-const RECENT_MESSAGE_ARTIFACT_TYPES = new Set<ThreadArtifactDTO['type']>(['image', 'video', 'file']);
+function isPublishedMessageWork(artifact: ThreadArtifactDTO): boolean {
+  /* Structured attachments are publications regardless of sender; only bare body references are excluded. */
+  if (artifact.catId === null)
+    return artifact.type === 'image' || artifact.type === 'video' || artifact.type === 'file';
+  return isRecentWork(artifact) || artifact.type === 'audio';
+}
 
 function compareMessageRecentArtifacts(left: ThreadArtifactDTO, right: ThreadArtifactDTO): number {
   const leftPublication = left.publicationItem ? messageMediaItemKey(left.publicationItem) : '';
@@ -265,7 +275,7 @@ export function projectRecentMessageArtifactPage(message: AggregatorMessage, lim
   const out: ThreadArtifactDTO[] = [];
   let total = 0;
   visitMessageArtifacts([message], (artifact) => {
-    if (artifact.catId === null || !RECENT_MESSAGE_ARTIFACT_TYPES.has(artifact.type)) return;
+    if (!isRecentWork(artifact)) return;
     total += 1;
     insertBoundedRecentArtifact(out, artifact, limit);
   });

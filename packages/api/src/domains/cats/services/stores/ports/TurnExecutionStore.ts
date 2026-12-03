@@ -143,6 +143,7 @@ export interface ITurnExecutionStore {
    */
   listRunningByUser(userId: string): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
   markProviderStarted(invocationId: string, at: number): boolean | Promise<boolean>;
+  recordUserStopRequested(invocationId: string, at: number): boolean | Promise<boolean>;
   recordProviderTeardown(invocationId: string, at: number): void | Promise<void>;
   transitionTerminal(
     invocationId: string,
@@ -309,6 +310,7 @@ export function cloneTurnExecutionRecord(record: TurnExecutionRecord): TurnExecu
     ...(record.providerLifecycleTracked ? { providerLifecycleTracked: true } : {}),
     ...(record.providerStartedAt !== undefined ? { providerStartedAt: record.providerStartedAt } : {}),
     ...(record.providerTeardownAt !== undefined ? { providerTeardownAt: record.providerTeardownAt } : {}),
+    ...(record.userStopRequestedAt !== undefined ? { userStopRequestedAt: record.userStopRequestedAt } : {}),
     ...(record.responseSettlement ? { responseSettlement: { ...record.responseSettlement } } : {}),
     ...(record.pendingResponseSettlement ? { pendingResponseSettlement: { ...record.pendingResponseSettlement } } : {}),
     ...(record.settledSequence !== undefined ? { settledSequence: record.settledSequence } : {}),

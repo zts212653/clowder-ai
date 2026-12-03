@@ -86,7 +86,7 @@ export async function runNative(script, { signal, registered = true, invocationI
           event: 'init',
           conversation_id: session,
           init: {
-            agent: launch.args[launch.args.indexOf('--agent') + 1],
+            agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
             cwd: launch.cwd,
             model,
             permission_mode: 'request-review',

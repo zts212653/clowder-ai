@@ -32,11 +32,13 @@ export function useEvaluationBindings(data: ChatData, needed: boolean | number =
               const query = new URLSearchParams({ limit: '50', sort: 'newest' });
               if (cursor) query.set('cursor', cursor);
               const page = await request<unknown>(`/api/paw-feel/inbox?${query}`, { signal: abort.signal });
-              if (!isPawFeelInboxPage(page, true) || page.projectionStatus !== 'available' || page.degraded)
+              // Semantic degradation does not make a successfully read projection unavailable.
+              if (!isPawFeelInboxPage(page, true) || page.projectionStatus !== 'available')
                 throw new Error('问题上报数据暂不可用');
               result = result
                 ? {
                     ...page,
+                    degraded: result.degraded || page.degraded,
                     bundles: [...new Map([...result.bundles, ...page.bundles].map((b) => [b.bundleKey, b])).values()],
                     items: [
                       ...new Map([...result.items, ...page.items].map((i) => [i.disposition.signalId, i])).values(),

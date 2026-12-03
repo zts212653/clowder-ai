@@ -245,6 +245,26 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
     );
   }
 
+  async recordUserStopRequested(invocationId: string, at: number): Promise<boolean> {
+    if (!Number.isFinite(at)) return false;
+    return (
+      Number(
+        await this.redis.eval(
+          `
+          local started = redis.call('HGET', KEYS[1], 'startedAt')
+          if not started or tonumber(ARGV[1]) < tonumber(started) then return 0 end
+          if redis.call('HGET', KEYS[1], 'status') ~= 'running' then return 0 end
+          redis.call('HSETNX', KEYS[1], 'userStopRequestedAt', ARGV[1])
+          return 1
+        `,
+          1,
+          TurnExecutionKeys.record(invocationId),
+          String(at),
+        ),
+      ) === 1
+    );
+  }
+
   async recordProviderTeardown(invocationId: string, at: number): Promise<void> {
     if (
       !Number.isFinite(at) ||
