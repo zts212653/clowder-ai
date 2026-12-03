@@ -28,6 +28,7 @@
  *  - anything that does not project — deleted and tombstoned messages have no envelope.
  */
 
+import { messageFrom } from '../cats/services/stores/message-from.js';
 import {
   type AppendMessageInput,
   DEFAULT_THREAD_ID,
@@ -37,7 +38,6 @@ import {
   type StoredMessage,
   type ThreadObservedAppendResult,
 } from '../cats/services/stores/ports/MessageStore.js';
-import { messageFrom } from '../cats/services/stores/message-from.js';
 import { hasMediaRichBlocks, projectEnvelope } from './envelope.js';
 import type { OutboundMediaPublication } from './outbound-media/publication.js';
 import type { EventLogStore, HostPublicationTracker } from './stores/ports.js';
@@ -178,6 +178,18 @@ export function createPublishingMessageStore<T extends IMessageStore>(inner: T, 
     return result;
   }
 
+  const markDelivered: IMessageStore['markDelivered'] = async (id, deliveredAt) => {
+    const current = await inner.getById(id);
+    if (current?.deliveryStatus !== 'queued' || messageFrom(current).kind !== 'user') {
+      return inner.markDelivered(id, deliveredAt);
+    }
+    return withinPublicationSpan(current.threadId, async () => {
+      const delivered = await inner.markDelivered(id, deliveredAt);
+      if (delivered?.deliveryTransitioned) await publish(delivered);
+      return delivered;
+    });
+  };
+
   // Proxied rather than hand-forwarded: `IMessageStore` is a wide port, and a written-out
   // forwarding list would silently stop covering whatever method is added to it next.
   return new Proxy(inner, {
@@ -227,20 +239,7 @@ export function createPublishingMessageStore<T extends IMessageStore>(inner: T, 
             return result;
           });
       }
-      if (property === 'markDelivered') {
-        const markDelivered: IMessageStore['markDelivered'] = async (id, deliveredAt) => {
-          const current = await target.getById(id);
-          if (current?.deliveryStatus !== 'queued' || messageFrom(current).kind !== 'user') {
-            return target.markDelivered(id, deliveredAt);
-          }
-          return withinPublicationSpan(current.threadId, async () => {
-            const delivered = await target.markDelivered(id, deliveredAt);
-            if (delivered?.deliveryTransitioned) await publish(delivered);
-            return delivered;
-          });
-        };
-        return markDelivered;
-      }
+      if (property === 'markDelivered') return markDelivered;
       if (property === 'appendAndObservePriorFrontier') {
         return (msg: AppendMessageInput): Promise<ThreadObservedAppendResult> =>
           withinPublicationSpan(msg.threadId ?? DEFAULT_THREAD_ID, async () => {

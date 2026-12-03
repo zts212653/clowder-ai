@@ -89,11 +89,15 @@ describe('ADR-043 atomic memory message + Queue admission', () => {
     assert.equal(first.outcome, 'enqueued');
     assert.equal(replay.deduped, true);
     assert.deepEqual(await events.readAfter(first.message.threadId, 0, 50), []);
-    assert.equal((await messages.markDelivered(first.message.id, 101))?.deliveryTransitioned, true);
-    assert.equal((await messages.markDelivered(first.message.id, 102))?.deliveryTransitioned, false);
+    const delivered = await Promise.all(
+      [101, 102].map((timestamp) => messages.markDelivered(first.message.id, timestamp)),
+    );
+    assert.equal(delivered.filter((row) => row?.deliveryTransitioned).length, 1);
+    assert.equal((await messages.markDelivered(first.message.id, 103))?.deliveryTransitioned, false);
 
     const published = await events.readAfter(first.message.threadId, 0, 50);
     assert.equal(published.length, 1);
+    assert.equal(published[0].eventId, `ev_pub_${first.message.id}_1`);
     assert.equal(published[0].envelope.messageId, first.message.id);
     assert.deepEqual(published[0].envelope.actor, { kind: 'user', id: 'owner-1' });
     assert.equal(published[0].envelope.payload.elements[0].payload.text, input);
@@ -101,7 +105,15 @@ describe('ADR-043 atomic memory message + Queue admission', () => {
     const canceled = await queue.send(messages, message('withdrawn'), queueInput('withdrawn'));
     assert.equal(canceled.outcome, 'enqueued');
     await messages.markCanceled(canceled.message.id);
-    await messages.markDelivered(canceled.message.id, 103);
+    await messages.markDelivered(canceled.message.id, 104);
+
+    const whisper = await queue.send(
+      messages,
+      { ...message('private'), visibility: 'whisper', whisperTo: ['opus'] },
+      { ...queueInput('private'), targetCats: ['opus'] },
+    );
+    assert.equal(whisper.outcome, 'enqueued');
+    assert.equal((await messages.markDelivered(whisper.message.id, 105))?.deliveryTransitioned, true);
     assert.equal((await events.readAfter(first.message.threadId, 0, 50)).length, 1);
   });
 
