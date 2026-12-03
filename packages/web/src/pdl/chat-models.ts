@@ -598,7 +598,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   const target = () => recipients()[0] || '';
   const recipientMembers = () =>
     recipients().map((id) => members().find((m) => m.id === id) ?? { name: id, handle: '' });
-  const targetHandle = () => (recipientMembers().length === 1 ? recipientMembers()[0].handle : '');
   const preferredIds = () =>
     data.threadId === 'default' ? (input?.admission?.preferredCats ?? []) : (thread()?.preferredCats ?? []);
   const connection = () => ({
@@ -1370,8 +1369,12 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const draftReply = reply();
       const home = data.threadId === 'default';
       const auto = !ui.target && !ui.whisper;
-      const targets = recipientMembers();
-      const status = data.routingPreview.status;
+      const preview = data.routingPreview;
+      const requiresConfirmation = home && auto && preview.status === 'ready' && preview.requiresConfirmation;
+      const targets = requiresConfirmation ? [] : recipientMembers();
+      const names = targets.map((member) => member.name);
+      const single = targets.length === 1 ? targets[0] : undefined;
+      const status = preview.status === 'idle' ? 'loading' : preview.status;
       return {
         spot: false,
         home,
@@ -1467,21 +1470,17 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           path: (data.threadId === 'default' ? data.newProjectId : thread()?.projectPath) ?? '',
         },
         target: {
-          who: recipients().length === 1 ? target() : null,
-          name:
-            home && auto
-              ? targets.map((member) => member.name).join('、')
-              : targets.length === 1
-                ? targets[0].name
-                : '',
-          handle: targetHandle(),
+          who: single ? target() : null,
+          name: home && auto ? names.join('、') : (single?.name ?? ''),
+          handle: single?.handle ?? '',
           auto,
-          routingStatus: home && auto && targets.length === 0 ? (status === 'idle' ? 'loading' : status) : undefined,
+          routingStatus:
+            home && auto && targets.length === 0 ? (requiresConfirmation ? 'confirmation' : status) : undefined,
           route: {
             reason: ui.whisper ? 'whisper' : !ui.target ? 'auto' : 'recent',
-            names: targets.map((m) => m.name),
-            name: targets[0]?.name,
-            handle: targetHandle(),
+            names,
+            name: names[0],
+            handle: single?.handle ?? '',
           },
         },
         toolsCtx: { inputId: 'chat-input', rec: data.voice?.state === 'recording' },

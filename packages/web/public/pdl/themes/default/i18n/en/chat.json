@@ -54,6 +54,7 @@
   "chat": {
     "routingRecipient": {
       "loading": "Pending",
+      "confirmation": "Confirm",
       "error": "Read failed",
       "empty": "Unassigned"
     },

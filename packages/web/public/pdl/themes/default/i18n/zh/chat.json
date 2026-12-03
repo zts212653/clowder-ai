@@ -316,6 +316,7 @@
     "memberName": "{0} {1}",
     "routingRecipient": {
       "loading": "待确认",
+      "confirmation": "需确认",
       "error": "读取失败",
       "empty": "未分配"
     },

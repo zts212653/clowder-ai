@@ -23,6 +23,7 @@ export type RoutingPreviewState =
       targetCats: RoutingPreviewResponse['targetCats'];
       reason: ComposerRoutingPreviewReason;
       unavailableTargets?: RoutingPreviewResponse['unavailableTargets'];
+      requiresConfirmation?: boolean;
     };
 
 const pendingPreview: RoutingPreviewState = { status: 'loading', targetCats: [], reason: null };
@@ -119,6 +120,7 @@ export function useRoutingPreview({
                 (parsed.data.reason.kind === 'thread_policy' &&
                   previous.reason.baseKind === parsed.data.reason.baseKind)) &&
               sameTargets(previous.targetCats, parsed.data.targetCats) &&
+              previous.requiresConfirmation === parsed.data.requiresConfirmation &&
               sameTargets(previous.unavailableTargets, parsed.data.unavailableTargets)
                 ? previous
                 : { status: 'ready', ...parsed.data },

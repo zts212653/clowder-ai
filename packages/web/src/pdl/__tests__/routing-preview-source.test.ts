@@ -37,9 +37,10 @@ it('keeps unchanged idle and pending routing data while the draft changes', asyn
 it('retains an identical routing receipt while still asking the router about the complete draft', async () => {
   vi.useFakeTimers();
   let text = '',
-    cats = ['codex'];
+    cats = ['codex'],
+    requiresConfirmation = false;
   vi.mocked(apiFetch).mockImplementation(async () =>
-    Response.json({ targetCats: cats, reason: { kind: 'default_cat' } }),
+    Response.json({ targetCats: cats, reason: { kind: 'default_cat' }, requiresConfirmation }),
   );
   const hook = renderHook(() =>
     useRoutingPreview({ enabled: true, content: text, scope: { scope: 'thread', threadId: 'thread' } }),
@@ -63,6 +64,11 @@ it('retains an identical routing receipt while still asking the router about the
   await act(async () => vi.advanceTimersByTimeAsync(150));
   expect(hook.result.current).not.toBe(base);
   expect(hook.result.current.targetCats).toEqual(['other']);
+  requiresConfirmation = true;
+  text += '!';
+  await act(hook.rerender);
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(hook.result.current).toMatchObject({ status: 'ready', targetCats: ['other'], requiresConfirmation: true });
 });
 
 it('clears a confirmed home route when switching projects and waits for the new receipt', async () => {

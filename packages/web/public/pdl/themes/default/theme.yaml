@@ -17030,6 +17030,7 @@ pdl:
                         of: $.target.routingStatus
                         map:
                           loading: t:chat.routingRecipient.loading
+                          confirmation: t:chat.routingRecipient.confirmation
                           error: t:chat.routingRecipient.error
                           ready: t:chat.routingRecipient.empty
                           _: $.target.name

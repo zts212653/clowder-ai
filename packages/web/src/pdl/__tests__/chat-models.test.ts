@@ -317,6 +317,18 @@ describe('chat contract projections', () => {
     };
     expect(chatModels(data, ui).chatComposer.target).toMatchObject({ name: 'Codex、unlisted-owner', who: null });
     expect(chatModels(data, ui).chatComposer.target.routingStatus).toBeUndefined();
+    data.routingPreview = {
+      status: 'ready',
+      targetCats: [createCatId('codex')],
+      reason: { kind: 'default_cat' },
+      requiresConfirmation: true,
+    };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({
+      routingStatus: 'confirmation',
+      name: '',
+      who: null,
+      route: { names: [] },
+    });
     ui.target = 'codex';
     data.routingPreview = { status: 'error', targetCats: [], reason: null };
     expect(chatModels(data, ui).chatComposer.target).toMatchObject({ name: 'Codex', who: 'codex' });
