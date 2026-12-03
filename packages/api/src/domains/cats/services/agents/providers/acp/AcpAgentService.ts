@@ -660,6 +660,7 @@ export class AcpAgentService implements AgentService {
       setSessionPermissionHandler(sessionId: string, handler?: AcpPermissionHandler): void;
       readonly agentCapabilities?: AcpInitializeResult['agentCapabilities'];
       readonly isDsh?: boolean;
+      readonly spawnContext?: SpawnContextCarrier['spawnContext'];
       setSessionConfigOption(sessionId: string, configId: string, value: string): Promise<unknown>;
       setSessionModel(sessionId: string, modelId: string): Promise<void>;
       closeSession(sessionId: string): Promise<void>;
@@ -881,8 +882,11 @@ export class AcpAgentService implements AgentService {
         if (client.isDsh) {
           const defaultModel =
             this.dshDefaultModel ??
-            (!fresh && this.nativeDsh && (preferences.model === undefined || preferences.effort === undefined)
-              ? readDshNativeDefaultModel(this.nativeDsh)
+            (!fresh &&
+            this.nativeDsh &&
+            client.spawnContext &&
+            (preferences.model === undefined || preferences.effort === undefined)
+              ? readDshNativeDefaultModel(this.nativeDsh, client.spawnContext.env)
               : undefined);
           const scope = JSON.stringify([
             this.catId,

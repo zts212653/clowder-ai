@@ -20,11 +20,13 @@ if (process.argv[2] === '--host') {
   const turns = JSON.parse(process.argv[3]);
   const { defaultModel, launchEnv } = JSON.parse(readFileSync('admitted-launch.json', 'utf8'));
   const nativeEntry = join(root, 'dsh-install', 'lib', 'bin.js');
-  const nativeDsh = existsSync(nativeEntry)
+  const hasNativeInstall = existsSync(nativeEntry);
+  const env = launchEnv ?? (hasNativeInstall ? { DSH_HOME: join(root, 'native-home') } : undefined);
+  const nativeDsh = hasNativeInstall
     ? inspectDshNativeLaunch({
         command: process.execPath,
         args: [nativeEntry, '--profile', 'acp'],
-        env: launchEnv ?? { DSH_HOME: join(root, 'native-home') },
+        env,
         projectRoot: root,
       })
     : undefined;
@@ -32,7 +34,7 @@ if (process.argv[2] === '--host') {
     command: process.execPath,
     args: [join(root, 'carrier.cjs')],
     cwd: root,
-    ...(launchEnv ? { env: launchEnv } : {}),
+    env,
   });
   try {
     await client.initialize();
@@ -548,6 +550,25 @@ rl.on('line', (line) => {
       },
       hostEnv: ({ hostHome }) => ({ HOME: hostHome, USERPROFILE: hostHome }),
       launchEnv: ({ memberHome }) => ({ DSH_HOME: join(memberHome, '.dsh') }),
+      expected: 'member-default',
+      childHome: ({ hostHome }) => hostHome,
+    },
+    {
+      name: 'inherited DSH_HOME with a different Host HOME',
+      setup: (cwd) => {
+        const hostHome = join(cwd, 'host-home');
+        const memberHome = join(cwd, 'member-home');
+        writeNativeInstall(cwd);
+        writeNativeProfile(cwd, join(hostHome, '.dsh'), 'host-default');
+        writeNativeProfile(cwd, join(memberHome, '.dsh'), 'member-default');
+        return { hostHome, memberHome };
+      },
+      hostEnv: ({ hostHome, memberHome }) => ({
+        HOME: hostHome,
+        USERPROFILE: hostHome,
+        DSH_HOME: join(memberHome, '.dsh'),
+      }),
+      launchEnv: () => ({}),
       expected: 'member-default',
       childHome: ({ hostHome }) => hostHome,
     },

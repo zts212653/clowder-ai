@@ -231,7 +231,7 @@ interface PendingAcpRequest {
 }
 
 /** Only these keys may cross into host-side native-home resolution; never the whole child env. */
-const NATIVE_HOME_ENV_KEYS = ['HOME', 'USERPROFILE', 'KIMI_CODE_HOME'] as const;
+const NATIVE_HOME_ENV_KEYS = ['HOME', 'USERPROFILE', 'KIMI_CODE_HOME', 'DSH_HOME'] as const;
 
 export class AcpClient {
   private providerDiagnosticTail = '';

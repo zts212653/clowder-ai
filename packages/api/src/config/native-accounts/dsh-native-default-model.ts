@@ -38,11 +38,11 @@ function readRows(path: string) {
 }
 
 /** Read a literal route from the qualified CLI's own ACP bundle and profile layers without booting its SDK. */
-export function readDshNativeDefaultModel(launch: DshNativeLaunch) {
+export function readDshNativeDefaultModel(launch: DshNativeLaunch, env: Readonly<Record<string, string | undefined>>) {
   try {
     const actual = inspectDshNativeLaunch(launch);
     if (!actual || actual.packagePath !== launch.packagePath || actual.profile !== launch.profile) return undefined;
-    const home = resolveLaunchDshHome(actual.env);
+    const home = resolveLaunchDshHome(env);
     const profile = join(home, 'profiles', actual.profile);
     profileManifest.parse(JSON.parse(readDshNativeFile(join(profile, 'package.json')) ?? 'null'));
     const appPath = createRequire(actual.packagePath).resolve('@deepseek-ai/dsh-acp-app/package.json');
