@@ -44,6 +44,9 @@ function readDefaultModel(command: string, args: readonly string[], cwd: string)
   // The saved member route precedes the optional Host credential and model override.
   const start = args[0] === '--expose-internals' ? 2 : 0;
   const profile = args.slice(start, start + 4);
+  // The audited rc.5 ASAR ships this literal in dsh-acp-app/cordis.patch.yml.
+  if (profile.length === 2 && profile[0] === '--profile' && profile[1] === 'acp')
+    return JSON.stringify(['deepseek-official', 'deepseek-v4-flash']);
   if (profile[2] !== '--patch') return undefined;
   try {
     const { route } = readDshCheckBinding({ command, args: profile, cwd, env: {} });
@@ -84,7 +87,6 @@ export function verifyAcpBootstrap(
   // This second use of the audit only reads launch facts. Directory admission still uses isolation above.
   const dshDefaultModel =
     isWindowsDsh &&
-    base.args[2] === '--patch' &&
     (isolation ?? auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, proofRoot)) ===
       'dsh-desktop-0.2.2-rc.5'
       ? readDefaultModel(launch.command, launch.args, base.projectRoot)

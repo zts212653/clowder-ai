@@ -31,6 +31,7 @@ import { getCatEffort } from '../../../../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../../../../config/cat-models.js';
 import { readDshNativeAccount } from '../../../../../../config/native-accounts/dsh-account.js';
 import type { DshNativeLaunch } from '../../../../../../config/native-accounts/dsh-installation.js';
+import { readDshNativeDefaultModel } from '../../../../../../config/native-accounts/dsh-native-default-model.js';
 import { readKimiNativeAccount } from '../../../../../../config/native-accounts/kimi-account.js';
 import type { KimiNativeLaunch } from '../../../../../../config/native-accounts/kimi-installation.js';
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
@@ -878,6 +879,11 @@ export class AcpAgentService implements AgentService {
       const configureNative = async (session: AcpNewSessionResult, fresh = false) => {
         if (!nativeTool) return;
         if (client.isDsh) {
+          const defaultModel =
+            this.dshDefaultModel ??
+            (!fresh && this.nativeDsh && (preferences.model === undefined || preferences.effort === undefined)
+              ? readDshNativeDefaultModel(this.nativeDsh)
+              : undefined);
           const scope = JSON.stringify([
             this.catId,
             this.poolKey.providerProfile,
@@ -886,14 +892,7 @@ export class AcpAgentService implements AgentService {
             options?.executionAccount?.accountRef,
             session.sessionId,
           ]);
-          const configured = await configureDshNativeSession(
-            client,
-            session,
-            scope,
-            preferences,
-            fresh,
-            this.dshDefaultModel,
-          );
+          const configured = await configureDshNativeSession(client, session, scope, preferences, fresh, defaultModel);
           adoptObservedNativeModel(reportedSessionModel(configured));
           return;
         }

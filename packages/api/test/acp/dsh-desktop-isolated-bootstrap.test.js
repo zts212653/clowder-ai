@@ -105,7 +105,11 @@ test(
       );
       const verified = dshSetupBootstrap(launch);
       assert.equal(verified.isolation, 'dsh-desktop-0.2.2-rc.5');
-      assert.equal(verified.dshDefaultModel, undefined);
+      assert.equal(verified.dshDefaultModel, JSON.stringify(['deepseek-official', 'deepseek-v4-flash']));
+      assert.throws(
+        () => verified.verifyCwd(command, [...args, '--patch', alternate], launch.env),
+        /dsh_setup_bootstrap_startup_changed/,
+      );
       assert.equal(dirname(verified.cwd), privateRoot);
       writeFileSync(join(home, 'cordis.patch.yml'), '- id: untrusted\n');
       assert.throws(() => verified.verifyCwd(), /dsh_setup_bootstrap_startup_changed/);
