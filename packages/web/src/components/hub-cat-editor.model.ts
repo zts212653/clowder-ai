@@ -365,6 +365,14 @@ export function autoSlug(name: string, currentId?: string): string {
   return `cat-${rand}`;
 }
 
+export function isStandaloneClaudeSdkRole(cat?: CatData | null): boolean {
+  return (
+    cat?.clientId === 'anthropic' &&
+    cat.carrier === 'sdk' &&
+    cat.agentProvider === 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk'
+  );
+}
+
 export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | null): HubCatEditorFormState {
   const createDraft = !cat ? draft : null;
   const clientId = (cat?.clientId as ClientId | undefined) ?? createDraft?.clientId ?? 'anthropic';
@@ -438,7 +446,7 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     acpMaxLiveProcesses: acpConfig?.pool?.maxLiveProcesses !== undefined ? String(acpConfig.pool.maxLiveProcesses) : '',
     acpIdleTtlMinutes:
       acpConfig?.pool?.idleTtlMs !== undefined ? String(Math.round(acpConfig.pool.idleTtlMs / 60_000)) : '',
-    executionApproval: cat?.executionApproval ?? 'auto',
+    executionApproval: isStandaloneClaudeSdkRole(cat) ? cat?.executionApproval : (cat?.executionApproval ?? 'auto'),
     mcpSupport: cat?.mcpSupport ?? defaultMcpSupportForClient(clientId),
     sessionChain: String(cat?.sessionChain ?? true) as SessionChainValue,
     contextWindow: cat?.contextWindow ? String(cat.contextWindow) : '',

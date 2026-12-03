@@ -316,6 +316,7 @@ function bindMembers() {
       !!f.accountRef
     );
   }
+  const standaloneClaudeSdkAdapter = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
   function selectedRuntime(form) {
     return meta.runtimes.find(function (row) {
       return (
@@ -792,6 +793,33 @@ function bindMembers() {
         return [key, f[memberFields[key]]];
       }),
     );
+    const claudeReadApproval =
+      state.id &&
+      state.original.clientId === 'anthropic' &&
+      state.original.carrier === 'sdk' &&
+      state.original.acpAgentProvider === standaloneClaudeSdkAdapter &&
+      f.clientId === 'anthropic' &&
+      f.carrier === 'sdk' &&
+      f.acpAgentProvider === standaloneClaudeSdkAdapter;
+    d.executionApproval = f.executionApproval ?? (claudeReadApproval ? '' : 'auto');
+    const approval = claudeReadApproval
+      ? {
+          label: tc('memberForm.runtime.claudeReadApproval'),
+          help: tc('memberForm.runtime.claudeReadApprovalHelp'),
+          options: [
+            ...(!state.original.executionApproval ? [{ v: '', label: tc('memberForm.runtime.claudeReadUnset') }] : []),
+            { v: 'auto', label: tc('memberForm.runtime.claudeReadAuto') },
+            { v: 'ask_user', label: tc('memberForm.runtime.claudeReadOff') },
+          ],
+        }
+      : {
+          label: tc('memberForm.runtime.executionApproval'),
+          help: tc('memberForm.runtime.executionApprovalHelp'),
+          options: [
+            { v: 'auto', label: tc('memberForm.runtime.auto') },
+            { v: 'ask_user', label: tc('memberForm.runtime.ask_user') },
+          ],
+        };
     d.aliases = splitList(f.mentionPatterns);
     d.tags = splitList(f.strengths);
     d.color = { primary: f.colorPrimary, secondary: f.colorSecondary };
@@ -809,7 +837,7 @@ function bindMembers() {
       acpArgs: f.carrier === 'acp',
       acpMax: f.carrier === 'acp',
       acpTtl: f.carrier === 'acp',
-      executionApproval: f.carrier === 'acp',
+      executionApproval: f.carrier === 'acp' || Boolean(claudeReadApproval),
       cxSandbox: f.clientId === 'openai',
       cxApproval: f.clientId === 'openai',
       agyOn: f.clientId === 'google' && f.carrier !== 'acp',
@@ -853,6 +881,7 @@ function bindMembers() {
       clientName: isDsh ? (legacyDsh ? 'DeepSeek Harness' : dshClientName) : client && client.label,
       nativeLogin: runtime && runtime.readiness,
       d: d,
+      approval,
       clientChoice: isDsh ? 'dsh' : f.clientId,
       dsh: !!isDsh,
       clients: meta.clients
@@ -1046,6 +1075,7 @@ function bindMembers() {
     else if (key === 'cxSandbox' || key === 'cxApproval')
       state.shared[key === 'cxSandbox' ? 'sandboxMode' : 'approvalPolicy'] = e.target.value;
     else if (typeof state.form[key] === 'boolean') state.form[key] = e.target.value === 'true';
+    else if (key === 'executionApproval') state.form.executionApproval = e.target.value || undefined;
     else if (key === 'defaultModel') {
       const { value, defaultValue, dataset } = e.target;
       // The display label can replace the input value after typing or picking a provider/model route.

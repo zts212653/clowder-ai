@@ -7797,7 +7797,7 @@ pdl:
             when: $.form.invalid.agyDirs
         when: $.form.active.agyDirs
       - kind: field
-        label: t:memberForm.runtime.executionApproval
+        label: $.form.approval.label
         id: f-executionApproval
         control:
           type: component
@@ -7808,13 +7808,9 @@ pdl:
             change: md
             args:
               k: executionApproval
-            options:
-              - v: auto
-                label: t:memberForm.runtime.auto
-              - v: ask_user
-                label: t:memberForm.runtime.ask_user
+            options: $.form.approval.options
         when: $.form.active.executionApproval
-        help: t:memberForm.runtime.executionApprovalHelp
+        help: $.form.approval.help
       - kind: field
         label: t:market.detail.launchCommand
         id: f-acpCmd

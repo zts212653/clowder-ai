@@ -8,6 +8,7 @@ import {
   defaultAcpStartupArgsForClient,
   type HubCatEditorFormState,
   initialState,
+  isStandaloneClaudeSdkRole,
   normalizeMentionPattern,
   splitCommandArgs,
   splitMentionPatterns,
@@ -188,7 +189,18 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
         (form.acpCommand.trim() !== cat.acp.command ||
           JSON.stringify(splitCommandArgs(form.acpStartupArgs)) !== JSON.stringify(cat.acp.startupArgs) ||
           form.acpTransport !== (cat.acp.transport ?? 'stdio'))));
-  const agentProvider = form.acpAgentProvider !== undefined ? form.acpAgentProvider : changedRuntime ? null : undefined;
+  const savedClaudeSdk = isStandaloneClaudeSdkRole(cat);
+  const keepClaudeSdk = savedClaudeSdk && form.clientId === 'anthropic' && form.carrier === 'sdk';
+  const agentProvider = keepClaudeSdk
+    ? undefined
+    : form.acpAgentProvider !== undefined
+      ? form.acpAgentProvider
+      : changedRuntime
+        ? null
+        : undefined;
+  const executionApproval = savedClaudeSdk ? form.executionApproval : (form.executionApproval ?? 'auto');
+  const previousApproval = savedClaudeSdk ? cat?.executionApproval : (cat?.executionApproval ?? 'auto');
+  const changedApproval = (!savedClaudeSdk || keepClaudeSdk) && executionApproval !== previousApproval;
   const trimmedAccountRef = resolveFormAccountRef(form);
   const accountRefPatch =
     trimmedAccountRef.length > 0
@@ -225,9 +237,7 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
     voiceConfig !== undefined ? { voiceConfig } : cat?.voiceConfig ? { voiceConfig: null } : {};
   const common = {
     ...(form.env && JSON.stringify(form.env) !== JSON.stringify(cat?.env) ? { env: form.env } : {}),
-    ...((form.executionApproval ?? 'auto') !== (cat?.executionApproval ?? 'auto')
-      ? { executionApproval: form.executionApproval ?? 'auto' }
-      : {}),
+    ...(changedApproval && executionApproval ? { executionApproval } : {}),
     ...(agentProvider !== undefined ? { agentProvider: form.carrier === 'acp' ? agentProvider || null : null } : {}),
     ...(form.configurationSource && !cat?.identityProtection ? { configurationSource: form.configurationSource } : {}),
     displayName,

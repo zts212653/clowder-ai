@@ -620,3 +620,50 @@ it('uses the co-creator receipt and preserves the owner secondary color without 
   await setMemberAvailable(cats[0], false);
   expect(writes[1]).toEqual({ path: '/api/cats/codex', body: { available: false, expectedRevision: 'rev-1' } });
 });
+
+it.each([
+  { action: 'an unrelated edit', next: {}, expected: { nickname: 'Claude Read' } },
+  { action: 'explicitly allow Read', next: { executionApproval: 'auto' }, expected: { executionApproval: 'auto' } },
+  {
+    action: 'revoke native Read',
+    saved: 'auto',
+    next: { executionApproval: 'ask_user' },
+    expected: { executionApproval: 'ask_user' },
+  },
+  { action: 'change carriers', next: { carrier: 'cli' }, expected: { carrier: 'cli', agentProvider: null } },
+] as const)('saves a standalone Claude SDK role when asked to $action', async (scenario) => {
+  const agentProvider = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+  const cat = {
+    ...cats[0],
+    clientId: 'anthropic' as const,
+    carrier: 'sdk' as const,
+    agentProvider,
+    configurationSource: 'managed_account' as const,
+    accountRef: 'api-one',
+    accountBindingMode: 'override' as const,
+    defaultModel: 'claude-sonnet-4-5',
+    mcpSupport: false,
+    ...('saved' in scenario ? { executionApproval: scenario.saved } : {}),
+  };
+  let stored: typeof cat = cat;
+  const path = '/api/cats/' + cat.id;
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+    if (url === path && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body));
+      writes.push({ path, body });
+      stored = { ...stored, ...body, configurationRevision: 'rev-2' };
+      return Response.json({ cat: stored });
+    }
+    return base(url, init);
+  });
+  vi.mocked(refreshCatsNow).mockImplementation(async () => ({ cats: [stored], fromApi: true }));
+  const draft = {
+    ...initialState(cat),
+    ...scenario.next,
+    ...(scenario.action === 'an unrelated edit' ? { nickname: 'Claude Read' } : {}),
+  };
+  await saveMember(draft, cat, cat.configurationRevision);
+  expect(writes).toEqual([{ path, body: { ...scenario.expected, expectedRevision: cat.configurationRevision } }]);
+  expect(stored.agentProvider).toBe(scenario.action === 'change carriers' ? null : agentProvider);
+});

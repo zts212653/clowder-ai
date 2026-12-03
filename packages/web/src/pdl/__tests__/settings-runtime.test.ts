@@ -45,6 +45,7 @@ async function boot(
     afterStart: (console: typeof window) => Promise<void>;
   },
   readInventory = () => plugins,
+  activeTheme = 'sys:1',
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -74,10 +75,18 @@ async function boot(
   w.document.getAnimations = () => [];
   w.document.fonts = { ready: Promise.resolve() };
   w.document.documentElement.style.setProperty('--hold-toast', defaultThemePdl().tokens.base['--hold-toast']);
+  const context = dom.getInternalVMContext();
+  if (activeTheme === 'pkg:v2') {
+    const appendToHead = w.document.head.appendChild.bind(w.document.head);
+    w.document.head.appendChild = (node: Node) => {
+      if (node.nodeName === 'STYLE') return node; // jsdom cannot parse the theme's browser CSS.
+      const appended = appendToHead(node);
+      if (node.nodeName === 'SCRIPT' && node.textContent) runInContext(node.textContent, context);
+      return appended;
+    };
+  }
   for (const source of scriptSources)
-    runInContext(readFileSync(path.join(process.cwd(), 'public', source), 'utf8'), dom.getInternalVMContext(), {
-      filename: source,
-    });
+    runInContext(readFileSync(path.join(process.cwd(), 'public', source), 'utf8'), context, { filename: source });
   const data = fixtureData(),
     ui = fixtureUi(),
     voiceState = ui.voice;
@@ -85,7 +94,7 @@ async function boot(
   const get = vi.fn<(name: string, params?: Record<string, unknown>) => Promise<unknown>>(async (name) => {
     if (name === '/api/config/env-summary?surface=system') return systemSummaryFixture();
     if (name === '/api/config/env-summary') return environmentSummaryFixture();
-    if (name === '/api/config/console-themes') return { themes: { active: 'sys:1', customs: [] } };
+    if (name === '/api/config/console-themes') return { themes: { active: activeTheme, customs: [] } };
     if (name === '/api/console-themes/packages') return { packages: await builtinThemes.list() };
     if (name.startsWith('/api/console-themes/packages/'))
       return builtinThemes.read(name.slice('/api/console-themes/packages/'.length));
@@ -892,9 +901,14 @@ it('projects the inherited member model and its source from the requested catalo
 });
 
 describe('r3b36 member menus through copied controls', () => {
-  async function memberEditor() {
-    const env = await boot(),
-      { w, action } = env;
+  async function memberEditor(theme = 'sys:1', initialCat?: Partial<ReturnType<typeof fixtureData>['cats'][number]>) {
+    const env = await boot(undefined, undefined, undefined, undefined, undefined, theme),
+      { w, action, data, port } = env;
+    if (initialCat) {
+      Object.assign(data.cats[0], initialCat);
+      port.data = { ...port.data, chat: fixtureInput(data).chat };
+      w.clowderChat.update(port);
+    }
     const metadata = {
       accounts: [],
       templates: [],
@@ -919,6 +933,48 @@ describe('r3b36 member menus through copied controls', () => {
     await w.__settled();
     return env;
   }
+  it.each([
+    { theme: 'sys:1', saved: undefined, next: 'auto' },
+    { theme: 'pkg:v2', saved: undefined, next: 'auto' },
+    { theme: 'sys:1', saved: 'auto', next: 'ask_user' },
+    { theme: 'pkg:v2', saved: 'auto', next: 'ask_user' },
+  ] as const)('saves Claude SDK Read consent change to $next in $theme', async ({ theme, saved, next }) => {
+    const plugin = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+    const { dom, w, action, errors } = await memberEditor(theme, {
+      clientId: 'anthropic',
+      carrier: 'sdk',
+      agentProvider: plugin,
+      configurationSource: 'managed_account',
+      accountRef: 'api-claude',
+      accountBindingMode: 'override',
+      mcpSupport: false,
+      defaultModel: 'claude-sonnet-4-5',
+      executionApproval: saved,
+    });
+    try {
+      expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
+      expect(w.eval('VM.member().form.active.executionApproval')).toBe(true);
+      const approval = w.document.getElementById('f-executionApproval') as HTMLSelectElement;
+      expect(approval).not.toBeNull();
+      expect(Array.from(approval.options, (option) => option.value)).toEqual(
+        saved ? ['auto', 'ask_user'] : ['', 'auto', 'ask_user'],
+      );
+      expect(approval.value).toBe(saved ?? '');
+      expect(action.mock.calls.filter(([name]) => name === 'memberSave')).toHaveLength(0);
+
+      approval.value = next;
+      approval.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.eval('FORMS.member()');
+      expect(JSON.parse(action.mock.calls.find(([name]) => name === 'memberSave')![1].value)).toMatchObject({
+        acpAgentProvider: plugin,
+        executionApproval: next,
+      });
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('member more opens team or confirms the actual delete and preserves the editor on rejection', async () => {
     const { dom, w, action, data, port, errors } = await memberEditor();
     try {
