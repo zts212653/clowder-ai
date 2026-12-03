@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import type { GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import {
@@ -10,6 +11,10 @@ import {
   type IndependentWorkCataloguePort,
   withIndependentWorksRead,
 } from '../domains/collaborative-content/works/catalogue.js';
+import { getWorktreeRoot, resolveWorkspaceFilesystemPath } from '../domains/workspace/workspace-security.js';
+
+const RAW_WORKSPACE_URL = '/api/workspace/file/raw?';
+const HISTORY_LINK_CHECK_LIMIT = 32;
 
 /** The homepage combines bounded sources; a per-thread traversal prefix proves no global latest frontier. */
 export async function readRecentWorksView(input: {
@@ -51,7 +56,12 @@ export async function readRecentWorksView(input: {
         )
           return recent;
         try {
-          return await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit, afterWindow: recent });
+          const history = await collectRecentGlobalWorkCandidates({
+            ...scanInput,
+            limit: input.limit,
+            afterWindow: recent,
+          });
+          return { ...history, checkWorkspaceLinks: true };
         } catch {
           return recent;
         }
@@ -83,7 +93,41 @@ export async function readRecentWorksView(input: {
     const candidates = [...scan.artifacts, ...accepted, ...owned];
     const bounded = projectRecentWorks(candidates, 'unavailable', 512);
     const projected = await input.resolveLineage(bounded);
-    const artifacts = projectRecentWorks(projected.artifacts, projected.workLineage, input.limit);
+    const checkWorkspaceLinks = 'checkWorkspaceLinks' in scan;
+    const ordered = projectRecentWorks(
+      projected.artifacts,
+      projected.workLineage,
+      checkWorkspaceLinks ? 512 : input.limit,
+    );
+    const artifacts: GlobalArtifactDTO[] = [];
+    const roots = new Map<string, Promise<string>>();
+    let linkChecks = 0;
+    let linksComplete = true;
+    for (const artifact of ordered) {
+      if (checkWorkspaceLinks && artifact.url?.startsWith(RAW_WORKSPACE_URL)) {
+        if (linkChecks === HISTORY_LINK_CHECK_LIMIT) {
+          linksComplete = false;
+          break;
+        }
+        linkChecks += 1;
+        const params = new URLSearchParams(artifact.url.slice(RAW_WORKSPACE_URL.length));
+        const worktreeId = params.get('worktreeId');
+        const path = params.get('path');
+        if (!worktreeId || !path) continue;
+        const root = roots.get(worktreeId) ?? getWorktreeRoot(worktreeId);
+        roots.set(worktreeId, root);
+        const exists = await root
+          .then((value) => resolveWorkspaceFilesystemPath(value, path))
+          .then((resolved) => stat(resolved))
+          .then(
+            (file) => file.isFile(),
+            () => false,
+          );
+        if (!exists) continue;
+      }
+      artifacts.push(artifact);
+      if (artifacts.length === input.limit) break;
+    }
     return {
       artifacts,
       total: artifacts.length,
@@ -91,6 +135,7 @@ export async function readRecentWorksView(input: {
       complete:
         scan.complete &&
         acceptedComplete &&
+        linksComplete &&
         independentComplete &&
         candidates.length <= 512 &&
         (projected.artifacts.length === 0 || projected.workLineage === 'resolved'),

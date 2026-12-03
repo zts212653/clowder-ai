@@ -497,6 +497,26 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     await appendFile(time + 1, 'other-project.pdf', { threadId: 'thread-z' });
     await appendFile(time + 2, 'unlisted-thread.pdf', { threadId: 'foreign-thread' });
     const foreign = await appendFile(time + 3, 'foreign-owner.pdf', { userId: 'foreign-owner' });
+    await appendFile(time + 4, 'expired-workspace.png', {
+      extra: {
+        rich: {
+          v: 1,
+          blocks: [
+            {
+              kind: 'media_gallery',
+              v: 1,
+              id: 'expired-gallery',
+              items: [
+                {
+                  url: '/api/workspace/file/raw?worktreeId=expired-worktree&path=missing.png',
+                  alt: 'Expired screenshot',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
     // Even a stale owner-index entry must not authorize another account's message.
     await redis.zadd('msg:user:' + OWNER, time + 3, foreign.id);
     for (let index = 0; index < 520; index += 1) {
@@ -506,7 +526,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
         from: { kind: 'user', userId: OWNER },
         content: 'Ordinary discussion',
         mentions: [],
-        timestamp: time + 4 + index,
+        timestamp: time + 5 + index,
       });
     }
 
