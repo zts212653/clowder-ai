@@ -40,7 +40,7 @@ treeMatch('#stream [data-stream] > .cafe-m[data-mid]', function (m) { const s = 
 const UNITS = {};
 /* 长列表一下子多出很多新的单元（第一次打开、换了对话）：先画最后（最新的）UNITS_FIRST 个，前面的先留着，原处是通用的读取中；
    之后每一帧补一批（一批比一批多），补的那一下只重画这个列表（它读过 UNITS_HELD 里自己那一项）；补上来的不算新到达。跳到一条还没画的消息时先全画上 */
-const UNITS_FIRST = 12, UNITS_HELD = pdlTrack({}, 'UNITS');   /* 还没补上的：界面状态（读过它的列表在补上一批时重画） */
+const UNITS_FIRST = 12, UNITS_FILL_DEADLINE_MS = 100, UNITS_HELD = pdlTrack({}, 'UNITS');   /* 还没补上的：界面状态（读过它的列表在补上一批时重画） */
 let UNITS_FILLING = false;
 function unitsHeld(id, items, keyOf, was) {
   const held = UNITS_HELD[id], keys = items.map(keyOf);
@@ -57,7 +57,7 @@ function unitsHeld(id, items, keyOf, was) {
   settleHold(new Promise(function (done) { unitsFill(id, done, ENGINE_PARTS.deferUnitsFill?.(id)); }));
   return UNITS_HELD[id].keys;
 }
-function unitsFill(id, done, paintFirst) {
+function unitsFill(id, done, deferred) {
   const owner = UNITS_HELD[id];
   const advance = function () {
     const held = UNITS_HELD[id]; if (!held || held !== owner) { done(); return; }
@@ -65,10 +65,20 @@ function unitsFill(id, done, paintFirst) {
     keys.slice(Math.max(0, keys.length - held.batch)).forEach(function (k) { held.keys.delete(k); });   /* 先补挨着已画部分的那些 */
     if (!held.keys.size) delete UNITS_HELD[id]; else held.left = held.keys.size;   /* 还剩几个：读过它的列表重画 */
     UNITS_FILLING = true; try { render(true); } finally { UNITS_FILLING = false; }
-    if (UNITS_HELD[id]) unitsFill(id, done); else done();
+    if (UNITS_HELD[id]) unitsFill(id, done, deferred); else done();
   };
-  /* 切换会话时让最新消息先画一帧，再补第一批旧消息。 */
-  requestAnimationFrame(function () { if (paintFirst) setTimeout(advance, 0); else advance(); });
+  /* 让切换后的每批旧消息都给绘制和交互让路，后台任务排不到时仍会继续装载。 */
+  requestAnimationFrame(function () {
+    if (!deferred) { advance(); return; }
+    if (!window.scheduler?.postTask) { setTimeout(advance, 0); return; }
+    const run = function () {
+      if (deadline === null) return;
+      clearTimeout(deadline); deadline = null;
+      advance();
+    };
+    let deadline = setTimeout(run, UNITS_FILL_DEADLINE_MS);
+    void window.scheduler.postTask(run, { priority: 'background' });
+  });
 }
 ENGINE_PARTS.unitsAll = function () {
   const ids = Object.keys(UNITS_HELD); if (!ids.length) return false;
