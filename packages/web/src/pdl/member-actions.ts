@@ -296,7 +296,11 @@ export async function readMemberRuntimeModels(body: string): Promise<MemberCatal
 export async function detectNativeMembers(
   journeyId: string,
   refresh: boolean,
-): Promise<{ readiness: AgentAccessReadinessView; candidates: NativePartner[]; partialFailures: string[] }> {
+): Promise<{
+  readiness: AgentAccessReadinessView;
+  candidates: (NativePartner & { selectable: boolean })[];
+  partialFailures: string[];
+}> {
   const detected = await readAgentAccessDetection(refresh);
   const partialFailures = (detected.partialFailures ?? []).map((failure) => failure.id);
   if (detected.readiness.state !== 'ready') return { readiness: detected.readiness, candidates: [], partialFailures };
