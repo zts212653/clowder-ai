@@ -822,18 +822,17 @@ describe('bootstrapCapabilities', () => {
     const catCafeLimb = config.capabilities.find((c) => c.id === 'cat-cafe-limb');
     assert.ok(catCafeLimb, 'F193 Phase C: bootstrap must include cat-cafe-limb');
     assert.equal(catCafeLimb.source, 'cat-cafe');
-    // F286/F333: optional domain modules are materialized but dark until enabled.
-    assert.equal(catCafeLimb.enabled, false);
+    assert.equal(catCafeLimb.enabled, true);
 
     const catCafeAudio = config.capabilities.find((c) => c.id === 'cat-cafe-audio');
     assert.ok(catCafeAudio, 'F195: bootstrap must include cat-cafe-audio');
     assert.equal(catCafeAudio.source, 'cat-cafe');
-    assert.equal(catCafeAudio.enabled, false);
+    assert.equal(catCafeAudio.enabled, true);
 
     const catCafeFinance = config.capabilities.find((c) => c.id === 'cat-cafe-finance');
     assert.ok(catCafeFinance, 'F207 Phase B0: bootstrap must include cat-cafe-finance');
     assert.equal(catCafeFinance.source, 'cat-cafe');
-    assert.equal(catCafeFinance.enabled, false);
+    assert.equal(catCafeFinance.enabled, true);
 
     const fs = config.capabilities.find((c) => c.id === 'filesystem');
     assert.ok(fs);
