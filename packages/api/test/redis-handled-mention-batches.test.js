@@ -5,7 +5,7 @@ import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/Re
 import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
 import { ownedRedisFixture } from './helpers/owned-redis-fixture.js';
 
-const fixture = ownedRedisFixture('handled-mention-batches');
+const fixture = ownedRedisFixture('handled-mention-batches', { windowsTcp: true });
 
 test('handled history preserves results and owner checks within a bounded Redis read budget', async () => {
   const redis = fixture.client('handled-read:');
@@ -44,6 +44,7 @@ test('handled history preserves results and owner checks within a bounded Redis 
   const hgetall = redis.hgetall;
   const pipeline = redis.pipeline;
   let directReads = 0;
+  let batchPending = false;
   const batchSizes = [];
   redis.hgetall = function (...args) {
     directReads++;
@@ -53,8 +54,12 @@ test('handled history preserves results and owner checks within a bounded Redis 
     const batch = pipeline.apply(this, args);
     const execute = batch.exec;
     batch.exec = function (...execArgs) {
+      assert.equal(batchPending, false, 'finish the previous pipeline before issuing another');
+      batchPending = true;
       batchSizes.push(this.length);
-      return execute.apply(this, execArgs);
+      return execute.apply(this, execArgs).finally(() => {
+        batchPending = false;
+      });
     };
     return batch;
   };
