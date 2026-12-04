@@ -144,10 +144,40 @@ treeMatch('[data-entry^="plugin:"]', function (el) { const id = el.dataset.entry
    props 要匹配 PDL_SCHEMA 的完整属性，或组件库保留的旧契约。同一个块同一时间只有一个启用中的替换者：启用时应用查 pdlReplaceConflict，冲突就不启用。
    有 replaces 的插件随索引加载组件（替换从第一屏起就要生效），其余随子树。脚本收不回：组件变了的更新整页重新载入 */
 const PDL_COMP_LOADED = {};   /* 插件 → 已运行的组件（原文）；替换表 PDL_REPLACES 在 pdl-view.js（画块的地方） */
+const pdlLockComponents = (function () {
+  const themeScripts = new WeakSet();
+  let themeStarted = false;
+  onStart('theme', function () {
+    if (themeStarted) return;
+    themeStarted = true;
+    return pdlPackBoot(function (text) {
+      const script = document.createElement('script');
+      script.textContent = text;
+      themeScripts.add(script);
+      document.head.appendChild(script);
+    });
+  });
+  return function () {
+    Object.keys(PDL_COMPONENTS).forEach(function (k) {
+      const descriptor = Object.getOwnPropertyDescriptor(PDL_COMPONENTS, k);
+      if (!descriptor.configurable) return;
+      if (k.indexOf('plugin:') === 0) { Object.defineProperty(PDL_COMPONENTS, k, { writable: false, configurable: false }); return; }
+      let component = PDL_COMPONENTS[k];
+      Object.defineProperty(PDL_COMPONENTS, k, {
+        configurable: false,
+        get: function () { return component; },
+        set: function (value) {
+          if (!themeScripts.has(document.currentScript)) throw new TypeError('Cannot replace component ' + k + ' outside a theme package');
+          component = value;
+        },
+      });
+    });
+  };
+})();
 function pdlComponentsLoad(c, pk) {
   const sig = JSON.stringify(c); if (PDL_COMP_LOADED[pk] === sig) return '';
   if (PDL_COMP_LOADED[pk]) { location.reload(); return ''; }
-  Object.keys(PDL_COMPONENTS).forEach(function (k) { Object.defineProperty(PDL_COMPONENTS, k, { writable: false, configurable: false }); });   /* 已有的组件插件改不了 */
+  pdlLockComponents();   /* 插件改不了既有组件，主题包可以覆写宿主组件 */
   const add = function (tag, text) { const el = document.createElement(tag); el.textContent = text; document.head.appendChild(el); };
   c.css.forEach(function (x) { add('style', x); }); c.js.forEach(function (x) { add('script', x); });
   PDL_COMP_LOADED[pk] = sig;
