@@ -1,6 +1,11 @@
 /** Internal / unstable: data only. The Host owns transport construction. */
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
+import {
+  type OpenCodeRunJsonRole,
+  openCodeV2CanaryRole,
+  usesDefaultOpenCodeRunJson,
+} from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import { isExplicitAcpBootstrapRoot } from '../providers/acp/bootstrap/acp-bootstrap-root.js';
 import type { SessionImplementationRef } from './implementation-registry.js';
 export const AGENT_PROVIDER_DECLARATION_FILE = 'agent-provider.json';
@@ -166,4 +171,15 @@ export function resolveMemberSessionRef(
   if (choice === null) return undefined;
   // These coordinates cannot be declared by a plugin manifest or provider schema.
   return parsePluginAgentRef(choice) ?? { pluginId: '!invalid', contributionId: '!invalid' };
+}
+
+/** Resolve launch ownership while preserving the member's saved settings and explicit choices. */
+export function resolveRuntimeMemberSessionRef(
+  member: Partial<OpenCodeRunJsonRole>,
+  legacy?: SessionImplementationRef,
+  nested?: unknown,
+): SessionImplementationRef | undefined {
+  const saved = resolveMemberSessionRef(member.agentProvider, legacy, nested);
+  if (saved !== undefined) return saved;
+  if (nested === undefined && usesDefaultOpenCodeRunJson(member)) return openCodeV2CanaryRole;
 }

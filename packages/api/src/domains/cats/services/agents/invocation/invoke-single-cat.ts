@@ -8,6 +8,7 @@ import type {
   ContextSourceIngress,
 } from '../../../../memory/cue/ContextSourceAdmission.js';
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
+import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
 import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
@@ -1744,6 +1745,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       : params.toolExecutionPolicy;
   const scopedMemberLaunch = captureScopedMemberLaunch(params, frozenExecutionBinding.workspace.workingDirectory);
   const isScopedMember = scopedMemberLaunch !== undefined;
+  const usesOpenCodeRunJson = !isScopedMember && frozenExecutionBinding.implementation?.key === openCodeV2CanaryRoleRef;
   await scopedMemberLaunch?.assertCurrent();
   const isAgyNative = usesAgyNativeCarrier(service);
   assertToolExecutionPolicySupported(service, effectiveToolExecutionPolicy);
@@ -2995,7 +2997,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             // only repeated restore failures indicate a toxic session.
             const MAX_CONSECUTIVE_FAILURES = 3;
             const isOverflow = (activeRec.consecutiveRestoreFailures ?? 0) >= MAX_CONSECUTIVE_FAILURES;
-            if (isOverflow && deps.sessionSealer) {
+            if (isOverflow && deps.sessionSealer && !usesOpenCodeRunJson) {
               let sealOk = false;
               try {
                 const result = await preflightRace(
@@ -3025,6 +3027,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
       } catch {
+        if (usesOpenCodeRunJson && sessionId)
+          throw new Error('Cannot verify the existing OpenCode session; no replacement session was created.');
         // R9 P1: Fail-closed — if chain store read fails, discard sessionId.
         // Rationale: requestSeal accepted = hard seal boundary. When we can't
         // verify chain state, it's safer to start fresh than risk --resume
@@ -3192,6 +3196,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     const catConfig = frozenExecutionBinding.catConfig;
     const provider = catConfig?.clientId;
+    const usesRegisteredOpenCode =
+      usesOpenCodeRunJson ||
+      (!isScopedMember &&
+        provider === 'opencode' &&
+        catConfig?.carrier === 'acp' &&
+        (catConfig.agentProvider === undefined
+          ? frozenExecutionBinding.registeredAcpAgentProvider
+          : catConfig.agentProvider) === 'plugin:official.agent-opencode/opencode');
     let firstReplyNamingInstruction = '';
     const { workingDirectory, threadProjectPath } = frozenExecutionBinding.workspace;
     const hostExecutionBoundary = frozenExecutionBinding.hostExecutionBoundary;
@@ -3252,15 +3264,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         : {};
     const hasSessionWorkspaceBinding = 'workspaceFingerprint' in sessionWorkspaceBinding;
-    if (provider === 'opencode' && sessionId && workingDirectory) {
+    if (provider === 'opencode' && sessionId && (workingDirectory || usesRegisteredOpenCode)) {
       const requestedSessionId = sessionId;
       const storedWorkspaceFingerprint = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume);
-      const currentWorkspaceFingerprint = buildSessionWorkspaceFingerprint(workingDirectory);
-      if (!storedWorkspaceFingerprint || !pathsEqual(storedWorkspaceFingerprint, currentWorkspaceFingerprint)) {
-        const reason = storedWorkspaceFingerprint ? 'workspace_mismatch' : 'workspace_unknown';
-        if (activeSessionRecordForResume?.externalImport?.cliSessionId === requestedSessionId) {
+      const currentWorkspaceFingerprint = workingDirectory
+        ? buildSessionWorkspaceFingerprint(workingDirectory)
+        : undefined;
+      if (
+        !storedWorkspaceFingerprint ||
+        !currentWorkspaceFingerprint ||
+        !pathsEqual(storedWorkspaceFingerprint, currentWorkspaceFingerprint)
+      ) {
+        const reason =
+          storedWorkspaceFingerprint && currentWorkspaceFingerprint ? 'workspace_mismatch' : 'workspace_unknown';
+        const imported = activeSessionRecordForResume?.externalImport?.cliSessionId === requestedSessionId;
+        if (imported || usesRegisteredOpenCode) {
           throw new Error(
-            'Cannot resume the imported OpenCode session in a different or unknown workspace. Restore its original project and binding before retrying; no replacement session was created.',
+            `Cannot resume the ${imported ? 'imported' : 'saved'} OpenCode session in a different or unknown workspace. Restore its original project and binding before retrying; no replacement session was created.`,
           );
         }
         log.warn(
@@ -4340,6 +4360,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
+    const exactResumeId = requiresImportedHistory || usesRegisteredOpenCode ? sessionId : undefined;
     const baseOptions: AgentServiceOptions = {
       ...frozenExecutionBinding.providerOptions,
       ...(frozenExecutionBinding.codexLaunchPolicy
@@ -4355,7 +4376,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(activeSessionRecordForResume?.nativeSessionBinding
         ? { nativeSessionBinding: activeSessionRecordForResume.nativeSessionBinding }
         : {}),
-      ...(requiresImportedHistory ? { requireExactResume: true } : {}),
+      ...(exactResumeId ? { requireExactResume: true } : {}),
       ...(params.routeIntent ? { routeIntent: params.routeIntent } : {}),
       callbackEnv,
       ...(compactionLaunchPlan ? { compactionLaunchPlan } : {}),
@@ -4941,8 +4962,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
       if (msg.type === 'session_init' && msg.sessionId) {
         appliedIdentityCoordinate = undefined;
-        if (requiresImportedHistory && msg.sessionId !== activeSessionRecordForResume?.externalImport?.cliSessionId) {
-          throw new Error('The imported native session was not resumed; refusing to replace its history');
+        if (exactResumeId && msg.sessionId !== exactResumeId) {
+          throw new Error(
+            requiresImportedHistory
+              ? 'The imported native session was not resumed; refusing to replace its history'
+              : 'The saved OpenCode session was not resumed; refusing to replace its history',
+          );
         }
         log.info(
           { cliSessionId: msg.sessionId, threadId, catId, userId, invocationId },
@@ -5878,7 +5903,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       );
     }
 
-    let allowSessionRetry = !isScopedMember && Boolean(sessionId) && !requiresImportedHistory && !isAgyAcp;
+    let allowSessionRetry = !isScopedMember && Boolean(sessionId) && !exactResumeId && !isAgyAcp;
     let allowTransientRetry = !isScopedMember && !isAgyAcp;
     let nextRequestGenerationReason: RequestGenerationRetryReason | undefined;
     let retryFreshReason: 'resume_rejected' | 'resume_failed' | undefined;
@@ -6449,7 +6474,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // Other self-heal paths (prompt limit, context overflow) all guard on !attemptHasContentOutput.
         // Without this guard, a multi-step run that used a tool then ended with a malformed turn
         // would re-run the original prompt from scratch — duplicating tool actions.
-        if (!isScopedMember && requiresImportedHistory && msg.type === 'error' && isMalformedToolCallError(msg.error)) {
+        if (!isScopedMember && exactResumeId && msg.type === 'error' && isMalformedToolCallError(msg.error)) {
           for await (const out of streamProcessedOutputs({
             ...msg,
             error: 'malformed_toolcall: 原会话本轮工具调用未完成，原会话仍保留；请重试。',
@@ -6735,7 +6760,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         continue;
       }
 
-      if (shouldRetryWithoutSession && !requiresImportedHistory && attempt + 1 < maxAttempts) {
+      if (shouldRetryWithoutSession && !exactResumeId && attempt + 1 < maxAttempts) {
         await presentationDelivery?.release('provider_generation_replaced');
         const nativeBindingChanged = suppressedMissingSessionError?.errorCode === 'AGY_NATIVE_RESUME_MISMATCH';
         const currentRetryFreshReason: 'resume_rejected' | 'resume_failed' = nativeBindingChanged

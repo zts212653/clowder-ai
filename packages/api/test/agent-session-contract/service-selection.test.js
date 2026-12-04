@@ -94,7 +94,10 @@ test('bound cat chooses Registered service and logs bridging; off ignores the sa
 
 test('syncAgentRegistry checks the startup policy before selecting either service path', async () => {
   const source = await readFile(new URL('../../src/index.ts', import.meta.url), 'utf8');
-  assert.match(source, /const sessionRef = resolveMemberSessionRef[\s\S]*?sessionContractSettings.bindings.get\(id\)/);
+  assert.match(
+    source,
+    /const sessionRef = resolveRuntimeMemberSessionRef[\s\S]*?sessionContractSettings.bindings.get\(id\)/,
+  );
   assert.equal(
     source.match(/const requireFirstPartyAgentPlugins\s*=\s*([^;]+);/)?.[1],
     "process.platform === 'win32'",

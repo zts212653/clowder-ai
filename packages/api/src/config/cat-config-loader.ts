@@ -1190,11 +1190,16 @@ export interface AcpVariantConfig {
  * Returns undefined if the variant has no `acp` section (= use legacy CLI).
  * Reads raw JSON because `acp` is not in the typed CatConfig (intentionally).
  */
-export function getAcpConfig(catId: string, projectRoot?: string): AcpVariantConfig | undefined {
+export function getAcpConfig(
+  catId: string,
+  projectRoot?: string,
+  options?: CatCatalogReadOptions,
+): AcpVariantConfig | undefined {
   try {
     return readAcpConfigFromTemplate(
       catId,
       projectRoot ? resolveProjectTemplatePath(projectRoot) : resolveRuntimeCatTemplatePath(),
+      options,
     );
   } catch {
     return undefined;
@@ -1202,10 +1207,14 @@ export function getAcpConfig(catId: string, projectRoot?: string): AcpVariantCon
 }
 
 /** Runtime identity provenance is independent of capability/data/workspace roots. */
-export function getRegisteredAcpConfig(catId: string, projectRoot: string): AcpVariantConfig | undefined {
+export function getRegisteredAcpConfig(
+  catId: string,
+  projectRoot: string,
+  options?: CatCatalogReadOptions,
+): AcpVariantConfig | undefined {
   const source = catRegistry.tryGet(catId)?.configurationTemplatePath;
   return source === undefined
-    ? getAcpConfig(catId, projectRoot)
+    ? getAcpConfig(catId, projectRoot, options)
     : readAcpConfigFromTemplate(catId, source, { persistMigrations: false });
 }
 

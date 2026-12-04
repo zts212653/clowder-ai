@@ -67,7 +67,7 @@ export function usesDefaultOpenCodeRunJson(role: Partial<OpenCodeRunJsonRole>, e
     supportsOpenCodeRunJsonRole(role) &&
     role.contextWindow === undefined &&
     !role.commandArgs?.length &&
-    Boolean(model && !model.startsWith('-')) &&
+    (!role.defaultModel || Boolean(model && !model.startsWith('-'))) &&
     (!args?.length || (args.length === 3 && args[0] === 'run' && args[1] === '--format' && args[2] === 'json')) &&
     !role.cli?.effort &&
     !env.OPENCODE_TEST_HOME &&

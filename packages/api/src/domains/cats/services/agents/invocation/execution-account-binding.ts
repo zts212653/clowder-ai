@@ -20,6 +20,7 @@ import {
 } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import { resolveBoundAccountRefForCat } from '../../../../../config/cat-account-binding.js';
+import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { claudeExecutionAccountSnapshot } from '../../../../../config/claude-token-account.js';
@@ -76,6 +77,7 @@ export interface FrozenExecutionBinding {
   readonly frozenL0Input?: FrozenL0Input;
   readonly memberRegistryRevision?: number;
   readonly catConfig?: CatConfig;
+  readonly registeredAcpAgentProvider?: CatConfig['agentProvider'];
   readonly roleProfile?: RoleProfile;
   readonly executionProfile?: ExecutionProfile;
   readonly workspace: FrozenExecutionWorkspace;
@@ -238,8 +240,13 @@ export function freezeExecutionAccountBinding(input: {
   if (selection?.expectedRevision !== undefined && selection.expectedRevision !== executionAccount?.accountRevision)
     throw new Error('selected execution account revision changed');
   const projectedProfiles = catConfig ? deepFreeze(projectMemberProfiles(catConfig)) : undefined;
+  const registeredAcpAgentProvider =
+    catConfig?.clientId === 'opencode' && catConfig.carrier === 'acp' && catConfig.agentProvider === undefined
+      ? getRegisteredAcpConfig(input.catId, projectRoot, { persistMigrations: false })?.agentProvider
+      : undefined;
   return Object.freeze({
     catConfig,
+    ...(registeredAcpAgentProvider === undefined ? {} : { registeredAcpAgentProvider }),
     ...(input.providerOptions ? { providerOptions: deepFreeze(input.providerOptions) } : {}),
     ...(provider === 'openai' ? { codexLaunchPolicy: captureCodexLaunchPolicy() } : {}),
     ...(catConfig
