@@ -229,6 +229,7 @@ function collectOwnerJobTargets(
       sessionId: owner.windowsJob.sessionId,
     });
   }
+  for (const job of owner.windowsCarrierJobs ?? []) byName.set(job.jobName, job);
   if (owner.invocationId) {
     const linkedNames = readWindowsJobNamesLinkedTo(owner.invocationId, owner.dataRoot);
     if (linkedNames === null) return { ok: false, reason: 'job_links_unreadable' };
@@ -250,7 +251,7 @@ function collectOwnerJobTargets(
 async function resolveOwnerJobEvidenceAsync(owner: ProfileTurnOwner): Promise<Win32JobRetirementEvidence> {
   const collected = collectOwnerJobTargets(owner);
   if (!collected.ok) return { status: 'unverified', reason: collected.reason };
-  if (collected.targets.length === 0) return { status: 'none' };
+  if (collected.targets.length === 0 && owner.windowsCarrierJobs === undefined) return { status: 'none' };
   for (const target of collected.targets) {
     const evidence = await queryWindowsJobStopEvidence(target, { execute: executeWindowsJobQueryAsync });
     if (evidence.verdict !== 'absent') {
@@ -263,7 +264,7 @@ async function resolveOwnerJobEvidenceAsync(owner: ProfileTurnOwner): Promise<Wi
 function resolveOwnerJobEvidenceSync(owner: ProfileTurnOwner): Win32JobRetirementEvidence {
   const collected = collectOwnerJobTargets(owner);
   if (!collected.ok) return { status: 'unverified', reason: collected.reason };
-  if (collected.targets.length === 0) return { status: 'none' };
+  if (collected.targets.length === 0 && owner.windowsCarrierJobs === undefined) return { status: 'none' };
   for (const target of collected.targets) {
     const evidence = queryWindowsJobStopEvidenceSync(target);
     if (evidence.verdict !== 'absent') {

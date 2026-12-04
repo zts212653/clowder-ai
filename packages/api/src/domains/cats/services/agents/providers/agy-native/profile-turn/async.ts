@@ -6,7 +6,7 @@ import {
   sameUnixProcess,
   type UnixProcessIdentity,
 } from '../../../../../../../utils/cli-process-ownership.js';
-import { currentWindowsApiJob } from '../../../../../../../utils/windows-job-owner.js';
+import { currentWindowsApiJob, type WindowsJobOwnerRecord } from '../../../../../../../utils/windows-job-owner.js';
 import {
   AgyNativeProfileBusyError,
   type AgyNativeTurnScope,
@@ -14,6 +14,7 @@ import {
   nativeTurnEnvironmentMarkers,
   openNativeTurnStore,
   type ProfileTurnOwner,
+  type ProfileTurnWindowsJob,
   parseNativeTurnOwner,
   retireOrphanCredentials,
 } from './store.js';
@@ -38,13 +39,17 @@ async function isRetired(owner: ProfileTurnOwner, home: string): Promise<boolean
   return snapshot !== null && isNativeTurnRetiredFromSnapshot(owner, home, snapshot);
 }
 
+type NativeTurnRelease = (() => Promise<void>) & {
+  bindWindowsCarrierJob?: (job: WindowsJobOwnerRecord) => () => void;
+};
+
 /** Async proof happens outside the write transaction; exact token+owner CAS fences the subsequent claim. */
 export async function acquireAgyNativeProfileTurnAsync(
   home: string,
   invocationId?: string,
   scope: AgyNativeTurnScope = {},
   signal?: AbortSignal,
-): Promise<() => Promise<void>> {
+): Promise<NativeTurnRelease> {
   signal?.throwIfAborted();
   ownIdentity ??=
     process.platform === 'win32'
@@ -61,6 +66,23 @@ export async function acquireAgyNativeProfileTurnAsync(
   }
   const { db, table, key, value } = store;
   const token = randomUUID();
+  const activeWinJob = process.platform === 'win32' ? currentWindowsApiJob() : null;
+  const next: ProfileTurnOwner = {
+    identity,
+    dataRoot: resolveCatCafeDataRoot(),
+    ...(invocationId ? { invocationId } : {}),
+    ...(scope.runHome ? { runHome: scope.runHome } : {}),
+    ...(scope.preparation ? { preparation: true } : {}),
+    ...(scope.trackWindowsCarrierJobs ? { windowsCarrierJobs: [] } : {}),
+    ...(activeWinJob
+      ? {
+          windowsJob: {
+            jobName: activeWinJob.record.jobName,
+            sessionId: activeWinJob.record.sessionId,
+          },
+        }
+      : {}),
+  };
   try {
     const previous = db.prepare(`SELECT token, owner FROM ${table} WHERE ${key} = ?`).get(value) as
       | { token: string; owner: string }
@@ -76,22 +98,6 @@ export async function acquireAgyNativeProfileTurnAsync(
       if (current?.token !== previous?.token || current?.owner !== previous?.owner)
         throw new AgyNativeProfileBusyError('Native profile ownership changed during process observation');
       if (owner && !owner.preparation) retireOrphanCredentials(owner.runHome ?? home, home);
-      const activeWinJob = process.platform === 'win32' ? currentWindowsApiJob() : null;
-      const next: ProfileTurnOwner = {
-        identity,
-        dataRoot: resolveCatCafeDataRoot(),
-        ...(invocationId ? { invocationId } : {}),
-        ...(scope.runHome ? { runHome: scope.runHome } : {}),
-        ...(scope.preparation ? { preparation: true } : {}),
-        ...(activeWinJob
-          ? {
-              windowsJob: {
-                jobName: activeWinJob.record.jobName,
-                sessionId: activeWinJob.record.sessionId,
-              },
-            }
-          : {}),
-      };
       db.prepare(`INSERT INTO ${table} (${key}, token, owner) VALUES (?, ?, ?)
         ON CONFLICT(${key}) DO UPDATE SET token = excluded.token, owner = excluded.owner`).run(
         value,
@@ -105,7 +111,7 @@ export async function acquireAgyNativeProfileTurnAsync(
     throw error;
   }
   let releasing: Promise<void> | undefined;
-  return () => {
+  const release: NativeTurnRelease = () => {
     releasing ??= (async () => {
       const deadline = Date.now() + 5000;
       try {
@@ -124,4 +130,31 @@ export async function acquireAgyNativeProfileTurnAsync(
     })();
     return releasing;
   };
+  if (scope.trackWindowsCarrierJobs) {
+    let jobs: readonly ProfileTurnWindowsJob[] = [];
+    const updateJobs = (windowsCarrierJobs: readonly ProfileTurnWindowsJob[]) => {
+      const result = db
+        .prepare(`UPDATE ${table} SET owner = ? WHERE ${key} = ? AND token = ?`)
+        .run(JSON.stringify({ ...next, windowsCarrierJobs }), value, token);
+      if (result.changes !== 1)
+        throw new AgyNativeProfileBusyError('Native profile ownership changed before Job update');
+      jobs = windowsCarrierJobs;
+    };
+    release.bindWindowsCarrierJob = ({ jobName, sessionId, controller }) => {
+      if (controller?.pid !== identity.pid || controller.createdAt !== identity.startedAt)
+        throw new Error('Windows ACP Job belongs to a different API process');
+      updateJobs([...jobs, { jobName, sessionId }]);
+      return () => {
+        const remaining = jobs.filter((job) => job.jobName !== jobName);
+        try {
+          updateJobs(remaining);
+        } catch (error) {
+          if (!sqliteBusy(error)) throw error;
+          // This Job is already confirmed absent. Keep its durable proof until the next write.
+          jobs = remaining;
+        }
+      };
+    };
+  }
+  return release;
 }
