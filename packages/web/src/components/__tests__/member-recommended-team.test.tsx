@@ -203,3 +203,25 @@ it('reads the real roster before recommending and does not overwrite an existing
   expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/api/config/onboarding/entry')).toBe(false);
   expect(created).toHaveBeenCalledOnce();
 });
+
+it('keeps partial one-click save errors visible inside the sticky footer action bar', async () => {
+  let postCount = 0;
+  const baseImpl = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && init?.method === 'POST') {
+      postCount += 1;
+      if (postCount === 2) return json({ error: '测试保存失败原因' }, 400);
+    }
+    return baseImpl(path, init);
+  });
+  await mount();
+  await act(async () => button('一键创建 3 位伙伴').click());
+  const footer = host.querySelector('[data-testid="recommended-team-setup"] footer');
+  expect(footer).not.toBeNull();
+  const alert = footer?.querySelector('[role="alert"]');
+  expect(alert).not.toBeNull();
+  expect(alert?.textContent).toContain('测试保存失败原因');
+  expect(alert?.textContent).toContain('已经加入的伙伴已保留');
+  expect(button('继续创建 2 位伙伴')).toBeDefined();
+  expect(created).not.toHaveBeenCalled();
+});

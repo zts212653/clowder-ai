@@ -36,7 +36,6 @@ const fields: Record<FormKey, MemberFieldLabels> = {
   agyAutoApprove: ['执行权限', 'Execution permissions'],
   agyProfileId: ['隔离 Profile ID', 'Isolated Profile ID'],
   agyHomeRoot: ['Profile 根目录', 'Profile root directory'],
-  agyTrustedWorkspaces: ['批准工作区', 'Approved workspaces'],
   acpTransport: ['ACP 传输', 'ACP transport'],
   acpAgentProvider: ['插件 ACP client', 'Connection'],
   acpCommand: ['ACP 启动命令', 'ACP command', 'ACP Command'],

@@ -61,18 +61,6 @@ function containsPath(parent: string, child: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-function assertOperatorTrustedWorkspace(config: AgyProfileConfig, workspaceRoot: string): void {
-  const trusted = config.trustedWorkspaces?.some((path) => {
-    if (!isAbsolute(path)) return false;
-    try {
-      return realpathSync(path) === workspaceRoot;
-    } catch {
-      return false;
-    }
-  });
-  if (!trusted) throw new Error('AGY native workspace is outside the operator trusted workspace list');
-}
-
 async function materializeTaskMcp(
   home: string,
   input: AgyNativeLaunchInput,
@@ -114,9 +102,6 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     autoApprove: input.profileConfig.autoApprove,
     readOnly: options?.toolExecutionPolicy?.mode === 'read_only',
   });
-  // A per-turn restriction narrows tools; it does not revoke the operator's workspace admission.
-  if (input.profileConfig.autoApprove !== true)
-    assertOperatorTrustedWorkspace(input.profileConfig, policy.workspaceRoot);
   const profile = resolveAgyProfile({
     materializeSettings: false,
     catId: input.catId,

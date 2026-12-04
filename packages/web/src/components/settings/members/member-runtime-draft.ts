@@ -46,7 +46,6 @@ const runtimeFields = [
   'agyAutoApprove',
   'agyProfileId',
   'agyHomeRoot',
-  'agyTrustedWorkspaces',
 ] as const;
 type RuntimeFields = Pick<HubCatEditorFormState, (typeof runtimeFields)[number]>;
 export type RuntimeDrafts = Record<string, RuntimeFields>;
@@ -108,7 +107,6 @@ export function runtimeDefaults(next: RuntimeChoice, accountContext?: RuntimeAcc
     clientId: next.clientId,
     configurationSource: agyNative ? 'managed_account' : 'native_tool',
     accountRef: agyAccount?.id ?? '',
-    agyTrustedWorkspaces: agyNative && accountContext?.projectPath.startsWith('/') ? accountContext.projectPath : '',
     defaultModel: '',
     cliEffort: '',
     cliConfigArgs: [],
@@ -177,7 +175,6 @@ export function switchMemberRuntime(
           ? {
               configurationSource: 'managed_account',
               accountRef: draft.form.accountRef || defaults.accountRef,
-              agyTrustedWorkspaces: draft.form.agyTrustedWorkspaces || defaults.agyTrustedWorkspaces,
             }
           : {}),
         agyNativeEnabled: defaults.agyNativeEnabled,

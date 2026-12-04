@@ -46,18 +46,9 @@ export function buildAgyProfilePatch(
   const model = form.defaultModel.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model))
     throw new Error('AGY Native 模型需填写实际模型 ID，例如 gemini-3.8-flash-high');
-  const trustedWorkspaces = Array.from(
-    new Set(
-      (form.agyTrustedWorkspaces ?? '')
-        .split('\n')
-        .map((v) => v.trim())
-        .filter(Boolean),
-    ),
-  );
-  if (!form.agyAutoApprove && !trustedWorkspaces.length) throw new Error('AGY Native 需要至少一个批准工作区');
   const homeRoot = form.agyHomeRoot?.trim();
-  if (trustedWorkspaces.some((path) => !path.startsWith('/')) || (homeRoot && !homeRoot.startsWith('/'))) {
-    throw new Error('Profile 根目录和批准工作区必须使用绝对路径');
+  if (homeRoot && !homeRoot.startsWith('/')) {
+    throw new Error('Profile 根目录必须使用绝对路径');
   }
   return {
     agyProfile: {
@@ -67,7 +58,6 @@ export function buildAgyProfilePatch(
       ...(homeRoot ? { homeRoot } : {}),
       model,
       autoApprove: form.agyAutoApprove === true,
-      trustedWorkspaces,
     },
   };
 }

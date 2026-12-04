@@ -43,6 +43,17 @@ export function rebaseMemberDraft(draft: MemberDraft, latest: CatData): MemberDr
   return { ...draft, baseline: latest, form, runtimeDrafts: undefined };
 }
 
+function normalizeRuntimeDrafts(drafts: RuntimeDrafts | undefined): RuntimeDrafts | undefined {
+  if (!drafts) return undefined;
+  return Object.fromEntries(
+    Object.entries(drafts).map(([key, value]) => {
+      const next = { ...value };
+      Reflect.deleteProperty(next, 'agyTrustedWorkspaces');
+      return [key, next];
+    }),
+  );
+}
+
 export function readMemberDraft(key: string): MemberDraft | null {
   try {
     const data: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
@@ -50,7 +61,12 @@ export function readMemberDraft(key: string): MemberDraft | null {
       return null;
     const draft = data as MemberDraft;
     return typeof draft.form?.name === 'string' && typeof draft.form?.clientId === 'string'
-      ? { ...draft, baseline: normalizeMemberDraftBaseline(draft.baseline), form: normalizeMemberDraftForm(draft.form) }
+      ? {
+          ...draft,
+          baseline: normalizeMemberDraftBaseline(draft.baseline),
+          form: normalizeMemberDraftForm(draft.form),
+          ...(draft.runtimeDrafts ? { runtimeDrafts: normalizeRuntimeDrafts(draft.runtimeDrafts) } : {}),
+        }
       : null;
   } catch {
     return null;

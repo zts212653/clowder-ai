@@ -259,7 +259,7 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
     assert.equal(createdAgy.statusCode, 201, createdAgy.body);
     assert.equal(agyRequest.configurationSource, 'managed_account');
     assert.equal(agyRequest.accountRef, account.id);
-    assert.deepEqual(agyRequest.agyProfile.trustedWorkspaces, [accounts.projectPath]);
+    assert.equal(agyRequest.agyProfile.trustedWorkspaces, undefined);
     assert.equal(agyRequest.agyProfile.autoApprove, false);
     assert.equal(agyRequest.cli?.effort, undefined);
     const withAgy = await app.inject({ url: '/api/cats', headers });

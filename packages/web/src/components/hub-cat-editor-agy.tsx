@@ -1,7 +1,7 @@
 'use client';
 import type { HubCatEditorFormState } from './hub-cat-editor.model';
 import { agyNativeCopy } from './hub-cat-editor-agy.shell-copy';
-import { SelectField, TextAreaField, TextField } from './hub-cat-editor-fields';
+import { SelectField, TextField } from './hub-cat-editor-fields';
 import { useEditorText, useMemberEditorPresentation } from './members/editor-presentation';
 import { useShellCopy } from './shell/shell-copy';
 
@@ -51,14 +51,6 @@ export function AgyNativeFields({
         onChange={(value) => onChange({ agyHomeRoot: value })}
         placeholder={t('留空使用 ~/.cat-cafe/agy-profiles')}
       />
-      {!form.agyAutoApprove && (
-        <TextAreaField
-          label={t('批准工作区')}
-          value={form.agyTrustedWorkspaces ?? ''}
-          onChange={(value) => onChange({ agyTrustedWorkspaces: value })}
-          placeholder={t('每行一个完整的工作区绝对路径')}
-        />
-      )}
       <p className="text-xs leading-5 text-cafe-secondary">
         {form.agyAcpEnabled
           ? copy.acpLogin

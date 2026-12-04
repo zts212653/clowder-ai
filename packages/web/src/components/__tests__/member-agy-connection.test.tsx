@@ -24,7 +24,6 @@ const profile = {
   homeRoot: '/isolated/profiles',
   model: 'gemini-4-argon-high',
   autoApprove: false,
-  trustedWorkspaces: ['/approved/workspace'],
 };
 const nativeCat = {
   id: 'gemini-argon',
@@ -120,8 +119,9 @@ it('creates a manual AGY Native member using the eligible OAuth account and an e
     configurationSource: 'managed_account',
     accountRef: 'custom-login',
     defaultModel: profile.model,
-    agyProfile: { carrier: 'native', model: profile.model, autoApprove: false, trustedWorkspaces: ['/isolated'] },
+    agyProfile: { carrier: 'native', model: profile.model, autoApprove: false },
   });
+  expect(writes[0].agyProfile).not.toHaveProperty('trustedWorkspaces');
   expect(writes[0]).not.toHaveProperty('cli.effort');
 });
 
@@ -206,10 +206,7 @@ it.each([
   expect(host.querySelector('input[aria-label="隔离 Profile ID"]')).toHaveProperty('value', profile.profileId);
   expect(host.querySelector('input[aria-label="Profile 根目录"]')).toHaveProperty('value', profile.homeRoot);
   expect(host.querySelector('select[aria-label="执行权限"]')).toHaveProperty('value', 'restricted');
-  expect(host.querySelector('textarea[aria-label="批准工作区"]')).toHaveProperty(
-    'value',
-    profile.trustedWorkspaces.join('\n'),
-  );
+  expect(host.querySelector('textarea[aria-label="批准工作区"]')).toBeNull();
   await click('模型与工具');
   expect(host.querySelector('select[aria-label="使用连接"]')).toHaveProperty('value', 'gemini');
   expect(host.querySelector('[role="combobox"]')?.textContent).toContain(profile.model);
@@ -342,7 +339,7 @@ it('activates the selected AGY tool for a legacy Google member instead of keepin
   expect(writes).toHaveLength(0);
 });
 
-it('keeps legacy Google unconfigured until explicit selection and refuses an empty restricted allowlist', async () => {
+it('keeps legacy Google unconfigured until explicit selection and saves restricted AGY ACP without an allowlist', async () => {
   stored = { ...nativeCat, agyProfile: undefined };
   await render();
   await click('高级接入');
@@ -350,10 +347,20 @@ it('keeps legacy Google unconfigured until explicit selection and refuses an emp
   expect(host.querySelector('[data-testid="agy-native-settings"]')).toBeNull();
   await select('接入方式', 'agy-acp');
   expect(host.querySelector('select[aria-label="执行权限"]')).toHaveProperty('value', 'restricted');
+  expect(host.querySelector('textarea[aria-label="批准工作区"]')).toBeNull();
   await click('保存');
-  expect(host.textContent).toContain('至少一个批准工作区');
-  expect(writes).toHaveLength(0);
-  expect(saved).not.toHaveBeenCalled();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    carrier: 'acp',
+    agyProfile: {
+      enabled: true,
+      carrier: 'acp',
+      profileId: nativeCat.id,
+      model: profile.model,
+      autoApprove: false,
+    },
+  });
+  expect(saved).toHaveBeenCalledOnce();
 });
 
 it('uses the member page language for profile labels, permissions and independent ACP login guidance', async () => {

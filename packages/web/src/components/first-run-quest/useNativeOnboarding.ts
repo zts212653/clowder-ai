@@ -157,7 +157,6 @@ export function useNativeOnboarding(
               ? {
                   configurationSource: partner.form.configurationSource,
                   accountRef: restoredForm.accountRef || partner.form.accountRef,
-                  agyTrustedWorkspaces: restoredForm.agyTrustedWorkspaces || partner.form.agyTrustedWorkspaces,
                 }
               : {};
           const repair = { ...identityRepair, ...agyRepair };

@@ -18,13 +18,12 @@ export const agyNativeMemberSettingsSchema = z
       .trim()
       .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/, 'Use the actual AGY model ID'),
     autoApprove: z.boolean(),
-    trustedWorkspaces: z.array(z.string().trim().refine(isAbsolute, 'Workspace must be an absolute path')).max(32),
+    trustedWorkspaces: z
+      .array(z.string().trim().refine(isAbsolute, 'Workspace must be an absolute path'))
+      .max(32)
+      .optional(),
   })
-  .strict()
-  .refine((profile) => profile.autoApprove || profile.trustedWorkspaces.length > 0, {
-    message: 'Restricted AGY Native requires an approved workspace',
-    path: ['trustedWorkspaces'],
-  });
+  .strict();
 
 type MemberSettings = z.infer<typeof agyNativeMemberSettingsSchema>;
 

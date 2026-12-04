@@ -53,7 +53,6 @@ export interface HubCatEditorFormState {
   agyAutoApprove?: boolean;
   agyProfileId?: string;
   agyHomeRoot?: string;
-  agyTrustedWorkspaces?: string;
   acpTransport: 'stdio' | 'httpstream';
   acpCommand: string;
   acpAgentProvider?: string | null;
@@ -419,7 +418,6 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
       (cat?.agyProfile?.carrier === 'native' || cat?.agyProfile?.carrier === 'acp') &&
       cat.agyProfile.autoApprove === true,
     agyHomeRoot: cat?.agyProfile?.homeRoot ?? '',
-    agyTrustedWorkspaces: cat?.agyProfile?.trustedWorkspaces?.join('\n') ?? '',
     acpTransport: (acpConfig?.transport as 'stdio' | 'httpstream' | undefined) ?? 'stdio',
     acpAgentProvider: cat?.agentProvider !== undefined ? cat.agentProvider : acpConfig?.agentProvider,
     acpCommand: acpConfig?.command ?? defaultAcpCommandForClient(clientId),

@@ -2214,10 +2214,7 @@ describe('HubCatEditor', () => {
 
     expect(document.body.querySelector('input[aria-label="ACP Command"]')).toBeNull();
     expect(queryField<HTMLSelectElement>(container, 'select[aria-label="Transport"]').value).toBe('agy-native');
-    await changeField(
-      queryField<HTMLTextAreaElement>(container, 'textarea[aria-label="批准工作区"]'),
-      '/approved/workspace',
-    );
+    expect(document.body.querySelector('textarea[aria-label="批准工作区"]')).toBeNull();
 
     const saveButton = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent === '保存',
@@ -2238,9 +2235,9 @@ describe('HubCatEditor', () => {
     expect(payload.agyProfile).toMatchObject({
       carrier: 'native',
       model: 'gemini-3.8-flash-high',
-      trustedWorkspaces: ['/approved/workspace'],
       autoApprove: false,
     });
+    expect(payload.agyProfile).not.toHaveProperty('trustedWorkspaces');
   });
 
   it('resets defaultModel when switching Provider to prevent stale model carry-over', async () => {

@@ -488,12 +488,12 @@ describe('F325 one-turn native AGY carrier', () => {
     }
   });
 
-  test('refuses a workspace outside the operator trusted list before AGY starts', async () => {
+  test('allows restricted AGY Native in the validated session workspace without a member trustedWorkspaces list', async () => {
     const f = fixture();
     try {
       const other = join(f.base, 'other');
       mkdirSync(other);
-      for (const trustedWorkspaces of [[], [other]]) {
+      for (const trustedWorkspaces of [undefined, [], [other]]) {
         const service = new AgyNativeAgentService({
           catId: 'gemini38',
           profile: {
@@ -501,26 +501,37 @@ describe('F325 one-turn native AGY carrier', () => {
             profileId: 'gemini38',
             homeRoot: join(f.base, 'profiles'),
             model: 'gemini-3.8-flash-high',
-            trustedWorkspaces,
+            autoApprove: false,
+            ...(trustedWorkspaces !== undefined ? { trustedWorkspaces } : {}),
           },
           command: '/usr/bin/true',
           l0CompilerFn: async () => '# Identity\nF325.\n',
         });
         for (const toolExecutionPolicy of [undefined, { mode: 'read_only' }]) {
-          let spawned = false;
+          let seenArgs;
           const events = await collect(
             service.invoke('Read.', {
               workingDirectory: f.workspace,
               systemPrompt: '# Identity\nF325.\n',
               ...(toolExecutionPolicy ? { toolExecutionPolicy } : {}),
-              spawnCliOverride: async function* () {
-                spawned = true;
-                yield* [];
+              spawnCliOverride: async function* (launch) {
+                seenArgs = launch.args;
+                yield* fakeEvents(
+                  launch.args[launch.args.indexOf('--agent') + 1],
+                  launch.cwd,
+                  'conv-restricted-no-allowlist',
+                  'ok',
+                );
               },
             }),
           );
-          assert.equal(spawned, false);
-          assert.match(events[0].error, /trusted workspace/i);
+          assert.ok(seenArgs?.includes('--sandbox'), 'restricted mode must still enforce --sandbox');
+          assert.equal(seenArgs?.includes('--dangerously-skip-permissions'), false);
+          assert.equal(
+            events.some((event) => event.type === 'error'),
+            false,
+            JSON.stringify(events),
+          );
         }
       }
     } finally {

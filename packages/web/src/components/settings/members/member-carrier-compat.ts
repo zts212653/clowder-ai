@@ -40,5 +40,6 @@ export function normalizeMemberDraftForm(form: HubCatEditorFormState): HubCatEdi
   const canonical = { ...form };
   Reflect.deleteProperty(canonical, 'acpEnabled');
   Reflect.deleteProperty(canonical, 'codexCarrier');
+  Reflect.deleteProperty(canonical, 'agyTrustedWorkspaces');
   return { ...canonical, carrier: resolveDraftCarrier(form) };
 }
