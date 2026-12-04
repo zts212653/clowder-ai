@@ -30,6 +30,48 @@ async function fixture(t: TestContext) {
   return { redis, store, task };
 }
 
+test('a Task handoff Stop receipt survives Redis message store reconstruction', async (t) => {
+  const { redis, task } = await fixture(t);
+  const messages = new RedisMessageStore(redis);
+  const request = {
+    v: 1 as const,
+    taskId: task.id,
+    expected: ordinaryTaskExpectation(task),
+    issuer: { userId: 'task-user', catId: 'codex', threadId: 'home', invocationId: 'issuer' },
+    targetCatId: 'sonnet',
+    targetThreadId: 'home',
+    ownerCatId: 'sonnet',
+    stopPrevious: true,
+  };
+  const source = await messages.append({
+    from: { kind: 'agent', catId: 'codex' },
+    userId: 'task-user',
+    threadId: 'home',
+    content: 'Continue the original Task',
+    mentions: ['sonnet'],
+    timestamp: 1,
+    origin: 'callback',
+    extra: { taskHandoff: request },
+  });
+  assert.ok(await messages.updateExtra(source.id, { taskHandoffStopAcceptedAt: 2 }));
+
+  const recovered = new RedisMessageStore(redis);
+  const after = await recovered.getById(source.id);
+  assert.equal(after?.extra?.taskHandoffStopAcceptedAt, 2);
+  assert.deepEqual(after?.extra?.taskHandoff, request);
+  assert.equal(after?.extra?.taskHandoffInvalid, undefined);
+  for (const invalid of [-1, 0.5, '2', null]) {
+    await redis.hset(
+      `msg:${source.id}`,
+      'extra',
+      JSON.stringify({ ...after?.extra, taskHandoffStopAcceptedAt: invalid }),
+    );
+    const read = await recovered.getById(source.id);
+    assert.equal(read?.extra?.taskHandoffStopAcceptedAt, undefined);
+    assert.deepEqual(read?.extra?.taskHandoff, request);
+  }
+});
+
 test('real Redis one-winner assignment and exact-source replay survive store reconstruction', async (t) => {
   const f = await fixture(t);
   const request = {

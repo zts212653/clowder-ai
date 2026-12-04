@@ -3420,10 +3420,25 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         ? await messageStore.getByIdempotencyKey(actor.userId, effectiveThreadId, callbackMessageIdempotencyKey)
         : null;
       const duplicateMsg = durableLocalReviewDuplicate ?? durableActionCarrierDuplicate ?? durableCallbackDuplicate;
+      const applyPostedTaskHandoff = async (message: StoredMessage) => {
+        let legacyStopAcceptedAt: number | undefined;
+        if (message.extra?.taskHandoff?.stopPrevious && message.extra.taskHandoffStopAcceptedAt === undefined) {
+          const rows = await opts.invocationQueue?.getDurableEntriesForMessages(message.threadId, [message.id]);
+          legacyStopAcceptedAt = rows
+            ?.get(message.id)
+            ?.find(
+              (row) =>
+                row.owner.kind === 'user' &&
+                row.owner.userId === message.userId &&
+                row.delivery.taskHandoffStopAcceptedAt !== undefined,
+            )?.delivery.taskHandoffStopAcceptedAt;
+        }
+        return opts.ordinaryTaskHandoffs!.apply(message.id, legacyStopAcceptedAt);
+      };
       const recoverPersistedCallbackMessage = async (duplicateMsg: StoredMessage) => {
         if (duplicateMsg.extra?.taskHandoff) {
           if (!taskHandoff) return reply.code(409).send({ status: 'task_handoff_idempotency_conflict' });
-          const resumed = await opts.ordinaryTaskHandoffs!.apply(duplicateMsg.id);
+          const resumed = await applyPostedTaskHandoff(duplicateMsg);
           if (resumed.kind === 'refused')
             return reply.code(409).send({ status: 'task_handoff_refused', reason: resumed.reason });
         }
@@ -3694,7 +3709,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       });
       reservation.release();
       if (taskHandoff) {
-        const applied = await opts.ordinaryTaskHandoffs!.apply(storedMsg.id);
+        const applied = await applyPostedTaskHandoff(storedMsg);
         if (applied.kind === 'refused')
           return reply.code(409).send({
             status: 'task_handoff_refused',
