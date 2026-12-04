@@ -92,14 +92,18 @@ test('bound cat chooses Registered service and logs bridging; off ignores the sa
   assert.equal(logs.filter((args) => args.includes('[session-contract] bridged')).length, 2);
 });
 
-test('syncAgentRegistry uses the tested selector with the existing ACP/client routes as fallback', async () => {
+test('syncAgentRegistry checks the startup policy before selecting either service path', async () => {
   const source = await readFile(new URL('../../src/index.ts', import.meta.url), 'utf8');
+  assert.match(source, /const sessionRef = resolveMemberSessionRef[\s\S]*?sessionContractSettings.bindings.get\(id\)/);
+  assert.equal(
+    source.match(/const requireFirstPartyAgentPlugins\s*=\s*([^;]+);/)?.[1],
+    "process.platform === 'win32'",
+    'Windows runtime needs no launcher override',
+  );
   assert.match(
     source,
-    /const service = await selectSessionAgentService[\s\S]*?sessionContractSettings.bindings.get\(id\)/,
+    /windowsPluginAgentBindingFailure\(\s*requireFirstPartyAgentPlugins,\s*config,\s*acpConfig,\s*sessionRef[\s\S]*?agentRegistry.markUnavailable\(id, unavailable\);[\s\S]*?const service = await selectSessionAgentService/,
   );
-  assert.ok(
-    source.indexOf('selectSessionAgentService<') < source.indexOf("const acpConfig = config.carrier === 'acp'"),
-  );
+  assert.ok(source.indexOf('selectSessionAgentService<') < source.indexOf('let acpService:'));
   assert.match(source, /if \(service\) agentRegistry.register\(id, service\)/);
 });

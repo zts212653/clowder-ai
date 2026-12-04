@@ -24,6 +24,7 @@ import { createPublishingMessageStore } from './domains/messaging/publishing-mes
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { declaredAgentSessionProviders } from './domains/plugin/declared/declared-agent-session-providers.js';
+import { windowsPluginAgentBindingFailure } from './domains/plugin/declared/windows-plugin-agent-binding.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './domains/plugin/host-inventory/plugin-host-layout.js';
 import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surface/collective-work-calendar.js';
 import { createPluginConversationDelivery } from './domains/plugin/host-surface/plugin-conversation-delivery.js';
@@ -2280,6 +2281,8 @@ async function initializeApi(
   // ── F32-b: AgentRegistry (catId → AgentService) — one instance per cat ──
   // Each cat gets its own AgentService instance with its catId + model.
   const agentRegistry = new AgentRegistry();
+  const requireFirstPartyAgentPlugins = process.platform === 'win32';
+  if (requireFirstPartyAgentPlugins) app.log.info('[agent] Windows first-party plugin-only routing enabled');
   let sessionConfigurationRevision = 0;
   const syncAgentRegistry = async (configs: Record<string, CatConfig>, warmPrompts = true) =>
     agentRegistry.refresh(async () => {
@@ -2296,14 +2299,26 @@ async function initializeApi(
             const catId = config.id;
             // F32-b P1 fix: do NOT pass model here — let constructors resolve via
             // getCatModel(catId) which respects env override (CAT_*_MODEL > config > fallback)
+            const acpConfig = config.carrier === 'acp' ? getRegisteredAcpConfig(id, projectRoot) : undefined;
+            const sessionRef = resolveMemberSessionRef(
+              config.agentProvider,
+              sessionContractSettings.bindings.get(id),
+              acpConfig?.agentProvider,
+            );
+            const unavailable = windowsPluginAgentBindingFailure(
+              requireFirstPartyAgentPlugins,
+              config,
+              acpConfig,
+              sessionRef,
+            );
+            if (unavailable) {
+              agentRegistry.markUnavailable(id, unavailable);
+              return;
+            }
             const service = await selectSessionAgentService<
               AgentService | undefined | Promise<AgentService | undefined>
             >(
-              resolveMemberSessionRef(
-                config.agentProvider,
-                sessionContractSettings.bindings.get(id),
-                config.carrier === 'acp' ? getRegisteredAcpConfig(id, projectRoot)?.agentProvider : undefined,
-              ),
+              sessionRef,
               async (sessionRef) => {
                 activeAcpProfileIds.add(id);
                 activeRegisteredSessionIds.add(id);
@@ -2337,7 +2352,6 @@ async function initializeApi(
                 // ── F161: Generic ACP transport path (provider-agnostic) ──
                 // Carrier selection is resolved once by cat-config-loader. The ACP block
                 // below contains only launch details; its mere presence is not routing truth.
-                const acpConfig = config.carrier === 'acp' ? getRegisteredAcpConfig(id, projectRoot) : undefined;
                 if (config.carrier === 'acp') {
                   if (!acpConfig) {
                     app.log.warn(
