@@ -657,7 +657,10 @@ export class AcpClient {
         const reason =
           error instanceof AcpTimeoutError
             ? 'dsh_resume_timeout: 等待恢复原会话超时，已保留原历史。'
-            : describeDshResumeFailure(error instanceof AcpProtocolError && error.code === -32603 ? error.data : undefined, compatible);
+            : describeDshResumeFailure(
+                error instanceof AcpProtocolError && error.code === -32603 ? error.data : undefined,
+                compatible,
+              );
         throw new AcpSessionBindingError(reason);
       }
       if (

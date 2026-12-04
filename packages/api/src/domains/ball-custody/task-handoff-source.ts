@@ -1,6 +1,9 @@
 /** A Task request must enter through Task admission, including malformed persisted requests. */
 export function isTaskHandoffSource(
-  source: { extra?: { taskHandoff?: unknown; taskHandoffInvalid?: unknown; taskManualRecovery?: unknown } } | null | undefined,
+  source:
+    | { extra?: { taskHandoff?: unknown; taskHandoffInvalid?: unknown; taskManualRecovery?: unknown } }
+    | null
+    | undefined,
 ): boolean {
   return Boolean(source?.extra?.taskHandoff || source?.extra?.taskHandoffInvalid || source?.extra?.taskManualRecovery);
 }

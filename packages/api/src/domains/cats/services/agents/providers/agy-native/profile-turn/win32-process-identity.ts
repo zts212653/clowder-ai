@@ -436,11 +436,13 @@ export function readWin32ProcessIdentity(pid: number): Promise<UnixProcessIdenti
 export function isWin32NativeTurnRetiredSync(owner: ProfileTurnOwner, home: string): boolean {
   const snapshot = readWin32ProcessSnapshotSync();
   const jobEvidence = resolveOwnerJobEvidenceSync(owner);
-  return evaluateWin32NativeTurnRetirement(owner, home, snapshot?.rows ?? null, jobEvidence, snapshot?.bootedAt).retired;
+  return evaluateWin32NativeTurnRetirement(owner, home, snapshot?.rows ?? null, jobEvidence, snapshot?.bootedAt)
+    .retired;
 }
 
 /** Async fail-closed retirement proof on Windows. */
 export async function isWin32NativeTurnRetired(owner: ProfileTurnOwner, home: string): Promise<boolean> {
   const [snapshot, jobEvidence] = await Promise.all([readWin32ProcessSnapshot(), resolveOwnerJobEvidenceAsync(owner)]);
-  return evaluateWin32NativeTurnRetirement(owner, home, snapshot?.rows ?? null, jobEvidence, snapshot?.bootedAt).retired;
+  return evaluateWin32NativeTurnRetirement(owner, home, snapshot?.rows ?? null, jobEvidence, snapshot?.bootedAt)
+    .retired;
 }

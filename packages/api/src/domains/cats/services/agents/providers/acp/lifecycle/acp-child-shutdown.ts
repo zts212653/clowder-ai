@@ -55,7 +55,9 @@ export function shutdownAcpChild(
   carrier?: AcpCarrierIdentity,
   canConfirmChildExit = true,
 ): Promise<void> {
-  const wrapperExit = canConfirmChildExit ? undefined : new Error('ACP wrapper exited; native retirement is unconfirmed');
+  const wrapperExit = canConfirmChildExit
+    ? undefined
+    : new Error('ACP wrapper exited; native retirement is unconfirmed');
   if (child.exitCode != null || child.signalCode != null)
     return wrapperExit ? Promise.reject(wrapperExit) : Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -72,7 +74,9 @@ export function shutdownAcpChild(
     const exited = () =>
       finish(
         wrapperExit ??
-          (endStdin && forced ? new Error('ACP process was forcibly killed; native retirement is unconfirmed') : undefined),
+          (endStdin && forced
+            ? new Error('ACP process was forcibly killed; native retirement is unconfirmed')
+            : undefined),
       );
     const failed = () => finish(new Error('ACP process shutdown failed; retirement is not confirmed'));
     child.once('exit', exited);

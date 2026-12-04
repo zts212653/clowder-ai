@@ -97,14 +97,20 @@ export function registerQueueRoutingRecovery(
           member &&
           (resolveMemberSessionRef(member.agentProvider, undefined) ??
             (member.clientId === 'kimi' && member.carrier !== 'acp' ? { pluginId: 'official.agent-kimi' } : undefined));
-        if (adapter && 'pluginId' in adapter) remediation = { kind: 'check_session_plugin', pluginId: adapter.pluginId };
+        if (adapter && 'pluginId' in adapter)
+          remediation = { kind: 'check_session_plugin', pluginId: adapter.pluginId };
       } else if (
-        lifecycle?.kind === 'response' && lifecycle.status === 'failed' &&
-        lifecycle.targetId === targetCatId && lifecycle.inputMessageIds.includes(source.id)
+        lifecycle?.kind === 'response' &&
+        lifecycle.status === 'failed' &&
+        lifecycle.targetId === targetCatId &&
+        lifecycle.inputMessageIds.includes(source.id)
       ) {
         if (response?.content === 'init_failure: Another native turn still owns this conversation or preparation')
           remediation = { kind: 'agy_profile_busy' };
-        else if (response?.content === 'kimi_scoped_account_required' || response?.content === 'kimi_scoped_oauth_unavailable')
+        else if (
+          response?.content === 'kimi_scoped_account_required' ||
+          response?.content === 'kimi_scoped_oauth_unavailable'
+        )
           remediation = { kind: 'scoped_account_required' };
       }
       return {

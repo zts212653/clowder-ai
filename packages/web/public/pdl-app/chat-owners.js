@@ -380,9 +380,17 @@ function bindChatOwners() {
             transportError: error || r.error,
             detail: r.detail,
             help: remedy
-              ? tc('delivery.recovery.' + (plugin ? (remedy.pluginDisabled ? 'pluginDisabled' : 'pluginCheck') : remedy.kind), remedy.pluginId || '')
-              : (error || r.error || (r.detail || []).join(' · ')),
-            settingsPage: plugin ? 'extItem-' + remedy.pluginId : remedy && remedy.kind === 'scoped_account_required' ? 'member-' + r.who : '',
+              ? tc(
+                  'delivery.recovery.' +
+                    (plugin ? (remedy.pluginDisabled ? 'pluginDisabled' : 'pluginCheck') : remedy.kind),
+                  remedy.pluginId || '',
+                )
+              : error || r.error || (r.detail || []).join(' · '),
+            settingsPage: plugin
+              ? 'extItem-' + remedy.pluginId
+              : remedy && remedy.kind === 'scoped_account_required'
+                ? 'member-' + r.who
+                : '',
             threadId: p.threadId,
             sourceMessageId: p.sourceMessageId,
             canRetry: !r.cloud && !r.error && state === 'failed' && !r.canRepeat,

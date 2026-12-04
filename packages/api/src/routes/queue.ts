@@ -2955,7 +2955,8 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       abandonedExecutions.map(async (executionId) => {
         const children = (await opts.turnExecutionStore?.listByParent(executionId)) ?? [];
         const owned = children.filter(
-          (child) => child.parentInvocationId === executionId && child.threadId === threadId && child.userId === guard.userId,
+          (child) =>
+            child.parentInvocationId === executionId && child.threadId === threadId && child.userId === guard.userId,
         );
         const pending = await Promise.all(owned.map((child) => pendingWindowsJobLink(child)));
         return pending.some((state) => state !== 'none') ? [executionId] : [];
