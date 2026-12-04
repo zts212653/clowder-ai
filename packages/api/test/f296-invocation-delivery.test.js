@@ -318,6 +318,135 @@ describe('F296 B0 provider-start handshake and delivery receipts', () => {
     ]);
   });
 
+  for (const revokeOpening of [false, true]) {
+    it(`delivers still-readable queued opening recall after preflight replaces an unsent generation (revoke opening: ${revokeOpening})`, async () => {
+      const triggerMessageId = 'first-owner-input';
+      const seed = {
+        kind: 'thread_opened',
+        producer: 'owner_message',
+        occurredAt: 1,
+        payload: { sourceMessageId: triggerMessageId },
+      };
+      let openingChecks = 0;
+      let librarianCalls = 0;
+      let firstGeneration = true;
+      const confirmed = [];
+      const prepared = [];
+      const delivered = [];
+      const { ledger, calls } = observingLedger();
+      const deps = makeDeps({
+        presentationLedger: ledger,
+        threadOverviewOpportunitySource: {
+          prepareOpportunity: async ({ ownerUserId, threadId, consumerCatId, sourceMessageId }) => {
+            assert.deepEqual(
+              [ownerUserId, threadId, consumerCatId, sourceMessageId],
+              ['owner-1', 'thread-f296', 'codex', triggerMessageId],
+            );
+            openingChecks++;
+            return !firstGeneration && revokeOpening ? null : seed;
+          },
+          read: async ({ ownerUserId, consumerCatId, anchor, expectedRevision }) => {
+            assert.deepEqual([ownerUserId, consumerCatId], ['owner-1', 'codex']);
+            const source = ['thread-overview:still-readable', 'thread-overview:revoked'].indexOf(anchor);
+            assert.notEqual(source, -1);
+            assert.equal(expectedRevision, 'revision-' + (source + 1));
+            return firstGeneration || source === 0
+              ? { status: 'ok' }
+              : { status: 'not_available', invalidationReason: 'source_forgotten' };
+          },
+        },
+        memoryCuePromptService: {
+          resolve: async ({ seeds, serverScope }) => {
+            assert.deepEqual(seeds, [seed]);
+            librarianCalls++;
+            const opportunityId = memoryCueOpportunityId(seed, serverScope, 'codex');
+            const envelopes = ['still-readable', 'revoked'].map((name, i) => {
+              const envelope = cueResolution(i + 1).presentationEnvelopes[0];
+              const sourceAnchor = 'thread-overview:' + name;
+              const subjectKey = 'memory-cue:thread_overview:' + sourceAnchor;
+              Object.assign(envelope.candidate, { subjectKey });
+              Object.assign(envelope.admission, {
+                opportunityId,
+                subjectKey,
+                producerOwner: 'owner_message',
+                sourceRefs: [sourceAnchor],
+              });
+              Object.assign(envelope.receipt.event, { opportunityId, sourceAnchor, resolverFamily: 'thread_overview' });
+              return envelope;
+            });
+            return {
+              promptSegment: 'resolved',
+              admittedOpportunityIds: [opportunityId],
+              omittedOpportunityIds: [],
+              deliveryReceipts: envelopes.map((e) => e.receipt),
+              presentationEnvelopes: envelopes,
+            };
+          },
+          recordPresented: async (receipts) => confirmed.push(...receipts),
+        },
+      });
+      const service = {
+        contextCapability: () => ({ ...CODEX_EXEC, carrier: 'app_server' }),
+        async *invokeWithContinuityPreflight(preflight, options) {
+          const verdict = { evidence: { kind: 'started', runtimeSessionId: 'runtime' } };
+          prepared.push((await preflight.settle(verdict)).prompt);
+          firstGeneration = false;
+          const final = await preflight.settle(verdict);
+          await options.beforeProviderLaunch({
+            v: 1,
+            message: { body: final.prompt },
+            nativeInstructions: [],
+            runtime: { provider: 'openai', carrier: 'app_server' },
+            tools: { finalSurface: 'unknown' },
+            providerNativeVisibility: 'unknown',
+          });
+          delivered.push(final.prompt);
+          yield { type: 'text', catId: 'codex', content: 'answer', timestamp: Date.now() };
+          yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+        },
+      };
+      const events = await collect(
+        invokeSingleCat(deps, {
+          catId: 'codex',
+          service,
+          prompt: 'base prompt',
+          userId: 'owner-1',
+          threadId: 'thread-f296',
+          ownerAuthProvenance: 'strict',
+          invocationOrigin: 'unknown',
+          routeTopology: 'serial',
+          isLastCat: true,
+          contextPromptFactory: async () => ({ prompt: 'base prompt', promptMessageIds: [] }),
+          executionCausal: { triggerMessageId },
+          contextSourceIngress: { kind: 'owner', sourceMessageId: triggerMessageId, freshOwnerOpening: true },
+        }),
+      );
+      assert.ok(
+        events.some((e) => e.content === 'answer'),
+        JSON.stringify(events.filter((e) => e.type === 'error')),
+      );
+      assert.ok(openingChecks > 0);
+      assert.equal(librarianCalls, 1);
+      assert.equal(prepared.length, 1);
+      assert.match(prepared[0], /cue-id="cue-1"/);
+      assert.match(prepared[0], /cue-id="cue-2"/);
+      assert.ok(calls.some((c) => c.kind === 'release' && c.reason === 'provider_generation_replaced'));
+      assert.equal(delivered.length, 1);
+      if (revokeOpening) assert.doesNotMatch(delivered[0], /cue-id="cue-1"/);
+      else
+        assert.match(
+          delivered[0],
+          /cue-id="cue-1"/,
+          'replacement must deliver the still-readable opening to the provider',
+        );
+      assert.doesNotMatch(delivered[0], /cue-id="cue-2"/);
+      assert.deepEqual(
+        confirmed.map((c) => c.cueId),
+        revokeOpening ? [] : ['cue-1'],
+      );
+    });
+  }
+
   it('binds presented to the rebuilt prompt generation after stale-session self-heal', async () => {
     const { ledger, calls } = observingLedger();
     let cueGeneration = 0;

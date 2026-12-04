@@ -2086,6 +2086,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let omittedMemoryCueOpportunityIds: readonly string[] = [];
   let entityNudgePromptPresentation: EntityNudgePromptPresentation | undefined;
   let queuedOpeningChecked = false;
+  let unsentQueuedOpening: readonly InvocationPresentationEnvelope[] = [];
+  let preserveUnsentOpening = false;
   const resolveInvocationMemoryCues = async (): Promise<void> => {
     invocationPromptAdditions.length = 0;
     if (isScopedMember) return;
@@ -2113,8 +2115,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         log.warn({ err, invocationId, threadId, catId }, '[F306] Pending conversation decision prompt failed closed');
       }
     }
-    memoryCuePresentationEnvelopes = [];
+    memoryCuePresentationEnvelopes = preserveUnsentOpening
+      ? unsentQueuedOpening.filter((item) => !invalidSourceKeys.has(memoryCuePresentationKey(item)))
+      : [];
     omittedMemoryCueOpportunityIds = [];
+    let queuedOpeningId: string | undefined;
     const serverScope = { ownerUserId: userId, threadId, invocationId };
     let seeds = params.memoryCueOpportunitySeeds ?? [];
     if (deps.contextSourceAdmission && contextSourceDecision && params.contextSourceIngress && !params.liveCompanion) {
@@ -2193,7 +2198,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           occurredAt: Date.now(),
           signal,
         });
-        if (seed) seeds = [...seeds, seed];
+        if (seed) {
+          seeds = [...seeds, seed];
+          if (params.contextSourceIngress?.freshOwnerOpening) {
+            queuedOpeningId = memoryCueOpportunityId(seed, serverScope);
+          }
+        }
       } catch (err) {
         log.warn({ err, invocationId, threadId }, '[F321] thread opening predicate failed closed');
       }
@@ -2212,7 +2222,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       if (cueResolution.promptSegment && typedEnvelopes.length === 0) {
         throw new Error('memory_cue_presentation_envelope_unavailable');
       }
-      memoryCuePresentationEnvelopes = typedEnvelopes
+      const resolvedEnvelopes = typedEnvelopes
         .filter((envelope) => !invalidSourceKeys.has(memoryCuePresentationKey(envelope)))
         .map((envelope) => ({
           ...envelope,
@@ -2229,6 +2239,48 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             : {}),
           receipt: { domain: 'memory_cue' as const, receipt: envelope.receipt },
         }));
+      memoryCuePresentationEnvelopes = [...memoryCuePresentationEnvelopes, ...resolvedEnvelopes];
+      const overview = deps.threadOverviewOpportunitySource;
+      if (queuedOpeningId && overview) {
+        // A pre-provider replacement can reuse the librarian's answer only while
+        // the opening and its cited version are still visible to the same member.
+        unsentQueuedOpening = resolvedEnvelopes
+          .filter(({ receipt }) =>
+            receipt.receipt.event.opportunityId === queuedOpeningId && receipt.receipt.event.resolverFamily === 'thread_overview',
+          )
+          .map((item) => {
+            const event = item.receipt.receipt.event;
+            return {
+              ...item,
+              validateCurrent: async () => {
+                const key = memoryCuePresentationKey(item);
+                if (invalidSourceKeys.has(key)) return false;
+                const current = await overview
+                  .prepareOpportunity({
+                    ownerUserId: userId,
+                    threadId,
+                    consumerCatId: catId,
+                    sourceMessageId: params.executionCausal?.triggerMessageId,
+                    occurredAt: Date.now(),
+                    signal,
+                  })
+                  .then(async (opening) => {
+                    if (!opening || (item.validateCurrent && !(await item.validateCurrent()))) return false;
+                    const source = await overview.read({
+                      ownerUserId: userId,
+                      consumerCatId: catId,
+                      anchor: event.sourceAnchor,
+                      expectedRevision: event.sourceRevision,
+                    });
+                    return source.status === 'ok';
+                  })
+                  .catch(() => false);
+                if (!current) invalidSourceKeys.add(key);
+                return current;
+              },
+            };
+          });
+      }
       omittedMemoryCueOpportunityIds = cueResolution.omittedOpportunityIds ?? [];
       const fallbackProjections = resolveMemoryCueLegacyFallbacks(
         fallbacks,
@@ -6225,6 +6277,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             // reservation that no prompt will ever claim.
             await presentationDelivery?.release('provider_generation_replaced');
             presentationDelivery = undefined;
+            preserveUnsentOpening = true;
           }
           if (!contextContinuityHandshake) throw new Error('context_continuity_handshake_unavailable');
           contextContinuityHandshake = {
@@ -6238,6 +6291,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           };
           await applyProviderCompactions(compactions);
           await buildFinalGeneration();
+          preserveUnsentOpening = false;
           if (!presentationDelivery) throw new Error('presentation_delivery_attempt_unavailable');
           pendingContinuityInfo = continuityInfoMessage();
           return { prompt: effectivePrompt, promptGenerationId: promptGenerationId(effectivePrompt) };
@@ -6783,9 +6837,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // rebuilding so a retired entity cannot retain a previously resolved
         // private-person handle. This rejected attempt made no provider request.
         entityNudgePromptPresentation = undefined;
+        preserveUnsentOpening = true;
         await resolveInvocationMemoryCues();
         resolveEntityNudgePresentation();
         if (!usesProviderContinuityPreflight) await prepareCurrentPresentationDelivery();
+        preserveUnsentOpening = usesProviderContinuityPreflight;
         attempt -= 1;
         continue;
       }
