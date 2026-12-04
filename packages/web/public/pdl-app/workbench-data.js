@@ -351,7 +351,12 @@ function workbenchModels() {
             },
           }
         : source.openFailed
-          ? { load: 'error', readError: source.openFailed.reason, worktreeId: source.openFailed.worktreeId, filePath: source.openFailed.path }
+          ? {
+              load: 'error',
+              readError: source.openFailed.reason,
+              worktreeId: source.openFailed.worktreeId,
+              filePath: source.openFailed.path,
+            }
           : null;
 
       return filePage;

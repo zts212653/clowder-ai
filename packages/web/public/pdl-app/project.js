@@ -404,15 +404,28 @@ function bindProject() {
   };
   const filePage = VM.filePage;
   const inlineXlsx = function (file) {
-    return !!(chatPort.workspaceXlsxPreviews && file && /\.xlsx$/i.test(file.p) &&
+    return !!(
+      chatPort.workspaceXlsxPreviews &&
+      file &&
+      /\.xlsx$/i.test(file.p) &&
       !/^(?:[\\/]|[a-z]:)/i.test(file.p) &&
-      workbenchModels().worktrees.some(function (tree) { return tree.id === file.w || tree.rootIdentity === file.w; }));
+      workbenchModels().worktrees.some(function (tree) {
+        return tree.id === file.w || tree.rootIdentity === file.w;
+      })
+    );
   };
   PDL_COMPONENTS.workspaceXlsxPreview = function (p, sc, root) {
     const target = pvDeep(p, root, sc);
     const key = h(JSON.stringify([target.worktreeId, target.path]));
-    return '<div class="workspace-xlsx-preview" data-live-island data-island="workspace-xlsx:' +
-      key + '" data-workspace-xlsx-preview data-worktree-id="' + h(target.worktreeId) + '" data-path="' + h(target.path) + '"></div>';
+    return (
+      '<div class="workspace-xlsx-preview" data-live-island data-island="workspace-xlsx:' +
+      key +
+      '" data-workspace-xlsx-preview data-worktree-id="' +
+      h(target.worktreeId) +
+      '" data-path="' +
+      h(target.path) +
+      '"></div>'
+    );
   };
   onRender(function () {
     if (chatPort.workspaceXlsxPreviews) {
@@ -491,7 +504,7 @@ function bindProject() {
     PANELS[key] = function () {
       const tree = key === 'files' && vmRead('files')?.tree;
       if (tree) {
-        const loaded = S.treeLoaded.wcFiles ||= {};
+        const loaded = (S.treeLoaded.wcFiles ||= {});
         const open = S.folds[FOLD_TREE + 'wcFiles'];
         Object.keys(loaded).forEach(function (path) {
           if (Object.hasOwn(tree, path)) return;
