@@ -16,9 +16,12 @@ function bindPluginSpaces() {
   const registered = {};
   let companion = { load: 'loading' };
   // The export view has no project data: no plugin identities to resolve.
+  const normalizePluginRows = function (value) {
+    if (Array.isArray(value)) return value;
+    return Array.isArray(value?.plugins) ? value.plugins : undefined;
+  };
   const pluginRows = function () {
-    const settings = placementData();
-    return settings && settings.plugins ? settings.plugins.plugins : [];
+    return normalizePluginRows(placementData()?.plugins) ?? [];
   };
   const mutationErrors = {};
   // Install / update / uninstall in flight, per plugin: the button itself shows it until the request settles.
@@ -330,7 +333,7 @@ function bindPluginSpaces() {
       if (started) void chatDataRender();
       return;
     }
-    const rows = Array.isArray(current) ? current : pluginRows();
+    const rows = normalizePluginRows(current) ?? pluginRows();
     let changed = receivePlugins(rows) || load !== '';
     const installed = new Map(
       rows.filter((plugin) => plugin.artifact === 'installed').map((plugin) => [plugin.pluginId, plugin]),

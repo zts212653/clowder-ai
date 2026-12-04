@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import Fastify from 'fastify';
-import { registerThreadIndexCatchUp } from '../dist/domains/memory/thread-index-startup.js';
+import { isNewEvidenceDatabase, registerThreadIndexCatchUp } from '../dist/domains/memory/thread-index-startup.js';
 
 function deferred() {
   let resolve;
@@ -90,15 +92,75 @@ test('failed catch-up leaves the HTTP service available and close cancels its re
   assert.equal(attempts, 1);
 });
 
+test('a pre-existing database or recovery sidecar prevents the fresh startup path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'new-evidence-database-'));
+  const path = join(root, 'evidence.sqlite');
+  try {
+    assert.equal(isNewEvidenceDatabase(path), true);
+    assert.equal(isNewEvidenceDatabase(':memory:'), false);
+    writeFileSync(path + '-wal', '');
+    assert.equal(isNewEvidenceDatabase(path), false);
+    rmSync(path + '-wal');
+    writeFileSync(path, '');
+    assert.equal(isNewEvidenceDatabase(path), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a blocked fresh document rebuild does not block HTTP and is drained before closing SQLite', async () => {
+  const app = Fastify();
+  const entered = deferred();
+  const stages = [];
+  app.get('/health', () => ({ ok: true }));
+  app.get('/api/non-memory', () => ({ value: 'visible' }));
+  app.addHook('onClose', async () => {
+    stages.push('sqlite-close');
+  });
+  registerThreadIndexCatchUp(
+    app,
+    {
+      async refreshThreadIndex() {
+        assert.fail('aborted documents must not start history catch-up');
+      },
+      startPassageEmbeddingWarmup() {
+        assert.fail('aborted documents must not start vector catch-up');
+      },
+    },
+    undefined,
+    async (signal) => {
+      assert.equal(app.server.listening, true);
+      entered.resolve();
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      stages.push('documents-drained');
+      signal.throwIfAborted();
+    },
+  );
+  try {
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    await entered.promise;
+    assert.equal((await fetch(address + '/health')).status, 200);
+    assert.deepEqual(await (await fetch(address + '/api/non-memory')).json(), { value: 'visible' });
+  } finally {
+    await app.close();
+  }
+  assert.deepEqual(stages, ['documents-drained', 'sqlite-close']);
+});
+
 test('the Host runs its startup scanner only while it owns the project index', () => {
   const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   const factory = readFileSync(new URL('../src/domains/memory/factory.ts', import.meta.url), 'utf8');
   assert.match(source, /onProjectIndexReady\(\(\) =>/);
   assert.match(source, /projectIndex\(\{ kind: 'start' \}\)/);
-  assert.match(source, /if \(!indexBuilder\.canRebuildOnHost\(\)\) return;\s*try \{\s*await indexBuilder\.rebuild\(/);
+  assert.match(source, /if \(!indexBuilder\.canRebuildOnHost\(\)\) return;\s*try \{\s*await rebuildDocuments\(/);
   assert.match(source, /indexBuilder\.canRebuildOnHost\(\) \? indexBuilder\.refreshHostPublication\(\)/);
   assert.doesNotMatch(factory, /new IndexBuilder\(/);
-  assert.match(source, /registerThreadIndexCatchUp\(app, memoryServices\.indexBuilder,/);
+  assert.match(source, /registerThreadIndexCatchUp\(\s*app,\s*indexBuilder,/);
+  assert.ok(
+    source.indexOf('isNewEvidenceDatabase(evidenceDbPath)') <
+      source.indexOf('openHostSchedulerDatabase(evidenceDbPath)'),
+  );
+  assert.match(source, /await rebuildDocuments\(signal\)/);
 });
 
 test('startup scanner ownership transfers with real provider start/stop behavior', async () => {

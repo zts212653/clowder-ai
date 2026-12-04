@@ -3,6 +3,7 @@ import * as sqliteVec from 'sqlite-vec';
 import { createSqliteReadDiagnostics } from '../../infrastructure/sqlite-read-diagnostics.js';
 import { CatCafeScanner } from './CatCafeScanner.js';
 import { checkpointMemoryDatabase } from './checkpoint-memory-database.js';
+import { MemoryCueEpisodeStore } from './cue/MemoryCueEpisodeStore.js';
 import { EntityRegistryStore } from './EntityRegistry.js';
 import { type FileVectorReadWindowSnapshot, prepareFileVectorReadWindow } from './file-vector-read-window.js';
 import { GenericRepoScanner } from './GenericRepoScanner.js';
@@ -107,6 +108,18 @@ async function execute(
       db.close();
     }
     return;
+  }
+  if (job.kind === 'record-memory-cue') {
+    started();
+    const db = new Database(job.dbPath, { fileMustExist: true, timeout: 5_000 });
+    try {
+      db.pragma('foreign_keys = ON');
+      const store = new MemoryCueEpisodeStore(db);
+      const { receipt } = job;
+      return receipt.kind === 'event' ? store.append(receipt.input) : store.appendPreparationRead(receipt.input);
+    } finally {
+      db.close();
+    }
   }
   if (job.kind === 'record-profile-read') {
     started();

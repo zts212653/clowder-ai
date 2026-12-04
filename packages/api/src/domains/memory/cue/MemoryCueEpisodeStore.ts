@@ -244,6 +244,26 @@ export class MemoryCueEpisodeStore {
     return this.db.transaction((event: MemoryCueEventInput) => this.appendLocked(event)).immediate(input);
   }
 
+  async appendIsolated(input: MemoryCueEventInput): Promise<MemoryCueEvent> {
+    if (this.db.memory) return this.append(input);
+    const { runMemoryCueRecording } = await import('../MemoryProcess.js');
+    return runMemoryCueRecording<MemoryCueEvent>({
+      kind: 'record-memory-cue',
+      dbPath: this.db.name,
+      receipt: { kind: 'event', input },
+    });
+  }
+
+  async appendPreparationReadIsolated(input: Parameters<MemoryCueEpisodeStore['appendPreparationRead']>[0]) {
+    if (this.db.memory) return this.appendPreparationRead(input);
+    const { runMemoryCueRecording } = await import('../MemoryProcess.js');
+    return runMemoryCueRecording<MemoryCueEvent[]>({
+      kind: 'record-memory-cue',
+      dbPath: this.db.name,
+      receipt: { kind: 'preparation-read', input },
+    });
+  }
+
   /** A successful tool read is one atomic fact, with two immutable outcome events. */
   appendMatterRead(input: {
     scope: RecallScopeV1;

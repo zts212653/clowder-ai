@@ -82,10 +82,12 @@ import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import type { DeclaredActionSurface } from '../../declared/declared-cloud-conversation-hosts.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginPackageRecord } from '../../host-inventory/types.js';
+import { compareOfficialPluginVersions } from '../../manager/official-catalog-provider.js';
 import { OfficialPluginInstallError } from '../../official-package-errors.js';
 
 export const MEMORY_PLUGIN_ID = 'official.memory';
 export const MEMORY_PACKAGE_NAME = '@clowder-ai/memory-plugin';
+const FIRST_ANONYMOUS_MATTER_PROJECTION = '0.1.0-candidate.43';
 export const MEMORY_HOST_REQUIRED_OPERATIONS = [
   ...MEMORY_REQUIRED_OPERATIONS,
   ...Object.keys(matterOutputSchemas),
@@ -245,7 +247,8 @@ export class MemoryPluginHost {
     }
     if (
       this.#requiresMatterDescriptionRoles &&
-      !('matterDescriptionRoles' in offered && offered.matterDescriptionRoles === true)
+      (!('matterDescriptionRoles' in offered && offered.matterDescriptionRoles === true) ||
+        (compareOfficialPluginVersions(packageRecord.version, FIRST_ANONYMOUS_MATTER_PROJECTION) ?? -1) < 0)
     ) {
       throw new ExternalPluginRuntimeError(
         'PROTOCOL_VIOLATION',

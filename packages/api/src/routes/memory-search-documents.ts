@@ -5,10 +5,9 @@ import type { KnowledgeDiscoverySource } from '../domains/memory/knowledge-disco
 import { documentDiscoverySource } from '../domains/memory/knowledge-document-source.js';
 import { readWorkspaceFilePreview } from '../domains/workspace/workspace-file-read.js';
 import { visibleMemoryCollections } from './memory-library-read.js';
-import { memoryDocumentPath } from './memory-search-document-source.js';
+import { isMemoryIndexSourcePath, memoryDocumentPath } from './memory-search-document-source.js';
 import {
   checkMemorySearchExecution,
-  isMemoryIndexPath,
   type MemorySearchGroup,
   type MemorySearchOptions,
   type MemorySearchQuery,
@@ -86,7 +85,8 @@ export async function searchMemoryDocuments(
     const observed = new Map<string, EvidenceItem>();
     const project = async (item: DocumentCandidate) => {
       checkMemorySearchExecution(execution);
-      if (isMemoryIndexPath(item.sourcePath ?? '') || /^(thread|session)$/.test(item.kind)) return null;
+      if ((await isMemoryIndexSourcePath(manifest, item.sourcePath ?? '')) || /^(thread|session)$/.test(item.kind))
+        return null;
       const canonical = await store.getByAnchor(item.anchor);
       if (
         !canonical ||
@@ -104,18 +104,19 @@ export async function searchMemoryDocuments(
     sources.push({
       id: adapter.id,
       read: searchProject
-        ? async ({ query: text, signal }) => {
+        ? async (request) => {
             if (store.initialDocumentIndexPending) {
               partial = true;
               degraded = true;
               return { candidates: [] };
             }
+            if (opts.canSearchEmbeddedProjectDocuments?.()) return adapter.read(request);
             // The package contract caps a single query at 20 candidates and has no cursor.
             const limit = Math.min(query.limit + 1, 20);
             const result = await searchProject(
-              { query: text, options: { scope: 'docs', mode: 'hybrid', depth: query.depth, limit } },
+              { query: request.query, options: { scope: 'docs', mode: 'hybrid', depth: query.depth, limit } },
               opts.ownerUserId,
-              signal,
+              request.signal,
             );
             if (result.degraded) {
               partial = true;

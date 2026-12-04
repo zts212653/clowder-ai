@@ -71,7 +71,9 @@ async function fixture() {
   const pluginQueries: Array<{ query: string; userId: string; limit: number; depth: string; signal?: AbortSignal }> =
     [];
   let pluginFailure = false;
+  let embeddedDocumentsAvailable = false;
   const searchSources = {
+    canSearchEmbeddedProjectDocuments: () => embeddedDocumentsAvailable,
     searchProjectDocuments: async (
       input: { query: string; options: { limit: number; depth: string } },
       userId: string,
@@ -139,6 +141,9 @@ async function fixture() {
     },
     failPlugin: () => {
       pluginFailure = true;
+    },
+    setEmbeddedDocumentsAvailable: (available: boolean) => {
+      embeddedDocumentsAvailable = available;
     },
     get: (query = '?q=搜索') =>
       app.inject({
@@ -229,6 +234,24 @@ test('local workbench searches the main collection through the plugin and projec
   assert.equal(group.results.length, 1);
   assert.deepEqual(group.results[0].destination, { kind: 'document', collection: 'project:cat-cafe', anchor: 'D1' });
   assert.match(group.results[0].snippet, /\u771f\u5b9e\u6587\u6863\u539f\u6587/u);
+});
+
+test('owner documents use the embedded search only during confirmed Host ownership', async () => {
+  f.useMainCollection();
+  f.failPlugin();
+
+  f.setEmbeddedDocumentsAvailable(true);
+  const host = (await f.get('?q=搜索&type=documents')).json().groups[0];
+  assert.equal(host.status, 'ready');
+  assert.equal(host.results[0]?.id, 'project:cat-cafe:D1');
+  assert.equal(f.pluginQueries.length, 0);
+  const reads = f.calls.length;
+
+  f.setEmbeddedDocumentsAvailable(false);
+  const transition = (await f.get('?q=搜索&type=documents')).json().groups[0];
+  assert.deepEqual(transition.results, []);
+  assert.equal(f.pluginQueries.length, 1);
+  assert.equal(f.calls.length, reads);
 });
 
 test('does not start plugin search while the primary document index is initializing', async () => {

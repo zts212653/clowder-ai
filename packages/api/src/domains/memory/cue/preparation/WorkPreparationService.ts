@@ -310,16 +310,16 @@ export class WorkPreparationService {
       : { status: 'not_available', invalidationReason: 'scope_revoked' };
   }
 
-  recordInvalidation(
+  async recordInvalidation(
     coordinate: MemoryCueDrillCoordinate,
     reason: MemoryCueInvalidationReason,
     occurredAt: number,
-  ): void {
+  ): Promise<void> {
     const prepared = this.deps.store.details(coordinate.opportunityId, coordinate.anchor, coordinate.revision);
     if (!prepared || prepared.coordinate.cueId !== coordinate.cueId) return;
     const key = `preparation-invalid-${createHash('sha256').update(`${coordinate.cueId}\0${reason}`).digest('hex')}`;
     if (this.deps.episodes.getByEventId(key)) return;
-    this.deps.episodes.append({
+    await this.deps.episodes.appendIsolated({
       eventId: key,
       idempotencyKey: key,
       cueId: coordinate.cueId,
@@ -339,14 +339,14 @@ export class WorkPreparationService {
     });
   }
 
-  recordRead(coordinate: MemoryCueDrillCoordinate, requestId: string, occurredAt: number): void {
+  async recordRead(coordinate: MemoryCueDrillCoordinate, requestId: string, occurredAt: number): Promise<void> {
     const record = this.recordFor(coordinate.scope, coordinate.consumerCatId, coordinate.opportunityId);
     const prepared = record
       ? this.deps.store.details(record.opportunityId, coordinate.anchor, coordinate.revision)
       : null;
     if (!prepared || prepared.coordinate.cueId !== coordinate.cueId)
       throw new Error('Preparation read is not admitted');
-    this.deps.episodes.appendPreparationRead({
+    await this.deps.episodes.appendPreparationReadIsolated({
       coordinate,
       requestId,
       occurredAt,

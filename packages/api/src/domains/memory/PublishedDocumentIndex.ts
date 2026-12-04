@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import type { PublishedDocumentSnapshot, PublishedDocumentSource } from './PublishedDocumentSource.js';
+import {
+  type PublishedDocumentSnapshot,
+  type PublishedDocumentSource,
+  toPublishedDocumentPath,
+} from './PublishedDocumentSource.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 
 const CHECKPOINT_KEY = 'published_document_checkpoint_v1';
@@ -22,6 +26,7 @@ interface Checkpoint {
 /** Derived bookkeeping only. IndexBuilder owns every mutation and the only mutation queue. */
 export class PublishedDocumentIndex {
   private status: PublishedIndexStatus = { state: 'pending' };
+  private checkpointAt?: string;
   private timer?: ReturnType<typeof setInterval>;
   private refreshing?: Promise<void>;
   private stopped = false;
@@ -33,12 +38,14 @@ export class PublishedDocumentIndex {
     private readonly store: SqliteEvidenceStore,
   ) {
     const previous = this.checkpoint();
+    this.checkpointAt = previous?.at;
     if (previous) this.status = { state: 'pending', indexedVersion: previous.revision, lastSuccessAt: previous.at };
   }
 
   getStatus(usePluginStatus = false): PublishedIndexStatus {
     const checkpoint = this.checkpoint();
-    if (checkpoint && checkpoint.at !== this.status.lastSuccessAt) {
+    if (checkpoint && checkpoint.at !== this.checkpointAt) {
+      this.checkpointAt = checkpoint.at;
       this.status = {
         state: 'up_to_date',
         indexedVersion: checkpoint.revision,
@@ -99,7 +106,7 @@ export class PublishedDocumentIndex {
           "SELECT DISTINCT source_path AS path FROM evidence_docs WHERE kind NOT IN ('thread','session') AND source_path IS NOT NULL",
         )
         .all() as Array<{ path: string }>;
-      for (const { path } of rows) prior.set(path, '');
+      for (const { path } of rows) prior.set(toPublishedDocumentPath(path), '');
     }
     const changed = [...new Set([...prior.keys(), ...snapshot.files.keys()])].filter(
       (path) => prior.get(path) !== snapshot.files.get(path),
@@ -111,7 +118,9 @@ export class PublishedDocumentIndex {
       .prepare('SELECT DISTINCT source_path AS path FROM evidence_docs WHERE source_hash IS NULL')
       .all() as Array<{ path: string | null }>;
     for (const { path } of incomplete) {
-      if (path && snapshot.files.has(path) && !changed.includes(path)) changed.push(path);
+      if (!path) continue;
+      const publishedPath = toPublishedDocumentPath(path);
+      if (snapshot.files.has(publishedPath) && !changed.includes(publishedPath)) changed.push(publishedPath);
     }
     // Lifecycle triggers can purge a Taste between snapshot capture and publication.
     // Reconcile missing projections even if a prepared action rolled back to the same revision.
@@ -151,6 +160,9 @@ export class PublishedDocumentIndex {
             .prepare('INSERT OR REPLACE INTO embedding_meta (key, value) VALUES (?, ?)')
             .run(CHECKPOINT_KEY, JSON.stringify(value)),
         );
+      this.checkpointAt = at;
+    } else {
+      this.checkpointAt = previous.at;
     }
     this.status = {
       state: this.snapshotGenerations.get(snapshot) === this.generation ? 'up_to_date' : 'pending',
@@ -196,7 +208,9 @@ export class PublishedDocumentIndex {
     if (!item?.sourcePath) return { status: 'unavailable' };
     if (item.sourceHash !== expectedHash) return { status: 'source_changed' };
     const snapshot = await this.source.snapshot();
-    const scanned = (await snapshot.scan([item.sourcePath])).find((row) => row.item.anchor === anchor);
+    const scanned = (await snapshot.scan([toPublishedDocumentPath(item.sourcePath)])).find(
+      (row) => row.item.anchor === anchor,
+    );
     if (!scanned) return { status: 'unavailable' };
     const hash = createHash('sha256').update(scanned.rawContent).digest('hex').slice(0, 16);
     // Recheck lifecycle and indexed identity after asynchronous Git reads.

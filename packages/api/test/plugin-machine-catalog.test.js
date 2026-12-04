@@ -187,6 +187,27 @@ test('uses a newer same-package registry release for an opted-in bundle and keep
   assert.deepEqual((await makeProvider(rawCatalog()).snapshot()).entries, [bundled]);
 });
 
+test('projects official Memory updates for archive validation despite an older bundled manifest', async () => {
+  const catalog = rawCatalog();
+  const plugin = catalog.plugins[0];
+  plugin.pluginId = 'official.memory';
+  plugin.versions[0].version = '0.1.0-candidate.37';
+  plugin.versions[0].artifact.packageName = '@clowder-ai/memory-plugin';
+  const provider = new MachineOfficialPluginCatalog({
+    loadCatalog: async () => catalog,
+    validateCatalog: canonicalValidator,
+  });
+  const bundledManifest = { pluginId: 'official.memory', version: '0.1.0-candidate.33' };
+  const manager = new OfficialPluginManagerCatalogAdapter(provider, [bundledManifest], (manifest) => ({
+    valid: true,
+    manifest,
+  }));
+  const snapshot = await manager.snapshot();
+  assert.equal(snapshot.status, 'fresh');
+  assert.equal(snapshot.candidates[0].version, '0.1.0-candidate.37');
+  assert.equal(snapshot.candidates[0].updateRequiresValidation, true);
+});
+
 test('selects the newest validated release independently of catalog array order', async () => {
   const catalog = rawCatalog();
   catalog.plugins[0].versions = [

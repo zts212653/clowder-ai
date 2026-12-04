@@ -27,7 +27,7 @@ import {
 export type { MessageListFn, StoredMessageSnapshot, ThreadListFn, ThreadSnapshot } from './MemoryIndexMaintenance.js';
 
 import type { PublishedDocumentIndex } from './PublishedDocumentIndex.js';
-import type { PublishedDocumentSnapshot } from './PublishedDocumentSource.js';
+import { type PublishedDocumentSnapshot, toPublishedDocumentPath } from './PublishedDocumentSource.js';
 import { writeEvidenceItems } from './write-evidence-items.js';
 
 // Re-export for backward compatibility — external code imports KIND_DIRS from IndexBuilder
@@ -194,6 +194,7 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
       this.withPublishedSnapshot(async () => {
         const result = await this.rebuildOnce(options);
         await this.flushPendingMentions();
+        options?.signal?.throwIfAborted();
         if (this.publishedSnapshot) await this.publishedDocuments!.commit(this.publishedSnapshot);
         return result;
       }),
@@ -242,19 +243,22 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     this.pendingMentionDocAnchors.clear();
   }
 
-  private async discover(): Promise<import('./interfaces.js').ScannedEvidence[]> {
+  private async discover(signal?: AbortSignal): Promise<import('./interfaces.js').ScannedEvidence[]> {
     if (this.publishedSnapshot) return this.publishedSnapshot.scan();
     await access(this.scanRoot);
     if (this.scanner instanceof CatCafeScanner || this.scanner instanceof GenericRepoScanner) {
-      return runMemoryScan({
-        kind: 'scan',
-        scanner: this.scanner instanceof CatCafeScanner ? 'cat-cafe' : 'generic',
-        root: this.scanRoot,
-        excludes: this.scanner instanceof CatCafeScanner ? this.scanner.getExcludePatterns() : undefined,
-        options: this.buildScanOptions(),
-      });
+      return runMemoryScan(
+        {
+          kind: 'scan',
+          scanner: this.scanner instanceof CatCafeScanner ? 'cat-cafe' : 'generic',
+          root: this.scanRoot,
+          excludes: this.scanner instanceof CatCafeScanner ? this.scanner.getExcludePatterns() : undefined,
+          options: this.buildScanOptions(),
+        },
+        signal,
+      );
     }
-    await yieldToIo();
+    await yieldToIo(undefined, { signal });
     return this.scanner.discover(this.scanRoot, this.buildScanOptions());
   }
 
@@ -262,8 +266,11 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     force?: boolean;
     deferThreadIndexing?: boolean;
     deferDocumentEmbedding?: boolean;
+    signal?: AbortSignal;
     onProgress?: (phase: string, percent: number) => void;
   }): Promise<RebuildResult> {
+    const { signal } = options ?? {};
+    signal?.throwIfAborted();
     this.store.invalidateVectorProjection();
     const report = options?.onProgress ?? (() => {});
     const start = Date.now();
@@ -276,13 +283,14 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
 
     report('scanning', 0);
     // F152 Phase A: delegate to pluggable scanner (KD-5)
-    const scannedItems = await this.discover();
+    const scannedItems = await this.discover(signal);
+    signal?.throwIfAborted();
     report('scanning', 15);
     const currentAnchors = new Set<string>();
     const documentPassageSources: DocumentPassageSource[] = [];
 
     for (const scanned of scannedItems) {
-      await yieldToIo();
+      await yieldToIo(undefined, { signal });
       const sourceHash = scanned.rawContent
         ? createHash('sha256').update(scanned.rawContent).digest('hex').slice(0, 16)
         : ((scanned.item as EvidenceItem).sourceHash ??
@@ -353,8 +361,8 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
 
     report('indexing', 30);
 
-    await this.indexDocumentPassages(documentPassageSources);
-    await this.refreshRebuiltDocumentEdges(scannedItems);
+    await this.indexDocumentPassages(documentPassageSources, signal);
+    await this.refreshRebuiltDocumentEdges(scannedItems, signal);
     report('indexing', 40);
 
     // Phase D-6: Index session digests (kind=session)
@@ -362,6 +370,7 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
       const excludedThreadIds = this.excludeThreadIdsFn ? await this.excludeThreadIdsFn() : undefined;
       const sessionItems = await this.discoverSessionDigests(excludedThreadIds);
       for (const item of sessionItems) {
+        signal?.throwIfAborted();
         currentAnchors.add(item.anchor);
         if (!options?.force) {
           const existing = await this.store.getByAnchor(item.anchor);
@@ -395,6 +404,7 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     const allAnchors = db.prepare('SELECT anchor FROM evidence_docs').all() as Array<{ anchor: string }>;
     const removedAnchors: string[] = [];
     for (const row of allAnchors) {
+      signal?.throwIfAborted();
       if (!currentAnchors.has(row.anchor)) {
         if (row.anchor.startsWith('thread-')) continue;
         await this.store.deleteByAnchor(row.anchor);
@@ -461,7 +471,9 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     const documentEmbeddingAnchors: string[] = [];
 
     const published = this.publishedSnapshot
-      ? await this.publishedSnapshot.scan(changedPaths.map((path) => relative(this.scanRoot, path)))
+      ? await this.publishedSnapshot.scan(
+          changedPaths.map((path) => toPublishedDocumentPath(relative(this.scanRoot, path))),
+        )
       : undefined;
     for (const filePath of changedPaths) {
       const path = relative(this.scanRoot, filePath);
@@ -587,7 +599,8 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     rawContent: string;
   } | null> {
     if (this.publishedSnapshot) {
-      const scanned = (await this.publishedSnapshot.scan([relative(this.scanRoot, filePath)]))[0];
+      const path = toPublishedDocumentPath(relative(this.scanRoot, filePath));
+      const scanned = (await this.publishedSnapshot.scan([path]))[0];
       return scanned
         ? {
             parsed: {
@@ -624,8 +637,12 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     return null;
   }
 
-  private async refreshRebuiltDocumentEdges(scanned: import('./interfaces.js').ScannedEvidence[]): Promise<void> {
+  private async refreshRebuiltDocumentEdges(
+    scanned: import('./interfaces.js').ScannedEvidence[],
+    signal?: AbortSignal,
+  ): Promise<void> {
     await this.store.runExclusive(() => {
+      signal?.throwIfAborted();
       this.store.getDb().prepare(`DELETE FROM edges WHERE ${DOCUMENT_SOURCE_EDGE_PREDICATE}`).run();
     });
     const owners = this.store
@@ -638,7 +655,7 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
       this.scanRoot,
     );
     for (const source of scanned) {
-      await yieldToIo();
+      await yieldToIo(undefined, { signal });
       if (!source.rawContent || winners.get(source.item.anchor) !== source.item.sourcePath) continue;
       for (const edge of extractDocumentSourceEdges(source.item, source.rawContent, pathToAnchor, this.scanRoot)) {
         await this.store.addEdge(edge);
@@ -806,7 +823,7 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     return results;
   }
 
-  private async indexDocumentPassages(sources: DocumentPassageSource[]): Promise<void> {
+  private async indexDocumentPassages(sources: DocumentPassageSource[], signal?: AbortSignal): Promise<void> {
     const docs = sources.filter((source) => isMarkdownSourcePath(source.item.sourcePath));
     if (docs.length === 0) return;
 
@@ -817,7 +834,7 @@ export class IndexBuilder extends MemoryIndexMaintenance implements IIndexBuilde
     for (let offset = 0; offset < docs.length; offset += 16) {
       await this.store.runCheckpointedBatch(async () => {
         for (const source of docs.slice(offset, offset + 16)) {
-          await yieldToIo();
+          await yieldToIo(undefined, { signal });
           db.transaction(() => {
             // The lifecycle fence requires the approved hash at INSERT time. Publish
             // Taste metadata and complete passages atomically, never an empty hash.

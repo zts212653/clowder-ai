@@ -1538,6 +1538,10 @@ async function initializeApi(
   });
   const configuredEvidenceDbPath = process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite');
   const evidenceDbPath = configuredEvidenceDbPath === ':memory:' ? ':memory:' : resolve(configuredEvidenceDbPath);
+  const { isNewEvidenceDatabase, registerThreadIndexCatchUp } = await import(
+    './domains/memory/thread-index-startup.js'
+  );
+  const evidenceDatabaseIsNew = isNewEvidenceDatabase(evidenceDbPath);
   const { resolveMemoryDataLocations } = await import('./config/memory-data-locations.js');
   const memoryData = resolveMemoryDataLocations({ sqlitePath: evidenceDbPath, dataDir: process.env.CAT_CAFE_DATA_DIR });
   const { EventMemoryStore } = await import('./domains/memory/EventMemoryStore.js');
@@ -1900,18 +1904,36 @@ async function initializeApi(
       publishedDocuments?.markPending();
       startHostPublication();
     });
-    app.addHook('onListen', async () => {
-      if (!indexBuilder.canRebuildOnHost()) return;
-      try {
-        await indexBuilder.rebuild({ deferThreadIndexing: true, deferDocumentEmbedding: true });
-      } catch (error) {
-        app.log.warn({ err: error }, '[memory] Host project index startup failed');
-      }
-      startHostPublication();
-    });
-    const { registerThreadIndexCatchUp } = await import('./domains/memory/thread-index-startup.js');
-    registerThreadIndexCatchUp(app, memoryServices.indexBuilder, () =>
-      memoryServices.embeddingLifecycle.catchUpAfterReady(),
+    const firstDocumentIndexPending =
+      evidenceDatabaseIsNew &&
+      indexBuilder.canRebuildOnHost() &&
+      !memoryServices.store.getDb().prepare('SELECT 1 FROM evidence_docs LIMIT 1').get();
+    memoryServices.store.initialDocumentIndexPending = firstDocumentIndexPending;
+    const rebuildDocuments = (signal?: AbortSignal) =>
+      indexBuilder.rebuild({ deferThreadIndexing: true, deferDocumentEmbedding: true, signal });
+    if (!firstDocumentIndexPending) {
+      app.addHook('onListen', async () => {
+        if (!indexBuilder.canRebuildOnHost()) return;
+        try {
+          await rebuildDocuments();
+        } catch (error) {
+          app.log.warn({ err: error }, '[memory] Host project index startup failed');
+        }
+        startHostPublication();
+      });
+    }
+    registerThreadIndexCatchUp(
+      app,
+      indexBuilder,
+      () => memoryServices.embeddingLifecycle.catchUpAfterReady(),
+      firstDocumentIndexPending
+        ? async (signal) => {
+            if (indexBuilder.canRebuildOnHost()) await rebuildDocuments(signal);
+            signal.throwIfAborted();
+            memoryServices.store.initialDocumentIndexPending = false;
+            startHostPublication();
+          }
+        : undefined,
     );
   }
 
@@ -5373,14 +5395,18 @@ async function initializeApi(
     profileRepository,
     profileMemory,
     profileReadEvidenceDb: memoryServices.store.getDb(),
-    recordProfileReadEvidence: (input) =>
-      import('./domains/memory/MemoryProcess.js').then(({ runMemoryProfileReadRecording }) =>
-        runMemoryProfileReadRecording({
-          kind: 'record-profile-read',
-          dbPath: memoryServices.store.getDb().name,
-          input,
+    ...(evidenceDbPath === ':memory:'
+      ? {}
+      : {
+          recordProfileReadEvidence: (input) =>
+            import('./domains/memory/MemoryProcess.js').then(({ runMemoryProfileReadRecording }) =>
+              runMemoryProfileReadRecording({
+                kind: 'record-profile-read',
+                dbPath: evidenceDbPath,
+                input,
+              }),
+            ),
         }),
-      ),
     agentRegistry,
     router,
     invocationRecordStore,
@@ -7974,6 +8000,7 @@ async function initializeApi(
         tasteBrowse,
         messageSearchService,
         searchProjectDocuments: (input, userId, signal) => memoryProvider.searchDocuments(input, userId, signal),
+        canSearchEmbeddedProjectDocuments: () => memoryProvider.canUseHostMemory(),
       },
       brakeSources: { eventMemoryStore, threadStore, messageStore },
       recallSources: {

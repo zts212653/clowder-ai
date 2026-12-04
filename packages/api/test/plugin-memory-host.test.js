@@ -26,6 +26,7 @@ const admission = {
   instance: { pluginInstanceId },
   packageRecord: {
     pluginId: 'official.memory',
+    version: '0.1.0-candidate.43',
     provenance: { kind: 'catalog', catalogId: 'official.memory', packageName: '@clowder-ai/memory-plugin' },
   },
 };
@@ -91,10 +92,19 @@ test('a role-bearing evidence database can only activate a compatible Matter wri
     /cannot preserve the existing evidence database author roles/,
   );
   assert.equal(provider.canUseHostMemory(), true);
-  await provider.admit(admission, {
+  const roleAware = {
     ...actions,
     attempt: async () => ({ status: 'returned', value: { ...supportedDescriptor(), matterDescriptionRoles: true } }),
-  });
+  };
+  await assert.rejects(
+    provider.admit(
+      { ...admission, packageRecord: { ...admission.packageRecord, version: '0.1.0-candidate.42' } },
+      roleAware,
+    ),
+    /cannot preserve the existing evidence database author roles/,
+  );
+  assert.equal(provider.canUseHostMemory(), true);
+  await provider.admit(admission, roleAware);
   provider.markReady(pluginInstanceId);
   assert.equal(provider.isReady(), true);
   assert.equal(provider.canUseHostMemory(), false);

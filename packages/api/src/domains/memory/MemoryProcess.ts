@@ -72,6 +72,7 @@ class MemoryProcess {
       job.kind === 'vector-generation-reconcile' ||
       job.kind === 'publish-entity-approval' ||
       job.kind === 'record-profile-read' ||
+      job.kind === 'record-memory-cue' ||
       job.kind === 'persist-embedded-recall';
     return new Promise<T>((resolve, reject) => {
       const controller = new AbortController();
@@ -301,6 +302,10 @@ export function runMemoryRecallRecording(
   return projections.run(job, { deadlineAt: Date.now() + 15_000 });
 }
 
+export function runMemoryCueRecording<T>(job: Extract<MemoryProcessJob, { kind: 'record-memory-cue' }>): Promise<T> {
+  return projections.run<T>(job, { deadlineAt: Date.now() + 15_000 });
+}
+
 export function runMemoryProfileReadRecording(
   job: Extract<MemoryProcessJob, { kind: 'record-profile-read' }>,
 ): Promise<'recorded' | 'conflict'> {
@@ -328,8 +333,8 @@ export function runMemoryVectorRepack(
     { ...options, deadlineAt: options.deadlineAt ?? Date.now() + 120_000 },
   );
 }
-export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>): Promise<T> {
-  return scans.run<T>(job);
+export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>, signal?: AbortSignal): Promise<T> {
+  return scans.run<T>(job, { signal });
 }
 
 /** Observatory scans share the existing scan child, without occupying foreground readers or the vector writer. */

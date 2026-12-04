@@ -241,11 +241,13 @@ export class MatterMemoryStore {
         break;
       }
     }
+    const descriptionChanged = matter.description !== priorDescription;
+    if (descriptionChanged) delete matter.descriptionAuthorRole;
     this.db
       .prepare(`UPDATE memory_matters SET title = @title, description = @description, revision = @revision,
       status = @status, updated_at = @updatedAt, description_author_json = @descriptionAuthorJson,
       description_entry_id = @descriptionEntryId, access_guards_json = @accessGuardsJson${
-        this.hasDescriptionRole && matter.description !== priorDescription ? ', description_author_role = NULL' : ''
+        this.hasDescriptionRole && descriptionChanged ? ', description_author_role = NULL' : ''
       }
       WHERE matter_id = @matterId AND owner_user_id = @ownerUserId`)
       .run({

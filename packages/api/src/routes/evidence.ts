@@ -85,6 +85,10 @@ const searchSchema = z.object({
   include_expansion: z.enum(['true', 'false', '1', '0']).optional(),
 });
 
+function publishedIndexDegradeReason(projection?: PublishedIndexStatus): string | undefined {
+  return projection && projection.state !== 'up_to_date' ? `published_index_${projection.state}` : undefined;
+}
+
 export type {
   EvidenceFreshness,
   EvidenceMatchRank,
@@ -349,6 +353,9 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         reply.status(400);
         return { error: `Unsupported coverage scope: ${scope}. Use docs, threads, or all.` };
       }
+      if (opts.evidenceStore.initialDocumentIndexPending && scope !== 'threads') {
+        return reply.code(503).send({ error: 'memory_unavailable', reason: 'document_index_initializing' });
+      }
       const coverageAbort = new AbortController();
       const abortOnDisconnect = () => {
         coverageAbort.abort(new DOMException('Coverage HTTP client disconnected', 'AbortError'));
@@ -360,6 +367,8 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         const l0Adapter = await getL0Adapter();
         const coverageService = new CoverageSearchService(opts.evidenceStore, l0Adapter, {
           signal: coverageAbort.signal,
+          getDocumentProjectionDegradeReason: () =>
+            publishedIndexDegradeReason(opts.publishedDocuments?.getStatus(opts.hasPluginProjectIndex?.())),
           onCoverageStageEvent: (event) => {
             request.log.info(
               { serviceArea: 'evidence-coverage', coverageStage: event },
@@ -619,10 +628,16 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         itemCount: g.items.length,
         durationMs: g.durationMs,
       }));
-      const degraded = searchMeta.degraded || projectIndexUnavailable;
-      const degradeReason = projectIndexUnavailable ? 'project_index_unavailable' : searchMeta.degradeReason;
       const sourceProjection = opts.publishedDocuments?.getStatus(opts.hasPluginProjectIndex?.());
       if (sourceProjection && projectIndexUnavailable) sourceProjection.state = 'pending';
+      const sourceDegradeReason =
+        searchesProject && !threadId && scope !== 'threads' && scope !== 'sessions'
+          ? publishedIndexDegradeReason(sourceProjection)
+          : undefined;
+      const degraded = searchMeta.degraded || projectIndexUnavailable || sourceDegradeReason !== undefined;
+      const degradeReason = projectIndexUnavailable
+        ? 'project_index_unavailable'
+        : (searchMeta.degradeReason ?? sourceDegradeReason);
       const filterOutcome: NonNullable<EvidenceSearchResponse['filterExecution']>['outcome'] =
         results.length > 0 ? 'matched' : degraded ? 'degraded_empty' : 'authoritative_empty';
       const filterExecution = threadId
