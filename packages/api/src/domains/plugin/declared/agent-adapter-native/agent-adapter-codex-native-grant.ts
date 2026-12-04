@@ -276,17 +276,17 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
             await native.assertLaunchCurrent();
             assertAccount();
             return {
-            semanticCompletionSignal: semanticCompletion.signal,
-            command,
-            cwd: native.options.workingDirectory,
-            env: loopback ? { ...native.env, ...codexLoopbackProxyEnvironment({}, {}) } : native.env,
-            args,
-            stdinInput: prompt,
-            invocationId: options.invocationId,
-            ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
-            ...(options.livenessProbe
-              ? { livenessProbe: { ...options.livenessProbe, stallTerminationMode: 'interrupt-first' as const } }
-              : {}),
+              semanticCompletionSignal: semanticCompletion.signal,
+              command,
+              cwd: native.options.workingDirectory,
+              env: loopback ? { ...native.env, ...codexLoopbackProxyEnvironment({}, {}) } : native.env,
+              args,
+              stdinInput: prompt,
+              invocationId: options.invocationId,
+              ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
+              ...(options.livenessProbe
+                ? { livenessProbe: { ...options.livenessProbe, stallTerminationMode: 'interrupt-first' as const } }
+                : {}),
             };
           });
           for await (const frame of await run(input, active)) {

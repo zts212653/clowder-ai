@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolveCodexAccountLaunch } from '../dist/config/codex-account-launch.js';
+import { hardenWin32PrivateDirectoryAcl } from '../dist/config/win32-fs-security.js';
 import {
   CodexAgentService,
   codexConfigObjectFromArgs,
@@ -47,6 +48,7 @@ async function fixture(t, serviceOverrides = {}) {
   const workspace = join(root, 'public-workspace');
   const packageRoot = join(root, 'admitted-package');
   await mkdir(join(workspace, '.cat-cafe'), { recursive: true, mode: 0o700 });
+  hardenWin32PrivateDirectoryAcl(workspace);
   await mkdir(packageRoot, { mode: 0o700 });
   await writeFile(
     join(workspace, '.cat-cafe/capabilities.json'),
