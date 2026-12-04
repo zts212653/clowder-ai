@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before } from 'node:test';
 import { Redis } from 'ioredis';
 
-/** Own a portless Redis child; retain all keys, RDB/AOF and logs, never use inherited REDIS_URL. */
-export function ownedRedisFixture(label) {
+/** Own an isolated Redis child; retain all keys, RDB/AOF and logs, never use inherited REDIS_URL. */
+export function ownedRedisFixture(label, { windowsTcp = false } = {}) {
   let directory;
+  let endpoint;
   let child;
   let exited;
   let admin;
@@ -17,7 +20,7 @@ export function ownedRedisFixture(label) {
   const clients = [];
   function connect(keyPrefix = '') {
     const client = new Redis({
-      path: join(directory, 'redis.sock'),
+      ...endpoint,
       keyPrefix,
       lazyConnect: true,
       retryStrategy: () => null,
@@ -29,15 +32,38 @@ export function ownedRedisFixture(label) {
   before(async () => {
     // macOS's per-user temp path can exceed the Unix socket path limit.
     directory = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `${label}-`));
+    let transport;
+    if (process.platform === 'win32' && windowsTcp) {
+      // Native Node and the desktop Redis MSYS2 build use different local socket implementations.
+      const reservation = createServer().listen(0, '127.0.0.1');
+      await once(reservation, 'listening');
+      const port = reservation.address().port;
+      await reservation[Symbol.asyncDispose]();
+      endpoint = { host: '127.0.0.1', port, username: 'fixture', password: randomUUID() };
+      transport = [
+        '--bind',
+        endpoint.host,
+        '--port',
+        String(port),
+        '--user',
+        'default',
+        'off',
+        '--user',
+        endpoint.username,
+        'on',
+        `>${endpoint.password}`,
+        '~*',
+        '&*',
+        '+@all',
+      ];
+    } else {
+      endpoint = { path: join(directory, 'redis.sock') };
+      transport = ['--port', '0', '--unixsocket', endpoint.path, '--unixsocketperm', '700'];
+    }
     child = spawn(
       'redis-server',
       [
-        '--port',
-        '0',
-        '--unixsocket',
-        join(directory, 'redis.sock'),
-        '--unixsocketperm',
-        '700',
+        ...transport,
         '--dir',
         directory,
         '--appendonly',
@@ -49,7 +75,7 @@ export function ownedRedisFixture(label) {
         '--daemonize',
         'no',
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
     );
     exited = once(child, 'exit');
     await new Promise((resolve, reject) => {
