@@ -10,7 +10,10 @@ export interface McpServerDescriptor {
 export type HostSessionId = string;
 
 export type HostInvocationId = string;
-type ExecutionPreferences = Pick<NonNullable<Service.AgentServiceOptions['executionPreferences']>, 'model' | 'effort'>;
+type ExecutionPreferences = Pick<
+  NonNullable<Service.AgentServiceOptions['executionPreferences']>,
+  'model' | 'effort' | 'workspaceWriteApproval'
+>;
 
 export interface AgentSessionCapabilities {
   input: Support;

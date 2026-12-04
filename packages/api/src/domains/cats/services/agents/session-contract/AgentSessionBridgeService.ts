@@ -87,14 +87,19 @@ export class AgentSessionBridgeService implements Service.AgentService {
   private open(host: BridgeHostSession, options: InvokeOptions, signal: AbortSignal, instructions: string) {
     const { provider } = this.input;
     const cached = this.sessions.get(host.sessionId);
-    const preferences = provider.usesExecutionPreferences ? options.executionPreferences : undefined;
+    const preferences =
+      provider.usesExecutionPreferences || provider.requiresReopenForExecutionPreferences
+        ? options.executionPreferences
+        : undefined;
+    const preferencesChanged =
+      cached && provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences);
     const requireExactResume =
       this.input.requireExactResume || options.requireExactResume || provider.requiresExactSavedResume?.(options);
     if (
       cached &&
       !cached.released &&
       (!provider.revalidateInstructions || cached.instructions === instructions) &&
-      !provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences)
+      !preferencesChanged
     )
       return cached;
     if (cached?.pendingTurns || this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
@@ -119,13 +124,17 @@ export class AgentSessionBridgeService implements Service.AgentService {
           instructions,
           cwd: options.workingDirectory ?? process.cwd(),
           ...(this.input.passHostOptions ? { hostOptions: options, executionAccount: options.executionAccount } : {}),
-          ...(preferences ? { model: preferences.model, config: { effort: preferences.effort } } : {}),
+          ...(provider.usesExecutionPreferences && preferences
+            ? { model: preferences.model, config: { effort: preferences.effort } }
+            : {}),
           ...(nativeSessionId
             ? {
                 resume: {
                   nativeSessionId,
                   onUnavailable:
-                    requireExactResume || (cached && !provider.restoresHistoryOnIdentityChange) ? 'fail' : 'start_new',
+                    requireExactResume || (cached && (preferencesChanged || !provider.restoresHistoryOnIdentityChange))
+                      ? 'fail'
+                      : 'start_new',
                 },
               }
             : {}),

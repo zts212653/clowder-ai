@@ -50,8 +50,9 @@ export function createAgentAdapterV1SessionProvider(
   invoke: AgentAdapterSessionInvocation,
   lifetime: AbortSignal,
   options: {
-    readonly requireExactSavedResume?: boolean;
+    readonly requireExactSavedResume?: boolean | AgentSessionProvider['requiresExactSavedResume'];
     readonly restoreHistoryOnIdentityChange?: boolean;
+    readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
   } = {},
 ): AgentSessionProvider {
   const bindings = new Map<
@@ -141,12 +142,18 @@ export function createAgentAdapterV1SessionProvider(
       if (event.type === 'done') return;
     }
   }
-  const requiresExactSavedResume = options.requireExactSavedResume ? () => true : undefined;
+  const requiresExactSavedResume =
+    typeof options.requireExactSavedResume === 'function'
+      ? options.requireExactSavedResume
+      : options.requireExactSavedResume
+        ? () => true
+        : undefined;
   return {
     revalidateInstructions: true,
     restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
     usesSessionInstructions: true,
     requiresExactSavedResume,
+    requiresReopenForExecutionPreferences: options.requiresReopenForExecutionPreferences,
     async openSession(input, signal) {
       const {
         sessionId,
@@ -159,7 +166,7 @@ export function createAgentAdapterV1SessionProvider(
         hostOptions,
       } = input;
       const resume =
-        requestedResume && requiresExactSavedResume?.()
+        requestedResume && requiresExactSavedResume?.(hostOptions ?? {})
           ? { ...requestedResume, onUnavailable: 'fail' as const }
           : requestedResume;
       const scope: AgentAdapterSessionScope = {

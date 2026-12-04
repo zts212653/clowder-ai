@@ -46,6 +46,7 @@ import { compileL0ViaSubprocess } from '../../../cats/services/agents/providers/
 import type { AgentService, AgentServiceOptions } from '../../../cats/services/types.js';
 import { kimiAdapter, matchesOfficialKimiSource } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
+import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 
@@ -58,7 +59,19 @@ export const resolveKimiV1Grant: ResolveAgentAdapterV1Grant = ({ instance, packa
     !matchesOfficialKimiSource(packageRecord.provenance, instance.packageDigest)
   )
     return;
-  return { restoreHistoryOnIdentityChange: true, nativeRuntime: grantAgentAdapterKimiPrint };
+  return {
+    restoreHistoryOnIdentityChange: true,
+    requireExactSavedResume: (options) => options.executionPreferences?.workspaceWriteApproval === 'ask_user',
+    requiresReopenForExecutionPreferences: (previous, current) =>
+      previous?.workspaceWriteApproval !== current?.workspaceWriteApproval,
+    nativeRuntime(request) {
+      const workspace = grantKimiWorkspaceAcp(request, instance.pluginInstanceId);
+      if (!workspace) return grantAgentAdapterKimiPrint(request);
+      if (workspace.acp && request.action === 'openSession')
+        return { ...grantAgentAdapterKimiPrint(request), acp: workspace.acp };
+      return workspace;
+    },
+  };
 };
 
 export function kimiNativeMemberPreparation(catId: CatId) {

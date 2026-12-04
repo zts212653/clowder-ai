@@ -5,6 +5,7 @@ import {
   type SessionImplementationRegistry,
   sessionImplementationKey,
 } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import type { AgentSessionProvider } from '../../cats/services/agents/session-contract/types.js';
 import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
@@ -21,8 +22,9 @@ export type ResolveAgentAdapterV1Grant = (
   declaration: AgentAdapterDeclaration,
 ) =>
   | {
-      readonly requireExactSavedResume?: boolean;
+      readonly requireExactSavedResume?: boolean | AgentSessionProvider['requiresExactSavedResume'];
       readonly restoreHistoryOnIdentityChange?: boolean;
+      readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
       nativeRuntime(request: {
         readonly action: V1Action;
         readonly catId: string;
