@@ -1123,6 +1123,8 @@ export interface AgentServiceOptions {
   onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
   /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */
   boundedWatcher?: import('./agents/providers/BoundedWatcherRunPort.js').BoundedWatcherRunPort;
+  /** Host-only purpose for the fixed Codex memory plugin. No callback tools are issued. */
+  memoryCuration?: 'summarize' | 'recall';
   /** Host-selected external Claude program; never fall back to the SDK's bundled engine. */
   claudeSdkRuntime?: import('./agents/providers/claude-sdk-runtime.js').ClaudeSdkRuntime;
   /** Admission-owned MCP descriptors; callback credentials are materialized for the current turn. */
@@ -1342,6 +1344,7 @@ export interface AgentService {
   readonly usesSessionInstructions?: boolean;
   /** Present only for an approved Codex plugin transport. */
   readonly codexWatcherModes?: { readonly bounded?: true; readonly panel?: true };
+  readonly codexMemoryCuration?: true;
   prepareWatcherSession?(): Promise<void>;
   boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */
@@ -1368,6 +1371,7 @@ export interface AgentService {
   }>;
   /** Read configuration before any provider lease. Returns owned descriptors, never starts a model turn. */
   captureInvocationOptions?(input: {
+    memoryCuration?: AgentServiceOptions['memoryCuration'];
     signal?: AbortSignal;
     workingDirectory?: string;
     usesDefaultWorkspace?: true;

@@ -33,6 +33,7 @@ type AccountSlot = { operator: string; ref: string; dataRoot: string };
 interface TransportInvoke
   extends Pick<HostSessionImplementation, 'sessionLifetime' | 'windowsProviderHosts' | 'usesSessionInstructions'> {
   readonly codexWatcherModesFor?: (catId: string) => HostSessionImplementation['codexWatcherModes'];
+  readonly codexMemoryCurationFor?: (catId: string) => true | undefined;
   readonly captureInvocationOptionsFor?: (catId: string) => HostSessionImplementation['captureInvocationOptions'];
   (
     action: AgentAdapterOperation,
@@ -242,6 +243,7 @@ export function createAgentAdapterAccess(
         windowsProviderHosts,
         usesSessionInstructions,
         codexWatcherModesFor,
+        codexMemoryCurationFor,
         captureInvocationOptionsFor,
       } = transport;
       const ref = { pluginId: instance.pluginId, contributionId: declaration.id };
@@ -272,6 +274,9 @@ export function createAgentAdapterAccess(
             ...(sessionLifetime === 'turn' && windowsProviderHosts === true ? { windowsProviderHosts } : {}),
             get codexWatcherModes() {
               return codexWatcherModesFor?.(catId);
+            },
+            get codexMemoryCuration() {
+              return codexMemoryCurationFor?.(catId);
             },
             ...(usesSessionInstructions === true ? { usesSessionInstructions } : {}),
             get captureInvocationOptions() {

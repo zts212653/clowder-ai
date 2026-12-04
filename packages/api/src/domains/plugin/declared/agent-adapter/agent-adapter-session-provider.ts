@@ -21,6 +21,9 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
   if (!catId || !options) return;
   const clientId = options.executionPreferences?.clientId;
   const mode = options.toolExecutionPolicy?.mode;
+  const memoryCuration = options.memoryCuration
+    ? { purpose: options.memoryCuration, audit: options.auditContext, callbackEnv: options.callbackEnv }
+    : undefined;
   const watcher =
     mode === 'watcher' || mode === 'watcher_panel'
       ? ({
@@ -32,6 +35,7 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
       : undefined;
   if (
     !watcher &&
+    !memoryCuration &&
     !options.codexAccountLaunch &&
     !options.codexOrdinaryNativeProfile &&
     clientId !== 'anthropic' &&
@@ -41,6 +45,7 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
   return {
     catId,
     ...(watcher ? { watcher } : {}),
+    ...(memoryCuration ? { memoryCuration } : {}),
     descriptor: options.codexAccountLaunch,
     ...(options.codexOrdinaryNativeProfile
       ? {
@@ -82,6 +87,7 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
       : {}),
     unsupportedFeatures: Boolean(
       options.pluginNativeLaunch ||
+        (memoryCuration && (mode !== 'read_only' || options.runtimeInteractionPort || options.frozenCodexMcpInput)) ||
         (options.boundedWatcher && mode !== 'watcher') ||
         options.liveCompanion ||
         options.requiredTools?.length ||

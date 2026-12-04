@@ -69,6 +69,7 @@ type RegisteredTurns = Map<
     scopeKey: string;
     nativeId?: string;
     watcherMode?: 'watcher' | 'watcher_panel';
+    memoryCuration?: 'summarize' | 'recall';
     serverNames?: readonly string[];
   }
 >;
@@ -275,13 +276,14 @@ async function openOAuthSession(
   if (!job) rejected('Windows invocation Job unavailable');
   const requested = context.requestedNativeSessionId;
   const watcher = context.nativeLaunch?.watcher;
-  const watcherScope = watcher ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
-  const nativeScope = ordinary && !watcher ? await readOrdinaryCodexScope(context, job) : undefined;
+  const background = watcher ?? context.nativeLaunch?.memoryCuration;
+  const watcherScope = background ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
+  const nativeScope = ordinary && !background ? await readOrdinaryCodexScope(context, job) : undefined;
   const scope = watcherScope ?? nativeScope ?? (await readCodexV2OAuthScope(context, params.model, job));
   if (requested && !(await codexV2OAuthReceipt(scope.key, requested, false)))
     return {
       ok: false,
-      code: watcher ? 'resume_unavailable' : 'failed',
+      code: background ? 'resume_unavailable' : 'failed',
       reason: 'Ownership of the saved Codex OAuth history could not be verified',
     };
   const ordinaryPlan = nativeScope ? await planOrdinaryCodexProcess(nativeScope, signal) : undefined;
@@ -289,7 +291,7 @@ async function openOAuthSession(
   const processPlan = watcherPlan ?? ordinaryPlan;
   const instructions =
     watcher?.bounded?.instructions ??
-    (ordinary && !watcher
+    (ordinary && !background
       ? appendCatCafeGithubWriteRouting(
           params.instructions,
           nativeScope?.ordinary.interactionPort ? 'interactive' : 'unavailable',
@@ -409,6 +411,7 @@ async function openOAuthSession(
     nativeId: nativeSessionId,
     serverNames,
     watcherMode: watcher?.mode,
+    memoryCuration: context.nativeLaunch?.memoryCuration?.purpose,
   });
   return result;
 }
@@ -435,11 +438,13 @@ async function startTurn(
     | undefined;
   let beforeProviderLaunch: Awaited<ReturnType<typeof readCodexV2OAuthScope>>['beforeProviderLaunch'];
   const watcher = context?.nativeLaunch?.watcher;
+  const curation = context?.nativeLaunch?.memoryCuration;
+  const background = watcher ?? curation;
   if (usesOAuth) {
     const job = windowsProviderHostScopeFor(sessionId);
     if (!job) rejected('Windows invocation Job unavailable');
-    const watcherScope = watcher ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
-    const ordinaryScope = ordinary && !watcher ? await readOrdinaryCodexScope(context, job) : undefined;
+    const watcherScope = background ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
+    const ordinaryScope = ordinary && !background ? await readOrdinaryCodexScope(context, job) : undefined;
     const current = watcherScope ?? ordinaryScope ?? (await readCodexV2OAuthScope(context, params.model, job));
     if (ordinaryScope) questionScope = { job, ordinary: ordinaryScope.ordinary };
     scopeKey = current.key;
@@ -454,6 +459,7 @@ async function startTurn(
   if (
     !prior ||
     prior.watcherMode !== watcher?.mode ||
+    prior.memoryCuration !== curation?.purpose ||
     prior.scopeKey !== scopeKey ||
     params.invocationId !== sessionId ||
     typeof prompt !== 'string'
@@ -468,14 +474,14 @@ async function startTurn(
         provider: 'openai',
         carrier: 'app_server',
         protocol: 'json_rpc',
-        ...(watcher || !ordinary ? { toolExecutionPolicy: 'read_only' as const } : {}),
+        ...(background || !ordinary ? { toolExecutionPolicy: 'read_only' as const } : {}),
         ...(typeof params.model === 'string' && params.model ? { model: params.model } : {}),
         ...(typeof params.effort === 'string' && params.effort ? { reasoningEffort: params.effort } : {}),
       },
       tools: {
         finalSurface: 'declared_only',
         declaredServerNames: prior.serverNames ?? [],
-        ...(!ordinary ? { catCafeSchemas: [] } : {}),
+        ...(curation || !ordinary ? { catCafeSchemas: [] } : {}),
       },
       providerNativeVisibility: 'unknown',
     });
@@ -552,6 +558,15 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
       context,
     ) => {
       const watcher = context?.nativeLaunch?.watcher;
+      if (
+        context?.nativeLaunch?.memoryCuration &&
+        (!supportsWatcher ||
+          watcher ||
+          !ordinaryCodexRole(context.nativeLaunch.catId) ||
+          !context.nativeLaunch.codexOrdinary ||
+          context.toolExecutionPolicy?.mode !== 'read_only')
+      )
+        rejected('memory curation requires the approved native Codex package and a read-only Host grant');
       if (watcher && (!supportsWatcher || watcher.mode !== 'watcher' || !watcher.bounded))
         rejected('bounded watcher access requires the approved Codex package and Host grant');
       const ordinary =
@@ -575,12 +590,13 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
           return openSession(invokeModule, admitted, failureHandlers, params, signal, context);
         case 'startTurn':
           return startTurn(invokeModule, admitted, failureHandlers, params, signal, context, usesOAuth, ordinary);
-        case 'input':
-          if (typeof params.sessionId === 'string' && admitted.get(params.sessionId)?.watcherMode)
-            return { status: 'rejected', reason: 'invalid_input' };
+        case 'input': {
+          const session = typeof params.sessionId === 'string' ? admitted.get(params.sessionId) : undefined;
+          if (session?.watcherMode || session?.memoryCuration) return { status: 'rejected', reason: 'invalid_input' };
           if (Array.isArray(params.images) && params.images.length)
             return { status: 'rejected', reason: 'invalid_input' };
           break;
+        }
         case 'release':
           if (typeof params.sessionId === 'string') {
             admitted.delete(params.sessionId);
@@ -599,7 +615,12 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
       ...(supportsOrdinary
         ? { captureInvocationOptionsFor: (catId: string) => captureOrdinaryCodexOptions(catId, supportsWatcher) }
         : {}),
-      ...(supportsWatcher ? { codexWatcherModesFor } : {}),
+      ...(supportsWatcher
+        ? {
+            codexWatcherModesFor,
+            codexMemoryCurationFor: (catId: string) => (ordinaryCodexRole(catId) ? (true as const) : undefined),
+          }
+        : {}),
     });
   };
 }

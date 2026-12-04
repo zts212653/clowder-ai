@@ -10,6 +10,7 @@ import { inlineToml } from '../../../../cats/services/agents/providers/codex-con
 import { CODEX_LIVE_DISABLED_FEATURES } from '../../../../cats/services/agents/providers/codex-live-policy.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import type { AuditContext } from '../../../../cats/services/types.js';
+import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
@@ -61,22 +62,32 @@ export async function readCodexV2WatcherScope(
 ) {
   const launch = context?.nativeLaunch;
   const watcher = launch?.watcher;
-  const audit = watcher?.audit;
-  const callback = watcher?.callbackEnv;
+  const curation = launch?.memoryCuration;
+  const mode = curation?.purpose ?? watcher?.mode;
+  const audit = (curation ?? watcher)?.audit;
+  const callback = (curation ?? watcher)?.callbackEnv;
   const owner = job.execution;
   if (
-    !watcher ||
+    !mode ||
     !audit ||
     !callback ||
     !launch?.assertSessionBindingCurrent ||
     !launch.projectRoot ||
     !launch.durableSessionId ||
     launch.unsupportedFeatures ||
-    context?.toolExecutionPolicy?.mode !== watcher.mode ||
-    (watcher.mode === 'watcher' && !watcher.bounded) ||
-    (watcher.mode === 'watcher_panel' && watcher.bounded) ||
+    (curation
+      ? watcher ||
+        (mode !== 'summarize' && mode !== 'recall') ||
+        context?.toolExecutionPolicy?.mode !== 'read_only' ||
+        owner.threadId !== memoryOperationsThreadId(owner.userId) ||
+        !launch.codexOrdinary ||
+        launch.codexOrdinary.interactionPort ||
+        launch.codexOrdinary.mcp
+      : context?.toolExecutionPolicy?.mode !== watcher?.mode) ||
+    (watcher?.mode === 'watcher' && !watcher.bounded) ||
+    (watcher?.mode === 'watcher_panel' && watcher.bounded) ||
     launch.catId !== owner.catId ||
-    context.invocationId !== owner.invocationId ||
+    context?.invocationId !== owner.invocationId ||
     audit.executionId !== owner.executionId ||
     audit.invocationId !== owner.invocationId ||
     audit.catId !== owner.catId ||
@@ -87,7 +98,7 @@ export async function readCodexV2WatcherScope(
     callback.CAT_CAFE_THREAD_ID !== owner.threadId ||
     callback.CAT_CAFE_USER_ID !== owner.userId
   )
-    rejected('watcher does not own the saved account, workspace and Windows Job');
+    rejected('background invocation does not own the saved account, workspace and Windows Job');
   await launch.assertSessionBindingCurrent();
   const scoped = { ...context, toolExecutionPolicy: undefined };
   const account = launch.codexOrdinary
@@ -96,17 +107,17 @@ export async function readCodexV2WatcherScope(
   const projectRoot = await realpath(launch.projectRoot);
   const { cwd, beforeProviderLaunch } = account.scope;
   const key = createHash('sha256')
-    .update(JSON.stringify([watcher.mode, account.scope.key, projectRoot, launch.durableSessionId]))
+    .update(JSON.stringify([mode, account.scope.key, projectRoot, launch.durableSessionId]))
     .digest('hex');
   return {
     cwd,
     key,
     beforeProviderLaunch,
-    mode: watcher.mode,
+    mode,
     account,
     async assertCurrent() {
       if ((await readCodexV2WatcherScope(context, job, model)).key !== key)
-        rejected('watcher native account or workspace changed');
+        rejected('background invocation account or workspace changed');
     },
   };
 }
@@ -119,6 +130,7 @@ export async function planCodexV2WatcherProcess(
   if (scope.mode === 'watcher_panel')
     rejected('watcher panel has no native transport for its authorized callback tools');
   const { account, cwd } = scope;
+  const curation = scope.mode === 'summarize' || scope.mode === 'recall';
   const nativePolicy = { sandbox: 'read-only', approvalPolicy: 'never' } as const;
   const mcpPolicy: readonly never[] = [];
   // Native Codex does not allow overriding the built-in openai provider for the local request boundary.
@@ -140,11 +152,11 @@ export async function planCodexV2WatcherProcess(
   const guardArgs = [
     ...buildCodexNativeEffectGuardArgs(),
     ...[...CODEX_LIVE_DISABLED_FEATURES, 'hooks', 'multi_agent'].flatMap((feature) => ['--disable', feature]),
-    '--enable',
+    curation ? '--disable' : '--enable',
     'code_mode_host',
     ...Object.entries({
-      model_provider: provider,
-      model_providers: { [provider]: providerConfig },
+      model_provider: curation ? 'openai' : provider,
+      ...(curation ? {} : { model_providers: { [provider]: providerConfig }, model_context_window: 30000 }),
       forced_login_method: 'chatgpt',
       cli_auth_credentials_store: 'file',
       chatgpt_base_url: authEndpoint,
@@ -153,7 +165,6 @@ export async function planCodexV2WatcherProcess(
       web_search: 'disabled',
       check_for_update_on_startup: false,
       mcp_servers: mcpServers,
-      model_context_window: 30000,
       'agents.enabled': false,
       'features.multi_agent_v2': { enabled: false, disable_native_tools: true },
       project_doc_max_bytes: 0,

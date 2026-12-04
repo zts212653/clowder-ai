@@ -190,6 +190,7 @@ export class RegisteredSessionAgentService implements AgentService {
         service?.supportsToolExecutionPolicy?.bind(service) ??
         this.input.nativePreparation?.supportsToolExecutionPolicy,
       codexWatcherModes: source?.codexWatcherModes,
+      codexMemoryCuration: source?.codexMemoryCuration,
       boundedWatcherSessionCapability: source?.codexWatcherModes?.bounded
         ? approvedBoundedWatcherCapability
         : service?.boundedWatcherSessionCapability?.bind(service),
@@ -252,6 +253,7 @@ export class RegisteredSessionAgentService implements AgentService {
     else if (
       toolPolicy &&
       !watcherAuthorized &&
+      !(toolPolicy.mode === 'read_only' && options?.memoryCuration && source?.codexMemoryCuration) &&
       (binding.service?.supportsToolExecutionPolicy?.(toolPolicy) ??
         this.input.nativePreparation?.supportsToolExecutionPolicy?.(toolPolicy)) !== true
     )

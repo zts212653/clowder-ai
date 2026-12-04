@@ -54,17 +54,23 @@ export function captureOrdinaryCodexOptions(
     accountRef,
     accountEnv,
     toolExecutionPolicy,
+    memoryCuration,
     mcpSupport,
     liveCompanion,
     signal,
   }) => {
     const watcher =
       supportsWatcher && (toolExecutionPolicy?.mode === 'watcher' || toolExecutionPolicy?.mode === 'watcher_panel');
+    const curation =
+      supportsWatcher &&
+      (memoryCuration === 'summarize' || memoryCuration === 'recall') &&
+      toolExecutionPolicy?.mode === 'read_only' &&
+      mcpSupport === false;
     if (
       !ordinaryCodexRole(catId) ||
       !workingDirectory ||
       accountRef ||
-      (toolExecutionPolicy && !watcher) ||
+      (memoryCuration ? !curation : toolExecutionPolicy && !watcher) ||
       liveCompanion
     )
       rejected('ordinary Codex role coordinates unavailable');

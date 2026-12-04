@@ -2523,6 +2523,7 @@ async function initializeApi(
         ownerUserId: privateUserId,
         householdTimeZone: getCoCreatorConfig().timeZone ?? 'UTC',
         agentRegistry,
+        turnExecutionStore: canonicalTurnExecutionStore,
         taskRunner: taskRunnerV2,
         threadStore,
         messageStore,
@@ -2893,6 +2894,8 @@ async function initializeApi(
   const { createMemoryCueRuntime } = await import('./domains/memory/cue/createMemoryCueRuntime.js');
   const { createThreadRecallSource } = await import('./domains/memory/curation/create-thread-recall-runtime.js');
   const threadOverviewSource = createThreadRecallSource({
+    agentRegistry,
+    turnExecutionStore: canonicalTurnExecutionStore,
     db: memoryServices.store.getDb(),
     projectRoot: resolveActiveProjectRoot(),
     ownerUserId: privateUserId,

@@ -206,7 +206,7 @@ export function assertCoveredMessageIds(messageIds: readonly string[]): void {
   }
 }
 
-const EXECUTION_KINDS = new Set<TurnExecutionKind>(['ordinary', 'routing_guard', 'watcher']);
+const EXECUTION_KINDS = new Set<TurnExecutionKind>(['ordinary', 'routing_guard', 'watcher', 'memory_curation']);
 const OUTPUT_FENCES = new Set<string>(['open', 'gated', 'allowed', 'rejected']);
 const GATED_FENCE_RANK: Record<Exclude<TurnOutputFence, 'open'>, number> = { gated: 0, allowed: 1, rejected: 2 };
 
