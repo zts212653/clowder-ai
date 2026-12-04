@@ -105,7 +105,8 @@ it('keeps the homepage to one read even if an older server advertises a next cur
   );
   const hook = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(data, true), { data }));
   await act(async () => vi.advanceTimersByTimeAsync(90_000));
-  expect(hook.result.current.project().recentWorks.rw.load).toBe('error');
+  expect(hook.result.current.project().recentWorks.rw.load).toBe('partial');
+  expect(hook.result.current.project().recentWorks.rw.retry).toBeUndefined();
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
 

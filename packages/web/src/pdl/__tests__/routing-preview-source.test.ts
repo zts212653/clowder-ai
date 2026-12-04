@@ -133,6 +133,7 @@ it('clears a confirmed home route when switching projects and waits for the new 
   expect(apiFetch).toHaveBeenLastCalledWith(
     '/api/routing/preview',
     expect.objectContaining({ body: JSON.stringify({ scope: 'new-thread', preferredCats: [], content: '' }) }),
+    undefined,
   );
   await act(() => next.resolve(Response.json({ targetCats: ['owner-target'], reason: { kind: 'default_cat' } })));
   expect(hook.result.current).toMatchObject({ status: 'ready', targetCats: ['owner-target'] });

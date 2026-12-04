@@ -916,7 +916,7 @@ it.each([
   try {
     const section = w.document.createElement('div');
     section.innerHTML = w.eval('pdlView(' + JSON.stringify(view) + ')');
-    expect(section.textContent).toMatch(/\S/);
+    expect(section.textContent).toContain('暂未确认近期作品，可到全部作品查看更多记录。');
     expect(section.querySelector('[data-act="wsTool"][data-k="works-t"]')?.textContent).toContain('全部');
     expect(Boolean(section.querySelector('[data-act="cafeRwRetry"]'))).toBe(historyPending);
   } finally {

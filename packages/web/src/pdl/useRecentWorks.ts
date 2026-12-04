@@ -36,13 +36,7 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
     ).then(
       (result) => {
         if (abort.signal.aborted) return;
-        const load = result.artifacts.length
-          ? ''
-          : result.complete
-            ? 'empty'
-            : result.historyPending
-              ? 'partial'
-              : 'error';
+        const load = result.artifacts.length ? '' : result.complete ? 'empty' : 'partial';
         setRead({
           projectId,
           load,
