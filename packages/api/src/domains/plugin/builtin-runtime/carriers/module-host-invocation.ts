@@ -19,6 +19,7 @@
  * call itself, never an error code: the action can throw anything, a Host error included.
  */
 
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import {
   attemptPluginAction,
   type HostPluginInvocationPort,
@@ -38,6 +39,7 @@ import {
 } from '../../carrier/plugin-owner-operation-context.js';
 import { snapshotPluginProtocolData } from '../../carrier/plugin-protocol-data.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
+import { projectAgentAdapterProcess } from './project-agent-adapter-process.js';
 
 export interface ModuleHostInvocationDeps {
   /** The carrier holding the action table returned by an active module's start(). */
@@ -47,8 +49,17 @@ export interface ModuleHostInvocationDeps {
   };
 }
 
+export type ModuleActionControl =
+  | AbortSignal
+  | { readonly signal: AbortSignal; readonly nativeRuntime?: Pick<AgentAdapterNativeRuntime, 'openProcess'> };
+
 export interface ModuleHostInvocation extends Pick<HostPluginInvocationPort, 'invoke'> {
-  attempt(targetId: string, method: string, params: unknown, signal?: AbortSignal): Promise<PluginInvocationOutcome>;
+  attempt(
+    targetId: string,
+    method: string,
+    params: unknown,
+    control?: ModuleActionControl,
+  ): Promise<PluginInvocationOutcome>;
 }
 
 /**
@@ -107,7 +118,7 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
     targetId: string,
     method: string,
     params: unknown,
-    signal?: AbortSignal,
+    control?: ModuleActionControl,
   ): Promise<PluginInvocationOutcome> => {
     const actions = deps.runtime.actions(targetId);
     if (!actions) {
@@ -124,7 +135,18 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
     // The boundary: from here the package's own code runs.
     const caller = currentPluginCallContext(targetId);
     const context = projectNativeContext(caller);
-    const publicContext = signal ? Object.freeze({ ...context, signal }) : context;
+    const { signal, nativeRuntime } = control instanceof AbortSignal ? { signal: control } : (control ?? {});
+    const openProcess =
+      nativeRuntime?.openProcess && signal
+        ? projectAgentAdapterProcess(
+            nativeRuntime.openProcess.bind(nativeRuntime),
+            signal,
+            deps.runtime.operationActivationSignal?.(targetId),
+          )
+        : undefined;
+    const publicContext = signal
+      ? Object.freeze({ ...context, signal, ...(openProcess ? { nativeRuntime: { openProcess } } : {}) })
+      : context;
     const ownerHttpContext = projectOwnerHttpContext(targetId);
     return attemptPluginAction(() =>
       consumeOwnerOperationInvocation(

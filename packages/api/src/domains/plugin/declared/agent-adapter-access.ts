@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { join } from 'node:path';
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import {
   type SessionImplementationRegistry,
   sessionImplementationKey,
@@ -30,7 +31,12 @@ type TransportInvoke = (
 export type ResolveAgentAdapterV2Transport = (
   admission: PluginRuntimeAdmission,
   declaration: AgentAdapterDeclaration,
-  invokeModule: TransportInvoke,
+  invokeModule: (
+    action: AgentAdapterOperation,
+    params: Record<string, unknown>,
+    signal: AbortSignal,
+    nativeRuntime?: Pick<AgentAdapterNativeRuntime, 'openProcess'>,
+  ) => Promise<unknown>,
 ) => TransportInvoke | undefined;
 
 type CallOptions = { lifetime?: AbortSignal; signal?: AbortSignal; transport?: TransportInvoke };
@@ -112,8 +118,8 @@ export function createAgentAdapterAccess(
       const declaration = runtime.agentAdapter(instance.pluginInstanceId, instance.packageDigest);
       const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
       if (!declaration || !lifetime || lifetime.aborted) return;
-      const transport = resolveTransport?.(admission, declaration, (action, params, signal) =>
-        runtime.invoke(instance.pluginInstanceId, action, params, signal),
+      const transport = resolveTransport?.(admission, declaration, (action, params, signal, nativeRuntime) =>
+        runtime.invoke(instance.pluginInstanceId, action, params, nativeRuntime ? { signal, nativeRuntime } : signal),
       );
       if (!transport) return;
       const ref = { pluginId: instance.pluginId, contributionId: declaration.id };

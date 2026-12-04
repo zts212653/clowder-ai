@@ -63,6 +63,9 @@ importers:
       '@cat-cafe/shared':
         specifier: workspace:*
         version: link:../shared
+      '@clowder-ai/agent-contract':
+        specifier: workspace:*
+        version: link:../agent-contract
       '@clowder-ai/plugin-contract':
         specifier: file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz
         version: file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz
