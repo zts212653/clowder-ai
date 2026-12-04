@@ -100,6 +100,25 @@ describe('API outage notification lifecycle (#1881)', () => {
     expect(first.duration).toBe(0);
   });
 
+  it.each([
+    { method: 'PATCH', path: '/api/concierge/home/clients/11111111-1111-4111-8111-111111111111' },
+    { method: 'DELETE', path: '/api/threads/11111111-1111-4111-8111-111111111111' },
+  ])('still reports unknown write outcome for $method $path', async ({ method, path }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (url) => {
+        if (String(url).endsWith('/api/session')) return Response.json({ userId: 'default-user' });
+        throw new TypeError('offline');
+      }),
+    );
+    const { apiFetch } = await import('../api-client');
+    const { useToastStore } = await import('../../stores/toastStore');
+    await expect(apiFetch(path, { method })).rejects.toThrow('offline');
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ message: '未能取得后端响应，请检查服务并刷新确认操作结果。' }),
+    ]);
+  });
+
   it('honors dismissal until a successful request ends the outage, then permits a new notice', async () => {
     let offline = true;
     vi.stubGlobal(
