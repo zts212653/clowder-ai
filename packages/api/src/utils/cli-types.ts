@@ -8,10 +8,17 @@ import type { CatId } from '@cat-cafe/shared';
 import type { Span } from '@opentelemetry/api';
 import type { AgentMessage } from '../domains/cats/services/types.js';
 
+export type NativeExitDiagnostic = 'kimi_session_updated';
+
 /**
  * Options for spawning a CLI process
  */
 export interface CliSpawnOptions {
+  /** The exact Kimi resume granted by the Host, for a safe stderr-only conflict code. */
+  kimiResumeDiagnostic?: {
+    nativeSessionId: string;
+    report(code: NativeExitDiagnostic): void;
+  };
   /** The CLI command to execute (e.g., 'claude', 'codex') */
   command: string;
   /** Arguments to pass to the CLI */
