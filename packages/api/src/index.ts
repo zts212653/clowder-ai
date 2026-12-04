@@ -5654,6 +5654,7 @@ async function initializeApi(
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
     {};
   const pluginRuntime = cloudConversations.createRuntime({
+    agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({
         configuration,
@@ -6162,6 +6163,7 @@ async function initializeApi(
     inventory: pluginRuntime.inventoryStore,
     packages: pluginRuntime.packages,
     registry: sessionImplementations,
+    agentAdapters: pluginRuntime.agentAdapters,
     configuration: pluginRuntime.configuration,
   });
   registerPluginMarketplaceRoutes(app, marketplaceSources);
