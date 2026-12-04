@@ -6,6 +6,7 @@ import type { EntityConflictContext, EntityConflictResolutionRequest } from '@ca
 import { type ReadRef, readRefFromDrillDown } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
 import { computeConsumptionPrior } from './consumption-prior.js';
+import { chineseDocumentWords, rankChineseDocumentRows } from './document-lexical-recall.js';
 import { type EntityMentionPassageHit, EntityRegistryStore, normalizeEntityAlias } from './EntityRegistry.js';
 import { EvidenceWriteQueue } from './evidence-write-queue.js';
 import { ContradictionDetector } from './f163-contradiction-detector.js';
@@ -869,7 +870,11 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     const trimmed = query.trim();
     if (!trimmed) return { items: [], meta: { degraded: false } };
     await coverageSearchCheckpoint(options);
-    const lexicalBackfillWords = splitLexicalBackfillWords(trimmed);
+    const documentWords =
+      options?.scope === 'threads' || options?.scope === 'sessions' || options?.threadId
+        ? undefined
+        : chineseDocumentWords(trimmed);
+    const lexicalBackfillWords = documentWords ?? splitLexicalBackfillWords(trimmed);
     const queryEntityMatches = this.entityRegistry?.resolveQuery(trimmed) ?? [];
     const residualEntityTerms = entityResidualQueryTerms(trimmed, queryEntityMatches);
 
@@ -1094,14 +1099,25 @@ export class SqliteEvidenceStore implements IEvidenceStore {
         const containsRows = (this.db?.prepare(containsSql).all(...containsParams) as RowShape[]).filter((row) =>
           evidenceRowMatchesAllTerms(row, residualEntityTerms),
         );
-        const { rows: rankedRows, signals } = rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
+        const { rows: rankedRows, signals } = documentWords
+          ? { rows: rankChineseDocumentRows(containsRows, documentWords), signals: undefined }
+          : rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
         for (const row of rankedRows) {
           if (!seenAnchors.has(row.anchor)) {
             results.push(rowToItem(row));
             seenAnchors.add(row.anchor);
           }
         }
-        if (signals.size > 0) {
+        if (documentWords) {
+          const ranks = new Map(rankedRows.map((row, i) => [row.anchor, i]));
+          const protectedAnchors = findExactLexicalProtectedAnchors(results, trimmed);
+          results.sort(
+            (a, b) =>
+              Number(b.anchor === exactRow?.anchor) - Number(a.anchor === exactRow?.anchor) ||
+              Number(protectedAnchors.has(b.anchor)) - Number(protectedAnchors.has(a.anchor)) ||
+              (ranks.get(a.anchor) ?? rankedRows.length) - (ranks.get(b.anchor) ?? rankedRows.length),
+          );
+        } else if (signals && signals.size > 0) {
           results.sort((a, b) => compareEvidenceItemsByLexicalBackfill(a, b, signals, exactRow?.anchor));
         }
       } catch {
