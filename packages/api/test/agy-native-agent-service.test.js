@@ -609,6 +609,43 @@ describe('F325 one-turn native AGY carrier', () => {
     assert.equal(resumedBinding.agyLoginMode, 'local');
   });
 
+  test('resumes a safe legacy local profile and requires a new session if the workspace would cover it', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const workspace = realpathSync(f.workspace);
+    const subdirectory = join(workspace, 'src');
+    const dataRoot = join(workspace, '.cat-cafe');
+    const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+    process.env.CAT_CAFE_DATA_DIR = dataRoot;
+    t.after(() => {
+      if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
+      f.cleanup();
+    });
+
+    let started = 0;
+    const options = {
+      workingDirectory: subdirectory,
+      spawnCliOverride: async function* (launch) {
+        started++;
+        yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'legacy-local', 'Done.');
+      },
+    };
+    const first = await collect(f.service.invoke('Read.', options));
+    const binding = first.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.ok(binding, JSON.stringify(first));
+    const profileHome = join(dataRoot, 'agy-local-login', 'gemini38');
+    mkdirSync(profileHome, { recursive: true });
+    const resume = { sessionId: binding.cliSessionId, nativeSessionBinding: { ...binding, profileHome } };
+    const safe = await collect(f.service.invoke('Continue.', { ...options, ...resume }));
+    assert.equal(safe.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.profileHome, profileHome);
+    const startsBeforeOverlap = started;
+    const overlap = await collect(
+      f.service.invoke('Continue.', { ...options, ...resume, workingDirectory: workspace }),
+    );
+    assert.equal(started, startsBeforeOverlap, 'refuse to start the provider in an overlapping workspace');
+    assert.equal(overlap.at(-1).errorCode, 'AGY_NATIVE_RESUME_MISMATCH', JSON.stringify(overlap));
+  });
+
   test('refuses an OAuth profile overlapping the model-readable workspace', async () => {
     const f = fixture();
     try {

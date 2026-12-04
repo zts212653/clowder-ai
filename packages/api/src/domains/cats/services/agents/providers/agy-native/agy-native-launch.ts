@@ -154,12 +154,18 @@ function canonicalPath(path: string): string {
   }
 }
 
-function localLoginProfileRoot(catId: string, resume?: NativeSessionBinding): string {
+function localLoginProfileRoot(catId: string, workspaceRoot: string, resume?: NativeSessionBinding): string {
   const dataRoot = canonicalPath(resolveCatCafeDataRoot());
   const legacyRoot = join(dataRoot, 'agy-local-login');
   // Existing local sessions may still be stored under the stable release's data root.
-  if (resume?.agyLoginMode === 'local' && resume.profileHome === canonicalPath(join(legacyRoot, catId))) {
-    return legacyRoot;
+  if (resume?.agyLoginMode === 'local') {
+    const legacyHome = canonicalPath(join(legacyRoot, catId));
+    if (
+      resume.profileHome === legacyHome &&
+      !containsDirectoryPath(workspaceRoot, legacyHome) &&
+      !containsDirectoryPath(legacyHome, workspaceRoot)
+    )
+      return legacyRoot;
   }
   // Keep a single location for this instance across all selected workspaces.
   const instance = createHash('sha256').update(dataRoot).digest('hex');
@@ -216,6 +222,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
             profileId: input.catId,
             homeRoot: localLoginProfileRoot(
               input.catId,
+              policy.workspaceRoot,
               options?.sessionId && prior?.cliSessionId === options.sessionId ? prior : undefined,
             ),
           }
