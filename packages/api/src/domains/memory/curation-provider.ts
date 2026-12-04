@@ -1,6 +1,7 @@
 import { catRegistry } from '@cat-cafe/shared';
 import { validateRuntimeProviderBinding } from '../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../config/cat-account-binding.js';
+import { isCatAvailable } from '../../config/cat-config-loader.js';
 import { getCatModel } from '../../config/cat-models.js';
 import { resolveCatRuntimeAccount } from '../../config/cat-runtime-account.js';
 import { resolveCodexAccountLaunch } from '../../config/codex-account-launch.js';
@@ -12,7 +13,39 @@ import {
   resolveEnvMap,
 } from '../cats/services/agents/providers/env-map.js';
 import { captureMemberExecutionPreferences } from '../cats/services/agents/providers/member-execution-preferences.js';
+import type { AgentRegistry } from '../cats/services/agents/registry/AgentRegistry.js';
+import { sessionImplementationKey } from '../cats/services/agents/session-contract/implementation-registry.js';
+import { parsePluginAgentRef } from '../cats/services/agents/session-contract/plugin-agent-provider.js';
+import { RegisteredSessionAgentService } from '../cats/services/agents/session-contract/registered-session-agent-service.js';
 import type { AgentServiceOptions } from '../cats/services/types.js';
+import { lunaReadOnlyToolPolicy } from './curation/LunaNativeRun.js';
+import type { CurationProvider } from './LunaCurationClient.js';
+
+export function resolveRuntimeCurationProvider(
+  projectRoot: string,
+  catId: string,
+  agents: AgentRegistry,
+  readOpeningCapsule?: CurationProvider['readOpeningCapsule'],
+): CurationProvider {
+  if (process.platform !== 'win32') return resolveCurationProvider(projectRoot, catId, readOpeningCapsule);
+
+  const config = catRegistry.tryGet(catId)?.config;
+  const ref = parsePluginAgentRef(config?.agentProvider);
+  if (config?.clientId !== 'openai' || !ref) throw new Error('curation_plugin_binding_required');
+  if (!isCatAvailable(catId)) throw new Error('curation_member_unavailable');
+  const registered = agents.get(catId);
+  if (
+    !(registered instanceof RegisteredSessionAgentService) ||
+    registered.implementationKey !== sessionImplementationKey(ref)
+  )
+    throw new Error('curation_plugin_binding_required');
+  const service = registered.forInvocation();
+  service.implementationSnapshot?.();
+  if (service.supportsToolExecutionPolicy?.(lunaReadOnlyToolPolicy) !== true)
+    throw new Error('curation_read_only_agent_unavailable');
+  // Both Luna callers are detached from member turns. They have no admitted Host session or Windows Job.
+  throw new Error('curation_background_session_unavailable');
+}
 
 /** Same member account/model resolution as ordinary native invocations; no new account layer. */
 export function resolveCurationProvider(

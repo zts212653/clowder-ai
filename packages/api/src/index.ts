@@ -2932,6 +2932,7 @@ async function initializeApi(
   const { createMemoryCueRuntime } = await import('./domains/memory/cue/createMemoryCueRuntime.js');
   const { createThreadRecallSource } = await import('./domains/memory/curation/create-thread-recall-runtime.js');
   const threadOverviewSource = createThreadRecallSource({
+    agentRegistry,
     readOpeningCapsule: profileMemory.readOpeningCapsule,
     db: memoryServices.store.getDb(),
     projectRoot: resolveActiveProjectRoot(),

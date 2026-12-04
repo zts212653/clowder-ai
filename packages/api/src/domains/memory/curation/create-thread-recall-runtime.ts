@@ -1,9 +1,10 @@
 import type Database from 'better-sqlite3';
 import { readCurationPreference } from '../../../config/user-preferences-curation.js';
+import type { AgentRegistry } from '../../cats/services/agents/registry/AgentRegistry.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import { ThreadOverviewMemoryCueSource } from '../cue/sources/ThreadOverviewMemoryCueSource.js';
-import { resolveCurationProvider } from '../curation-provider.js';
+import { resolveRuntimeCurationProvider } from '../curation-provider.js';
 import { LunaThreadLibrarian } from './LunaThreadLibrarian.js';
 import { ThreadOverviewRepository } from './ThreadOverviewRepository.js';
 
@@ -11,6 +12,7 @@ export function createThreadRecallSource(input: {
   db: Database.Database;
   projectRoot: string;
   ownerUserId: string;
+  agentRegistry: AgentRegistry;
   threadStore: IThreadStore;
   messageStore: IMessageStore;
   logger: { info: (fields: object, message: string) => void };
@@ -22,7 +24,12 @@ export function createThreadRecallSource(input: {
     repository,
     workingDirectory: input.projectRoot,
     resolveProvider: () =>
-      resolveCurationProvider(input.projectRoot, preference().curatorCatId, input.readOpeningCapsule),
+      resolveRuntimeCurationProvider(
+        input.projectRoot,
+        preference().curatorCatId,
+        input.agentRegistry,
+        input.readOpeningCapsule,
+      ),
     onDirectory: (directory) =>
       input.logger.info(
         { coverage: directory.coverage, directoryChars: JSON.stringify(directory.entries).length },

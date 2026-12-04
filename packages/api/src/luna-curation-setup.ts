@@ -10,7 +10,7 @@ import type { SummaryAttempt } from './domains/memory/abstractive-summary-types.
 import { readCurationBatch } from './domains/memory/CurationMessageReader.js';
 import { ThreadOverviewBackfill } from './domains/memory/curation/ThreadOverviewBackfill.js';
 import { ThreadOverviewRepository } from './domains/memory/curation/ThreadOverviewRepository.js';
-import { resolveCurationProvider } from './domains/memory/curation-provider.js';
+import { resolveRuntimeCurationProvider } from './domains/memory/curation-provider.js';
 import { type CurationProvider, createLunaCurationClient } from './domains/memory/LunaCurationClient.js';
 import { ensureMemoryOperationsThread } from './domains/memory/MemoryOperationsThread.js';
 import { createSummaryCompactionTaskSpec } from './domains/memory/SummaryCompactionTaskSpec.js';
@@ -55,8 +55,11 @@ export async function registerLunaCuration(deps: {
   const generateAbstractive = createLunaCurationClient({
     resolveService: () => {
       const catId = preference().curatorCatId;
-      deps.agentRegistry.get(catId);
-      return deps.resolveProvider?.(catId) ?? resolveCurationProvider(projectRoot, catId, deps.readOpeningCapsule);
+      if (deps.resolveProvider || process.platform !== 'win32') deps.agentRegistry.get(catId);
+      return (
+        deps.resolveProvider?.(catId) ??
+        resolveRuntimeCurationProvider(projectRoot, catId, deps.agentRegistry, deps.readOpeningCapsule)
+      );
     },
     db,
     ownerUserId,
