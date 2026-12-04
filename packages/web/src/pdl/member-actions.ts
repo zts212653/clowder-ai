@@ -48,7 +48,7 @@ import {
   readMemberDraft,
   templateForm,
 } from '@/components/settings/members/member-editor-state';
-import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
+import { runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import { memberRuntimeTools } from '@/components/settings/members/member-runtime-tools';
 import { saveMemberExtras } from '@/components/settings/members/member-save-extras';
 import { MEMBER_WRITE_TIMEOUT_MS, saveMemberRecord } from '@/components/settings/members/member-save-record';
