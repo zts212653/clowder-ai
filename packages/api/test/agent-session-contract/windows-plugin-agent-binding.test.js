@@ -83,6 +83,46 @@ test('A saved explicit null does not inherit the old startup selection', async (
   assert.deepEqual(calls, []);
 });
 
+test('Windows blocks saved first-party ACP launchers before selecting a legacy service', async (t) => {
+  const launches = [
+    ['OpenCode', 'opencode', ['acp', '--pure']],
+    ['OpenCode', 'C:/tools/OpenCode.CMD', ['acp']],
+    ['Kimi', 'C:/tools/KIMI.EXE', ['acp']],
+    ['Kimi', 'node.exe', ['C:/tools/node_modules/@moonshot-ai/kimi-code/dist/main.mjs', 'acp']],
+    ['AGY', 'C:/tools/agy.cmd', ['acp']],
+    ['AGY', 'C:/tools/agy_acp_server.par', []],
+    ['AGY', 'gemini.cmd', ['--acp', '--approval-mode', 'yolo']],
+    ['DeepSeek Harness', 'C:/apps/DeepSeek Harness.exe', ['--expose-internals', 'C:/apps/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js', '--profile', 'acp']],
+  ];
+  for (const [name, command, startupArgs] of launches) {
+    await t.test(command + ' ' + startupArgs[0], async () => {
+      const { agents, calls, select } = fixture();
+      const member = { clientId: 'acp', carrier: 'acp' };
+      await select(member, { command, startupArgs });
+      assert.equal(agents.getAllUnavailableEntries().get('fixture')?.code, 'AGENT_PLUGIN_BINDING_REQUIRED', name);
+      await select({ ...member, agentProvider: null }, { command, startupArgs }, true, { builtin: 'old-host' });
+      assert.equal(agents.has('fixture'), false);
+      assert.deepEqual(calls, []);
+    });
+  }
+});
+
+test('generic ACP preserves independent launchers and an explicitly selected third-party plugin', async () => {
+  const { agents, calls, select, registry } = fixture();
+  const member = { clientId: 'acp', carrier: 'acp' };
+  for (const command of ['other-opencode.exe', 'custom-acp.exe']) {
+    await select(member, { command, startupArgs: ['acp', '--model', 'kimi'] });
+    assert.equal(agents.has('fixture'), true);
+  }
+  const ref = { pluginId: 'local.independent', contributionId: 'portable' };
+  const provider = new FakeSessionProvider();
+  registry.register(ref, () => provider);
+  await select(member, { command: 'opencode', startupArgs: ['acp'], agentProvider: 'plugin:local.independent/portable' });
+  await collect(agents.get('fixture').invoke('bound plugin', options({ hostSessionId: 'plugin-only' })));
+  assert.equal(provider.calls.open.length, 1);
+  assert.deepEqual(calls, ['legacy', 'legacy']);
+});
+
 test('Unavailable, registered, and stopped plugin selections all use the real shared registry', async () => {
   const { registry, agents, calls, select } = fixture();
   const ref = { pluginId: 'local.agent-codex-app-server-candidate', contributionId: 'codex-app-server' };
