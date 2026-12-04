@@ -9,7 +9,7 @@ import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declar
 test('a pinned V2 provider requires the Host to keep the saved native ID if the adapter cannot reopen it', async () => {
   const attempted = [];
   const activation = new AbortController();
-  const provider = createAgentAdapterV2SessionProvider(
+  const provider = createAgentAdapterSessionProvider(
     async (action, params) => {
       if (action === 'describe') return { title: 'V2 fixture' };
       if (action === 'openSession') {
