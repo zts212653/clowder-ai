@@ -23,6 +23,16 @@ export function matchesOfficialKimiSource(source: PluginPackageProvenance | unde
 export const agyAdapter = { pluginId: 'official.agent-agy', contributionId: 'agy' } as const;
 export const agyAdapterRef = `plugin:${agyAdapter.pluginId}/${agyAdapter.contributionId}` as const;
 const agyPackageName = '@clowder-ai/agent-agy';
+const approvedSavedAgyAcpDigest =
+  'sha512-DYQtrZuirXlde2L/T6hB981ckpSrYPkFalZzZXDHgcjMkakvgRV9Mkqc/O/s6wCHWGRMzX3UwBjUyiSnrH35YQ==';
+
+export function matchesOfficialSavedAgyAcpSource(source: PluginPackageProvenance | undefined, digest: string) {
+  return (
+    digest === approvedSavedAgyAcpDigest &&
+    source?.packageName === agyPackageName &&
+    (source.kind === 'local-archive' || (source.kind === 'catalog' && source.catalogId === agyAdapter.pluginId))
+  );
+}
 const approvedAgyNativeArchives = new Set([
   'sha512-xP2z513dMsWAhdfGj9dRvcJqEk3adcJpASu0VYnBKKI4goujtSOJwZyRLDaSPKVEoiQ2CO+l3Frv47QPaPKpmQ==',
   'sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==',

@@ -1,3 +1,4 @@
+import { readdir, readFile } from 'node:fs/promises';
 /**
  * #1838: durable Windows API job ownership and cross-restart stop evidence.
  *
@@ -277,6 +278,38 @@ export function readWindowsJobOwnerRecords(dataDir?: string): {
     records: entries.flatMap(({ path, record }) => (record ? [{ ...record, path }] : [])),
     invalidPaths: entries.filter(({ record }) => !record).map(({ path }) => path),
   };
+}
+
+export async function readWindowsJobOwnerRecordsAsync(dataDir?: string): Promise<{
+  records: WindowsJobOwnerEntry[];
+  invalidPaths: string[];
+}> {
+  const directory = resolveWindowsJobDirectory(dataDir);
+  let names: string[];
+  try {
+    names = (await readdir(directory)).filter((name) => name.endsWith('.json'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { records: [], invalidPaths: [] };
+    return { records: [], invalidPaths: [directory] };
+  }
+  const records: WindowsJobOwnerEntry[] = [];
+  const invalidPaths: string[] = [];
+  for (let offset = 0; offset < names.length; offset += 32) {
+    const batch = await Promise.all(
+      names.slice(offset, offset + 32).map(async (name) => {
+        const path = join(directory, name);
+        const record = await readFile(path, 'utf8')
+          .then((text) => parseWindowsJobOwnerRecord(JSON.parse(text)))
+          .catch(() => null);
+        return { path, record };
+      }),
+    );
+    for (const { path, record } of batch) {
+      if (record) records.push({ ...record, path });
+      else invalidPaths.push(path);
+    }
+  }
+  return { records, invalidPaths };
 }
 
 export function clearWindowsJobOwner(path: string): void {

@@ -9,9 +9,10 @@ import type {
 } from '../../../../memory/cue/ContextSourceAdmission.js';
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
 import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
-import { kimiAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
+import { agyAdapterRef, kimiAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
+import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
 import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
@@ -4407,13 +4408,35 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
-    const exactResumeId = requiresImportedHistory || usesRegisteredOpenCode || requiresStrictSavedResume ? sessionId : undefined;
+    const savedAgyAcp =
+      process.platform === 'win32' &&
+      !isScopedMember &&
+      service.usesSessionInstructions &&
+      frozenExecutionBinding.implementation?.key === agyAdapterRef &&
+      frozenExecutionBinding.registeredAcpLaunch?.agyProfile;
+    const previousNativeBinding = activeSessionRecordForResume?.nativeSessionBinding;
+    const legacyAgyDataRoot =
+      savedAgyAcp &&
+      !effectiveToolExecutionPolicy &&
+      sessionId &&
+      previousNativeBinding?.carrier === 'agy_acp' &&
+      previousNativeBinding.cliSessionId === sessionId &&
+      previousNativeBinding.agentName === `cat-cafe-${catId}`
+        ? resolveAgyAcpLegacyDataRoot()
+        : undefined;
+    const exactResumeId =
+      requiresImportedHistory || usesRegisteredOpenCode || requiresStrictSavedResume || savedAgyAcp
+        ? sessionId
+        : undefined;
     const codexImportedHistory = resolveCodexImportedHistory(
       activeSessionRecordForResume,
       hostExecutionBoundary,
       exactResumeId,
     );
     const baseOptions: AgentServiceOptions = {
+      ...(legacyAgyDataRoot && deps.sessionChainStore
+        ? { agyAcpRecovery: { legacyDataRoot: legacyAgyDataRoot, store: deps.sessionChainStore } }
+        : {}),
       ...frozenExecutionBinding.providerOptions,
       ...(frozenExecutionBinding.codexLaunchPolicy
         ? { codexLaunchPolicy: frozenExecutionBinding.codexLaunchPolicy }

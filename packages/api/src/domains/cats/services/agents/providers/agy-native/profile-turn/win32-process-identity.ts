@@ -2,11 +2,15 @@ import { execFile, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../../../config/win32-fs-security.js';
 import type { UnixProcessIdentity } from '../../../../../../../utils/cli-process-ownership.js';
-import { readWindowsJobNamesLinkedTo } from '../../../../../../../utils/windows-job-execution-links.js';
+import {
+  readWindowsJobNamesLinkedToAsync as readWindowsJobNamesLinkedTo,
+  readWindowsJobNamesLinkedTo as readWindowsJobNamesLinkedToSync,
+} from '../../../../../../../utils/windows-job-execution-links.js';
 import { jobQueryScript, powershellArgs } from '../../../../../../../utils/windows-job-native.js';
 import {
   queryWindowsJobStopEvidence,
-  readWindowsJobOwnerRecords,
+  readWindowsJobOwnerRecordsAsync as readWindowsJobOwnerRecords,
+  readWindowsJobOwnerRecords as readWindowsJobOwnerRecordsSync,
   type WindowsJobOwnerRecord,
   type WindowsJobQueryExecute,
   type WindowsJobStopEvidence,
@@ -105,7 +109,9 @@ function processSnapshotScript(): string {
     '    commandLine = $_.CommandLine',
     '  }',
     '})',
-    'ConvertTo-Json -InputObject $rows -Compress -Depth 3',
+    '$boot = (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime -ErrorAction SilentlyContinue).LastBootUpTime',
+    "$bootedAt = if ($boot) { $boot.ToUniversalTime().ToString('o') }",
+    '[ordered]@{ rows = $rows; bootedAt = $bootedAt } | ConvertTo-Json -Compress -Depth 4',
   ].join('\n');
 }
 
@@ -130,13 +136,12 @@ function parseWin32ProcessIdentity(raw: string): UnixProcessIdentity | null {
   }
 }
 
-export function parseWin32ProcessSnapshot(raw: string): Win32ProcessSnapshotRow[] | null {
+function parseWin32ProcessSnapshot(raw: string) {
   try {
-    const parsed = JSON.parse(raw.replace(/^\uFEFF/, '').trim()) as unknown;
-    const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' ? [parsed] : null;
-    if (!list) return null;
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, '').trim()) as { rows?: unknown; bootedAt?: unknown } | null;
+    if (!Array.isArray(parsed?.rows) || !parsed.rows.length) return null;
     const rows: Win32ProcessSnapshotRow[] = [];
-    for (const item of list) {
+    for (const item of parsed.rows) {
       if (!item || typeof item !== 'object') return null;
       const row = item as Record<string, unknown>;
       if (!isNonNegativeSafeInt(row.pid) || !isNonNegativeSafeInt(row.ppid)) return null;
@@ -144,7 +149,7 @@ export function parseWin32ProcessSnapshot(raw: string): Win32ProcessSnapshotRow[
       const commandLine = typeof row.commandLine === 'string' ? row.commandLine : null;
       rows.push({ pid: row.pid, ppid: row.ppid, startedAt, commandLine });
     }
-    return rows;
+    return { rows, bootedAt: isValidBirthString(parsed.bootedAt) ? parsed.bootedAt : undefined };
   } catch {
     return null;
   }
@@ -219,6 +224,8 @@ function queryWindowsJobStopEvidenceSync(
 
 function collectOwnerJobTargets(
   owner: ProfileTurnOwner,
+  linkedNames: readonly string[] | null,
+  ownerRecords: Awaited<ReturnType<typeof readWindowsJobOwnerRecords>> | undefined,
 ):
   | { readonly ok: true; readonly targets: ReadonlyArray<Pick<WindowsJobOwnerRecord, 'jobName' | 'sessionId'>> }
   | { readonly ok: false; readonly reason: string } {
@@ -229,28 +236,28 @@ function collectOwnerJobTargets(
       sessionId: owner.windowsJob.sessionId,
     });
   }
-  if (owner.invocationId) {
-    const linkedNames = readWindowsJobNamesLinkedTo(owner.invocationId, owner.dataRoot);
-    if (linkedNames === null) return { ok: false, reason: 'job_links_unreadable' };
-    if (linkedNames.length > 0) {
-      const ownerRecords = readWindowsJobOwnerRecords(owner.dataRoot);
-      if (ownerRecords.invalidPaths.length > 0) return { ok: false, reason: 'job_owner_records_invalid' };
-      const recordByName = new Map(ownerRecords.records.map((entry) => [entry.jobName, entry]));
-      for (const jobName of linkedNames) {
-        if (byName.has(jobName)) continue;
-        const record = recordByName.get(jobName);
-        if (!record) return { ok: false, reason: `job_owner_record_missing:${jobName}` };
-        byName.set(jobName, { jobName: record.jobName, sessionId: record.sessionId });
-      }
+  for (const job of owner.windowsCarrierJobs ?? []) byName.set(job.jobName, job);
+  if (linkedNames === null) return { ok: false, reason: 'job_links_unreadable' };
+  if (linkedNames.length > 0) {
+    if (!ownerRecords || ownerRecords.invalidPaths.length > 0)
+      return { ok: false, reason: 'job_owner_records_invalid' };
+    const recordByName = new Map(ownerRecords.records.map((entry) => [entry.jobName, entry]));
+    for (const jobName of linkedNames) {
+      if (byName.has(jobName)) continue;
+      const record = recordByName.get(jobName);
+      if (!record) return { ok: false, reason: `job_owner_record_missing:${jobName}` };
+      byName.set(jobName, { jobName: record.jobName, sessionId: record.sessionId });
     }
   }
   return { ok: true, targets: [...byName.values()] };
 }
 
 async function resolveOwnerJobEvidenceAsync(owner: ProfileTurnOwner): Promise<Win32JobRetirementEvidence> {
-  const collected = collectOwnerJobTargets(owner);
+  const linkedNames = owner.invocationId ? await readWindowsJobNamesLinkedTo(owner.invocationId, owner.dataRoot) : [];
+  const ownerRecords = linkedNames?.length ? await readWindowsJobOwnerRecords(owner.dataRoot) : undefined;
+  const collected = collectOwnerJobTargets(owner, linkedNames, ownerRecords);
   if (!collected.ok) return { status: 'unverified', reason: collected.reason };
-  if (collected.targets.length === 0) return { status: 'none' };
+  if (collected.targets.length === 0 && owner.windowsCarrierJobs === undefined) return { status: 'none' };
   for (const target of collected.targets) {
     const evidence = await queryWindowsJobStopEvidence(target, { execute: executeWindowsJobQueryAsync });
     if (evidence.verdict !== 'absent') {
@@ -261,9 +268,11 @@ async function resolveOwnerJobEvidenceAsync(owner: ProfileTurnOwner): Promise<Wi
 }
 
 function resolveOwnerJobEvidenceSync(owner: ProfileTurnOwner): Win32JobRetirementEvidence {
-  const collected = collectOwnerJobTargets(owner);
+  const linkedNames = owner.invocationId ? readWindowsJobNamesLinkedToSync(owner.invocationId, owner.dataRoot) : [];
+  const ownerRecords = linkedNames?.length ? readWindowsJobOwnerRecordsSync(owner.dataRoot) : undefined;
+  const collected = collectOwnerJobTargets(owner, linkedNames, ownerRecords);
   if (!collected.ok) return { status: 'unverified', reason: collected.reason };
-  if (collected.targets.length === 0) return { status: 'none' };
+  if (collected.targets.length === 0 && owner.windowsCarrierJobs === undefined) return { status: 'none' };
   for (const target of collected.targets) {
     const evidence = queryWindowsJobStopEvidenceSync(target);
     if (evidence.verdict !== 'absent') {
@@ -283,14 +292,15 @@ function resolveOwnerJobEvidenceSync(owner: ProfileTurnOwner): Win32JobRetiremen
  * 3. No live child of owner PID born during owner's lifetime exists (even when its argv has no
  *    `--gemini_dir` or `CommandLine` is unreadable), and no process carries the turn marker.
  * 4. For non-preparation turns (which may spawn multi-level tool trees whose intermediate parent
- *    exits), #1838 Windows Kernel Job stop evidence (`verdict === 'absent'`) confirms the whole tree
- *    was reaped by the kernel. Any recorded job on a preparation turn must also be verified absent.
+ *    exits), a closed Windows job or a verified kernel boot after the owner's birth proves its
+ *    descendants cannot survive. Recorded jobs must always be verified absent.
  */
 export function evaluateWin32NativeTurnRetirement(
   owner: ProfileTurnOwner,
   home: string,
   snapshot: readonly Win32ProcessSnapshotRow[] | null,
   jobEvidence: Win32JobRetirementEvidence,
+  bootedAt?: string,
 ): Win32RetirementVerdict {
   if (!snapshot) return { retired: false, reason: 'snapshot_unavailable' };
   if (!isValidBirthString(owner.identity.startedAt)) return { retired: false, reason: 'owner_birth_invalid' };
@@ -339,16 +349,16 @@ export function evaluateWin32NativeTurnRetirement(
   if (jobEvidence.status === 'unverified') {
     return { retired: false, reason: jobEvidence.reason };
   }
-  if (!owner.preparation && jobEvidence.status !== 'verified_absent') {
-    // Without a closed #1838 Win32 Kernel Job (KILL_ON_JOB_CLOSE), an orphaned grandchild whose
-    // intermediate launcher exited cannot be disproved by PPID/argv scanning alone.
+  const rebooted = isValidBirthString(bootedAt) && bootedAt > owner.identity.startedAt;
+  if (!owner.preparation && jobEvidence.status !== 'verified_absent' && !rebooted) {
+    // During the same boot, PPID/argv scans cannot disprove an orphaned grandchild.
     return { retired: false, reason: 'windows_job_evidence_missing' };
   }
 
   return { retired: true, reason: 'retired_verified' };
 }
 
-function readWin32ProcessSnapshotSync(): Win32ProcessSnapshotRow[] | null {
+function readWin32ProcessSnapshotSync() {
   const result = spawnSync(windowsPowerShellPath(), powershellArgs(processSnapshotScript()), {
     encoding: 'utf8',
     timeout: POWERSHELL_TIMEOUT_MS,
@@ -360,7 +370,7 @@ function readWin32ProcessSnapshotSync(): Win32ProcessSnapshotRow[] | null {
   return parseWin32ProcessSnapshot(result.stdout);
 }
 
-function readWin32ProcessSnapshot(): Promise<Win32ProcessSnapshotRow[] | null> {
+function readWin32ProcessSnapshot(): Promise<ReturnType<typeof parseWin32ProcessSnapshot>> {
   return new Promise((resolveSnapshot) => {
     execFile(
       windowsPowerShellPath(),
@@ -426,11 +436,13 @@ export function readWin32ProcessIdentity(pid: number): Promise<UnixProcessIdenti
 export function isWin32NativeTurnRetiredSync(owner: ProfileTurnOwner, home: string): boolean {
   const snapshot = readWin32ProcessSnapshotSync();
   const jobEvidence = resolveOwnerJobEvidenceSync(owner);
-  return evaluateWin32NativeTurnRetirement(owner, home, snapshot, jobEvidence).retired;
+  return evaluateWin32NativeTurnRetirement(owner, home, snapshot?.rows ?? null, jobEvidence, snapshot?.bootedAt)
+    .retired;
 }
 
 /** Async fail-closed retirement proof on Windows. */
 export async function isWin32NativeTurnRetired(owner: ProfileTurnOwner, home: string): Promise<boolean> {
   const [snapshot, jobEvidence] = await Promise.all([readWin32ProcessSnapshot(), resolveOwnerJobEvidenceAsync(owner)]);
-  return evaluateWin32NativeTurnRetirement(owner, home, snapshot, jobEvidence).retired;
+  return evaluateWin32NativeTurnRetirement(owner, home, snapshot?.rows ?? null, jobEvidence, snapshot?.bootedAt)
+    .retired;
 }

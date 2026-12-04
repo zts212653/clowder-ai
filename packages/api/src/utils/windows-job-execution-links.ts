@@ -1,3 +1,4 @@
+import { readdir } from 'node:fs/promises';
 /**
  * #1838: which executions a Windows API job owned.
  *
@@ -134,10 +135,31 @@ export function readWindowsJobNamesLinkedTo(invocationId: string, dataDir?: stri
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
   }
+  return linkedWindowsJobNames(names, invocationId);
+}
+
+function linkedWindowsJobNames(names: string[], invocationId: string): string[] | null {
   const suffix = `.${encodeURIComponent(invocationId)}.json`;
-  // A foreign name that merely ends like this one decodes to a job no closed job matches, so it keeps
-  // the protection instead of releasing anything.
-  return names.filter((name) => name.endsWith(suffix)).map((name) => decodeURIComponent(name.slice(0, -suffix.length)));
+  try {
+    return names
+      .filter((name) => name.endsWith(suffix))
+      .map((name) => decodeURIComponent(name.slice(0, -suffix.length)));
+  } catch {
+    return null;
+  }
+}
+
+/** Read linked names without blocking other Host requests during retirement. */
+export async function readWindowsJobNamesLinkedToAsync(
+  invocationId: string,
+  dataDir?: string,
+): Promise<string[] | null> {
+  try {
+    const names = await readdir(resolveWindowsJobLinksDirectory(dataDir));
+    return linkedWindowsJobNames(names, invocationId);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
 }
 
 export function clearWindowsJobExecutionLink(path: string): void {

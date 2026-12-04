@@ -269,9 +269,29 @@ export function freezeExecutionAccountBinding(input: {
       : undefined;
   const registeredAcpAgentProvider = catConfig?.agentProvider === undefined ? registeredAcp?.agentProvider : undefined;
   const chosenAcp = catConfig?.agentProvider === undefined ? registeredAcpAgentProvider : catConfig.agentProvider;
+  const savedAgyAcp = provider === 'google' && chosenAcp === agyAdapterRef;
+  const agyProfile = catConfig?.agyProfile;
+  if (
+    savedAgyAcp &&
+    (!registeredAcp ||
+      !agyProfile?.enabled ||
+      agyProfile.carrier !== 'acp' ||
+      resolvedAccount?.client !== 'google' ||
+      resolvedAccount.authType !== 'oauth' ||
+      resolvedAccount.syntheticNative ||
+      resolvedAccount.agy ||
+      resolvedAccount.baseUrl ||
+      Object.keys(resolvedAccount.envVars ?? {}).length)
+  )
+    throw new Error('保存的 AGY ACP 成员需要原官方 ACP 配置和个人 OAuth 账号。');
   const registeredAcpLaunch =
-    registeredAcp && chosenAcp === dshDesktopAdapterRef
-      ? deepFreeze({ projectRoot, config: structuredClone(registeredAcp), environment: catConfig?.env })
+    registeredAcp && (chosenAcp === dshDesktopAdapterRef || savedAgyAcp)
+      ? deepFreeze({
+          projectRoot,
+          config: structuredClone(registeredAcp),
+          environment: catConfig?.env,
+          ...(savedAgyAcp ? { agyProfile, executionApproval: catConfig?.executionApproval } : {}),
+        })
       : undefined;
   return Object.freeze({
     catConfig,
