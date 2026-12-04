@@ -64,7 +64,6 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
         }
       : {}),
     reasoningEffortOverride: options.reasoningEffortOverride,
-    assertSessionBindingCurrent: options.assertSessionBindingCurrent,
     beforeProviderLaunch: options.beforeProviderLaunch,
     ...(options.assertSessionBindingCurrent
       ? { assertSessionBindingCurrent: options.assertSessionBindingCurrent }
