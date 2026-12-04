@@ -94,6 +94,7 @@ async function bootTheme(themeId: 'default' | 'v2') {
     return {};
   });
 
+  const portData = fixtureInput(data);
   const port = {
     get threadId() {
       return data.threadId;
@@ -101,12 +102,8 @@ async function bootTheme(themeId: 'default' | 'v2') {
     exportReady: Promise.resolve(),
     state: ui,
     needed: vi.fn(),
-    get sidebarData() {
-      return sidebar;
-    },
-    get data() {
-      return fixtureInput(data);
-    },
+    sidebarData: sidebar,
+    data: portData,
     get,
     post: vi.fn(async () => ({})),
     file: (p: string) => `/api/file/${p}`,
@@ -118,7 +115,7 @@ async function bootTheme(themeId: 'default' | 'v2') {
   } as unknown as ChatPort;
 
   await w.clowderChat.start(port, chatModels);
-  return { w, evalIn, triggerResize };
+  return { w, evalIn, triggerResize, port, data };
 }
 
 describe('generic page: full layout contract across all PDL containers', () => {
@@ -141,9 +138,12 @@ describe('generic page: full layout contract across all PDL containers', () => {
       '.vw-page-full.page { position: relative; flex: 1 1 0; min-block-size: 0; block-size: 100%; inline-size: 100%; max-inline-size: none; margin: 0; padding: 0; gap: 0; display: flex; flex-direction: column; }',
     );
     expect(blocksCss).toContain('.vw-page-full.page > .chat-head { position: absolute; z-index: var(--z-raised);');
-    expect(blocksCss).toContain('top: calc(var(--page-gap) + var(--float-stack-y, 0px));');
-    expect(blocksCss).toContain('max-width: calc(100% - 2 * var(--page-gap));');
-    expect(blocksCss).toContain('max-height: calc(100% - 2 * var(--page-gap));');
+    expect(blocksCss).toContain('top: calc(var(--float-edge-y, var(--page-gap)) + var(--float-stack-y, 0px));');
+    expect(blocksCss).toContain('left: calc(var(--float-edge-x, var(--page-gap)) + var(--float-stack-x, 0px));');
+    expect(blocksCss).toContain('max-width: calc(100% - 2 * var(--float-edge-x, var(--page-gap)));');
+    expect(blocksCss).toContain(
+      'max-height: var(--float-max-h, calc(100% - 2 * var(--float-edge-y, var(--page-gap))));',
+    );
     expect(blocksCss).toContain('flex-wrap: wrap; overflow-y: auto; overscroll-behavior: contain; }');
     expect(blocksCss).toContain('.vw-page-full.page > .chat-head > .grow { display: none; }');
     expect(blocksCss).toContain(
@@ -436,7 +436,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(first.style.getPropertyValue('--drag-x')).toBe('40px');
       expect(first.style.getPropertyValue('--drag-y')).toBe('15px');
       expect(second.style.getPropertyValue('--drag-x')).toBe('90px');
-      expect(second.style.getPropertyValue('--drag-y')).toBe('40px');
+      expect(second.style.getPropertyValue('--drag-y')).toBe('80px');
 
       // Re-render preserves both independent saved offsets
       evalIn(`render(true);`);
@@ -446,7 +446,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(after[0]?.style.getPropertyValue('--drag-x')).toBe('40px');
       expect(after[0]?.style.getPropertyValue('--drag-y')).toBe('15px');
       expect(after[1]?.style.getPropertyValue('--drag-x')).toBe('90px');
-      expect(after[1]?.style.getPropertyValue('--drag-y')).toBe('40px');
+      expect(after[1]?.style.getPropertyValue('--drag-y')).toBe('80px');
 
       // Clicking the vertical scrollbar track of an overflowing capsule must not start EDGE_DRAG
       const bar = after[0];
@@ -545,6 +545,129 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(backHead?.hasAttribute('data-dragged')).toBe(true);
       expect(backHead?.style.getPropertyValue('--drag-x')).toBe('70px');
       expect(backHead?.style.getPropertyValue('--drag-y')).toBe('40px');
+    });
+
+    it(`preserves stable per-toolbar persisted positions across conditional removal via clowderChat.update (${themeId})`, async () => {
+      const { w, evalIn, port, data } = await bootTheme(themeId);
+      const pushVote = async (active: boolean) => {
+        const project = (port.data.project ?? {}) as Record<string, unknown>;
+        port.data = {
+          ...port.data,
+          project: {
+            ...project,
+            chatOwners: {
+              vote: active
+                ? { threadId: data.threadId, value: { question: 'Poll?', status: 'active', votes: {} } }
+                : { threadId: data.threadId, value: null },
+            },
+          },
+        };
+        w.clowderChat.update(port);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      };
+
+      evalIn(`
+        VM.testCondMulti = () => ({ voting: !!VM.chatPage().vote });
+        PDL_VIEWS['test.wb.condMulti'] = {
+          vm: 'testCondMulti',
+          page: 'full',
+          blocks: [
+            { type: 'toolbar', variant: 'head', id: 'barA', when: '$.voting', items: [{ type: 'button', label: 'A', act: 'noop' }] },
+            { type: 'toolbar', variant: 'head', id: 'barB', items: [{ type: 'button', label: 'B', act: 'noop' }] },
+            { type: 'frame', key: 'wb-cond-multi', title: 'Cond Multi', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        const origView = REGION_TABS.panel.view.bind(REGION_TABS.panel);
+        REGION_TABS.panel.view = (k) => (k === 'board' ? pdlView('test.wb.condMulti') : origView(k));
+        ENGINE_PARTS.openTab('panel', 'board');
+        render(true);
+      `);
+      await pushVote(true);
+
+      const barA = w.document.getElementById('barA') as HTMLElement | null;
+      const barB = w.document.getElementById('barB') as HTMLElement | null;
+      expect(barA).not.toBeNull();
+      expect(barB).not.toBeNull();
+
+      // Drag A to (50, 30) and B to (110, 80)
+      barA?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 60, clientY: 40 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 60, clientY: 40 }));
+
+      barB?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 90 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 120, clientY: 90 }));
+
+      expect(barA?.style.getPropertyValue('--drag-x')).toBe('50px');
+      expect(barA?.style.getPropertyValue('--drag-y')).toBe('30px');
+      expect(barB?.style.getPropertyValue('--drag-x')).toBe('110px');
+      expect(barB?.style.getPropertyValue('--drag-y')).toBe('80px');
+
+      // Remove conditional bar A via official clowderChat.update(port): B must keep (110, 80)
+      await pushVote(false);
+      expect(w.document.getElementById('barA')).toBeNull();
+      const barBOnly = w.document.getElementById('barB') as HTMLElement | null;
+      expect(barBOnly?.style.getPropertyValue('--drag-x')).toBe('110px');
+      expect(barBOnly?.style.getPropertyValue('--drag-y')).toBe('80px');
+
+      // Drag B by (+20, +10) and restore A: A must stay (50, 30), B must become (130, 90)
+      barBOnly?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 30, clientY: 20 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 30, clientY: 20 }));
+
+      await pushVote(true);
+      const barARestored = w.document.getElementById('barA') as HTMLElement | null;
+      const barBRestored = w.document.getElementById('barB') as HTMLElement | null;
+      expect(barARestored?.style.getPropertyValue('--drag-x')).toBe('50px');
+      expect(barARestored?.style.getPropertyValue('--drag-y')).toBe('30px');
+      expect(barBRestored?.style.getPropertyValue('--drag-x')).toBe('130px');
+      expect(barBRestored?.style.getPropertyValue('--drag-y')).toBe('90px');
+
+      const saved = JSON.parse(evalIn(`JSON.stringify(store.get('fullFloatPos', {}))`) as string);
+      expect(saved['test.wb.condMulti#barA']).toEqual({ x: 50, y: 30 });
+      expect(saved['test.wb.condMulti#barB']).toEqual({ x: 130, y: 90 });
+    });
+
+    it(`scrolls stacked full-page head toolbars as a group when multiple rows exceed a short container (${themeId})`, async () => {
+      const { w, evalIn } = await bootTheme(themeId);
+      evalIn(`
+        VM.testStackScroll = () => ({});
+        PDL_VIEWS['test.wb.stackScroll'] = {
+          vm: 'testStackScroll',
+          page: 'full',
+          blocks: [
+            { type: 'toolbar', variant: 'head', items: [{ type: 'button', label: 'Row 1', act: 'noop' }] },
+            { type: 'toolbar', variant: 'head', items: [{ type: 'button', label: 'Row 2', act: 'noop' }] },
+            { type: 'toolbar', variant: 'head', items: [{ type: 'button', label: 'Row 3', act: 'noop' }] },
+            { type: 'toolbar', variant: 'head', items: [{ type: 'button', label: 'Row 4', act: 'noop' }] },
+            { type: 'frame', key: 'wb-stack-scroll', title: 'Stack Scroll', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        const origView = REGION_TABS.panel.view.bind(REGION_TABS.panel);
+        REGION_TABS.panel.view = (k) => (k === 'board' ? pdlView('test.wb.stackScroll') : origView(k));
+        ENGINE_PARTS.openTab('panel', 'board');
+        render(true);
+      `);
+
+      const vw = w.document.querySelector('aside.panel .vw-page-full.page') as HTMLElement | null;
+      const heads = Array.from(vw?.querySelectorAll(':scope > .chat-head') ?? []) as HTMLElement[];
+      expect(heads).toHaveLength(4);
+      if (vw) {
+        vw.getBoundingClientRect = () =>
+          ({ left: 0, top: 0, right: 240, bottom: 110, width: 240, height: 110, x: 0, y: 0, toJSON() {} }) as DOMRect;
+        for (const hEl of heads) {
+          hEl.getBoundingClientRect = () =>
+            ({ left: 8, top: 4, right: 228, bottom: 40, width: 220, height: 36, x: 8, y: 4, toJSON() {} }) as DOMRect;
+        }
+        evalIn(`restoreFullFloatPos();`);
+        // 4 full-width rows (36*4 + 4*3 = 156px) in 102px available height -> maxScroll = 54px
+        expect(heads[3]?.style.getPropertyValue('--float-stack-y')).toBe('120px');
+        const wheelEvt = new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 80 });
+        heads[0]?.dispatchEvent(wheelEvt);
+        expect(wheelEvt.defaultPrevented).toBe(true);
+        // After scrolling down by maxScroll (54px), row 4 moves up to 120 - 54 = 66px (bottom 66+36+4 = 106 <= 110)
+        expect(heads[3]?.style.getPropertyValue('--float-stack-y')).toBe('66px');
+      }
     });
   }
 });

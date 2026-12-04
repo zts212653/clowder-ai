@@ -653,7 +653,7 @@ Object.assign(PDL_BLOCKS, {
     if (!inner.replace(/<span class="grow"><\/span>/g, '') && b.id == null) return '';   /* 里面只剩撑开的空白（按钮都按条件藏了）：整条不画 */
     const tone = pv(b.tone, sc, root), tag = b.form ? 'form' : 'div', cls = BAR[v] + (tone ? ' vw-t-' + tone : '');
     /* id / hidden：保存栏这类由别处按 id 显示、隐藏的条 */
-    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (hidden ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
+    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (v === 'head' ? fullHeadSlotAttr(b) : '') + (hidden ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
   },
   section: function (b, sc, root) {
     /* 小节里直接是设置行（rows / from / row）：设置行组就是它的正文（系统配置这类按数据结构走的小节） */
@@ -989,13 +989,23 @@ Object.assign(PV_DRAW, { node: pvNode, control: pvControl, load: pvLoad, toc: pv
    复用组件库唯一的拖动机制（EDGE_DRAG，整块可拖，轻点照常触发按钮）；偏移按视图记在本地存储里，容器缩放时夹在可视区内 */
 const FULL_FLOAT_SEL = '.vw-page-full.page > .chat-head, :is(.cover-in, .main-col, .main, .layer:not(.layer-covered)):not(.layer-covered):has(> .vw-page-full.page, > .page > .vw-page-full.page) > .back-head';
 const FULL_FLOAT_POS = store.get('fullFloatPos', {}) || {};
+function fullHeadSlotAttr(b) {
+  const v = PV.viewId && pdlLoc(PDL_VIEWS[PV.viewId]), bs = v && Array.isArray(v.blocks) ? v.blocks : null;
+  if (!bs) return '';
+  const heads = bs.filter(function (x) { return x && x.type === 'toolbar' && x.variant === 'head'; });
+  if (heads.length <= 1) return '';
+  const idx = heads.indexOf(b);
+  return idx >= 0 ? ' data-head-slot="' + idx + '"' : '';
+}
 function fullFloatKey(el) {
   const vw = el.closest('.vw-page-full') || (el.parentElement && el.parentElement.querySelector(':scope > .vw-page-full, :scope > .page > .vw-page-full'));
   const base = vw && vw.dataset.view ? vw.dataset.view : '';
   if (!base || !el.classList.contains('chat-head')) return base;
+  const slot = el.dataset.headSlot;
+  if (slot != null) return el.id ? base + '#' + el.id : base + ':head:' + slot;
   const heads = Array.prototype.slice.call(vw.querySelectorAll(':scope > .chat-head'));
-  const idx = heads.indexOf(el);
-  return idx > 0 ? base + ':head:' + idx : base;
+  if (heads.length > 1) return el.id ? base + '#' + el.id : base + ':head:' + heads.indexOf(el);
+  return base;
 }
 function fullFloatPad() {
   return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sp-xs')) || 4;
@@ -1019,19 +1029,100 @@ function liveFullFloat(el, k) {
   }
   return null;
 }
+function clearFullFloatStack(el) {
+  el.style.removeProperty('--float-stack-x');
+  el.style.removeProperty('--float-stack-y');
+  el.style.removeProperty('--float-max-h');
+}
 function stackFullFloats() {
-  const gap = fullFloatPad();
+  const pad = fullFloatPad();
   document.querySelectorAll('.vw-page-full.page').forEach(function (vw) {
-    let y = 0;
+    const vr = vw.getBoundingClientRect(), W = vr.width, H = vr.height;
+    const pageGap = parseFloat(getComputedStyle(vw).getPropertyValue('--page-gap')) || 16;
+    const compact = H > 0 && H < 200;
+    const edgeX = compact ? Math.min(pageGap, pad * 2) : pageGap;
+    const edgeY = compact ? pad : pageGap;
+    const flow = [];
     vw.querySelectorAll(':scope > .chat-head').forEach(function (el) {
-      if (el.hidden) { el.style.removeProperty('--float-stack-y'); return; }
-      if (y > 0) el.style.setProperty('--float-stack-y', y + 'px');
-      else el.style.removeProperty('--float-stack-y');
-      const h = el.getBoundingClientRect().height;
-      if (h > 0) y += Math.ceil(h) + gap;
+      if (el.hidden) { clearFullFloatStack(el); return; }
+      if (compact) { el.style.setProperty('--float-edge-x', edgeX + 'px'); el.style.setProperty('--float-edge-y', edgeY + 'px'); }
+      else { el.style.removeProperty('--float-edge-x'); el.style.removeProperty('--float-edge-y'); }
+      const k = fullFloatKey(el);
+      if (k && FULL_FLOAT_POS[k]) { clearFullFloatStack(el); return; }
+      flow.push(el);
+    });
+    if (flow.length <= 1) {
+      if (flow[0]) clearFullFloatStack(flow[0]);
+      vw._floatStackMax = 0; vw._floatStackScroll = 0; vw._floatStackRows = [];
+      return;
+    }
+    flow.forEach(clearFullFloatStack);
+    const availW = W > 0 ? Math.max(0, W - 2 * edgeX) : 0;
+    const availH = H > 0 ? Math.max(0, H - 2 * edgeY) : 0;
+    const rows = [];
+    let cur = [], rowX = 0, rowH = 0;
+    flow.forEach(function (el) {
+      const r = el.getBoundingClientRect(), w = Math.ceil(r.width), h = Math.ceil(r.height);
+      const wrap = cur.length && (availW > 0 ? rowX + w > availW : true);
+      if (wrap) { rows.push({ items: cur, h: rowH, cap: 0, y: 0 }); cur = []; rowX = 0; rowH = 0; }
+      cur.push({ el: el, w: w, h: h, x: rowX });
+      rowX += w > 0 ? w + pad : 0;
+      rowH = Math.max(rowH, h);
+    });
+    if (cur.length) rows.push({ items: cur, h: rowH, cap: 0, y: 0 });
+    const rawTotal = rows.reduce(function (s, row) { return s + row.h; }, 0) + Math.max(0, rows.length - 1) * pad;
+    if (availH > 0 && rawTotal > availH) {
+      const minRowH = 40;
+      let fixed = 0; const tall = [];
+      rows.forEach(function (row) { if (row.h <= 44) { row.cap = row.h; fixed += row.h; } else tall.push(row); });
+      if (tall.length) {
+        const rem = availH - fixed - Math.max(0, rows.length - 1) * pad;
+        const share = Math.max(minRowH, Math.floor(rem / tall.length));
+        tall.forEach(function (row) { row.cap = Math.min(row.h, share); });
+      }
+    }
+    let y = 0;
+    rows.forEach(function (row) {
+      const rh = row.cap || row.h;
+      row.y = y;
+      if (rh > 0) y += rh + pad;
+    });
+    const totalH = y > 0 ? y - pad : 0;
+    const maxScroll = availH > 0 ? Math.max(0, totalH - availH) : 0;
+    const scrollY = Math.min(maxScroll, Math.max(0, vw._floatStackScroll || 0));
+    vw._floatStackMax = maxScroll; vw._floatStackScroll = scrollY; vw._floatStackRows = rows;
+    rows.forEach(function (row) {
+      row.items.forEach(function (it) {
+        if (it.x > 0) it.el.style.setProperty('--float-stack-x', it.x + 'px');
+        else it.el.style.removeProperty('--float-stack-x');
+        const sy = row.y - scrollY;
+        if (sy !== 0) it.el.style.setProperty('--float-stack-y', sy + 'px');
+        else it.el.style.removeProperty('--float-stack-y');
+        if (row.cap && row.cap < row.h) it.el.style.setProperty('--float-max-h', row.cap + 'px');
+        else it.el.style.removeProperty('--float-max-h');
+      });
     });
   });
 }
+document.addEventListener('wheel', function (e) {
+  const head = e.target && e.target.closest && e.target.closest('.vw-page-full.page > .chat-head');
+  if (!head || !e.deltaY) return;
+  const vw = head.closest('.vw-page-full.page'), maxScroll = vw && vw._floatStackMax;
+  if (!maxScroll) return;
+  const down = e.deltaY > 0;
+  const selfScroll = head.scrollHeight > head.clientHeight + 1 && (down ? head.scrollTop + head.clientHeight < head.scrollHeight - 1 : head.scrollTop > 1);
+  if (selfScroll) return;
+  const prev = vw._floatStackScroll || 0, next = Math.min(maxScroll, Math.max(0, prev + e.deltaY));
+  if (next === prev) return;
+  e.preventDefault();
+  vw._floatStackScroll = next;
+  (vw._floatStackRows || []).forEach(function (row) {
+    row.items.forEach(function (it) {
+      const k = fullFloatKey(it.el);
+      if (!k || !FULL_FLOAT_POS[k]) it.el.style.setProperty('--float-stack-y', (row.y - next) + 'px');
+    });
+  });
+}, { passive: false });
 EDGE_DRAG.push({
   find: function (t, e) {
     if (!t || !t.closest || t.closest('input, textarea, select, label, [contenteditable]:not([contenteditable="false"])')) return null;
@@ -1044,7 +1135,17 @@ EDGE_DRAG.push({
     return { el: el, whole: true };
   },
   start: function (el, e0) {
-    const k = fullFloatKey(el), cur = clampFullFloat(el, FULL_FLOAT_POS[k] || { x: 0, y: 0 }), sx = e0.clientX, sy = e0.clientY;
+    const k = fullFloatKey(el), sx = e0.clientX, sy = e0.clientY;
+    let cur;
+    if (k && FULL_FLOAT_POS[k]) {
+      cur = clampFullFloat(el, FULL_FLOAT_POS[k]);
+    } else {
+      const ox = parseFloat(el.style.getPropertyValue('--float-stack-x')) || 0;
+      const oy = parseFloat(el.style.getPropertyValue('--float-stack-y')) || 0;
+      clearFullFloatStack(el);
+      cur = clampFullFloat(el, { x: ox, y: oy });
+      if (ox || oy) dragOffset(el, cur);
+    }
     let active = el, last = cur;
     return {
       move: function (e) {
