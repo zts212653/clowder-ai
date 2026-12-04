@@ -4775,9 +4775,12 @@ export class QueueProcessor {
     if (started !== true) {
       this.emitContinuationDiagnostic(threadId, entryCat, 'start_rejected', 0, entry.id);
       if (started !== false) return { started: false, waitingTaskHandoff: started };
+      const pending = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entry.id);
+      // A refused handoff can retire its own head; the next eligible entry still needs this drain.
+      if (!pending) return { started: false, progressed: true };
       if (
         selectedTargetCats.some((target) => automaticAdmission.stoppedTargets.has(target)) &&
-        this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entry.id)?.status === 'queued'
+        pending.status === 'queued'
       ) {
         return { started: false, progressed: true };
       }

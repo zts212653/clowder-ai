@@ -210,6 +210,8 @@ const log = createModuleLogger('redis-message-store');
 const DEFAULT_LIMIT = 50;
 const DEFAULT_TTL_SECONDS = 0; // persistent — set >0 via env to enable expiry
 const PAW_FEEL_SOURCE_READ_BATCH_SIZE = 100;
+/** Handled-history messages read per pipeline round trip. */
+const HANDLED_USER_MENTION_READ_BATCH = 256;
 const PAW_FEEL_SOURCE_FIELDS = [
   'id',
   'threadId',
@@ -1291,13 +1293,24 @@ export class RedisMessageStore {
   async listHandledUserMentions(userId: string): Promise<StoredMessage[]> {
     await this.migrateHandledMentions(userId);
     const history = await this.redis.hgetall(`msg:user-requests:handled:${userId}`);
-    const messages = await Promise.all(Object.keys(history).map((id) => this.getById(id)));
-    return messages
-      .filter(
-        (m): m is StoredMessage =>
-          m !== null && m.userId === userId && m.threadId === history[m.id] && userMentionEvent(m) === 'request',
-      )
-      .sort((a, b) => b.id.localeCompare(a.id));
+    const ids = Object.keys(history);
+    const handled: StoredMessage[] = [];
+    // The handled history only grows: read it in pipelined batches instead of one HGETALL promise per
+    // handled mention, so the API never holds the whole history's replies and commands at once.
+    for (let offset = 0; offset < ids.length; offset += HANDLED_USER_MENTION_READ_BATCH) {
+      const batch = ids.slice(offset, offset + HANDLED_USER_MENTION_READ_BATCH);
+      const pipeline = this.redis.pipeline();
+      for (const id of batch) pipeline.hgetall(MessageKeys.detail(id));
+      const replies = await pipeline.exec();
+      for (let index = 0; index < batch.length; index += 1) {
+        const hash = readAuthoritativeHash(replies?.[index], 'handled user mention batch');
+        const m = hash ? this.hydrateHash(hash) : null;
+        if (m && m.userId === userId && m.threadId === history[m.id] && userMentionEvent(m) === 'request') {
+          handled.push(m);
+        }
+      }
+    }
+    return handled.sort((a, b) => b.id.localeCompare(a.id));
   }
 
   async getUserMentionHandlingMetadata(userId: string): Promise<Record<string, UserMentionHandlingMetadata>> {
