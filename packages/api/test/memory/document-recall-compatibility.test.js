@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
+import { rankLexicalBackfillRows } from '../../dist/domains/memory/lexical-backfill.js';
 
 let store;
 let flags;
@@ -109,6 +110,66 @@ it('does not let a keyword-only weak conversation block a stronger conversation 
     assert.deepEqual(
       page.map((item) => item.anchor),
       all.slice(0, 5).map((item) => item.anchor),
+    );
+  }
+});
+
+it('honors compatible legacy precedence behind an equal-coverage document prerequisite', async () => {
+  await store.upsert([
+    { ...row('doc:new', 'feature', '标签 刷新'), keywords: ['标签'], updatedAt: '2026-06-01T00:00:00Z' },
+    { ...row('doc:legacy', 'feature', 'sqlite migration'), keywords: ['sqlite'] },
+    { ...row('thread:legacy', 'thread', 'sqlite migration'), updatedAt: '2025-01-01T00:00:00Z' },
+  ]);
+  const query = 'sqlite migration 侧栏里的标签刚改好，刷新页面之后标签又变回去了';
+  const expected = ['doc:new', 'doc:legacy', 'thread:legacy'];
+  const docs = await store.search(query, { scope: 'docs', limit: 5 });
+  assert.deepEqual(
+    docs.map((item) => item.anchor),
+    expected.slice(0, 2),
+  );
+  for (const scope of ['all', undefined]) {
+    for (const limit of [1, 2, 5]) {
+      const result = await store.search(query, { scope, limit });
+      assert.deepEqual(
+        result.map((item) => item.anchor),
+        expected.slice(0, limit),
+      );
+    }
+  }
+});
+
+it('keeps document prerequisites when equal-coverage legacy preferences form a cycle', async () => {
+  await store.upsert([
+    { ...row('doc:rare', 'feature', '标签 刷新'), updatedAt: '2020-01-01T00:00:00Z' },
+    { ...row('doc:legacy', 'feature', 'sqlite migration'), keywords: ['sqlite'] },
+    { ...row('thread:legacy', 'thread', 'sqlite migration'), updatedAt: '2025-01-01T00:00:00Z' },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      ...row(`doc:common-${i}`, 'feature', 'sqlite migration'),
+      updatedAt: '2021-01-01T00:00:00Z',
+    })),
+  ]);
+  const query = 'sqlite migration 标签 刷新';
+  const legacy = rankLexicalBackfillRows(
+    store.getDb().prepare('SELECT * FROM evidence_docs').all(),
+    query.split(' '),
+  ).rows.map((item) => item.anchor);
+  const docs = (await store.search(query, { scope: 'docs', limit: 30 })).map((item) => item.anchor);
+  assert.ok(legacy.indexOf('doc:legacy') < legacy.indexOf('thread:legacy'));
+  assert.ok(legacy.indexOf('thread:legacy') < legacy.indexOf('doc:rare'));
+  assert.deepEqual(docs.slice(0, 2), ['doc:rare', 'doc:legacy']);
+  // doc:rare -> doc:legacy -> thread:legacy -> doc:rare is cyclic.
+  // Retain the document prerequisite and release the earliest remaining legacy hit with it.
+  const expected = ['doc:rare', 'doc:legacy', 'thread:legacy'];
+  for (const scope of ['all', undefined]) {
+    const all = await store.search(query, { scope, limit: 30 });
+    const page = await store.search(query, { scope, limit: 3 });
+    assert.deepEqual(
+      page.map((item) => item.anchor),
+      expected,
+    );
+    assert.deepEqual(
+      all.slice(0, 3).map((item) => item.anchor),
+      expected,
     );
   }
 });

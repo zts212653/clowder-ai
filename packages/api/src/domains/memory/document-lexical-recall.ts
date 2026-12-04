@@ -156,6 +156,15 @@ export function rankChineseDocumentBackfillRows<T extends RecallRow>(
   // word-boundary/lesson and literal ranking whenever clue coverage ties.
   documents.sort((a, b) => strength(b) - strength(a));
   conversations.sort((a, b) => strength(b) - strength(a));
+  // Within one coverage group, a document prerequisite inherits the earliest
+  // remaining literal position. Thus both merge keys are monotone, even when
+  // document relevance reverses legacy order. In a cycle, lane order wins.
+  const documentPriority = documents.map(originalPosition);
+  for (let i = documents.length - 2; i >= 0; i--) {
+    if (strength(documents[i]) === strength(documents[i + 1])) {
+      documentPriority[i] = Math.min(documentPriority[i], documentPriority[i + 1]);
+    }
+  }
   const result: T[] = [];
   let docIndex = 0;
   let conversationIndex = 0;
@@ -169,7 +178,7 @@ export function rankChineseDocumentBackfillRows<T extends RecallRow>(
       (document &&
         (strength(document) > strength(conversation) ||
           (strength(document) === strength(conversation) &&
-            originalPosition(document) < originalPosition(conversation))));
+            documentPriority[docIndex] < originalPosition(conversation))));
     if (documentFirst) {
       if (document) result.push(document);
       docIndex++;
