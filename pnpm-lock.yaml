@@ -39,6 +39,19 @@ importers:
         specifier: ^2.8.1
         version: 2.8.2
 
+  packages/agent-contract:
+    dependencies:
+      '@cat-cafe/shared':
+        specifier: workspace:*
+        version: link:../shared
+      zod:
+        specifier: ^3.22.4
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.3.3
+        version: 5.9.3
+
   packages/api:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
