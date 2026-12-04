@@ -16,8 +16,10 @@ import { clearAuthTestNamespace, createAuthTestNamespace } from './helpers/redis
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
 
 const namespace = createAuthTestNamespace('watcher');
+const options = { skip: redisIsolationSkipReason(process.env.REDIS_URL) };
 let redis;
 before(async () => {
+  if (options.skip) return;
   assertRedisIsolationOrThrow(process.env.REDIS_URL, 'F335 watcher');
   redis = createRedisClient({ url: process.env.REDIS_URL, keyPrefix: namespace });
   await redis.ping();
@@ -28,8 +30,6 @@ after(async () => {
     await redis.quit();
   }
 });
-const options = { skip: redisIsolationSkipReason(process.env.REDIS_URL) };
-
 test(
   'selected scope and per-thread choices persist, and scope changes fence already prepared output',
   options,
