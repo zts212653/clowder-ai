@@ -72,6 +72,8 @@ import type {
   InvocationActionLeaseCarrier,
   InvocationRecord,
   InvocationStatus,
+  InvocationToolCounts,
+  InvocationUsageIdentity,
 } from '../../stores/ports/InvocationRecordStore.js';
 import { classifyInvocationRecoveryStatus } from '../../stores/ports/invocation-state-machine.js';
 import {
@@ -88,6 +90,7 @@ import {
 import type { IThreadStore } from '../../stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../stores/ports/TurnExecutionStore.js';
 import { canViewMessage, getTimelineOrderTime, resolveDeliveryTimelineScore } from '../../stores/visibility.js';
+import { classifyTool } from '../../tool-usage/classify.js';
 import {
   type AgentClientActiveRunDispatcher,
   type AgentMessage,
@@ -5249,6 +5252,13 @@ export class QueueProcessor {
 
     let controller: AbortController | undefined;
     let invocationId: string | undefined;
+    const toolCounts = new Map<string, InvocationToolCounts>();
+    const usageIdentities = new Map<string, InvocationUsageIdentity>();
+    const seenToolCalls = new Set<string>();
+    const observedUsageFacts = () => ({
+      ...(toolCounts.size ? { toolCounts: Object.fromEntries(toolCounts) } : {}),
+      ...(usageIdentities.size ? { usageIdentityByCat: Object.fromEntries(usageIdentities) } : {}),
+    });
     let expectedInvocationStatus: InvocationStatus = 'queued';
     let expectedRecordSourceId: string | null = messageId ?? null;
     let finalStatus: InvocationFinalStatus = 'failed';
@@ -7011,10 +7021,35 @@ export class QueueProcessor {
         // and the connector delivery path. Without this, queue-* and connector-* invocations
         // succeed but never write usageByCat, dropping ~159/164 records from the daily report.
         // RouterLike.routeExecution yields an opaque record type, so narrow metadata via local cast.
+        if (msg.catId && msg.type === 'tool_use') {
+          const facts = msg as Partial<AgentMessage>;
+          // Providers without a call ID are counted once per observed tool_use event.
+          const call = facts.toolUseId && JSON.stringify([msg.catId, facts.toolUseId]);
+          if (!call || !seenToolCalls.has(call)) {
+            if (call) seenToolCalls.add(call);
+            const counts = toolCounts.get(msg.catId) ?? { native: 0, mcp: 0, skill: 0 };
+            const category = classifyTool(facts.toolName ?? 'unknown', undefined).category;
+            counts[category === 'native' && facts.toolSource === 'mcp' ? 'mcp' : category] += 1;
+            toolCounts.set(msg.catId, counts);
+          }
+        }
         if (msg.type === 'done' && msg.catId) {
-          const metadata = (msg as { metadata?: { usage?: TokenUsage } }).metadata;
+          const metadata = (msg as Partial<AgentMessage>).metadata;
           if (metadata?.usage) {
-            collectedUsage.set(msg.catId, mergeTokenUsage(collectedUsage.get(msg.catId), metadata.usage));
+            collectedUsage.set(
+              msg.catId,
+              mergeTokenUsage(collectedUsage.get(msg.catId), {
+                ...metadata.usage,
+                ...(metadata.executionAccount ? { executionAccount: metadata.executionAccount } : {}),
+              }),
+            );
+            if (!toolCounts.has(msg.catId)) toolCounts.set(msg.catId, { native: 0, mcp: 0, skill: 0 });
+            const carrier = metadata.usageCarrier;
+            usageIdentities.set(msg.catId, {
+              model: metadata.servedModel ?? (metadata.modelVerified === false ? 'unknown' : metadata.model),
+              provider: metadata.provider,
+              ...(carrier ? { carrier } : {}),
+            });
           }
         }
         if (msg.type === 'done' && typeof errorCode === 'string' && errorCode !== 'INVOCATION_CANCELLED') {
@@ -7314,7 +7349,7 @@ export class QueueProcessor {
         if (cursorBoundaries.size > 0) {
           await router.ackCollectedCursors(userId, threadId, cursorBoundaries);
         }
-        await invocationRecordStore.update(invocationId, { status: 'canceled' });
+        await invocationRecordStore.update(invocationId, { status: 'canceled', ...observedUsageFacts() });
         finalStatus = hostCanceled ? 'canceled' : aggFinalStatus;
         // Suppress auto-resume ONLY for cancelAll (stop everything), NOT single-cat cancel.
         // Single-cat cancel should still auto-resume the next queued entry (backward compat).
@@ -7332,6 +7367,7 @@ export class QueueProcessor {
         await invocationRecordStore.update(invocationId, {
           status: 'failed',
           error: `Message delivered but persistence failed: ${errorDetail}`,
+          ...observedUsageFacts(),
         });
         socketManager.broadcastAgentMessage(
           {
@@ -7364,6 +7400,7 @@ export class QueueProcessor {
         await invocationRecordStore.update(invocationId, {
           status: 'failed',
           error: governanceErrorCode,
+          ...observedUsageFacts(),
         });
         finalStatus = 'failed';
         await this.cleanupStreamingOnFailure(threadId, invocationId, streamStartPromise, log);
@@ -7433,7 +7470,7 @@ export class QueueProcessor {
             log,
             'completion_preflight_rejected',
           );
-          await invocationRecordStore.update(invocationId, { status: 'canceled' });
+          await invocationRecordStore.update(invocationId, { status: 'canceled', ...observedUsageFacts() });
           responseText = '';
           finalStatus = 'canceled';
           return executionResult('canceled');
@@ -7471,6 +7508,7 @@ export class QueueProcessor {
         update: {
           status: 'succeeded',
           successfulCatIds: terminalDispositions.getSuccessfulCatIds() as CatId[],
+          ...observedUsageFacts(),
           // #845 fix: carry token usage same as messages.ts:1152-1158. Without this, queued/connector
           // succeeded invocations never recorded usageByCat → daily stats undercount.
           ...(collectedUsage.size > 0
@@ -7567,6 +7605,7 @@ export class QueueProcessor {
           await invocationRecordStore.update(invocationId, {
             status: 'failed',
             error: undeliverableFailureWake ?? errMsg,
+            ...observedUsageFacts(),
           });
         }
         if (exposeFailure) {

@@ -90,6 +90,7 @@ export async function neutralFixture(t, options = {}) {
     projectRoot: root,
     threadOwnerUserId: owner,
     messageStore: messages,
+    ...(options.invocationRecordStore ? { invocationRecordStore: options.invocationRecordStore } : {}),
     ...(options.taskStore ? { taskStore: options.taskStore } : {}),
     threadStore: threads,
     ...(options.conversationStorage ? { conversationStorage: options.conversationStorage } : {}),
