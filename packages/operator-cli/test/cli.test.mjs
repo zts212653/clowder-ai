@@ -33,6 +33,33 @@ async function fixture(fn, hostname = '127.0.0.1') {
       res.end('{"code":"THREAD_DELETING"}');
       return;
     }
+    if (req.headers['x-cat-cafe-user'] === 'routing-confirm') {
+      res.writeHead(409);
+      res.end(
+        JSON.stringify({
+          code: 'ROUTING_CONFIRMATION_REQUIRED',
+          error: '指定角色当前不可用，请确认实际接收者后再发送。',
+          unavailable: [{ catId: 'dsh', displayName: '小鲸鱼' }],
+          targets: [{ catId: 'kimi', displayName: '梵花猫' }],
+        }),
+      );
+      return;
+    }
+    if (req.headers['x-cat-cafe-user'] === 'noisy-error') {
+      res.writeHead(500);
+      res.end(
+        JSON.stringify({
+          error: `\u001b[31mboom\u001b[0m\n::error::injected\r\n${'x'.repeat(5000)}`,
+          code: 'BAD\u001b[0m\nCODE',
+        }),
+      );
+      return;
+    }
+    if (req.headers['x-cat-cafe-user'] === 'control-only-error') {
+      res.writeHead(500);
+      res.end(JSON.stringify({ error: '\u001b\r\n\t', code: '\u0007' }));
+      return;
+    }
     res.setHeader('content-type', 'application/json');
     res.end(
       JSON.stringify(
@@ -142,6 +169,29 @@ test('rejects expired sessions before a write and reports HTTP failures', async 
     assert.match(deleting.err, /HTTP 409/);
     assert.match(deleting.err, /code=THREAD_DELETING/);
     assert.equal(deleting.out, '');
+    const routingConfirm = await run(base, ['messages', 'send', '--thread', 't', '--text', '@dsh hi'], {
+      CAT_CAFE_USER: 'routing-confirm',
+    });
+    assert.equal(routingConfirm.code, 3);
+    assert.match(routingConfirm.err, /HTTP 409/);
+    assert.match(routingConfirm.err, /code=ROUTING_CONFIRMATION_REQUIRED/);
+    assert.match(routingConfirm.err, /error=指定角色当前不可用，请确认实际接收者后再发送。/);
+    assert.equal(routingConfirm.out, '');
+    const noisy = await run(base, ['threads', 'list'], { CAT_CAFE_USER: 'noisy-error' });
+    assert.equal(noisy.code, 3);
+    assert.equal(noisy.out, '');
+    const noisyLine = noisy.err.trimEnd();
+    assert.equal(noisyLine.includes('\n'), false);
+    assert.equal(/\p{Cc}/u.test(noisyLine), false);
+    assert.ok(!noisyLine.split('\n').some((line) => line.startsWith('::error::')));
+    assert.ok(noisyLine.includes('code=BAD[0m CODE'));
+    assert.ok(noisyLine.includes('...'));
+    assert.equal(noisyLine.includes('x'.repeat(250)), false);
+    assert.ok(noisy.err.length < 300);
+    const controlOnly = await run(base, ['threads', 'list'], { CAT_CAFE_USER: 'control-only-error' });
+    assert.equal(controlOnly.code, 3);
+    assert.equal(controlOnly.out, '');
+    assert.equal(controlOnly.err, 'Host API returned HTTP 500\n');
   }));
 
 test('remote HTTP cookies require explicit opt-in before any request; header identity remains allowed', async (t) => {

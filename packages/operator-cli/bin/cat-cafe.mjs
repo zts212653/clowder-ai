@@ -19,6 +19,16 @@ class CliError extends Error {
 const fail = (message) => {
   throw new CliError(message, 2);
 };
+const MAX_ERROR_DETAIL_LENGTH = 200;
+function sanitizeErrorDetail(value) {
+  const clean = value
+    .replace(/[\r\n\t\u2028\u2029]+/g, ' ')
+    .replace(/\p{Cc}+/gu, '')
+    .trim();
+  if (!clean) return '';
+  const chars = [...clean];
+  return chars.length > MAX_ERROR_DETAIL_LENGTH ? `${chars.slice(0, MAX_ERROR_DETAIL_LENGTH).join('')}...` : clean;
+}
 
 function parse(args) {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) return { help: true };
@@ -105,9 +115,11 @@ async function main() {
     }
     if (!response.ok) {
       const data = await response.json().catch(() => null);
-      const details = ['error', 'code']
-        .filter((key) => typeof data?.[key] === 'string' && data[key])
-        .map((key) => `${key}=${data[key]}`);
+      const details = ['error', 'code'].flatMap((key) => {
+        if (typeof data?.[key] !== 'string') return [];
+        const value = sanitizeErrorDetail(data[key]);
+        return value ? [`${key}=${value}`] : [];
+      });
       throw new CliError(
         `Host API returned HTTP ${response.status}${details.length ? `: ${details.join('; ')}` : ''}`,
         3,
