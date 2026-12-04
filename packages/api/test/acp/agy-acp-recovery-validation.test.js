@@ -1,6 +1,6 @@
 import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import childProcess, { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import fs, {
   existsSync,
@@ -1276,5 +1276,85 @@ test('AGY ACP carriers exclude recovery through startup, warm reuse, and the las
       child.exit();
     });
     await pool.closeAll();
+  }
+});
+
+test('Windows ACP launch registers every carrier Job on the shared profile before it can run', async (t) => {
+  const {
+    input: { profileHome, workspaceRoot },
+  } = fixture(t);
+  if (process.platform === 'win32') {
+    const execFile = childProcess.execFile;
+    t.mock.method(childProcess, 'execFile', (command, args, options, done) => {
+      const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+      if (!script.includes(`ProcessId = ${process.pid}"`)) return execFile(command, args, options, done);
+      done(null, JSON.stringify({ pid: process.pid, ppid: process.ppid, startedAt: '2026-01-01T01:02:03.0000000Z' }));
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+  }
+  const leasePath = join(profileHome, '.cat-cafe-native-turn.sqlite');
+  const readOwner = () => {
+    const db = new Database(leasePath, { readonly: true });
+    try {
+      const row = db.prepare('SELECT owner FROM native_profile_turn WHERE slot = 1').get();
+      return row ? JSON.parse(row.owner) : undefined;
+    } finally {
+      db.close();
+    }
+  };
+  const jobs = [1, 2].map((sessionId) => ({
+    jobName: `Local\\ClowderProviderJob-00000000-0000-4000-8000-00000000000${sessionId}`,
+    sessionId,
+  }));
+  const attempts = [];
+  const clients = jobs.map((job, index) => {
+    const child = Object.assign(new EventEmitter(), {
+      pid: 43000 + index,
+      exitCode: 0,
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    child.stdin.once('data', (line) => {
+      const { id } = JSON.parse(line.toString());
+      setImmediate(() => child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result: {} })}\n`));
+    });
+    return new AcpClient({
+      command: 'synthetic-agy',
+      args: [],
+      cwd: workspaceRoot,
+      preparedSpawn: { command: 'synthetic-agy', args: [] },
+      acquireCarrierLease: () => retainAgyAcpProfileCarrier(profileHome, true),
+      prepareProviderHost: async () => {
+        const { identity } = readOwner();
+        return {
+          job: {
+            ...job,
+            controller: { pid: identity.pid, createdAt: identity.startedAt },
+            path: join(profileHome, `synthetic-job-${index}.json`),
+          },
+          launch() {
+            attempts.push(readOwner().windowsCarrierJobs);
+            return child;
+          },
+          close: async () => ({ verdict: 'absent' }),
+        };
+      },
+    });
+  });
+  try {
+    await clients[0].initialize();
+    await clients[1].initialize();
+    assert.deepEqual(attempts, [[jobs[0]], jobs]);
+    await clients[0].close();
+    assert.deepEqual(readOwner().windowsCarrierJobs, [jobs[1]]);
+    await clients[1].close();
+    assert.equal(readOwner(), undefined);
+  } finally {
+    await Promise.all(clients.map((client) => client.close()));
   }
 });
