@@ -240,6 +240,8 @@ export async function planOrdinaryCodexProcess(
   }
 
   const active = Object.entries(servers).filter(([, value]) => value.enabled !== false);
+  const mcpTimeoutMs = 30_000;
+  const mcpSignal = AbortSignal.any([signal, AbortSignal.timeout(mcpTimeoutMs)]);
   const sharedMcpPolicy = await Promise.all(
     active.map(async ([name, value]) => {
       const origin = new URL(callback?.CAT_CAFE_API_URL ?? '');
@@ -262,8 +264,8 @@ export async function planOrdinaryCodexProcess(
       const transport = new StreamableHTTPClientTransport(target, { requestInit: { headers, redirect: 'error' } });
       const client = new Client({ name: 'clowder-codex-tool-scope', version: '1' });
       try {
-        await client.connect(transport, { signal, timeout: 10_000 });
-        const page = await client.listTools(undefined, { signal, timeout: 10_000 });
+        await client.connect(transport, { signal: mcpSignal, timeout: mcpTimeoutMs });
+        const page = await client.listTools(undefined, { signal: mcpSignal, timeout: mcpTimeoutMs });
         if (page.nextCursor) rejected('ordinary MCP inventory exceeds the current grant');
         return { name, approvalMode: 'approve', toolNames: page.tools.map(({ name }) => name) };
       } finally {
