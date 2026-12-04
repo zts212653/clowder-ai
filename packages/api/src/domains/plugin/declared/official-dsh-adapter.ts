@@ -1,0 +1,185 @@
+import { addAbortListener } from 'node:events';
+import {
+  AGENT_ADAPTER_DECLARATION_FILE,
+  type AgentAccessDetection,
+  agentAccessModelCatalogSchema,
+  parseAgentAdapterDeclaration,
+  parseAgentAdapterDetection,
+} from '@clowder-ai/agent-contract';
+import { dshDesktopL0Compatibility, findDshDesktopCommands } from '../../../utils/dsh-desktop-launch.js';
+import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
+import type { VerifiedPluginPackageLocator } from '../external-runtime/types.js';
+import type { PluginInventoryStore } from '../host-inventory/ports.js';
+
+export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
+const dshPluginId = 'official.agent-dsh';
+const dshPackageName = '@clowder-ai/agent-dsh';
+const contributionId = 'dsh';
+
+// Exact Owner-installed archives already reviewed in the Windows Runtime lane.
+const approvedArchives = new Set([
+  'sha512-RCizrilKZxGxU4nQX4SvhlJ4//7wphwHZ0QZznYRs7Zbhzhr6ua6Qf6UMnf7EING6d6/xn8SPiS6v/RHn94bGQ==',
+  'sha512-+Lr0Ims0+r4qLWmoNlrYx1/OFXKypj7NqTexOqgXfdX8TJfQSj9vXWNOWZK/UR0v/n8mJ91/kwRlibgjb/k4cg==',
+  'sha512-i5m/uoXoMQneEPicy3SCHNMROmYfZFFqMv8/I+ZrV2kwZGRArXKb79vGGi5M/uEoq63xAq+YfhfPjpu43b6RnA==',
+  'sha512-iPbK47+6qHc/BusQX1D8Jr9MedPNqWhwbDOnAmQz0t/WJklDlG8oVGbuarmPi0lskApmwLQiQDQhr5yijb1yfA==',
+]);
+
+async function findDesktop() {
+  const commands = await findDshDesktopCommands();
+  const [command] = commands;
+  if (!command) return { state: { status: 'not-installed' } } as const;
+  if (commands.length > 1) return { state: { status: 'unavailable', reason: 'dsh_setup_desktop_ambiguous' } } as const;
+  const startupArgs = ['--profile', 'acp'];
+  const compatibility = dshDesktopL0Compatibility(command, startupArgs);
+  if (!compatibility?.supported)
+    return { state: { status: 'unavailable', reason: 'dsh_desktop_version_unsupported' } } as const;
+  return { command, startupArgs, state: { status: 'ready', version: compatibility.desktopVersion } } as const;
+}
+
+export function createOfficialDshAdapter({
+  inventory,
+  packages,
+  runtime,
+  locateDesktop = findDesktop,
+}: {
+  inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>;
+  packages: Pick<VerifiedPluginPackageLocator, 'readInstalledStaticFile'>;
+  runtime: Pick<ModulePluginRuntime, 'invoke' | 'operationActivationSignal'>;
+  locateDesktop?: typeof findDesktop;
+}) {
+  async function trustedInstallation() {
+    const authority = await inventory.readCurrentAuthority(dshPluginId);
+    const instance = authority?.instance;
+    const source = authority?.packageRecord?.provenance;
+    if (
+      instance?.lifecycleState !== 'installed' ||
+      authority?.packageRecord?.pluginId !== dshPluginId ||
+      source?.packageName !== dshPackageName
+    )
+      return;
+    if (
+      (source.kind === 'catalog' && source.catalogId === dshPluginId) ||
+      (source.kind === 'local-archive' && approvedArchives.has(instance.packageDigest))
+    )
+      return instance;
+  }
+
+  async function observe(signal: AbortSignal, refresh = false) {
+    signal.throwIfAborted();
+    const instance = await trustedInstallation();
+    if (!instance) return { ownsDesktop: false } as const;
+    const desktop = await locateDesktop();
+    signal.throwIfAborted();
+    if (!desktop.command) return { ownsDesktop: false } as const;
+    if (instance.activationState !== 'enabled' || instance.runtimeState !== 'healthy')
+      return { ownsDesktop: true } as const;
+    const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
+    if (!lifetime || lifetime.aborted) return { ownsDesktop: true } as const;
+
+    const isCurrent = async () => {
+      const current = await trustedInstallation();
+      return (
+        current?.activationState === 'enabled' &&
+        current.runtimeState === 'healthy' &&
+        current.pluginInstanceId === instance.pluginInstanceId &&
+        current.packageDigest === instance.packageDigest &&
+        current.lifecycleRevision === instance.lifecycleRevision &&
+        runtime.operationActivationSignal(current.pluginInstanceId) === lifetime &&
+        !lifetime.aborted
+      );
+    };
+
+    const declared = await packages.readInstalledStaticFile?.(
+      instance.packageDigest,
+      () => AGENT_ADAPTER_DECLARATION_FILE,
+    );
+    if (declared?.manifest.pluginId !== dshPluginId || !declared.bytes || !(await isCurrent()))
+      return { ownsDesktop: true } as const;
+    const declaration = parseAgentAdapterDeclaration(JSON.parse(declared.bytes.toString('utf8')));
+    if (!declaration.success || declaration.data.id !== contributionId) return { ownsDesktop: true } as const;
+    const invoke = async (
+      action: 'detect' | 'modelCatalog',
+      input: Readonly<Record<string, unknown>>,
+      request: AbortSignal,
+    ) => {
+      if (!(await isCurrent())) throw Error('dsh_setup_changed');
+      const operation = AbortSignal.any([request, lifetime, AbortSignal.timeout(10_000)]);
+      operation.throwIfAborted();
+      let aborted: ReturnType<typeof addAbortListener> | undefined;
+      const cancelled = new Promise<never>((_, reject) => {
+        aborted = addAbortListener(operation, () => reject(operation.reason));
+      });
+      const value = await Promise.race([
+        runtime.invoke(
+          instance.pluginInstanceId,
+          action,
+          input,
+          action === 'detect'
+            ? {
+                signal: operation,
+                nativeRuntime: {
+                  async inspect(inspection) {
+                    inspection.throwIfAborted();
+                    return desktop.state;
+                  },
+                },
+              }
+            : operation,
+        ),
+        cancelled,
+      ]).finally(() => aborted?.[Symbol.dispose]());
+      operation.throwIfAborted();
+      if (!(await isCurrent())) throw Error('dsh_setup_changed');
+      return value;
+    };
+    const value = await invoke('detect', { refresh }, signal);
+    const detection = parseAgentAdapterDetection(value);
+    if (
+      !detection.success ||
+      !detection.data.candidates.some(({ id, state }) => id === contributionId && state.status === 'ready')
+    )
+      return { ownsDesktop: true } as const;
+    const candidate = {
+      id: dshDesktopAdapterRef,
+      label: 'DSH Desktop (Agent Adapter)',
+      clientId: 'acp',
+      installed: true,
+      command: desktop.command,
+      dshDesktop: true,
+      dshSetupSupported: true,
+      models: [],
+      acp: {
+        command: desktop.command,
+        startupArgs: [...desktop.startupArgs],
+        transport: 'stdio',
+        agentProvider: dshDesktopAdapterRef,
+      },
+    } satisfies AgentAccessDetection['candidates'][number];
+    return {
+      ownsDesktop: true,
+      candidate,
+      detection: detection.data,
+      binding: {
+        pluginId: dshPluginId,
+        contributionId,
+        pluginInstanceId: instance.pluginInstanceId,
+        packageDigest: instance.packageDigest,
+        lifecycleRevision: instance.lifecycleRevision,
+      },
+      isCurrent,
+      async modelCatalog(input: Readonly<Record<string, unknown>>, request: AbortSignal) {
+        if (!declaration.data.operations.includes('modelCatalog')) return;
+        return agentAccessModelCatalogSchema.parse(await invoke('modelCatalog', input, request));
+      },
+    } as const;
+  }
+
+  return {
+    observe,
+    async ownsDesktop() {
+      return Boolean((await trustedInstallation()) && (await locateDesktop()).command);
+    },
+  };
+}
+
+export type OfficialDshAdapter = ReturnType<typeof createOfficialDshAdapter>;

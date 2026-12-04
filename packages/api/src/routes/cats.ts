@@ -1,6 +1,7 @@
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { auditL0Budget } from '../domains/cats/services/context/l0-budget-audit.js';
 import type { MemberCanonService } from '../domains/collaborative-content/asset-canon/member-service.js';
+import type { OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
 import { withTargetAliasMutation } from '../domains/plugin/manager/addressing/target-alias-mutation.js';
 import { registerDshSetupRoutes } from './dsh-setup-route.js';
 import { registerMemberCanonResponse } from './member-canon-response.js';
@@ -978,6 +979,7 @@ interface CatsRoutesOptions {
   onCatalogChanged?: (cats: Record<string, CatConfig>) => Promise<void> | void;
   resolveContextCapacitySnapshot?: (catId: CatId) => InvocationCapacitySnapshot | undefined;
   nativeRuntimeDiscovery?: typeof discoverNativeRuntimesWithReadiness;
+  dshAdapter?: () => OfficialDshAdapter;
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
 }
 
@@ -994,17 +996,22 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   });
   if (opts.memberAssets) registerMemberCanonResponse(app, opts.memberAssets);
   registerRuntimeCatalogRoute(app);
-  registerDshSetupRoutes(app);
+  registerDshSetupRoutes(app, { adapter: opts.dshAdapter });
   registerDshMemberConnectionChecks(app, {
     redis: opts.connectionCheckRedis,
     resolvePluginMcpView: opts.resolvePluginMcpView,
   });
   app.get('/api/cats/native-runtimes', async (request, reply) => {
     if (!resolveHeaderUserId(request)) return reply.code(401).send({ error: '需要登录后检查本机工具' });
-    return (opts.nativeRuntimeDiscovery ?? discoverNativeRuntimesWithReadiness)(
+    const result = await (opts.nativeRuntimeDiscovery ?? discoverNativeRuntimesWithReadiness)(
       resolveProjectRoot(),
       (request.query as { refresh?: string }).refresh === '1',
     );
+    if (!(await opts.dshAdapter?.().ownsDesktop())) return result;
+    return {
+      ...result,
+      runtimes: result.runtimes.filter((item) => !('dshDesktop' in item && item.dshDesktop)),
+    };
   });
   // GET /api/cat-templates - 获取角色模板（纯灵魂层，不含 client/model 绑定）
   app.get('/api/cat-templates', async () => {

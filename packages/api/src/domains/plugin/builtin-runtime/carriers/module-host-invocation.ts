@@ -51,7 +51,10 @@ export interface ModuleHostInvocationDeps {
 
 export type ModuleActionControl =
   | AbortSignal
-  | { readonly signal: AbortSignal; readonly nativeRuntime?: Pick<AgentAdapterNativeRuntime, 'openProcess'> };
+  | {
+      readonly signal: AbortSignal;
+      readonly nativeRuntime?: Pick<AgentAdapterNativeRuntime, 'openProcess' | 'inspect'>;
+    };
 
 export interface ModuleHostInvocation extends Pick<HostPluginInvocationPort, 'invoke'> {
   attempt(
@@ -144,8 +147,29 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
             deps.runtime.operationActivationSignal?.(targetId),
           )
         : undefined;
+    const nativeInspect = nativeRuntime?.inspect;
+    const inspect =
+      nativeInspect && signal
+        ? async (caller: unknown) => {
+            const activation = deps.runtime.operationActivationSignal?.(targetId);
+            if (!activation)
+              throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent inspection activation unavailable');
+            if (!(caller instanceof AbortSignal)) throw new TypeError('Agent inspection requires an AbortSignal');
+            const inspection = AbortSignal.any([signal, activation, caller]);
+            inspection.throwIfAborted();
+            const result = await nativeInspect(inspection);
+            inspection.throwIfAborted();
+            return result;
+          }
+        : undefined;
     const publicContext = signal
-      ? Object.freeze({ ...context, signal, ...(openProcess ? { nativeRuntime: { openProcess } } : {}) })
+      ? Object.freeze({
+          ...context,
+          signal,
+          ...(openProcess || inspect
+            ? { nativeRuntime: Object.freeze({ ...(openProcess && { openProcess }), ...(inspect && { inspect }) }) }
+            : {}),
+        })
       : context;
     const ownerHttpContext = projectOwnerHttpContext(targetId);
     return attemptPluginAction(() =>

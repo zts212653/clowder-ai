@@ -3710,6 +3710,7 @@ async function initializeApi(
   await app.register(catsRoutes, {
     ...(redis ? { connectionCheckRedis: redis } : {}),
     resolvePluginMcpView: () => pluginRuntime.supervisor.resolveMemberMcpView(),
+    dshAdapter: () => pluginRuntime.officialDshAdapter,
     memberAssets: () => memberCanonService,
     addressedPlugins: () => router.addressedPlugins,
     resolveContextCapacitySnapshot: (catId) => router.contextCapacitySnapshot(catId),
@@ -6035,6 +6036,8 @@ async function initializeApi(
   const { pluginManagerUploadRoutes, registerPluginManagerRoutes } = await import('./routes/plugin-manager-routes.js');
   const { registerPluginMarketplaceRoutes } = await import('./routes/plugin-marketplace-routes.js');
   const { registerAgentClientLibraryRoutes } = await import('./routes/agent-client-library-routes.js');
+  const { registerAgentAccessDetectionRoutes } = await import('./routes/agent-access-detection-routes.js');
+  registerAgentAccessDetectionRoutes(app, pluginRuntime.officialDshAdapter);
   registerAgentClientLibraryRoutes(app, {
     inventory: pluginRuntime.inventoryStore,
     packages: pluginRuntime.packages,
