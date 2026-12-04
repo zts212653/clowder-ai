@@ -303,13 +303,12 @@ describe('useSocket reconnect catch-up (#276 intake)', () => {
     });
 
     it.each([
-      { state: 'canonical', hasCanonicalSnapshot: true, readFailed: false, invalidations: 1 },
-      { state: 'pending', hasCanonicalSnapshot: false, readFailed: false, invalidations: 0 },
-      { state: 'failed refresh', hasCanonicalSnapshot: true, readFailed: true, invalidations: 0 },
+      { state: 'canonical', hasCanonicalSnapshot: true, readFailed: false },
+      { state: 'pending', hasCanonicalSnapshot: false, readFailed: false },
+      { state: 'failed refresh', hasCanonicalSnapshot: true, readFailed: true },
     ])('does not schedule a second sidebar recovery on visibility change with $state data', ({
       hasCanonicalSnapshot,
       readFailed,
-      invalidations,
     }) => {
       useSidebarProjectionStore.setState({ hasCanonicalSnapshot, readFailed });
       const callbacks: SocketCallbacks = { onMessage: vi.fn(), onIntentMode: vi.fn() };
@@ -323,7 +322,7 @@ describe('useSocket reconnect catch-up (#276 intake)', () => {
           document.dispatchEvent(new Event('visibilitychange'));
         });
 
-        expect(mockRefreshSidebarThreadSnapshot).toHaveBeenCalledTimes(invalidations);
+        expect(mockRefreshSidebarThreadSnapshot).not.toHaveBeenCalled();
       } finally {
         useSidebarProjectionStore.getState().resetForOwner();
       }

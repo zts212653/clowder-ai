@@ -1300,9 +1300,6 @@ export function useSocket(
       typeof document !== 'undefined'
         ? () => {
             if (document.visibilityState === 'visible') {
-              const sidebar = useSidebarProjectionStore.getState();
-              if (needs('sidebar') && sidebar.hasCanonicalSnapshot && !sidebar.readFailed)
-                void invalidateSidebarProjection();
               if (needs('chat.executions')) checkForStaleActiveInvocations();
               resumeActiveConnection();
               reconcileUnconfirmedRoomMembership();

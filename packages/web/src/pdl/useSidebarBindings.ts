@@ -134,28 +134,33 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         });
       }
     });
-    const refresh = () => {
-      void load().catch(() => {});
-      void invalidateSidebarProjection();
-    };
+    const refresh = () => Promise.all([load().catch(() => {}), invalidateSidebarProjection()]);
     const recoverVisible = () => {
       const { hasCanonicalSnapshot, readFailed } = useSidebarProjectionStore.getState();
-      if (hasCanonicalSnapshot && !readFailed) refresh();
-      else {
-        void load().catch(() => {});
-        recover();
-      }
+      if (hasCanonicalSnapshot && !readFailed) return refresh();
+      recover();
+      return load().catch(() => {});
+    };
+    let foregroundGeneration: number | undefined;
+    const refreshForeground = () => {
+      const { generation } = apiSessionIdentity.getSnapshot();
+      if (foregroundGeneration === generation) return;
+      foregroundGeneration = generation;
+      void recoverVisible().finally(() => {
+        if (foregroundGeneration === generation) foregroundGeneration = undefined;
+      });
     };
     const visible = () => {
-      if (document.visibilityState === 'visible') recoverVisible();
+      if (document.visibilityState === 'visible') refreshForeground();
     };
-    const recoveryEvents = ['focus', 'online', 'cat-cafe:socket-reconnected'];
+    const recoveryEvents = ['online', 'cat-cafe:socket-reconnected'];
     const approved = (event: Event) => {
       const detail = (event as CustomEvent<{ status?: string; createdThreadId?: string }>).detail;
       if (detail?.status === 'approved' && detail.createdThreadId) refresh();
     };
     window.addEventListener('cat-cafe:proposal-updated', approved);
     window.addEventListener(THREAD_ATTENTION_INVALIDATED, refresh);
+    window.addEventListener('focus', refreshForeground);
     recoveryEvents.forEach((event) => window.addEventListener(event, recoverVisible));
     window.addEventListener(API_HTTP_RECOVERED, recoverHttp);
     document.addEventListener('visibilitychange', visible);
@@ -175,6 +180,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
       recoverRead.current = undefined;
       releaseRead();
       window.removeEventListener(THREAD_ATTENTION_INVALIDATED, refresh);
+      window.removeEventListener('focus', refreshForeground);
       recoveryEvents.forEach((event) => window.removeEventListener(event, recoverVisible));
       window.removeEventListener(API_HTTP_RECOVERED, recoverHttp);
       window.removeEventListener('cat-cafe:proposal-updated', approved);
