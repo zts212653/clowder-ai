@@ -7485,13 +7485,13 @@ pdl:
       when: "@quote"
       mid: "@quote.mid"
       from: "@quote.from"
-      text:
+      text: "@quote.text"
+      markdown: "@quote.markdown"
+      max:
         of: "@quote.derived"
         map:
-          "true":
-            of: "@quote.text"
-            max: 20
-          _: "@quote.text"
+          "true": 20
+          _: 0
       state: "@quote.state"
       busy: "@quote.busy"
       time: "@quote.time"
@@ -16275,63 +16275,45 @@ pdl:
                 - of: "@time"
                   fmt: hm
             tip:
-              of: "@hasCommand"
-              map:
-                "true":
-                  prefix:
-                    t: chat.tickTip
-                    args:
-                      - "@name"
-                      - of: "@hasTime"
-                        map:
-                          "true":
-                            t: chat.tickTime.true
-                            args:
-                              - of: "@time"
-                                fmt: hm
-                          "false": ""
-                          _: "@hasTime"
-                      - of: "@wait"
-                        map:
-                          "true": t:chat.tickWait.true
-                          "false": ""
-                          _: "@wait"
-                      - of: "@err"
-                        map:
-                          "true": t:chat.tickError.true
-                          "false": ""
-                          _: "@err"
-                      - ""
-                  markdown:
-                    $frag: CHAT_SYS_MARKDOWN
-                  max: 60
-                _:
-                  t: chat.tickTip
-                  args:
-                    - "@name"
-                    - of: "@hasTime"
-                      map:
-                        "true":
-                          t: chat.tickTime.true
-                          args:
-                            - of: "@time"
-                              fmt: hm
-                        "false": ""
-                        _: "@hasTime"
-                    - of: "@wait"
-                      map:
-                        "true": t:chat.tickWait.true
-                        "false": ""
-                        _: "@wait"
-                    - of: "@err"
-                      map:
-                        "true": t:chat.tickError.true
-                        "false": ""
-                        _: "@err"
-                    - of: "@excerpt"
-                      slice:
-                        - 0
-                        - 60
+              prefix:
+                t: chat.tickTip
+                args:
+                  - "@name"
+                  - of: "@hasTime"
+                    map:
+                      "true":
+                        t: chat.tickTime.true
+                        args:
+                          - of: "@time"
+                            fmt: hm
+                      "false": ""
+                      _: "@hasTime"
+                  - of: "@wait"
+                    map:
+                      "true": t:chat.tickWait.true
+                      "false": ""
+                      _: "@wait"
+                  - of: "@err"
+                    map:
+                      "true": t:chat.tickError.true
+                      "false": ""
+                      _: "@err"
+                  - ""
+              text:
+                of: "@hasCommand"
+                map:
+                  "true":
+                    of:
+                      $frag: CHAT_SYS_MARKDOWN
+                    sep: |+
+
+                  _: "@excerpt"
+              markdown:
+                of: "@hasCommand"
+                map:
+                  "true": true
+                  _: "@markdown"
+              max: 60
           older:
             of: $.older
             map:
@@ -16813,11 +16795,9 @@ pdl:
                     reply:
                       mid: $.input.draft.reply.mid
                       from: $.input.draft.reply.from
-                      text:
-                        of: $.input.draft.reply.text
-                        slice:
-                          - 0
-                          - 80
+                      text: $.input.draft.reply.text
+                      markdown: $.input.draft.reply.markdown
+                      max: 80
                   blocks:
                     - type: toolbar
                       items:
@@ -19526,11 +19506,7 @@ pdl:
                 of: $.edited
                 map:
                   "true": $.value
-                  _:
-                    of: $.quote
-                    slice:
-                      - 0
-                      - 200
+                  _: $.quote
               placeholder: ""
     modal.anno:
       title: t:work.annotate
@@ -36729,6 +36705,7 @@ pdl:
       body:
         - type: content
           html: "@html"
+          text: "@md"
           fold:
             of: "@relayed"
             map:
@@ -37054,7 +37031,7 @@ pdl:
       body:
         - type: content
           html: "@html"
-          when: "@html"
+          text: "@md"
         - type: each
           from: "@embeds"
           blocks:
@@ -37235,6 +37212,7 @@ pdl:
       body:
         - type: content
           html: "@html"
+          text: "@md"
           raw: true
         - type: each
           from: "@embeds"
@@ -37523,6 +37501,7 @@ pdl:
       body:
         - type: content
           html: "@html"
+          text: "@md"
           raw: true
           when: "!@command"
     chat.node/deleted:
@@ -38975,6 +38954,7 @@ pdl:
       body:
         - type: content
           html: "@html"
+          text: "@md"
           fold:
             of: "@relayed"
             map:
@@ -39267,6 +39247,7 @@ pdl:
       body:
         - type: content
           html: "@html"
+          text: "@md"
           fold:
             of: "@relayed"
             map:

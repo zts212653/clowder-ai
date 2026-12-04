@@ -96,36 +96,113 @@ function annotationHtml(html, annotations, markdown) {
   });
   return root.innerHTML;
 }
-function mdLite(src) {
+function mdLite(src, progress) {
   let fm = '', body = String(src == null ? '' : src);
   if (!body.trim()) return '';   /* 没有正文就什么都不画（调用方据此不画空的正文块） */
-  const m = /^---\n([\s\S]*?)\n---\n?/.exec(body);
+  const m = !(progress && progress.continuation) && /^---\n([\s\S]*?)\n---\n?/.exec(body);
+  const pendingHeader = !(progress && progress.continuation) && /^---\n/.test(body) && !m;
   if (m) { fm = '<pre class="cap-fm mono">' + h(m[1]) + '</pre>'; body = body.slice(m[0].length); }
-  const out = []; let list = null, ord = false, code = null, table = null, math = null;
+  const out = []; let list = null, ord = false, code = null, table = null, math = null, quote = false, offset = m ? m[0].length : 0;
+  const seal = function (end) { if (progress && !pendingHeader) { progress.safe = end; progress.count = out.length; } };
+  if (m && m[0].endsWith('\n')) seal(offset);
   const flush = function () {
     if (list) { out.push((ord ? '<ol>' : '<ul>') + list.join('') + (ord ? '</ol>' : '</ul>')); list = null; }
     if (table) { const cells = function (r) { return r.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(function (c) { return c.trim(); }); }, rows = table.filter(function (r) { return !/^\s*\|?\s*:?-{2,}/.test(r); });
       out.push('<table><thead><tr>' + cells(rows[0]).map(function (c) { return '<th>' + mdInline(c) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.slice(1).map(function (r) { return '<tr>' + cells(r).map(function (c) { return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>'); table = null; }
   };
-  body.split('\n').forEach(function (line) {
-    if (math) { if (/^\s*\$\$\s*$/.test(line)) { out.push(mdRich('math', math.join('\n'))); math = null; } else math.push(line); return; }
-    if (/^\s*\$\$\s*$/.test(line)) { flush(); math = []; return; }   /* 块公式：$$ 单独成行开始、结束 */
-    if (code) { if (/^\s*```/.test(line)) { out.push(code.lang === 'mermaid' ? mdRich('mermaid', code.join('\n')) : '<pre><code>' + mdCode(code.join('\n'), code.lang) + '</code></pre>'); code = null; } else code.push(line); return; }
+  const lines = body.split('\n');
+  lines.forEach(function (line, index) {
+    const start = offset, ended = index < lines.length - 1;
+    offset += line.length + (ended ? 1 : 0);
+    if (math) { if (/^\s*\$\$\s*$/.test(line)) { out.push(mdRich('math', math.join('\n'))); math = null; if (ended) seal(offset); } else math.push(line); return; }
+    if (code) { if (/^\s*```/.test(line)) { out.push(code.lang === 'mermaid' ? mdRich('mermaid', code.join('\n')) : '<pre><code>' + mdCode(code.join('\n'), code.lang) + '</code></pre>'); code = null; if (ended) seal(offset); } else code.push(line); return; }
     if (/^\s*```/.test(line)) { flush(); code = []; code.lang = line.replace(/^\s*```/, '').trim(); return; }
+    if (/^\s*\$\$\s*$/.test(line)) { flush(); math = []; return; }   /* 块公式：$$ 单独成行开始、结束 */
     if (/^\s*\|.*\|\s*$/.test(line)) { if (list) { const t = table; table = null; flush(); table = t; } table = table || []; table.push(line); return; }
     const li = /^\s*(-|\*|\d+\.) (.*)$/.exec(line);
     if (li) { if (table) flush(); const o = /\d/.test(li[1]); if (list && o !== ord) flush(); ord = o; list = list || []; list.push('<li>' + mdInline(li[2]) + '</li>'); return; }
+    const closing = list || table || quote;
     flush();
+    if (closing && ended && !/^\s*> ?/.test(line)) seal(start);
+    quote = /^\s*> ?/.test(line);
     if (/^#{1,6} /.test(line)) out.push('<h4>' + mdInline(line.replace(/^#+ /, '')) + '</h4>');
     else if (/^\s*> ?/.test(line)) out.push('<blockquote>' + mdInline(line.replace(/^\s*> ?/, '')) + '</blockquote>');
     else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) out.push('<div class="divider" role="separator"></div>');
     else if (line.trim()) out.push('<p>' + mdInline(line) + '</p>');
+    if (ended && !quote) seal(offset);
   });
   if (code) out.push('<pre><code>' + h(code.join('\n')) + '</code></pre>');
   if (math) out.push(mdRich('math', math.join('\n')));
   flush();
   return fm + '<div class="md">' + out.join('') + '</div>';
 }
+
+/* 正文的源数据只在交接时放进惰性 template，进树后成为元素属性，不塞进 HTML 属性。
+   壳的生成不解析 Markdown；第一次插入和 OWN 追加共用 mdLite 的同一循环。 */
+function mdBody(text, annotations, paras, clamp) {
+  const data = { text: String(text || ''), annotations: annotations || [], paras: paras || [] };
+  return '<div class="prose vw-md' + (clamp ? ' clamp' : '') + '" data-own="markdown"><template>' + h(JSON.stringify(data)) + '</template></div>';
+}
+function mdPlain(text) { return htmlText(mdLite(text)); }
+function mdCut(text, max) { const chars = Array.from(text); return max && chars.length > max ? chars.slice(0, max).join('') + '…' : text; }
+/* 提示沿用引擎的一个延时入口；源数据直到真正显示时才从 template 移到元素上。 */
+const MD_TIP_TEXT = ENGINE_PARTS.tipText;
+function mdTipText(el) {
+  const payload = el.querySelector(':scope > template[data-tip-summary]'), previous = el.tipSummary;
+  if (!payload && !el.hasAttribute('data-tip-summary')) { delete el.tipSummary; return MD_TIP_TEXT(el); }
+  const data = payload ? JSON.parse(payload.content.textContent) : previous;
+  if (!data) return MD_TIP_TEXT(el);
+  if (payload) {
+    payload.remove();
+    el.setAttribute('data-tip-summary', '');
+    if (previous && previous.text === data.text && previous.markdown === data.markdown) data.plain = previous.plain;
+    el.tipSummary = data;
+  }
+  if (data.plain === undefined) data.plain = data.markdown ? mdPlain(data.text) : data.text;
+  return data.prefix + mdCut(data.plain, data.max);
+}
+ENGINE_PARTS.tipText = mdTipText;
+/* 摘要是同一个组件的纯文本角色：只持有源文本和上一次的字，不保留解析 DOM。 */
+function mdSummary(text, markdown, max) {
+  return '<span data-own="markdown"><template>' + h(JSON.stringify({ text: String(text || ''), summary: true, markdown: !!markdown, max: max || 0 })) + '</template></span>';
+}
+function mdData(node) {
+  const payload = node.querySelector(':scope > template');
+  if (payload) { node.markdown = JSON.parse(payload.content.textContent); payload.remove(); }
+  return node.markdown;
+}
+function mdUpdate(live, next) {
+  const data = mdData(next), was = live.markdownState;
+  if (data.summary) {
+    const same = was && was.text === data.text && was.markdown === data.markdown;
+    const plain = same ? was.plain : data.markdown ? mdPlain(data.text) : data.text;
+    const text = mdCut(plain, data.max);
+    if (live.textContent !== text) live.textContent = text;
+    live.markdown = data;
+    live.markdownState = { text: data.text, markdown: data.markdown, plain: plain };
+    return;
+  }
+  const extra = JSON.stringify([data.annotations, data.paras]);
+  live.markdown = data;
+  if (was && was.text === data.text && was.extra === extra) return;
+  const append = was && data.text.startsWith(was.text) && was.extra === extra && !data.annotations.length && !data.paras.length;
+  const from = append ? was.safe : 0, progress = { safe: 0, count: 0, continuation: from > 0 };
+  const nextBody = document.createElement('div');
+  nextBody.innerHTML = annotationHtml(mdLite(data.text.slice(from), progress) + data.paras.map(function (text) { return '<p>' + h(text) + '</p>'; }).join(''), data.annotations, true);
+  const body = live.querySelector(':scope > .md'), fresh = nextBody.querySelector(':scope > .md');
+  if (append && from > 0 && body) {
+    while (body.childNodes.length > was.fixed) body.lastChild.remove();
+    if (fresh) body.append.apply(body, Array.from(fresh.childNodes));
+  } else live.replaceChildren.apply(live, Array.from(nextBody.childNodes));
+  live.markdownState = { text: data.text, extra: extra, safe: from + progress.safe, fixed: (append ? was.fixed : 0) + progress.count };
+  foldMirror(live.closest('.fold-head'));
+}
+OWN.markdown = mdUpdate;
+treeIn(function (nodes) {
+  nodes.forEach(function (node) {
+    (node.matches('[data-own="markdown"]') ? [node] : Array.from(node.querySelectorAll('[data-own="markdown"]'))).forEach(function (body) { if (!body.markdownState) mdUpdate(body, body); });
+  });
+});
 
 /* 正文里的公式和 Mermaid 图（同一个正文组件）：组件只认语法；真正的绘制交给平台层 PLATFORM.richRender(kind, src, inline) → Promise<html>
    （网页版按需加载渲染库）。画好的结果按源文本缓存：重画时直接放进去，不闪；还没画好或画不了时显示源文本 */
@@ -135,11 +212,11 @@ function mdRich(kind, src, inline) {
   return '<' + tag + ' class="md-rich" data-rich="' + kind + '"' + (inline ? ' data-inline' : '') + ' data-src="' + h(src) + '"' + (done ? ' data-done' : '') + '>' + (done || (inline ? '<code>' + h(src) + '</code>' : '<pre><code>' + h(src) + '</code></pre>')) + '</' + tag + '>';
 }
 treeIn(function (ns) {   /* 进树就画（整页重画、只重画一条消息、弹窗局部更新都一样） */
-  ns.forEach(function (n) { (n.matches('.md-rich') ? [n] : Array.prototype.slice.call(n.querySelectorAll('.md-rich'))).filter(function (el) { return !el.hasAttribute('data-done') && !el.hasAttribute('data-busy'); }).forEach(function (el) {
+  ns.forEach(function (n) { (n.matches('.md-rich') ? [n] : Array.prototype.slice.call(n.querySelectorAll('.md-rich'))).filter(function (el) { return el.isConnected && !el.closest('[inert]') && !el.hasAttribute('data-done') && !el.hasAttribute('data-busy'); }).forEach(function (el) {
     const kind = el.dataset.rich, src = el.dataset.src, inline = el.hasAttribute('data-inline'), k = kind + (inline ? ':i:' : ':b:') + src;
     el.setAttribute('data-busy', '');
-    settleHold(PLATFORM.richRender(kind, src, inline)).then(function (html) { MD_RICH[k] = html; document.querySelectorAll('.md-rich[data-busy]').forEach(function (x) { if (x.dataset.src === src && x.dataset.rich === kind) { x.innerHTML = html; x.removeAttribute('data-busy'); x.setAttribute('data-done', ''); } }); },
-      function () { el.removeAttribute('data-busy'); el.setAttribute('data-done', ''); });   /* 画不了：留源文本 */
+    settleHold(PLATFORM.richRender(kind, src, inline)).then(function (html) { MD_RICH[k] = html; document.querySelectorAll('.md-rich[data-busy]').forEach(function (x) { if (!x.closest('[inert]') && x.dataset.src === src && x.dataset.rich === kind) { x.innerHTML = html; x.removeAttribute('data-busy'); x.setAttribute('data-done', ''); foldMirror(x.closest('.fold-head')); } }); },
+      function () { el.removeAttribute('data-busy'); el.setAttribute('data-done', ''); foldMirror(el.closest('.fold-head')); });   /* 画不了：留源文本 */
   }); });
 });
 /* 代码块的轻量高亮（只认注释、字符串、关键字；CSS 认属性名），只在写了语言的代码块里用 */

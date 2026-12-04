@@ -9707,6 +9707,7 @@ pdl:
         use: v2Content
         props:
           html: "@html"
+          text: "@md"
           fold:
             of: "@relayed"
             map:
@@ -16766,6 +16767,7 @@ pdl:
                 from: "@from"
                 time: "@time"
                 html: "@html"
+                md: "@md"
                 title: "@title"
                 frame:
                   of: "@kind"
@@ -16787,6 +16789,7 @@ pdl:
                   use: v2Quote
                   props:
                     text: "@quote.text"
+                    markdown: "@quote.markdown"
                     act: msgJump
                     args:
                       mid: "@quote.mid"
@@ -17151,8 +17154,11 @@ pdl:
                 props:
                   icon: reply
                   label:
-                    of: $.input.draft.reply.text
-                    slice: [0, 80]
+                    use: markdownSummary
+                    props:
+                      text: $.input.draft.reply.text
+                      markdown: $.input.draft.reply.markdown
+                      max: 80
                   x:
                     act: close
                     args: {path: cs.reply}
@@ -18330,11 +18336,7 @@ pdl:
                     of: $.edited
                     map:
                       "true": $.value
-                      _:
-                        of: $.quote
-                        slice:
-                          - 0
-                          - 200
+                      _: $.quote
                   placeholder: ""
       bare: true
     modal.anno:
@@ -34136,13 +34138,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -34166,6 +34164,7 @@ pdl:
           use: v2Content
           props:
             html: "@html"
+            text: "@md"
             fold:
               of: "@relayed"
               map:
@@ -34722,13 +34721,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -34738,7 +34733,7 @@ pdl:
           use: v2Content
           props:
             html: "@html"
-          when: "@html"
+            text: "@md"
         - $frag: v2.bind.v2Each.15
       meta:
         when: "@meta"
@@ -35220,13 +35215,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -35379,6 +35370,7 @@ pdl:
           use: v2Content
           props:
             html: "@html"
+            text: "@md"
             raw: true
         - $frag: v2.bind.v2Each.15
       pre:
@@ -35693,6 +35685,7 @@ pdl:
           use: v2Content
           props:
             html: "@html"
+            text: "@md"
             raw: true
           when: "!@command"
     chat.node/deleted:
@@ -35720,13 +35713,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -35807,13 +35796,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -35880,13 +35865,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36036,13 +36017,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36109,13 +36086,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36254,13 +36227,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36378,13 +36347,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36451,13 +36416,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36524,13 +36485,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36597,13 +36554,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36684,13 +36637,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36771,13 +36720,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -36927,13 +36872,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -37051,13 +36992,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -37207,13 +37144,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -37352,13 +37285,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"
@@ -37895,13 +37824,9 @@ pdl:
         when: "@quote"
         mid: "@quote.mid"
         from: "@quote.from"
-        text:
-          of: "@quote.derived"
-          map:
-            "true":
-              of: "@quote.text"
-              max: 20
-            _: "@quote.text"
+        text: "@quote.text"
+        markdown: "@quote.markdown"
+        max: {of: "@quote.derived", map: {"true": 20, _: 0}}
         state: "@quote.state"
         busy: "@quote.busy"
         time: "@quote.time"

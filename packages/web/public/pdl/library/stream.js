@@ -41,8 +41,8 @@ const UNITS = {};
    之后每一帧补一批（一批比一批多），补的那一下只重画这个列表（它读过 UNITS_HELD 里自己那一项）；补上来的不算新到达。跳到一条还没画的消息时先全画上 */
 const UNITS_FIRST = 12, UNITS_HELD = pdlTrack({}, 'UNITS');   /* 还没补上的：界面状态（读过它的列表在补上一批时重画） */
 let UNITS_FILLING = false;
-function unitsHeld(id, items, keyOf, was) {
-  const held = UNITS_HELD[id], keys = items.map(keyOf);
+function unitsHeld(id, keys, was) {
+  const held = UNITS_HELD[id];
   if (held) {   /* 只留开头那一段、而且后面还有画出来的：别的情况（同一个列表换了一组项）就全画 */
     held.keys.forEach(function (k) { if (keys.indexOf(k) < 0) held.keys.delete(k); });
     let lead = 0; while (lead < keys.length && held.keys.has(keys[lead])) lead++;
@@ -72,62 +72,157 @@ ENGINE_PARTS.unitsAll = function () {
   UNITS_FILLING = true; try { render(true); } finally { UNITS_FILLING = false; }
   return true;
 };
+/* 注释标记单元的节点范围，不增加盒子；同一键序列里的连续留用单元只交一个壳。
+   完整交回时才拼这一段的内容，引用的是这次留用的记录，不查后来换过的单元表。 */
+const UNIT_MARK = 'unit:', UNIT_LIST = 'units:';
+function unitMark(key) { return '<!--' + UNIT_MARK + key + '-->'; }
+function unitBody(u) { return keptExpand(u.html, u.stubs); }
 function unitsHtml(id, items, keyOf, draw, root, opts) {
-  const was = UNITS[id] || {}, now = {}, rootNow = {};   /* 页面级的值对每一项都一样：这一次只算一遍 */
+  const prev = UNITS[id], was = prev ? prev.items : {}, now = {}, rootNow = {}, counts = new Map();
+  const raw = items.map(function (it) { return String(keyOf(it)); });
+  raw.forEach(function (k) { counts.set(k, (counts.get(k) || 0) + 1); });
+  const keys = raw.map(function (k, i) { return encodeURIComponent(JSON.stringify(counts.get(k) > 1 ? [k, i] : [k])); });
   const rootSame = function (r) { if (!(r[0] in rootNow)) rootNow[r[0]] = JSON.stringify(root[r[0]]); return rootNow[r[0]] === r[1]; };
-  const placeholder = !opts || opts.placeholder !== false;
-  const held = placeholder ? unitsHeld(id, items, keyOf, was) : null;
+  const held = !opts || opts.placeholder !== false ? unitsHeld(id, keys, was) : null;
   let heldAt = false;
-  const html = items.map(function (it) {
-    const key = keyOf(it), u = was[key];
-    if (held && held.has(key)) { if (heldAt) return ''; heldAt = true; return '<div class="units-held" data-units-held>' + loadingDots() + '</div>'; }
-    if (u && RENDER_CHANGED && u.gen === RENDER_GEN && (u.item === it || u.json === JSON.stringify(it)) && !readsHit(u.reads, RENDER_CHANGED) && u.rootReads.every(rootSame)) {   /* 这一项的数据：同一个对象，或者值一样 */
-      readsReplay(u.reads, true); now[key] = u; return u.html ? keptStub('unit:' + id + '|' + key, u.html) : '';
+  const visible = keys.filter(function (k) { if (!held || !held.has(k)) return true; if (heldAt) return false; heldAt = true; return true; });
+  const same = prev && prev.keys.length === visible.length && prev.keys.every(function (k, i) { return k === visible[i]; });
+  const version = prev ? prev.version + (same ? 0 : 1) : 0, group = same && !held && !UNITS_FILLING;
+  const out = ['<!--' + UNIT_LIST + encodeURIComponent(id) + '-->'];
+  let run = []; heldAt = false;
+  const flush = function () {
+    if (!run.length) return;
+    const kept = run; run = [];
+    const key = UNIT_LIST + JSON.stringify([id, version, kept[0][0], kept[kept.length - 1][0]]);
+    out.push(unitMark(kept[0][0]) + keptStub(key, '<template>', null, function () {
+      return kept.map(function (x, i) { return (i ? unitMark(x[0]) : '') + unitBody(x[1]); }).join('');
+    }));
+    KEPT_HTML[key].keys = kept.map(function (x) { return x[0]; });   /* 键序列跟着这一份壳快照，不把绘制轮次写进正文 */
+  };
+  const retain = function (key, u) { if (group) run.push([key, u]); else out.push(unitMark(key) + keptStub('unit:' + id + '|' + key, '<template>', u.stubs, u.html)); };
+  items.forEach(function (it, i) {
+    const key = keys[i], u = was[key];
+    if (held && held.has(key)) { flush(); if (!heldAt) out.push(unitMark(key) + '<div class="units-held" data-units-held>' + loadingDots() + '</div>'); heldAt = true; return; }
+    if (u && RENDER_CHANGED && u.gen === RENDER_GEN && (u.item === it || u.json === JSON.stringify(it)) && !readsHit(u.reads, RENDER_CHANGED) && u.rootReads.every(rootSame)) {
+      readsReplay(u.reads, true); now[key] = u;
+      retain(key, u);
+      return;
     }
-    /* 交给这一项的根是一个会记读取的代理：读到根上哪个字段就记下它和它的值（嵌套子视图用它们自己的根，不在这里） */
     const reads = new Set(), rootReads = [], seen = {}, at = new Proxy(root, { get: function (t, k) { if (typeof k === 'string' && !seen[k]) { seen[k] = 1; rootReads.push([k, JSON.stringify(t[k])]); } return t[k]; } });
-    READ_SCOPES.push(reads);
-    let out; try { out = draw(it, at); } finally { READ_SCOPES.pop(); }
-    reads.forEach(function (r) { for (let i = 0; i < READ_SCOPES.length; i++) READ_SCOPES[i].add(r); });
-    now[key] = { item: it, json: JSON.stringify(it), gen: RENDER_GEN, reads: reads, rootReads: rootReads, html: out }; return out;
-  }).join('');
-  UNITS[id] = now;
-  return html;
+    const pass = { drawn: new Set(), kept: new Set(), stubs: {} };
+    READ_SCOPES.push(reads); CT_PASS.push(pass);
+    let html; try { html = draw(it, at); } finally { CT_PASS.pop(); READ_SCOPES.pop(); }
+    reads.forEach(function (r) { for (let j = 0; j < READ_SCOPES.length; j++) READ_SCOPES[j].add(r); });
+    now[key] = { item: it, json: JSON.stringify(it), gen: RENDER_GEN, reads: reads, rootReads: rootReads, html: html, stubs: pass.stubs };
+    /* 重算只改变了读取、输出没变：多根和空单元也整段留用。壳必须仍指向同一份内容。 */
+    const refs = Object.keys(pass.stubs);
+    if (u && RENDER_CHANGED && tickless(html) === tickless(u.html) && refs.length === Object.keys(u.stubs).length && refs.every(function (k) { return pass.stubs[k] === u.stubs[k]; })) { retain(key, now[key]); return; }
+    flush();
+    out.push(unitMark(key) + html);
+  });
+  flush(); UNITS[id] = { items: now, keys: visible, version: version };
+  return out.join('');
 }
 function unitsItem(b, it, root) { return b.item ? Object.assign({}, it, pvDeep(b.item, root, it)) : it; }
-/* DOM 上的对齐：nodeKey(节点) 给出它的键（没有键的按出现顺序和原来的比，一样就留着）；
-   hook 是组件自己在对齐时要做的（消息流的到达动效）：start(live, next, old) → 这一次的上下文，kept(原节点)，added(新节点, 同键的原节点, 上下文) */
+/* 索引属于这个列表节点：键指向注释范围，进出树不会丢掉多根或空单元的身份。
+   键序列没变时只补变了的范围；增删、换序时再按完整序列摆放。 */
 function unitsOwn(nodeKey, hook) {
-  return function (live, next) {
-    const old = new Map(), loose = [];
-    Array.prototype.forEach.call(live.childNodes, function (c) { const k = nodeKey(c); if (k) old.set(k, c); else loose.push(c); });
-    const ctx = hook ? hook.start(live, next, old) : null;
-    let li = 0;
-    const plan = Array.prototype.map.call(next.childNodes, function (n) {
-      const k = nodeKey(n), o = k ? old.get(k) : null;
-      if (o && (n.dataset.kept || NODE_HTML.get(o) === streamVer(n))) { if (hook) hook.kept(o); return o; }   /* 这一项没变（只交了壳，或画出来一样）：原节点留着 */
-      if (n.dataset && n.dataset.kept) return n;   /* 只交了壳、这里没有原节点：由 keptFill 换回完整的 */
-      if (!k) { const c = loose[li++]; if (c && c.isEqualNode(n)) return c; }
-      if (n.nodeType === 1) {
-        const version = streamVer(n);
-        /* 正在交互的同键单元逐层对齐，保留焦点和输入法；其余沿用单元版本更新。 */
-        if (o && o.contains(document.activeElement) && patchEl(o, n)) { NODE_HTML.set(o, version); if (hook) hook.kept(o); return o; }
-        NODE_HTML.set(n, version); if (hook) hook.added(n, o, ctx);
-      }
-      return n;
+  const indices = new WeakMap();
+  const index = function (live) {
+    const ranges = new Map(), roots = new Map(), pending = new Set(), groups = groupsOf(live, UNIT_MARK);
+    let header = live.firstChild; while (header && !(header.nodeType === 8 && header.data.indexOf(UNIT_LIST) === 0)) header = header.nextSibling;
+    groups.forEach(function (g, i) {
+      const r = { start: g.mark, end: groups[i + 1] ? groups[i + 1].mark : null, roots: [] };
+      g.nodes.forEach(function (n) { const k = nodeKey(n); if (k) { roots.set(k, n); r.roots.push(k); } });
+      if (g.nodes.some(function (n) { return n.nodeType === 1 && n.classList.contains('arrive'); })) pending.add(g.key);
+      ranges.set(g.key, r);
     });
-    placeKids(live, plan);
+    return { header: header, ranges: ranges, keys: Array.from(ranges.keys()), roots: roots, pending: pending };
+  };
+  return function (live, next) {
+    let at = indices.get(live); if (!at) { at = index(live); indices.set(live, at); }
+    let header = next.firstChild; while (header && !(header.nodeType === 8 && header.data.indexOf(UNIT_LIST) === 0)) header = header.nextSibling;
+    let groups = groupsOf(next, UNIT_MARK);
+    const keys = [], old = at.roots;
+    groups.forEach(function (g) {
+      const n = g.nodes[0];
+      if (g.nodes.length === 1 && n.nodeType === 1 && n.dataset.kept && n.dataset.kept.indexOf(UNIT_LIST) === 0) keys.push.apply(keys, KEPT_HTML[n.dataset.kept].keys);
+      else keys.push(g.key);
+    });
+    const fast = at.header.data === header.data && keys.length === at.keys.length && at.keys.every(function (k, i) { return k === keys[i]; });
+    /* 列表前面独立的内容（如更早的入口）仍按普通孩子对齐，不属于单元范围。 */
+    const before = []; for (let n = live.firstChild; n !== at.header; n = n.nextSibling) before.push(n);
+    let bi = 0;
+    for (let n = next.firstChild; n !== header;) { const after = n.nextSibling, o = before[bi++], use = kidPatch(o, n); if (use !== o) { live.insertBefore(use, o || at.header); if (o) o.remove(); } n = after; }
+    before.slice(bi).forEach(function (n) { n.remove(); });
+    if (!fast) Array.prototype.slice.call(next.children).forEach(function (n) {
+      if (!n.dataset.kept || n.dataset.kept.indexOf(UNIT_LIST) !== 0) return;
+      const t = document.createElement('template'), ref = KEPT_HTML[n.dataset.kept]; t.innerHTML = keptExpand(ref.html, ref.stubs); n.replaceWith(t.content);
+    });
+    if (!fast) groups = groupsOf(next, UNIT_MARK);
+    const changes = [], gone = new Set(), nextRoots = [];
+    groups.forEach(function (g) {
+      const r = at.ranges.get(g.key), kept = g.nodes.length === 1 && g.nodes[0].nodeType === 1 && g.nodes[0].hasAttribute('data-kept');
+      if (kept && fast) return;   /* 这一整段都还在原位，连节点表也不用展开 */
+      if (kept && r) return;
+      if (kept) {
+        const t = document.createElement('template'), ref = KEPT_HTML[g.nodes[0].dataset.kept];
+        t.innerHTML = keptExpand(ref.html, ref.stubs); g.nodes = Array.prototype.slice.call(t.content.childNodes);
+      }
+      if (r) r.roots.forEach(function (k) { gone.add(k); });
+      g.nodes.forEach(function (n) { if (n.nodeType === 1) nextRoots.push(n); });
+      changes.push(g);
+    });
+    const changed = new Set(changes), logical = fast ? Array.from(old).filter(function (x) { return !gone.has(x[0]); }).map(function (x) { return x[1]; }).concat(nextRoots) : [];
+    if (!fast) groups.forEach(function (g) {
+      const r = at.ranges.get(g.key);
+      if (!changed.has(g)) spanNodes(r).forEach(function (n) { if (n.nodeType === 1) logical.push(n); });
+      else g.nodes.forEach(function (n) { if (n.nodeType === 1) logical.push(n); });
+    });
+    const ctx = hook ? hook.start(live, logical, old) : null;
+    changes.forEach(function (g) {
+      const r = at.ranges.get(g.key), ns = r ? spanNodes(r) : [];
+      g.version = ns.length === 1 && g.nodes.length === 1 && ns[0].nodeType === 1 && g.nodes[0].nodeType === 1 ? streamVer(g.nodes[0]) : null;
+      g.same = g.version !== null && NODE_HTML.get(ns[0]) === g.version;
+    });
+    /* 内容真正推进后才撤掉上次的到达状态；只重算、交回同一份内容的补丁不缩短到达动效。 */
+    if (!fast || changes.some(function (g) { return !g.same; })) {
+      if (hook) at.pending.forEach(function (k) { const r = at.ranges.get(k); if (r) spanNodes(r).forEach(function (n) { if (n.nodeType === 1) hook.kept(n); }); });
+      at.pending.clear();
+    }
+    changes.forEach(function (g) {
+      if (g.same) return;
+      const r = at.ranges.get(g.key), nodes = r ? spanNodes(r) : [];
+      if (g.version !== null && patchEl(nodes[0], g.nodes[0])) {
+        NODE_HTML.set(nodes[0], g.version); if (hook) hook.kept(nodes[0]);
+      } else if (r) {
+        const t = document.createElement('template'); g.nodes.forEach(function (n) { t.content.appendChild(n); });
+        patchKids(live, t.content, r);
+        spanNodes(r).forEach(function (n) { if (n.nodeType !== 1) return; if (nodes.indexOf(n) >= 0) { if (hook) hook.kept(n); } else { NODE_HTML.set(n, streamVer(n)); if (hook) hook.added(n, old.get(nodeKey(n)), ctx); } });
+      } else g.nodes.forEach(function (n) { if (n.nodeType === 1) { NODE_HTML.set(n, streamVer(n)); if (hook) hook.added(n, old.get(nodeKey(n)), ctx); } });
+      at.pending.add(g.key);
+      if (r) {
+        r.roots.forEach(function (k) { old.delete(k); }); r.roots = [];
+        spanNodes(r).forEach(function (n) { const k = nodeKey(n); if (k) { old.set(k, n); r.roots.push(k); } });
+      }
+    });
+    if (!fast) {
+      const plan = []; for (let n = live.firstChild; n !== at.header; n = n.nextSibling) plan.push(n); plan.push(at.header); at.header.data = header.data;
+      groups.forEach(function (g) { const r = at.ranges.get(g.key); plan.push.apply(plan, r ? [r.start].concat(spanNodes(r)) : [g.mark].concat(g.nodes)); });
+      placeKids(live, plan);
+      indices.delete(live);   /* keptFill / reuseApply 可能换根，下次从实际范围重新建索引 */
+    }
   };
 }
 /* 消息流：单元的键——正在回复的占位按它的回合（data-run），其余按消息 id；新出现的消息有到达动效（这条流画之前就有、至少一条消息还在才算；正式消息接替占位不再到达） */
 function streamUnitKey(it) { return it.kind === 'typing' ? 'typing:' + it.mid : String(it.mid); }
-function streamNodeKey(n) { return n.nodeType === 1 ? (n.dataset.run ? 'typing:' + n.dataset.run : n.dataset.mid || null) : null; }
+function streamNodeKey(n) { return n.nodeType === 1 ? (n.dataset.run ? 'typing:' + n.dataset.run : n.dataset.mid || n.dataset.k || null) : null; }
 OWN.stream = unitsOwn(streamNodeKey, {
   start: function (live, next, old) {
-    return { hadTyping: old.has('typing') || Array.prototype.some.call(live.children, function (c) { return c.dataset.mid === 'typing'; }),
-      had: Array.prototype.some.call(next.children, function (n) { const k = streamNodeKey(n); return k && k.indexOf('typing:') !== 0 && old.has(k); }) };
+    return { hadTyping: old.has('typing') || Array.from(old.values()).some(function (c) { return c.dataset.mid === 'typing'; }),
+      had: next.some(function (n) { const k = streamNodeKey(n); return n.dataset.mid && k && k.indexOf('typing:') !== 0 && old.has(k); }) };
   },
-  kept: function (o) { o.classList.remove('arrive'); },
+  kept: function (o) { if (o.classList.contains('arrive')) o.classList.remove('arrive'); },   /* 没有到达动效的单元不碰（remove 即使没有这个类也会回写 class） */
   added: function (n, o, c) { if (!o && c.had && !UNITS_FILLING && (n.dataset.mid === 'typing' || !c.hadTyping)) n.classList.add('arrive'); }
 });
 /* 消息导航：一格一个单元，按消息 id */

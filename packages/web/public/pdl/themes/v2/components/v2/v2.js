@@ -173,17 +173,18 @@ PDL_COMPONENTS.v2Nameplate = function (p, sc, root) {
 };
 PDL_COMPONENTS.v2Quote = function (p, sc, root) {
   const q = pvDeep(p, root, sc);
-  return '<div class="mb-1 flex min-w-0"><button class="v2-reply-pill inline-flex min-w-0 gap-1 text-left font-medium px-1.5 py-0.5 cursor-pointer hover:opacity-80 transition-opacity text-micro items-center rounded-full whitespace-nowrap max-w-[200px]"' + actAttrs(q.act, q.args) + '>' + '<span class="shrink-0">' + icon('jump', 12) + '</span>' + (q.from ? v2Avatar(q.from, 12) : '') + '<span class="min-w-0 truncate">' + (q.from ? h(whoInfo(q.from).name) + ': ' : '') + h(q.text) + '</span></button></div>';
+  return '<div class="mb-1 flex min-w-0"><button class="v2-reply-pill inline-flex min-w-0 gap-1 text-left font-medium px-1.5 py-0.5 cursor-pointer hover:opacity-80 transition-opacity text-micro items-center rounded-full whitespace-nowrap max-w-[200px]"' + actAttrs(q.act, q.args) + '>' + '<span class="shrink-0">' + icon('jump', 12) + '</span>' + (q.from ? v2Avatar(q.from, 12) : '') + '<span class="min-w-0 truncate">' + (q.from ? h(whoInfo(q.from).name) + ': ' : '') + mdSummary(q.text, q.markdown, q.max) + '</span></button></div>';
 };
 PDL_COMPONENTS.v2Message = function (p, sc, root) {
   const q = pvDeep(p.data, root, sc), w = whoInfo(q.from), mid = q.mid;
   if (typeof q.time === 'number') q.time = FORMATS.stamp(q.time); if (q.at) q.time = FORMATS.day(q.at);
+  const content = q.md == null ? q.html || '' : mdBody(q.md);
   const attrs = ' data-mid="' + h(mid) + '" data-message-id="' + h(mid) + '"';
   if (q.frame === 'day') return '<div class="my-3 text-center text-xs text-cafe-muted"' + attrs + '>' + h(q.time) + '</div>';
-  if (q.frame === 'system') return '<div class="group flex justify-center mb-3"' + attrs + '><div class="max-w-[85%] text-sm text-cafe-secondary">' + h(q.title) + (q.html || '') + '</div></div>';
+  if (q.frame === 'system') return '<div class="group flex justify-center mb-3"' + attrs + '><div class="max-w-[85%] text-sm text-cafe-secondary">' + h(q.title) + content + '</div></div>';
   const human = q.frame === 'human';
   const header = human ? '' : '<div class="mb-1 flex flex-col gap-1 min-w-0" data-testid="message-header"><div class="flex flex-wrap items-center gap-x-2 gap-y-4 min-w-0" data-message-author-row>' + pvBlocks(p.author, sc, root) + '<span class="text-xs shrink-0" style="color:var(--shell-muted)">' + h(q.time) + '</span></div></div>';
-  const body = '<div class="markdown-content text-sm [&.markdown-content]:text-reading [&_p]:leading-[inherit] [&_li]:leading-[inherit]">' + (q.html || '') + '</div>' + pvBlocks(p.body, sc, root);
+  const body = '<div class="markdown-content text-sm [&.markdown-content]:text-reading [&_p]:leading-[inherit] [&_li]:leading-[inherit]">' + content + '</div>' + pvBlocks(p.body, sc, root);
   const acts = sc.kind !== 'typing' && sc.kind !== 'deleted' ? v2MessageActs(p.acts, sc, root) : '';
   return '<div' + attrs + ' class="group flex mb-4 scroll-mt-1.5 items-start' + (human ? ' justify-end' : '') + '"><div class="' + (human ? 'max-w-[80%] min-w-0 flex flex-col items-end' : 'max-w-full min-w-0') + '">' + header + pvBlocks(p.quote, sc, root) + '<div data-testid="message-bubble"' + (human ? ' data-chat-background-surface="human" class="rounded-xl px-3.5 py-2 text-left min-w-0 max-w-full overflow-hidden" style="background:' + v2IdentityPaint(w).surface + '"' : ' data-reply-color-rail="true" style="border-left:3px solid ' + v2IdentityPaint(w).primary + ';padding-left:16px"') + '>' + body + (human ? '<div class="mt-1 flex justify-end text-xs text-cafe-muted">' + h(q.time) + '</div>' : '') + pvBlocks(p.footer, sc, root) + '</div>' + acts + '</div></div>';
 };
