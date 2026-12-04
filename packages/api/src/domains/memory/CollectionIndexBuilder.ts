@@ -10,10 +10,20 @@ import type {
   RepoScanner,
   ScannedEvidence,
 } from './interfaces.js';
+import { passageVectorKey } from './PassageVectorStore.js';
 import type { SecretFinding } from './SecretScanner.js';
 import { SecretScanner } from './SecretScanner.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 import type { VectorStore } from './VectorStore.js';
+import { createVectorInvalidator } from './vector-invalidation.js';
+
+function normalizeCollectionSourcePath(sourcePath: string | null | undefined): string | null {
+  return sourcePath ? sourcePath.replaceAll('\\', '/') : null;
+}
+
+function isSameCollectionSourcePath(a: string | null | undefined, b: string | null | undefined): boolean {
+  return normalizeCollectionSourcePath(a) === normalizeCollectionSourcePath(b);
+}
 
 export interface CollectionRebuildResult {
   indexed: number;
@@ -134,7 +144,7 @@ export class CollectionIndexBuilder {
       this.collectPriorAndCurrentAnchors(purgedAnchors, entry.item.anchor, entry.item.sourcePath);
     }
 
-    await this.purgeUnclaimedAnchors(purgedAnchors, new Set(cleanResults.map((r) => r.item.anchor)));
+    await this.purgeAnchors(purgedAnchors);
     if (rejectedAnchors.length > 0 && cleanResults.length === 0) {
       await this.purgeCollection();
       return { cleanResults: [], rejectedAnchors, secretFindings, blocked: true };
@@ -208,8 +218,7 @@ export class CollectionIndexBuilder {
     ).parseSingle.bind(this.scanner);
 
     const partitioned = this.partitionIncrementalBatch(changedPaths, parseSingle);
-    const survivingAnchors = new Set(partitioned.cleanEntries.map((entry) => entry.scanned.item.anchor));
-    await this.purgeUnclaimedAnchors(partitioned.anchorsToPurge, survivingAnchors);
+    await this.purgeAnchors(partitioned.anchorsToPurge);
 
     const indexedPaths = await this.upsertIncrementalEntries(partitioned.cleanEntries);
     if (partitioned.rejectedAnchors.length > 0) {
@@ -274,6 +283,8 @@ export class CollectionIndexBuilder {
         updatedAt: now,
         authority: this.manifest.reviewPolicy.authorityCeiling,
       };
+      const existing = await this.store.getByAnchor(item.anchor);
+      await this.prepareCleanAnchorWrite(existing, item);
       await this.store.upsert([item]);
       await this.refreshFrontmatterSupersedesEdges(item.anchor, scanned.rawContent);
       indexedPaths.push(absPath);
@@ -300,12 +311,56 @@ export class CollectionIndexBuilder {
     }
   }
 
-  private async purgeUnclaimedAnchors(anchorsToPurge: Set<string>, survivingAnchors: Set<string>): Promise<void> {
+  private async purgeAnchors(anchorsToPurge: Iterable<string>): Promise<void> {
     for (const anchor of anchorsToPurge) {
-      if (!survivingAnchors.has(anchor)) {
-        await this.purgeAnchorAndEdges(anchor);
-      }
+      await this.purgeAnchorAndEdges(anchor);
     }
+  }
+
+  private canSkipUnchangedItem(
+    existing: EvidenceItem | null,
+    incomingSourcePath: string | undefined,
+    hash: string,
+    force: boolean,
+  ): boolean {
+    return (
+      !force &&
+      existing != null &&
+      isSameCollectionSourcePath(existing.sourcePath, incomingSourcePath) &&
+      existing.sourceHash === hash &&
+      existing.authority === this.manifest.reviewPolicy.authorityCeiling
+    );
+  }
+
+  private async prepareCleanAnchorWrite(existing: EvidenceItem | null, item: EvidenceItem): Promise<void> {
+    if (!existing) return;
+    if (!isSameCollectionSourcePath(existing.sourcePath, item.sourcePath)) {
+      await this.purgeAnchorAndEdges(item.anchor);
+      return;
+    }
+    if (existing.sourceHash !== item.sourceHash) {
+      await this.clearDerivedArtifactsForAnchor(item.anchor);
+    }
+  }
+
+  private async clearDerivedArtifactsForAnchor(anchor: string): Promise<void> {
+    await this.store.runExclusive(() => {
+      const db = this.store.getDb();
+      const invalidateDocument = createVectorInvalidator(db, 'evidence_vectors');
+      const invalidatePassage = createVectorInvalidator(db, 'passage_vectors');
+      db.transaction(() => {
+        if (!anchor.startsWith('thread-')) {
+          const passages = db
+            .prepare('SELECT passage_id AS passageId FROM evidence_passages WHERE doc_anchor = ?')
+            .all(anchor) as Array<{ passageId: string }>;
+          for (const passage of passages) {
+            invalidatePassage(passageVectorKey(anchor, passage.passageId));
+          }
+          db.prepare('DELETE FROM evidence_passages WHERE doc_anchor = ?').run(anchor);
+        }
+        invalidateDocument(anchor);
+      })();
+    });
   }
 
   private relativeSourcePath(absFilePath: string): string | null {
@@ -343,13 +398,11 @@ export class CollectionIndexBuilder {
       const hash = createHash('sha256').update(result.rawContent).digest('hex');
       const anchor = result.item.anchor;
       currentAnchors.add(anchor);
+      const existing = await this.store.getByAnchor(anchor);
 
-      if (!force) {
-        const existing = await this.store.getByAnchor(anchor);
-        if (existing?.sourceHash === hash && existing.authority === this.manifest.reviewPolicy.authorityCeiling) {
-          skipped++;
-          continue;
-        }
+      if (this.canSkipUnchangedItem(existing, result.item.sourcePath, hash, force)) {
+        skipped++;
+        continue;
       }
 
       const item: EvidenceItem = {
@@ -358,6 +411,7 @@ export class CollectionIndexBuilder {
         updatedAt: now,
         authority: this.manifest.reviewPolicy.authorityCeiling,
       };
+      await this.prepareCleanAnchorWrite(existing, item);
       await this.store.upsert([item]);
       indexedItems.push(item);
       indexed++;

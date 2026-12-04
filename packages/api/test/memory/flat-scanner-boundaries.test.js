@@ -124,7 +124,8 @@ it('keeps link aliases out of incremental indexing and materialization into a pa
     });
     await queue.transition(marker.id, 'approved');
     const result = await new MaterializationService(queue, project, builder).materialize(marker.id);
-    assert.equal(result.reindexed, true);
+    assert.equal(result.reindexed, false);
+    assert.match(result.reindexError ?? '', /Scanner declined materialized document/);
     await t.test(`${Scanner.name}: materialization through directory alias`, () => {
       assert.equal(store.getDb().prepare('SELECT count(*) AS n FROM evidence_docs').get().n, 1);
       assert.equal(scanner.parseSingle(result.outputPath, project), null);

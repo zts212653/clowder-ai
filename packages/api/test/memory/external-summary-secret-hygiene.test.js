@@ -681,4 +681,329 @@ describe('External collection summary fidelity & per-document SecretScanner hygi
       await app.close();
     }
   });
+
+  it('P1 regression: shared anchor reused by clean file Y when prior owner X is rejected or retired purges X derived passages/FTS/vectors/edges while keeping Y usable', async (t) => {
+    const { embeddingRecipeFingerprint, readEmbeddingDeployment } = await import(
+      '../../dist/domains/memory/embedding-generation-config.js'
+    );
+    const { ShadowVectorGenerationBuilder } = await import(
+      '../../dist/domains/memory/ShadowVectorGenerationBuilder.js'
+    );
+    const { StructuredScanner } = await import('../../dist/domains/memory/StructuredScanner.js');
+
+    const seedStoreWithDerivedArtifacts = async (modeLabel) => {
+      const dir = makeTempDir(`ext-shared-anchor-${modeLabel}-`);
+      const dbDir = makeTempDir(`ext-shared-anchor-db-${modeLabel}-`);
+      const localStore = new SqliteEvidenceStore(join(dbDir, 'evidence.sqlite'));
+      await localStore.initialize();
+      t.after(() => localStore.close());
+
+      const xFile = join(dir, 'x-sensitive.md');
+      const yFile = join(dir, 'y-clean.md');
+      const siblingFile = join(dir, 'sibling.md');
+
+      writeFileSync(
+        siblingFile,
+        [
+          '---',
+          'anchor: SIBLING-KEEP',
+          'doc_kind: architecture',
+          '---',
+          '# Clean Sibling',
+          '',
+          'SiblingBodyToken.',
+        ].join('\n'),
+      );
+      writeFileSync(
+        xFile,
+        [
+          '---',
+          'anchor: SHARED-ANCHOR',
+          'doc_kind: decision',
+          'supersedes: [SIBLING-KEEP]',
+          '---',
+          '# Prior Owner X',
+          '',
+          'PriorOwnerDocToken body before secret rejection.',
+        ].join('\n'),
+      );
+
+      const manifest = makeManifest(dir, { scannerLevel: 1 });
+      const scanner = new StructuredScanner(manifest.id);
+      const localBuilder = new CollectionIndexBuilder(localStore, manifest, scanner, undefined, {
+        perDocumentSecretRejection: true,
+      });
+      await localBuilder.rebuild();
+
+      const sharedAnchor = `${manifest.id}:SHARED-ANCHOR`;
+      const secretBAnchor = `${manifest.id}:SECRET-B`;
+      const siblingAnchor = `${manifest.id}:SIBLING-KEEP`;
+      const db = localStore.getDb();
+
+      // Seed derived passages (-> passage_fts trigger) for X on SHARED-ANCHOR and for clean sibling
+      db.prepare(
+        `INSERT INTO evidence_passages (doc_anchor, passage_id, content, position, created_at)
+         VALUES (?, 'md-0', 'PriorOwnerSecretPassageToken from X', 0, '2026-12-01T00:00:00Z'),
+                (?, 'md-0', 'SiblingCleanPassageToken keep', 0, '2026-12-01T00:00:00Z')`,
+      ).run(sharedAnchor, siblingAnchor);
+
+      const recipe = { ...readEmbeddingDeployment().generations.g1.recipe, modelId: 'shared-anchor-g1', dim: 8 };
+      for (const generationId of ['g0', 'g1']) {
+        const dim = generationId === 'g0' ? 4 : 8;
+        const model = {
+          generationId,
+          modelId: generationId === 'g0' ? 'shared-anchor-g0' : recipe.modelId,
+          modelRev: '1',
+          dim,
+          ...(generationId === 'g1' ? { representationFingerprint: embeddingRecipeFingerprint(recipe) } : {}),
+        };
+        const enc = {
+          load: async () => {},
+          reprobeIfNeeded: async () => {},
+          dispose() {},
+          isReady: () => true,
+          getModelInfo: () => model,
+          embed: async (texts) => texts.map(() => Float32Array.from({ length: dim }, (_, i) => (i === 0 ? 1 : 0))),
+        };
+        const vecBuild = await new ShadowVectorGenerationBuilder(localStore, enc, false).build({
+          deadlineAt: Date.now() + 5000,
+          maxBatches: 16,
+          batchSize: 4,
+        });
+        assert.equal(vecBuild.status, 'ready');
+      }
+
+      // Mutate X: changes anchor SHARED-ANCHOR -> SECRET-B with a secret (rejected),
+      // while clean file Y now claims SHARED-ANCHOR in the same batch.
+      writeFileSync(
+        xFile,
+        [
+          '---',
+          'anchor: SECRET-B',
+          'doc_kind: decision',
+          'supersedes: [SIBLING-KEEP]',
+          '---',
+          '# Rejected X Beta',
+          '',
+          ['Token ', 'gh', 'p_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij'].join(''),
+        ].join('\n'),
+      );
+      writeFileSync(
+        yFile,
+        [
+          '---',
+          'anchor: SHARED-ANCHOR',
+          'doc_kind: decision',
+          '---',
+          '# Clean Replacement Y',
+          '',
+          'CleanReplacementSummaryToken usable body.',
+        ].join('\n'),
+      );
+
+      return { dir, localStore, localBuilder, db, xFile, yFile, sharedAnchor, secretBAnchor, siblingAnchor };
+    };
+
+    const assertXPurgedAndYUsable = async (ctx) => {
+      const { localStore, db, sharedAnchor, secretBAnchor, siblingAnchor } = ctx;
+      assert.equal(await localStore.getByAnchor(secretBAnchor), null, 'rejected SECRET-B must not exist');
+      const yDoc = await localStore.getByAnchor(sharedAnchor);
+      assert.ok(yDoc, 'clean file Y must own SHARED-ANCHOR');
+      assert.equal(yDoc.title, 'Clean Replacement Y');
+      assert.equal(yDoc.sourcePath, 'y-clean.md');
+
+      const searchHits = await localStore.search('CleanReplacementSummaryToken');
+      assert.equal(searchHits.length, 1);
+      assert.equal(searchHits[0].anchor, sharedAnchor);
+
+      assert.equal(
+        db.prepare('SELECT count(*) AS n FROM evidence_fts WHERE evidence_fts MATCH ?').get('"PriorOwnerDocToken"').n,
+        0,
+        'X prior document FTS content must be purged',
+      );
+      assert.equal(
+        db
+          .prepare('SELECT count(*) AS n FROM evidence_passages WHERE doc_anchor IN (?, ?)')
+          .get(sharedAnchor, secretBAnchor).n,
+        0,
+        'X prior passages on SHARED-ANCHOR must not survive under Y',
+      );
+      assert.equal(
+        db
+          .prepare('SELECT count(*) AS n FROM passage_fts WHERE passage_fts MATCH ?')
+          .get('"PriorOwnerSecretPassageToken"').n,
+        0,
+        'X prior passage FTS must not survive under Y',
+      );
+      assert.equal(
+        db
+          .prepare("SELECT count(*) AS n FROM edges WHERE from_anchor IN (?, ?) AND relation = 'supersedes'")
+          .get(sharedAnchor, secretBAnchor).n,
+        0,
+        'X prior supersedes edges on SHARED-ANCHOR must be removed when Y has none',
+      );
+      for (const suffix of ['', '_g1']) {
+        assert.equal(
+          db
+            .prepare(`SELECT count(*) AS n FROM evidence_vectors${suffix}_rowids WHERE id IN (?, ?)`)
+            .get(sharedAnchor, secretBAnchor).n,
+          0,
+          `X stale evidence_vectors${suffix} on SHARED-ANCHOR must be invalidated when not re-embedded`,
+        );
+        assert.equal(
+          db
+            .prepare(
+              `SELECT count(*) AS n FROM passage_vectors${suffix}_rowids WHERE id IN (json_array(?, ?), json_array(?, ?))`,
+            )
+            .get(sharedAnchor, 'md-0', secretBAnchor, 'md-0').n,
+          0,
+          `X stale passage_vectors${suffix} on SHARED-ANCHOR must be removed`,
+        );
+        assert.equal(
+          db.prepare(`SELECT count(*) AS n FROM evidence_vectors${suffix}_rowids WHERE id = ?`).get(siblingAnchor).n,
+          1,
+          `clean sibling evidence_vectors${suffix} must remain intact`,
+        );
+        assert.equal(
+          db
+            .prepare(`SELECT count(*) AS n FROM passage_vectors${suffix}_rowids WHERE id = json_array(?, ?)`)
+            .get(siblingAnchor, 'md-0').n,
+          1,
+          `clean sibling passage_vectors${suffix} must remain intact`,
+        );
+      }
+    };
+
+    await t.test('incrementalUpdate ([yFile, xFile] and [xFile, yFile])', async () => {
+      for (const order of ['y-first', 'x-first']) {
+        const ctx = await seedStoreWithDerivedArtifacts(`inc-${order}`);
+        const batch = order === 'y-first' ? [ctx.yFile, ctx.xFile] : [ctx.xFile, ctx.yFile];
+        await assert.rejects(
+          () => ctx.localBuilder.incrementalUpdate(batch),
+          (err) => {
+            assert.ok(err instanceof CollectionSecretRejectionError);
+            assert.deepEqual(err.rejectedAnchors, [ctx.secretBAnchor]);
+            return true;
+          },
+        );
+        await assertXPurgedAndYUsable(ctx);
+      }
+    });
+
+    await t.test('full per-document rebuild with shared anchor reuse', async () => {
+      const ctx = await seedStoreWithDerivedArtifacts('rebuild');
+      const result = await ctx.localBuilder.rebuild();
+      assert.equal(result.blocked, false);
+      assert.deepEqual(result.rejectedAnchors, [ctx.secretBAnchor]);
+      await assertXPurgedAndYUsable(ctx);
+    });
+
+    await t.test('clean anchor handoff (X deleted while Y claims SHARED-ANCHOR with same or new content)', async () => {
+      const ctx = await seedStoreWithDerivedArtifacts('clean-handoff');
+      rmSync(ctx.xFile);
+      const result = await ctx.localBuilder.rebuild();
+      assert.equal(result.blocked, false);
+      await assertXPurgedAndYUsable(ctx);
+    });
+  });
+
+  it('Supported existing-installation refresh path: POST /api/library/:collectionId/rebuild with { force: true } refreshes unchanged-hash summaries while preserving history', async (t) => {
+    const { createHash } = await import('node:crypto');
+    const { libraryRoutes } = await import('../../dist/routes/library.js');
+    const dir = makeTempDir('ext-refresh-route-');
+    const dataDir = makeTempDir('ext-refresh-data-');
+    const dbDir = makeTempDir('ext-refresh-db-');
+    const localStore = new SqliteEvidenceStore(join(dbDir, 'evidence.sqlite'));
+    await localStore.initialize();
+    t.after(() => localStore.close());
+
+    const docContent = [
+      '# Existing Doc',
+      '',
+      '---',
+      '',
+      '[[NavIndex]]',
+      '',
+      'Cleaned existing installation summary.',
+    ].join('\n');
+    writeFileSync(join(dir, 'existing.md'), docContent);
+    const rawHash = createHash('sha256').update(docContent).digest('hex');
+
+    const manifest = makeManifest(dir, { scannerLevel: 1 });
+    saveExternalCollection(dataDir, manifest);
+    const anchor = `${manifest.id}:doc/existing`;
+
+    // Seed pre-#2203 state: identical source_hash on disk, polluted legacy summary, user generalizable=1, first_indexed_at, and recall_events
+    await localStore.upsert([
+      {
+        anchor,
+        kind: 'research',
+        status: 'active',
+        title: 'Existing Doc',
+        summary: '[[NavIndex]]',
+        sourcePath: 'existing.md',
+        sourceHash: rawHash,
+        authority: manifest.reviewPolicy.authorityCeiling,
+        generalizable: true,
+        updatedAt: '2026-11-01T00:00:00Z',
+      },
+    ]);
+    const db = localStore.getDb();
+    db.prepare('UPDATE evidence_docs SET first_indexed_at = ? WHERE anchor = ?').run(1700000000000, anchor);
+    db.prepare(
+      `INSERT INTO recall_events (recall_id, cat_id, invocation_id, tool_name, query, mode, scope, candidates_json, result_count, consumed_json, abandoned, timestamp, thread_id, result_status)
+       VALUES ('refresh-hist-1', 'cat-gpy5qnmg', 'inv-1', 'cat_cafe_search_evidence', 'Existing Doc', 'lexical', 'docs', ?, 1, ?, 0, '2026-11-20T00:00:00Z', 'thread-1', 'counted')`,
+    ).run(JSON.stringify([anchor]), JSON.stringify([anchor]));
+
+    const catalog = new LibraryCatalog();
+    catalog.register(manifest);
+    const stores = new Map([[manifest.id, localStore]]);
+
+    const app = Fastify();
+    try {
+      await app.register(libraryRoutes, {
+        catalog,
+        stores,
+        dataDir,
+      });
+
+      // 1. Default non-forced rebuild skips unchanged source_hash
+      const unforcedRes = await app.inject({
+        method: 'POST',
+        url: `/api/library/${encodeURIComponent(manifest.id)}/rebuild`,
+        remoteAddress: '127.0.0.1',
+        payload: {},
+      });
+      assert.equal(unforcedRes.statusCode, 200, unforcedRes.body);
+      assert.deepEqual(unforcedRes.json(), { indexed: 0, skipped: 1, blocked: false, secretFindings: [] });
+      assert.equal((await localStore.getByAnchor(anchor))?.summary, '[[NavIndex]]');
+
+      // 2. Supported existing-installation refresh ({ force: true }, used by cat_cafe_library_rebuild force=true)
+      const forcedRes = await app.inject({
+        method: 'POST',
+        url: `/api/library/${encodeURIComponent(manifest.id)}/rebuild`,
+        remoteAddress: '127.0.0.1',
+        payload: { force: true },
+      });
+      assert.equal(forcedRes.statusCode, 200, forcedRes.body);
+      assert.deepEqual(forcedRes.json(), { indexed: 1, skipped: 0, blocked: false, secretFindings: [] });
+
+      const refreshed = await localStore.getByAnchor(anchor);
+      assert.equal(refreshed?.summary, 'Cleaned existing installation summary.');
+      assert.equal(refreshed?.generalizable, true, 'generalizable annotation must survive force refresh');
+      assert.equal(
+        db.prepare('SELECT first_indexed_at AS ts FROM evidence_docs WHERE anchor = ?').get(anchor).ts,
+        1700000000000,
+        'first_indexed_at must survive force refresh',
+      );
+      assert.equal(
+        db.prepare('SELECT count(*) AS n FROM recall_events WHERE recall_id = ?').get('refresh-hist-1').n,
+        1,
+        'recall_events history must survive force refresh',
+      );
+      assert.equal(catalog.get(manifest.id)?.status, 'active');
+    } finally {
+      await app.close();
+    }
+  });
 });
