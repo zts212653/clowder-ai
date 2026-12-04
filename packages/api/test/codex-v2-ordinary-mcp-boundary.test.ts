@@ -10,7 +10,10 @@ test('the measured replacement profile can retain only the separately verified p
   const reviewed = '93e2234a41e30298f0de2ec495124b2b2ba4ed7b68fd4bde0db7bb2247676314';
   const replaced = 'b9f0f5a0cbc7b1f2310bde88bdc4431f62e7a9a1e13414038c45bb1593c2ecf5';
   assert.equal(approvedCodexNativeMcpInventory(replaced), undefined);
-  assert.equal(projectNodeReplMcp(replaced, false), undefined);
+  assert.deepEqual(projectNodeReplMcp(replaced, false), {
+    inventory: [],
+    disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl'],
+  });
   assert.equal(projectNodeReplMcp('0'.repeat(64), true), undefined);
   assert.deepEqual(projectNodeReplMcp(replaced, true), {
     inventory: approvedCodexNativeMcpInventory(reviewed)?.filter(({ name }) => name === 'node_repl'),

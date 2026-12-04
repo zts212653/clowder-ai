@@ -10,13 +10,12 @@ const toolDigests = {
   node_repl: 'ccb215e2fc2eb09ea28b7c7d0f1919bbd20c085b1ffdaf30234d1c10ea0d65af',
 };
 
-/** Suppress the measured replacement profile's commands and use the separately approved project binary. */
+/** Suppress the measured profile's commands. A separately approved project binary can supply node_repl. */
 export function projectNodeReplMcp(profileDigest: string, hasProjectNodeRepl: boolean) {
-  if (!hasProjectNodeRepl || profileDigest !== 'b9f0f5a0cbc7b1f2310bde88bdc4431f62e7a9a1e13414038c45bb1593c2ecf5')
-    return;
+  if (profileDigest !== 'b9f0f5a0cbc7b1f2310bde88bdc4431f62e7a9a1e13414038c45bb1593c2ecf5') return;
   return {
-    inventory: [{ name: 'node_repl', toolInventorySha256: toolDigests.node_repl }],
-    disabled: Object.keys(toolDigests).filter((name) => name !== 'node_repl'),
+    inventory: hasProjectNodeRepl ? [{ name: 'node_repl', toolInventorySha256: toolDigests.node_repl }] : [],
+    disabled: Object.keys(toolDigests).filter((name) => !hasProjectNodeRepl || name !== 'node_repl'),
   };
 }
 

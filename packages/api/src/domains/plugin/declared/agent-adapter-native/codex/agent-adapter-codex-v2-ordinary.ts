@@ -192,14 +192,17 @@ export async function planOrdinaryCodexProcess(
   const { cwd, profile, role, ordinary, inherited } = scope;
   const policy = ordinary.policy!;
   const nativePolicy = { sandbox: policy.sandboxMode, approvalPolicy: policy.approvalPolicy };
-  const mcp = ordinary.mcp;
+  const mcp = role.mcpSupport === false ? undefined : ordinary.mcp;
   const callback = ordinary.callbackEnv;
   const legacy = mcp?.servers.find((server) => server.enabled && server.name === 'node_repl');
   const projectOnly = projectNodeReplMcp(profile.nativeMcpDefinitionDigest, !!legacy);
   const ambient = projectOnly?.inventory ?? approvedCodexNativeMcpInventory(profile.nativeMcpDefinitionDigest);
-  if (profile.hasConfiguredMcp && (!ambient || role.mcpSupport === false))
+  if (profile.hasConfiguredMcp && (!ambient || (!projectOnly && role.mcpSupport === false)))
     rejected('ordinary Codex native MCP inventory has not been authorized for this role');
-  if (role.mcpSupport !== false && (!mcp?.available || callback?.CAT_CAFE_MCP_TRANSPORT !== 'shared'))
+  if (
+    role.mcpSupport !== false &&
+    (!mcp?.available || (projectOnly && !mcp.resolved) || callback?.CAT_CAFE_MCP_TRANSPORT !== 'shared')
+  )
     rejected('ordinary Codex requires an admitted shared MCP scope');
   if (legacy && !ambient?.some(({ name }) => name === legacy.name))
     rejected('legacy Node REPL lacks the approved native tool inventory');
@@ -306,12 +309,14 @@ export async function planOrdinaryCodexProcess(
         projectOnly.disabled.map((name) => [name, { command: 'echo', args: ['disabled'], enabled: false }]),
       )
     : {};
-  const mcpConfig = legacyProjection
-    ? {
-        ...projected.config,
-        mcp_servers: { ...projected.config.mcp_servers, ...disabledNative, node_repl: legacyProjection.server },
-      }
-    : projected.config;
+  const mcpConfig = {
+    ...projected.config,
+    mcp_servers: {
+      ...projected.config.mcp_servers,
+      ...disabledNative,
+      ...(legacyProjection ? { node_repl: legacyProjection.server } : {}),
+    },
+  };
   const args = [
     'app-server',
     '--stdio',
@@ -325,7 +330,7 @@ export async function planOrdinaryCodexProcess(
       cli_auth_credentials_store: 'file',
       approval_policy: nativePolicy.approvalPolicy,
       sandbox_mode: nativePolicy.sandbox,
-      ...(Object.keys(servers).length || legacyProjection ? mcpConfig : {}),
+      ...(Object.keys(servers).length || legacyProjection || projectOnly ? mcpConfig : {}),
     }).flatMap(([key, value]) => ['--config', `${key}=${inlineToml(value)}`]),
   ];
   const nativeLaunch = resolveCodexAccountLaunch(
