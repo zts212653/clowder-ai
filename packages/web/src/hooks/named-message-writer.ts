@@ -76,7 +76,8 @@ export function writeStoredSnapshot(threadId: string, message: ChatMessage, sour
   const before = store.getThreadState(threadId).messages.find((candidate) => candidate.id === message.id);
   store.upsertLifecycleMessage(threadId, message);
   if (message.lifecycle?.kind !== 'response') return;
-  countUnreadIfFirstBody(threadId, message.id, before ? hasAssistantBody(before) : false, source);
+  if (threadId !== store.currentThreadId)
+    countUnreadIfFirstBody(threadId, message.id, before ? hasAssistantBody(before) : false, source);
 }
 
 /**
@@ -104,7 +105,7 @@ function writeStreamed(target: NamedMessageTarget, write: (store: NamedMessageSt
   }
   // A committed response is the server's final truth; stream output can no longer change it.
   if (before.lifecycle?.kind === 'response' && before.lifecycle.status !== 'processing') return;
-  const hadBody = hasAssistantBody(before);
+  const hadBody = target.threadId === store.currentThreadId || hasAssistantBody(before);
   write(store);
   if (before.isStreaming !== true) source().setThreadMessageStreaming(target.threadId, target.messageId, true);
   countUnreadIfFirstBody(target.threadId, target.messageId, hadBody, source);

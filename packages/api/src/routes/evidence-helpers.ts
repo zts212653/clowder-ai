@@ -37,10 +37,14 @@ export type EvidenceMatchRank = 'high' | 'mid' | 'low';
 export type EvidenceStatus = MemoryEvidenceStatus | 'draft' | 'pending' | 'published';
 
 export interface EvidenceResult {
+  readRef?: import('@cat-cafe/shared').ReadRef;
   title: string;
   anchor: string;
   snippet: string;
   matchRank: EvidenceMatchRank;
+  rank?: number;
+  sourceHash?: string;
+  relevance?: import('../domains/memory/relevance-evidence.js').RelevanceEvidence;
   /** F263 AC-A2: retrieval score from the store, never used as direct-hit identity. */
   retrievalScore?: number;
   sourceType: EvidenceSourceType;

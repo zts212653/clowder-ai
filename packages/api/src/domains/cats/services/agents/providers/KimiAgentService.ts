@@ -13,6 +13,7 @@ import { getCatEffort } from '../../../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../../../config/cat-models.js';
 import { estimateCostFromTokens } from '../../../../../config/model-pricing.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
+import { buildCliNotFoundDiagnostic } from '../../../../../utils/cli-diagnostics.js';
 import { formatCliExitError } from '../../../../../utils/cli-format.js';
 import { formatCliNotFoundError } from '../../../../../utils/cli-resolve.js';
 import { isCliError, isCliTimeout, isLivenessWarning, spawnCli } from '../../../../../utils/cli-spawn.js';
@@ -117,6 +118,11 @@ interface KimiAgentServiceOptions {
 export class KimiAgentService implements AgentService {
   readonly catId: CatId;
   private readonly spawnFn: SpawnFn | undefined;
+
+  /** #1838: the turn's only provider spawn is spawnCli with its invocationId; an injected spawnFn owns its own. */
+  get windowsProviderHosts(): boolean {
+    return this.spawnFn === undefined;
+  }
   private readonly model: string;
   /** #780: Raw NDJSON archive for post-mortem diagnostics */
   private readonly rawArchive: RawArchiveSink;
@@ -247,7 +253,7 @@ export class KimiAgentService implements AgentService {
         type: 'error' as const,
         catId: this.catId,
         error: formatCliNotFoundError('kimi'),
-        metadata,
+        metadata: { ...metadata, cliDiagnostics: buildCliNotFoundDiagnostic('kimi') },
         timestamp: Date.now(),
       };
       yield { type: 'done' as const, catId: this.catId, metadata, timestamp: Date.now() };

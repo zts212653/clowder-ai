@@ -25,7 +25,19 @@ import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from '../pi/pi-bridge-contra
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
-import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import {
+  DSH_TURN_METHODS,
+  type DshTurnBridgeCapability,
+  type DshTurnBridgeEvent,
+  type DshTurnInputState,
+  type DshTurnSteerRequest,
+  type DshTurnSteerResult,
+  parseDshTurnBridgeCapability,
+  parseDshTurnBridgeEvent,
+  parseDshTurnInputState,
+  parseDshTurnSteerResult,
+} from './dsh/dsh-turn-protocol.js';
+import { type AcpChildExitTimeout, shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -201,6 +213,9 @@ interface PendingAcpRequest {
   refreshTimeout: () => void;
 }
 
+/** Only these keys may cross into host-side native-home resolution; never the whole child env. */
+const NATIVE_HOME_ENV_KEYS = ['HOME', 'USERPROFILE', 'KIMI_CODE_HOME'] as const;
+
 export class AcpClient {
   private providerDiagnosticTail = '';
   private readonly failedProviderSessions = new Set<string>();
@@ -210,22 +225,83 @@ export class AcpClient {
     return this.initResult?.agentCapabilities;
   }
 
+  /** Private DSH turn extension negotiated after initialize; null for ordinary ACP. */
+  get turnBridge(): DshTurnBridgeCapability | null {
+    return this.turnBridgeCapability;
+  }
+
+  onTurnBridgeEvent(listener: (event: DshTurnBridgeEvent) => void): () => void {
+    this.turnBridgeListeners.add(listener);
+    return () => this.turnBridgeListeners.delete(listener);
+  }
+
+  /**
+   * Probe the private extension once per process. Ordinary ACP agents reject
+   * the namespaced method and keep their existing behavior.
+   */
+  async probeTurnBridge(): Promise<DshTurnBridgeCapability | null> {
+    if (this.closed || this.exited) return null;
+    try {
+      const resp = await this.sendRequest(DSH_TURN_METHODS.hello, { protocol: 1 }, 2_000, undefined, true);
+      this.turnBridgeCapability = parseDshTurnBridgeCapability(resp.result);
+    } catch {
+      this.turnBridgeCapability = null;
+    }
+    return this.turnBridgeCapability;
+  }
+
+  async steerTurn(input: DshTurnSteerRequest): Promise<DshTurnSteerResult> {
+    const resp = await this.sendRequest(
+      DSH_TURN_METHODS.steer,
+      {
+        sessionId: input.sessionId,
+        deliveryId: input.deliveryId,
+        text: input.text,
+        ...(input.expectedTurn !== undefined ? { expectedTurn: input.expectedTurn } : {}),
+      },
+      5_000,
+      undefined,
+      true,
+    );
+    const result = parseDshTurnSteerResult(resp.result);
+    if (!result) throw new Error('DSH turn steer response is invalid');
+    return result;
+  }
+
+  async inspectTurnInput(sessionId: string, deliveryId: string): Promise<DshTurnInputState> {
+    const resp = await this.sendRequest(DSH_TURN_METHODS.status, { sessionId, deliveryId }, 2_000, undefined, true);
+    const result = parseDshTurnInputState(resp.result);
+    if (!result) throw new Error('DSH turn status response is invalid');
+    return result;
+  }
+
   setSessionPermissionHandler(sessionId: string, handler?: AcpPermissionHandler): void {
     if (handler) this.sessionPermissionHandlers.set(sessionId, handler);
     else this.sessionPermissionHandlers.delete(sessionId);
   }
   private readonly liveSessions = new ActiveSessionCache();
   private child: ChildProcess | null = null;
+  /**
+   * Exact environment the child received, captured at spawn. Host-side provider
+   * evidence readers must resolve the same native home the CLI used — never the
+   * ambient process env, which may belong to a different account.
+   */
+  private childEnv: Readonly<Record<string, string | undefined>> = {};
   private rl: ReadlineInterface | null = null;
   private readonly pending = new Map<string, PendingAcpRequest>();
   private readonly notificationListeners: Array<(n: AcpNotification) => void> = [];
+  private readonly turnBridgeListeners = new Set<(event: DshTurnBridgeEvent) => void>();
+  private turnBridgeCapability: DshTurnBridgeCapability | null = null;
   private initResult: AcpInitializeResult | null = null;
   private negotiatedPromptCapabilities?: Readonly<AcpPromptCapabilities>;
   private closed = false;
   private closing?: Promise<void>;
   private exited = false;
+  private canConfirmLateExit = true;
   /** Sessions whose local prompt ended before provider completion was acknowledged. */
   private readonly unquiescedSessionIds = new Set<string>();
+  /** Sessions whose latest prompt received its final RPC response, success or provider error. */
+  private readonly promptFinalResponses = new Set<string>();
   private readonly capacityListeners = new Set<(signal: AcpCapacitySignal) => void>();
   /**
    * #1186 P1: Per-session cancel callbacks — when cancelSession() is called,
@@ -259,6 +335,20 @@ export class AcpClient {
     this.cwdIdentityTracker = new AcpCwdIdentityTracker(this.config.cwd);
   }
 
+  /**
+   * Spawn coordinates for bounded host-side provider diagnostics (e.g. reading
+   * the Kimi CLI's own turn ledger). Read-only and account-exact: env carries
+   * only the native-home selectors the child actually received, never ambient
+   * process state or unrelated credentials.
+   */
+  get spawnContext(): { cwd: string; env: Readonly<Record<string, string | undefined>> } {
+    const env: Record<string, string | undefined> = {};
+    for (const key of NATIVE_HOME_ENV_KEYS) {
+      if (this.childEnv[key]) env[key] = this.childEnv[key];
+    }
+    return { cwd: this.config.cwd, env };
+  }
+
   // ── Lifecycle ────────────────────────────────────────────────
 
   async initialize(): Promise<AcpInitializeResult> {
@@ -285,6 +375,7 @@ export class AcpClient {
       const binDir = dirname(command);
       childEnv.PATH = childEnv.PATH ? `${binDir}:${childEnv.PATH}` : binDir;
     }
+    this.childEnv = childEnv;
     // #712: Re-create bootstrap CWD if it was cleaned up by OS temp-dir rotation
     // or by the ACP agent process on exit. Node.js spawn() returns ENOENT when the
     // cwd doesn't exist, even though the command binary itself exists — the error
@@ -316,6 +407,7 @@ export class AcpClient {
       );
       command = spawnPlan.command;
       args = spawnPlan.args;
+      Object.assign(childEnv, spawnPlan.env);
       if (spawnPlan.shell !== undefined) {
         spawnOpts.shell = spawnPlan.shell;
       }
@@ -335,6 +427,7 @@ export class AcpClient {
 
     if (IS_WINDOWS && !this.config.spawnFn) this.config.verifyBootstrapCwd?.(command, args, childEnv);
     this.cwdIdentityTracker.capture();
+    this.canConfirmLateExit = !IS_WINDOWS || !spawnOpts.shell;
     this.child = doSpawn(command, args, spawnOpts) as ChildProcess;
 
     this.child.stderr?.on('data', (chunk: Buffer) => {
@@ -366,7 +459,7 @@ export class AcpClient {
     });
 
     this.child.on('exit', (code, signal) => {
-      log.info('ACP process exited: code=%s signal=%s', code, signal);
+      log.info({ childPid: this.child?.pid }, 'ACP process exited: code=%s signal=%s', code, signal);
       this.exited = true;
       this.rejectAllPending(new Error(`ACP process exited: code=${code} signal=${signal}`));
     });
@@ -509,7 +602,7 @@ export class AcpClient {
         error instanceof AcpProtocolError &&
         error.code === PI_SESSION_BINDING_ERROR
       )
-        throw new AcpSessionBindingError(error.message);
+        throw new AcpSessionBindingError(error.message, { cause: error });
       throw error;
     });
     log.info(
@@ -679,6 +772,7 @@ export class AcpClient {
     if (this.sessionPromptPendingIds.has(sessionId)) {
       throw new AcpProtocolError(-32600, 'ACP session already has an active prompt');
     }
+    this.promptFinalResponses.delete(sessionId);
     this.failedProviderSessions.delete(sessionId);
     const prompt = toAcpPromptContent(input, this.promptCapabilities);
     // KD-12: Activity-based turn budget — resets on each event.
@@ -1014,11 +1108,18 @@ export class AcpClient {
   private async closeOwnedProcess(): Promise<void> {
     this.liveSessions.clear();
     this.closed = true;
+    this.turnBridgeListeners.clear();
+    this.turnBridgeCapability = null;
 
     this.rl?.close();
     this.rejectAllPending(new Error('ACP client closed'));
     if (this.child?.pid !== undefined && !this.exited)
-      await shutdownAcpChild(this.child, KILL_GRACE_MS, this.initResult?.agentInfo?.name === PI_BRIDGE_NAME);
+      await shutdownAcpChild(
+        this.child,
+        KILL_GRACE_MS,
+        this.initResult?.agentInfo?.name === PI_BRIDGE_NAME,
+        this.canConfirmLateExit,
+      );
   }
 
   get pid(): number | undefined {
@@ -1027,6 +1128,23 @@ export class AcpClient {
 
   get isAlive(): boolean {
     return this.child !== null && !this.child.killed && !this.closed && !this.exited;
+  }
+
+  ownsShutdownTimeout(error: AcpChildExitTimeout): boolean {
+    return this.child === error.child;
+  }
+
+  /**
+   * True only after the child emitted its own exit event. A transport error sets `closed` and makes
+   * `isAlive` false without any native exit, so availability is not stop proof.
+   */
+  get hasExited(): boolean {
+    return this.exited;
+  }
+
+  /** True when the latest prompt received a final RPC response, including a provider error. */
+  hasPromptFinalResponse(sessionId: string): boolean {
+    return this.promptFinalResponses.has(sessionId);
   }
 
   /**
@@ -1135,6 +1253,33 @@ export class AcpClient {
       const idStr = hasId ? String(id) : undefined;
       const method = msg.method as string | undefined;
 
+      // The private extension is transport metadata, never a prompt event.
+      // Route it before the prompt queue so it cannot clear pendingTool or
+      // reset the idle watchdog as if it were model activity.
+      if (method?.startsWith('_clowder/')) {
+        const event = parseDshTurnBridgeEvent(msg.params);
+        if (event) {
+          for (const listener of this.turnBridgeListeners) {
+            try {
+              listener(event);
+            } catch (error) {
+              // A Host binding can explicitly reject this turn (for example an
+              // owner mismatch). Keep the readline/RPC channel alive while the
+              // remaining listeners still receive this same event.
+              log.warn(
+                {
+                  sessionId: event.sessionId,
+                  type: event.type,
+                  error: error instanceof Error ? error.message : String(error),
+                },
+                'ACP turn bridge listener failed',
+              );
+            }
+          }
+        }
+        return;
+      }
+
       if (hasId && idStr && this.pending.has(idStr) && !method) {
         // Response to one of our requests
         const { resolve } = this.pending.get(idStr)!;
@@ -1180,6 +1325,8 @@ export class AcpClient {
     timeoutMs = 60_000,
     /** Pre-generated request ID — used by promptStream to enable cancel-time settlement. */
     preGeneratedId?: string,
+    /** Capability probes are expected to be rejected by ordinary ACP agents. */
+    quiet = false,
   ): Promise<AcpResponse> {
     const child = this.child;
     const stdin = child?.stdin;
@@ -1205,18 +1352,20 @@ export class AcpClient {
         timeoutStartedAt = Date.now();
         timer = setTimeout(() => {
           this.pending.delete(id);
-          log.error(
-            {
-              method,
-              id,
-              timeoutMs,
-              pid: child.pid,
-              elapsedMs: Date.now() - sentAt,
-              inactiveMs: Date.now() - timeoutStartedAt,
-              exited: this.exited,
-            },
-            'ACP sendRequest: TIMEOUT — no response from agent process',
-          );
+          if (!quiet) {
+            log.error(
+              {
+                method,
+                id,
+                timeoutMs,
+                pid: child.pid,
+                elapsedMs: Date.now() - sentAt,
+                inactiveMs: Date.now() - timeoutStartedAt,
+                exited: this.exited,
+              },
+              'ACP sendRequest: TIMEOUT — no response from agent process',
+            );
+          }
           // For prompt timeouts, send session/cancel to stop the agent's internal retry loop
           if (method === ACP_METHODS.sessionPrompt && params.sessionId) {
             this.cancelSession(params.sessionId as string);
@@ -1232,6 +1381,11 @@ export class AcpClient {
             { method, id, durationMs: Date.now() - sentAt, hasError: !!resp.error },
             'ACP sendRequest: response received',
           );
+          if (method === ACP_METHODS.sessionPrompt && typeof params.sessionId === 'string') {
+            // A provider error response is still this prompt's final RPC response: the provider
+            // finished the turn. Local cancel/timeout/early stream close never reaches this branch.
+            this.promptFinalResponses.add(params.sessionId);
+          }
           if (resp.error) {
             reject(new AcpProtocolError(resp.error.code, resp.error.message, resp.error.data));
           } else {
@@ -1240,7 +1394,8 @@ export class AcpClient {
         },
         reject: (err) => {
           if (timer) clearTimeout(timer);
-          log.error({ method, id, durationMs: Date.now() - sentAt, error: err.message }, 'ACP sendRequest: rejected');
+          if (!quiet)
+            log.error({ method, id, durationMs: Date.now() - sentAt, error: err.message }, 'ACP sendRequest: rejected');
           reject(err);
         },
         refreshTimeout: armTimeout,

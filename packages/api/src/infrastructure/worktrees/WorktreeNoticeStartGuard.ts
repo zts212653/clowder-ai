@@ -1,4 +1,4 @@
-/** Revalidate retention reminders at Queue start, including already-persisted private inputs. */
+/** Revalidate lifecycle reminders at Queue start, including already-persisted private inputs. */
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -18,6 +18,7 @@ const liveNotice = z.object({
   owner: z.string(),
 });
 const inventory = z.object({ version: z.literal(1), notices: z.array(liveNotice).max(10000) });
+const mergedResult = z.object({ version: z.literal(1), current: z.boolean(), unresolved: z.boolean() });
 
 export type WorktreeNoticeStartDecision =
   | { readonly ok: true }
@@ -40,6 +41,7 @@ export class WorktreeNoticeStartGuard {
   constructor(
     private readonly deps: {
       repoRoot: string;
+      quarantineUserId?: string;
       scriptRoot: string;
       messageStore: Pick<IMessageStore, 'getByIdempotencyKey'>;
       getThread: (id: string) => Promise<{ createdBy: string; deletedAt?: number | null } | null>;
@@ -73,12 +75,17 @@ export class WorktreeNoticeStartGuard {
       return { ok: false, reason: 'evidence_unavailable' };
     const thread = await this.deps.getThread(entry.threadId);
     if (!thread || thread.deletedAt || thread.createdBy !== userId) return { ok: false, reason: 'notice_stale' };
-    // Recovery notices belong to their durable release transactions. This check handles only
-    // retention; it is not a second PR/deletion guard or another scheduled monitor.
-    if (!parsed.data.kind.startsWith('retention-')) return { ok: true };
+    const merged = parsed.data.kind === 'merged-unfinished';
+    if ((merged || parsed.data.kind === 'merged-retirement-blocked') && this.deps.quarantineUserId === userId) {
+      return { ok: false, reason: 'notice_stale' };
+    }
+    if (!merged && !parsed.data.kind.startsWith('retention-')) return { ok: true };
+    const query = merged
+      ? ['--current-merged-notice', JSON.stringify({ ...parsed.data, key, threadId: entry.threadId, userId })]
+      : ['--notices'];
     const { stdout } = await execute(
       process.execPath,
-      [join(this.deps.scriptRoot, 'scripts/worktree-inventory.mjs'), '--repo', this.deps.repoRoot, '--notices'],
+      [join(this.deps.scriptRoot, 'scripts/worktree-inventory.mjs'), '--repo', this.deps.repoRoot, ...query],
       {
         cwd: this.deps.scriptRoot,
         timeout: 30000,
@@ -86,16 +93,23 @@ export class WorktreeNoticeStartGuard {
         env: { ...process.env, ...this.deps.queryEnv, GIT_OPTIONAL_LOCKS: '0' },
       },
     );
-    const current = inventory.parse(JSON.parse(stdout));
-    const present = current.notices.some(
-      (notice) =>
-        notice.key === key &&
-        notice.kind === parsed.data.kind &&
-        notice.path === parsed.data.path &&
-        notice.threadId === entry.threadId &&
-        notice.userId === userId &&
-        notice.owner === targetCatId,
-    );
-    return present ? { ok: true } : { ok: false, reason: 'notice_stale' };
+    const response: unknown = JSON.parse(stdout);
+    if (merged) {
+      const result = mergedResult.parse(response);
+      if (result.unresolved) return { ok: false, reason: 'evidence_unavailable' };
+      return result.current ? { ok: true } : { ok: false, reason: 'notice_stale' };
+    }
+    const current = inventory
+      .parse(response)
+      .notices.some(
+        (n) =>
+          n.key === key &&
+          n.kind === parsed.data.kind &&
+          n.path === parsed.data.path &&
+          n.threadId === entry.threadId &&
+          n.userId === userId &&
+          n.owner === targetCatId,
+      );
+    return current ? { ok: true } : { ok: false, reason: 'notice_stale' };
   }
 }

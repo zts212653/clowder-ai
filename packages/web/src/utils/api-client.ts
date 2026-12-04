@@ -18,6 +18,7 @@ import { observeApiSessionOwner } from './api-session-identity';
 import { waitForPromiseWithSignal } from './bounded-fetch';
 import { configureConnectionDiagnostics, scheduleConnectionDiagnosticDelivery } from './connection-diagnostics';
 import { diagnosticFetch, recordConnectionNotice } from './connection-request-trace';
+import { observeDeploymentRevisionHeader } from './deployment-revision';
 import { tagSaveRequest, traceSaveTransport } from './member-save-trace';
 
 export { resolveApiUrl } from './api-origin';
@@ -34,23 +35,24 @@ let lastSessionFailureToastAt = 0;
 configureConnectionDiagnostics(API_URL, () => sessionCsrfToken);
 
 const reportedConnectionErrors = new WeakSet<object>();
-let lastConnectionFailureAt = Number.NEGATIVE_INFINITY;
+// Keep the incident latched even when its toast is manually dismissed.
+let connectionFailureToastId: string | null = null;
 
 /** Shared transport feedback; a lost response does not prove a mutation failed. */
 export function reportApiConnectionFailure(error: unknown): boolean {
   if (!(error instanceof Error) || (error.name !== 'TypeError' && error.name !== 'TimeoutError')) return false;
   if (reportedConnectionErrors.has(error)) return true;
   reportedConnectionErrors.add(error);
-  const now = Date.now();
-  const shown = now - lastConnectionFailureAt >= 5_000;
+  const shown = connectionFailureToastId === null;
   if (shown) {
-    lastConnectionFailureAt = now;
     const t = connectionCopy();
-    useToastStore.getState().addToast({
+    connectionFailureToastId = useToastStore.getState().addToast({
       type: 'error',
       title: t.connectionTitle,
       message: t.connectionMessage,
-      duration: 5000,
+      duration: 0,
+      pinned: true,
+      passThrough: true,
     });
   }
   recordConnectionNotice(error, shown);
@@ -58,8 +60,10 @@ export function reportApiConnectionFailure(error: unknown): boolean {
 }
 
 export interface ApiFetchOptions {
-  /** Longer bounded wait for mutations that prepare plugin packages. GET deadlines stay unchanged. */
-  mutationTimeoutMs?: number;
+  /** Mutation transport deadline. Use null only for native UI that waits for the user. */
+  mutationTimeoutMs?: number | null;
+  /** Suppress the global connection-failure notice for an independently handled request. */
+  notifyFailure?: boolean;
   /**
    * A mutation happened while this exact GET may already be active. Attach the
    * caller to one bounded trailing generation instead of the possibly stale one.
@@ -80,6 +84,7 @@ interface GetGeneration {
   path: string;
   init: RequestInit | undefined;
   ifNoneMatch: string | null | undefined;
+  notifyFailure: boolean | undefined;
   controller: AbortController;
   waiters: number;
 }
@@ -109,9 +114,19 @@ function notifySessionFailure() {
   });
 }
 
+/**
+ * Every physical exchange with the API, session bootstrap and refresh included, goes through
+ * here so that whichever response completes first can reveal a runtime deploy (F294).
+ */
+async function apiTransport(path: string, init: RequestInit, timeoutMs: number | null): Promise<Response> {
+  const res = await diagnosticFetch(API_URL, path, init, timeoutMs);
+  observeDeploymentRevisionHeader(res);
+  return res;
+}
+
 function ensureSession(): Promise<void> {
   if (sessionGate) return sessionGate;
-  const gate = diagnosticFetch(API_URL, '/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS)
+  const gate = apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS)
     .then(async (res) => {
       if (!res.ok) {
         throw new Error(`session bootstrap failed (${res.status})`);
@@ -147,12 +162,7 @@ export function refreshApiSession(): Promise<void> {
   const gate = (previous ?? Promise.resolve())
     .catch(() => undefined)
     .then(async () => {
-      const res = await diagnosticFetch(
-        API_URL,
-        '/api/session',
-        { credentials: 'include' },
-        SESSION_BOOTSTRAP_TIMEOUT_MS,
-      );
+      const res = await apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS);
       if (!res.ok) throw new Error(`session bootstrap failed (${res.status})`);
       const body = (typeof res.json === 'function' ? await res.json().catch(() => null) : null) as {
         csrfToken?: unknown;
@@ -242,11 +252,29 @@ function exactGetKey(path: string, init?: RequestInit): string {
 async function performApiFetch(
   path: string,
   init?: RequestInit,
-  timeoutMs = API_REQUEST_TIMEOUT_MS,
+  timeoutMs: number | null = API_REQUEST_TIMEOUT_MS,
   notifyFailure = true,
 ): Promise<Response> {
   try {
-    return await performSessionRequest(path, init, timeoutMs, notifyFailure);
+    const response = await performSessionRequest(path, init, timeoutMs, notifyFailure);
+    if (notifyFailure && connectionFailureToastId !== null) {
+      const toastState = useToastStore.getState();
+      const notice = toastState.toasts.find((toast) => toast.id === connectionFailureToastId);
+      // Any business HTTP response ends transport loss. Do not close a reader
+      // that the user explicitly opened, even when the connection recovers.
+      if (notice?.manualDismissOnly) {
+        const title = connectionCopy().connectionRecoveredTitle;
+        useToastStore.setState((state) => ({
+          toasts: state.toasts.map((toast) =>
+            toast.id === notice.id ? { ...toast, type: 'info' as const, title } : toast,
+          ),
+        }));
+      } else {
+        toastState.removeToast(connectionFailureToastId);
+      }
+      connectionFailureToastId = null;
+    }
+    return response;
   } catch (error) {
     if (notifyFailure && !init?.signal?.aborted) reportApiConnectionFailure(error);
     throw error;
@@ -256,7 +284,7 @@ async function performApiFetch(
 async function performSessionRequest(
   path: string,
   init?: RequestInit,
-  timeoutMs = API_REQUEST_TIMEOUT_MS,
+  timeoutMs: number | null = API_REQUEST_TIMEOUT_MS,
   notifyFailure = true,
 ): Promise<Response> {
   const initialSessionGate = ensureSession();
@@ -266,8 +294,7 @@ async function performSessionRequest(
     init,
     'http.attempt',
     () =>
-      diagnosticFetch(
-        API_URL,
+      apiTransport(
         path,
         {
           ...normalized,
@@ -288,8 +315,7 @@ async function performSessionRequest(
     init,
     'http.attempt',
     () =>
-      diagnosticFetch(
-        API_URL,
+      apiTransport(
         path,
         {
           ...refreshed,
@@ -307,6 +333,7 @@ function createGetGeneration(
   path: string,
   init: RequestInit | undefined,
   ifNoneMatch: string | null | undefined,
+  notifyFailure: boolean | undefined,
 ): GetGeneration {
   let resolve!: (response: Response) => void;
   let reject!: (error: unknown) => void;
@@ -323,6 +350,7 @@ function createGetGeneration(
     path,
     init: { ...init, signal: controller.signal },
     ifNoneMatch,
+    notifyFailure,
     controller,
     waiters: 0,
   };
@@ -337,7 +365,7 @@ function physicalGetInit(generation: GetGeneration): RequestInit | undefined {
 }
 
 function startGetGeneration(key: string, state: GetCoordinationState, generation: GetGeneration): void {
-  void performApiFetch(generation.path, physicalGetInit(generation))
+  void performApiFetch(generation.path, physicalGetInit(generation), undefined, generation.notifyFailure)
     .then(generation.resolve, generation.reject)
     .finally(() => finishGetGeneration(key, state, generation));
 }
@@ -359,18 +387,19 @@ async function coordinatedGet(
   init: RequestInit | undefined,
   afterCurrentGet: boolean,
   ifNoneMatch: string | null | undefined,
+  notifyFailure: boolean | undefined,
 ): Promise<Response> {
   const key = exactGetKey(path, init);
   let state = coordinatedGets.get(key);
   let generation: GetGeneration;
 
   if (!state) {
-    generation = createGetGeneration(path, init, ifNoneMatch);
+    generation = createGetGeneration(path, init, ifNoneMatch, notifyFailure);
     state = { active: generation, trailing: null };
     coordinatedGets.set(key, state);
     startGetGeneration(key, state, generation);
   } else if (afterCurrentGet) {
-    state.trailing ??= createGetGeneration(path, init, ifNoneMatch);
+    state.trailing ??= createGetGeneration(path, init, ifNoneMatch, notifyFailure);
     generation = state.trailing;
   } else {
     generation = state.active;
@@ -410,7 +439,7 @@ async function coordinatedGet(
  *
  * @param path - API path starting with '/' (e.g. '/api/messages')
  * @param init - Standard RequestInit options
- * @param options - GET generation coordination or a bounded mutation timeout
+ * @param options - GET generation coordination or a mutation transport deadline
  */
 export async function apiFetch(path: string, init?: RequestInit, options?: ApiFetchOptions): Promise<Response> {
   init = tagSaveRequest(init);
@@ -418,9 +447,9 @@ export async function apiFetch(path: string, init?: RequestInit, options?: ApiFe
     throw init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
   }
   if (requestMethod(init) === 'GET') {
-    return coordinatedGet(path, init, options?.afterCurrentGet === true, options?.ifNoneMatch);
+    return coordinatedGet(path, init, options?.afterCurrentGet === true, options?.ifNoneMatch, options?.notifyFailure);
   }
-  return performApiFetch(path, init, options?.mutationTimeoutMs);
+  return performApiFetch(path, init, options?.mutationTimeoutMs, options?.notifyFailure);
 }
 
 /** Best-effort timing delivery recovers stale sessions without showing diagnostic-only failures to the user. */

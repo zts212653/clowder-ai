@@ -1,12 +1,11 @@
 'use client';
 
 import type { ContextAttachment } from '@cat-cafe/shared';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSendMessage } from '@/hooks/useSendMessage';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type RoutingConfirmation, useSendMessage } from '@/hooks/useSendMessage';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
-import type { ChatInputDraftSnapshot } from '../ChatInput';
 import {
   getThreadDraft,
   hasPendingThreadDraft,
@@ -16,6 +15,7 @@ import {
   threadImageDrafts,
 } from '../thread-drafts';
 import {
+  type ChatInputDraftSnapshot,
   createFirstMessageAdmissionController,
   type FirstMessageAdmissionPhase,
   type FirstMessagePayload,
@@ -23,13 +23,17 @@ import {
 } from './first-message-admission';
 import { buildNewConversationCreateBody } from './new-conversation-create-request';
 import { freshIntent, type HydratedAdmissionState, hydrateAdmissionState } from './new-conversation-hydration';
-import { clearNewConversationIntent, saveNewConversationIntent } from './new-conversation-intent-store';
-import type { SessionImportIntent } from './session-import-admission';
 import {
-  clearAcceptedAdmission,
-  clearAcceptedComposerDraft,
-  useNewConversationAdmissionSend,
-} from './use-new-conversation-admission-send';
+  canCancelNewConversationIntentSave,
+  cancelNewConversationIntentSave,
+  clearNewConversationIntent,
+  getNewConversationIntentSaveState,
+  retryNewConversationIntentSave,
+  saveNewConversationIntent,
+  subscribeNewConversationIntentSaveState,
+} from './new-conversation-intent-store';
+import type { SessionImportIntent } from './session-import-admission';
+import { useNewConversationAdmissionSend } from './use-new-conversation-admission-send';
 import { useNewConversationImport } from './useNewConversationImport';
 
 const DRAFT_THREAD_ID = 'default';
@@ -57,6 +61,9 @@ export interface NewConversationAdmission {
   ready: boolean;
   loadFailed: boolean;
   localSaveFailed: boolean;
+  localSaveState: ReturnType<typeof getNewConversationIntentSaveState>;
+  canCancelSave: boolean;
+  preparingSend: boolean;
   intent: PendingNewConversationIntent | null;
   phase: FirstMessageAdmissionPhase;
   uploadStatus: ReturnType<typeof useSendMessage>['uploadStatus'];
@@ -71,12 +78,17 @@ export interface NewConversationAdmission {
   importSession: (selection: SessionImportIntent) => Promise<void>;
   cancelImport: () => Promise<void>;
   retryLoad: () => void;
+  retrySave: () => void;
+  cancelSave: () => void;
 }
 
-export function useNewConversationAdmission(onNavigate: (threadId: string) => void): NewConversationAdmission {
+export function useNewConversationAdmission(
+  onNavigate: (threadId: string) => void,
+  confirmRouting?: RoutingConfirmation,
+): NewConversationAdmission {
   const setCurrentThread = useChatStore((state) => state.setCurrentThread);
   const setThreadHasDraft = useChatStore((state) => state.setThreadHasDraft);
-  const { handleSend, uploadStatus, uploadError } = useSendMessage(DRAFT_THREAD_ID);
+  const { handleSend, uploadStatus, uploadError } = useSendMessage(DRAFT_THREAD_ID, confirmRouting);
   const [intent, setIntent] = useState<PendingNewConversationIntent | null>(null);
   const [ready, setReady] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -86,38 +98,36 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
   const ownerRef = useRef<string | null>(null);
   const intentRef = useRef<PendingNewConversationIntent | null>(null);
   const draftRef = useRef<ChatInputDraftSnapshot>(EMPTY_DRAFT);
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const currentOwner = ownerRef.current;
+  const subscribeToSave = useCallback(
+    (listener: () => void) =>
+      currentOwner ? subscribeNewConversationIntentSaveState(currentOwner, listener) : () => {},
+    [currentOwner],
+  );
+  const readSaveState = useCallback(() => getNewConversationIntentSaveState(currentOwner), [currentOwner]);
+  const localSaveState = useSyncExternalStore(subscribeToSave, readSaveState, readSaveState);
+  const readCanCancelSave = useCallback(() => canCancelNewConversationIntentSave(currentOwner), [currentOwner]);
+  const canCancelLocalSave = useSyncExternalStore(subscribeToSave, readCanCancelSave, readCanCancelSave);
 
   useLayoutEffect(() => setCurrentThread(DRAFT_THREAD_ID), [setCurrentThread]);
 
-  const enqueue = useCallback((operation: () => Promise<void>): Promise<void> => {
-    const next = saveQueueRef.current.then(operation, operation);
-    saveQueueRef.current = next.catch(() => undefined);
-    return next;
+  const save = useCallback((nextIntent: PendingNewConversationIntent, snapshot = draftRef.current): Promise<void> => {
+    const ownerUserId = ownerRef.current;
+    if (!ownerUserId) return Promise.reject(new Error('owner unavailable'));
+    setLocalSaveFailed(false);
+    return saveNewConversationIntent({
+      ownerUserId,
+      intent: nextIntent,
+      files: snapshot.files,
+      contextAttachments: snapshot.contextAttachments,
+      updatedAt: Date.now(),
+    });
   }, []);
-
-  const save = useCallback(
-    (nextIntent: PendingNewConversationIntent, snapshot = draftRef.current): Promise<void> => {
-      const ownerUserId = ownerRef.current;
-      if (!ownerUserId) return Promise.reject(new Error('owner unavailable'));
-      return enqueue(() =>
-        saveNewConversationIntent({
-          ownerUserId,
-          intent: nextIntent,
-          files: snapshot.files,
-          contextAttachments: snapshot.contextAttachments,
-          updatedAt: Date.now(),
-        }),
-      );
-    },
-    [enqueue],
-  );
 
   const applyHydratedAdmission = useCallback(
     async (hydrated: HydratedAdmissionState, signal: AbortSignal) => {
       if (signal.aborted) return;
       ownerRef.current = hydrated.ownerUserId;
-      saveQueueRef.current = Promise.resolve();
       restoreAttachments(hydrated.files, hydrated.contextAttachments);
       draftRef.current = {
         text: getThreadDraft(DRAFT_THREAD_ID),
@@ -135,11 +145,9 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
         return;
       }
       if (hydrated.intent.messageAccepted && hydrated.intent.createdThreadId) {
-        const cleared = await clearAcceptedAdmission(hydrated.ownerUserId, hydrated.intent);
-        if (cleared) {
-          clearDefaultDraft();
-          setThreadHasDraft(DRAFT_THREAD_ID, false);
-        }
+        await clearNewConversationIntent(hydrated.ownerUserId);
+        clearDefaultDraft();
+        setThreadHasDraft(DRAFT_THREAD_ID, false);
         void invalidateSidebarProjection();
         onNavigate(hydrated.intent.createdThreadId);
         return;
@@ -172,7 +180,7 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
         await save(nextIntent);
         setLocalSaveFailed(false);
       } catch (error) {
-        setLocalSaveFailed(true);
+        if (!(error instanceof Error && error.name === 'AbortError')) setLocalSaveFailed(true);
         throw error;
       }
     },
@@ -198,16 +206,12 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
   const complete = useCallback(async () => {
     const ownerUserId = ownerRef.current;
     if (!ownerUserId) throw new Error('owner unavailable');
-    const current = intentRef.current;
-    if (!current || !(await clearAcceptedComposerDraft(current))) {
-      throw new Error('accepted composer draft cleanup failed');
-    }
-    await enqueue(() => clearNewConversationIntent(ownerUserId));
+    await clearNewConversationIntent(ownerUserId);
     clearDefaultDraft();
     draftRef.current = EMPTY_DRAFT;
     setThreadHasDraft(DRAFT_THREAD_ID, false);
     await invalidateSidebarProjection();
-  }, [enqueue, setThreadHasDraft]);
+  }, [setThreadHasDraft]);
 
   const controller = useMemo(
     () =>
@@ -251,21 +255,18 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
     persistIntent,
     createThread,
     onNavigate,
-    enqueue,
     setPhase,
     resetIntent: resetImportIntent,
   });
 
-  const { isAdmissionPending, send } = useNewConversationAdmissionSend({
+  const { isAdmissionPending, send, preparing, cancelPreparation } = useNewConversationAdmissionSend({
     intentRef,
     draftRef,
     saveSnapshot: save,
-    persistIntent,
     submit: controller.send,
     setPhasePreparing: () => setPhase('creating'),
     setPrepareFailed: () => setPhase('create_failed'),
-    setDraftRecovered: () => setPhase('draft_recovered'),
-    setDraftRecoveryBlocked: () => setPhase('draft_recovery_blocked'),
+    setPreparationCancelled: () => setPhase('idle'),
     setLocalSaveFailed,
   });
 
@@ -276,13 +277,11 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
       const next = { ...current, ...patch };
       intentRef.current = next;
       setIntent(next);
-      void save(next).then(
-        () => setLocalSaveFailed(false),
-        () => setLocalSaveFailed(true),
-      );
+      void save(next).catch(() => undefined);
     },
     [save],
   );
+  const updateProject = useCallback((projectPath: string | undefined) => updateIntent({ projectPath }), [updateIntent]);
 
   const onDraftChange = useCallback(
     (snapshot: ChatInputDraftSnapshot) => {
@@ -290,10 +289,7 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
       draftRef.current = snapshot;
       const current = intentRef.current;
       if (!current || !ownerRef.current) return;
-      void save(current, snapshot).then(
-        () => setLocalSaveFailed(false),
-        () => setLocalSaveFailed(true),
-      );
+      void save(current, snapshot).catch(() => undefined);
     },
     [isAdmissionPending, save],
   );
@@ -302,7 +298,10 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
     ownerUserId: ready ? ownerRef.current : null,
     ready,
     loadFailed,
-    localSaveFailed,
+    localSaveFailed: localSaveFailed || localSaveState === 'failed',
+    localSaveState,
+    canCancelSave: preparing || canCancelLocalSave,
+    preparingSend: preparing,
     intent,
     phase,
     uploadStatus,
@@ -310,12 +309,24 @@ export function useNewConversationAdmission(onNavigate: (threadId: string) => vo
     optionsLocked: Boolean(intent?.creationStarted || phase === 'creating' || phase === 'sending'),
     updateTitle: (title) => updateIntent({ title }),
     updatePinned: (pinned) => updateIntent({ pinned }),
-    updateProject: (projectPath) => updateIntent({ projectPath }),
+    updateProject,
     updatePreferredCats: (preferredCats) => updateIntent({ preferredCats }),
     onDraftChange,
     send,
     importSession: importController.importSession,
     cancelImport: importController.cancel,
     retryLoad: () => setLoadAttempt((value) => value + 1),
+    retrySave: () => {
+      const owner = ownerRef.current;
+      if (!owner) return;
+      setLocalSaveFailed(false);
+      if (!intentRef.current?.creationStarted) setPhase('idle');
+      void retryNewConversationIntentSave(owner).catch(() => undefined);
+    },
+    cancelSave: () => {
+      cancelPreparation();
+      const owner = ownerRef.current;
+      if (owner) cancelNewConversationIntentSave(owner);
+    },
   };
 }

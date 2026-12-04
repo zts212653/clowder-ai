@@ -14,7 +14,7 @@
  */
 
 import { createHmac, randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { createTranscriptReadDiagnostics } from '../../../../infrastructure/transcript-read-diagnostics.js';
@@ -150,12 +150,6 @@ export interface TranscriptWriterOptions {
   dataDir: string;
   /** Sparse index stride (default 100) */
   indexStride?: number;
-}
-
-export interface HandoffDigestMeta {
-  v: number;
-  model: string;
-  generatedAt: number;
 }
 
 export class TranscriptWriter {
@@ -494,7 +488,14 @@ export class TranscriptWriter {
       byteOffset += Buffer.byteLength(line, 'utf-8') + 1; // +1 for newline
     }
 
-    await writeFile(join(sessionDir, 'events.jsonl'), `${jsonlLines.join('\n')}\n`, 'utf-8');
+    // Logical Session sealing may already have happened. Publish only a complete archive to readers.
+    const pendingPath = join(sessionDir, `.events.${randomBytes(8).toString('hex')}.tmp`);
+    try {
+      await writeFile(pendingPath, `${jsonlLines.join('\n')}\n`, 'utf-8');
+      await rename(pendingPath, join(sessionDir, 'events.jsonl'));
+    } finally {
+      await unlink(pendingPath).catch(() => {});
+    }
 
     // 2. Write index.json
     const index = {
@@ -640,17 +641,6 @@ export class TranscriptWriter {
     };
   }
 
-  /**
-   * Write handoff digest to a session directory.
-   * F065 Phase C: static so it can be called from SessionSealer without instance state.
-   */
-  static async writeHandoffDigest(sessionDir: string, meta: HandoffDigestMeta, body: string): Promise<void> {
-    const frontmatter = ['---', `v: ${meta.v}`, `model: ${meta.model}`, `generatedAt: ${meta.generatedAt}`, '---'].join(
-      '\n',
-    );
-
-    await writeFile(join(sessionDir, 'digest.handoff.md'), `${frontmatter}\n\n${body}\n`, 'utf-8');
-  }
   /** Compute session directory path. */
   private sessionDir(session: TranscriptSessionInfo): string {
     return join(this.dataDir, 'threads', session.threadId, session.catId, 'sessions', session.sessionId);

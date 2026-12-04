@@ -15,15 +15,22 @@ import type {
 } from '@cat-cafe/shared';
 import { normalizeLoopbackUrl } from '../../../services/loopback-url.js';
 import { getServiceConfig } from '../../../services/service-config.js';
-import { getServiceManifest, resolveServiceEndpoint } from '../../../services/service-manifest.js';
+import { getServiceManifest, normalizeTtsModelId, resolveServiceEndpoint } from '../../../services/service-manifest.js';
+import { prepareTtsIdentity, verifyTtsIdentity, verifyTtsResponse } from './TtsSynthesisIdentity.js';
 
 export interface MlxAudioTtsProviderOptions {
   /** Base URL of the Python TTS server (default: http://localhost:9879) */
   readonly baseUrl?: string;
-  /** Model to request (default: mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16) */
+  /** Explicit override; otherwise follows the existing local-service selection. */
   readonly model?: string;
   /** Request timeout in ms (default: 30000) */
   readonly timeoutMs?: number;
+  /** Internal immutable snapshot; null means the sidecar has no profile. */
+  readonly generationProfile?: string | null;
+  readonly cacheOnly?: boolean;
+  readonly referenceAudioSupport?: boolean;
+  readonly referenceAudioContentSupport?: boolean;
+  readonly voiceIdSupport?: boolean;
 }
 
 /**
@@ -103,7 +110,10 @@ function inferWavDurationSec(audio: Uint8Array): number | undefined {
 
 export class MlxAudioTtsProvider implements ITtsProvider {
   readonly id = 'mlx-audio';
-  readonly model: string;
+  readonly referenceAudioSupport: boolean | undefined;
+  readonly referenceAudioContentSupport: boolean | undefined;
+  readonly voiceIdSupport: boolean | undefined;
+  private readonly modelOverride: string | undefined;
   // When the caller passes an explicit baseUrl (mostly tests, also legacy
   // hard-coded env wiring), freeze it. When omitted, leave undefined so
   // synthesize() resolves the URL from the service manifest + persisted
@@ -112,26 +122,71 @@ export class MlxAudioTtsProvider implements ITtsProvider {
   // (codex P1 2026-05-26).
   private readonly baseUrlOverride: string | undefined;
   private readonly timeoutMs: number;
+  private readonly generationProfile: string | null | undefined;
+  readonly cacheOnly: boolean;
 
   constructor(options?: MlxAudioTtsProviderOptions) {
     this.baseUrlOverride = options?.baseUrl ? normalizeLoopbackUrl(options.baseUrl) : undefined;
-    this.model = options?.model ?? 'mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16';
+    this.modelOverride = options?.model;
     this.timeoutMs = options?.timeoutMs ?? 30_000;
+    this.generationProfile = options?.generationProfile;
+    this.cacheOnly = options?.cacheOnly ?? false;
+    this.referenceAudioSupport = options?.referenceAudioSupport;
+    this.referenceAudioContentSupport = options?.referenceAudioContentSupport;
+    this.voiceIdSupport = options?.voiceIdSupport;
+  }
+
+  get model(): string {
+    return this.configuredModel() ?? 'auto';
+  }
+
+  private configuredModel(): string | undefined {
+    if (this.modelOverride !== undefined) return this.modelOverride;
+    const selected = getServiceConfig('mlx-tts')?.selectedModel?.trim() || process.env.TTS_MODEL?.trim();
+    return selected ? normalizeTtsModelId(selected) : undefined;
+  }
+
+  get cacheIdentity(): string {
+    return JSON.stringify([
+      this.resolveBaseUrl(),
+      this.model,
+      ...(this.generationProfile ? [this.generationProfile] : []),
+    ]);
+  }
+
+  async snapshot(options?: { readonly cacheDir?: string }): Promise<MlxAudioTtsProvider> {
+    const baseUrl = this.resolveBaseUrl();
+    const selectedModel = this.configuredModel();
+    const identity = await prepareTtsIdentity(baseUrl, selectedModel, options?.cacheDir);
+    return new MlxAudioTtsProvider({
+      baseUrl,
+      model: identity.model,
+      timeoutMs: this.timeoutMs,
+      generationProfile: identity.generationProfile,
+      cacheOnly: identity.cacheOnly,
+      referenceAudioSupport: identity.referenceAudioSupport,
+      referenceAudioContentSupport: identity.referenceAudioContentSupport,
+      voiceIdSupport: identity.voiceIdSupport,
+    });
   }
 
   private resolveBaseUrl(): string {
     return this.baseUrlOverride ?? normalizeLoopbackUrl(resolveTtsBaseUrl());
   }
 
-  private requestBody(request: TtsSynthesizeRequest): string {
+  private requestBody(request: TtsSynthesizeRequest, model: string): string {
     return JSON.stringify({
       input: request.text,
       voice: request.voice,
-      model: this.model,
+      model,
+      generation_profile: this.generationProfile ?? '',
       response_format: request.format ?? 'wav',
       speed: request.speed ?? 1.0,
       lang_code: request.langCode ?? 'z',
       ...(request.refAudio ? { ref_audio: request.refAudio } : {}),
+      ...(request.refAudioData && this.referenceAudioContentSupport
+        ? { ref_audio_base64: request.refAudioData.base64, ref_audio_sha256: request.refAudioData.sha256 }
+        : {}),
       ...(request.refText ? { ref_text: request.refText } : {}),
       ...(request.instruct ? { instruct: request.instruct } : {}),
       ...(request.temperature != null ? { temperature: request.temperature } : {}),
@@ -139,10 +194,15 @@ export class MlxAudioTtsProvider implements ITtsProvider {
   }
 
   async synthesize(request: TtsSynthesizeRequest): Promise<TtsSynthesizeResult> {
-    const url = `${this.resolveBaseUrl()}/v1/audio/speech`;
+    if (this.generationProfile === undefined) return (await this.snapshot()).synthesize(request);
+    if (this.cacheOnly) throw new Error('TTS is offline; no matching verified cached audio');
+    const baseUrl = this.resolveBaseUrl();
+    const url = `${baseUrl}/v1/audio/speech`;
+    const model = this.model;
+    await verifyTtsIdentity(baseUrl, model, this.generationProfile ?? null);
 
     // F066: Build request body with optional clone params for Qwen3-TTS Base
-    const body = this.requestBody(request);
+    const body = this.requestBody(request, model);
 
     // Dynamic timeout: prevents premature abort while server is still generating.
     // Long voice messages (~400 chars) routinely exceeded the old 120 s clone-mode
@@ -163,9 +223,21 @@ export class MlxAudioTtsProvider implements ITtsProvider {
 
       if (!response.ok) {
         const detail = await response.text().catch(() => 'unknown');
+        if (request.refAudio && /reference audio (?:not found|unavailable)|permission denied|EACCES/i.test(detail)) {
+          const {
+            refAudio: _source,
+            refAudioData: _data,
+            refText: _text,
+            instruct: _instruct,
+            temperature: _temperature,
+            ...fallback
+          } = request;
+          return { ...(await this.synthesize(fallback)), referenceAudio: { status: 'unavailable' } };
+        }
         throw new Error(`TTS server returned ${response.status}: ${detail}`);
       }
 
+      await verifyTtsResponse(response, this.generationProfile ?? null);
       const arrayBuffer = await response.arrayBuffer();
       const audio = new Uint8Array(arrayBuffer);
 
@@ -178,11 +250,12 @@ export class MlxAudioTtsProvider implements ITtsProvider {
 
       return {
         audio,
+        ...(request.refAudio ? { referenceAudio: this.referenceReceipt(response) } : {}),
         format: actualFormat,
         ...(durationSec != null ? { durationSec } : {}),
         metadata: {
           provider: this.id,
-          model: this.model,
+          model,
           voice: request.voice,
         },
       };
@@ -195,6 +268,47 @@ export class MlxAudioTtsProvider implements ITtsProvider {
     request: TtsSynthesizeRequest,
     options: TtsSynthesizeStreamOptions = {},
   ): AsyncIterable<TtsSynthesizeStreamEvent> {
+    const provider = this.generationProfile === undefined ? await this.snapshot() : this;
+    if (provider.cacheOnly) throw new Error('TTS is offline; no matching verified cached audio');
+    if (provider.referenceAudioSupport !== true || !request.refAudio || !request.refText?.trim()) {
+      yield { type: 'final', result: await provider.synthesize(request) };
+      return;
+    }
+    let emitted = false;
+    try {
+      for await (const event of provider.streamForModel(request, options)) {
+        emitted = true;
+        yield event;
+      }
+    } catch (error) {
+      if (
+        emitted ||
+        !request.refAudio ||
+        !/reference audio (?:not found|unavailable)|permission denied|EACCES/i.test(String(error))
+      )
+        throw error;
+      const {
+        refAudio: _source,
+        refAudioData: _data,
+        refText: _text,
+        instruct: _instruct,
+        temperature: _temperature,
+        ...fallback
+      } = request;
+      yield {
+        type: 'final',
+        result: { ...(await provider.synthesize(fallback)), referenceAudio: { status: 'unavailable' } },
+      };
+    }
+  }
+
+  private async *streamForModel(
+    request: TtsSynthesizeRequest,
+    options: TtsSynthesizeStreamOptions,
+  ): AsyncIterable<TtsSynthesizeStreamEvent> {
+    const baseUrl = this.resolveBaseUrl();
+    const model = this.model;
+    await verifyTtsIdentity(baseUrl, model, this.generationProfile ?? null);
     const controller = new AbortController();
     const abortFromCaller = () => controller.abort(options.signal?.reason);
     if (options.signal?.aborted) abortFromCaller();
@@ -203,16 +317,18 @@ export class MlxAudioTtsProvider implements ITtsProvider {
     const timer = setTimeout(() => controller.abort(), effectiveTimeout);
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
-      const response = await fetch(`${this.resolveBaseUrl()}/v1/audio/speech/stream`, {
+      const response = await fetch(`${baseUrl}/v1/audio/speech/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: this.requestBody(request),
+        body: this.requestBody(request, model),
         signal: controller.signal,
       });
       if (!response.ok) {
         const detail = await response.text().catch(() => 'unknown');
         throw new Error(`TTS stream server returned ${response.status}: ${detail}`);
       }
+      await verifyTtsResponse(response, this.generationProfile ?? null);
+      const referenceAudio = request.refAudio ? this.referenceReceipt(response) : undefined;
       if (!response.body) throw new Error('TTS stream server returned no response body');
 
       reader = response.body.getReader();
@@ -230,7 +346,7 @@ export class MlxAudioTtsProvider implements ITtsProvider {
         }
         for (const line of lines) {
           if (!line.trim()) continue;
-          const event = this.parseStreamEvent(line, request);
+          const event = this.parseStreamEvent(line, request, model, referenceAudio);
           if (event.type === 'chunk') {
             if (pendingChunk) yield pendingChunk;
             if (event.isFinalChunk) {
@@ -257,7 +373,19 @@ export class MlxAudioTtsProvider implements ITtsProvider {
     }
   }
 
-  private parseStreamEvent(line: string, request: TtsSynthesizeRequest): TtsSynthesizeStreamEvent {
+  private referenceReceipt(response: Response): NonNullable<TtsSynthesizeResult['referenceAudio']> {
+    const status = response.headers.get('x-tts-reference-status');
+    const sha256 = response.headers.get('x-tts-reference-sha256');
+    if (status === 'used' && sha256 && /^[a-f0-9]{64}$/.test(sha256)) return { status: 'used', sha256 };
+    return { status: status === 'unavailable' ? 'unavailable' : 'unverified' };
+  }
+
+  private parseStreamEvent(
+    line: string,
+    request: TtsSynthesizeRequest,
+    model: string,
+    referenceAudio?: TtsSynthesizeResult['referenceAudio'],
+  ): TtsSynthesizeStreamEvent {
     const event = JSON.parse(line) as {
       type?: string;
       audio_base64?: string;
@@ -277,15 +405,17 @@ export class MlxAudioTtsProvider implements ITtsProvider {
         format: 'wav',
         ...(event.duration_sec != null ? { durationSec: event.duration_sec } : {}),
         isFinalChunk: event.final === true,
+        ...(referenceAudio ? { referenceAudio } : {}),
       };
     }
     return {
       type: 'final',
       result: {
         audio,
+        ...(referenceAudio ? { referenceAudio } : {}),
         format: 'wav',
         ...(event.duration_sec != null ? { durationSec: event.duration_sec } : {}),
-        metadata: { provider: this.id, model: this.model, voice: request.voice },
+        metadata: { provider: this.id, model, voice: request.voice },
       },
     };
   }

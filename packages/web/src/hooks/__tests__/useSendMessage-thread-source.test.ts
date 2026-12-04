@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { ContextAttachment } from '@cat-cafe/shared';
 import React, { act, useEffect, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -5,6 +6,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 const mockApiFetch = vi.fn();
 const mockAddMessageToThread = vi.fn();
+const mockPatchThreadMessage = vi.fn();
+const mockRemoveThreadMessage = vi.fn();
+const mockClearThreadMessageDeletion = vi.fn();
 const mockProcessCommand = vi.fn(async () => false);
 let storeCurrentThreadId = 'thread-stale';
 
@@ -19,6 +23,10 @@ vi.mock('@/hooks/useChatCommands', () => ({
 vi.mock('@/stores/chatStore', () => {
   const state = () => ({
     addMessageToThread: mockAddMessageToThread,
+    patchThreadMessage: mockPatchThreadMessage,
+    removeThreadMessage: mockRemoveThreadMessage,
+    clearThreadMessageDeletion: mockClearThreadMessageDeletion,
+    getThreadState: () => ({ messages: [] }),
     currentThreadId: storeCurrentThreadId,
   });
   return {
@@ -28,7 +36,6 @@ vi.mock('@/stores/chatStore', () => {
   };
 });
 
-import { registerComposerDraftObserver } from '@/components/composer-draft-flush-registry';
 import { useSendMessage } from '@/hooks/useSendMessage';
 
 function SendRunner({
@@ -37,14 +44,12 @@ function SendRunner({
   contextAttachments,
   explicitTargetCats,
   idempotencyKey,
-  consumeComposerDraft,
   onDone,
 }: {
   activeThreadId?: string;
   overrideThreadId?: string;
   contextAttachments?: ContextAttachment[];
   idempotencyKey?: string;
-  consumeComposerDraft?: boolean;
   explicitTargetCats?: string[];
   onDone: (accepted: boolean) => void;
 }) {
@@ -62,17 +67,9 @@ function SendRunner({
       undefined,
       contextAttachments,
       explicitTargetCats,
-      { idempotencyKey, consumeComposerDraft },
+      { idempotencyKey },
     ).then(onDone);
-  }, [
-    idempotencyKey,
-    consumeComposerDraft,
-    contextAttachments,
-    explicitTargetCats,
-    handleSend,
-    onDone,
-    overrideThreadId,
-  ]);
+  }, [idempotencyKey, contextAttachments, explicitTargetCats, handleSend, onDone, overrideThreadId]);
 
   return null;
 }
@@ -122,43 +119,6 @@ describe('useSendMessage canonical Queue ingress', () => {
     expect(payload.threadId).not.toBe('thread-stale');
     expect(payload).not.toHaveProperty('deliveryMode');
     expect(mockAddMessageToThread).not.toHaveBeenCalled();
-  });
-
-  it.each([true, false])('a non-composer send cannot consume the mounted draft (ready=%s)', async (ready) => {
-    const unregister = registerComposerDraftObserver('thread-route', () => ({
-      text: '未发送的真正草稿',
-      revision: 69,
-      ready,
-    }));
-    try {
-      await act(async () =>
-        root.render(React.createElement(SendRunner, { activeThreadId: 'thread-route', onDone: () => {} })),
-      );
-      const payload = JSON.parse(String(mockApiFetch.mock.calls[0]?.[1]?.body));
-      expect(payload.content).not.toBe('未发送的真正草稿');
-      expect(payload.composerDraftRevision).toBeUndefined();
-    } finally {
-      unregister();
-    }
-  });
-
-  it('an explicit composer send carries the mounted revision before its pending admission settles', async () => {
-    const unregister = registerComposerDraftObserver('thread-route', () => ({ text: '', revision: 69, ready: false }));
-    try {
-      await act(async () =>
-        root.render(
-          React.createElement(SendRunner, {
-            activeThreadId: 'thread-route',
-            consumeComposerDraft: true,
-            onDone: () => {},
-          }),
-        ),
-      );
-      const payload = JSON.parse(String(mockApiFetch.mock.calls[0]?.[1]?.body));
-      expect(payload.composerDraftRevision).toBe(69);
-    } finally {
-      unregister();
-    }
   });
 
   it('carries structured attachments without client-side delivery policy fields', async () => {

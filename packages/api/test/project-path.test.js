@@ -15,6 +15,7 @@ const {
   isDenylistMode,
 } = await import('../dist/utils/project-path.js');
 const {
+  classifyProjectSelection,
   migrateStoredProjectPath,
   redirectRuntimeProjectPath,
   resolvePersistentProjectPathDetailed,
@@ -114,7 +115,7 @@ describe('validateProjectPath', () => {
   let subDir;
 
   before(() => {
-    testDir = mkdtempSync('/tmp/cat-cafe-test-path-validation-');
+    testDir = mkdtempSync(join(tmpdir(), 'cat-cafe-test-path-validation-'));
     subDir = join(testDir, 'project-a');
     mkdirSync(subDir, { recursive: true });
   });
@@ -169,7 +170,7 @@ describe('validateProjectPath', () => {
   it('resolves symlinks and checks real path', async () => {
     const linkPath = join(testDir, 'link-to-tmp');
     if (existsSync(linkPath)) rmSync(linkPath);
-    symlinkSync('/tmp', linkPath);
+    symlinkSync(tmpdir(), linkPath);
     const result = await validateProjectPath(linkPath);
     assert.ok(result);
   });
@@ -196,7 +197,7 @@ describe('resolvePersistentProjectPathDetailed', () => {
   let externalProject;
 
   before(() => {
-    testDir = mkdtempSync('/tmp/cat-cafe-persistent-project-path-');
+    testDir = mkdtempSync(join(tmpdir(), 'cat-cafe-persistent-project-path-'));
     runtimeRoot = join(testDir, 'cat-cafe-runtime');
     workspaceRoot = join(testDir, 'cat-cafe');
     runtimePackage = join(runtimeRoot, 'packages', 'api');
@@ -253,6 +254,34 @@ describe('resolvePersistentProjectPathDetailed', () => {
     });
 
     assert.deepStrictEqual(result, { ok: true, path: realpathSync(workspacePackage) });
+  });
+
+  it('keeps the selected desktop user workspace under an installation root', async (t) => {
+    const selected = join(runtimeRoot, 'user-state', 'profile-a', 'Clowder AI', 'project');
+    const project = join(selected, 'notes');
+    mkdirSync(project, { recursive: true });
+    const options = { runtimeRoot, workspaceRoot: selected };
+
+    assert.equal(await redirectRuntimeProjectPath(selected, options), selected);
+    assert.deepStrictEqual(await resolvePersistentProjectPathDetailed(project, options), {
+      ok: true,
+      path: realpathSync(project),
+    });
+    assert.equal(await redirectRuntimeProjectPath(runtimePackage, options), null);
+
+    for (const [key, value] of Object.entries({
+      CAT_CAFE_RUNTIME_ROOT: runtimeRoot,
+      CAT_CAFE_WORKSPACE_ROOT: selected,
+    })) {
+      const previous = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      });
+    }
+    assert.equal(await classifyProjectSelection(realpathSync(project)), undefined);
+    assert.equal(await classifyProjectSelection(realpathSync(runtimePackage)), 'runtime_read_only');
   });
 
   it('fails closed when the matching workspace descendant does not exist', async () => {

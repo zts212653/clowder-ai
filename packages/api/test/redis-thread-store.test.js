@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import Fastify from 'fastify';
 import {
   assertRedisIsolationOrThrow,
   cleanupPrefixedRedisKeys,
@@ -65,6 +66,54 @@ describe('RedisThreadStore', { skip: redisIsolationSkipReason(REDIS_URL) }, () =
     assert.equal(thread.createdBy, 'user1');
     assert.equal(thread.projectPath, '/home/user/project');
     assert.deepEqual(thread.participants, []);
+  });
+
+  it('keeps legacy Hub threads protected and reads them as system threads without rewriting Redis', async (t) => {
+    const { threadsRoutes } = await import('../dist/routes/threads.js');
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(threadsRoutes, { threadStore: store });
+    const thread = await store.create('user1', 'Legacy IM Hub');
+    const key = threadDetailKey(thread.id);
+    await redis.hset(
+      key,
+      'connectorHubState',
+      JSON.stringify({ v: 1, connectorId: 'feishu', externalChatId: 'legacy-chat', createdAt: 1 }),
+    );
+    const original = await redis.hgetall(key);
+    assert.equal(original.systemKind, undefined, 'fixture must use only the old marker');
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'user1' },
+    });
+    assert.equal(response.statusCode, 403, response.body);
+    assert.equal(response.json().code, 'SYSTEM_THREAD_PROTECTED');
+
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'user1' },
+    });
+    assert.equal(detail.statusCode, 200, detail.body);
+    assert.equal(detail.json().systemKind, 'connector_hub');
+    assert.equal(Object.hasOwn(detail.json(), 'connectorHubState'), false);
+    const listed = (await store.list('user1')).find(({ id }) => id === thread.id);
+    assert.equal(listed.systemKind, 'connector_hub');
+    assert.deepEqual(await redis.hgetall(key), original, 'reads and rejected deletion must leave the record intact');
+  });
+
+  it('prefers an explicit system kind and ignores malformed or unknown legacy Hub markers', async () => {
+    const current = await store.create('user1', 'Current system thread');
+    await redis.hset(threadDetailKey(current.id), { systemKind: 'eval_domain', connectorHubState: '{"v":1}' });
+    assert.equal((await store.get(current.id)).systemKind, 'eval_domain');
+
+    const ordinary = await store.create('user1', 'Ordinary thread');
+    for (const invalid of ['{', 'null', '{"v":2}']) {
+      await redis.hset(threadDetailKey(ordinary.id), 'connectorHubState', invalid);
+      assert.equal((await store.get(ordinary.id)).systemKind, undefined);
+    }
   });
 
   it('writes initial pin in the creation transaction and preserves it for a fresh reader without TTL', async () => {

@@ -42,6 +42,9 @@ export interface TokenUsage {
   totalTokens?: number; // Gemini fallback (doesn't split in/out)
   cacheReadTokens?: number; // Subset of inputTokens from cache (Claude + Codex)
   cacheCreationTokens?: number; // Subset of inputTokens written to cache (Claude only)
+  /** Observed write-tier breakdown; absent means the provider did not report a TTL. */
+  cacheCreation5mTokens?: number;
+  cacheCreation1hTokens?: number;
   costUsd?: number; // Claude: exact from CLI; Codex: estimated from pricing table
   /** True when costUsd was calculated from a pricing table rather than reported by the CLI */
   costEstimated?: boolean;
@@ -90,6 +93,8 @@ export function mergeTokenUsage(existing: TokenUsage | undefined, incoming: Toke
     'totalTokens',
     'cacheReadTokens',
     'cacheCreationTokens',
+    'cacheCreation5mTokens',
+    'cacheCreation1hTokens',
     'costUsd',
     'durationMs',
     'durationApiMs',
@@ -121,6 +126,18 @@ export function mergeTokenUsage(existing: TokenUsage | undefined, incoming: Toke
 /**
  * Metadata about the provider/model behind an agent message
  */
+export interface ObservedContextWindow {
+  readonly provider: 'google';
+  readonly carrier: 'agy_stream_json';
+  readonly model: string;
+  readonly cliVersion: string;
+  /** Hash of the verified profile/account/model/executable identity; no credentials. */
+  readonly scopeId: string;
+  readonly windowTokens: number;
+  readonly observedAt: number;
+  readonly evidenceRef: string;
+}
+
 export interface MessageMetadata {
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
   provider: string;
@@ -134,6 +151,8 @@ export interface MessageMetadata {
    */
   resumeSessionId?: string;
   usage?: TokenUsage;
+  /** Host-derived operational ceiling, scoped to this verified native launch. */
+  contextWindowObservation?: ObservedContextWindow;
   /** F306: bounded provider-neutral child lifecycle for live/F5 Agent Run parity. */
   subexecutionEvents?: readonly ProviderSubexecutionSemanticEvent[];
   /** F061: false when provider cannot verify which model actually ran (e.g. CDP bridge) */
@@ -279,6 +298,7 @@ export type AgentMessageType =
   | 'session_init'
   | 'text'
   | 'tool_use'
+  | 'recall_input_update' // internal input observation for an existing recall tool call
   | 'tool_result'
   | 'error'
   | 'done'
@@ -321,6 +341,8 @@ export interface AgentMessage {
   catId: CatId;
   /** Text content (for 'text' and 'tool_result' types) */
   content?: string;
+  /** Provider-written summary of prose, readable but not an authored command. */
+  textSource?: 'provider_summary';
   /** Durable content blocks projected with an explicit callback message. */
   contentBlocks?: readonly MessageContent[];
   /** Machine-readable A2A target cat for 'a2a_handoff' events. */
@@ -479,6 +501,12 @@ export interface AgentMessage {
    * until server catches back up to client's high-water lastSeq.
    */
   seqEpoch?: string;
+  /**
+   * PR-3a2: set by `SocketManager.broadcastAgentMessage` when the event is also in its response's
+   * stream record — its position in that stream (0 = the response's first broadcast since admission).
+   * A page holding positions 0..n-1 holds the prefix; absent means no record vouches for the event.
+   */
+  streamIndex?: number;
   /** When this message was created */
   timestamp: number;
 }
@@ -905,13 +933,14 @@ export interface AgentContextCapacity {
 
 /**
  * Concrete proof of the model/window attached to one carrier instance or
- * per-invocation native configuration. This is a pure runtime projection and
+ * per-invocation native configuration, or a scoped observed operational ceiling.
+ * An observed ceiling is never proof that a native window was configured. This is a pure runtime projection and
  * must never be persisted or inferred from capability flags alone.
  */
 export interface AgentContextBinding {
   readonly model?: string;
   readonly windowTokens?: number;
-  readonly source: 'service_spawn' | 'invocation_config';
+  readonly source: 'service_spawn' | 'invocation_config' | 'observed';
 }
 
 /** Provider-native identity for one exact, still-open Agent Client run. */
@@ -997,10 +1026,21 @@ export interface MemberSessionExecutionScope {
 
 export type ToolExecutionPolicy =
   | {
+      readonly mode: 'watcher';
+      readonly allowedToolNames: readonly string[];
+      readonly allowedCallbackRoutes: readonly string[];
+      readonly maxToolCalls: 6;
+    }
+  | {
       readonly mode: 'read_only';
       readonly replayDeniedToolNames: readonly string[];
     }
   | { readonly mode: 'callback_allowlist'; readonly allowedCallbackRoutes: readonly string[] }
+  | {
+      /** F335 panel watcher: ordinary reads and memory proposals by route template; nothing that speaks or acts. */
+      readonly mode: 'watcher_panel';
+      readonly allowedCallbackRoutes: readonly string[];
+    }
   | {
       readonly mode: 'plugin_native';
       readonly pluginInstanceId: string;
@@ -1064,10 +1104,24 @@ export interface LocalSessionReadInput {
 }
 
 export interface AgentServiceOptions {
+  /** Exit of the exact direct ACP child after the stop grace period. Host-local only. */
+  onAcpCarrierLateExit?: (
+    exit: Promise<{ exitedAt: number; code: number | null; signal: NodeJS.Signals | null }>,
+  ) => void;
+  /** Host-only observer for recall arguments received before the tool result. */
+  onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
+  /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */
+  boundedWatcher?: import('./agents/providers/BoundedWatcherRunPort.js').BoundedWatcherRunPort;
   /** Host-selected external Claude program; never fall back to the SDK's bundled engine. */
   claudeSdkRuntime?: import('./agents/providers/claude-sdk-runtime.js').ClaudeSdkRuntime;
   /** Admission-owned MCP descriptors; callback credentials are materialized for the current turn. */
   frozenAcpMcpServers?: import('./agents/providers/acp/types.js').AcpMcpServer[];
+  frozenAcpMcpIssues?: import('@cat-cafe/shared').PluginMcpToolIssue[];
+  /** Host-only activation fences; execution-local and never persisted or sent to ACP. */
+  frozenAcpMcpCurrentness?: readonly Pick<
+    import('../../../config/capabilities/invocation-plugin-mcp-view.js').InvocationPluginMcpEntry,
+    'capabilityId' | 'pluginId' | 'isCurrent'
+  >[];
   frozenNativeMcpConfig?: import('./agents/providers/provider-mcp-config.js').ProviderMcpConfigPlan;
   frozenKimiMcpConfig?: import('./agents/providers/kimi-mcp-surface.js').KimiMcpConfigPlan;
   frozenCodexMcpInput?: import('./agents/providers/codex-mcp-input.js').CodexMcpInputPlan;
@@ -1138,6 +1192,8 @@ export interface AgentServiceOptions {
   accountEnv?: Record<string, string>;
   /** Selected token must win after alternate auth and user env merging. */
   claudeTokenAccount?: boolean;
+  /** F320: frozen AGY personal OAuth selection; credentials remain CLI-owned. */
+  agyAccount?: { readonly credentialHome: string; readonly storage: 'cli_file' };
   /** F320: immutable selected account launch snapshot; independent of displayName/token refresh. */
   codexAccountLaunch?: CodexAccountLaunchDescriptor;
   /** Rich content blocks (e.g. images) to pass to the CLI agent */
@@ -1258,8 +1314,17 @@ export interface ProviderRequestGenerationCommitV1 {
  * Interface that all agent services must implement
  */
 export interface AgentService {
+  prepareWatcherSession?(): Promise<void>;
+  boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */
   readonly cancellationMode?: 'drain';
+  /**
+   * #1838: every Windows provider this service starts for a turn goes through a host-aware spawn
+   * seam with the turn's own invocationId, so the turn's host jobs own its whole provider tree.
+   * Only then may the Host link the turn to those jobs; a provider started any other way would make
+   * that link claim a stop it cannot prove.
+   */
+  readonly windowsProviderHosts?: boolean;
   /** Host-owned implementation identity; a pinned registered view rejects a replaced generation. */
   implementationSnapshot?(): Readonly<{
     key: string;
@@ -1278,11 +1343,15 @@ export interface AgentService {
     /** Resolved runtime account identity, including implicit defaults; present undefined means native/unbound. */
     accountRef?: string;
     mcpSupport?: boolean;
+    /** ACP session-scoped selection, captured from the current canonical launch source. */
+    mcpWhitelist?: readonly string[];
     liveCompanion?: AgentServiceOptions['liveCompanion'];
   }): Promise<
     Pick<
       AgentServiceOptions,
       | 'frozenAcpMcpServers'
+      | 'frozenAcpMcpIssues'
+      | 'frozenAcpMcpCurrentness'
       | 'frozenNativeMcpConfig'
       | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'

@@ -15,6 +15,7 @@ import { useAgentMessages } from '@/hooks/useAgentMessages';
 import { useChatSocketCallbacks } from '@/hooks/useChatSocketCallbacks';
 import { type SocketCallbacks, useSocket } from '@/hooks/useSocket';
 import { useChatStore } from '@/stores/chatStore';
+import { HubSocketContext } from './hub-socket-context';
 import { createThreadChatHistoryAdmission, type ThreadChatHistoryAdmission } from './thread-chat-history-admission';
 import { createThreadChatRuntimeRegistry, normalizeThreadIds } from './thread-chat-runtime-registry';
 
@@ -33,6 +34,7 @@ interface ThreadChatRuntimeContextValue extends ThreadChatRuntimeRegistration {
 interface ThreadChatRuntimeProviderProps {
   children?: ReactNode;
   routeThreadId?: string | null;
+  neededSources?: ReadonlySet<string>;
 }
 
 const ThreadChatRuntimeContext = createContext<ThreadChatRuntimeContextValue | null>(null);
@@ -48,7 +50,7 @@ export function ThreadChatHistoryAdmissionProvider({ children }: { children?: Re
   );
 }
 
-export function ThreadChatRuntimeProvider({ children, routeThreadId }: ThreadChatRuntimeProviderProps) {
+export function ThreadChatRuntimeProvider({ children, routeThreadId, neededSources }: ThreadChatRuntimeProviderProps) {
   const registryRef = useRef(createThreadChatRuntimeRegistry());
   const [, advanceRoomRevision] = useReducer((revision: number) => revision + 1, 0);
   const roomRevisionQueuedRef = useRef(false);
@@ -56,6 +58,17 @@ export function ThreadChatRuntimeProvider({ children, routeThreadId }: ThreadCha
   const indexEventHandlersRef = useRef(new Map<symbol, IndexEventHandler>());
   const storeThreadId = useChatStore((state) => state.currentThreadId);
   const activeThreadId = routeThreadId || storeThreadId;
+  const neededNow = useRef(neededSources);
+  neededNow.current = neededSources;
+  const threadNow = useRef(activeThreadId);
+  threadNow.current = activeThreadId;
+  const sourceNeeded = useCallback(
+    (source: string, threadId?: string) =>
+      (!threadId || threadId === threadNow.current) &&
+      (neededNow.current === undefined ||
+        [...neededNow.current].some((key) => key === source || key.startsWith(source + '.'))),
+    [],
+  );
   const { handleAgentMessage } = useAgentMessages();
 
   useLayoutEffect(() => {
@@ -72,9 +85,10 @@ export function ThreadChatRuntimeProvider({ children, routeThreadId }: ThreadCha
     threadId: activeThreadId,
     handleAgentMessage,
     onIndexEvent: dispatchIndexEvent,
+    sourceNeeded,
   });
   const foregroundThreadIds = registryRef.current.snapshot();
-  const { socketConnected } = useSocket(socketCallbacks, activeThreadId, foregroundThreadIds);
+  const { socketConnected, hub } = useSocket(socketCallbacks, activeThreadId, foregroundThreadIds, sourceNeeded);
 
   const scheduleRoomRevision = useCallback(() => {
     if (roomRevisionQueuedRef.current) return;
@@ -116,7 +130,9 @@ export function ThreadChatRuntimeProvider({ children, routeThreadId }: ThreadCha
 
   return (
     <ThreadChatHistoryAdmissionProvider>
-      <ThreadChatRuntimeContext.Provider value={contextValue}>{children}</ThreadChatRuntimeContext.Provider>
+      <ThreadChatRuntimeContext.Provider value={contextValue}>
+        <HubSocketContext.Provider value={hub}>{children}</HubSocketContext.Provider>
+      </ThreadChatRuntimeContext.Provider>
     </ThreadChatHistoryAdmissionProvider>
   );
 }

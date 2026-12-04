@@ -27,6 +27,7 @@ describe('RedisSessionChainStore', { skip: redisIsolationSkipReason(REDIS_URL) }
     'session-chain:*',
     'session-chain-by-thread:*',
     'session-chain-index:*',
+    'session-recovery:*',
     'session-active:*',
     'session-cli:*',
     'session-by-chainkey:*',
@@ -302,6 +303,11 @@ describe('RedisSessionChainStore', { skip: redisIsolationSkipReason(REDIS_URL) }
       if (keys.has(key) && typeof script === 'string' && script.includes("redis.call('GET', KEYS[1]) == ARGV[1]")) {
         await redis.set(key, replacement.id);
       }
+      // Generic status publication now compares both pointers in the owner Lua.
+      if (typeof script === 'string' && script.includes('projectSealing(KEYS[1]') && numberOfKeys === 5) {
+        for (const pointer of args.slice(0, numberOfKeys - 1))
+          if (keys.has(pointer)) await redis.set(pointer, replacement.id);
+      }
       return originalEval(script, numberOfKeys, key, ...args);
     };
     try {
@@ -573,6 +579,31 @@ describe('RedisSessionChainStore', { skip: redisIsolationSkipReason(REDIS_URL) }
     const updated = await store.update(record.id, { contextHealth: health });
     assert.ok(updated);
     assert.deepEqual(updated.contextHealth, health);
+  });
+
+  it('cache observations survive a fresh Redis store instance and active-session lookup', async () => {
+    const record = await store.create(BASE_INPUT);
+    const observation = {
+      invocationId: 'cache-invoke',
+      nativeSessionId: record.cliSessionId,
+      runtime: 'claude:print_sdk',
+      model: 'sonnet',
+      requestStartedAt: 1000000,
+      timeSource: 'invocation_start_lower_bound',
+      observedAt: 1000010,
+      contextTokens: 200000,
+      compressionCount: record.compressionCount,
+      retentionMs: 3600000,
+      retentionSource: 'usage_ttl',
+      confirmedWarmGapsMs: [1800000],
+    };
+    await store.update(record.id, { lastUsage: { inputTokens: 200000, cacheObservation: observation } });
+    const recovered = new RedisSessionChainStore(redis);
+    assert.deepEqual((await recovered.get(record.id)).lastUsage.cacheObservation, observation);
+    assert.deepEqual(
+      (await recovered.getActive(BASE_INPUT.catId, BASE_INPUT.threadId, BASE_INPUT.userId)).lastUsage.cacheObservation,
+      observation,
+    );
   });
 
   it('update() persists nativeSessionBinding across restart and lookup paths', async () => {

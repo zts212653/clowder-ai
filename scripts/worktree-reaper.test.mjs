@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { moveToQuarantine, purgeQuarantined, quarantineRoot, quarantineStamp } from './lib/worktree-quarantine.mjs';
 import { createWorktree, declareLifecycle } from './worktree-new.mjs';
@@ -112,7 +112,7 @@ describe('worktree-reaper end to end', () => {
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l));
-  const doneRecord = (name) => ledgerRecords().find((r) => r.state === 'done' && r.to.endsWith(`/${name}`));
+  const doneRecord = (name) => ledgerRecords().find((r) => r.state === 'done' && basename(r.to) === name);
 
   before(() => {
     fx = buildFixture();
@@ -199,7 +199,11 @@ describe('worktree-reaper end to end', () => {
     const rec = doneRecord('cat-cafe-declared');
     const qd = rec.to;
     assert.equal(existsSync(join(fx.parent, 'cat-cafe-declared')), false);
-    assert.match(git(fx.repo, 'worktree', 'list'), new RegExp(qd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.ok(
+      git(fx.repo, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .includes(`worktree ${qd.replaceAll('\\', '/')}`),
+    );
     // Round 6: every destination is unique per transaction, so no historical record can ever match a reused path.
     const tos = ledgerRecords()
       .filter((r) => r.state === 'pending')
@@ -306,7 +310,7 @@ describe('worktree-reaper end to end', () => {
     appendFileSync(join(qroot, 'ledger.jsonl'), ledgerLine({ state: 'done', txn: 'never-pending', to: forged }));
 
     const late = opts({ now: Math.max(evalDoneAt, Date.parse(ttlDone.at)) + 14 * DAY });
-    const results = purgeReap(planReap(collectEntries(late), undefined, late.now), late);
+    const results = purgeReap(planReap(collectEntries(late), undefined, late.now), { ...late, confirmedPath: evalQ });
     assert.deepEqual(
       results.map((r) => `${r.name}:${r.outcome}`),
       ['cat-cafe-eval-a2a-current:purged'],

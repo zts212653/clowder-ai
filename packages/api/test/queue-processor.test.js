@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
+import { recoveryGuarded, withinRecoveryDeadline } from '../dist/infrastructure/recovery/recovery-deadline.js';
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/message-from-fixtures.js';
 
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
@@ -8,6 +9,13 @@ const { CallerDispatchObservationRegistry } = await import(
   '../dist/domains/cats/services/agents/invocation/CallerDispatchObservationRegistry.js'
 );
 const { InvocationTracker } = await import('../dist/domains/cats/services/agents/invocation/InvocationTracker.js');
+const { isWindowsProviderFinalizing, waitForWindowsProviderFinalization } = await import(
+  '../dist/utils/windows-provider-host.js'
+);
+const { InvocationRecordStore } = await import('../dist/domains/cats/services/stores/ports/InvocationRecordStore.js');
+const { ExecutionAdmissionConflict } = await import(
+  '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js'
+);
 const { DraftStore } = await import('../dist/domains/cats/services/stores/ports/DraftStore.js');
 const { InMemoryTurnExecutionStore } = await import(
   '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js'
@@ -82,6 +90,7 @@ function createHarness({
   autoDrain = false,
   ledgerStore,
   liveCompanionSessions,
+  invocationRecordStore: suppliedInvocationRecordStore,
 } = {}) {
   let processor;
   const queue = new InvocationQueue(
@@ -95,7 +104,7 @@ function createHarness({
       : {},
   );
   const messageStore = new MessageStore();
-  const invocationRecordStore = createInvocationRecordStore();
+  const invocationRecordStore = suppliedInvocationRecordStore ?? createInvocationRecordStore();
   const routeCalls = [];
   const router = {
     resolveExplicitTargets: mock.fn(async (targetCats) => [...targetCats]),
@@ -146,6 +155,66 @@ function createHarness({
   processor = new QueueProcessor(deps, processorOptions);
   return { ...deps, processor, routeCalls };
 }
+
+it('dispatches plugin queue recipients through Manager, leaving ordinary member adapters unchanged', async () => {
+  const { AddressedPluginQueueDelivery } = await import(
+    '../dist/domains/plugin/manager/addressing/addressed-plugin-queue-delivery.js'
+  );
+  const harness = createHarness({ autoDrain: true });
+  const deliveries = [];
+  harness.processor.addressedDelivery = new AddressedPluginQueueDelivery({
+    targets: { isInstanceId: async (id) => id === 'pi_test' },
+    manager: {
+      deliverAddressed: async (id, input) => {
+        deliveries.push([id, input]);
+        return { deliveryId: input.deliveryId };
+      },
+    },
+    queue: harness.queue,
+    messageStore: harness.messageStore,
+  });
+  const admitted = await admitMessage(harness, { targetCats: ['pi_test'], content: '@helper do work' });
+  await waitFor(() => deliveries.length === 1 && harness.queue.list('thread-1', 'user-1').length === 0);
+  assert.equal(harness.router.routeExecution.mock.callCount(), 0);
+  assert.equal(harness.invocationRecordStore.create.mock.callCount(), 0, 'plugin receipt creates no member invocation');
+  assert.equal(deliveries[0][1].envelope.messageId, admitted.message.id);
+  const receiptEvents = harness.socketManager.emitToUser.mock.calls
+    .filter(
+      ({ arguments: args }) => args[1] === 'message_snapshot_updated' && args[2].message.extra?.pluginAddressedReceipt,
+    )
+    .map(({ arguments: args }) => args[2].message);
+  assert.equal(receiptEvents[0].extra.pluginAddressedReceipt.phase, 'sending');
+  assert.equal(receiptEvents.at(-1).extra.pluginAddressedReceipt.phase, 'accepted');
+  assert.equal(receiptEvents[0].id, receiptEvents.at(-1).id);
+  assert.equal(receiptEvents[0].lifecycle, undefined);
+
+  await admitMessage(harness, { targetCats: ['opus'], content: 'ordinary member input' });
+  await waitFor(() => harness.router.routeExecution.mock.callCount() === 1);
+  assert.deepEqual(harness.router.routeExecution.mock.calls[0].arguments[4], ['opus']);
+});
+
+it('mixed plugin/member queue recipients each take their own execution path', async () => {
+  const { AddressedPluginQueueDelivery } = await import(
+    '../dist/domains/plugin/manager/addressing/addressed-plugin-queue-delivery.js'
+  );
+  const harness = createHarness({ autoDrain: true });
+  const deliveries = [];
+  harness.processor.addressedDelivery = new AddressedPluginQueueDelivery({
+    targets: { isInstanceId: async (id) => id === 'pi_test' },
+    manager: {
+      deliverAddressed: async (id, input) => {
+        deliveries.push(id);
+        return { deliveryId: input.deliveryId };
+      },
+    },
+    queue: harness.queue,
+    messageStore: harness.messageStore,
+  });
+  await admitMessage(harness, { targetCats: ['pi_test', 'opus'], content: '@helper @opus do work' });
+  await waitFor(() => deliveries.length === 1 && harness.router.routeExecution.mock.callCount() === 1);
+  assert.deepEqual(harness.router.routeExecution.mock.calls[0].arguments[4], ['opus']);
+  assert.deepEqual(deliveries, ['pi_test']);
+});
 
 /** Records and ends the child turn the way invoke-single-cat does, entering the response-pending ledger. */
 async function endChildTurn(turns, args, invocationId, terminal, catId = args[4][0]) {
@@ -1164,6 +1233,62 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     await waitFor(() => harness.queue.getEntrySnapshot('thread-1', 'user-1', second.entry.id) === null);
   });
 
+  it('keeps same-member work queued across a delayed Windows finalizer and resumes it once', async () => {
+    let confirmExit;
+    const exit = new Promise((resolve) => {
+      confirmExit = resolve;
+    });
+    const calls = [];
+    let firstExecution;
+    let probes = 0;
+    const harness = createHarness({
+      routeExecution: async function* (...args) {
+        const [userId, content, threadId, , cats, , options] = args;
+        const invocationId = `turn-windows-finalizing-${calls.length}`;
+        calls.push(content);
+        await startLifecycle(args, invocationId);
+        if (calls.length === 1) {
+          firstExecution = { executionId: options.parentInvocationId, invocationId, threadId, userId, catId: cats[0] };
+        }
+        try {
+          yield { type: 'done', catId: cats[0], isFinal: true, timestamp: Date.now() };
+        } finally {
+          if (firstExecution.invocationId === invocationId) {
+            await waitForWindowsProviderFinalization(
+              firstExecution,
+              async () => {
+                if (++probes === 1) return false;
+                await exit;
+                return true;
+              },
+              { retryMs: 1 },
+            );
+          }
+        }
+      },
+    });
+    await admitMessage(harness, { content: 'first' });
+    const second = await admitMessage(harness, { content: 'second' });
+
+    try {
+      await harness.processor.requestDrain('thread-1');
+      await waitFor(() => firstExecution && isWindowsProviderFinalizing(firstExecution));
+      await harness.processor.requestDrain('thread-1');
+      assert.deepEqual(calls, ['first']);
+      assert.equal(harness.queue.getEntrySnapshot('thread-1', 'user-1', second.entry.id)?.status, 'queued');
+    } finally {
+      confirmExit();
+    }
+    await waitFor(() => harness.queue.getEntrySnapshot('thread-1', 'user-1', second.entry.id) === null);
+    await waitFor(
+      () =>
+        [...harness.invocationRecordStore.records.values()].filter((record) => record.status === 'succeeded').length ===
+        2,
+    );
+    assert.deepEqual(calls, ['first', 'second']);
+    assert.equal(probes, 2);
+  });
+
   it('restores a claimed target when routing fails before the response receiver exists', async () => {
     let atRouter;
     let harness;
@@ -1562,8 +1687,13 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     assert.equal(opusDispatch.mock.calls.length, 1);
     assert.equal(codexDispatch.mock.calls.length, 1);
     const recovered = await harness.queue.getDurableEntry('thread-1', admitted.entry.id);
-    assert.deepEqual(recovered.targets, ['codex']);
-    assert.deepEqual(recovered.delivery.routingHeldTargetIds, ['codex']);
+    assert.equal(recovered, null, 'both accepted and unknown handoffs belong to History');
+    await harness.processor.reconcileAppendDeliveries('thread-1');
+    await harness.processor.requestDrain('thread-1');
+    assert.equal(codexDispatch.mock.calls.length, 1, 'unknown must not be sent again');
+    const failure = (await harness.messageStore.getById(admitted.message.id)).lifecycle.appendFailures[0];
+    assert.equal(failure.targetId, 'codex');
+    assert.equal(failure.acceptance, 'unknown');
     assert.equal(result.recovery[0].acceptance, 'unknown');
     assert.deepEqual(
       (await harness.messageStore.getById(admitted.message.id)).lifecycle.dispatchRefs.map((ref) => [
@@ -2326,6 +2456,415 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
     await waitFor(() => queuedIds(harness).length === 0);
   });
 
+  it('retries eight preflight timeouts within a minute each and reports retry waits separately from busy slots', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_790_000_000_000 });
+    const attempts = [];
+    const harness = createHarness({
+      processorOptions: {},
+      routeExecution: async function* (...args) {
+        const [, content, , , targetCats] = args;
+        attempts.push(content);
+        if (content === 'preflight' && attempts.filter((value) => value === content).length <= 8) {
+          // routeSerial/routeParallel surface binding failures as events before any child is admitted.
+          yield {
+            type: 'error',
+            catId: targetCats[0],
+            errorCode: 'execution_binding_unavailable',
+            error: 'preflight_timeout: service.captureInvocationOptions:execution-binding',
+            timestamp: Date.now(),
+          };
+          return;
+        }
+        await startLifecycle(args, `recovered-${attempts.length}`);
+        yield { type: 'done', catId: targetCats[0], isFinal: true, timestamp: Date.now() };
+      },
+    });
+    const failed = await admitMessage(harness, {
+      content: 'preflight',
+      targetCats: ['opus'],
+      kind: 'message_wake',
+      sourceCategory: 'a2a',
+      from: { kind: 'agent', catId: 'codex' },
+    });
+    await harness.queue.enqueueDurable({
+      threadId: 'thread-1',
+      userId: 'user-1',
+      sourceId: 'scheduled-follow-up',
+      kind: 'private_input',
+      from: { kind: 'system', service: 'scheduler' },
+      sourceCategory: 'scheduled',
+      content: 'scheduled follow-up',
+      targetCats: ['opus'],
+      intent: 'execute',
+      ownerAuthProvenance: 'unknown',
+    });
+    await admitMessage(harness, { content: 'other cat', targetCats: ['codex'] });
+    const deferrals = () =>
+      harness.log.warn.mock.calls
+        .filter((call) => String(call.arguments[1]).includes('waits for its retry time'))
+        .map((call) => call.arguments[0]);
+    const reach = async (predicate) => {
+      for (let turn = 0; turn < 200 && !predicate(); turn++) await new Promise(setImmediate);
+      assert.ok(predicate(), 'the Queue must reach its next observable transition');
+    };
+    t.after(async () => {
+      const pending = harness.queue.list('thread-1', 'user-1');
+      for (const entry of pending) {
+        await harness.queue.terminalizeEntryDurable('thread-1', 'user-1', entry.id, 'withdrawn');
+      }
+      await harness.processor.onInvocationComplete('thread-1', 'opus', 'canceled', undefined, [], {
+        attemptedQueueEntryIds: pending.map((entry) => entry.id),
+      });
+    });
+
+    await harness.processor.requestDrain('thread-1');
+    for (let failure = 1; failure <= 8; failure++) {
+      await reach(
+        () =>
+          deferrals().length === failure &&
+          !harness.processor.hasProcessingSlotReservation('thread-1', 'opus') &&
+          !harness.processor.hasProcessingSlotReservation('thread-1', 'codex'),
+      );
+      assert.equal(harness.invocationTracker.has('thread-1', 'opus'), false, 'no provider owns the failed slot');
+      const retry = deferrals().at(-1);
+      assert.equal(retry.entryId, failed.entry.id);
+      assert.equal(retry.retryReason, 'preflight_timeout');
+      assert.ok(retry.retryAt - Date.now() <= 60_000, `failure ${failure} must not defer for minutes`);
+      const diagnostics = harness.log.info.mock.calls.map((call) => call.arguments[0]);
+      const diagnostic = diagnostics.find(
+        (payload) => payload.outcome === 'waiting_for_retry' && payload.retryAt === retry.retryAt,
+      );
+      assert.ok(diagnostic);
+      assert.equal(diagnostic.deferredForBusySlot, 0, 'an idle slot must not be diagnosed as occupied');
+      assert.ok(attempts.includes('other cat'), 'another member drains while this one waits');
+      assert.equal(attempts.includes('scheduled follow-up'), false, 'later work keeps its recipient order');
+      t.mock.timers.tick(retry.retryAt - Date.now());
+    }
+    await reach(
+      () =>
+        harness.queue.list('thread-1', 'user-1').length === 0 &&
+        !harness.processor.hasProcessingSlotReservation('thread-1', 'opus'),
+    );
+    assert.equal(attempts.filter((content) => content === 'preflight').length, 9);
+    assert.equal(attempts.filter((content) => content === 'scheduled follow-up').length, 1);
+    assert.equal(harness.messageStore.getById(failed.message.id).lifecycle.dispatchRefs.length, 1);
+  });
+
+  for (const remainingReason of ['preflight_timeout', 'backend_failure']) {
+    it(`keeps the remaining target's ${remainingReason} policy after a sibling recovers`, async (t) => {
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_790_000_000_000 });
+      let sharedAttempts = 0;
+      const deliveries = [];
+      const harness = createHarness({
+        processorOptions: {},
+        routeExecution: async function* (...args) {
+          const [, content, , , targets] = args;
+          if (content === 'shared source') sharedAttempts++;
+          for (const catId of targets) {
+            const error =
+              content === 'shared source' && (sharedAttempts <= 8 || (sharedAttempts === 9 && catId === 'codex'));
+            if (error) {
+              yield {
+                type: 'error',
+                catId,
+                errorCode: 'execution_binding_unavailable',
+                error:
+                  sharedAttempts <= 8 || remainingReason === 'preflight_timeout'
+                    ? 'preflight_timeout: service.captureInvocationOptions:execution-binding'
+                    : 'backend failed before accepting the source',
+                timestamp: Date.now(),
+              };
+              continue;
+            }
+            const perCatArgs = [...args];
+            perCatArgs[4] = [catId];
+            await startLifecycle(perCatArgs, `partial-${deliveries.length}-${catId}`);
+            deliveries.push({ content, catId });
+            if (content === 'shared source' && sharedAttempts === 9 && remainingReason === 'backend_failure') {
+              // A retired target can itself time out after admission. Its error cannot
+              // shorten the still-unaccepted sibling's genuine backend retry wait.
+              yield { type: 'error', catId, error: 'preflight_timeout: post-admission-read', timestamp: Date.now() };
+            }
+            yield { type: 'done', catId, isFinal: true, timestamp: Date.now() };
+          }
+        },
+      });
+      const source = await admitMessage(harness, { content: 'shared source', targetCats: ['opus', 'codex'] });
+      for (const catId of ['opus', 'codex']) {
+        await harness.queue.enqueueDurable({
+          threadId: 'thread-1',
+          userId: 'user-1',
+          sourceId: `after-shared-${catId}`,
+          kind: 'private_input',
+          from: { kind: 'system', service: 'scheduler' },
+          sourceCategory: 'scheduled',
+          content: `follow-up ${catId}`,
+          targetCats: [catId],
+          intent: 'execute',
+          ownerAuthProvenance: 'unknown',
+        });
+      }
+      const retryLogs = () =>
+        harness.log.warn.mock.calls
+          .filter((call) => String(call.arguments[1]).includes('waits for its retry time'))
+          .map((call) => call.arguments[0]);
+      const idle = () =>
+        ['opus', 'codex'].every((catId) => !harness.processor.hasProcessingSlotReservation('thread-1', catId));
+      const reach = async (predicate) => {
+        for (let turn = 0; turn < 300 && !predicate(); turn++) await new Promise(setImmediate);
+        assert.ok(predicate(), 'the Queue must reach the next target-local transition');
+      };
+      t.after(async () => {
+        const pending = harness.queue.list('thread-1', 'user-1');
+        for (const entry of pending)
+          await harness.queue.terminalizeEntryDurable('thread-1', 'user-1', entry.id, 'withdrawn');
+        await harness.processor.onInvocationComplete('thread-1', 'opus', 'canceled', undefined, [], {
+          attemptedQueueEntryIds: [source.entry.id, ...pending.map((entry) => entry.id)],
+        });
+      });
+
+      await harness.processor.requestDrain('thread-1');
+      for (let failure = 1; failure <= 8; failure++) {
+        await reach(() => retryLogs().length === failure && idle());
+        assert.ok(retryLogs().at(-1).retryDelayMs <= 60_000);
+        t.mock.timers.tick(retryLogs().at(-1).retryAt - Date.now());
+      }
+      await reach(() => retryLogs().length === 9 && idle() && deliveries.some((d) => d.content === 'follow-up opus'));
+      assert.deepEqual((await harness.queue.getDurableEntry('thread-1', source.entry.id)).targets, ['codex']);
+      assert.equal(harness.invocationTracker.has('thread-1'), false);
+      const remainingRetry = retryLogs().at(-1);
+      assert.equal(remainingRetry.retryReason, remainingReason);
+      assert.equal(remainingRetry.retryDelayMs, remainingReason === 'preflight_timeout' ? 60_000 : 2_560_000);
+      assert.equal(
+        deliveries.some((d) => d.content === 'follow-up codex'),
+        false,
+      );
+      t.mock.timers.tick(remainingRetry.retryAt - Date.now());
+      await reach(() => harness.queue.list('thread-1', 'user-1').length === 0 && idle());
+      assert.deepEqual(
+        deliveries.filter((d) => d.catId === 'opus').map((d) => d.content),
+        ['shared source', 'follow-up opus'],
+      );
+      assert.deepEqual(
+        deliveries.filter((d) => d.catId === 'codex').map((d) => d.content),
+        ['shared source', 'follow-up codex'],
+      );
+      assert.deepEqual(
+        harness.messageStore
+          .getById(source.message.id)
+          .lifecycle.dispatchRefs.map((ref) => ref.targetId)
+          .sort(),
+        ['codex', 'opus'],
+      );
+    });
+  }
+
+  // Preserve the published input/response and failure-carrier combinations from
+  // clowder-ai#1842, using the real idempotency store and canonical History facts.
+  const publishedHandoffCases = ['a2a', 'a2a_failure'].flatMap((sourceCategory) =>
+    ['input', 'response'].flatMap((sourceKind) =>
+      ['successful retry', 'permanent refusal', 'already admitted'].map((scenario) => ({
+        sourceCategory,
+        sourceKind,
+        scenario,
+      })),
+    ),
+  );
+  for (const { sourceCategory, sourceKind, scenario } of publishedHandoffCases)
+    it(`keeps a published ${sourceKind} handoff without replaying its sibling (${sourceCategory}, ${scenario})`, async (t) => {
+      const permanent = scenario === 'permanent refusal';
+      const parents = [];
+      let providerStarts = 0;
+      const harness = createHarness({
+        invocationRecordStore: new InvocationRecordStore(),
+        processorOptions: { retryDeferral: { baseDelayMs: 30 } },
+        routeExecution: async function* (...args) {
+          if (args[4][0] !== 'opus') {
+            await startLifecycle(args, 'failure-report-to-original-caller');
+            yield { type: 'done', catId: args[4][0], isFinal: true, timestamp: Date.now() };
+            return;
+          }
+          parents.push(args[6].parentInvocationId);
+          if (scenario === 'already admitted') {
+            providerStarts++;
+            await startLifecycle(args, 'accepted-before-error');
+            throw new Error('failure after the receiver committed');
+          }
+          if (permanent || parents.length === 1) {
+            throw new ExecutionAdmissionConflict(
+              'ACP process environment changed; refresh this member before admission.',
+            );
+          }
+          providerStarts++;
+          await startLifecycle(args, 'admitted-after-refresh');
+          yield { type: 'done', catId: 'opus', isFinal: true, timestamp: Date.now() };
+        },
+      });
+      t.after(async () => {
+        for (const entry of harness.queue.list('thread-1', 'user-1'))
+          await harness.queue.terminalizeEntryDurable('thread-1', 'user-1', entry.id, 'withdrawn');
+      });
+      const source = harness.messageStore.append({
+        from: { kind: 'agent', catId: 'codex' },
+        userId: 'user-1',
+        threadId: 'thread-1',
+        content: 'review this exact handoff',
+        mentions: ['gemini', 'opus'],
+        origin: 'stream',
+        timestamp: Date.now(),
+        lifecycle: {
+          kind: sourceKind,
+          orderKey: `1:source-${sourceKind}`,
+          ...(sourceKind === 'response'
+            ? {
+                invocationId: 'source-response',
+                targetId: 'codex',
+                inputEntryIds: [],
+                inputMessageIds: [],
+                status: 'completed',
+                startedAt: 1,
+                completedAt: 2,
+              }
+            : {}),
+        },
+      });
+      assert.equal(source.deliveryStatus, undefined, 'this is an already-published source, not a queued bubble');
+      const sibling = harness.messageStore.append({
+        from: { kind: 'agent', catId: 'gemini' },
+        userId: source.userId,
+        threadId: source.threadId,
+        content: 'already received this handoff',
+        mentions: [],
+        origin: 'stream',
+        timestamp: Date.now(),
+        lifecycle: {
+          kind: 'response',
+          orderKey: '2:sibling-response',
+          invocationId: 'sibling-response',
+          targetId: 'gemini',
+          inputEntryIds: [],
+          inputMessageIds: [source.id],
+          status: 'completed',
+          startedAt: 2,
+          completedAt: 3,
+        },
+      });
+      const siblingIdentity = {
+        orderKey: source.lifecycle.orderKey,
+        targetId: 'gemini',
+        statusMessageId: sibling.id,
+      };
+      assert.equal(
+        harness.messageStore.advanceLifecycleInputDispatch(source.id, {
+          ...siblingIdentity,
+          phase: 'dispatched',
+          dispatchedAt: 2,
+        }).kind,
+        'applied',
+      );
+      assert.equal(
+        harness.messageStore.advanceLifecycleInputDispatch(source.id, {
+          ...siblingIdentity,
+          phase: 'settled',
+        }).kind,
+        'applied',
+      );
+      const siblingBefore = structuredClone(harness.messageStore.getById(sibling.id));
+      const priorRef = structuredClone(harness.messageStore.getById(source.id).lifecycle.dispatchRefs[0]);
+      const admission = await harness.queue.enqueueExistingMessageDurable(harness.messageStore, source.id, {
+        from: source.from,
+        kind: 'message_wake',
+        userId: source.userId,
+        threadId: source.threadId,
+        content: source.content,
+        messageId: source.id,
+        sourceId: source.id,
+        sourceCategory,
+        targetCats: ['opus'],
+        ownerAuthProvenance: 'strict',
+        intent: 'execute',
+        autoExecute: true,
+        a2aTriggerMessageId: source.id,
+        idempotencyKey: `a2a:${source.id}`,
+      });
+      assert.equal(admission.outcome, 'enqueued');
+      assert.equal(admission.entry.sourceCategory, sourceCategory);
+      const { enqueueA2ATargets } = await import('../dist/routes/callback-a2a-trigger.js');
+      const receipt = await enqueueA2ATargets(
+        { ...harness, invocationQueue: harness.queue, queueProcessor: harness.processor },
+        {
+          targetCats: ['gemini', 'opus'],
+          content: source.content,
+          threadId: source.threadId,
+          userId: source.userId,
+          ownerAuthProvenance: 'strict',
+          callerCatId: 'codex',
+          triggerMessage: source,
+          preAdmittedEntries: admission.entries,
+        },
+      );
+      assert.deepEqual(receipt.enqueued, ['opus'], 'an already-dispatched sibling is excluded at admission');
+      const assertSiblingUnchanged = () => {
+        const refs = harness.messageStore.getById(source.id).lifecycle.dispatchRefs;
+        assert.deepEqual(
+          refs.filter((ref) => ref.targetId === 'gemini'),
+          [priorRef],
+        );
+        assert.deepEqual(harness.messageStore.getById(sibling.id), siblingBefore);
+        assert.ok(
+          harness.router.routeExecution.mock.calls.every((call) => !call.arguments[4].includes('gemini')),
+          'neither retry nor failure handling can invoke the delivered sibling',
+        );
+      };
+      await harness.processor.requestDrain('thread-1');
+      if (scenario === 'already admitted') {
+        await waitFor(() => {
+          const responseId = harness.messageStore
+            .getById(source.id)
+            .lifecycle.dispatchRefs?.find((ref) => ref.targetId === 'opus')?.statusMessageId;
+          return responseId && harness.messageStore.getById(responseId)?.lifecycle?.status === 'failed';
+        });
+        assert.equal(parents.length, 1, 'the original target is never replayed after its receiver committed');
+        assert.equal(providerStarts, 1);
+        await waitFor(() => harness.queue.list('thread-1', 'user-1').length === 0);
+        assert.equal(harness.queue.list('thread-1', 'user-1').length, 0);
+        assertSiblingUnchanged();
+        return;
+      }
+      await waitFor(() => parents.length >= 2 || harness.queue.list('thread-1', 'user-1').length === 0);
+      assert.equal(parents.length, 2, 'a pre-provider refusal is pending work, never a consumed duplicate');
+      assert.equal(parents[0], parents[1], 'retry reclaims the same exact idempotent parent');
+      const record = await harness.invocationRecordStore.get(parents[1]);
+      assert.equal(record.userMessageId, source.id);
+      assert.deepEqual(record.targetCats, ['opus']);
+      if (permanent) {
+        assert.equal(providerStarts, 0);
+        await waitFor(() => harness.queue.list('thread-1', 'user-1')[0]?.status === 'queued');
+        assert.equal(harness.queue.list('thread-1', 'user-1')[0]?.status, 'queued');
+        assert.equal(
+          harness.messageStore.getById(source.id).lifecycle.dispatchRefs?.filter((ref) => ref.targetId === 'opus')
+            .length ?? 0,
+          0,
+        );
+        // End only this isolated test's pending work so its retry timer cannot outlive the fixture.
+        await harness.queue.terminalizeEntryDurable(
+          'thread-1',
+          'user-1',
+          harness.queue.list('thread-1', 'user-1')[0].id,
+          'withdrawn',
+        );
+      } else {
+        await waitFor(() => harness.queue.list('thread-1', 'user-1').length === 0);
+        assert.equal(providerStarts, 1);
+        assert.equal(
+          harness.messageStore.getById(source.id).lifecycle.dispatchRefs.filter((ref) => ref.targetId === 'opus')
+            .length,
+          1,
+        );
+      }
+      assertSiblingUnchanged();
+    });
+
   const deferralLogs = (harness) =>
     harness.log.warn.mock.calls
       .filter((call) => String(call.arguments[1]).includes('waits for its retry time'))
@@ -2891,6 +3430,7 @@ describe('F293 routing through the canonical Queue', () => {
           'unavailable Live is durably settled',
         );
       } else {
+        await waitFor(() => providerCalls === 1);
         assert.equal(providerCalls, 1, 'the existing backoff retries automatic work after recovery');
         assert.notEqual(attempts.at(-1).ownerRequestedAttempt, true, 'automatic retry does not borrow owner authority');
       }
@@ -3166,4 +3706,46 @@ it('Task handoff source cannot hide behind a plain primary in a batched Steer st
     h.queue.list('thread-1', 'user-1').map((e) => e.status),
     ['queued', 'queued'],
   );
+});
+
+it('durably admitted Queue work owns its execution after the recovery caller has finished', async () => {
+  let release,
+    entered = false,
+    committed = false;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  const receiver = recoveryGuarded({
+    commit: () => {
+      committed = true;
+    },
+  });
+  const h = createHarness({
+    routeExecution: async function* (...args) {
+      await startLifecycle(args, 'independent-recovery-receiver');
+      entered = true;
+      await pending;
+      receiver.commit();
+      yield { type: 'done', catId: args[4][0], isFinal: true, timestamp: Date.now() };
+    },
+  });
+  await admitMessage(h);
+  const drains = [];
+  try {
+    await withinRecoveryDeadline(
+      performance.now() + 1000,
+      () => performance.now(),
+      () => {
+        drains.push(h.processor.requestDrain('thread-1'));
+      },
+    );
+    await waitFor(() => entered);
+    release();
+    await Promise.all(drains);
+    await waitFor(() => committed);
+    assert.equal(committed, true, 'the receiver has its own admitted authority, outside the finished sweep');
+  } finally {
+    release();
+    await Promise.allSettled(drains);
+  }
 });

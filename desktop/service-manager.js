@@ -5,7 +5,6 @@ const { spawn, execSync } = require('node:child_process');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const net = require('node:net');
-const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
@@ -15,9 +14,16 @@ const { prepareProjectMirrors } = require('./project-mirrors');
 const { waitForProjectMirrors } = require('./project-mirror-readiness');
 const { createPluginNetworkBridge } = require('./plugin-network-bridge');
 const { createStartupTimeline } = require('./startup-timing');
-const { prepareStartupServices, stopOwnedStartupProcess } = require('./startup-services');
+const {
+  assertStartupProcess,
+  occupiedDesktopPorts,
+  prepareStartupServices,
+  probeStartupResponse,
+  stopOwnedStartupProcess,
+} = require('./startup-services');
 const { resolveExternalNodeEntry } = require('./subprocess-entry');
 const { readClientHomes, resolveDefaultClientHomes } = require('./client-homes');
+const windowsUserPath = require('./windows-user-path');
 const {
   consumeMemoryFallbackConsent,
   discardMemoryFallbackConsent,
@@ -27,6 +33,8 @@ const {
 const POLL_INTERVAL_MS = 500;
 const MAX_WAIT_MS = 120_000;
 const REDIS_FALLBACK_PORT_CHECK_MS = 5_000;
+const startupIds = new WeakMap();
+const startupPaths = { API: '/health', Web: '/' };
 
 // Ordinary installs must fail closed when Redis is unavailable: running the API
 // on an in-memory store silently makes history and queued work non-durable.
@@ -60,7 +68,7 @@ const ARCH_SEG = process.arch === 'arm64' ? 'arm64' : 'x64';
 // Reads brand name from electron-builder config — single source of truth
 // shared with main.js (which imports USER_DATA_DIR from this module).
 function resolveUserDataDir() {
-  const { instanceRoot } = resolveDesktopRuntime();
+  const { instanceRoot, dataRoot } = resolveDesktopRuntime();
   if (instanceRoot) return instanceRoot;
   let brandName;
   try {
@@ -68,9 +76,11 @@ function resolveUserDataDir() {
   } catch {
     brandName = 'Clowder AI';
   }
-  const base = IS_MAC
-    ? path.join(process.env.HOME || os.homedir(), 'Library', 'Application Support')
-    : process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local');
+  const base =
+    dataRoot ??
+    (IS_MAC
+      ? path.join(process.env.HOME || os.homedir(), 'Library', 'Application Support')
+      : process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local'));
   return path.join(base, brandName);
 }
 
@@ -130,13 +140,23 @@ function resolveNode(projectRoot) {
 class ServiceManager {
   constructor(
     projectRoot,
-    { frontendPort, apiPort, redisPort = 6399, onStatus, allowMemoryFallback = false, pluginNetworkFetch },
+    {
+      frontendPort,
+      apiPort,
+      redisPort = 6399,
+      onStatus,
+      onUnexpectedExit,
+      allowMemoryFallback = false,
+      pluginNetworkFetch,
+    },
   ) {
     this.root = projectRoot;
     this.frontendPort = frontendPort;
     this.apiPort = apiPort;
     this.redisPort = redisPort;
     this.onStatus = onStatus || (() => {});
+    this.onUnexpectedExit = onUnexpectedExit || (() => {});
+    this.running = false;
     this.procs = {};
     this.memoryMode = false;
     // Explicit consent only: constructor option or startAll({ allowMemoryFallback }).
@@ -149,10 +169,13 @@ class ServiceManager {
   }
 
   async startAll({ allowMemoryFallback = false } = {}) {
+    this.running = false;
     if (allowMemoryFallback) this.allowMemoryFallback = true;
     this.startupAbort = new AbortController();
     try {
-      return await this.timeline.runPhase('all-services', () => this._startAll());
+      const result = await this.timeline.runPhase('all-services', () => this._startAll());
+      this.running = true;
+      return result;
     } catch (error) {
       await this._stopPluginNetworkBridge();
       throw error;
@@ -160,12 +183,25 @@ class ServiceManager {
   }
 
   async _startAll() {
+    const userPathReady = IS_WIN
+      ? windowsUserPath.readWindowsPath(this.startupAbort.signal).catch(() => null)
+      : Promise.resolve(null);
     log(`=== ServiceManager.startAll() ===`);
     log(`projectRoot: ${this.root}`);
-    if (resolveDesktopRuntime().instanceRoot) {
-      for (const port of [this.frontendPort, this.apiPort, this.redisPort]) {
-        if (await this._isPortOpen(port)) throw new Error(`Isolated desktop port ${port} is already occupied`);
-      }
+    const endpoints = [
+      ['API', this.apiPort],
+      ['Web', this.frontendPort],
+    ];
+    const occupied = await Promise.all(
+      endpoints.map(async ([label, port]) => {
+        const listeners = await Promise.all([this._isPortOpen(port), this._isPortOpen(port, '::1')]);
+        return listeners.some(Boolean) ? `${label} ${port}` : null;
+      }),
+    );
+    if (occupied.some(Boolean)) throw occupiedDesktopPorts(occupied.filter(Boolean).join('、'));
+    const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
+    if ((instanceRoot || dataRoot || rejectExistingRedis) && (await this._isPortOpen(this.redisPort))) {
+      throw new Error(`${instanceRoot ? 'Isolated' : 'Persistent'} desktop port ${this.redisPort} is already occupied`);
     }
 
     // ---- Pre-flight checks ----
@@ -213,7 +249,9 @@ class ServiceManager {
       throw new Error('Isolated desktop requires its own persistent Redis');
     log(`Redis phase complete. memoryMode=${this.memoryMode}`);
 
+    this.windowsPath = await userPathReady;
     this.startupAbort.signal.throwIfAborted();
+    if (IS_WIN && !this.windowsPath) log('Windows PATH recovery unavailable; keeping the inherited PATH');
     await this._startPluginNetworkBridge();
     this.onStatus('Starting API and Web...');
     await prepareStartupServices({
@@ -228,7 +266,30 @@ class ServiceManager {
         }),
     });
     this.startupAbort.signal.throwIfAborted();
+    // Renderer URLs use localhost. A separate IPv6 listener can coexist
+    // with an IPv4 child, including while the other service is still starting.
+    await Promise.all(
+      endpoints.map(async ([label, port]) => {
+        if (!(await this._isPortOpen(port, '::1'))) return;
+        const startupId = startupIds.get(this.procs[label.toLowerCase()]);
+        const outcome = await probeStartupResponse('::1', port, startupPaths[label], startupId);
+        if (outcome !== 'ready') throw occupiedDesktopPorts(`${label} ${port} (::1)`);
+      }),
+    );
+    this.assertStartupProcessesRunning();
     this.onStatus('Ready!');
+  }
+
+  assertStartupProcessesRunning() {
+    this.startupAbort?.signal.throwIfAborted();
+    assertStartupProcess(this.procs.api, 'API', this.apiPort, LOG_FILE);
+    assertStartupProcess(this.procs.web, 'Web', this.frontendPort, LOG_FILE);
+  }
+
+  get webStartupId() {
+    const id = startupIds.get(this.procs.web);
+    if (!id) throw new Error('Web 启动归属标记不可用。');
+    return id;
   }
 
   async _startApiWithFallback(nodeExe, userDataDir, signal) {
@@ -236,6 +297,7 @@ class ServiceManager {
       await this._startApi(nodeExe, userDataDir, signal);
     } catch (err) {
       signal.throwIfAborted();
+      if (err.code === 'DESKTOP_PORT_CONFLICT') throw err;
       log(`API first-attempt failed: ${err.message}`);
       // If API failed and we haven't tried memory mode yet, retry with MEMORY_STORE=1
       // only when the Redis process is actually unavailable. A slow/cold API
@@ -408,20 +470,22 @@ class ServiceManager {
       ['--import', pathToFileURL(resolveExternalNodeEntry('api-startup-probe.mjs')).href, apiEntry],
       { envOverrides, cwd: userProjectDir },
     );
-    log(`API process spawned, waiting for port ${this.apiPort}`);
+    log(`API process spawned, waiting for HTTP on port ${this.apiPort}`);
     this.timeline.mark('api-process-spawned');
-    await this._waitForPort(this.apiPort, 'API', signal);
+    await this._waitForHttpReady(this.apiPort, 'API', signal);
   }
 
   _buildApiEnv(userDataDir) {
     const salt = this._getOrCreateTelemetrySalt(userDataDir);
+    const { instanceRoot, dataRoot } = resolveDesktopRuntime();
     return {
       // Binary lookup and runtime-path redirection are one API contract.
       // Keep writable project data outside the installation and respect an
       // ordinary deployment's existing explicit workspace selection.
       CAT_CAFE_RUNTIME_ROOT: this.root,
-      CAT_CAFE_WORKSPACE_ROOT: process.env.CAT_CAFE_WORKSPACE_ROOT?.trim() || path.join(userDataDir, 'project'),
-      ...(resolveDesktopRuntime().instanceRoot
+      CAT_CAFE_WORKSPACE_ROOT:
+        (!dataRoot && process.env.CAT_CAFE_WORKSPACE_ROOT?.trim()) || path.join(userDataDir, 'project'),
+      ...(instanceRoot
         ? {
             CAT_CAFE_CONFIG_ROOT: path.join(userDataDir, 'project'),
             CAT_CAFE_WORKSPACE_ROOT: path.join(userDataDir, 'project'),
@@ -475,12 +539,14 @@ class ServiceManager {
     const portableRedis = path.join(redisDir, `redis-server${EXE_SUFFIX}`);
     // An isolated instance can never degrade, so its failures must not advertise
     // the one-launch memory choice the dialog would otherwise offer.
-    const isolated = Boolean(resolveDesktopRuntime().instanceRoot);
+    const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
+    const isolated = Boolean(instanceRoot);
     const fail = (reason) => new RedisUnavailableError(reason, this.redisPort, { allowMemoryOnce: !isolated });
 
     // Already running — verify it is actually Redis
     if (await this._isPortOpen(this.redisPort)) {
-      if (isolated) throw new Error(`Isolated Redis port ${this.redisPort} is already occupied`);
+      if (isolated || dataRoot || rejectExistingRedis)
+        throw new Error(`${isolated ? 'Isolated' : 'Persistent'} Redis port ${this.redisPort} is already occupied`);
       const isRedis = await this._verifyRedisPing(this.redisPort);
       if (isRedis) {
         this.onStatus(`Redis already running on ${this.redisPort}`);
@@ -637,7 +703,7 @@ class ServiceManager {
 
   _startProcess(name, cmd, args, opts = {}) {
     this.startupAbort?.signal.throwIfAborted();
-    const { instanceRoot } = resolveDesktopRuntime();
+    const { instanceRoot, dataRoot, useInstallDataRoot } = resolveDesktopRuntime();
     const inherited = instanceRoot
       ? Object.fromEntries(
           Object.entries(process.env).filter(([key]) =>
@@ -677,12 +743,35 @@ class ServiceManager {
             NODE_ENV: 'production',
           }
         : {}),
+      ...(dataRoot
+        ? {
+            HOME: dataRoot,
+            USERPROFILE: dataRoot,
+            LOCALAPPDATA: dataRoot,
+            CAT_CAFE_DATA_DIR: path.join(dataRoot, '.cat-cafe'),
+          }
+        : {}),
       API_SERVER_PORT: String(this.apiPort),
       FRONTEND_PORT: String(this.frontendPort),
       NEXT_PUBLIC_API_URL: `http://localhost:${this.apiPort}`,
       ...(resolveDesktopRuntime().instanceRoot ? { FRONTEND_URL: `http://localhost:${this.frontendPort}` } : {}),
       PROMPT_DEBUG: '1',
     };
+
+    if (dataRoot) {
+      // The install marker selects its workspace and local state independently of the shell.
+      for (const key of [
+        'CAT_CAFE_CONFIG_ROOT',
+        'CAT_CAFE_GLOBAL_CONFIG_ROOT',
+        'ALLOWED_WORKSPACE_DIRS',
+        'MEMORY_STORE',
+        'CAT_CAFE_INVOCATION_REGISTRY',
+        'NODE_PATH',
+      ]) {
+        delete env[key];
+      }
+    }
+    if (IS_WIN) windowsUserPath.mergeWindowsPath(env, this.windowsPath);
 
     // macOS Electron apps launched from Finder/Dock inherit a minimal PATH
     // (/usr/bin:/bin:/usr/sbin:/sbin) that excludes common CLI install dirs.
@@ -730,9 +819,8 @@ class ServiceManager {
       Object.assign(env, opts.envOverrides);
     }
     if (name === 'api') {
-      // Ordinary launches respect explicit client bindings. Only an isolated
-      // instance replaces them with its own authorized client-homes mapping.
-      if (instanceRoot) {
+      // Install-owned profiles use their configured native client bindings.
+      if (instanceRoot || dataRoot) {
         for (const key of [
           'CLAUDE_CONFIG_DIR',
           'CODEX_HOME',
@@ -743,8 +831,13 @@ class ServiceManager {
         ]) {
           delete env[key];
         }
+        if (dataRoot) delete env.GEMINI_CLI_HOME;
       }
-      Object.assign(env, instanceRoot ? readClientHomes(instanceRoot) : resolveDefaultClientHomes(env));
+      const profileRoot = instanceRoot ?? dataRoot;
+      if (!profileRoot || useInstallDataRoot) {
+        Object.assign(env, resolveDefaultClientHomes(useInstallDataRoot ? process.env : env));
+      }
+      if (profileRoot) Object.assign(env, readClientHomes(profileRoot));
     }
 
     log(`[${name}] spawn: ${cmd} ${args.join(' ')}`);
@@ -752,12 +845,15 @@ class ServiceManager {
     log(`[${name}] env: MEMORY_STORE=${env.MEMORY_STORE || 'unset'}, REDIS_URL=${env.REDIS_URL || 'unset'}`);
     log(`[${name}] env: EVIDENCE_DB=${env.EVIDENCE_DB || 'unset'}, LOG_DIR=${env.LOG_DIR || 'unset'}`);
 
+    const startupId = name === 'api' || name === 'web' ? crypto.randomUUID() : null;
+    if (startupId) env.CAT_CAFE_DESKTOP_STARTUP_ID = startupId;
     const proc = spawn(cmd, args, {
       cwd: opts.cwd || this.root,
       env,
       stdio: 'pipe',
       windowsHide: true,
     });
+    if (startupId) startupIds.set(proc, startupId);
 
     proc.on('error', (err) => {
       log(`[${name}] spawn error: ${err.message}`);
@@ -765,6 +861,11 @@ class ServiceManager {
 
     proc.on('exit', (code, signal) => {
       log(`[${name}] exited: code=${code} signal=${signal}`);
+      if (this.running && this.procs[name] === proc) {
+        // The first lost dependency owns this incident; sibling exits only log.
+        this.running = false;
+        this.onUnexpectedExit({ name, code, signal });
+      }
     });
 
     proc.stdout?.on('data', (d) => log(`[${name}] ${d.toString().trim()}`));
@@ -773,7 +874,7 @@ class ServiceManager {
     this.procs[name] = proc;
   }
 
-  _isPortOpen(port) {
+  _isPortOpen(port, host = '127.0.0.1') {
     return new Promise((resolve) => {
       const sock = new net.Socket();
       sock.setTimeout(300);
@@ -786,30 +887,7 @@ class ServiceManager {
         sock.destroy();
         resolve(false);
       });
-      sock.connect(port, '127.0.0.1');
-    });
-  }
-
-  _isHttpReady(port) {
-    return new Promise((resolve) => {
-      const request = http.get(
-        {
-          host: '127.0.0.1',
-          port,
-          path: '/',
-          headers: { 'Cache-Control': 'no-cache' },
-        },
-        (response) => {
-          response.resume();
-          resolve(response.statusCode >= 200 && response.statusCode < 400);
-        },
-      );
-      request.setTimeout(1000, () => {
-        request.destroy();
-        resolve(false);
-      });
-      request.once('error', () => resolve(false));
-      request.once('close', () => resolve(false));
+      sock.connect(port, host);
     });
   }
 
@@ -837,51 +915,23 @@ class ServiceManager {
     });
   }
 
-  async _waitForPort(port, label, signal = this.startupAbort?.signal) {
-    const deadline = Date.now() + MAX_WAIT_MS;
-    while (Date.now() < deadline) {
-      signal?.throwIfAborted();
-      const open = await this._isPortOpen(port);
-      signal?.throwIfAborted();
-      if (open) {
-        this.onStatus(`${label} ready on port ${port}`);
-        return;
-      }
-      // Check if the process died while we were waiting
-      const procName = label.toLowerCase().includes('api') ? 'api' : label.toLowerCase().includes('web') ? 'web' : null;
-      if (procName && this.procs[procName]) {
-        const proc = this.procs[procName];
-        if (proc.exitCode !== null && !proc.killed) {
-          log(`[${label}] process exited unexpectedly (code=${proc.exitCode}) during wait`);
-          throw new Error(
-            `${label} process exited with code ${proc.exitCode} before port ${port} was ready. Check ${LOG_FILE} for details.`,
-          );
-        }
-      }
-      await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-    }
-    throw new Error(`${label} did not start within ${MAX_WAIT_MS / 1000}s (port ${port})`);
-  }
-
   async _waitForHttpReady(port, label, signal = this.startupAbort?.signal) {
     const deadline = Date.now() + MAX_WAIT_MS;
+    const proc = this.procs[label.toLowerCase()];
+    const startupId = startupIds.get(proc);
     let attempts = 0;
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
+      assertStartupProcess(proc, label, port, LOG_FILE);
       attempts++;
-      const ready = await this._isHttpReady(port);
+      const outcome = await probeStartupResponse('127.0.0.1', port, startupPaths[label], startupId);
       signal?.throwIfAborted();
-      if (ready) {
-        this.timeline.mark('web-probe-ready', { attempts });
+      assertStartupProcess(proc, label, port, LOG_FILE);
+      if (outcome === 'foreign') throw occupiedDesktopPorts(`${label} ${port}`);
+      if (outcome === 'ready') {
+        this.timeline.mark(`${label.toLowerCase()}-probe-ready`, { attempts, pid: proc.pid });
         this.onStatus(`${label} ready on port ${port}`);
         return;
-      }
-      const proc = this.procs.web;
-      if (proc && proc.exitCode !== null && !proc.killed) {
-        log(`[${label}] process exited unexpectedly (code=${proc.exitCode}) during wait`);
-        throw new Error(
-          `${label} process exited with code ${proc.exitCode} before HTTP on port ${port} was ready. Check ${LOG_FILE} for details.`,
-        );
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
     }
@@ -913,6 +963,7 @@ class ServiceManager {
   }
 
   async stopAll() {
+    this.running = false;
     this.startupAbort?.abort(new Error('Desktop startup cancelled'));
     const KILL_TIMEOUT_MS = 5000;
     const entries = Object.entries(this.procs);

@@ -1,27 +1,50 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
-import type { AgyProfileConfig, CatId, NativeSessionBinding } from '@cat-cafe/shared';
-import { resolveCliCommand } from '../../../../../../utils/cli-resolve.js';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import {
+  type AgyProfileConfig,
+  type CatId,
+  type CliEffortPreset,
+  isValidCliEffortForProvider,
+  type NativeSessionBinding,
+  resolveCliEffortOverride,
+} from '@cat-cafe/shared';
+import { inspectAgyLogin } from '../../../../../../config/agy-account.js';
+import { buildCliNotFoundDiagnostic } from '../../../../../../utils/cli-diagnostics.js';
+import { formatCliNotFoundError, resolveCliCommand } from '../../../../../../utils/cli-resolve.js';
 import type { CliSpawnOptions } from '../../../../../../utils/cli-types.js';
 import { findMonorepoRoot } from '../../../../../../utils/monorepo-root.js';
+import type { LivenessWarningEvent } from '../../../../../../utils/ProcessLivenessProbe.js';
+import { getDefaultUploadDir } from '../../../../../../utils/upload-paths.js';
 import type { AgentServiceOptions, PreparedProviderRequestV1 } from '../../../types.js';
 import { preflightAgyProfile, resolveAgyProfile, resolveAgySpawnCwd } from '../agy-profile-manager.js';
 import { encodeAgyStreamJsonUserMessage } from '../agy-stream-json-parser.js';
 import { materializeAgyNativeAgentFile } from './agy-native-agent-file.js';
 import { materializeAgyNativeEffectGuard } from './agy-native-effect-guard.js';
-import { AgyNativeResumeMismatchError } from './agy-native-errors.js';
+import { AgyNativeResumeMismatchError, AgyNativeStartupError } from './agy-native-errors.js';
 import { prepareAgyNativeInput } from './agy-native-input.js';
 import { prepareAgyNativeKeychain } from './agy-native-keychain.js';
 import { validateAgyNativeAccountMcp } from './agy-native-mcp-config.js';
-import { type AgyNativePermissionMode, buildAgyNativePolicy } from './agy-native-policy.js';
+import {
+  type AgyNativePermissionMode,
+  buildAgyNativePolicy,
+  discoverAdmittedWorkspaceCustomizations,
+} from './agy-native-policy.js';
 import { waitForAgyNativeProfileTurn } from './agy-native-profile-turn.js';
 import { createAgyNativeRunProfile } from './agy-native-run-profile.js';
 import { materializeAgyNativeSettings } from './agy-native-settings.js';
 import { materializeAgyNativeSkills, retireAgyNativeLegacySkillAlias } from './agy-native-skills.js';
-import { AGY_NATIVE_MCP_TOOLS } from './agy-native-tools.js';
+import { AGY_NATIVE_DEFAULT_AGENT_TOOLS, AGY_NATIVE_MCP_TOOLS } from './agy-native-tools.js';
 import { executionOwnerEnv, isolatedOAuthEnv } from './launch/agy-native-launch-env.js';
 import { materializeAgyLaunchMcp } from './launch/agy-native-launch-mcp.js';
+import {
+  canResumeAgyWorkspaceScope,
+  containsDirectoryPath,
+  hostAgyNativeAgentName,
+  matchesCatAgyAgentName,
+} from './launch/agy-session-compatibility.js';
 import { acquireAgyNativeProfileTurnAsync } from './profile-turn/async.js';
+import { type AgyNativeApprovalBridge, startAgyNativeApprovalBridge } from './run/agy-native-approval-bridge.js';
+import { type AgyCapacityScope, resolveAgyCapacityScope } from './run/agy-native-capacity-store.js';
 
 export interface AgyNativeLaunchInput {
   readonly catId: CatId;
@@ -33,12 +56,17 @@ export interface AgyNativeLaunchInput {
   readonly command?: string;
   readonly options?: AgentServiceOptions;
   readonly controlOperation?: 'compact';
+  readonly onVersionWarning?: (warning: LivenessWarningEvent) => void;
 }
 
 export interface AgyNativeLaunchPlan {
   readonly cliOptions: CliSpawnOptions & { readonly cwd: string };
   readonly preparedRequest: PreparedProviderRequestV1;
-  readonly agentName: string;
+  readonly agentName?: string;
+  readonly effectiveModel: string;
+  readonly supplementalUploadDir?: string;
+  readonly capacityScope?: AgyCapacityScope;
+  readonly volatileL0Context: string;
   readonly permissionMode: AgyNativePermissionMode;
   readonly agentTools: readonly string[];
   readonly binding: Omit<NativeSessionBinding, 'cliSessionId'>;
@@ -47,17 +75,69 @@ export interface AgyNativeLaunchPlan {
   readonly disposeCredentials?: () => void | Promise<void>;
 }
 
-function assertNoUntrustedProfilePrograms(home: string): void {
-  for (const executable of ['plugins', 'skills.json']) {
-    if (existsSync(join(home, '.gemini', 'config', executable))) {
-      throw new Error(`AGY native profile has unvalidated executable config: ${executable}`);
-    }
+function isNoopProfileSkillsJson(filePath: string): boolean {
+  try {
+    const raw = readFileSync(filePath, 'utf8').trim();
+    if (!raw) return true;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    const obj = parsed as Record<string, unknown>;
+    return (
+      Object.keys(obj).every((k) => k === 'entries' || k === 'inherits') &&
+      (obj.entries === undefined || (Array.isArray(obj.entries) && obj.entries.length === 0)) &&
+      (obj.inherits === undefined || (Array.isArray(obj.inherits) && obj.inherits.length === 0))
+    );
+  } catch {
+    return false;
   }
 }
 
-function containsPath(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+function assertNoUntrustedProfilePrograms(home: string): void {
+  for (const executable of ['plugins', 'skills.json']) {
+    const candidate = join(home, '.gemini', 'config', executable);
+    if (!existsSync(candidate)) continue;
+    const stat = lstatSync(candidate);
+    if (
+      !stat.isSymbolicLink() &&
+      stat.isDirectory() &&
+      executable === 'plugins' &&
+      readdirSync(candidate).length === 0
+    ) {
+      continue;
+    }
+    if (!stat.isSymbolicLink() && stat.isFile() && executable === 'skills.json' && isNoopProfileSkillsJson(candidate)) {
+      continue;
+    }
+    throw new Error(`AGY native profile has unvalidated executable config: ${executable}`);
+  }
+}
+
+function resolveAgyEffectiveModelAndEffort(
+  configuredModel: string,
+  override?: CliEffortPreset,
+  explicitMemberEffort?: string,
+): { readonly effectiveModel: string; readonly effortArg?: string } {
+  const suffixMatch = configuredModel.match(/-(low|medium|high|xhigh|max)$/i);
+  const suffixEffort = suffixMatch?.[1]?.toLowerCase();
+  const inherited = suffixEffort ?? 'high';
+  const resolved = resolveCliEffortOverride('google', configuredModel, inherited, override);
+  if (resolved.source === 'thread_override' && resolved.compatibility === 'compatible' && resolved.effective) {
+    const rewrittenModel = suffixMatch
+      ? `${configuredModel.slice(0, -suffixMatch[0].length)}-${resolved.effective}`
+      : configuredModel;
+    return { effectiveModel: rewrittenModel, effortArg: resolved.effective };
+  }
+  const memberEffort = explicitMemberEffort?.trim().toLowerCase();
+  if (memberEffort && isValidCliEffortForProvider('google', memberEffort, configuredModel)) {
+    const rewrittenModel = suffixMatch
+      ? `${configuredModel.slice(0, -suffixMatch[0].length)}-${memberEffort}`
+      : configuredModel;
+    if (memberEffort !== suffixEffort) {
+      return { effectiveModel: rewrittenModel, effortArg: memberEffort };
+    }
+    return { effectiveModel: configuredModel, effortArg: memberEffort };
+  }
+  return { effectiveModel: configuredModel };
 }
 
 function assertOperatorTrustedWorkspace(config: AgyProfileConfig, workspaceRoot: string): void {
@@ -72,14 +152,39 @@ function assertOperatorTrustedWorkspace(config: AgyProfileConfig, workspaceRoot:
   if (!trusted) throw new Error('AGY native workspace is outside the operator trusted workspace list');
 }
 
+/** Missing AGY binary: same structured diagnostic surface as other startup failures. */
+export function missingAgyNativeCliError(): AgyNativeStartupError {
+  return new AgyNativeStartupError(formatCliNotFoundError('agy'), buildCliNotFoundDiagnostic('agy'));
+}
+
 /** Prepare the ordinary native tool surface with canonical MCP identity and resume provenance. */
 export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promise<AgyNativeLaunchPlan> {
   const options = input.options;
   const member = options?.pluginNativeLaunch;
+  const readOnly = options?.toolExecutionPolicy?.mode === 'read_only';
+  const interactiveApproval =
+    input.profileConfig.autoApprove !== true &&
+    !readOnly &&
+    !member &&
+    Boolean(options?.runtimeInteractionPort && options?.auditContext);
+  const allowWorkspaceWrites = input.profileConfig.allowWorkspaceWrites === true && !readOnly && !member;
+  const explicitMemberEffort =
+    options?.executionPreferences?.effortSource === 'member' ||
+    (options?.executionPreferences?.configurationSource === 'native_tool' &&
+      Boolean(options.executionPreferences.effort?.trim()))
+      ? options.executionPreferences.effort
+      : undefined;
+  const { effectiveModel, effortArg } = resolveAgyEffectiveModelAndEffort(
+    input.model,
+    options?.reasoningEffortOverride,
+    explicitMemberEffort,
+  );
   const policy = buildAgyNativePolicy({
     workspaceRoot: input.workspace,
     autoApprove: input.profileConfig.autoApprove,
-    readOnly: options?.toolExecutionPolicy?.mode === 'read_only',
+    readOnly,
+    allowWorkspaceWrites,
+    interactiveApproval,
     ...(member ? { pluginServerName: member.server.name } : {}),
   });
   // A per-turn restriction narrows tools; it does not revoke the operator's workspace admission.
@@ -88,13 +193,13 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
   const profile = resolveAgyProfile({
     materializeSettings: false,
     catId: input.catId,
-    expectedModel: input.model,
+    expectedModel: effectiveModel,
     workingDirectory: policy.workspaceRoot,
-    config: input.profileConfig,
+    config: { ...input.profileConfig, model: effectiveModel },
   });
   if (!profile) throw new Error('AGY native isolated profile is disabled');
   const home = realpathSync(profile.homePath);
-  if (containsPath(home, policy.workspaceRoot) || containsPath(policy.workspaceRoot, home)) {
+  if (containsDirectoryPath(home, policy.workspaceRoot) || containsDirectoryPath(policy.workspaceRoot, home)) {
     throw new Error('AGY native profile HOME overlaps the model-readable workspace');
   }
   assertNoUntrustedProfilePrograms(home);
@@ -103,23 +208,33 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     preparation: true,
   });
   let disposeCredentials: (() => void) | undefined;
+  let approvalBridge: AgyNativeApprovalBridge | undefined;
   let releaseSession: (() => Promise<void>) | undefined;
   let releaseStartup: (() => Promise<void>) | undefined;
+  let releaseAccountStartup: (() => Promise<void>) | undefined;
   let runProfile: ReturnType<typeof createAgyNativeRunProfile> | undefined;
   const dispose = async () => {
     try {
       disposeCredentials?.();
     } finally {
       try {
-        runProfile?.dispose();
+        await approvalBridge?.dispose();
       } finally {
         try {
-          await releaseSession?.();
+          runProfile?.dispose();
         } finally {
           try {
-            await releaseStartup?.();
+            await releaseSession?.();
           } finally {
-            await releaseProfile();
+            try {
+              await releaseStartup?.();
+            } finally {
+              try {
+                await releaseAccountStartup?.();
+              } finally {
+                await releaseProfile();
+              }
+            }
           }
         }
       }
@@ -128,71 +243,136 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
   try {
     validateAgyNativeAccountMcp(home, findMonorepoRoot(process.cwd()));
     // Transport overrides own their synthetic process/authentication boundary.
-    if (!options?.spawnCliOverride) await prepareAgyNativeKeychain({ profileHome: home });
-    // Shared settings are an account baseline, never the current turn's policy.
-    // CLI flags, the selected agent and this run's hook/MCP config own each turn.
+    const account = options?.agyAccount;
+    if (account) {
+      const status = inspectAgyLogin(account.credentialHome);
+      if (status !== 'ready' && status !== 'refreshable')
+        throw new Error('AGY 账号未登录或登录文件读不到，请先在账号页完成官方登录');
+    } else if (!options?.spawnCliOverride) await prepareAgyNativeKeychain({ profileHome: home });
+    // Shared settings remain a conservative account baseline; per-turn --settings
+    // in runProfile.home owns the exact current turn policy (fixing sandbox EPERM).
     if (!member) {
       materializeAgyNativeSettings({
         profileHome: home,
-        model: input.model,
+        model: effectiveModel,
         policy: buildAgyNativePolicy({ workspaceRoot: input.workspace }),
         retainTrustedWorkspaces: true,
+        tolerateUnknownKeys: true,
       });
       retireAgyNativeLegacySkillAlias(home);
     }
+    runProfile = createAgyNativeRunProfile(home, account?.credentialHome);
     await releaseProfile();
-    runProfile = createAgyNativeRunProfile(home);
     const configHome = runProfile.home;
-    let memberSettingsPath: string | undefined;
-    if (member) {
-      mkdirSync(join(configHome, '.gemini/antigravity-cli'), { mode: 0o700 });
-      memberSettingsPath = materializeAgyNativeSettings({ profileHome: configHome, model: input.model, policy });
-    }
+    mkdirSync(join(configHome, '.gemini/antigravity-cli'), { mode: 0o700 });
+    const runSettingsPath = materializeAgyNativeSettings({
+      profileHome: configHome,
+      model: effectiveModel,
+      policy,
+    });
+    const prior = options?.nativeSessionBinding;
+    const priorAgentMatch = prior ? matchesCatAgyAgentName(prior.agentName, input.catId) : null;
+    const allowWorkspaceExecutableConfig =
+      !readOnly && !member && input.profileConfig.allowWorkspaceExecutableConfig === true;
+    const workspaceCustomizations = member
+      ? { hookFiles: [], pluginEntries: [], customizationEntries: [] }
+      : discoverAdmittedWorkspaceCustomizations(policy.workspaceRoot, {
+          allowWorkspaceExecutableConfig,
+        });
+    const wantsDefaultAgent =
+      !readOnly &&
+      !member &&
+      policy.permissionMode === 'always-proceed' &&
+      workspaceCustomizations.customizationEntries.length === 0;
+    // Normal auto-approved turns without workspace hook/plugin/agent delegation launch AGY's
+    // default agent (omitting `--agent` and `--add-dir`) so AGY 1.5.17+ creates `agentScript=false`
+    // trajectories while keeping workspace rules isolated.
+    // Explicit native compaction (`controlOperation: 'compact'`) stays on legacy `--agent` when
+    // compacting an existing `--agent` binding, without ever relaxing restricted modes into default.
+    const useDefaultAgent =
+      input.controlOperation === 'compact' &&
+      Boolean(options?.sessionId) &&
+      priorAgentMatch?.matches === true &&
+      !priorAgentMatch.defaultAgent
+        ? false
+        : wantsDefaultAgent;
     const agent = materializeAgyNativeAgentFile({
       profileHome: configHome,
       catId: input.catId,
       systemPrompt: input.body,
+      ...(options?.frozenL0Input ? { frozenL0Input: options.frozenL0Input } : {}),
       autoApprove: policy.permissionMode === 'always-proceed',
+      readOnly,
+      scopedMember: Boolean(member),
+      defaultAgent: useDefaultAgent,
+      workspaceRoot: policy.workspaceRoot,
       tools: policy.agentTools,
     });
+    if (interactiveApproval && options?.runtimeInteractionPort && options?.auditContext) {
+      approvalBridge = await startAgyNativeApprovalBridge({
+        runHome: configHome,
+        runtimeInteractionPort: options.runtimeInteractionPort,
+        auditContext: options.auditContext,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+    }
+    const requireGuardApproval =
+      interactiveApproval || (input.profileConfig.autoApprove !== true && allowWorkspaceWrites);
     materializeAgyNativeEffectGuard({
       profileHome: configHome,
       accountHome: home,
+      ...(account ? { credentialHome: account.credentialHome } : {}),
       runtimeRoot: findMonorepoRoot(process.cwd()),
       workspaceRoot: policy.workspaceRoot,
-      readOnly: options?.toolExecutionPolicy?.mode === 'read_only',
+      readOnly,
       ...(member ? { pluginServerName: member.server.name } : {}),
+      ...(requireGuardApproval ? { requireApproval: true } : {}),
+      ...(allowWorkspaceWrites ? { allowWorkspaceWrites: true } : {}),
+      ...(approvalBridge ? { approvalBridgeFile: approvalBridge.bridgeFile } : {}),
     });
     const command = input.command ?? resolveCliCommand('agy');
-    if (!command) throw new Error('AGY native CLI binary was not found');
+    if (!command) throw missingAgyNativeCliError();
     const profilePreflight = preflightAgyProfile(
-      memberSettingsPath ? { ...profile, settingsPath: memberSettingsPath } : profile,
+      { ...profile, settingsPath: runSettingsPath },
       {
         agyCommand: command,
         workingDirectory: policy.workspaceRoot,
       },
     );
     if (!profilePreflight.ok) throw new Error(profilePreflight.message);
-    const prior = options?.nativeSessionBinding;
+
     const resume =
       Boolean(options?.sessionId) &&
       prior?.v === 1 &&
       prior.carrier === 'agy_stream_json' &&
       prior.cliSessionId === options?.sessionId &&
-      prior.l0Hash === agent.l0Hash &&
-      prior.agentName === agent.agentName &&
-      prior.workspaceRoot === policy.workspaceRoot &&
       prior.profileHome === home &&
-      prior.model === input.model &&
-      prior.permissionMode === policy.permissionMode;
+      priorAgentMatch?.matches === true &&
+      Boolean(priorAgentMatch.defaultAgent) === useDefaultAgent &&
+      !(priorAgentMatch.bornReadOnly && !readOnly) &&
+      canResumeAgyWorkspaceScope({
+        priorWorkspaceRoot: prior.workspaceRoot,
+        nextWorkspaceRoot: policy.workspaceRoot,
+        profileHome: home,
+        autoApprove: input.profileConfig.autoApprove === true,
+        trustedWorkspaces: input.profileConfig.trustedWorkspaces,
+      });
     if (options?.sessionId && !resume) {
       throw new AgyNativeResumeMismatchError(
-        'Native session binding is missing or differs from the current identity, model, workspace, profile or permissions; start a new session explicitly',
+        'Native session binding is missing, belongs to another carrier/member/profile, or crosses an unrelated workspace boundary; start a new session explicitly',
       );
     }
     if (options?.requireExactResume && !options.sessionId) {
       throw new AgyNativeResumeMismatchError('Native exact resume requires a session ID');
     }
+    const trajectoryBornReadOnly = resume && priorAgentMatch ? priorAgentMatch.bornReadOnly : readOnly;
+    const trajectoryBornDefault = resume && priorAgentMatch ? Boolean(priorAgentMatch.defaultAgent) : useDefaultAgent;
+    const durableAgentName = member
+      ? agent.agentName
+      : trajectoryBornDefault
+        ? hostAgyNativeAgentName(input.catId, 'default')
+        : hostAgyNativeAgentName(input.catId, trajectoryBornReadOnly ? 'readonly' : 'normal');
+
     const sessionScope = (conversationId: string) => ({ conversationId, runHome: configHome });
     if (resume && options?.sessionId) {
       releaseSession = input.controlOperation
@@ -218,19 +398,43 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
           workspace: policy.workspaceRoot,
           runtimeRoot: findMonorepoRoot(process.cwd()),
           canonicalOnly: true,
+          ...(useDefaultAgent ? { includeWorkspaceAgentsSkills: true } : {}),
         });
+    let canonicalUploadDir: string | undefined;
+    if (!member) {
+      try {
+        const candidateUpload = getDefaultUploadDir(options?.uploadDir ?? process.env.UPLOAD_DIR);
+        if (!existsSync(candidateUpload) && options?.activeRunDispatch)
+          mkdirSync(candidateUpload, { recursive: true, mode: 0o700 });
+        if (existsSync(candidateUpload) && lstatSync(candidateUpload).isDirectory()) {
+          canonicalUploadDir = realpathSync(candidateUpload);
+        }
+      } catch {
+        // Without an actual launch grant, supplemental external images must be rejected.
+      }
+    }
     const args = [
       `--gemini_dir=${runProfile.geminiDir}`,
       `--app_data_dir=${runProfile.appDataDir}`,
-      ...(!member ? ['--add-dir', policy.workspaceRoot] : []),
-      ...(!member ? nativeInput.accessDirectories.flatMap((directory) => ['--add-dir', directory]) : []),
-      ...skillDirectories.flatMap((directory) => ['--add-dir', directory]),
+      ...(!member && !useDefaultAgent ? ['--add-dir', policy.workspaceRoot] : []),
+      ...(!member && !useDefaultAgent
+        ? nativeInput.accessDirectories.flatMap((directory) => ['--add-dir', directory])
+        : []),
+      ...(!useDefaultAgent &&
+      canonicalUploadDir &&
+      canonicalUploadDir !== policy.workspaceRoot &&
+      !nativeInput.accessDirectories.includes(canonicalUploadDir)
+        ? ['--add-dir', canonicalUploadDir]
+        : []),
+      ...(!useDefaultAgent ? skillDirectories.flatMap((directory) => ['--add-dir', directory]) : []),
       ...policy.cliArgs,
-      ...(memberSettingsPath ? ['--disable-slash-commands', '--new-project', '--settings', memberSettingsPath] : []),
-      '--agent',
-      agent.agentName,
+      ...(member ? ['--disable-slash-commands', '--new-project'] : []),
+      '--settings',
+      runSettingsPath,
+      ...(!useDefaultAgent ? ['--agent', agent.agentName] : []),
       '--model',
-      input.model,
+      effectiveModel,
+      ...(effortArg ? ['--effort', effortArg] : []),
       '--input-format',
       'stream-json',
       '--output-format',
@@ -241,21 +445,22 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       v: 1,
       message: Object.freeze({
         body: nativeInput.prompt,
-        ...(nativeInput.hasAttachments ? { injectionDecision: 'adapter_native_file_attachment_references' } : {}),
+        ...(nativeInput.injectionDecision ? { injectionDecision: nativeInput.injectionDecision } : {}),
       }),
       nativeInstructions: Object.freeze([
-        { body: readFileSync(agent.filePath, 'utf8'), injectionDecision: 'native_agent_file_compiled' },
+        { body: agent.nativeInstructionBody, injectionDecision: 'native_agent_file_compiled' },
       ]),
       runtime: Object.freeze({
         provider: 'google',
         carrier: 'antigravity_cli',
-        model: input.model,
+        model: effectiveModel,
         protocol: 'stream-json',
       }),
       tools: Object.freeze({ finalSurface: 'unknown' as const }),
       providerNativeVisibility: 'unknown',
     });
-    const env = { ...isolatedOAuthEnv(home), ...executionOwnerEnv(options) };
+    const env = { ...isolatedOAuthEnv(home, options?.accountEnv), ...executionOwnerEnv(options) };
+    if (account) env.SSH_TTY = 'cat-cafe-file-auth';
     const cliOptions: CliSpawnOptions & { readonly cwd: string } = {
       command,
       args,
@@ -271,32 +476,50 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       ...(options?.livenessProbe ? { livenessProbe: options.livenessProbe } : {}),
     };
     disposeCredentials = await materializeAgyLaunchMcp(configHome, input, options?.callbackEnv);
-    // CLI 1.3.5 treats a concurrent index-open lock error as corruption and
-    // recreates the shared database. Fence startup until verified init, never
-    // model work. Acquire after the conversation lease so a same-session
-    // waiter cannot block unrelated conversations behind this account fence.
+    // Runtime discovery must not occupy a profile/account's short CLI-init critical section.
+    const capacityScope = await resolveAgyCapacityScope({
+      command,
+      profileHome: home,
+      credentialHome: account?.credentialHome,
+      model: effectiveModel,
+      signal: options?.signal,
+      invocationId: options?.invocationId,
+      livenessProbe: options?.livenessProbe,
+      onVersionWarning: input.onVersionWarning,
+    });
     releaseStartup = await waitForAgyNativeProfileTurn(home, ownerInvocationId, options?.signal, {
       runHome: configHome,
     });
+    if (account)
+      releaseAccountStartup = await waitForAgyNativeProfileTurn(
+        account.credentialHome,
+        ownerInvocationId,
+        options?.signal,
+      );
     return {
       cliOptions,
       preparedRequest,
-      agentName: agent.agentName,
+      ...(useDefaultAgent ? {} : { agentName: agent.agentName }),
+      effectiveModel,
+      supplementalUploadDir: canonicalUploadDir,
+      capacityScope,
+      volatileL0Context: '',
       permissionMode: policy.permissionMode,
       agentTools: [
         ...policy.agentTools,
+        ...(useDefaultAgent ? AGY_NATIVE_DEFAULT_AGENT_TOOLS : []),
         ...(member ? ['call_mcp_tool'] : []),
-        ...(!member && input.options?.toolExecutionPolicy?.mode !== 'read_only' ? AGY_NATIVE_MCP_TOOLS : []),
+        ...(!member && !readOnly ? AGY_NATIVE_MCP_TOOLS : []),
       ],
       binding: {
         v: 1,
         carrier: 'agy_stream_json',
-        model: input.model,
+        model: effectiveModel,
         profileHome: home,
         l0Hash: agent.l0Hash,
         workspaceRoot: policy.workspaceRoot,
         permissionMode: policy.permissionMode,
-        agentName: agent.agentName,
+        agentName: durableAgentName,
       },
       ...(resume && options?.sessionId ? { resumeSessionId: options.sessionId } : {}),
       bindSession: async (sessionId) => {
@@ -307,6 +530,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
           options?.signal,
         );
         await releaseStartup?.();
+        await releaseAccountStartup?.();
       },
       disposeCredentials: dispose,
     };

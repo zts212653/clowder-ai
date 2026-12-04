@@ -115,8 +115,7 @@ describe('addMediaSelection — one pending media attachment per message', () =>
     expect(addMediaSelection(current, target(), POINT)).toEqual({ kind: 'refused', reason: 'full' });
   });
 
-  it('does not start a new media attachment when the composer already holds twelve things', () => {
-    // The persisted draft is thrown away as invalid past twelve attachments, so a thirteenth must be refused out loud.
+  it('adds a media attachment after twelve quotes and still extends existing media in place', () => {
     const twelve: ContextAttachment[] = Array.from({ length: 12 }, (_, i) => ({
       v: 1,
       id: `quote-${i}`,
@@ -124,7 +123,7 @@ describe('addMediaSelection — one pending media attachment per message', () =>
       text: 'x',
       source: { kind: 'workspace_file', path: 'a.md' },
     }));
-    expect(addMediaSelection(twelve, target(), REGION)).toEqual({ kind: 'refused', reason: 'composer_full' });
+    expect(addMediaSelection(twelve, target(), REGION).kind).toBe('added');
     // A media attachment already in the list grows in place and does not need a new slot.
     const eleven = twelve.slice(0, 11);
     const first = added(addMediaSelection(eleven, target(), REGION));
@@ -350,6 +349,8 @@ describe('mediaChatTarget', () => {
   it.each([
     ['jpg', 'image/jpeg'],
     ['webp', 'image/webp'],
+    ['gif', 'image/gif'],
+    ['svg', 'image/svg+xml'],
   ])('retains the actual %s original and MIME when handing its circled place to Chat', (extension, mime) => {
     const source = { ...SOURCE, locator: { ...SOURCE.locator, path: `art/original.${extension}` } };
     const result = mediaChatTarget({ title: `original.${extension}`, mime, source });
@@ -363,6 +364,8 @@ describe('mediaChatTarget', () => {
   it.each([
     ['jpg', 'image/jpeg'],
     ['webp', 'image/webp'],
+    ['gif', 'image/gif'],
+    ['svg', 'image/svg+xml'],
   ])('the shared message contract carries a %s without disguising its original bytes as PNG', (extension, mime) => {
     const source = { ...SOURCE, locator: { ...SOURCE.locator, path: `art/original.${extension}` } };
     expect(
@@ -379,8 +382,8 @@ describe('mediaChatTarget', () => {
   });
 
   it('is null for an unsupported type instead of guessing an accepted format', () => {
-    expect(mediaChatTarget({ title: 'a.gif', mime: 'image/gif', source: SOURCE })).toBeNull();
-    expect(mediaChatTarget({ title: 'a.svg', mime: 'image/svg+xml', source: SOURCE })).toBeNull();
+    expect(mediaChatTarget({ title: 'a.avif', mime: 'image/avif', source: SOURCE })).toBeNull();
+    expect(mediaChatTarget({ title: 'a.ico', mime: 'image/x-icon', source: SOURCE })).toBeNull();
   });
 
   it('uses a name the shared schema accepts, never an empty one', () => {

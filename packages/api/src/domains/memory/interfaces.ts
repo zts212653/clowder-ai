@@ -1,7 +1,10 @@
 // F102: Memory component interfaces — 6 pluggable adapters
 // See docs/features/F102-memory-adapter-refactor.md for architecture
 
-import type { EntityConflictContext, EntityConflictResolutionRequest } from '@cat-cafe/shared';
+import type { EntityConflictContext, EntityConflictResolutionRequest, EntityProvenance } from '@cat-cafe/shared';
+
+export type { EntityProvenance } from '@cat-cafe/shared';
+
 import type { CollectionSensitivity, ReviewStatus, SearchDimension } from './collection-types.js';
 import type { F163Activation, F163Authority } from './f163-types.js';
 
@@ -90,6 +93,7 @@ export interface EvidenceDrillDown {
 }
 
 export interface EvidenceItem {
+  readRef?: import('@cat-cafe/shared').ReadRef;
   anchor: string;
   kind: EvidenceKind;
   status: EvidenceStatus;
@@ -166,20 +170,6 @@ export interface EvidenceItem {
 }
 
 export type EntityType = 'person' | 'cat' | 'feature' | 'concept' | 'external';
-
-export interface EntityProvenance {
-  source: string;
-  anchor?: string;
-  sourcePath?: string;
-  threadId?: string;
-  messageId?: string;
-  messageIds?: string[];
-  sessionId?: string;
-  eventNo?: number;
-  invocationId?: string;
-  note?: string;
-  date?: string;
-}
 
 export interface EntityRecord {
   entityId: string;
@@ -306,6 +296,8 @@ export interface SearchOptions {
   explain?: boolean;
   /** F200 HW-1: search intent — topk (default) or coverage (exhaustive multi-scope) */
   intent?: 'topk' | 'coverage';
+  /** Request bounded related directions from the common discovery core. */
+  includeExpansion?: boolean;
   /** Internal cooperative cancellation for latency-bounded orchestrators. */
   signal?: AbortSignal;
   /** Internal absolute wall-clock deadline paired with signal. */
@@ -314,6 +306,8 @@ export interface SearchOptions {
 
 export type SearchDegradeReason =
   | 'passage_embedding_unavailable'
+  | 'passage_vector_budget_exhausted'
+  | 'passage_vector_admission_budget_insufficient'
   | 'passage_vector_search_error'
   | 'evidence_store_error'
   | 'raw_lexical_only';
@@ -374,6 +368,10 @@ export interface KnowledgeResult {
   meta?: SearchExecutionMeta;
   collectionGroups?: CollectionGroup[];
   deprecationWarnings?: string[];
+  /** Implementation provenance for captures/replay; not a relevance or authority score. */
+  resolverVersion?: string;
+  expansionHints?: import('./knowledge-associations.js').ExpansionHint[];
+  expansionMeta?: import('@cat-cafe/shared').ExpansionFunnelMeta;
 }
 
 export interface ReflectionContext {
@@ -491,12 +489,20 @@ export interface EmbedConfig {
   embedDim: number;
   maxModelMemMb: number;
   embedTimeoutMs: number;
+  generationId?: import('./vector-generation-tables.js').VectorGenerationId;
+  representationFingerprint?: string;
+  embedModelRev?: string;
+  embedUrl?: string;
+  queryInstruction?: string;
 }
 
 export interface EmbedModelInfo {
   modelId: string;
   modelRev: string;
   dim: number;
+  generationId?: import('./vector-generation-tables.js').VectorGenerationId;
+  representationFingerprint?: string;
+  queryInstruction?: string;
 }
 
 export interface IEmbeddingService {
@@ -506,6 +512,8 @@ export interface IEmbeddingService {
   reprobeIfNeeded(signal?: AbortSignal): Promise<void>;
   getModelInfo(): EmbedModelInfo;
   dispose(): void;
+  /** Lifecycle may retain the loaded G0 endpoint for non-index consumers. */
+  pinLoadedEndpoint?(): void;
 }
 
 const VALID_EMBED_MODES = new Set(['off', 'shadow', 'on']);

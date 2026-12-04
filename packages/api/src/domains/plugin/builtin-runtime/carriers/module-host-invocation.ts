@@ -48,7 +48,7 @@ export interface ModuleHostInvocationDeps {
 }
 
 export interface ModuleHostInvocation extends Pick<HostPluginInvocationPort, 'invoke'> {
-  attempt(targetId: string, method: string, params: unknown): Promise<PluginInvocationOutcome>;
+  attempt(targetId: string, method: string, params: unknown, signal?: AbortSignal): Promise<PluginInvocationOutcome>;
 }
 
 /**
@@ -87,7 +87,7 @@ function projectNativeContext(caller: PluginCallContext | undefined) {
 }
 
 /** Reuse the HTTP route's captured facts and lifetime; no package-supplied identity. */
-function projectOwnerHttpContext(instanceId: string) {
+export function projectOwnerHttpContext(instanceId: string) {
   const caller = currentPluginOwnerRequestContext(instanceId);
   return caller
     ? Object.freeze({
@@ -103,7 +103,12 @@ function projectOwnerHttpContext(instanceId: string) {
 }
 
 export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): ModuleHostInvocation {
-  const attempt = async (targetId: string, method: string, params: unknown): Promise<PluginInvocationOutcome> => {
+  const attempt = async (
+    targetId: string,
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<PluginInvocationOutcome> => {
     const actions = deps.runtime.actions(targetId);
     if (!actions) {
       return invocationNotStarted(
@@ -118,7 +123,8 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
     }
     // The boundary: from here the package's own code runs.
     const caller = currentPluginCallContext(targetId);
-    const publicContext = projectNativeContext(caller);
+    const context = projectNativeContext(caller);
+    const publicContext = signal ? Object.freeze({ ...context, signal }) : context;
     const ownerHttpContext = projectOwnerHttpContext(targetId);
     return attemptPluginAction(() =>
       consumeOwnerOperationInvocation(

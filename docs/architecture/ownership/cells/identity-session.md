@@ -2,8 +2,11 @@
 cell_id: identity-session
 title: Identity / Session
 summary: Agent identity、connector session binding、bubble identity、runtime session binding、context continuity、thread access policy 与 user profile 等 subcell 的边界。
-canonical_features: [F032, F088, F136, F171, F183, F211, F231, F262, F291, F296, F299, F320, F322]
+canonical_features: [F032, F088, F136, F171, F183, F211, F231, F262, F291, F296, F299, F320, F322, F338]
 code_anchors:
+  - packages/api/src/domains/cats/services/session/cache/session-cache-warmth.ts
+  - packages/api/src/domains/cats/services/session/cache/session-cache-runtime.ts
+  - packages/api/src/domains/cats/services/session/cache/SessionCacheReadService.ts
   - packages/api/src/routes/member-canon-response.ts
   - packages/api/src/routes/member-canon-routes.ts
   - packages/web/src/components/settings/members/MemberCanonAvatar.tsx
@@ -13,6 +16,7 @@ code_anchors:
   - cat-config.json
   - packages/api/src/config/cat-config-loader.ts
   - packages/api/src/config/member-identity-sources.ts
+  - packages/api/src/config/member-environment.ts
   - packages/shared/src/member-profiles.ts
   - packages/shared/src/member-identity.ts
   - packages/shared/src/l0-input.ts
@@ -122,6 +126,7 @@ code_anchors:
   - packages/api/src/routes/callback-read-profile-routes.ts
   - packages/api/src/scripts/migrate-f231-profile.ts
 doc_anchors:
+  - docs/features/F338-session-cache-warmth.md
   - docs/census/issue-1704-pi-native-state.md
   - docs/features/F320-multi-oauth-account-switching.md
   - feature-specs/2026-10-06-f320-codex-backend.md
@@ -211,6 +216,7 @@ F209's entity registry is adjacent but not canonical for agent identity. Its `en
 - For provider accounts, resolve through the existing account store, pass one launch snapshot into the existing execution boundary, and finalize authentication env after all overlays. Control and reconnect reuse the accepted launch options and validate the same initialized connection before business RPC. API/custom probes and calls share a stable account/config/private execution root; Collective remains separately isolated. Collective keeps its isolated instructions, skills, history and SQLite root while projecting only the selected existing file login. Managed account layout is not enabled by P2a; its remaining continuity/configuration checks are in the F320 plan and fixture evidence.
 - For thread-scoped agent runtime config, persist only raw intent and project it through the current roster/provider/model capability after actual-cat routing; keep typed invocation options and provider argv validation as the execution boundary. Existing execution admission captures member model/effort and thread effort/speed before leases; the provider consumes that snapshot while adopted values remain separate observations. Workspace capture copies the ThreadStore record rather than retaining a mutable in-memory store reference.
 - ACP admission consumes the existing MCP resolver through the concrete pinned service and stores owned descriptors in the execution binding. Session ownership still materializes the current turn's callback credentials; descriptor capture does not move credential or tool authority.
+- [Provider effective configuration](../../provider-effective-configuration.md) keeps finite construction dependencies separate from the frozen spawn environment. The same projection controls ACP freshness and pool identity. Member env uses the existing catalog and account adapters; ordinary MCP references freeze before leases, while callback authority stays at materialization. Carrier-specific load/resume/native bindings remain authoritative.
 - Host admission also captures the existing shared MCP context and transport in that binding. Invocation creation and callback materialization consume the same immutable deployment, data/workspace roots and admitted families; they do not repeat discovery after admission. This does not replace the MCP request authority or its revocation checks.
 - Implementation registration and concrete service generations remain process-local to their existing registry owners. Invocation pins inherit the concrete service token; registered views validate their captured registration and service again before admission completes. The binding carries only the owned key/generation pair. This is neither a persistent client version nor proof of cross-restart session compatibility, and it does not replace the existing launch fence or lease lifecycle.
 - Admission rechecks the same existing account/execution projection after asynchronous provider discovery. Changed consumed account or launch-policy values reject that admission; unrelated account metadata excluded by the existing runtime resolver does not become a new execution input. This adds no account store, credential hash or global revision service, and is not the remaining multi-owner reparse protocol.
@@ -262,6 +268,10 @@ The measured first managed combination is macOS + official native Codex 0.159.0 
 Native uses the existing SessionManager/SessionChainStore for durable resume bindings, not an in-memory session authority. A verified preflight L0/cwd/permission mismatch can seal the old session and rebuild from canonical history before starting a new one; partial output and exact imported-resume requests cannot silently fall back. Profile serialization protects per-turn credential/config binding. Skills come from the existing mount resolver. Historical Antigravity session import/lifecycle remain readable; Gemini CLI, IDE bridge and SQLite polling are no longer execution carriers.
 
 Official CLI init is verified before stdin delivery; only then does the existing F296 preflight settle the final generation and F299 record its bytes. A prior unsupported scope adopts a newly observed runtime through one unconsumed cold epoch; it becomes hot only after actual generation consumption and another verified resume. Compaction checkpoints advance the existing epoch owner. The raw cumulative result/error and transport diagnostics remain separate from current-turn completion evidence.
+
+## Session cache observations
+
+F338 keeps provider-observed cache tiers, invocation-time lower bounds and matched session/model/runtime evidence in the existing SessionRecord.lastUsage. SessionCacheReadService reads owner × destination thread × cat and projects warm, expired-window or unknown estimates without creating a cache-state store. Navigation, the existing authenticated session API and routing preflight consume that projection; actual-send bindings invalidate a changed model/runtime. Missing or failed measurements do not become warmth, and routing retains authority over admission and the explicitly requested target. Cache retention maintenance and its private prefix snapshot are a separate, acceptance-gated extension of the provider invocation owner.
 
 ## Frozen L0 Input
 

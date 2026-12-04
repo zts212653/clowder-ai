@@ -1,6 +1,8 @@
 import type { SettingsReturnDiagnostic } from '@cat-cafe/shared';
+import { createBrowserUuid } from '@/utils/browser-uuid';
 import { readChatReadingRef, releaseChatReadingRef } from '@/utils/chat-scroll-memory';
 import { connectionDiagnosticId, recordConnectionDiagnostic } from '@/utils/connection-diagnostics';
+import { readingDiagnosticId } from '@/utils/reading-restore-diagnostics';
 import { verifyMessageNavigationSource } from '../message-search/verify-message-navigation-source';
 import { getThreadHref, getThreadIdFromPathname } from '../ThreadSidebar/thread-navigation';
 import type { ChatReadingPort } from '../thread-chat/useThreadChatReadingPort';
@@ -23,6 +25,7 @@ export interface SettingsReadingView {
 }
 interface PendingReturn {
   sessionId: string;
+  diagnosticId?: string;
   controller: AbortController;
   admitted: boolean;
   port: ChatReadingPort | null;
@@ -64,6 +67,7 @@ export class SettingsReadingBridge {
     recordConnectionDiagnostic({
       kind: 'settings_return',
       bridgeId: this.diagnosticId,
+      operationId: this.pending?.diagnosticId,
       phase,
       cause,
       notice,
@@ -176,7 +180,7 @@ export class SettingsReadingBridge {
     const started = point.persisted
       ? startSettingsReadingSession(origin, this.scope)
       : {
-          session: { id: crypto.randomUUID(), ...origin },
+          session: { id: createBrowserUuid(), ...origin },
           persisted: false,
         };
     this.associationStored = started.persisted;
@@ -217,6 +221,7 @@ export class SettingsReadingBridge {
     this.attempted = true;
     const operation: PendingReturn = {
       sessionId: source.id,
+      diagnosticId: readingDiagnosticId(),
       controller: new AbortController(),
       admitted: false,
       port: null,
@@ -250,11 +255,22 @@ export class SettingsReadingBridge {
     operation.port = port;
     let receipt: Awaited<ReturnType<ChatReadingPort['restoreReadingRef']>>;
     try {
-      receipt = await port.restoreReadingRef(source.readingRef, operation.controller.signal, { refresh: true });
+      receipt = await port.restoreReadingRef(source.readingRef, operation.controller.signal, {
+        refresh: true,
+        diagnostic: operation.diagnosticId
+          ? { bridgeId: this.diagnosticId, operationId: operation.diagnosticId }
+          : undefined,
+      });
     } catch {
       receipt = { status: 'unavailable' };
     }
     if (!this.current(operation) || this.reader?.port !== port) return;
+    if (receipt.status === 'interrupted' && receipt.reason === 'user-input') {
+      // The user owns the new reading position. Keep the source retryable without
+      // presenting normal takeover as a failed restoration or claiming success.
+      this.cancel(null, 'restore');
+      return;
+    }
     if (receipt.status !== 'settled' || !receipt.exact) {
       this.cancel(receipt.status === 'interrupted' ? 'interrupted' : 'unavailable', 'restore');
       return;

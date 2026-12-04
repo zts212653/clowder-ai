@@ -191,8 +191,10 @@ export type PluginManagerCapabilityKind =
   | 'service'
   | 'ui'
   | 'content-editor-provider'
+  | 'content-preview-provider'
   | 'media-source'
   | 'cloud-conversation-host'
+  | 'external-request'
   | 'desktop-window';
 
 export interface PluginManagerCapability {
@@ -251,7 +253,9 @@ export type PluginManagerConfigFieldKind =
   | 'number'
   | 'url'
   | 'list'
-  | 'operation';
+  | 'operation'
+  | 'member'
+  | 'thread';
 
 export interface PluginManagerConfigOption {
   value: string;
@@ -284,6 +288,8 @@ export interface PluginManagerConfigField {
   label: string;
   description?: string;
   kind: PluginManagerConfigFieldKind;
+  /** member / thread only: the value is a JSON array of ids. */
+  multiple?: boolean;
   required: boolean;
   hidden?: boolean;
   requiredWhen?: {
@@ -344,6 +350,10 @@ export interface PluginOperationRows {
   rows: PluginOperationRow[];
   /** Plain text shown when there are no rows. */
   empty?: string;
+  /** Absolute Unix epoch milliseconds after which this exact response must not be acted on. */
+  validUntil?: number;
+  /** Absolute Unix epoch milliseconds bounding read-only observation of an external transition. */
+  pollUntil?: number;
 }
 
 export interface PluginOperationRow {
@@ -366,6 +376,8 @@ export interface PluginOperationRowAction {
 
 /** Compact list/search projection. All lifecycle axes remain independent. */
 export interface PluginManagerListItem {
+  /** Editable Host instance presentation; never package configuration. */
+  address?: { alias: string; revision: number; icon?: string };
   pluginId: string;
   pluginInstanceId: string | null;
   displayName: string;
@@ -388,7 +400,25 @@ export interface PluginManagerListItem {
   capabilitySummary: Array<Pick<PluginManagerCapability, 'id' | 'kind' | 'name' | 'active'>>;
   actions: PluginManagerActions;
   diagnostic?: PluginManagerDiagnostic;
+  /** Install / update / uninstall request still running for this plugin. */
+  operation?: PluginManagerOperation;
 }
+
+/** A mention recipient that has no member model/client configuration. */
+export interface PluginMentionTarget {
+  installed?: boolean;
+  enabled?: boolean;
+  addressRevision: number;
+  kind: 'plugin';
+  id: string;
+  pluginId: string;
+  alias: string;
+  icon?: PluginIconSpec;
+  displayName: string;
+  lifecycleRevision: number;
+}
+
+export type PluginManagerOperation = 'install' | 'update' | 'uninstall';
 
 export interface PluginManagerDetail extends PluginManagerListItem {
   /** Owner-scoped Host bindings; absent when this projection is unavailable. */

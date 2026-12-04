@@ -4,7 +4,7 @@ import type { AgentMessage, MessageMetadata } from '../../../types.js';
 import type { AgyStreamJsonTurn } from '../agy-stream-json-parser.js';
 import { asRecord } from './agy-native-stream-validation.js';
 import { agyNativeToolIdentity, agyNativeToolResultContent } from './agy-native-tool-result.js';
-import { AGY_NATIVE_MCP_TOOLS, AGY_NATIVE_TOOLS } from './agy-native-tools.js';
+import { AGY_NATIVE_MCP_TOOLS, AGY_NATIVE_TOOLS, canonicalAgyNativeFileToolName } from './agy-native-tools.js';
 import type { AgyNativeObservedTurn } from './run/agy-native-stream.js';
 
 export { type AgyNativeObservedTurn, observeAgyNativeTurn, readAgyNativeTurn } from './run/agy-native-stream.js';
@@ -13,10 +13,16 @@ const MISSING_FILE_ERROR_PREFIX =
   'declaring permissions: cortex tool view_file: convert tool call for permissions: model output error: ' +
   'invalid tool call error (invalid_args) failed to read file: stat ';
 
-function projectToolMessages(catId: CatId, metadata: MessageMetadata, turn: AgyStreamJsonTurn): AgentMessage[] {
+function projectToolMessages(
+  catId: CatId,
+  metadata: MessageMetadata,
+  turn: AgyStreamJsonTurn,
+  backgroundTasks: ReadonlyMap<number, string>,
+): AgentMessage[] {
   return turn.toolCalls.flatMap((call) => {
     const toolUseId = `${metadata.sessionId}:${call.stepIndex}`;
     const identity = agyNativeToolIdentity(call.toolName, call.parameters);
+    const backgroundTask = backgroundTasks.get(call.stepIndex);
     return [
       {
         type: 'tool_use' as const,
@@ -33,12 +39,19 @@ function projectToolMessages(catId: CatId, metadata: MessageMetadata, turn: AgyS
         catId,
         toolName: identity.toolName,
         toolUseId,
-        content: agyNativeToolResultContent(
-          call.output,
-          call.errorMessage,
-          call.state === 'DONE' || call.state === 'ERROR',
-        ),
-        toolResultStatus: call.state === 'DONE' && call.errorMessage === null ? ('ok' as const) : ('error' as const),
+        content: backgroundTask
+          ? [
+              call.output,
+              `Native command handed off to background task ${backgroundTask}; its final result has not been reported.`,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : agyNativeToolResultContent(call.output, call.errorMessage, call.state === 'DONE' || call.state === 'ERROR'),
+        toolResultStatus: backgroundTask
+          ? ('unknown' as const)
+          : call.state === 'DONE' && call.errorMessage === null
+            ? ('ok' as const)
+            : ('error' as const),
         metadata,
         timestamp: Date.now(),
       },
@@ -46,15 +59,40 @@ function projectToolMessages(catId: CatId, metadata: MessageMetadata, turn: AgyS
   });
 }
 
+// These keys identify the hook wire protocol, not deployment copy. Keep emitted
+// and persisted refusals recognizable across deployment brand changes.
+const HOST_GUARD_REFUSAL_PREFIXES = Object.keys({
+  'Clowder AI native guard:': true,
+  'Clowder AI native guard could not validate this tool call': true,
+  'native_auth_mutation:': true,
+});
+
+const PRE_TOOL_HOOK_DENIAL_PREFIX = 'tool call denied by pre-tool hook: ';
+
+function isAttributablePreExecutionRefusal(call: AgyStreamJsonTurn['toolCalls'][number]): boolean {
+  if (call.state !== 'ERROR') return false;
+  if (call.completedOnce === true) return false;
+  if (call.output !== '') return false;
+  if (!call.errorMessage) return false;
+  const raw = call.errorMessage.trim();
+  const stripped = raw.startsWith(PRE_TOOL_HOOK_DENIAL_PREFIX) ? raw.slice(PRE_TOOL_HOOK_DENIAL_PREFIX.length) : raw;
+  if (HOST_GUARD_REFUSAL_PREFIXES.some((prefix) => stripped.startsWith(prefix))) return true;
+  if (raw.startsWith('JSON hook "jsonhook__cat-cafe-native-effect_PreToolUse_')) return true;
+  return raw === `unknown tool: ${JSON.stringify(call.toolName)} — check spelling`;
+}
+
 /** A missing file is a read observation, not evidence that another tool repaired a failure. */
 function isMissingFileObservation(call: AgyStreamJsonTurn['toolCalls'][number]): boolean {
-  if (call.toolName !== 'view_file' || call.errorMessage === null || call.output) return false;
-  const path = call.parameters.AbsolutePath ?? call.parameters.TargetFile;
+  if (canonicalAgyNativeFileToolName(call.toolName) !== 'read_file' || call.errorMessage === null || call.output)
+    return false;
+  const path =
+    call.toolName === 'read_file' ? call.parameters.Path : (call.parameters.AbsolutePath ?? call.parameters.TargetFile);
   if (typeof path !== 'string' || !path.trim()) return false;
-  // Keep the legacy file-not-found result and the observed 1.2.14 stat failure exact.
+  // Match the observed 1.5.2 message and legacy file-not-found results exactly.
   // This diagnostic label never changes tool or carrier success.
   return (
     call.errorMessage === 'File not found' ||
+    (call.toolName === 'read_file' && call.errorMessage === 'file does not exist') ||
     call.errorMessage === `${MISSING_FILE_ERROR_PREFIX}${path}: no such file or directory`
   );
 }
@@ -69,6 +107,20 @@ export function projectAgyNativeTurn(
   compactionRequested = false,
 ): AgentMessage[] {
   const { turn, transportError } = observed;
+  const backgroundTasks = new Map(
+    (observed.backgroundCommands ?? [])
+      .filter((receipt) =>
+        turn.toolCalls.some(
+          (call) =>
+            call.stepIndex === receipt.stepIndex &&
+            call.toolName === 'run_command' &&
+            call.state === 'ACTIVE' &&
+            !call.completedOnce &&
+            call.errorMessage === null,
+        ),
+      )
+      .map((receipt) => [receipt.stepIndex, receipt.taskId]),
+  );
   const retainedErrorEvidence = turn.sessionTurnCount > 1 || turn.recoveredErrorSteps.length > 0;
   const completedCompactionEvidence =
     compactionRequested &&
@@ -128,11 +180,15 @@ export function projectAgyNativeTurn(
       // A terminal result confirms only observed tool completion, never effect deduplication.
       toolResultsConfirmed:
         turn.stepsComplete && turn.toolCalls.every((call) => call.state === 'DONE' && call.errorMessage === null),
+      backgroundCommands: [...backgroundTasks].map(([stepIndex, taskId]) => ({ stepIndex, taskId })),
       upstreamUnauthenticated:
         /\b401\b/.test(turn.upstreamError ?? '') && /\bUNAUTHENTICATED\b/.test(turn.upstreamError ?? ''),
       deniedActions: turn.deniedActions,
       sessionUsage: turn.usage,
       unknownEvents: turn.unknownEvents,
+      ...(observed.unrecognizedAdvertisedTools?.length
+        ? { unrecognizedAdvertisedTools: observed.unrecognizedAdvertisedTools }
+        : {}),
       ...(turn.unconfirmedStepIndices?.length ? { unconfirmedStepIndices: turn.unconfirmedStepIndices } : {}),
       ...(readObservations.length ? { readObservations } : {}),
     },
@@ -149,9 +205,11 @@ export function projectAgyNativeTurn(
   }
   const messages: AgentMessage[] = [
     { type: 'session_init', catId, sessionId: observed.sessionId, metadata, timestamp: Date.now() },
-    ...projectToolMessages(catId, metadata, turn),
+    ...projectToolMessages(catId, metadata, turn, backgroundTasks),
   ];
-  const incompleteTools = turn.toolCalls.filter((call) => call.state !== 'DONE' && call.state !== 'ERROR');
+  const incompleteTools = turn.toolCalls.filter(
+    (call) => call.state !== 'DONE' && call.state !== 'ERROR' && !backgroundTasks.has(call.stepIndex),
+  );
   if (incompleteTools.length) {
     messages.push({
       type: 'system_info',
@@ -169,7 +227,7 @@ export function projectAgyNativeTurn(
       },
     });
   }
-  const tools = new Set(declaredNativeTools);
+  const tools = new Set(declaredNativeTools.map(canonicalAgyNativeFileToolName));
   if (turn.unconfirmedStepIndices?.length) {
     messages.push({
       type: 'system_info',
@@ -187,7 +245,13 @@ export function projectAgyNativeTurn(
       },
     });
   }
-  const unexpectedTool = turn.toolCalls.find((call) => !tools.has(call.toolName));
+  // Only an attributable pre-execution guard/dispatcher refusal (terminal ERROR,
+  // never DONE, empty output, and explicit guard/unknown-tool refusal reason) is
+  // exempted as a handled non-execution; ordinary tool errors or DONE steps that
+  // retain an earlier errorMessage still fail closed with AGY_UNEXPECTED_TOOL.
+  const unexpectedTool = turn.toolCalls.find(
+    (call) => !tools.has(canonicalAgyNativeFileToolName(call.toolName)) && !isAttributablePreExecutionRefusal(call),
+  );
   if (turn.finalText) {
     messages.push({ type: 'text', catId, content: turn.finalText, metadata, timestamp: Date.now() });
   }

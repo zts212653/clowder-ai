@@ -29,12 +29,14 @@ import {
   createCatId,
   developmentPlanRefSchema,
   developmentRevisionSchema,
+  inferGoogleModelEffort,
   normalizeCliEffortForProvider,
 } from '@cat-cafe/shared';
 import { z } from 'zod';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { isUserSelectedCatalog } from './cat-catalog-initialization.js';
 import { bootstrapCatCatalog, type CatCatalogReadOptions, readCatCatalogRaw } from './cat-catalog-store.js';
+import { memberEnvironmentSchema } from './member-environment.js';
 import { captureMemberIdentitySources, projectMemberIdentitySources } from './member-identity-sources.js';
 import { resolveProjectTemplatePath } from './project-template-path.js';
 import {
@@ -89,6 +91,8 @@ const agyProfileSchema = z
     homeRoot: z.string().min(1).optional(),
     model: z.string().min(1).optional(),
     autoApprove: z.boolean().optional(),
+    allowWorkspaceWrites: z.boolean().optional(),
+    allowWorkspaceExecutableConfig: z.boolean().optional(),
     trustedWorkspaces: z.array(z.string().min(1)).optional(),
   })
   .nullable()
@@ -135,6 +139,7 @@ const catVariantSchema = z
     defaultModel: z.string(), // OAuth/subscription CLIs have built-in defaults; api_key validated at route level
     executionApproval: z.enum(['auto', 'ask_user']).optional(),
     mcpSupport: z.boolean(),
+    env: memberEnvironmentSchema.optional(),
     cli: cliConfigSchema.optional(),
     agyProfile: agyProfileSchema,
     commandArgs: z.array(z.string().min(1)).optional(), // F127: explicit bridge args (e.g. Antigravity)
@@ -235,6 +240,7 @@ export const sessionStrategySchema = z
     handoff: z
       .object({
         preSealMemoryDump: z.boolean(),
+        // Legacy generative values only select historical digest files when bootstrapping.
         bootstrapDepth: z.enum(['extractive', 'generative']),
       })
       .optional(),
@@ -792,6 +798,7 @@ export function toAllCatConfigs(config: CatCafeConfig): Record<string, CatConfig
         defaultModel: variant.defaultModel,
         ...(variant.executionApproval ? { executionApproval: variant.executionApproval } : {}),
         mcpSupport: variant.mcpSupport,
+        ...(variant.env ? { env: { ...variant.env } } : {}),
         ...(variant.agyProfile != null ? { agyProfile: variant.agyProfile } : {}),
         ...(projectedCommandArgs != null ? { commandArgs: projectedCommandArgs } : {}),
         ...(variant.cliConfigArgs != null && variant.cliConfigArgs.length > 0
@@ -833,7 +840,7 @@ export function toFlatConfigs(config: CatCafeConfig): Record<string, CatConfig> 
 
 /**
  * F032 P2 cleanup: Get all cat IDs from config (replaces hardcoded fallbacks).
- * Used by cat-voices.ts, cat-budgets.ts, TaskExtractor.ts.
+ * Used by cat-voices.ts and cat-budgets.ts.
  */
 export function getAllCatIdsFromConfig(): readonly string[] {
   try {
@@ -1074,13 +1081,18 @@ export function getCatEffort(
   catId: string,
   config?: CatCafeConfig,
   fallbackProvider?: ClientId,
-  _effectiveModel?: string | null,
+  effectiveModel?: string | null,
 ): CliEffortLevel {
   const nativeConfig = config ? undefined : catRegistry.tryGet(catId)?.config;
   if (nativeConfig?.configurationSource === 'native_tool') return nativeConfig.cli?.effort?.trim() ?? '';
   const cfg = config ?? getCachedConfig();
   if (!cfg) {
-    const normalized = normalizeCliEffortForProvider(fallbackProvider ?? 'anthropic', undefined);
+    const provider = fallbackProvider ?? 'anthropic';
+    if (provider === 'google' || provider === 'antigravity') {
+      const inferred = inferGoogleModelEffort(effectiveModel);
+      if (inferred) return inferred;
+    }
+    const normalized = normalizeCliEffortForProvider(provider, undefined);
     return normalized ?? 'high';
   }
 
@@ -1099,6 +1111,11 @@ export function getCatEffort(
 
   // Client-aware defaults: use variant's clientId if found, otherwise fallbackProvider
   const effectiveProvider = variant?.clientId ?? fallbackProvider;
+  if (effectiveProvider === 'google' || effectiveProvider === 'antigravity') {
+    const modelForEffort = effectiveModel ?? variant?.agyProfile?.model ?? variant?.defaultModel;
+    const inferred = inferGoogleModelEffort(modelForEffort);
+    if (inferred) return inferred;
+  }
   if (effectiveProvider) {
     const normalized = normalizeCliEffortForProvider(effectiveProvider, undefined);
     if (normalized) return normalized;

@@ -1,3 +1,9 @@
+import {
+  initializeInvocationOwnerRecovery,
+  listRunningForOwnerRecovery,
+  observeInvocationOwner,
+} from './invocation-owner-recovery.js';
+import { INVOCATION_OWNER_RECOVERY_LUA } from './invocation-owner-recovery-lua.js';
 /**
  * Redis InvocationRecord Store
  * Redis-backed invocation record storage with Lua atomic create.
@@ -45,8 +51,8 @@ const IDEMPOTENCY_TTL_SECONDS = 300; // 5 minutes
  * Lua script for atomic idempotency check + record creation.
  * KEYS[1] = idempotency key (ioredis auto-prefixes)
  * KEYS[2] = invocation record key (ioredis auto-prefixes)
- * ARGV[1..9] = id, threadId, userId, targetCats(JSON), intent, idempotencyKey, now,
- *              actionLeaseCarrier(JSON), waitContinuationCarrier(JSON or empty)
+ * ARGV[1..10] = id, threadId, userId, targetCats(JSON), intent, idempotencyKey, now,
+ *              actionLeaseCarrier(JSON), waitContinuationCarrier(JSON or empty), userMessageId(or empty)
  */
 const CREATE_ATOMIC_LUA = `
 local existing = redis.call('GET', KEYS[1])
@@ -58,7 +64,7 @@ redis.call('HSET', KEYS[2],
   'id', ARGV[1], 'threadId', ARGV[2], 'userId', ARGV[3],
   'targetCats', ARGV[4], 'intent', ARGV[5],
   'idempotencyKey', ARGV[6], 'status', 'queued',
-  'userMessageId', '', 'error', '',
+  'userMessageId', ARGV[10], 'error', '',
   'actionLeaseCarrier', ARGV[8],
   'createdAt', ARGV[7], 'updatedAt', ARGV[7])
 if ARGV[9] ~= '' then
@@ -87,7 +93,8 @@ return {'created', ARGV[1]}
  * ARGV[3] = expectedThreadId (matches snapshot used to derive KEYS[2])
  * ARGV[4] = expectedUserId (matches snapshot used to derive KEYS[2])
  * ARGV[5] = expectedUsageByCatAbsent ("1" if usageByCat must be missing/empty)
- * ARGV[6..N] = field/value pairs to HSET (always includes updatedAt)
+ * ARGV[6] = expectedUserMessageId (JSON string/null, or empty for no binding guard)
+ * ARGV[7..N] = field/value pairs to HSET (always includes updatedAt)
  *
  * Returns:
  *   1  = success
@@ -97,7 +104,8 @@ return {'created', ARGV[1]}
  *  -3  = (threadId, userId) drift — KEYS[2] is stale (e.g. reassignUserId race);
  *        caller must retry with fresh snapshot
  */
-const ATOMIC_UPDATE_LUA = `
+const ATOMIC_UPDATE_LUA = `${INVOCATION_OWNER_RECOVERY_LUA}
+preflightOwnerRecovery(KEYS[5])
 local current = redis.call('HGET', KEYS[1], 'status')
 if not current then
   return -2
@@ -109,6 +117,13 @@ local newStatus = ARGV[2]
 -- CAS check: if expectedStatus provided, current must match
 if expected ~= '' and current ~= expected then
   return 0
+end
+if ARGV[6] ~= '' then
+  local expectedSource = cjson.decode(ARGV[6])
+  local currentSource = redis.call('HGET', KEYS[1], 'userMessageId') or ''
+  if expectedSource == cjson.null then
+    if currentSource ~= '' then return 0 end
+  elseif currentSource ~= expectedSource then return 0 end
 end
 
 -- F194 Phase B (cloud R13 P1 #2): KEYS[2] is derived from JS-side snapshot of
@@ -148,7 +163,7 @@ end
 
 -- Apply field/value pairs
 local fields = {}
-for i = 6, #ARGV, 2 do
+for i = 7, #ARGV, 2 do
   fields[#fields + 1] = ARGV[i]
   fields[#fields + 1] = ARGV[i + 1]
 end
@@ -190,6 +205,7 @@ if newStatus ~= '' and newStatus ~= current then
   end
 end
 
+projectOwnerRecovery(KEYS[1], KEYS[5], redis.call('HGET', KEYS[1], 'id'), newStatus == 'running' and current ~= 'running')
 return 1
 `;
 
@@ -218,7 +234,8 @@ return 1
  *   1  = success (migration applied or skipped per current status)
  *  -1  = record not found
  */
-const REASSIGN_USERID_LUA = `
+const REASSIGN_USERID_LUA = `${INVOCATION_OWNER_RECOVERY_LUA}
+preflightOwnerRecovery(KEYS[7])
 local exists = redis.call('EXISTS', KEYS[1])
 if exists == 0 then
   return -1
@@ -246,6 +263,7 @@ if redis.call('GET', KEYS[6]) == ARGV[3] then
   redis.call('DEL', KEYS[6])
 end
 
+projectOwnerRecovery(KEYS[1], KEYS[7], ARGV[3], false)
 return 1
 `;
 
@@ -297,6 +315,7 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
       now,
       JSON.stringify(requireInvocationActionLeaseCarrier(input.actionLeaseCarrier)),
       waitContinuationCarrier ? JSON.stringify(waitContinuationCarrier) : '',
+      input.userMessageId ?? '',
     )) as [string, string];
 
     return {
@@ -336,16 +355,18 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
 
       const result = (await this.redis.eval(
         ATOMIC_UPDATE_LUA,
-        4,
+        5,
         key,
         setKey,
         userThreadsKey,
         latestTerminalKey,
+        InvocationKeys.ownerRecoveryDue(),
         input.expectedStatus ?? '',
         input.status ?? '',
         before.threadId,
         before.userId,
         input.expectedUsageByCatAbsent === true ? '1' : '',
+        input.expectedUserMessageId === undefined ? '' : JSON.stringify(input.expectedUserMessageId),
         ...pairs,
       )) as number;
 
@@ -398,6 +419,29 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
    * IMPORTANT: ioredis SCAN does NOT auto-apply keyPrefix.
    * We must manually prepend the prefix for matching, then strip it from results.
    */
+  async getOwnerRecoveryFacts(
+    id: string,
+  ): Promise<import('../ports/invocation-owner-health.js').InvocationOwnerHealthFacts | null> {
+    const [raw, status] = await this.redis.hmget(InvocationKeys.detail(id), '_ownerRecovery', 'status');
+    return raw
+      ? {
+          ...(JSON.parse(raw) as import('../ports/invocation-owner-health.js').InvocationOwnerHealthFacts),
+          recordStatus: status as import('../ports/InvocationRecordStore.js').InvocationStatus,
+        }
+      : null;
+  }
+
+  observeOwnerRecovery(id: string, input: import('../ports/invocation-owner-health.js').InvocationOwnerHealthInput) {
+    return observeInvocationOwner(this.redis, id, input);
+  }
+
+  initializeOwnerRecovery(rebuild = false): Promise<void> {
+    return initializeInvocationOwnerRecovery(this.redis, rebuild);
+  }
+  listRunningForRecovery(limit = 100, now = Date.now(), nextAt = now + 5 * 60_000): Promise<InvocationRecord[]> {
+    return listRunningForOwnerRecovery(this.redis, limit, now, nextAt);
+  }
+
   async scanByStatus(status: InvocationStatus): Promise<string[]> {
     const matchPattern = `${this.keyPrefix}${InvocationKeys.detail('*')}`;
     const ids: string[] = [];
@@ -711,13 +755,14 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
     const oldLatestTerminalKey = InvocationKeys.latestTerminalByThread(record.threadId, record.userId);
     await this.redis.eval(
       REASSIGN_USERID_LUA,
-      6,
+      7,
       recordKey,
       oldSetKey,
       newSetKey,
       oldUserThreadsKey,
       newUserThreadsKey,
       oldLatestTerminalKey,
+      InvocationKeys.ownerRecoveryDue(),
       nextUserId,
       String(Date.now()),
       id,

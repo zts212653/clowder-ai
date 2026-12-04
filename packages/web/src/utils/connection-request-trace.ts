@@ -1,5 +1,6 @@
 import {
   CLIENT_REQUEST_DIAGNOSTIC_HEADER,
+  CLIENT_SENT_AT_DIAGNOSTIC_HEADER,
   type ConnectionDiagnosticEvent,
   connectionDiagnosticRoute,
 } from '@cat-cafe/shared';
@@ -43,11 +44,13 @@ export async function diagnosticFetch(
   apiUrl: string,
   path: string,
   init: RequestInit,
-  timeoutMs: number,
+  timeoutMs: number | null,
 ): Promise<Response> {
   const clientRequestId = connectionDiagnosticId();
   const headers = new Headers(init.headers);
   headers.set(CLIENT_REQUEST_DIAGNOSTIC_HEADER, clientRequestId);
+  // The server subtracts this from its own arrival time to expose queueing it cannot otherwise see.
+  headers.set(CLIENT_SENT_AT_DIAGNOSTIC_HEADER, String(Date.now()));
   const method = (init.method ?? 'GET').toUpperCase();
   const route = connectionDiagnosticRoute(path);
   const coordinate = { clientRequestId, route };
@@ -55,7 +58,7 @@ export async function diagnosticFetch(
     kind: 'http' as const,
     ...coordinate,
     method: (methods.has(method) ? method : 'OTHER') as Http['method'],
-    deadlineMs: timeoutMs,
+    deadlineMs: timeoutMs ?? undefined,
   };
   const started = performance.now();
   const followThrough = (route === 'messages' && method === 'POST') || route === 'navigation_source';
@@ -81,7 +84,7 @@ export async function diagnosticFetch(
       state: 'failed',
       durationMs,
       errorKind,
-      ...(errorKind === 'timeout' ? { timerLagMs: Math.max(0, durationMs - timeoutMs) } : {}),
+      ...(errorKind === 'timeout' && timeoutMs !== null ? { timerLagMs: Math.max(0, durationMs - timeoutMs) } : {}),
     });
     throw error;
   }

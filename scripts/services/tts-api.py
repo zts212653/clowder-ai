@@ -28,19 +28,25 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import gc
+import hashlib
 import io
 import json
 import logging
 import os
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 import threading
+import time
+import traceback
 import wave
 from abc import ABC, abstractmethod
 from array import array
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -53,10 +59,106 @@ from pydantic import BaseModel, Field
 MAX_INPUT_CHARS = 5000
 MIN_MLX_AUDIO_VERSION = (0, 4, 7)
 TTS_API_CAPABILITIES = ["speech", "speech-stream-route-v1"]
+MAX_REFERENCE_BYTES = 10 * 1024 * 1024
 
 log = logging.getLogger("tts-api")
 
 app = FastAPI(title="Clowder AI TTS Server")
+
+
+class CapturedReference:
+    def __init__(self, data: bytes | None, suffix: str = '.wav'):
+        self.data = data
+        self.suffix = suffix if suffix in {'.wav', '.mp3', '.flac', '.ogg', '.m4a'} else '.wav'
+        self.sha256 = hashlib.sha256(data).hexdigest() if data is not None else None
+
+    def headers(self) -> dict[str, str]:
+        return {'X-TTS-Reference-Status': 'used' if self.data is not None else 'unavailable',
+                **({'X-TTS-Reference-Sha256': self.sha256} if self.sha256 else {})}
+
+
+def capture_reference(path: str | None, encoded: str | None = None, expected: str | None = None):
+    if not path and encoded is None:
+        return None
+    try:
+        if encoded is None:
+            with open(path, 'rb') as source:
+                data = source.read(MAX_REFERENCE_BYTES + 1)
+        else:
+            if len(encoded) > ((MAX_REFERENCE_BYTES + 2) // 3) * 4:
+                raise HTTPException(413, detail='Reference audio exceeds 10 MiB')
+            data = base64.b64decode(encoded, validate=True)
+        if len(data) > MAX_REFERENCE_BYTES:
+            raise HTTPException(413, detail='Reference audio exceeds 10 MiB')
+        captured = CapturedReference(data if data else None, Path(path or 'reference.wav').suffix.lower())
+        if not data:
+            return captured
+        if expected is not None and captured.sha256 != expected:
+            raise HTTPException(409, detail='Reference audio digest differs from the supplied content')
+        return captured
+    except OSError:
+        return CapturedReference(None)
+    except ValueError as error:
+        raise HTTPException(400, detail='Invalid reference audio content') from error
+
+
+def reference_workspace() -> Path:
+    root = Path(tempfile.gettempdir(), f'cat-cafe-tts-reference-v1-{os.getuid()}')
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError('Reference workspace must be private and owned by the reader')
+    return root
+
+
+@contextmanager
+def reference_lock(path: Path, blocking: bool = True):
+    import fcntl
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def reap_reference_jobs() -> dict[str, int]:
+    root = reference_workspace()
+    counts = {'removed': 0, 'active': 0}
+    with reference_lock(root / '.registry'):
+        for job in root.glob('job-*'):
+            if job.is_symlink() or not job.is_dir():
+                continue
+            try:
+                with reference_lock(job / '.lease', blocking=False):
+                    shutil.rmtree(job)
+                    counts['removed'] += 1
+            except BlockingIOError:
+                counts['active'] += 1
+    return counts
+
+
+@contextmanager
+def reference_file(reference):
+    if reference is None or reference.data is None:
+        yield None
+        return
+    root = reference_workspace()
+    with reference_lock(root / '.registry'):
+        job = Path(tempfile.mkdtemp(prefix='job-', dir=root))
+        lease = reference_lock(job / '.lease')
+        lease.__enter__()
+    try:
+        target = job / f'reference{reference.suffix}'
+        with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as output:
+            output.write(reference.data)
+        yield str(target)
+    finally:
+        with reference_lock(root / '.registry'):
+            try:
+                shutil.rmtree(job)
+            finally:
+                lease.__exit__(None, None, None)
 
 
 def require_mlx_audio_runtime() -> None:
@@ -101,6 +203,8 @@ def resolve_cat_cafe_home() -> Path:
 @app.on_event("startup")
 async def _emit_ready_marker():
     """Push-based ready signal — see embed-api.py + service-logs.ts."""
+    if os.name == 'posix':
+        reap_reference_jobs()
     print("__CATCAFE_SIDECAR_READY__", flush=True)
 
 
@@ -400,6 +504,8 @@ class Qwen3CloneAdapter(TtsAdapter):
         self._model = model or self.DEFAULT_MODEL
         self._lock = threading.Lock()
         self._loaded_model = None
+        self._mlx = None
+        self._reference_cache_sha256 = None
         self._inference_executor = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="cat-cafe-qwen-tts",
@@ -426,9 +532,9 @@ class Qwen3CloneAdapter(TtsAdapter):
         instruct: str | None = None,
         temperature: float = 0.3,
     ) -> tuple[bytes, str]:
-        if ref_audio and not Path(ref_audio).exists():
-            log.warning("Reference audio not found: %s — falling back to voice ID mode", ref_audio)
-            ref_audio = None
+        if isinstance(ref_audio, str):
+            ref_audio = capture_reference(ref_audio)
+        if ref_audio is not None and ref_audio.data is None:
             ref_text = None
             instruct = None
 
@@ -436,7 +542,6 @@ class Qwen3CloneAdapter(TtsAdapter):
             self._inference_executor.submit(
                 self._synthesize_sync,
                 text,
-                voice,
                 lang_code,
                 speed,
                 audio_format,
@@ -452,53 +557,114 @@ class Qwen3CloneAdapter(TtsAdapter):
         return self._inference_executor.submit(operation)
 
     def _ensure_model(self):
+        if self._mlx is None:
+            import mlx.core as mx
+
+            # This bounds unused allocator buffers, not active tensors or RSS.
+            mx.set_cache_limit(512 * 1024**2)
+            self._mlx = mx
         if self._loaded_model is None:
             from mlx_audio.tts.utils import load_model
 
             self._loaded_model = load_model(self._model)
         return self._loaded_model
 
+    def _release_memory(self) -> None:
+        """Run with the inference lock on its owner thread, including failures."""
+        if self._mlx is None:
+            return
+        try:
+            started = time.monotonic()
+            active_before = self._mlx.get_active_memory()
+            cache_before = self._mlx.get_cache_memory()
+            error = sys.exc_info()[1]
+            if error is not None:
+                # Keep traceback locations and the original error, but release
+                # completed vendor frames' tensor locals before queuing it.
+                traceback.clear_frames(error.__traceback__)
+            gc.collect()
+            self._mlx.clear_cache()
+            log.info(
+                "Clone memory cleanup: active_before=%d cache_before=%d active_after=%d cache_after=%d "
+                "process_peak=%d cleanup_ms=%.1f",
+                active_before, cache_before, self._mlx.get_active_memory(), self._mlx.get_cache_memory(),
+                self._mlx.get_peak_memory(), (time.monotonic() - started) * 1000,
+            )
+        except Exception:
+            # Cleanup must not replace the original generation error, nor keep
+            # the lock held. The request/stream's existing terminal is retained.
+            log.warning("Clone memory cleanup failed", exc_info=True)
+
+    @property
+    def generation_profile(self) -> str | None:
+        config = getattr(self._loaded_model, "config", None)
+        if getattr(config, "model_type", None) == "breeze_tts":
+            return "breeze-repetition-1.06-v1"
+        return None
+
+    def _generation_options(self) -> dict:
+        # Preserve caller temperature and other models' defaults.
+        return {"repetition_penalty": 1.06} if self.generation_profile else {}
+
     def _synthesize_sync(
         self,
         text: str,
-        voice: str,
         lang_code: str,
         speed: float,
         audio_format: str,
-        ref_audio: str | None,
+        ref_audio: CapturedReference | None,
         ref_text: str | None,
         instruct: str | None,
         temperature: float,
     ) -> tuple[bytes, str]:
+        with reference_file(ref_audio) as reference_path:
+            return self._synthesize_path_sync(text, lang_code, speed, audio_format, reference_path, ref_text, instruct, temperature,
+                reference_sha256=ref_audio.sha256 if ref_audio is not None else None)
+
+    def _prepare_reference_cache(self, model, sha256):
+        # Qwen's reference-code key uses transcript/size/sum, which is not a
+        # content identity. Keep same-reference reuse, invalidate on real change.
+        if sha256 != self._reference_cache_sha256:
+            cache = getattr(model, '_icl_cache', None)
+            if isinstance(cache, dict):
+                cache.clear()
+            self._reference_cache_sha256 = sha256
+
+    def _synthesize_path_sync(self, text, lang_code, speed, audio_format, ref_audio, ref_text, instruct, temperature, reference_sha256=None):
         from mlx_audio.tts.generate import generate_audio as tts_generate
 
         output_dir = Path(tempfile.mkdtemp(prefix="cat-cafe-tts-clone-"))
         try:
             with self._lock:
-                model = self._ensure_model()
-                kwargs: dict = {
-                    "text": text,
-                    "model": model,
-                    "lang_code": lang_code,
-                    "speed": speed,
-                    "audio_format": audio_format,
-                    "output_path": str(output_dir),
-                    "temperature": temperature,
-                }
-                if ref_audio:
-                    kwargs["ref_audio"] = ref_audio
-                    if ref_text:
-                        kwargs["ref_text"] = ref_text
-                    if instruct:
-                        kwargs["instruct"] = instruct
-                else:
-                    kwargs["voice"] = voice
-                tts_generate(**kwargs)
+                try:
+                    model = self._ensure_model()
+                    self._prepare_reference_cache(model, reference_sha256)
+                    kwargs: dict = {
+                        "text": text,
+                        "model": model,
+                        "lang_code": lang_code,
+                        "speed": speed,
+                        "audio_format": audio_format,
+                        "output_path": str(output_dir),
+                        "temperature": temperature,
+                        **self._generation_options(),
+                    }
+                    if ref_audio:
+                        kwargs["ref_audio"] = ref_audio
+                        if ref_text:
+                            kwargs["ref_text"] = ref_text
+                        if instruct:
+                            kwargs["instruct"] = instruct
+                    # Base models have no preset speakers. Without a reference,
+                    # omit voice and use the model's reference-free generation.
+                    tts_generate(**kwargs)
 
-            audio_files = list(output_dir.glob(f"*.{audio_format}"))
-            if not audio_files:
-                raise RuntimeError("No audio file generated")
-            return audio_files[0].read_bytes(), audio_format
+                    audio_files = list(output_dir.glob(f"*.{audio_format}"))
+                    if not audio_files:
+                        raise RuntimeError("No audio file generated")
+                    return audio_files[0].read_bytes(), audio_format
+                finally:
+                    self._release_memory()
         finally:
             shutil.rmtree(output_dir, ignore_errors=True)
 
@@ -509,28 +675,47 @@ class Qwen3CloneAdapter(TtsAdapter):
         lang_code: str,
         ref_audio: str,
         ref_text: str,
+        instruct: str | None = None,
         temperature: float = 0.3,
         streaming_interval: float = 0.5,
     ):
+        captured = capture_reference(ref_audio) if isinstance(ref_audio, str) else ref_audio
+        def generate_captured():
+            with reference_file(captured) as path:
+                if path is None:
+                    raise RuntimeError('Reference audio unavailable')
+                yield from self._synthesize_stream_path(text=text, lang_code=lang_code, ref_audio=path, ref_text=ref_text,
+                    instruct=instruct, temperature=temperature, streaming_interval=streaming_interval,
+                    reference_sha256=captured.sha256)
+        return generate_captured()
+
+    def _synthesize_stream_path(self, *, text, lang_code, ref_audio, ref_text, instruct, temperature, streaming_interval, reference_sha256=None):
         """Yield independently playable WAV chunks, then one complete cache WAV."""
         if not Path(ref_audio).exists():
             raise RuntimeError(f"Reference audio not found: {ref_audio}")
 
         self._lock.acquire()
+        generation = None
+        result = None
+        model = None
         try:
             model = self._ensure_model()
+            self._prepare_reference_cache(model, reference_sha256)
             pcm_chunks: list[bytes] = []
             sample_rate: int | None = None
-            for result in model.generate(
+            generation = model.generate(
                 text=text,
                 lang_code=lang_code,
                 ref_audio=ref_audio,
                 ref_text=ref_text,
+                instruct=instruct,
                 temperature=temperature,
                 stream=True,
                 streaming_interval=streaming_interval,
                 verbose=False,
-            ):
+                **self._generation_options(),
+            )
+            for result in generation:
                 sample_rate = int(result.sample_rate)
                 pcm = _pcm16_bytes(result.audio)
                 pcm_chunks.append(pcm)
@@ -550,14 +735,31 @@ class Qwen3CloneAdapter(TtsAdapter):
                 "duration_sec": len(complete_pcm) / 2 / sample_rate,
             }
         finally:
-            self._lock.release()
+            try:
+                # Closing the inner generator releases its frame/KV arrays.
+                # The last yielded result also owns audio until dereferenced.
+                try:
+                    if generation is not None:
+                        generation.close()
+                except Exception:
+                    log.warning("Clone inner stream close failed", exc_info=True)
+                generation = result = None
+                try:
+                    tokenizer = getattr(model, "audio_tokenizer", None) or getattr(model, "speech_tokenizer", None)
+                    reset = getattr(getattr(tokenizer, "decoder", None), "reset_streaming_state", None)
+                    if callable(reset):
+                        reset()
+                except Exception:
+                    log.warning("Clone stream state reset failed", exc_info=True)
+                self._release_memory()
+            finally:
+                self._lock.release()
 
     def warmup(self) -> None:
         self._inference_executor.submit(
             self._synthesize_sync,
             "你好",
-            "zm_yunjian",
-            "z",
+            "zh",
             1.0,
             "wav",
             None,
@@ -602,15 +804,39 @@ adapter_ready: bool = False
 class SpeechRequest(BaseModel):
     input: str = Field(..., min_length=1, max_length=MAX_INPUT_CHARS)
     voice: str = Field(default="zm_yunjian")
-    model: str = Field(default="mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16")
+    model: str | None = Field(default=None)
     response_format: str = Field(default="wav")
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     lang_code: str = Field(default="z")
     # F066: Qwen3-TTS Base clone mode fields
     ref_audio: str | None = Field(default=None)
+    ref_audio_base64: str | None = Field(default=None, max_length=((MAX_REFERENCE_BYTES + 2) // 3) * 4)
+    ref_audio_sha256: str | None = Field(default=None, min_length=64, max_length=64)
     ref_text: str | None = Field(default=None)
     instruct: str | None = Field(default=None)
     temperature: float = Field(default=0.3, ge=0.0, le=2.0)
+    generation_profile: str | None = Field(default=None, max_length=64)
+
+
+def verify_requested_model(model: str | None, generation_profile: str | None = None) -> None:
+    """Fence a configured client snapshot if the listener changes before its request."""
+    if generation_profile is not None and generation_profile != (getattr(adapter, "generation_profile", None) or ""):
+        raise HTTPException(409, detail="TTS generation profile changed; prepare synthesis again")
+    aliases = {
+        "qwen3-clone": Qwen3CloneAdapter.DEFAULT_MODEL,
+        "mlx-audio": "mlx-community/Kokoro-82M-bf16",
+        "piper": "zh_CN-huayan-medium",
+    }
+    # Generic OpenAI tokens (e.g. tts-1) still mean the configured service.
+    if not model:
+        return
+    concrete_model = ("/" in model or model in aliases or model in {"edge-tts", "sapi"}
+                      or model.startswith(("zh_CN-", "en_US-", "en_GB-")))
+    if not concrete_model:
+        return
+    actual = adapter.model_name if adapter.model_name != "none" else adapter.name
+    if aliases.get(model, model) != actual:
+        raise HTTPException(409, detail="Requested TTS model differs from the running service; restart the selected service")
 
 
 @app.post("/v1/audio/speech")
@@ -618,8 +844,12 @@ async def synthesize_endpoint(req: SpeechRequest):
     """OpenAI-compatible TTS endpoint."""
     if not adapter_ready or adapter is None:
         raise HTTPException(503, detail="TTS adapter not ready yet")
+    verify_requested_model(req.model, req.generation_profile)
 
     try:
+        reference = capture_reference(req.ref_audio, req.ref_audio_base64, req.ref_audio_sha256) if isinstance(adapter, Qwen3CloneAdapter) else None
+        if reference is not None and (not req.ref_text or not req.ref_text.strip()):
+            reference = CapturedReference(None)
         # Build base kwargs for all adapters
         synth_kwargs: dict = {
             "text": req.input,
@@ -630,7 +860,7 @@ async def synthesize_endpoint(req: SpeechRequest):
         }
         # Pass clone params if adapter supports them (Qwen3CloneAdapter)
         if isinstance(adapter, Qwen3CloneAdapter):
-            synth_kwargs["ref_audio"] = req.ref_audio
+            synth_kwargs["ref_audio"] = reference
             synth_kwargs["ref_text"] = req.ref_text
             synth_kwargs["instruct"] = req.instruct
             synth_kwargs["temperature"] = req.temperature
@@ -652,6 +882,8 @@ async def synthesize_endpoint(req: SpeechRequest):
             headers={
                 "Content-Disposition": f'inline; filename="speech.{actual_format}"',
                 "X-Audio-Format": actual_format,
+                **({"X-TTS-Generation-Profile": adapter.generation_profile} if getattr(adapter, "generation_profile", None) else {}),
+                **(reference.headers() if reference is not None else {}),
             },
         )
     except HTTPException:
@@ -666,16 +898,22 @@ async def synthesize_stream_endpoint(request: Request, req: SpeechRequest):
     """Stream native Qwen clone chunks as NDJSON and finish with one cacheable WAV."""
     if not adapter_ready or adapter is None:
         raise HTTPException(503, detail="TTS adapter not ready yet")
+    verify_requested_model(req.model, req.generation_profile)
     if not isinstance(adapter, Qwen3CloneAdapter):
         raise HTTPException(409, detail="Native clone streaming requires the qwen3-clone provider")
-    if not req.ref_audio or not req.ref_text:
+    if not req.ref_audio or not req.ref_text or not req.ref_text.strip():
         raise HTTPException(400, detail="ref_audio and ref_text are required for clone streaming")
+
+    reference = capture_reference(req.ref_audio, req.ref_audio_base64, req.ref_audio_sha256)
+    if reference is None or reference.data is None:
+        raise HTTPException(422, detail='Reference audio unavailable')
 
     stream = adapter.synthesize_stream(
         text=req.input,
         lang_code=req.lang_code,
-        ref_audio=req.ref_audio,
+        ref_audio=reference,
         ref_text=req.ref_text,
+        instruct=req.instruct,
         temperature=req.temperature,
     )
 
@@ -721,7 +959,10 @@ async def synthesize_stream_endpoint(request: Request, req: SpeechRequest):
             except BaseException:
                 pass
 
-    return StreamingResponse(generate_events(), media_type="application/x-ndjson")
+    return StreamingResponse(
+        generate_events(), media_type="application/x-ndjson",
+        headers={**({"X-TTS-Generation-Profile": adapter.generation_profile} if adapter.generation_profile else {}), **reference.headers()},
+    )
 
 
 @app.get("/health")
@@ -730,7 +971,8 @@ async def health():
         "status": "ok" if adapter_ready else "loading",
         "model": adapter.model_name if adapter else "none",
         "backend": adapter.name if adapter else "none",
-        "capabilities": TTS_API_CAPABILITIES,
+        **({"generation_profile": adapter.generation_profile} if getattr(adapter, "generation_profile", None) else {}),
+        "capabilities": TTS_API_CAPABILITIES + (["reference-audio-content-v1"] if isinstance(adapter, Qwen3CloneAdapter) and os.name == 'posix' else []),
     }
 
 
@@ -740,16 +982,19 @@ async def health_deep():
 
     Used by lifecycle reconciler to detect zombie processes -- HTTP alive
     but inference pipeline broken (e.g. Broken pipe after prolonged uptime).
-    Synthesizes a single character to verify the full pipeline works.
+    Synthesizes a short phrase to verify the full pipeline works.
     """
     if not adapter_ready or not adapter:
         raise HTTPException(503, detail="adapter not ready")
+    # Reference-capable MLX models already warm up with this Chinese phrase.
+    # A lone English 'a' can make Breeze continue generating until the probe times out.
+    clone_adapter = isinstance(adapter, Qwen3CloneAdapter)
     try:
         _audio_bytes, _fmt = await asyncio.wait_for(
             adapter.synthesize(
-                text="a",
+                text="你好" if clone_adapter else "a",
                 voice="zm_yunjian",
-                lang_code="en",
+                lang_code="zh" if clone_adapter else "en",
                 speed=1.0,
                 audio_format="wav",
             ),
@@ -759,7 +1004,9 @@ async def health_deep():
             "status": "ok",
             "probe": "synthesis",
             "model": adapter.model_name,
-            "capabilities": TTS_API_CAPABILITIES,
+            "backend": adapter.name,
+            **({"generation_profile": adapter.generation_profile} if getattr(adapter, "generation_profile", None) else {}),
+            "capabilities": TTS_API_CAPABILITIES + (["reference-audio-content-v1"] if isinstance(adapter, Qwen3CloneAdapter) and os.name == 'posix' else []),
         }
     except Exception as exc:
         log.warning("Deep health probe failed: %s", exc)

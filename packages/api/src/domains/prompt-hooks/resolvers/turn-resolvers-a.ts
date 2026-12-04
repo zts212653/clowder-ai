@@ -116,7 +116,7 @@ export class D4Resolver implements HookResolver {
     const replyInstruction =
       coordination?.phase === 'terminal'
         ? `这是 terminal Release：协调链已终止，不要发送“收到/谢谢” ACK，也不要 cross_post 回源 thread。若 Release 给出的 Action Needed 属于你已持有且已授权的原任务，立即继续原任务，不等待新的用户回合；若它只关闭协调链，直接干净停止，无需 ${getCoCreatorDisplay().mention}、hold_ball 或另补路由出口。只有出现新的实质工作，才用 coordination.phase=active 开一条新链。`
-        : `仅当你是在回复这条入站 coordination 时，才用 cross_post_message(threadId="${sourceThreadId}", targetCats=["${senderCatId}"])。\n若你要在当前 owner thread 发起新的 workflow action，它不是回复：local cat review 使用普通 @reviewer + PR/exact HEAD/accepted source，reviewer 再以普通 @author + typed localReviewVerdict/reviewedHeadSha/reviewSubjectRef/acceptedSourceRef/acceptedRevision 回球；external review 或 implement 可用其结构化 action carrier。其他协调若无专用 carrier，显式传 coordination={phase:"active", subjectRef:"<subjectRef>"}，禁止继承更早的 task source。\n本 thread 的 @${senderCatId} 不会路由回对方（对方 session 在另一个 thread）`;
+        : `回复这条来信用 cross_post_message(threadId="${sourceThreadId}", targetCats=["${senderCatId}"])；本线程里 @${senderCatId} 到不了对方。\n在本线程新开的事（请 review、派活）不算回复，照常在本线程 @。`;
     const coordinationText = coordination
       ? `coordination=${coordination.id} phase=${coordination.phase} hop=${coordination.hop}${coordination.subjectRef ? ` subject=${coordination.subjectRef}` : ''}`
       : '';
@@ -231,7 +231,7 @@ export class D8Resolver implements HookResolver {
 
 export class D9Resolver implements HookResolver {
   resolve(input: AssemblerInput): ResolveResult {
-    if (input.mentionRoutingItems.length === 0 && !input.voidHoldFeedback) {
+    if (input.mentionRoutingItems.length === 0 && !input.voidHoldFeedback && !input.ownerAskFeedback) {
       return skip('no_routing_feedback', 'No unrouted mention feedback');
     }
     const items = input.mentionRoutingItems.slice(0, 2);
@@ -243,6 +243,11 @@ export class D9Resolver implements HookResolver {
     }
     if (input.voidHoldFeedback) {
       facts.push('[等待对账] 上轮末段声明了继续行动或等待；该轮未记录等待工具、有效事件回调或向队友传球。');
+    }
+    if (input.ownerAskFeedback) {
+      facts.push(
+        '[掉球提醒] 上轮末段在等co-creator决定或动手，但没有行首 @ 他：他看不到，也不会进他的小信箱。先过决策漏斗：可回滚、翻代码能定的自己定；确实要他，就行首独立一行 @ 他，写清要他做什么。',
+      );
     }
     return { status: 'fired', vars: { ROUTING_FEEDBACK: facts.join('\n') } };
   }

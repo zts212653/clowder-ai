@@ -18,6 +18,7 @@ import type { ITurnExecutionStore } from '../domains/cats/services/stores/ports/
 import type { DynamicTaskDef } from '../infrastructure/scheduler/DynamicTaskStore.js';
 import { migrateStoredProjectPath } from '../utils/persistent-project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
+import { isWindowsProviderFinalizing } from '../utils/windows-provider-host.js';
 import { projectHoldWaits } from './active-hold-wait-projection.js';
 import { nativeControlReceiptHooks, nativeLiveControlCommand } from './native-control-receipts.js';
 
@@ -33,6 +34,7 @@ export interface LiveExecutionCandidate {
   readonly controlSource?: 'tracker' | 'process_owner' | 'unavailable';
   /** Exact request-owned input capability, projected from the live dispatcher. */
   readonly inputCapabilities?: LifecycleInputCapabilities;
+  readonly executionKind?: ActiveExecutionProjection['executionKind'];
 }
 
 interface ActiveExecutionTracker {
@@ -75,10 +77,28 @@ export interface ActiveExecutionRouteDeps {
     catId: string;
     executionId: string;
     candidate: LiveExecutionCandidate;
+    providerFinalizing: boolean;
+    finalizingStopReadFailed?: boolean;
     request: FastifyRequest;
   }) =>
-    | { cancelled: boolean; reconciled?: boolean; controlPlaneUnavailable?: boolean }
-    | Promise<{ cancelled: boolean; reconciled?: boolean; controlPlaneUnavailable?: boolean }>;
+    | {
+        cancelled: boolean;
+        cancellationRequested?: boolean;
+        stopIntentPersistence?: 'unconfirmed';
+        reconciled?: boolean;
+        controlPlaneUnavailable?: boolean;
+        error?: string;
+        code?: string;
+      }
+    | Promise<{
+        cancelled: boolean;
+        cancellationRequested?: boolean;
+        stopIntentPersistence?: 'unconfirmed';
+        reconciled?: boolean;
+        controlPlaneUnavailable?: boolean;
+        error?: string;
+        code?: string;
+      }>;
   /**
    * Reconcile an exact execution that disappeared between projection and Stop.
    * This runs only after the process-owner snapshot is complete and no newer
@@ -168,12 +188,27 @@ function canControlLiveExecution(thread: Thread, userId: string, candidate: Live
   return thread.createdBy === userId && (ownerUserId === 'scheduler' || ownerUserId === 'system');
 }
 
+function isFinalizingLiveExecution(threadId: string, userId: string, candidate: LiveExecutionCandidate): boolean {
+  return Boolean(
+    candidate.executionId &&
+      candidate.invocationId &&
+      isWindowsProviderFinalizing({
+        executionId: candidate.executionId,
+        invocationId: candidate.invocationId,
+        threadId,
+        userId: candidate.ownerUserId ?? userId,
+        catId: candidate.catId,
+      }),
+  );
+}
+
 function projectLiveExecution(
   thread: Thread,
   userId: string,
   candidate: LiveExecutionCandidate,
 ): ActiveExecutionProjection {
   const canControl = canControlLiveExecution(thread, userId, candidate);
+  const finalizing = isFinalizingLiveExecution(thread.id, userId, candidate);
   const realExecutionId = candidate.executionId ?? unresolvedExecutionId(thread.id, candidate);
   const executionId = canControl
     ? realExecutionId
@@ -185,6 +220,8 @@ function projectLiveExecution(
     threadTitle: thread.title,
     catId: candidate.catId,
     kind: 'live_invocation',
+    ...(finalizing ? { phase: 'finalizing' as const } : {}),
+    ...(canControl && candidate.executionKind ? { executionKind: candidate.executionKind } : {}),
     startedAt: candidate.startedAt,
     cancelability: canControl
       ? {
@@ -359,7 +396,27 @@ async function buildActiveExecutionList(
   const liveGroups = await Promise.all(
     scanTargets.map(async (thread) => {
       try {
-        return { thread, candidates: await deps.resolveLiveExecutions(thread.id, userId, request), unavailable: false };
+        const live = await deps.resolveLiveExecutions(thread.id, userId, request);
+        const candidates = await Promise.all(
+          live.map(async (candidate) => {
+            const turn =
+              candidate.invocationId && canControlLiveExecution(thread, userId, candidate)
+                ? await deps.turnExecutions?.get(candidate.invocationId)
+                : undefined;
+            // The candidate's label is not authority for its role; use the exact owned child.
+            return {
+              ...candidate,
+              executionKind:
+                turn?.invocationId === candidate.invocationId &&
+                turn?.threadId === thread.id &&
+                turn?.userId === userId &&
+                turn?.catId === candidate.catId
+                  ? turn.executionKind
+                  : undefined,
+            };
+          }),
+        );
+        return { thread, candidates, unavailable: false };
       } catch (error) {
         if (projectPath !== null) throw error;
         request.log.warn({ err: error, threadId: thread.id }, 'Global execution project read unavailable');
@@ -559,19 +616,27 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
           error: candidate.invocationId ? '该回合已被新的执行替代' : '当前执行身份暂不可核验',
           code: candidate.invocationId ? 'EXECUTION_REPLACED' : 'EXECUTION_CONTROL_UNAVAILABLE',
         });
+      let finalizingStopReadFailed = false;
       if (expectedInvocationId) {
-        const turn = await deps.turnExecutions?.get(expectedInvocationId);
-        if (!turn)
-          return reply.code(503).send({ error: '原回合身份暂不可核验', code: 'EXECUTION_CONTROL_UNAVAILABLE' });
-        if (
-          turn.parentInvocationId !== executionId ||
-          turn.threadId !== threadId ||
-          turn.catId !== catId ||
-          turn.userId !== (candidate.ownerUserId ?? access.userId)
-        )
-          return reply.code(409).send({ error: '原回合不属于这个执行对象', code: 'EXECUTION_REPLACED' });
-        if (turn.status !== 'running')
-          return reply.code(409).send({ error: '原回合已经结束', code: 'EXECUTION_NOT_ACTIVE' });
+        try {
+          const turn = await deps.turnExecutions?.get(expectedInvocationId);
+          if (!turn)
+            return reply.code(503).send({ error: '原回合身份暂不可核验', code: 'EXECUTION_CONTROL_UNAVAILABLE' });
+          if (
+            turn.parentInvocationId !== executionId ||
+            turn.threadId !== threadId ||
+            turn.catId !== catId ||
+            turn.userId !== (candidate.ownerUserId ?? access.userId)
+          )
+            return reply.code(409).send({ error: '原回合不属于这个执行对象', code: 'EXECUTION_REPLACED' });
+          if (turn.status !== 'running')
+            return reply.code(409).send({ error: '原回合已经结束', code: 'EXECUTION_NOT_ACTIVE' });
+        } catch (err) {
+          if (candidate.controlSource !== 'tracker' || !isFinalizingLiveExecution(threadId, access.userId, candidate))
+            throw err;
+          request.log.error({ err, invocationId: expectedInvocationId }, 'could not read the Windows finalizing turn');
+          finalizingStopReadFailed = true;
+        }
       }
       // Keep the tracker compare and its synchronous cancel adjacent: the canonical
       // child read above may have yielded while this slot moved to a newer parent.
@@ -587,18 +652,31 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
         catId,
         executionId: candidate.executionId ?? executionId,
         candidate,
+        providerFinalizing: isFinalizingLiveExecution(threadId, access.userId, candidate),
+        ...(finalizingStopReadFailed ? { finalizingStopReadFailed } : {}),
         request,
       });
       if (result.controlPlaneUnavailable) {
         reply.status(503);
         return {
-          error: '执行控制面暂时不可用，请重试',
-          code: 'EXECUTION_CONTROL_UNAVAILABLE',
+          error: result.error ?? '执行控制面暂时不可用，请重试',
+          code: result.code ?? 'EXECUTION_CONTROL_UNAVAILABLE',
         };
       }
+      const stopReceipt =
+        result.stopIntentPersistence === 'unconfirmed' ? { stopIntentPersistence: 'unconfirmed' } : {};
+      if (result.cancellationRequested)
+        return reply.code(202).send({
+          ok: true,
+          status: 'pending',
+          cancelled: false,
+          cancellationRequested: true,
+          ...stopReceipt,
+        });
       return {
         ok: true,
         cancelled: result.cancelled,
+        ...stopReceipt,
         ...(result.reconciled ? { reconciled: true } : {}),
         ...(candidate.executionId !== executionId ? { replaced: true } : {}),
       };

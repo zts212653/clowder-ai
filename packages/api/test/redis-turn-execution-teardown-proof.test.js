@@ -26,22 +26,29 @@ function client(t) {
 }
 
 for (const status of ['succeeded', 'failed', 'canceled', 'interrupted'])
-  test(`Redis atomically rejects ${status} without provider teardown proof`, { skip }, async (t) => {
+  test(`Redis separates Host ${status} from physical provider teardown`, { skip }, async (t) => {
     const redis = client(t);
     const store = new RedisTurnExecutionStore(redis);
     await store.createRunning(input('unknown'));
     await store.markProviderStarted('unknown', 0);
-    await assert.rejects(
-      store.transitionTerminal('unknown', { status, endedAt: 100, terminalReason: 'host_only' }),
-      /provider_teardown_unconfirmed/,
-    );
-    assert.equal((await store.get('unknown')).status, 'running');
-    assert.deepEqual(await redis.smembers('turnexec:running'), ['unknown']);
-    assert.deepEqual(await redis.smembers('turnexec:response-pending'), []);
+    if (status === 'succeeded') {
+      await assert.rejects(
+        store.transitionTerminal('unknown', { status, endedAt: 100, terminalReason: 'host_only' }),
+        /provider_teardown_unconfirmed/,
+      );
+    } else {
+      assert.equal(
+        (await store.transitionTerminal('unknown', { status, endedAt: 100, terminalReason: 'host_only' })).outcome,
+        'transitioned',
+      );
+      assert.equal((await store.get('unknown')).providerTeardownAt, undefined);
+    }
+    assert.equal((await store.get('unknown')).status, status === 'succeeded' ? 'running' : status);
+    assert.deepEqual(await redis.smembers('turnexec:running'), status === 'succeeded' ? ['unknown'] : []);
     await store.recordProviderTeardown('unknown', 0);
     assert.equal(
       (await store.transitionTerminal('unknown', { status, endedAt: 100, terminalReason: 'exact_stop' })).outcome,
-      'transitioned',
+      status === 'succeeded' ? 'transitioned' : 'already_terminal',
     );
     assert.equal((await new RedisTurnExecutionStore(redis).get('unknown')).status, status);
   });
@@ -106,3 +113,50 @@ test(
     assert.equal((await store.get('history')).status, 'failed');
   },
 );
+
+test('Redis honors a Stop recorded between the success read and terminal Lua', { skip }, async (t) => {
+  const redis = client(t);
+  const owner = new RedisTurnExecutionStore(redis);
+  const id = 'success-stop-race';
+  await owner.createRunning(input(id));
+  await owner.markProviderStarted(id, 10);
+  let terminalWrite = true;
+  const racingRedis = new Proxy(redis, {
+    get(target, key) {
+      if (key === 'eval')
+        return async (...args) => {
+          if (terminalWrite) {
+            terminalWrite = false;
+            assert.equal(await owner.recordUserStopRequested(id, 25), true);
+          }
+          return target.eval(...args);
+        };
+      const value = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const result = await new RedisTurnExecutionStore(racingRedis).transitionTerminal(id, {
+    status: 'succeeded',
+    endedAt: 24,
+    providerTeardownAt: 24,
+    respectRecordedUserStop: true,
+  });
+  assert.equal(result.outcome, 'transitioned');
+  assert.equal(result.record.status, 'canceled');
+  assert.equal(result.record.terminalReason, 'user_cancel');
+  assert.equal(result.record.endedAt, 25);
+  assert.equal(result.record.providerTeardownAt, 24);
+  assert.deepEqual(await owner.listOwedContinuations(), []);
+
+  const completed = 'success-before-stop';
+  await owner.createRunning(input(completed));
+  await owner.markProviderStarted(completed, 30);
+  const outcome = await owner.transitionTerminal(completed, {
+    status: 'succeeded',
+    endedAt: 31,
+    providerTeardownAt: 31,
+    respectRecordedUserStop: true,
+  });
+  assert.equal(outcome.record.status, 'succeeded');
+  assert.equal(await owner.recordUserStopRequested(completed, 32), false);
+});

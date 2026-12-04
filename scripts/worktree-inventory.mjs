@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 /** Read-only lifecycle receipts across every Git-registered linked path. */
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { associatedWorktrees, worktreeInventory } from './lib/worktree-inventory.mjs';
-import { mergedWorktreeNotices, releasedWorktreeNotices } from './lib/worktree-merged-notices.mjs';
+import { prWorktreeInventory, worktreeInventory } from './lib/worktree-inventory.mjs';
+import {
+  completedMergedNoticeRelease,
+  mergedWorktreeNotices,
+  releasedWorktreeNotices,
+} from './lib/worktree-merged-notices.mjs';
 import { readPrTruth } from './lib/worktree-pr.mjs';
+import { quarantineRoot } from './lib/worktree-quarantine.mjs';
+import { priorQuarantine, quarantinedNotices } from './worktree-notice-quarantine.mjs';
 import { mainRepoFrom } from './worktree-reaper.mjs';
 
 function parseOptions(argv) {
@@ -11,7 +18,12 @@ function parseOptions(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--notices') options.notices = true;
     else if (argv[i] === '--merged') options.merged = true;
-    else if (['--repo', '--pr'].includes(argv[i]) && argv[i + 1] && !argv[i + 1].startsWith('--'))
+    else if (argv[i] === '--quarantine-notices') options.quarantineNotices = true;
+    else if (
+      ['--repo', '--pr', '--released-notice', '--current-merged-notice'].includes(argv[i]) &&
+      argv[i + 1] &&
+      !argv[i + 1].startsWith('--')
+    )
       options[argv[i].slice(2)] = argv[++i];
     else throw new Error('usage: worktree-inventory [--repo path] [--pr pr:owner/repository#number | --notices]');
   }
@@ -21,15 +33,43 @@ function parseOptions(argv) {
 export function inventoryCommand(argv, readPr = readPrTruth) {
   const options = parseOptions(argv);
   const repo = mainRepoFrom(options.repo ?? process.cwd());
+  if (options.quarantineNotices) {
+    return { version: 1, repo, notices: quarantinedNotices(repo), unroutable: [] };
+  }
+  if (options['current-merged-notice']) {
+    const notice = JSON.parse(options['current-merged-notice']);
+    // A queued subject is exact and must not depend on the periodic poller's rotating batch.
+    const rows = worktreeInventory(repo).filter((row) => row.path === notice.path && row.owner === notice.owner);
+    const { notices, unknown } = mergedWorktreeNotices(repo, rows, { readPr });
+    const match = notices.find(
+      (row) =>
+        row.key === notice.key &&
+        row.userId === notice.userId &&
+        row.threadId === notice.threadId &&
+        row.sourceRef === notice.sourceRef,
+    );
+    return {
+      version: 1,
+      current: Boolean(match && !priorQuarantine(quarantineRoot(dirname(repo)), match)),
+      unresolved: unknown.length > 0,
+    };
+  }
+  if (options['released-notice']) {
+    if (options.pr || options.notices || options.merged) throw new Error('choose one exact release query');
+    return {
+      version: 1,
+      released: Boolean(completedMergedNoticeRelease(repo, JSON.parse(options['released-notice']), { readPr })),
+    };
+  }
   if (options.pr && options.notices) throw new Error('choose PR receipt or notices');
   if (options.pr) {
     const truth = readPr(options.pr);
-    const associated = associatedWorktrees({
+    const associated = prWorktreeInventory({
       repo,
       sourceRef: options.pr,
       commits: [...truth.commits, truth.mergedAt].filter(Boolean),
     });
-    const worktrees = associated.map((row) => ({
+    const worktrees = associated.worktrees.map((row) => ({
       ...row,
       disposition:
         row.retentionStatus === 'retained-until' && row.lifecycle.retention.sourceRef === options.pr
@@ -41,6 +81,8 @@ export function inventoryCommand(argv, readPr = readPrTruth) {
       repo,
       pr: truth,
       worktrees,
+      unknownWorktrees: associated.unknownWorktrees,
+      associationComplete: associated.unknownWorktrees.length === 0,
       unresolved: worktrees.filter((row) => row.disposition !== 'retained').length,
     };
   }
@@ -55,7 +97,7 @@ export function inventoryCommand(argv, readPr = readPrTruth) {
         notices: [
           ...worktrees.flatMap((row) => (row.notice && !mergedPaths.has(row.path) ? [row.notice] : [])),
           ...merged.notices,
-          ...(options.merged ? releasedWorktreeNotices(repo, worktrees) : []),
+          ...(options.merged ? [...releasedWorktreeNotices(repo, worktrees), ...quarantinedNotices(repo)] : []),
         ],
         unknownPrQueries: merged.unknown,
         unroutable: worktrees

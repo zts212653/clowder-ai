@@ -246,6 +246,7 @@ export type {
   McpSyncState,
   McpToolInfo,
   McpTransport,
+  PluginMcpToolIssue,
   ProbeState,
   SkillHealthSummary,
 } from './capability.js';
@@ -495,7 +496,6 @@ export {
   type AssetContextAttachment,
   type CliOutputQuoteSource,
   CONTEXT_ATTACHMENT_COMMENT_MAX_LENGTH,
-  CONTEXT_ATTACHMENT_MAX_COUNT,
   CONTEXT_ATTACHMENT_PROMPT_MAX_CHARS,
   CONTEXT_ATTACHMENT_QUOTE_MAX_LENGTH,
   CONTEXT_ATTACHMENT_VERSION,
@@ -507,6 +507,7 @@ export {
   type QuoteContextSource,
   serializeContextAttachmentsPrompt,
   type ThreadContextAttachment,
+  type WorkContextAttachment,
   type WorkspaceFileContextAttachment,
   type WorkspaceFileQuotePage,
   type WorkspaceFileQuoteReference,
@@ -545,7 +546,6 @@ export {
   DISTILLATION_SOURCE_EVENTS,
   isDistillationSourceEvent,
 } from './dossier-distillation.js';
-// Entity proposal types (F260 Phase A 实体治理)
 export type {
   EntityConflictContext,
   EntityConflictReason,
@@ -565,6 +565,8 @@ export {
   ENTITY_STANCES,
   ENTITY_VISIBILITY_SCOPES,
 } from './entity-proposal.js';
+// Entity proposal types (F260 Phase A 实体治理)
+export { type EntityProvenance, entityProvenanceSchema } from './entity-provenance.js';
 // F310 Phase B: source-owned custody, Task-owned entrusted work, and shared owner-read contracts.
 export {
   type CustodyAdmissionRequestV1,
@@ -1024,10 +1026,13 @@ export {
   subjectSeenOpportunityV1Schema,
   type ThreadOpenedOpportunityV1,
   threadOpenedOpportunityV1Schema,
+  workPreparationOpportunityV1Schema,
 } from './memory-cue.js';
 export { type ContextSourceEvidenceV1, contextSourceEvidenceV1Schema } from './memory-cue-context.js';
 export * from './memory-owner-lifecycle.js';
 export * from './memory-owner-views.js';
+export * from './memory-read.js';
+export * from './memory-read-usage.js';
 export {
   ASR_PERSON_MEMORY_REFLEX_ENTRY_V1,
   type AsrPersonMemoryDynamicSceneEntryV1,
@@ -1095,7 +1100,9 @@ export type {
   TimelineMessageKind,
 } from './message-lifecycle.js';
 export {
+  getLifecycleAppendOutcome,
   hasExactLifecycleProcessingDispatch,
+  isAppendRepeatSource,
   isLifecycleAppendFailure,
   isLifecycleInputReadReceipt,
   isLifecycleStoredMessageMetadata,
@@ -1344,12 +1351,14 @@ export type {
   PluginManagerListItem,
   PluginManagerListResponse,
   PluginManagerLiveState,
+  PluginManagerOperation,
   PluginManagerPackageSource,
   PluginManagerPublicOperation,
   PluginManagerSetEnabledRequest,
   PluginManagerUninstallRequest,
   PluginManifest,
   PluginMarketplaceSelection,
+  PluginMentionTarget,
   PluginOperationRow,
   PluginOperationRowAction,
   PluginOperationRows,
@@ -1401,6 +1410,7 @@ export {
 export type {
   CollectionSignalKind,
   ProfileUpdateApproveOverrides,
+  ProfileUpdateDiffSummary,
   ProfileUpdateProposal,
   ProfileUpdateProposalStatus,
   ProfileUpdateSignalProvenance,
@@ -1414,7 +1424,6 @@ export {
 } from './profile-update.js';
 export * from './profile-usage.js';
 export type {
-  ActiveParticipantInput,
   AssemblerInput,
   BootcampInput,
   CallableMentionsData,
@@ -1515,6 +1524,15 @@ export type {
   RefluxCategory,
   RefluxPattern,
 } from './reflux.js';
+export type {
+  RememberGroup,
+  RememberGroupRow,
+  RememberInput,
+  RememberItem,
+  RememberResult,
+  RememberRowResult,
+} from './remember.js';
+export { REMEMBER_QUIET_TARGETS, REMEMBER_TARGETS, rememberInputSchema, rememberItemSchema } from './remember.js';
 // F299 Phase D: transcript-owned provider request generations.
 export * from './request-generation-envelope.js';
 // Resolution types (F076 Phase 2 — 风险消解)
@@ -1588,6 +1606,8 @@ export type {
   SessionUsageSnapshot,
   StrategyAction,
 } from './session.js';
+export type { SessionCacheObservation, SessionCacheWarmth } from './session-cache.js';
+export { sessionCacheWarmthSchema } from './session-cache.js';
 // Session handoff proposal types (F225 Cat-Initiated Session Handoff)
 export type {
   CatHandoffNote,
@@ -1634,7 +1654,7 @@ export type {
   UpdateSliceInput,
 } from './slice.js';
 // Socket.IO room membership convergence contract shared by API and Web.
-export type { RoomJoinAck } from './socket-room.js';
+export type { ResponseStreamReplay, RoomJoinAck } from './socket-room.js';
 // SOP definition generated truth source (#748)
 export {
   DEVELOPMENT_SOP_DEFINITION,
@@ -1690,6 +1710,7 @@ export type {
 } from './study.js';
 // F335 交付二：回话下面那一排（一键提议 + 原地回执）
 export * from './suggestion.js';
+export * from './suggestion-desk.js';
 // Summary types (拍立得照片墙)
 export type {
   CreateSummaryInput,
@@ -1713,6 +1734,8 @@ export type {
   TaskItem,
   TaskKind,
   TaskProbeSpec,
+  TaskRecoveryIncident,
+  TaskRecoveryProjection,
   TaskStatus,
   UpdateTaskInput,
 } from './task.js';
@@ -1757,6 +1780,8 @@ export type {
 } from './thread-speed.js';
 // TTS types (F34 TTS Provider)
 export type {
+  CatVoiceOption,
+  CatVoiceResolution,
   ITtsProvider,
   TtsStreamEvent,
   TtsStreamRequest,
@@ -1764,6 +1789,7 @@ export type {
   TtsSynthesizeResult,
   TtsSynthesizeStreamEvent,
   TtsSynthesizeStreamOptions,
+  TtsVoiceSelection,
   VoiceChunkEvent,
   VoiceConfig,
   VoiceStreamEndEvent,
@@ -1787,6 +1813,7 @@ export type {
   TurnExecutionTerminalStatus,
   TurnOutputFence,
   TurnOutputFenceVerdict,
+  TurnResponseSettlement,
 } from './turn-execution.js';
 export * from './unified-attention.js';
 export * from './unified-attention-decision.js';
@@ -1816,6 +1843,8 @@ export {
   waitTerminationEventSchema,
   waitTerminationReasonSchema,
 } from './wait-termination.js';
+export * from './watcher.js';
+export * from './watcher-panel.js';
 export type {
   CheckStatus,
   ResumeCapsule,

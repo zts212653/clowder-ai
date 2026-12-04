@@ -16,7 +16,10 @@ import {
   type WalCheckpointResult,
 } from './memory-process-protocol.js';
 import { MemoryReadExecution, type MemoryReadSnapshot } from './memory-read-execution.js';
+import { ReadStopError } from './read-stop-diagnostics.js';
 import type { VectorRepackResult } from './repack-passage-vectors.js';
+import type { TastePullRecallRow } from './taste/taste-pull-recall-rows.js';
+import { publishVectorSearchDegrade, type VectorSearchDegradeRecord } from './vector-search-degrade-report.js';
 
 function decodeError(error: ProcessError): Error {
   const details = error.details;
@@ -43,6 +46,11 @@ class MemoryProcess {
     return this.pending;
   }
 
+  /** A worker process is running: a job sent here does not wait for a fork. */
+  get warm(): boolean {
+    return this.child?.connected === true;
+  }
+
   run<T>(
     job: MemoryProcessJob,
     options?: {
@@ -50,12 +58,16 @@ class MemoryProcess {
       deadlineAt?: number;
       embedding?: IEmbeddingService;
       onReadSnapshot?: (snapshot: MemoryReadSnapshot) => void;
+      onVectorStart?: () => void;
+      /** Receives the worker's degrade reports instead of the shared channel; the caller then publishes them. */
+      onVectorDegrade?: (record: VectorSearchDegradeRecord) => void;
     },
   ): Promise<T> {
     if (this.pending >= 64) return Promise.reject(new Error('Memory process queue is full'));
     this.pending++;
     const execution = job.kind === 'message-search' ? new MemoryReadExecution(job.kind) : undefined;
-    const ownsNativeWrite = job.kind === 'checkpoint' || job.kind === 'vector-repack';
+    const ownsNativeWrite =
+      job.kind === 'checkpoint' || job.kind === 'vector-repack' || job.kind === 'vector-generation-reconcile';
     return new Promise<T>((resolve, reject) => {
       const controller = new AbortController();
       let settled = false;
@@ -78,7 +90,8 @@ class MemoryProcess {
         error === undefined ? resolve(value as T) : reject(error);
       };
       const abort = () => {
-        const reason = options?.signal?.reason ?? new DOMException('Memory search deadline exceeded', 'TimeoutError');
+        const reason =
+          options?.signal?.reason ?? new ReadStopError('deadline_exceeded', 'Memory search deadline exceeded');
         controller.abort(reason);
         if (active) {
           // SIGKILL also interrupts native SQLite. Its open transaction rolls back.
@@ -124,6 +137,16 @@ class MemoryProcess {
             let nativeStartObserved = false;
             const onMessage = (message: ChildMessage) => {
               if (ownsNativeWrite && controller.signal.aborted) return;
+              if (message.type === 'message-vectors-started' && message.id === id) {
+                options?.onVectorStart?.();
+                return;
+              }
+              // The worker's stderr is dropped on success, and a degraded search succeeds.
+              if (message.type === 'read-diagnostic' && message.diagnostic.phase === 'vector-degrade') {
+                if (message.id === id)
+                  (options?.onVectorDegrade ?? publishVectorSearchDegrade)(message.diagnostic.degrade);
+                return;
+              }
               if (execution?.onMessage(message, id)) {
                 // Existing CJK progress/finish, plus at most one native-input start and final completion.
                 if (
@@ -246,7 +269,18 @@ export function runMemoryRead<T>(
   job: Extract<MemoryProcessJob, { kind: 'search' | 'message-search' }>,
   options?: Parameters<MemoryProcess['run']>[1],
 ): Promise<T> {
-  return (reads[0].load <= reads[1].load ? reads[0] : reads[1]).run<T>(job, options);
+  const [first, second] = reads;
+  // Fewer jobs first. With equal loads, the one whose worker is already running: the other may
+  // have been killed by a cancelled job, or never started, and would fork before it reads.
+  const idle =
+    first.load !== second.load
+      ? first.load < second.load
+        ? first
+        : second
+      : second.warm && !first.warm
+        ? second
+        : first;
+  return idle.run<T>(job, options);
 }
 export function runMemoryProjection<T>(job: Extract<MemoryProcessJob, { kind: 'project-mentions' }>): Promise<T> {
   return projections.run<T>(job);
@@ -262,13 +296,38 @@ export function runMemoryCheckpoint(
 }
 export function runMemoryVectorRepack(
   dbPath: string,
-  options: { signal?: AbortSignal; deadlineAt?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    deadlineAt?: number;
+    generationId?: import('./vector-generation-tables.js').VectorGenerationId;
+  } = {},
 ): Promise<VectorRepackResult> {
   return projections.run<VectorRepackResult>(
-    { kind: 'vector-repack', dbPath },
+    { kind: 'vector-repack', dbPath, generationId: options.generationId },
     { ...options, deadlineAt: options.deadlineAt ?? Date.now() + 120_000 },
   );
 }
 export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>): Promise<T> {
   return scans.run<T>(job);
+}
+
+/** Observatory scans share the existing scan child, without occupying foreground readers or the vector writer. */
+export function runMemoryTasteRecallRead(dbPath: string): Promise<readonly TastePullRecallRow[]> {
+  return scans.run({ kind: 'taste-recall-read', dbPath }, { deadlineAt: Date.now() + 5_000 });
+}
+
+/** Maintenance reads share the existing serial child, keeping both foreground read slots available. */
+export function runMemoryVectorGenerationRead<T>(
+  job: Extract<MemoryProcessJob, { kind: 'vector-generation-read' }>,
+  options: { signal?: AbortSignal; deadlineAt: number },
+): Promise<T> {
+  return projections.run<T>(job, options);
+}
+
+export function runMemoryVectorGenerationReconcile(
+  dbPath: string,
+  generationId: import('./vector-generation-tables.js').VectorGenerationId,
+  options: { signal?: AbortSignal; deadlineAt: number },
+): Promise<void> {
+  return projections.run<void>({ kind: 'vector-generation-reconcile', dbPath, generationId }, options);
 }

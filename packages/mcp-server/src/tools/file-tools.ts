@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { resolveAbsolutePath } from '../utils/path-utils.js';
 import { ensureDir, isPathAllowed } from '../utils/path-validator.js';
 import { authorizeInvocationTool, resolveInvocationEnv } from './invocation-auth.js';
+import { handlePublishedFileSlice } from './published-file-slice.js';
 
 const defineTool = defineMcpCanonicalFactory('file-tools.ts', undefined, {
   resourceFamily: 'evidence-navigation',
@@ -25,6 +26,7 @@ const defineTool = defineMcpCanonicalFactory('file-tools.ts', undefined, {
 export interface ToolResult {
   content: Array<{ type: 'text'; text: string }>;
   isError?: boolean;
+  structuredContent?: Record<string, unknown>;
 }
 
 /**
@@ -168,12 +170,17 @@ function resolveFileSlicePath(inputPath: string): { filePath: string; displayPat
  * cat_cafe_read_file_slice handler
  * Read a bounded, line-numbered file range for evidence drill-down.
  */
-export async function handleReadFileSlice(input: {
-  path: string;
-  startLine: number;
-  endLine?: number;
-  charOffset?: number;
-}): Promise<ToolResult> {
+export async function handleReadFileSlice(
+  input: {
+    path: string;
+    startLine: number;
+    endLine?: number;
+    charOffset?: number;
+    expectedRevision?: string;
+  },
+  authorityToolName = 'cat_cafe_read_file_slice',
+): Promise<ToolResult> {
+  if (input.path.startsWith('cat-cafe://published/')) return handlePublishedFileSlice(input, authorityToolName);
   const resolvedPath = resolveFileSlicePath(input.path);
   if ('error' in resolvedPath) {
     return errorResult(resolvedPath.error);
@@ -192,12 +199,17 @@ export async function handleReadFileSlice(input: {
   if (!isPathAllowed(filePath)) {
     return errorResult(`Access denied: ${filePath} is not within allowed directories`);
   }
-  await authorizeInvocationTool('cat_cafe_read_file_slice');
+  await authorizeInvocationTool(authorityToolName);
   if (!fs.existsSync(filePath)) {
     return errorResult(`File not found: ${filePath}`);
   }
 
   const stat = fs.statSync(filePath);
+  const versionOf = (value: fs.Stats) =>
+    `stat:${value.dev}:${value.ino}:${value.size}:${value.mtimeMs}:${value.ctimeMs}`;
+  const version = versionOf(stat);
+  if (input.expectedRevision !== undefined && input.expectedRevision !== version)
+    return errorResult('source_revision_changed; restart with a fresh file ref');
   if (!stat.isFile()) {
     return errorResult(`Not a file: ${filePath}`);
   }
@@ -277,8 +289,19 @@ export async function handleReadFileSlice(input: {
   if (text.length > FILE_SLICE_RESPONSE_MAX_CHARS) {
     return errorResult('File slice source path exceeds the bounded response budget; use a shorter permitted path');
   }
-  await authorizeInvocationTool('cat_cafe_read_file_slice');
-  return successResult(text);
+  await authorizeInvocationTool(authorityToolName);
+  const currentStat = fs.statSync(filePath, { throwIfNoEntry: false });
+  if (!currentStat || versionOf(currentStat) !== version) return errorResult('source_revision_changed during read');
+  return {
+    ...successResult(text),
+    structuredContent: {
+      version,
+      complete: !nextSlice,
+      ...(nextSlice
+        ? { nextRef: { kind: 'file', path: input.path, ...nextSlice, endLine: nextEndLine, expectedRevision: version } }
+        : {}),
+    },
+  };
 }
 
 /**
@@ -401,7 +424,7 @@ export const fileSliceTools = [
     name: 'cat_cafe_read_file_slice',
     description:
       'Read a bounded line range from a file within allowed directories. ' +
-      'Use after search_evidence returns a sourcePath. Returns numbered text within a 24k character budget; follow the returned startLine/charOffset for a long-line continuation. Read-only; rejects paths outside allowed directories.',
+      'Use when: reading a known file or a search result drillDown path. NOT for: finding unknown documents (use search_evidence). Output: numbered text within a 24k character budget; follow startLine/charOffset for continuation. Published references verify the indexed content hash against the current lawful source; changed or forgotten content requires a fresh search. Read-only; the same allowed-directory checks apply to published and ordinary files.',
     inputSchema: readFileSliceInputSchema,
     handler: handleReadFileSlice,
     governance: {

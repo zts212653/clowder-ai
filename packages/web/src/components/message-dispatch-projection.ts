@@ -1,9 +1,11 @@
 import {
   hasExactLifecycleProcessingDispatch,
+  isTargetResponseTerminal,
   type LifecycleActiveRun,
   type LifecycleDispatchRef,
   type LifecycleStoredMessageMetadata,
 } from '@cat-cafe/shared';
+import { dispatchReceiptDisplay } from '@/lib/dispatch-receipt-display';
 import type { ChatMessage } from '@/stores/chat-types';
 
 export interface MessageDispatchAvatarProjection {
@@ -32,7 +34,7 @@ function deliveredProjection(ref: LifecycleDispatchRef): MessageDispatchAvatarPr
 
 function linkedProjection(
   ref: LifecycleDispatchRef,
-  phase: 'processing' | 'settled',
+  phase: 'delivered' | 'processing' | 'settled',
   linkedAt: number,
 ): MessageDispatchAvatarProjection {
   return {
@@ -82,6 +84,25 @@ function projectDispatchRef(
     : null;
 }
 
+/** The Host alone writes this system carrier; its exact source/ref is the receipt. */
+export function pluginDeliveryReceipt(message: ChatMessage | undefined) {
+  if (message?.from?.kind !== 'system' || message.from.service !== 'plugin_delivery') return undefined;
+  const receipt = message.extra?.pluginAddressedReceipt as
+    | { targetId?: unknown; inputMessageId?: unknown; accepted?: unknown; phase?: unknown }
+    | undefined;
+  return receipt &&
+    typeof receipt.targetId === 'string' &&
+    typeof receipt.inputMessageId === 'string' &&
+    typeof receipt.accepted === 'boolean'
+    ? (receipt as {
+        targetId: string;
+        inputMessageId: string;
+        accepted: boolean;
+        phase?: 'sending' | 'accepted' | 'unconfirmed';
+      })
+    : undefined;
+}
+
 /**
  * The only live dispatch projection. It consumes exact source/ref/response/run
  * identities and fails closed whenever those records disagree or are ambiguous.
@@ -98,6 +119,19 @@ export function projectMessageDispatchAvatars(
   return refs.flatMap((ref): MessageDispatchAvatarProjection[] => {
     if (targetCounts.get(ref.targetId) !== 1) return [];
     const statusMessage = exactMessageById(timelineMessages, ref.statusMessageId);
+    const receipt = pluginDeliveryReceipt(statusMessage);
+    if (receipt?.inputMessageId === message.id && receipt.targetId === ref.targetId)
+      return [
+        linkedProjection(
+          ref,
+          statusMessage?.extra?.targetResponse && isTargetResponseTerminal(statusMessage.extra.targetResponse.status)
+            ? 'settled'
+            : statusMessage?.extra?.targetResponse?.status === 'processing'
+              ? 'processing'
+              : 'delivered',
+          statusMessage!.timestamp,
+        ),
+      ];
     const statusLifecycle = statusMessage?.lifecycle;
     if (!statusLifecycle) return [deliveredProjection(ref)];
     const linked = projectDispatchRef(message.id, refs, ref, statusLifecycle, activeRuns);
@@ -110,6 +144,13 @@ export function isLinkedDeliveryFailureCarrier(
   message: ChatMessage,
   timelineMessages: readonly ChatMessage[],
 ): boolean {
+  const receipt = pluginDeliveryReceipt(message);
+  if (receipt)
+    return (
+      exactMessageById(timelineMessages, receipt.inputMessageId)?.lifecycle?.dispatchRefs?.some(
+        (ref) => ref.targetId === receipt.targetId && ref.statusMessageId === message.id,
+      ) ?? false
+    );
   const lifecycle = message.lifecycle;
   if (lifecycle?.kind !== 'delivery_failure') return false;
   // A targetless origin failure has no source/member settlement to absorb it.
@@ -126,5 +167,99 @@ export function isLinkedDeliveryFailureCarrier(
       source.lifecycle?.dispatchRefs?.filter(
         (ref) => ref.targetId === targetId && ref.phase === 'settled' && ref.statusMessageId === message.id,
       ).length === 1,
+  );
+}
+
+export function resolveUnloadedDispatchReply(input: {
+  message: ChatMessage;
+  targetId: string;
+  ref: LifecycleDispatchRef | undefined;
+  linkedMessage: ChatMessage | undefined;
+  timelineMessages: readonly ChatMessage[];
+  activeRuns: readonly LifecycleActiveRun[];
+  disqualified: boolean;
+}) {
+  const { message, targetId, ref, linkedMessage, timelineMessages, activeRuns, disqualified } = input;
+  const selfIndex = timelineMessages.findIndex((candidate) => candidate.id === message.id);
+  const statusId = ref?.statusMessageId;
+  const matchingRuns =
+    !linkedMessage && !disqualified && ref?.phase === 'dispatched' && statusId
+      ? activeRuns.filter(
+          (run) =>
+            run.targetId === targetId && run.responseMessageId === statusId && run.inputMessageIds.includes(message.id),
+        )
+      : [];
+  const exactActiveRun = matchingRuns.length === 1 ? matchingRuns[0] : undefined;
+  const unloadedActiveAppended =
+    exactActiveRun !== undefined &&
+    exactActiveRun.inputMessageIds.indexOf(message.id) > 0 &&
+    message.timestamp > exactActiveRun.startedAt;
+  const unloadedSettledAppended =
+    !linkedMessage &&
+    !disqualified &&
+    ref?.phase === 'settled' &&
+    Boolean(statusId) &&
+    Boolean(ref.appendDelivery || ref.appendAcceptance);
+  return {
+    selfIndex,
+    exactActiveRun,
+    unloadedSettledAppended,
+    unloadedLinkedReply: unloadedActiveAppended || unloadedSettledAppended,
+  };
+}
+
+export function resolveDispatchReplyArrow(input: {
+  message: ChatMessage;
+  replyMessageId: string | undefined;
+  linkedMessage: ChatMessage | undefined;
+  timelineMessages: readonly ChatMessage[];
+  selfIndex: number;
+  appended: boolean;
+  unloadedLinkedReply: boolean;
+}): '↑' | '↓' {
+  const { message, replyMessageId, linkedMessage, timelineMessages, selfIndex, appended, unloadedLinkedReply } = input;
+  const replyIndex = replyMessageId ? timelineMessages.findIndex((candidate) => candidate.id === replyMessageId) : -1;
+  return (
+    selfIndex >= 0 && replyIndex >= 0
+      ? replyIndex < selfIndex
+      : unloadedLinkedReply || appended || (linkedMessage !== undefined && linkedMessage.timestamp < message.timestamp)
+  )
+    ? '↑'
+    : '↓';
+}
+
+export function projectAppendedInputReceipts(
+  response: ChatMessage,
+  timelineMessages: readonly ChatMessage[],
+): readonly ChatMessage[] {
+  if (
+    response.lifecycle?.kind !== 'response' ||
+    response.lifecycle.inputEntryIds.length < 2 ||
+    response.lifecycle.inputMessageIds.length < 2
+  ) {
+    return [];
+  }
+  const startedAt = response.lifecycle.startedAt;
+  const byId = new Map(timelineMessages.map((message) => [message.id, message]));
+  return response.lifecycle.inputMessageIds.slice(1).flatMap((messageId) => {
+    const source = byId.get(messageId);
+    return source && source.timestamp > startedAt ? [source] : [];
+  });
+}
+
+/** Only the exact delivered source × response can supply a read observation. */
+export function appendedInputReadDisplay(source: ChatMessage, response: ChatMessage) {
+  const lifecycle = response.lifecycle;
+  const refs =
+    lifecycle?.kind === 'response'
+      ? (source.lifecycle?.dispatchRefs?.filter(
+          (ref) => ref.targetId === lifecycle.targetId && ref.statusMessageId === response.id,
+        ) ?? [])
+      : [];
+  const ref = refs.length === 1 ? refs[0] : undefined;
+  return dispatchReceiptDisplay(
+    ref,
+    lifecycle?.kind === 'response' && lifecycle.status === 'processing',
+    source.lifecycle,
   );
 }

@@ -14,8 +14,11 @@ import type {
   TurnOutputFence,
   TurnOutputFenceVerdict,
 } from '../../stores/ports/TurnExecutionStore.js';
-import { extractRichFromText } from '../routing/rich-block-extract.js';
-import { sanitizeInjectedContent } from '../routing/route-helpers.js';
+import { restoreTextSourceParts } from '../../text-provenance.js';
+import { projectAuthoredTextParts } from '../message-output-authored-text.js';
+import { prepareResponseText } from '../routing/response-text.js';
+import { isContinuationMessage } from './restart-continuation/RestartContinuation.js';
+import { RESTART_SHUTDOWN_REPEAT_TERMINAL_REASON } from './stop-reason-wording.js';
 
 /**
  * F117 KD-21: a streaming draft is the in-flight body of its response R and lives exactly as long as
@@ -46,7 +49,8 @@ export interface ResponseDraftSettlementDeps {
    * response-pending ledger entry clears once R is confirmed terminal. Without it the fence cannot
    * be read, so no draft is published.
    */
-  turnStore?: Pick<ITurnExecutionStore, 'get' | 'clearResponsePending'>;
+  turnStore?: Pick<ITurnExecutionStore, 'get' | 'clearResponsePending'> &
+    Partial<Pick<ITurnExecutionStore, 'markResponseSettled'>>;
   /**
    * Resolves the fence of a turn recorded before the fence existed: its parent invocation records
    * whether the dispatch carried action custody. Without it such a turn's draft is withheld.
@@ -59,6 +63,8 @@ export interface ResponseDraftSettlementDeps {
 }
 
 export interface ResponseDraftSettlementInput {
+  /** Only the route which completed without admitting R can supply this fact. A recovery read returning null cannot. */
+  noResponseProof?: 'route_completed_without_response_admission';
   userId: string;
   threadId: string;
   /** The child turn id that keys both R and its draft. */
@@ -88,9 +94,45 @@ export type ResponseDraftSettlement =
   | { kind: 'committed' | 'already_terminal'; message: StoredMessage }
   | { kind: 'no_response' };
 
-export async function settleResponseFromDraft(
+type DraftTerminalInput =
+  | ResponseDraftSettlementInput
+  | (Omit<ResponseDraftSettlementInput, 'status' | 'reason'> & {
+      status: 'completed';
+      reason?: never;
+    });
+
+/** Only an online owner with a known completed turn and its exact stop proof can publish success. */
+export function settleOnlineProviderResponseFromDraft(
+  deps: ResponseDraftSettlementDeps,
+  turn: TurnExecutionRecord,
+): Promise<ResponseDraftSettlement> {
+  if (turn.status === 'running' || turn.providerTeardownAt === undefined)
+    throw new Error('provider_teardown_unconfirmed');
+  return settleDraftTerminal(
+    deps,
+    {
+      userId: turn.userId,
+      threadId: turn.threadId,
+      invocationId: turn.invocationId,
+      ...(turn.status === 'succeeded'
+        ? { status: 'completed', endedAt: turn.endedAt ?? turn.providerTeardownAt }
+        : responseOutcomeForEndedTurn(turn)),
+    },
+    true,
+  );
+}
+
+export function settleResponseFromDraft(
   deps: ResponseDraftSettlementDeps,
   input: ResponseDraftSettlementInput,
+): Promise<ResponseDraftSettlement> {
+  return settleDraftTerminal(deps, input);
+}
+
+async function settleDraftTerminal(
+  deps: ResponseDraftSettlementDeps,
+  input: DraftTerminalInput,
+  onlineProvider = false,
 ): Promise<ResponseDraftSettlement> {
   const response = await deps.messageStore.getByIdempotencyKey(
     input.userId,
@@ -98,9 +140,21 @@ export async function settleResponseFromDraft(
     lifecycleResponseIdempotencyKey(input.invocationId),
   );
   if (response?.lifecycle?.kind !== 'response') {
+    const child = await deps.turnStore?.get(input.invocationId);
+    if (
+      child?.executionKind === 'ordinary' &&
+      child.responseSettlement?.kind !== 'no_response' &&
+      input.noResponseProof !== 'route_completed_without_response_admission'
+    )
+      throw new Error('response_admission_unconfirmed');
     // No R will ever take this draft's body. Drafts no longer expire (F117 KD-23), so it goes before
     // the turn leaves the ledger, like every other settlement.
     await deps.draftStore?.delete(input.userId, input.threadId, input.invocationId);
+    await deps.turnStore?.markResponseSettled?.(input.invocationId, {
+      kind: 'no_response',
+      reason: 'recovered_no_response',
+      settledAt: Math.max(Date.now(), input.endedAt),
+    });
     await deps.turnStore?.clearResponsePending(input.invocationId);
     return { kind: 'no_response' };
   }
@@ -125,8 +179,13 @@ export async function settleResponseFromDraft(
     settled.message = recovered.message;
   }
   await settleLifecycleResponseInputs(deps.messageStore, settled.message, settled.message.id);
-  deps.emit?.(input.userId, settled.message);
+  if (!onlineProvider || settled.kind === 'committed') deps.emit?.(input.userId, settled.message);
   await deps.draftStore?.delete(input.userId, input.threadId, input.invocationId);
+  await deps.turnStore?.markResponseSettled?.(input.invocationId, {
+    kind: 'message',
+    messageId: settled.message.id,
+    settledAt: Math.max(Date.now(), input.endedAt),
+  });
   await deps.turnStore?.clearResponsePending(input.invocationId);
   return settled;
 }
@@ -193,8 +252,10 @@ export async function requireTurnOutputAllowed(
 type DraftDisposition = 'publish' | 'withhold' | 'reject';
 
 /** Only an open or allowed turn may publish its draft; anything unreadable is withheld. */
-async function draftDisposition(deps: ResponseDraftSettlementDeps, invocationId: string): Promise<DraftDisposition> {
-  const turn = deps.turnStore ? await deps.turnStore.get(invocationId) : null;
+async function draftDisposition(
+  deps: ResponseDraftSettlementDeps,
+  turn: TurnExecutionRecord | null,
+): Promise<DraftDisposition> {
   if (!turn) return 'withhold';
   const fence = turn.outputFence ?? (await legacyOutputFence(deps, turn));
   if (fence === 'rejected') return 'reject';
@@ -219,13 +280,31 @@ async function legacyOutputFence(
 async function commitFromDraft(
   deps: ResponseDraftSettlementDeps,
   response: StoredMessage,
-  input: ResponseDraftSettlementInput,
+  input: DraftTerminalInput,
 ): Promise<{ kind: 'committed' | 'already_terminal'; message: StoredMessage }> {
-  const disposition = await draftDisposition(deps, input.invocationId);
+  const turn = (await deps.turnStore?.get(input.invocationId)) ?? null;
+  const disposition = await draftDisposition(deps, turn);
+  const triggerId = turn?.causal?.triggerMessageId;
+  const repeatRestart =
+    disposition !== 'reject' &&
+    input.status === 'interrupted' &&
+    input.reason === 'process_restart' &&
+    triggerId &&
+    isContinuationMessage(await deps.messageStore.getById(triggerId));
+  const terminalInput: DraftTerminalInput =
+    input.status === 'completed' && disposition !== 'publish'
+      ? { ...input, status: 'interrupted', reason: 'route_output_commit_unconfirmed' }
+      : repeatRestart
+        ? { ...input, reason: RESTART_SHUTDOWN_REPEAT_TERMINAL_REASON }
+        : input;
   const patch =
     disposition === 'reject'
       ? rejectedOutputPatch(response, input)
-      : terminalPatchFromDraft(response, disposition === 'publish' ? await readDraft(deps, input) : undefined, input);
+      : terminalPatchFromDraft(
+          response,
+          disposition === 'publish' ? await readDraft(deps, input) : undefined,
+          terminalInput,
+        );
   const result = await commitFailedTerminal(deps, response, patch);
   if (result.kind === 'applied' || result.kind === 'replayed') return { kind: 'committed', message: result.message };
   const endedByAnotherWriter =
@@ -262,7 +341,7 @@ async function commitFailedTerminal(
 
 async function readDraft(
   deps: ResponseDraftSettlementDeps,
-  input: ResponseDraftSettlementInput,
+  input: DraftTerminalInput,
 ): Promise<DraftRecord | undefined> {
   if (!deps.draftStore) return undefined;
   const drafts = await deps.draftStore.getByThread(input.userId, input.threadId);
@@ -272,7 +351,7 @@ async function readDraft(
 function terminalPatchFromDraft(
   response: StoredMessage,
   draft: DraftRecord | undefined,
-  input: ResponseDraftSettlementInput,
+  input: DraftTerminalInput,
 ): LifecycleResponseTerminalPatch {
   const streamed = streamedContent(response, draft, input.explanation);
   const toolEvents = draft?.toolEvents ? draft.toolEvents.filter(isStoredToolEvent) : response.toolEvents;
@@ -283,9 +362,10 @@ function terminalPatchFromDraft(
     invocationId: input.invocationId,
     status: input.status,
     completedAt: Math.max(input.endedAt, startedAt),
-    reason: input.reason,
+    ...(input.reason ? { reason: input.reason } : {}),
     content: streamed.content,
     ...retainedResponseFields(response),
+    ...(input.status === 'completed' && draft?.metadata ? { metadata: draft.metadata } : {}),
     ...(toolEvents?.length ? { toolEvents } : {}),
     ...(extra ? { extra } : {}),
     ...(thinking ? { thinking } : {}),
@@ -293,10 +373,7 @@ function terminalPatchFromDraft(
 }
 
 /** A rejected output ends R exactly as the route's own rejection does: empty, whatever its draft held. */
-function rejectedOutputPatch(
-  response: StoredMessage,
-  input: ResponseDraftSettlementInput,
-): LifecycleResponseTerminalPatch {
+function rejectedOutputPatch(response: StoredMessage, input: DraftTerminalInput): LifecycleResponseTerminalPatch {
   const startedAt = response.lifecycle?.kind === 'response' ? response.lifecycle.startedAt : input.endedAt;
   return {
     invocationId: input.invocationId,
@@ -314,10 +391,21 @@ function streamedContent(
   draft: DraftRecord | undefined,
   explanation: string | undefined,
 ): { content: string; blocks: RichBlock[] } {
+  const parts = draft
+    ? restoreTextSourceParts(draft.content, draft.textProvenance, {
+        threadId: response.threadId,
+        catId: response.catId ?? '',
+        turnInvocationId: response.lifecycle?.kind === 'response' ? response.lifecycle.invocationId : '',
+      })
+    : [];
   const streamed = draft
-    ? extractRichFromText(sanitizeInjectedContent(draft.content))
-    : { cleanText: response.content, blocks: [] };
-  const body = streamed.cleanText.trim();
+    ? prepareResponseText(
+        draft.content,
+        { projectAuthoredText: (transform) => projectAuthoredTextParts(parts, transform) },
+        false,
+      )
+    : { content: response.content, blocks: [] };
+  const body = streamed.content.trim();
   const suffix = explanation && !body.includes(explanation) ? [explanation] : [];
   return { content: [body, ...suffix].filter(Boolean).join('\n\n'), blocks: streamed.blocks };
 }

@@ -1,6 +1,7 @@
 import type { ListenDocumentIdentity, ListenDocumentState } from '@cat-cafe/shared';
+import { VoiceSelectionSequence } from './cat-voice-synthesis.js';
 import type { DocumentListenRepository, ListenDocumentKey } from './DocumentListenRepository.js';
-import type { ListenAssetService, ListenSynthesisOptions } from './ListenAssetService.js';
+import type { ListenAssetService, PreparedListenSynthesis } from './ListenAssetService.js';
 
 export interface EphemeralListenSentence {
   anchor: string;
@@ -13,11 +14,13 @@ export interface DocumentCacheRunProjection {
 }
 
 interface ActiveRun {
+  selections: VoiceSelectionSequence;
   key: ListenDocumentKey;
   contentDigest: string;
   synthesisFingerprint: string;
   sentences: EphemeralListenSentence[];
   controller: AbortController;
+  synthesis: PreparedListenSynthesis;
 }
 
 interface RunError {
@@ -39,10 +42,17 @@ export class DocumentCacheRunManager {
     key: ListenDocumentKey;
     identity: ListenDocumentIdentity;
     sentences: EphemeralListenSentence[];
-    synthesis?: ListenSynthesisOptions;
+    synthesis: PreparedListenSynthesis;
     startAnchor?: string;
   }): DocumentCacheRunProjection {
-    const synthesisFingerprint = this.assets.getSynthesisFingerprint(input.synthesis);
+    const synthesisFingerprint = input.synthesis.fingerprint;
+    if (input.synthesis.request.refAudio && !input.synthesis.request.refAudioData) {
+      const documentKey = keyOf(input.key);
+      this.cancelByKey(documentKey);
+      const message = '参考内容尚不能核验，暂不能预制为当前声线缓存；已有文档录音仍可回放。';
+      this.errors.set(documentKey, { contentDigest: input.identity.contentDigest, synthesisFingerprint, message });
+      return { active: false, error: message };
+    }
     this.repository.prepareCacheRun(
       input.key,
       input.identity.contentDigest,
@@ -64,14 +74,16 @@ export class DocumentCacheRunManager {
     if (isComplete(state)) return { active: false };
 
     const run: ActiveRun = {
+      selections: new VoiceSelectionSequence(),
       key: input.key,
       contentDigest: input.identity.contentDigest,
       synthesisFingerprint,
       sentences: orderedFrom(input.sentences, input.startAnchor),
       controller: new AbortController(),
+      synthesis: input.synthesis,
     };
     this.runs.set(documentKey, run);
-    void this.advance(documentKey, run, input.synthesis);
+    void this.advance(documentKey, run);
     return { active: true };
   }
 
@@ -134,10 +146,10 @@ export class DocumentCacheRunManager {
     this.errors.clear();
   }
 
-  private async advance(documentKey: string, run: ActiveRun, synthesis?: ListenSynthesisOptions): Promise<void> {
+  private async advance(documentKey: string, run: ActiveRun): Promise<void> {
     try {
       for (const sentence of run.sentences) {
-        if (!(await this.cacheSentence(documentKey, run, sentence, synthesis))) return;
+        if (!(await this.cacheSentence(documentKey, run, sentence))) return;
       }
     } catch (error) {
       this.recordError(documentKey, run, error);
@@ -150,19 +162,27 @@ export class DocumentCacheRunManager {
     documentKey: string,
     run: ActiveRun,
     sentence: EphemeralListenSentence,
-    synthesis?: ListenSynthesisOptions,
   ): Promise<boolean> {
     if (!this.isCurrent(documentKey, run)) return false;
     const state = this.repository.loadDocument(run.key);
     if (state?.sentences.some(({ anchor, assetId }) => anchor === sentence.anchor && assetId)) return true;
-    const asset = await this.assets.getOrCreate(sentence.text, { synthesis, signal: run.controller.signal });
-    if (!this.isCurrent(documentKey, run)) return false;
-    const linked = this.repository.setSentenceAssetIfCurrent(run.key, {
-      contentDigest: run.contentDigest,
-      synthesisFingerprint: run.synthesisFingerprint,
-      anchor: sentence.anchor,
-      assetId: asset.assetId,
+    const asset = await this.assets.getOrCreate(sentence.text, {
+      preparedSynthesis: run.synthesis,
+      signal: run.controller.signal,
     });
+    if (!this.isCurrent(documentKey, run)) return false;
+    if (asset.voiceSelection) run.selections.observe(asset.voiceSelection);
+    if (asset.reusable === false) throw new Error('读取端未确认本次参考内容，已完成缓存保留，本句未挂为当前声线缓存。');
+    const linked = this.repository.setSentenceAssetIfCurrent(
+      run.key,
+      {
+        contentDigest: run.contentDigest,
+        synthesisFingerprint: run.synthesisFingerprint,
+        anchor: sentence.anchor,
+        assetId: asset.assetId,
+      },
+      (assetId) => this.assets.isAssetAvailable(assetId),
+    );
     if (!linked) return false;
     // The provider's existing single worker arbitrates real synthesis. Yield at
     // a sentence boundary so a playback miss can join before another cache miss.

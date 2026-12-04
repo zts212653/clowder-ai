@@ -1,5 +1,9 @@
 import { type CloudBindingRefusal, catRegistry } from '@cat-cafe/shared';
-import { resolveCloudConversationCat } from '../domains/cats/services/cloud-bridge/cloud-conversation-identity.js';
+import {
+  type CloudConversationProvider,
+  cloudConversationProviderOf,
+  resolveCloudConversationCat,
+} from '../domains/cats/services/cloud-bridge/cloud-conversation-identity.js';
 import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
 /**
  * Thread API Routes
@@ -75,7 +79,7 @@ import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { CHATGPT_CHAT_URL_REGEX } from '../utils/chatgpt-chat-url.js';
-import { migrateStoredProjectPath, resolvePersistentProjectPathDetailed } from '../utils/persistent-project-path.js';
+import { migrateStoredProjectPath, validateNewProjectPath } from '../utils/persistent-project-path.js';
 import { resolveStrictUserId, resolveUserId } from '../utils/request-identity.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
 import { readRecentWorksView } from './recent-works-view.js';
@@ -92,6 +96,7 @@ const WRITE_OPS = new Set(['edit', 'create', 'delete']);
 const recentWorksQuerySchema = z
   .object({
     view: z.literal('recent-works'),
+    projectId: z.string().min(1).max(4096).optional(),
     limit: z.coerce.number().int().min(1).max(12).default(3),
   })
   .strict();
@@ -691,6 +696,8 @@ const createThreadSchema = z
 const listThreadsSchema = z.object({
   /** Lightweight list projection used by the Sidebar. */
   view: z.enum(['sidebar']).optional(),
+  scope: z.literal('startup').optional(),
+  activeThreadId: z.string().min(1).max(200).optional(),
   projectPath: z.string().min(1).max(500).optional(),
   q: z.string().trim().min(1).max(200).optional(),
   backlogItemIds: z.string().trim().min(1).max(4000).optional(),
@@ -724,15 +731,14 @@ async function resolveCreateThreadProjectPath(
   }
 
   if (projectPath && projectPath !== 'default') {
-    const resolved = await resolvePersistentProjectPathDetailed(projectPath);
+    const resolved = await validateNewProjectPath(projectPath);
     if (!resolved.ok) {
-      const runtimeConfigError = ['runtime_root_invalid', 'runtime_workspace_missing'].includes(resolved.reason);
       return {
         ok: false,
-        statusCode: runtimeConfigError ? 500 : 400,
-        error: runtimeConfigError
-          ? `Unable to resolve persistent workspace: ${resolved.message ?? resolved.reason}`
-          : 'Invalid projectPath: must be an existing directory under allowed roots',
+        statusCode: resolved.restriction
+          ? { configuration_unknown: 500, runtime_read_only: 403 }[resolved.restriction]
+          : 400,
+        error: resolved.error,
       };
     }
     return { ok: true, projectPath: resolved.path };
@@ -1030,6 +1036,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     const {
       view,
+      scope,
+      activeThreadId,
       projectPath,
       q,
       backlogItemIds,
@@ -1052,6 +1060,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       includeConciergeRaw === undefined;
     const sidebarCompositionStartedAt = isCanonicalSidebarSnapshot ? performance.now() : null;
     const sidebarTiming = isCanonicalSidebarSnapshot ? createSidebarCompositionTimer() : undefined;
+    const startup = isCanonicalSidebarSnapshot && scope === 'startup';
     const userId = resolveUserId(request, { defaultUserId: 'default-user' });
     if (!userId) return { threads: [] };
     const resolveListProjectPath = createThreadProjectPathResolver();
@@ -1098,6 +1107,27 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threads.push(canonical);
     }
     sidebarTiming?.mark('conciergeAttachMs');
+    const isVisible = (thread: Thread) =>
+      !isConciergeThread(thread) ||
+      thread.id === canonicalConciergeId ||
+      (includeConcierge && thread.createdBy === userId);
+    let hasOlderThreads: boolean | undefined;
+    if (startup) {
+      // Keep every persisted pin and the linked conversation. Only the selected rows need migration and unread reads.
+      const visible = threads.filter(isVisible);
+      let recent = 32;
+      threads = visible.filter(
+        (thread) =>
+          thread.pinned ||
+          thread.favorited ||
+          thread.systemKind != null ||
+          thread.id === 'default' ||
+          thread.id === activeThreadId ||
+          thread.id === canonicalConciergeId ||
+          recent-- > 0,
+      );
+      hasOlderThreads = threads.length < visible.length;
+    }
     threads = await mapThreadList(threads, async (thread) =>
       sanitizeThreadForResponse(await migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath), userId),
     );
@@ -1105,12 +1135,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     // Keep only this owner's canonical concierge carrier discoverable. Stale
     // same-kind orphans cannot become duplicate history entries.
-    threads = threads.filter(
-      (thread) =>
-        !isConciergeThread(thread) ||
-        thread.id === canonicalConciergeId ||
-        (includeConcierge && thread.createdBy === userId),
-    );
+    if (!startup) threads = threads.filter(isVisible);
 
     // F058 Phase G: Match threads by feature IDs in titles
     if (featureIds) {
@@ -1217,6 +1242,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     const response = {
       threads: threads.map((thread) => projectThreadForListView(thread, view, presenceByThread?.get(thread.id))),
+      ...(startup ? { hasOlderThreads } : {}),
     };
     sidebarTiming?.mark('dtoProjectMs');
     if (sidebarCompositionStartedAt !== null) {
@@ -1321,9 +1347,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       await threadStore.updateTitle(id, title);
       try {
         opts.indexBuilder?.markThreadDirty(id);
-        await opts.indexBuilder?.flushDirtyThreads?.();
       } catch (err) {
-        log.warn({ err, threadId: id }, 'failed to refresh thread evidence index after title update');
+        log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
       }
     }
     if (pinned !== undefined) await threadStore.updatePin(id, pinned);
@@ -1447,7 +1472,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     // F202 h3c-2: which cat's binding is the thread's ChatGPT conversation is the Host's answer, not
     // a fixed id — the panel lists the binding of the configured cloud cat, and none when the
     // provider has no cat or several.
-    return { bindings, cloudCat: resolveCloudConversationCat(catRegistry, 'chatgpt') };
+    // The contract provider each cloud cat converses through: a client draws a cat's conversation
+    // choice by provider, without knowing the Host's cat → provider table.
+    const providers: Record<string, CloudConversationProvider> = {};
+    for (const catId of Object.keys(catRegistry.getAllConfigs())) {
+      const provider = cloudConversationProviderOf(catRegistry, catId);
+      if (provider) providers[catId] = provider;
+    }
+    return { bindings, cloudCat: resolveCloudConversationCat(catRegistry, 'chatgpt'), providers };
   });
 
   // PATCH /api/threads/:id/cloud-bindings — STRICT user-owned only.
@@ -1530,11 +1562,11 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     try {
       const thread = await threadStore.get(id);
+      const userId = resolveUserId(request, {});
 
       // F095 Phase G + F192 livefix: Protect system threads from casual deletion.
-      // Covers both IM Hub (connectorHubState) and eval domain (systemKind) threads.
       // Requires explicit ?force=true query param to proceed.
-      if (thread?.connectorHubState || thread?.systemKind) {
+      if (thread?.systemKind) {
         const { force } = request.query as { force?: string };
         if (force !== 'true') {
           reply.status(403);
@@ -1553,11 +1585,19 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         return { error: 'Cannot delete this thread' };
       }
 
+      const ownerUserId = thread && !SYSTEM_USER_IDS.has(thread.createdBy) ? thread.createdBy : userId;
+      if (ownerUserId) {
+        opts.socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', {
+          ownerUserId,
+          threadId: id,
+          reason: 'access_revoked',
+        });
+      }
+
       // B-4: Cascade delete guide session to prevent stale sessions on deleted threads
       void opts.guideSessionStore?.delete(id).catch(() => {});
 
       // I-2: Audit thread deletion for traceability (best-effort, don't block response)
-      const userId = resolveUserId(request, {});
       void getEventAuditLog()
         .append({
           threadId: id,
@@ -1661,9 +1701,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       const receipts: AppliedWorkspaceReceiptMessage[] = [];
       const messageArtifacts = messageStore
         ? await measure('messages', () =>
-            collectThreadMessageArtifacts(messageStore, threadId, userId, (page) => {
-              receipts.push(...projectAppliedWorkspaceReceipts(page));
-            }),
+            collectThreadMessageArtifacts(
+              messageStore,
+              threadId,
+              userId,
+              (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+              worksView,
+            ),
           )
         : [];
       const allTasks = taskStore ? await measure('tasks', () => taskStore.listByThread(threadId)) : [];
@@ -1810,6 +1854,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       return readRecentWorksView({
         userId,
         limit: parsed.data.limit,
+        projectId: parsed.data.projectId,
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,
@@ -1889,9 +1934,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           try {
             const receipts: AppliedWorkspaceReceiptMessage[] = [];
             const messageArtifacts = messageStore
-              ? await collectThreadMessageArtifacts(messageStore, thread.id, userId, (page) => {
-                  receipts.push(...projectAppliedWorkspaceReceipts(page));
-                })
+              ? await collectThreadMessageArtifacts(
+                  messageStore,
+                  thread.id,
+                  userId,
+                  (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
+                  worksView,
+                )
               : [];
             const acceptedFiles = await readAcceptedWorkspaceArtifacts(
               opts.acceptedWorkspaceArtifacts,

@@ -1,4 +1,7 @@
-import { cleanupDurableManagedGateAttempt } from '../../infrastructure/managed-runner-durable-attempt.js';
+import {
+  cleanupDurableManagedGateAttempt,
+  durableGateOwnerStillRunsJob,
+} from '../../infrastructure/managed-runner-durable-attempt.js';
 import { readUnixProcessSnapshotSync, sameUnixProcess } from '../../utils/cli-process-ownership.js';
 import { inspectDurableManagedGateJob } from './durable-managed-gate-job.js';
 import {
@@ -7,7 +10,6 @@ import {
   writeDurableGateRecord,
 } from './durable-managed-gate-job-store.js';
 import { collectManagedJobHealth } from './managed-job-health.js';
-import { readManagedJobTransitions } from './managed-job-ledger.js';
 import type { ManagedJobObservation } from './managed-job-reconciliation.js';
 import type { DurableManagedGateJob } from './managed-job-types.js';
 
@@ -20,7 +22,12 @@ export async function reconcileManagedJobDescriptor(
   const record = readDurableGateRecord(job);
   if (record?.state !== 'terminal' && record?.ownerIdentity && record.attemptToken && !record.cleanupProven) {
     const snapshot = readUnixProcessSnapshotSync({ pids: [record.ownerIdentity.pid] });
-    if (snapshot !== null && !sameUnixProcess(record.ownerIdentity, snapshot.get(record.ownerIdentity.pid))) {
+    if (
+      snapshot !== null &&
+      !sameUnixProcess(record.ownerIdentity, snapshot.get(record.ownerIdentity.pid)) &&
+      // A start-time mismatch is not proof of death: a live owner still running this job is never cleaned up.
+      (await durableGateOwnerStillRunsJob(record.ownerIdentity, job.jobId)) === false
+    ) {
       const cleanup = await cleanupDurableManagedGateAttempt(record.attemptToken, 3000, 100);
       if (cleanup.proven)
         writeDurableGateRecord(
@@ -30,8 +37,8 @@ export async function reconcileManagedJobDescriptor(
     }
   }
   const inspection = inspectDurableManagedGateJob(job, { now, supervisorEpoch });
-  const history =
-    job.recordStorage === 'sqlite_v1' ? readManagedJobTransitions(job) : [rawDurableGateRecord(job) ?? {}];
+  // Recovery observes one current fact. Full transition history remains available only through explicit reads.
+  const history = [rawDurableGateRecord(job) ?? {}];
   const health = collectManagedJobHealth(job, inspection, history, now);
   const latest = history.at(-1) ?? {};
   return {

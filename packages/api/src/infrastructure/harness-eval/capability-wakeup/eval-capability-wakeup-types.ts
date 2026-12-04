@@ -209,12 +209,12 @@ export const HOW_TO_PATH_HINTS: Record<string, string[]> = {
   'image-generation': ['image-generation/SKILL.md', 'imagegen/SKILL.md', 'capability-wakeup-index.md'],
   'pencil-design': ['pencil-design/SKILL.md', 'capability-wakeup-index.md'],
   'guide-interaction': ['guide-interaction/SKILL.md', 'capability-wakeup-index.md'],
-  'expert-panel': ['expert-panel/SKILL.md', 'collaborative-thinking/SKILL.md', 'capability-wakeup-index.md'],
+  'expert-panel': ['collaborative-thinking/SKILL.md', 'capability-wakeup-index.md'],
   'propose-thread': ['thread-orchestration/SKILL.md', 'capability-wakeup-index.md'],
   'external-runtime-sessions': ['capability-wakeup-index.md', 'F211-cross-runtime-session-transparency.md'],
   'cli-diagnostics': ['capability-wakeup-index.md', 'F212'],
   'eval-verdict': ['capability-wakeup-index.md', 'F192-socio-technical-harness-eval.md'],
-  'memory-drilldown': ['memory-navigation/SKILL.md', 'memory-search-best-practices/SKILL.md'],
+  'memory-drilldown': ['memory-routing-partial.md', 'memory-search-best-practices/SKILL.md'],
   'update-workflow': ['capability-wakeup-index.md', 'SopDefinition'],
 };
 
@@ -225,11 +225,14 @@ export const CAPABILITY_SKILL_IDS: Record<string, string[]> = {
   'image-generation': ['image-generation', 'imagegen'],
   'pencil-design': ['pencil-design'],
   'guide-interaction': ['guide-interaction'],
-  'expert-panel': ['expert-panel', 'collaborative-thinking'],
+  // 'expert-panel' stays as the eval capability id so history lines up; the skill was retired 2026-11-03 and
+  // multi-cat thinking (incl. 「专家辩论」) is served by collaborative-thinking.
+  'expert-panel': ['collaborative-thinking'],
   'propose-thread': ['thread-orchestration'],
   'external-runtime-sessions': [],
   'cli-diagnostics': [],
   'eval-verdict': ['quality-gate'],
+  // memory-navigation retired 2026-11-16 (F332 F2: one find entry); kept so earlier skill loads still count.
   'memory-drilldown': ['memory-navigation', 'memory-search-best-practices'],
   'update-workflow': [],
 };

@@ -15,12 +15,12 @@ import { useInvocationAuth } from './helpers/invocation-auth.js';
 
 const { CANONICAL_TOOL_REGISTRY } = await import('../dist/server-toolsets.js');
 
+// Cat mounts project the full profile; watcher-only tools live in the registry for the watcher's ticketed surface.
+const CAT_FACING = CANONICAL_TOOL_REGISTRY.filter((definition) => definition.policy.runtimeProfiles.includes('full'));
 const expectedNames = (serverFamily) =>
-  CANONICAL_TOOL_REGISTRY.filter((definition) => definition.serverFamily === serverFamily).map(
-    (definition) => definition.name,
-  );
+  CAT_FACING.filter((definition) => definition.serverFamily === serverFamily).map((definition) => definition.name);
 
-const EXPECTED_TOOLS = CANONICAL_TOOL_REGISTRY.map((definition) => definition.name);
+const EXPECTED_TOOLS = CAT_FACING.map((definition) => definition.name);
 const EXPECTED_COLLAB_TOOLS = expectedNames('collab');
 const EXPECTED_MEMORY_TOOLS = expectedNames('memory');
 const EXPECTED_SIGNAL_TOOLS = expectedNames('signals');
@@ -120,6 +120,13 @@ describe('MCP Server Tool Registration', () => {
     assert.match(threadContextTool.description, /single item larger/);
     assert.match(threadContextTool.description, /oversized workflow SOP/);
     assert.match(threadContextTool.description, /cat_cafe_get_workflow_sop/);
+    assert.match(threadContextTool.description, /richBlocks/);
+    assert.match(threadContextTool.description, /richBlocksSummary/);
+
+    const getMessageTool = server._registeredTools.cat_cafe_get_message;
+    assert.ok(getMessageTool, 'get_message tool should exist');
+    assert.match(getMessageTool.description, /richBlocks/);
+    assert.match(getMessageTool.description, /richBlocksSummary/);
   });
 
   // F167 Phase P fix: hold_ball description must steer "等人" to @co-creator/@cat, NOT hold_ball,
@@ -245,6 +252,7 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_list_schedule_templates',
       'cat_cafe_preview_scheduled_task',
       'cat_cafe_register_scheduled_task',
+      'cat_cafe_update_scheduled_task_params',
     ];
 
     for (const name of setupToolNames) {
@@ -290,6 +298,7 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_create_rich_block',
       'cat_cafe_offer_suggestion',
       'cat_cafe_post_action_receipt',
+      'cat_cafe_bring_to_desk',
       'cat_cafe_suggestion_facts',
       'cat_cafe_generate_document',
       'cat_cafe_register_deployment_wait',
@@ -303,8 +312,6 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_propose_thread',
       'cat_cafe_continue_approved_task',
       'cat_cafe_propose_session_handoff',
-      'cat_cafe_propose_profile_update',
-      'cat_cafe_propose_taste',
       'cat_cafe_propose_eval_repair',
       'cat_cafe_update_bootcamp_state',
       'cat_cafe_bootcamp_env_check',
@@ -345,14 +352,13 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_list_schedule_templates',
       'cat_cafe_list_threads',
       'cat_cafe_post_message',
-      'cat_cafe_prepare_message_search_answer',
       'cat_cafe_preview_open',
       'cat_cafe_offer_custody',
       'cat_cafe_preview_scheduled_task',
       'cat_cafe_publish_verdict',
       'cat_cafe_record_eval_lifecycle',
       'cat_cafe_read_diary',
-      'cat_cafe_read_profile',
+      'cat_cafe_read_memory',
       'cat_cafe_read_entrusted_work',
       'cat_cafe_list_diaries',
       'cat_cafe_get_person_memory_proposal_status',
@@ -365,6 +371,7 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_open_evolution_round',
       'cat_cafe_record_evolution_evaluation',
       'cat_cafe_register_scheduled_task',
+      'cat_cafe_update_scheduled_task_params',
       'cat_cafe_remove_scheduled_task',
       'cat_cafe_retry_custody_admission',
       'cat_cafe_start_evolution_program',
@@ -561,6 +568,7 @@ describe('F061 READONLY_ALLOWED_TOOLS whitelist', () => {
         names.includes('cat_cafe_teleport') ||
         names.includes('cat_cafe_register_scheduled_task') ||
         names.includes('cat_cafe_remove_scheduled_task') ||
+        names.includes('cat_cafe_update_scheduled_task_params') ||
         names.includes('cat_cafe_publish_verdict') ||
         names.includes('cat_cafe_backfill_events') ||
         // agent-key-only read tools are also outside the strict readonly allowlist
@@ -571,7 +579,7 @@ describe('F061 READONLY_ALLOWED_TOOLS whitelist', () => {
         !names.includes('cat_cafe_get_rich_block_rules') ||
         !names.includes('cat_cafe_search_evidence') ||
         !names.includes('cat_cafe_shell_exec') ||
-        !names.includes('cat_cafe_graph_resolve')
+        !names.includes('cat_cafe_read_memory')
       ) {
         console.error(JSON.stringify(names.sort()));
         process.exit(1);
@@ -617,6 +625,7 @@ describe('F061 READONLY_ALLOWED_TOOLS whitelist', () => {
         !names.includes('cat_cafe_preview_scheduled_task') ||
         !names.includes('cat_cafe_register_scheduled_task') ||
         !names.includes('cat_cafe_remove_scheduled_task') ||
+        !names.includes('cat_cafe_update_scheduled_task_params') ||
         names.includes('cat_cafe_create_rich_block') ||
         names.includes('cat_cafe_list_tasks') ||
         names.includes('cat_cafe_multi_mention') ||
@@ -664,6 +673,7 @@ describe('F061 READONLY_ALLOWED_TOOLS whitelist', () => {
         names.includes('cat_cafe_teleport') ||
         names.includes('cat_cafe_register_scheduled_task') ||
         names.includes('cat_cafe_remove_scheduled_task') ||
+        names.includes('cat_cafe_update_scheduled_task_params') ||
         names.includes('cat_cafe_publish_verdict')
       ) {
         console.error(JSON.stringify(names.sort()));
@@ -699,6 +709,7 @@ describe('F061 READONLY_ALLOWED_TOOLS whitelist', () => {
         names.includes('cat_cafe_teleport') ||
         names.includes('cat_cafe_register_scheduled_task') ||
         names.includes('cat_cafe_remove_scheduled_task') ||
+        names.includes('cat_cafe_update_scheduled_task_params') ||
         names.includes('cat_cafe_publish_verdict')
       ) {
         console.error(JSON.stringify(names.sort()));

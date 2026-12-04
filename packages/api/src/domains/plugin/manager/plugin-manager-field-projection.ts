@@ -66,6 +66,7 @@ export function configFieldProjection(
     key: field.key,
     label: field.label,
     kind: field.kind,
+    ...(field.multiple === undefined ? {} : { multiple: field.multiple }),
     required: field.required,
     ...(field.hidden === undefined ? {} : { hidden: field.hidden }),
     ...(configurationVariants === undefined ? {} : { configurationVariants }),
@@ -105,6 +106,7 @@ export function operationFieldProjection(
   state: OperationState | undefined,
   fields: readonly ContractConfigurationField[],
   stored: Readonly<Record<string, string>>,
+  configurationVariants?: PluginManagerConfigField['configurationVariants'],
 ): PluginManagerConfigField {
   const byKey = new Map(fields.map((candidate) => [candidate.key, candidate]));
   return {
@@ -112,6 +114,7 @@ export function operationFieldProjection(
     label: field.label,
     kind: 'operation',
     required: field.required,
+    ...(configurationVariants === undefined ? {} : { configurationVariants }),
     ...(field.description === undefined ? {} : { description: field.description }),
     currentValue: null,
     sensitive: false,

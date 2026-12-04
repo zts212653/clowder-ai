@@ -1,28 +1,28 @@
 {
-  "source_commit_sha": "f597d30c026bced43f04ca086297c813ffbbbdac",
-  "target_head_sha": "faaa1b000ebe0dc6da2aa4c7c09fa80c5be5da43",
+  "source_commit_sha": "4229244ea38fdc7bed65d26b61a0d0cbf6022c1a",
+  "target_head_sha": "24bb56b3174851f2b0c81e3c5d646dafd335f8f8",
   "release_tag": null,
   "source_snapshot_tag": null,
   "manifest_version": 3,
-  "included_file_count": 17045,
+  "included_file_count": 18544,
   "excluded_file_count": 59,
   "transform_count": 31,
   "secret_scan_result": "clean",
-  "synced_at": "2026-11-04T03:36:11Z",
+  "synced_at": "2026-11-18T08:53:34Z",
   "publicBehaviorReporter": {
-    "changeCount": 36,
+    "changeCount": 59,
     "watchlistTouched": true,
-    "migrationNotesLength": 14725,
+    "migrationNotesLength": 9167,
     "allowEmptyNotes": false,
     "allowEmptyNotesReason": null,
     "blockReason": null,
-    "reportBasename": "public-behavior-impact-2026-11-04T03-46-06-901Z.json"
+    "reportBasename": "public-behavior-impact-2026-11-18T09-02-14-119Z.json"
   },
   "publicDeltaGate": {
     "blockCount": 0,
     "overrideCount": 0,
     "cvoApprovalRequired": false,
-    "passCount": 1475,
-    "reportBasename": "sync-public-delta-gate-2026-11-04T034026158Z.json"
+    "passCount": 1235,
+    "reportBasename": "sync-public-delta-gate-2026-11-18T085935519Z.json"
   }
 }

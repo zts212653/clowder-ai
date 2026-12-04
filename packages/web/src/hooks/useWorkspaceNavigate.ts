@@ -1,15 +1,20 @@
 import { APPROVAL_PRODUCER_IDS, type ApprovalProducerId, approvalProducerMeta } from '@cat-cafe/shared';
 import { useCallback, useEffect, useRef } from 'react';
-import { io } from 'socket.io-client';
 import {
   type CollectiveWorkActionTarget,
   parseCollectiveWorkActionRef,
 } from '@/components/collective/collective-work-action';
 import { pushThreadRouteWithHistory } from '@/components/ThreadSidebar/thread-navigation';
+import { useHubSocket } from '@/components/thread-chat/hub-socket-context';
 import { useChatStore } from '@/stores/chatStore';
-import { API_URL } from '@/utils/api-client';
-import { scrollToMessage } from '@/utils/scrollToMessage';
-import { joinSocketRoomOnConnect } from '@/utils/socket-room';
+import {
+  type EntrustedWorkMessageAction,
+  resumeMessageSource,
+  retainMessageSource,
+} from '@/utils/entrusted-message-source';
+
+export type { EntrustedWorkMessageAction } from '@/utils/entrusted-message-source';
+
 import { kickTeleportResolve, planTeleport } from '@/utils/teleport';
 import {
   areWorktreeIdsEquivalent,
@@ -36,13 +41,6 @@ export interface NavigateEvent {
 
 const OPEN_REVEAL_GRACE_MS = 2000;
 const WORKSPACE_NAVIGATION_ACK_ROOM = 'workspace:navigate:ack';
-const PENDING_ENTRUSTED_ACTION_KEY = 'cat-cafe:f310:pending-source-action:v1';
-
-export interface EntrustedWorkMessageAction {
-  threadId: string;
-  messageId: string;
-  blockId?: string;
-}
 
 export type EntrustedWorkActionTarget =
   | ({ kind: 'message' } & EntrustedWorkMessageAction)
@@ -85,76 +83,6 @@ export function resolveEntrustedWorkActionTarget(actionRef: string): EntrustedWo
     : (parseCollectiveWorkActionRef(actionRef) ?? resolveApprovalActionTarget(actionRef));
 }
 
-function findRichBlock(coordinate: EntrustedWorkMessageAction): HTMLElement | null {
-  const messages = document.querySelectorAll<HTMLElement>('[data-message-id]');
-  const message = Array.from(messages).find((candidate) => candidate.dataset.messageId === coordinate.messageId);
-  if (!message) return null;
-  if (!coordinate.blockId) return message;
-  return (
-    Array.from(message.querySelectorAll<HTMLElement>('[data-rich-block-id]')).find(
-      (candidate) => candidate.dataset.richBlockId === coordinate.blockId,
-    ) ?? null
-  );
-}
-
-function revealEntrustedAction(coordinate: EntrustedWorkMessageAction): () => void {
-  if (typeof document === 'undefined') return () => undefined;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let observer: MutationObserver | undefined;
-  const reveal = () => {
-    const target = findRichBlock(coordinate);
-    if (!target) return false;
-    target.scrollIntoView?.({ block: 'center' });
-    target.tabIndex = -1;
-    target.focus({ preventScroll: true });
-    try {
-      window.sessionStorage.removeItem(PENDING_ENTRUSTED_ACTION_KEY);
-    } catch {
-      // Session navigation remains best-effort when browser storage is unavailable.
-    }
-    observer?.disconnect();
-    if (timeout) clearTimeout(timeout);
-    return true;
-  };
-  if (!reveal()) {
-    observer = new MutationObserver(reveal);
-    observer.observe(document.body, { childList: true, subtree: true });
-    timeout = setTimeout(() => observer?.disconnect(), 15_000);
-  }
-  return () => {
-    observer?.disconnect();
-    if (timeout) clearTimeout(timeout);
-  };
-}
-
-function persistEntrustedAction(coordinate: EntrustedWorkMessageAction): void {
-  try {
-    window.sessionStorage.setItem(PENDING_ENTRUSTED_ACTION_KEY, JSON.stringify(coordinate));
-  } catch {
-    // The canonical action remains the source card; storage only preserves the navigation coordinate.
-  }
-}
-
-function readPendingEntrustedAction(threadId: string): EntrustedWorkMessageAction | null {
-  try {
-    const raw = window.sessionStorage.getItem(PENDING_ENTRUSTED_ACTION_KEY);
-    if (!raw) return null;
-    const parsed = parseEntrustedWorkMessageAction(
-      (() => {
-        const candidate = JSON.parse(raw) as Partial<EntrustedWorkMessageAction>;
-        return typeof candidate.threadId === 'string' && typeof candidate.messageId === 'string'
-          ? `message:${candidate.threadId}:${candidate.messageId}${
-              typeof candidate.blockId === 'string' ? `#${candidate.blockId}` : ''
-            }`
-          : '';
-      })(),
-    );
-    return parsed?.threadId === threadId ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Navigate only. The Needs Me projection never invokes the producer mutation itself. */
 export function navigateToEntrustedWorkAction(actionRef: string): boolean {
   if (typeof window === 'undefined') return false;
@@ -170,19 +98,15 @@ export function navigateToEntrustedWorkAction(actionRef: string): boolean {
   }
   if (target.kind !== 'message') return false;
   const coordinate: EntrustedWorkMessageAction = target;
-  persistEntrustedAction(coordinate);
+  const sourceAction = retainMessageSource(coordinate);
   const plan = planTeleport({
     threadId: coordinate.threadId,
     messageId: coordinate.messageId,
     currentThreadId: useChatStore.getState().currentThreadId,
+    sourceAction,
   });
-  if (plan.scrollNow) {
-    scrollToMessage(plan.scrollNow);
-    kickTeleportResolve();
-    revealEntrustedAction(coordinate);
-  } else if (plan.navigateTo) {
-    pushThreadRouteWithHistory(plan.navigateTo, window);
-  }
+  if (plan.navigateTo) pushThreadRouteWithHistory(plan.navigateTo, window);
+  kickTeleportResolve();
   return true;
 }
 
@@ -277,6 +201,7 @@ export function useWorkspaceNavigate(
   threadId: string | null,
   options: { isChatRoute: boolean; isWorkspaceVisible?: boolean; enabled?: boolean } = { isChatRoute: true },
 ) {
+  const hub = useHubSocket();
   const setWorkspaceWorktreeId = useChatStore((s) => s.setWorkspaceWorktreeId);
   const openWorkspacePath = useChatStore((s) => s.openWorkspacePath);
   const setWorkspaceOpenFile = useChatStore((s) => s.setWorkspaceOpenFile);
@@ -346,17 +271,13 @@ export function useWorkspaceNavigate(
 
   useEffect(() => {
     if (options.enabled === false || !options.isChatRoute || !threadId) return;
-    const pending = readPendingEntrustedAction(threadId);
-    if (!pending) return;
-    return revealEntrustedAction(pending);
+    resumeMessageSource(threadId);
   }, [options.enabled, options.isChatRoute, threadId]);
 
   useEffect(() => {
     if (options.enabled === false) return;
-    const apiUrl = new URL(API_URL);
-    const socket = io(`${apiUrl.protocol}//${apiUrl.host}`, { transports: ['websocket'] });
-
-    const stopJoiningRoom = joinSocketRoomOnConnect(socket, WORKSPACE_NAVIGATION_ACK_ROOM);
+    // Acknowledged delivery reaches this page only through the ack room on the page connection.
+    const releaseRoom = hub.retainRoom(WORKSPACE_NAVIGATION_ACK_ROOM);
 
     const handler = (data: NavigateEvent, acknowledge?: (receipt: WorkspaceNavigationReceipt) => void) => {
       if (!shouldProcessNavigateEvent(data, lastEventIdRef)) return;
@@ -390,12 +311,28 @@ export function useWorkspaceNavigate(
       }
     };
 
-    socket.on('workspace:navigate', handler);
+    const releaseListener = hub.on('workspace:navigate', handler);
 
     return () => {
-      stopJoiningRoom();
-      socket.off('workspace:navigate', handler);
-      socket.disconnect();
+      releaseListener();
+      releaseRoom();
     };
-  }, [options.enabled]);
+  }, [hub, options.enabled]);
+}
+
+/**
+ * Mounts workspace navigation inside ThreadChatRuntimeProvider, which owns the page
+ * connection. AppShell renders it in place of calling the hook above the provider.
+ */
+export function WorkspaceNavigateHost({
+  threadId,
+  ...options
+}: {
+  threadId: string | null;
+  isChatRoute: boolean;
+  isWorkspaceVisible?: boolean;
+  enabled?: boolean;
+}) {
+  useWorkspaceNavigate(threadId, options);
+  return null;
 }

@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import { publishTasteProjection } from '../dist/domains/taste/services/GitTastePublisher.js';
 import { createVignetteWriter } from '../dist/domains/taste/services/writeVignette.js';
 import { git, makeProposal, remoteFile, remoteHead } from './taste-publication-fixtures.js';
@@ -23,6 +24,7 @@ import {
   createRealHookLifecycle,
   forgetCommand,
   ownerUserId,
+  revision,
   sourcePath,
   tombstonePath,
 } from './taste-real-hook-fixture.js';
@@ -156,19 +158,99 @@ test('verified tooling still runs the actual Biome guard and rejects an invalid 
   }
 });
 
-test('Markdown-only approval retains its no-Biome contract and the real inbound guard rejects illegal content', async () => {
+test('approve, correct and retire publish whitespace-heavy Taste text through the real whitespace guard', async () => {
+  const fixture = createRealHookFixture();
+  try {
+    // Like the real index, new entries land mid-file; at the very end the whole-file trim hid the bug.
+    writeFileSync(
+      join(fixture.primary, 'docs/taste/index.md'),
+      '# Taste Index\n\n### 创作手法\n\n- [**isolated**](vignettes/isolated-hook-forget.md)\n  - 场景：Real hook forget regression\n\n## 如何新增\n\nOne line per scene preview.\n',
+    );
+    git(fixture.primary, ['commit', '-m', 'seed an index with a following section', '--', 'docs/taste/index.md']);
+    git(fixture.primary, ['push', 'origin', 'main']);
+    git(fixture.runtime, ['merge', '--ff-only', 'main']);
+    const writer = createVignetteWriter(fixture.runtime);
+    // The index keeps an 80-character scene preview. This cut lands right after a space, as a real approval did.
+    const preview = '用截图指向作品卡'.repeat(10).slice(0, 79);
+    const cutAtSpace = await writer(
+      makeProposal({ id: 'proposal_hooks_ws_abc458', tags: ['ordinary '], scene: `${preview} 后面的内容不进索引` }),
+    );
+    const multiline = await writer(
+      makeProposal({ id: 'proposal_hooks_ws_abc459', tags: [' two  words '], scene: '\n第一行  \n\n  第二行  ' }),
+    );
+    const lifecycle = createRealHookLifecycle(fixture);
+    const corrected = await lifecycle.writer.apply({
+      ownerUserId,
+      sourcePath,
+      command: {
+        action: 'correct',
+        requestId: 'f221-correct:018f2d5e-9f45-7d8c-a829-88f6440a4f15',
+        expectedRevision: revision,
+        patch: { scene: 'first  \n\nsecond  ', quotes: ['quoted  \nline'], tags: ['spaced ', 'tags'] },
+      },
+      recordTargetRevision: () => {},
+    });
+    await lifecycle.writer.apply({
+      ownerUserId,
+      sourcePath,
+      command: {
+        action: 'retire',
+        requestId: 'f221-retire:018f2d5e-9f45-7d8c-a829-88f6440a4f15',
+        expectedRevision: corrected.revision,
+      },
+      recordTargetRevision: () => {},
+    });
+
+    for (const path of [cutAtSpace.path, multiline.path, sourcePath, 'docs/taste/index.md']) {
+      const lines = remoteFile(fixture, path).split('\n');
+      assert.deepEqual(
+        lines.filter((line) => /\s$/.test(line)),
+        [],
+        path,
+      );
+    }
+    const retired = parse(/^---\n([\s\S]*?)\n---/.exec(remoteFile(fixture, sourcePath))[1]);
+    assert.equal(retired.status, 'retired');
+    assert.deepEqual(
+      [retired.scene, retired.quotes, retired.tags],
+      ['first\n\nsecond', ['quoted\nline'], ['spaced', 'tags']],
+    );
+    const index = remoteFile(fixture, 'docs/taste/index.md').split('\n');
+    assert.ok(index.includes(`  - 场景：${preview}`));
+    assert.ok(index.includes('  - 场景：第一行 第二行'));
+    assert.ok(index.includes('  - 搜索词：two words'));
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('Markdown-only Taste retains brand quotes while the real inbound guard protects ordinary docs', async () => {
   const fixture = createRealHookFixture();
   try {
     assert.equal(existsSync(join(fixture.runtime, 'node_modules')), false);
     const writer = createVignetteWriter(fixture.runtime);
     const added = await writer(makeProposal({ id: 'proposal_hooks_md_abc456', tags: ['ordinary'] }));
     assert.match(remoteFile(fixture, added.path), /proposal_hooks_md_abc456/);
+    const branded = await assertPublicationCleanup(fixture, () =>
+      writer(makeProposal({ id: 'proposal_hooks_brand_abc457', tags: ['ordinary'], scene: 'Clowder AI' })),
+    );
+    assert.equal(
+      parse(
+        remoteFile(fixture, branded.path)
+          .replace(/^---\n/, '')
+          .split('\n---')[0],
+      ).scene,
+      'Clowder AI\n',
+    );
     const before = remoteHead(fixture);
-    await assertPublicationCleanup(fixture, () =>
-      assert.rejects(
-        writer(makeProposal({ id: 'proposal_hooks_bad_abc457', tags: ['ordinary'], scene: 'Clowder AI' })),
-        /contains public brand term 'Clowder AI'.*Inbound Guard failed/s,
-      ),
+    // Approved Taste scenes are pass-through. Use a protected sibling doc for
+    // this home-shaped hook fixture's foreign-brand negative control instead.
+    const protectedPath = 'docs/brand-guard-negative.md';
+    writeFileSync(join(fixture.runtime, protectedPath), 'Clowder AI\n');
+    git(fixture.runtime, ['add', '--', protectedPath]);
+    assert.throws(
+      () => git(fixture.runtime, ['commit', '-m', 'reject foreign brand in protected docs']),
+      /contains public brand term 'Clowder AI'.*Inbound Guard failed/s,
     );
     assert.equal(remoteHead(fixture), before);
   } finally {

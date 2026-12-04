@@ -15,6 +15,7 @@ import {
   durableGateRecoveryReadyPath,
 } from '../domains/ball-custody/durable-managed-gate-recovery-child-contract.js';
 import { readUnixProcessSnapshot, sameUnixProcess, type UnixProcessIdentity } from '../utils/cli-process-ownership.js';
+import { retainLiveManagedAttemptMembers } from './managed-runner/attempt-members.js';
 
 export interface DurableManagedGateAttempt {
   readonly attemptToken: string;
@@ -89,6 +90,27 @@ async function attemptMembers(attemptToken: string): Promise<UnixProcessIdentity
   });
 }
 
+/**
+ * Format-independent liveness for a recorded owner whose start-time comparison failed. The owner is the
+ * durable worker, which ManagedRunner starts with this job's id in its environment. Its PID being present
+ * with that marker shows it still runs the job whatever the command's shape or binary; a dead owner is
+ * absent and a reused PID lacks the marker, so a changed locale alone (#2025) never reads as "gone".
+ * Null is unknown.
+ */
+export async function durableGateOwnerStillRunsJob(
+  owner: Pick<UnixProcessIdentity, 'pid'>,
+  jobId: string,
+): Promise<boolean | null> {
+  const marker = `CAT_CAFE_MANAGED_JOB_ID=${jobId}`;
+  const snapshot = await readUnixProcessSnapshot({
+    pids: [owner.pid],
+    includeEnvironment: true,
+    environmentMarkers: [marker],
+  });
+  if (snapshot === null) return null;
+  return snapshot.get(owner.pid)?.commandAndEnvironment?.split(/\s+/u).includes(marker) ?? false;
+}
+
 function signalMembers(
   members: readonly UnixProcessIdentity[],
   signal: DurableManagedGateCleanupSignal['signal'],
@@ -118,8 +140,11 @@ export async function cleanupDurableManagedGateAttempt(
   const startedAt = Date.now();
   let forced = false;
   const signals: DurableManagedGateCleanupSignal[] = [];
+  const known = new Map<number, UnixProcessIdentity>();
   while (Date.now() - startedAt <= budgetMs) {
-    const members = await attemptMembers(attemptToken);
+    const discovered = await attemptMembers(attemptToken);
+    if (discovered === null) return { proven: false, signals };
+    const members = await retainLiveManagedAttemptMembers(known, discovered);
     if (members === null) return { proven: false, signals };
     if (members.length === 0) return { proven: true, signals };
     const shouldForce = Date.now() - startedAt >= Math.max(pollMs, Math.floor(budgetMs / 2));
@@ -127,5 +152,6 @@ export async function cleanupDurableManagedGateAttempt(
     signals.push(...signalMembers(members, forced ? 'SIGKILL' : 'SIGTERM'));
     await sleep(pollMs);
   }
-  return { proven: (await attemptMembers(attemptToken))?.length === 0, signals };
+  const final = await attemptMembers(attemptToken);
+  return { proven: final !== null && (await retainLiveManagedAttemptMembers(known, final))?.length === 0, signals };
 }

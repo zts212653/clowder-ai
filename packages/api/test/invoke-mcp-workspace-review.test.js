@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { resolveInvokeCapabilityRoot } from '../dist/config/capabilities/invoke-capability-root.js';
+import { findMonorepoRoot } from '../dist/utils/monorepo-root.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
 import {
   callbackFixture,
@@ -19,7 +21,7 @@ function transport(provider, server) {
 }
 
 for (const [provider, invoke] of Object.entries(providers)) {
-  test(`${provider}: same-repo external limb uses runtime binary and managed environment`, async (t) => {
+  test(`${provider}: same-repo external limb uses API package binary and managed environment`, async (t) => {
     const f = fixture(t);
     putConfig(f.main, [
       managed(),
@@ -34,7 +36,7 @@ for (const [provider, invoke] of Object.entries(providers)) {
     const before = f.sentinelPaths.map((p) => readFileSync(p));
     const mcp = await invoke(f);
     const limb = transport(provider, mcp['cat-cafe-limb']);
-    assert.deepEqual(limb.args, [join(f.dist, 'limb.js')]);
+    assert.deepEqual(limb.args, [fileURLToPath(import.meta.resolve('@cat-cafe/mcp-server/dist/limb.js'))]);
     const env = limb.env;
     assert.equal(env.ALLOWED_WORKSPACE_DIRS, transport(provider, mcp['cat-cafe-collab']).env.ALLOWED_WORKSPACE_DIRS);
     // OpenCode inherits callback credentials through its CLI process environment;
@@ -97,6 +99,30 @@ for (const [provider, invoke] of Object.entries(providers)) {
     if (provider === 'claude' || provider === 'kimi') assert.equal(external.cwd, cwd);
   });
 }
+
+test('installed invoke resolves the program marker to the selected nested workspace marker', async (t) => {
+  const f = fixture(t);
+  const selected = join(f.runtime, 'user-state', 'S-1-5-21-42', 'Clowder AI', 'project');
+  const payload = join(f.runtime, 'packages/api/dist');
+  mkdirSync(payload, { recursive: true });
+  mkdirSync(join(selected, 'packages/api/dist'), { recursive: true });
+  writeFileSync(join(selected, 'pnpm-workspace.yaml'), 'packages: []\n');
+  const declared = process.env.CAT_CAFE_CONFIG_ROOT;
+  delete process.env.CAT_CAFE_CONFIG_ROOT;
+  delete process.env.CAT_CAFE_DEPLOYMENT_ID;
+  process.env.CAT_CAFE_WORKSPACE_ROOT = selected;
+  t.after(() => {
+    if (declared !== undefined) process.env.CAT_CAFE_CONFIG_ROOT = declared;
+  });
+
+  const cwdRoot = findMonorepoRoot(selected);
+  assert.equal(cwdRoot, selected);
+  assert.equal(await resolveInvokeCapabilityRoot(cwdRoot), selected);
+  const entrypointRoot = findMonorepoRoot(payload);
+  assert.equal(entrypointRoot, f.runtime);
+  await assert.rejects(resolveInvokeCapabilityRoot(payload), /persistent global capabilities root/);
+  assert.equal(await resolveInvokeCapabilityRoot(entrypointRoot), selected);
+});
 
 test('Alpha without a workspace mapping refuses invocation capability resolution', async (t) => {
   const f = fixture(t);

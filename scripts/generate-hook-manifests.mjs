@@ -111,7 +111,8 @@ const TIER1_HOOKS = [
     transparencyTier: 'visible-by-default',
     governanceTier: 'immutable',
     inputs: [],
-    userExplanation: '代码哲学：愿景驱动 + 质量门禁 + TDD，改动围绕结果；同根因一起改，说不出失败路径的防护不加',
+    userExplanation:
+      '代码哲学：愿景驱动 + 质量门禁 + TDD，改动围绕结果；同根因一起改，真实用户旅程走不到或不值代价的防护不加',
   },
   {
     id: 'S1',
@@ -478,20 +479,6 @@ const TIER1_HOOKS = [
     governanceTier: 'human-gated',
     inputs: ['skillTrigger'],
     userExplanation: '自动触发的 skill 上下文',
-  },
-  {
-    id: 'D12',
-    name: '最近发言者',
-    stage: 'per-turn',
-    order: 1200,
-    template: 'd12-recent-speaker.md',
-    resolver: 'D12Resolver',
-    disableable: true,
-    safetyTier: 'readonly',
-    transparencyTier: 'opt-in-view',
-    governanceTier: 'human-gated',
-    inputs: ['activeParticipants'],
-    userExplanation: '最近在此 thread 发过言的成员（不表示正在执行）',
   },
   {
     id: 'D13',

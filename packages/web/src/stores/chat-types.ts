@@ -96,6 +96,8 @@ export interface EvidenceResultData {
   anchor: string;
   snippet: string;
   matchRank: 'high' | 'mid' | 'low';
+  rank?: number;
+  relevance?: { state: string };
   retrievalScore?: number;
   sourceType: EvidenceSourceType;
   authority?: string;
@@ -113,6 +115,7 @@ export interface ToolEvent {
   executionRef?: string;
   type: 'tool_use' | 'tool_result';
   label: string;
+  toolName?: string;
   detail?: string;
   /** Terminal input for the same native tool call, separate from its output detail. */
   inputDetail?: string;
@@ -120,7 +123,8 @@ export interface ToolEvent {
   /** Native provider pair key; Hub UI event ids may differ between use/result rows. */
   toolUseId?: string;
   /** Persisted tool result status; replay adapter maps error status to failed tool UI. */
-  status?: 'completed' | 'error';
+  /** Stored native outcome, or the existing replay adapter's completed projection. */
+  status?: 'ok' | 'error' | 'unknown' | 'completed';
   timestamp: number;
 }
 
@@ -210,6 +214,15 @@ export interface ChatMessage {
   /** F22+F52+F098-C1: Rich blocks + cross-thread origin + explicit targets */
   extra?: {
     cloudBridgeReturn?: import('@cat-cafe/shared').CloudBridgeReturnV1;
+    /** Host receipt: input acceptance only, never a model response. */
+    targetResponse?: import('@cat-cafe/shared').TargetResponseRecord;
+    targetResponseResult?: import('@cat-cafe/shared').TargetResponseResult;
+    pluginAddressedReceipt?: {
+      inputMessageId: string;
+      targetId: string;
+      accepted: boolean;
+      phase?: 'sending' | 'accepted' | 'unconfirmed';
+    };
     runtimeInteractionCard?: {
       version: 1;
       interactionId: string;
@@ -252,6 +265,7 @@ export interface ChatMessage {
       speechContent?: string;
     };
     /** Immutable child execution identity; terminal lifecycle is read from the ledger API. */
+    watcher?: { kind: 'nudge'; sourceInvocationId: string; sourceMessageId: string; watcherInvocationId: string };
     turnExecution?: TurnExecutionMessageProjection;
     /** Non-body child executions attached to the visible turn they assisted. */
     auxiliaryTurnExecutions?: TurnExecutionMessageProjection[];
@@ -347,8 +361,32 @@ export interface ChatMessage {
    * differentiate cache-derived vs live state: cache copies do NOT get the
    * preserve-local treatment when API history wins. Stripped before
    * persisting back to IDB so the marker doesn't leak into the snapshot.
+   *
+   * PR-3a2 (contract §3.11.2) — `'unsubscribed'`: this copy was in the cache when the thread's room
+   * was confirmed again after a gap, so changes broadcast only to that room (deletes, edits, card
+   * updates) may have been missed. Only a History read issued after that recovery round
+   * (`recoveryGeneration`) decides it, by the same rule as an IndexedDB copy.
    */
-  cachedFrom?: 'idb';
+  cachedFrom?: 'idb' | 'unsubscribed';
+  /** PR-3a2 — the recovery round that marked this copy `cachedFrom: 'unsubscribed'`. */
+  recoveryGeneration?: number;
+  /**
+   * PR-3a2 (contract §3.11.1) — for a response still processing: `'complete'` when this page holds
+   * every event of its stream (rebuilt from the server's replay), so live events append and a
+   * processing History read leaves its body alone; `'incomplete'` when the page cannot know what it
+   * missed, so live events do not append and the History draft shows until the terminal snapshot.
+   * Unset keeps the earlier behaviour. Client-only; never persisted.
+   */
+  streamPrefix?: 'complete' | 'incomplete';
+  /** PR-3a2 — `local-write-clock` count of this page's last write to the body / lifecycle. Client-only. */
+  localBodyWriteSeq?: number;
+  /** PR-3a2 — `local-write-clock` count of this page's last write to the metadata. Client-only. */
+  localMetadataWriteSeq?: number;
+  /**
+   * PR-3a2 — for a response this page holds from its first broadcast: the `streamIndex` the next live
+   * event must carry. A lower one is already held; a higher one means events were missed.
+   */
+  streamNextIndex?: number;
 }
 
 export type ChatMessagePatch = Omit<Partial<ChatMessage>, 'id' | 'type'>;
@@ -390,8 +428,6 @@ export interface Thread {
   bootcampState?: BootcampStateV1;
   /** System thread kind for sidebar grouping, including F255 private cat bedrooms. */
   systemKind?: ThreadSystemKind;
-  /** F088 Phase G: Connector Hub thread state — marks this thread as an IM Hub. */
-  connectorHubState?: ConnectorHubStateV1;
   /** F187: User-defined label IDs for thread categorization. */
   labels?: string[];
 }
@@ -500,16 +536,6 @@ export interface BootcampStateV1 {
   startedAt: number;
   journeyId?: string;
   completedAt?: number;
-}
-
-/** F088 Phase G: Connector Hub state for IM command isolation */
-export interface ConnectorHubStateV1 {
-  v: 1;
-  connectorId: string;
-  externalChatId: string;
-  createdAt: number;
-  /** G+ audit: timestamp of the most recent command exchange routed through this hub. */
-  lastCommandAt?: number;
 }
 
 export type ThreadRoutingScope = 'review' | 'architecture';
@@ -692,6 +718,8 @@ export interface QueueEntry {
   threadId: string;
   userId: string;
   content: string;
+  /** Owner-private correlation with the browser attempt that produced this entry (#706/ledger). */
+  clientMessageId?: string;
   messageId: string | null;
   mergedMessageIds: string[];
   from: MessageFrom;
@@ -733,42 +761,17 @@ export interface QueueEntry {
   };
 }
 
-/** #706: Typed composer draft for recall-edit and cross-feature insert.
- *  Carries all state needed to restore the composer to a previous message's state.
- *  Consumed by ChatInput — when pendingChatInsert is set, the composer restores
- *  text, images, and (after #833) the quoted reply context. */
+/** Words, images, places and a quoted message handed to a conversation's input from elsewhere; the input adds them. */
 export interface ComposerDraftInsert {
   threadId: string;
   text: string;
   imageUrls?: string[];
+  /** Server-owned non-image blocks, including recoverable file descriptors. */
+  preservedBlocks?: MessageContent[];
   contextAttachments?: ContextAttachment[];
-  /** Draft-only edit operation; never enters the durable message contract. */
+  /** Places to take out of the input (or replace in place by an incoming one with the same id). */
   removeContextAttachmentIds?: string[];
-  /** Server ACK owns the complete editor text; do not append it to a stale local snapshot. */
-  authoritative?: boolean;
-  /** Unsent text requests must wait for the target owner's durable draft read. */
-  waitForDraft?: boolean;
-  /** Keep the existing draft's selection and focus when appending unsent text. */
-  preserveSelection?: boolean;
-  draftReadFailure?: { title: string; message: string };
-  /** Newly transferred source range in authoritative text; ChatInput focuses and selects it after hydration. */
-  selectionRange?: { start: number; end: number };
-  /** Durable owner+thread draft revision acknowledged by the server. */
-  serverRevision?: number;
-  /** Local editor snapshot captured immediately before the recall mutation. */
-  clientSnapshot?: {
-    text: string;
-    imageUrls?: string[];
-    contextAttachments: ContextAttachment[];
-    replyToId?: string;
-  };
-  /** Message ID of the quoted parent — maps to messagePreview.replyTo from queue enrichment.
-   *  After #833 merge: ChatInput consumes this to restore quote composing state. */
   replyToId?: string;
-  /** Pre-resolved reply preview — avoids an extra hydrate when restoring quote UI.
-   *  Populated from backend-enriched messagePreview (visibility-filtered by
-   *  resolveVisibleReplyParent on the server side). */
-  replyToPreview?: ReplyPreview;
 }
 
 export interface OwnerComposerDraft {
@@ -792,7 +795,6 @@ export interface TrueRecallResponse {
   draft: OwnerComposerDraft | null;
   insertedRange: { start: number; end: number } | null;
   queue: QueueEntry[];
-  clientSnapshot?: ComposerDraftInsert['clientSnapshot'];
 }
 
 export type TeamWorkspaceSubject = { type: 'cat'; id: string } | { type: 'provider'; id: string };

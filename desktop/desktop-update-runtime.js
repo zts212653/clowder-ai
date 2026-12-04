@@ -13,6 +13,7 @@ function createDesktopUpdateRuntime({
   dialog,
   Notification,
   getMainWindow,
+  getPresentableMainWindow,
   getTray,
   dbg,
   trustedOrigin,
@@ -27,11 +28,13 @@ function createDesktopUpdateRuntime({
   const updatePrompt = new UpdatePromptController({
     ipcMain,
     getMainWindow,
+    getPresentableMainWindow,
     openExternal: (url) => shell.openExternal(url),
     dbg,
     trustedOrigin,
     getUpdateSettings: () => updater.getSettings(),
     setUpdateAutoCheck: (enabled) => updater.setAutoCheck(enabled),
+    onCheckForUpdates: () => updater.checkForUpdates({ manual: true }),
     onRendererReady: () => updater?.startSchedule(),
   });
 

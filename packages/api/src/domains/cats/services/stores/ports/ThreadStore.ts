@@ -14,7 +14,12 @@ import type {
   ThreadKind,
   ThreadPhase,
 } from '@cat-cafe/shared';
-import { generateThreadId, normalizeThreadGoalObjective } from '@cat-cafe/shared';
+import {
+  applyWatcherThreadControlPatch,
+  generateThreadId,
+  normalizeThreadGoalObjective,
+  parseWatcherThreadControl,
+} from '@cat-cafe/shared';
 import { type OwnedThreadSeed, ownedThreadFromSeed, requireOwnedThread } from './OwnedThreadSeed.js';
 import type { StoreReadOptions } from './StoreReadOptions.js';
 import { throwIfStoreReadAborted } from './StoreReadOptions.js';
@@ -137,7 +142,13 @@ export function buildExternalRuntimeAnchorThreadId(runtime: ExternalRuntimeAncho
   return `external-runtime:${runtime}:${userId}`;
 }
 
-export type MentionRoutingSuppressionReason = 'no_action' | 'cross_paragraph' | 'inline_action' | 'void_hold';
+export type MentionRoutingSuppressionReason =
+  | 'no_action'
+  | 'cross_paragraph'
+  | 'inline_action'
+  | 'void_hold'
+  /** The reply waited for the owner without a line-start mention, so it never reached his mailbox. */
+  | 'owner_ask_unaddressed';
 export type MentionActionabilityMode = 'strict' | 'relaxed';
 
 export interface ThreadMentionRoutingFeedbackItem {
@@ -214,6 +225,8 @@ export function isThreadGoalStateV1(value: unknown): value is ThreadGoalStateV1 
  * A conversation thread
  */
 export interface Thread {
+  /** Per-conversation observer intent; absent fields inherit household preferences. */
+  watcher?: import('@cat-cafe/shared').WatcherThreadControl;
   id: string;
   projectPath: string;
   title: string | null;
@@ -285,8 +298,6 @@ export interface Thread {
    *  connector_hub = IM Hub, eval_domain = harness eval, cat_bedroom = F255 private bedroom,
    *  memory_ops = owner-scoped background memory operations. */
   systemKind?: ThreadSystemKind;
-  /** F088 Phase G: Connector Hub thread state — marks this thread as an IM Hub for command isolation. */
-  connectorHubState?: ConnectorHubStateV1;
   /** F202 C1: Carrier-neutral plugin ownership for threads created on behalf of one plugin instance. */
   pluginOwnership?: ThreadPluginOwnershipV1;
   /** F211 Phase B: Hidden per-user runtime anchor for orphan external runtime sessions. */
@@ -371,19 +382,6 @@ export interface ThreadBranchAudit {
   sourceThreadId: string;
   sourceMessageId: string;
   branchedAt: number;
-}
-
-/** F088 Phase G: Connector Hub thread state for IM command isolation. */
-export interface ConnectorHubStateV1 {
-  v: 1;
-  /** Which connector this hub serves (e.g. 'feishu', 'telegram'). */
-  connectorId: string;
-  /** The external chat ID this hub is bound to. */
-  externalChatId: string;
-  /** When this hub was created. */
-  createdAt: number;
-  /** G+ audit: timestamp of the most recent command exchange routed through this hub. */
-  lastCommandAt?: number;
 }
 
 /** F202 C1: Durable, provider-neutral ownership of one thread by one installed plugin instance. */
@@ -756,6 +754,12 @@ export interface IThreadStore {
     options?: ThreadCreateOptions,
   ): Thread | Promise<Thread>;
   get(threadId: string, options?: StoreReadOptions): Thread | null | Promise<Thread | null>;
+  /** Fresh complete thread+participants reads. Missing/default recovery matches get;
+   * transport/incomplete replies reject before any recovery. No cached authority. */
+  getMany?(
+    ids: readonly string[],
+    options?: StoreReadOptions & { recoverMissing?: false },
+  ): Promise<Map<string, Thread | null>>;
   list(userId: string, options?: StoreReadOptions): Thread[] | Promise<Thread[]>;
   listByProject(userId: string, projectPath: string): Thread[] | Promise<Thread[]>;
   /** Read only candidate threads admitted by the durable user visibility index. */
@@ -847,8 +851,6 @@ export interface IThreadStore {
   updateSystemKind(threadId: string, kind: ThreadSystemKind | null): void | Promise<void>;
   /** Atomically claim an unclassified owner thread; never overwrite another system kind. */
   claimSystemKind(threadId: string, ownerUserId: string, kind: ThreadSystemKind): boolean | Promise<boolean>;
-  /** F088 Phase G: Get/update connector hub state. */
-  updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): void | Promise<void>;
   /** F202 C1: Set or clear the plugin instance that owns this thread. */
   updatePluginOwnership(threadId: string, ownership: ThreadPluginOwnershipV1 | null): void | Promise<void>;
   updatePreferredWorkspaceMode(
@@ -868,6 +870,15 @@ export interface IThreadStore {
   ): void | Promise<void>;
   /** F187: Update thread labels (replaces entire array). */
   updateLabels(threadId: string, labelIds: string[]): void | Promise<void>;
+  updateWatcherControl(
+    threadId: string,
+    expectedRevision: number,
+    patch: import('@cat-cafe/shared').WatcherThreadControlPatch,
+    metadata?: import('@cat-cafe/shared').WatcherControlWriteMetadata,
+  ):
+    | import('@cat-cafe/shared').WatcherThreadControl
+    | null
+    | Promise<import('@cat-cafe/shared').WatcherThreadControl | null>;
   /** #872: Get thread metadata anchor. */
   getThreadMetadata(threadId: string): ThreadMetadataV1 | null | Promise<ThreadMetadataV1 | null>;
   /** #872: Update thread metadata (replace entire object). Use mergeThreadMetadata() to build the merged value. */
@@ -1513,16 +1524,6 @@ export class ThreadStore implements IThreadStore {
     }
   }
 
-  updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): void {
-    const thread = this.get(threadId);
-    if (!thread) return;
-    if (state === null) {
-      delete thread.connectorHubState;
-    } else {
-      thread.connectorHubState = state;
-    }
-  }
-
   updatePluginOwnership(threadId: string, ownership: ThreadPluginOwnershipV1 | null): void {
     if (ownership !== null && !isThreadPluginOwnershipV1(ownership)) {
       throw new TypeError('invalid plugin thread ownership');
@@ -1563,6 +1564,22 @@ export class ThreadStore implements IThreadStore {
   updateLabels(threadId: string, labelIds: string[]): void {
     const thread = this.get(threadId);
     if (thread) thread.labels = labelIds;
+  }
+
+  updateWatcherControl(
+    threadId: string,
+    expectedRevision: number,
+    patch: import('@cat-cafe/shared').WatcherThreadControlPatch,
+    metadata?: import('@cat-cafe/shared').WatcherControlWriteMetadata,
+  ): import('@cat-cafe/shared').WatcherThreadControl | null {
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+      throw new Error('invalid watcher control revision');
+    const thread = this.threads.get(threadId);
+    if (!thread || thread.deletedAt) return null;
+    const current = parseWatcherThreadControl(thread.watcher);
+    if (current.revision !== expectedRevision) return null;
+    thread.watcher = applyWatcherThreadControlPatch(current, patch, metadata);
+    return parseWatcherThreadControl(thread.watcher);
   }
 
   getThreadMetadata(threadId: string): ThreadMetadataV1 | null {

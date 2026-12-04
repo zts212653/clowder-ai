@@ -330,7 +330,7 @@ export function formatTombstone(tombstone: ContextTombstone): string {
 /**
  * F148: Scrub tool result payloads from non-terminal messages.
  * The last message's tool content is preserved verbatim.
- * Earlier messages with tool_result events get their content replaced with a digest line.
+ * Earlier standalone tool-result rows get a digest. Agent replies retain their body.
  */
 export function scrubToolPayloads(messages: readonly StoredMessage[]): StoredMessage[] {
   if (messages.length === 0) return [];
@@ -338,6 +338,8 @@ export function scrubToolPayloads(messages: readonly StoredMessage[]): StoredMes
   return messages.map((msg, i) => {
     // Last message: preserve verbatim
     if (i === messages.length - 1) return { ...msg };
+
+    if (msg.from?.kind === 'agent' || (!msg.from && msg.catId != null)) return { ...msg };
 
     // Only scrub messages that have tool_result events
     if (!hasToolResult(msg)) return { ...msg };
@@ -488,7 +490,7 @@ export function formatRecallPointer(input: { label: string; candidateCount: numb
   return [
     `[${input.label} — pointer only]`,
     `${input.candidateCount} 条启发式候选未展开正文（未经当前适用性校验，不构成真相源）。`,
-    '需要时自行检索：cat_cafe_search_evidence(mode="hybrid") 或 cat_cafe_graph_resolve(anchor)。',
+    '需要时自行检索：cat_cafe_search_evidence（交原句或编号，精确编号同时返回图谱关系）。',
     `[/${input.label}]`,
   ].join('\n');
 }

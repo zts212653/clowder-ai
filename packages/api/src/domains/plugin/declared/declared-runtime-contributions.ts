@@ -44,6 +44,7 @@ export interface DeclaredScheduleTaskRunner {
 
 export interface DeclaredRuntimeContributionHost {
   readonly agentSessionProviders?: AgentSessionProviderLifecycle;
+  readonly registerAgentAdapter?: (admission: PluginRuntimeAdmission) => (() => void) | undefined;
   readonly packages: VerifiedPluginPackageLocator;
   readonly limbRegistry?: LimbRegistry;
   readonly taskRunner?: DeclaredScheduleTaskRunner;
@@ -55,6 +56,7 @@ export interface DeclaredRuntimeContributionHost {
 
 interface ActiveRuntimeContributions {
   readonly releaseAgentProvider?: () => Promise<void>;
+  readonly unregisterAgentAdapter?: () => void;
   readonly lifetime: AbortController;
   readonly pluginId: string;
   readonly pluginInstanceId: string;
@@ -65,9 +67,15 @@ interface ActiveRuntimeContributions {
   readonly webhooks: readonly WebhookContribution[];
   readonly cloudHostLeases: readonly CloudConversationHostLease[];
   readonly invoke: InvokePluginAction;
+  readonly webhook: DeliverPluginWebhook;
 }
 
 type InvokePluginAction = (pluginInstanceId: string, method: string, params: unknown) => Promise<unknown>;
+type DeliverPluginWebhook = (
+  pluginInstanceId: string,
+  contributionId: string,
+  request: Readonly<Record<string, unknown>>,
+) => Promise<unknown>;
 
 /**
  * Runtime-only declarations live exactly as long as the package activation. Static resources
@@ -85,6 +93,9 @@ export class DeclaredRuntimeContributions {
     admission: PluginRuntimeAdmission,
     invoke: InvokePluginAction,
     actions?: DeclaredActionSurface,
+    webhook: DeliverPluginWebhook = async () => {
+      throw new ExternalPluginRuntimeError('DELIVERY_REJECTED', 'Host fixed webhook surface is unavailable');
+    },
   ): Promise<void> {
     const pluginInstanceId = admission.instance.pluginInstanceId;
     if (this.#active.has(pluginInstanceId)) {
@@ -109,6 +120,7 @@ export class DeclaredRuntimeContributions {
     const cloudHostLeases: CloudConversationHostLease[] = [];
     const cloudHostRegistry = this.host.cloudConversationHosts;
     let releaseAgentProvider: (() => Promise<void>) | undefined;
+    let unregisterAgentAdapter: (() => void) | undefined;
     try {
       if (schedules.length > 0 && !this.host.taskRunner) {
         throw new ExternalPluginRuntimeError('UNSUPPORTED_TRANSPORT', 'Host task runner is unavailable');
@@ -126,8 +138,10 @@ export class DeclaredRuntimeContributions {
       }
       registerCloudConversationHosts(admission, cloudHosts, cloudHostRegistry, actions, cloudHostLeases);
       releaseAgentProvider = await this.host.agentSessionProviders?.activate(admission);
+      unregisterAgentAdapter = this.host.registerAgentAdapter?.(admission);
       this.#active.set(pluginInstanceId, {
         releaseAgentProvider,
+        unregisterAgentAdapter,
         lifetime: new AbortController(),
         pluginId: admission.packageRecord.pluginId,
         pluginInstanceId,
@@ -138,8 +152,10 @@ export class DeclaredRuntimeContributions {
         webhooks,
         cloudHostLeases,
         invoke,
+        webhook,
       });
     } catch (error) {
+      unregisterAgentAdapter?.();
       await releaseAgentProvider?.();
       this.#remove({ limbNodeIds, scheduleTaskIds, cloudHostLeases });
       throw error;
@@ -151,6 +167,7 @@ export class DeclaredRuntimeContributions {
     if (!active) return;
     this.#active.delete(pluginInstanceId);
     active.lifetime.abort();
+    active.unregisterAgentAdapter?.();
     this.#remove(active);
     await active.releaseAgentProvider?.();
   }
@@ -221,6 +238,14 @@ export class DeclaredRuntimeContributions {
     contributionId: string,
     request: Readonly<Record<string, unknown>>,
   ): Promise<unknown> {
+    return this.#callPluginWebhook(pluginId, contributionId, request);
+  }
+
+  async #callPluginWebhook(
+    pluginId: string,
+    contributionId: string,
+    request: Readonly<Record<string, unknown>>,
+  ): Promise<unknown> {
     const active = this.#activeForPlugin(pluginId);
     const contribution = active?.webhooks.find((candidate) => candidate.id === contributionId);
     if (!active || !contribution) {
@@ -243,10 +268,12 @@ export class DeclaredRuntimeContributions {
         }
       },
       () =>
-        active.invoke(active.pluginInstanceId, contribution.action.method, {
-          ...(contribution.action.params ?? {}),
-          request,
-        }),
+        contribution.action === undefined
+          ? active.webhook(active.pluginInstanceId, contribution.id, request)
+          : active.invoke(active.pluginInstanceId, contribution.action.method, {
+              ...(contribution.action.params ?? {}),
+              request,
+            }),
       active.lifetime.signal,
     );
   }

@@ -34,8 +34,43 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Worktree quarantine, private archive and restore on Windows
+        run: >-
+          node --test --test-timeout=120000
+          scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
+          scripts/worktree-finish-target.test.mjs scripts/worktree-finish-windows.test.mjs
+      - name: Windows temporary roots and test cleanup (#1912)
+        run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
       - run: pnpm --filter @cat-cafe/api build
+      - name: AGY Native Neon/xhigh & Windows hardening regressions (#2072)
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-timeout=120000
+          test/agy-native-neon-xhigh.test.js
+          test/native-agy-discovery.test.js
+      - name: Anchor mode writer, hook and eval bridge temporary paths (#1912)
+        run: node --test packages/api/test/f236-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
+      - name: Git marketplace pnpm isolation and diagnostic sanitization
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-timeout=60000
+          test/git-marketplace-preparation.test.js
+          test/sanitize-cli-stderr.test.js
+      - name: Codex managed account login fixtures (no live accounts)
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --import ./test/helpers/setup-cat-registry.js
+          --test --test-concurrency=1 --test-timeout=60000
+          test/f320-windows-login.test.ts
+          test/f320-windows-policy.test.ts
+          test/f320-login-lifecycle.test.ts
+          test/issue1962-login-window.test.ts
+          test/issue1963-native-quota.test.ts
+          test/codex-native-compat.test.ts
       - name: Windows multi-plugin ACP catalog and cancelled editor requests
         run: |
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --import tsx --test --test-timeout=60000 test/agent-client-catalog-static-read.test.ts test/agent-client-catalog-configuration.test.ts test/plugin-icon-static-read.test.ts
@@ -46,6 +81,19 @@ jobs:
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
           test/host-media-paths.test.js
+      - name: Windows API job ownership and restart stop evidence (#1838)
+        # The two-host restart test needs redis-server on PATH and skips with that reason here.
+        run: >-
+          pnpm --filter @cat-cafe/api exec node --test --test-timeout=200000
+          test/windows-job-owner.test.js
+          test/windows-job-stop-recovery.test.js
+          test/windows-job-restart-recovery.test.js
+      - name: Windows job link lives only while its turn needs it (#1838)
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-timeout=60000
+          test/windows-job-execution-link-lifecycle.test.js
       - name: Codex final environment regressions
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -54,13 +102,14 @@ jobs:
           test/issue-1666-carrier-environment.test.js
           test/issue-1666-network-environment.test.js
           test/issue-1666-provider-environment.test.js
-      - name: Codex semantic completion after asynchronous launch preparation
+      - name: Codex semantic completion across stdout and process exit
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
-          --test-name-pattern="Issue #116: turn.completed unblocks done even when process exit is delayed"
+          --test-name-pattern="Issue #116: turn.completed unblocks done even when process exit is delayed|Issue #1260"
           test/codex-agent-service.test.js
+          test/codex-semantic-completion.test.js
       - name: DSH packaged secret guard admission
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -84,6 +133,8 @@ jobs:
           test/f320-plugin-account.test.ts
       - name: Workspace root cold-store, HTTP and persistence regressions
         run: node packages/api/scripts/test-workspace-roots.mjs
+      - name: Windows workspace path compatibility regression
+        run: node --test --test-timeout=15000 packages/api/test/workspace-path-compat.test.js
       - name: Windows web build and duplicate Trusted Types regression
         run: >-
           node --test
@@ -108,15 +159,25 @@ jobs:
           test/f318-claude-sdk.test.ts
           test/f318-claude-sdk-custody.test.ts
           test/f318-claude-sdk-launch.test.ts
+          test/native-auth-carrier.test.js
+      - name: Claude CLI final auth hook contract (fake spawn only)
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import ./test/helpers/setup-cat-registry.js --test
+          --test-name-pattern="F203 AC-C5: -p carrier passes"
+          test/claude-agent-service.test.js
       - name: Desktop isolation and installer profile contracts
         run: >-
           node --test
           desktop/runtime-config.test.js
           desktop/instance-upgrade.test.js
           desktop/instance-data-boundary.test.js
+          desktop/redis-directory-diagnostic.test.js
           desktop/runtime-web-server.test.js
           desktop/runtime-web-config.test.js
           desktop/service-startup.test.js
+          desktop/service-listener-ownership.test.js
           desktop/project-mirror-startup-recovery.test.js
           desktop/project-resource-materialization.test.js
           desktop/project-resource-redirection-guard.test.js
@@ -137,6 +198,7 @@ jobs:
           desktop/configure-client-homes.test.js
           desktop/build-release-policy.test.js
           desktop/service-manager.test.js
+          desktop/windows-user-path.test.js
           desktop/post-install-profile.test.js
           desktop/frozen-runtime-export.test.mjs
           desktop/workspace-runtime-modules.test.mjs
@@ -159,6 +221,7 @@ jobs:
           desktop/dsh-test-connection.test.mjs
           desktop/rebuild-frozen-dependencies.test.mjs
           desktop/installer-integrity.test.mjs
+          desktop/prewarm-win-codesign.test.mjs
       - name: Install Inno Setup
         # P2-5: the native installer tests compile desktop/installer/cat-cafe.iss
         # with the real Inno compiler, which windows-latest does not ship. This
@@ -175,19 +238,25 @@ jobs:
           "ISCC_EXE=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           & $iscc /? | Select-Object -First 1
       - name: Native installer preparation and menu behavior
+        env:
+          CAT_CAFE_NATIVE_INSTALLER_CROSS_ACCOUNT: '1'
         run: >-
           node --test
           desktop/installer-preparation-log.test.js
           desktop/installer-no-icons.test.js
+          desktop/installer-directory.test.js
       - name: Build the actual web application
         run: pnpm --filter @cat-cafe/web build
-      - name: Widget sanitization behavior
-        run: pnpm --filter @cat-cafe/web exec vitest run src/components/rich/__tests__/sanitize-widget-html.test.ts
       - name: Identify the default tar implementation
         shell: pwsh
         run: |
           where.exe tar
           tar --version
+      - name: Frozen Dot archive offline installation
+        run: node --test packages/api/test/f202-dot-delivery-archive.test.js
+        env:
+          NODE_ENV: test
+          LOG_DIR: ${{ runner.temp }}/plugin-staging-logs
       - name: Real tar package authority and published Companion installation
         run: >-
           node --test
@@ -306,6 +375,10 @@ jobs:
       - name: Desktop config behavioral tests (PowerShell)
         run: node --test desktop/generate-desktop-config-behavior.test.js
 
+      - name: Windows release artifact plan
+        shell: pwsh
+        run: ./scripts/windows-release-artifact-plan.test.ps1 -ScratchRoot $env:RUNNER_TEMP
+
   # #1542 final acceptance: package the artifact (pnpm deploy, the same
   # self-contained layout the desktop installer ships), stage the install
   # tree (packages/api + .claude/hooks carrier per cat-cafe.iss), then run
@@ -315,7 +388,8 @@ jobs:
   # the Node/legacy overlap single-observation guarantee.
   test-windows-installed:
     name: Test (Windows, installed layout)
-    runs-on: windows-latest
+    # The locked native dependencies can fall back to node-gyp 10, which supports VS 2022.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

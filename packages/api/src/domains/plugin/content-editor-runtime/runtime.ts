@@ -1,6 +1,7 @@
 import type { ContentEditorProviderContribution } from '@clowder-ai/plugin-contract';
 import { WIRE_VERSION } from '@clowder-ai/plugin-contract';
 import type { BundledPluginRuntime } from '../builtin-runtime/carriers/bundled-runtime-carrier.js';
+import { startFailureRecord } from '../diagnostics/plugin-start-failure.js';
 import { type StaticSurfaceServer, startStaticSurfaceServer } from '../external-runtime/static-surface-server.js';
 import type { VerifiedPluginPackage, VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { BuiltinBrokerConnection } from '../host-broker/builtin-loopback.js';
@@ -9,7 +10,13 @@ import type { HostBrokerStore } from '../host-broker/ports.js';
 import { StaticFeatureAuthority } from '../host-broker/static-feature-authority.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { ExecutablePluginPackageRecord } from '../host-inventory/types.js';
-import { staticEditorContributions } from './admission.js';
+import { type StaticContentProviderContribution, staticContentProviderContributions } from './admission.js';
+import {
+  type EditorFailureObservation,
+  EditorHeartbeatDiagnostics,
+  type EditorRuntimeFailureReport,
+  logEditorRuntimeFailure,
+} from './failure-diagnostics.js';
 
 interface Options {
   readonly inventory: PluginInventoryStore;
@@ -19,10 +26,12 @@ interface Options {
   readonly parentOrigin: string;
   readonly now?: () => number;
   readonly onRevoke?: (installationInstanceId: string) => Promise<void>;
+  readonly onFailure?: (report: EditorRuntimeFailureReport) => void;
 }
 
-export interface PluginContentEditorHandle {
-  readonly contribution: ContentEditorProviderContribution;
+type SurfaceKind = StaticContentProviderContribution['type'];
+interface PluginContentSurfaceHandle<Kind extends SurfaceKind> {
+  readonly contribution: Extract<StaticContentProviderContribution, { type: Kind }>;
   readonly installationInstanceId: string;
   readonly packageDigest: string;
   readonly providerVersion: string;
@@ -36,6 +45,8 @@ export interface PluginContentEditorHandle {
   readonly parentOrigin: string;
 }
 
+export type PluginContentEditorHandle = PluginContentSurfaceHandle<ContentEditorProviderContribution['type']>;
+
 interface ActivePackage {
   readonly packageDigest: string;
   readonly lifecycleRevision: number;
@@ -43,8 +54,10 @@ interface ActivePackage {
   readonly connection: BuiltinBrokerConnection;
   readonly servers: Map<string, StaticSurfaceServer>;
   timer?: ReturnType<typeof setTimeout>;
+  verifyingPackage?: boolean;
   closing?: Promise<void>;
   ready: boolean;
+  failure?: EditorRuntimeFailureReport;
 }
 
 /** Trusted Host adapter for the admitted static transport class. It imports no
@@ -64,7 +77,7 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
       verifyActivePackage: async (id, digest) => {
         const run = this.active.get(id);
         if (!run || run.packageDigest !== digest) throw new Error('active package is unavailable');
-        await run.package.verifyIntegrity();
+        await this.verifySurfacePackage(run);
       },
     });
   }
@@ -72,7 +85,7 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
   /** This runtime implements any package whose manifest is the narrow static-editor
    * shape — a manifest-derived claim, so no pluginId reaches carrier selection. */
   claims(packageRecord: Pick<ExecutablePluginPackageRecord, 'manifest'>): boolean {
-    return staticEditorContributions(packageRecord.manifest).length > 0;
+    return staticContentProviderContributions(packageRecord.manifest).length > 0;
   }
 
   start(id: string): Promise<void> {
@@ -92,12 +105,27 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
     await this.close(id, reason);
   }
 
-  async resolve(id: string, providerId: string): Promise<PluginContentEditorHandle | undefined> {
+  resolve(id: string, providerId: string): Promise<PluginContentEditorHandle | undefined> {
+    return this.resolveProvider(id, providerId, 'content-editor-provider');
+  }
+
+  resolvePreview(id: string, providerId: string) {
+    return this.resolveProvider(id, providerId, 'content-preview-provider');
+  }
+
+  private async resolveProvider<Kind extends SurfaceKind>(
+    id: string,
+    providerId: string,
+    kind: Kind,
+  ): Promise<PluginContentSurfaceHandle<Kind> | undefined> {
     const run = this.active.get(id);
     if (!run?.ready) return undefined;
     const lease = await this.features.resolve(id, providerId);
     const server = lease && run.servers.get(lease.featureId);
-    const contribution = staticEditorContributions(run.package.manifest).find((c) => c.id === providerId);
+    const contribution = staticContentProviderContributions(run.package.manifest).find(
+      (item): item is Extract<StaticContentProviderContribution, { type: Kind }> =>
+        item.id === providerId && item.type === kind,
+    );
     if (!lease || !server || !contribution || this.active.get(id) !== run) return undefined;
     return {
       contribution,
@@ -122,7 +150,7 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
       const authority = await this.options.inventory.readAuthority(id);
       const instance = authority?.instance?.lifecycleState === 'installed' ? authority.instance : undefined;
       const installed = authority?.packageRecord;
-      if (!instance || !installed?.manifest || staticEditorContributions(installed.manifest).length === 0)
+      if (!instance || !installed?.manifest || staticContentProviderContributions(installed.manifest).length === 0)
         throw new Error('unsupported static editor');
       pkg = await this.options.packages.resolveInstalledPackage(instance.packageDigest);
       if (JSON.stringify(pkg.manifest) !== JSON.stringify(installed.manifest))
@@ -146,13 +174,15 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
       });
       signal.throwIfAborted();
       await connection.ready({ bindingNonce: binding.bindingNonce });
+      // The Broker lease starts here, before feature activation and package verification finish.
+      this.scheduleHeartbeat(id, run);
       for (const feature of pkg.manifest.features) {
         if ((await this.options.brokerStore.read.staticFeatures.getPreference(id, feature.id))?.enabled === false)
           continue;
         const pending = await this.features.begin(id, feature.id);
         signal.throwIfAborted();
         const ids = new Set((feature.contributions ?? []).map((r) => r.id));
-        const contributions = staticEditorContributions(pkg.manifest).filter((c) => ids.has(c.id));
+        const contributions = staticContentProviderContributions(pkg.manifest).filter((c) => ids.has(c.id));
         const server = await startStaticSurfaceServer({
           package: pkg,
           contributions,
@@ -175,8 +205,8 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
       }
       signal.throwIfAborted();
       await pkg.verifyIntegrity();
+      signal.throwIfAborted();
       run.ready = true;
-      this.scheduleHeartbeat(id, run);
     } catch (error) {
       if (this.active.has(id)) await this.close(id, 'static_editor_start_failed');
       else {
@@ -188,30 +218,61 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
   }
 
   private scheduleHeartbeat(id: string, run: ActivePackage): void {
-    run.timer = setTimeout(
-      () => {
-        void (async () => {
-          if (this.active.get(id) !== run) return;
-          await run.package.verifyIntegrity();
-          await run.connection.renewRuntimeLease();
-          if (this.active.get(id) === run) this.scheduleHeartbeat(id, run);
-        })()
-          .catch(() => this.fail(id, run))
-          .catch(() => undefined);
-      },
-      Math.max(1, Math.floor(this.options.broker.activeRuntimeLeaseTtlMs / 3)),
-    );
+    const intervalMs = Math.max(1, Math.floor(this.options.broker.activeRuntimeLeaseTtlMs / 3));
+    const dueAt = (this.options.now ?? Date.now)() + intervalMs;
+    run.timer = setTimeout(() => {
+      const diagnostics = new EditorHeartbeatDiagnostics((this.options.now ?? Date.now)() - dueAt);
+      void (async () => {
+        if (this.active.get(id) !== run || run.closing) return;
+        await diagnostics.measure('lease-renew', () => run.connection.renewRuntimeLease());
+        if (this.active.get(id) !== run || run.closing) return;
+        this.scheduleHeartbeat(id, run);
+        // Keep renewing during a slow disk check. Feature use still verifies the package independently.
+        if (run.ready && !run.verifyingPackage) {
+          run.verifyingPackage = true;
+          await diagnostics.measure('package-verification', () => this.verifySurfacePackage(run));
+          run.verifyingPackage = false;
+        }
+      })()
+        .catch((error) => this.fail(id, run, diagnostics.failure(error)))
+        .catch(() => undefined);
+    }, intervalMs);
     run.timer.unref();
   }
 
-  private async fail(id: string, run: ActivePackage): Promise<void> {
-    if (this.active.get(id) !== run) return;
+  private verifySurfacePackage(run: ActivePackage): Promise<void> {
+    // Ready surfaces serve frozen Host buffers. Startup and executable workers
+    // retain full byte verification; each warm use still checks the private seal.
+    if (run.ready && run.package.verifyStaticIntegrity) return run.package.verifyStaticIntegrity();
+    return run.package.verifyIntegrity();
+  }
+
+  private async fail(
+    id: string,
+    run: ActivePackage,
+    observation: EditorFailureObservation = { phase: 'surface' },
+  ): Promise<void> {
+    if (this.active.get(id) !== run || run.closing) return;
     const pending = this.starting.get(id);
     if (pending) {
       pending.controller.abort();
       await pending.promise.catch(() => undefined);
     }
-    if (this.active.has(id) && this.active.get(id) !== run) return;
+    if (this.active.get(id) !== run || run.closing) return;
+    const failure = run.failure ?? {
+      ...observation,
+      pluginInstanceId: id,
+      lifecycleRevision: run.lifecycleRevision,
+      occurredAt: (this.options.now ?? Date.now)(),
+    };
+    if (!run.failure) {
+      run.failure = failure;
+      try {
+        (this.options.onFailure ?? logEditorRuntimeFailure)(failure);
+      } catch {
+        // A diagnostic observer must never prevent authority revocation or durable failure.
+      }
+    }
     await this.close(id, 'static_editor_runtime_failed');
     await this.options.inventory.transaction(async (tx) => {
       const current = await tx.instances.get(id);
@@ -221,7 +282,12 @@ export class ContentEditorPluginRuntime implements BundledPluginRuntime {
         current.activationState === 'enabled' &&
         !this.active.has(id)
       ) {
-        await tx.instances.put({ ...current, runtimeState: 'crashed', updatedAt: (this.options.now ?? Date.now)() });
+        await tx.instances.put({
+          ...current,
+          runtimeState: 'crashed',
+          updatedAt: (this.options.now ?? Date.now)(),
+          lastRuntimeError: startFailureRecord(failure.occurredAt).record,
+        });
       }
     });
   }

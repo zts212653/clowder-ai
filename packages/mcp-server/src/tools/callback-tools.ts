@@ -1,8 +1,6 @@
-import {
-  deploymentDefaults,
-  type MessageSearchAnswerAttachmentRequest,
-  messageSearchAnswerAttachmentSchema,
-} from '@cat-cafe/shared';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { deploymentDefaults, entityProvenanceSchema } from '@cat-cafe/shared';
 import { defineMcpCanonicalFactory, defineMcpMigrationFactory } from '../tool-governance-migration.js';
 import { invocationFetch } from './invocation-auth.js';
 
@@ -70,7 +68,7 @@ import { formatSuggestedCrossPostActionLines } from './cross-post-suggestion-for
 import { withDegradation } from './degradation.js';
 import type { ToolResult } from './file-tools.js';
 import { errorResult, successResult } from './file-tools.js';
-import { appendHintToSuccess, htmlWidgetInlineHandlerHint } from './html-widget-publish-hint.js';
+import { appendHintToSuccess, htmlWidgetPublishHint } from './html-widget-publish-hint.js';
 import {
   getInvocationAuthSignal,
   hasInvocationCredentialScope,
@@ -79,13 +77,15 @@ import {
 } from './invocation-auth.js';
 import { createMemoryCueTools } from './memory-cue-tools.js';
 import { createPersonMemoryLifecycleTools } from './person-memory-lifecycle-tools.js';
-import { createPersonMemoryProposalTool } from './person-memory-proposal-tool.js';
-import {
-  createDeferredPersonMemoryTool,
-  createProactiveMemoryAbstentionTool,
-} from './proactive-memory-opportunity-tool.js';
+import { createDeferredPersonMemoryTool } from './proactive-memory-opportunity-tool.js';
 import { withProfileReadRecovery } from './profile-read-recovery.js';
 import { projectRoutingCallbackResponse } from './routing-preflight-response.js';
+import {
+  prepareSourceReply,
+  type SourceReplyInput,
+  sourceCardRequestSchema,
+  sourceReplyInputSchema,
+} from './source-reply.js';
 
 /**
  * F174 Phase A — reason taxonomy lives in @cat-cafe/shared (single source of
@@ -128,6 +128,8 @@ interface AgentKeyOptions {
 
 interface CallbackGetOptions extends AgentKeyOptions {
   readBudget?: CallbackReadBudget;
+  /** Caller-owned cancellation (e.g. a shared find deadline); merged with the invocation signal. */
+  signal?: AbortSignal;
 }
 
 interface CallbackTransportOptions {
@@ -331,7 +333,10 @@ export async function callbackGet(
         response.status === 401 ? extractReasonTag(response.body) : '',
       );
     }
-    const response = await invocationFetch(url, { headers: buildAuthHeaders(config) });
+    const response = await invocationFetch(url, {
+      headers: buildAuthHeaders(config),
+      ...(options?.signal ? { signal: options.signal } : {}),
+    });
     if (!response.ok) {
       const text = await response.text();
       // F174 Phase A: tag structured reason from 401 callback_auth_failed body
@@ -364,6 +369,9 @@ function agentKeyOptions(input: AgentKeySelectable): { agentKeyCatId?: string | 
 const PROPOSED_ACTION_EXECUTABLE_CONTRACT_DESCRIPTION =
   'The executable proposed action is implement + implementer + task_done with subject:task:<taskId>. Local cat review uses an ordinary durable handoff with localReviewVerdict + reviewedHeadSha + accepted-source fields.';
 
+const LOCAL_REVIEW_MESSAGE_USAGE_DESCRIPTION =
+  'Only a completed local review result uses localReviewVerdict, reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision and clientMessageId together. It needs no action lease. Route it to @author without action, proposedAction or coordination. Put review requests and their PR, exact HEAD and accepted source in content. ';
+
 const IMPLEMENTATION_REVIEW_ANCHOR_ERROR =
   'acceptedSourceRef/acceptedRevision require localReviewVerdict; they are not implementation authorization. ' +
   'For an implement work package, cite the human source in content and use the actual Task/standing in action. ' +
@@ -372,10 +380,10 @@ const IMPLEMENTATION_REVIEW_ANCHOR_ERROR =
 const postMessageThreadIdSchema = z.string().min(1);
 
 export const postMessageInputSchema = {
-  searchAnswer: messageSearchAnswerAttachmentSchema
+  searchAnswer: sourceReplyInputSchema
     .optional()
     .describe(
-      'Prepared server-owned answer reference. Requires stable clientMessageId. For forwarding an actual bound card, add source={messageId,blockId}; the Host re-admits it for this destination.',
+      'Attach selected original sources with {query,selections:[{threadId,messageId,contentRevision,quote,reason,part?,range?}]}; full reads supply version and part coordinates. Host verifies and prepares them before sending. Requires stable clientMessageId; retain the same selection and optional operationId on retry. A saved {publicationRef} and bound-card source={messageId,blockId} still work for reuse/forwarding. Ordinary recall stays read-only.',
     ),
   content: z.string().min(1).describe('The message content to post'),
   effectClass: z
@@ -422,7 +430,9 @@ export const postMessageInputSchema = {
         .max(128)
         .regex(/^[A-Za-z0-9._:-]+$/)
         .optional()
-        .describe('Existing coordination id to continue explicitly. Usually omit: the server mints/inherits it.'),
+        .describe(
+          'Coordination id to continue or close explicitly (e.g., an outbound active id returned in this invocation). Usually omit: the server mints/inherits it.',
+        ),
       subjectRef: z
         .string()
         .trim()
@@ -439,26 +449,30 @@ export const postMessageInputSchema = {
   localReviewVerdict: localReviewVerdictSchema
     .optional()
     .describe(
-      'Durable local-review fact. Requires clientMessageId, exact reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision, and an ordinary routed @author handoff. It is independent of action lease, coordination generation, and issuer route. Public prose is presentation only.',
+      'Reviewer-authored completed local-review RESULT only; omit from ordinary messages, completion reports and review requests. Requires clientMessageId, exact reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision, and an ordinary routed @author handoff without action, proposedAction or coordination. Public prose is presentation only.',
     ),
   reviewedHeadSha: z
     .string()
     .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
     .optional()
     .describe(
-      'Reviewer-authored exact lowercase 40- or 64-character Git OID. Required with localReviewVerdict; merge-gate compares it with the current HEAD.',
+      'Local-review RESULT only: exact lowercase 40- or 64-character Git OID. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests. merge-gate compares it with the current HEAD.',
     ),
   reviewSubjectRef: reviewSubjectRefSchema
     .optional()
-    .describe('Stable review subject, for example pr:owner/repo#123. Required with localReviewVerdict.'),
+    .describe(
+      'Local-review RESULT only: stable review subject, for example pr:owner/repo#123. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests.',
+    ),
   acceptedSourceRef: acceptedSourceRefSchema
     .optional()
     .describe(
-      'Accepted feature-document path or immutable threadId#messageId source. Required with localReviewVerdict.',
+      'Local-review RESULT only: accepted feature-document path or immutable threadId#messageId source. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests. Not implementation authorization.',
     ),
   acceptedRevision: acceptedRevisionSchema
     .optional()
-    .describe('Exact feature Git OID or source message id corresponding to acceptedSourceRef.'),
+    .describe(
+      'Local-review RESULT only: exact feature Git OID or source message id corresponding to acceptedSourceRef. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests.',
+    ),
   action: executableActionSuccessorMetadataSchema
     .optional()
     .describe(
@@ -619,13 +633,22 @@ export const listThreadsInputSchema = {
     .describe(
       'Include up to 3 unfinished Task pointers and lifecycle-backed running members per visible thread; page cap 20, 24k characters. Default false.',
     ),
+  topic: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'Work mode only: choose up to 6 short topic clues from the current title/question, separated by spaces. Matches title, owner-scoped Tasks including done, attached artifact refs and active roadmap bindings within a bounded scan. Use topic or keyword, not both. Candidates require original reads; zero matches do not establish absence.',
+    ),
   cursor: z
     .string()
     .min(1)
     .max(2000)
     .optional()
     .describe(
-      'Opaque nextCursor from includeWork=true; reuse the same activeSince/keyword filters. Live pages are not a frozen snapshot.',
+      'Opaque nextCursor from includeWork=true; reuse the same activeSince/keyword/topic filters. Live pages are not a frozen snapshot.',
     ),
   agentKeyCatId: agentKeyCatIdSchema,
 };
@@ -653,8 +676,12 @@ export const featIndexInputSchema = {
 };
 
 export const createTaskInputSchema = {
-  title: z.string().min(1).max(200).describe('Task title — what needs to be done'),
-  why: z.string().max(1000).optional().describe('Why this task matters (context for whoever picks it up)'),
+  title: z.string().min(1).max(200).describe('Task title — what needs to be done; 1–200 UTF-16 code units'),
+  why: z
+    .string()
+    .max(1000)
+    .optional()
+    .describe('Why this task matters; max 1000 UTF-16 code units (JavaScript string.length, not tokens or bytes)'),
   ownerCatId: z
     .string()
     .min(1)
@@ -725,7 +752,13 @@ export const updateTaskInputSchema = {
     .describe(
       'New task status. Entrusted work rejects status=done here; its Task owner requires an evidence-backed typed closure action.',
     ),
-  why: z.string().max(1000).optional().describe('Optional note explaining the status change'),
+  why: z
+    .string()
+    .max(1000)
+    .optional()
+    .describe(
+      'Optional replacement for the existing why, not an append; max 1000 UTF-16 code units (JavaScript string.length). Omit or pass an empty string to keep the existing note.',
+    ),
   // F193-E1 P1-4 fix: allow patching dispatchGate on existing tasks
   dispatchGate: z
     .object({
@@ -756,8 +789,19 @@ export const updateTaskInputSchema = {
 };
 
 export const admitEntrustedWorkInputSchema = {
-  title: z.string().trim().min(1).max(200).describe('Title for the canonical entrusted-work Task'),
-  why: z.string().max(1000).optional().describe('Why this work was entrusted and why the Task owns it'),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe('Title for the canonical entrusted-work Task; 1–200 UTF-16 code units after trimming'),
+  why: z
+    .string()
+    .max(1000)
+    .optional()
+    .describe(
+      'Why this work was entrusted and why the Task owns it; max 1000 UTF-16 code units (JavaScript string.length)',
+    ),
   admission: custodyAdmissionRequestV1Schema.describe(
     'Explicit, accepted-offer, or registered-source admission basis with stable source and idempotency coordinates',
   ),
@@ -769,7 +813,13 @@ export const admitEntrustedWorkInputSchema = {
     .describe(
       'Source-backed businessDeadline/reviewBy, plannedStart, actualStart or estimatedCompletion. Preserve the stated meaning; timeHints alone never creates canonical dates.',
     ),
-  artifactRefs: z.array(z.string().trim().min(1).max(1000)).max(64).optional(),
+  artifactRefs: z
+    .array(z.string().trim().min(1).max(1000))
+    .max(64)
+    .optional()
+    .describe(
+      'Initial Artifact refs; max 64 entries, each 1–1000 UTF-16 code units after trimming. Omit if none are known; never discard existing refs just to fit the limit.',
+    ),
 };
 
 export const closeEntrustedWorkInputSchema = {
@@ -794,10 +844,10 @@ export const updateEntrustedWorkInputSchema = {
     'Source-backed deadline, review, plannedStart, actualStart or estimatedCompletion; null clears a fact. Never turn admission time, a forecast or a command timeout into a deadline.',
   ),
   progress: entrustedWorkUpdateActionV1Schema.shape.progress.describe(
-    'Replace the short current summary, nextStep and optional blockerReason with one sourceRef; null clears it. Original Task why stays unchanged. Resuming clears blockerReason.',
+    'Replace the whole progress object: summary, optional nextStep and blockerReason each allow 1–600 UTF-16 code units after trimming, with one sourceRef (1–1000 after trimming). Omit to preserve progress, except that blockerReason is always cleared when the resulting status is not blocked. null clears progress. Original Task why stays unchanged.',
   ),
   artifactRefs: entrustedWorkUpdateActionV1Schema.shape.artifactRefs.describe(
-    'Optional complete replacement of canonical Artifact refs; values are deduplicated and sorted',
+    'Complete replacement of canonical Artifact refs, not an append; max 64 entries before deduplication, each 1–1000 UTF-16 code units after trimming. Read read_entrusted_work first and retain all existing refs when adding. Omit to preserve the set; [] clears it. Values are deduplicated/sorted. Never drop existing refs just to fit the limit.',
   ),
 };
 
@@ -813,12 +863,22 @@ export const retryCustodyAdmissionInputSchema = {
   sourceMessageId: z.string().trim().min(1).max(1_000),
   sourceMessageRevision: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   offerId: z.string().trim().min(1).max(1_000),
-  title: z.string().trim().min(1).max(200),
-  why: z.string().max(1_000).optional(),
+  title: z.string().trim().min(1).max(200).describe('Task title; 1–200 UTF-16 code units after trimming'),
+  why: z
+    .string()
+    .max(1_000)
+    .optional()
+    .describe('Why this work was entrusted; max 1000 UTF-16 code units (JavaScript string.length)'),
   intendedOutcome: z.string().trim().min(1).max(4_000),
   closure: entrustedWorkClosureSpecV1Schema,
   time: entrustedWorkV1Schema.shape.time.optional(),
-  artifactRefs: z.array(z.string().trim().min(1).max(1_000)).max(64).optional(),
+  artifactRefs: z
+    .array(z.string().trim().min(1).max(1_000))
+    .max(64)
+    .optional()
+    .describe(
+      'Initial Artifact refs for this admission retry; max 64 entries, each 1–1000 UTF-16 code units after trimming. Preserve existing refs; never discard them just to fit the limit.',
+    ),
   agentKeyCatId: agentKeyCatIdSchema,
 };
 
@@ -864,7 +924,9 @@ export const crossPostMessageInputSchema = {
         .max(128)
         .regex(/^[A-Za-z0-9._:-]+$/)
         .optional()
-        .describe('Existing coordination id to continue explicitly. Usually omit: the server mints/inherits it.'),
+        .describe(
+          'Coordination id to continue or close explicitly (e.g., an outbound active id returned in this invocation). Usually omit: the server mints/inherits it.',
+        ),
       subjectRef: z
         .string()
         .trim()
@@ -882,26 +944,30 @@ export const crossPostMessageInputSchema = {
   localReviewVerdict: localReviewVerdictSchema
     .optional()
     .describe(
-      'Durable local-review fact. Requires clientMessageId, exact reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision, and ordinary targetCats or a line-start @author. It is independent of action lease, coordination generation, and issuer route; public prose is never parsed.',
+      'Reviewer-authored completed local-review RESULT only; omit from ordinary messages, completion reports and review requests. Requires clientMessageId, exact reviewedHeadSha, reviewSubjectRef, acceptedSourceRef, acceptedRevision, and ordinary targetCats or a line-start @author without action, proposedAction or coordination; public prose is never parsed.',
     ),
   reviewedHeadSha: z
     .string()
     .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
     .optional()
     .describe(
-      'Reviewer-authored exact lowercase 40- or 64-character Git OID. Required with localReviewVerdict; merge-gate compares it with the current HEAD.',
+      'Local-review RESULT only: exact lowercase 40- or 64-character Git OID. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests. merge-gate compares it with the current HEAD.',
     ),
   reviewSubjectRef: reviewSubjectRefSchema
     .optional()
-    .describe('Stable review subject, for example pr:owner/repo#123. Required with localReviewVerdict.'),
+    .describe(
+      'Local-review RESULT only: stable review subject, for example pr:owner/repo#123. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests.',
+    ),
   acceptedSourceRef: acceptedSourceRefSchema
     .optional()
     .describe(
-      'Accepted feature-document path or immutable threadId#messageId source. Required with localReviewVerdict.',
+      'Local-review RESULT only: accepted feature-document path or immutable threadId#messageId source. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests. Not implementation authorization.',
     ),
   acceptedRevision: acceptedRevisionSchema
     .optional()
-    .describe('Exact feature Git OID or source message id corresponding to acceptedSourceRef.'),
+    .describe(
+      'Local-review RESULT only: exact feature Git OID or source message id corresponding to acceptedSourceRef. Only with localReviewVerdict, and required for that result; omit from ordinary messages and review requests.',
+    ),
   action: executableActionSuccessorMetadataSchema
     .optional()
     .describe(
@@ -982,7 +1048,7 @@ function containsPawFeelMarker(content: string): boolean {
 async function _executePostMessage(
   input: {
     content: string;
-    searchAnswer?: MessageSearchAnswerAttachmentRequest;
+    searchAnswer?: SourceReplyInput;
     contextAttachments?: ContextAttachment[] | undefined;
     threadId?: string | undefined;
     replyTo?: string | undefined;
@@ -1033,6 +1099,21 @@ async function _executePostMessage(
   if (!input.localReviewVerdict && hasAnyLocalReviewAnchor(input)) {
     return errorResult(`post_message ${IMPLEMENTATION_REVIEW_ANCHOR_ERROR}`);
   }
+  let searchAnswer = input.searchAnswer;
+  if (searchAnswer && !('publicationRef' in searchAnswer) && input.clientMessageId) {
+    const prepared = await prepareSourceReply(
+      searchAnswer,
+      {
+        operationId: input.clientMessageId,
+        ...(input.threadId ? { destinationThreadId: input.threadId } : {}),
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+        ...(input.agentKeyCatId ? { agentKeyCatId: input.agentKeyCatId } : {}),
+      },
+      callbackPost,
+    );
+    if (!prepared.ok) return prepared.result;
+    searchAnswer = { publicationRef: prepared.publicationRef };
+  }
   // F174 Phase E (AC-E2/E5): explicit kind:'none' policy. There's no useful
   // local fallback for post_message — losing the message is preferable to
   // re-creating server state on a stale invocation. Cats see the structured
@@ -1044,7 +1125,7 @@ async function _executePostMessage(
         '/api/callbacks/post-message',
         {
           content: input.content,
-          ...(input.searchAnswer ? { searchAnswer: input.searchAnswer } : {}),
+          ...(searchAnswer ? { searchAnswer } : {}),
           ...(input.contextAttachments?.length ? { contextAttachments: input.contextAttachments } : {}),
           ...(input.threadId ? { threadId: input.threadId } : {}),
           ...(input.replyTo ? { replyTo: input.replyTo } : {}),
@@ -1158,7 +1239,7 @@ async function _executePostMessage(
 export async function handlePostMessage(
   input: {
     content: string;
-    searchAnswer?: MessageSearchAnswerAttachmentRequest;
+    searchAnswer?: SourceReplyInput;
     contextAttachments?: ContextAttachment[] | undefined;
     threadId?: string | undefined;
     replyTo?: string | undefined;
@@ -1297,6 +1378,8 @@ export async function handleGetWorkflowSop(input: {
 /** #699: Look up a single message by ID with optional surrounding context. */
 export async function handleGetMessage(input: {
   messageId: string;
+  memoryRead?: boolean;
+  sourceSelection?: import('@cat-cafe/shared').MemoryMessageSelection;
   contextCount?: number | undefined;
   mode?: 'preview' | 'full' | undefined;
   agentKeyCatId?: string | undefined;
@@ -1305,6 +1388,8 @@ export async function handleGetMessage(input: {
     '/api/callbacks/get-message',
     {
       messageId: input.messageId,
+      ...(input.memoryRead ? { memoryRead: 'true' } : {}),
+      ...(input.sourceSelection ? { sourceSelection: JSON.stringify(input.sourceSelection) } : {}),
       ...(input.contextCount ? { contextCount: String(input.contextCount) } : {}),
       ...(input.mode ? { mode: input.mode } : {}),
     },
@@ -1316,6 +1401,7 @@ export async function handleListThreads(input: {
   limit?: number | undefined;
   activeSince?: number | undefined;
   keyword?: string | undefined;
+  topic?: string | undefined;
   includeWork?: boolean | undefined;
   cursor?: string | undefined;
   agentKeyCatId?: string | undefined;
@@ -1326,6 +1412,7 @@ export async function handleListThreads(input: {
       ...(input.limit ? { limit: String(input.limit) } : {}),
       ...(input.activeSince !== undefined ? { activeSince: String(input.activeSince) } : {}),
       ...(input.keyword ? { keyword: input.keyword } : {}),
+      ...(input.topic ? { topic: input.topic } : {}),
       ...(input.includeWork !== undefined ? { includeWork: String(input.includeWork) } : {}),
       ...(input.cursor ? { cursor: input.cursor } : {}),
     },
@@ -1647,7 +1734,7 @@ export async function handleCreateTask(input: {
 export async function handleCrossPostMessage(input: {
   threadId: string;
   content: string;
-  searchAnswer?: MessageSearchAnswerAttachmentRequest;
+  searchAnswer?: SourceReplyInput;
   targetCats?: string[] | undefined;
   replyTo?: string | undefined;
   clientMessageId?: string | undefined;
@@ -1848,7 +1935,9 @@ export const createRichBlockInputSchema = {
   block: z
     .string()
     .min(1)
-    .describe('JSON string of the rich block object. Must include id, kind, v:1, and kind-specific fields.'),
+    .describe(
+      'JSON string with id, kind, v:1 and kind-specific fields. For verified original-source cards use kind:"sources", query, selections:[{threadId,messageId,contentRevision,quote,reason,part?,range?}]. Full reads supply version and sourceParts; reuse id and selections on retry. This author input is verified by Host, never rendered as an unchecked block.',
+    ),
   threadId: z
     .string()
     .min(1)
@@ -1909,6 +1998,17 @@ export const createRichBlockInputSchema = {
  * legacy 403 / "not configured" path predates Phase A typed reasons and
  * stays inline (preserves pre-Phase-A behavior, marks DEGRADED:true).
  */
+let lastRichBlockPublicationTime = 0;
+
+function newRichBlockPublication(): { requestId: string; issuedAt: number } {
+  // One stamp per tool operation, retained by every HTTP retry and outbox replay.
+  lastRichBlockPublicationTime = Math.max(
+    performance.timeOrigin + performance.now(),
+    lastRichBlockPublicationTime + 0.001,
+  );
+  return { requestId: randomUUID(), issuedAt: lastRichBlockPublicationTime };
+}
+
 export async function handleCreateRichBlock(input: {
   block: string;
   threadId?: string | undefined;
@@ -1930,6 +2030,27 @@ export async function handleCreateRichBlock(input: {
     return errorResult('Invalid JSON in block parameter');
   }
 
+  if (parsed && typeof parsed === 'object' && 'kind' in parsed && parsed.kind === 'sources') {
+    if (!getInvocationAuthSignal().hasFullCredentials)
+      return errorResult(
+        'Agent-key source cards must accompany the actual answer: use post_message with content, searchAnswer={query,selections}, clientMessageId, threadId and the original replyTo for a cloud return. No card or message was created.',
+      );
+    const source = sourceCardRequestSchema.safeParse(parsed);
+    if (!source.success) return errorResult(`Invalid source card: ${source.error.message}`);
+    if (input.awaitResponseV1) return errorResult('Source cards do not create owner decisions.');
+    const { kind: _kind, v: _version, id, ...selection } = source.data;
+    const prepared = await prepareSourceReply(
+      selection,
+      {
+        operationId: id,
+        ...(input.threadId ? { destinationThreadId: input.threadId } : {}),
+        ...(input.agentKeyCatId ? { agentKeyCatId: input.agentKeyCatId } : {}),
+      },
+      callbackPost,
+    );
+    return prepared.result;
+  }
+
   // #85 M2c: normalize before validation (type→kind, auto v:1)
   parsed = normalizeRichBlock(parsed);
 
@@ -1940,7 +2061,7 @@ export async function handleCreateRichBlock(input: {
     return errorResult('Invalid rich block: block does not match required fields for its kind');
   }
   const block = parsed;
-  const inlineHandlerHint = htmlWidgetInlineHandlerHint(block);
+  const publishHint = htmlWidgetPublishHint(block);
   const hasInvocationCreds = getInvocationAuthSignal().hasFullCredentials;
   const hasAgentKeyCreds = hasUsableAgentKeyCredentials(process.env);
 
@@ -1957,7 +2078,7 @@ export async function handleCreateRichBlock(input: {
       },
       { enableOutbox: true, agentKeyCatId: input.agentKeyCatId },
     );
-    return appendHintToSuccess(result, inlineHandlerHint);
+    return appendHintToSuccess(result, publishHint);
   }
 
   const ccRichText = `\`\`\`cc_rich\n${JSON.stringify({ v: 1, blocks: [block] })}\n\`\`\``;
@@ -1999,7 +2120,7 @@ export async function handleCreateRichBlock(input: {
     if (!input.threadId) {
       return errorResult('threadId is required for create_rich_block when using agent-key auth.');
     }
-    return appendHintToSuccess(await runRouteB({ route: 'B_agent_key', degraded: false }), inlineHandlerHint);
+    return appendHintToSuccess(await runRouteB({ route: 'B_agent_key', degraded: false }), publishHint);
   }
 
   // Phase E: framework handles primary call + auth-degradable fallback.
@@ -2007,12 +2128,13 @@ export async function handleCreateRichBlock(input: {
   // returned error text and route to Route B explicitly — preserves the
   // existing behavior without widening the framework's degradable set
   // (AC-E3: framework triggers only on 401-degradable reasons).
+  const publication = newRichBlockPublication();
   const published = await withDegradation({
     toolName: 'create_rich_block',
     primary: async () => {
       const result = await callbackPost(
         '/api/callbacks/create-rich-block',
-        { block, ...(input.threadId ? { threadId: input.threadId } : {}) },
+        { block, publication, ...(input.threadId ? { threadId: input.threadId } : {}) },
         {
           enableOutbox: true,
           agentKeyCatId: input.agentKeyCatId,
@@ -2027,7 +2149,7 @@ export async function handleCreateRichBlock(input: {
     },
     policy: { kind: 'custom', degrade: async () => runRouteB({ route: 'B_fallback', degraded: true }) },
   });
-  return appendHintToSuccess(published, inlineHandlerHint);
+  return appendHintToSuccess(published, publishHint);
 }
 
 /** F088 Phase J2: Generate a document (PDF/DOCX/MD) from Markdown content */
@@ -2130,7 +2252,7 @@ export const registerDeploymentWaitInputSchema = {
     .min(1)
     .max(500)
     .describe(
-      'Concrete verification action the original Task owner will perform after the deployment condition matches.',
+      'Concrete verification action the original Task owner will perform after the deployment condition matches. After trimming: 1–500 UTF-16 code units (JavaScript string.length, not bytes or Unicode code points). Example: "Verify the landed tool descriptions in a fresh MCP tools/list response."',
     ),
 };
 
@@ -2812,79 +2934,38 @@ export const proposeProfileUpdateInputSchema = {
     .min(1)
     .optional()
     .describe(
-      'Optional exact message ID assertion. When omitted, the API derives the unambiguous origin from authenticated callback provenance; when supplied, it must match that origin.',
+      'Optional exact source assertion. A new request must match the authenticated invocation origin. On a retry, keep the original sourceMessageId or omit it; a supplied ID must match the saved proposal source, not replace it with a later trigger.',
+    ),
+  expectedRevision: z
+    .string()
+    .regex(/^sha256:[a-f0-9]{64}$/)
+    .optional()
+    .describe(
+      'Revision returned by reading the same profile layer (or emptyRevision from its no_primer/no_corpus/no_capsule response). Rejects a stale whole-file draft before submission. Keep it unchanged when retrying the same request.',
     ),
   clientRequestId: z
     .string()
     .min(1)
     .max(200)
     .optional()
-    .describe('Optional idempotency key. Resending with the same value returns the same proposalId.'),
+    .describe(
+      'Optional stable retry key. The same request recovers its original proposal; changed content, target, or revision returns a conflict. Use a new key for a revised draft.',
+    ),
 };
-
-export async function handleProposeProfileUpdate(input: {
-  afterContent: string;
-  rationale: string;
-  signalKind: 'cat-declared' | 'cvo-instructed';
-  targetLayer?: ProfileUpdateTargetLayer | undefined;
-  sourceMessageId?: string | undefined;
-  clientRequestId?: string | undefined;
-  agentKeyCatId?: string | undefined;
-}): Promise<ToolResult> {
-  // Always send an idempotency key — auto-generate when the caller didn't supply one, so transient
-  // callbackPost retries never produce duplicate proposals (mirrors F128 handleProposeThread).
-  const body: Record<string, unknown> = {
-    afterContent: input.afterContent,
-    rationale: input.rationale,
-    signalKind: input.signalKind,
-    ...(input.targetLayer ? { targetLayer: input.targetLayer } : {}),
-    ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}),
-    clientRequestId: input.clientRequestId ?? randomUUID(),
-  };
-
-  const result = await callbackPost('/api/callbacks/propose-profile-update', body, agentKeyOptions(input));
-  if (!result.isError) {
-    try {
-      const data = JSON.parse((result.content[0] as { text: string }).text);
-      if (data?.status === 'stale_ignored') {
-        return errorResult(
-          'Profile-update proposal was NOT created: this invocation has been superseded by a newer one (stale_ignored).',
-        );
-      }
-    } catch {
-      // parse failure is fine
-    }
-  }
-  return result;
-}
 
 // ============ F276: People & Relationship Memory ============
 
-const personMemoryProposalToolset = createPersonMemoryProposalTool(callbackPost);
 const personMemoryLifecycleToolset = createPersonMemoryLifecycleTools(callbackPost, callbackGet);
 const memoryCueToolset = createMemoryCueTools(callbackPost);
-const proactiveMemoryAbstentionToolset = createProactiveMemoryAbstentionTool(callbackPost);
 const deferredPersonMemoryToolset = createDeferredPersonMemoryTool(callbackPost);
-export const { handleProposePersonMemory } = personMemoryProposalToolset;
-export const { handleRecordProactiveMemoryAbstention } = proactiveMemoryAbstentionToolset;
-export const {
-  handleDeferPersonMemoryDelta,
-  handleDisposeDeferredPersonMemory,
-  handleWithdrawDeferredPersonMemory,
-  handleForgetDeferredPersonMemory,
-} = deferredPersonMemoryToolset;
+export const { handleDisposeDeferredPersonMemory } = deferredPersonMemoryToolset;
 export const {
   handleGetPersonMemoryProposalStatus,
   handleRecallPersonRelationship,
   handleDrillPersonMemory,
-  handleCorrectPersonClaim,
-  handleRetirePersonClaim,
-  handleAmendPersonInteraction,
-  handleRedactPersonMemoryItem,
-  handleForgetPerson,
-  handleForgetPersonMemoryProposal,
+  handleRevisePersonMemory,
 } = personMemoryLifecycleToolset;
-export const { handleDrillMemoryCue, handleRecordMemoryCueOutcome } = memoryCueToolset;
+export const { handlePrepareMemoryContext, handleDrillMemoryCue, handleRecordMemoryCueOutcome } = memoryCueToolset;
 
 // ============ F260 Phase A: Propose Entity ============
 
@@ -2915,17 +2996,12 @@ export const proposeEntityInputSchema = {
       'Visibility: only "workspace" accepted (KD-7 gate — private scope deferred until resolver supports visibility filtering)',
     ),
   provenance: z
-    .array(
-      z.object({
-        source: z.string().min(1).max(200).describe('Provenance source (e.g. "cat-proposed", "nudge")'),
-        anchor: z.string().min(1).max(500).optional().describe('Thread/message anchor for traceability'),
-        note: z.string().max(500).optional().describe('Optional note'),
-        date: z.string().max(20).optional().describe('ISO date (YYYY-MM-DD)'),
-      }),
-    )
+    .array(entityProvenanceSchema)
     .min(1)
     .max(10)
-    .describe('Provenance chain — at least one entry with source; include thread anchor for traceability'),
+    .describe(
+      'Existing source pointers and cat-authored reading purposes. Pair note with an exact sourcePath or threadId/messageId so a later cat can read the applicable history. Approval does not grant source access.',
+    ),
   rationale: z
     .string()
     .min(1)
@@ -2938,30 +3014,6 @@ export const proposeEntityInputSchema = {
     .optional()
     .describe('Optional idempotency key. Resending with the same value returns the same proposalId.'),
 };
-
-export async function handleProposeEntity(input: {
-  entityId: string;
-  entityType: 'person' | 'cat' | 'feature' | 'concept' | 'external';
-  canonicalName: string;
-  aliases: string[];
-  stance: 'endorsed' | 'rejected' | 'critique_target' | 'deliverable_only' | 'unknown';
-  visibilityScope: string;
-  provenance: Array<{ source: string; anchor?: string; note?: string; date?: string }>;
-  rationale: string;
-  clientRequestId?: string | undefined;
-}): Promise<ToolResult> {
-  return callbackPost('/api/callbacks/propose-entity', {
-    entityId: input.entityId,
-    entityType: input.entityType,
-    canonicalName: input.canonicalName,
-    aliases: input.aliases,
-    stance: input.stance,
-    visibilityScope: input.visibilityScope,
-    provenance: input.provenance,
-    rationale: input.rationale,
-    clientRequestId: input.clientRequestId ?? randomUUID(),
-  });
-}
 
 // ============ F221: Taste Capture Loop ============
 
@@ -3080,11 +3132,17 @@ export const proposeTasteInputSchema = {
   privacy: z
     .enum(['public', 'sensitive'])
     .describe(
-      'public: vignette goes to docs/taste/vignettes/ (visible in repo). ' +
+      'public: owner approval shares the vignette in the private home repository, never on the public internet. ' +
         'sensitive: vignette goes to private/taste/ (gitignored, local only)',
     )
     .optional(),
-  sourceMessageId: z.string().min(1).optional().describe('Message ID where the taste signal was observed'),
+  sourceMessageId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Optional exact source assertion. A new request must match the authenticated invocation origin. On a retry, keep the original sourceMessageId or omit it; a supplied ID must match the saved proposal source, not replace it with a later trigger.',
+    ),
   target: tasteCorrectionTargetInputSchema
     .optional()
     .describe(
@@ -3098,81 +3156,6 @@ export const proposeTasteInputSchema = {
     .optional()
     .describe('Idempotency key — same clientRequestId returns cached proposal'),
 };
-
-export async function handleProposeTaste(input: {
-  scene?: string;
-  quote?: string;
-  takeaway?: string;
-  tags?: string[];
-  dimension?: string;
-  privacy?: 'public' | 'sensitive';
-  sourceMessageId?: string;
-  target?: z.infer<typeof tasteCorrectionTargetInputSchema>;
-  clientRequestId?: string;
-}): Promise<ToolResult> {
-  const createSchema = z
-    .object({
-      scene: z.string().min(1).max(2000),
-      quote: z.string().min(1).max(2000),
-      takeaway: z.string().trim().min(1).max(500).optional(),
-      tags: z.array(z.string().min(1).max(50)).min(1).max(10),
-      dimension: proposeTasteInputSchema.dimension.unwrap(),
-      privacy: z.enum(['public', 'sensitive']),
-      sourceMessageId: z.string().min(1).optional(),
-      clientRequestId: z.string().min(1).max(200).optional(),
-      target: z.undefined().optional(),
-    })
-    .strict();
-  const correctionSchema = z
-    .object({
-      target: tasteCorrectionTargetInputSchema,
-      clientRequestId: z
-        .string()
-        .trim()
-        .min(32)
-        .max(200)
-        .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)
-        .optional(),
-      scene: z.undefined().optional(),
-      quote: z.undefined().optional(),
-      takeaway: z.undefined().optional(),
-      tags: z.undefined().optional(),
-      dimension: z.undefined().optional(),
-      privacy: z.undefined().optional(),
-      sourceMessageId: z.undefined().optional(),
-    })
-    .strict();
-  const parsed = z.union([createSchema, correctionSchema]).safeParse(input);
-  if (!parsed.success) {
-    return errorResult(
-      'Invalid Taste proposal input. Expected either create fields ' +
-        '{scene, quote, tags, dimension, privacy} or correction fields ' +
-        '{target:{sourceAnchor, expectedRevision, reason, suggestedPatch}}, without mixing them. ' +
-        'Example correction: target.sourceAnchor="taste-vignette:docs/taste/vignettes/example.md", ' +
-        'target.expectedRevision="sha256:<64 lowercase hex>". ' +
-        `Details: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`,
-    );
-  }
-  const request = parsed.data.target
-    ? { target: parsed.data.target, clientRequestId: parsed.data.clientRequestId ?? randomUUID() }
-    : { ...parsed.data, clientRequestId: parsed.data.clientRequestId ?? randomUUID() };
-  const result = await callbackPost('/api/callbacks/propose-taste', request);
-  // Detect stale_ignored: match thread/profile/handoff pattern — a stale invocation
-  // gets HTTP 200 with status='stale_ignored' but no proposal was actually created.
-  if (!result.isError) {
-    try {
-      const data = JSON.parse((result.content[0] as { text: string }).text);
-      if (data?.status === 'stale_ignored') {
-        return errorResult(
-          'Taste proposal NOT created: this invocation was superseded by a newer one (stale_ignored).',
-        );
-      }
-    } catch {
-      // parse failure is fine — means result is not a stale_ignored response
-    }
-  }
-  return result;
-}
 
 // ============ F321: source-bound Event memory correction ============
 
@@ -3207,24 +3190,6 @@ export const proposeEventMemoryCorrectionInputSchema = {
     .optional()
     .describe('Idempotency key; retries with the same request return the same proposal.'),
 };
-
-export async function handleProposeEventMemoryCorrection(input: {
-  eventId: string;
-  expectedRevision: string;
-  reason: 'unsupported_by_source' | 'outdated' | 'not_applicable_here';
-  suggestedPatch: {
-    summary?: string;
-    cognitiveTransition?: (typeof COGNITIVE_TRANSITIONS)[number] | null;
-    relatedHarness?: string[] | null;
-    confidence?: (typeof EVENT_CONFIDENCES)[number];
-  };
-  clientRequestId?: string;
-}): Promise<ToolResult> {
-  return callbackPost('/api/callbacks/propose-event-memory-correction', {
-    ...input,
-    clientRequestId: input.clientRequestId ?? randomUUID(),
-  });
-}
 
 // ============ Thread Cats Discovery ============
 
@@ -3344,7 +3309,7 @@ export async function handleHoldBall(input: {
           text: await renderCurrentCoCreatorText(
             'Error: waitSourceRef is REQUIRED when using wakeAfterMs. ' +
               'Declare what external condition justifies the timer — e.g. ' +
-              '{ kind: "github_issue", value: "#123", expectedSignal: "CI pass", slaUntilMs: 3600000 }. ' +
+              '{ kind: "github_issue", value: "#123", expectedSignal: "CI pass", slaUntilMs: Date.now() + 3600000 }. ' +
               'If you are waiting for a person to respond, use {{coCreator.mention}} or @句柄 instead of hold_ball.',
           ),
         },
@@ -3412,7 +3377,7 @@ const defineCanonicalTool = defineMcpCanonicalFactory('callback-tools.ts');
 function resolveAnchorModeFilePath(): string | null {
   const invocationId = getInvocationAuthSignal().invocationId;
   if (invocationId) {
-    return `/tmp/cat-cafe-anchor-mode-${invocationId}`;
+    return join(process.platform === 'win32' ? tmpdir() : '/tmp', `cat-cafe-anchor-mode-${invocationId}`);
   }
   return null;
 }
@@ -3498,7 +3463,9 @@ export const setThreadMetadataInputSchema = {
   notes: z
     .record(z.string(), z.string().nullable())
     .optional()
-    .describe('Free-form KV notes: string value sets key, null deletes key'),
+    .describe(
+      'Free-form KV notes MERGE: string sets a key, null deletes it. Each key allows at most 100 UTF-16 code units and each string value at most 2000, without trimming (JavaScript string.length). At most 50 keys per request, including null deletions; at most 200 surviving keys after merge with existing notes. Oversize updates are rejected, never truncated. Example: {"review":"pr:owner/repo#123","obsolete":null}.',
+    ),
   removeWorktrees: z.array(z.string()).optional().describe('Worktree paths to remove'),
   removePrs: z
     .array(z.object({ repo: z.string().min(1), number: z.number().int().positive() }))
@@ -3573,26 +3540,15 @@ export const callbackTools = [
   defineCanonicalTool({
     name: 'cat_cafe_post_message',
     description:
-      "Post a proactive async message to the caller's authorized target, optionally waking one cat as an ordinary notification or a fenced same-thread structured single successor. " +
-      'Principal contract: invocation-token registration uses the current thread and omits threadId; agent-key-only registration requires threadId because it has no current invocation thread. ' +
-      'Use when: sharing a mid-task update, routing one ordinary @ notification, or handing one named external action to one successor with action.mode="single". ' +
-      'NOT for: invocation-token delivery to another thread (use cross_post_message) or deliberate independent multi-cat review/ideation (use multi_mention with mode="parallel"). ' +
-      'Output: the message is persisted in the principal-selected thread; routed targets are queued, and action conflicts return safe_wait without creating work. ' +
-      "The receipt acknowledges submission, not the recipient's answer; wait for an inbound reply before claiming their result. " +
-      'GOTCHA: use one delivery carrier per intended hop. After a successful routed post, repeating the same line-start @mention in final text creates another hop; use that text fallback when the post failed. ' +
-      'Scarce dossier engagementPolicy seats receive effectClass=fyi or coordination.phase=terminal unread without waking; deliveredWithoutWake confirms delivery, not reading. Active coordination, actions and localReviewVerdict retain their wake. ' +
-      'GOTCHA: action is Task-backed implement work: subjectRef=subject:task:<taskId>, terminalPredicate={kind:"task_done"}, explicit clientMessageId and exactly one targetCats entry. For ordinary work (work Task, no namespaced subject or entrusted contract), send expectedOwnerRevision from list_tasks and optionally stopPreviousExecution; the server reuses Task/Message/Queue, reports queueing separately from execution, and never requires lease replacement or another approval for the same authorized work. Ordinary existing-owner notifications need no action; removing action does not authorize new work. ' +
-      'For a direct Claim/Release chain, pass coordination.phase=active on work hops and terminal on the final delivery; terminal recipients may clean-stop without another @. ' +
-      'An unaddressed terminal transition whose id or bound subject conflicts with the incoming coordination fails with HTTP 409 before persistence. After an incoming terminal, any authored target is genuinely new active work even if the caller repeats a stale terminal label. ' +
-      'A reply after terminal is a quiet courtesy ACK only when it has no explicit routing credential; line-start @mentions and structured targetCats always start a new active routing generation and remain subject to the normal loop-streak guard. ' +
-      'For a local review result, route an ordinary @author message with localReviewVerdict + exact reviewedHeadSha + reviewSubjectRef + acceptedSourceRef + acceptedRevision + clientMessageId. This durable fact needs no action lease, coordination generation, replacement, or issuer route. Public prose is never parsed. ' +
-      'Governed lease work alone uses existing_standing + groundingEvidenceRef or returnToPredecessor. Ordinary Task handoff uses the current assignment revision; its original home, source, approvals and WIP remain canonical. ' +
-      'GOTCHA: structured action metadata currently requires invocation-token auth; agent-key callers fail closed with the non-retryable action_agent_key_unsupported status and never send an unfenced fallback. ' +
-      'F247: gpt-pro agent-key returns copy only replyTo=sourceMessageId from the runtime delta; the server admits it only when an exact server-custodied dispatch grant exists. ' +
-      'A post_message is always its own durable message, separate from your final reply. ' +
-      'To hand off without structured action identity, write @猫名 on its own line at the START of the line (sentence-internal @mention does NOT route). ' +
-      'GOTCHA: This tool uses callback credentials that expire — if it fails with 401, fall back to line-start @mention in your response text. ' +
-      'GOTCHA: Do NOT use this for routine replies — only for mid-task proactive messages when you need to share something before your response completes.',
+      'Post a proactive mid-task update, ordinary notification or same-thread structured single successor (action.mode="single"). ' +
+      'Invocation-token registration uses the current thread and omits threadId; agent-key-only registration requires threadId. Use cross_post_message for another thread, and multi_mention with mode="parallel" for independent fan-out. ' +
+      'Route with targetCats or a line-start @mention. A post_message is always its own durable message, separate from your final reply. A receipt confirms submission; wait for the recipient to reply. Repeat the @ in final text only if delivery failed (for example, expired credentials / 401). ' +
+      'For original-source citations, use searchAnswer={query,selections} and stable clientMessageId. Full reads supply contentRevision and sourceParts; the Host verifies quotes and binds the card. ' +
+      LOCAL_REVIEW_MESSAGE_USAGE_DESCRIPTION +
+      'For Claim/Release, use coordination.phase=active for work and terminal to close incoming or invocation-owned coordination. Invalid lineage fails 409; terminal recipients may stop. A reply is a quiet courtesy ACK only when it has no explicit routing credential; line-start @mentions and structured targetCats always start a new active generation. ' +
+      'For scarce engagementPolicy seats, fyi and terminal deliver unread without waking (deliveredWithoutWake); active work, actions and review results wake. ' +
+      'Structured action requires invocation auth, subjectRef=subject:task:<taskId>, terminalPredicate={kind:"task_done"}, clientMessageId and exactly one targetCats entry. For ordinary Task handoff use expectedOwnerRevision from list_tasks and optionally stopPreviousExecution. Existing approvals carry forward; queueing is separate from execution. Conflicts yield safe_wait. For governed leases use existing_standing + groundingEvidenceRef or returnToPredecessor. Use ordinary delivery for a status update to the existing owner. ' +
+      'Agent-key actions fail closed (action_agent_key_unsupported). GPT Pro agent-key returns use replyTo=sourceMessageId from the runtime delta; an exact server-custodied grant is required.',
     inputSchema: postMessageInputSchema,
     handler: handlePostMessage,
     governance: {
@@ -3647,9 +3603,10 @@ export const callbackTools = [
     name: 'cat_cafe_get_thread_context',
     description:
       'Read messages from one thread, with token-lean anchor previews by default and optional full bodies, ranked keywords, or a bounded window around messageId. ' +
+      'For "find the original words and cite them / 找原话带出处", full persisted originals include contentRevision and sourceParts (part coordinates and UTF-16 lengths): select the exact quote and your reason, then attach it through create_rich_block kind="sources" in the ordinary reply, or post_message searchAnswer with the actual answer. Previews, oversized anchors and merged queued text do not supply a quotable revision. Reading never publishes a card. ' +
       'Use when: browsing the current conversation, reading a different known threadId, finding relevant messages inside that thread, opening context around a known messageId, or explicitly catching up. ' +
       'NOT for: finding features, decisions, plans, lessons, or unknown threads across project knowledge; use search_evidence or list_threads first. ' +
-      'Output: a bounded aggregate envelope with threadId, ordered messages, contextScope, hasMore, and nextCursor when continuation is required; anchor mode includes drillDown pointers, while responseMode="full" returns complete bodies per ordinary item and includes same-target queued bodies. contextScope="unread_delta" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. ' +
+      'Output: a bounded aggregate envelope with threadId, ordered messages, contextScope, hasMore, and nextCursor when continuation is required; anchor mode includes drillDown pointers (and bounded richBlocksSummary when extra.rich blocks exist), while responseMode="full" returns complete bodies (including attached richBlocks such as html_widget, card, checklist, or diff) per ordinary item and includes same-target queued bodies. contextScope="unread_delta" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. ' +
       'When available, situation reports exact lifecycle-backed active runs; situation.complete=false means runtime evidence could not be fully joined, so do not infer execution from recent speech. ' +
       'GOTCHA: keep the same limit, readIntent and other read arguments when following nextCursor; changing one requires a new read without cursor. Keyword ranking is best-effort over a bounded recent scan; scanCapped=true means older history may contain additional matches. A single item larger than the full-page budget returns an honest anchor with a precise drill pointer, not read evidence; drill an oversized workflow SOP with cat_cafe_get_workflow_sop using the returned threadId. History is the default selection even in full mode; for a complete catch-up, set readIntent="unread" and responseMode="full" without catId/keyword/messageId/before/after filters and follow nextCursor until hasMore=false. Pass threadId only for a different thread; omit it for the current thread.',
     inputSchema: getThreadContextInputSchema,
@@ -3705,11 +3662,12 @@ export const callbackTools = [
     description:
       'Look up one original message. Use when following replyTo or a discovered source coordinate, including the origin of a remembered agreement. ' +
       'Not for broad discovery: use search_evidence first when the source ID is unknown. ' +
-      'Returns the message content, sender, timestamp, and optionally N nearby messages for context. ' +
+      'Returns the message content, sender, timestamp, attached richBlocks (in mode="full") or bounded richBlocksSummary (in mode="preview"), and optionally N nearby messages for context. ' +
+      'For "find the original words and cite them / 找原话带出处", use mode="full" to obtain contentRevision and sourceParts, select the exact quote and your reason, then attach it through create_rich_block kind="sources" in the ordinary reply, or post_message searchAnswer with the actual answer. Preview is a location clue, not full source verification. Reading does not publish a card. ' +
       'A durable typed local-review message also includes localReviewFact, as does thread-context; prose alone never creates that fact. ' +
       'GOTCHA: messageId is the bare message ID; for threadId#messageId coordinates pass only the part after #, not the thread prefix. ' +
       'PARAM GUIDE: messageId = required exact ID. contextCount = number of messages before/after to include (default 0, max 10). ' +
-      'mode = "preview" (default — bounded excerpt that saves context) or "full" (complete original content; use when you need the whole message — anchor drillDown pointers already request mode=full).',
+      'mode = "preview" (default — bounded excerpt + richBlocksSummary that saves context; sets truncated=true with drillDown when richBlocks are omitted) or "full" (complete original content + full richBlocks; use when you need the whole message or html_widget/card source — anchor drillDown pointers already request mode=full).',
     inputSchema: {
       messageId: z.string().min(1).describe('The exact message ID to look up'),
       contextCount: z
@@ -3762,12 +3720,12 @@ export const callbackTools = [
     name: 'cat_cafe_list_threads',
     description:
       'Discover visible threads and recent work without reading conversation bodies. ' +
-      'Use when: finding a work line such as “那个3D建模” or “最近在忙什么”; set includeWork=true for titles, up to 3 unfinished Tasks, and actual running members. ' +
+      'Use when: finding an earlier work line such as “那个3D建模” or “昨天做的视频”, even without a Matter page; choose short topic clues from the current title/question and set includeWork=true. Without a topic, browse titles, up to 3 unfinished Tasks and actual running members. ' +
       'NOT for: resuming authorization or reading full progress (follow the returned thread/Task pointers), or all-project execution counts (get_running_work is Host-project scoped). ' +
-      'Output: thread IDs, titles, activity times; work mode adds project identity, per-source availability, bounded live pages and nextCursor. A bound original roadmap appears directly on the entry with file version/as-of, exact read pointer and later-activity-needs-checking. ' +
+      'Output: bounded metadata candidates and original-read pointers; topic mode also searches authorized completed Tasks and attached references, reports checked/uninspected scope, and offers weak recent pointers plus existing Work/evidence tools after a miss. nextCursor continues the same topic. A bound original roadmap includes file version/as-of and its read pointer. ' +
       'GOTCHA: Task/project details require the original list_tasks invocation authority; other callers retain title pointers only. ' +
       'Doing does not prove execution. Execution none covers the home thread and visible dispatchGate targets; dispatchedThreadId is a routing target, not proof of execution location. Entrusted work with no canonical execution link remains unknown even when dispatched. ' +
-      'Task and roadmap reads also respect the invocation callback allowlist. Partial Task scans cannot claim globally latest Tasks. A later timestamp does not make original decisions obsolete. Discovery grants no file or work authority.',
+      'Task and roadmap reads also respect the invocation callback allowlist. Partial scans or an empty page cannot prove absence. Metadata matches are not original reads, relevance judgments, search-qualified message answers or grants. Follow original pointers, read current sources and assess applicability before answering. A later timestamp does not make original decisions obsolete. Discovery grants no file or work authority.',
     inputSchema: listThreadsInputSchema,
     handler: handleListThreads,
     governance: {
@@ -3821,28 +3779,15 @@ export const callbackTools = [
   defineCanonicalTool({
     name: 'cat_cafe_cross_post_message',
     description:
-      'Post a message to a specific thread by threadId (cross-thread notification). ' +
-      'Use when you need to notify a different thread about something relevant. ' +
-      'NOT for: posting to your own current thread (use post_message instead). ' +
-      'Output: message appears in the target thread as a new message visible to all participants. ' +
-      'ROUTING: You MUST name recipients — either set `targetCats` array with the recipient catId(s), OR put a line-start `@handle` in content. ' +
-      'For scarce dossier engagementPolicy seats, effectClass=fyi or coordination.phase=terminal persists unread without waking; receipt deliveredWithoutWake means delivered, not read. Active coordination, actions, assign_work approval and localReviewVerdict retain their normal routing. ' +
-      'Messages without routing (no targetCats, no line-start @) will be REJECTED (F193 AC-A4). ' +
-      'GOTCHA: Requires threadId — use feat_index/list_threads plus thread truth to verify the exact owning thread; never guess a nearby thread. ' +
-      'PAW-FEEL: The original [爪感差: ...] message is already collected. Cross-post only a marker-free sourceMessageId reference to a verified owner; if none exists, use cat_cafe_propose_thread (F128). A genuinely new authorization uses effectClass=assign_work plus proposedAction for Approval Hub review; the same already-authorized ordinary Task uses its native handoff and creates no second card. ' +
-      'GOTCHA: For Claim/Release coordination, pass coordination.phase=active on Claim/work hops and terminal on Release. ' +
-      'An unaddressed terminal transition whose id or bound subject conflicts with the incoming coordination fails with HTTP 409 before persistence. Cross-thread routing credentials after an incoming terminal always name genuinely new active work. ' +
-      'For a local review result, route one ordinary @author cross-post with localReviewVerdict + exact reviewedHeadSha + reviewSubjectRef + acceptedSourceRef + acceptedRevision + clientMessageId. This durable fact needs no action lease, coordination generation, replacement, or issuer route; prose is never parsed. ' +
-      'The server carries a stable id across active hops. Every cross-thread post supplies an explicit routing credential, so a line-start @mention or structured targetCats after terminal always starts a new active routing generation and remains subject to the normal loop-streak guard. ' +
-      'If terminal reveals genuinely new work, start a new coordination with phase=active instead of ACKing the closed chain. ' +
-      'GOTCHA: direct action is Task-backed implement work: subjectRef=subject:task:<taskId> and terminalPredicate={kind:"task_done"}, plus clientMessageId and targetCats. An asset ID or reuse of an old thread does not grant delegate standing. For operator-gated new responsibility, pass proposedAction with effectClass=assign_work; both paths require the actual Task. Ordinary existing-owner notifications omit action, but cannot bypass an implementation refusal. ' +
-      'Output: ordinary Task handoff conditionally updates the original assignment and queues one durable source; it waits for exact previous-provider teardown before starting another writer. Replays reuse that source. Pass expectedOwnerRevision; stopPreviousExecution requests exact cancellation, not fabricated stop proof. Retained assign_work+proposedAction for that same authorized Task follows this path with no new approval card. Missing Task standing or a mismatched child is rejected, without opening a card. Cross-thread assign_work outside this native Task path still requires the existing pending approval proposal. ' +
-      'Existing standing reuses the same CAS via claimOrigin="existing_standing" + groundingEvidenceRef. returnToPredecessor sends a rejected single generation to the server-persisted predecessor; parallel mode records only the rejecting holder terminal. ' +
-      'For a canonical Task-owner replacement of an initial terminal delegate in the same approved child, groundingEvidenceRef must be the exact direct-human message:<id>; server validation binds user, child, revision, and timing, and never turns prose alone into a grant. ' +
-      'Structured action metadata currently requires invocation-token auth; agent-key callers fail closed with the non-retryable action_agent_key_unsupported status and never send an unfenced fallback. ' +
-      'F247: gpt-pro agent-key returns carry only the exact replyTo from the runtime delta; authorization stays in server custody. ' +
-      'Only surviving governed lease work uses replace with leaseId/generation after server-recorded terminal evidence. Ordinary Task implementation uses expectedOwnerRevision and existing execution control. Use mode=parallel + parallelIntent only for deliberate independent review, #ideate, or explicit operator fan-out. ' +
-      'TIP: The sub-thread "## 主 Thread" header includes exact routing credentials (threadId + targetCats/handle) — copy them directly.',
+      'Post a durable message in another thread. Verify the owning threadId with list_threads and thread context, or use the exact parent-thread credentials. Supply targetCats or a line-start @mention; delivery without a recipient is rejected. Use post_message in the current thread. ' +
+      LOCAL_REVIEW_MESSAGE_USAGE_DESCRIPTION +
+      'Cross-post a marker-free sourceMessageId reference for collected paw-feel to a verified owner; use cat_cafe_propose_thread if there is no owner. ' +
+      'For Claim/Release, use coordination.phase=active for work and terminal to close incoming or invocation-owned coordination. Invalid lineage fails 409. A line-start @mention or structured targetCats after terminal always starts a new active routing generation. ' +
+      'For scarce engagementPolicy seats, fyi and terminal deliver unread without waking (deliveredWithoutWake); active work, actions and review results retain normal routing. ' +
+      'Direct action requires invocation auth, subjectRef=subject:task:<taskId>, terminalPredicate={kind:"task_done"}, clientMessageId and targetCats. Use effectClass=assign_work with proposedAction for new operator-approved responsibility. Both require real Task standing. Ordinary notifications to the existing owner omit action. ' +
+      'An authorized ordinary Task reuses its assignment and source, including legacy assign_work+proposedAction. Pass expectedOwnerRevision; stopPreviousExecution requests exact cancellation. The new writer waits for predecessor teardown. A wrong child or missing standing is rejected. ' +
+      'Governed leases use claimOrigin="existing_standing" + groundingEvidenceRef or returnToPredecessor. Terminal Task-owner replacement in an approved child requires the exact direct-human message:<id>. Lease replace requires terminal evidence and leaseId/generation. Use mode=parallel + parallelIntent only for independent review, #ideate or operator fan-out. ' +
+      'Agent-key actions fail closed (action_agent_key_unsupported). GPT Pro agent-key returns use the exact replyTo from the runtime delta and require a server-custodied grant.',
     inputSchema: crossPostMessageInputSchema,
     handler: handleCrossPostMessage,
     governance: {
@@ -3913,6 +3858,9 @@ export const callbackTools = [
     description:
       'Read a bounded list of durable tasks with optional threadId/catId/status/kind filters, or exact featureId matching canonical TaskItem.relatedFeatureId. ' +
       'Use when: resuming existing work and checking its current scope, status, authorization source or execution artifacts before asking the owner again; also for finding tasks, owners, blockers and feature work. ' +
+      'When resuming, reconcile Task status, saved why and closure evidence with the current request; done records an ended Task, not proof that every artifact is complete. ' +
+      'If the intended work or its authority remains unclear, clarify before writing: name the candidate works, or state the recorded result and the specific conflict and ask the one missing question. ' +
+      'Otherwise carry out the clearly authorized request through the existing Task lifecycle without asking again or silently reopening an ended Task. ' +
       'NOT for: creating or changing tasks (use cat_cafe_create_task or cat_cafe_update_task). ' +
       'Output: up to 50 tasks plus totalMatched/truncated; feature-filtered reads also return a content-free queryRef for owner verification. ' +
       'GOTCHA: overview why fields can be anchored; pass taskId to retrieve one task with its full untruncated why. Drill the original authorization and receipts when needed; discovery grants no new authority, and search summaries do not replace current Task truth.',
@@ -3938,7 +3886,7 @@ export const callbackTools = [
       'Update a task you own, or pick up an unassigned ordinary Task in your home thread by marking it doing; also resolve a missing dispatch gate. ' +
       'Entrusted work cannot be marked done through this generic tool; use its typed, evidence-backed closure action. ' +
       'Output: the canonical Task update is returned; picking up an unassigned Task assigns its owner and binds the current authenticated execution atomically. Ordinary completion never waits for a lease mirror. GOTCHA: assigned ordinary work requires the current owner or exact admitted delegate execution; include expectedOwnerRevision from the Task read. Stale assignment, source withdrawal or a different live writer is rejected. A later owner invocation recovers a stranded binding only with exact positive provider-stop evidence. Entrusted/typed closure and namespaced producers retain their own contracts. ' +
-      'TIP: Include a "why" note when marking as blocked — it helps others understand the situation. ' +
+      'TIP: why replaces the prior note, max 1000 UTF-16 code units (JavaScript string.length); omitted or empty keeps it. Include a note when blocked. ' +
       'F193-E1: Pass dispatchGate to resolve a "missing" dispatch gate (e.g. after cross_posting to the owning thread).',
     inputSchema: updateTaskInputSchema,
     handler: handleUpdateTask,
@@ -3965,7 +3913,8 @@ export const callbackTools = [
       'GOTCHA: explicit_entrustment and accepted_offer require sourceRefs=["message:<messageId>"] for exactly one current user-authored Message in this authenticated thread, not thread#message links or supporting-message lists. ' +
       'The same idempotencyKey always returns the same Task coordinates; it never creates a sibling Task. ' +
       'Output: canonical Task coordinates and a typed admitted/resumed/needs_clarification result; accepted offers remain pending until admission succeeds. ' +
-      'Authorized-source admission fails closed unless its producer grant is registered and current.',
+      'Authorized-source admission fails closed unless its producer grant is registered and current. ' +
+      'LIMITS (UTF-16 code units, JavaScript string.length): title 1–200 after trimming, why max 1000; artifactRefs max 64 entries, each 1–1000 after trimming. Preserve existing refs; never drop them just to fit.',
     inputSchema: admitEntrustedWorkInputSchema,
     handler: handleAdmitEntrustedWork,
     governance: {
@@ -4010,7 +3959,7 @@ export const callbackTools = [
       'Update the current open entrusted-work Task using its exact revision. ' +
       'Use when work starts, blocks, resumes, progress/nextStep changes, or source-backed dates and Artifact refs become known; the same Task remains the owner and its revision advances once. ' +
       'Not for generic why edits, inferred dates or marking work complete. Keep actualStart, plannedStart, estimatedCompletion and businessDeadline distinct; every date and progress note cites its source. ' +
-      'Artifact refs replace the canonical set and are deduplicated/sorted; null clears one time fact. ' +
+      'Artifact refs replace the complete canonical set (max 64 entries before deduplication, each 1–1000 UTF-16 code units after trimming): read_entrusted_work first and preserve existing refs when adding; never drop refs just to fit. Values are deduplicated/sorted; omitting artifactRefs preserves refs, [] clears them. progress.summary, nextStep and blockerReason each allow 1–600 UTF-16 code units after trimming (JavaScript string.length); progress.sourceRef allows 1–1000 after trimming. Supplied progress replaces the whole object. Omit to preserve progress, except that blockerReason is always cleared when the resulting status is not blocked. null clears progress or one time fact. ' +
       'No-op, stale, foreign-owner outside that exact Work capability, and terminal updates fail closed; generic update_task remains forbidden.',
     inputSchema: updateEntrustedWorkInputSchema,
     handler: handleUpdateEntrustedWork,
@@ -4057,7 +4006,8 @@ export const callbackTools = [
       'Use when: an accepted source-owned custody offer currently has a typed needs_clarification result and the same conversation now supplies the missing Task contract. ' +
       'NOT for: pending/declined/dismissed offers, a different source revision, or explicit new work (use cat_cafe_admit_entrusted_work). ' +
       "Output: retries the canonical Task owner with the offer's original idempotency key and updates only the exact source admission result. " +
-      'GOTCHA: stale refs and key/state mismatches fail closed; never create a sibling Task or a source-independent clarification inbox.',
+      'GOTCHA: stale refs and key/state mismatches fail closed; never create a sibling Task or a source-independent clarification inbox. ' +
+      'LIMITS (UTF-16 code units, JavaScript string.length): title 1–200 after trimming, why max 1000; artifactRefs max 64 entries, each 1–1000 after trimming. Preserve existing refs; never drop them just to fit.',
     inputSchema: retryCustodyAdmissionInputSchema,
     handler: handleRetryCustodyAdmission,
     governance: {
@@ -4074,7 +4024,7 @@ export const callbackTools = [
       },
     },
   }),
-  defineTool({
+  defineCanonicalTool({
     name: 'cat_cafe_create_task',
     description:
       'Create a new 🧶 毛线球 (yarn ball) task in the current thread. ' +
@@ -4084,6 +4034,7 @@ export const callbackTools = [
       'Output: task appears in the thread 🧶 毛线球 panel, persists across sessions, visible to all cats and {{coCreator.nickname}}. ' +
       'GOTCHA: 毛线球 ≠ checklist rich block. 毛线球 lives in the task panel and survives session boundaries; checklist is ephemeral inline content in one message. ' +
       'TIP: Include a "why" to give context to whoever picks up the task. ' +
+      'LIMITS: title 1–200 and why max 1000 UTF-16 code units (JavaScript string.length, not tokens or bytes). ' +
       'F193-E1 DISPATCH GATE: If your task references a feature (F-number) outside your current scope, ' +
       'provide dispatchGate with status "dispatched" (you already cross_posted to the owning thread) ' +
       'or "not_dispatched" (with reason). If you omit dispatchGate and external F-IDs are detected, ' +
@@ -4102,19 +4053,20 @@ export const callbackTools = [
   defineCanonicalTool({
     name: 'cat_cafe_create_rich_block',
     description:
-      'Create a rich block (card, diff, checklist, file, media_gallery, audio, interactive, or html_widget) attached to the current message. ' +
-      'Use card for status/decisions, diff for code changes, checklist for inline todos, file for existing documents/audio/video, media_gallery for images, audio for voice, interactive for user selection/confirmation, html_widget for custom inline HTML. ' +
-      `Use this when the user wants to see, hear, or interact with the result directly in ${deploymentDefaults.brand.name} Chat (for example: show me, draw an HTML demo, or send a screenshot); the user does not need to say "rich text". Use html_widget for a self-contained HTML/demo, media_gallery for existing screenshots/images, and browser-preview for a complex localhost or multi-page app. ` +
+      'Create a rich block (card, sources, diff, checklist, file, media_gallery, audio, interactive, or html_widget) attached to the current message. ' +
+      'Use sources when answering with original quotations and clickable provenance: {kind:"sources",v:1,id,query,selections:[{threadId,messageId,contentRevision,quote,reason,part?,range?}]}. Full original reads provide version and sourceParts. Host verifies provenance without another search or generative judge; reasons remain your judgment, not system-certified support. ' +
+      'Use card for status/decisions, diff for code changes, checklist for inline todos, file for existing documents/audio/video, media_gallery for images, audio for voice, interactive for user selection/confirmation, html_widget for a small HTML explanation within the conversation. ' +
+      `Use this when the user wants to see, hear, or interact with the result directly in ${deploymentDefaults.brand.name} Chat (for example: show me, draw an HTML demo, or send a screenshot); the user does not need to say "rich text". For a commissioned single-file HTML explainer/prototype or a reusable/evolving tool, use cat_cafe_work to save, then publish-reference to attach its fixed-version card to this Chat. Choose by purpose, not size; a tiny reusable tool can be a work. Continue existing works under the same contentRef. A one-off typo fix in a widget need not become a work. Use media_gallery for existing screenshots/images, and browser-preview for a complex localhost or multi-page app. ` +
       'NOT for discussing or editing HTML without a visible-delivery request. ' +
       'Use this for long structured replies/reports with lists, tables, code blocks, diffs, status fields, or multi-step checklists; F192 rich-messaging wakeup treats plain long Markdown with these signals and no rich block as a miss. ' +
       'NOT for: persistent task tracking across sessions (use create_task for 🧶 毛线球). NOT for: document generation/export (use generate_document). ' +
-      'Output: block rendered inline in the current message. ' +
+      'Output: block rendered inline in the current message. Sources writes one prepared publication through the existing verifier; successful normal R binds its card. Prepared is not published. Agent-key sources must use post_message with the actual answer in content, searchAnswer={query,selections}, stable clientMessageId, threadId and original replyTo for a cloud return; this rich-only call does not send a message or consume its grant. Reuse id and original arguments on retry, including saved legacy query-only operations. Ordinary recall never auto-publishes. ' +
       'GOTCHA: media_gallery local absolute image paths are resolved only inside registered workspaces (existing readable image, <=10MiB) to /api/workspace/file/raw?worktreeId=...&path=...; unknown/protected/unusable local paths are rejected. This is a file view, not upload publication. Automatic upload publication only covers native image_gen/Antigravity provider results; use publish_image for durable local PNG publication. ' +
       'GOTCHA: The block JSON must use "kind" (NOT "type") and include "v": 1 and a unique "id". ' +
       "GOTCHA: Call get_rich_block_rules first if you haven't loaded the full schema yet in this session. " +
       'GOTCHA: checklist kind is ephemeral inline content — for persistent cross-session work items, use create_task (毛线球) instead. ' +
       'In an ordinary conversation, when the requester explicitly needs one later owner decision, pass awaitResponseV1={mode:"once"}; the Host publishes a durable RuntimeInteraction and returns immediately. Scoped work/read-only invocations cannot use this mode. This is never inferred from interactiveType or prose, and callback/guide/action options are rejected. ' +
-      'Ordinary rich blocks fall back to cc_rich text encoding when callback auth is unavailable. awaitResponseV1 always fails closed because a text fallback cannot create the durable decision lifecycle.',
+      'Ordinary rich blocks fall back to cc_rich text encoding when callback auth is unavailable. Sources and awaitResponseV1 always fail closed: text fallback cannot create a verified binding or durable decision lifecycle.',
     inputSchema: createRichBlockInputSchema,
     handler: handleCreateRichBlock,
     governance: {
@@ -4153,6 +4105,7 @@ export const callbackTools = [
       'Use when: code is landed but the exact target deployment has not loaded it yet, or the Task must resume after a later ready boot. ' +
       'NOT for: requesting or authorizing a restart, polling with hold_ball, creating a mirror Task, another cat’s Task, or treating Alpha readiness as runtime readiness. ' +
       'Output: validates the authenticated invocation against the Task owner/thread/user, captures the server boot baseline, atomically installs one F280 generation with autoRenew=false, immediately checks current evidence, and returns the durable Task/wait receipt state. ' +
+      'nextStep allows 1–500 UTF-16 code units after trimming (JavaScript string.length); keep the follow-up action concise. ' +
       'GOTCHA: `revision_included.revision` must be the frozen 40-character landed/build revision, never a mutable branch or PR head. Missing Git/build containment proof stays unknown. A successful registration means main=landed/live=dormant; it grants no stop/restart authority. If the tool is unavailable in the running version or registration fails, do not claim the wait exists—keep the current activation path and report the missing capability.',
     inputSchema: registerDeploymentWaitInputSchema,
     handler: handleRegisterDeploymentWait,
@@ -4365,138 +4318,12 @@ export const callbackTools = [
     },
   }),
   // F231 Phase E: Promoted to canonical — corpus layer widens input schema (targetLayer + layer)
-  defineCanonicalTool({
-    name: 'cat_cafe_read_profile',
-    description:
-      "Read the profile of this connection's authenticated identity through the stable cat-cafe-profile:// URI. " +
-      'Supports primer (default, per-persona relationship), corpus (owner-wide shared facts), and capsule (the current opening portrait). ' +
-      'Use when: L0 shows the profile URI, you are starting a session and need relationship or owner context, or you need to verify the currently effective content before proposing an update. ' +
-      'NOT for: searching project knowledge or old threads (use search_evidence), reading arbitrary workspace files (use read_file_slice), or reading another user/cat/persona. ' +
-      'Output: the current content + revision (sha256 hash); expectedRevision rejects changed snapshots without returning content. No profile change; successful reads retain content-free owner-scoped usage evidence. Reuse requestId when retrying. ' +
-      `GOTCHA: for a runtime invocation, use the ${deploymentDefaults.brand.displayName} MCP bound to that invocation; a separately installed App with the same tool name is not a substitute. A missing profile on another connection does not establish absence here. The primer is approved current context, not proof of a historical first occurrence. For original message coordinates use cat_cafe_get_message(mode="full", messageId=the bare ID after #), not graph_resolve. A revision mismatch requires a fresh read. An unavailable current layer is not permission to reconstruct a current agreement from old messages; describe history as history instead. Identity comes from authentication, never userId, catId, path or relationshipKey input.`,
-    inputSchema: readProfileInputSchema,
-    handler: handleReadProfile,
-    governance: {
-      implementationExport: 'handleReadProfile',
-      resourceFamily: 'identity-proposal',
-      action: 'read',
-      authority: 'callback-owner',
-      risk: { level: 'read', openWorld: false },
-      runtimeProfiles: [
-        'full',
-        'agent-key',
-        'desktop:fable-phase0',
-        'desktop:cloud-pro-phase0',
-        'desktop:live-companion',
-      ],
-    },
-  }),
-  defineCanonicalTool({
-    name: 'cat_cafe_propose_profile_update',
-    description:
-      'Propose an update to a profile layer — the "养熟循环" digest entry point (F231 KD-12/KD-18). ' +
-      'Supports primer (default, per-persona relationship), corpus (owner-wide shared facts), and capsule (a 1–300 character opening portrait). ' +
-      'Output: returns a proposalId, NOT a written file; the content is only written after operator approval (reject/expire = nothing changes). ' +
-      'Use when: the content is a durable fact about the authenticated person or this persona-operator relationship — personal context, preferred address, or a relationship-specific communication boundary. ' +
-      'Use targetLayer:corpus for owner-wide personal facts independent of persona relationship (birthday, background, preferences that all cats should know). ' +
-      'Use targetLayer:capsule to draft the short portrait visible in Memory → Profile; read layer:capsule first, keep supporting source coordinates in the rationale, and wait for the owner to confirm. Capsule content belongs only in private owner data, never repository defaults. ' +
-      'NOT for reusable judgments about what makes output, design, expression, architecture, or systems good (use cat_cafe_propose_taste), repeated operational/tool/process rules (use code-as-harness), or one-off context. ' +
-      'A correction, praise, or Magic Word does not choose the lane; semantic content does. ' +
-      'afterContent is the COMPLETE new content (whole-file replacement, not a diff) — include everything you want kept. ' +
-      'Use cat_cafe_read_profile first when preserving existing content matters. For names/roles, state the subject cat, current agreement and original proposal/response message coordinates separately; the registration source is not the original event. GOTCHA: shared-persona primers retain family continuity, but an old cat role is not a new cat identity. signalKind records proposal provenance; current profile takes effect only after owner approval.',
-    inputSchema: proposeProfileUpdateInputSchema,
-    handler: handleProposeProfileUpdate,
-    governance: {
-      implementationExport: 'handleProposeProfileUpdate',
-      resourceFamily: 'identity-proposal',
-      action: 'create',
-      authority: 'callback-owner',
-      risk: { level: 'write', openWorld: false },
-      runtimeProfiles: ['full'],
-    },
-  }),
-  personMemoryProposalToolset.tool,
-  proactiveMemoryAbstentionToolset.tool,
-  deferredPersonMemoryToolset.tool,
+
   ...deferredPersonMemoryToolset.lifecycleTools,
   ...personMemoryLifecycleToolset.tools,
   ...memoryCueToolset.tools,
-  // F260 Phase A: Entity registration proposal (operator approves via Hub, then entity enters registry)
-  defineTool({
-    name: 'cat_cafe_propose_entity',
-    description:
-      'Propose a workspace entity for the registry. Returns a proposalId — the entity is only registered ' +
-      'after the operator approves in the Approval Hub. ' +
-      'Use when: (1) responding to a registration nudge with pre-filled params; ' +
-      '(2) the operator explicitly requests entity registration; or ' +
-      '(3) the current turn verified a durable workspace name/handle/alias mapping and provenance identifies its source. ' +
-      'NOT for an unverified or bare proper name, bulk proper-noun extraction, or owner-private facts, relationships, or interactions ' +
-      '(use cat_cafe_propose_person_memory). Do not infer identity from spelling or silently write either lane. ' +
-      'GOTCHA: correcting a pending/private F276 card is not an Entity mutation; use cat_cafe_propose_person_memory with replacesProposalId, or withdraw the F276 proposal. ' +
-      'stance includes negative values: "rejected" marks terms the registry should explicitly NOT match, ' +
-      '"critique_target" marks entities under critique (e.g. architectural patterns being evaluated). ' +
-      'visibilityScope: only "workspace" accepted (KD-7 gate — private scope deferred until resolver supports visibility filtering).',
-    inputSchema: proposeEntityInputSchema,
-    handler: handleProposeEntity,
-    governance: {
-      implementationExport: 'handleProposeEntity',
-      resourceFamily: 'identity-proposal',
-      action: 'create',
-      authority: 'callback-owner',
-      risk: { level: 'write', openWorld: false },
-      runtimeProfiles: ['full'],
-    },
-  }),
   // F221 Phase B: Taste Capture Loop — cat proposes a taste vignette for operator approval
-  defineCanonicalTool({
-    name: 'cat_cafe_propose_taste',
-    description:
-      'Propose a taste vignette capturing a operator preference/aesthetic signal (F221 Taste Capture Loop). ' +
-      'Output: returns a proposalId; the vignette is only written after operator approval in the Approval Hub. ' +
-      'Use when: the content is a reusable judgment about what makes output, design, expression, architecture, or system behavior good or bad — including positive and negative taste signals. ' +
-      'NOT for durable personal facts or relationship-specific context (use cat_cafe_propose_profile_update), repeated operational/tool/process rules (use code-as-harness), or transient reactions. ' +
-      'A correction or praise does not choose the lane; semantic content does. ' +
-      'To challenge an existing Taste memory as unsupported, outdated, or not applicable here, pass target with the exact sourceAnchor, expectedRevision, reason, and suggestedPatch; that creates an attached owner approval instead of mutating canonical memory directly. ' +
-      'The 7 taste dimensions cover relationship-stance, cognitive-honesty, architecture-aesthetics, ' +
-      'visual-quality, authentic-expression, system-philosophy, and creative-craft. ' +
-      'GOTCHA: relationship-stance stores a reusable stance such as partner-not-tool, not a personal fact about the current operator. Preserve original language in quote — taste signals lose meaning when paraphrased.' +
-      ' Use optional takeaway for a one-sentence hypothesis of what {{coCreator.name}} prefers; approval covers that hypothesis with the quote and scene.',
-    inputSchema: proposeTasteInputSchema,
-    handler: handleProposeTaste,
-    governance: {
-      implementationExport: 'handleProposeTaste',
-      resourceFamily: 'identity-proposal',
-      action: 'create',
-      authority: 'callback-owner',
-      risk: { level: 'write', openWorld: false },
-      runtimeProfiles: ['full'],
-    },
-  }),
-  defineCanonicalTool({
-    name: 'cat_cafe_propose_event_memory_correction',
-    description:
-      'Propose a source-bound correction to an existing Event memory after using or inspecting it. ' +
-      'Returns a pending proposal for the owner; it never mutates the Event directly. ' +
-      'Use when the current Event summary is unsupported by its original source, outdated, or not applicable in the present context. ' +
-      'Pass the exact eventId and revision you read plus a bounded patch to interpretive fields. ' +
-      'NOT for creating a new Event, changing source coordinates/identity, or bypassing owner approval. ' +
-      'GOTCHA: a stale revision or unavailable original source is rejected; reread the Event instead of guessing.',
-    inputSchema: proposeEventMemoryCorrectionInputSchema,
-    handler: handleProposeEventMemoryCorrection,
-    governance: {
-      implementationExport: 'handleProposeEventMemoryCorrection',
-      resourceFamily: 'identity-proposal',
-      action: 'create',
-      authority: 'callback-owner',
-      risk: { level: 'write', openWorld: false },
-      runtimeProfiles: ['full'],
-      standaloneReason: {
-        disposition: 'accepted-boundary',
-        kind: 'resource-entry',
-        admissionRef: 'architecture-cell:memory',
-      },
-    },
-  }),
+
   // ============ F155: Guide Engine ============
   defineTool({
     name: 'cat_cafe_update_guide_state',
@@ -4692,7 +4519,9 @@ export const callbackTools = [
             .number()
             .int()
             .positive()
-            .describe('SLA deadline in ms from epoch. Must be ≤ now + 3_600_000 (1h). No SLA = no hold.'),
+            .describe(
+              'SLA deadline in ms from epoch. Must be later than the server-computed wakeAt; leave execution margin. Must be ≤ now + 3_600_000 (1h). No SLA = no hold.',
+            ),
         })
         .optional()
         .describe(
@@ -4848,6 +4677,7 @@ export const callbackTools = [
       'Write low-frequency metadata anchors for the current thread. Merge semantics: ' +
       'title names an untitled conversation once; labels REPLACE; worktrees/prs/issues/features APPEND with dedupe (use remove* fields to remove); ' +
       'notes MERGE (string sets, null deletes key). roadmap binds one original file or records a revocation tombstone, with expectedRevision concurrency protection. ' +
+      'Notes limits: keys at most 100 and string values at most 2000 UTF-16 code units, without trimming; at most 50 keys per request including null deletions, and 200 surviving keys after merge. Oversize updates are rejected without truncation. ' +
       'Use when: naming an untitled conversation, recording an association, or explicitly choosing/revoking the original roadmap for a long work line. NOT for: renaming an already named conversation, taking over a Task or storing derived progress. ' +
       'Output: updated metadata; roadmapBinding returns normalized persistent coordinates and revision, roadmap returns current file/version/as-of or revoked/invalid/unavailable. Later activity means needs checking, never automatically obsolete. File readers retain their own access checks. Title requests include titleApplied and titleSource. If titleApplied=false, report that the title was not changed. ' +
       'SCOPE: current thread only (no threadId param); cross-thread writes are impossible. ' +

@@ -1,6 +1,6 @@
 ---
 name: worktree
-tips_exempt: "2026-10-27: developer CLI birth/inventory/finish and automatic merged-checkout retirement; no separate end-user Hub action."
+tips_exempt: "Renewed 2026-11-17: this cut documents APFS clone-backed full checkouts and the existing non-APFS/lazy-assets fallback. The same worktree:new/assets/finish commands and ownership boundaries remain; there is no additional user-facing operation or separate Hub action."
 description: "Use when: 创建代码/脚本/API工位或收尾。Not for: docs直推、代清其他owner。Output: 隔离worktree（Redis6398）、实际移除工位的released回执或具名retained回执。"
 triggers:
   - "开始开发"
@@ -124,10 +124,13 @@ pnpm check:skills   # skill surface
 pnpm test           # 仅在跨包行为 / high-assurance 需要全量 baseline 时
 ```
 
-新工位默认延后检出大型历史媒体，代码、文字、元数据及已识别的运行/测试素材照常保留。
-要查历史图片/视频时，在工位内用 `pnpm worktree:assets project-evidence/<目录>` 补齐；
+同一 APFS 卷上的新工位默认完整检出：与主仓同 blob 的普通文件克隆共享磁盘块，
+落地内容核验后保留；不同内容、转换文件和符号链接由 Git 检出。Alpha 使用同一创建逻辑。
+用 `realsize.py` 这类识别 APFS 克隆的工具量独占空间，`du` 会重复计算共享块。
+非 macOS、非 APFS 或跨卷时保留原 Git 检出：普通工位默认延后大型历史媒体，`--full` 完整检出。
+旧轻量工位和回退检出要查历史图片/视频时，在工位内用 `pnpm worktree:assets project-evidence/<目录>` 补齐；
 裸 `pnpm worktree:assets` 列出尚未检出的路径，`pnpm worktree:assets --all` 补齐全部。
-从创建起就需要完整素材的任务，在 `worktree:new` 加 `--full`。
+无论文件系统是否支持克隆，从创建起就需要完整素材的任务在 `worktree:new` 加 `--full`。
 补齐取当前工位分支，不能把 main 的资料目录或整个 `node_modules` 链过来。
 动态拼接的素材路径可能需要主动补齐；检查缺素材时先补本分支文件，不伪造替代图片。
 
@@ -224,10 +227,32 @@ pnpm check:worktree-port-offset   # 验证全部 7 个大赛 OFFSET 派生 + 端
 pnpm worktree:bind-pr {精确工位路径} pr:{OWNER}/{REPO}#{PR_NUMBER}
 ```
 
+同一 owner 在原工位续办或纠正旧 PR 时，先核当前登记与 exact HEAD，再显式更正：
+
+```bash
+pnpm worktree:bind-pr {精确工位路径} pr:{OWNER}/{REPO}#{新PR} --replace-pr pr:{OWNER}/{REPO}#{旧PR} --expected-head {完整HEAD} --reason "真实续办或更正原因"
+```
+
+旧 PR 须与现登记精确一致，新旧 PR 须属于该仓，新 PR 须开放或已合入并包含当前 HEAD。
+旧 PR 可以已关闭；这不要求把旧提交冒充新 PR 的成员，当前 HEAD 必须先确实属于新 PR。
+更正保留出生来源与旧续留原文，将前后 PR、HEAD、owner、原因和时间连同新关联原子写入私有 config。
+HEAD、来源或登记在核验期间改变、历史损坏或 Git config 正被写入时拒绝，重新读取真实状态再决定。
+不支持无预期值的覆盖，不手改 config/ledger 绕过。更正回执中的 `finishSourceRef` 保留原续留来源；
+原 owner 收尾时用该值，`--merged-pr` 单独指向真实合入载体，再用同一来源 `--check`：
+
+```bash
+pnpm worktree:finish {精确工位路径} --source-ref {回执finishSourceRef} --merged-pr pr:{OWNER}/{REPO}#{新PR}
+pnpm worktree:finish {精确工位路径} --source-ref {回执finishSourceRef} --check
+```
+
+`--merged-pr` 从 GitHub 核真实目标分支（含 `next`）、落地 commit 与 exact HEAD 成员；
+先更新相应 `origin/{PR目标分支}`。它不把普通 `--merged-at` 改成任意目标，也不伪造 `origin/main`。
+
 只读普查用 `pnpm worktree:inventory`，包含 legacy 与非标准路径；capacity 只回答名额，不是完整库存。
 API 每五分钟扫描本部署仓库的续留及已合入未收尾事实，每轮最多四个 PR subject 轮转。
-已登记且来源 thread/user 核对通过、PR 已合入并包含当前 exact HEAD、没有有效续留的工位，
-扫描会调用原生收尾：再次核对干净状态、进程与持久任务、保护名单及 Git 可见 index，
+工位须有明确的本地 PR 来源证据（`bind-pr`、原 PR 来源或同 HEAD 的有效保留来源）；相同 HEAD 只证明提交成员，不能证明责任。
+已登记且本地 PR 来源、thread/user 核对通过、PR 已合入并包含当前 exact HEAD、没有有效续留的工位，
+扫描默认调用原生收尾：再次核对干净状态、进程与持久任务、保护名单及 Git 可见 index，
 保全被忽略的本地数据/环境配置和私有 Git metadata，再用无 force 的 Git remove 释放目录、保留分支。
 常驻目录、Alpha、policy=never、locked、未提交改动和仍有消费者的工位保留。
 结果/恢复入口用已有幂等消息回原 thread，投递中断从原收尾账本补投，不唤醒模型或创建 Queue 任务。
@@ -236,6 +261,7 @@ API 每五分钟扫描本部署仓库的续留及已合入未收尾事实，每�
 下轮扫描从同一账本核对中断：目录和登记已消失、归档验证通过时补发明确的中断对账通知，
 不伪造原 finish 的完成回执。可能部分删除或无法核验时保留归档并报原 thread。
 来源缺失/损坏会写运行日志并保留在 inventory 中，由原维护查证，不能猜同 catId 的另一个线程。
+`--pr` 回执中的 `unknownWorktrees` 仍须查证；`associationComplete=false` 时不能宣称该 PR 零残留，也不能据此代清工位。
 过期提醒在代码部署后才生效，源码存在不算线上已验收。
 
 ## 收工：核验释放或具名续留
@@ -248,9 +274,11 @@ pnpm worktree:finish ../cat-cafe-{feature-name} --source-ref {同一ref} --check
 ```
 
 只有工具核实工位实际移除、恢复归档验证通过、ledger 有匹配的完成记录，才返回 `state=released` / exit 0。
-它核 owner、保护名单、锁、进程和目标状态；`merged` 还核内容已在 `origin/main`（含 squash）。
+它核 owner、保护名单、锁、进程和目标状态。普通任务的 `merged` 收尾会核对官方 Host 的 `next` 或官方 Plugin 的 `main`（含 squash）。只有个人 fork 时须保留工位或补配官方 remote。其他仓继续使用 `origin/main`。
 这是 owner 显式收尾，不再等 7 天闲置或 14 天隔离窗：工具先验证归档独有 ignored 原件、工位私有 Git metadata，并保住 HEAD reflog 对象，然后用无 force 的 Git 命令移除工位。分支与源码留在共享 Git；依赖、构建与浏览器测试缓存直接回收，不复制进归档。未知 ignored 内容默认保留，真实 tracked/untracked 源文件仍阻塞释放。
 新回执为 `storageDisposition: removed`，包含归档位置、恢复命令和删除前后可用空间读数。归档里的用户原件持久保留，不自动过期。恢复时重建依赖和构建缓存；不要把全部目录移动到隔离区当作磁盘清理。
+Windows 在 PowerShell 中执行回执的恢复命令。命令先核对归档根的所有者和访问权限，再创建私有的原路径并恢复文件。
+若报出 `Restore file copy did not finish`，部分恢复的链接工位及随后写入的内容仍在原路径。解除占用后，用 `git -C $repo worktree list --porcelain` 核对回执打印的路径和 HEAD。核对一致后，用 `git -C $repo worktree move -- $root $backup` 将该工位保留到同盘、尚不存在的私有路径，再重跑原回执。在两个路径下核对恢复的原件和后来写入的内容，保留工位副本与归档。身份无法核对或 Git 拒绝移动时，保留现场并从归档核对所需文件。
 旧隔离回执的 `storageDisposition: quarantined` 只证明离开活跃库存，目录仍占磁盘；不用于声明空间已回收。
 
 仍需预览、验收或接续时，写一条 worktree-local 的 owner/source/原因/截止事实，再核验：
@@ -266,7 +294,12 @@ reaper 尊重有效续留，过期或损坏的续留只报告 review，不能静
 将实际 JSON 回执留在原 Task/PR；`blocked`、merge 成功或单纯命令退出都不替代工位处置。
 
 创建不受登记数量阻挡，也不触发同步清理。已合入工位由上述周期扫描收尾；
-既有 `reap --apply`/`--purge` 仍是单独授权的显式动作。原始未登记旧目录仍只报告。
+永久清理须将报告中一项隔离目录的绝对路径传给 `worktree:reap --purge <绝对路径>`，并逐项确认。`--automatic` 可检查合入并空闲超过七天的登记工位；缺少当前账号的归属、置顶或活动回执时，保留工位等待核实。原始未登记旧目录仍只报告。
+
+需要整目录隔离时，可在该账号的 Host 启动环境中设置 `CAT_CAFE_WORKTREE_QUARANTINE_USER_ID` 为该实例的 `CAT_CAFE_USER_ID`（单用户默认 `default-user`），然后重启 Host。账号必须精确匹配；删除此设置后恢复默认归档和空间释放。选择隔离的工位在成功移动后仍占用磁盘。
+Host 在部署仓定时处理普通 `merged` 工位，并复核线程归属、置顶、任务和进程占用。默认归档独有原件并释放可重建内容；归档受阻时按原规则交回负责人，续办开始前复核原工位与当前合入凭证。显式选择隔离的账号，在已合入工位达到七天闲置门槛后进入可恢复隔离。
+
+隔离通知带原路径和恢复命令。恢复后，同一笔旧通知在任一回收方式下均失效。部署仓和已连接仓的既有隔离项均可从账号清单核对与恢复。从工位移入隔离开始保留十四天，期满后永久清理仍须逐项确认，并复核当前用户与置顶状态。
 
 ## 异常：想保留、收尾受阻、要恢复
 
@@ -340,7 +373,7 @@ Thread-Context: threadId=[thread-id] invocationId=0001780508313338 catId=codex
 - [ ] 验证目标 URL 已明确；若是 `3003/3004`，你知道自己在打 runtime，而不是当前 worktree 的本地改动
 
 清理前：
-- [ ] 分支已合入 main（`git branch --merged main`）
+- [ ] 核对官方仓的合入目标，Host 为 `next`，Plugin 为 `main`；其他仓按 `origin/main` 核对
 - [ ] 不是 `cat-cafe-runtime`（永远不删）
 
 ## Next Step

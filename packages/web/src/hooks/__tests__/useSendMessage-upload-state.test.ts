@@ -1,9 +1,13 @@
+// @vitest-environment jsdom
 import React, { act, useEffect, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockApiFetch = vi.fn();
 const mockAddMessageToThread = vi.fn();
+const mockPatchThreadMessage = vi.fn();
+const mockRemoveThreadMessage = vi.fn();
+const mockClearThreadMessageDeletion = vi.fn();
 const mockSetThreadLoading = vi.fn();
 const mockSetThreadHasActiveInvocation = vi.fn();
 const mockProcessCommand = vi.fn(async () => false);
@@ -21,6 +25,10 @@ vi.mock('@/stores/chatStore', () => ({
     (selector?: (state: Record<string, unknown>) => unknown) => {
       const state = {
         addMessageToThread: mockAddMessageToThread,
+        patchThreadMessage: mockPatchThreadMessage,
+        removeThreadMessage: mockRemoveThreadMessage,
+        clearThreadMessageDeletion: mockClearThreadMessageDeletion,
+        getThreadState: () => ({ messages: [] }),
         setThreadLoading: mockSetThreadLoading,
         setThreadHasActiveInvocation: mockSetThreadHasActiveInvocation,
         currentThreadId: 'thread-stale',

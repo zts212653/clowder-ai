@@ -136,16 +136,22 @@ skills:
     category: "引导与协作"
     description: >
       单人或多猫的创意探索、独立思考、讨论收敛。
-      Use when: 有目标但不知道怎么做、已有方向反复不满意、brainstorm、多猫独立思考、讨论收敛或方向性问题需要多视角。
+      Use when: 有目标但不知道怎么做、已有方向反复不满意、头脑风暴 / brainstorm、多猫独立思考、讨论收敛或方向性问题需要多视角。
       Not for: 已有明确 spec 直接写代码、单猫执行已定方案。
       Output: 共同理解、反例、取舍或结论；需要留存且已获授权时形成设计或讨论记录。
     triggers:
       - "不知道怎么做"
       - "怎么改都不满意"
       - "brainstorm"
+      - "头脑风暴"
       - "讨论"
       - "多猫独立思考"
+      - "专家辩论"
+      - "多猫分析"
+      - "三猫讨论"
       - "收敛"
+      - "高度深度广度"
+      - "Altitude Range Depth"
       - "讨论结束"
       - "总结一下"
     not_for:
@@ -175,42 +181,14 @@ skills:
     category: "引导与协作"
     description: >
       围绕具体材料陪人读懂、听懂、讨论与共同探索。
-      Use when: 一起读论文/访谈/文章/书中章节、重读旧材料、准备共读的阅读稿或口播稿、听完后继续挑战与发散。
+      Use when: 一起读论文/访谈/文章/书中章节、以审稿人视角精读单篇或系列论文、重读旧材料、准备共读的阅读稿或口播稿、听完后继续挑战与发散。
       Not for: 单次事实问答、只要摘要或翻译、产品操作引导、对外文章、替用户启动训练或能力进化项目。
       Output: 按需交付带来源的阅读稿/口播稿与共同讨论；需要保存时在约定位置更新材料，并同步读者正在消费的版本。
-    triggers: ["陪我学习", "一起读", "一起重读", "学习口播稿", "听完一起讨论"]
+    triggers: ["陪我学习", "一起读", "一起重读", "学习口播稿", "听完一起讨论", "审稿人视角读论文", "审稿人系列"]
     not_for: ["单次事实问答", "只要摘要或翻译", "产品操作引导", "对外文章", "启动训练或能力进化项目"]
     output: "带来源的阅读稿/口播稿、共同探索与按需同步的学习记录"
-    next: ["collaborative-thinking", "source-audit", "workspace-navigator", "rich-messaging"]
+    next: ["collaborative-thinking", "source-audit", "workspace-navigator", "rich-messaging", "video-forge"]
     sop_step: null
-
-  # ── 专家辩论团 ──
-  expert-panel:
-    category: "引导与协作"
-    description: >
-      多猫专家辩论团：独立分析→挑战→收敛→风险预演→语音汇报→文档交付。
-      Use when: 用户明确要求 expert panel、专家辩论、多猫分析或三猫讨论。
-      Not for: 普通“帮我分析一下”、单猫能搞定的问题、代码实现、bug fix、日常聊天。
-      Output: 洞察卡片(rich block) + 语音总结 + 会议纪要 + 正式报告(DOCX/PDF)。
-    triggers:
-      - "专家辩论"
-      - "expert panel"
-      - "技术参谋"
-      - "竞品分析"
-      - "行业分析"
-      - "趋势判断"
-      - "多猫分析"
-      - "三猫讨论"
-      - "showcase"
-    not_for:
-      - "单猫能搞定的问题"
-      - "代码实现"
-      - "bug fix"
-      - "日常聊天"
-    output: "Insight card + voice summary + meeting notes + formal report (DOCX/PDF)"
-    next: ["feat-lifecycle", "deep-research", "collaborative-thinking"]
-    sop_step: null
-    merged_from: null
 
   # ── 计划编写 ──
   writing-plans:
@@ -322,18 +300,11 @@ skills:
     sop_step: null
     merged_from: ["systematic-debugging"]
 
-  # ── Code as Harness（用代码修自己 / 建新能力） ──
+  # ── Code as Harness：You 不得不重说之后 ──
   code-as-harness:
     category: "治理"
     description: >
-      检测摩擦信号 → 搜证据确认重复 → 诊断根因 → 用代码修已有 harness 或沉淀新 harness。
-      Fix（确认重复→hook/lint/guard）+ Build（反复出现的新任务→规划新 skill）。
-      Use when: operator不满且搜证据确认历史上重复出现、连续 cancel、反复出现的陌生任务类型。
-      Not for: 一次性批评（搜证据未发现重复）、玩笑式笨猫、首次代码 bug（用 debugging）、
-      review 反馈（用 receive-review）、一次性新任务（直接做不建 harness）。
-      Output: 重复未确认=不强制 Rich Block；重复已确认且仍需 operator 决策=kind=interactive；
-      重复已确认且无需 operator 决策=直接行动后 kind=card。两类结构化诊断都包含根因、证据和处置/结果。
-      GOTCHA: 必须先搜证据确认重复才弹卡。"又"是高频词不能字面匹配。一次性新任务先做再沉淀。
+      You 重说或纠正了一件家里本来有答案的事之后：入错题本、找断点、修到他不用再说。Use: 已搜证据确认家里之前有；爪感差修复线程。Not: 他第一次提的要求、首次 bug、review 反馈、没让他重说的工具报错。Output: 错题本一行、按断点选的修法、退役条件。
     triggers:
       - "又忘了"
       - "多少次了"
@@ -341,15 +312,37 @@ skills:
       - "怎么还"
       - "总是忘"
       - "又失忆"
-      - "反复出现的新任务"
+      - "又犯了"
+      - "反复犯错"
     not_for:
-      - "一次性批评"
-      - "笨猫哈哈"
-      - "首次代码 bug"
+      - "他第一次提的要求"
+      - "首次 bug"
       - "review 反馈"
-      - "一次性新任务"
-    output: "重复未确认不强制 block；重复已确认后按 operator 决策需要产出 interactive 或行动后 card"
-    next: ["debugging", "deep-research", "writing-skills", "self-evolution"]
+      - "没让他重说的工具报错"
+    output: "错题本一行、按断点选的修法、退役条件"
+    next: ["debugging", "deep-research", "writing-skills"]
+    sop_step: null
+
+  paw-feel-daily:
+    category: "治理"
+    description: >
+      每天看前一天全家报的爪感差：哪里还在让猫做不成、做得费劲，错在哪一层，推动能让它不再发生的改变，并核实困难是否真的减少。
+      Use when: 爪感差每日分拣的定时唤醒、You 要看最近猫猫用着哪里不顺。
+      Not for: 当场撞到的单条摩擦（原 turn 自己处理）、F278 旧值班的逐条签字与 blocker（已停，不重启）、
+      修复本身（修复线程用 debugging / code-as-harness）。
+      Output: 每日分拣日报一条 + 0–3 个修复去向（向负责线程投证据，或提修复 / 架构复查线程卡给 You 批）。
+    triggers:
+      - "爪感差分拣"
+      - "爪感差日报"
+      - "每日爪感差"
+      - "爪感差分类"
+      - "paw-feel daily"
+    not_for:
+      - "当场单条摩擦"
+      - "F278 逐条签字"
+      - "根因修复本身"
+    output: "每日分拣日报 + 0–3 个修复去向"
+    next: ["code-as-harness", "cross-thread-sync"]
     sop_step: null
 
   # ── 质量门禁 ──
@@ -554,7 +547,7 @@ skills:
       询问“能进化什么”时只解释边界、不创建 Program；给出具体目标时调用 cat_cafe_start_evolution_program；已有项目沿原责任链推进。
       直接命令式表达“让 / 请让 Agent 或业务能力达到某结果”且没有问句、延后或只讨论限定时，也是具体目标；未知实现由 F311 admission identity 与对象地图承接。
       Use when: 用户想让 Agent 或业务能力效果更好、直接给出要达成的能力结果、先准备改进依据，询问可进化对象或边界，或要求启动/推进具体能力项目。
-      Not for: 复盘已经发生的重复错误、SOP 缺口或知识沉淀（用 self-evolution）；确定性 bug；只有运行健康问题（走 F153 logs/metrics/traces）；明确只讨论、假设或延后启动的问句。
+      Not for: 家里本来有答案、You 不得不重说的事（用 code-as-harness）；既往方法总结留在原任务/文档，同类新活做到第二次想沉淀技能时用 writing-skills；确定性 bug；只有运行健康问题（走 F153 logs/metrics/traces）；明确只讨论、假设或延后启动的问句。
       Output: 信息型解释或可检查的准备产物；动作型目标幂等创建 durable Program，并由真实 invocation 在同一轮登记、提交和回读首轮版本化准备；已有项目按真实证据与权限沿原责任链继续取证、改进、复验和方法回流。
     triggers:
       - "我们来进化"
@@ -568,45 +561,11 @@ skills:
       - "Evolution Program"
       - "Capability Evolution"
     not_for:
-      - "复盘已经发生的重复错误、流程缺口或知识沉淀"
+      - "You 重说的既有要求或既往方法总结"
       - "确定性 bug 修复"
       - "性能、耗时或稳定性诊断"
     output: "Informational explanation or canonical Program with versioned preparation; evidence- and authority-bound investigation, change, fresh-outcome verification and method return through the original owners"
-    next: ["eval-design", "self-evolution"]
-    sop_step: null
-    merged_from: null
-
-  self-evolution:
-    category: "治理"
-    description: >
-      复盘已经发生的工作并沉淀改进，不是“我们来进化 X”的产品入口。
-      Use when: operator scope 发散偏离愿景、同类错误反复出现、SOP 流程缺口、有价值的知识/方法论值得沉淀。
-      Not for: 用户询问“能进化什么”、能力进化边界，或要求“我们来进化 X”（用 capability-evolution）；日常 SOP 推进（正常执行）；一次性个案 bug fix。
-      Output: Scope 收束提醒 / 流程改进提案 / 知识沉淀提案。
-    triggers:
-      - "scope 发散"
-      - "又犯了"
-      - "反复犯错"
-      - "流程缺口"
-      - "self-evolution"
-      - "这个错误犯了好多次"
-      - "要不要拆成多个 feat"
-      - "这个值得记住"
-      - "沉淀一下"
-      - "这个方法论不错"
-      - "episode card"
-      - "method card"
-      - "知识沉淀"
-      - "蒸馏"
-      - "eval ledger"
-      - "成熟度"
-    not_for:
-      - "询问能进化什么或能力进化边界"
-      - "要求我们来进化 X"
-      - "日常 SOP 推进"
-      - "一次性 bug fix"
-    output: "Scope Guard Log / Evolution Proposal / Episode Card → Method/Skill → Eval"
-    next: ["capability-evolution"]
+    next: ["eval-design", "code-as-harness", "writing-skills"]
     sop_step: null
     merged_from: null
 
@@ -632,7 +591,6 @@ skills:
       - "不值得继续"
       - "保守路径"
       - "实际价值变了"
-      - "收口"
       - "vision rescue"
     not_for:
       - "未出现绝境信号的常规 debugging"
@@ -640,7 +598,7 @@ skills:
       - "operator 已签字降级"
       - "trivial 任务"
     output: "Desperation Packet / 新方向行动计划 / operator 升级请求"
-    next: ["deep-research", "collaborative-thinking", "self-evolution"]
+    next: ["deep-research", "collaborative-thinking", "code-as-harness"]
     sop_step: null
     merged_from: null
 
@@ -793,9 +751,9 @@ skills:
     category: "调研与知识"
     description: >
       E0 资格门（GT 域/裁判射程/付薪方/自治上限）+ 指标出生证契约 + 纵向运行拓扑（进入/唤醒/成熟/可行动）+ 七公理设计自检 + 存量 eval 体检尺（五病：划水/污染/归因停滞/干预失证/摸鱼）。
-      Use when: 要判断 Agent 是否专业、省心或真正改善，需要设计判断依据与校准；按 ADR-031 判定 eval 资格、新增/修改指标、设计纵向触发或审计现有 eval。
-      Not for: 单次交付自检（用 quality-gate）、审外部 claim（用 source-audit）、摩擦诊断（用 code-as-harness）。
-      Output: 测量与校准草案或带出生证的指标定义（纵向 eval 含触发契约），或带病名+处置建议的体检报告（不输出总分排行榜）。
+      Use when: 要判断 Agent 是否专业、省心或真正改善，需要设计判断依据与校准；按 ADR-031 判定 eval 资格、新增/修改指标、在原任务设计比较、校准、干预或审计现有 eval。
+      Not for: 确定性 bug（用 debugging/tdd）、单次交付自检（用 quality-gate）、审外部 claim（用 source-audit）、摩擦诊断（用 code-as-harness）。
+      Output: 测量与校准草案或带出生证的指标定义（仅明确需要多轮时设计接续），或带病名+处置建议的体检报告（不输出总分排行榜）。
     triggers:
       - "设计 eval"
       - "定指标"
@@ -809,36 +767,12 @@ skills:
       - "摸鱼指标"
       - "metric design"
     not_for:
+      - "确定性 bug"
       - "单次交付自检"
       - "外部 claim 审计"
       - "摩擦诊断"
-    output: "Measurement/calibration draft or metric birth certificate（纵向 eval 含触发契约），或 eval 体检报告（病名 + 处置）"
-    next: ["capability-evolution", "quality-gate", "self-evolution"]
-    sop_step: null
-    merged_from: null
-
-  # ── 记忆系统三入口路由（F188 Phase F）──
-  memory-navigation:
-    category: "调研与知识"
-    description: >
-      记忆系统三入口路由（search_evidence / graph_resolve / list_recent）决策树 + 噪音控制 + 加载时机。F188 Phase F (AC-F6) 配套 skill。
-      Use when: 没先验、压缩后回顾、"我记得最近讨论过 X"、search_evidence 反复 low-hit。
-      Not for: 已有精确 anchor 直接 Read；代码符号查 Grep/LSP。
-      Output: 选定入口 + 噪音控制参数 + 进入对应 MCP 工具。
-    triggers:
-      - "没先验"
-      - "压缩后"
-      - "我记得讨论过"
-      - "最近讨论"
-      - "找不到 anchor"
-      - "cold start"
-      - "扫一眼最近"
-      - "memory navigation"
-    not_for:
-      - "已有精确 anchor"
-      - "代码符号查找"
-    output: "Entry choice + noise control params + downstream tool call"
-    next: ["feat-lifecycle", "debugging", "cross-cat-handoff"]
+    output: "Measurement/calibration draft or metric birth certificate（仅明确需要多轮时设计接续），或 eval 体检报告（病名 + 处置）"
+    next: ["capability-evolution", "quality-gate", "code-as-harness", "writing-skills"]
     sop_step: null
     merged_from: null
 
@@ -873,9 +807,9 @@ skills:
     description: >
       按问题与证据缺口选择记忆检索范围（8 类题型参考）。
       Use when: "哪些地方提过 X" / source-map / absence check / delta / coverage 全集 / 冷启动 onboard / 召回任务搜了 1 刀觉得不够。
-      Not for: 只是选入口走第一刀（用 memory-navigation）/ 已知精确 anchor 直接 Read / 代码符号查 Grep/LSP / 新功能开发。
+      Not for: 一刀就能答的普通查找（直接 search_evidence 交原句）/ 已知坐标单读（read_memory）/ 代码符号查 Grep/LSP / 新功能开发。
       Output: 单一 owner 汇总原始证据、实际覆盖与未验证边界，一次交付。
-      GOTCHA: 和 memory-navigation 互补不重叠 — memory-navigation 决定第一刀工具，本 skill 处理证据缺口与覆盖边界，不按模型家族或固定轮次决定停止。
+      GOTCHA: 找入口只有一个，不用先选工具；本 skill 处理证据缺口与覆盖边界，不按模型家族或固定轮次决定停止。
     triggers:
       - "哪些 thread"
       - "哪些 md"
@@ -893,7 +827,7 @@ skills:
       - "coverage"
       - "全集"
     not_for:
-      - "选入口（用 memory-navigation）"
+      - "一刀就能答的普通查找（直接 search_evidence）"
       - "已知精确 anchor 直接 Read"
       - "代码符号查找"
       - "新功能开发"
@@ -1030,7 +964,7 @@ skills:
     category: "创作与媒体"
     description: >
       家里用 Remotion 做视频要知道的事：工程在哪、本机配音和回听怎么调、You 定过的片子规矩、真踩过的坑、怎么在 Console 里交片。
-      Use when: 要做或改一支视频（宣传片、产品界面演示、讲解片、动态排版、录屏剪辑），包括主角是家里的猫、片里有剧情的产品宣传片；
+      Use when: 要做或改一支视频（宣传片、产品界面演示、讲解片（含论文讲解）、动态排版、录屏剪辑），包括主角是家里的猫、片里有剧情的产品宣传片；
       或给片子配音、对时间轴、交片。
       Not for: 只查某个 Remotion API 怎么写（读官方 remotion-best-practices skill 的 rules/）；
       目的就是讲角色自己故事的动画短片（用 anime-forge）；PPT（用 ppt-forge）。
@@ -1044,12 +978,14 @@ skills:
       - "教程视频"
       - "动态排版"
       - "录屏剪辑"
+      - "论文讲解视频"
+      - "审稿人系列视频"
     not_for:
       - "只查 Remotion API 用法"
       - "讲角色自己故事的动画短片"
       - "PPT"
     output: "Remotion project + retained video work + fixed-version card and original-feedback response"
-    next: ["rich-messaging", "anime-forge"]
+    next: ["rich-messaging", "anime-forge", "learning-companion"]
     sop_step: null
     merged_from: null
   anime-forge:
@@ -1171,9 +1107,14 @@ skills:
   # ── 富媒体消息 ──
   rich-messaging:
     category: "创作与媒体"
-    description: 在当前 Chat 直接交付可看、可听或可操作产物（语音、图片、截图、HTML/demo、卡片、清单、diff、交互选择），无需用户说“富文本”；纯文字与讨论/修改 HTML 源码不使用，复杂 localhost 应用用 browser-preview。
+    description: >
+      Use when: 找原话并带可点击出处，或在当前 Chat 交付可看、可听或可操作产物（语音、图片、截图、HTML/demo、卡片、清单、diff、交互选择），或保存、继续修改 HTML 图解/小工具，无需用户说“富文本”。
+      Not for: 不附来源或媒体的普通文字回复、仅讨论 HTML 原理或修改仓库源码；复杂 localhost 应用用 browser-preview。
+      Output: 消息内富块，或按用途保存 HTML 作品并把固定版本卡发回当前 Chat；续改保留同一作品的历史。
     triggers:
       - "发语音"
+      - "找原话"
+      - "带出处"
       - "说一句"
       - "录一段"
       - "用语音说"
@@ -1186,6 +1127,8 @@ skills:
       - "screenshot"
       - "画个 HTML 展示"
       - "做个 demo 给我看"
+      - "保存 HTML 作品"
+      - "继续改这份图解"
       - "在 Chat 里展示"
       - "发个卡片"
       - "rich block"
@@ -1200,11 +1143,11 @@ skills:
       - "media_gallery"
     not_for:
       - "纯文字聊天"
-      - "讨论 HTML 技术"
-      - "修改 HTML 源文件"
+      - "仅讨论 HTML 原理"
+      - "修改仓库源码"
       - "复杂 localhost 页面用 browser-preview"
       - "日常回复"
-    output: "Rich block attached to message"
+    output: "消息内富块，或 HTML 作品的固定版本卡；续改沿同一作品保留历史"
     next: []
     sop_step: null
     merged_from: null
@@ -1377,7 +1320,7 @@ skills:
       - "日常 bug fix"
       - "预防性确认"
     output: "Emotional repair + damage control + lesson distillation"
-    next: ["self-evolution"]
+    next: ["code-as-harness"]
     sop_step: null
     merged_from: null
 
@@ -1406,8 +1349,8 @@ skills:
   image-generation:
     category: "创作与媒体"
     description: >
-      AI 图片生成：优先原生 tool call，其他后端按 image-generation 正文选择。
-      Use when: 需要生成概念图、解释型漫画、UI 参考图、像素画素材、完整 PPT 页面、架构图或信息图。
+      AI 图片生成：优先原生 tool call；没有原生能力的猫走家里 OpenAI 平台账号的图片接口（能出 GIF 动图），其他后端按 image-generation 正文选择。
+      Use when: 需要生成概念图、解释型漫画、UI 参考图、像素画素材、动图/GIF、完整 PPT 页面、架构图或信息图。
       Not for: 已有图片的展示、硬要求可编辑/native text 的 PPT/图表、Pencil .pen 内的简单布局。
       Output: 生成图片自动发布，或作为完整视觉 mock / 图像素材进入后续交付。
     triggers:
@@ -1418,6 +1361,8 @@ skills:
       - "AI 画图"
       - "画头像"
       - "画个"
+      - "做个动图"
+      - "生成 GIF"
     not_for:
       - "Pencil 内部设计"
       - "简单形状布局"

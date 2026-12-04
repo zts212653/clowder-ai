@@ -1,73 +1,12 @@
-import type { CatId, ConnectorSource, MessageFrom } from '@cat-cafe/shared';
+import type { SessionCacheWarmth } from '@cat-cafe/shared';
 import { getCoCreatorConfig } from '../../../../../config/cat-config-loader.js';
 import { getCoCreatorDisplay } from '../../../../../config/co-creator-display.js';
-import { getMessageSpeakerName, getSenderName } from '../../context/ContextAssembler.js';
+import { getSenderName } from '../../context/ContextAssembler.js';
 import { renderSegment } from '../../context/prompt-template-loader.js';
 import { formatPromptTime } from '../../format-time.js';
-import { messageFrom } from '../../stores/message-from.js';
-import type { ThreadExecutionSituation } from '../invocation/thread-execution-situation.js';
-import { formatThreadContextDrill } from './thread-drill-pointer.js';
-
-export interface BatonContext {
-  fromMessageId: string;
-  fromSpeaker: string;
-  fromSpeakerDisplay: string;
-  timestamp: number;
-  mentionExcerpt: string;
-  staleHoldWarning: boolean;
-}
-
-export function extractBatonContext(
-  messages: Array<{
-    id: string;
-    catId: CatId | null;
-    from?: MessageFrom;
-    content: string;
-    timestamp: number;
-    userId: string;
-    origin?: 'stream' | 'callback' | 'briefing';
-    mentions?: readonly string[];
-    source?: ConnectorSource;
-  }>,
-  targetCatId: string,
-): BatonContext | null {
-  const mentionPattern = new RegExp(`@${targetCatId}\\b`);
-
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    const mentioned =
-      m.mentions && m.mentions.length > 0 ? m.mentions.includes(targetCatId) : mentionPattern.test(m.content);
-    if (!mentioned) continue;
-
-    const from = messageFrom(m);
-    const fromSpeaker =
-      from.kind === 'user'
-        ? 'user'
-        : from.kind === 'agent'
-          ? from.catId
-          : from.kind === 'external'
-            ? `external:${from.connectorId}:${from.sender?.id ?? ''}`
-            : from.kind === 'plugin'
-              ? `plugin:${from.instanceId}`
-              : `system:${from.service}`;
-
-    const excerpt = m.content
-      .split('\n')[0]
-      .replace(/@[\p{L}\p{N}_-]+/gu, '')
-      .trim();
-
-    return {
-      fromMessageId: m.id,
-      fromSpeaker,
-      fromSpeakerDisplay: getMessageSpeakerName(m),
-      timestamp: m.timestamp,
-      mentionExcerpt: excerpt,
-      // Navigation presents provenance. Only an explicit custody action can supersede a hold.
-      staleHoldWarning: false,
-    };
-  }
-  return null;
-}
+import { describeStopReason } from '../invocation/stop-reason-wording.js';
+import type { ThreadExecutionSituation, ThreadRecentStop } from '../invocation/thread-execution-situation.js';
+import type { InvocationSource } from './navigation-sources.js';
 
 export interface TaskSummary {
   id: string;
@@ -103,14 +42,14 @@ export interface TruthSourceInfo {
 
 export interface NavigationContext {
   threadId?: string;
+  threadTitle?: string;
   currentCatId?: string;
-  baton: BatonContext | null;
+  sources?: readonly InvocationSource[];
   tasks: TaskSummary[];
   executionSituation?: ThreadExecutionSituation;
+  sessionCache?: readonly { catId: string; warmth: SessionCacheWarmth }[];
   artifacts?: NavigationArtifact[];
   truthSource?: TruthSourceInfo | null;
-  bestNextSource?: string;
-  recentWorkDirectory?: boolean;
   /** Explicit original roadmap pointer; never a directive or custody grant. */
   roadmapPointer?: string;
 }
@@ -142,27 +81,15 @@ function buildNavigationInner(ctx: NavigationContext, options?: NavigationFormat
   const lines: string[] = [];
   const coCreatorTimeZone = getCoCreatorConfig().timeZone;
   const nowMs = options?.nowMs;
-  if (ctx.recentWorkDirectory) {
-    lines.push(
-      '近期工作线: 用户提到本线程外的“那个X/上次的Y” → cat_cafe_list_threads({ includeWork: true }) 按标题+毛线球认线；别只拿原话当keyword；近期没找到≠不存在。',
-    );
-  }
-
   if (typeof nowMs === 'number') {
     lines.push(
       `当前时间: ${formatPromptTime(nowMs, { timeZone: coCreatorTimeZone })} (relative terms use this now; refreshed per invocation)`,
     );
   }
 
-  if (ctx.baton) {
-    const timeStr = formatPromptTime(ctx.baton.timestamp, { timeZone: coCreatorTimeZone });
-    lines.push(`传球: ${ctx.baton.fromSpeakerDisplay} → 你 (${timeStr})`);
-    if (ctx.baton.mentionExcerpt) {
-      lines.push(`原文: "${ctx.baton.mentionExcerpt}"`);
-    }
-    if (ctx.baton.staleHoldWarning) {
-      lines.push(`⚠️ ${ctx.baton.fromSpeakerDisplay} 之前说过"别动/等等"，但已传球给你——以传球为准`);
-    }
+  if (ctx.sources?.length) {
+    lines.push('本轮输入来源:');
+    for (const source of ctx.sources) lines.push(`  - ${formatInvocationSource(source)}`);
   }
 
   if (ctx.tasks.length > 0) {
@@ -194,6 +121,24 @@ function buildNavigationInner(ctx: NavigationContext, options?: NavigationFormat
     }
   }
 
+  lines.push(...recentStopLines(ctx, coCreatorTimeZone));
+  if (ctx.sessionCache) {
+    lines.push('本线程会话缓存（按时间窗口估计；依据目录默认模型，未校验前缀变化）:');
+    for (const { catId, warmth } of ctx.sessionCache) {
+      if (warmth.status === 'unknown') continue;
+      const state =
+        warmth.status === 'warm' && warmth.expiresAt !== undefined
+          ? `预计缓存保留至 ${formatPromptTime(warmth.expiresAt, { timeZone: coCreatorTimeZone })}`
+          : warmth.status === 'expired'
+            ? '缓存保留窗口已过'
+            : '冷热未知';
+      const size =
+        warmth.contextTokens !== undefined ? `，约 ${warmth.contextTokens.toLocaleString('en-US')} token` : '';
+      lines.push(`  - @${catId}: ${state}${size}`);
+    }
+    lines.push('  未列出的成员：冷热未知；没有记录不等于已经凉了。');
+  }
+
   if (ctx.artifacts && ctx.artifacts.length > 0) {
     lines.push('最近产物:');
     for (const a of ctx.artifacts) {
@@ -201,23 +146,43 @@ function buildNavigationInner(ctx: NavigationContext, options?: NavigationFormat
     }
   }
 
-  if (ctx.truthSource !== undefined) {
-    if (ctx.truthSource === null) {
-      const coordinate = ctx.threadId ? `（threadId=${ctx.threadId}）` : '';
-      lines.push(`真相源: 未定位${coordinate}`);
-    } else {
-      const tag = ctx.truthSource.provenance === 'regex' ? ' (推断)' : '';
-      lines.push(`真相源: ${ctx.truthSource.label}${tag} — ${ctx.truthSource.ref}`);
-    }
-    if (ctx.bestNextSource) {
-      lines.push(`下一步: ${ctx.bestNextSource}`);
-    } else if (ctx.truthSource === null && ctx.threadId) {
-      lines.push(`下一步: ${formatThreadContextDrill(ctx.threadId)}`);
-    }
+  if (ctx.truthSource) {
+    const tag = ctx.truthSource.provenance === 'regex' ? ' (推断)' : '';
+    lines.push(`工作材料: ${ctx.truthSource.label}${tag} — ${ctx.truthSource.ref}`);
   }
 
   if (ctx.roadmapPointer) lines.push(ctx.roadmapPointer);
   return lines.join('\n');
+}
+
+function recentStopLines(ctx: NavigationContext, timeZone: string | undefined): string[] {
+  const recentStops = (ctx.executionSituation?.recentStops ?? []).filter((stop) => stop.catId !== ctx.currentCatId);
+  const coverageGap =
+    ctx.executionSituation?.recentStopsComplete === false
+      ? ['  （本线程最近结束的轮次很多，只核对了最新的一页，更早的停止可能没列出）']
+      : [];
+  if (recentStops.length === 0) return coverageGap.length > 0 ? ['最近停下的成员:', ...coverageGap] : [];
+  return [
+    '最近停下的成员（本线程 30 分钟内，最近一次）:',
+    ...coverageGap,
+    ...recentStops.map(
+      (stop) =>
+        `  - ${getSenderName(stop.catId)} (${stop.catId}) · ${formatPromptTime(stop.endedAt, { timeZone })} · ${describeRecentStop(stop)}`,
+    ),
+  ];
+}
+
+/** F337: what the stop means for whoever is about to call this member. */
+export function describeRecentStop(stop: ThreadRecentStop): string {
+  return describeStopReason(stop.status, stop.terminalReason);
+}
+
+export function formatInvocationSource(source: InvocationSource): string {
+  const time = formatPromptTime(source.timestamp, { timeZone: getCoCreatorConfig().timeZone });
+  const origin = source.sourceThreadId
+    ? ` · 来源thread=${source.sourceThreadId}${source.sourceMessageId ? `#${source.sourceMessageId}` : ''}`
+    : '';
+  return `${source.fromSpeakerDisplay} · messageId=${source.fromMessageId} · ${time}${origin}`;
 }
 
 /* @segment N1 — 导航块 (template: n1-navigation.md) */

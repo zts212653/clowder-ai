@@ -1,18 +1,24 @@
+import { watcherUsageSchema } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
+import type { SettledTurnQuery, TurnResponseSettlement } from '../ports/TurnExecutionSettlement.js';
 import {
   assertCoveredMessageIds,
   assertCreatableOutputFence,
   assertCreateTurnExecutionInput,
+  assertRecentSettledLimit,
   assertTurnExecutionTerminalInput,
   type BindCoveredMessageIdsResult,
   type CreateTurnExecutionInput,
   type CreateTurnExecutionResult,
   cloneTurnExecutionRecord,
   createdOutputFence,
-  hasUnconfirmedProviderTeardown,
+  HOST_SLEEP_TERMINAL_REASON,
   type InterruptRunningTurnExecutionsInput,
   type ITurnExecutionStore,
+  type MemberTurnStartedAfterQuery,
   matchesTurnExecutionSource,
+  RESTART_SHUTDOWN_TERMINAL_REASON,
+  type RecentSettledTurnQuery,
   serializeTurnExecutionIdentity,
   type TransitionTurnExecutionResult,
   type TurnExecutionRecord,
@@ -21,6 +27,7 @@ import {
   type TurnOutputFenceVerdict,
 } from '../ports/TurnExecutionStore.js';
 import { TurnExecutionKeys } from '../redis-keys/turn-execution-keys.js';
+import { RedisTurnExecutionSettlement } from './RedisTurnExecutionSettlement.js';
 import { readAuthoritativeHash } from './redis-pipeline-reply.js';
 import { hydrateTurnExecution, type RedisTurnExecutionHash, sortTurnExecutions } from './turn-execution-redis-codec.js';
 import {
@@ -33,6 +40,65 @@ import {
 import { isUnrelatedRetiredTurnExecution } from './turn-execution-retired-record.js';
 
 export class RedisTurnExecutionStore implements ITurnExecutionStore {
+  async recordWatcherModelAttempt(
+    invocationId: string,
+    turnId: string,
+    startedAt: number,
+    usage?: import('@cat-cafe/shared').WatcherUsage,
+  ): Promise<boolean> {
+    if (!turnId || !Number.isSafeInteger(startedAt)) return false;
+    if (usage) usage = watcherUsageSchema.parse(usage);
+    return (
+      Number(
+        await this.redis.eval(
+          `
+      if redis.call('HGET', KEYS[1], 'executionKind') ~= 'watcher' then return 0 end
+      local attempts = cjson.decode(redis.call('HGET', KEYS[1], 'watcherModelAttempts') or '{}')
+      local previous = attempts[ARGV[1]]
+      local usage = ARGV[3] ~= '' and cjson.decode(ARGV[3]) or nil
+      if previous and previous.usage then return 1 end
+      attempts[ARGV[1]] = {startedAt=previous and previous.startedAt or tonumber(ARGV[2]), usage=usage}
+      redis.call('HSET', KEYS[1], 'watcherModelAttempts', cjson.encode(attempts))
+      return 1
+    `,
+          1,
+          TurnExecutionKeys.record(invocationId),
+          turnId,
+          String(startedAt),
+          usage ? JSON.stringify(usage) : '',
+        ),
+      ) === 1
+    );
+  }
+  async settledHead(userId: string, threadId?: string): Promise<number> {
+    const head = await this.redis.zrevrange(
+      threadId ? TurnExecutionKeys.settledThread(userId, threadId) : TurnExecutionKeys.settledUser(userId),
+      0,
+      0,
+      'WITHSCORES',
+    );
+    return head.length > 0 ? Number(head[1]) : 0;
+  }
+  async recordWatcherUsage(invocationId: string, usage: import('@cat-cafe/shared').WatcherUsage): Promise<boolean> {
+    usage = watcherUsageSchema.parse(usage);
+    return (
+      Number(
+        await this.redis.eval(
+          `
+    if redis.call('HGET', KEYS[1], 'executionKind') ~= 'watcher' then return 0 end
+    local old = redis.call('HGET', KEYS[1], 'watcherUsage')
+    if old then if old == ARGV[1] then return 1 else return 0 end end
+    redis.call('HSET', KEYS[1], 'watcherUsage', ARGV[1])
+    return 1
+   `,
+          1,
+          TurnExecutionKeys.record(invocationId),
+          JSON.stringify(usage),
+        ),
+      ) === 1
+    );
+  }
+
   constructor(private readonly redis: RedisClient) {}
 
   async createRunning(input: CreateTurnExecutionInput): Promise<CreateTurnExecutionResult> {
@@ -41,10 +107,11 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
     const result = Number(
       await this.redis.eval(
         CREATE_TURN_EXECUTION_LUA,
-        3,
+        4,
         TurnExecutionKeys.record(input.invocationId),
         TurnExecutionKeys.parent(input.parentInvocationId),
         TurnExecutionKeys.running,
+        TurnExecutionKeys.memberStarted(input.userId, input.threadId, input.catId as string),
         serializeTurnExecutionIdentity(input),
         input.invocationId,
         input.parentInvocationId,
@@ -178,6 +245,26 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
     );
   }
 
+  async recordUserStopRequested(invocationId: string, at: number): Promise<boolean> {
+    if (!Number.isFinite(at)) return false;
+    return (
+      Number(
+        await this.redis.eval(
+          `
+          local started = redis.call('HGET', KEYS[1], 'startedAt')
+          if not started or tonumber(ARGV[1]) < tonumber(started) then return 0 end
+          if redis.call('HGET', KEYS[1], 'status') ~= 'running' then return 0 end
+          redis.call('HSETNX', KEYS[1], 'userStopRequestedAt', ARGV[1])
+          return 1
+        `,
+          1,
+          TurnExecutionKeys.record(invocationId),
+          String(at),
+        ),
+      ) === 1
+    );
+  }
+
   async recordProviderTeardown(invocationId: string, at: number): Promise<void> {
     if (
       !Number.isFinite(at) ||
@@ -192,6 +279,7 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
       ) !== 1
     )
       throw new Error('invalid exact provider teardown');
+    await new RedisTurnExecutionSettlement(this.redis, (id) => this.get(id)).publishPending(invocationId);
   }
 
   async transitionTerminal(
@@ -204,18 +292,23 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
     const result = Number(
       await this.redis.eval(
         TERMINALIZE_TURN_EXECUTION_LUA,
-        3,
+        4,
         TurnExecutionKeys.record(invocationId),
         TurnExecutionKeys.running,
         TurnExecutionKeys.responsePending,
+        TurnExecutionKeys.continuationOwed,
         input.status,
         String(input.endedAt),
         input.terminalReason ?? '',
         invocationId,
         input.providerTeardownAt === undefined ? '' : String(input.providerTeardownAt),
+        HOST_SLEEP_TERMINAL_REASON,
+        RESTART_SHUTDOWN_TERMINAL_REASON,
+        input.respectRecordedUserStop ? '1' : '',
       ),
     );
     if (result === -2) throw new Error('provider_teardown_unconfirmed');
+    await new RedisTurnExecutionSettlement(this.redis, (id) => this.get(id)).publishPending(invocationId);
     const record = await this.get(invocationId);
     if (result === -1 || !record) return { outcome: 'not_found', record: null };
     return { outcome: result === 1 ? 'transitioned' : 'already_terminal', record };
@@ -277,7 +370,64 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
   }
 
   async clearResponsePending(invocationId: string): Promise<void> {
-    await this.redis.srem(TurnExecutionKeys.responsePending, invocationId);
+    await this.redis.eval(
+      `
+      if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('HEXISTS', KEYS[1], 'responseSettlement') == 1 then
+        redis.call('SREM', KEYS[2], ARGV[1])
+      end
+      return 1
+    `,
+      2,
+      TurnExecutionKeys.record(invocationId),
+      TurnExecutionKeys.responsePending,
+      invocationId,
+    );
+  }
+
+  markResponseSettled(invocationId: string, settlement: TurnResponseSettlement) {
+    return new RedisTurnExecutionSettlement(this.redis, (id) => this.get(id)).mark(invocationId, settlement);
+  }
+
+  async hasMemberTurnStartedAfter(query: MemberTurnStartedAfterQuery): Promise<boolean> {
+    const later = await this.redis.zrangebyscore(
+      TurnExecutionKeys.memberStarted(query.userId, query.threadId, query.catId),
+      `(${query.startedAfter}`,
+      '+inf',
+      'LIMIT',
+      0,
+      1,
+    );
+    return later.length > 0;
+  }
+
+  async listOwedContinuations(): Promise<TurnExecutionRecord[]> {
+    const ids = await this.redis.smembers(TurnExecutionKeys.continuationOwed);
+    const records = await Promise.all(ids.map((id) => this.get(id)));
+    return records.filter((record): record is TurnExecutionRecord => record !== null);
+  }
+
+  async settleOwedContinuations(invocationIds: readonly string[]): Promise<void> {
+    if (invocationIds.length > 0) await this.redis.srem(TurnExecutionKeys.continuationOwed, ...invocationIds);
+  }
+
+  async listRecentSettled(query: RecentSettledTurnQuery): Promise<TurnExecutionRecord[]> {
+    assertRecentSettledLimit(query.limit);
+    const key = query.threadId
+      ? TurnExecutionKeys.settledThread(query.userId, query.threadId)
+      : TurnExecutionKeys.settledUser(query.userId);
+    const ids = await this.redis.zrevrange(key, 0, query.limit - 1);
+    const records = await Promise.all(ids.map((id) => this.get(id)));
+    return records.filter(
+      (record): record is TurnExecutionRecord =>
+        record !== null &&
+        Boolean(record.responseSettlement) &&
+        record.userId === query.userId &&
+        (query.threadId === undefined || record.threadId === query.threadId),
+    );
+  }
+
+  listSettled(query: SettledTurnQuery) {
+    return new RedisTurnExecutionSettlement(this.redis, (id) => this.get(id)).list(query);
   }
 
   async settleOutputFence(invocationId: string, verdict: TurnOutputFenceVerdict): Promise<TurnExecutionRecord | null> {
@@ -308,7 +458,11 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
         await this.redis.srem(TurnExecutionKeys.running, invocationId);
         continue;
       }
-      if (record.startedAt >= cutoffStartedAt || excluded.has(invocationId) || hasUnconfirmedProviderTeardown(record))
+      if (
+        record.startedAt >= cutoffStartedAt ||
+        input.excludedExecutionKinds?.includes(record.executionKind) ||
+        excluded.has(invocationId)
+      )
         continue;
       const result = await this.transitionTerminal(invocationId, {
         status: 'interrupted',

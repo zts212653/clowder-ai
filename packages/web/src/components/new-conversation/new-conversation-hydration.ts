@@ -30,17 +30,6 @@ async function readOwner(signal: AbortSignal): Promise<string> {
   return body.userId;
 }
 
-async function readCwd(signal: AbortSignal): Promise<string | undefined> {
-  try {
-    const response = await apiFetch('/api/projects/cwd', { signal });
-    if (!response.ok) return undefined;
-    const body = (await response.json()) as { path?: unknown };
-    return typeof body.path === 'string' && body.path.trim() ? body.path : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export interface HydratedAdmissionState {
   ownerUserId: string;
   intent: PendingNewConversationIntent;
@@ -49,11 +38,11 @@ export interface HydratedAdmissionState {
 }
 
 export async function hydrateAdmissionState(signal: AbortSignal): Promise<HydratedAdmissionState> {
-  const [ownerUserId, cwd] = await Promise.all([readOwner(signal), readCwd(signal)]);
+  const ownerUserId = await readOwner(signal);
   const stored = await loadNewConversationIntent(ownerUserId);
   return {
     ownerUserId,
-    intent: stored?.intent ?? freshIntent(cwd),
+    intent: stored?.intent ?? freshIntent(),
     files: stored?.files ?? threadImageDrafts.get(DRAFT_THREAD_ID) ?? [],
     contextAttachments: stored?.contextAttachments ?? [...getContextAttachmentDraft(DRAFT_THREAD_ID)],
   };

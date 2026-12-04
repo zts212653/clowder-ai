@@ -1,13 +1,17 @@
+import { ContentOwnerConflictError, ContentOwnerNotFoundError } from '../../content-owner/errors.js';
 import { CollectiveContentCustody } from './collective-snapshot.js';
 import { type ContentCommitInput, commitContentRevision, resolveReplay } from './commit-revision.js';
-import { ContentOwnerConflictError, ContentOwnerNotFoundError } from './errors.js';
 import {
   type ImportContentStreamInput,
   persistContentStream,
   type SettleContentStreamInput,
 } from './stream-service.js';
 
-export { ContentOwnerConflictError, ContentOwnerIdempotencyError, ContentOwnerNotFoundError } from './errors.js';
+export {
+  ContentOwnerConflictError,
+  ContentOwnerIdempotencyError,
+  ContentOwnerNotFoundError,
+} from '../../content-owner/errors.js';
 
 import { join } from 'node:path';
 import {
@@ -302,6 +306,12 @@ export class ProjectContentOwnerService {
   retainedMediaHeads(ownerUserId: string, includeHtmlWorks = false) {
     validateIdentity(ownerUserId, 'ownerUserId');
     return this.store.retainedMediaHeads(ownerUserId, includeHtmlWorks);
+  }
+
+  retainedThreadMediaHeads(ownerUserId: string, threadId: string) {
+    validateIdentity(ownerUserId, 'ownerUserId');
+    validateIdentity(threadId, 'threadId');
+    return this.store.retainedThreadMediaHeads(ownerUserId, threadId);
   }
 
   /** Internal batch lookup; read projections must freshly authorize each resulting coordinate. */

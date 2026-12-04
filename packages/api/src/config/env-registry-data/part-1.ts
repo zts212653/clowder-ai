@@ -93,6 +93,15 @@ export const ENV_DEFINITIONS_1: readonly EnvDefinition[] = [
     restartRequired: true,
   },
   {
+    name: 'CAT_CAFE_DESKTOP_STARTUP_ID',
+    defaultValue: '(未设置)',
+    description: '桌面进程为本次 API 启动生成的内部就绪标记',
+    category: 'server',
+    sensitive: false,
+    hubVisible: false,
+    runtimeEditable: false,
+  },
+  {
     name: 'PREVIEW_GATEWAY_PORT',
     defaultValue: '4100',
     description: 'Preview Gateway 端口（F120 独立 origin 反向代理）',
@@ -231,6 +240,15 @@ export const ENV_DEFINITIONS_1: readonly EnvDefinition[] = [
     description: '当前用户 ID',
     category: 'server',
     sensitive: false,
+  },
+  {
+    name: 'CAT_CAFE_WORKTREE_QUARANTINE_USER_ID',
+    defaultValue: '(未设置 = 默认归档原件并释放空间)',
+    description: '明确选择整目录隔离的当前 Host 账号 ID。只在匹配当前账号时生效，适用于满足隔离条件的已合入工位。',
+    category: 'server',
+    sensitive: false,
+    runtimeEditable: false,
+    restartRequired: true,
   },
   {
     name: 'CAT_CAFE_F255_AWAKENED_LEASE_MS',

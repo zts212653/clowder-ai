@@ -21,6 +21,7 @@
 export interface SidebarPresenceValue {
   readonly status: 'idle' | 'working' | 'done' | 'error';
   readonly cats?: readonly string[];
+  readonly finalizingCats?: readonly string[];
   readonly activeSince?: number;
 }
 
@@ -37,8 +38,8 @@ export interface SidebarTerminalExecution {
 
 export interface SidebarPresenceSourceDeps<TSnapshot extends SidebarActiveExecutionSnapshot> {
   /**
-   * **每请求一次**：四源候选 union（tracker slot / running record / running managed command /
-   * running child）+ owner-truth 物化。`complete=false` 表示至少一源不可用，union 可能漏报。
+   * **每请求一次**：tracker / record / managed command / child / CLI owner 候选并集与当前证据物化。
+   * `complete=false` 表示至少一源不可用，union 可能漏报；裸 child 只能提名，不能自证 working。
    *
    * R4 P1-1：owner-truth 两张脸是 user-scoped 全局枚举，成本与 candidate 数无关，
    * 所以只能读一次。逐 candidate 去重读会让 A 个候选形成 1+A 次全局枚举（最坏 O(A²)）。
@@ -52,7 +53,12 @@ export interface SidebarPresenceSourceDeps<TSnapshot extends SidebarActiveExecut
     threadId: string,
     userId: string,
     snapshot: TSnapshot,
-  ): Promise<{ readonly catIds: readonly string[]; readonly activeSince?: number; readonly complete: boolean }>;
+  ): Promise<{
+    readonly catIds: readonly string[];
+    readonly finalizingCats?: readonly string[];
+    readonly activeSince?: number;
+    readonly complete: boolean;
+  }>;
   /** Batch lifecycle witness; absent means no indexed terminal evidence, never "infer done". */
   listLatestTerminalExecutions(
     threadIds: readonly string[],
@@ -116,6 +122,9 @@ export function createSidebarPresenceSource<TSnapshot extends SidebarActiveExecu
           presence.set(threadId, {
             status: 'working',
             cats: [...new Set(working.catIds)],
+            ...('finalizingCats' in working && working.finalizingCats?.length
+              ? { finalizingCats: working.finalizingCats }
+              : {}),
             ...(working.activeSince !== undefined ? { activeSince: working.activeSince } : {}),
           });
           continue;

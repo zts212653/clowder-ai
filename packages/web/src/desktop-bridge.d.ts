@@ -45,13 +45,17 @@ interface DesktopUpdateSettings {
   autoCheck: boolean;
 }
 
+type DesktopInterfaceReloadStatus = 'ready' | 'attachment' | 'draft' | 'busy' | 'document' | 'file';
+
 interface DesktopBridge {
+  onPrepareInterfaceReload?: (prepare: () => Promise<DesktopInterfaceReloadStatus>) => () => void;
   onStatus(callback: (message: string) => void): () => void;
   onUpdatePrompt(callback: (prompt: DesktopUpdatePromptPayload) => void): () => void;
   onUpdateProgress(callback: (progress: DesktopUpdateProgressPayload | null) => void): () => void;
   getUpdateSettings(): Promise<DesktopUpdateSettings>;
   setUpdateAutoCheck(enabled: boolean): Promise<DesktopUpdateSettings>;
   updatePromptReady(): Promise<DesktopUpdatePromptPayload | null>;
+  checkForUpdates(): Promise<void>;
   sendUpdatePromptAction(action: DesktopUpdatePromptAction, version: string): void;
 }
 

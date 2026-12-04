@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { inspectPawFeelMessage } from '../../dist/infrastructure/harness-eval/friction/paw-feel-source.js';
-import { PawFeelDispositionReadModel } from '../../dist/infrastructure/harness-eval/paw-feel-disposition/read-model.js';
 import {
   derivePawFeelBundles,
   derivePawFeelResponsibility,
-} from '../../dist/infrastructure/harness-eval/paw-feel-disposition/read-model-bundles.js';
+} from '../../dist/infrastructure/harness-eval/paw-feel-disposition/projection/read-model-bundles.js';
+import { PawFeelDispositionReadModel } from '../../dist/infrastructure/harness-eval/paw-feel-disposition/read-model.js';
 
 const HOUR = 3_600_000;
 const NOW_MS = Date.parse('2026-07-26T12:00:00.000Z');

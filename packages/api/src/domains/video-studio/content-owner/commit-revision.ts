@@ -1,6 +1,6 @@
 import { MAX_HTML_WORK_BYTES, MAX_HTML_WORK_VERSIONS } from '@cat-cafe/shared';
+import { ContentOwnerCapacityError, ContentOwnerIdempotencyError } from '../../content-owner/errors.js';
 import { type CollectiveContentScopeV1, requireCollectiveContentCapacity } from './collective-scope.js';
-import { ContentOwnerCapacityError, ContentOwnerIdempotencyError } from './errors.js';
 import { createReceiptId } from './operation-identity.js';
 import type { ProjectContentOwnerStore, ProjectContentStateV1 } from './store.js';
 import type { ContentStream } from './stream-content.js';
@@ -96,6 +96,8 @@ async function persistOwnerRevision(
   input: ContentCommitInput,
   state: ProjectContentStateV1,
 ) {
+  // Durable candidate membership precedes publication, including the first blob/directory write.
+  await store.prepareWorkIndex(state);
   if (!input.previousState && input.authorizeEffect && (input.collectiveScope || !Buffer.isBuffer(input.bytes))) {
     await store.commitInitialState(state, input.bytes, input.authorizeEffect);
   } else {

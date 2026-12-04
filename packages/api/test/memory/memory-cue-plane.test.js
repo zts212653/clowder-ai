@@ -321,6 +321,7 @@ describe('F287 RecallOpportunity catalog', () => {
       [
         { kind: 'fresh_context_sources', producer: 'context_epoch' },
         { kind: 'authorized_task_sources', producer: 'task_action_custody' },
+        { kind: 'work_preparation', producer: 'explicit_preparation' },
         { kind: 'subject_seen', producer: 'entity_nudge' },
         { kind: 'delivery_decision', producer: 'github_ci' },
         { kind: 'judgment_surface_entered', producer: 'workflow_sop' },
@@ -601,7 +602,13 @@ describe('F287 MemoryCuePlaneService', () => {
       assert.equal(Object.hasOwn(result.cues[0], 'conclusion'), false);
       const pointer = result.presentationEnvelopes[0].segments.pointer;
       assert.match(pointer, /<recall-opportunity-pointer/);
-      assert.match(pointer, /Drill:/);
+      const refLine = pointer.split('\n').find((line) => line.startsWith('ReadRef: '));
+      assert.ok(refLine);
+      assert.deepEqual(JSON.parse(refLine.slice('ReadRef: '.length)), {
+        kind: 'cue',
+        handle: result.cues[0].drill.handle,
+      });
+      assert.match(pointer, /cat_cafe_read_memory/);
       if (expectedFamily === 'decision') {
         assert.match(
           pointer,

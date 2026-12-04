@@ -2,54 +2,64 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer } from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CLIENT_REQUEST_DIAGNOSTIC_HEADER } from '@cat-cafe/shared';
+import { CLIENT_DIAGNOSTIC_REQUEST_HEADERS } from '@cat-cafe/shared';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
+import { findFreePort, stopServer, waitForPage } from './_harness.mjs';
 import { createNextDevTestEnvironment } from './next-dev-test-environment.mjs';
 
 await import('tsx/esm');
+
 const { ImageExporter } = await import('../../../api/src/services/ImageExporter.ts');
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const NEXT_BIN = path.resolve(WEB_ROOT, '../../node_modules/next/dist/bin/next');
 const MESSAGE_ID = 'f294-long-message-export-fixture';
 
-async function findFreePort() {
-  const server = createServer();
+test('PNG loads an offscreen lazy image before measuring the stitched capture', { timeout: 20_000 }, async () => {
+  const pixels = await sharp({ create: { width: 200, height: 192, channels: 3, background: '#ff00ff' } })
+    .png()
+    .toBuffer();
+  let imageRequests = 0;
+  const server = createHttpServer(async (request, response) => {
+    if (request.url === '/lazy-image.png') {
+      imageRequests++;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      response.setHeader('Content-Type', 'image/png');
+      response.end(pixels);
+      return;
+    }
+    response.setHeader('Content-Type', 'text/html');
+    response.end(`<!doctype html><style>body { margin: 0; }</style>
+      <main data-export-root data-export-ready="true">
+        <article data-message-id="lazy-media-fixture">
+          <div style="height:6000px">Offscreen gallery image</div>
+          <img loading="lazy" src="/lazy-image.png" style="display:block;width:200px">
+          <div style="height:32px;background:blue">Bottom after image</div>
+        </article>
+      </main>`);
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   assert(address && typeof address !== 'string');
-  server.close();
-  await once(server, 'close');
-  return address.port;
-}
-
-async function waitForPage(url, server, output) {
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    if (server.exitCode !== null) throw new Error(`Next.js exited before readiness:\n${output.join('')}`);
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // The dev server is still compiling or has not opened its socket yet.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+  const exporter = new ImageExporter();
+  try {
+    const png = await exporter.capture(`http://127.0.0.1:${address.port}`, 'browser-test-user', {
+      selectionMessageIds: ['lazy-media-fixture'],
+    });
+    assert.equal(imageRequests, 1);
+    assert.equal((await sharp(png).metadata()).height, 6224, 'capture includes the loaded image and following content');
+    assert.equal(await countMagentaPixels(png), 200 * 192, 'the actual lazy image pixels are present exactly once');
+  } finally {
+    await exporter.close();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
   }
-  throw new Error(`Timed out waiting for ${url}:\n${output.join('')}`);
-}
-
-async function stopServer(server) {
-  if (server.exitCode !== null) return;
-  server.kill('SIGTERM');
-  await Promise.race([once(server, 'exit'), new Promise((resolve) => setTimeout(resolve, 5_000))]);
-  if (server.exitCode === null) server.kill('SIGKILL');
-}
+});
 
 async function countMagentaPixels(png) {
   const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -79,7 +89,7 @@ test(
     let browser;
     try {
       const url = `http://127.0.0.1:${port}/dev/f294-long-message-export`;
-      await waitForPage(url, server, output);
+      await waitForPage(url, server, output, { timeoutMs: 60_000 });
 
       browser = await chromium.launch({ headless: true });
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -118,7 +128,7 @@ test(
       response.setHeader('Access-Control-Allow-Credentials', 'true');
       response.setHeader(
         'Access-Control-Allow-Headers',
-        `X-Cat-Cafe-User, Content-Type,${CLIENT_REQUEST_DIAGNOSTIC_HEADER}`,
+        `X-Cat-Cafe-User, Content-Type,${CLIENT_DIAGNOSTIC_REQUEST_HEADERS.join(',')}`,
       );
       response.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
       response.setHeader('Content-Type', 'application/json');
@@ -167,7 +177,7 @@ test(
     const exporter = new ImageExporter();
     try {
       const url = `http://127.0.0.1:${port}/dev/f294-long-message-export`;
-      await waitForPage(url, server, output);
+      await waitForPage(url, server, output, { timeoutMs: 60_000 });
       for (const fixture of ['paw-feel-short', 'paw-feel-tall']) {
         await t.test(fixture, async () => {
           const png = await exporter.capture(`${url}?fixture=${fixture}`, 'browser-test-user', {

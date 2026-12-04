@@ -7,6 +7,9 @@
  * Import from '@cat-cafe/shared/utils' instead.
  */
 
+// F046 / F314-17: the A2A line-start @mention grammar (API routing + chat direction display).
+export * from './a2a-mention-grammar.js';
+export * from './acp-pool-defaults.js';
 // F246 Phase I: shared Approval Hub producer metadata (API + Web single source).
 export * from './approval-producer-catalog.js';
 // Export avatar size limits (shared between API route bodyLimit and frontend size gate)
@@ -21,6 +24,7 @@ export * from './chat-background.js';
 export * from './chat-background-state.js';
 export * from './chat-references.js';
 export * from './chatgpt-cloud-presentation.js';
+export * from './claude-quota.js';
 // Export shared CLI effort helpers
 export * from './cli-effort.js';
 export * from './cli-tool-label.js';
@@ -55,6 +59,7 @@ export { CORE_COMMANDS } from './core-commands.js';
 export * from './deployment-defaults.js';
 // F247: one contract for the shared Remote entry and the source-bound Host.
 export * from './dot-mcp.js';
+export * from './dsh-launcher.js';
 // Export Eval Hub metric reference normalization (F248 B3)
 export * from './eval-metric-ref.js';
 // First-party WebSocket Stop intent contract (API + Web single source).
@@ -62,6 +67,7 @@ export * from './explicit-stop-intent.js';
 export * from './feature-demos.js';
 export * from './html-inline-event-handlers.js';
 export * from './ignored-item-preference.js';
+export * from './interactive-block-state.js';
 export * from './markdown-link-safety.js';
 // Export shared text helpers
 export * from './markdown-readable-text.js';
@@ -77,20 +83,26 @@ export type {
   MessageSearchResponse,
   MessageSearchResult,
 } from './message-search.js';
+export { DEFAULT_MESSAGE_SEARCH_SORT } from './message-search.js';
 export * from './message-search-answer.js';
 export * from './message-search-notice.js';
+export * from './message-search-selection.js';
 // First-party host-tool identities shared by onboarding discovery and catalog repair.
 export * from './native-tool-identities.js';
 export * from './plugin-archive-replacement.js';
 export * from './plugin-configuration-required.js';
+export * from './plugin-pdl.js';
 // Browser Preview Gateway request identity shared by API and Web.
 export * from './preview-gateway.js';
 export * from './preview-visible-page-admission.js';
 export * from './process-talk-preference.js';
+export * from './profile-diff.js';
 export * from './provider-semantic-projection.js';
+export * from './quota-pin-preference.js';
 export { RECALL_DISPLAY_DOC_KINDS } from './recall-display-contract.js';
 // Export recall-result sidecar contract (producer → parser → persistence → UI)
 export * from './recall-outcome.js';
+export * from './recent-since.js';
 // Dossier profile parser: import from '@cat-cafe/shared/dossier' (F208 KD-10)
 // NOT re-exported here — uses Node.js fs, same pattern as Redis utils.
 // Export registry (CatRegistry, catIdSchema, assertKnownCatId)
@@ -103,6 +115,7 @@ export { richBlockSchema } from './schemas/rich-block.schema.js';
 export * from './shared-markdown-selection.js';
 // Export shared source-code extension helpers (F232 artifact classification + preview)
 export * from './source-code-extensions.js';
+export * from './target-response.js';
 export * from './text-utils.js';
 export * from './thread-works.js';
 export * from './types/approval-decision-receipt.js';
@@ -161,6 +174,7 @@ export * from './types/content-modification-carrier.js';
 export * from './types/content-modification-control.js';
 export * from './types/content-modification-view.js';
 export * from './types/deployment-wait.js';
+export type { DshConnectionCheckFact, DshConnectionCheckView } from './types/dsh-connection-check.js';
 export * from './types/evolution-media-source.js';
 // F167 direct carriers expose only action identities backed by terminal producers.
 export * from './types/executable-action-successor.js';
@@ -175,6 +189,7 @@ export * from './types/matter-memory.js';
 export * from './types/media-publication-source.js';
 // F287 bounded opportunity/cue contract (kept explicit for API/MCP consumers).
 export * from './types/memory-cue.js';
+export * from './types/memory-read.js';
 export * from './types/message-output-layout.js';
 export * from './types/message-publication-landing.js';
 export * from './types/message-stickers.js';
@@ -190,4 +205,6 @@ export * from './utils/media-byte-range.js';
 export * from './utils/pull-request-changes-target.js';
 // Export subject key utilities (#320)
 export * from './utils/subject-key.js';
+export * from './voice-selection-sequence.js';
+export * from './watcher-daily.js';
 export * from './worktree-notice.js';

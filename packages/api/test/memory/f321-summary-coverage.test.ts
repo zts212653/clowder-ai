@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { createAbstractiveClient } from '../../src/domains/memory/AbstractiveSummaryClient.js';
 import type { SummaryAttempt } from '../../src/domains/memory/abstractive-summary-types.js';
+import { createLunaCurationClient } from '../../src/domains/memory/LunaCurationClient.js';
 import { processThread, type SummaryCompactionDeps } from '../../src/domains/memory/SummaryCompactionTask.js';
 import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { SUMMARY_CONFIG } from '../../src/domains/memory/summary-config.js';
@@ -33,7 +33,6 @@ async function run(
   const state = db.prepare("SELECT * FROM summary_state WHERE thread_id = 'fixture'").get() as Parameters<
     typeof processThread
   >[0];
-  const submitted: unknown[] = [];
   const attempts: SummaryAttempt[] = [];
   try {
     const deps: SummaryCompactionDeps = {
@@ -56,9 +55,6 @@ async function run(
       onAttempt: (attempt) => {
         attempts.push(attempt);
       },
-      submitCandidate: async (c) => {
-        submitted.push(c);
-      },
       logger: { info() {}, error() {} },
     };
     const changed = await processThread(state, deps, SUMMARY_CONFIG);
@@ -78,7 +74,6 @@ async function run(
       resumed,
       state: firstState,
       segments: db.prepare('SELECT * FROM summary_segments').all() as Array<Record<string, unknown>>,
-      submitted,
       attempts,
     };
   } finally {
@@ -98,14 +93,6 @@ test('watermark persists only the consumed prefix and marks the unread tail as c
         fromMessageId: 'first',
         toMessageId: 'first',
         messageCount: 1,
-        candidates: [
-          {
-            kind: 'decision',
-            title: 'Real source',
-            claim: 'Supported',
-            evidence: [{ threadId: 'fixture', messageId: 'first', span: '' }],
-          },
-        ],
       },
     ],
   }));
@@ -114,9 +101,6 @@ test('watermark persists only the consumed prefix and marks the unread tail as c
   assert.equal(result.state.carry_over, 1);
   assert.equal(result.state.pending_message_count, 1);
   assert.equal(result.segments[0].to_message_id, 'first');
-  assert.deepEqual((result.submitted[0] as { evidence: unknown }).evidence, [
-    { threadId: 'fixture', messageId: 'first', span: '' },
-  ]);
 });
 
 test('a noncontiguous segment cannot advance the watermark over missing input', async () => {
@@ -165,31 +149,40 @@ test('invalid coverage records the final failure while retaining generation usag
   ]);
 });
 
-for (const failure of ['second fragment fails', 'model output reaches token limit']) {
+for (const failure of ['second fragment fails', 'native output reaches token limit']) {
   test(`${failure} leaves the entire oversized message unacknowledged`, async () => {
-    const prior = globalThis.fetch;
     let calls = 0;
-    globalThis.fetch = async () => {
-      calls++;
-      if (failure === 'second fragment fails' && calls === 2) return new Response('unavailable', { status: 503 });
-      return Response.json({
-        content: [{ type: 'text', text: '# Fixture\n\nUseful summary.' }],
-        stop_reason: failure === 'model output reaches token limit' ? 'max_tokens' : 'end_turn',
-      });
-    };
-    try {
-      const client = createAbstractiveClient(
-        async () => ({ mode: 'api_key', apiKey: 'fixture', baseUrl: 'https://fixture.invalid' }),
-        { info() {}, error() {} },
-      );
-      const result = await run(client, [{ id: 'oversized', content: 'x'.repeat(170000), timestamp: 1000 }]);
-      assert.equal(result.changed, false);
-      assert.equal(result.state.last_summarized_message_id, null);
-      assert.equal(result.segments.length, 0);
-      assert.equal(calls, failure === 'second fragment fails' ? 2 : 1);
-    } finally {
-      globalThis.fetch = prior;
-    }
+    const client = createLunaCurationClient({
+      workingDirectory: '/tmp',
+      logger: { info() {}, error() {} },
+      resolveService: () => ({
+        catId: 'codex6-luna',
+        model: 'fixture-model',
+        service: {
+          async *invoke() {
+            calls++;
+            if (failure === 'second fragment fails' && calls === 2) throw new Error('unavailable');
+            yield {
+              type: 'text',
+              catId: 'codex6-luna',
+              timestamp: 0,
+              content: '# Fixture\nUseful summary [sources: oversized]',
+            };
+            yield {
+              type: 'done',
+              catId: 'codex6-luna',
+              timestamp: 1,
+              ...(failure === 'native output reaches token limit' ? { errorCode: 'max_tokens' } : {}),
+            };
+          },
+        },
+      }),
+    });
+    const result = await run(client, [{ id: 'oversized', content: 'x'.repeat(170000), timestamp: 1000 }]);
+    assert.equal(result.changed, false);
+    assert.equal(result.state.last_summarized_message_id, null);
+    assert.equal(result.segments.length, 0);
+    assert.equal(calls, failure === 'second fragment fails' ? 2 : 1);
   });
 }
 

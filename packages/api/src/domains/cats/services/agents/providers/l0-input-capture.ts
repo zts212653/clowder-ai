@@ -23,12 +23,15 @@ export function captureInvocationL0Input(
         /** Existing compiler owner cwd, independent of the task working directory. */
         compilerCwd?: string;
         profileRepository?: Pick<FileProfileRepository, 'profileDir'>;
+        /** Diagnostic reads must not persist catalog migrations. */
+        readOnlyCatalog?: boolean;
         projection?: 'owner';
       }
   ),
 ) {
   const projection = input.projection ?? 'owner';
-  if (!resolveL0Projections().includes(projection)) throw new Error(`Unsupported L0 projection: ${projection}`);
+  if (!['owner', 'public', 'scoped-member'].includes(projection) || !resolveL0Projections().includes(projection))
+    throw new Error(`Unsupported L0 projection: ${projection}`);
   const script = resolveL0CompilerScriptPath();
   if (!script) throw new Error('Frozen L0 compiler installation is unavailable');
   const installRoot = resolve(dirname(script), '..');
@@ -42,7 +45,10 @@ export function captureInvocationL0Input(
       model: input.model,
       installRoot,
     });
-  const catalog = loadResolvedCatConfig(resolveProjectTemplatePath(resolveActiveProjectRoot()));
+  const catalog = loadResolvedCatConfig(
+    resolveProjectTemplatePath(resolveActiveProjectRoot()),
+    input.readOnlyCatalog ? { persistMigrations: false } : undefined,
+  );
   const configs = catRegistry.getAllConfigs();
   return captureFrozenL0Input({
     catId: input.catId,

@@ -1,4 +1,41 @@
+import { ghOperation, ghOptionPolicy, isGhHelpRequest, isGhObservation } from './lib/secret-gh-options.mjs';
 import { shellInvocation, tokenizeSimpleShellCommand } from './native-effect-shell-tokenizer.mjs';
+
+/** Only reviewed built-ins may use the managed-wrapper carrier. Upload/API mutations
+ * retain their existing native boundary; the wrapper still scans outbound bodies. */
+export function managedGhOperation(args) {
+  if (isGhHelpRequest(args)) return true;
+  const operation = ghOperation(args);
+  if (operation.group === 'api') {
+    const command = ['gh', ...args].map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(' ');
+    const help = args.length === 2 && args[0] === 'api' && ['--help', '-h'].includes(args[1]);
+    return help || Boolean(constrainedGhApiOperation(command, { payloadFree: true }));
+  }
+  try {
+    if (ghOptionPolicy(operation).passthrough) return true;
+    return (
+      ['pr', 'issue'].includes(operation.group) && ['create', 'edit', 'review', 'comment'].includes(operation.action)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Only a literal bare command gains a lexical read effect; paths need identity proof. */
+export function isConstrainedGhObservation(raw) {
+  const parsed = shellInvocation(raw);
+  if (!parsed.complete || parsed.redirections.length || !parsed.words.every((word) => word.literal)) return false;
+  const tokens = parsed.words.map(({ value }) => value);
+  return tokens[0] === 'gh' && isGhObservation(tokens.slice(1));
+}
+
+export function isConstrainedGhRead(raw) {
+  return (
+    isConstrainedGhObservation(raw) ||
+    isConstrainedGhPullRequestRead(raw) ||
+    constrainedGhApiOperation(raw)?.effect === 'read'
+  );
+}
 
 const API_VALUES = new Map([
   ['--method', 'method'],

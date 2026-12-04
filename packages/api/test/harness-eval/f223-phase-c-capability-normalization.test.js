@@ -13,7 +13,13 @@ const TIER_1_CAPABILITIES = [
   { label: 'workspace-navigator', wakeup: /workspace-navigator/i, inventory: /workspace-navigator/i },
   { label: 'pencil-design', wakeup: /pencil-design/i, inventory: /pencil-design/i },
   { label: 'guide-interaction', wakeup: /guide-interaction/i, inventory: /guide-interaction/i },
-  { label: 'expert-panel', wakeup: /expert-panel/i, inventory: /expert-panel/i },
+  // Eval capability id 'expert-panel' is kept for history; the skill was retired 2026-11-03 and the
+  // explicit multi-cat wording now routes to collaborative-thinking.
+  {
+    label: 'collaborative-thinking (multi-cat, incl. 专家辩论)',
+    wakeup: /`collaborative-thinking` — 探索与多视角判断[\s\S]*「专家辩论」/,
+    inventory: /`collaborative-thinking`（含「专家辩论」/,
+  },
   { label: 'cat_cafe_propose_thread', wakeup: /cat_cafe_propose_thread/i, inventory: /cat_cafe_propose_thread/i },
   {
     label: 'F211 external runtime sessions',
@@ -22,9 +28,9 @@ const TIER_1_CAPABILITIES = [
   },
   { label: 'F212 CLI diagnostics', wakeup: /F212[\s\S]*cliDiagnostics/i, inventory: /F212 CLI diagnostics/i },
   {
-    label: 'F192 Eval Hub / Verdict Handoff',
-    wakeup: /F192 Eval Hub \/ Verdict Handoff/i,
-    inventory: /F192 Eval Hub \/ Verdict Handoff/i,
+    label: 'eval-design concrete utility comparison',
+    wakeup: /eval-design 具体效用比较/,
+    inventory: /`eval-design` 具体效用比较/,
   },
   { label: 'search_evidence', wakeup: /search_evidence/i, inventory: /search_evidence/i },
   { label: 'cat_cafe_update_workflow', wakeup: /cat_cafe_update_workflow/i, inventory: /cat_cafe_update_workflow/i },

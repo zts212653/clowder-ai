@@ -12,6 +12,12 @@ import type {
   TurnOutputFence,
   TurnOutputFenceVerdict,
 } from '@cat-cafe/shared';
+import type {
+  SettledTurnPage,
+  SettledTurnQuery,
+  SettleTurnResponseResult,
+  TurnResponseSettlement,
+} from './TurnExecutionSettlement.js';
 
 export type {
   CreateTurnExecutionInput,
@@ -46,6 +52,23 @@ export function hasUnconfirmedProviderTeardown(record: TurnExecutionRecord): boo
   );
 }
 
+/**
+ * #1838: the running execution that keeps a new turn of this thread and role from starting, because
+ * its provider started and its stop is not confirmed. Admission and its restart test share this.
+ */
+export function findUnconfirmedProviderBlocker(
+  running: readonly TurnExecutionRecord[],
+  scope: { invocationId: string; threadId: string; catId: string },
+): TurnExecutionRecord | undefined {
+  return running.find(
+    (record) =>
+      record.invocationId !== scope.invocationId &&
+      record.threadId === scope.threadId &&
+      record.catId === scope.catId &&
+      hasUnconfirmedProviderTeardown(record),
+  );
+}
+
 export interface TurnExecutionSourceQuery {
   userId: string;
   threadId: string;
@@ -71,7 +94,37 @@ export function matchesTurnExecutionSource(record: TurnExecutionRecord, query: T
 export type TurnExecutionSourceReadPort = Pick<ITurnExecutionStore, 'get'> &
   Partial<Pick<ITurnExecutionStore, 'listBySource'>>;
 
+/** F337: terminal reason of a turn a machine sleep cut off; its continuation is owed until settled. */
+export const HOST_SLEEP_TERMINAL_REASON = 'host_sleep';
+/** F337: terminal reason of a turn the runtime's own shutdown cut off; continued after the restart. */
+export const RESTART_SHUTDOWN_TERMINAL_REASON = 'restart_shutdown';
+
+export interface MemberTurnStartedAfterQuery {
+  readonly userId: string;
+  readonly threadId: string;
+  readonly catId: string;
+  readonly startedAfter: number;
+}
+
+export interface RecentSettledTurnQuery {
+  readonly userId: string;
+  readonly threadId?: string;
+  readonly limit: number;
+}
+
+export function assertRecentSettledLimit(limit: number): void {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('invalid recent settled turn page size');
+}
+
 export interface ITurnExecutionStore {
+  recordWatcherModelAttempt(
+    invocationId: string,
+    turnId: string,
+    startedAt: number,
+    usage?: import('@cat-cafe/shared').WatcherUsage,
+  ): boolean | Promise<boolean>;
+  settledHead(userId: string, threadId?: string): number | Promise<number>;
+  recordWatcherUsage(invocationId: string, usage: import('@cat-cafe/shared').WatcherUsage): boolean | Promise<boolean>;
   createRunning(input: CreateTurnExecutionInput): CreateTurnExecutionResult | Promise<CreateTurnExecutionResult>;
   bindCoveredMessageIds(
     invocationId: string,
@@ -90,12 +143,13 @@ export interface ITurnExecutionStore {
    */
   listRunningByUser(userId: string): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
   markProviderStarted(invocationId: string, at: number): boolean | Promise<boolean>;
+  recordUserStopRequested(invocationId: string, at: number): boolean | Promise<boolean>;
   recordProviderTeardown(invocationId: string, at: number): void | Promise<void>;
   transitionTerminal(
     invocationId: string,
     input: TurnExecutionTerminalInput,
   ): TransitionTurnExecutionResult | Promise<TransitionTurnExecutionResult>;
-  /** Restart age cannot retire a dispatched provider until this record carries teardown proof. */
+  /** Retire abandoned Host turns; callers exclude live owners. This does not certify provider teardown. */
   interruptRunningBefore(
     cutoffStartedAt: number,
     input: InterruptRunningTurnExecutionsInput,
@@ -108,6 +162,22 @@ export interface ITurnExecutionStore {
   listResponsePending(): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
   /** Leaves the ledger once the turn's response R is confirmed terminal (or the turn has none). */
   clearResponsePending(invocationId: string): void | Promise<void>;
+  markResponseSettled(
+    invocationId: string,
+    settlement: TurnResponseSettlement,
+  ): SettleTurnResponseResult | Promise<SettleTurnResponseResult>;
+  listSettled(query: SettledTurnQuery): SettledTurnPage | Promise<SettledTurnPage>;
+  /** F337: the newest settled turns first (optionally of one thread); one bounded page, 1–200. */
+  listRecentSettled(query: RecentSettledTurnQuery): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
+  /** F337: exact — did this member start any non-watcher turn in this thread after `startedAfter`? */
+  hasMemberTurnStartedAfter(query: MemberTurnStartedAfterQuery): boolean | Promise<boolean>;
+  /**
+   * F337: turns whose continuation is still owed, recorded atomically at terminal — failed `host_sleep`
+   * and `restart_shutdown` (any status). Read `terminalReason` to know which kind.
+   */
+  listOwedContinuations(): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
+  /** F337: the continuation was delivered or is no longer owed (the member ran again). */
+  settleOwedContinuations(invocationIds: readonly string[]): void | Promise<void>;
   /**
    * F117 KD-21: records the action fence's verdict on a gated child's output, so every later
    * settlement reads it instead of a process-local decision. The fence only moves forward
@@ -136,7 +206,7 @@ export function assertCoveredMessageIds(messageIds: readonly string[]): void {
   }
 }
 
-const EXECUTION_KINDS = new Set<TurnExecutionKind>(['ordinary', 'routing_guard']);
+const EXECUTION_KINDS = new Set<TurnExecutionKind>(['ordinary', 'routing_guard', 'watcher']);
 const OUTPUT_FENCES = new Set<string>(['open', 'gated', 'allowed', 'rejected']);
 const GATED_FENCE_RANK: Record<Exclude<TurnOutputFence, 'open'>, number> = { gated: 0, allowed: 1, rejected: 2 };
 
@@ -240,6 +310,10 @@ export function cloneTurnExecutionRecord(record: TurnExecutionRecord): TurnExecu
     ...(record.providerLifecycleTracked ? { providerLifecycleTracked: true } : {}),
     ...(record.providerStartedAt !== undefined ? { providerStartedAt: record.providerStartedAt } : {}),
     ...(record.providerTeardownAt !== undefined ? { providerTeardownAt: record.providerTeardownAt } : {}),
+    ...(record.userStopRequestedAt !== undefined ? { userStopRequestedAt: record.userStopRequestedAt } : {}),
+    ...(record.responseSettlement ? { responseSettlement: { ...record.responseSettlement } } : {}),
+    ...(record.pendingResponseSettlement ? { pendingResponseSettlement: { ...record.pendingResponseSettlement } } : {}),
+    ...(record.settledSequence !== undefined ? { settledSequence: record.settledSequence } : {}),
     invocationId: record.invocationId,
     parentInvocationId: record.parentInvocationId,
     threadId: record.threadId,
@@ -260,6 +334,8 @@ export function cloneTurnExecutionRecord(record: TurnExecutionRecord): TurnExecu
         }
       : {}),
     status: record.status,
+    ...(record.watcherUsage ? { watcherUsage: { ...record.watcherUsage } } : {}),
+    ...(record.watcherModelAttempts ? { watcherModelAttempts: structuredClone(record.watcherModelAttempts) } : {}),
     ...(record.endedAt !== undefined ? { endedAt: record.endedAt } : {}),
     ...(record.terminalReason !== undefined ? { terminalReason: record.terminalReason } : {}),
     ...(record.outputFence !== undefined ? { outputFence: record.outputFence } : {}),
@@ -285,6 +361,7 @@ function copyRoutingPreflight(provenance: NonNullable<TurnExecutionCausalRefs['r
 
 function canonicalCausalRefs(causal: TurnExecutionCausalRefs | undefined): TurnExecutionCausalRefs {
   return {
+    ...(causal?.watcherSourceInvocationId ? { watcherSourceInvocationId: causal.watcherSourceInvocationId } : {}),
     ...(causal?.routingPreflight
       ? {
           routingPreflight: copyRoutingPreflight(causal.routingPreflight),

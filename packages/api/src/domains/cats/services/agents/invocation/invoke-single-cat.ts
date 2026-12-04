@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
+import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
 import type {
   ContextSourceAdmission,
@@ -6,23 +8,25 @@ import type {
   ContextSourceIngress,
 } from '../../../../memory/cue/ContextSourceAdmission.js';
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
+import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
+import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
 import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
-import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
+import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { deepFreeze, type FrozenExecutionBinding, freezeExecutionAccountBinding } from './execution-account-binding.js';
-import { freezeExecutionWorkspace } from './execution-workspace.js';
-import {
-  captureHostExecutionBoundary,
-  changedHostExecutionBoundary,
-  hostExecutionBoundaryRef,
-} from './host-execution-boundary.js';
+import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
+import { captureHostExecutionBoundary, changedHostExecutionBoundary } from './host-execution-boundary.js';
+import { findSleepInterruption } from './host-sleep/HostSleepEvidence.js';
 import { InvocationServiceScope } from './invocation-service-scope.js';
 import {
   isConfirmedNativeAuthFailure,
   NATIVE_AUTH_CONTINUATION_PROMPT,
   type NativeAuthContinuation,
 } from './native-auth-continuation.js';
+import { pendingProviderStops } from './pending-provider-stops.js';
+import { isContinuationMessage } from './restart-continuation/RestartContinuation.js';
 import { protectNativeProviderResult } from './secret-provider-result.js';
+import { HOST_CUT, HOST_SLEEP_TERMINAL_REASON, type HostCutKind } from './stop-reason-wording.js';
 /**
  * Single Cat Invocation
  * 单猫调用的核心逻辑，从 AgentRouter 提取。
@@ -104,11 +108,18 @@ import { ToolSpanTracker } from '../../../../../infrastructure/telemetry/tool-sp
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCliTimeoutMs } from '../../../../../utils/cli-timeout.js';
+import { withEnvironmentReferenceOverrides } from '../../../../../utils/env-references.js';
 import { findMonorepoRoot, isSameProject } from '../../../../../utils/monorepo-root.js';
 import { readProcessActivity } from '../../../../../utils/process-activity-registry.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import { tcpProbe } from '../../../../../utils/tcp-probe.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
+import {
+  bindWindowsProviderHostScope,
+  createWindowsProviderHostScope,
+  type WindowsProviderHostScope,
+  waitForWindowsProviderFinalization,
+} from '../../../../../utils/windows-provider-host.js';
 import { resolveEntrustedWorkTaskRefFromSource } from '../../../../growing/EntrustedWorkRuntimeInteractionBinding.js';
 import {
   type MemoryCueInvocationPromptResolver,
@@ -186,6 +197,7 @@ import {
 } from '../providers/opencode-config-writer.js';
 import { prepareSessionCredentialFile, releaseInvocationCredentialFile } from '../providers/session-credential-file.js';
 import { appendTranscriptPathHints } from '../providers/transcript-path-hints.js';
+import { applyVerifiedNativeModelToInvocationSnapshot } from './capacity/observed-context-capacity.js';
 import {
   continuityDispositionFromProviderEvidence,
   resolveContextContinuity,
@@ -363,12 +375,6 @@ function resolveMemoryCueLegacyFallbacks(
     if (admitted.has(opportunityId)) return [];
     return [{ opportunityId }];
   });
-}
-
-function isSubjectSeenNudgeSeed(
-  seed: MemoryCueOpportunitySeed,
-): seed is Extract<MemoryCueOpportunitySeed, { kind: 'subject_seen' }> {
-  return seed.kind === 'subject_seen' && seed.producer === 'entity_nudge';
 }
 
 function subjectSeenSeedMatchesNudge(
@@ -640,12 +646,12 @@ import type { CreateSessionInput, ISessionChainStore } from '../../stores/ports/
 import type { IThreadStore } from '../../stores/ports/ThreadStore.js';
 import { DEFAULT_THREAD_ID } from '../../stores/ports/ThreadStore.js';
 import {
-  hasUnconfirmedProviderTeardown,
   type ITurnExecutionStore,
   type TurnExecutionCausalRefs,
   type TurnExecutionKind,
   type TurnExecutionTerminalInput,
 } from '../../stores/ports/TurnExecutionStore.js';
+import type { ToolEventLog } from '../../tool-usage/ToolEventLog.js';
 import type {
   AgentMessage,
   AgentRouteIntent,
@@ -678,12 +684,14 @@ import {
   isPromptTokenLimitExceededError,
   isSessionNotFoundDiagnostic,
   isTransientAcpPromptFailure,
+  isTransientAgyNativePreInitFailure,
   isTransientCliExitCode1,
   preflightRace,
 } from './invoke-helpers.js';
 import { MEMBER_TIMEOUT_REASON, MemberOutputTimeout, type MemberTimeoutEvent } from './member-output-timeout.js';
 import type { TaskProgressItem, TaskProgressStatus, TaskProgressStore } from './TaskProgressStore.js';
 import { assertToolExecutionPolicySupported, normalizeToolExecutionPolicy } from './tool-execution-policy.js';
+import { findWindowsLiveOwner } from './WindowsJobStopRecovery.js';
 
 function usesAgyNativeCarrier(service: AgentService): boolean {
   return service instanceof AgyNativeAgentService;
@@ -1161,6 +1169,20 @@ async function syncAntigravityRuntimeMetadata(input: {
  * Shared dependencies for all cat invocations within one AgentRouter
  */
 export interface InvocationDeps {
+  /** F337: tells a mid-turn machine sleep apart from a provider failure and waits for the lid to open. */
+  readonly hostSleep?: {
+    readonly readEvidence: import('./host-sleep/HostSleepEvidence.js').HostSleepEvidenceReader;
+    readonly scheduleContinuation: (input: { readonly invocationId: string; readonly sleptAt: number }) => void;
+  };
+  /**
+   * F337: true once the runtime's own stop began (its stop record targets this process, or the API's
+   * SIGTERM arrived); turns ending after it are continued after the restart.
+   */
+  readonly isRuntimeShuttingDown?: () => boolean | Promise<boolean>;
+  /** Scheduler system delivery used to wake a cat whose reply waited for an absent owner without a mention. */
+  readonly ownerAskCorrectionDeliver?: (
+    opts: import('../../../../../infrastructure/scheduler/types.js').DeliverOpts,
+  ) => Promise<string>;
   readonly ordinaryTaskHandoffs?: import('../../../../ball-custody/OrdinaryTaskHandoffService.js').OrdinaryTaskHandoffService;
   readonly resolveInvocationPluginMcpView?: () => Promise<
     import('../../../../../config/capabilities/invocation-plugin-mcp-view.js').InvocationPluginMcpView | undefined
@@ -1220,8 +1242,8 @@ export interface InvocationDeps {
   readonly guideSessionStore?: import('../../../../guides/GuideSessionRepository.js').IGuideSessionStore;
   /** F155 B-6: Dismiss tracker for guide offer suppression */
   readonly dismissTracker?: import('../../../../guides/GuideDismissTracker.js').IGuideDismissTracker;
-  /** F229: Concierge config store for duty-cat岗位 prompt injection (optional, fail-open) */
-  readonly conciergeConfigStore?: import('../../../../concierge/ConciergeConfigStore.js').IConciergeConfigStore;
+  /** F229: 猫猫球 settings for duty-cat岗位 prompt injection (optional, fail-open) */
+  readonly companionSettings?: import('../../../../concierge/companion-settings.js').ReadCompanionSettings;
   /** F229 Phase B: TriagePlan store for triage-plan marker → confirm/cancel card actions (optional, fail-open) */
   readonly conciergeTriagePlanStore?: import('../../../../concierge/ConciergeTriagePlanStore.js').IConciergeTriagePlanStore;
   /**
@@ -1265,6 +1287,7 @@ export interface InvocationDeps {
  * Per-invocation parameters
  */
 export interface InvocationParams {
+  readonly toolEventLog?: ToolEventLog;
   /** Owner-admitted member context; only its declared native MCP and approved prompt are projected. */
   readonly scopedMemberLaunch?: AgentServiceOptions['pluginNativeLaunch'];
   readonly routingAdmission?: import('@cat-cafe/shared').RoutingAdmissionProvenanceV1;
@@ -1409,22 +1432,12 @@ export interface InvocationParams {
     seed: MemoryCueOpportunitySeed;
     promptContext: string;
   }[];
-  /** Route-level candidates, presented and accounted only for this exact consumer. */
+  /** One route-level candidate set feeds reading metadata and any private-person cues. */
   readonly entityNudgePresentation?: {
     readonly service: EntityNudgeService;
     readonly candidates: EntityNudgeCandidateBatch;
     readonly sourceMessageId: string;
-  };
-  /**
-   * Person entity candidates projected as typed F287 Memory Cues. They still
-   * use F260's per-consumer cooldown, but their delivery is confirmed only if
-   * their exact Cue envelope is admitted into the provider request.
-   */
-  readonly entityNudgeCuePresentation?: {
-    readonly service: EntityNudgeService;
-    readonly candidates: EntityNudgeCandidateBatch;
-    readonly sourceMessageId: string;
-    readonly seeds: readonly Extract<MemoryCueOpportunitySeed, { kind: 'subject_seen' }>[];
+    readonly seeds?: readonly Extract<MemoryCueOpportunitySeed, { kind: 'subject_seen' }>[];
   };
 }
 
@@ -1459,11 +1472,14 @@ export async function prepareInvocationExecutionBinding(
   const memberRegistryRevision = catRegistry.getRevision();
   const catConfig = catRegistry.tryGet(input.catId as string)?.config;
   if (!isPublishedCatalogSnapshotCurrent(catConfig))
-    throw new ExecutionAdmissionConflict('Member catalog publication is stale; retry after configuration refresh.');
+    throw new ExecutionAdmissionConflict(
+      'Member catalog publication is stale; retry after configuration refresh.',
+      true,
+    );
   const carrier = input.service?.freshnessCarrierCapability?.();
   const declaredImplementation = input.service?.implementationSnapshot?.();
   if (declaredImplementation?.clientId && declaredImplementation.clientId !== catConfig?.clientId)
-    throw new ExecutionAdmissionConflict(
+    throw new StaleServiceSourceConflict(
       'execution_client_changed: 成员与已准备的 client 不一致，请在配置刷新后重试。',
     );
   const implementationSource =
@@ -1482,8 +1498,7 @@ export async function prepareInvocationExecutionBinding(
       userId: input.userId,
       provider: catConfig?.clientId,
       ...(input.signal ? { signal: input.signal } : {}),
-      requiresAgyWorkspace:
-        Boolean(input.service && usesAgyNativeCarrier(input.service)) || carrier?.carrier === 'agy_acp',
+      requiresAgyWorkspace: Boolean(input.service && requiresAgyThreadWorkspace(input.service)),
     });
     input.signal?.throwIfAborted();
     const [effort, speed] = await Promise.allSettled([
@@ -1544,60 +1559,62 @@ export async function prepareInvocationExecutionBinding(
     catConfig?.mcpSupport !== false &&
     input.toolExecutionPolicy?.mode !== 'read_only';
   let isPluginMcpCurrent = () => true;
-  const mcpSources = await captureInvocationMcpSources(async () =>
-    captureOptions || captureOpenCodeMcp || captureSharedMcp
-      ? await preflightRace(
-          Promise.resolve().then(async () => {
-            const view = isScopedMember ? undefined : await deps.resolveInvocationPluginMcpView?.();
-            isPluginMcpCurrent = () => view?.isCurrent?.() !== false;
-            input.signal?.throwIfAborted();
-            return withInvocationPluginMcpView(
-              async () => {
-                const providerOptions = captureOptions
-                  ? await captureOptions({
-                      signal: input.signal,
-                      workingDirectory: workspace.workingDirectory,
-                      toolExecutionPolicy: input.toolExecutionPolicy,
-                      accountEnv: binding.accountEnv,
-                      accountRef: binding.resolvedAccount?.id,
-                      mcpSupport: binding.catConfig?.mcpSupport !== false,
-                      liveCompanion: input.liveCompanion,
-                    })
-                  : undefined;
-                input.signal?.throwIfAborted();
-                const openCodeMcpConfig = captureOpenCodeMcp
-                  ? await captureOpenCodeMcpConfig(
-                      binding.projectRoot,
-                      input.catId,
-                      captureOpenCodeMcp,
-                      workspace.workingDirectory,
-                    )
-                  : undefined;
-                input.signal?.throwIfAborted();
-                const sharedMcpContext = captureSharedMcp
-                  ? await prepareSharedMcpLaunch({
-                      catId: input.catId,
-                      apiUrl: deps.apiUrl,
-                      workingDirectory: workspace.workingDirectory,
-                      transport: mcpTransport,
-                    })
-                  : undefined;
-                return {
-                  ...(providerOptions ? { providerOptions } : {}),
-                  ...(openCodeMcpConfig ? { openCodeMcpConfig } : {}),
-                  sharedMcpLaunch: { transport: mcpTransport, context: sharedMcpContext },
-                };
-              },
-              view,
-              input.ownerAuthProvenance === 'strict' && exposureProject
-                ? { kind: 'member', projectRoot: exposureProject, memberCatId: input.catId }
-                : undefined,
-            );
-          }),
-          'service.captureInvocationOptions:execution-binding',
-          input.signal,
-        )
-      : { sharedMcpLaunch: { transport: mcpTransport } },
+  const mcpSources = await captureInvocationMcpSources(() =>
+    withEnvironmentReferenceOverrides(binding.accountEnv ?? {}, async () =>
+      captureOptions || captureOpenCodeMcp || captureSharedMcp
+        ? await preflightRace(
+            Promise.resolve().then(async () => {
+              const view = isScopedMember ? undefined : await deps.resolveInvocationPluginMcpView?.();
+              isPluginMcpCurrent = () => view?.isCurrent?.() !== false;
+              input.signal?.throwIfAborted();
+              return withInvocationPluginMcpView(
+                async () => {
+                  const providerOptions = captureOptions
+                    ? await captureOptions({
+                        signal: input.signal,
+                        workingDirectory: workspace.workingDirectory,
+                        toolExecutionPolicy: input.toolExecutionPolicy,
+                        accountEnv: binding.accountEnv,
+                        accountRef: binding.resolvedAccount?.id,
+                        mcpSupport: binding.catConfig?.mcpSupport !== false,
+                        liveCompanion: input.liveCompanion,
+                      })
+                    : undefined;
+                  input.signal?.throwIfAborted();
+                  const openCodeMcpConfig = captureOpenCodeMcp
+                    ? await captureOpenCodeMcpConfig(
+                        binding.projectRoot,
+                        input.catId,
+                        captureOpenCodeMcp,
+                        workspace.workingDirectory,
+                      )
+                    : undefined;
+                  input.signal?.throwIfAborted();
+                  const sharedMcpContext = captureSharedMcp
+                    ? await prepareSharedMcpLaunch({
+                        catId: input.catId,
+                        apiUrl: deps.apiUrl,
+                        workingDirectory: workspace.workingDirectory,
+                        transport: mcpTransport,
+                      })
+                    : undefined;
+                  return {
+                    ...(providerOptions ? { providerOptions } : {}),
+                    ...(openCodeMcpConfig ? { openCodeMcpConfig } : {}),
+                    sharedMcpLaunch: { transport: mcpTransport, context: sharedMcpContext },
+                  };
+                },
+                view,
+                input.ownerAuthProvenance === 'strict' && exposureProject
+                  ? { kind: 'member', projectRoot: exposureProject, memberCatId: input.catId }
+                  : undefined,
+              );
+            }),
+            'service.captureInvocationOptions:execution-binding',
+            input.signal,
+          )
+        : { sharedMcpLaunch: { transport: mcpTransport } },
+    ),
   );
   const captured = mcpSources.value;
   input.signal?.throwIfAborted();
@@ -1608,10 +1625,12 @@ export async function prepareInvocationExecutionBinding(
   if (workspaceChanged || !isDeepStrictEqual(threadPreferences, currentThread.threadPreferences))
     throw new ExecutionAdmissionConflict(
       'Thread execution configuration changed during admission; retry this invocation.',
+      true,
     );
   if (catRegistry.getRevision() !== memberRegistryRevision || !isPublishedCatalogSnapshotCurrent(catConfig))
     throw new ExecutionAdmissionConflict(
       'Member configuration changed during execution admission; retry this invocation.',
+      true,
     );
   const currentAccountBinding = freezeExecutionAccountBinding({
     catId: input.catId,
@@ -1622,19 +1641,22 @@ export async function prepareInvocationExecutionBinding(
   if (!isDeepStrictEqual(binding, currentAccountBinding))
     throw new ExecutionAdmissionConflict(
       'Execution configuration changed during execution admission; retry this invocation.',
+      true,
     );
   if (
     input.service?.implementationSnapshot &&
     !isDeepStrictEqual(input.service.implementationSnapshot(), implementation)
   )
-    throw new ExecutionAdmissionConflict('session_host_generation_changed');
+    throw new ExecutionAdmissionConflict('session_host_generation_changed', true);
   if (!mcpSources.isCurrent())
     throw new ExecutionAdmissionConflict(
       'MCP configuration changed during execution admission; retry this invocation.',
+      true,
     );
   if (!isPluginMcpCurrent())
     throw new ExecutionAdmissionConflict(
       'Plugin MCP activation changed during execution admission; retry this invocation.',
+      true,
     );
   const frozenL0Input =
     catConfig && (input.service?.injectsL0Natively?.() || catConfig.clientId === 'opencode')
@@ -1767,6 +1789,31 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   if (!sharedMcpLaunch) throw new Error('Shared MCP admission snapshot unavailable');
   const { transport: mcpTransport, context: admittedSharedMcpContext } = sharedMcpLaunch;
   const sharedMcpContext = isScopedMember ? undefined : admittedSharedMcpContext;
+  // #1838: an earlier execution of this exact role that a Windows host job or its exact controller
+  // API still owns is a live writer on the same native session; a per-process session mutex cannot
+  // see it across API instances. Only that positive proof refuses entry, and it must refuse before
+  // registry.create, which replaces the live turn's callback credential. An unknown or unlinked one
+  // is no live owner and settles through the ordinary #1849 path, so it never blocks.
+  if (process.platform === 'win32' && deps.turnExecutionStore) {
+    callerSignal?.throwIfAborted();
+    const running = await deps.turnExecutionStore.listRunningByUser(userId);
+    const liveOwner = await findWindowsLiveOwner({
+      store: deps.turnExecutionStore,
+      records: running.filter((record) => record.threadId === threadId && record.catId === catId),
+    });
+    if (liveOwner) {
+      // Refused like any admission that ends before an invocation exists: an error, then done.
+      yield {
+        type: 'error',
+        catId,
+        errorCode: 'prior_provider_live_owner',
+        error: `同一角色的上一轮执行仍有存活的 owner，暂不能开始新任务。阻塞执行 invocationId=${liveOwner.invocationId}`,
+        timestamp: Date.now(),
+      };
+      yield { type: 'done', catId, timestamp: Date.now() };
+      return;
+    }
+  }
   const { invocationId, callbackToken } = await registry.create(
     userId,
     catId,
@@ -1857,6 +1904,71 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let turnExecutionCompletedSuccessfully = false;
   let routingDispatchFailureClass: RoutingDispatchFailureClass | undefined;
   let routingFailureObservedAt: number | undefined;
+  // F337: whether the host, not the provider, cut this turn off: the runtime's own stop (it kills provider
+  // children before the API exits) or a machine sleep. Read once, at the first failure; null = the
+  // provider's own failure, or no readable evidence.
+  type HostCut = { readonly kind: HostCutKind; readonly sleptAt?: number };
+  let hostCut: HostCut | null | undefined;
+  // A turn that was itself a continuation is not woken again (loop guard), so it must not promise to be.
+  let hostCutRepeat = false;
+  const resolveHostCut = async (): Promise<HostCut | null> => {
+    if (hostCut !== undefined) return hostCut;
+    hostCut = null;
+    if (await deps.isRuntimeShuttingDown?.()) {
+      hostCut = { kind: 'restart_shutdown' };
+    } else if (deps.hostSleep) {
+      const failedAt = Date.now();
+      try {
+        const evidence = await deps.hostSleep.readEvidence({ from: executionStartedAt, to: failedAt });
+        const sleep = findSleepInterruption(evidence, { turnStartedAt: executionStartedAt, failedAt });
+        if (sleep) hostCut = { kind: 'host_sleep', sleptAt: sleep.sleptAt };
+      } catch {
+        hostCut = null;
+      }
+    }
+    const triggerMessageId = params.executionCausal?.triggerMessageId ?? params.a2aTriggerMessageId;
+    if (hostCut && triggerMessageId) {
+      try {
+        hostCutRepeat = isContinuationMessage(await deps.messageStore?.getById(triggerMessageId));
+      } catch {
+        // Unknown trigger: do not promise a wake the loop guard may refuse.
+        hostCutRepeat = true;
+      }
+    }
+    return hostCut;
+  };
+  /** The host cut the turn off, the provider did not fail: no availability penalty. */
+  const clearDispatchFailure = (): void => {
+    routingDispatchFailureClass = undefined;
+    routingFailureObservedAt = undefined;
+  };
+  /**
+   * At a stop that is not a provider error event (an exception, a consumer that stopped reading): once
+   * the runtime's stop began, it is that cut. A cut seen earlier in the turn stands.
+   */
+  const cutAtStop = async (): Promise<(typeof HOST_CUT)[HostCutKind] | undefined> => {
+    const resolved = hostCut === undefined && (await deps.isRuntimeShuttingDown?.()) ? await resolveHostCut() : hostCut;
+    if (!resolved) return undefined;
+    const cut = HOST_CUT[resolved.kind];
+    turnExecutionFailureReason = hostCutRepeat ? cut.repeatTerminalReason : cut.terminalReason;
+    clearDispatchFailure();
+    return cut;
+  };
+  const noteProviderFailure = async (out: AgentMessage): Promise<void> => {
+    const resolved = await resolveHostCut();
+    if (!resolved) {
+      turnExecutionFailureReason ??= 'provider_execution_failed';
+      return;
+    }
+    const cut = HOST_CUT[resolved.kind];
+    turnExecutionFailureReason ??= hostCutRepeat ? cut.repeatTerminalReason : cut.terminalReason;
+    clearDispatchFailure();
+    // Say so in the reply the owner and the waiting caller read; the response reason comes from
+    // `done.errorCode`, so carry the cut there for receipts too.
+    const note = hostCutRepeat ? cut.repeatNote : cut.note;
+    if (out.type === 'error') out.error = `${out.error ?? ''}${note}`.trim();
+    if (out.type === 'done') out.errorCode = hostCutRepeat ? cut.repeatErrorCode : cut.errorCode;
+  };
   // F153: Record cat invocation count with trigger type
   const triggerType = params.a2aTriggerMessageId ? 'mention' : params.parentInvocationId ? 'routing' : 'default';
   catInvocationCount.add(1, { [AGENT_ID]: catId, [TRIGGER]: triggerType });
@@ -1945,17 +2057,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let memoryCuePresentationEnvelopes: readonly InvocationPresentationEnvelope[] = [];
   let omittedMemoryCueOpportunityIds: readonly string[] = [];
   let entityNudgePromptPresentation: EntityNudgePromptPresentation | undefined;
-  let entityNudgeCuePromptPresentation:
-    | {
-        readonly source: NonNullable<InvocationParams['entityNudgeCuePresentation']>;
-        readonly presentation: EntityNudgePromptPresentation;
-      }
-    | undefined;
   const resolveInvocationMemoryCues = async (): Promise<void> => {
     invocationPromptAdditions.length = 0;
     if (isScopedMember) return;
     if (deps.matterMemoryService && params.ownerAuthProvenance === 'strict') {
-      invocationPromptAdditions.push(await matterOpeningDirectory(deps.matterMemoryService, userId, catId));
+      invocationPromptAdditions.push(
+        await matterOpeningDirectory(deps.matterMemoryService, userId, catId, threadId, { invocationId }),
+      );
     }
     if (deps.runtimeInteractionPort && params.ownerAuthProvenance === 'strict') {
       try {
@@ -1973,7 +2081,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     memoryCuePresentationEnvelopes = [];
     omittedMemoryCueOpportunityIds = [];
     const serverScope = { ownerUserId: userId, threadId, invocationId };
-    const cueSource = params.entityNudgeCuePresentation;
     let seeds = params.memoryCueOpportunitySeeds ?? [];
     if (deps.contextSourceAdmission && contextSourceDecision && params.contextSourceIngress && !params.liveCompanion) {
       const seed = await contextSourceBudget
@@ -1997,25 +2104,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         seeds = [...seeds, seed];
       }
     }
-    let fallbacks = params.memoryCueLegacyFallbacks;
-    if (cueSource) {
-      entityNudgeCuePromptPresentation ??= {
-        source: cueSource,
-        presentation: cueSource.service.preparePresentation(cueSource.candidates, {
-          catId: catId as string,
-          invocationId,
-          sourceMessageId: cueSource.sourceMessageId,
-        }),
-      };
-      const sourceSeeds = new Set<MemoryCueOpportunitySeed>(cueSource.seeds);
-      const admittedNudges = entityNudgeCuePromptPresentation.presentation.result.nudges;
-      const mayPresentSeed = (seed: MemoryCueOpportunitySeed): boolean => {
-        if (!sourceSeeds.has(seed) || !isSubjectSeenNudgeSeed(seed)) return true;
-        return admittedNudges.some((nudge) => subjectSeenSeedMatchesNudge(seed, nudge));
-      };
-      seeds = seeds.filter(mayPresentSeed);
-      fallbacks = fallbacks?.filter((fallback) => mayPresentSeed(fallback.seed));
-    }
+    const fallbacks = params.memoryCueLegacyFallbacks;
     if (
       deps.profileCueOpportunitySource &&
       params.invocationOrigin === 'interactive' &&
@@ -2121,38 +2210,56 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const resolveEntityNudgePresentation = (): void => {
     const source = params.entityNudgePresentation;
     if (!source) return;
-    entityNudgePromptPresentation ??= source.service.preparePresentation(source.candidates, {
-      catId: catId as string,
-      invocationId,
-      sourceMessageId: source.sourceMessageId,
+    // Resolve the bounded person sources before applying the shared F260 cap:
+    // a person with neither independent reading metadata nor a private cue must
+    // not displace a later readable entity.
+    const sourceSeeds = new Map(
+      (source.seeds ?? []).map((seed) => [
+        memoryCueOpportunityId(seed, { ownerUserId: userId, threadId, invocationId }),
+        seed,
+      ]),
+    );
+    const typedEntityIds = new Set<string>();
+    for (const envelope of memoryCuePresentationEnvelopes) {
+      if (envelope.receipt.domain !== 'memory_cue') continue;
+      const seed = sourceSeeds.get(envelope.receipt.receipt.event.opportunityId);
+      if (seed) typedEntityIds.add(seed.payload.entityId);
+    }
+    entityNudgePromptPresentation ??= source.service.preparePresentation(
+      source.candidates,
+      { catId: catId as string, invocationId, sourceMessageId: source.sourceMessageId },
+      typedEntityIds,
+    );
+    const admittedNudges = entityNudgePromptPresentation.result.nudges;
+    memoryCuePresentationEnvelopes = memoryCuePresentationEnvelopes.filter((envelope) => {
+      if (envelope.receipt.domain !== 'memory_cue') return true;
+      const seed = sourceSeeds.get(envelope.receipt.receipt.event.opportunityId);
+      return !seed || admittedNudges.some((nudge) => subjectSeenSeedMatchesNudge(seed, nudge));
     });
     if (entityNudgePromptPresentation.promptContext) {
       invocationPromptAdditions.push(entityNudgePromptPresentation.promptContext);
     }
   };
-  const confirmEntityNudgeCuePresentation = (preparedBody: string): void => {
-    const pending = entityNudgeCuePromptPresentation;
-    if (!pending || pending.presentation.result.nudges.length === 0) return;
-    const attempt = currentPresentationAttempt;
-    if (!attempt) throw new Error('entity_nudge_cue_presentation_attempt_unavailable');
-    const admittedPromptSegments = new Map<string, string>();
-    for (const admitted of attempt.admitted) {
-      if (admitted.envelope.receipt.domain !== 'memory_cue') continue;
-      admittedPromptSegments.set(admitted.envelope.receipt.receipt.event.opportunityId, admitted.promptSegment);
-    }
-    const exactNudges: NudgePayload[] = [];
-    for (const nudge of pending.presentation.result.nudges) {
-      const seed = pending.source.seeds.find((candidate) => subjectSeenSeedMatchesNudge(candidate, nudge));
-      if (!seed) throw new Error('entity_nudge_cue_seed_mapping_unavailable');
-      const opportunityId = memoryCueOpportunityId(seed, { ownerUserId: userId, threadId, invocationId });
-      const promptSegment = admittedPromptSegments.get(opportunityId);
-      if (!promptSegment) continue;
-      if (!preparedBody.includes(promptSegment)) {
-        throw new Error('entity_nudge_cue_prepared_prompt_not_exact');
+  const confirmEntityNudgePresentation = (preparedBody: string | undefined): void => {
+    const presentation = entityNudgePromptPresentation;
+    const source = params.entityNudgePresentation;
+    if (!presentation || !source) return;
+    if (preparedBody === undefined) throw new Error('entity_nudge_prepared_prompt_unavailable');
+    const confirmed = new Set(presentation.renderedNudges);
+    for (const seed of source.seeds ?? []) {
+      const id = memoryCueOpportunityId(seed, { ownerUserId: userId, threadId, invocationId });
+      const delivered = (currentPresentationAttempt?.admitted ?? []).filter(
+        ({ envelope }) =>
+          envelope.receipt.domain === 'memory_cue' && envelope.receipt.receipt.event.opportunityId === id,
+      );
+      if (delivered.length === 0) continue;
+      if (delivered.some(({ promptSegment }) => !preparedBody.includes(promptSegment))) {
+        throw new Error('entity_nudge_prepared_prompt_not_exact');
       }
-      exactNudges.push(nudge);
+      const nudge = presentation.result.nudges.find((candidate) => subjectSeenSeedMatchesNudge(seed, candidate));
+      if (nudge) confirmed.add(nudge);
     }
-    if (exactNudges.length > 0) pending.presentation.confirmAssembled(exactNudges);
+    presentation.confirmAssembled([...confirmed]);
   };
   const asrPersonMemoryPromptService = new AsrPersonMemoryOpportunityPromptService({
     ...(deps.writeOpportunityTerminalLedger ? { terminalLedger: deps.writeOpportunityTerminalLedger } : {}),
@@ -2322,15 +2429,96 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let activeServiceIterator: AsyncIterator<AgentMessage> | null = null;
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
   let providerTeardownUnconfirmed = false;
-  const unconfirmedTeardownMessage = () => ({
-    type: 'status' as const,
-    catId,
-    invocationId,
-    providerTeardown: 'unconfirmed' as const,
-    content: '停止尚未确认，执行绑定仍被占用',
-    timestamp: Date.now(),
-  });
+  let reportUnconfirmedWindowsExit = false;
+  let windowsStopNeedsResponseSettlement = false;
+  let pendingProviderStop: ReturnType<typeof pendingProviderStops.get>;
+  // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
+  let windowsHostScope: WindowsProviderHostScope | undefined;
+  const lateAcpExits = new WeakMap<
+    AsyncIterator<AgentMessage>,
+    Parameters<NonNullable<AgentServiceOptions['onAcpCarrierLateExit']>>[0]
+  >();
+  const unconfirmedTeardownMessage = () => {
+    const message = {
+      type: 'status' as const,
+      catId,
+      invocationId,
+      providerTeardown: 'unconfirmed' as const,
+      content: '停止尚未确认，执行绑定仍被占用',
+      timestamp: Date.now(),
+    };
+    const turnStore = deps.turnExecutionStore;
+    const [iterator] = unclosedServiceIterators;
+    const lateExit = !windowsHostScope && unclosedServiceIterators.size === 1 && iterator && lateAcpExits.get(iterator);
+    if (
+      !pendingProviderStop &&
+      turnStore &&
+      ownsTurnExecution &&
+      lateExit &&
+      (callerSignal?.reason === 'user_cancel' || callerSignal?.reason === 'cancel_all')
+    ) {
+      pendingProviderStop = {
+        invocationId,
+        confirmation: async () => (await lateExit).exitedAt,
+        settle: async (exitedAt) => {
+          const child = await turnStore.get(invocationId);
+          if (
+            child?.invocationId !== invocationId ||
+            child.parentInvocationId !== executionParentInvocationId ||
+            child.threadId !== threadId ||
+            child.userId !== userId ||
+            child.catId !== catId ||
+            child.providerStartedAt === undefined
+          )
+            return undefined;
+          await turnStore.recordProviderTeardown(invocationId, exitedAt);
+          const result = await turnStore.transitionTerminal(invocationId, {
+            status: 'canceled',
+            terminalReason: 'user_cancel',
+            endedAt: Date.now(),
+            providerTeardownAt: exitedAt,
+          });
+          if (
+            result.record?.status !== 'canceled' ||
+            result.record.terminalReason !== 'user_cancel' ||
+            result.record.providerTeardownAt === undefined
+          )
+            return undefined;
+          log.info({ invocationId, exitedAt }, 'Confirmed late ACP carrier exit for user Stop');
+          await releaseStoppedProviderResources();
+          return result.record;
+        },
+      };
+    }
+    if (pendingProviderStop) pendingProviderStops.set(message, pendingProviderStop);
+    return message;
+  };
   let ordinaryTaskExecutionId: string | undefined;
+  const finishOrdinaryTasks = async () => {
+    if (ordinaryTaskExecutionId) {
+      try {
+        await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
+      } catch (err) {
+        log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
+      }
+    }
+    try {
+      await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
+    } catch (err) {
+      log.error({ invocationId, err }, 'Created Task execution release remains pending');
+    }
+  };
+  async function releaseStoppedProviderResources() {
+    if (deps.turnExecutionStore && ownsTurnExecution) await finishOrdinaryTasks();
+    // F118/#1329: release runtime resume custody before conversation policy custody.
+    for (const release of sessionMutexReleases.splice(0).reverse()) release();
+    if (openCodeRuntimeConfigPath) {
+      const openCodeRuntimeConfigDir = dirname(openCodeRuntimeConfigPath);
+      await rm(openCodeRuntimeConfigDir, { recursive: true, force: true }).catch((err) => {
+        log.warn({ invocationId, path: openCodeRuntimeConfigDir, err }, 'Failed to remove OpenCode runtime config dir');
+      });
+    }
+  }
   let presentationDelivery: { confirm(): Promise<AgentMessage[]>; release(reason: string): Promise<void> } | undefined;
   let currentPresentationAttempt: ProviderPresentationAttempt<InvocationPresentationReceipt> | undefined;
   let requestGenerationRecorder: ReturnType<typeof createRequestGenerationRecorder> | undefined;
@@ -2404,7 +2592,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // is guaranteed by the finally block, even on generator early abort.
     activeInvocations.add(1, { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke' });
     if (sharedMcpContext) {
-      const prepared = prepareSessionCredentialFile('invocation-mcp-turn', callbackEnv);
+      const prepared = await prepareSessionCredentialFile('invocation-mcp-turn', callbackEnv);
       if (!prepared) throw new Error('Shared MCP launch credentials unavailable');
       invocationMcpCredentialFile = prepared.path;
       callbackEnv.CAT_CAFE_CREDENTIAL_FILE = prepared.path;
@@ -3000,115 +3188,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       await refreshInvocationPolicyExecution();
     }
 
-    if (deps.turnExecutionStore) {
-      signal.throwIfAborted();
-      const running = await preflightRace(
-        Promise.resolve(deps.turnExecutionStore.listRunningByUser(userId)),
-        'turnExecutionStore.priorProviderStop',
-        signal,
-      );
-      if (
-        running.some(
-          (record) =>
-            record.invocationId !== invocationId &&
-            record.threadId === threadId &&
-            record.catId === catId &&
-            hasUnconfirmedProviderTeardown(record),
-        )
-      ) {
-        turnExecutionFailureReason = 'prior_provider_teardown_unconfirmed';
-        throw new Error('同一角色的上一轮执行尚未确认停止，暂不能开始新任务。请先核对或受控停止原执行。');
-      }
-    }
-
     const catConfig = frozenExecutionBinding.catConfig;
     const provider = catConfig?.clientId;
     let firstReplyNamingInstruction = '';
     const { workingDirectory, threadProjectPath } = frozenExecutionBinding.workspace;
     const hostExecutionBoundary = frozenExecutionBinding.hostExecutionBoundary;
     if (deps.sessionChainStore && !hostExecutionBoundary) throw new Error('execution_boundary_missing');
-    const boundaryPreflight = <T>(label: string, run: () => T | Promise<T>): Promise<T> => {
-      signal.throwIfAborted();
-      // Attach the race observer before calling an owner that may synchronously abort and reject.
-      return preflightRace(Promise.resolve().then(run), label, signal);
-    };
-    if (deps.sessionChainStore && activeSessionRecordForResume && hostExecutionBoundary) {
-      const prior = activeSessionRecordForResume;
-      const changes = changedHostExecutionBoundary(prior.hostExecutionBoundary, hostExecutionBoundary);
-      if (changes.length > 0 && (prior.cliSessionId || prior.hostExecutionBoundary)) {
-        if (prior.externalImport)
-          throw new Error(
-            'imported_session_execution_boundary_unproven: 无法核验导入会话的执行绑定，未发送任务或替换历史。请先核验原客户端、账号和工作区。',
-          );
-        // Do not seal a history unless a replacement can receive authorized context.
-        if (!deps.sessionSealer || (!params.contextPromptFactory && !params.rebuildPromptAfterSessionSeal))
-          throw new Error(
-            'execution_boundary_rollover_unavailable: 会话执行绑定已变化或无法核验，当前入口不能安全建立带上下文的新片段，未发送任务。',
-          );
-        const reason = `execution_boundary:${changes.join(',')}`;
-        const sealer = deps.sessionSealer;
-        const sealed = await boundaryPreflight('executionBoundary.requestSeal', () =>
-          sealer.requestSeal({ sessionId: prior.id, reason }),
-        );
-        if (!sealed.accepted) throw new Error('execution_boundary_seal_conflict');
-        const finalized = await boundaryPreflight('executionBoundary.finalize', () =>
-          sealer.finalize({ sessionId: prior.id }),
-        );
-        if (!finalized.sealed) throw new Error('execution_boundary_finalize_failed');
-        await boundaryPreflight('executionBoundary.clearResume', () => sessionManager.delete(userId, catId, threadId));
-        sessionId = undefined;
-        const store = deps.sessionChainStore;
-        const replacement = await boundaryPreflight('executionBoundary.replacement', () =>
-          getOrCreateManagedSessionRecord(store, {
-            threadId,
-            catId,
-            userId,
-            ...(bgChainKey ? { chainKey: bgChainKey } : {}),
-            compressionCount: invocationCapacitySnapshot?.capability.observesCompression === true ? 0 : null,
-          }),
-        );
-        if (replacement.id === prior.id || replacement.cliSessionId)
-          throw new Error('execution_boundary_replacement_conflict');
-        activeSessionRecordForResume = replacement;
-        invocationPolicyRecordId = replacement.id;
-        invocationHasAuthoritativeUsage = false;
-        await refreshInvocationPolicyExecution();
-        if (params.rebuildPromptAfterSessionSeal) prompt = await params.rebuildPromptAfterSessionSeal();
-        yield {
-          type: 'system_info',
-          catId,
-          timestamp: Date.now(),
-          content: JSON.stringify({
-            type: 'session_seal_requested',
-            sessionId: prior.id,
-            sessionSeq: prior.seq + 1,
-            catId,
-            reason,
-          }),
-        };
-      }
-      const store = deps.sessionChainStore;
-      const target = activeSessionRecordForResume;
-      const bound = await boundaryPreflight('executionBoundary.persist', () =>
-        store.bindHostExecutionBoundary(target.id, target.cliSessionId, hostExecutionBoundary),
-      );
-      if (!bound) throw new Error('execution_boundary_binding_conflict');
-      try {
-        await auditLog.append({
-          type: AuditEventTypes.SESSION_EXECUTION_BOUNDARY_RECORDED,
-          threadId,
-          data: {
-            sessionId: bound.id,
-            invocationId,
-            boundaryRef: hostExecutionBoundaryRef(hostExecutionBoundary),
-            changedDimensions: changes,
-          },
-        });
-      } catch (error) {
-        throw new Error('execution_boundary_audit_write_failed', { cause: error });
-      }
-      activeSessionRecordForResume = bound;
-    }
     if (frozenExecutionBinding.workspace.usesDefaultWorkspace)
       yield { type: 'system_info', catId, content: `本次使用默认工作区：${workingDirectory}`, timestamp: Date.now() };
     if (threadStore) {
@@ -3121,7 +3206,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           thread.titleSource === 'temporary'
         ) {
           firstReplyNamingInstruction =
-            '这条对话尚未起名。首次回话时，请调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。用户自己填过或改过的名字会受保护；猫只起一次名。';
+            '这条对话尚未起名。如果只是寒暄，或还看不出用户要做什么，保留临时标题，直接回复，无需为了起名查找或调用工具。' +
+            '等到任务明确的那一轮，再调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。' +
+            '本轮还有必要的工具调用时，把起名和它们放在同一批发出。若要先查找命名工具，把查找和本来就要发出的调用一起做。' +
+            '用户自己填过或改过的名字会受保护；猫只起一次名。';
         }
         if (thread.createdAt) threadCreatedAt = thread.createdAt;
         // #836: Reborn session strategy — force new session every invocation.
@@ -4257,6 +4345,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(requestedServiceTier ? { requestedServiceTier } : {}),
       ...(accountEnv ? { accountEnv } : {}),
       ...(resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
+      ...(resolvedAccount?.agy ? { agyAccount: resolvedAccount.agy } : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
       auditContext: {
         invocationId,
@@ -4365,6 +4454,28 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
     };
 
+    const recordTranscriptEvent = async (msg: AgentMessage) => {
+      // F24 Phase C: Record event to transcript buffer (best-effort)
+      if (deps.transcriptWriter && deps.sessionChainStore) {
+        try {
+          const activeRec = await deps.sessionChainStore.getActive(catId, threadId, userId);
+          if (activeRec) {
+            const sessInfo: TranscriptSessionInfo = {
+              sessionId: activeRec.id,
+              threadId,
+              catId: activeRec.catId,
+              ...(activeRec.cliSessionId ? { cliSessionId: activeRec.cliSessionId } : {}),
+              seq: activeRec.seq,
+            };
+            // Record the raw agent message as a transcript event
+            deps.transcriptWriter.appendEvent(sessInfo, msg as unknown as Record<string, unknown>, invocationId);
+          }
+        } catch {
+          /* best-effort */
+        }
+      }
+    };
+
     const processMessage = async (msg: AgentMessage): Promise<AgentMessage[]> => {
       msg = redactClaudeLaunchToken(msg, resolvedAccount?.claude ? accountEnv?.CLAUDE_CODE_OAUTH_TOKEN : undefined);
       if (executionAccount && msg.metadata)
@@ -4376,6 +4487,21 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             ...(msg.metadata.usage ? { usage: { ...msg.metadata.usage, executionAccount } } : {}),
           },
         };
+      if (provider === 'anthropic')
+        observeClaudeQuotaMessage(
+          frozenExecutionBinding.projectRoot,
+          executionAccount,
+          msg.metadata?.model ?? catConfig?.defaultModel ?? '',
+          msg,
+          resolvedAccount?.claude
+            ? undefined
+            : () =>
+                nativeClaudeQuotaSourceKnown(
+                  frozenExecutionBinding.workspace.workingProjectRoot ?? frozenExecutionBinding.projectRoot,
+                  catConfig?.cliConfigArgs ?? [],
+                  accountEnv,
+                ),
+        );
       const outputs: AgentMessage[] = [];
 
       // clowder#915 (cloud P1): F8/F24 usage + context_health block extracted so
@@ -4470,6 +4596,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               catId,
               capability: service.contextCapability?.() ?? invocationCapacitySnapshot.capability,
               reportedWindowSize: msg.metadata.usage.contextWindowSize,
+              observedWindow: msg.metadata.contextWindowObservation,
             });
             if (deps.sessionChainStore) {
               invocationCapacitySnapshot = await applyActiveSessionCapacityPin({
@@ -4553,13 +4680,29 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               const activeRecord = await deps.sessionChainStore.getActive(catId, threadId, userId);
               if (activeRecord) {
                 const u = msg.metadata?.usage!;
+                const cacheRuntime = sessionCacheRuntimeKey(hostExecutionBoundary);
                 await deps.sessionChainStore.update(activeRecord.id, {
                   contextHealth: health,
                   lastUsage: {
                     ...(u.inputTokens != null ? { inputTokens: u.inputTokens } : {}),
                     ...(u.outputTokens != null ? { outputTokens: u.outputTokens } : {}),
                     ...(u.cacheReadTokens != null ? { cacheReadTokens: u.cacheReadTokens } : {}),
+                    ...(u.cacheCreation5mTokens != null ? { cacheCreation5mTokens: u.cacheCreation5mTokens } : {}),
+                    ...(u.cacheCreation1hTokens != null ? { cacheCreation1hTokens: u.cacheCreation1hTokens } : {}),
                     ...(u.costUsd != null ? { costUsd: u.costUsd } : {}),
+                    cacheObservation:
+                      !cacheRuntime || hadStreamError || msg.errorCode || signal?.aborted
+                        ? undefined
+                        : observeSessionCache({
+                            record: activeRecord,
+                            invocationId,
+                            runtime: cacheRuntime,
+                            model: msg.metadata?.model ?? frozenExecutionBinding.executionPreferences?.model ?? '',
+                            requestStartedAt: executionStartedAt,
+                            observedAt: health.measuredAt,
+                            contextTokens: usedTokens,
+                            usage: u,
+                          }),
                   },
                   updatedAt: Date.now(),
                 });
@@ -5223,6 +5366,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
 
+        if (invocationCapacitySnapshot && msg.nativeSessionBinding) {
+          invocationCapacitySnapshot = applyVerifiedNativeModelToInvocationSnapshot(
+            invocationCapacitySnapshot,
+            msg.nativeSessionBinding,
+            msg.sessionId,
+          );
+        }
+
         if (sessionRuntimeBindingAccepted) {
           appliedIdentityCoordinate = isBgCarrier ? (invocationPolicyRecordId ?? bgChainKey) : msg.sessionId;
           try {
@@ -5384,7 +5535,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             const digestInput = captureExecutionDigest(
               capturedMissionPack,
               {
-                summary: '', // Populated by HandoffDigestGenerator in future enhancement
+                summary: '', // Visible invocation metadata is populated by the running member.
                 filesChanged: [],
                 blocked: false,
                 hadError: hadStreamError,
@@ -5399,6 +5550,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
         // F8/F24 usage + context_health (extracted to helper for clowder#915
         // — see processUsageAndContextHealth declaration at top of processMessage).
+        // #1580: seal clears the active pointer and flushes the transcript.
+        // Record the real done in its current session before either can happen.
+        await recordTranscriptEvent(msg);
         await processUsageAndContextHealth(msg);
 
         // clowder#915 R4 cloud P1 #3 (defer seal execution): if an earlier
@@ -5572,25 +5726,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
       }
 
-      // F24 Phase C: Record event to transcript buffer (best-effort)
-      if (deps.transcriptWriter && deps.sessionChainStore) {
-        try {
-          const activeRec = await deps.sessionChainStore.getActive(catId, threadId, userId);
-          if (activeRec) {
-            const sessInfo: TranscriptSessionInfo = {
-              sessionId: activeRec.id,
-              threadId,
-              catId: activeRec.catId,
-              ...(activeRec.cliSessionId ? { cliSessionId: activeRec.cliSessionId } : {}),
-              seq: activeRec.seq,
-            };
-            // Record the raw agent message as a transcript event
-            deps.transcriptWriter.appendEvent(sessInfo, msg as unknown as Record<string, unknown>, invocationId);
-          }
-        } catch {
-          /* best-effort */
-        }
-      }
+      if (msg.type !== 'done') await recordTranscriptEvent(msg);
 
       return outputs;
     };
@@ -5599,18 +5735,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       if (!sourceMsg) return;
       const messageObservedAt = Date.now();
       for (const out of await processMessage(sourceMsg)) {
-        routingDispatchFailureClass ??= classifyRoutingDispatchFailure({
-          ...(out.metadata?.cliDiagnostics?.reasonCode
-            ? { cliReasonCode: out.metadata.cliDiagnostics.reasonCode }
-            : {}),
-          ...(out.errorCode ? { providerErrorCode: out.errorCode } : {}),
-        });
+        if (!hostCut)
+          routingDispatchFailureClass ??= classifyRoutingDispatchFailure({
+            ...(out.metadata?.cliDiagnostics?.reasonCode
+              ? { cliReasonCode: out.metadata.cliDiagnostics.reasonCode }
+              : {}),
+            ...(out.errorCode ? { providerErrorCode: out.errorCode } : {}),
+          });
         if (routingDispatchFailureClass !== undefined) routingFailureObservedAt ??= messageObservedAt;
         if (out.type === 'error') {
           hadError = true;
           const cancelled = out.errorCode === 'INVOCATION_CANCELLED';
           hadProviderCancellation ||= cancelled;
-          if (!cancelled) turnExecutionFailureReason ??= 'provider_execution_failed';
+          if (!cancelled) await noteProviderFailure(out);
           terminalTaskProgressStatus = 'interrupted';
           terminalInterruptReason = cancelled ? 'aborted' : 'error';
         }
@@ -5619,7 +5756,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             hadProviderCancellation = true;
             terminalTaskProgressStatus = 'interrupted';
             terminalInterruptReason = 'aborted';
-          } else turnExecutionFailureReason ??= 'provider_execution_failed';
+          } else await noteProviderFailure(out);
         }
         await maybePersistTaskProgress(out);
         if (out.type === 'done' && terminalTaskProgressStatus === null) {
@@ -5636,7 +5773,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
         if (out.type === 'done') {
           if (hadError && out.errorCode === undefined) {
-            out.errorCode = 'PROVIDER_EXECUTION_FAILED';
+            const cut = hostCut ? HOST_CUT[hostCut.kind] : undefined;
+            out.errorCode = cut ? (hostCutRepeat ? cut.repeatErrorCode : cut.errorCode) : 'PROVIDER_EXECUTION_FAILED';
           }
           await finalizeTaskProgress();
           if (!out.tracing) {
@@ -5707,6 +5845,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     let allowSessionRetry = !isScopedMember && Boolean(sessionId) && !requiresImportedHistory && !isAgyAcp;
     let allowTransientRetry = !isScopedMember && !isAgyAcp;
     let nextRequestGenerationReason: RequestGenerationRetryReason | undefined;
+    let retryFreshReason: 'resume_rejected' | 'resume_failed' | undefined;
     let consumedClaudeCompactionObservation: string | undefined;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       await scopedMemberLaunch?.assertCurrent();
@@ -5742,10 +5881,27 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         yield continuityInfoMessage();
       }
       const generationRecorder = requestGenerationRecorder;
+      const toolEventLog = params.toolEventLog;
+      const onRecallInputUpdate = toolEventLog
+        ? async (message: AgentMessage): Promise<void> => {
+            const safe = await protectNativeProviderResult(message, options);
+            if (!safe.toolUseId || !safe.toolName) return;
+            // The ledger serializes this update with the original append and later result.
+            toolEventLog
+              .updateRecallInput(
+                threadId,
+                { catId, invocationId, toolUseId: safe.toolUseId, toolName: safe.toolName },
+                safe.toolInput,
+              )
+              .catch(() => {});
+          }
+        : undefined;
       const options: AgentServiceOptions = {
         hostSessionId: activeSessionRecordForResume?.id,
         ...(sessionId ? { sessionId } : {}),
         ...baseOptions,
+        onRecallInputUpdate,
+        onAcpCarrierLateExit: (exit) => lateAcpExits.set(serviceIter, exit),
         ...(params.liveCompanion
           ? {
               onLiveInputOutcome: async (receipt: import('../../types.js').LiveProviderInputOutcome) => {
@@ -5768,10 +5924,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               },
             }
           : {}),
-        ...(generationRecorder ||
-        entityNudgePromptPresentation ||
-        entityNudgeCuePromptPresentation ||
-        deps.memoryCuePromptService
+        ...(generationRecorder || entityNudgePromptPresentation || deps.memoryCuePromptService
           ? {
               beforeProviderLaunch: async (prepared) => {
                 signal?.throwIfAborted();
@@ -5845,7 +5998,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 }
 
                 const presentation = entityNudgePromptPresentation;
-                const hasCueNudge = Boolean(entityNudgeCuePromptPresentation?.presentation.result.nudges.length);
                 // These continuations carry only recovery context; the original
                 // prompt already delivered and confirmed its nudges. Requiring
                 // or confirming them again either blocks recovery or double-writes
@@ -5855,18 +6007,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                     'body' in prepared.message &&
                     prepared.message.body === '') ||
                   isCodexCompactionContinuation(prepared);
-                if (
-                  !liveFollowup &&
-                  !isContextContinuation &&
-                  !nativeAuthContinuation &&
-                  (presentation?.promptContext || hasCueNudge)
-                ) {
+                if (!liveFollowup && !isContextContinuation && !nativeAuthContinuation && presentation) {
                   if (!('body' in prepared.message)) throw new Error('entity_nudge_prepared_prompt_unavailable');
                   if (presentation?.promptContext && !prepared.message.body.includes(presentation.promptContext)) {
                     throw new Error('entity_nudge_prepared_prompt_not_exact');
                   }
-                  presentation?.confirmAssembled();
-                  confirmEntityNudgeCuePresentation(prepared.message.body);
                 }
                 if (
                   !liveFollowup &&
@@ -5878,6 +6023,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   await currentPresentationAttempt.release('source_changed_before_provider');
                   sourceRefreshRequired = true;
                   throw new Error('memory_cue_source_changed_before_provider');
+                }
+                if (!liveFollowup && !isContextContinuation && !nativeAuthContinuation) {
+                  // The asynchronous cue revalidation above may race an Entity
+                  // correction/retirement. Keep this check and confirmation in
+                  // the same synchronous turn so the main reply can rebuild.
+                  if (presentation && !presentation.isCurrent()) {
+                    sourceRefreshRequired = true;
+                    throw new Error('entity_source_changed_before_provider');
+                  }
+                  confirmEntityNudgePresentation('body' in prepared.message ? prepared.message.body : undefined);
                 }
                 return committed;
               },
@@ -5934,6 +6089,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               evidence,
               coordinate: contextContinuityHandshake.coordinate,
               invocationId,
+              ...(retryFreshReason ? { freshReason: retryFreshReason } : {}),
             }),
           };
           await applyProviderCompactions(compactions);
@@ -5961,18 +6117,37 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         const entryChanges = changedHostExecutionBoundary(hostExecutionBoundary, providerEntryBoundary);
         if (entryChanges.length > 0)
           throw new Error(`execution_boundary_changed_before_provider_entry:${entryChanges.join(',')}`);
+        // Session identity fence (read-only, atomic in the store): the logical session must still be the
+        // active owner and carry the native ID this turn resumes. A concurrent bind/restore/registration
+        // during prompt preparation would otherwise send the task to a stale native session.
         const store = deps.sessionChainStore;
         const logicalId = invocationPolicyRecordId;
         const target = activeSessionRecordForResume;
-        const bound = await boundaryPreflight('executionBoundary.providerEntry', () =>
-          store.bindHostExecutionBoundary(
-            logicalId,
-            target?.id === logicalId ? target.cliSessionId : undefined,
-            hostExecutionBoundary,
-          ),
+        const expectedCliSessionId = target?.id === logicalId ? target.cliSessionId : undefined;
+        signal.throwIfAborted();
+        const identityHolds = await preflightRace(
+          Promise.resolve().then(() => store.isActiveOwnerSession(logicalId, expectedCliSessionId)),
+          'sessionIdentity.providerEntry',
+          signal,
         );
-        if (!bound) throw new Error('execution_boundary_provider_entry_conflict');
+        if (!identityHolds) throw new Error('session_identity_changed_before_provider_entry');
       }
+      // #1838: a covered Windows provider runs in hosts whose own kernel jobs own its tree; the API
+      // stays outside every job. The first host is owned and linked to this exact execution BEFORE
+      // the provider is marked started, so an API killed from here on leaves a stop proof the next
+      // instance can join. A host that cannot be owned fails this turn before any provider exists,
+      // while its record can still settle; nothing is launched until the seam takes the host.
+      // An opt-in tmux carrier launches the provider in a pane, never in a host: no link for it.
+      if (
+        process.platform === 'win32' &&
+        service.windowsProviderHosts &&
+        !spawnCliOverride &&
+        !agentCarrierSessionFactory &&
+        deps.turnExecutionStore?.markProviderStarted
+      )
+        windowsHostScope = await createWindowsProviderHostScope({
+          execution: { executionId: executionParentInvocationId, invocationId, threadId, catId, userId },
+        });
       if (
         deps.turnExecutionStore?.markProviderStarted &&
         !(await deps.turnExecutionStore.markProviderStarted(invocationId, Date.now()))
@@ -5990,15 +6165,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         throw new Error('execution_boundary_changed_before_provider_entry:implementation');
       const exposureProject = pluginMcpExposureProject(threadProjectPath, workingDirectory);
       if (injectSystemPrompt && !nativeAuthContinuation) _staticIdentityDigest.delete(identityKey);
-      const serviceIter = bindInvocationPluginMcpView(
+      const serviceIter = bindWindowsProviderHostScope(
         () =>
-          (usesProviderContinuityPreflight && service.invokeWithContinuityPreflight
-            ? service.invokeWithContinuityPreflight(continuityPreflight, options)
-            : service.invoke(effectivePrompt, options))[Symbol.asyncIterator](),
-        localPluginMcpView,
-        params.ownerAuthProvenance === 'strict' && exposureProject
-          ? { kind: 'member', projectRoot: exposureProject, memberCatId: catId }
-          : undefined,
+          bindInvocationPluginMcpView(
+            () =>
+              (usesProviderContinuityPreflight && service.invokeWithContinuityPreflight
+                ? service.invokeWithContinuityPreflight(continuityPreflight, options)
+                : service.invoke(effectivePrompt, options))[Symbol.asyncIterator](),
+            localPluginMcpView,
+            params.ownerAuthProvenance === 'strict' && exposureProject
+              ? { kind: 'member', projectRoot: exposureProject, memberCatId: catId }
+              : undefined,
+          ),
+        windowsHostScope,
       );
       activeServiceIterator = serviceIter;
       unclosedServiceIterators.add(serviceIter);
@@ -6022,6 +6201,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           activeServiceIterator = null;
           unclosedServiceIterators.delete(serviceIter);
           break;
+        }
+        if (iterResult.value.type === 'recall_input_update') {
+          await onRecallInputUpdate?.(iterResult.value);
+          continue;
         }
         let msg = await protectNativeProviderResult(iterResult.value, options);
         if (msg.providerTeardown === 'unconfirmed') {
@@ -6183,7 +6366,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           allowTransientRetry &&
           !attemptHasContentOutput &&
           msg.type === 'error' &&
-          (isTransientCliExitCode1(msg.error) || isTransientAcpPromptFailure(msg.error))
+          (isAgyNative
+            ? isTransientAgyNativePreInitFailure(msg)
+            : isTransientCliExitCode1(msg.error) || isTransientAcpPromptFailure(msg.error))
         ) {
           suppressedTransientCliError = msg;
           continue;
@@ -6450,10 +6635,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         sourceRefreshRequired = false;
         await terminateCurrentRequestGeneration('replaced', 'source_changed_before_provider');
         await presentationDelivery?.release('source_changed_before_provider');
-        // Only metadata already rejected by its source fence is rebuilt; this retry made no provider request.
-        memoryCuePresentationEnvelopes = memoryCuePresentationEnvelopes.filter(
-          (envelope) => !invalidSourceKeys.has(memoryCuePresentationKey(envelope)),
-        );
+        // Both projections belong to the same entity revision. Re-resolve before
+        // rebuilding so a retired entity cannot retain a previously resolved
+        // private-person handle. This rejected attempt made no provider request.
+        entityNudgePromptPresentation = undefined;
+        await resolveInvocationMemoryCues();
+        resolveEntityNudgePresentation();
         if (!usesProviderContinuityPreflight) await prepareCurrentPresentationDelivery();
         attempt -= 1;
         continue;
@@ -6515,6 +6702,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       if (shouldRetryWithoutSession && !requiresImportedHistory && attempt + 1 < maxAttempts) {
         await presentationDelivery?.release('provider_generation_replaced');
         const nativeBindingChanged = suppressedMissingSessionError?.errorCode === 'AGY_NATIVE_RESUME_MISMATCH';
+        const currentRetryFreshReason: 'resume_rejected' | 'resume_failed' = nativeBindingChanged
+          ? 'resume_rejected'
+          : 'resume_failed';
+        retryFreshReason = currentRetryFreshReason;
         const retryReason = nativeBindingChanged
           ? 'native_binding_changed'
           : suppressedPromptLimitError
@@ -6645,7 +6836,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             ? resolveContextContinuity({
                 capability: contextCapability,
                 invocationId,
-                freshReason: 'resume_failed',
+                freshReason: currentRetryFreshReason,
                 invocationOrigin: params.invocationOrigin ?? 'unknown',
                 routeTopology: params.routeTopology ?? 'independent',
                 // F296 B4 (kimi review): without this the retry silently
@@ -6817,7 +7008,28 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       turnExecutionFailureReason === undefined &&
       signal?.aborted !== true
     ) {
-      turnExecutionInterruptionReason = 'provider_ended_without_terminal_done';
+      if (await deps.isRuntimeShuttingDown?.()) {
+        // F337: a provider the runtime's stop took down may just close its stream. End the turn the way
+        // its own failure would, so the reply and the caller's receipt say why (the same pipeline decides).
+        for await (const out of streamProcessedOutputs({
+          type: 'error' as const,
+          catId,
+          error: 'provider 在 runtime 停服时退出了',
+          timestamp: Date.now(),
+        })) {
+          yield out;
+        }
+        for await (const out of streamProcessedOutputs({
+          type: 'done' as const,
+          catId,
+          isFinal: isLastCat,
+          timestamp: Date.now(),
+        })) {
+          yield out;
+        }
+      } else {
+        turnExecutionInterruptionReason = 'provider_ended_without_terminal_done';
+      }
     }
     didComplete = true; // F118 AC-C5: Normal completion reached
   } catch (err) {
@@ -6858,6 +7070,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     hadError = true;
     turnExecutionFailureReason ??= 'invocation_exception';
+    // F337: an exception once the runtime's stop began (or after a cut seen earlier) is that cut; the
+    // reply and the receipt carry it. A user stop or timeout stays what it is.
+    const cut = signal.aborted ? undefined : await cutAtStop();
     didWriteAudit = true; // F118 AC-C5: Catch block wrote audit, don't double-write in finally
     if (err instanceof SessionRolloverCommitError) {
       for (const lifecycleMessage of err.lifecycleMessages) {
@@ -6867,7 +7082,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     yield {
       type: 'error' as const,
       catId,
-      error: err instanceof Error ? err.message : String(err),
+      error: `${err instanceof Error ? err.message : String(err)}${cut ? (hostCutRepeat ? cut.repeatNote : cut.note) : ''}`,
       timestamp: Date.now(),
     };
     await finalizeTaskProgress();
@@ -6878,6 +7093,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       catId,
       isFinal: isLastCat,
       timestamp: Date.now(),
+      ...(cut ? { errorCode: hostCutRepeat ? cut.repeatErrorCode : cut.errorCode } : {}),
       tracing: { traceId: sc.traceId, spanId: sc.spanId, ...(parentSid ? { parentSpanId: parentSid } : {}) },
     };
   } finally {
@@ -6902,7 +7118,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
     await presentationDelivery?.release('invocation_finalized_without_delivery');
-    if (deps.turnExecutionStore && ownsTurnExecution && !providerTeardownUnconfirmed) {
+    if (deps.turnExecutionStore && ownsTurnExecution && (!providerTeardownUnconfirmed || windowsHostScope)) {
       let terminal: TurnExecutionTerminalInput;
       if (turnExecutionCompletedSuccessfully) {
         terminal = { status: 'succeeded', endedAt: Date.now() };
@@ -6910,30 +7126,164 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         terminal = { status: 'failed', endedAt: Date.now(), terminalReason: MEMBER_TIMEOUT_REASON };
       } else if (callerSignal?.aborted || hadProviderCancellation) {
         terminal = { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
-      } else if (turnExecutionFailureReason !== undefined || hadError) {
-        terminal = {
-          status: 'failed',
-          endedAt: Date.now(),
-          terminalReason: turnExecutionFailureReason ?? 'provider_execution_failed',
-        };
       } else {
-        terminal = {
-          status: 'interrupted',
-          endedAt: Date.now(),
-          terminalReason: turnExecutionInterruptionReason ?? 'generator_returned_without_completion',
-        };
+        // F337: the stream and exception paths already said why; this covers a consumer that stopped
+        // reading after the runtime's stop began, which has no reply left to carry it.
+        if (turnExecutionFailureReason === undefined && !hadError && hostCut === undefined) await cutAtStop();
+        terminal =
+          turnExecutionFailureReason !== undefined || hadError
+            ? {
+                status: 'failed',
+                endedAt: Date.now(),
+                terminalReason: turnExecutionFailureReason ?? 'provider_execution_failed',
+              }
+            : {
+                status: 'interrupted',
+                endedAt: Date.now(),
+                terminalReason: turnExecutionInterruptionReason ?? 'generator_returned_without_completion',
+              };
       }
+      const scope = windowsHostScope;
+      const canConfirmWindowsExit = !providerTeardownUnconfirmed && unclosedServiceIterators.size === 0;
+      reportUnconfirmedWindowsExit = scope !== undefined && !providerTeardownUnconfirmed;
+      if (scope) providerTeardownUnconfirmed = true;
       try {
-        if (unclosedServiceIterators.size === 0) {
-          terminal = { ...terminal, providerTeardownAt: terminal.endedAt };
-          await deps.turnExecutionStore.recordProviderTeardown?.(invocationId, terminal.endedAt);
+        // #1838: a host exit is not a stopped tree. A provider in host jobs is torn down only once
+        // every one of them is verifiably closed; otherwise the turn keeps its stop protection.
+        const turnStore = deps.turnExecutionStore;
+        let unconfirmedStopAt: number | undefined;
+        let successWriteSubmitted = false;
+        const commitTerminal = async (providerTeardownAt?: number) => {
+          if (providerTeardownAt === undefined) return turnStore.transitionTerminal(invocationId, terminal);
+          await turnStore.recordProviderTeardown?.(invocationId, providerTeardownAt);
+          // Stop and success serialize at the durable terminal write, including a Stop
+          // accepted while the proof or its terminal update is being persisted.
+          const settledTerminal =
+            terminal.status === 'succeeded' && unconfirmedStopAt !== undefined
+              ? {
+                  status: 'canceled' as const,
+                  endedAt: Math.max(terminal.endedAt, unconfirmedStopAt),
+                  terminalReason: 'user_cancel',
+                }
+              : terminal;
+          if (settledTerminal.status === 'succeeded') successWriteSubmitted = true;
+          return turnStore.transitionTerminal(invocationId, {
+            ...settledTerminal,
+            providerTeardownAt,
+            ...(scope && settledTerminal.status === 'succeeded' ? { respectRecordedUserStop: true } : {}),
+          });
+        };
+        let result: Awaited<ReturnType<typeof commitTerminal>> | undefined;
+        // An unconfirmed provider status alone does not establish a turn outcome.
+        const hasKnownInterruption = canConfirmWindowsExit || turnExecutionInterruptionReason !== undefined;
+        if (
+          !scope ||
+          (terminal.status !== 'succeeded' && (terminal.status !== 'interrupted' || hasKnownInterruption))
+        ) {
+          result = await commitTerminal(!scope && unclosedServiceIterators.size === 0 ? terminal.endedAt : undefined);
         }
-        const result = await deps.turnExecutionStore.transitionTerminal(invocationId, terminal);
-        if (result.outcome === 'not_found' || result.record === null) {
+        if (scope && canConfirmWindowsExit) {
+          let loggedPendingExit = false;
+          let pendingVerification: (() => Promise<number | undefined>) | undefined;
+          const confirmed = await waitForWindowsProviderFinalization(
+            scope.execution,
+            () =>
+              scope.close(({ durationMs, evidence }) => {
+                if (loggedPendingExit) return;
+                loggedPendingExit = true;
+                log.warn(
+                  {
+                    invocationId,
+                    durationMs,
+                    stopEvidence: evidence.map(({ verdict, reason, activeProcesses }) => ({
+                      verdict,
+                      reason: reason.split(':', 2).join(':'),
+                      activeProcesses,
+                    })),
+                  },
+                  'Windows provider exit proof pending; retrying online',
+                );
+              }),
+            {
+              isShuttingDown: deps.isRuntimeShuttingDown,
+              signal: callerSignal,
+              acceptUnconfirmedStop: () => {
+                // A submitted success can only be arbitrated by the durable Stop record.
+                if (successWriteSubmitted || terminal.status !== 'succeeded') return false;
+                unconfirmedStopAt ??= Date.now();
+                return true;
+              },
+              onPendingVerification: (pending) => {
+                pendingVerification = pending;
+              },
+              onConfirmed: async () => {
+                const verifiedAt = Date.now();
+                // If persistence fails, hand the existing proof to the same Queue consumer
+                // used after the deadline. Never start another Job query to repair a write.
+                const persistence = commitTerminal(verifiedAt).catch((err) => {
+                  log.warn({ invocationId, err }, 'Verified Windows provider stop will be settled by the Queue');
+                  return undefined;
+                });
+                pendingVerification = async () => {
+                  await persistence;
+                  return verifiedAt;
+                };
+                result = await persistence;
+              },
+            },
+          );
+          windowsStopNeedsResponseSettlement =
+            terminal.status === 'succeeded' &&
+            result?.record?.status === 'canceled' &&
+            result.record.providerTeardownAt !== undefined;
+          providerTeardownUnconfirmed =
+            !confirmed || result?.record?.providerTeardownAt === undefined || windowsStopNeedsResponseSettlement;
+          if (!confirmed && terminal.status === 'succeeded' && callerSignal?.aborted) {
+            terminal =
+              callerSignal.reason === MEMBER_TIMEOUT_REASON
+                ? { status: 'failed', endedAt: Date.now(), terminalReason: MEMBER_TIMEOUT_REASON }
+                : { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
+            result = await commitTerminal();
+          }
+          if (providerTeardownUnconfirmed && pendingVerification) {
+            pendingProviderStop = {
+              invocationId,
+              confirmation: pendingVerification,
+              settle: async (verifiedAt) => {
+                const current = await turnStore.get(invocationId);
+                if (
+                  !current ||
+                  current.parentInvocationId !== scope.execution.executionId ||
+                  current.threadId !== threadId ||
+                  current.userId !== userId ||
+                  current.catId !== catId
+                )
+                  return undefined;
+                const settled = (await commitTerminal(verifiedAt)).record;
+                if (!settled || settled.status === 'running' || settled.providerTeardownAt === undefined)
+                  return undefined;
+                scope.clearEvidence();
+                await releaseStoppedProviderResources();
+                return settled;
+              },
+            };
+          }
+        }
+        // A restart's cut turns are owed in the store and continued by the next boot.
+        if (
+          hostCut?.kind === 'host_sleep' &&
+          hostCut.sleptAt !== undefined &&
+          result?.record?.status === 'failed' &&
+          result.record.terminalReason === HOST_SLEEP_TERMINAL_REASON
+        ) {
+          deps.hostSleep?.scheduleContinuation({ invocationId, sleptAt: hostCut.sleptAt });
+        }
+        if (result?.outcome === 'not_found' || result?.record === null) {
           log.error({ invocationId, terminal }, 'Turn execution disappeared before terminal transition');
         } else if (
           deps.routingDispatchSignalObserver &&
           params.routingDispatchPreflightDecision &&
+          result?.record &&
           result.record.status !== 'running' &&
           result.record.endedAt !== undefined
         ) {
@@ -6960,39 +7310,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             log.warn({ invocationId, err }, 'F293 durable dispatch signal observation failed');
           }
         }
+        // #1838: a durable terminal with confirmed teardown needs no stop proof; any other state keeps it.
+        if (scope && result?.record?.status !== 'running' && result?.record?.providerTeardownAt !== undefined)
+          scope.clearEvidence();
       } catch (err) {
         // A running record is deliberately left for startup reconciliation;
         // never manufacture lifecycle truth from logs or the auth registry.
         log.error({ invocationId, terminal, err }, 'Turn execution terminal transition failed');
       }
-      if (ordinaryTaskExecutionId) {
-        try {
-          await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
-        } catch (err) {
-          log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
-        }
-      }
-      try {
-        await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
-      } catch (err) {
-        log.error({ invocationId, err }, 'Created Task execution release remains pending');
-      }
     }
 
-    // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived
-    // (abort / error / timeout). Mirrors PR #732 mention_dispatch abort-safety pattern.
+    // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived.
     toolSpanTracker.endAllOrphans('aborted');
-
-    // F118/#1329: Release runtime resume custody before conversation policy
-    // custody. Every release is idempotent, including partial acquisition.
-    if (!providerTeardownUnconfirmed) for (const release of sessionMutexReleases.reverse()) release();
-
-    if (openCodeRuntimeConfigPath && !providerTeardownUnconfirmed) {
-      const openCodeRuntimeConfigDir = dirname(openCodeRuntimeConfigPath);
-      await rm(openCodeRuntimeConfigDir, { recursive: true, force: true }).catch((err) => {
-        log.warn({ invocationId, path: openCodeRuntimeConfigDir, err }, 'Failed to remove OpenCode runtime config dir');
-      });
-    }
+    if (!providerTeardownUnconfirmed) await releaseStoppedProviderResources();
 
     // F118 AC-C5: Fallback audit for generator .return() path (#99)
     // If generator was force-returned (e.g. AbortController, client disconnect)
@@ -7061,5 +7391,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     invocationSpan.end();
     // biome-ignore lint/correctness/noUnsafeFinally: explicit consumer return must report failed teardown after local cleanup.
     if (teardownFailure !== undefined) throw teardownFailure;
+    if (reportUnconfirmedWindowsExit && providerTeardownUnconfirmed) {
+      const status = unconfirmedTeardownMessage();
+      if (windowsStopNeedsResponseSettlement) status.content = '正在收尾，等待结算本轮回复';
+      yield status;
+    }
   }
 }

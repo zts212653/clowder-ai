@@ -4,7 +4,6 @@ import {
   artifactReviewTools,
   audioTools,
   autoDreamTools,
-  callbackMemoryTools,
   callbackTools,
   capabilityEvolutionChangeTools,
   capabilityEvolutionPreparationTools,
@@ -14,7 +13,6 @@ import {
   contentModificationTools,
   developmentReturnTools,
   developmentWorkTools,
-  distillationTools,
   entrustedWorkReadTools,
   evalLifecycleTools,
   eventMemoryTools,
@@ -23,13 +21,11 @@ import {
   externalRuntimeSessionReadTools,
   fileSliceTools,
   financeTools,
-  graphTools,
   harnessHistoryTools,
   homeStateTools,
   hubActionTools,
   libraryLifecycleTools,
   limbTools,
-  matterMemoryTools,
   pawFeelDispositionTools,
   pawFeelInboxAuditScanTools,
   perspectiveTools,
@@ -37,7 +33,6 @@ import {
   publishVerdictTools,
   realtimeCompanionTools,
   recallMetricsTools,
-  recentTools,
   richBlockRulesTools,
   runtimeInteractionTools,
   scheduleTools,
@@ -52,9 +47,13 @@ import {
 import { liveMeetingTools } from './tools/live-meeting-tools.js';
 import { memberImageTools } from './tools/member-image-tools.js';
 import { pageActionTools } from './tools/page-action-tools.js';
+import { readMemoryTools } from './tools/read-memory-tools.js';
+import { rememberTools } from './tools/remember-tool.js';
+import { watcherTools } from './tools/watcher-tools.js';
 
 export const CANONICAL_TOOL_SOURCES = {
   collab: [
+    ...watcherTools,
     ...callbackTools,
     ...capabilityEvolutionTools,
     ...capabilityEvolutionPreparationTools,
@@ -90,17 +89,14 @@ export const CANONICAL_TOOL_SOURCES = {
     ...pluginManagementTools,
   ],
   memory: [
+    ...readMemoryTools,
+    ...rememberTools,
     ...recallMetricsTools,
-    ...callbackMemoryTools,
-    ...matterMemoryTools,
-    ...distillationTools,
     ...evidenceTools,
     ...externalRuntimeSessionReadTools,
     ...fileSliceTools,
-    ...graphTools,
     ...libraryLifecycleTools,
     ...perspectiveTools,
-    ...recentTools,
     ...sessionChainTools,
   ],
   signals: [...signalsTools, ...signalStudyTools],

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recoveryRedis } from '../../../../../infrastructure/recovery/recovery-redis.js';
 import {
   type CompanionDeliveryAcceptance,
   companionDeliveryMatches,
@@ -13,6 +14,7 @@ import {
   type UserMentionHandlingReason,
   userMentionEvent,
 } from '../user-mention-index.js';
+import { COMMIT_LIFECYCLE_RESPONSE_WITH_LEDGER_LUA } from './lifecycle-response-queue-lua.js';
 import { withOwnerUncertaintyIndex } from './owner-uncertainty-lua.js';
 import { readOwnerUncertainty } from './owner-uncertainty-read.js';
 import { recordRedisCompanionAcceptance } from './redis-companion-acceptance.js';
@@ -76,6 +78,7 @@ import {
 } from '../../agents/invocation/queue-ledger/RedisQueueLedgerStore.js';
 import { cursorFor, parseCursor } from '../cursor.js';
 import type { LifecycleAppendRecoveryInput, LifecycleAppendRecoveryResult } from '../lifecycle-append-recovery.js';
+import { hasUnresolvedLifecycleAppend } from '../lifecycle-append-state.js';
 import type { LifecycleWakeCoverageInput, LifecycleWakeCoverageResult } from '../lifecycle-wake-coverage.js';
 import { messageFrom } from '../message-from.js';
 import {
@@ -84,6 +87,7 @@ import {
   messageSearchAnswerBlock,
 } from '../message-search-answer-binding.js';
 import { notifyMessageTimelineChange } from '../notify-message-timeline-change.js';
+import { withPluginMessageRich } from '../plugin-message-rich.js';
 import type {
   AdvanceLifecycleInputDispatchResult,
   AppendMessageInput,
@@ -97,6 +101,7 @@ import type {
   CustodyOfferTransitionResult,
   HostMessageExtra,
   IdempotentAppendResult,
+  InteractiveBlockState,
   LifecycleAppendAdmissionInput,
   LifecycleInputDispatchPatch,
   LifecyclePreAdmissionFailureInput,
@@ -128,6 +133,7 @@ import type {
 } from '../ports/MessageStore.js';
 import {
   advanceLifecycleInputDispatchMetadata,
+  applyInteractiveBlockState,
   applyStreamMetadataAugment,
   assertPrivateNoticeQueueAdmission,
   assertQueueMessageReplay,
@@ -154,7 +160,9 @@ import {
 } from '../ports/MessageStore.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import {
+  isBrowserHistoryMessageVisibleToViewer,
   isDurableOwnerReadEvidence,
+  isManagedHoldConnectorMessage,
   isSystemUserMessage,
   isTimelinePublished,
   passesManagedHoldViewerBoundary,
@@ -162,6 +170,7 @@ import {
   resolveThreadMessageVisibility,
 } from '../visibility.js';
 import { HUMAN_SOURCE_HASH_LUA, humanSourceHash } from './redis-human-source-hash.js';
+import { APPEND_INDEX_LUA } from './redis-lifecycle-append-index.js';
 import { commitRedisLifecycleAppendRecovery } from './redis-lifecycle-append-recovery.js';
 import { commitRedisLifecycleWakeCoverage } from './redis-lifecycle-wake-coverage.js';
 import { appendMessage } from './redis-message-append.js';
@@ -170,6 +179,7 @@ import { appendMessageAndObservePriorFrontier } from './redis-message-frontier-a
 import {
   parseConnectorSourceField,
   safeParseContentBlocks,
+  safeParseDraftContentBlocks,
   safeParseExtra,
   safeParseLegacyLifecycleMessageFrom,
   safeParseLifecycleMetadata,
@@ -183,6 +193,7 @@ import {
   serializeExtra,
 } from './redis-message-parsers.js';
 import { parseRedisNumber } from './redis-number.js';
+import { readAuthoritativeHash } from './redis-pipeline-reply.js';
 import { readRecentMentionIds } from './redis-recent-mentions.js';
 import { readThreadReplyProjection } from './redis-thread-reply-projection.js';
 import { projectRedisUnreadSummaries } from './redis-unread-summary-projection.js';
@@ -469,7 +480,7 @@ if existing.status == 'processing' then
   -- A child dispatch can settle while its parent response is still processing.
   -- Never replace that newer lifecycle snapshot with a terminal state prepared
   -- from an older read; make the caller re-read and preserve the child transition.
-  if existingRaw ~= ARGV[14] then return 0 end
+  if existingRaw ~= ARGV[14] or not sameField('extra', ARGV[15]) then return 0 end
   lifecycleNeedsWrite = true
 elseif not (existingRaw == ARGV[2] and
      sameField('content', ARGV[3]) and
@@ -541,156 +552,6 @@ return lifecycleNeedsWrite and 1 or 2
  * Queue fan-out. The caller supplies an exact pre-read ledger snapshot; a
  * concurrent claim/commit makes the script return -10 before either key moves.
  */
-const COMMIT_LIFECYCLE_RESPONSE_WITH_LEDGER_LUA = withUserMentionIndex(`
-local messageKey = KEYS[1]
-local rowsKey = KEYS[2]
-local orderKey = KEYS[3]
-local messageIndexKey = KEYS[4]
-local messageId = redis.call('HGET', messageKey, 'id')
-if not messageId then return -1 end
-if redis.call('HGET', messageKey, 'recall') or redis.call('HGET', messageKey, '_tombstone') then return -2 end
-
-local existingLifecycleRaw = redis.call('HGET', messageKey, 'lifecycle')
-if not existingLifecycleRaw or existingLifecycleRaw == '' then return -2 end
-local lifecycleOk, existingLifecycle = pcall(cjson.decode, existingLifecycleRaw)
-if not lifecycleOk or type(existingLifecycle) ~= 'table' or existingLifecycle.kind ~= 'response' then return -2 end
-if existingLifecycle.invocationId ~= ARGV[1] then return -3 end
-
-local maxUserSources = tonumber(ARGV[15])
-local count = tonumber(ARGV[16])
-local expectedMode = ARGV[17]
-if not count or count < 1 then return redis.error_reply('QUEUE_ADMISSION_EMPTY') end
-
-local incoming = {}
-local entryIds = {}
-local incomingIds = {}
-local incomingUserSources = {}
-for i = 1, count do
-  local raw = ARGV[17 + i]
-  local row = cjson.decode(raw)
-  if row.status ~= 'queued' or not row.payload or row.payload.sourceRecordId ~= messageId or
-     row.payload.messageId ~= messageId then
-    return redis.error_reply('QUEUE_ADMISSION_INVALID_ROW')
-  end
-  if incomingIds[row.id] then return redis.error_reply('QUEUE_ADMISSION_DUPLICATE_ID') end
-  incomingIds[row.id] = true
-  incoming[i] = { id = row.id, raw = raw, row = row }
-  entryIds[i] = row.id
-  if row.from and row.from.kind == 'user' then incomingUserSources[row.payload.sourceRecordId] = true end
-end
-
-for i = 1, count do
-  local currentRaw = redis.call('HGET', rowsKey, incoming[i].id)
-  if expectedMode == 'absent' then
-    if currentRaw then return -10 end
-  elseif expectedMode == 'present' then
-    local expectedRaw = ARGV[17 + count + i]
-    if not currentRaw or currentRaw ~= expectedRaw then return -10 end
-  else
-    return redis.error_reply('QUEUE_ADMISSION_EXPECTATION_INVALID')
-  end
-end
-
-if expectedMode == 'absent' and redis.call('HEXISTS', messageIndexKey, messageId) == 1 then return -10 end
-
-if expectedMode == 'absent' and maxUserSources and maxUserSources >= 0 then
-  local queuedUserSources = {}
-  local activeIds = redis.call('LRANGE', orderKey, 0, -1)
-  for i = 1, #activeIds do
-    local currentRaw = redis.call('HGET', rowsKey, activeIds[i])
-    if not currentRaw then return redis.error_reply('QUEUE_ORDER_ROW_MISSING') end
-    local row = cjson.decode(currentRaw)
-    if row.status == 'queued' and row.from and row.from.kind == 'user' then
-      queuedUserSources[row.payload.sourceRecordId] = true
-    end
-  end
-  for sourceId, _ in pairs(incomingUserSources) do queuedUserSources[sourceId] = true end
-  local queuedUserCount = 0
-  for _, _ in pairs(queuedUserSources) do queuedUserCount = queuedUserCount + 1 end
-  if queuedUserCount > maxUserSources then return 0 end
-end
-
-local function sameField(field, expected)
-  local actual = redis.call('HGET', messageKey, field)
-  if actual == false then actual = '' end
-  return actual == expected
-end
-
-local lifecycleNeedsWrite = false
-if existingLifecycle.status == 'processing' then
-  if existingLifecycleRaw ~= ARGV[14] then return -10 end
-  lifecycleNeedsWrite = true
-elseif not (existingLifecycleRaw == ARGV[2] and
-     sameField('content', ARGV[3]) and
-     sameField('contentBlocks', ARGV[4]) and
-     sameField('toolEvents', ARGV[5]) and
-     sameField('metadata', ARGV[6]) and
-     sameField('extra', ARGV[7]) and
-     sameField('thinking', ARGV[8]) and
-     sameField('origin', ARGV[9]) and
-     sameField('mentions', ARGV[10]) and
-     sameField('mentionsUser', ARGV[11]) and
-     sameField('replyTo', ARGV[12]) and
-     sameField('pluginMessage', ARGV[13])) then
-  return -4
-end
-
--- Validate terminal-response publication before the first Message or Queue
--- mutation. Processing placeholders have no cursor position until this commit.
-local visibilitySeq = nil
-local existingVisibility = redis.call('HGET', messageKey, 'visibilitySeq')
-if not existingVisibility or existingVisibility == '' then
-  local hwmRaw = redis.call('HGET', KEYS[6], 'hwm')
-  local hwm = 0
-  if hwmRaw ~= false then
-    hwm = tonumber(hwmRaw)
-    if hwm == nil or hwm ~= hwm or hwm ~= math.floor(hwm) or hwm < 0 then
-      return redis.error_reply('VISIBILITY_HWM_INVALID: raw=' .. tostring(hwmRaw))
-    end
-  end
-  local timeArr = redis.call('TIME')
-  local nowMs = tonumber(timeArr[1]) * 1000 + math.floor(tonumber(timeArr[2]) / 1000)
-  visibilitySeq = math.max(hwm + 1, nowMs)
-  if visibilitySeq > 9007199254730991 then
-    return redis.error_reply('VISIBILITY_SEQ_EXHAUSTED: seq=' .. tostring(visibilitySeq))
-  end
-end
-
-if lifecycleNeedsWrite then
-  redis.call('HSET', messageKey, 'lifecycle', ARGV[2], 'content', ARGV[3], 'mentions', ARGV[10])
-  local function replaceOptional(field, value)
-    if value == '' then redis.call('HDEL', messageKey, field)
-    else redis.call('HSET', messageKey, field, value) end
-  end
-  replaceOptional('contentBlocks', ARGV[4])
-  replaceOptional('toolEvents', ARGV[5])
-  replaceOptional('metadata', ARGV[6])
-  replaceOptional('extra', ARGV[7])
-  replaceOptional('thinking', ARGV[8])
-  replaceOptional('origin', ARGV[9])
-  replaceOptional('mentionsUser', ARGV[11])
-  replaceOptional('replyTo', ARGV[12])
-  replaceOptional('pluginMessage', ARGV[13])
-end
-if visibilitySeq then
-  redis.call('ZADD', KEYS[5], visibilitySeq, messageId)
-  redis.call('HSET', KEYS[6], 'hwm', tostring(visibilitySeq))
-  redis.call('HSET', messageKey, 'visibilitySeq', tostring(visibilitySeq))
-end
-
-if expectedMode == 'absent' then
-  for i = 1, count do
-    redis.call('HSET', rowsKey, incoming[i].id, incoming[i].raw)
-    redis.call('RPUSH', orderKey, incoming[i].id)
-  end
-  redis.call('HSET', messageIndexKey, messageId, cjson.encode(entryIds))
-end
-
-if lifecycleNeedsWrite and expectedMode == 'absent' then return 1 end
-if not lifecycleNeedsWrite and expectedMode == 'present' then return 2 end
-if not lifecycleNeedsWrite and expectedMode == 'absent' then return 3 end
-return 4
-`);
 
 /**
  * Atomically publishes a queued input and its adjacent pre-admission failure.
@@ -724,6 +585,10 @@ local idempotencyKey = kp .. ARGV[12]
 local ttlSec = tonumber(ARGV[13])
 local sourceMode = ARGV[14]
 local failureFromRaw = ARGV[15]
+local claimId = ARGV[16]
+local failedTargetsRaw = ARGV[17]
+local wakeRaw = ARGV[18]
+local wakeFingerprint = ARGV[19]
 
 if redis.call('EXISTS', sourceHash) == 0 then return {-1, ''} end
 if redis.call('HGET', sourceHash, 'threadId') ~= threadId or
@@ -736,6 +601,38 @@ end
 local existingFailureId = redis.call('GET', idempotencyKey)
 if existingFailureId and redis.call('EXISTS', kp .. 'msg:' .. existingFailureId) == 1 then
   return {2, existingFailureId}
+end
+
+local wakeId = nil
+if #KEYS > 1 then
+  local failedTargets = cjson.decode(failedTargetsRaw)
+  local raw = redis.call('HGET', KEYS[2], expectedEntryId)
+  if claimId ~= '' then
+    if not raw then return {-4, ''} end
+    local row = cjson.decode(raw)
+    if row.status ~= 'claimed' or row.claimId ~= claimId or
+       row.payload.messageId ~= redis.call('HGET', sourceHash, 'id') then return {-4, ''} end
+    for _, failedTarget in ipairs(failedTargets) do
+      local found = false
+      for _, target in ipairs(row.claimedTargetIds or {}) do
+        if target == failedTarget then found = true end
+      end
+      if not found then return {-4, ''} end
+    end
+  elseif raw then
+    local row = cjson.decode(raw)
+    if row.payload.messageId ~= redis.call('HGET', sourceHash, 'id') then return {-4, ''} end
+    for _, target in ipairs(row.targets) do
+      for _, failedTarget in ipairs(failedTargets) do
+        if target == failedTarget then return {-4, ''} end
+      end
+    end
+  end
+  if wakeRaw ~= '' then
+    wakeId = cjson.decode(wakeRaw).id
+    if redis.call('HEXISTS', KEYS[5], wakeId) == 1 or
+       redis.call('HEXISTS', KEYS[4], wakeId) == 1 then return {-4, ''} end
+  end
 end
 
 if redis.call('HGET', sourceHash, 'recall') or redis.call('HGET', sourceHash, '_tombstone') then
@@ -841,6 +738,11 @@ redis.call('ZADD', threadKey, failedAt, failureId)
 redis.call('ZADD', visibilityKey, failureSeq, failureId)
 redis.call('HSET', metaKey, 'hwm', tostring(failureSeq), 'migrated', '1')
 redis.call('SET', idempotencyKey, failureId)
+if wakeId then
+  redis.call('HSET', KEYS[5], wakeId, wakeRaw)
+  redis.call('RPUSH', KEYS[3], wakeId)
+  redis.call('HSET', KEYS[4], wakeId, wakeFingerprint)
+end
 
 if ttlSec > 0 then
   redis.call('EXPIRE', failureHash, ttlSec)
@@ -859,13 +761,15 @@ end
 return {1, failureId}
 `;
 
-const CAS_LIFECYCLE_METADATA_LUA = `
+const CAS_LIFECYCLE_METADATA_LUA = `${APPEND_INDEX_LUA}
+checkAppendIndex(KEYS[2], KEYS[3])
 if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
 if redis.call('HGET', KEYS[1], 'recall') or redis.call('HGET', KEYS[1], '_tombstone') then return -2 end
 local current = redis.call('HGET', KEYS[1], 'lifecycle')
 if current == false then current = '' end
 if current ~= ARGV[1] then return 0 end
 redis.call('HSET', KEYS[1], 'lifecycle', ARGV[2])
+syncAppendIndex(KEYS[2], KEYS[3], ARGV[4], ARGV[5], ARGV[3])
 return 1
 `;
 
@@ -874,16 +778,18 @@ if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1]) end
 return 0
 `;
 
-const CAS_LIFECYCLE_APPEND_ADMISSION_LUA = `
-for index = 1, #KEYS do
+const CAS_LIFECYCLE_APPEND_ADMISSION_LUA = `${APPEND_INDEX_LUA}
+local count = #KEYS - 2
+checkAppendIndex(KEYS[count+1], KEYS[count+2])
+for index = 1, count do
   if redis.call('EXISTS', KEYS[index]) == 0 then return -1 end
   if redis.call('HGET', KEYS[index], 'recall') or redis.call('HGET', KEYS[index], '_tombstone') then return -2 end
-  local current = redis.call('HGET', KEYS[index], 'lifecycle')
-  if current == false then current = '' end
-  if current ~= ARGV[(index - 1) * 2 + 1] then return 0 end
+  local current = redis.call('HGET', KEYS[index], 'lifecycle') or ''
+  if current ~= ARGV[(index - 1) * 4 + 1] then return 0 end
 end
-for index = 1, #KEYS do
-  redis.call('HSET', KEYS[index], 'lifecycle', ARGV[(index - 1) * 2 + 2])
+for index = 1, count do
+  redis.call('HSET', KEYS[index], 'lifecycle', ARGV[(index - 1) * 4 + 2])
+  syncAppendIndex(KEYS[count+1], KEYS[count+2], ARGV[count*4+1], ARGV[(index-1)*4+4], ARGV[(index-1)*4+3])
 end
 return 1
 `;
@@ -1018,10 +924,12 @@ return redis.call('HGETALL', KEYS[1])
 const UPDATE_EXTRA_IF_NOT_RECALLED_LUA = `
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 if redis.call('HGET', KEYS[1], 'recall') or redis.call('HGET', KEYS[1], '_tombstone') then return 0 end
+if (redis.call('HGET', KEYS[1], 'extra') or '') ~= ARGV[3] then return -1 end
 local extra=cjson.decode(ARGV[1])
 local currentRaw=redis.call('HGET',KEYS[1],'extra')
 local current={}
 if currentRaw and currentRaw ~= '' then current=cjson.decode(currentRaw) end
+extra.targetResponse=current.targetResponse
 extra.messageSearchAnswer=current.messageSearchAnswer
 if current.messageSearchAnswer then
   local binding=current.messageSearchAnswer
@@ -1036,6 +944,16 @@ redis.call('HSET', KEYS[1], 'extra', cjson.encode(extra))
 if ARGV[2] ~= '' then redis.call('HSETNX', KEYS[1], 'pluginMessage', ARGV[2]) end
 return 1
 `;
+
+const UPDATE_STREAM_METADATA_LUA = withUserMentionIndex(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
+if redis.call('HGET', KEYS[1], 'recall') or redis.call('HGET', KEYS[1], '_tombstone') then return -1 end
+local fields = cjson.decode(ARGV[1])
+if fields.extra and (redis.call('HGET', KEYS[1], 'extra') or '') ~= ARGV[3] then return 0 end
+for field, value in pairs(fields) do redis.call('HSET', KEYS[1], field, value) end
+if ARGV[2] ~= '' then redis.call('HSETNX', KEYS[1], 'pluginMessage', ARGV[2]) end
+return 1
+`);
 
 const COMPARE_AND_TRANSITION_CUSTODY_OFFER_LUA = `
 if redis.call('EXISTS', KEYS[1]) == 0 then return {-1} end
@@ -1058,6 +976,8 @@ function splitMessageExtra(extra: StoredMessage['extra'] | undefined): {
   custodyOfferV1: CustodyOfferV1 | undefined;
 } {
   const { pluginMessage, custodyOfferV1, ...hostExtra } = extra ?? {};
+  // A plugin message's `rich` is read from its elements (withPluginMessageRich), never stored.
+  if (pluginMessage) delete hostExtra.rich;
   return { hostExtra, pluginMessage, custodyOfferV1 };
 }
 
@@ -1103,6 +1023,7 @@ function lifecycleResponseTerminalLuaArgs(
   patch: LifecycleResponseTerminalPatch,
   nextMessage: StoredMessage,
   expectedLifecycleRaw: string,
+  expectedExtraRaw: string,
 ): string[] {
   const { pluginMessage } = splitMessageExtra(patch.extra);
   return [
@@ -1112,7 +1033,7 @@ function lifecycleResponseTerminalLuaArgs(
     patch.contentBlocks === undefined ? '' : JSON.stringify(patch.contentBlocks),
     patch.toolEvents === undefined ? '' : JSON.stringify(patch.toolEvents),
     patch.metadata === undefined ? '' : JSON.stringify(patch.metadata),
-    patch.extra === undefined ? '' : serializeHostExtra(patch.extra),
+    nextMessage.extra === undefined ? '' : serializeHostExtra(nextMessage.extra),
     patch.thinking ?? '',
     patch.origin ?? '',
     JSON.stringify(patch.mentions),
@@ -1120,6 +1041,7 @@ function lifecycleResponseTerminalLuaArgs(
     patch.replyTo ?? '',
     pluginMessage ? JSON.stringify(pluginMessage) : '',
     expectedLifecycleRaw,
+    expectedExtraRaw,
   ];
 }
 
@@ -1175,7 +1097,7 @@ function hydrateExtra(
             ...(legacyPluginMessage ? { pluginMessage: legacyPluginMessage } : {}),
             ...(custodyOfferV1 ? { custodyOfferV1 } : {}),
           };
-    return { extra, custodyOfferParseFailure };
+    return { extra: withPluginMessageRich(extra), custodyOfferParseFailure };
   }
   // F288 path: independent field exists. Preserve it even when invalid so
   // projectEnvelope enters the plugin branch and fail-closes (codex P1 fix).
@@ -1185,7 +1107,11 @@ function hydrateExtra(
   // will detect the malformed payload via readPluginMessageExtra and return null.
   const pluginValue = pluginMessage ?? ({} as StoredPluginMessage);
   return {
-    extra: { ...hostExtra, pluginMessage: pluginValue, ...(custodyOfferV1 ? { custodyOfferV1 } : {}) },
+    extra: withPluginMessageRich({
+      ...hostExtra,
+      pluginMessage: pluginValue,
+      ...(custodyOfferV1 ? { custodyOfferV1 } : {}),
+    }),
     custodyOfferParseFailure,
   };
 }
@@ -1280,6 +1206,7 @@ function parseUserMentionHandlingMetadata(raw: string): UserMentionHandlingMetad
 }
 
 export class RedisMessageStore {
+  private readonly redisAdmissionIdentity: RedisClient;
   async getLastUserMentionHandling(userId: string) {
     const result = (await this.redis.eval(
       READ_LAST_USER_MENTION_HANDLING_LUA,
@@ -1519,6 +1446,8 @@ export class RedisMessageStore {
       readDiagnostics?: MessageReadObserver;
     },
   ) {
+    this.redisAdmissionIdentity = redis;
+    redis = recoveryRedis(redis);
     this.redis = redis;
     this.readDiagnostics = options?.readDiagnostics;
     this.onAppend = options?.onAppend;
@@ -1559,7 +1488,7 @@ export class RedisMessageStore {
     ledgerStore: QueueLedgerStore,
     maxQueuedUserEntries?: number,
   ): Promise<QueueLedgerMessageAdmissionResult> {
-    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redis)) {
+    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redisAdmissionIdentity)) {
       throw new Error('Redis message admission requires the matching Redis Queue ledger');
     }
     const messageId = input.reservedId ?? generateSortableId(input.timestamp);
@@ -1624,7 +1553,7 @@ export class RedisMessageStore {
     entries: readonly QueueLedgerEntry[],
     ledgerStore: QueueLedgerStore,
   ): Promise<QueueLedgerMessageAdmissionResult> {
-    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redis)) {
+    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redisAdmissionIdentity)) {
       throw new Error('Redis message admission requires the matching Redis Queue ledger');
     }
     assertPrivateNoticeQueueAdmission(entries);
@@ -1663,7 +1592,7 @@ export class RedisMessageStore {
     ledgerStore: QueueLedgerStore,
     maxQueuedUserEntries?: number,
   ): Promise<QueueLedgerMessageAdmissionResult> {
-    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redis)) {
+    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redisAdmissionIdentity)) {
       throw new Error('Redis message admission requires the matching Redis Queue ledger');
     }
     if (entries.length === 0) throw new Error('Queue admission requires at least one row');
@@ -1731,28 +1660,20 @@ export class RedisMessageStore {
     ledgerStore: QueueLedgerStore,
     maxQueuedUserEntries?: number,
   ): Promise<QueueLedgerLifecycleAdmissionResult> {
-    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redis)) {
+    if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redisAdmissionIdentity)) {
       throw new Error('Redis lifecycle admission requires the matching Redis Queue ledger');
     }
     if (entries.length === 0) throw new Error('lifecycle Queue admission requires at least one row');
-    const threadId = entries[0]?.threadId;
-    for (const entry of entries) {
-      assertQueueLedgerEntry(entry);
-      if (
-        entry.threadId !== threadId ||
-        entry.payload.sourceRecordId !== messageId ||
-        entry.payload.messageId !== messageId
-      ) {
-        throw new Error('lifecycle Queue admission row must bind its exact response message');
-      }
-    }
-    await this.ensureVisibilityMigrated(threadId!);
+    for (const entry of entries) assertQueueLedgerEntry(entry);
+    // Migrate every participating ledger before the transaction; none of these reads admits work.
+    await Promise.all(entries.map((entry) => ledgerStore.get(entry.threadId, entry.id)));
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const key = MessageKeys.detail(messageId);
-      const expectedLifecycleRaw = (await this.redis.hget(key, 'lifecycle')) ?? '';
-      const current = await this.getById(messageId);
+      const snapshot = await this.redis.hgetall(key);
+      const current = this.hydrateHash(snapshot);
       if (!current) return { kind: 'not_found' };
+      await this.ensureVisibilityMigrated(current.threadId);
       const prepared = prepareLifecycleResponseTerminalWithLedgerTargets(current, patch, entries);
       if (prepared.kind !== 'prepared') return prepared;
 
@@ -1769,42 +1690,50 @@ export class RedisMessageStore {
         };
       }
 
-      const currentRaws = await this.redis.hmget(
-        QueueLedgerKeys.entries(threadId!),
-        ...prepared.entries.map((entry) => entry.id),
+      const currentRaws = await Promise.all(
+        prepared.entries.map((entry) => this.redis.hget(QueueLedgerKeys.entries(entry.threadId), entry.id)),
       );
-      const presentCount = currentRaws.filter((raw) => typeof raw === 'string').length;
-      if (presentCount !== 0 && presentCount !== prepared.entries.length) {
+      if (
+        currentRaws.some(
+          (raw, index) =>
+            typeof raw === 'string' &&
+            !queueLedgerAdmissionsMatch(hydrateQueueLedgerEntry(raw), prepared.entries[index]!),
+        )
+      ) {
         return { kind: 'conflict', reason: 'different_terminal', message: current };
       }
-      if (presentCount === prepared.entries.length) {
-        const existing = currentRaws.map((raw) => hydrateQueueLedgerEntry(raw as string));
-        if (!existing.every((entry, index) => queueLedgerAdmissionsMatch(entry, prepared.entries[index]!))) {
-          return { kind: 'conflict', reason: 'different_terminal', message: current };
-        }
-      }
-
-      const expectedMode = presentCount === 0 ? 'absent' : 'present';
+      const ledgerKeys = prepared.entries.flatMap((entry) => [
+        QueueLedgerKeys.entries(entry.threadId),
+        QueueLedgerKeys.order(entry.threadId),
+        QueueLedgerKeys.messageIndex(entry.threadId),
+        QueueLedgerKeys.privateAdmissions(entry.threadId),
+      ]);
       // A terminal replay is semantically equal even when object-property order
       // differs after hydrate -> prepare. Redis stores lifecycle JSON verbatim,
       // so use the exact hydrated ordering for the replay byte comparison.
       const terminalMessageForLua = prepared.lifecycleReplayed ? current : prepared.message;
       const outcome = Number(
         await this.redis.eval(
-          COMMIT_LIFECYCLE_RESPONSE_WITH_LEDGER_LUA,
-          6,
+          withUserMentionIndex(COMMIT_LIFECYCLE_RESPONSE_WITH_LEDGER_LUA),
+          6 + ledgerKeys.length,
           key,
-          QueueLedgerKeys.entries(threadId!),
-          QueueLedgerKeys.order(threadId!),
-          QueueLedgerKeys.messageIndex(threadId!),
-          MessageKeys.threadVisibility(threadId!),
-          MessageKeys.threadVisibilityMeta(threadId!),
-          ...lifecycleResponseTerminalLuaArgs(patch, terminalMessageForLua, expectedLifecycleRaw),
+          QueueLedgerKeys.entries(current.threadId),
+          QueueLedgerKeys.order(current.threadId),
+          QueueLedgerKeys.messageIndex(current.threadId),
+          MessageKeys.threadVisibility(current.threadId),
+          MessageKeys.threadVisibilityMeta(current.threadId),
+          ...ledgerKeys,
+          ...lifecycleResponseTerminalLuaArgs(
+            patch,
+            terminalMessageForLua,
+            snapshot.lifecycle ?? '',
+            snapshot.extra ?? '',
+          ),
           maxQueuedUserEntries === undefined ? '-1' : String(maxQueuedUserEntries),
           String(prepared.entries.length),
-          expectedMode,
           ...prepared.entries.map((entry) => JSON.stringify(entry)),
           ...currentRaws.map((raw) => raw ?? ''),
+          ...prepared.entries.map(queueLedgerAdmissionFingerprint),
         ),
       );
       if (outcome === -10) continue;
@@ -1825,9 +1754,10 @@ export class RedisMessageStore {
       const message = await this.getById(messageId);
       if (!message) throw new Error(`lifecycle response disappeared after Queue admission: ${messageId}`);
       const persisted = await Promise.all(prepared.entries.map((entry) => ledgerStore.get(entry.threadId, entry.id)));
-      if (persisted.some((entry) => entry === null)) {
+      if (persisted.some((entry, index) => entry === null && prepared.entries[index]!.kind !== 'private_input')) {
         throw new Error(`lifecycle Queue admission rows disappeared after commit: ${messageId}`);
       }
+      notifyMessageTimelineChange(this, message);
       return {
         kind: outcome === 1 || outcome === 4 ? 'applied' : 'replayed',
         message,
@@ -1870,13 +1800,14 @@ export class RedisMessageStore {
     if (reservedId !== undefined && msg.reservedId !== undefined && reservedId !== msg.reservedId)
       throw new Error('reserved message id conflict');
     const id = reservedId ?? msg.reservedId ?? generateSortableId(msg.timestamp);
-    const { idempotencyKey, reservedId: mediaReservedId, ...payload } = msg;
+    const { idempotencyKey, reservedId: mediaReservedId, watcherOutputFence, ...payload } = msg;
     void mediaReservedId;
     void idempotencyKey;
     const stored: StoredMessage = {
       ...payload,
       id,
       threadId,
+      ...(payload.extra ? { extra: withPluginMessageRich(payload.extra) } : {}),
     };
     const score = msg.timestamp;
     const hashKey = MessageKeys.detail(id);
@@ -1912,6 +1843,7 @@ export class RedisMessageStore {
       String(msg.timestamp),
     ];
     if (msg.thinking) hashFields.push('thinking', msg.thinking);
+    if (msg.clientMessageId) hashFields.push('clientMessageId', msg.clientMessageId);
     if (msg.origin) hashFields.push('origin', msg.origin);
     if (msg.visibility) hashFields.push('visibility', msg.visibility);
     if (msg.whisperTo) hashFields.push('whisperTo', JSON.stringify(msg.whisperTo));
@@ -1973,12 +1905,17 @@ export class RedisMessageStore {
           ...(queue.admissionMode === 'private' ? [QueueLedgerKeys.privateAdmissions(threadId)] : []),
         ]
       : [];
+    const fenceKeys = watcherOutputFence
+      ? [ConciergeKeys.config(watcherOutputFence.userId), ThreadKeys.detail(watcherOutputFence.threadId)]
+      : [];
     const result = await this.redis.eval(
-      APPEND_WITH_VISIBILITY_LUA,
-      queue ? queueKeys.length + 1 : 1,
+      (watcherOutputFence ? WATCHER_OUTPUT_FENCE_LUA : '') + APPEND_WITH_VISIBILITY_LUA,
+      (queue ? queueKeys.length + 1 : 1) + fenceKeys.length,
       hashKey,
       ...queueKeys,
+      ...fenceKeys,
       ...argv,
+      ...(watcherOutputFence ? [JSON.stringify(watcherOutputFence)] : []),
     );
 
     if (queue) {
@@ -2061,6 +1998,20 @@ export class RedisMessageStore {
     return this.hydrateHash(data);
   }
 
+  async getByIds(ids: readonly string[]): Promise<Map<string, StoredMessage | null>> {
+    const result = new Map<string, StoredMessage | null>();
+    const unique = [...new Set(ids)];
+    for (let offset = 0; offset < unique.length; offset += 8) {
+      const batch = unique.slice(offset, offset + 8);
+      const pipeline = this.redis.multi();
+      for (const id of batch) pipeline.hgetall(MessageKeys.detail(id));
+      const replies = await pipeline.exec();
+      const hashes = batch.map((_id, i) => readAuthoritativeHash(replies?.[i], 'canonical message batch'));
+      batch.forEach((id, i) => result.set(id, hashes[i] ? this.hydrateHash(hashes[i]) : null));
+    }
+    return result;
+  }
+
   async getArtifactById(id: string): Promise<StoredMessage | null> {
     const messages = await this.hydrateMessages([id], { artifactOnly: true, strict: true, includeDeleted: true });
     return messages[0] ?? null;
@@ -2127,7 +2078,7 @@ export class RedisMessageStore {
     const revision = Number(data.revision);
     const updatedAt = Number(data.updatedAt);
     if (!Number.isInteger(revision) || revision < 1 || !Number.isFinite(updatedAt)) return null;
-    const contentBlocks = safeParseContentBlocks(data.contentBlocks);
+    const contentBlocks = safeParseDraftContentBlocks(data.contentBlocks);
     return {
       version: 1,
       ownerUserId: data.ownerUserId,
@@ -2298,6 +2249,7 @@ export class RedisMessageStore {
     const companionDeliveryReceipt = readStoredCompanionDelivery(data.companionDeliveryReceipt);
     return {
       id: data.id,
+      ...(data.clientMessageId ? { clientMessageId: data.clientMessageId } : {}),
       threadId: data.threadId || DEFAULT_THREAD_ID,
       userId: data.userId ?? 'unknown',
       ...(from ? { from } : {}),
@@ -2388,7 +2340,7 @@ export class RedisMessageStore {
   /**
    * F233: List messages that carry cross-post metadata (extra.crossPost.sourceThreadId).
    * Uses SCAN + pipeline HGET to check the `extra` field efficiently, then hydrates
-   * only matching messages. For the FeatTrajectoryCollectorScheduler's CrossPostCollector.
+   * only matching messages. For the feat-trajectory CrossPostCollector.
    */
   async listCrossPostMessages(): Promise<StoredMessage[]> {
     const matchPattern = `${this.keyPrefix}${MessageKeys.detail('*')}`;
@@ -2687,7 +2639,7 @@ export class RedisMessageStore {
     limit: number,
     beforeId: string | undefined,
     scanLimit: number,
-    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages'>,
+    options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): Promise<BoundedOwnerMessagePage> {
     const pageLimit = Math.min(Math.max(0, Math.floor(limit)), Math.max(0, Math.floor(scanLimit)));
     if (pageLimit === 0) {
@@ -2727,7 +2679,13 @@ export class RedisMessageStore {
     const { ids, oldestTimestamp } = parseRedisScoredIds(raw);
     const scannedCount = ids.length;
     const isVisible = options?.includeQueuedCatMessages ? isTimelinePublished : isDelivered;
-    const messages = ids.length > 0 ? await this.hydrateMessages(ids) : [];
+    const messages =
+      ids.length > 0
+        ? await this.hydrateMessages(
+            ids,
+            options?.artifactProjection ? { artifactOnly: options.artifactProjection } : undefined,
+          )
+        : [];
     if (ids.length > 0) storageRoundTrips += 1;
     const visibleMessages = messages.filter((message) => message.userId === ownerUserId && isVisible(message));
     const oldestId = ids.at(-1);
@@ -3042,16 +3000,95 @@ export class RedisMessageStore {
    * Read-state routes select durable owner-read evidence; freshness consumers
    * keep the published timeline frontier.
    */
+  private async readBrowserVisibilityMetadata(ids: string[], viewerUserId: string) {
+    const fields = [
+      'id',
+      'userId',
+      'catId',
+      'from',
+      'threadId',
+      'timestamp',
+      'deletedAt',
+      'deliveryStatus',
+      'origin',
+      'source',
+      'lifecycle',
+      'recall',
+      '_tombstone',
+    ];
+    const pipeline = this.redis.pipeline();
+    ids.forEach((id) => pipeline.hmget(MessageKeys.detail(id), ...fields));
+    const results = await pipeline.exec();
+    if (!results) throw new Error('Browser visibility metadata unavailable');
+    return Promise.all(
+      results.map(async ([error, value]) => {
+        if (error) throw error;
+        if (
+          !Array.isArray(value) ||
+          value.length !== fields.length ||
+          !value.every((field) => field === null || typeof field === 'string')
+        ) {
+          throw new Error('Invalid browser visibility metadata');
+        }
+        const values = value as Array<string | null>;
+        const hash = Object.fromEntries(
+          fields.flatMap((field, index) => (values[index] === null ? [] : [[field, values[index]!]])),
+        );
+        const message = this.hydrateHash(hash);
+        // extra.scheduler affects only owner-bound managed-hold admission.
+        if (message?.userId === viewerUserId && isManagedHoldConnectorMessage(message)) {
+          message.extra = safeParseExtra((await this.redis.hget(MessageKeys.detail(message.id), 'extra')) ?? undefined);
+        }
+        return message;
+      }),
+    );
+  }
+
+  async getVisibilityHead(threadId: string): Promise<number> {
+    await this.ensureVisibilityMigrated(threadId);
+    const head = await this.redis.zrevrange(MessageKeys.threadVisibility(threadId), 0, 0, 'WITHSCORES');
+    return Number(head[1] ?? 0);
+  }
+
+  async getBrowserHistoryChanges(threadId: string, viewerUserId: string, afterSeq: number) {
+    await this.ensureVisibilityMigrated(threadId);
+    // Allocator and legacy migration both assign unique increasing scores.
+    const raw = await this.redis.zrangebyscore(
+      MessageKeys.threadVisibility(threadId),
+      `(${afterSeq}`,
+      '+inf',
+      'WITHSCORES',
+      'LIMIT',
+      0,
+      50,
+    );
+    const ids = raw.filter((_, index) => index % 2 === 0);
+    if (ids.length === 0) return { messages: [], scannedThrough: afterSeq, exhausted: true };
+    const metadata = await this.readBrowserVisibilityMetadata(ids, viewerUserId);
+    const visibleIds = metadata
+      .filter(
+        (message): message is StoredMessage =>
+          message !== null && isBrowserHistoryMessageVisibleToViewer(message, viewerUserId),
+      )
+      .map((message) => message.id);
+    const scores = new Map(ids.map((id, index) => [id, Number(raw[index * 2 + 1])]));
+    const messages = (visibleIds.length ? await this.hydrateMessages(visibleIds) : [])
+      .filter((message) => isBrowserHistoryMessageVisibleToViewer(message, viewerUserId))
+      .map((message) => ({ ...message, visibilitySeq: scores.get(message.id)! }));
+    return { messages, scannedThrough: Number(raw.at(-1)), exhausted: ids.length < 50 };
+  }
+
   async getLatestVisibleCursor(
     threadId: string,
     options?: {
-      readonly evidence?: 'timeline_visible' | 'durable_owner_read';
+      readonly evidence?: 'timeline_visible' | 'durable_owner_read' | 'browser_timeline';
       readonly viewerUserId?: string;
     },
   ): Promise<{ cursor: string; messageId: string } | null> {
     await this.ensureVisibilityMigrated(threadId);
     const visKey = MessageKeys.threadVisibility(threadId);
-    const CHUNK = 20;
+    const browser = options?.evidence === 'browser_timeline';
+    const CHUNK = browser ? 100 : 20;
     const staleIds: string[] = [];
     let offset = 0;
 
@@ -3060,22 +3097,30 @@ export class RedisMessageStore {
       const raw = await this.redis.zrevrange(visKey, offset, offset + CHUNK - 1, 'WITHSCORES');
       if (raw.length === 0) break;
 
+      const browserMessages = browser
+        ? await this.readBrowserVisibilityMetadata(
+            raw.filter((_, index) => index % 2 === 0),
+            options?.viewerUserId ?? '',
+          )
+        : undefined;
+
       // Parse WITHSCORES pairs: [id, score, id, score, ...]
       for (let i = 0; i < raw.length; i += 2) {
         const id = raw[i]!;
         const score = Number(raw[i + 1]);
-        const data = await this.redis.hgetall(MessageKeys.detail(id));
-        if (!data || !data.id) {
-          staleIds.push(id);
-          continue;
-        }
-        const msg = this.hydrateHash(data as Record<string, string>);
+        const msg = browserMessages
+          ? browserMessages[i / 2]
+          : this.hydrateHash(await this.redis.hgetall(MessageKeys.detail(id)));
         if (!msg) {
           staleIds.push(id);
           continue;
         }
         const eligible =
-          options?.evidence === 'durable_owner_read' ? isDurableOwnerReadEvidence(msg) : isTimelinePublished(msg);
+          options?.evidence === 'browser_timeline'
+            ? options.viewerUserId !== undefined && isBrowserHistoryMessageVisibleToViewer(msg, options.viewerUserId)
+            : options?.evidence === 'durable_owner_read'
+              ? isDurableOwnerReadEvidence(msg)
+              : isTimelinePublished(msg);
         if (!eligible) continue;
         if (!passesManagedHoldViewerBoundary(msg, options?.viewerUserId)) continue;
         if (msg.deletedAt) continue;
@@ -3527,6 +3572,8 @@ export class RedisMessageStore {
     // but no messages (e.g. after all messages were individually deleted).
     pipeline.del(MessageKeys.threadVisibility(threadId));
     pipeline.del(MessageKeys.threadVisibilityMeta(threadId));
+    pipeline.del(MessageKeys.appendPending(threadId));
+    pipeline.srem(MessageKeys.APPEND_PENDING_THREADS, threadId);
     pipeline.del(MessageKeys.legacyQueueExposureIndex(threadId));
 
     // Note: We don't clean up global timeline, user timeline, or mention sets
@@ -3661,10 +3708,39 @@ export class RedisMessageStore {
     return result;
   }
 
+  async compareAndSetTargetResponse(
+    id: string,
+    expectedRevision: number,
+    next: import('@cat-cafe/shared').TargetResponseRecord,
+  ): Promise<StoredMessage | null> {
+    const changed = await this.redis.eval(
+      `
+if redis.call('EXISTS',KEYS[1]) == 0 then return 0 end
+if redis.call('HGET',KEYS[1],'recall') or redis.call('HGET',KEYS[1],'_tombstone') then return 0 end
+local raw=redis.call('HGET',KEYS[1],'extra')
+if not raw or raw == '' then return 0 end
+local extra=cjson.decode(raw)
+local prior=extra.targetResponse
+local next=cjson.decode(ARGV[2])
+if not prior then
+  local receipt=extra.pluginAddressedReceipt
+  if tonumber(ARGV[1]) ~= 0 or next.revision ~= 1 or not receipt or
+     receipt.targetId ~= next.targetId or receipt.inputMessageId ~= next.inputMessageId then return 0 end
+elseif prior.revision ~= tonumber(ARGV[1]) or next.revision ~= prior.revision+1 or
+   next.targetId ~= prior.targetId or next.inputMessageId ~= prior.inputMessageId or
+   next.execution.id ~= prior.execution.id then return 0 end
+extra.targetResponse=next
+redis.call('HSET',KEYS[1],'extra',cjson.encode(extra))
+return 1`,
+      1,
+      MessageKeys.detail(id),
+      String(expectedRevision),
+      JSON.stringify(next),
+    );
+    return Number(changed) === 1 ? this.getById(id) : null;
+  }
+
   async updateExtra(id: string, extra: HostMessageExtra): Promise<StoredMessage | null> {
-    const msg = await this.getById(id);
-    if (!msg) return null;
-    const { hostExtra: current, pluginMessage } = splitMessageExtra(msg.extra);
     const {
       messageSearchAnswer: _stripAnswer,
       pluginMessage: _stripPlugin,
@@ -3679,19 +3755,66 @@ export class RedisMessageStore {
       collectiveWorkDelegationV1: _stripCollectiveDelegation,
       ...hostPatch
     } = extra as Record<string, unknown>;
-    const merged = { ...current, ...hostPatch };
-    const updated = await this.redis.eval(
-      UPDATE_EXTRA_IF_NOT_RECALLED_LUA,
-      1,
-      MessageKeys.detail(id),
-      serializeExtra(merged ?? {}),
-      pluginMessage ? JSON.stringify(pluginMessage) : '',
-    );
-    if (Number(updated) !== 1) return null;
-    const result = await this.getById(id);
-    if (result && hostPatch.rich !== undefined && JSON.stringify(current?.rich) !== JSON.stringify(result.extra?.rich))
-      notifyMessageTimelineChange(this, result);
-    return result;
+    const key = MessageKeys.detail(id);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = await this.redis.hgetall(key);
+      const msg = this.hydrateHash(snapshot);
+      if (!msg) return null;
+      const { pluginMessage } = splitMessageExtra(msg.extra);
+      const merged = splitMessageExtra({ ...msg.extra, ...hostPatch }).hostExtra;
+      const updated = Number(
+        await this.redis.eval(
+          UPDATE_EXTRA_IF_NOT_RECALLED_LUA,
+          1,
+          key,
+          serializeExtra(merged),
+          pluginMessage ? JSON.stringify(pluginMessage) : '',
+          snapshot.extra ?? '',
+        ),
+      );
+      if (updated === -1) continue;
+      if (updated !== 1) return null;
+      const result = await this.getById(id);
+      if (
+        result &&
+        hostPatch.rich !== undefined &&
+        JSON.stringify(msg.extra?.rich) !== JSON.stringify(result.extra?.rich)
+      )
+        notifyMessageTimelineChange(this, result);
+      return result;
+    }
+    throw Object.assign(new Error(`Message extra changed during update: ${id}`), { statusCode: 503 });
+  }
+
+  async setInteractiveBlockState(
+    id: string,
+    blockId: string,
+    state: InteractiveBlockState,
+  ): Promise<StoredMessage | null> {
+    const key = MessageKeys.detail(id);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = await this.redis.hgetall(key);
+      const msg = this.hydrateHash(snapshot);
+      if (!msg) return null;
+      const previousRich = JSON.stringify(msg.extra?.rich);
+      const updated = applyInteractiveBlockState(msg, blockId, state);
+      if (!updated) return null;
+      const result = Number(
+        await this.redis.eval(
+          UPDATE_STREAM_METADATA_LUA,
+          1,
+          key,
+          JSON.stringify({ extra: serializeHostExtra(updated.extra) }),
+          '',
+          snapshot.extra ?? '',
+        ),
+      );
+      if (result === 0) continue;
+      if (result === -1) return null;
+      if (previousRich !== JSON.stringify(updated.extra?.rich)) notifyMessageTimelineChange(this, updated);
+      return updated;
+    }
+    throw Object.assign(new Error(`Interactive state changed during save: ${id}`), { statusCode: 503 });
   }
 
   async compareAndTransitionCustodyOffer(
@@ -3751,43 +3874,50 @@ export class RedisMessageStore {
   }
 
   async augmentStreamMetadata(id: string, patch: StreamMetadataAugmentInput): Promise<StoredMessage | null> {
-    const msg = await this.getById(id);
-    if (!msg) return null;
-    const previousRich = JSON.stringify(msg.extra?.rich);
-    const augmented = applyStreamMetadataAugment(msg, patch);
-    const fields: Record<string, string> = {};
-    if (patch.thinking && augmented.thinking) fields.thinking = augmented.thinking;
-    if (patch.metadata && augmented.metadata) fields.metadata = JSON.stringify(augmented.metadata);
-    if (patch.toolEvents?.length && augmented.toolEvents) fields.toolEvents = JSON.stringify(augmented.toolEvents);
-    if (patch.replyTo && augmented.replyTo) fields.replyTo = augmented.replyTo;
-    if (patch.mentionsUser && augmented.mentionsUser) fields.mentionsUser = '1';
-    const { pluginMessage } = splitMessageExtra(augmented.extra);
-    if (patch.extra && augmented.extra) fields.extra = serializeHostExtra(augmented.extra);
-    if (Object.keys(fields).length > 0) {
-      await this.redis.eval(
-        withUserMentionIndex(`
-        local fields = cjson.decode(ARGV[1])
-        for field, value in pairs(fields) do redis.call('HSET', KEYS[1], field, value) end
-        if ARGV[2] ~= '' then redis.call('HSETNX', KEYS[1], 'pluginMessage', ARGV[2]) end
-        return 1
-      `),
-        1,
-        MessageKeys.detail(id),
-        JSON.stringify(fields),
-        pluginMessage ? JSON.stringify(pluginMessage) : '',
-      );
+    const key = MessageKeys.detail(id);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = await this.redis.hgetall(key);
+      const msg = this.hydrateHash(snapshot);
+      if (!msg) return null;
+      const previousRich = JSON.stringify(msg.extra?.rich);
+      const augmented = applyStreamMetadataAugment(msg, patch);
+      const fields: Record<string, string> = {};
+      if (patch.thinking && augmented.thinking) fields.thinking = augmented.thinking;
+      if (patch.metadata && augmented.metadata) fields.metadata = JSON.stringify(augmented.metadata);
+      if (patch.toolEvents?.length && augmented.toolEvents) fields.toolEvents = JSON.stringify(augmented.toolEvents);
+      if (patch.replyTo && augmented.replyTo) fields.replyTo = augmented.replyTo;
+      if (patch.mentionsUser && augmented.mentionsUser) fields.mentionsUser = '1';
+      const { pluginMessage } = splitMessageExtra(augmented.extra);
+      if (patch.extra && augmented.extra) fields.extra = serializeHostExtra(augmented.extra);
+      if (Object.keys(fields).length > 0) {
+        const result = Number(
+          await this.redis.eval(
+            UPDATE_STREAM_METADATA_LUA,
+            1,
+            key,
+            JSON.stringify(fields),
+            pluginMessage ? JSON.stringify(pluginMessage) : '',
+            snapshot.extra ?? '',
+          ),
+        );
+        if (result === 0) continue;
+        if (result === -1) return null;
+      }
+      const updated = (await this.getById(id)) ?? augmented;
+      if (patch.mentionsUser || (patch.extra?.rich && previousRich !== JSON.stringify(updated.extra?.rich)))
+        notifyMessageTimelineChange(this, updated);
+      return updated;
     }
-    const updated = (await this.getById(id)) ?? augmented;
-    if (patch.mentionsUser || (patch.extra?.rich && previousRich !== JSON.stringify(updated.extra?.rich)))
-      notifyMessageTimelineChange(this, updated);
-    return updated;
+    throw Object.assign(new Error(`Stream metadata changed during update: ${id}`), { statusCode: 503 });
   }
 
   async commitLifecycleResponseTerminal(
     id: string,
     patch: LifecycleResponseTerminalPatch,
   ): Promise<CommitLifecycleResponseTerminalResult> {
-    return this.commitLifecycleResponseTerminalInternal(id, patch);
+    const result = await this.commitLifecycleResponseTerminalInternal(id, patch);
+    if (result.kind === 'applied' || result.kind === 'replayed') notifyMessageTimelineChange(this, result.message);
+    return result;
   }
 
   private async commitLifecycleResponseTerminalInternal(
@@ -3796,11 +3926,9 @@ export class RedisMessageStore {
   ): Promise<CommitLifecycleResponseTerminalResult> {
     const key = MessageKeys.detail(id);
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      // Read the expected lifecycle before hydrating the full message. If a child
-      // settles between these reads, the Lua comparison fails instead of blessing
-      // a terminal state derived from mismatched snapshots.
-      const expectedLifecycleRaw = (await this.redis.hget(key, 'lifecycle')) ?? '';
-      const current = await this.getById(id);
+      // Raw CAS tokens and hydrated values must describe the same snapshot.
+      const snapshot = await this.redis.hgetall(key);
+      const current = this.hydrateHash(snapshot);
       if (!current) return { kind: 'not_found' };
       const prepared = prepareRedisLifecycleResponseTerminal(current, patch);
       if (prepared.kind === 'result') {
@@ -3819,7 +3947,12 @@ export class RedisMessageStore {
           key,
           MessageKeys.threadVisibility(current.threadId),
           MessageKeys.threadVisibilityMeta(current.threadId),
-          ...lifecycleResponseTerminalLuaArgs(patch, prepared.nextMessage, expectedLifecycleRaw),
+          ...lifecycleResponseTerminalLuaArgs(
+            patch,
+            prepared.nextMessage,
+            snapshot.lifecycle ?? '',
+            snapshot.extra ?? '',
+          ),
         ),
       );
       // Both codes mean the snapshot changed after our read. Re-read even when
@@ -3839,9 +3972,23 @@ export class RedisMessageStore {
   async commitLifecyclePreAdmissionFailure(
     input: LifecyclePreAdmissionFailureInput,
   ): Promise<CommitLifecyclePreAdmissionFailureResult> {
+    const result = await this.commitLifecyclePreAdmissionFailureInternal(input);
+    if (result.kind === 'applied' || result.kind === 'replayed') {
+      notifyMessageTimelineChange(this, result.inputMessage);
+      notifyMessageTimelineChange(this, result.failureMessage);
+    }
+    return result;
+  }
+
+  private async commitLifecyclePreAdmissionFailureInternal(
+    input: LifecyclePreAdmissionFailureInput,
+  ): Promise<CommitLifecyclePreAdmissionFailureResult> {
     const source = await this.getById(input.sourceMessageId);
     if (!source) return { kind: 'not_found' };
-    const idempotencyKey = preAdmissionFailureIdempotencyKey(input.expectedEntryId);
+    const idempotencyKey = preAdmissionFailureIdempotencyKey(
+      input.expectedEntryId,
+      input.claim ? input.requestedTargets : undefined,
+    );
     const existingFailure = await this.getByIdempotencyKey('system', source.threadId, idempotencyKey);
     if (existingFailure) {
       if (!matchesLifecyclePreAdmissionFailure(existingFailure, source, input)) {
@@ -3896,11 +4043,18 @@ export class RedisMessageStore {
       input.failedAt < source.timestamp ||
       input.requestedTargets.some((target) => typeof target !== 'string' || target.length === 0) ||
       uniqueTargets.size !== input.requestedTargets.length ||
+      (input.claim && input.requestedTargets.length === 0) ||
       (!isQueuedInput && input.requestedTargets.length === 0) ||
       (!isQueuedInput && !isDeliveredInput && !isPublicAgentWake)
     ) {
       return { kind: 'conflict', reason: 'invalid_failure', inputMessage: source };
     }
+    if (
+      input.claim &&
+      (!(input.claim.ledger instanceof RedisQueueLedgerStore) ||
+        !input.claim.ledger.usesRedisClient(this.redisAdmissionIdentity))
+    )
+      throw new Error('pre-admission failure requires the matching Redis Queue ledger');
     const inputIdentity = lifecycleInputIdentityForStoredMessage(source);
     const assigned = assignLifecycleDispatchTargetsMetadata(source.lifecycle, inputIdentity, input.requestedTargets);
     if (assigned.kind === 'conflict') {
@@ -3947,10 +4101,22 @@ export class RedisMessageStore {
       return { kind: 'conflict', reason: 'invalid_failure', inputMessage: source };
     }
     await this.ensureVisibilityMigrated(source.threadId);
+    const wake = input.claim?.makeWake?.(failureId);
+    if (wake) assertQueueLedgerEntry(wake);
+    const wakeThreadId = wake?.threadId ?? source.threadId;
+    const ledgerKeys = input.claim
+      ? [
+          QueueLedgerKeys.entries(source.threadId),
+          QueueLedgerKeys.order(wakeThreadId),
+          QueueLedgerKeys.privateAdmissions(wakeThreadId),
+          QueueLedgerKeys.entries(wakeThreadId),
+        ]
+      : [];
     const result = (await this.redis.eval(
       COMMIT_LIFECYCLE_PRE_ADMISSION_FAILURE_LUA,
-      1,
+      1 + ledgerKeys.length,
       MessageKeys.detail(source.id),
+      ...ledgerKeys,
       this.keyPrefix,
       failureId,
       source.threadId,
@@ -3966,6 +4132,10 @@ export class RedisMessageStore {
       String(this.ttlSeconds ?? 0),
       isQueuedInput ? 'queued_input' : isDeliveredInput ? 'delivered_input' : 'public_wake',
       JSON.stringify(failureInput.from),
+      input.claim?.id ?? '',
+      JSON.stringify(input.requestedTargets),
+      wake ? JSON.stringify(wake) : '',
+      wake ? queueLedgerAdmissionFingerprint(wake) : '',
     )) as [number | string, string];
     const outcome = Number(result[0]);
     if (outcome === -1) return { kind: 'not_found' };
@@ -4032,7 +4202,10 @@ export class RedisMessageStore {
     const locked = await this.withLifecycleDispatchLock(id, () =>
       this.advanceLifecycleInputDispatchUnlocked(id, patch),
     );
-    if (locked !== null) return locked;
+    if (locked !== null) {
+      if (locked.kind === 'applied' || locked.kind === 'replayed') notifyMessageTimelineChange(this, locked.message);
+      return locked;
+    }
     const message = await this.getById(id);
     if (!message) return { kind: 'not_found' };
     return { kind: 'conflict', reason: 'contended', message };
@@ -4078,7 +4251,18 @@ export class RedisMessageStore {
       if (transition.kind === 'conflict') return { ...transition, message };
       if (transition.kind === 'replayed') return { kind: 'replayed', message };
       const outcome = Number(
-        await this.redis.eval(CAS_LIFECYCLE_METADATA_LUA, 1, key, raw ?? '', JSON.stringify(transition.lifecycle)),
+        await this.redis.eval(
+          CAS_LIFECYCLE_METADATA_LUA,
+          3,
+          key,
+          MessageKeys.appendPending(message.threadId),
+          MessageKeys.APPEND_PENDING_THREADS,
+          raw ?? '',
+          JSON.stringify(transition.lifecycle),
+          hasUnresolvedLifecycleAppend(transition.lifecycle) ? '1' : '0',
+          message.threadId,
+          id,
+        ),
       );
       if (outcome === 0) continue;
       if (outcome === -1) return { kind: 'not_found' };
@@ -4104,6 +4288,11 @@ export class RedisMessageStore {
         Promise.all(keys.map((key) => this.redis.hget(key, 'lifecycle'))),
       ]);
       if (messages.some((message) => !message)) return { kind: 'not_found' };
+      for (const [index, raw] of rawLifecycles.entries()) {
+        const lifecycle = raw ? safeParseLifecycleMetadata(raw) : undefined;
+        if (raw && !lifecycle) return { kind: 'conflict', reason: 'input_lifecycle_conflict' };
+        messages[index]!.lifecycle = lifecycle;
+      }
       const prepared = prepareLifecycleAppendAdmission(messages as StoredMessage[], input);
       if (prepared.kind !== 'prepared') return prepared;
       if (prepared.replayed) {
@@ -4112,8 +4301,20 @@ export class RedisMessageStore {
       const argv = prepared.lifecycles.flatMap((lifecycle, index) => [
         rawLifecycles[index] ?? '',
         JSON.stringify(lifecycle),
+        hasUnresolvedLifecycleAppend(lifecycle) ? '1' : '0',
+        ids[index]!,
       ]);
-      const outcome = Number(await this.redis.eval(CAS_LIFECYCLE_APPEND_ADMISSION_LUA, keys.length, ...keys, ...argv));
+      const outcome = Number(
+        await this.redis.eval(
+          CAS_LIFECYCLE_APPEND_ADMISSION_LUA,
+          keys.length + 2,
+          ...keys,
+          MessageKeys.appendPending(input.threadId),
+          MessageKeys.APPEND_PENDING_THREADS,
+          ...argv,
+          input.threadId,
+        ),
+      );
       if (outcome === 0) continue;
       if (outcome === -1) return { kind: 'not_found' };
       if (outcome === -2) return { kind: 'conflict', reason: 'scope_mismatch' };
@@ -4125,6 +4326,25 @@ export class RedisMessageStore {
       return { kind: 'applied', messages: applied as StoredMessage[] };
     }
     return { kind: 'conflict', reason: 'response_lifecycle_conflict' };
+  }
+
+  async listUnresolvedAppendMessages(threadId: string): Promise<StoredMessage[]> {
+    const ids = await this.redis.smembers(MessageKeys.appendPending(threadId));
+    const messages = await Promise.all(ids.map((id) => this.getById(id)));
+    return messages.filter((message): message is StoredMessage =>
+      Boolean(
+        message &&
+          message.threadId === threadId &&
+          !message.recall &&
+          !message._tombstone &&
+          !message.deletedAt &&
+          hasUnresolvedLifecycleAppend(message.lifecycle),
+      ),
+    );
+  }
+
+  async listUnresolvedAppendThreadIds(): Promise<string[]> {
+    return this.redis.smembers(MessageKeys.APPEND_PENDING_THREADS);
   }
 
   commitLifecycleAppendRecovery(
@@ -4353,3 +4573,7 @@ export class RedisMessageStore {
     }
   }
 }
+
+import { ConciergeKeys } from '../../../../concierge/concierge-keys.js';
+import { WATCHER_OUTPUT_FENCE_LUA } from '../../../../concierge/watcher/watcher-output-fence.js';
+import { ThreadKeys } from '../redis-keys/thread-keys.js';
