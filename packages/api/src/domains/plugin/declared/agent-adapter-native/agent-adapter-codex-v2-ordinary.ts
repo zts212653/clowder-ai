@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { catRegistry, runtimeProviderInteractionRequestSchema } from '@cat-cafe/shared';
+import { catRegistry, runtimeProviderInteractionRequestSchema, type SessionRecord } from '@cat-cafe/shared';
 import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { finalizeCodexAccountEnvironment } from '../../../../config/codex-account-environment.js';
@@ -9,7 +9,9 @@ import { codexConfigRecord, readCodexLaunchProjection } from '../../../../config
 import { assertNoWindowsCodexManagedPolicies } from '../../../../config/codex-managed-support.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../../config/codex-ordinary-native-profile.js';
 import { loadMcpClient, loadMcpHttp } from '../../../../utils/lazy-mcp-sdk.js';
+import { pathsEqual } from '../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../utils/windows-provider-host.js';
+import type { FrozenExecutionBinding } from '../../../cats/services/agents/invocation/execution-account-binding.js';
 import { buildCodexNativeEffectGuardArgs } from '../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
 import { CODEX_APPS_WRITE_APPROVAL_ARGS } from '../../../cats/services/agents/providers/codex-app-approval-routing.js';
 import {
@@ -22,7 +24,7 @@ import { captureCodexMcpInput } from '../../../cats/services/agents/providers/co
 import { buildCodexMcpLaunch } from '../../../cats/services/agents/providers/codex-mcp-launch.js';
 import type { AgentService } from '../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import { codexV2OAuthRoleRef } from './agent-adapter-codex-v2-oauth.js';
+import { codexV2OAuthNativeId, codexV2OAuthReceipt, codexV2OAuthRoleRef } from './agent-adapter-codex-v2-oauth.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';
 import { approvedCodexNativeMcpInventory } from './codex-v2-ordinary-approved-inventory.js';
@@ -66,6 +68,55 @@ export function captureOrdinaryCodexOptions(catId: string): AgentService['captur
   };
 }
 
+function ordinaryCodexScopeKey(
+  owner: { userId: string; threadId: string; catId: string },
+  durableSessionId: string,
+  projectRoot: string,
+  cwd: string,
+  profileRevision: string,
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'ordinary-codex',
+        owner.userId,
+        owner.threadId,
+        owner.catId,
+        durableSessionId,
+        projectRoot,
+        cwd,
+        profileRevision,
+      ]),
+    )
+    .digest('hex');
+}
+
+/** Local preview only. A missing receipt permits Host context recovery, never authorizes a native UUID. */
+export async function canRecoverOrdinaryCodexHistory(record: SessionRecord, binding: FrozenExecutionBinding) {
+  // Only the registered ordinary native transport can contribute this captured profile.
+  const profile = binding.providerOptions?.codexOrdinaryNativeProfile;
+  const { workingDirectory } = binding.workspace;
+  if (
+    process.platform !== 'win32' ||
+    !workingDirectory ||
+    !profile ||
+    binding.executionAccount ||
+    binding.implementation?.key !== codexV2OAuthRoleRef ||
+    !ordinaryCodexRole(record.catId) ||
+    !record.cliSessionId ||
+    !codexV2OAuthNativeId.test(record.cliSessionId)
+  )
+    return false;
+  const cwd = await realpath(workingDirectory);
+  const priorWorkspace = record.workingDirectory ?? record.hostExecutionBoundary?.workspaceRoot;
+  if (priorWorkspace && !pathsEqual(priorWorkspace, cwd)) return false;
+  const projectRoot = await realpath(binding.projectRoot);
+  if (record.hostExecutionBoundary && !pathsEqual(record.hostExecutionBoundary.projectRoot, projectRoot)) return false;
+  assertNoWindowsCodexManagedPolicies(profile.credentialHome);
+  const key = ordinaryCodexScopeKey(record, record.id, projectRoot, cwd, profile.revision);
+  return !(await codexV2OAuthReceipt(key, record.cliSessionId, false));
+}
+
 export async function readOrdinaryCodexScope(
   context: AgentAdapterV2HostContext | undefined,
   job: WindowsProviderHostScope,
@@ -95,20 +146,13 @@ export async function readOrdinaryCodexScope(
   if (profile.revision !== ordinary.profile.revision) rejected('ordinary Codex login or native MCP scope changed');
   assertNoWindowsCodexManagedPolicies(profile.credentialHome);
   const projectRoot = await realpath(launch.projectRoot);
-  const key = createHash('sha256')
-    .update(
-      JSON.stringify([
-        'ordinary-codex',
-        job.execution.userId,
-        job.execution.threadId,
-        launch.catId,
-        launch.durableSessionId,
-        projectRoot,
-        cwd,
-        profile.revision,
-      ]),
-    )
-    .digest('hex');
+  const key = ordinaryCodexScopeKey(
+    { userId: job.execution.userId, threadId: job.execution.threadId, catId: launch.catId },
+    launch.durableSessionId,
+    projectRoot,
+    cwd,
+    profile.revision,
+  );
   return {
     key,
     cwd,

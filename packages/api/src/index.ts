@@ -7629,6 +7629,16 @@ async function initializeApi(
   // Session chain (F24)
   await app.register(sessionChainRoutes, {
     inspectLocalSession,
+    canRecoverOrdinaryCodexHistory: async (record) => {
+      const { listPendingHoldWaits } = await import('./domains/ball-custody/hold-wait-projection.js');
+      const { canRecoverOrdinaryCodexHistory } = await import(
+        './domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-ordinary.js'
+      );
+      if (!(await canRecoverOrdinaryCodexHistory(record, await captureLocalImportBinding(record)))) return false;
+      return !listPendingHoldWaits(dynamicTaskStore.listHoldWaitCandidates()).some(
+        (wait) => wait.threadId === record.threadId && wait.catId === record.catId && wait.userId === record.userId,
+      );
+    },
     resolveImportExecutionBoundary: async (input, metadata) => {
       const binding = await captureLocalImportBinding(input);
       if (

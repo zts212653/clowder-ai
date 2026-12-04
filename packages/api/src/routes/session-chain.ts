@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { sessionCacheRuntimeKey } from '../domains/cats/services/session/cache/session-cache-runtime.js';
 import { projectSessionCacheWarmth } from '../domains/cats/services/session/cache/session-cache-warmth.js';
@@ -38,7 +39,11 @@ import type { RuntimeSessionMetadata } from '../domains/cats/services/runtime-se
 import type { IRuntimeSessionStore } from '../domains/cats/services/runtime-session/RuntimeSessionStore.js';
 import { backfillBoundSessionHistory } from '../domains/cats/services/session/BoundSessionHistoryImporter.js';
 import type { ISessionSealer } from '../domains/cats/services/session/SessionSealer.js';
-import { catMayReadSession, isWatcherPanelSession } from '../domains/cats/services/session/session-scope.js';
+import {
+  catMayReadSession,
+  isHomeSession,
+  isWatcherPanelSession,
+} from '../domains/cats/services/session/session-scope.js';
 import type { TranscriptReader } from '../domains/cats/services/session/TranscriptReader.js';
 import {
   canReadThreadRecord,
@@ -47,7 +52,7 @@ import {
   threadAccessDeniedBody,
   threadRecordAccessDeniedBody,
 } from '../domains/cats/services/session/thread-access-policy.js';
-import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import { type IMessageStore, isTimelinePublished } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type {
   ISessionChainStore,
   RestoreActiveSessionResult,
@@ -55,6 +60,7 @@ import type {
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { LocalSessionMetadata } from '../domains/cats/services/types.js';
 import { canAccessThread, isSharedDefaultThread } from '../domains/guides/guide-state-access.js';
+import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { pathsEqual } from '../utils/project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
@@ -70,6 +76,14 @@ const restoreSessionSchema = z
     expectedActiveSessionId: z.string().min(1).max(200).nullable().optional(),
   })
   .strict();
+const codexMigrationSchema = z.strictObject({
+  threadId: z.string().min(1).max(200),
+  catId: z.string().min(1).max(200),
+  nativeSessionId: z.string().uuid(),
+  contextMessageId: z.string().min(1).max(200),
+  contextSha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
 const listSessionPageSchema = z.object({
   view: z.literal('import').optional(),
   catId: z.string().optional(),
@@ -89,6 +103,7 @@ interface SessionChainRouteOptions extends FastifyPluginOptions, LocalSessionImp
     input: { catId: CatId; threadId: string; userId: string },
     metadata: LocalSessionMetadata,
   ) => Promise<ImportedSessionPreparation>;
+  canRecoverOrdinaryCodexHistory?: (record: SessionRecord) => Promise<boolean>;
   sessionChainStore: ISessionChainStore;
   threadStore: IThreadStore;
   messageStore?: IMessageStore;
@@ -358,6 +373,51 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     isSessionSwitchBusy,
   } = opts;
 
+  async function previewCodexMigration(session: SessionRecord, ownerUserId: string, contextMessageId: string) {
+    const thread = await threadStore.get(session.threadId);
+    if (thread?.createdBy !== ownerUserId || thread.externalRuntimeAnchorState || session.userId !== ownerUserId)
+      return;
+    const { catId, cliSessionId, hostExecutionBoundary: boundary, threadId } = session;
+    if (
+      !isHomeSession(session) ||
+      session.chainKey ||
+      !cliSessionId ||
+      session.externalImport ||
+      session.nativeSessionBinding ||
+      (boundary &&
+        (boundary.clientId !== 'openai' ||
+          boundary.carrier !== 'codex_app_server' ||
+          boundary.implementationKey !== 'builtin:codex' ||
+          boundary.accountRef !== null)) ||
+      !(await sessionChainStore.isActiveOwnerSession(session.id, cliSessionId))
+    )
+      return;
+    const message = await messageStore?.getById(contextMessageId);
+    if (
+      !message ||
+      message.threadId !== threadId ||
+      message.userId !== ownerUserId ||
+      message.catId !== catId ||
+      message.deletedAt ||
+      !isTimelinePublished(message) ||
+      message.lifecycle?.kind !== 'response' ||
+      message.lifecycle.status !== 'completed' ||
+      !message.content.trim()
+    )
+      return;
+    if (!(await opts.canRecoverOrdinaryCodexHistory?.(session).catch(() => false))) return;
+    return {
+      threadId,
+      catId,
+      nativeSessionId: cliSessionId,
+      context: {
+        id: message.id,
+        sha256: createHash('sha256').update(message.content).digest('hex'),
+        excerpt: message.content.slice(0, 1200),
+      },
+    };
+  }
+
   app.get<{
     Params: { threadId: string };
     Querystring: { catId?: string; limit?: string; offset?: string; view?: 'import' };
@@ -457,6 +517,7 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
 
   app.get<{
     Params: { sessionId: string };
+    Querystring: { codexMigrationContextMessageId?: string };
   }>('/api/sessions/:sessionId', async (request, reply) => {
     const userId = resolveUserId(request, { defaultUserId: 'default-user' });
     if (!userId) {
@@ -491,7 +552,16 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     const callerCatId = request.headers['x-cat-id'] as string | undefined;
     if (callerCatId && isWatcherPanelSession(session)) return reply.status(404).send({ error: 'Session not found' });
 
-    return reply.send(await attachRuntimeSessionSummary(session, runtimeSessionStore));
+    const visible = await attachRuntimeSessionSummary(session, runtimeSessionStore);
+    const contextMessageId = request.query.codexMigrationContextMessageId;
+    if (contextMessageId === undefined) return reply.send(visible);
+    if (!isDirectLoopbackRequest(request) || resolveOwnerGate(userId) || callerCatId || thread.createdBy !== userId)
+      return reply.status(403).send({ code: 'CODEX_MIGRATION_OWNER_REQUIRED' });
+    if (typeof contextMessageId !== 'string' || !contextMessageId || contextMessageId.length > 200)
+      return reply.status(400).send({ code: 'CODEX_MIGRATION_CONTEXT_REQUIRED' });
+    const migration = await previewCodexMigration(session, userId, contextMessageId);
+    if (!migration) return reply.status(409).send({ code: 'CODEX_MIGRATION_UNAVAILABLE' });
+    return reply.send({ ...visible, codexMigration: migration });
   });
 
   // POST /api/sessions/:sessionId/seal — manual, idle-only session rotation.
@@ -500,6 +570,7 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
   // owns creation of its fresh session.
   app.post<{
     Params: { sessionId: string };
+    Body: { codexMigration?: unknown } | undefined;
   }>('/api/sessions/:sessionId/seal', async (request, reply) => {
     const userId = resolveUserId(request, { defaultUserId: 'default-user' });
     if (!userId) {
@@ -510,6 +581,12 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
       reply.status(503);
       return { error: 'Session sealing is temporarily unavailable', code: 'SESSION_SEAL_UNAVAILABLE' };
     }
+
+    const migrationSelection = request.body?.codexMigration;
+    const migration = migrationSelection === undefined ? undefined : codexMigrationSchema.safeParse(migrationSelection);
+    if (migration && !migration.success) return reply.status(400).send({ code: 'CODEX_MIGRATION_SELECTION_INVALID' });
+    if (migration && (!isDirectLoopbackRequest(request) || resolveOwnerGate(userId) || request.headers['x-cat-id']))
+      return reply.status(403).send({ code: 'CODEX_MIGRATION_OWNER_REQUIRED' });
 
     const candidate = await resolveManualSealCandidate({
       sessionId: request.params.sessionId,
@@ -563,6 +640,27 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
 
     let seal;
     try {
+      if (migration?.success) {
+        const selection = migration.data;
+        const current = await sessionChainStore.get(session.id);
+        if (
+          !current ||
+          selection.threadId !== current.threadId ||
+          selection.catId !== current.catId ||
+          selection.nativeSessionId !== current.cliSessionId ||
+          !isSessionSwitchBusy ||
+          isSessionSwitchBusy(current.threadId, current.catId, current.userId)
+        )
+          return reply.status(409).send({ code: 'CODEX_MIGRATION_SELECTION_CHANGED' });
+        const preview = await previewCodexMigration(current, userId, selection.contextMessageId);
+        if (
+          !preview ||
+          preview.context.sha256 !== selection.contextSha256 ||
+          isSessionSwitchBusy(current.threadId, current.catId, current.userId) ||
+          !(await sessionChainStore.isActiveOwnerSession(current.id, selection.nativeSessionId))
+        )
+          return reply.status(409).send({ code: 'CODEX_MIGRATION_SELECTION_CHANGED' });
+      }
       seal = await sessionSealer.requestSeal({ sessionId: session.id, reason: 'manual' });
     } finally {
       sealGuard.release();
