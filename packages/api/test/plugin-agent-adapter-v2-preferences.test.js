@@ -96,7 +96,13 @@ test('live V2 options resolve the frozen thread override against each turn model
   );
 });
 
-function restartFixture({ beforeOpen, beforeTurnDone, release, modelMode = 'live' } = {}) {
+function restartFixture({
+  beforeOpen,
+  beforeTurnDone,
+  release,
+  revalidateInstructions = false,
+  modelMode = 'live',
+} = {}) {
   const calls = [];
   const ref = { pluginId: 'local.fixture-adapter', contributionId: 'fixture' };
   const registry = new SessionImplementationRegistry();
@@ -121,7 +127,7 @@ function restartFixture({ beforeOpen, beforeTurnDone, release, modelMode = 'live
     new AbortController().signal,
     false,
   );
-  registry.register(ref, () => provider);
+  registry.register(ref, () => Object.assign(provider, { revalidateInstructions }));
   const service = new RegisteredSessionAgentService({ catId: 'fixture', ref, registry });
   const executionPreferences = captureMemberExecutionPreferences(
     'fixture',
@@ -130,6 +136,7 @@ function restartFixture({ beforeOpen, beforeTurnDone, release, modelMode = 'live
   );
   return {
     calls,
+    stop: () => service.releaseAll('fixture-stop'),
     send: (invocationId, reasoningEffortOverride, effort = executionPreferences.effort, selection = {}) =>
       Array.fromAsync(
         service.invoke('hello', {
@@ -142,6 +149,7 @@ function restartFixture({ beforeOpen, beforeTurnDone, release, modelMode = 'live
           },
           ...(selection.nativeId ? { sessionId: selection.nativeId } : {}),
           ...(selection.signal ? { signal: selection.signal } : {}),
+          ...(selection.instructions ? { systemPrompt: selection.instructions } : {}),
           reasoningEffortOverride,
         }),
       ),
@@ -174,6 +182,60 @@ test('a refused release leaves the original configuration usable', async () => {
   assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
   assert.equal(calls.filter(({ action }) => action === 'startTurn').length, 2);
 });
+
+test('a preference change rejected before native binding keeps the pending Worker reusable and stoppable', async () => {
+  const { calls, send, stop } = restartFixture({
+    beforeOpen: () => ({ ok: true, binding: { state: 'pending_first_input' } }),
+    beforeTurnDone: () => ({ type: 'done', outcome: 'cancelled' }),
+  });
+  await send('first-pending');
+  const refused = (await send('change-while-pending', undefined, 'low')).at(-1);
+  assert.equal(refused.errorCode, 'resume_unavailable');
+  assert.equal(
+    calls.some(({ action }) => action === 'release'),
+    false,
+  );
+
+  await send('keep-first-preferences');
+  assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
+  assert.deepEqual(
+    calls.filter(({ action }) => action === 'startTurn').map(({ params }) => params.invocationId),
+    ['first-pending', 'keep-first-preferences'],
+  );
+  await stop();
+  assert.deepEqual(
+    calls.filter(({ action }) => action === 'release').map(({ params }) => params.reason),
+    ['fixture-stop'],
+  );
+});
+
+for (const [reason, change] of [
+  ['instructions_changed', { instructions: 'new instructions' }],
+  ['native_binding_changed', { nativeId: 'another-native' }],
+]) {
+  test('an unsupported release on ' + reason + ' keeps the old binding usable and stoppable', async () => {
+    let canRelease = false;
+    const { calls, send, stop } = restartFixture({
+      revalidateInstructions: true,
+      release: () => (canRelease ? { ok: true } : { ok: false, code: 'unsupported', reason: 'fixture refusal' }),
+    });
+    const old = { nativeId: 'exact-native', instructions: 'original instructions' };
+    assert.equal((await send('first', undefined, undefined, old)).at(-1).metadata.sessionId, 'exact-native');
+    const refused = await send('changed', undefined, undefined, { ...old, ...change });
+    assert.equal(refused.at(-1).errorCode, 'session_release_failed');
+
+    const restored = (await send('use-original', undefined, undefined, old)).at(-1);
+    assert.equal(restored.metadata.sessionId, 'exact-native');
+    assert.equal(restored.errorCode, undefined);
+    assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
+    canRelease = true;
+    await stop();
+    assert.deepEqual(
+      calls.filter(({ action }) => action === 'release').map(({ params }) => params.reason),
+      [reason, 'fixture-stop'],
+    );
+  });
+}
 
 test('failed teardown without a retained binding opens the exact native ID before the next turn', async () => {
   let available = false;

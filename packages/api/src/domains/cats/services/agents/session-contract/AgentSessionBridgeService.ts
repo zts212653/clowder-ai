@@ -132,7 +132,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
         }
         if (this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
         if (previous.ok) {
-          if (preferencesChanged && previous.binding.state !== 'bound') throw new SessionFailure('resume_unavailable');
+          if (preferencesChanged && previous.binding.state !== 'bound') {
+            restorePrevious = true;
+            throw new SessionFailure('resume_unavailable');
+          }
           if (!savedResume && previous.binding.state === 'bound') nativeSessionId = previous.binding.nativeSessionId;
           const reason = savedBindingChanged
             ? 'native_binding_changed'
@@ -144,7 +147,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
             if (restorePrevious) cached.availability = 'release_unconfirmed';
             const released = await provider.release(host.sessionId, reason);
             if (!released.ok) {
-              if (released.code === 'unsupported') cached.availability = 'current';
+              if (released.code === 'unsupported') {
+                restorePrevious = true;
+                cached.availability = 'current';
+              }
               throw new SessionFailure('session_release_failed', released.reason);
             }
             cached.availability = 'released';
