@@ -351,16 +351,15 @@ export function registerPluginManagerRoutes(app: FastifyInstance, options: Plugi
       return reply.status(503).send({ error: 'Plugin audit log is unavailable', code: 'AUDIT_UNAVAILABLE' });
     }
     try {
-      if (installRequest.source.kind === 'catalog' && options.installedMigration) {
-        const selectedCatalogId = installRequest.source.catalogId;
-        const selected = (await options.manager.list()).plugins.find(
-          (plugin) => plugin.source.kind === 'catalog' && plugin.source.catalogId === selectedCatalogId,
-        );
-        if (selected && options.installedMigration.applies(selected.pluginId)) {
-          await prepareDormantMigrationReplacement(options, request, access.operator, selected.pluginId);
-        }
-      }
-      const result = await options.manager.install(installRequest);
+      const migration = options.installedMigration;
+      const result =
+        migration && installRequest.source.kind === 'catalog'
+          ? await options.manager.install(installRequest, async (pluginId) => {
+              if (migration.applies(pluginId)) {
+                await prepareDormantMigrationReplacement(options, request, access.operator, pluginId);
+              }
+            })
+          : await options.manager.install(installRequest);
       await ensureInstalledMigration(options, request, reply, access.operator, result);
       return reply.status(201).send(result);
     } catch (error) {

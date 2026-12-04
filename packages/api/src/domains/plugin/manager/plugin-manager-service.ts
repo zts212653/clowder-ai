@@ -459,7 +459,10 @@ export class PluginManagerService {
     return { pluginId, pluginInstanceId: instance.pluginInstanceId };
   }
 
-  async install(request: PluginManagerInstallRequest): Promise<PluginManagerMutationResult> {
+  async install(
+    request: PluginManagerInstallRequest,
+    beforeCatalogInstall?: (pluginId: string) => Promise<void>,
+  ): Promise<PluginManagerMutationResult> {
     if (!this.options.installer) {
       throw new PluginManagerServiceError('INSTALL_UNAVAILABLE', 'Plugin installation is unavailable');
     }
@@ -505,6 +508,7 @@ export class PluginManagerService {
     if (!current.actions.install && !explicitReplacement) {
       throw new PluginManagerServiceError('ACTION_NOT_ALLOWED', 'Plugin cannot be installed from its current state');
     }
+    await beforeCatalogInstall?.(candidate.pluginId);
     const installer = this.options.installer;
     return this.running(candidate.pluginId, 'install', async () => {
       const installed = await installer.install({ request, candidate });
