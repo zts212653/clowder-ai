@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resolveCliEffortOverride } from '@cat-cafe/shared';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
+import { claudeV2CanaryPluginId as pluginId } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../agent-adapter-session-wire.js';
 import {
@@ -15,7 +16,6 @@ import {
   withClaudeV2CatalogProcess,
 } from './agent-adapter-claude-v2-process.js';
 
-const pluginId = 'local.agent-claude-code-sdk-candidate';
 const contributionId = 'claude-sdk';
 export const claudeV2CatalogRef = Object.freeze({ pluginId, contributionId });
 type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];

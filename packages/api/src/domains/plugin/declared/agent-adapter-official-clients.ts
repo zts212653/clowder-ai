@@ -1,4 +1,8 @@
 import type { PluginPackageProvenance } from '../host-inventory/types.js';
+import { openCodeV2CanaryRole } from './agent-adapter-native/opencode-run-json-role.js';
+
+export const codexV2CanaryPluginId = 'local.agent-codex-app-server-candidate';
+export const claudeV2CanaryPluginId = 'local.agent-claude-code-sdk-candidate';
 
 export const kimiAdapter = { pluginId: 'official.agent-kimi', contributionId: 'kimi' } as const;
 export const kimiAdapterRef = `plugin:${kimiAdapter.pluginId}/${kimiAdapter.contributionId}` as const;
@@ -32,3 +36,15 @@ export function matchesOfficialAgyNativeSource(source: PluginPackageProvenance |
       (source.kind === 'local-archive' && approvedAgyNativeArchives.has(digest)))
   );
 }
+
+/** A rejected native archive cannot receive a member prompt through portable Worker dispatch. */
+export const nativeSessionPluginIds: ReadonlySet<string> = new Set([
+  kimiAdapter.pluginId,
+  agyAdapter.pluginId,
+  'official.agent-codex',
+  'official.agent-claude-code',
+  'official.agent-dsh',
+  codexV2CanaryPluginId,
+  claudeV2CanaryPluginId,
+  openCodeV2CanaryRole.pluginId,
+]);

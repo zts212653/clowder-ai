@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { join } from 'node:path';
+import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { getRegisteredAcpConfig, isCatAvailable } from '../../../config/cat-config-loader.js';
+import { resolveActiveProjectRoot } from '../../../utils/active-project-root.js';
 import {
   type HostSessionImplementation,
   type SessionImplementationRegistry,
   sessionImplementationKey,
 } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
 import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
@@ -20,6 +24,7 @@ import {
   agentAdapterDetection,
   agentAdapterOptions,
 } from './agent-adapter-contract.js';
+import { nativeSessionPluginIds } from './agent-adapter-official-clients.js';
 import { type AgentAdapterV2HostContext, createAgentAdapterSessionProvider } from './agent-adapter-session-provider.js';
 
 type Ref = { pluginId: string; contributionId: string };
@@ -56,6 +61,24 @@ type CallOptions = {
   transport?: TransportInvoke;
   hostContext?: AgentAdapterV2HostContext;
 };
+
+function assertPortableMemberAccess(catId: string, ref: Ref, context?: AgentAdapterV2HostContext) {
+  const role = catRegistry.tryGet(catId)?.config;
+  const choice =
+    role?.agentProvider === undefined && role?.carrier === 'acp'
+      ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false })?.agentProvider
+      : role?.agentProvider;
+  if (choice !== sessionImplementationKey(ref) || !isCatAvailable(catId))
+    throw new HostProviderLaunchRejected('成员尚未启用或未绑定此 Agent 插件。');
+  if (
+    context?.nativeLaunch ||
+    context?.executionAccount ||
+    context?.toolExecutionPolicy ||
+    Object.keys(context?.accountEnv ?? {}).length
+  ) {
+    throw new HostProviderLaunchRejected('此 Agent 插件未获准使用成员的原生启动、账号或工具策略。');
+  }
+}
 
 export function createAgentAdapterAccess(
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
@@ -140,7 +163,7 @@ export function createAgentAdapterAccess(
       const declaration = runtime.agentAdapter(instance.pluginInstanceId, instance.packageDigest);
       const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
       if (!declaration || !lifetime || lifetime.aborted) return;
-      const transport = resolveTransport?.(admission, declaration, (action, params, signal, nativeRuntime) => {
+      const nativeTransport = resolveTransport?.(admission, declaration, (action, params, signal, nativeRuntime) => {
         const inspect = action === 'detect' ? nativeRuntime?.inspect?.bind(nativeRuntime) : undefined;
         const openProcess =
           action === 'openSession' || action === 'startTurn' || action === 'catalog'
@@ -171,7 +194,10 @@ export function createAgentAdapterAccess(
             : undefined;
         return runtime.invoke(instance.pluginInstanceId, action, params, { signal, nativeRuntime: port });
       });
-      if (!transport) return;
+      if (!nativeTransport && nativeSessionPluginIds.has(instance.pluginId)) return;
+      const transport: TransportInvoke =
+        nativeTransport ??
+        ((action, params, signal) => runtime.invoke(instance.pluginInstanceId, action, params, { signal }));
       const { sessionLifetime, windowsProviderHosts, usesSessionInstructions, captureInvocationOptionsFor } = transport;
       const ref = { pluginId: instance.pluginId, contributionId: declaration.id };
       const providers = new Map<string, HostSessionImplementation>();
@@ -180,8 +206,11 @@ export function createAgentAdapterAccess(
         ({ catId }) => {
           const provider = providers.get(catId) ?? {
             ...createAgentAdapterSessionProvider(
-              (action, params, signal, hostContext) =>
-                invoke(ref, action, params, { signal, lifetime, transport, hostContext }),
+              (action, params, signal, hostContext) => {
+                if (!nativeTransport && ['openSession', 'startTurn', 'input'].includes(action))
+                  assertPortableMemberAccess(catId, ref, hostContext);
+                return invoke(ref, action, params, { signal, lifetime, transport, hostContext });
+              },
               lifetime,
               declaration.operations.includes('input'),
               catId,

@@ -9,6 +9,7 @@ import { codexGatewayCredentialVersion } from '../../../../config/codex-executio
 import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import { appendCatCafeGithubWriteRouting } from '../../../cats/services/agents/providers/codex-app-approval-routing.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
+import { codexV2CanaryPluginId as pluginId } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../agent-adapter-session-wire.js';
 import { codexV2OAuthReceipt, codexV2OAuthRoleRef, readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
@@ -30,7 +31,6 @@ import {
   resolvePinnedExecutable,
 } from './agent-adapter-codex-v2-process.js';
 
-const pluginId = 'local.agent-codex-app-server-candidate';
 export { pluginId as codexV2CanaryPluginId };
 const contributionId = 'codex-app-server';
 const memberRef = codexV2OAuthRoleRef;
