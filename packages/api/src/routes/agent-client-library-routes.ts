@@ -15,7 +15,7 @@ import {
   readAgentClientProfileList,
   readAgentProviderConfiguration,
 } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
-import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter-access.js';
+import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import {
   readAgentClientLibraryConfiguration,
   resolveAgentClientLibrary,

@@ -4,8 +4,8 @@ import type {
   OpenSessionInput,
   TurnInput,
   TurnRef,
-} from '../../cats/services/agents/session-contract/types.js';
-import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+} from '../../../cats/services/agents/session-contract/types.js';
+import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import { agentAdapterDescription } from './agent-adapter-contract.js';
 import {
   agentAdapterCancelResultSchema,

@@ -16,9 +16,9 @@ import {
 } from '../../../cats/services/agents/providers/opencode-auto-approval.js';
 import { HostProviderLaunchRejected, SessionFailure } from '../../../cats/services/agents/session-contract/types.js';
 import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
-import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import { agentAdapterOpenResultSchema } from '../agent-adapter-session-wire.js';
+import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';
+import { agentAdapterOpenResultSchema } from '../agent-adapter/agent-adapter-session-wire.js';
 import { launchWindowsAgentAdapterProcess } from './agent-adapter-claude-v2-process.js';
 import {
   type OpenCodeRunJsonRole,

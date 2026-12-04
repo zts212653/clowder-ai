@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createCodexV2CanaryTransport } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-canary.js';
+import { createCodexV2CanaryTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js';
 import {
   codexV2OAuthReceipt,
   planCodexV2OAuthSettings,
-} from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-oauth.js';
+} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 
 const pluginId = 'local.agent-codex-app-server-candidate';
 const digest = 'sha512-MPiGzrhRhJGO0rEWm8OXz1eBdRcGeJTAfBtlr7r1ZQfjHMx8z+ZbXbDJ++OUOQI/qb9LUardng9ovsZOP1DoQw==';

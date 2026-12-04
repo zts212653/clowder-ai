@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { projectCodexV2OrdinaryHttpMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex-v2-ordinary-mcp.js';
+import { projectCodexV2OrdinaryHttpMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-mcp.js';
 
 test('shared HTTP credentials reach only native MCP and remain outside native config and shell env', () => {
   const credential = 'fixture-private-host-token';

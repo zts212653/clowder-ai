@@ -16,7 +16,10 @@ import type { EntrustedWorkChangeReason } from '../../../growing/EntrustedWorkLi
 import type { MessagingService } from '../../../messaging/messaging-service.js';
 import type { SubscriptionDelivery } from '../../../messaging/subscription-delivery.js';
 import { type PluginInvocationOutcome, settlePluginInvocation } from '../../carrier/host-invocation.js';
-import { type AgentAdapterDeclaration, agentAdapterDeclaration } from '../../declared/agent-adapter-contract.js';
+import {
+  type AgentAdapterDeclaration,
+  agentAdapterDeclaration,
+} from '../../declared/agent-adapter/agent-adapter-contract.js';
 import type { SharedMcpFactory } from '../../declared/shared-mcp-factory.js';
 import { type ModuleExecutionLease, ModuleExecutionWorker } from '../../execution-worker/client.js';
 import { manageExecutionActivation } from '../../execution-worker/managed-activation.js';

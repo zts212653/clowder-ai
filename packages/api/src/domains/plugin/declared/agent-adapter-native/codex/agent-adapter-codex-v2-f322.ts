@@ -1,11 +1,11 @@
 import { realpath } from 'node:fs/promises';
-import { codexGatewayCredentialVersion } from '../../../../config/codex-execution-account.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
+import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
-} from '../../../cats/services/agents/invocation/import-execution-boundary.js';
-import type { LocalSessionMetadata } from '../../../cats/services/types.js';
+} from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
+import type { LocalSessionMetadata } from '../../../../cats/services/types.js';
 import { resolveCodexV2Gateway } from './agent-adapter-codex-v2-canary.js';
 import { codexV2InspectedLegacyRollout, prepareCodexV2CustomImport } from './agent-adapter-codex-v2-import.js';
 

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { createOfficialNativeAdapterDetection } from '../dist/domains/plugin/declared/official-native-adapter-detection.js';
+import { createOfficialNativeAdapterDetection } from '../dist/domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
 import { registerAgentAccessDetectionRoutes } from '../dist/routes/agent-access-detection-routes.js';
 import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
 

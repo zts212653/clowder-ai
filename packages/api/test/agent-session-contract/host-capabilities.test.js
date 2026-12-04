@@ -10,8 +10,8 @@ import {
 } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createAgentAdapterAccess } from '../../dist/domains/plugin/declared/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../../dist/domains/plugin/declared/agent-adapter-contract.js';
+import { createAgentAdapterAccess } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { agentAdapterDeclaration } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { collect, deferred, options } from './fake-session-provider.js';
 
 const ref = { pluginId: 'local.agent-session-reference', contributionId: 'agent' };

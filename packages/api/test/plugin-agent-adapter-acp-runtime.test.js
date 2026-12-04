@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AcpProtocolError } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import { describeDshResumeFailure } from '../dist/domains/cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
+import { createAgentAdapterV1SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
 import { createAgentAdapterAcpRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
-import { createAgentAdapterV1SessionProvider } from '../dist/domains/plugin/declared/agent-adapter-v1-session-provider.js';
 
 test(
   'an acknowledged ACP session close allows a new process to resume while the old process exits',

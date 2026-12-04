@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter-access.js';
+import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { registerAgentAccessDetectionRoutes } from '../dist/routes/agent-access-detection-routes.js';
 
 test('only the current registered V2 activation gives discovery an inspect-only grant', async () => {

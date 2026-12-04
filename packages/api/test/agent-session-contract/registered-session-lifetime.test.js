@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createAgentAdapterAccess } from '../../dist/domains/plugin/declared/agent-adapter-access.js';
+import { createAgentAdapterAccess } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import {
   agentAdapterDeclaration,
   agentAdapterDescription,
-} from '../../dist/domains/plugin/declared/agent-adapter-contract.js';
+} from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { collect, FakeSessionProvider, Inbox, options, turn } from './fake-session-provider.js';
 
 function fixture(lifetime) {

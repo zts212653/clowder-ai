@@ -4,11 +4,14 @@ import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
-import { resolveCmdShimScript } from '../../../../utils/cli-spawn-win.js';
-import type { WindowsProviderHost, WindowsProviderLaunch } from '../../../../utils/windows-provider-host.js';
+import {
+  areWin32DirectoriesAclPrivate,
+  hardenWin32PrivateDirectoryAcl,
+} from '../../../../../config/win32-fs-security.js';
+import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
+import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
+import { resolveCmdShimScript } from '../../../../../utils/cli-spawn-win.js';
+import type { WindowsProviderHost, WindowsProviderLaunch } from '../../../../../utils/windows-provider-host.js';
 
 const executableDigest = 'ca2ad541683b3743e62bc3fb8b4d226bb4b88b555314e902a9851b45dd5fcaf7';
 export const codexV2AppServerArgs = ['app-server'] as const;

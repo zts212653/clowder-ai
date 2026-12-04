@@ -4,7 +4,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import './helpers/setup-cat-registry.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
-import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter-access.js';
+import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 
 test('an enabled portable Worker registers without a native grant, while reserved native identities stay closed', () => {
   const ref = { pluginId: 'local.example-adapter', contributionId: 'example' };

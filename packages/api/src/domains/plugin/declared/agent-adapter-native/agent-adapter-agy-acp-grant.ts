@@ -16,9 +16,9 @@ import { prepareAgyAcpResume } from '../../../cats/services/agents/providers/acp
 import { createAcpPermissionHandler } from '../../../cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions } from '../../../cats/services/types.js';
+import type { AgentAdapterSessionScope } from '../agent-adapter/agent-adapter-v1-session-provider.js';
 import { agyAdapter, matchesOfficialSavedAgyAcpSource } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
-import type { AgentAdapterSessionScope } from '../agent-adapter-v1-session-provider.js';
 import { openResidentAgyProcess } from './agent-adapter-agy-resident-launcher.js';
 import { isSavedAgyAcpTransport, resolveSavedAgyAcpCommand } from './agent-adapter-agy-saved-launch.js';
 import { readSavedAgyRecovery, SavedAgyResumeUnavailable } from './agent-adapter-agy-saved-recovery.js';

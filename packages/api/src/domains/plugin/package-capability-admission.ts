@@ -1,7 +1,7 @@
 import { parseAgentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { parseAgentProviderDeclaration } from '../cats/services/agents/session-contract/plugin-agent-provider.js';
-import { agentAdapterDeclaration } from './declared/agent-adapter-contract.js';
+import { agentAdapterDeclaration } from './declared/agent-adapter/agent-adapter-contract.js';
 
 /** Capability admission is independent of catalog, bundled or owner upload provenance. */
 export function packageCapabilityRejection(

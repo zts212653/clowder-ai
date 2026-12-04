@@ -2,16 +2,19 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
-import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
-import { isCatAvailable } from '../../../../config/cat-config-loader.js';
-import { codexApiSharesConversationState, resolveCodexAccountLaunch } from '../../../../config/codex-account-launch.js';
-import { codexGatewayCredentialVersion } from '../../../../config/codex-execution-account.js';
-import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
-import { appendCatCafeGithubWriteRouting } from '../../../cats/services/agents/providers/codex-app-approval-routing.js';
-import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
-import { codexV2CanaryPluginId as pluginId } from '../agent-adapter-official-clients.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import { agentAdapterOpenResultSchema } from '../agent-adapter-session-wire.js';
+import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
+import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
+import {
+  codexApiSharesConversationState,
+  resolveCodexAccountLaunch,
+} from '../../../../../config/codex-account-launch.js';
+import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
+import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
+import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
+import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
+import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
+import { codexV2CanaryPluginId as pluginId } from '../../agent-adapter-official-clients.js';
 import { codexV2OAuthReceipt, codexV2OAuthRoleRef, readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 import {
   captureOrdinaryCodexOptions,

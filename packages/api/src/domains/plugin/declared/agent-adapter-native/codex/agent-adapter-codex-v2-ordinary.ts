@@ -1,29 +1,29 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { catRegistry, runtimeProviderInteractionRequestSchema, type SessionRecord } from '@cat-cafe/shared';
-import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
-import { isCatAvailable } from '../../../../config/cat-config-loader.js';
-import { finalizeCodexAccountEnvironment } from '../../../../config/codex-account-environment.js';
-import { resolveCodexAccountLaunch } from '../../../../config/codex-account-launch.js';
-import { codexConfigRecord, readCodexLaunchProjection } from '../../../../config/codex-launch-config.js';
-import { assertNoWindowsCodexManagedPolicies } from '../../../../config/codex-managed-support.js';
-import { captureCodexOrdinaryNativeProfile } from '../../../../config/codex-ordinary-native-profile.js';
-import { loadMcpClient, loadMcpHttp } from '../../../../utils/lazy-mcp-sdk.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
-import type { WindowsProviderHostScope } from '../../../../utils/windows-provider-host.js';
-import type { FrozenExecutionBinding } from '../../../cats/services/agents/invocation/execution-account-binding.js';
-import { buildCodexNativeEffectGuardArgs } from '../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
-import { CODEX_APPS_WRITE_APPROVAL_ARGS } from '../../../cats/services/agents/providers/codex-app-approval-routing.js';
+import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
+import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
+import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
+import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
+import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
+import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
+import { captureCodexOrdinaryNativeProfile } from '../../../../../config/codex-ordinary-native-profile.js';
+import { loadMcpClient, loadMcpHttp } from '../../../../../utils/lazy-mcp-sdk.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
+import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
+import { buildCodexNativeEffectGuardArgs } from '../../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
+import { CODEX_APPS_WRITE_APPROVAL_ARGS } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
 import {
   codexNativeMcpThreadConfig,
   inlineToml,
   isCodexConfigObject,
-} from '../../../cats/services/agents/providers/codex-config-overrides.js';
-import { codexLoopbackProxyEnvironment } from '../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
-import { captureCodexMcpInput } from '../../../cats/services/agents/providers/codex-mcp-input.js';
-import { buildCodexMcpLaunch } from '../../../cats/services/agents/providers/codex-mcp-launch.js';
-import type { AgentService } from '../../../cats/services/types.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
+} from '../../../../cats/services/agents/providers/codex-config-overrides.js';
+import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
+import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
+import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/codex-mcp-launch.js';
+import type { AgentService } from '../../../../cats/services/types.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { codexV2OAuthNativeId, codexV2OAuthReceipt, codexV2OAuthRoleRef } from './agent-adapter-codex-v2-oauth.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';

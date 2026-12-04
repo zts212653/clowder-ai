@@ -2,10 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RuntimeInteractionOwner } from '@cat-cafe/shared';
-import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
-import type { RuntimeInteractionPort } from '../../../runtime-interaction/ports/RuntimeInteractionPort.js';
+import {
+  areWin32DirectoriesAclPrivate,
+  hardenWin32PrivateDirectoryAcl,
+} from '../../../../../config/win32-fs-security.js';
+import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import type { RuntimeInteractionPort } from '../../../../runtime-interaction/ports/RuntimeInteractionPort.js';
 
 const pending = new Set<string>();
 

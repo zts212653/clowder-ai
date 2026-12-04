@@ -9,11 +9,11 @@ import { test } from 'node:test';
 import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { readOpenCodeLocalSessions } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionIndex.js';
 import { readOpenCodeLocalSessionOperation } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionWorker.js';
+import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
 import {
   createOpenCodeV2CanaryTransport,
   openCodeV2CanaryRoleRef,
 } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-v2-canary.js';
-import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 import { bindWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 
 const pluginId = 'local.agent-opencode-run-json-candidate';

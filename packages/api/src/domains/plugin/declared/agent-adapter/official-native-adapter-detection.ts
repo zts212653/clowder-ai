@@ -3,11 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseAgentAdapterDetection } from '@clowder-ai/agent-contract';
-import { resolveCliCommand } from '../../../utils/cli-resolve.js';
-import { isCliPlainTextResult, spawnCli } from '../../../utils/cli-spawn.js';
-import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
-import type { PluginInventoryStore } from '../host-inventory/ports.js';
-import type { PluginPackageProvenance } from '../host-inventory/types.js';
+import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
+import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
+import type { ModulePluginRuntime } from '../../builtin-runtime/carriers/module-plugin-runtime.js';
+import type { PluginInventoryStore } from '../../host-inventory/ports.js';
+import type { PluginPackageProvenance } from '../../host-inventory/types.js';
 import {
   agyAdapter,
   codexAdapter,
@@ -16,7 +16,7 @@ import {
   matchesOfficialKimiSource,
   matchesOfficialSavedAgyAcpSource,
   matchesScopedCodexSource,
-} from './agent-adapter-official-clients.js';
+} from '../agent-adapter-official-clients.js';
 
 const claudeAdapter = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
 const nativeClients = [

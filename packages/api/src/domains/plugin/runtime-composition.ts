@@ -50,7 +50,11 @@ import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-ru
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
-import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
+import {
+  createAgentAdapterAccess,
+  type ResolveAgentAdapterV2Transport,
+} from './declared/agent-adapter/agent-adapter-access.js';
+import { createOfficialNativeAdapterDetection } from './declared/agent-adapter/official-native-adapter-detection.js';
 import { createKimiAdapterQuotaReader } from './declared/agent-adapter-kimi-quota.js';
 import { type ResolveAgentAdapterV1Grant, registerAgentAdapterV1Session } from './declared/agent-adapter-v1-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
@@ -58,7 +62,6 @@ import type { CloudConversationHostRegistry } from './declared/cloud-conversatio
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
 import type { DeclaredScheduleTaskRunner } from './declared/declared-runtime-contributions.js';
 import { createOfficialDshAdapter } from './declared/official-dsh-adapter.js';
-import { createOfficialNativeAdapterDetection } from './declared/official-native-adapter-detection.js';
 import { desktopWindowContribution } from './desktop-window-runtime/admission.js';
 import { OwnerDesktop } from './desktop-window-runtime/owner-desktop.js';
 import { validateHostPluginManifest as validateManifest } from './desktop-window-runtime/presentation-manifest.js';

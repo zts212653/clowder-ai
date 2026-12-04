@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { resolveCliEffortOverride } from '@cat-cafe/shared';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
+import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';
+import { agentAdapterOpenResultSchema } from '../agent-adapter/agent-adapter-session-wire.js';
 import { claudeV2CanaryPluginId as pluginId } from '../agent-adapter-official-clients.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import { agentAdapterOpenResultSchema } from '../agent-adapter-session-wire.js';
 import {
   claudeNativeProfileArchiveDigest,
   createClaudeNativeProfileTurnTransport,

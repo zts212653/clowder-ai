@@ -7,10 +7,10 @@ import { catRegistry, createCatId } from '@cat-cafe/shared';
 import type { AgentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../src/domains/cats/services/agents/session-contract/types.js';
+import { createAgentAdapterV1SessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
 import { resolveSavedAgyAcpV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-acp-grant.js';
 import { resolveAgyNativeV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
 import type { ResolveAgentAdapterV1Grant } from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
-import { createAgentAdapterV1SessionProvider } from '../src/domains/plugin/declared/agent-adapter-v1-session-provider.js';
 import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
 
 const packageDigest = 'sha512-DYQtrZuirXlde2L/T6hB981ckpSrYPkFalZzZXDHgcjMkakvgRV9Mkqc/O/s6wCHWGRMzX3UwBjUyiSnrH35YQ==';

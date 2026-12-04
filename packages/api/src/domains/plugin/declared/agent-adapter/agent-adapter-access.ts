@@ -3,18 +3,19 @@ import { addAbortListener } from 'node:events';
 import { join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { getRegisteredAcpConfig, isCatAvailable } from '../../../config/cat-config-loader.js';
-import { resolveActiveProjectRoot } from '../../../utils/active-project-root.js';
+import { getRegisteredAcpConfig, isCatAvailable } from '../../../../config/cat-config-loader.js';
+import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import {
   type HostSessionImplementation,
   type SessionImplementationRegistry,
   sessionImplementationKey,
-} from '../../cats/services/agents/session-contract/implementation-registry.js';
-import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
-import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
-import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
-import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
-import type { PluginInventoryStore } from '../host-inventory/ports.js';
+} from '../../../cats/services/agents/session-contract/implementation-registry.js';
+import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import type { ModulePluginRuntime } from '../../builtin-runtime/carriers/module-plugin-runtime.js';
+import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
+import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
+import type { PluginInventoryStore } from '../../host-inventory/ports.js';
+import { nativeSessionPluginIds } from '../agent-adapter-official-clients.js';
 import {
   type AgentAdapterDeclaration,
   type AgentAdapterOperation,
@@ -24,7 +25,6 @@ import {
   agentAdapterDetection,
   agentAdapterOptions,
 } from './agent-adapter-contract.js';
-import { nativeSessionPluginIds } from './agent-adapter-official-clients.js';
 import { type AgentAdapterV2HostContext, createAgentAdapterSessionProvider } from './agent-adapter-session-provider.js';
 
 type Ref = { pluginId: string; contributionId: string };

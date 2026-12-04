@@ -5,15 +5,15 @@ import {
   agentAdapterOpenResultSchema,
   agentAdapterReleaseResultSchema,
 } from '@clowder-ai/agent-contract';
-import type { NativeExitDiagnostic } from '../../../utils/cli-types.js';
+import type { NativeExitDiagnostic } from '../../../../utils/cli-types.js';
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
   OpenSessionInput,
   TurnRef,
-} from '../../cats/services/agents/session-contract/types.js';
-import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
-import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+} from '../../../cats/services/agents/session-contract/types.js';
+import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 
 type SessionAction = 'openSession' | 'startTurn' | 'cancel' | 'release';
 /** Host-only launch facts. This scope, including hostOptions, must never be serialized to the Worker. */

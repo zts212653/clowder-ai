@@ -14,7 +14,7 @@ import {
   type AgentAdapterSessionInvocation,
   type AgentAdapterSessionScope,
   createAgentAdapterV1SessionProvider,
-} from './agent-adapter-v1-session-provider.js';
+} from './agent-adapter/agent-adapter-v1-session-provider.js';
 
 type V1Action = Parameters<AgentAdapterSessionInvocation>[0];
 export type ResolveAgentAdapterV1Grant = (

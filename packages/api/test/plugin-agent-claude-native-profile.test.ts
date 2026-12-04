@@ -12,6 +12,7 @@ import { hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.
 import { buildClaudeCompactionLaunchPlan } from '../src/domains/cats/services/agents/providers/claude-compaction-launch-plan.js';
 import { captureMemberExecutionPreferences } from '../src/domains/cats/services/agents/providers/member-execution-preferences.js';
 import { claudeSessionTranscriptPath } from '../src/domains/cats/services/session/import/claude-transcript-path.js';
+import { createAgentAdapterSessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
 import { claudeNativeWorkspaceSettings } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-acl.js';
 import {
   type ClaudeNativeProfileRequest,
@@ -22,7 +23,6 @@ import {
 import * as nativeProfileTransport from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
 import { claudeNativeProfileArchiveDigest } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
 import { createClaudeV2CanaryTransport } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js';
-import { createAgentAdapterSessionProvider } from '../src/domains/plugin/declared/agent-adapter-session-provider.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,

@@ -1,7 +1,7 @@
 import { AGENT_ADAPTER_DECLARATION_FILE } from '@clowder-ai/agent-contract';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { AGENT_PROVIDER_DECLARATION_FILE } from '../cats/services/agents/session-contract/plugin-agent-provider.js';
-import { AGENT_ADAPTER_FILE } from './declared/agent-adapter-contract.js';
+import { AGENT_ADAPTER_FILE } from './declared/agent-adapter/agent-adapter-contract.js';
 import { resolvePackageFile } from './declared/declared-resource-paths.js';
 import { AgentProviderDeclarationReadError, readDeclaration } from './declared/read-agent-provider-declaration.js';
 import { packageCapabilityRejection } from './package-capability-admission.js';

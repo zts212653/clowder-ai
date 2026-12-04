@@ -5610,7 +5610,7 @@ async function initializeApi(
     {};
   const [{ createCodexV2CanaryTransport }, { createClaudeV2CanaryTransport }, { createOpenCodeV2CanaryTransport }] =
     await Promise.all([
-      import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-canary.js'),
+      import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js'),
       import('./domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js'),
       import('./domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-v2-canary.js'),
     ]);
@@ -7582,8 +7582,8 @@ async function initializeApi(
       catConfig.agentProvider === 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
     ) {
       const [{ resolveCodexV2F322Gateway }, { inspectCodexV2LegacyLocalSession }] = await Promise.all([
-        import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-f322.js'),
-        import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-import.js'),
+        import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'),
+        import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'),
       ]);
       if (owner.threadId) {
         const binding = await captureLocalImportBinding({
@@ -7649,7 +7649,7 @@ async function initializeApi(
     canRecoverOrdinaryCodexHistory: async (record) => {
       const { listPendingHoldWaits } = await import('./domains/ball-custody/hold-wait-projection.js');
       const { canRecoverOrdinaryCodexHistory } = await import(
-        './domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-ordinary.js'
+        './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js'
       );
       if (!(await canRecoverOrdinaryCodexHistory(record, await captureLocalImportBinding(record)))) return false;
       return !listPendingHoldWaits(dynamicTaskStore.listHoldWaitCandidates()).some(
@@ -7663,7 +7663,9 @@ async function initializeApi(
         metadata.clientId === 'openai' &&
         binding.catConfig?.agentProvider === 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
       ) {
-        const codexV2 = await import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-canary.js');
+        const codexV2 = await import(
+          './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js'
+        );
         const authority = await pluginRuntime.inventoryStore.readCurrentAuthority(codexV2.codexV2CanaryPluginId);
         const digest = authority?.instance.packageDigest;
         if (
@@ -7677,7 +7679,7 @@ async function initializeApi(
         )
           throw new Error('Update the Codex adapter before importing history');
         const { prepareCodexV2F322Import } = await import(
-          './domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-f322.js'
+          './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
         );
         return prepareCodexV2F322Import(binding, metadata, () =>
           agentRegistry.get(input.catId).implementationSnapshot?.(),

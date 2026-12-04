@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter-contract.js';
+import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 
 const ref = { pluginId: 'official.fixture', contributionId: 'fixture' };
 const hostSessionId = 'host-session';

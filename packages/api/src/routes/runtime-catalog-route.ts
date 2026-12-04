@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveMemberEnvironment } from '../config/member-environment.js';
-import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter-access.js';
+import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { claudeV2CatalogRef } from '../domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';

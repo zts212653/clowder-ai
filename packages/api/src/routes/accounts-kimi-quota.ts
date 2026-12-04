@@ -7,7 +7,7 @@ import {
 } from '../config/kimi-managed-oauth.js';
 import { resolveKimiQuotaExecutionOwner } from '../config/kimi-quota-identity.js';
 import { readKimiQuota, recordKimiQuota } from '../config/kimi-quota-store.js';
-import { readActiveAgentAdapter } from '../domains/plugin/declared/agent-adapter-cutover.js';
+import { readActiveAgentAdapter } from '../domains/plugin/declared/agent-adapter/agent-adapter-cutover.js';
 import type { createKimiAdapterQuotaReader } from '../domains/plugin/declared/agent-adapter-kimi-quota.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';

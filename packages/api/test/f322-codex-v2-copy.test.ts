@@ -18,13 +18,13 @@ import {
   codexV2F322RoleRef,
   prepareCodexV2F322Import,
   resolveCodexV2F322Gateway,
-} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-f322.js';
+} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
 import {
   codexV2InspectedLegacyRollout,
   inspectCodexV2LegacyLocalSession,
   prepareCodexV2CustomImport,
-} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-import.js';
-import { createPrivateCodexV2Home } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-process.js';
+} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
+import { createPrivateCodexV2Home } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
 
 async function isolatedGateway() {
   const root = await mkdtemp(join(tmpdir(), 'f322-codex-copy-'));

@@ -2,20 +2,23 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
-import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
-import { isCatAvailable } from '../../../../config/cat-config-loader.js';
+import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
+import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import {
   applyCodexAccountRequirements,
   finalizeCodexAccountEnvironment,
-} from '../../../../config/codex-account-environment.js';
-import { resolveCodexAccountLaunch } from '../../../../config/codex-account-launch.js';
-import { readCodexLaunchProjection } from '../../../../config/codex-launch-config.js';
-import { assertNoWindowsCodexManagedPolicies } from '../../../../config/codex-managed-support.js';
-import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
-import type { WindowsProviderHostScope } from '../../../../utils/windows-provider-host.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
+} from '../../../../../config/codex-account-environment.js';
+import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
+import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
+import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
+import {
+  areWin32DirectoriesAclPrivate,
+  hardenWin32PrivateDirectoryAcl,
+} from '../../../../../config/win32-fs-security.js';
+import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';

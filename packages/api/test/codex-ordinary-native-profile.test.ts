@@ -6,26 +6,26 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveByAccountRef } from '../src/config/account-resolver.js';
+import { resolveManagedMcpEntrypoint } from '../src/config/capabilities/managed-mcp-config.js';
 import { writeCatalogAccount } from '../src/config/catalog-accounts.js';
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
+import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
 import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../src/config/codex-execution-account.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
 import { captureCodexOrdinaryNativeProfile } from '../src/config/codex-ordinary-native-profile.js';
-import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
-import { resolveManagedMcpEntrypoint } from '../src/config/capabilities/managed-mcp-config.js';
 import {
   codexV2OrdinaryArchiveDigest,
   createCodexV2CanaryTransport,
-} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-canary.js';
+} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js';
+import {
+  codexV2OAuthReceipt,
+  readCodexV2OAuthScope,
+} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
   ordinaryCodexQuestionPort,
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
-} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-ordinary.js';
-import {
-  codexV2OAuthReceipt,
-  readCodexV2OAuthScope,
-} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-oauth.js';
+} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
 import { bindWindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
 
 test('freezes selected native profile coordinates without reading authentication bytes', async () => {
