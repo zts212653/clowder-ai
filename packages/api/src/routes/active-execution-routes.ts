@@ -85,6 +85,8 @@ export interface ActiveExecutionRouteDeps {
         cancelled: boolean;
         cancellationRequested?: boolean;
         stopIntentPersistence?: 'unconfirmed';
+        phase?: 'preparing';
+        entryId?: string;
         reconciled?: boolean;
         controlPlaneUnavailable?: boolean;
         error?: string;
@@ -94,6 +96,8 @@ export interface ActiveExecutionRouteDeps {
         cancelled: boolean;
         cancellationRequested?: boolean;
         stopIntentPersistence?: 'unconfirmed';
+        phase?: 'preparing';
+        entryId?: string;
         reconciled?: boolean;
         controlPlaneUnavailable?: boolean;
         error?: string;
@@ -677,6 +681,8 @@ export function registerActiveExecutionRoutes(app: FastifyInstance, deps: Active
         ok: true,
         cancelled: result.cancelled,
         ...stopReceipt,
+        ...(result.phase ? { phase: result.phase } : {}),
+        ...(result.entryId ? { entryId: result.entryId } : {}),
         ...(result.reconciled ? { reconciled: true } : {}),
         ...(candidate.executionId !== executionId ? { replaced: true } : {}),
       };

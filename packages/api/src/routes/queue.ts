@@ -1372,6 +1372,17 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       }
       if (finalizingStopReadFailed && !providerFinalizing) return { cancelled: false, controlPlaneUnavailable: true };
       if (candidate.controlSource === 'tracker' && invocationTracker.has(threadId, catId)) {
+        // Settle the exact queue preparation before provider start. An active
+        // Windows finalizer still owns the turn and its durable Stop receipt.
+        if (!providerFinalizing) {
+          const preparation = queueProcessor.requestPreparationStop?.(
+            threadId,
+            catId,
+            candidate.ownerUserId ?? userId,
+            executionId,
+          );
+          if (preparation) return { cancelled: true, phase: 'preparing', entryId: preparation.entryId };
+        }
         const turns = opts.turnExecutionStore;
         const controller = invocationTracker.getController?.(threadId, catId);
         const projectedChildId = candidate.activeRun?.invocationId;
@@ -1589,6 +1600,8 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         };
       }
       const status = result.reason === 'custody_unavailable' ? 503 : result.reason === 'provider_rejected' ? 502 : 409;
+      const code = result.reason.toUpperCase();
+      request.log.info({ threadId, entryId, code }, 'Queue append rejected');
       reply.status(status);
       return {
         error:
@@ -1599,7 +1612,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
               : result.reason === 'provider_rejected'
                 ? '这次补充未能确认送达，正在核对消息状态'
                 : '暂时无法更新消息状态，请稍后核对',
-        code: result.reason.toUpperCase(),
+        code,
         ...(result.rejectedTargetIds ? { rejectedTargetIds: result.rejectedTargetIds } : {}),
       };
     },
@@ -2381,8 +2394,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { error: `Cannot reorder entry ${entryId} (not found)` };
       }
       if (entry.status !== 'queued') {
+        request.log.info({ threadId, entryId, code: 'ENTRY_PROCESSING' }, 'Queue reorder rejected');
         reply.status(409);
-        return { error: `Cannot reorder entry ${entryId} (processing)` };
+        return { error: `Cannot reorder entry ${entryId} (processing)`, code: 'ENTRY_PROCESSING' };
       }
       if (isSystemPinnedQueueEntry(entry)) {
         reply.status(409);
@@ -2392,6 +2406,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
 
     for (const { entryId, position } of parseResult.data.positions) {
       if (!(await invocationQueue.setPositionDurable(threadId, guard.userId, entryId, position))) {
+        request.log.info(
+          { threadId, entryId, code: 'ENTRY_PROCESSING', reason: 'state_changed' },
+          'Queue reorder rejected',
+        );
         reply.status(409);
         return { error: `Cannot reorder entry ${entryId} (state changed)`, code: 'ENTRY_PROCESSING' };
       }
@@ -2494,6 +2512,21 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       const { threadId, catId } = request.params;
       const guard = await guardThreadOwnership(request, reply, threadStore, threadId);
       if (!guard) return;
+
+      // A claimed entry that has not produced its first child is "preparing": it may own a
+      // tracker slot but no provider turn yet. Stopping it through the ordinary cancel path
+      // alone leaves its preparation running, so a preparation arriving after the Stop would
+      // start a provider the user already stopped. Abort that exact preparation first.
+      const preparationStop = queueProcessor.requestPreparationStop?.(threadId, catId, guard.userId);
+      if (preparationStop) {
+        if (invocationTracker.has(threadId, catId)) {
+          invocationTracker.cancel(threadId, catId, guard.userId, 'user_cancel');
+        }
+        for (const m of buildCancelMessages({ cancelled: true, catIds: [catId] })) {
+          socketManager.broadcastAgentMessage(m, threadId);
+        }
+        return { ok: true, cancelled: true, phase: 'preparing', entryId: preparationStop.entryId };
+      }
 
       if (!invocationTracker.has(threadId, catId)) {
         const retirePending = snapshotPendingPrivateStop(threadId, guard.userId, [catId]);
