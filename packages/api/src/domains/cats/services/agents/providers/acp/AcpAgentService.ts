@@ -1559,7 +1559,7 @@ export class AcpAgentService implements AgentService {
             throw new AcpTerminalFailureError(this.providerName, retryKimiOutcome.failure, retryHasResponseOutput);
           if (!retryHasResponseOutput && !options?.signal?.aborted) throw new AcpEmptyResponseError(this.providerName);
           client.clearRecentCapacitySignal();
-          yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
+          deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
           return; // Exit — retry path handled completion
         } catch (retryErr) {
           if (sessionId && (retryErr instanceof AcpTimeoutError || retryErr instanceof AcpStreamIdleError)) {
@@ -1608,7 +1608,7 @@ export class AcpAgentService implements AgentService {
       // Successful prompt — provider has recovered; clear stale capacity signal
       client.clearRecentCapacitySignal();
 
-      yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
+      deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
     } catch (err) {
       if (this.antigravity && sessionId) sealActivePromptSession(sessionId);
       if (sessionId && (err instanceof AcpTimeoutError || err instanceof AcpStreamIdleError)) {
