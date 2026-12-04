@@ -356,6 +356,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       if (opts.evidenceStore.initialDocumentIndexPending && scope !== 'threads') {
         return reply.code(503).send({ error: 'memory_unavailable', reason: 'document_index_initializing' });
       }
+      const indexAvailable = scope === 'threads' || opts.isProjectIndexAvailable?.() !== false;
       const coverageAbort = new AbortController();
       const abortOnDisconnect = () => {
         coverageAbort.abort(new DOMException('Coverage HTTP client disconnected', 'AbortError'));
@@ -368,7 +369,9 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         const coverageService = new CoverageSearchService(opts.evidenceStore, l0Adapter, {
           signal: coverageAbort.signal,
           getDocumentProjectionDegradeReason: () =>
-            publishedIndexDegradeReason(opts.publishedDocuments?.getStatus(opts.hasPluginProjectIndex?.())),
+            !indexAvailable || opts.isProjectIndexAvailable?.() === false
+              ? 'project_index_unavailable'
+              : publishedIndexDegradeReason(opts.publishedDocuments?.getStatus(opts.hasPluginProjectIndex?.())),
           onCoverageStageEvent: (event) => {
             request.log.info(
               { serviceArea: 'evidence-coverage', coverageStage: event },

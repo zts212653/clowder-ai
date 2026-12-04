@@ -32,6 +32,42 @@ describe('GET /api/evidence/search', () => {
     await app.ready();
   }
 
+  it('marks only document coverage degraded while the project index writer is unavailable', async () => {
+    const thread = { anchor: 'thread-needle', kind: 'thread', status: 'active', title: 'Needle thread' };
+    await setup(
+      {
+        searchWithMeta: async (_query, options) => ({
+          items: options.scope === 'threads' ? [thread] : [],
+          meta: { degraded: false },
+        }),
+      },
+      {
+        isProjectIndexAvailable: () => false,
+        publishedDocuments: { getStatus: () => ({ state: 'up_to_date' }) },
+      },
+    );
+    try {
+      const query = '/api/evidence/search?q=needle&intent=coverage';
+      const docs = await app.inject(`${query}&scope=docs`);
+      assert.equal(docs.statusCode, 200);
+      assert.deepEqual(docs.json().degraded, [{ source: 'docs', reason: 'project_index_unavailable' }]);
+
+      const all = await app.inject(`${query}&scope=all`);
+      assert.equal(all.statusCode, 200);
+      assert.equal(all.json().bySource.threads.count, 1);
+      assert.ok(
+        all.json().degraded.some(({ source, reason }) => source === 'docs' && reason === 'project_index_unavailable'),
+      );
+
+      const threads = await app.inject(`${query}&scope=threads`);
+      assert.equal(threads.statusCode, 200);
+      assert.equal(threads.json().bySource.threads.count, 1);
+      assert.equal(threads.json().degraded, undefined);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('fails closed when a resolver returns evidence outside the exact thread filter', async () => {
     let resolverOptions;
     const knowledgeResolver = {

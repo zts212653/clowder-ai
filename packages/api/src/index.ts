@@ -798,6 +798,7 @@ async function initializeApi(
     './domains/plugin/host-surface/memory/profile-memory-provider.js'
   );
   const memoryProvider = new MemoryPluginHost(app.log);
+  const isMemoryReady = () => memoryProvider.canUseHostMemory() || memoryProvider.isReady();
   const entityMemory = createEntityMemoryProvider(memoryProvider);
   // The scheduler readiness probe is set before the server listens.
   let checkSchedulerDb: (() => boolean) | undefined;
@@ -832,7 +833,7 @@ async function initializeApi(
     return {
       status: allOk ? 'ready' : 'degraded',
       checks,
-      memory: { status: memoryProvider.isReady() ? 'ready' : 'unavailable' },
+      memory: { status: isMemoryReady() ? 'ready' : 'unavailable' },
     };
   }
   const readyHandler = async (_request: unknown, reply: FastifyReply) => {
@@ -7459,7 +7460,7 @@ async function initializeApi(
   await app.register(projectsBootstrapRoutes, {
     stateManager: indexStateManager,
     bootstrapService: expeditionBootstrapService,
-    isMemoryReady: () => memoryProvider.canUseHostMemory() || memoryProvider.isReady(),
+    isMemoryReady,
     socketManager: socketManager!,
     getFingerprint,
   });
