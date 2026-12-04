@@ -323,7 +323,7 @@ test(
     await assert.rejects(run(plan, t.signal), /outside the Host grant/);
 
     writeCredential(accountRef, { apiKey: 'fixture-rotated' }, root);
-    const changedAccount = start();
+    const changedAccount = await start();
     assert.ok(changedAccount);
     await assert.rejects(async () => Array.fromAsync(await changedAccount(plan, t.signal)), /scoped account changed/);
     assert.equal(recorded.length, 1);
