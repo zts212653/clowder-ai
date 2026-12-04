@@ -981,6 +981,7 @@ describe('r3b36 member menus through copied controls', () => {
     };
     const { dom, w, action } = await memberEditor(theme, member, runtimes);
     try {
+      expect(w.document.getElementById('savebar')?.hidden).toBe(true);
       const picker = w.document.getElementById('f-runtime') as HTMLSelectElement;
       expect(Array.from(picker.options, (option) => option.value)).toEqual(['', ref]);
       picker.value = ref;
@@ -997,7 +998,10 @@ describe('r3b36 member menus through copied controls', () => {
         field.dispatchEvent(new w.Event('change', { bubbles: true }));
         await w.__settled();
       }
-      await w.eval('FORMS.member()');
+      const savebar = w.document.getElementById('savebar') as HTMLElement | null;
+      expect(savebar?.hidden).toBe(false);
+      savebar?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+      await w.__settled();
       expect(JSON.parse(action.mock.calls.find(([name]) => name === 'memberSave')![1].value)).toMatchObject({
         ...member,
         acpAgentProvider: ref,
