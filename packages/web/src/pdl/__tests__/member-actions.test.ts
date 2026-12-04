@@ -5,12 +5,12 @@ import { primeCoCreatorConfigCache } from '@/hooks/useCoCreatorConfig';
 import { apiFetch } from '@/utils/api-client';
 import {
   createNativeMember,
+  detectNativeMembers,
   type MemberSaveUpdate,
   pickMemberTemplate,
   readMemberClientSettings,
   readMemberRuntimeModels,
   readMemberSettings,
-  readNativeMembers,
   removeMember,
   runMemberProviderSetup,
   saveMember,
@@ -81,6 +81,7 @@ beforeEach(() => {
   rejectWrite = false;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     const url = String(path);
+    if (url === '/api/agent-access/v1/detect') return Response.json({ readiness: { state: 'ready' }, candidates: [] });
     if (init?.method && init.method !== 'GET') {
       const body = JSON.parse(String(init.body));
       writes.push({ path: url, body });
@@ -94,7 +95,6 @@ beforeEach(() => {
     if (url === '/api/cats') return Response.json({ cats });
     if (url === '/api/cat-templates') return Response.json({ templates: [template] });
     if (url === '/api/config/session-strategy') return Response.json({ cats: [] });
-    if (url === '/api/cats/native-runtimes') return Response.json({ runtimes: [] });
     if (url === '/api/agent-providers') return Response.json({ libraries: [] });
     if (url === '/api/config')
       return Response.json({
@@ -152,9 +152,10 @@ it('projects actual strategy capability and native launch choices without turnin
           },
         ],
       });
-    if (path === '/api/cats/native-runtimes')
+    if (path === '/api/agent-access/v1/detect')
       return Response.json({
-        runtimes: [
+        readiness: { state: 'ready' },
+        candidates: [
           {
             id: 'dsh',
             label: 'DSH',
@@ -252,6 +253,7 @@ it('reads Desktop model choices without opening an ACP session', async () => {
   expect(apiFetch).toHaveBeenCalledExactlyOnceWith(
     '/api/cats/dsh-setup/inspect',
     expect.objectContaining({ method: 'POST', body: '{"runtimeId":"dsh:installed"}' }),
+    { mutationTimeoutMs: 90_000 },
   );
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ error: 'dsh_setup_auth_refresh_required' }, { status: 422 }),
@@ -287,6 +289,7 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
   expect(apiFetch).toHaveBeenLastCalledWith(
     '/api/cats/dsh-setup/test',
     expect.objectContaining({ method: 'POST', body: '{"id":"owner-receipt"}' }),
+    undefined,
   );
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ error: 'dsh_setup_profile_required', profiles: ['work'] }, { status: 409 }),
@@ -318,19 +321,34 @@ it('uses native readiness and preserves the original create body and idempotency
   ];
   let attempts = 0;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: runtimes,
+        partialFailures: [{ id: 'broken' }],
+      });
     if (init?.method === 'POST') {
       attempts++;
       return attempts === 1
         ? Response.json({ error: 'reply uncertain' }, { status: 503 })
         : Response.json({ cat: { ...cats[0], id: 'native-codex' } });
     }
-    if (String(path).startsWith('/api/cats/native-runtimes')) return Response.json({ runtimes });
     if (path === '/api/accounts') return Response.json({ providers: profiles, projectPath: '/test/project' });
     if (path === '/api/cat-templates') return Response.json({ templates: [template] });
     if (path === '/api/cats') return Response.json({ cats: [] });
     throw new Error(String(path));
   });
-  const partners = await readNativeMembers('journey-member-settings', true);
+  const {
+    candidates: partners,
+    readiness,
+    partialFailures,
+  } = await detectNativeMembers('journey-member-settings', true);
+  expect(readiness).toEqual({ state: 'ready' });
+  expect(partialFailures).toEqual(['broken']);
+  expect(apiFetch).toHaveBeenCalledWith(
+    '/api/agent-access/v1/detect',
+    expect.objectContaining({ method: 'POST', body: '{"refresh":true}' }),
+  );
   expect(partners.find((partner) => partner.runtime.id === 'claude')).toMatchObject({
     selected: false,
     selectable: false,
@@ -340,8 +358,9 @@ it('uses native readiness and preserves the original create body and idempotency
   expect(partner.form.accountRef).toBe('');
   await expect(createNativeMember(partner, 'journey-member-settings')).rejects.toThrow('reply uncertain');
   expect(await createNativeMember(partner, 'journey-member-settings')).toMatchObject({ id: 'native-codex' });
-  const calls = vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST');
+  const calls = vi.mocked(apiFetch).mock.calls.filter(([url, init]) => url === '/api/cats' && init?.method === 'POST');
   expect(calls[1]).toEqual(calls[0]);
+  expect(calls[1][2]).toEqual({ mutationTimeoutMs: 90_000 });
   expect(calls[1][1]?.headers).toMatchObject({
     'Idempotency-Key': `onboarding:journey-member-settings:cat:${partner.creationRequestKey}`,
   });
@@ -352,6 +371,27 @@ it('uses native readiness and preserves the original create body and idempotency
   });
   expect(JSON.parse(String(calls[1][1]?.body)).accountRef).toBeUndefined();
   expect(refreshCatsNow).toHaveBeenCalledOnce();
+});
+
+it('keeps readiness distinct from a successful empty probe and skips context IO on failure', async () => {
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(Response.json({ readiness: { state: 'disabled', action: 'enable' }, candidates: [] }))
+    .mockResolvedValueOnce(Response.json({ readiness: { state: 'ready' }, candidates: [{ id: 'bad' }] }))
+    .mockResolvedValueOnce(Response.json({ error: 'offline' }, { status: 503 }));
+  await expect(detectNativeMembers('journey', false)).resolves.toEqual({
+    readiness: { state: 'disabled', action: 'enable' },
+    candidates: [],
+    partialFailures: [],
+  });
+  await expect(detectNativeMembers('journey', true)).resolves.toMatchObject({
+    readiness: { state: 'failed', action: 'retry', reason: 'Invalid Agent Access detection response' },
+    candidates: [],
+  });
+  await expect(detectNativeMembers('journey', true)).resolves.toMatchObject({
+    readiness: { state: 'failed', action: 'retry', reason: 'HTTP 503' },
+    candidates: [],
+  });
+  expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual(Array(3).fill('/api/agent-access/v1/detect'));
 });
 
 it('reads and saves only the library configuration key with the actual plugin lifecycle revision', async () => {
@@ -433,9 +473,10 @@ it('derives account options from real account families and exposes only actual c
 it('creates the probed AGY member with its chosen model and effort and the current project as a restricted workspace', async () => {
   const read = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>
-    path === '/api/cats/native-runtimes'
+    path === '/api/agent-access/v1/detect'
       ? Response.json({
-          runtimes: [
+          readiness: { state: 'ready' },
+          candidates: [
             {
               id: 'agy-native',
               label: 'AGY Native',
@@ -443,7 +484,7 @@ it('creates the probed AGY member with its chosen model and effort and the curre
               agyCarrier: 'native',
               installed: true,
               models: [],
-              readiness: { status: 'unknown' },
+              readiness: { status: 'unknown', checkedAt: 1 },
             },
           ],
         })
@@ -451,7 +492,7 @@ it('creates the probed AGY member with its chosen model and effort and the curre
         ? Response.json({ cats: [] })
         : read(path, init),
   );
-  const partners = await readNativeMembers('journey', false),
+  const { candidates: partners } = await detectNativeMembers('journey', false),
     partner = partners[0];
   expect(partner.selectable).toBe(true);
   expect(partner.form.defaultModel).toBe('');

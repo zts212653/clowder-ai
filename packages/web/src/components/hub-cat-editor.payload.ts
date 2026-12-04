@@ -1,3 +1,4 @@
+import { isDshLauncher } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import { buildAgyProfilePatch, usesAgyAcp, usesAgyNative } from './hub-cat-editor.agy';
 import {
@@ -96,7 +97,12 @@ function preserveHiddenAcpFields(cat?: CatData | null): Record<string, unknown> 
 function buildAcpTransportConfig(form: HubCatEditorFormState, cat?: CatData | null) {
   const officialAgy = usesAgyAcp(form);
   const usesSavedAgyAdapter = officialAgy && form.acpAgentProvider === agyAdapterRef;
-  if (form.acpAgentProvider && !usesSavedAgyAdapter) return { command: 'plugin-agent', startupArgs: [] };
+  const usesDshDesktopAdapter =
+    form.acpAgentProvider === 'plugin:official.agent-dsh/dsh' &&
+    form.configurationSource === 'native_tool' &&
+    isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs));
+  if (form.acpAgentProvider && !usesSavedAgyAdapter && !usesDshDesktopAdapter)
+    return { command: 'plugin-agent', startupArgs: [] };
   const transport = form.acpTransport ?? 'stdio';
   const command =
     trimText(form.acpCommand) || (officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
