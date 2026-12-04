@@ -21052,6 +21052,7 @@ pdl:
                       label: t:work.view.rendered
                     - v: src
                       label: t:work.view.source
+                  when: $.text.canRender
                   act: set
                   args:
                     path: cs.ws.mode
@@ -21075,10 +21076,31 @@ pdl:
               annotations: $.text.annotations
               when:
                 - $.text
+                - "!$.htmlPreview"
                 - of: $.text.mode
                   map:
                     src: false
                     _: true
+            - type: frame
+              title: $.title
+              html: $.htmlPreview.document
+              tall: true
+              when: $.htmlPreview.document
+            - type: notice
+              when:
+                of: $.htmlPreview.load
+                map:
+                  loading: true
+                  _: false
+              text: t:common.loading
+            - type: notice
+              when:
+                of: $.htmlPreview.load
+                map:
+                  error: true
+                  _: false
+              tone: warn
+              text: t:work.htmlPreviewFailed
             - type: toolbar
               when: $.canReview
               items:
@@ -21100,6 +21122,7 @@ pdl:
               when:
                 of: $.kind
                 map:
+                  html: false
                   text: false
                   image: false
                   video: false

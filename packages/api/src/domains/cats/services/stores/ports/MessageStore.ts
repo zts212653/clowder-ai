@@ -129,7 +129,7 @@ export const COORDINATION_TERMINAL_SCAN_PAGE_SIZE = 100;
 
 export interface ThreadMessageReadOptions {
   /** Select artifact hash fields, omitting named top-level payloads; contentBlocks and extra are not trimmed. */
-  artifactProjection?: boolean;
+  artifactProjection?: boolean | 'with-content';
   /** Internal recipient history: omit top-level bodies and contentBlocks; retain sender/visibility inputs and full extra. */
   recipientProjection?: boolean;
   /** Include queued cat-authored speech that is already published to the timeline. */

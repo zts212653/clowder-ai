@@ -28,14 +28,14 @@ end
 if #rows == 0 then return {0, '', '', 1, 1, {}} end
 local candidates = {}
 for i = 1, #rows, 2 do
-  local fields = redis.call('HMGET', KEYS[2] .. rows[i], 'userId', 'contentBlocks', 'extra', 'catId')
+  local fields = redis.call('HMGET', KEYS[2] .. rows[i], 'userId', 'contentBlocks', 'extra', 'catId', 'content')
   if fields[1] == owner then
     local blocks, extra = fields[2] or '', fields[3] or ''
     local cat = fields[4] and fields[4] ~= ''
     if string.find(extra, '"systemKind"%s*:%s*"content_modification_receipt"')
       or (cat and (string.find(blocks, '"type"%s*:%s*"file"') or string.find(blocks, '"type"%s*:%s*"image"')
         or string.find(extra, '"kind"%s*:%s*"file"') or string.find(extra, '"kind"%s*:%s*"media_gallery"')
-        or string.find(extra, '"kind"%s*:%s*"html_widget"'))) then
+        or string.find(extra, '"kind"%s*:%s*"html_widget"') or string.find(fields[5] or '', '](', 1, true))) then
       candidates[#candidates + 1] = {rows[i], rows[i + 1]}
     end
   end

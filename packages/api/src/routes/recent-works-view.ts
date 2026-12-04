@@ -6,6 +6,7 @@ import {
   collectRecentProjectWorkCandidates,
   mergeRecentWorkHistory,
 } from '../domains/cats/services/agents/routing/recent-global-work-reader.js';
+import type { WorkspaceLinkArtifactReader } from '../domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import {
@@ -26,6 +27,7 @@ export async function readRecentWorksView(input: {
   messageStore: IMessageStore | undefined;
   independent: IndependentWorkCataloguePort | undefined;
   onHistoryReady?: () => void;
+  readLinked?: WorkspaceLinkArtifactReader;
   resolveLineage(artifacts: GlobalArtifactDTO[]): Promise<Pick<GlobalArtifactsResponse, 'artifacts' | 'workLineage'>>;
   readAccepted(
     threadId: string,
@@ -46,7 +48,12 @@ export async function readRecentWorksView(input: {
   const scan = await (async () => {
     if (input.messageStore) {
       try {
-        const scanInput = { store: input.messageStore, userId: input.userId, threadTitles };
+        const scanInput = {
+          store: input.messageStore,
+          userId: input.userId,
+          threadTitles,
+          readLinked: input.readLinked,
+        };
         const recent =
           input.projectId === undefined
             ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
@@ -57,7 +64,13 @@ export async function readRecentWorksView(input: {
           if (history === 'pending') return { ...recent, historyPending: true as const };
           if (!history) return recent;
           return {
-            ...mergeRecentWorkHistory({ recent, history, userId: input.userId, threadTitles }),
+            ...(await mergeRecentWorkHistory({
+              recent,
+              history,
+              userId: input.userId,
+              threadTitles,
+              readLinked: input.readLinked,
+            })),
             checkWorkspaceLinks: true,
           };
         } catch {

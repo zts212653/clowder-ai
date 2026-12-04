@@ -163,6 +163,7 @@
     "sourceInventory": "Registered directories cannot be verified",
     "sourceConnection": "Original directory is not connected",
     "sourceChecking": "Verifying the original file location",
+    "htmlPreviewFailed": "Page preview is unavailable. You can view the source or download the file.",
     "sourceUnknown": "Original file location could not be verified"
   },
   "proposalRecovery": {
