@@ -193,6 +193,15 @@ export const ENV_DEFINITIONS_6: readonly EnvDefinition[] = [
     runtimeEditable: false,
   },
   {
+    name: 'CAT_CAFE_OPENCODE_DATA_HOME',
+    defaultValue: '',
+    description: '桌面传入 Host 的 OpenCode 数据根目录，用于原生会话执行、导入和续接。',
+    category: 'cli',
+    sensitive: false,
+    hubVisible: false,
+    runtimeEditable: false,
+  },
+  {
     name: 'PI_CODING_AGENT_DIR',
     defaultValue: '~/.pi/agent',
     description: 'Pi 本机配置与认证目录；仅用于读取模型配置并由 Pi 原生客户端管理认证',
