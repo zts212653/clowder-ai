@@ -169,6 +169,32 @@ test('real account routes persist login, note, quota and atomically switch a loc
     return response.json();
   };
   try {
+    const nativeHome = join(root, '.codex');
+    const nativeAuth = join(nativeHome, 'auth.json');
+    const a = { userId: 'native-a', workspaceId: 'workspace-a' };
+    const b = { userId: 'native-b', workspaceId: 'workspace-b' };
+    mkdirSync(nativeHome, { recursive: true });
+    const writeNativeLogin = (identity: typeof a) => {
+      const claims = {
+        'https://api.openai.com/auth': { chatgpt_user_id: identity.userId, chatgpt_account_id: identity.workspaceId },
+      };
+      const idToken = `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x`;
+      writeFileSync(nativeAuth, JSON.stringify({ tokens: { id_token: idToken, account_id: identity.workspaceId } }));
+    };
+    const nativeBinding = (action: 'preview' | 'commit', extra: Record<string, unknown> = {}) =>
+      app.inject({
+        url: `/api/accounts/codex/codex/binding/${action}`,
+        method: 'POST',
+        headers: { 'x-cat-cafe-user': 'fixture' },
+        payload: { projectPath: root, scope: 'local', expectedNativeIdentity: a, ...extra },
+      });
+    writeNativeLogin(a);
+    const nativePreview = await nativeBinding('preview');
+    assert.equal(nativePreview.statusCode, 200, nativePreview.body);
+    writeNativeLogin(b);
+    assert.equal((await nativeBinding('preview')).statusCode, 409);
+    assert.equal((await nativeBinding('commit', { previewToken: nativePreview.json().previewToken })).statusCode, 409);
+    writeNativeLogin(a);
     const { profile } = await request('/api/accounts', { authType: 'oauth', clientId: 'openai', displayName: '公司' });
     const unavailable = await app.inject({
       url: `/api/accounts/${profile.id}/codex/binding/preview`,
@@ -208,7 +234,9 @@ test('real account routes persist login, note, quota and atomically switch a loc
     assert.equal(catRegistry.getOrThrow('local-a').config.accountRef, profile.id);
     assert.equal(catRegistry.getOrThrow('local-b').config.accountRef, profile.id);
     assert.equal(startedConfig.accountRef, 'codex', 'accepted invocation/Realtime config remains A');
-    const after = await invoke('after-binding');
+    releaseStarted();
+    const completed = await inFlight;
+    const after = await invoke('before-binding');
     assert.equal(launches[1].codexAccountLaunch?.accountRef, profile.id);
     assert.equal(launches[1].executionAccount?.accountRef, profile.id);
     assert.equal(
@@ -220,8 +248,6 @@ test('real account routes persist login, note, quota and atomically switch a loc
       'codex',
       'remembered Realtime/control options keep original A',
     );
-    releaseStarted();
-    const completed = await inFlight;
     assert.equal(
       completed.find((message) => message.type === 'metadata')?.metadata?.executionAccount?.accountRef,
       'codex',

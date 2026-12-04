@@ -1,5 +1,6 @@
 {"pluginEntries":{"loading":"Loading plugin entries…","failed":"Could not load plugin entries."},
   "accounts": {
+    "sources": {"kind":{"native":"Local default sign-in","managed":"Managed sign-in"},"count":"{0} sign-in sources","unconfirmed":"Identity unconfirmed","use":"Use this sign-in for cats","observed":"Reading time","lastReading":"Last successful reading","identityChanged":"Sign-in identity changed","notPrepared":"Not signed in","unknown":"Sign-in status unknown"},
     "googleCloud": "Google Cloud (Vertex AI · {0})",
     "form": {
       "codexLoginHelp": "Creating the account runs official codex login and opens the browser. Complete authorization yourself; if the browser did not open, use Open login terminal on the account row."

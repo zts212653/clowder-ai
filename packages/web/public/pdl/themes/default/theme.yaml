@@ -5221,6 +5221,7 @@ pdl:
           act: accSwitch
           args:
             k: "@id"
+            nativeIdentity: "@nativeIdentity"
           why:
             of: "@using"
             map:
@@ -25996,6 +25997,7 @@ pdl:
         act: accSwitch
         args:
           k: $.id
+          retry: true
       blocks:
         - type: list
           label: t:runtime.affected
@@ -34922,8 +34924,38 @@ pdl:
           variant: meta
           when: "!@renaming"
       sub:
+        - text:
+            t: accounts.sources.count
+            args:
+              - "@sourceCount"
+          when: "@sources"
+        - text:
+            t: accounts.sources.kind
+            args:
+              - "@selectedSource.sourceKind"
+          when: "@selectedSource"
+        - text:
+            t: accounts.sources.kind
+            args:
+              - "@sourceKind"
+          when: "@sourceKind"
+        - text: t:accounts.sources.unconfirmed
+          when: "@identityUnconfirmed"
+        - text: t:accounts.quotaIdentityChanged
+          when: "@selectedSource.quotaIdentityChanged"
+        - text:
+            t: accounts.quotaFailure
+            args:
+              - "@selectedSource.quotaData.fail"
+          when: "@selectedSource.quotaData.fail"
         - control:
             $frag: ACCOUNT_QUOTA
+          when: "!@hideInlineQuota"
+        - text:
+            t: accounts.quotaFailure
+            args:
+              - "@quotaData.fail"
+          when: "@hideInlineQuota"
         - text:
             of: "@agyState"
             map:
@@ -34985,13 +35017,17 @@ pdl:
               expired: ""
               login: ""
               conflict: ""
+              identity_changed: t:accounts.sources.identityChanged
+              not_prepared: t:accounts.sources.notPrepared
+              unreadable: t:accounts.sources.unknown
               _: "@state"
           when:
-            of:
-              $frag: ACCOUNT_EXCEPTION
-            map:
-              "true": false
-              _: true
+            - "!@sources"
+            - of:
+                $frag: ACCOUNT_EXCEPTION
+              map:
+                "true": false
+                _: true
       cols:
         - v:
             - text: "@usersCount"
@@ -35016,8 +35052,13 @@ pdl:
           _: "@open"
       moreWhen: "@open"
       more:
+        - type: list
+          inline: true
+          from: "@sources"
+          row: accounts.account
+          when: "@sources"
         - type: settings
-          when: "@open"
+          when: "!@sources"
           rows:
             - label: t:accounts.detail.label
               ctls:
@@ -35122,9 +35163,15 @@ pdl:
                 - $frag: ACCOUNT_QUOTA
                 - type: text
                   variant: value
-                  text:
-                    of: "@quotaData.at"
-                    fmt: hm
+                  parts:
+                    - text:
+                        of: "@quotaData.fail"
+                        map:
+                          "": t:accounts.sources.observed
+                          _: t:accounts.sources.lastReading
+                    - text:
+                        of: "@quotaData.at"
+                        fmt: stamp
                   faint: true
                   num: true
                   when: "@quotaData.hasAt"
@@ -35149,10 +35196,16 @@ pdl:
                   - "@builtin"
               ctls:
                 - type: button
-                  label: t:accounts.switchTo
+                  label:
+                    of: "@sourceKind"
+                    map:
+                      managed: t:accounts.sources.use
+                      native: t:accounts.sources.use
+                      _: t:accounts.switchTo
                   act: accSwitch
                   args:
                     k: "@id"
+                    nativeIdentity: "@nativeIdentity"
                   when: "@canSwitch"
                 - type: button
                   label: t:accounts.resolve
