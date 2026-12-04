@@ -267,7 +267,7 @@ test(
     updateDatabase(
       'ALTER TABLE session_v2 ADD COLUMN time_busy INTEGER; ALTER TABLE session_v2 ADD COLUMN time_idle INTEGER;',
     );
-    updateDatabase(`UPDATE session_v2 SET time_busy = 1796354610305`);
+    updateDatabase(`UPDATE session_v2 SET time_busy = ${Date.now()}`);
     const before = await readFile(f.database);
     const provider = createAgentAdapterV2SessionProvider(
       async (action, ...args) => (action === 'describe' ? { title: 'Fixture OpenCode' } : f.transport(action, ...args)),
