@@ -161,6 +161,19 @@ describe('F202 Plugin Manager package assets', () => {
     assert.deepEqual(result.components?.css, ['.memory { color: inherit; }']);
   });
 
+  it('reads the installed README without staging the executable package', async () => {
+    const readme = '# Installed plugin';
+    const { assets, locator, packageManifest } = await fixture({
+      icon: { type: 'svg', src: 'assets/icon.svg' },
+      iconBytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+      readme,
+    });
+    locator.resolveInstalledPackage = () => {
+      throw new Error('executable staging must not run for documentation');
+    };
+    assert.equal(await assets.readReadme(packageManifest.pluginId), readme);
+  });
+
   it('fails closed when declared PNG bytes do not match their media type', async () => {
     const { assets, packageManifest } = await fixture({
       icon: { type: 'png', src: 'assets/icon.png' },
