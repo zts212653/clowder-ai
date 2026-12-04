@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const AGENT_ADAPTER_FILE = 'agent-adapter-v2.json';
 const required = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'] as const;
-const operation = z.enum([...required, 'options', 'account', 'input']);
+const operation = z.enum([...required, 'options', 'account', 'input', 'catalog']);
 export const agentAdapterDeclaration = z.strictObject({
   protocolVersion: z.literal(2),
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
@@ -32,6 +32,34 @@ const choice = z.strictObject({ label, value });
 export const agentAdapterOptions = z.strictObject({
   models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional() })).max(256),
   effortOptions: z.array(choice).max(32).optional(),
+});
+const catalogEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+const catalogEnvironment = z.strictObject({
+  ANTHROPIC_MODEL: value.optional(),
+  CLAUDE_CODE_EFFORT_LEVEL: catalogEffort.optional(),
+});
+export const agentAdapterCatalog = z.strictObject({
+  models: z
+    .array(
+      z.strictObject({
+        value,
+        resolvedModel: value.optional(),
+        displayName: z.string().min(1).max(256).optional(),
+        description: z.string().min(1).max(1024).optional(),
+        supportsEffort: z.boolean().optional(),
+        supportedEffortLevels: z.array(catalogEffort).max(5).optional(),
+      }),
+    )
+    .max(256),
+  settings: z
+    .strictObject({
+      model: value.optional(),
+      effortLevel: catalogEffort.optional(),
+      env: catalogEnvironment.optional(),
+      modelSettings: z.record(value, z.strictObject({ effortLevel: catalogEffort })).optional(),
+    })
+    .optional(),
+  env: catalogEnvironment.optional(),
 });
 export const agentAdapterAccount = z.strictObject({
   protocols: z.array(label).max(16),

@@ -7,12 +7,14 @@ import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveMemberEnvironment } from '../config/member-environment.js';
+import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter-access.js';
+import { claudeV2CatalogRef } from '../domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { dshLauncherProfileState, dshProfileState } from './native-dsh-profile.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
 import { type CatalogTarget, probeRuntimeCatalog } from './runtime-catalog-probe.js';
-import type { RuntimeModelCatalog } from './runtime-model-catalog.js';
+import { parseClaudeModels, type RuntimeModelCatalog } from './runtime-model-catalog.js';
 
 const inputSchema = z
   .object({
@@ -76,8 +78,21 @@ function modified(path: string) {
     return 0;
   }
 }
-export function registerRuntimeCatalogRoute(app: FastifyInstance) {
+export function registerRuntimeCatalogRoute(
+  app: FastifyInstance,
+  claudeAdapters?: () => Pick<ReturnType<typeof createAgentAdapterAccess>, 'catalog' | 'catalogGeneration'>,
+) {
   const cached = createCatalogCache();
+  const privateClaudeCatalog = createCatalogCache(async (target) => {
+    const catalog = await claudeAdapters?.().catalog(claudeV2CatalogRef, target);
+    if (!catalog) throw new Error('model_catalog_unavailable');
+    const models = parseClaudeModels(catalog.models);
+    return {
+      status: models.length ? 'live' : 'unavailable',
+      models,
+      ...(models.length ? {} : { message: 'discovery_failed' }),
+    };
+  });
   app.post('/api/cats/runtime-models', async (request, reply) => {
     if (!resolveHeaderUserId(request)) return reply.code(401).send({ error: '需要登录后读取工具模型' });
     const parsed = inputSchema.safeParse(request.body);
@@ -210,7 +225,15 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance) {
       modified(join(root, '.claude/settings.json')),
       modified(join(root, '.claude/settings.local.json')),
     ]);
-    const result = await cached(key, target, data.refresh);
+    const adapter = target.kind === 'claude' ? claudeAdapters?.() : undefined;
+    const generation = await adapter?.catalogGeneration(claudeV2CatalogRef);
+    if (!generation && member?.agentProvider === 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk')
+      return { ...fallback, message: 'plugin_unavailable' };
+    const result = generation
+      ? await privateClaudeCatalog(key + ':' + generation, target, data.refresh)
+      : await cached(key, target, data.refresh);
+    if (generation && (await adapter?.catalogGeneration(claudeV2CatalogRef)) !== generation)
+      return { ...fallback, message: 'plugin_unavailable' };
     return {
       ...fallback,
       ...('configuredModel' in runtime

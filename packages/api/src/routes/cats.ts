@@ -980,6 +980,7 @@ interface CatsRoutesOptions {
   resolveContextCapacitySnapshot?: (catId: CatId) => InvocationCapacitySnapshot | undefined;
   nativeRuntimeDiscovery?: typeof discoverNativeRuntimesWithReadiness;
   dshAdapter?: () => OfficialDshAdapter;
+  claudeAdapters?: Parameters<typeof registerRuntimeCatalogRoute>[1];
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
 }
 
@@ -995,7 +996,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
     }
   });
   if (opts.memberAssets) registerMemberCanonResponse(app, opts.memberAssets);
-  registerRuntimeCatalogRoute(app);
+  registerRuntimeCatalogRoute(app, opts.claudeAdapters);
   registerDshSetupRoutes(app, { adapter: opts.dshAdapter });
   registerDshMemberConnectionChecks(app, {
     redis: opts.connectionCheckRedis,

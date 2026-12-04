@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, realpath } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
 import { type CatConfig, catRegistry, type ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import {
@@ -17,6 +18,7 @@ import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { resolveCmdShimScript } from '../../../../utils/cli-spawn-win.js';
 import {
+  prepareWindowsProviderHost,
   type WindowsProviderHost,
   type WindowsProviderLaunch,
   windowsProviderHostScopeFor,
@@ -24,7 +26,10 @@ import {
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 
 export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
-const executableDigest = '2d475c75332dfeb351a5b3596afdef2d9c9a221364b8c975c52bf350a3f62886';
+const executableVersions = new Map([
+  ['2d475c75332dfeb351a5b3596afdef2d9c9a221364b8c975c52bf350a3f62886', '2.1.334'],
+  ['4aae08c238a535bc3671ef0d0745a18dafe5f237c008b33bbb48b7b27bfecd49', '2.1.335'],
+]);
 const nativeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 type OpenProcess = NonNullable<AgentAdapterNativeRuntime['openProcess']>;
 type CanaryRole = Pick<
@@ -141,25 +146,25 @@ export function authorizeClaudeV2Process(
   return { args, gatewayEnv: managedGatewayEnv(scope, profile) };
 }
 
-async function resolvePinnedClaudeExecutable(signal: AbortSignal) {
+export async function resolvePinnedClaudeExecutable(signal: AbortSignal, command?: string) {
   if (process.platform !== 'win32') return;
   signal.throwIfAborted();
-  const selected = resolveCliCommand('claude');
+  const selected = command ?? resolveCliCommand('claude');
   if (!selected) return;
   const entry = /\.cmd$/i.test(selected) ? resolveCmdShimScript(selected) : selected;
   if (!entry || !isAbsolute(entry) || !/\.exe$/i.test(entry)) rejected('native executable is not verified');
   const executable = await realpath(entry);
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(executable, { signal })) hash.update(chunk);
-  if (hash.digest('hex') !== executableDigest) rejected('native executable is not verified');
-  return executable;
+  const version = executableVersions.get(hash.digest('hex'));
+  if (!version) rejected('native executable is not verified');
+  return { executable, version };
 }
 
 export async function inspectPinnedClaudeExecutable(signal: AbortSignal) {
   try {
-    return (await resolvePinnedClaudeExecutable(signal))
-      ? { status: 'ready' as const, version: '2.1.334' }
-      : { status: 'not-installed' as const };
+    const native = await resolvePinnedClaudeExecutable(signal);
+    return native ? { status: 'ready' as const, version: native.version } : { status: 'not-installed' as const };
   } catch {
     signal.throwIfAborted();
     return { status: 'unavailable' as const, reason: 'claude_v2_native_pin_unavailable' };
@@ -232,8 +237,8 @@ export function createClaudeV2OpenProcess(scope: ClaudeV2ProcessScope): OpenProc
       });
     authorize();
     launched = true;
-    const executable = await resolvePinnedClaudeExecutable(signal);
-    if (!executable) rejected('native executable is unavailable');
+    const native = await resolvePinnedClaudeExecutable(signal);
+    if (!native) rejected('native executable is unavailable');
     const cwd = await realpath(scope.cwd);
     const home = await privateSessionHome(scope, cwd);
     const host = await job.take();
@@ -242,7 +247,7 @@ export function createClaudeV2OpenProcess(scope: ClaudeV2ProcessScope): OpenProc
     signal.throwIfAborted();
     const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
     return launchWindowsAgentAdapterProcess(host, {
-      command: executable,
+      command: native.executable,
       args,
       cwd,
       env: {
@@ -268,4 +273,86 @@ export function createClaudeV2OpenProcess(scope: ClaudeV2ProcessScope): OpenProc
       },
     });
   };
+}
+
+/** Run only a tool-free metadata query, under a fresh profile and one owned Windows Job. */
+export async function withClaudeV2CatalogProcess<T>(
+  command: string,
+  requestId: string,
+  lifetime: AbortSignal,
+  read: (openProcess: OpenProcess, cwd: string) => Promise<T>,
+) {
+  const args = [
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--input-format',
+    'stream-json',
+    '--tools',
+    '',
+    '--setting-sources=',
+    '--strict-mcp-config',
+    '--permission-mode',
+    'plan',
+    '--no-session-persistence',
+  ];
+  let host: WindowsProviderHost | undefined;
+  let launch: Promise<AgentAdapterProcess> | undefined;
+  lifetime.throwIfAborted();
+  const temp = await realpath(tmpdir());
+  const scratch = await mkdtemp(join(temp, 'clowder-claude-catalog-'));
+  try {
+    const home = await realpath(scratch);
+    if (dirname(home).toLowerCase() !== temp.toLowerCase()) rejected('catalog scratch directory is outside temp');
+    hardenWin32PrivateDirectoryAcl(home);
+    const cwd = join(home, 'workspace');
+    await mkdir(cwd);
+    return await read(async (request, signal) => {
+      const operation = AbortSignal.any([lifetime, signal]);
+      operation.throwIfAborted();
+      if (
+        launch ||
+        request.hostSessionId !== requestId ||
+        request.args.length !== args.length ||
+        request.args.some((arg, index) => arg !== args[index])
+      )
+        rejected('SDK catalog argv exceeds the process grant');
+      launch = (async () => {
+        const native = await resolvePinnedClaudeExecutable(operation, command);
+        if (!native) rejected('native executable is unavailable');
+        host = await prepareWindowsProviderHost();
+        operation.throwIfAborted();
+        const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
+        return launchWindowsAgentAdapterProcess(host, {
+          command: native.executable,
+          args,
+          cwd,
+          env: {
+            SystemRoot,
+            WINDIR,
+            ComSpec,
+            PATHEXT,
+            PATH,
+            HOME: home,
+            USERPROFILE: home,
+            APPDATA: home,
+            LOCALAPPDATA: home,
+            TMP: home,
+            TEMP: home,
+            TMPDIR: home,
+            CLAUDE_CONFIG_DIR: home,
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+            DISABLE_AUTOUPDATER: '1',
+            DISABLE_ERROR_REPORTING: '1',
+            DISABLE_TELEMETRY: '1',
+          },
+        });
+      })();
+      return launch;
+    }, cwd);
+  } finally {
+    await launch?.catch(() => undefined);
+    if (host && (await host.close()).verdict !== 'absent') rejected('SDK catalog Job exit is unconfirmed');
+    await rm(scratch, { recursive: true, force: true });
+  }
 }

@@ -52,7 +52,19 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
     ...(clientId === 'opencode' && options.callbackEnv?.CAT_CAFE_OC_INSTRUCTIONS_ONLY === '1'
       ? { openCodeInstructionsConfig: options.callbackEnv.OPENCODE_CONFIG }
       : {}),
+    ...(clientId === 'anthropic' && options.executionPreferences?.nativeAuthentication
+      ? {
+          claudeNativeProfile: {
+            callbackEnv: options.callbackEnv,
+            frozenL0Input: options.frozenL0Input,
+            frozenNativeMcpConfig: options.frozenNativeMcpConfig,
+            systemPrompt: options.systemPrompt,
+            compactionPlan: options.compactionLaunchPlan?.ready ? options.compactionLaunchPlan : undefined,
+          },
+        }
+      : {}),
     reasoningEffortOverride: options.reasoningEffortOverride,
+    assertSessionBindingCurrent: options.assertSessionBindingCurrent,
     beforeProviderLaunch: options.beforeProviderLaunch,
     ...(options.assertSessionBindingCurrent
       ? { assertSessionBindingCurrent: options.assertSessionBindingCurrent }
@@ -82,6 +94,7 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         cwd?: HostOptions['workingDirectory'];
         invocationId: TurnInput['invocation']['invocationId'];
       }
+    | { action: 'catalog'; cwd: string; command: string; invocationId?: never; requestedNativeSessionId?: never }
   );
 type Invoke = (
   action: SessionOperation,

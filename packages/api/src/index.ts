@@ -24,6 +24,7 @@ import { createPublishingMessageStore } from './domains/messaging/publishing-mes
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { resolveAgyNativeV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
+import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
 import { resolveDshDesktopV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
 import {
   kimiNativeMemberPreparation,
@@ -718,6 +719,7 @@ async function initializeApi(
   const declaredRuntimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT;
   const declaredDeploymentId = process.env.CAT_CAFE_DEPLOYMENT_ID;
   const runtimeEntrypointRoot = findMonorepoRoot(dirname(fileURLToPath(import.meta.url)));
+  const claudeNativeMcpServerPath = join(runtimeEntrypointRoot, 'packages/mcp-server/dist/index.js');
   let runtimeDeploymentRevision = resolveInitialBuildRevision({
     entrypointRoot: runtimeEntrypointRoot,
     declaredRuntimeRoot,
@@ -2347,7 +2349,11 @@ async function initializeApi(
                     config.carrier !== 'acp' &&
                     sessionImplementationKey(sessionRef) === sessionImplementationKey(kimiAdapter)
                       ? kimiNativeMemberPreparation(catId)
-                      : {}),
+                      : config.clientId === 'anthropic' &&
+                          config.configurationSource === 'native_tool' &&
+                          config.agentProvider === 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk'
+                        ? claudeNativeMemberPreparation(catId, claudeNativeMcpServerPath)
+                        : {}),
                     log: app.log,
                   });
                 registeredSessionServices.set(id, registered);
@@ -3736,6 +3742,7 @@ async function initializeApi(
     ...(redis ? { connectionCheckRedis: redis } : {}),
     resolvePluginMcpView: () => pluginRuntime.supervisor.resolveMemberMcpView(),
     dshAdapter: () => pluginRuntime.officialDshAdapter,
+    claudeAdapters: () => pluginRuntime.agentAdapters,
     memberAssets: () => memberCanonService,
     addressedPlugins: () => router.addressedPlugins,
     resolveContextCapacitySnapshot: (catId) => router.contextCapacitySnapshot(catId),
@@ -5608,6 +5615,7 @@ async function initializeApi(
   const resolveCodexV2Transport = createCodexV2CanaryTransport();
   const resolveClaudeV2Transport = createClaudeV2CanaryTransport(
     'sha512-XJPSTnyDDEtLcdSkMgtWcVmb/haiS4urW2iwy4nE9HV0DAN6nHsYSkRHKL3ARLYk2nZPNu8k98ApNzK6vFgTdA==',
+    { owner: privateUserId, mcpServerPath: claudeNativeMcpServerPath },
   );
   const resolveOpenCodeV2Transport = createOpenCodeV2CanaryTransport();
   const pluginRuntime = cloudConversations.createRuntime({

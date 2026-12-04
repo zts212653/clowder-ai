@@ -15,6 +15,7 @@ import {
   type AgentAdapterDeclaration,
   type AgentAdapterOperation,
   agentAdapterAccount,
+  agentAdapterCatalog,
   agentAdapterDescription,
   agentAdapterDetection,
   agentAdapterOptions,
@@ -94,7 +95,8 @@ export function createAgentAdapterAccess(
     if (!current.declaration.operations.includes(action))
       throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare this operation');
     const deadline = new AbortController();
-    const discovery = action === 'detect' ? discoveryTransports.get(current.lifetime) : undefined;
+    const discovery =
+      action === 'detect' || action === 'catalog' ? discoveryTransports.get(current.lifetime) : undefined;
     const transport = discovery?.transport ?? options?.transport;
     const signals = [current.lifetime, deadline.signal];
     if (options?.signal) signals.push(options.signal);
@@ -105,7 +107,7 @@ export function createAgentAdapterAccess(
     // and caller signals but must outlive this startup timer.
     const timer = setTimeout(
       () => deadline.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
-      action === 'openSession' || action === 'release' ? 60_000 : 10_000,
+      action === 'openSession' || action === 'release' ? 60_000 : action === 'catalog' ? 30_000 : 10_000,
     );
     timer.unref();
     let subscription: ReturnType<typeof addAbortListener> | undefined;
@@ -141,7 +143,7 @@ export function createAgentAdapterAccess(
       const transport = resolveTransport?.(admission, declaration, (action, params, signal, nativeRuntime) => {
         const inspect = action === 'detect' ? nativeRuntime?.inspect?.bind(nativeRuntime) : undefined;
         const openProcess =
-          action === 'openSession' || action === 'startTurn'
+          action === 'openSession' || action === 'startTurn' || action === 'catalog'
             ? nativeRuntime?.openProcess?.bind(nativeRuntime)
             : undefined;
         const authorizeAccount =
@@ -210,6 +212,28 @@ export function createAgentAdapterAccess(
     },
     async detect(ref: Ref, signal?: AbortSignal) {
       return agentAdapterDetection.parse(await invoke(ref, 'detect', {}, { signal }));
+    },
+    async catalogGeneration(ref: Ref) {
+      const current = await active(ref);
+      if (!current?.declaration.operations.includes('catalog') || !discoveryTransports.has(current.lifetime)) return;
+      const { pluginInstanceId, packageDigest, lifecycleRevision } = current.instance;
+      return JSON.stringify([pluginInstanceId, packageDigest, lifecycleRevision]);
+    },
+    async catalog(ref: Ref, target: { cwd: string; command: string }, signal?: AbortSignal) {
+      const current = await active(ref);
+      if (!current?.declaration.operations.includes('catalog') || !discoveryTransports.has(current.lifetime)) return;
+      return agentAdapterCatalog.parse(
+        await invoke(
+          ref,
+          'catalog',
+          {},
+          {
+            signal,
+            lifetime: current.lifetime,
+            hostContext: { action: 'catalog', ...target },
+          },
+        ),
+      );
     },
     async options(ref: Ref, input: { model?: string; refresh?: boolean; account?: AccountSlot }, signal?: AbortSignal) {
       const current = await active(ref);
