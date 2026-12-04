@@ -33,7 +33,7 @@ export function NativePartnerCard({
   const agyIssue = !created && agyNative ? agyNativeCreationIssue(form, agyAccounts) : undefined;
   const [expanded, setExpanded] = useState(() => partner.selected && Boolean(agyIssue));
   const selectable =
-    nativeRuntimeSelectable(runtime, form) &&
+    nativeRuntimeSelectable(runtime, form, created) &&
     (!agyNative || created || form.agyLoginMode === 'local' || agyAccounts.length > 0);
   const detectedConfiguration = usesDetectedRuntimeConfiguration(form, runtime);
   const defaultIdentity = usesDefaultNativeIdentity(form) && detectedConfiguration;

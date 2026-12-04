@@ -160,6 +160,7 @@ export function useNativeOnboarding(
             : restoreAgyNativeCreationBinding(restoredForm, accountContext?.providers ?? []);
           const draftChanged = withBinding !== restoredForm || Object.keys(identityRepair).length > 0;
           const form = draftChanged ? { ...withBinding, ...identityRepair } : withBinding;
+          const existingId = confirmed && savedMember ? savedMember.id : undefined;
           return {
             ...partner,
             // A repaired form is a new request: its old key may belong to a
@@ -172,13 +173,14 @@ export function useNativeOnboarding(
                   ? legacyCreationKey(previous, saved.partners)
                   : (previous.creationRequestKey ?? partner.creationRequestKey),
             legacySharedRequestKey: saved?.idScheme ? legacySharedKey(previous, saved.partners) : undefined,
-            existingId: confirmed && savedMember ? savedMember.id : undefined,
+            existingId,
             missingExisting: Boolean(previous.existingId && !savedMember),
             ...(!confirmed && savedMember && !saved?.idScheme
               ? { recoverable: { id: savedMember.id, form: initialState(savedMember) } }
               : {}),
             selected:
-              nativeRuntimeSelectable(partner.runtime, form) && (!previous.runtime?.installed || previous.selected),
+              nativeRuntimeSelectable(partner.runtime, form, Boolean(existingId)) &&
+              (!previous.runtime?.installed || previous.selected),
             form,
           };
         });
@@ -250,7 +252,9 @@ export function useNativeOnboarding(
       return;
     }
     const selected = orderGoalPartners(
-      current.partners.filter((p) => p.selected && nativeRuntimeSelectable(p.runtime, p.form)),
+      current.partners.filter(
+        (p) => p.selected && nativeRuntimeSelectable(p.runtime, p.form, Boolean(p.existingId || current.created[p.id])),
+      ),
       current.lead,
     );
     if (!selected.length) return;

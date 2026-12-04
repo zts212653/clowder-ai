@@ -34,9 +34,13 @@ export const newNativeRequestKey = () =>
  * clients do not expose a safe read-only login check; their installed state is
  * still the strongest non-invasive signal available.
  */
-export function nativeRuntimeSelectable(runtime: RuntimeChoice, form?: HubCatEditorFormState): boolean {
+export function nativeRuntimeSelectable(
+  runtime: RuntimeChoice,
+  form?: HubCatEditorFormState,
+  existing = false,
+): boolean {
   if (!runtime.installed || (runtime.clientId === 'acp' && !runtime.acp)) return false;
-  if (runtime.agyCarrier === 'native') return form?.agyLoginMode === 'local' || Boolean(form?.accountRef);
+  if (runtime.agyCarrier === 'native') return existing || form?.agyLoginMode === 'local' || Boolean(form?.accountRef);
   if (form && !usesDetectedRuntimeConfiguration(form, runtime)) return true;
   if (['openai', 'anthropic'].includes(runtime.clientId) && runtime.readiness) {
     return runtime.readiness.status === 'configured';
@@ -107,7 +111,8 @@ export function recommendNativePartners(
           ? persistedForm
           : { ...form, ...runtimeDefaults(runtime, accountContext), catId, mentionPatterns: uniqueAlias },
         selected:
-          (runtime.agyCarrier !== 'native' || Boolean(existing)) && nativeRuntimeSelectable(runtime, persistedForm),
+          (runtime.agyCarrier !== 'native' || Boolean(existing)) &&
+          nativeRuntimeSelectable(runtime, persistedForm, Boolean(existing)),
         ...(existing ? { existingId: existing.id } : {}),
       },
     ];

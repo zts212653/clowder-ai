@@ -27,6 +27,7 @@ function mount(
   clientId: 'anthropic' | 'openai' | 'opencode' | 'kimi' | 'acp' | 'google' = 'anthropic',
   runtimeChange: Partial<RuntimeChoice> = {},
   created = true,
+  selected = true,
 ) {
   const runtime: RuntimeChoice = {
     id: clientId === 'openai' ? 'codex' : clientId === 'anthropic' ? 'claude' : clientId,
@@ -56,7 +57,7 @@ function mount(
   const partner: NativePartner = {
     id: runtime.id,
     runtime,
-    selected: true,
+    selected,
     form: { ...initialState(), ...runtimeDefaults(runtime), ...change },
   };
   act(() =>
@@ -171,6 +172,19 @@ it('does not project the detected ACP model onto a separate account', () => {
       acp: { command: 'node', startupArgs: ['bridge.js'] },
     }),
   ).not.toContain('model-x');
+});
+
+it('lets an existing isolated AGY partner be selected without an account binding', () => {
+  const text = mount(
+    'unknown',
+    { agyLoginMode: 'isolated', configurationSource: 'native_tool', defaultModel: 'gemini-3.8-flash-high' },
+    'google',
+    { id: 'agy-native', label: 'AGY Native', agyCarrier: 'native' },
+    true,
+    false,
+  );
+  expect(host.querySelector('input[type="checkbox"]')).toHaveProperty('disabled', false);
+  expect(text).not.toContain('选择可用的 Google OAuth 连接');
 });
 
 it('shows the missing AGY account without claiming there is a connection to check', () => {

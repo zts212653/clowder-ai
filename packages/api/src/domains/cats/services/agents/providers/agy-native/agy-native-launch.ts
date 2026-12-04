@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgyProfileConfig, CatId, NativeSessionBinding } from '@cat-cafe/shared';
 import { resolveCliCommand } from '../../../../../../utils/cli-resolve.js';
 import type { CliSpawnOptions } from '../../../../../../utils/cli-types.js';
@@ -62,6 +63,28 @@ function containsPath(parent: string, child: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** Resolve symlink ancestors even when the deployment has not made its profile directory yet. */
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const parent = dirname(path);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) throw error;
+    return join(canonicalPath(parent), basename(path));
+  }
+}
+
+function localLoginProfileRoot(workspaceRoot: string): string {
+  const defaultDataRoot = join(homedir(), '.cat-cafe');
+  const dataRoot = canonicalPath(resolve(process.env.CAT_CAFE_DATA_DIR?.trim() || defaultDataRoot));
+  const homeRoot = canonicalPath(join(dataRoot, 'agy-local-login'));
+  if (!containsPath(workspaceRoot, homeRoot)) return homeRoot;
+  // Linked checkouts can store host data in the selected project. Keep their
+  // profile state private and separate even when two checkouts share cat IDs.
+  const instance = createHash('sha256').update(dataRoot).digest('hex');
+  return join(defaultDataRoot, 'agy-local-login-by-instance', instance);
+}
+
 async function materializeTaskMcp(
   home: string,
   input: AgyNativeLaunchInput,
@@ -113,7 +136,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       ? {
           ...input.profileConfig,
           profileId: input.catId,
-          homeRoot: join(process.env.CAT_CAFE_DATA_DIR?.trim() || join(homedir(), '.cat-cafe'), 'agy-local-login'),
+          homeRoot: localLoginProfileRoot(policy.workspaceRoot),
         }
       : input.profileConfig,
   });

@@ -95,6 +95,49 @@ describe('F325 one-turn native AGY carrier', () => {
     assert.equal(seen.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.agyLoginMode, 'local');
   });
 
+  test('local login stores profiles outside a checkout-local data directory and resumes there', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined });
+    const toolHome = join(realpathSync(f.base), 'home');
+    const dataDir = join(f.workspace, '.cat-cafe');
+    mkdirSync(toolHome);
+    mkdirSync(dataDir);
+    for (const [key, value] of Object.entries({ HOME: toolHome, USERPROFILE: toolHome, CAT_CAFE_DATA_DIR: dataDir })) {
+      const previous = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      });
+    }
+    t.after(f.cleanup);
+    let configDir;
+    const spawnCliOverride = async function* (launch) {
+      assert.equal(launch.env.HOME, toolHome);
+      configDir = geminiDir(launch);
+      assert.ok(configDir.startsWith(toolHome));
+      yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-worktree', 'Done.');
+    };
+    const first = await collect(f.service.invoke('Reply.', { workingDirectory: f.workspace, spawnCliOverride }));
+    const binding = first.find((message) => message.nativeSessionBinding)?.nativeSessionBinding;
+    assert.ok(binding, 'the first turn should start and bind its session');
+    assert.ok(binding.profileHome.startsWith(toolHome));
+    assert.ok(!existsSync(join(dataDir, 'agy-local-login')));
+    const firstConfigDir = configDir;
+    const second = await collect(
+      f.service.invoke('Continue.', {
+        workingDirectory: f.workspace,
+        spawnCliOverride,
+        sessionId: 'local-worktree',
+        nativeSessionBinding: binding,
+      }),
+    );
+    assert.equal(
+      second.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.profileHome,
+      binding.profileHome,
+    );
+    assert.notEqual(configDir, firstConfigDir, 'each turn gets a separate configuration under the same profile');
+  });
+
   test('normal MCP discovery uses project capabilities, identity env and per-turn credentials', async () => {
     const f = fixture();
     mkdirSync(join(f.workspace, '.cat-cafe'));
