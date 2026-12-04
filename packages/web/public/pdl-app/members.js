@@ -198,10 +198,11 @@ function bindMembers() {
       }),
       load: meta ? '' : failed ? 'error' : 'loading',
       defaultCatOptions: on.map(function (c) {
+        const { model } = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null);
         return {
           id: c.id,
           name: c.nickname || c.displayName,
-          model: memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null).model,
+          model: savedDshMember(c.form, c.id) ? dshRouteLabel(model) : model,
         };
       }),
       preferences: prefs.map(function (p) {
@@ -252,6 +253,7 @@ function bindMembers() {
         })
         .map(function (c) {
           const preferences = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+            dsh = savedDshMember(c.form, c.id),
             account =
               meta &&
               meta.accounts.find(function (a) {
@@ -268,9 +270,9 @@ function bindMembers() {
             handle: c.mentionPatterns[0],
             // A stored DSH route is an opaque tuple; the card shows its readable form. `savedModel` keeps the
             // exact value the member stores, and the catalog label belongs to the hover card and settings page.
-            model: savedDshMember(c.form, c.id) ? dshRouteLabel(preferences.model) : preferences.model,
+            model: dsh ? dshRouteLabel(preferences.model) : preferences.model,
             savedModel: preferences.model,
-            modelLabel: preferences.modelLabel,
+            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : preferences.modelLabel,
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
             ...memberTuning(preferences, savedDshMember(c.form, c.id), c.form),
@@ -371,24 +373,27 @@ function bindMembers() {
   // settings fixture and every picker use — and the raw tuple never reaches a person. Must stay identical to
   // packages/web/src/lib/dsh-model-label.ts, which the React surfaces use; this runtime cannot import it.
   function dshRouteLabel(value) {
-    if (typeof value !== 'string' || value.charAt(0) !== '[') return value;
-    try {
-      const route = JSON.parse(value);
-      return Array.isArray(route) &&
-        route.length === 2 &&
-        route[0] &&
-        route[1] &&
-        typeof route[0] === 'string' &&
-        typeof route[1] === 'string'
-        ? route[1] + ' · ' + route[0]
-        : value;
-    } catch (error) {
-      return value;
+    if (value == null || value === '') return '';
+    let route = value;
+    if (typeof value === 'string') {
+      if (value.trimStart().startsWith('{')) return tc('memberForm.runtime.savedModel');
+      if (!value.trimStart().startsWith('[')) return value;
+      try {
+        route = JSON.parse(value);
+      } catch {
+        return tc('memberForm.runtime.savedModel');
+      }
     }
+    return Array.isArray(route) &&
+      route.length === 2 &&
+      route.every((part) => typeof part === 'string' && part.trim() && !/^[{\[]/.test(part.trimStart()))
+      ? route[1] + ' · ' + route[0]
+      : tc('memberForm.runtime.savedModel');
   }
-  function preferencesVM(cloud, f, catalogState, poolDefault, id) {
+  function preferencesVM(cloud, f, catalogState, poolDefault, id, isDsh) {
     if (cloud) return null;
     const preferences = memberPreferences(f, catalogState, poolDefault);
+    if (isDsh) preferences.modelLabel = dshRouteLabel(preferences.modelLabel);
     return Object.assign(preferences, memberTuning(preferences, savedDshMember(f, id), f));
   }
   // A tool-wide default effort or Fast describes the tool, not the member. Only DSH has such fleet defaults to
@@ -881,6 +886,14 @@ function bindMembers() {
       meta.l0.members.find(function (m) {
         return m.catId === state.id;
       });
+    const preferences = preferencesVM(
+      cloud,
+      f,
+      catalogState,
+      runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault,
+      state.id,
+      isDsh,
+    );
     return {
       voices: voiceChoices(f),
       l0: l0 ? l0.tokens : null,
@@ -933,18 +946,9 @@ function bindMembers() {
                 !['ready', 'refreshable'].includes(a.agyLoginStatus)),
           };
         }),
-      preferences: preferencesVM(
-        cloud,
-        f,
-        catalogState,
-        runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault,
-        state.id,
-      ),
+      preferences: preferences,
       // `d.model` stays the exact value a save writes; this is what the control shows the person.
-      modelDisplay: cloud
-        ? cat && cat.defaultModel
-        : memberPreferences(f, catalogState, runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault)
-            .modelLabel,
+      modelDisplay: cloud ? cat && cat.defaultModel : preferences.modelLabel,
       dshSetupError:
         catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
           ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')

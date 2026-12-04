@@ -350,6 +350,14 @@ it('the list asks the tool for a catalog once for a DSH member with a saved rout
   expect(asked.every((body) => body.dshDesktop !== true)).toBe(true);
 });
 
+it('keeps the DSH model route when the catalog label is malformed', async () => {
+  const catalog = { ...LIVE_DSH_CATALOG, models: [{ value: DSH_STORED, label: '{"model":"legacy"}' }] };
+  const { context, settle } = boot({ catalog, route: 'member', param: DSH_ID });
+  await settle();
+  expect(runInContext('VM.member().form.d.model', context)).toBe(DSH_STORED);
+  expect(runInContext('VM.member().form.modelDisplay', context)).toBe('memberForm.runtime.savedModel');
+});
+
 it('list row reports DSH effort as unreported rather than borrowing the tool default', async () => {
   const { context, settle } = boot({ catalog: LIVE_DSH_CATALOG });
   await settle();
