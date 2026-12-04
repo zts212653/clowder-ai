@@ -132,9 +132,12 @@ export function createAgentAdapterAccess(
         await context.prepareWorkerTurn();
         signal.throwIfAborted();
       } catch (cause) {
-        throw new HostProviderLaunchRejected(cause instanceof Error ? cause.message : 'Worker request was not admitted', {
-          cause,
-        });
+        throw new HostProviderLaunchRejected(
+          cause instanceof Error ? cause.message : 'Worker request was not admitted',
+          {
+            cause,
+          },
+        );
       }
     }
     // Bound the action response. An accepted event stream keeps the activation
@@ -260,6 +263,38 @@ export function createAgentAdapterAccess(
     },
     async detect(ref: Ref, signal?: AbortSignal) {
       return agentAdapterDetection.parse(await invoke(ref, 'detect', {}, { signal }));
+    },
+    async detectRegistered(ref: Ref, signal: AbortSignal) {
+      const current = await active(ref);
+      const discovery = current && discoveryTransports.get(current.lifetime);
+      if (!current || !discovery) return;
+      const options = { lifetime: current.lifetime, signal: AbortSignal.any([signal, discovery.signal]) };
+      const [state, description] = await Promise.all([
+        invoke(ref, 'detect', {}, options),
+        invoke(ref, 'describe', {}, options),
+      ]);
+      const latest = await active(ref);
+      options.signal.throwIfAborted();
+      if (
+        latest?.lifetime !== current.lifetime ||
+        latest.instance.lifecycleRevision !== current.instance.lifecycleRevision
+      )
+        throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
+      return {
+        candidates: [
+          {
+            id: ref.contributionId,
+            label: agentAdapterDescription.parse(description).title,
+            state: agentAdapterDetection.parse(state),
+          },
+        ],
+        binding: {
+          ...ref,
+          pluginInstanceId: current.instance.pluginInstanceId,
+          packageDigest: current.instance.packageDigest,
+          lifecycleRevision: current.instance.lifecycleRevision,
+        },
+      };
     },
     async catalogGeneration(ref: Ref) {
       const current = await active(ref);

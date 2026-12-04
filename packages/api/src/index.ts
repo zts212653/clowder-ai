@@ -6090,7 +6090,10 @@ async function initializeApi(
   const { registerPluginMarketplaceRoutes } = await import('./routes/plugin-marketplace-routes.js');
   const { registerAgentClientLibraryRoutes } = await import('./routes/agent-client-library-routes.js');
   const { registerAgentAccessDetectionRoutes } = await import('./routes/agent-access-detection-routes.js');
-  registerAgentAccessDetectionRoutes(app, pluginRuntime.officialDshAdapter);
+  registerAgentAccessDetectionRoutes(app, pluginRuntime.officialDshAdapter, undefined, {
+    inventory: pluginRuntime.inventoryStore,
+    access: pluginRuntime.agentAdapters,
+  });
   registerAgentClientLibraryRoutes(app, {
     inventory: pluginRuntime.inventoryStore,
     packages: pluginRuntime.packages,
