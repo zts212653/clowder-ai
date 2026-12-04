@@ -8,6 +8,7 @@
     }
   },
   "runtime": {
+    "dismissUpdateNotice": "Dismiss the update notice",
     "hooks": {
       "label": "Agent hooks",
       "sync": "Sync Agent hooks",

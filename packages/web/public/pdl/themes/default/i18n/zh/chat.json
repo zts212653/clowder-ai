@@ -1389,6 +1389,7 @@
     "bindRetry": "绑定并重试原消息",
     "viewReply": "查看回复",
     "updateRequired": "页面需要更新，刷新后继续操作。",
+    "dismissUpdateNotice": "关闭版本更新提示",
     "updateFailed": "更新检查失败",
     "installTitle": "安装桌面更新",
     "installConfirm": "安装 {0}？",
